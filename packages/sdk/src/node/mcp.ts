@@ -10,6 +10,7 @@ import {
   agentLabelOf,
   agentLabelProblem,
   bookingRequestMismatch,
+  canonicalJson,
   describeReason,
   formatUsd,
   isApprovalRequestId,
@@ -20,6 +21,8 @@ import {
   offerVersionId,
   publishedOffer,
   quotedLabel,
+  type ReasonCode,
+  type RefusalLayer,
   refusalSentence,
   SANDBOX_TOOLS,
   type SandboxTool,
@@ -59,6 +62,7 @@ import { APPROVAL_CARD_MIME, APPROVAL_CARD_URI, approvalCardHtml } from './appro
 import { BOOKING_CARD_URI, bookingCardHtml } from './booking-card.js'
 import {
   bothZones,
+  type CONSTRAINT_INPUTS,
   cardOf,
   cardOptions,
   cardSentences,
@@ -70,6 +74,7 @@ import {
   pendingBookings,
   readGpuRequest,
   readServiceRequest,
+  refusalOf,
 } from './booking-confirm.js'
 import { addToClient, isMcpClient, MCP_CLIENTS, mcpServersJson } from './mcp-clients.js'
 import { type Connection, mcpConnection } from './mcp-connection.js'
@@ -144,7 +149,7 @@ const CONSTRAINT_PROPERTIES = {
     type: 'number',
     description: 'The most your person pays for the whole booking, in dollars, such as 500',
   },
-} as const
+} as const satisfies Record<(typeof CONSTRAINT_INPUTS)[number] | 'timeZone', object>
 
 /**
  * The tools that need no authority: setting the agent up, checking a commitment someone else
@@ -1107,15 +1112,38 @@ export function mcpAgent(
    */
   async function confirmOrder(p: PendingBooking & { kind: 'service' }): Promise<ToolAnswer> {
     const [quote] = p.quotes
-    // The SDK holds the order to the request before it signs the order it sends.
-    const mismatch = bookingRequestMismatch(p.request, quote.terms)
-    if (mismatch) {
+    // Refused before anything is sent, so the card stands for another try while it lasts.
+    const refuse = (code: ReasonCode, sentence: string, layer: RefusalLayer) => {
+      const kept = held.restore(p)
       return {
-        text: `Refused by the SDK, with reason code ${mismatch}. ${describeReason(mismatch)}. Nothing was sent, so call order again for a new card.`,
-        structured: { status: 'refused', pending: p.id, code: mismatch, layer: 'sdk' },
+        text: `Refused by ${layer === 'sdk' ? 'the SDK' : layer}, with reason code ${code}. ${sentence} Nothing was sent${kept ? ', and the card stands until it lapses' : ', so call order again for a new card'}.`,
+        structured: { status: 'refused', cardStands: kept, pending: p.id, code, layer, sentence },
         isError: false,
       }
     }
+    if (!quote.preflight.passes) {
+      return refuse(
+        quote.preflight.code,
+        refusalOf(quote.preflight).sentence,
+        quote.preflight.layer,
+      )
+    }
+    // The mandate is checked again now, on the terms the offer builds at the card's moment, which
+    // have to be the card's own and carry out the request, before the SDK signs the order.
+    const agent = await open('check')
+    const again = await agent.checkOrder({
+      offer: p.offer,
+      quantity: p.request.quantity,
+      builtAt: p.builtAt,
+    })
+    if (!again.passes) {
+      return refuse(again.code, refusalOf({ ...again, passes: false }).sentence, again.layer)
+    }
+    if (canonicalJson(toWire(again.terms)) !== canonicalJson(toWire(quote.terms))) {
+      return refuse('booking.terms_changed', `${describeReason('booking.terms_changed')}.`, 'sdk')
+    }
+    const mismatch = bookingRequestMismatch(p.request, again.terms)
+    if (mismatch) return refuse(mismatch, `${describeReason(mismatch)}.`, 'sdk')
     const mine = await services()
     const sent = await mine.order({
       offer: p.offer,
@@ -1201,8 +1229,7 @@ export function mcpAgent(
       if (!(error instanceof Refusal)) throw error
       const failed = error.layer === 'unknown'
       // The SDK refuses before anything is signed, so the card still stands for another choice.
-      const kept = error.layer === 'sdk'
-      if (kept) held.restore(p)
+      const kept = error.layer === 'sdk' && held.restore(p)
       const sentence = error.code === 'approval.human_required' ? HANDED_TO_PERSON : error.message
       return {
         text: `${failed ? 'The booking failed' : `Refused by ${error.layer === 'sdk' ? 'the SDK' : error.layer}`}, with reason code ${error.code}. ${sentence} ${kept ? 'Nothing was signed, so the card stands until it lapses.' : 'Nothing on this card can be booked again, so call book for a new one.'}`,
@@ -1802,7 +1829,7 @@ export function mcpAgent(
     const { terms } = checked
     if (!terms) {
       throw new RangeError(
-        `The offer can't be ordered in that quantity (${checked.passes ? '' : checked.code}).`,
+        `The offer can't be ordered in that quantity${checked.passes ? '' : ` (${checked.code})`}.`,
       )
     }
     const missedBy = bookingRequestMismatch(request, terms)

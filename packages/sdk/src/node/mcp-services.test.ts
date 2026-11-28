@@ -324,6 +324,42 @@ describe("the MCP server's tools for services", () => {
     expect(paths).not.toContain(SANDBOX_PATHS.approvalRequests)
   })
 
+  it('send nothing for an order card the checks refuse, and keep the card', async () => {
+    const sellerSide = mcpAgent(await folder(SELLER, true), { fetch: avow(() => null).fetch })
+    const { structured } = await sellerSide.call('publish_offer', asked)
+    const account = '0x00000000000000000000000000000000000000c3'
+    let known = false
+    const sent: unknown[] = []
+    const { fetch } = avow((path, body) => {
+      if (path === SANDBOX_PATHS.supplier(SELLER) && known) {
+        return json({ businessId: SELLER, account, payee: account, signingKey: account })
+      }
+      if (path === SANDBOX_PATHS.serviceOrders) sent.push(body)
+      return null
+    })
+    const buyer = mcpAgent(await folder(BUYER), { fetch })
+    const wanted = { offer: structured.offer, quantity: 2, maxTotal: 100 }
+    // Avow doesn't know the seller, so the card's one option wouldn't pass.
+    const refusedCard = await buyer.call('order', wanted)
+    const options = refusedCard.structured.options as { passes: boolean }[]
+    expect(options[0]?.passes).toBe(false)
+    const refused = await buyer.call('confirm_booking', { pending: refusedCard.structured.pending })
+    expect(refused.structured).toMatchObject({
+      status: 'refused',
+      code: 'supplier.unknown',
+      cardStands: true,
+    })
+    expect(sent).toEqual([])
+    // A card that passed is checked again before the order goes, and kept when that refuses.
+    known = true
+    const card = await buyer.call('order', wanted)
+    known = false
+    const again = await buyer.call('confirm_booking', { pending: card.structured.pending })
+    expect(again.structured).toMatchObject({ status: 'refused', code: 'supplier.unknown' })
+    expect(again.structured.cardStands).toBe(true)
+    expect(sent).toEqual([])
+  })
+
   it('show a supplier its inbox, and quote only an order for an offer it published', async () => {
     const posted: { path: string; body: Record<string, unknown> }[] = []
     let inbox: unknown[] = []

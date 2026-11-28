@@ -236,17 +236,8 @@ export function askedRows(r: GpuBookingRequest | ServiceBookingRequest, zone: st
     { label: 'Starts', value: when(r.startAt, zone) },
     { label: 'Length', value: `At least ${length(r.duration)}` },
     { label: 'Region', value: r.region ?? 'Any' },
-    {
-      label: 'Price per GPU-hour',
-      value:
-        r.maxPricePerGpuHour === undefined
-          ? 'No limit'
-          : `At most ${formatUsd(r.maxPricePerGpuHour)}`,
-    },
-    {
-      label: 'Total price',
-      value: r.maxTotal === undefined ? 'No limit' : `At most ${formatUsd(r.maxTotal)}`,
-    },
+    { label: 'Price per GPU-hour', value: atMost(r.maxPricePerGpuHour) },
+    { label: 'Total price', value: atMost(r.maxTotal) },
   ]
 }
 
@@ -434,10 +425,13 @@ export function pendingBookings(clock: () => bigint) {
     },
     /**
      * Puts back a booking taken out for a Confirm that was refused before anything was signed, so
-     * the card still stands until it lapses.
+     * the card still stands until it lapses, and says whether it did. A card that lapsed while the
+     * Confirm ran stays gone.
      */
-    restore(p: PendingBooking): void {
-      if (p.expiresAt > clock()) held.set(p.id, p)
+    restore(p: PendingBooking): boolean {
+      if (p.expiresAt <= clock()) return false
+      held.set(p.id, p)
+      return true
     },
     /** The booking under an id, left in place, or null when it lapsed or was used. */
     get(id: string): PendingBooking | null {

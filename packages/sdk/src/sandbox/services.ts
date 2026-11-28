@@ -530,7 +530,7 @@ export async function sandboxServices(o: MailboxOptions = {}): Promise<SandboxSe
       expiry: builtAt + (wait < SERVICE_ORDER_SECONDS ? wait : SERVICE_ORDER_SECONDS),
     }
     // An order the mailbox would refuse is refused here, before it's kept or sent.
-    const problem = serviceOrderProblem(request, builtAt)
+    const problem = serviceOrderProblem(request, systemClock())
     if (problem) throw new RangeError(`The order can't be sent: ${problem}`)
     await keep((k) => ({ buying: [...k.buying, request] }))
     const order = await place(request).catch(async (error: unknown) => {
