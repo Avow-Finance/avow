@@ -31,6 +31,21 @@ vi.mock('../moderato.js', async (original) => ({
   }),
 }))
 
+// Counts the orders that reached the open-order guard. Each order says what it books just before
+// the guard, with no wait in between, so once two have said it both have reached the guard.
+const reached = vi.hoisted(() => ({ count: 0, both: () => {} }))
+vi.mock('./services.js', async (original) => {
+  const real = await original<typeof import('./services.js')>()
+  return {
+    ...real,
+    bookingSentence: (...a: Parameters<typeof real.bookingSentence>) => {
+      reached.count += 1
+      if (reached.count === 2) reached.both()
+      return real.bookingSentence(...a)
+    },
+  }
+})
+
 const { mcpAgent } = await import('./mcp.js')
 
 const BUYER = 'sandbox-buyer'
@@ -261,6 +276,74 @@ describe("the MCP server's tools for services", () => {
     expect(again.structured).toMatchObject({ status: 'expired', ended: null })
     expect(sent).toHaveLength(1)
     expect((await buyer.call('orders', {})).text).toMatch(/wasn't connected to sell/)
+  })
+
+  it('send one order for two asks at once for the same offer and quantity', async () => {
+    const sellerSide = mcpAgent(await folder(SELLER, true), { fetch: avow(() => null).fetch })
+    const { structured } = await sellerSide.call('publish_offer', asked)
+    const sent: Record<string, unknown>[] = []
+    reached.count = 0
+    const bothIn = new Promise<void>((done) => {
+      reached.both = done
+    })
+    const { fetch } = avow((path, body) => {
+      if (path === SANDBOX_PATHS.serviceOrders) {
+        if (!sent.some((s) => s.orderId === body.orderId)) sent.push(body)
+        return json(held(body, 'expired', { quote: null }))
+      }
+      const order = sent[0]
+      if (order && path === SANDBOX_PATHS.serviceOrder(String(order.orderId))) {
+        return json(held(order, 'expired', { quote: null }))
+      }
+      return null
+    })
+    // Avow answers an order only once both asks have reached the guard.
+    const heldBack = (async (input: string | URL | Request, init?: RequestInit) => {
+      if (new URL(String(input)).pathname === SANDBOX_PATHS.serviceOrders) await bothIn
+      return fetch(input, init)
+    }) as typeof globalThis.fetch
+    const buyer = mcpAgent(await folder(BUYER), { fetch: heldBack, pollEvery: 20 })
+    const both = Promise.all([
+      buyer.call('order', { offer: structured.offer, quantity: 2 }),
+      buyer.call('order', { offer: structured.offer, quantity: 2 }),
+    ])
+    const [a, b] = await both
+    expect(sent).toHaveLength(1)
+    expect(a.structured.order).toBe(b.structured.order)
+    expect([a.text, b.text].filter((t) => /You had sent this order already/.test(t))).toHaveLength(
+      1,
+    )
+  })
+
+  it('send a later order after a send that failed, for the same offer and quantity', async () => {
+    const sellerSide = mcpAgent(await folder(SELLER, true), { fetch: avow(() => null).fetch })
+    const { structured } = await sellerSide.call('publish_offer', asked)
+    const sent: Record<string, unknown>[] = []
+    let refuse = true
+    const { fetch } = avow((path, body) => {
+      if (path === SANDBOX_PATHS.serviceOrders) {
+        if (refuse) {
+          return json({ error: { reason: 'request.invalid', message: 'Not now' } }, 400)
+        }
+        if (!sent.some((s) => s.orderId === body.orderId)) sent.push(body)
+        return json(held(body, 'expired', { quote: null }))
+      }
+      const order = sent[0]
+      if (order && path === SANDBOX_PATHS.serviceOrder(String(order.orderId))) {
+        return json(held(order, 'expired', { quote: null }))
+      }
+      return null
+    })
+    const buyer = mcpAgent(await folder(BUYER), { fetch, pollEvery: 20 })
+    const failed = await buyer.call('order', { offer: structured.offer, quantity: 2 })
+    expect(failed.isError).toBe(true)
+    expect(sent).toEqual([])
+    // The failed send no longer holds the offer and quantity, so the next ask sends.
+    refuse = false
+    const later = await buyer.call('order', { offer: structured.offer, quantity: 2 })
+    expect(later.isError).toBe(false)
+    expect(sent).toHaveLength(1)
+    expect(later.text).not.toMatch(/You had sent this order already/)
   })
 
   it('show a supplier its inbox, and quote only an order for an offer it published', async () => {

@@ -48,7 +48,7 @@ The `avow-sandbox` package gives an agent the same abilities two ways, as tools 
 | `gpu` | No | The GPU model, `H100` when left out |
 | `count` | No | How many GPUs, `8` when left out |
 | `hours` | No | How many hours, `1` when left out |
-| `supplier` | No | The supplier's business ID, the agent's first supplier when left out |
+| `supplier` | When the agent has more than one supplier | The supplier's business ID. With one supplier it can be left out, and with several the tool refuses rather than choosing |
 
 `verify` takes `link`, the `#verify=` link the other agent shared or the token after it, and optionally `payee`, your payout address.
 
