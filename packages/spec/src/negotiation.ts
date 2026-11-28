@@ -277,6 +277,14 @@ function proposalLimit(rules: NegotiationRules): number {
   return Math.max(1, Math.min(proposalsMax, THREAD_PROPOSALS_MAX))
 }
 
+/**
+ * Whether a proposal or a counter-offer, from either side, may ask a unit price above the offer's
+ * own. It may not, since the listing is the most a buyer can be asked to pay for what it lists, so
+ * a seller asking more for a shorter lead time lists a version at that price. This is the one place
+ * the rule lives, and every check of a move reads it here.
+ */
+export const PRICE_MAY_EXCEED_LISTING = false
+
 /** Why a proposing move can't stand, or null. */
 function proposalProblem(
   base: ServiceOfferVersion,
@@ -303,9 +311,7 @@ function proposalProblem(
   if (termsMovedFrom(base, answered, next).some((term) => !rules.open.includes(term))) {
     return 'terms.not_negotiable'
   }
-  // A proposal never asks more than the offer's own price, so the listing is the most a buyer
-  // can be asked to pay for what it lists.
-  if (next.unitPrice > base.unitPrice) return 'terms.not_negotiable'
+  if (!PRICE_MAY_EXCEED_LISTING && next.unitPrice > base.unitPrice) return 'terms.not_negotiable'
   const band = rules.leadTime
   if (next.leadTime !== base.rules.leadTime) {
     if (!band || next.leadTime < band.min || next.leadTime > band.max) return 'terms.not_negotiable'

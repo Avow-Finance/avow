@@ -9,6 +9,7 @@ import {
   type NegotiationRules,
   type NegotiationThread,
   negotiationRules,
+  PRICE_MAY_EXCEED_LISTING,
   parseNegotiationThread,
   parseSignedMove,
   proposalTerms,
@@ -684,6 +685,8 @@ describe('an offer that opens terms to bargaining', () => {
   })
 
   it('never asks more than the offer’s own price, from either side', () => {
+    // The listing is the most a buyer can be asked for, held in one constant.
+    expect(PRICE_MAY_EXCEED_LISTING).toBe(false)
     const t = thread(bargaining)
     expect(t.problem(t.plain({ side: 'buyer', kind: 'propose', unitPrice: 51_000_000n }))).toBe(
       'terms.not_negotiable',
