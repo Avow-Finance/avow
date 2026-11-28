@@ -137,10 +137,11 @@ export function bookingTotal(terms: Terms | ChainedTerms): bigint {
 
 /**
  * Why terms don't carry out what the person asked, or null when they do. A GPU reservation has to
- * start when asked, last at least as long and at most `MAX_WINDOW_OVERRUN` longer, hold the count asked of an accepted model in the region
- * asked, and stay within the rate and the total. A service order has to take the quantity asked and
- * deliver in time, within the unit price and the total, and a job has to deliver in time within the
- * total. It reads only the request and the terms, so a quote and the booking agree.
+ * start when asked, last at least as long and at most `MAX_WINDOW_OVERRUN` longer, hold the count
+ * asked of an accepted model in the region asked, and stay within the rate and the total. A
+ * service order has to take the quantity asked and deliver in time, within the unit price and the
+ * total, and a job has to deliver in time within the total. It reads only the request and the
+ * terms, so a quote and the booking agree.
  */
 export function bookingRequestMismatch(
   r: BookingRequest,
