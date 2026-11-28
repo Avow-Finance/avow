@@ -205,10 +205,10 @@ export function bookingStart(terms: Terms | ChainedTerms): bigint {
  * The quotes that carry out a request, ranked by total price, then start, then supplier and offer,
  * at most `MAX_BOOKING_CHOICES` of them. One fit gives one. The agent shows them all and picks none.
  */
-export function rankBookingQuotes<T extends Terms | ChainedTerms>(
+export function rankBookingQuotes<Q extends BookingQuote>(
   r: BookingRequest,
-  quotes: readonly BookingQuote<T>[],
-): BookingQuote<T>[] {
+  quotes: readonly Q[],
+): Q[] {
   const fits = quotes.filter((q) => bookingRequestMismatch(r, q.terms) === null)
   const order = (a: bigint, b: bigint) => (a < b ? -1 : a > b ? 1 : 0)
   return fits
