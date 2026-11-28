@@ -144,6 +144,34 @@ type RequestTool = (typeof REQUEST_TOOLS)[number]
 const EVENT_TOOLS = ['commitment_events'] as const
 type EventTool = (typeof EVENT_TOOLS)[number]
 
+/**
+ * What a plain GPU booking asks for, as `check` and `book` read it from a call. A value of the
+ * wrong type is refused, never replaced with a default, and a call that names no supplier is
+ * refused when the agent has more than one to choose from. Left out, the GPU is an H100, the
+ * count 8 and the length an hour, as the tools say.
+ */
+export function readGpuBooking(
+  args: Record<string, unknown>,
+  suppliers: readonly { id: string }[],
+): { gpu: string; count: number; hours: number; supplier: string } {
+  const { gpu = 'H100', count = 8, hours = 1, supplier } = args
+  if (typeof gpu !== 'string') throw new RangeError('gpu has to be a GPU model, such as H100')
+  if (typeof count !== 'number') throw new RangeError('count has to be a number of GPUs, such as 8')
+  if (typeof hours !== 'number')
+    throw new RangeError('hours has to be a number of hours, such as 1')
+  if (supplier !== undefined && typeof supplier !== 'string') {
+    throw new RangeError("supplier has to be a supplier's business id")
+  }
+  const only = suppliers.length === 1 ? suppliers[0]?.id : undefined
+  const named = supplier ?? only
+  if (named === undefined) {
+    throw new RangeError(
+      `Your agent can book with ${suppliers.map((s) => s.id).join(', ') || 'no supplier'}, so name the supplier your person wants. Nothing was booked.`,
+    )
+  }
+  return { gpu, count, hours, supplier: named }
+}
+
 /** The tools, kept to what shows the authority model and nothing more. */
 export const MCP_TOOLS = [
   {
@@ -232,7 +260,8 @@ export const MCP_TOOLS = [
         hours: { type: 'number', description: 'How many hours, 1 when left out' },
         supplier: {
           type: 'string',
-          description: "The supplier's business id, the agent's first supplier when left out",
+          description:
+            "The supplier's business id. It can be left out when your agent has one supplier",
         },
         offer: {
           type: 'object',
@@ -264,7 +293,8 @@ export const MCP_TOOLS = [
         hours: { type: 'number', description: 'How many hours, 1 when left out' },
         supplier: {
           type: 'string',
-          description: "The supplier's business id, the agent's first supplier when left out",
+          description:
+            "The supplier's business id. It can be left out when your agent has one supplier",
         },
       },
       required: ['reserve'],
@@ -913,11 +943,7 @@ export function mcpAgent(
       throw new RangeError('The check needs a reserve in dollars, or an offer to order from')
     }
     const agent = await open('check')
-    const gpu = typeof args.gpu === 'string' ? args.gpu : 'H100'
-    const count = typeof args.count === 'number' ? args.count : 8
-    const hours = typeof args.hours === 'number' ? args.hours : 1
-    const supplier =
-      typeof args.supplier === 'string' ? args.supplier : (agent.suppliers[0]?.id ?? '')
+    const { gpu, count, hours, supplier } = readGpuBooking(args, agent.suppliers)
     const answer = await agent.check({ supplier, resource: { gpu, count, hours }, reserve })
     const dollars = (micros: bigint | null) => (micros === null ? null : Number(micros) / 1_000_000)
     const amounts = {
@@ -970,11 +996,7 @@ export function mcpAgent(
     const reserve = args.reserve
     if (typeof reserve !== 'number') throw new RangeError('The booking needs a reserve in dollars')
     const agent = await open('book')
-    const gpu = typeof args.gpu === 'string' ? args.gpu : 'H100'
-    const count = typeof args.count === 'number' ? args.count : 8
-    const hours = typeof args.hours === 'number' ? args.hours : 1
-    const supplier =
-      typeof args.supplier === 'string' ? args.supplier : (agent.suppliers[0]?.id ?? '')
+    const { gpu, count, hours, supplier } = readGpuBooking(args, agent.suppliers)
     try {
       const c = await agent.book({ supplier, resource: { gpu, count, hours }, reserve })
       const checks = await c.verify()
@@ -1418,6 +1440,12 @@ export function mcpAgent(
     { ended: ServiceBuyOutcome | null; failed: { error: unknown } | null }
   >()
 
+  /**
+   * The orders being sent now, by offer version and quantity, each with the id it got and whether
+   * it was one already open, so a second ask while the first is on its way joins it.
+   */
+  const sending = new Map<string, Promise<{ orderId: string; carried: boolean }>>()
+
   function seeThrough(mine: SandboxServices, orderId: string) {
     const run: NonNullable<ReturnType<typeof buying.get>> = { ended: null, failed: null }
     buying.set(orderId, run)
@@ -1479,10 +1507,24 @@ export function mcpAgent(
       if (typeof quantity !== 'number') throw new RangeError('The quantity is a number of units')
       said.push(bookingSentence(offer, quantity))
       // An order for the same offer and quantity that's still open is carried on, so asking twice
-      // while it's open sends one order. Once it has ended, asking again is a new order.
-      const left = await unfinishedFor(mine, offer, quantity)
-      orderId = left ?? (await mine.order({ offer, quantity })).orderId
-      if (left) said.push('You had sent this order already, so it carries on from where it stood.')
+      // while it's open sends one order. Once it has ended, asking again is a new order. Two asks
+      // at once share one look and one send, since both would find nothing open and send.
+      const key = `${offerVersionId(offer)}:${quantity}`
+      const joined = sending.get(key)
+      const sent =
+        joined ??
+        (async () => {
+          const left = await unfinishedFor(mine, offer, quantity)
+          return left
+            ? { orderId: left, carried: true }
+            : { orderId: (await mine.order({ offer, quantity })).orderId, carried: false }
+        })().finally(() => sending.delete(key))
+      if (!joined) sending.set(key, sent)
+      const got = await sent
+      orderId = got.orderId
+      if (got.carried || joined) {
+        said.push('You had sent this order already, so it carries on from where it stood.')
+      }
     }
     const known = (await mine.unfinished()).some((r) => r.orderId === orderId)
     const run = buying.get(orderId) ?? (known ? seeThrough(mine, orderId) : null)

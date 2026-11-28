@@ -263,6 +263,45 @@ describe("the MCP server's tools for services", () => {
     expect((await buyer.call('orders', {})).text).toMatch(/wasn't connected to sell/)
   })
 
+  it('send one order for two asks at once for the same offer and quantity', async () => {
+    const sellerSide = mcpAgent(await folder(SELLER, true), { fetch: avow(() => null).fetch })
+    const { structured } = await sellerSide.call('publish_offer', asked)
+    const sent: Record<string, unknown>[] = []
+    let answered: () => void = () => {}
+    const slow = new Promise<void>((done) => {
+      answered = done
+    })
+    const { fetch } = avow((path, body) => {
+      if (path === SANDBOX_PATHS.serviceOrders) {
+        if (!sent.some((s) => s.orderId === body.orderId)) sent.push(body)
+        return json(held(body, 'expired', { quote: null }))
+      }
+      const order = sent[0]
+      if (order && path === SANDBOX_PATHS.serviceOrder(String(order.orderId))) {
+        return json(held(order, 'expired', { quote: null }))
+      }
+      return null
+    })
+    // Avow answers the first order only once both asks are in.
+    const heldBack = (async (input: string | URL | Request, init?: RequestInit) => {
+      if (new URL(String(input)).pathname === SANDBOX_PATHS.serviceOrders) await slow
+      return fetch(input, init)
+    }) as typeof globalThis.fetch
+    const buyer = mcpAgent(await folder(BUYER), { fetch: heldBack, pollEvery: 20 })
+    const both = Promise.all([
+      buyer.call('order', { offer: structured.offer, quantity: 2 }),
+      buyer.call('order', { offer: structured.offer, quantity: 2 }),
+    ])
+    await new Promise((done) => setTimeout(done, 50))
+    answered()
+    const [a, b] = await both
+    expect(sent).toHaveLength(1)
+    expect(a.structured.order).toBe(b.structured.order)
+    expect([a.text, b.text].filter((t) => /You had sent this order already/.test(t))).toHaveLength(
+      1,
+    )
+  })
+
   it('show a supplier its inbox, and quote only an order for an offer it published', async () => {
     const posted: { path: string; body: Record<string, unknown> }[] = []
     let inbox: unknown[] = []
