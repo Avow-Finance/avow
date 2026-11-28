@@ -382,6 +382,8 @@ export const REASON_CODES = {
   'booking.over_unit_price':
     "The quote's rate per GPU-hour or price per unit is above what the person said they'd pay",
   'booking.over_total': "The quote's whole price is above what the person said they'd pay",
+  'booking.terms_changed':
+    'The terms the offer builds now differ from the ones the card showed, so the person needs a new card',
 } as const
 
 export type ReasonCode = keyof typeof REASON_CODES

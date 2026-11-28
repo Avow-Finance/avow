@@ -67,6 +67,7 @@ export const BOOKING_REASONS = [
   'booking.delivery_late',
   'booking.over_unit_price',
   'booking.over_total',
+  'booking.terms_changed',
 ] as const satisfies readonly ReasonCode[]
 export type BookingReason = (typeof BOOKING_REASONS)[number]
 

@@ -4966,7 +4966,8 @@
                   "booking.quantity_mismatch",
                   "booking.delivery_late",
                   "booking.over_unit_price",
-                  "booking.over_total"
+                  "booking.over_total",
+                  "booking.terms_changed"
                 ]
               }
             },
@@ -5264,7 +5265,8 @@
                   "booking.quantity_mismatch",
                   "booking.delivery_late",
                   "booking.over_unit_price",
-                  "booking.over_total"
+                  "booking.over_total",
+                  "booking.terms_changed"
                 ]
               }
             },
@@ -5631,7 +5633,8 @@
                   "booking.quantity_mismatch",
                   "booking.delivery_late",
                   "booking.over_unit_price",
-                  "booking.over_total"
+                  "booking.over_total",
+                  "booking.terms_changed"
                 ]
               }
             },
@@ -6924,7 +6927,8 @@
                           "booking.quantity_mismatch",
                           "booking.delivery_late",
                           "booking.over_unit_price",
-                          "booking.over_total"
+                          "booking.over_total",
+                          "booking.terms_changed"
                         ]
                       }
                     },
@@ -7432,7 +7436,8 @@
                           "booking.quantity_mismatch",
                           "booking.delivery_late",
                           "booking.over_unit_price",
-                          "booking.over_total"
+                          "booking.over_total",
+                          "booking.terms_changed"
                         ]
                       }
                     },
@@ -7934,7 +7939,8 @@
                           "booking.quantity_mismatch",
                           "booking.delivery_late",
                           "booking.over_unit_price",
-                          "booking.over_total"
+                          "booking.over_total",
+                          "booking.terms_changed"
                         ]
                       }
                     },
@@ -8432,7 +8438,8 @@
                           "booking.quantity_mismatch",
                           "booking.delivery_late",
                           "booking.over_unit_price",
-                          "booking.over_total"
+                          "booking.over_total",
+                          "booking.terms_changed"
                         ]
                       }
                     },
@@ -8925,7 +8932,8 @@
                           "booking.quantity_mismatch",
                           "booking.delivery_late",
                           "booking.over_unit_price",
-                          "booking.over_total"
+                          "booking.over_total",
+                          "booking.terms_changed"
                         ]
                       }
                     },
@@ -9591,7 +9599,8 @@
                           "booking.quantity_mismatch",
                           "booking.delivery_late",
                           "booking.over_unit_price",
-                          "booking.over_total"
+                          "booking.over_total",
+                          "booking.terms_changed"
                         ]
                       }
                     },
@@ -10421,7 +10430,8 @@
                   "booking.quantity_mismatch",
                   "booking.delivery_late",
                   "booking.over_unit_price",
-                  "booking.over_total"
+                  "booking.over_total",
+                  "booking.terms_changed"
                 ]
               },
               "message": {
