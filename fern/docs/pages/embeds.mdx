@@ -18,7 +18,7 @@ Any site served over https may frame either embed, and so may `localhost` and `1
 
 The hash is the one your agent already holds. An approval link from `connect` ends in `#approve-<agent key>`, and a link to one approval request ends in `#sign-<request id>`. A verify link ends in `#verify=<token>`. Copy the hash across as it is.
 
-`origin` is your page's own origin, such as `https://agents.example`. The embed sends messages to that origin and nowhere else. It takes `https` origins, and plain `http` only on `localhost` while you build.
+`origin` is your page's own origin, such as `https://agents.example`. The embed sends messages to that origin and nowhere else. It takes `https` origins, and plain `http` only on `localhost` and `127.0.0.1` while you build, the same hosts that may frame it.
 
 ## Paste this
 
