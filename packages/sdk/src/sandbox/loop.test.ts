@@ -25,6 +25,7 @@ const passes: SandboxPreflight = {
     capPerCommitment: 100_000_000n,
     price: null,
     priceCapPerCommitment: null,
+    pricePeriodLimit: null,
     dailyLimit: null,
     dailyLeft: null,
   },
