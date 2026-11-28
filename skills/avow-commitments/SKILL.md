@@ -28,11 +28,31 @@ Your key stays in `.avow` on the machine that made it. Never print it, return it
 - `authority` says what you can commit right now: how much you can hold in bookings at once, what your key can still move today, and which suppliers you may book.
 - `check` says whether a booking would pass, without booking or moving money. When it wouldn't, it names the reason code and the layer that would refuse. Give it an offer and a quantity to check an order for a service the same way.
 - `book` makes the commitment and reserves the money in your business's lock. It answers with a link anyone can open to check it.
+- `confirm_booking` books the one quote your person confirmed on the card `book` gave. Call it only after they said yes to that option.
 - `commitments` lists what you've made, each with its state on the lock and its link.
 - `commitment_events` reads what your business's lock logged for one of those commitments, from the chain's final blocks: the reserve, the acceptance, each charge and the release. It reads the lock and never Avow. An event is a notice that grants nothing and proves nothing on its own, so check the commitment with `verify` before you act on one. When it says the read stopped short, call it again from the block it names for later ones.
 - `top_up` asks the sandbox faucet for more test dollars when your business runs low. They go to the business's account, never its lock, so your limits stay the same. A business gets one a day.
 
 Send the link to the business on the other side, so it can check the reserve itself.
+
+## Booking what your person asked for in words
+
+When your person says what they want, such as "4 H100-class GPUs, 80GB, under $3 an hour or $500 total, tomorrow at 6pm JST, us-east", turn it into constraints and let them confirm before anything is booked. Never book from words with a reserve you chose yourself.
+
+Start with compute.
+
+1. Work out the exact start. Turn "tomorrow at 6pm JST" into a time with its offset, such as `2026-11-30T18:00:00+09:00`, from today's date in their zone. Say it back to them in their zone and in UTC, such as "Monday 30 November, 6pm in Tokyo, which is 9am UTC". When they named no zone, ask for it.
+2. List every model they accept. GPU reservation terms state no memory, so "80GB" or "H100-class" becomes the models that carry it, such as H100 and H200, and the card says memory isn't stated in the terms. When you aren't sure a model qualifies, leave it out and say so.
+3. Carry over the count, the length in hours, the region, the most per GPU-hour and the most in total. A limit they didn't give stays out.
+4. Call `book` with those constraints and no reserve. It books nothing. It answers with the request as you understood it and up to three quotes that fit, best first, which a client that draws cards shows with a Confirm button on each.
+5. When several fit, show them all with what differs and ask which one. Never pick one for your person. When one fits, show that one.
+6. Book only once they confirm, with `confirm_booking`, the pending id and the option they chose. When they change anything, call `book` again for a new card. A card stands five minutes at most and books once.
+
+Your agent asks before booking, but this is not a signature and Avow does not check it, so the confirmation rests on you. Say so when your person asks who checks it. When their mandate hands a booking to their administrator, the card says so and the administrator decides with their passkey.
+
+When nothing fits, the answer says what most quotes missed by. Tell your person and ask what to loosen, and never loosen a constraint yourself.
+
+Services and jobs come next. For a service, carry over the quantity, the latest delivery, the most per unit and the most in total, and for a job the latest delivery and the most in total. Find the offer, then show your person the delivery date, the quantity, the price and both charges before you order. `check` with the offer shows them. Order only once your person says yes.
 
 When Avow, the lock or the keychain refuses, tell your person the reason code and what the answer says would change it. Never work around a limit, split a booking to fit under one, or retry until something passes. A limit changes only when your person approves a new one.
 

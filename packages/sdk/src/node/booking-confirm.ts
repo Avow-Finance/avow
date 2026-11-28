@@ -1,0 +1,376 @@
+import { randomBytes } from 'node:crypto'
+import {
+  bookingTotal,
+  CHAT_CONFIRMATION_ENFORCEMENT,
+  describeReason,
+  formatUsd,
+  GPU_RESERVATION,
+  type GpuBookingRequest,
+  type GpuReservationTerms,
+  JOB,
+  PENDING_BOOKING_TTL,
+  refusalSentence,
+  SERVICE,
+  type Terms,
+} from '@avow-finance/spec'
+import type { CheckedGpuQuote } from '../sandbox/agent.js'
+import { micros } from '../sandbox/terms.js'
+
+/**
+ * A booking made from what a person typed, held for the person's Confirm. The agent turns words
+ * such as "4 H100s under $3 an hour, tomorrow at 6pm JST" into constraints, `book` finds the
+ * quotes that carry them out and holds them here under a short-lived id, and `confirm_booking`
+ * books exactly the quote the person chose. Nothing here signs anything. A tap in a chat reaches
+ * this server as a tool call any caller could make, so the agent's SDK is the only layer that
+ * waits for it, and every card says so.
+ */
+
+/** The inputs that make a booking one the person has to confirm, beside the plain path's. */
+export const CONSTRAINT_INPUTS = [
+  'startAt',
+  'gpus',
+  'region',
+  'maxPricePerGpuHour',
+  'maxTotal',
+] as const
+
+/** Whether a call names any constraint, which takes it down the confirmation path. */
+export const namesConstraints = (args: Record<string, unknown>): boolean =>
+  CONSTRAINT_INPUTS.some((k) => args[k] !== undefined)
+
+/** An exact time with its offset, such as 2026-11-30T18:00:00+09:00 or ...Z. */
+const EXACT_TIME = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(:\d{2})?(\.\d+)?(Z|[+-]\d{2}:\d{2})$/
+
+/** A GPU request read from a tool call, and the person's time zone for saying it back. */
+export interface ReadRequest {
+  request: GpuBookingRequest
+  /** An IANA zone such as Asia/Tokyo, or UTC when the call named none. */
+  zone: string
+}
+
+/**
+ * Reads a tool call's constraints into a GPU booking request, refusing anything it can't hold
+ * terms to. `startAt` has to be an exact time with its offset, since "tomorrow at 6pm" means
+ * nothing without the person's zone, and the agent works that out before it calls.
+ */
+export function readGpuRequest(args: Record<string, unknown>, now: bigint): ReadRequest {
+  if (args.reserve !== undefined) {
+    throw new RangeError(
+      'Give a reserve for a plain booking, or constraints such as startAt and maxTotal for one your person confirms, not both. A booking with constraints takes the reserve its offer sets.',
+    )
+  }
+  const start = args.startAt
+  if (typeof start !== 'string' || !EXACT_TIME.test(start)) {
+    throw new RangeError(
+      'startAt has to be an exact time with its offset, such as 2026-11-30T18:00:00+09:00 for 6pm in Tokyo',
+    )
+  }
+  const startAt = BigInt(Math.floor(Date.parse(start) / 1000))
+  if (startAt <= now) throw new RangeError(`startAt ${start} has already passed`)
+  const zone = args.timeZone === undefined ? 'UTC' : args.timeZone
+  if (typeof zone !== 'string' || !isZone(zone)) {
+    throw new RangeError('timeZone has to be an IANA time zone, such as Asia/Tokyo')
+  }
+  const hours = args.hours === undefined ? 1 : args.hours
+  const seconds = typeof hours === 'number' ? Math.round(hours * 3600) : Number.NaN
+  if (!Number.isFinite(seconds) || seconds < 60 || seconds > 7 * 24 * 3600) {
+    throw new RangeError('hours has to be from a minute to a week, such as 3')
+  }
+  const count = args.count === undefined ? 8 : args.count
+  if (typeof count !== 'number' || !Number.isInteger(count) || count < 1 || count > 1024) {
+    throw new RangeError('count has to be a whole number of GPUs from 1 to 1024')
+  }
+  const gpus = gpuList(args)
+  const region = args.region
+  if (region !== undefined && (typeof region !== 'string' || region.trim() === '')) {
+    throw new RangeError('region has to name a region, such as us-east')
+  }
+  const dollars = (key: 'maxPricePerGpuHour' | 'maxTotal') => {
+    const v = args[key]
+    if (v === undefined) return undefined
+    if (typeof v !== 'number') throw new RangeError(`${key} has to be dollars, such as 3`)
+    return micros(v, key)
+  }
+  const request: GpuBookingRequest = {
+    template: GPU_RESERVATION,
+    startAt,
+    duration: BigInt(seconds),
+    count,
+    gpus,
+    ...(region === undefined ? {} : { region: region as string }),
+  }
+  const perHour = dollars('maxPricePerGpuHour')
+  const total = dollars('maxTotal')
+  if (perHour !== undefined) request.maxPricePerGpuHour = perHour
+  if (total !== undefined) request.maxTotal = total
+  return { request, zone }
+}
+
+function gpuList(args: Record<string, unknown>): GpuBookingRequest['gpus'] {
+  const given = args.gpus ?? (args.gpu === undefined ? ['H100'] : [args.gpu])
+  if (
+    !Array.isArray(given) ||
+    given.length === 0 ||
+    given.length > 16 ||
+    !given.every((g) => typeof g === 'string' && /^[A-Za-z0-9-]{1,32}$/.test(g))
+  ) {
+    throw new RangeError('gpus has to list one to 16 GPU models, such as ["H100", "H200"]')
+  }
+  return given as unknown as GpuBookingRequest['gpus']
+}
+
+function isZone(zone: string): boolean {
+  try {
+    new Intl.DateTimeFormat('en-US', { timeZone: zone })
+    return true
+  } catch {
+    return false
+  }
+}
+
+/** A moment in the person's zone and in UTC, as the card and the text say it back. */
+export function bothZones(unix: bigint, zone: string): { local: string; utc: string } {
+  const at = new Date(Number(unix) * 1000)
+  const say = (timeZone: string) =>
+    new Intl.DateTimeFormat('en-US', {
+      timeZone,
+      weekday: 'short',
+      month: 'short',
+      day: 'numeric',
+      hour: 'numeric',
+      minute: '2-digit',
+      timeZoneName: 'short',
+    }).format(at)
+  return { local: `${say(zone)} (${zone})`, utc: say('UTC') }
+}
+
+const length = (seconds: bigint) => {
+  const minutes = Number(seconds / 60n)
+  const h = Math.floor(minutes / 60)
+  const m = minutes % 60
+  return [h ? `${h} hour${h === 1 ? '' : 's'}` : '', m ? `${m} minute${m === 1 ? '' : 's'}` : '']
+    .filter(Boolean)
+    .join(' ')
+}
+
+export interface CardRow {
+  label: string
+  value: string
+}
+
+const when = (unix: bigint, zone: string) => {
+  const t = bothZones(unix, zone)
+  return zone === 'UTC' ? t.utc : `${t.local}, ${t.utc}`
+}
+
+/** What the person asked for, as the agent understood it, row by row. */
+export function askedRows(r: GpuBookingRequest, zone: string): CardRow[] {
+  return [
+    { label: 'GPU models accepted', value: r.gpus.join(', ') },
+    { label: 'Count', value: String(r.count) },
+    { label: 'Memory', value: 'Not stated in the terms, so it rests on the models accepted' },
+    { label: 'Starts', value: when(r.startAt, zone) },
+    { label: 'Length', value: `At least ${length(r.duration)}` },
+    { label: 'Region', value: r.region ?? 'Any' },
+    {
+      label: 'Price per GPU-hour',
+      value:
+        r.maxPricePerGpuHour === undefined
+          ? 'No limit'
+          : `At most ${formatUsd(r.maxPricePerGpuHour)}`,
+    },
+    {
+      label: 'Total price',
+      value: r.maxTotal === undefined ? 'No limit' : `At most ${formatUsd(r.maxTotal)}`,
+    },
+  ]
+}
+
+/**
+ * The rows a card shows for one quote's terms, under any template, in the person's zone. Every row
+ * comes from the terms the agent would sign, so the card shows what would be booked.
+ */
+export function termsRows(
+  t: Terms,
+  zone: string,
+  extra: { supplier: string; firm?: boolean },
+): CardRow[] {
+  const charges = t.remedies.charges
+  const charge = (kind: string) => charges.find((c) => c.kind === kind)
+  const late = charge('lateCancellation')
+  const noShow = charge('noShow')
+  const freeUntil = t.remedies.freeCancelBy
+  const cancellation = [
+    extra.firm ? 'No free cancellation' : `Free until ${when(freeUntil, zone)}`,
+    late ? `then ${formatUsd(late.amount)} to cancel` : '',
+    noShow ? `${formatUsd(noShow.amount)} if not used` : '',
+  ]
+    .filter(Boolean)
+    .join(', ')
+  const common = [
+    { label: 'Total price', value: formatUsd(bookingTotal(t)) },
+    { label: 'Reserve', value: `${formatUsd(t.backing.amount)}, held in your business's lock` },
+    { label: 'Supplier', value: extra.supplier },
+    { label: 'Cancellation', value: cancellation },
+  ]
+  switch (t.template) {
+    case GPU_RESERVATION: {
+      const g = t as GpuReservationTerms
+      const { resource, windowStart, windowDuration } = g.subject
+      return [
+        { label: 'GPU', value: resource.gpu },
+        { label: 'Count', value: String(resource.count) },
+        { label: 'Memory', value: 'Not stated in the terms' },
+        { label: 'Starts', value: when(windowStart, zone) },
+        { label: 'Length', value: length(windowDuration) },
+        { label: 'Region', value: resource.region },
+        { label: 'Price per GPU-hour', value: formatUsd(g.consideration.amount) },
+        ...common,
+      ]
+    }
+    case SERVICE:
+      return [
+        { label: 'Item', value: `"${t.subject.item.name}"` },
+        { label: 'Quantity', value: String(t.subject.quantity) },
+        { label: 'Delivery by', value: when(t.subject.delivery.by, zone) },
+        { label: 'Price per unit', value: formatUsd(t.consideration.amount) },
+        ...common,
+      ]
+    case JOB:
+      return [
+        { label: 'Work', value: `"${t.subject.work.kind}"` },
+        { label: 'Starts', value: when(t.subject.startsAt, zone) },
+        { label: 'Delivery by', value: when(t.subject.deliverBy, zone) },
+        ...common,
+      ]
+  }
+}
+
+/** One option on a card, numbered from 1 as the person picks it. */
+export interface CardOption {
+  choice: number
+  supplier: string
+  offer: string
+  rows: (CardRow & { differs: boolean })[]
+  /** Whether the mandate check passes it now, and the reason when it doesn't. */
+  passes: boolean
+  refusal: { code: string; sentence: string } | null
+  /** Whether the mandate hands this one to the administrator's passkey. */
+  needsAdministrator: boolean
+}
+
+/** Marks the rows whose values differ between options, so the card shows what to choose on. */
+export function cardOptions(quotes: readonly CheckedGpuQuote[], zone: string): CardOption[] {
+  const rows = quotes.map((q) => termsRows(q.terms, zone, { supplier: q.supplier, firm: q.firm }))
+  return quotes.map((q, i) => {
+    const p = q.preflight
+    return {
+      choice: i + 1,
+      supplier: q.supplier,
+      offer: q.offer,
+      rows: (rows[i] as CardRow[]).map((row, r) => ({
+        ...row,
+        differs: rows.length > 1 && rows.some((other) => other[r]?.value !== row.value),
+      })),
+      passes: p.passes,
+      refusal: p.passes ? null : { code: p.code, sentence: refusalSentence(p) },
+      needsAdministrator: !p.passes && p.code === 'approval.human_required',
+    }
+  })
+}
+
+/** A booking waiting for the person's Confirm. */
+export interface PendingBooking {
+  id: string
+  request: GpuBookingRequest
+  zone: string
+  quotes: CheckedGpuQuote[]
+  /** When the Confirm stops standing, in unix seconds. */
+  expiresAt: bigint
+}
+
+/**
+ * The bookings waiting for a Confirm, each for at most `PENDING_BOOKING_TTL` and never past the
+ * first quote's listing. A Confirm takes one out, so each books at most once.
+ */
+export function pendingBookings(clock: () => bigint) {
+  const held = new Map<string, PendingBooking>()
+  const sweep = () => {
+    const now = clock()
+    for (const [id, p] of held) if (p.expiresAt <= now) held.delete(id)
+  }
+  return {
+    hold(p: Omit<PendingBooking, 'id' | 'expiresAt'>): PendingBooking {
+      sweep()
+      const now = clock()
+      const lapses = p.quotes.reduce(
+        (a, q) => (q.expiry < a ? q.expiry : a),
+        now + PENDING_BOOKING_TTL,
+      )
+      const pending = { ...p, id: `bk_${randomBytes(6).toString('hex')}`, expiresAt: lapses }
+      held.set(pending.id, pending)
+      return pending
+    },
+    /** The booking under an id, left in place, or null when it lapsed or was used. */
+    get(id: string): PendingBooking | null {
+      sweep()
+      return held.get(id) ?? null
+    },
+    /** The booking under an id, taken out so it books once, or null when it lapsed or was used. */
+    take(id: string): PendingBooking | null {
+      sweep()
+      const p = held.get(id) ?? null
+      held.delete(id)
+      return p
+    },
+  }
+}
+
+/** What a card carries, as the tool's structured answer gives it. */
+export function cardOf(p: PendingBooking) {
+  return {
+    status: 'needs_confirmation' as const,
+    pending: p.id,
+    expiresAt: Number(p.expiresAt),
+    expires: bothZones(p.expiresAt, p.zone),
+    enforcement: CHAT_CONFIRMATION_ENFORCEMENT,
+    enforcedBy: ['sdk'] as const,
+    asked: askedRows(p.request, p.zone),
+    options: cardOptions(p.quotes, p.zone),
+  }
+}
+
+/** What a card says in text, for a client that draws no card, and for the model to say back. */
+export function cardSentences(p: PendingBooking): string {
+  const card = cardOf(p)
+  const lines = [
+    `Nothing is booked yet. Show your person this and book only once they confirm. ${CHAT_CONFIRMATION_ENFORCEMENT}`,
+    `As understood: ${card.asked.map((r) => `${r.label}: ${r.value}`).join('; ')}.`,
+    ...card.options.map(
+      (o) =>
+        `Option ${o.choice}: ${o.rows.map((r) => `${r.label}: ${r.value}`).join('; ')}.${
+          o.passes ? '' : ` It wouldn't pass now: ${o.refusal?.sentence}`
+        }`,
+    ),
+    card.options.length > 1
+      ? `Ask your person which option they want. Never pick one for them. Then call confirm_booking with pending ${p.id} and their choice.`
+      : `Once your person confirms, call confirm_booking with pending ${p.id}.`,
+    `This stands until ${card.expires.local}, and after that it needs a new card.`,
+  ]
+  return lines.join(' ')
+}
+
+/** Why no quote fit, in a sentence. */
+export function noFitSentence(found: {
+  seen: number
+  missedBy: string | null
+  unlisted: string[]
+}): string {
+  const missed = found.missedBy
+    ? ` Most missed by this: ${describeReason(found.missedBy as Parameters<typeof describeReason>[0])}.`
+    : ''
+  const unlisted = found.unlisted.length
+    ? ` ${found.unlisted.join(', ')} listed nothing this agent could read.`
+    : ''
+  return `No offer carries out what your person asked for, so nothing was booked. The suppliers gave ${found.seen} quote${found.seen === 1 ? '' : 's'} for that window.${missed}${unlisted} Tell your person what was missed and ask what to loosen.`
+}

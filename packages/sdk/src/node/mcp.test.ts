@@ -3,6 +3,7 @@ import { chmodSync, existsSync, mkdtempSync, readFileSync, writeFileSync } from 
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { Script } from 'node:vm'
 import { Client } from '@modelcontextprotocol/sdk/client/index.js'
 import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js'
 import { afterEach, describe, expect, it } from 'vitest'
@@ -39,6 +40,7 @@ describe('avow-sandbox-mcp', () => {
       'authority',
       'check',
       'book',
+      'confirm_booking',
       'verify',
       'commitments',
       'commitment_events',
@@ -58,7 +60,11 @@ describe('avow-sandbox-mcp', () => {
     // An agent can ask without knowing its business.
     expect(tools.find((t) => t.name === 'verify')?.inputSchema.required).toEqual(['link'])
     expect(tools.find((t) => t.name === 'connect')?.inputSchema.required).toEqual([])
-    expect(tools.find((t) => t.name === 'book')?.inputSchema.required).toEqual(['reserve'])
+    // A booking takes a reserve, or the constraints a person confirms, so neither is required.
+    expect(tools.find((t) => t.name === 'book')?.inputSchema.required).toEqual([])
+    expect(tools.find((t) => t.name === 'confirm_booking')?.inputSchema.required).toEqual([
+      'pending',
+    ])
     // Every tool has a title and says how it acts. Booking, ordering and selling change
     // something beyond the agent's own request, publishing changes its own folder, and nothing
     // destroys. A supplier's offers stay in its folder, so the two tools for them reach nowhere.
@@ -75,6 +81,7 @@ describe('avow-sandbox-mcp', () => {
     expect(tools.filter((t) => !t.annotations?.readOnlyHint).map((t) => t.name)).toEqual([
       'connect',
       'book',
+      'confirm_booking',
       'top_up',
       'request_change',
       'request_seller_mandate',
@@ -97,12 +104,14 @@ describe('avow-sandbox-mcp', () => {
     ])
   }, 30_000)
 
-  it('offers the approval card with connect and the two asks for a change, for a client that renders MCP Apps, and only then', async () => {
+  it('offers the approval card with connect and the two asks for a change, and the booking card with book and confirm_booking, for a client that renders MCP Apps, and only then', async () => {
     const c = await connect(mkdtempSync(join(tmpdir(), 'avow-mcp-')))
     const { tools } = await c.listTools()
-    // Only the tools that ask name the card, so no other answer turns into one.
+    // Only the tools that ask or book name a card, so no other answer turns into one.
     expect(tools.filter((t) => t._meta?.ui).map((t) => [t.name, t._meta?.ui])).toEqual([
       ['connect', { resourceUri: 'ui://avow-sandbox/approval' }],
+      ['book', { resourceUri: 'ui://avow-sandbox/booking' }],
+      ['confirm_booking', { resourceUri: 'ui://avow-sandbox/booking' }],
       ['request_change', { resourceUri: 'ui://avow-sandbox/approval' }],
       ['request_seller_mandate', { resourceUri: 'ui://avow-sandbox/approval' }],
     ])
@@ -112,7 +121,27 @@ describe('avow-sandbox-mcp', () => {
         uri: 'ui://avow-sandbox/approval',
         mimeType: 'text/html;profile=mcp-app',
       }),
+      expect.objectContaining({
+        uri: 'ui://avow-sandbox/booking',
+        mimeType: 'text/html;profile=mcp-app',
+      }),
     ])
+    // Each card's script runs, since a card whose script doesn't parse draws nothing at all.
+    for (const { uri } of resources) {
+      const page = (await c.readResource({ uri })).contents[0] as { text: string }
+      const script = page.text.slice(
+        page.text.indexOf('<script>') + 8,
+        page.text.lastIndexOf('</script>'),
+      )
+      expect(() => new Script(script), uri).not.toThrow()
+      expect(page.text, uri).not.toMatch(/<script[^>]+src=|<link[^>]+href=|https?:\/\//)
+    }
+    const booking = (await c.readResource({ uri: 'ui://avow-sandbox/booking' })).contents[0] as {
+      text: string
+    }
+    // A Confirm books through confirm_booking, and the card carries the server's enforcement words.
+    expect(booking.text).toContain("name: 'confirm_booking'")
+    expect(booking.text).toContain('c.enforcement')
     const { contents } = await c.readResource({ uri: 'ui://avow-sandbox/approval' })
     const card = contents[0] as { mimeType: string; text: string; _meta: unknown }
     expect(card.mimeType).toBe('text/html;profile=mcp-app')

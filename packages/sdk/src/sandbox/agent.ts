@@ -7,10 +7,12 @@ import {
   approvalPartiesProblem,
   approvalTermsProblem,
   approvalTokenProblem,
+  bookingRequestMismatch,
   type CommitmentReference,
   checkEnvelope,
   checkMandate,
   dailyLimitOf,
+  type GpuBookingRequest,
   type GpuReservationTerms,
   isSessionId,
   lockTerms,
@@ -53,6 +55,7 @@ import { readOpenReserves } from '../lock.js'
 import { moderatoClient, moderatoUsdToken } from '../moderato.js'
 import { landedReverted, sendErrorIn, sendSponsored } from '../send.js'
 import { SupplierDeclined } from '../supplier.js'
+import { findGpuQuotes, type GpuQuote, type GpuQuotes } from './booking-quotes.js'
 import { loadSandboxDeployment, madeOn, trustedFactory } from './deployment.js'
 import type { SandboxClient } from './fees.js'
 import { heldMandates } from './mandates.js'
@@ -171,6 +174,12 @@ export interface SandboxBooking {
 export type SandboxPreflight =
   | { passes: true; amounts: RefusalAmounts }
   | { passes: false; code: ReasonCode; layer: RefusalLayer; amounts: RefusalAmounts }
+
+/** A GPU quote with what the mandate check makes of it now, for the card to show. */
+export type CheckedGpuQuote = GpuQuote & { preflight: SandboxPreflight }
+
+/** What quoting a GPU request found, each fitting quote checked against the mandate. */
+export type CheckedGpuQuotes = Omit<GpuQuotes, 'quotes'> & { quotes: CheckedGpuQuote[] }
 
 /** What a check can't know without sending the booking. */
 export const PREFLIGHT_UNCHECKED = ["Avow's relay budget", "the supplier's own answer"] as const
@@ -333,7 +342,21 @@ export interface SandboxAgent {
    * Books with one of the agent's suppliers on terms already written, such as an offer's, with the
    * reserve those terms set. It checks, refuses and funds as `book` does.
    */
-  bookTerms(booking: { supplier: string; terms: GpuReservationTerms }): Promise<SandboxCommitment>
+  bookTerms(booking: {
+    supplier: string
+    terms: GpuReservationTerms
+    /**
+     * What the person asked for. When it's given, terms that break any part of it are refused
+     * with its `booking.*` code before anything is signed.
+     */
+    request?: GpuBookingRequest
+  }): Promise<SandboxCommitment>
+  /**
+   * Asks each of the agent's suppliers for offers over the request's window and gives the quotes
+   * that carry it out, best first, at most three, each with what the mandate check makes of it
+   * now. It signs nothing, moves no money and picks no quote, so the person chooses on the card.
+   */
+  quoteGpu(request: GpuBookingRequest): Promise<CheckedGpuQuotes>
   /**
    * Asks the business's administrator to raise one of the agent's limits, to `to` dollars, from
    * what its current mandate holds. It only asks: the administrator decides with their passkey on
@@ -856,8 +879,29 @@ function booker(m: {
       return bookOn(b.supplier, terms, reserve)
     },
 
-    bookTerms(b: { supplier: string; terms: GpuReservationTerms }): Promise<SandboxCommitment> {
-      return bookOn(b.supplier, b.terms, b.terms.backing.amount)
+    bookTerms(b): Promise<SandboxCommitment> {
+      return bookOn(b.supplier, b.terms, b.terms.backing.amount, b.request)
+    },
+
+    async quoteGpu(request: GpuBookingRequest): Promise<CheckedGpuQuotes> {
+      const h = await current()
+      const found = await findGpuQuotes({
+        request,
+        suppliers: m.suppliers.filter((s) => h.mandate.message.suppliers.includes(s.id)),
+        deployment,
+        send,
+        now: systemClock(),
+      })
+      const quotes = await Promise.all(
+        found.quotes.map(async (q): Promise<CheckedGpuQuote> => {
+          const { refused, amounts } = await limits(h, gpuAsk(h, q.supplier, q.terms))
+          return {
+            ...q,
+            preflight: refused ? { passes: false, ...refused, amounts } : { passes: true, amounts },
+          }
+        }),
+      )
+      return { ...found, quotes }
     },
   }
 
@@ -877,6 +921,7 @@ function booker(m: {
     supplierId: string,
     terms: GpuReservationTerms,
     reserve: bigint,
+    request?: GpuBookingRequest,
   ): Promise<SandboxCommitment> {
     {
       // One mandate for the whole booking, so a refusal reports the limits it ran under.
@@ -884,6 +929,11 @@ function booker(m: {
       const { mandate, hash: mandateHash } = h
       const before = await limits(h, gpuAsk(h, supplierId, terms))
       const leftBefore = before.amounts.left
+      // Terms that break what the person asked for are refused before anything is signed.
+      const mismatch = request ? bookingRequestMismatch(request, terms) : null
+      if (mismatch) {
+        throw await refusal(h, { code: mismatch, layer: 'sdk', needed: reserve, leftBefore }, {})
+      }
       // The lock caps each mandate hash on its own, so the agent checks the total itself before
       // it signs anything, whatever cap Avow's approval carries.
       if (before.refused)
