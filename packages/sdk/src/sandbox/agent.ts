@@ -8,6 +8,7 @@ import {
   approvalTermsProblem,
   approvalTokenProblem,
   bookingRequestMismatch,
+  COMPUTE_CATEGORY,
   type CommitmentReference,
   checkEnvelope,
   checkMandate,
@@ -760,7 +761,7 @@ function booker(m: {
    */
   const gpuAsk = (h: Held, supplierId: string, terms: GpuReservationTerms) => ({
     supplier: supplierId,
-    category: 'compute',
+    category: COMPUTE_CATEGORY,
     terms,
     unreachable:
       !m.suppliers.some((s) => s.id === supplierId) ||
@@ -1023,7 +1024,7 @@ function booker(m: {
       })
       let booked: Awaited<ReturnType<typeof agent.book>>
       try {
-        booked = await agent.book({ supplier: connection, terms, category: 'compute' })
+        booked = await agent.book({ supplier: connection, terms, category: COMPUTE_CATEGORY })
       } catch (error) {
         if (error instanceof SupplierDeclined) {
           throw await refusal(
