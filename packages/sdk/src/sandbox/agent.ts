@@ -7,10 +7,12 @@ import {
   approvalPartiesProblem,
   approvalTermsProblem,
   approvalTokenProblem,
+  bookingRequestMismatch,
   type CommitmentReference,
   checkEnvelope,
   checkMandate,
   dailyLimitOf,
+  type GpuBookingRequest,
   type GpuReservationTerms,
   isSessionId,
   lockTerms,
@@ -23,6 +25,7 @@ import {
   type RefusalAmounts,
   type RefusalLayer,
   type RequestKey,
+  rankBookingQuotes,
   refusalSentence,
   type SandboxDeployment,
   type SandboxTool,
@@ -53,6 +56,7 @@ import { readOpenReserves } from '../lock.js'
 import { moderatoClient, moderatoUsdToken } from '../moderato.js'
 import { landedReverted, sendErrorIn, sendSponsored } from '../send.js'
 import { SupplierDeclined } from '../supplier.js'
+import { findGpuQuotes, type GpuQuote, type GpuQuotes } from './booking-quotes.js'
 import { loadSandboxDeployment, madeOn, trustedFactory } from './deployment.js'
 import type { SandboxClient } from './fees.js'
 import { heldMandates } from './mandates.js'
@@ -172,6 +176,34 @@ export type SandboxPreflight =
   | { passes: true; amounts: RefusalAmounts }
   | { passes: false; code: ReasonCode; layer: RefusalLayer; amounts: RefusalAmounts }
 
+/** The refusal most of the quotes got, with its amounts, or null when none was refused. */
+function mostCommonRefusal(quotes: readonly CheckedGpuQuote[]): CheckedGpuQuotes['refusedBy'] {
+  const counts = new Map<ReasonCode, number>()
+  let best: Extract<SandboxPreflight, { passes: false }> | null = null
+  for (const { preflight: p } of quotes) {
+    if (p.passes) continue
+    const n = (counts.get(p.code) ?? 0) + 1
+    counts.set(p.code, n)
+    if (best === null || n > (counts.get(best.code) ?? 0)) best = p
+  }
+  return best && { code: best.code, layer: best.layer, amounts: best.amounts }
+}
+
+/** A GPU quote with what the mandate check makes of it now, for the card to show. */
+export type CheckedGpuQuote = GpuQuote & { preflight: SandboxPreflight }
+
+/**
+ * What quoting a GPU request found. `quotes` holds the best of those that fit and that the mandate
+ * check passes now, at most three. When some fit and the mandate refuses them all, `refusedBy` is
+ * the reason most of them got.
+ */
+export type CheckedGpuQuotes = Omit<GpuQuotes, 'fits'> & {
+  quotes: CheckedGpuQuote[]
+  /** How many quotes fit the request. */
+  fitting: number
+  refusedBy: { code: ReasonCode; layer: RefusalLayer; amounts: RefusalAmounts } | null
+}
+
 /** What a check can't know without sending the booking. */
 export const PREFLIGHT_UNCHECKED = ["Avow's relay budget", "the supplier's own answer"] as const
 
@@ -185,13 +217,15 @@ export const PREFLIGHT_UNCHECKED = ["Avow's relay budget", "the supplier's own a
  * carries it for the agent to weigh itself.
  */
 export type ServicePreflight =
-  | { passes: true; price: bigint; amounts: RefusalAmounts }
+  | { passes: true; price: bigint; amounts: RefusalAmounts; terms: ServiceTerms }
   | {
       passes: false
       code: ReasonCode
       layer: RefusalLayer
       price: bigint | null
       amounts: RefusalAmounts | null
+      /** The terms the check read, or null when the offer can't be priced in that quantity. */
+      terms: ServiceTerms | null
     }
 
 /**
@@ -257,6 +291,40 @@ export interface SandboxCommitmentRecord {
   releaseDate: bigint | null
 }
 
+/**
+ * A booking whose reserve went out but which the agent couldn't see through. `landed` is `unknown`
+ * when the funding transaction was sent and the chain didn't show whether it landed, and `yes` when
+ * it landed and the agent's folder couldn't save the commitment. Either way the business's lock may
+ * hold the reserve, which it gives back by the release date when nothing is charged.
+ */
+export class UnsettledCommitment extends Error {
+  readonly reference: CommitmentReference
+  readonly link: string
+  /** The reserve, in micros. */
+  readonly amount: bigint
+  readonly releaseDate: bigint
+  readonly landed: 'yes' | 'unknown'
+  constructor(
+    message: string,
+    o: {
+      reference: CommitmentReference
+      link: string
+      amount: bigint
+      releaseDate: bigint
+      landed: 'yes' | 'unknown'
+      cause: unknown
+    },
+  ) {
+    super(message, { cause: o.cause })
+    this.name = 'UnsettledCommitment'
+    this.reference = o.reference
+    this.link = o.link
+    this.amount = o.amount
+    this.releaseDate = o.releaseDate
+    this.landed = o.landed
+  }
+}
+
 /** An agent with authority to commit a sandbox business, within the mandate it holds. */
 export interface SandboxAgent {
   /** The most the agent can hold in bookings at once, in dollars. */
@@ -289,7 +357,12 @@ export interface SandboxAgent {
    * lock already holds, the mandate's end against the commitment's window, and what the keychain
    * lets the key move today. Nothing is sent to the seller.
    */
-  checkOrder(order: { offer: ServiceOfferVersion; quantity: number }): Promise<ServicePreflight>
+  checkOrder(order: {
+    offer: ServiceOfferVersion
+    quantity: number
+    /** When the order's terms are built, in unix seconds, now when left out. */
+    builtAt?: bigint
+  }): Promise<ServicePreflight>
   /**
    * Books with one of the agent's suppliers. It resolves with the commitment once the reserve is
    * funded, and throws a `Refusal` when the booking is refused before any money moves.
@@ -299,7 +372,22 @@ export interface SandboxAgent {
    * Books with one of the agent's suppliers on terms already written, such as an offer's, with the
    * reserve those terms set. It checks, refuses and funds as `book` does.
    */
-  bookTerms(booking: { supplier: string; terms: GpuReservationTerms }): Promise<SandboxCommitment>
+  bookTerms(booking: {
+    supplier: string
+    terms: GpuReservationTerms
+    /**
+     * What the person asked for. When it's given, terms that break any part of it are refused
+     * with its `booking.*` code before anything is signed.
+     */
+    request?: GpuBookingRequest
+  }): Promise<SandboxCommitment>
+  /**
+   * Asks each of the agent's suppliers for offers over the request's window, or only the one named,
+   * runs the mandate check on every quote that carries the request out, and gives the best of those
+   * that pass, at most three. It signs nothing, moves no money and picks no quote, so the person
+   * chooses on the card.
+   */
+  quoteGpu(request: GpuBookingRequest, options?: { supplier?: string }): Promise<CheckedGpuQuotes>
   /**
    * Asks the business's administrator to raise one of the agent's limits, to `to` dollars, from
    * what its current mandate holds. It only asks: the administrator decides with their passkey on
@@ -392,7 +480,7 @@ export async function keyLeftToday(
  * was set up on, its own key with the business's account, and the business's lock as the domain
  * its requests are signed under. It never reads the business's key.
  */
-async function agentContext(
+export async function agentContext(
   options: Pick<SandboxAgentOptions, 'fetch' | 'store' | 'screenUrl' | 'deployment'>,
 ) {
   const send = options.fetch ?? ((input, init) => fetch(input, init))
@@ -768,13 +856,14 @@ function booker(m: {
     },
 
     async checkOrder(o): Promise<ServicePreflight> {
-      const now = systemClock()
+      const now = o.builtAt ?? systemClock()
       const early = (code: ReasonCode, layer: RefusalLayer): ServicePreflight => ({
         passes: false,
         code,
         layer,
         price: null,
         amounts: null,
+        terms: null,
       })
       // The order's own times are set when it's sent, so the check gives it ones that pass and
       // reads only whether the offer can be priced in this quantity.
@@ -810,10 +899,10 @@ function booker(m: {
           : (await sandboxSupplierProfile(deployment.apiUrl, supplier, send))
             ? null
             : 'supplier.unknown'
-      if (outright) return { passes: false, code: outright, layer: 'avow', price, amounts }
+      if (outright) return { passes: false, code: outright, layer: 'avow', price, amounts, terms }
       return refused
-        ? { passes: false, ...refused, price, amounts }
-        : { passes: true, price, amounts }
+        ? { passes: false, ...refused, price, amounts, terms }
+        : { passes: true, price, amounts, terms }
     },
 
     book(b: SandboxBooking): Promise<SandboxCommitment> {
@@ -822,15 +911,64 @@ function booker(m: {
       return bookOn(b.supplier, terms, reserve)
     },
 
-    bookTerms(b: { supplier: string; terms: GpuReservationTerms }): Promise<SandboxCommitment> {
-      return bookOn(b.supplier, b.terms, b.terms.backing.amount)
+    bookTerms(b): Promise<SandboxCommitment> {
+      return bookOn(b.supplier, b.terms, b.terms.backing.amount, b.request)
     },
+
+    async quoteGpu(request: GpuBookingRequest, options = {}): Promise<CheckedGpuQuotes> {
+      const h = await current()
+      const named = options.supplier
+      const found = await findGpuQuotes({
+        request,
+        suppliers: m.suppliers.filter(
+          (s) =>
+            h.mandate.message.suppliers.includes(s.id) && (named === undefined || s.id === named),
+        ),
+        deployment,
+        send,
+        now: systemClock(),
+      })
+      const checked = await Promise.all(
+        found.fits.map(async (q): Promise<CheckedGpuQuote> => {
+          const { refused, amounts } = await limits(h, gpuAsk(h, q.supplier, q.terms))
+          return {
+            ...q,
+            preflight: refused ? { passes: false, ...refused, amounts } : { passes: true, amounts },
+          }
+        }),
+      )
+      // Only what the mandate allows reaches the card, so the person never picks a refusal.
+      const quotes = rankBookingQuotes(
+        request,
+        checked.filter((q) => q.preflight.passes),
+      )
+      const { fits: _fits, ...rest } = found
+      return {
+        ...rest,
+        quotes,
+        fitting: found.fits.length,
+        refusedBy: quotes.length === 0 ? mostCommonRefusal(checked) : null,
+      }
+    },
+  }
+
+  /** Where a commitment's backing sits in the business's lock, which anyone can check. */
+  function referenceOf(c: { commitmentId: Hex; termsHash: Hex }): CommitmentReference {
+    return {
+      kind: 'commitment',
+      chainId: deployment.chainId,
+      lock,
+      commitmentId: c.commitmentId,
+      side: 'buyer',
+      termsHash: c.termsHash,
+    }
   }
 
   async function bookOn(
     supplierId: string,
     terms: GpuReservationTerms,
     reserve: bigint,
+    request?: GpuBookingRequest,
   ): Promise<SandboxCommitment> {
     {
       // One mandate for the whole booking, so a refusal reports the limits it ran under.
@@ -838,6 +976,11 @@ function booker(m: {
       const { mandate, hash: mandateHash } = h
       const before = await limits(h, gpuAsk(h, supplierId, terms))
       const leftBefore = before.amounts.left
+      // Terms that break what the person asked for are refused before anything is signed.
+      const mismatch = request ? bookingRequestMismatch(request, terms) : null
+      if (mismatch) {
+        throw await refusal(h, { code: mismatch, layer: 'sdk', needed: reserve, leftBefore }, {})
+      }
       // The lock caps each mandate hash on its own, so the agent checks the total itself before
       // it signs anything, whatever cap Avow's approval carries.
       if (before.refused)
@@ -896,6 +1039,17 @@ function booker(m: {
             { cause: error },
           )
         }
+        if (error instanceof BookingError) {
+          const reference = referenceOf(error.commitment)
+          throw new UnsettledCommitment(error.message, {
+            reference,
+            link: verifyUrl(reference, m.screenUrl),
+            amount: reserve,
+            releaseDate: terms.backing.releaseDate,
+            landed: 'unknown',
+            cause: error,
+          })
+        }
         throw error
       }
       if (!booked.ok) {
@@ -907,20 +1061,25 @@ function booker(m: {
         )
       }
       const commitment = booked.commitment
-      const reference: CommitmentReference = {
-        kind: 'commitment',
-        chainId: deployment.chainId,
-        lock,
-        commitmentId: commitment.commitmentId,
-        side: 'buyer',
-        termsHash: commitment.termsHash,
-      }
+      const reference = referenceOf(commitment)
       await addCommitment(m.store, {
         reference,
         amount: reserve,
         supplier: supplier.id,
         mandateHash,
         madeAt: systemClock(),
+      }).catch((error: unknown) => {
+        throw new UnsettledCommitment(
+          `The reserve is funded, and saving the commitment in the agent's folder failed: ${describe(error)}`,
+          {
+            reference,
+            link: verifyUrl(reference, m.screenUrl),
+            amount: reserve,
+            releaseDate: terms.backing.releaseDate,
+            landed: 'yes',
+            cause: error,
+          },
+        )
       })
       const open = await openAcross(h).catch(() => null)
       const left =

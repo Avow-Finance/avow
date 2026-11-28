@@ -5,6 +5,7 @@ import {
   SANDBOX_PATHS,
   SERVICE_CATEGORY,
   type ServiceOfferVersion,
+  serviceOfferTerms,
 } from '@avow-finance/spec'
 import { generatePrivateKey } from 'viem/accounts'
 import { Account } from 'viem/tempo'
@@ -194,9 +195,15 @@ describe("checking a service order before it's sent", () => {
     chain.open = dollars(200)
     const agent = await buyer()
     // Four units cost $200, and reserve half of that.
-    expect(await agent.checkOrder({ offer: transcripts(), quantity: 4 })).toEqual({
+    const builtAt = BigInt(Math.floor(Date.now() / 1000))
+    expect(await agent.checkOrder({ offer: transcripts(), quantity: 4, builtAt })).toEqual({
       passes: true,
       price: dollars(200),
+      // The terms it checked, built when asked, which a card shows the person.
+      terms: serviceOfferTerms(transcripts(), 4, builtAt, {
+        arbiter: deployment.arbiter,
+        day90SupplierShareBps: deployment.day90SupplierShareBps,
+      }),
       amounts: {
         needed: dollars(100),
         left: dollars(800),
@@ -224,6 +231,7 @@ describe("checking a service order before it's sent", () => {
         layer: 'sdk',
         price: null,
         amounts: null,
+        terms: null,
       })
     }
     expect(chain.sent).toBe(0)

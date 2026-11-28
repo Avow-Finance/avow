@@ -74,6 +74,8 @@ export const REASON_CODES = {
     "Delivery is due later than the seller's mandate lets the agent promise",
   'seller_mandate.charges_not_allowed':
     "A cancellation or no-show charge is under the seller's mandate's lowest, or free cancellation lasts longer than it allows",
+  'seller_mandate.job_approval_unavailable':
+    "The seller's mandate asks a person to decide a sale at this job offer's price, and a person can't approve a job's sale yet",
   'negotiation.rounds_exhausted':
     'The thread has taken as many proposals and counter-offers as a thread can',
   'mandate.currency_not_allowed': "The terms' currency isn't the mandate's",
@@ -164,6 +166,9 @@ export const REASON_CODES = {
     "The order isn't at the step this request is for, such as a second quote or a delivery before acceptance",
   'order.terms_changed':
     "The quote's terms differ from the order's. A job's quote may add the compute bookings it relies on, and a service's quote may change nothing",
+  'order.withdrawn': 'The buyer withdrew its order before anything was reserved',
+  'order.declined':
+    "The supplier declined the order, so it takes no quote or reserve. The order carries the supplier's reason",
   'order.commitment_mismatch':
     "The quote's terms agreement names another commitment id than the order's",
   'agreement.parties_mismatch':
@@ -361,6 +366,24 @@ export const REASON_CODES = {
     'What was sent changes something other than what the request asked for, so nothing changed',
   'approval_request.signature_invalid':
     "The decision isn't signed by the business account's root key over this request, its terms and its expiry",
+  'booking.request_invalid':
+    'What the agent understood the person to ask for is incomplete, such as no GPU model, no count or a limit of zero',
+  'booking.template_mismatch':
+    'The quote is for another kind of commitment than the person asked for',
+  'booking.model_not_accepted': "The quote's GPU model isn't one the person accepts",
+  'booking.count_mismatch': 'The quote holds another number of GPUs than the person asked for',
+  'booking.region_mismatch': "The quote's region isn't the one the person asked for",
+  'booking.start_mismatch': "The quote's window doesn't start when the person asked",
+  'booking.duration_short': "The quote's window is shorter than the person asked for",
+  'booking.window_too_long':
+    "The quote's window runs more than fifteen minutes longer than the person asked for, and they'd pay for all of it",
+  'booking.quantity_mismatch': 'The quote takes another number of units than the person asked for',
+  'booking.delivery_late': 'The quote delivers later than the person asked',
+  'booking.over_unit_price':
+    "The quote's rate per GPU-hour or price per unit is above what the person said they'd pay",
+  'booking.over_total': "The quote's whole price is above what the person said they'd pay",
+  'booking.terms_changed':
+    'The terms the offer builds now differ from the ones the card showed, so the person needs a new card',
 } as const
 
 export type ReasonCode = keyof typeof REASON_CODES

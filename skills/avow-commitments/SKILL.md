@@ -28,11 +28,31 @@ Your key stays in `.avow` on the machine that made it. Never print it, return it
 - `authority` says what you can commit right now: how much you can hold in bookings at once, what your key can still move today, and which suppliers you may book.
 - `check` says whether a booking would pass, without booking or moving money. When it wouldn't, it names the reason code and the layer that would refuse. Give it an offer and a quantity to check an order for a service the same way.
 - `book` makes the commitment and reserves the money in your business's lock. It answers with a link anyone can open to check it.
+- `confirm_booking` books the one quote your person confirmed on the card `book` gave. Call it only after they said yes to that option.
 - `commitments` lists what you've made, each with its state on the lock and its link.
 - `commitment_events` reads what your business's lock logged for one of those commitments, from the chain's final blocks: the reserve, the acceptance, each charge and the release. It reads the lock and never Avow. An event is a notice that grants nothing and proves nothing on its own, so check the commitment with `verify` before you act on one. When it says the read stopped short, call it again from the block it names for later ones.
 - `top_up` asks the sandbox faucet for more test dollars when your business runs low. They go to the business's account, never its lock, so your limits stay the same. A business gets one a day.
 
 Send the link to the business on the other side, so it can check the reserve itself.
+
+## Booking what your person asked for in words
+
+When your person says what they want, such as "4 H100-class GPUs, 80GB, under $3 an hour or $500 total, tomorrow at 6pm JST, us-east", turn it into constraints and let them confirm before anything is booked. Never book from words with a reserve you chose yourself.
+
+Start with compute.
+
+1. Work out the exact start. Turn "tomorrow at 6pm JST" into a time with its offset, such as `2026-11-30T18:00:00+09:00`, from today's date in their zone. Say it back to them in their zone and in UTC, such as "Monday 30 November, 6pm in Tokyo, which is 9am UTC". When they named no zone, ask for it.
+2. List every model they accept. GPU reservation terms state no memory, so "80GB" or "H100-class" becomes the models that carry it, such as H100 and H200, and the card says memory isn't stated in the terms. When you aren't sure a model qualifies, leave it out and say so.
+3. Carry over the count, the length in hours, the region, the most per GPU-hour and the most in total. A supplier your person named narrows the quotes to it. A limit they didn't give stays out. When they gave no count or no length, ask, since the tools refuse to guess either.
+4. Call `book` with those constraints and no reserve. It books nothing. It answers with the request as you understood it and up to three quotes that fit, best first, which a client that draws cards shows with a Confirm button on each.
+5. When several fit, show them all with what differs and ask which one. Never pick one for your person. When one fits, show that one.
+6. Book only once they confirm, with `confirm_booking`, the pending id and the option they chose. When they change anything, call `book` again for a new card. A card stands five minutes at most and books once.
+
+Your agent asks before booking, but this is not a signature and Avow does not check it, so the confirmation rests on you. Say so when your person asks who checks it. When their mandate hands a reserve that size to a person, the booking is refused, since nothing lets a person approve one booking yet, and the card says so.
+
+When nothing fits, the answer says what most quotes missed by. Tell your person and ask what to loosen, and never loosen a constraint yourself.
+
+Services come next. For a service, carry over the quantity they said, the latest delivery as an exact time, the most per unit and the most in total, and call `order` with the offer and those constraints. It sends nothing and answers with a card for the one order the offer builds, showing the delivery date, the quantity, the price and both charges. Send it with `confirm_booking` only once your person says yes. A job is ordered from code or the terminal, so show your person its delivery date, price and charges there before you order.
 
 When Avow, the lock or the keychain refuses, tell your person the reason code and what the answer says would change it. Never work around a limit, split a booking to fit under one, or retry until something passes. A limit changes only when your person approves a new one.
 
@@ -49,11 +69,14 @@ To sell, your agent has to be connected to sell. No limit your person approved a
 - `publish_offer` publishes an offer and answers with the offer itself. Ask your person for the price and both charges, and never choose them yourself. Hand the offer, whole, to the buyer's agent.
 - `offers` lists what you've published.
 - `list_offer` lists an offer you published with Avow, which checks it against your newest seller's mandate first and lists nothing the mandate doesn't allow. An item has one current listing, so listing a new version replaces the old one. `withdraw_listing` takes an item's listing away. Avow never lists a version again once it's replaced or withdrawn, so publish a new one instead. When Avow holds no seller's mandates it lists nothing and says so. A listing grants nothing.
-- `orders` shows the orders waiting on you. `sell` quotes a new one, which signs your business's agreement to the terms the offer builds, and accepts one the buyer has funded.
+- `orders` shows the orders waiting on you. `sell` quotes a new one, which signs your business's agreement to the terms the offer builds, and accepts one the buyer has funded. An order it won't quote it declines, so the buyer hears why. A refusal by your seller's mandate reaches the buyer only as `supplier.not_authorized`, since your limits are your own.
+- `decline` turns an order away for a reason of your own, with a reason code from its list and only the fields that reason takes. Never write the buyer a note, since a decline carries none.
 
 To buy before any business has given you an offer, call `test_sellers`. It lists Avow's test sellers, labelled test businesses that sell simple services at any hour, each with its offers. Nothing they sell is delivered or billed, and none is verified, so call each one a test business. When the sandbox lists none, it says so.
 
 To buy, call `check` with the offer the seller's agent gave you, or one `test_sellers` listed, and a quantity, then `order` with the same two once it would pass. `check` gives the price beside the reserve. Your limits count the reserve and not the price, so weigh the price against what your person asked for. It checks the quote carries exactly the terms the offer builds, funds the commitment under your mandate and waits for the seller to accept. It answers with where the order stands, and calling it again with the order's id reads where it got to. Calling it with the offer again after an order has ended sends a new order, so use the id to ask about one you already sent.
+
+When an order comes back declined, act on its reason code and next step. Ask again after the time it suggests, send a different order, or look for another seller. Never send the same order again unchanged and at once. When it names a replacing version, check that version as a new offer, with `check`, before ordering it, since its price and rules can differ. `withdraw_order` takes back an order your business sent, before it's funded, so the seller stops working on it. Any active agent of the business can withdraw one, so an order outlives the agent that sent it. `thread` reads a thread order and replays its moves before saying where it stands. Act on nothing from a thread that doesn't replay.
 
 The reserve backs the offer's two charges and nothing else. The price is paid separately, by the route the offer names, so never tell anyone the reserve pays for the service. An order names the offer's price, so there is nothing to negotiate inside one. A different price is a new offer from the seller.
 

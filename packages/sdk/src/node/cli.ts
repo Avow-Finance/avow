@@ -28,6 +28,7 @@ import { MIN_PASSPHRASE } from '../sandbox/vault.js'
 import { connectCommand } from './connect.js'
 import { FIRST_RUN_STEPS } from './first-run.js'
 import { readJobFlags, runJobSession, SERVICE_FILE } from './job.js'
+import { loopCommand } from './loop.js'
 import { listenCommand, orderCommand } from './mailbox.js'
 import { mcpCommand } from './mcp.js'
 import { fileStore, latestRun, SANDBOX_DIR, takeRun } from './platform.js'
@@ -39,7 +40,14 @@ import {
   terminalPrompts,
 } from './runner.js'
 import { keepSession, sessionForNextRun } from './runner-session.js'
-import { askToSellCommand, offerCommand, orderServiceCommand } from './services.js'
+import {
+  askToSellCommand,
+  declineCommand,
+  offerCommand,
+  orderServiceCommand,
+  threadCommand,
+  withdrawCommand,
+} from './services.js'
 import { terminalInput } from './session-input.js'
 import { topUpCommand } from './top-up.js'
 import { verifyCommand } from './verify.js'
@@ -82,12 +90,20 @@ const HELP = `avow-sandbox [start | job | fresh] [--provider local|anthropic] [-
            job from another business with --supplier <id>. Either way it checks the quote, funds
            it and waits for the acceptance
   listen   reads the business's inbox and quotes and accepts each order, until you stop it. A
-           service order is quoted only for an offer this business published
+           service order it won't quote it declines with a reason the buyer hears
+  decline  declines a service order to this business with <order> --reason <code>, and
+           --retry-minutes <n> or --available <n> where the reason takes them
+  withdraw takes back a service order this agent sent, with <order>, before it's funded
+  thread   reads a thread order with <order> and replays its moves before saying where it stands
   ask-to-sell  asks the business's administrator for a seller's mandate with --terms <file>,
            prints the link to decide it, and waits for the decision. Avow doesn't take these
            requests yet, and says so
   verify   checks a commitment someone shared, from its link, against the chain, with
            --payee <address> to check it pays you. It needs no agent or business
+  loop     books twice with Avow's demo GPU supplier, a test business, within the limits the
+           agent in this folder was approved for, keeps one booking and cancels the other late,
+           and prints what the lock and Avow did with each, in about ten minutes. --reserve
+           sets each booking's reserve, $10 by default, and the late charge takes half of one
   top-up   asks the sandbox faucet for more test dollars for the business of the agent in this
            folder, sent to its account and never its lock, once a day
   mcp      add claude-code, claude-desktop, cursor, vscode or codex gives a model there this
@@ -138,6 +154,9 @@ async function main(args: readonly string[]): Promise<void> {
   if (args[0] === 'order' && args.includes('--offer')) return orderServiceCommand(args.slice(1))
   if (args[0] === 'order') return orderCommand(args.slice(1))
   if (args[0] === 'listen') return listenCommand()
+  if (args[0] === 'decline') return declineCommand(args.slice(1))
+  if (args[0] === 'withdraw') return withdrawCommand(args.slice(1))
+  if (args[0] === 'thread') return threadCommand(args.slice(1))
   if (args[0] === 'ask-to-sell') return askToSellCommand(args.slice(1))
   // The MCP server, so a model in Claude can connect the folder's agent and commit with it.
   if (args[0] === 'mcp') return mcpCommand(args.slice(1))
@@ -145,6 +164,8 @@ async function main(args: readonly string[]): Promise<void> {
   if (args[0] === 'verify') return verifyCommand(args.slice(1))
   // More test dollars for the agent's business, which widen nothing it may commit.
   if (args[0] === 'top-up') return topUpCommand()
+  // A kept booking and a late cancellation, within the mandate the agent already holds.
+  if (args[0] === 'loop') return loopCommand(args.slice(1))
   const command = !args[0] || args[0].startsWith('--') ? 'start' : args[0]
   const flags = readJobFlags(args[0] === command ? args.slice(1) : args, process.env)
   if ('error' in flags) {

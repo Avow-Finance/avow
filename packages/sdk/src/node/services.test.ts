@@ -7,6 +7,7 @@ import {
   bookingSentence,
   offerSentences,
   readAskToSellArgs,
+  readDeclineArgs,
   readOfferArgs,
   readOfferInput,
   readPublishArgs,
@@ -98,6 +99,32 @@ describe('an offer in words', () => {
     expect(bookingSentence(offer, 2)).toBe(
       '2 units of Transcript from sandbox-seller costs $100 and reserves $50.',
     )
+  })
+
+  it('says every rule that sets what a job costs and reserves, for a job offer', () => {
+    const words = offerSentences({
+      template: 'job/1',
+      supplier: 'sandbox-seller',
+      work: { kind: 'fine-tuning', summary: 'Fine-tune a small model on the dataset sent' },
+      compute: { gpu: 'H100', count: 2, region: 'demo' },
+      currency: 'USD',
+      price: dollars(120),
+      rules: {
+        startAfter: 3600n,
+        turnaround: 7200n,
+        gracePeriod: 600n,
+        dailyCapacity: 3,
+        lateCancellationBps: 2_000,
+        noShowBps: 0,
+      },
+    }).join(' ')
+    expect(words).toContain('A job of fine-tuning from sandbox-seller.')
+    expect(words).toContain('$120 a job, run on 2 H100s in demo.')
+    expect(words).toContain('Work starts 1 hour after the order and is delivered within 2 hours')
+    expect(words).toContain('up to 3 jobs a day')
+    expect(words).toContain('within 10 minutes of the start')
+    expect(words).toContain('20% for cancelling late, as a share of the price')
+    expect(words).not.toMatch(/bond|coverage|premium|guarantee|escrow|\bclaim/i)
   })
 
   it('reads back from what its supplier shared, as an object or as text, and nothing else', () => {
@@ -300,5 +327,27 @@ describe('avow-sandbox ask-to-sell', () => {
     ])
     expect(r.said.at(-1)).toMatch(/in force/)
     expect(r.said.at(-1)).toMatch(/Avow doesn't enforce seller limits yet/)
+  })
+})
+
+describe('the decline command', () => {
+  it('takes an order, a reason a buyer may hear and the fields it takes', () => {
+    expect(
+      readDeclineArgs(['ab'.repeat(16), '--reason', 'capacity.exhausted', '--retry-minutes', '30']),
+    ).toEqual({
+      order: 'ab'.repeat(16),
+      reason: 'capacity.exhausted',
+      retryMinutes: 30,
+      available: null,
+    })
+    expect(readDeclineArgs(['ab', '--reason', 'approval.human_required'])).toHaveProperty('error')
+    expect(readDeclineArgs(['ab', '--reason', 'order.withdrawn'])).toHaveProperty('error')
+    expect(
+      readDeclineArgs(['ab', '--reason', 'capacity.exhausted', '--note', 'hi']),
+    ).toHaveProperty('error')
+    expect(
+      readDeclineArgs(['ab', '--reason', 'capacity.exhausted', '--retry-minutes', '-1']),
+    ).toHaveProperty('error')
+    expect(readDeclineArgs(['--reason', 'capacity.exhausted'])).toHaveProperty('error')
   })
 })

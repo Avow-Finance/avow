@@ -1,6 +1,15 @@
 import {
   dollars,
+  JOB,
+  type JobOfferVersion,
+  jobOfferVersionId,
+  OFFER_LISTING_JOB_VERSION,
+  type OfferVersion,
+  offerIdOf,
+  offerItemOf,
+  offerListingOf,
   offerVersionId,
+  openingProposal,
   parseServiceQuote,
   SANDBOX_PATHS,
   SERVICE_CATEGORY,
@@ -8,6 +17,7 @@ import {
   serviceOfferTerms,
   serviceQuoteProblem,
 } from '@avow-finance/spec'
+import type { Hex } from 'viem'
 import { describe, expect, it, vi } from 'vitest'
 import { folderWithAgent, json, wire } from '../test/agent-folder.js'
 import { deployment, LOCK } from '../test/sandbox-business.js'
@@ -44,6 +54,24 @@ const draft = {
   },
 } as const
 const offer: ServiceOfferVersion = { ...draft, supplier: SELLER }
+
+/** Fine-tuning on one H100 at $120 a job, as its supplier writes it. */
+const jobDraft = {
+  template: JOB,
+  work: { kind: 'Transcript', summary: 'Fine-tune a small model on the dataset the buyer sends' },
+  compute: { gpu: 'H100', count: 1, region: 'demo' },
+  currency: 'USD',
+  price: dollars(120),
+  rules: {
+    startAfter: HOUR,
+    turnaround: 2n * HOUR,
+    gracePeriod: 600n,
+    dailyCapacity: 3,
+    lateCancellationBps: 2_000,
+    noShowBps: 5_000,
+  },
+} as const
+const jobOffer: JobOfferVersion = { ...jobDraft, supplier: SELLER }
 
 const folder = (businessId: string, sells = false) =>
   folderWithAgent(businessId, { sells, suppliers: [SELLER], categories: [SERVICE_CATEGORY] })
@@ -99,13 +127,36 @@ describe("a supplier's offers", () => {
     await services.publish({ ...draft, item: { ...draft.item, name: 'Summary' } })
     // Another run of the agent reads the same offers from the folder.
     const again = await sandboxServices({ store, fetch })
-    expect((await again.published()).map((v) => [v.item.name, v.unitPrice])).toEqual([
-      ['Transcript', dollars(60)],
-      ['Summary', dollars(50)],
+    expect(await again.published()).toMatchObject([
+      { item: { name: 'Transcript' }, unitPrice: dollars(60) },
+      { item: { name: 'Summary' }, unitPrice: dollars(50) },
     ])
     expect(await again.withdraw(dearer.id)).toBe(true)
     expect(await again.withdraw(dearer.id)).toBe(false)
-    expect((await again.published()).map((v) => v.item.name)).toEqual(['Summary'])
+    expect((await again.published()).map((v) => offerItemOf(v).name)).toEqual(['Summary'])
+  })
+
+  it('take a job offer beside a service of the same name, as two items, each replaced by its own', async () => {
+    const { store } = await folder(SELLER, true)
+    const services = await sandboxServices({ store, fetch: avow(() => null).fetch })
+    const service = await services.publish(draft)
+    const job = await services.publish(jobDraft)
+    expect(job.version).toEqual(jobOffer)
+    expect(job.id).toBe(jobOfferVersionId(jobOffer))
+    expect(await services.published()).toEqual([offer, jobOffer])
+    // A new price for the job replaces only the job, under the job offer's own id.
+    const dearer = await services.publish({ ...jobDraft, price: dollars(150) })
+    expect((await services.published()).map((v) => offerIdOf(v))).toEqual([service.id, dearer.id])
+    expect(await services.withdraw(dearer.id)).toBe(true)
+    expect(await services.published()).toEqual([offer])
+  })
+
+  it("don't publish a job offer its own rules refuse", async () => {
+    const { store } = await folder(SELLER, true)
+    const services = await sandboxServices({ store, fetch: avow(() => null).fetch })
+    const early = { ...jobDraft, rules: { ...jobDraft.rules, startAfter: 60n } }
+    await expect(services.publish(early)).rejects.toThrow(RangeError)
+    expect(await services.published()).toEqual([])
   })
 
   it("aren't published when the template's rules refuse them", async () => {
@@ -118,14 +169,18 @@ describe("a supplier's offers", () => {
 })
 
 describe("a supplier's listings with Avow", () => {
-  const listingOf = (version: ServiceOfferVersion, replaced: string | null = null) =>
-    wire({
-      id: offerVersionId(version),
-      version,
-      listedAt: 1_800_000_000n,
-      sellerMandate: `0x${'ab'.repeat(32)}`,
-      replaced,
-    })
+  const listingOf = (version: OfferVersion, replaced: Hex | null = null) =>
+    wire(
+      offerListingOf(
+        {
+          id: offerIdOf(version),
+          listedAt: 1_800_000_000n,
+          sellerMandate: `0x${'ab'.repeat(32)}`,
+          replaced,
+        },
+        version,
+      ),
+    )
 
   it('sends a version published here, signed with the signing key, and answers the listing Avow holds', async () => {
     const { store } = await folder(SELLER, true)
@@ -143,6 +198,23 @@ describe("a supplier's listings with Avow", () => {
     expect(outcome.listing.version).toEqual(offer)
     expect(outcome.standing.inForce).toBe(false)
     expect(sent).toEqual([{ version: wire(offer) }])
+  })
+
+  it("sends a job offer published here, and answers Avow's listing of it under the job's id", async () => {
+    const { store } = await folder(SELLER, true)
+    const sent: Record<string, unknown>[] = []
+    const { fetch } = avow((path, body) => {
+      if (path !== SANDBOX_PATHS.offerListings) return null
+      sent.push(body)
+      return json(listingOf(jobOffer))
+    })
+    const services = await sandboxServices({ store, fetch })
+    await services.publish(draft)
+    const { id } = await services.publish(jobDraft)
+    const outcome = await services.listWithAvow(id)
+    if (!outcome.ok) throw new Error('the job offer was listed')
+    expect(outcome.listing).toMatchObject({ id: jobOfferVersionId(jobOffer), version: jobOffer })
+    expect(sent).toEqual([{ schemaVersion: OFFER_LISTING_JOB_VERSION, version: wire(jobOffer) }])
   })
 
   it('lists nothing it never published here, and sends nothing for it', async () => {
@@ -218,6 +290,53 @@ describe("a supplier's listings with Avow", () => {
     )
     const services = await sandboxServices({ store, fetch })
     await expect(services.listedWithAvow()).rejects.toThrow(/another business/)
+  })
+
+  it('reads a thread order and replays it before trusting it', async () => {
+    const { store } = await folder(BUYER)
+    const builtAt = BigInt(Math.floor(Date.now() / 1000))
+    const proposal = openingProposal({
+      thread: `0x${'aa'.repeat(32)}`,
+      commitmentId: `0x${'56'.repeat(32)}`,
+      base: offer,
+      quantity: 2,
+      builtAt,
+      expiry: builtAt + 120n,
+    })
+    const thread = {
+      base: offer,
+      buyer: { businessId: BUYER, mandateHash: `0x${'cd'.repeat(32)}` },
+      settlement: {
+        arbiter: deployment.arbiter,
+        day90SupplierShareBps: deployment.day90SupplierShareBps,
+      },
+      moves: [{ move: proposal, signature: '0x01', quote: null, current: null }],
+    }
+    const answer = (moves: unknown[]) => ({
+      orderId: 'ab'.repeat(16),
+      thread: { ...thread, moves },
+      buyer: {
+        businessId: BUYER,
+        account: LOCK.toLowerCase(),
+        lock: LOCK.toLowerCase(),
+        chainId: deployment.chainId,
+        mandateHash: `0x${'cd'.repeat(32)}`,
+      },
+      requestedAt: builtAt,
+      status: 'open',
+    })
+    let served = answer(thread.moves)
+    const { fetch } = avow((path) =>
+      path === SANDBOX_PATHS.threadOrder('ab'.repeat(16)) ? json(wire(served)) : null,
+    )
+    const services = await sandboxServices({ store, fetch })
+    const read = await services.readThread('ab'.repeat(16))
+    expect(read).toMatchObject({ problem: null, order: { status: 'open' } })
+    // A copy whose first move isn't the buyer's proposal is refused before anything trusts it.
+    served = answer([
+      { move: { ...proposal, side: 'supplier' }, signature: '0x01', quote: null, current: null },
+    ])
+    expect((await services.readThread('ab'.repeat(16))).problem).not.toBeNull()
   })
 
   it('needs a signing key, which an agent connected only to buy has none of', async () => {
@@ -356,11 +475,18 @@ describe('selling a service', () => {
     })
   })
 
-  it('quotes nothing for an offer it never published, which a buyer could have written', async () => {
+  it('quotes nothing for an offer it never published, and names the version it publishes', async () => {
     const { store } = await folder(SELLER, true)
-    const { fetch, paths } = avow(() => json({}))
+    const declines: Record<string, unknown>[] = []
+    let order: Record<string, unknown> = {}
+    const { fetch, paths } = avow((path, body) => {
+      if (!path.endsWith('/decline')) return null
+      declines.push(body)
+      const declinedAt = String(Math.floor(Date.now() / 1000))
+      return json({ ...order, status: 'declined', quote: null, decline: { ...body, declinedAt } })
+    })
     const services = await sandboxServices({ store, fetch })
-    await services.publish(draft)
+    const { version } = await services.publish(draft)
     const builtAt = BigInt(Math.floor(Date.now() / 1000))
     const forged = {
       orderId: 'ab'.repeat(16),
@@ -379,8 +505,71 @@ describe('selling a service', () => {
       requestedAt: builtAt,
       status: 'requested',
     } as const
-    await expect(services.sell(forged)).rejects.toThrow("hasn't published")
+    order = wire(forged) as Record<string, unknown>
+    const steps: string[] = []
+    await services.sell(forged, (step) => steps.push(step.step))
+    expect(steps).toEqual(['declined'])
     expect(paths.some((p) => p.endsWith('/quote'))).toBe(false)
+    // The buyer's copy names the item this folder publishes, so the decline names the current
+    // version, whole, for the buyer to check as a new offer.
+    expect(declines).toEqual([
+      { reason: 'offer.superseded', retryAt: null, available: null, current: wire(version) },
+    ])
+    // An item this folder doesn't publish at all is withdrawn.
+    const other = {
+      ...forged,
+      orderId: 'cd'.repeat(16),
+      offer: { ...offer, item: { ...offer.item, name: 'Poem' } },
+    }
+    order = wire(other) as Record<string, unknown>
+    await services.sell(other)
+    expect(declines.at(-1)).toMatchObject({ reason: 'offer.withdrawn', current: null })
+  })
+
+  it('tells the buyer why its order was declined, and lets it withdraw one', async () => {
+    const { store } = await folder(BUYER)
+    let status: 'requested' | 'declined' | 'withdrawn' = 'requested'
+    const decline = { reason: 'capacity.exhausted', retryAt: null, available: '1', declinedAt: '1' }
+    const { fetch, paths } = avow((path, body) => {
+      if (path.endsWith('/withdraw')) status = 'withdrawn'
+      const request = path === SANDBOX_PATHS.serviceOrders ? body : held
+      held = request
+      const order = {
+        ...request,
+        buyer: buyerOf,
+        requestedAt: String(Math.floor(Date.now() / 1000)),
+      }
+      if (status === 'declined') {
+        return json({
+          ...order,
+          status,
+          quote: null,
+          decline: { ...decline, available: 1, current: null },
+        })
+      }
+      if (status === 'withdrawn') return json({ ...order, status, quote: null, withdrawnAt: '1' })
+      return json({ ...order, status })
+    })
+    let held: Record<string, unknown> = {}
+    const buyerOf = {
+      businessId: BUYER,
+      account: LOCK.toLowerCase(),
+      lock: LOCK.toLowerCase(),
+      chainId: deployment.chainId,
+      mandateHash: `0x${'cd'.repeat(32)}`,
+    }
+    const services = await sandboxServices({ store, fetch })
+    const placed = await services.order({ offer, quantity: 1 })
+    status = 'declined'
+    const outcome = await services.buy({ resume: placed.orderId, pollEvery: 1 })
+    expect(outcome).toMatchObject({ ok: false, reason: 'capacity.exhausted' })
+    expect(await services.unfinished()).toEqual([])
+    // A withdrawal is the buyer's own, and stops it waiting on the order.
+    status = 'requested'
+    const again = await services.order({ offer, quantity: 1 })
+    expect((await services.withdrawOrder(again.orderId)).status).toBe('withdrawn')
+    expect(paths).toContain(SANDBOX_PATHS.serviceWithdraw(again.orderId))
+    expect(await services.unfinished()).toEqual([])
   })
 
   it('needs a signing key, which an agent connected only to buy has none of', async () => {

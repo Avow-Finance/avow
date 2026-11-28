@@ -1,7 +1,13 @@
-import { type MailboxOrder, mailboxStatusAt } from '@avow-finance/spec'
+import {
+  type MailboxOrder,
+  mailboxStatusAt,
+  type OrderDeclineRequest,
+  offerItemOf,
+} from '@avow-finance/spec'
 import { MAILBOX_ORDER_SECONDS, sandboxMailbox } from '../sandbox/mailbox.js'
 import { SERVICE_ORDERS_UNSERVED, sandboxServices } from '../sandbox/services.js'
 import { fileStore } from './platform.js'
+import { declineSentence } from './services.js'
 
 /** What `avow-sandbox order` takes, read from its arguments, or why it can't run. */
 export function readOrderArgs(
@@ -90,7 +96,7 @@ export async function listenCommand(): Promise<void> {
     ? `not for services. ${unserved}`
     : offers.length === 0
       ? 'for no services yet, since it has published no offers'
-      : `for ${offers.map((v) => v.item.name).join(', ')}`
+      : `for ${offers.map((v) => offerItemOf(v).name).join(', ')}`
   console.log(`Listening for orders to ${mailbox.businessId}, for jobs and ${selling}`)
   // Said once up front, and read again before every quote and acceptance.
   if (services.sells && !unserved) {
@@ -106,8 +112,12 @@ export async function listenCommand(): Promise<void> {
   const said = new Set<string>()
   const told = {
     signal: stop.signal,
-    onStep: (order: { orderId: string }, step: { step: string }) =>
-      console.log(`${order.orderId}: ${step.step}`),
+    onStep: (order: { orderId: string }, step: { step: string; decline?: OrderDeclineRequest }) =>
+      console.log(
+        step.decline
+          ? `${order.orderId}: declined. ${declineSentence(step.decline)}`
+          : `${order.orderId}: ${step.step}`,
+      ),
     onError: (order: { orderId: string }, error: unknown) => {
       const line = `${order.orderId}: ${error instanceof Error ? error.message : String(error)}`
       if (!said.has(line)) console.error(line)
