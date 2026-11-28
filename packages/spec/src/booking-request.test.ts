@@ -9,6 +9,7 @@ import {
   commonMismatch,
   type GpuBookingRequest,
   MAX_BOOKING_CHOICES,
+  MAX_WINDOW_OVERRUN,
   rankBookingQuotes,
 } from './booking-request.js'
 import { computeOfferTerms } from './compute-offers.js'
@@ -52,6 +53,7 @@ const withResource = (
 
 describe('a GPU booking request held to terms', () => {
   const terms = quote('h100-flex').terms
+  const { maxTotal: _total, ...askNoTotal } = ask
 
   it('passes terms that carry out every part of it, with model and region in any case', () => {
     expect(bookingRequestMismatch(ask, terms)).toBeNull()
@@ -65,10 +67,23 @@ describe('a GPU booking request held to terms', () => {
       [withResource(terms, { region: 'eu-west' }), ask, 'booking.region_mismatch'],
       [terms, { ...ask, startAt: START + 60n }, 'booking.start_mismatch'],
       [terms, { ...ask, duration: 4n * HOUR }, 'booking.duration_short'],
+      // A day-long window doesn't carry out a three-hour ask, even with no total to catch it.
+      [terms, { ...askNoTotal, duration: HOUR }, 'booking.window_too_long'],
       [terms, { ...ask, maxPricePerGpuHour: dollars(1) }, 'booking.over_unit_price'],
       [terms, { ...ask, maxTotal: dollars(10) }, 'booking.over_total'],
     ]
     for (const [t, r, code] of cases) expect(bookingRequestMismatch(r, t)).toBe(code)
+  })
+
+  it('takes a window up to fifteen minutes longer than asked, and no longer', () => {
+    const longer = (extra: bigint) => ({
+      ...askNoTotal,
+      duration: terms.subject.windowDuration - extra,
+    })
+    expect(bookingRequestMismatch(longer(MAX_WINDOW_OVERRUN), terms)).toBeNull()
+    expect(bookingRequestMismatch(longer(MAX_WINDOW_OVERRUN + 1n), terms)).toBe(
+      'booking.window_too_long',
+    )
   })
 
   it('takes a window longer than asked, and counts it whole in the total', () => {

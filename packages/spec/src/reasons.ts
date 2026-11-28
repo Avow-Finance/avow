@@ -375,6 +375,8 @@ export const REASON_CODES = {
   'booking.region_mismatch': "The quote's region isn't the one the person asked for",
   'booking.start_mismatch': "The quote's window doesn't start when the person asked",
   'booking.duration_short': "The quote's window is shorter than the person asked for",
+  'booking.window_too_long':
+    "The quote's window runs more than fifteen minutes longer than the person asked for, and they'd pay for all of it",
   'booking.quantity_mismatch': 'The quote takes another number of units than the person asked for',
   'booking.delivery_late': 'The quote delivers later than the person asked',
   'booking.over_unit_price':

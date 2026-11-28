@@ -62,12 +62,20 @@ export const BOOKING_REASONS = [
   'booking.region_mismatch',
   'booking.start_mismatch',
   'booking.duration_short',
+  'booking.window_too_long',
   'booking.quantity_mismatch',
   'booking.delivery_late',
   'booking.over_unit_price',
   'booking.over_total',
 ] as const satisfies readonly ReasonCode[]
 export type BookingReason = (typeof BOOKING_REASONS)[number]
+
+/**
+ * How much longer than asked a GPU window may run, in seconds, fifteen minutes. A supplier can hold
+ * GPUs a little past the end, and the person pays for the whole window, so anything longer than
+ * this is a different booking from the one they asked for, whatever its total.
+ */
+export const MAX_WINDOW_OVERRUN = 15n * 60n
 
 /** The most offers a confirmation card shows, so a person compares a few and the agent picks none. */
 export const MAX_BOOKING_CHOICES = 3
@@ -129,7 +137,7 @@ export function bookingTotal(terms: Terms | ChainedTerms): bigint {
 
 /**
  * Why terms don't carry out what the person asked, or null when they do. A GPU reservation has to
- * start when asked, last at least as long, hold the count asked of an accepted model in the region
+ * start when asked, last at least as long and at most `MAX_WINDOW_OVERRUN` longer, hold the count asked of an accepted model in the region
  * asked, and stay within the rate and the total. A service order has to take the quantity asked and
  * deliver in time, within the unit price and the total, and a job has to deliver in time within the
  * total. It reads only the request and the terms, so a quote and the booking agree.
@@ -153,6 +161,7 @@ export function bookingRequestMismatch(
       }
       if (windowStart !== g.startAt) return 'booking.start_mismatch'
       if (windowDuration < g.duration) return 'booking.duration_short'
+      if (windowDuration > g.duration + MAX_WINDOW_OVERRUN) return 'booking.window_too_long'
       if (g.maxPricePerGpuHour !== undefined && terms.consideration.amount > g.maxPricePerGpuHour) {
         return 'booking.over_unit_price'
       }
@@ -201,6 +210,9 @@ export function bookingStart(terms: Terms | ChainedTerms): bigint {
   }
 }
 
+/** Orders two strings by their code units, the same on every machine and in every locale. */
+const byText = (a: string, b: string) => (a < b ? -1 : a > b ? 1 : 0)
+
 /**
  * The quotes that carry out a request, ranked by total price, then start, then supplier and offer,
  * at most `MAX_BOOKING_CHOICES` of them. One fit gives one. The agent shows them all and picks none.
@@ -217,8 +229,8 @@ export function rankBookingQuotes<Q extends BookingQuote>(
       (a, b) =>
         order(a.total, b.total) ||
         order(a.start, b.start) ||
-        a.q.supplier.localeCompare(b.q.supplier) ||
-        a.q.offer.localeCompare(b.q.offer),
+        byText(a.q.supplier, b.q.supplier) ||
+        byText(a.q.offer, b.q.offer),
     )
     .slice(0, MAX_BOOKING_CHOICES)
     .map(({ q }) => q)
