@@ -106,7 +106,7 @@ export function openAiCompatible(options: OpenAiCompatibleOptions): ChatModel {
     const text = await response.text().catch(() => '')
     if (!response.ok) {
       throw new ChatError(
-        scrub(`The endpoint answered ${response.status}${text ? `: ${text.slice(0, 300)}` : ''}`),
+        `The endpoint answered ${response.status}${text ? `: ${shown(text, scrub, 300)}` : ''}`,
         response.status === 429 || response.status >= 500,
       )
     }
@@ -148,7 +148,7 @@ export function readCompletion(text: string, scrub: (s: string) => string = (s) 
   try {
     parsed = JSON.parse(text)
   } catch {
-    throw new ChatError(scrub(`The endpoint answered with no JSON: ${text.slice(0, 200)}`), true)
+    throw new ChatError(`The endpoint answered with no JSON: ${shown(text, scrub, 200)}`, true)
   }
   const root = record(parsed)
   // OpenRouter can answer 200 with an error from the model's own provider.
@@ -163,7 +163,7 @@ export function readCompletion(text: string, scrub: (s: string) => string = (s) 
   const choice = record(Array.isArray(root?.choices) ? root.choices[0] : null)
   const message = record(choice?.message)
   if (!message)
-    throw new ChatError(scrub(`The endpoint answered with no message: ${text.slice(0, 200)}`), true)
+    throw new ChatError(`The endpoint answered with no message: ${shown(text, scrub, 200)}`, true)
   const calls: ToolCall[] = []
   for (const [i, raw] of (Array.isArray(message.tool_calls) ? message.tool_calls : []).entries()) {
     const call = record(raw)
@@ -190,6 +190,13 @@ export function readCompletion(text: string, scrub: (s: string) => string = (s) 
     served: typeof root?.model === 'string' ? root.model : null,
   }
 }
+
+/**
+ * The first `most` characters of an answer, for an error to show. The key is scrubbed from the whole
+ * answer before it's cut, so a cut through the key can't leave part of it behind.
+ */
+const shown = (text: string, scrub: (s: string) => string, most: number) =>
+  scrub(text).slice(0, most)
 
 const record = (v: unknown): Record<string, unknown> | null =>
   typeof v === 'object' && v !== null && !Array.isArray(v) ? (v as Record<string, unknown>) : null

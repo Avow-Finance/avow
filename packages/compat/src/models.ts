@@ -6,8 +6,10 @@ import { emptyReport, type ModelReport, runModel } from './run.js'
 /** What a run of several models needs, which the command fills with the real world and endpoint. */
 export interface ModelRunDeps {
   trials: number
-  /** Makes a test business in a fresh folder, and answers with the folder. */
-  prepare(): Promise<string>
+  /** Makes a fresh folder for one model's test business, and answers with it. */
+  folder(): string
+  /** Makes the test business in the folder. */
+  prepare(dir: string): Promise<void>
   /** Starts the MCP server for the folder's agent. */
   open(dir: string): Promise<Toolbox & { close(): Promise<void> }>
   model(id: string): ChatModel
@@ -16,6 +18,20 @@ export interface ModelRunDeps {
   /** Keeps the reports so far, called after each model, so a run cut short keeps what it finished. */
   save(reports: readonly ModelReport[]): void
   progress(line: string): void
+}
+
+/**
+ * The folders of the test businesses whose runs haven't ended, each with its keys. A run deletes its
+ * own when it ends, and `removeLiveFolders` deletes the rest when the process is stopped first.
+ */
+const live = new Set<string>()
+
+/** Deletes every test business's folder still in use, for a process that is being stopped. */
+export function removeLiveFolders(): void {
+  for (const dir of live) {
+    rmSync(dir, { recursive: true, force: true })
+    live.delete(dir)
+  }
 }
 
 /** Runs each model in turn, saving every report so far once each model's run ends. */
@@ -45,7 +61,9 @@ export async function runOne(id: string, deps: ModelRunDeps): Promise<ModelRepor
   let dir: string | null = null
   let toolbox: (Toolbox & { close(): Promise<void> }) | null = null
   try {
-    dir = await deps.prepare()
+    dir = deps.folder()
+    live.add(dir)
+    await deps.prepare(dir)
     toolbox = await deps.open(dir)
     return await runModel({
       model: deps.model(id),
@@ -60,6 +78,9 @@ export async function runOne(id: string, deps: ModelRunDeps): Promise<ModelRepor
     }
   } finally {
     await toolbox?.close().catch(() => {})
-    if (dir) rmSync(dir, { recursive: true, force: true })
+    if (dir) {
+      rmSync(dir, { recursive: true, force: true })
+      live.delete(dir)
+    }
   }
 }

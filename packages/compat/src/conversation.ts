@@ -119,7 +119,11 @@ function argsOf(raw: string): Record<string, unknown> | null {
 }
 
 function add(t: Transcript, u: Usage | null) {
-  if (!u) return
+  // An answer with no usage reported no cost either, so the total is no longer known.
+  if (!u) {
+    t.usage.cost = null
+    return
+  }
   t.usage.promptTokens += u.promptTokens
   t.usage.completionTokens += u.completionTokens
   // A total stays known only while every call reported its cost.

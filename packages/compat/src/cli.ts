@@ -1,11 +1,10 @@
 #!/usr/bin/env node
-import { appendFileSync, mkdirSync, writeFileSync } from 'node:fs'
-import { join, resolve } from 'node:path'
+import { appendFileSync, mkdirSync } from 'node:fs'
+import { resolve } from 'node:path'
 import { readArgs } from './args.js'
-import { openAiCompatible } from './chat.js'
-import { runModels } from './models.js'
+import { commandDeps } from './command.js'
+import { removeLiveFolders, runModels } from './models.js'
 import { resultsTable } from './report.js'
-import { mcpToolbox, prepareWorld, systemPrompt } from './world.js'
 
 /**
  * Runs the scenarios against each model, on Moderato, through the MCP server.
@@ -34,18 +33,17 @@ async function main(argv: string[]): Promise<number> {
   }
   const out = resolve(args.out)
   mkdirSync(out, { recursive: true })
-  const reports = await runModels(args.models, {
-    trials: args.trials,
-    prepare: () => prepareWorld(() => {}),
-    open: (dir) => mcpToolbox(dir, [args.keyEnv]),
-    model: (id) => openAiCompatible({ baseUrl: args.baseUrl, apiKey, model: id }),
-    system: systemPrompt,
-    save: (so) => {
-      writeFileSync(join(out, 'results.json'), `${JSON.stringify(so, null, 2)}\n`)
-      writeFileSync(join(out, 'results.md'), `${resultsTable(so)}\n`)
-    },
-    progress: (line) => console.log(line),
-  })
+  // A run stopped from outside still deletes the test business it was in, with its keys.
+  for (const [signal, code] of [
+    ['SIGINT', 130],
+    ['SIGTERM', 143],
+  ] as const) {
+    process.once(signal, () => {
+      removeLiveFolders()
+      process.exit(code)
+    })
+  }
+  const reports = await runModels(args.models, commandDeps({ args, apiKey, env: process.env, out }))
   const table = resultsTable(reports)
   console.log(`\n${table}`)
   if (process.env.GITHUB_STEP_SUMMARY)

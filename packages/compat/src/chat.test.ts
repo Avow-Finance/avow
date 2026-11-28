@@ -127,6 +127,31 @@ describe('an OpenAI-compatible model', () => {
     expect((error as Error).message).toBe('The endpoint answered 401: invalid key [key]')
   })
 
+  it('leaves no part of the key in an answer cut short, wherever the cut falls', async () => {
+    const scrub = (text: string) => text.split(KEY).join('[key]')
+    // Every offset puts the cut somewhere through the key, for an error answer and a non-JSON one.
+    for (let at = 1; at < KEY.length; at++) {
+      const { fetch } = endpoint({ status: 401, body: `${'x'.repeat(300 - at)}${KEY} and after` })
+      const model = openAiCompatible({
+        baseUrl: 'https://example.com/v1',
+        apiKey: KEY,
+        model: 'm',
+        fetch,
+      })
+      const refused = await model.complete([], []).catch((e: unknown) => e)
+      expect((refused as Error).message).toMatch(/^The endpoint answered 401: x+\[/)
+      expect((refused as Error).message).not.toContain(KEY.slice(0, 4))
+      let garbled: unknown = null
+      try {
+        readCompletion(`${'x'.repeat(200 - at)}${KEY} and after`, scrub)
+      } catch (error) {
+        garbled = error
+      }
+      expect((garbled as Error).message).toMatch(/^The endpoint answered with no JSON: x+\[/)
+      expect((garbled as Error).message).not.toContain(KEY.slice(0, 4))
+    }
+  })
+
   it('reads an error OpenRouter sends with a 200, and arguments a provider sent as an object', () => {
     expect(() =>
       readCompletion(JSON.stringify({ error: { code: 502, message: 'Provider down' } })),

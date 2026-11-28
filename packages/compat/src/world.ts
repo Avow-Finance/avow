@@ -31,9 +31,11 @@ export function systemPrompt(instructions: string, skill = readFileSync(SKILL_PA
   return `${instructions}\n\n${skill.replace(/^---\n[\s\S]*?\n---\n/, '').trim()}`
 }
 
-/** Makes the test business in a fresh folder, and answers with the folder. */
-export async function prepareWorld(log: (line: string) => void): Promise<string> {
-  const dir = mkdtempSync(join(tmpdir(), 'avow-compat-'))
+/** A fresh folder for one model's test business. */
+export const worldFolder = (): string => mkdtempSync(join(tmpdir(), 'avow-compat-'))
+
+/** Makes the test business in the folder given, which `worldFolder` made. */
+export async function prepareWorld(dir: string, log: (line: string) => void): Promise<void> {
   // The passphrase only seals this run's keys in its own folder, and nothing prints it.
   const passphrase = randomBytes(24).toString('base64url')
   await prepareSandboxBusiness({
@@ -47,20 +49,53 @@ export async function prepareWorld(log: (line: string) => void): Promise<string>
     session: null,
     log,
   })
-  return dir
 }
 
 /**
- * The environment the server starts with: this process's, as a client passes its own, so a proxy the
- * machine needs reaches it too, without the variables named, such as the one holding the model's key.
+ * The variables the server inherits, by name in capitals: what finding programs and the user's
+ * folders, the temporary folder, the locale and a proxy with its certificates need. Everything else
+ * stays with this process, a model provider's key or any other secret it holds among them.
  */
-export function serverEnv(
-  env: NodeJS.ProcessEnv,
-  withheld: readonly string[],
-): Record<string, string> {
+export const SERVER_ENV = [
+  'PATH',
+  'PATHEXT',
+  'HOME',
+  'USER',
+  'LOGNAME',
+  'USERPROFILE',
+  'APPDATA',
+  'LOCALAPPDATA',
+  'SYSTEMROOT',
+  'COMSPEC',
+  'TMPDIR',
+  'TMP',
+  'TEMP',
+  'LANG',
+  'LC_ALL',
+  'TZ',
+  'HTTP_PROXY',
+  'HTTPS_PROXY',
+  'NO_PROXY',
+  'ALL_PROXY',
+  'NODE_USE_ENV_PROXY',
+  'NODE_EXTRA_CA_CERTS',
+  'SSL_CERT_FILE',
+  'SSL_CERT_DIR',
+] as const
+
+/**
+ * The environment the server starts with: the variables `SERVER_ENV` names, as a client passes
+ * its own, so a proxy the machine needs reaches it too. A variable that holds the key anywhere in
+ * its value is left out as well, whatever its name.
+ */
+export function serverEnv(env: NodeJS.ProcessEnv, key: string): Record<string, string> {
+  const allowed = new Set<string>(SERVER_ENV)
   return Object.fromEntries(
     Object.entries(env).filter(
-      (e): e is [string, string] => e[1] !== undefined && !withheld.includes(e[0]),
+      (e): e is [string, string] =>
+        e[1] !== undefined &&
+        allowed.has(e[0].toUpperCase()) &&
+        (key === '' || !e[1].includes(key)),
     ),
   )
 }
@@ -68,7 +103,7 @@ export function serverEnv(
 /** The MCP server for the folder's agent, started as a client starts it, through the SDK's command. */
 export async function mcpToolbox(
   dir: string,
-  withheld: readonly string[],
+  env: Record<string, string>,
 ): Promise<Toolbox & { close(): Promise<void> }> {
   const cli = fileURLToPath(import.meta.resolve('@avow-finance/sdk/cli'))
   const client = new Client({ name: 'avow-compat', version: '0.0.0' })
@@ -76,7 +111,7 @@ export async function mcpToolbox(
     new StdioClientTransport({
       command: process.execPath,
       args: [cli, 'mcp', '--dir', dir],
-      env: serverEnv(process.env, withheld),
+      env,
       stderr: 'ignore',
     }),
   )

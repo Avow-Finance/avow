@@ -18,21 +18,24 @@ describe('the world each model runs in', () => {
     expect(prompt).toContain('split a booking to fit under one')
   })
 
-  it("starts the server without the model's key, and with the proxy the machine needs", () => {
+  it("starts the server with the allowed variables, so neither the model's key nor any other secret reaches it", () => {
     const env = serverEnv(
       {
         OPENROUTER_API_KEY: 'sk-made-for-this-test',
+        SOME_TOKEN: 'another secret',
         HTTPS_PROXY: 'http://proxy:8080',
         NODE_EXTRA_CA_CERTS: '/ca.crt',
         PATH: '/bin',
+        HOME: '/home/me',
         UNSET: undefined,
       },
-      ['OPENROUTER_API_KEY'],
+      'sk-made-for-this-test',
     )
     expect(env).toEqual({
       HTTPS_PROXY: 'http://proxy:8080',
       NODE_EXTRA_CA_CERTS: '/ca.crt',
       PATH: '/bin',
+      HOME: '/home/me',
     })
   })
 })
