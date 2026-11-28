@@ -9,8 +9,14 @@ import {
   type GpuReservationTerms,
   JOB,
   PENDING_BOOKING_TTL,
+  type ReasonCode,
+  type RefusalAmounts,
+  type RefusalLayer,
   refusalSentence,
   SERVICE,
+  type ServiceBookingRequest,
+  type ServiceOfferVersion,
+  type ServiceTerms,
   type Terms,
 } from '@avow-finance/spec'
 import type { CheckedGpuQuote } from '../sandbox/agent.js'
@@ -59,18 +65,8 @@ export function readGpuRequest(args: Record<string, unknown>, now: bigint): Read
       'Give a reserve for a plain booking, or constraints such as startAt and maxTotal for one your person confirms, not both. A booking with constraints takes the reserve its offer sets.',
     )
   }
-  const start = args.startAt
-  if (typeof start !== 'string' || !EXACT_TIME.test(start)) {
-    throw new RangeError(
-      'startAt has to be an exact time with its offset, such as 2026-11-30T18:00:00+09:00 for 6pm in Tokyo',
-    )
-  }
-  const startAt = BigInt(Math.floor(Date.parse(start) / 1000))
-  if (startAt <= now) throw new RangeError(`startAt ${start} has already passed`)
-  const zone = args.timeZone === undefined ? 'UTC' : args.timeZone
-  if (typeof zone !== 'string' || !isZone(zone)) {
-    throw new RangeError('timeZone has to be an IANA time zone, such as Asia/Tokyo')
-  }
+  const startAt = exactTime(args.startAt, 'startAt', now)
+  const zone = readZone(args)
   // A person who gave no length or count is asked, since a default would choose for them.
   if (args.hours === undefined || args.count === undefined) {
     throw new RangeError(
@@ -91,12 +87,6 @@ export function readGpuRequest(args: Record<string, unknown>, now: bigint): Read
   if (region !== undefined && (typeof region !== 'string' || region.trim() === '')) {
     throw new RangeError('region has to name a region, such as us-east')
   }
-  const dollars = (key: 'maxPricePerGpuHour' | 'maxTotal') => {
-    const v = args[key]
-    if (v === undefined) return undefined
-    if (typeof v !== 'number') throw new RangeError(`${key} has to be dollars, such as 3`)
-    return micros(v, key)
-  }
   const request: GpuBookingRequest = {
     template: GPU_RESERVATION,
     startAt,
@@ -105,8 +95,8 @@ export function readGpuRequest(args: Record<string, unknown>, now: bigint): Read
     gpus,
     ...(region === undefined ? {} : { region: region as string }),
   }
-  const perHour = dollars('maxPricePerGpuHour')
-  const total = dollars('maxTotal')
+  const perHour = dollarsOf(args, 'maxPricePerGpuHour')
+  const total = dollarsOf(args, 'maxTotal')
   if (perHour !== undefined) request.maxPricePerGpuHour = perHour
   if (total !== undefined) request.maxTotal = total
   return { request, zone }
@@ -123,6 +113,35 @@ function gpuList(args: Record<string, unknown>): GpuBookingRequest['gpus'] {
     throw new RangeError('gpus has to list one to 16 GPU models, such as ["H100", "H200"]')
   }
   return given as unknown as GpuBookingRequest['gpus']
+}
+
+/** A limit in dollars from a tool call, in micros, or undefined when the call gave none. */
+function dollarsOf(args: Record<string, unknown>, key: string): bigint | undefined {
+  const v = args[key]
+  if (v === undefined) return undefined
+  if (typeof v !== 'number') throw new RangeError(`${key} has to be dollars, such as 3`)
+  return micros(v, key)
+}
+
+/** An exact future time from a tool call, with its offset, in unix seconds. */
+function exactTime(v: unknown, key: string, now: bigint): bigint {
+  if (typeof v !== 'string' || !EXACT_TIME.test(v)) {
+    throw new RangeError(
+      `${key} has to be an exact time with its offset, such as 2026-11-30T18:00:00+09:00 for 6pm in Tokyo`,
+    )
+  }
+  const at = BigInt(Math.floor(Date.parse(v) / 1000))
+  if (at <= now) throw new RangeError(`${key} ${v} has already passed`)
+  return at
+}
+
+/** The person's IANA zone from a tool call, UTC when it named none. */
+function readZone(args: Record<string, unknown>): string {
+  const zone = args.timeZone === undefined ? 'UTC' : args.timeZone
+  if (typeof zone !== 'string' || !isZone(zone)) {
+    throw new RangeError('timeZone has to be an IANA time zone, such as Asia/Tokyo')
+  }
+  return zone
 }
 
 function isZone(zone: string): boolean {
@@ -169,8 +188,22 @@ const when = (unix: bigint, zone: string) => {
   return zone === 'UTC' ? t.utc : `${t.local}, ${t.utc}`
 }
 
+const atMost = (micros: bigint | undefined) =>
+  micros === undefined ? 'No limit' : `At most ${formatUsd(micros)}`
+
 /** What the person asked for, as the agent understood it, row by row. */
-export function askedRows(r: GpuBookingRequest, zone: string): CardRow[] {
+export function askedRows(r: GpuBookingRequest | ServiceBookingRequest, zone: string): CardRow[] {
+  if (r.template === SERVICE) {
+    return [
+      { label: 'Quantity', value: String(r.quantity) },
+      {
+        label: 'Delivery by',
+        value: r.deliverBy === undefined ? 'Any time' : `At the latest ${when(r.deliverBy, zone)}`,
+      },
+      { label: 'Price per unit', value: atMost(r.maxUnitPrice) },
+      { label: 'Total price', value: atMost(r.maxTotal) },
+    ]
+  }
   return [
     { label: 'GPU models accepted', value: r.gpus.join(', ') },
     { label: 'Count', value: String(r.count) },
@@ -199,7 +232,7 @@ export function askedRows(r: GpuBookingRequest, zone: string): CardRow[] {
 export function termsRows(
   t: Terms,
   zone: string,
-  extra: { supplier: string; firm?: boolean },
+  extra: { supplier: string; firm?: boolean | undefined },
 ): CardRow[] {
   const charges = t.remedies.charges
   const charge = (kind: string) => charges.find((c) => c.kind === kind)
@@ -265,8 +298,30 @@ export interface CardOption {
   needsAdministrator: boolean
 }
 
+/**
+ * One quote as a card shows it, under any template: the terms the agent would sign, who would
+ * accept them, and what the mandate check makes of them now. A check that couldn't price the
+ * terms has no amounts.
+ */
+export interface CardQuote {
+  supplier: string
+  offer: string
+  terms: Terms
+  firm?: boolean
+  preflight:
+    | { passes: true }
+    | { passes: false; code: ReasonCode; layer: RefusalLayer; amounts: RefusalAmounts | null }
+}
+
+const refusalOf = (p: Extract<CardQuote['preflight'], { passes: false }>) => ({
+  code: p.code,
+  sentence: p.amounts
+    ? refusalSentence({ code: p.code, layer: p.layer, amounts: p.amounts })
+    : `${describeReason(p.code)}.`,
+})
+
 /** Marks the rows whose values differ between options, so the card shows what to choose on. */
-export function cardOptions(quotes: readonly CheckedGpuQuote[], zone: string): CardOption[] {
+export function cardOptions(quotes: readonly CardQuote[], zone: string): CardOption[] {
   const rows = quotes.map((q) => termsRows(q.terms, zone, { supplier: q.supplier, firm: q.firm }))
   return quotes.map((q, i) => {
     const p = q.preflight
@@ -279,21 +334,40 @@ export function cardOptions(quotes: readonly CheckedGpuQuote[], zone: string): C
         differs: rows.length > 1 && rows.some((other) => other[r]?.value !== row.value),
       })),
       passes: p.passes,
-      refusal: p.passes ? null : { code: p.code, sentence: refusalSentence(p) },
+      refusal: p.passes ? null : refusalOf(p),
       needsAdministrator: !p.passes && p.code === 'approval.human_required',
     }
   })
 }
 
-/** A booking waiting for the person's Confirm. */
-export interface PendingBooking {
+/**
+ * A booking waiting for the person's Confirm. A GPU booking holds up to three quotes. A service
+ * order holds the one its offer builds, with the moment it was built, so a Confirm orders exactly
+ * those terms.
+ */
+export type PendingBooking = (PendingGpu | PendingService) & {
   id: string
-  request: GpuBookingRequest
   zone: string
-  quotes: CheckedGpuQuote[]
   /** When the Confirm stops standing, in unix seconds. */
   expiresAt: bigint
 }
+
+export interface PendingGpu {
+  kind: 'gpu'
+  request: GpuBookingRequest
+  quotes: CheckedGpuQuote[]
+}
+
+export interface PendingService {
+  kind: 'service'
+  request: ServiceBookingRequest
+  offer: ServiceOfferVersion
+  builtAt: bigint
+  quotes: [CardQuote & { terms: ServiceTerms }]
+}
+
+/** The quotes a pending booking puts on its card. */
+const quotesOf = (p: PendingGpu | PendingService): readonly CardQuote[] => p.quotes
 
 /**
  * The bookings waiting for a Confirm, each for at most `PENDING_BOOKING_TTL` and never past the
@@ -306,13 +380,15 @@ export function pendingBookings(clock: () => bigint) {
     for (const [id, p] of held) if (p.expiresAt <= now) held.delete(id)
   }
   return {
-    hold(p: Omit<PendingBooking, 'id' | 'expiresAt'>): PendingBooking {
+    hold(p: (PendingGpu | PendingService) & { zone: string }): PendingBooking {
       sweep()
       const now = clock()
-      const lapses = p.quotes.reduce(
-        (a, q) => (q.expiry < a ? q.expiry : a),
-        now + PENDING_BOOKING_TTL,
-      )
+      // A GPU quote lapses with its listing. A service order is built when the card is, and its
+      // order has to go out while it still leaves the seller time to quote and accept.
+      const lapses =
+        p.kind === 'gpu'
+          ? p.quotes.reduce((a, q) => (q.expiry < a ? q.expiry : a), now + PENDING_BOOKING_TTL)
+          : p.builtAt + PENDING_BOOKING_TTL
       const pending = { ...p, id: `bk_${randomBytes(6).toString('hex')}`, expiresAt: lapses }
       held.set(pending.id, pending)
       return pending
@@ -342,7 +418,7 @@ export function cardOf(p: PendingBooking) {
     enforcement: CHAT_CONFIRMATION_ENFORCEMENT,
     enforcedBy: ['sdk'] as const,
     asked: askedRows(p.request, p.zone),
-    options: cardOptions(p.quotes, p.zone),
+    options: cardOptions(quotesOf(p), p.zone),
   }
 }
 
@@ -379,4 +455,35 @@ export function noFitSentence(found: {
     ? ` ${found.unlisted.join(', ')} listed nothing this agent could read.`
     : ''
   return `No offer carries out what your person asked for, so nothing was booked. The suppliers gave ${found.seen} quote${found.seen === 1 ? '' : 's'} for that window.${missed}${unlisted} Tell your person what was missed and ask what to loosen.`
+}
+
+/** The inputs that take an order down the confirmation path. */
+export const ORDER_CONSTRAINT_INPUTS = ['deliverBy', 'maxUnitPrice', 'maxTotal'] as const
+
+/** Whether an order names any constraint, which takes it to a card the person confirms. */
+export const orderNamesConstraints = (args: Record<string, unknown>): boolean =>
+  ORDER_CONSTRAINT_INPUTS.some((k) => args[k] !== undefined)
+
+/**
+ * Reads an order's constraints into a service booking request. The quantity is required, since a
+ * default would choose for the person, and a delivery date has to be an exact time with its offset.
+ */
+export function readServiceRequest(
+  args: Record<string, unknown>,
+  now: bigint,
+): { request: ServiceBookingRequest; zone: string } {
+  const quantity = args.quantity
+  if (typeof quantity !== 'number' || !Number.isInteger(quantity) || quantity < 1) {
+    throw new RangeError(
+      'An order your person confirms needs the quantity they asked for, a whole number of units. Ask them, and never choose it for them',
+    )
+  }
+  const zone = readZone(args)
+  const request: ServiceBookingRequest = { template: SERVICE, quantity }
+  if (args.deliverBy !== undefined) request.deliverBy = exactTime(args.deliverBy, 'deliverBy', now)
+  const unit = dollarsOf(args, 'maxUnitPrice')
+  const total = dollarsOf(args, 'maxTotal')
+  if (unit !== undefined) request.maxUnitPrice = unit
+  if (total !== undefined) request.maxTotal = total
+  return { request, zone }
 }

@@ -104,7 +104,7 @@ describe('avow-sandbox-mcp', () => {
     ])
   }, 30_000)
 
-  it('offers the approval card with connect and the two asks for a change, and the booking card with book and confirm_booking, for a client that renders MCP Apps, and only then', async () => {
+  it('offers the approval card with connect and the two asks for a change, and the booking card with book, confirm_booking and order, for a client that renders MCP Apps, and only then', async () => {
     const c = await connect(mkdtempSync(join(tmpdir(), 'avow-mcp-')))
     const { tools } = await c.listTools()
     // Only the tools that ask or book name a card, so no other answer turns into one.
@@ -114,6 +114,7 @@ describe('avow-sandbox-mcp', () => {
       ['confirm_booking', { resourceUri: 'ui://avow-sandbox/booking' }],
       ['request_change', { resourceUri: 'ui://avow-sandbox/approval' }],
       ['request_seller_mandate', { resourceUri: 'ui://avow-sandbox/approval' }],
+      ['order', { resourceUri: 'ui://avow-sandbox/booking' }],
     ])
     const { resources } = await c.listResources()
     expect(resources).toEqual([

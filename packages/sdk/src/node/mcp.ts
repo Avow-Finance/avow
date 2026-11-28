@@ -9,6 +9,7 @@ import {
   type ApprovalRequest,
   agentLabelOf,
   agentLabelProblem,
+  bookingRequestMismatch,
   describeReason,
   formatUsd,
   isApprovalRequestId,
@@ -35,6 +36,7 @@ import { setRequestClient } from '../http.js'
 import {
   agentRequest,
   agentTopUp,
+  type CheckedGpuQuote,
   PREFLIGHT_UNCHECKED,
   Refusal,
   type SandboxAgent,
@@ -62,8 +64,11 @@ import {
   cardSentences,
   namesConstraints,
   noFitSentence,
+  orderNamesConstraints,
+  type PendingBooking,
   pendingBookings,
   readGpuRequest,
+  readServiceRequest,
 } from './booking-confirm.js'
 import { addToClient, isMcpClient, MCP_CLIENTS, mcpServersJson } from './mcp-clients.js'
 import { type Connection, mcpConnection } from './mcp-connection.js'
@@ -680,7 +685,7 @@ export const MCP_TOOLS = [
       openWorldHint: true,
     },
     description:
-      "Orders units of a service from the offer a supplier's agent gave you, and sees the order through. It sends the order with nothing reserved, waits for the supplier's quote, checks the quote carries exactly the terms the offer builds, funds the commitment under your mandate and waits for the supplier to accept. The reserve is the larger of the offer's two charges, and it backs only those charges. The price is paid separately, by the route the offer names. Each step waits on the other agent, so the tool answers with where the order stands after a while, and this server keeps seeing the order through while it runs. Call it again with the order's id to read where it got to, which never makes a second commitment. Calling it with the offer again carries on an order that's still open, and sends a new order once the first has ended. A refusal comes back with its reason code.",
+      "Orders units of a service from the offer a supplier's agent gave you, and sees the order through. It sends the order with nothing reserved, waits for the supplier's quote, checks the quote carries exactly the terms the offer builds, funds the commitment under your mandate and waits for the supplier to accept. The reserve is the larger of the offer's two charges, and it backs only those charges. The price is paid separately, by the route the offer names. Each step waits on the other agent, so the tool answers with where the order stands after a while, and this server keeps seeing the order through while it runs. Call it again with the order's id to read where it got to, which never makes a second commitment. Calling it with the offer again carries on an order that's still open, and sends a new order once the first has ended. A refusal comes back with its reason code. When your person said what they want in words, give the quantity they said with their constraints (deliverBy, maxUnitPrice, maxTotal): it then sends nothing, and answers with a card your person confirms, with a pending id for confirm_booking.",
     inputSchema: {
       type: 'object',
       properties: {
@@ -694,10 +699,29 @@ export const MCP_TOOLS = [
           type: 'string',
           description: 'The id of an order you already sent, to carry it on',
         },
+        deliverBy: {
+          type: 'string',
+          description:
+            'The latest delivery your person accepts, as an exact time with its offset, such as 2026-12-01T17:00:00+09:00',
+        },
+        timeZone: {
+          type: 'string',
+          description:
+            "Your person's IANA time zone, such as Asia/Tokyo, so the card says each time in their zone beside UTC",
+        },
+        maxUnitPrice: {
+          type: 'number',
+          description: 'The most your person pays per unit, in dollars, such as 50',
+        },
+        maxTotal: {
+          type: 'number',
+          description: 'The most your person pays for the whole order, in dollars, such as 100',
+        },
       },
       required: [],
       additionalProperties: false,
     },
+    _meta: { ui: { resourceUri: BOOKING_CARD_URI } },
   },
   {
     name: 'orders',
@@ -1062,8 +1086,37 @@ export function mcpAgent(
         isError: false,
       }
     }
-    const pending = held.hold({ request, zone, quotes: found.quotes })
+    const pending = held.hold({ kind: 'gpu', request, zone, quotes: found.quotes })
     return { text: cardSentences(pending), structured: cardOf(pending), isError: false }
+  }
+
+  /**
+   * Sends the order the person confirmed, built at the moment its card was, so the seller's quote
+   * has to carry exactly the terms the card showed, and sees it through as `order` does.
+   */
+  async function confirmOrder(p: PendingBooking & { kind: 'service' }): Promise<ToolAnswer> {
+    const [quote] = p.quotes
+    // The SDK holds the order to the request before it signs the order it sends.
+    const mismatch = bookingRequestMismatch(p.request, quote.terms)
+    if (mismatch) {
+      return {
+        text: `Refused by the SDK, with reason code ${mismatch}. ${describeReason(mismatch)}. Nothing was sent, so call order again for a new card.`,
+        structured: { status: 'refused', pending: p.id, code: mismatch, layer: 'sdk' },
+        isError: false,
+      }
+    }
+    const mine = await services()
+    const sent = await mine.order({
+      offer: p.offer,
+      quantity: p.request.quantity,
+      builtAt: p.builtAt,
+    })
+    const answer = await order({ order: sent.orderId })
+    return {
+      ...answer,
+      text: `Ordered as your person confirmed. ${answer.text}`,
+      structured: { ...answer.structured, pending: p.id },
+    }
   }
 
   /** Books exactly the quote the person confirmed, once. */
@@ -1090,6 +1143,17 @@ export function mcpAgent(
     }
     // Taken out before anything is signed, so a card books at most once.
     held.take(p.id)
+    if (p.kind === 'service') return confirmOrder(p)
+    const gpu = p.quotes[(choice as number) - 1] as CheckedGpuQuote
+    return bookGpu(p, gpu, choice as number)
+  }
+
+  /** Books the GPU quote the person picked, with the request beside it for the SDK to hold. */
+  async function bookGpu(
+    p: PendingBooking & { kind: 'gpu' },
+    quote: CheckedGpuQuote,
+    choice: number,
+  ): Promise<ToolAnswer> {
     const agent = await open('book')
     const start = bothZones(quote.terms.subject.windowStart, p.zone)
     try {
@@ -1706,7 +1770,60 @@ export function mcpAgent(
         })
       : null
 
+  /**
+   * An order from what the person asked for: the terms its offer builds now, held to the request
+   * and checked against the mandate, put on a card. It sends nothing.
+   */
+  async function quotedOrder(args: Record<string, unknown>): Promise<ToolAnswer> {
+    const offer = readSharedOffer(args.offer)
+    if (!offer) {
+      throw new RangeError("Give the offer, whole, as the supplier's agent gave it.")
+    }
+    const { request, zone } = readServiceRequest(args, clock())
+    const builtAt = clock()
+    const agent = await open('check')
+    const checked = await agent.checkOrder({ offer, quantity: request.quantity, builtAt })
+    const { terms } = checked
+    if (!terms) {
+      throw new RangeError(
+        `The offer can't be ordered in that quantity (${checked.passes ? '' : checked.code}).`,
+      )
+    }
+    const missedBy = bookingRequestMismatch(request, terms)
+    if (missedBy) {
+      return {
+        text: `The offer doesn't carry out what your person asked for, so nothing was sent. ${describeReason(missedBy)}. Tell your person and ask what to loosen.`,
+        structured: { status: 'no_fit', missedBy, seen: 1, unlisted: [] },
+        isError: false,
+      }
+    }
+    const pending = held.hold({
+      kind: 'service',
+      zone,
+      request,
+      offer,
+      builtAt,
+      quotes: [
+        {
+          supplier: offer.supplier,
+          offer: offerVersionId(offer),
+          terms,
+          preflight: checked.passes
+            ? { passes: true }
+            : {
+                passes: false,
+                code: checked.code,
+                layer: checked.layer,
+                amounts: checked.amounts,
+              },
+        },
+      ],
+    })
+    return { text: cardSentences(pending), structured: cardOf(pending), isError: false }
+  }
+
   async function order(args: Record<string, unknown>): Promise<ToolAnswer> {
+    if (args.order === undefined && orderNamesConstraints(args)) return quotedOrder(args)
     const mine = await services()
     let orderId = typeof args.order === 'string' ? args.order.trim() : ''
     const said: string[] = []

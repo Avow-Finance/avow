@@ -194,13 +194,15 @@ export const PREFLIGHT_UNCHECKED = ["Avow's relay budget", "the supplier's own a
  * carries it for the agent to weigh itself.
  */
 export type ServicePreflight =
-  | { passes: true; price: bigint; amounts: RefusalAmounts }
+  | { passes: true; price: bigint; amounts: RefusalAmounts; terms: ServiceTerms }
   | {
       passes: false
       code: ReasonCode
       layer: RefusalLayer
       price: bigint | null
       amounts: RefusalAmounts | null
+      /** The terms the check read, or null when the offer can't be priced in that quantity. */
+      terms: ServiceTerms | null
     }
 
 /**
@@ -332,7 +334,12 @@ export interface SandboxAgent {
    * lock already holds, the mandate's end against the commitment's window, and what the keychain
    * lets the key move today. Nothing is sent to the seller.
    */
-  checkOrder(order: { offer: ServiceOfferVersion; quantity: number }): Promise<ServicePreflight>
+  checkOrder(order: {
+    offer: ServiceOfferVersion
+    quantity: number
+    /** When the order's terms are built, in unix seconds, now when left out. */
+    builtAt?: bigint
+  }): Promise<ServicePreflight>
   /**
    * Books with one of the agent's suppliers. It resolves with the commitment once the reserve is
    * funded, and throws a `Refusal` when the booking is refused before any money moves.
@@ -825,13 +832,14 @@ function booker(m: {
     },
 
     async checkOrder(o): Promise<ServicePreflight> {
-      const now = systemClock()
+      const now = o.builtAt ?? systemClock()
       const early = (code: ReasonCode, layer: RefusalLayer): ServicePreflight => ({
         passes: false,
         code,
         layer,
         price: null,
         amounts: null,
+        terms: null,
       })
       // The order's own times are set when it's sent, so the check gives it ones that pass and
       // reads only whether the offer can be priced in this quantity.
@@ -867,10 +875,10 @@ function booker(m: {
           : (await sandboxSupplierProfile(deployment.apiUrl, supplier, send))
             ? null
             : 'supplier.unknown'
-      if (outright) return { passes: false, code: outright, layer: 'avow', price, amounts }
+      if (outright) return { passes: false, code: outright, layer: 'avow', price, amounts, terms }
       return refused
-        ? { passes: false, ...refused, price, amounts }
-        : { passes: true, price, amounts }
+        ? { passes: false, ...refused, price, amounts, terms }
+        : { passes: true, price, amounts, terms }
     },
 
     book(b: SandboxBooking): Promise<SandboxCommitment> {

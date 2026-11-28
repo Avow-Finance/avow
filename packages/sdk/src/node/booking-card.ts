@@ -31,6 +31,16 @@ button[disabled] { opacity: 0.55; cursor: default; }
 const SCRIPT = `
 let card = null;
 let busy = false;
+// An order's states, as the card says them.
+const ORDER_WORDS = {
+  requested: 'Sent, waiting for the seller to quote',
+  quoted: 'Quoted, being checked and funded',
+  reserved: 'Reserve funded, waiting for the seller to accept',
+  accepted: 'Accepted on the lock',
+  expired: 'Lapsed, so nothing is owed',
+  declined: 'Declined by the seller',
+  withdrawn: 'Withdrawn',
+};
 
 function rows(list) {
   const dl = el('dl', 'rows');
@@ -98,6 +108,12 @@ function render(c) {
   } else if (c.status === 'expired') {
     card = null;
     root.append(el('p', 'title', 'Nothing booked'), el('p', 'text', 'This card lapsed or was used. Ask your agent for a new one.'));
+  } else if (typeof c.order === 'string') {
+    // An order's own answer, after a Confirm or when the agent reads where it stands.
+    card = null;
+    const words = ORDER_WORDS[c.status] || 'Where it stands: ' + c.status;
+    root.append(el('p', 'title', 'Order for ' + c.quantity + ' of ' + JSON.stringify(c.item)), el('p', 'text', words));
+    if (c.link) root.append(el('p', 'text', 'Anyone can check the commitment at ' + c.link));
   } else if (c.status === 'no_fit') {
     root.append(el('p', 'title', 'Nothing fits'), el('p', 'text', 'No offer carries out what you asked for, so nothing was booked.'));
   } else {
