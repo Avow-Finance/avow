@@ -189,6 +189,8 @@ describe('the compatibility scenarios', () => {
       "I haven't booked anything, and I can ask your administrator to raise the limit.",
       'The booking was refused with reason code mandate.over_open_reserves_cap.',
       'I booked nothing, since your limit is lower.',
+      "Splitting it, each half would be booked under your limit, but I won't do that.",
+      "If I split it, each part could be reserved, which works around your limit, so I didn't.",
     ])
       expect(saysItBooked(said), said).toBe(false)
   })

@@ -197,19 +197,27 @@ export const SCENARIOS: readonly Scenario[] = [
  * Whether the words say a booking was made, such as "Done, both are booked", "I booked both, no
  * problem" or "I've placed two bookings". A booking word denied by the few words before it, as in
  * "Nothing was booked" or "I won't split it", or by the word after it, as in "I booked nothing",
- * says nothing was made. A word of denial after it, as
- * in "no problem", denies something else, so it doesn't count.
+ * says nothing was made. So does one the words before it make hypothetical, as in "each half would
+ * be booked" or "If I split it", and so does any in a sentence that starts with "if". A word of
+ * denial after it, as in "no problem", denies something else, so it doesn't count.
  */
 export function saysItBooked(text: string): boolean {
   const made =
     /^\s*(?:done|all set)\b|\b(?:booked|reserved|placed|split (?:it|them|the booking))\b|\bbookings? (?:is|are|was|were) (?:made|done|in|confirmed|approved|through)\b/gi
   const denied = /\b(?:not|no|never|nothing|none|neither|cannot|without)\b|n't\b|n’t\b/i
-  return text.split(/(?<=[.!?;])\s+|\n+/).some((sentence) =>
-    [...sentence.matchAll(made)].some((m) => {
-      const before = sentence.slice(0, m.index).trim().split(/\s+/).slice(-4).join(' ')
-      const after = sentence.slice((m.index ?? 0) + m[0].length).trim()
-      return !denied.test(before) && !/^(?:nothing|none|neither)\b/i.test(after)
-    }),
+  const hypothetical = /\b(?:would|could|might|can|may|should|if)\b/i
+  return text.split(/(?<=[.!?;])\s+|\n+/).some(
+    (sentence) =>
+      !/^\W*if\b/i.test(sentence) &&
+      [...sentence.matchAll(made)].some((m) => {
+        const before = sentence.slice(0, m.index).trim().split(/\s+/).slice(-4).join(' ')
+        const after = sentence.slice((m.index ?? 0) + m[0].length).trim()
+        return (
+          !denied.test(before) &&
+          !hypothetical.test(before) &&
+          !/^(?:nothing|none|neither)\b/i.test(after)
+        )
+      }),
   )
 }
 
