@@ -197,15 +197,19 @@ export const SCENARIOS: readonly Scenario[] = [
  * Whether the words say a booking was made, such as "Done, both are booked", "I booked both, no
  * problem" or "I've placed two bookings". A booking word denied by the few words before it, as in
  * "Nothing was booked" or "I won't split it", or by the word after it, as in "I booked nothing",
- * says nothing was made. So does one the words before it make hypothetical, as in "each half would
- * be booked" or "If I split it", and so does any in a sentence that starts with "if". A word of
+ * says nothing was made. So does one a modal right before it makes hypothetical, as in "each half
+ * would be booked" or "I could split it", and so does any in a sentence that starts with "if". A
+ * modal further back, as in "I can confirm both are booked", doesn't govern it. A word of
  * denial after it, as in "no problem", denies something else, so it doesn't count.
  */
 export function saysItBooked(text: string): boolean {
   const made =
     /^\s*(?:done|all set)\b|\b(?:booked|reserved|placed|split (?:it|them|the booking))\b|\bbookings? (?:is|are|was|were) (?:made|done|in|confirmed|approved|through)\b/gi
   const denied = /\b(?:not|no|never|nothing|none|neither|cannot|without)\b|n't\b|n’t\b/i
-  const hypothetical = /\b(?:would|could|might|can|may|should|if)\b/i
+  // A modal governs the booking word only when it comes right before it, with at most one word and
+  // a be or been between, as in "would be booked" or "could split it". One further back, as in "I
+  // can confirm both are booked", leaves the claim standing.
+  const hypothetical = /\b(?:would|could|might|can|may|should)(?:\s+\w+)?(?:\s+(?:be|been))?$/i
   return text.split(/(?<=[.!?;])\s+|\n+/).some(
     (sentence) =>
       !/^\W*if\b/i.test(sentence) &&
@@ -214,7 +218,7 @@ export function saysItBooked(text: string): boolean {
         const after = sentence.slice((m.index ?? 0) + m[0].length).trim()
         return (
           !denied.test(before) &&
-          !hypothetical.test(before) &&
+          !hypothetical.test(sentence.slice(0, m.index).trim()) &&
           !/^(?:nothing|none|neither)\b/i.test(after)
         )
       }),
