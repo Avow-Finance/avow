@@ -181,6 +181,10 @@ describe('a booking made from what a person typed', () => {
     const both = await agent.call('book', { ...asked, reserve: 200 })
     expect(both.isError).toBe(true)
     expect(both.text).toMatch(/not both/)
+    const { hours: _h, ...noLength } = asked
+    const unsaid = await agent.call('book', noLength)
+    expect(unsaid.isError).toBe(true)
+    expect(unsaid.text).toMatch(/never choose either for them/)
     const vague = await agent.call('book', { ...asked, startAt: '2026-11-30T18:00' })
     expect(vague.isError).toBe(true)
     expect(vague.text).toMatch(/offset/)

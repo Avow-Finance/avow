@@ -17,11 +17,11 @@ On the MCP server, `check` and `book` take the same constraints as inputs.
 | `startAt` | The exact start with its offset, such as `2026-11-30T18:00:00+09:00`. The agent works it out from the person's words and zone |
 | `timeZone` | The person's IANA zone, such as `Asia/Tokyo`, so the card says each time in their zone beside UTC |
 | `gpus` | Every model the person accepts, such as `["H100", "H200"]` |
-| `count`, `hours` | How many GPUs, and the least the window lasts |
+| `count`, `hours` | How many GPUs, and the least the window lasts. Both are required here |
 | `region` | The region asked for |
 | `maxPricePerGpuHour`, `maxTotal` | The most the person pays per GPU-hour and for the whole booking, in dollars |
 
-A call with any of these takes no reserve, since the offer sets it.
+A call with any of these takes no reserve, since the offer sets it, and needs `count` and `hours`, since a default would choose for the person.
 
 GPU reservation terms state no memory. The agent turns "80GB" into the models that carry it, and the card says memory isn't stated in the terms. A memory field would be a new version of the template.
 

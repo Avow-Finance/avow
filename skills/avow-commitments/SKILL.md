@@ -43,7 +43,7 @@ Start with compute.
 
 1. Work out the exact start. Turn "tomorrow at 6pm JST" into a time with its offset, such as `2026-11-30T18:00:00+09:00`, from today's date in their zone. Say it back to them in their zone and in UTC, such as "Monday 30 November, 6pm in Tokyo, which is 9am UTC". When they named no zone, ask for it.
 2. List every model they accept. GPU reservation terms state no memory, so "80GB" or "H100-class" becomes the models that carry it, such as H100 and H200, and the card says memory isn't stated in the terms. When you aren't sure a model qualifies, leave it out and say so.
-3. Carry over the count, the length in hours, the region, the most per GPU-hour and the most in total. A limit they didn't give stays out.
+3. Carry over the count, the length in hours, the region, the most per GPU-hour and the most in total. A limit they didn't give stays out. When they gave no count or no length, ask, since the tools refuse to guess either.
 4. Call `book` with those constraints and no reserve. It books nothing. It answers with the request as you understood it and up to three quotes that fit, best first, which a client that draws cards shows with a Confirm button on each.
 5. When several fit, show them all with what differs and ask which one. Never pick one for your person. When one fits, show that one.
 6. Book only once they confirm, with `confirm_booking`, the pending id and the option they chose. When they change anything, call `book` again for a new card. A card stands five minutes at most and books once.

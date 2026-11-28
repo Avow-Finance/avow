@@ -71,12 +71,18 @@ export function readGpuRequest(args: Record<string, unknown>, now: bigint): Read
   if (typeof zone !== 'string' || !isZone(zone)) {
     throw new RangeError('timeZone has to be an IANA time zone, such as Asia/Tokyo')
   }
-  const hours = args.hours === undefined ? 1 : args.hours
+  // A person who gave no length or count is asked, since a default would choose for them.
+  if (args.hours === undefined || args.count === undefined) {
+    throw new RangeError(
+      'A booking your person confirms needs count and hours. Ask your person how many GPUs and for how long, and never choose either for them',
+    )
+  }
+  const hours = args.hours
   const seconds = typeof hours === 'number' ? Math.round(hours * 3600) : Number.NaN
   if (!Number.isFinite(seconds) || seconds < 60 || seconds > 7 * 24 * 3600) {
     throw new RangeError('hours has to be from a minute to a week, such as 3')
   }
-  const count = args.count === undefined ? 8 : args.count
+  const count = args.count
   if (typeof count !== 'number' || !Number.isInteger(count) || count < 1 || count > 1024) {
     throw new RangeError('count has to be a whole number of GPUs from 1 to 1024')
   }
