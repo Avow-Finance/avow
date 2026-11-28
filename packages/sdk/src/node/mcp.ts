@@ -147,14 +147,26 @@ type EventTool = (typeof EVENT_TOOLS)[number]
 /**
  * What a plain GPU booking asks for, as `check` and `book` read it from a call. A value of the
  * wrong type is refused, never replaced with a default, and a call that names no supplier is
- * refused when the agent has more than one to choose from. Left out, the GPU is an H100, the
- * count 8 and the length an hour, as the tools say.
+ * refused when the agent has more than one to choose from. Left out, or null, the GPU is an H100,
+ * the count 8 and the length an hour, as the tools say.
  */
 export function readGpuBooking(
   args: Record<string, unknown>,
   suppliers: readonly { id: string }[],
 ): { gpu: string; count: number; hours: number; supplier: string } {
-  const { gpu = 'H100', count = 8, hours = 1, supplier } = args
+  // Some clients send null for an input the model left out, which counts as left out.
+  const given = (key: string) => args[key] ?? undefined
+  const {
+    gpu = 'H100',
+    count = 8,
+    hours = 1,
+    supplier,
+  } = {
+    gpu: given('gpu'),
+    count: given('count'),
+    hours: given('hours'),
+    supplier: given('supplier'),
+  }
   if (typeof gpu !== 'string') throw new RangeError('gpu has to be a GPU model, such as H100')
   if (typeof count !== 'number') throw new RangeError('count has to be a number of GPUs, such as 8')
   if (typeof hours !== 'number')
@@ -166,7 +178,9 @@ export function readGpuBooking(
   const named = supplier ?? only
   if (named === undefined) {
     throw new RangeError(
-      `Your agent can book with ${suppliers.map((s) => s.id).join(', ') || 'no supplier'}, so name the supplier your person wants. Nothing was booked.`,
+      suppliers.length === 0
+        ? "Your agent's mandate names no supplier, so it can't book. Nothing was booked."
+        : `Your agent can book with ${suppliers.map((s) => s.id).join(', ')}, so name the supplier your person wants. Nothing was booked.`,
     )
   }
   return { gpu, count, hours, supplier: named }

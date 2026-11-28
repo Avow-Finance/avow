@@ -17,6 +17,16 @@ describe("a plain GPU booking's inputs", () => {
     )
   })
 
+  it('takes null as left out, for every input', () => {
+    expect(readGpuBooking({ gpu: null, count: null, hours: null, supplier: null }, one)).toEqual({
+      gpu: 'H100',
+      count: 8,
+      hours: 1,
+      supplier: 'avow-demo-gpu',
+    })
+    expect(() => readGpuBooking({ supplier: null }, two)).toThrow(/so name the supplier/)
+  })
+
   it('refuses a value of the wrong type instead of booking the default', () => {
     for (const [args, words] of [
       [{ count: '4' }, /count has to be a number/],
@@ -32,6 +42,9 @@ describe("a plain GPU booking's inputs", () => {
     expect(() => readGpuBooking({}, two)).toThrow(
       /can book with avow-demo-gpu, other-gpu, so name the supplier/,
     )
-    expect(() => readGpuBooking({}, [])).toThrow(/no supplier/)
+  })
+
+  it('says the mandate names no supplier when there is none, rather than asking for one', () => {
+    expect(() => readGpuBooking({}, [])).toThrow(/mandate names no supplier, so it can't book/)
   })
 })
