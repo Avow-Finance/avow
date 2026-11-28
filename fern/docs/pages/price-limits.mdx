@@ -47,7 +47,7 @@ A mandate with a limit over a period signs at version 4, first or replacement. I
 
 A mandate with neither limit signs at version 1 or 2, byte for byte as before, and reads as one with no limit on the price. Every agent enrolled before the limit existed keeps working, and its administrator adds a limit by signing a replacement. A limit of zero is malformed and refused as `mandate.invalid`.
 
-A first mandate with a price limit still goes on with the agent's key in one transaction. The key's witness on Tempo is the version 3 hash, and nothing about the key changes.
+A first mandate with either limit still goes on with the agent's key in one transaction. The key's witness on Tempo is the mandate's version 3 or version 4 hash, and nothing about the key changes.
 
 ## The refusal
 
