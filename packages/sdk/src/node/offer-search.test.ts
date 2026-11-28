@@ -2,7 +2,12 @@ import { dollars, type OfferSearch, offerMatch, offerSearchResult } from '@avow-
 import { describe, expect, it } from 'vitest'
 import { OFFER_SEARCH_UNSERVED } from '../sandbox/offer-search.js'
 import { listedTranscript } from '../test/offer-search.js'
-import { readSearchArgs, readSearchInput, searchSentences } from './offer-search.js'
+import {
+  readSearchArgs,
+  readSearchInput,
+  STRANGERS_WORDS,
+  searchSentences,
+} from './offer-search.js'
 
 describe('a search as a person or a model gives it', () => {
   it('reads dollars, a date and the rest into the units the spec takes', () => {
@@ -104,6 +109,7 @@ describe('what a search found, in words', () => {
     expect(words).toMatch(
       /A result grants nothing\. Booking an offer checks your mandate and funds again/,
     )
+    expect(words).toContain(STRANGERS_WORDS)
   })
 
   it("marks a quote, a line break or a direction mark in a stranger's names, so none reaches a model raw", () => {
@@ -145,6 +151,7 @@ describe('what a search found, in words', () => {
       }),
     })
     expect(none[0]).toMatch(/^Avow found no listed offer your mandate allows/)
+    expect(none).not.toContain(STRANGERS_WORDS)
     expect(
       searchSentences({
         ok: false,
