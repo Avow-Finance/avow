@@ -23,6 +23,7 @@ const amounts = {
   capPerCommitment: null,
   price: null,
   priceCapPerCommitment: null,
+  pricePeriodLimit: null,
   dailyLimit: null,
   dailyLeft: null,
 }
