@@ -158,8 +158,9 @@ export type FirstMandate = MandateFields & { replaces?: never }
  * A mandate that replaces another, for the same business, lock and agent key, when the
  * administrator changed the agent's limits in place. `replaces` is the hash of the mandate it
  * replaces. It signs at `MANDATE_REPLACEMENT_VERSION`, at `MANDATE_PRICE_VERSION` when it carries
- * a price limit, or at `MANDATE_PERIOD_VERSION` when it carries a limit over a period, and only the business account's own
- * signature authorizes it, since the key on the chain still carries the first mandate's hash.
+ * a price limit, or at `MANDATE_PERIOD_VERSION` when it carries a limit over a period. Only the
+ * business account's own signature authorizes it, since the key on the chain still carries the
+ * first mandate's hash.
  */
 export type ReplacementMandate = MandateFields & { replaces: Hex }
 

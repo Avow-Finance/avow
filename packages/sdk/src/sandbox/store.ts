@@ -226,8 +226,14 @@ export async function committedWithin(
 export const saveCommitments = (store: SandboxStore, commitments: readonly StoredCommitment[]) =>
   write(store, 'state', { commitments })
 
-/** Adds one commitment, reading the list again first so another process's addition isn't lost. */
-export async function addCommitment(store: SandboxStore, c: StoredCommitment): Promise<void> {
+/**
+ * Adds one commitment the agent just made, with its price, reading the list again first so
+ * another process's addition isn't lost.
+ */
+export async function addCommitment(
+  store: SandboxStore,
+  c: StoredCommitment & { price: bigint },
+): Promise<void> {
   await saveCommitments(store, [...(await loadCommitments(store)), c])
 }
 
