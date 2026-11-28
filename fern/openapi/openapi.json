@@ -4954,7 +4954,18 @@
                   "approval_request.not_landed",
                   "approval_request.not_approved",
                   "approval_request.change_mismatch",
-                  "approval_request.signature_invalid"
+                  "approval_request.signature_invalid",
+                  "booking.request_invalid",
+                  "booking.template_mismatch",
+                  "booking.model_not_accepted",
+                  "booking.count_mismatch",
+                  "booking.region_mismatch",
+                  "booking.start_mismatch",
+                  "booking.duration_short",
+                  "booking.quantity_mismatch",
+                  "booking.delivery_late",
+                  "booking.over_unit_price",
+                  "booking.over_total"
                 ]
               }
             },
@@ -5240,7 +5251,18 @@
                   "approval_request.not_landed",
                   "approval_request.not_approved",
                   "approval_request.change_mismatch",
-                  "approval_request.signature_invalid"
+                  "approval_request.signature_invalid",
+                  "booking.request_invalid",
+                  "booking.template_mismatch",
+                  "booking.model_not_accepted",
+                  "booking.count_mismatch",
+                  "booking.region_mismatch",
+                  "booking.start_mismatch",
+                  "booking.duration_short",
+                  "booking.quantity_mismatch",
+                  "booking.delivery_late",
+                  "booking.over_unit_price",
+                  "booking.over_total"
                 ]
               }
             },
@@ -5595,7 +5617,18 @@
                   "approval_request.not_landed",
                   "approval_request.not_approved",
                   "approval_request.change_mismatch",
-                  "approval_request.signature_invalid"
+                  "approval_request.signature_invalid",
+                  "booking.request_invalid",
+                  "booking.template_mismatch",
+                  "booking.model_not_accepted",
+                  "booking.count_mismatch",
+                  "booking.region_mismatch",
+                  "booking.start_mismatch",
+                  "booking.duration_short",
+                  "booking.quantity_mismatch",
+                  "booking.delivery_late",
+                  "booking.over_unit_price",
+                  "booking.over_total"
                 ]
               }
             },
@@ -6876,7 +6909,18 @@
                           "approval_request.not_landed",
                           "approval_request.not_approved",
                           "approval_request.change_mismatch",
-                          "approval_request.signature_invalid"
+                          "approval_request.signature_invalid",
+                          "booking.request_invalid",
+                          "booking.template_mismatch",
+                          "booking.model_not_accepted",
+                          "booking.count_mismatch",
+                          "booking.region_mismatch",
+                          "booking.start_mismatch",
+                          "booking.duration_short",
+                          "booking.quantity_mismatch",
+                          "booking.delivery_late",
+                          "booking.over_unit_price",
+                          "booking.over_total"
                         ]
                       }
                     },
@@ -7372,7 +7416,18 @@
                           "approval_request.not_landed",
                           "approval_request.not_approved",
                           "approval_request.change_mismatch",
-                          "approval_request.signature_invalid"
+                          "approval_request.signature_invalid",
+                          "booking.request_invalid",
+                          "booking.template_mismatch",
+                          "booking.model_not_accepted",
+                          "booking.count_mismatch",
+                          "booking.region_mismatch",
+                          "booking.start_mismatch",
+                          "booking.duration_short",
+                          "booking.quantity_mismatch",
+                          "booking.delivery_late",
+                          "booking.over_unit_price",
+                          "booking.over_total"
                         ]
                       }
                     },
@@ -7862,7 +7917,18 @@
                           "approval_request.not_landed",
                           "approval_request.not_approved",
                           "approval_request.change_mismatch",
-                          "approval_request.signature_invalid"
+                          "approval_request.signature_invalid",
+                          "booking.request_invalid",
+                          "booking.template_mismatch",
+                          "booking.model_not_accepted",
+                          "booking.count_mismatch",
+                          "booking.region_mismatch",
+                          "booking.start_mismatch",
+                          "booking.duration_short",
+                          "booking.quantity_mismatch",
+                          "booking.delivery_late",
+                          "booking.over_unit_price",
+                          "booking.over_total"
                         ]
                       }
                     },
@@ -8348,7 +8414,18 @@
                           "approval_request.not_landed",
                           "approval_request.not_approved",
                           "approval_request.change_mismatch",
-                          "approval_request.signature_invalid"
+                          "approval_request.signature_invalid",
+                          "booking.request_invalid",
+                          "booking.template_mismatch",
+                          "booking.model_not_accepted",
+                          "booking.count_mismatch",
+                          "booking.region_mismatch",
+                          "booking.start_mismatch",
+                          "booking.duration_short",
+                          "booking.quantity_mismatch",
+                          "booking.delivery_late",
+                          "booking.over_unit_price",
+                          "booking.over_total"
                         ]
                       }
                     },
@@ -8829,7 +8906,18 @@
                           "approval_request.not_landed",
                           "approval_request.not_approved",
                           "approval_request.change_mismatch",
-                          "approval_request.signature_invalid"
+                          "approval_request.signature_invalid",
+                          "booking.request_invalid",
+                          "booking.template_mismatch",
+                          "booking.model_not_accepted",
+                          "booking.count_mismatch",
+                          "booking.region_mismatch",
+                          "booking.start_mismatch",
+                          "booking.duration_short",
+                          "booking.quantity_mismatch",
+                          "booking.delivery_late",
+                          "booking.over_unit_price",
+                          "booking.over_total"
                         ]
                       }
                     },
@@ -9483,7 +9571,18 @@
                           "approval_request.not_landed",
                           "approval_request.not_approved",
                           "approval_request.change_mismatch",
-                          "approval_request.signature_invalid"
+                          "approval_request.signature_invalid",
+                          "booking.request_invalid",
+                          "booking.template_mismatch",
+                          "booking.model_not_accepted",
+                          "booking.count_mismatch",
+                          "booking.region_mismatch",
+                          "booking.start_mismatch",
+                          "booking.duration_short",
+                          "booking.quantity_mismatch",
+                          "booking.delivery_late",
+                          "booking.over_unit_price",
+                          "booking.over_total"
                         ]
                       }
                     },
@@ -10301,7 +10400,18 @@
                   "approval_request.not_landed",
                   "approval_request.not_approved",
                   "approval_request.change_mismatch",
-                  "approval_request.signature_invalid"
+                  "approval_request.signature_invalid",
+                  "booking.request_invalid",
+                  "booking.template_mismatch",
+                  "booking.model_not_accepted",
+                  "booking.count_mismatch",
+                  "booking.region_mismatch",
+                  "booking.start_mismatch",
+                  "booking.duration_short",
+                  "booking.quantity_mismatch",
+                  "booking.delivery_late",
+                  "booking.over_unit_price",
+                  "booking.over_total"
                 ]
               },
               "message": {

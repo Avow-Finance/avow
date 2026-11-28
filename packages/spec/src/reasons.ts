@@ -366,6 +366,20 @@ export const REASON_CODES = {
     'What was sent changes something other than what the request asked for, so nothing changed',
   'approval_request.signature_invalid':
     "The decision isn't signed by the business account's root key over this request, its terms and its expiry",
+  'booking.request_invalid':
+    'What the agent understood the person to ask for is incomplete, such as no GPU model, no count or a limit of zero',
+  'booking.template_mismatch':
+    'The quote is for another kind of commitment than the person asked for',
+  'booking.model_not_accepted': "The quote's GPU model isn't one the person accepts",
+  'booking.count_mismatch': 'The quote holds another number of GPUs than the person asked for',
+  'booking.region_mismatch': "The quote's region isn't the one the person asked for",
+  'booking.start_mismatch': "The quote's window doesn't start when the person asked",
+  'booking.duration_short': "The quote's window is shorter than the person asked for",
+  'booking.quantity_mismatch': 'The quote takes another number of units than the person asked for',
+  'booking.delivery_late': 'The quote delivers later than the person asked',
+  'booking.over_unit_price':
+    "The quote's rate per GPU-hour or price per unit is above what the person said they'd pay",
+  'booking.over_total': "The quote's whole price is above what the person said they'd pay",
 } as const
 
 export type ReasonCode = keyof typeof REASON_CODES
