@@ -103,7 +103,12 @@ export function readGpuRequest(args: Record<string, unknown>, now: bigint): Read
 }
 
 function gpuList(args: Record<string, unknown>): GpuBookingRequest['gpus'] {
-  const given = args.gpus ?? (args.gpu === undefined ? ['H100'] : [args.gpu])
+  if (args.gpus === undefined && args.gpu === undefined) {
+    throw new RangeError(
+      'A booking your person confirms needs the GPU models they accept. Ask them which, and never choose one for them',
+    )
+  }
+  const given = args.gpus ?? [args.gpu]
   if (
     !Array.isArray(given) ||
     given.length === 0 ||
@@ -130,9 +135,29 @@ function exactTime(v: unknown, key: string, now: bigint): bigint {
       `${key} has to be an exact time with its offset, such as 2026-11-30T18:00:00+09:00 for 6pm in Tokyo`,
     )
   }
-  const at = BigInt(Math.floor(Date.parse(v) / 1000))
+  const ms = Date.parse(v)
+  // A date the calendar doesn't hold, such as 2026-02-30 or T24:00, has to read back as written.
+  if (!Number.isFinite(ms) || !sameWallClock(v, ms)) {
+    throw new RangeError(`${key} ${v} isn't a time the calendar holds`)
+  }
+  const at = BigInt(Math.floor(ms / 1000))
   if (at <= now) throw new RangeError(`${key} ${v} has already passed`)
   return at
+}
+
+/** Whether a moment, shifted by the input's own offset, writes back as the input's date and time. */
+function sameWallClock(v: string, ms: number): boolean {
+  const m =
+    /^(\d{4}-\d{2}-\d{2})T(\d{2}:\d{2})(?::(\d{2}))?(?:\.\d+)?(Z|([+-])(\d{2}):(\d{2}))$/.exec(v)
+  if (!m) return false
+  const offset = m[4] === 'Z' ? 0 : (m[5] === '-' ? -1 : 1) * (Number(m[6]) * 60 + Number(m[7]))
+  if (Math.abs(offset) > 18 * 60) return false
+  const local = new Date(ms + offset * 60_000).toISOString()
+  return (
+    local.slice(0, 10) === m[1] &&
+    local.slice(11, 16) === m[2] &&
+    local.slice(17, 19) === (m[3] ?? '00')
+  )
 }
 
 /** The person's IANA zone from a tool call, UTC when it named none. */
@@ -232,7 +257,7 @@ export function askedRows(r: GpuBookingRequest | ServiceBookingRequest, zone: st
 export function termsRows(
   t: Terms,
   zone: string,
-  extra: { supplier: string; firm?: boolean | undefined },
+  extra: { supplier: string; now: bigint },
 ): CardRow[] {
   const charges = t.remedies.charges
   const charge = (kind: string) => charges.find((c) => c.kind === kind)
@@ -240,7 +265,7 @@ export function termsRows(
   const noShow = charge('noShow')
   const freeUntil = t.remedies.freeCancelBy
   const cancellation = [
-    extra.firm ? 'No free cancellation' : `Free until ${when(freeUntil, zone)}`,
+    freeUntil <= extra.now ? 'No free cancellation' : `Free until ${when(freeUntil, zone)}`,
     late ? `then ${formatUsd(late.amount)} to cancel` : '',
     noShow ? `${formatUsd(noShow.amount)} if not used` : '',
   ]
@@ -294,8 +319,6 @@ export interface CardOption {
   /** Whether the mandate check passes it now, and the reason when it doesn't. */
   passes: boolean
   refusal: { code: string; sentence: string } | null
-  /** Whether the mandate hands this one to the administrator's passkey. */
-  needsAdministrator: boolean
 }
 
 /**
@@ -307,22 +330,32 @@ export interface CardQuote {
   supplier: string
   offer: string
   terms: Terms
-  firm?: boolean
   preflight:
     | { passes: true }
     | { passes: false; code: ReasonCode; layer: RefusalLayer; amounts: RefusalAmounts | null }
 }
 
-const refusalOf = (p: Extract<CardQuote['preflight'], { passes: false }>) => ({
+/**
+ * What a card or an answer says of a reserve the mandate hands to a person. Nothing lets a person
+ * approve one booking yet, so the agent can't book it, and the card says that plainly.
+ */
+export const HANDED_TO_PERSON =
+  "Your mandate hands a reserve this size to a person, and nothing lets a person approve one booking yet, so your agent can't book it. A booking with a smaller reserve can pass, or your administrator can change the mandate."
+
+/** A refusal as a card shows it, in a sentence. */
+export const refusalOf = (p: Extract<CardQuote['preflight'], { passes: false }>) => ({
   code: p.code,
-  sentence: p.amounts
-    ? refusalSentence({ code: p.code, layer: p.layer, amounts: p.amounts })
-    : `${describeReason(p.code)}.`,
+  sentence:
+    p.code === 'approval.human_required'
+      ? HANDED_TO_PERSON
+      : p.amounts
+        ? refusalSentence({ code: p.code, layer: p.layer, amounts: p.amounts })
+        : `${describeReason(p.code)}.`,
 })
 
 /** Marks the rows whose values differ between options, so the card shows what to choose on. */
-export function cardOptions(quotes: readonly CardQuote[], zone: string): CardOption[] {
-  const rows = quotes.map((q) => termsRows(q.terms, zone, { supplier: q.supplier, firm: q.firm }))
+export function cardOptions(quotes: readonly CardQuote[], zone: string, now: bigint): CardOption[] {
+  const rows = quotes.map((q) => termsRows(q.terms, zone, { supplier: q.supplier, now }))
   return quotes.map((q, i) => {
     const p = q.preflight
     return {
@@ -335,7 +368,6 @@ export function cardOptions(quotes: readonly CardQuote[], zone: string): CardOpt
       })),
       passes: p.passes,
       refusal: p.passes ? null : refusalOf(p),
-      needsAdministrator: !p.passes && p.code === 'approval.human_required',
     }
   })
 }
@@ -348,6 +380,8 @@ export function cardOptions(quotes: readonly CardQuote[], zone: string): CardOpt
 export type PendingBooking = (PendingGpu | PendingService) & {
   id: string
   zone: string
+  /** When the card was made, in unix seconds, which says whether free cancellation has ended. */
+  madeAt: bigint
   /** When the Confirm stops standing, in unix seconds. */
   expiresAt: bigint
 }
@@ -389,9 +423,21 @@ export function pendingBookings(clock: () => bigint) {
         p.kind === 'gpu'
           ? p.quotes.reduce((a, q) => (q.expiry < a ? q.expiry : a), now + PENDING_BOOKING_TTL)
           : p.builtAt + PENDING_BOOKING_TTL
-      const pending = { ...p, id: `bk_${randomBytes(6).toString('hex')}`, expiresAt: lapses }
+      const pending = {
+        ...p,
+        id: `bk_${randomBytes(6).toString('hex')}`,
+        madeAt: now,
+        expiresAt: lapses,
+      }
       held.set(pending.id, pending)
       return pending
+    },
+    /**
+     * Puts back a booking taken out for a Confirm that was refused before anything was signed, so
+     * the card still stands until it lapses.
+     */
+    restore(p: PendingBooking): void {
+      if (p.expiresAt > clock()) held.set(p.id, p)
     },
     /** The booking under an id, left in place, or null when it lapsed or was used. */
     get(id: string): PendingBooking | null {
@@ -408,6 +454,15 @@ export function pendingBookings(clock: () => bigint) {
   }
 }
 
+/**
+ * What the agent's SDK holds a pending booking to. Nothing checks that a person confirmed, since
+ * `confirm_booking` is a tool call any caller can make.
+ */
+export const SDK_HOLDS = [
+  'The booked terms carry out the request on the card',
+  'A card books at most once, within its time',
+] as const
+
 /** What a card carries, as the tool's structured answer gives it. */
 export function cardOf(p: PendingBooking) {
   return {
@@ -416,9 +471,10 @@ export function cardOf(p: PendingBooking) {
     expiresAt: Number(p.expiresAt),
     expires: bothZones(p.expiresAt, p.zone),
     enforcement: CHAT_CONFIRMATION_ENFORCEMENT,
-    enforcedBy: ['sdk'] as const,
+    sdkHolds: SDK_HOLDS,
+    confirmationCheckedBy: null,
     asked: askedRows(p.request, p.zone),
-    options: cardOptions(quotesOf(p), p.zone),
+    options: cardOptions(quotesOf(p), p.zone, p.madeAt),
   }
 }
 
@@ -442,19 +498,25 @@ export function cardSentences(p: PendingBooking): string {
   return lines.join(' ')
 }
 
-/** Why no quote fit, in a sentence. */
+/** Why no quote reached the card, in a few sentences. */
 export function noFitSentence(found: {
   seen: number
-  missedBy: string | null
-  unlisted: string[]
+  fitting: number
+  missedBy: ReasonCode | null
+  refusedBy: { code: ReasonCode; layer: RefusalLayer; amounts: RefusalAmounts } | null
+  unlisted: { supplier: string; why: string | null }[]
 }): string {
-  const missed = found.missedBy
-    ? ` Most missed by this: ${describeReason(found.missedBy as Parameters<typeof describeReason>[0])}.`
-    : ''
-  const unlisted = found.unlisted.length
-    ? ` ${found.unlisted.join(', ')} listed nothing this agent could read.`
-    : ''
-  return `No offer carries out what your person asked for, so nothing was booked. The suppliers gave ${found.seen} quote${found.seen === 1 ? '' : 's'} for that window.${missed}${unlisted} Tell your person what was missed and ask what to loosen.`
+  const unlisted = found.unlisted.map((u) =>
+    u.why === null
+      ? ` ${u.supplier} listed nothing this agent could read.`
+      : ` ${u.supplier} listed nothing for that window, and said "${u.why}".`,
+  )
+  if (found.fitting > 0 && found.refusedBy) {
+    const why = refusalOf({ passes: false, ...found.refusedBy }).sentence
+    return `${found.fitting} quote${found.fitting === 1 ? '' : 's'} carried out what your person asked for, and the mandate refuses ${found.fitting === 1 ? 'it' : 'every one'}, so nothing was booked. ${why}${unlisted.join('')}`
+  }
+  const missed = found.missedBy ? ` Most missed by this: ${describeReason(found.missedBy)}.` : ''
+  return `No offer carries out what your person asked for, so nothing was booked. The suppliers gave ${found.seen} quote${found.seen === 1 ? '' : 's'} for that window.${missed}${unlisted.join('')} Tell your person what was missed and ask what to loosen.`
 }
 
 /** The inputs that take an order down the confirmation path. */

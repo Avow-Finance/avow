@@ -62,6 +62,7 @@ import {
   cardOf,
   cardOptions,
   cardSentences,
+  HANDED_TO_PERSON,
   namesConstraints,
   noFitSentence,
   orderNamesConstraints,
@@ -345,7 +346,7 @@ export const MCP_TOOLS = [
       openWorldHint: true,
     },
     description:
-      'Books exactly the quote your person confirmed on the card `book` gave, and nothing else. Call it only after your person said yes to that option. Your agent asks before booking, but this is not a signature and Avow does not check it, so the confirmation rests on you. A pending booking stands for five minutes at most and books once, and anything your person changes needs a new card from `book`. When the mandate hands the booking to your administrator, it answers with that instead of booking.',
+      'Books exactly the quote your person confirmed on the card `book` gave, and nothing else. Call it only after your person said yes to that option. Your agent asks before booking, but this is not a signature and Avow does not check it, so the confirmation rests on you. A pending booking stands for five minutes at most and books once, and anything your person changes needs a new card from `book`. A refusal before anything is signed leaves the card standing.',
     inputSchema: {
       type: 'object',
       properties: {
@@ -1050,7 +1051,12 @@ export function mcpAgent(
     }
     const { request, zone } = readGpuRequest(args, clock())
     const agent = await open(tool)
-    const found = await agent.quoteGpu(request)
+    // A supplier named beside constraints narrows the quotes to that one.
+    const supplier = typeof args.supplier === 'string' ? args.supplier.trim() : undefined
+    if (supplier !== undefined && !agent.suppliers.some((s) => s.id === supplier)) {
+      throw new RangeError(`${supplier} isn't one of your agent's suppliers, so nothing was asked`)
+    }
+    const found = await agent.quoteGpu(request, supplier === undefined ? {} : { supplier })
     const start = bothZones(request.startAt, zone)
     if (found.quotes.length === 0) {
       return {
@@ -1059,7 +1065,12 @@ export function mcpAgent(
           status: 'no_fit',
           startAt: { unix: Number(request.startAt), ...start },
           seen: found.seen,
+          fitting: found.fitting,
           missedBy: found.missedBy,
+          refusedBy: found.refusedBy && {
+            code: found.refusedBy.code,
+            layer: found.refusedBy.layer,
+          },
           unlisted: found.unlisted,
           screen: screen(),
         },
@@ -1067,13 +1078,13 @@ export function mcpAgent(
       }
     }
     if (tool === 'check') {
-      const options = cardOptions(found.quotes, zone)
+      const options = cardOptions(found.quotes, zone, clock())
       return {
         text: [
           `${options.length} quote${options.length === 1 ? '' : 's'} fit, starting ${start.local}, which is ${start.utc}. Nothing was booked.`,
           ...options.map(
             (o) =>
-              `Option ${o.choice}: ${o.rows.map((r) => `${r.label}: ${r.value}`).join('; ')}.${o.passes ? ' It would pass now.' : ` It wouldn't pass now: ${o.refusal?.sentence}`}`,
+              `Option ${o.choice}: ${o.rows.map((r) => `${r.label}: ${r.value}`).join('; ')}. It would pass now.`,
           ),
           'Call book with the same constraints for a card your person confirms.',
         ].join(' '),
@@ -1189,14 +1200,19 @@ export function mcpAgent(
     } catch (error) {
       if (!(error instanceof Refusal)) throw error
       const failed = error.layer === 'unknown'
+      // The SDK refuses before anything is signed, so the card still stands for another choice.
+      const kept = error.layer === 'sdk'
+      if (kept) held.restore(p)
+      const sentence = error.code === 'approval.human_required' ? HANDED_TO_PERSON : error.message
       return {
-        text: `${failed ? 'The booking failed' : `Refused by ${error.layer === 'sdk' ? 'the SDK' : error.layer}`}, with reason code ${error.code}. ${error.message} Nothing on this card can be booked again, so call book for a new one.`,
+        text: `${failed ? 'The booking failed' : `Refused by ${error.layer === 'sdk' ? 'the SDK' : error.layer}`}, with reason code ${error.code}. ${sentence} ${kept ? 'Nothing was signed, so the card stands until it lapses.' : 'Nothing on this card can be booked again, so call book for a new one.'}`,
         structured: {
           status: failed ? 'failed' : 'refused',
+          cardStands: kept,
           pending: p.id,
           code: error.code,
           layer: error.layer,
-          sentence: error.message,
+          sentence,
           retry: whenRetryPasses(error),
           screen: screen(),
         },
@@ -1793,7 +1809,14 @@ export function mcpAgent(
     if (missedBy) {
       return {
         text: `The offer doesn't carry out what your person asked for, so nothing was sent. ${describeReason(missedBy)}. Tell your person and ask what to loosen.`,
-        structured: { status: 'no_fit', missedBy, seen: 1, unlisted: [] },
+        structured: {
+          status: 'no_fit',
+          missedBy,
+          seen: 1,
+          fitting: 0,
+          refusedBy: null,
+          unlisted: [],
+        },
         isError: false,
       }
     }

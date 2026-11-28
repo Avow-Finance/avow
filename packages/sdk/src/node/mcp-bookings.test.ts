@@ -28,8 +28,38 @@ vi.mock('../moderato.js', async (original) => ({
   }),
 }))
 
+// A booking the test lets through stands in for the SDK's own, which needs a supplier, Avow and
+// the chain. Left unset, the agent books as it always does.
+const fake = vi.hoisted(() => ({
+  book: null as
+    | null
+    | ((b: { supplier: string; terms: unknown; request?: unknown }) => Promise<unknown>),
+}))
+vi.mock('../sandbox/agent.js', async (original) => {
+  const real = await original<typeof import('../sandbox/agent.js')>()
+  return {
+    ...real,
+    sandboxAgent: async (o: Parameters<typeof real.sandboxAgent>[0]) => {
+      const agent = await real.sandboxAgent(o)
+      return new Proxy(agent, {
+        get: (target, key, receiver) =>
+          key === 'bookTerms' && fake.book ? fake.book : Reflect.get(target, key, receiver),
+      })
+    },
+  }
+})
+
 const { mcpAgent } = await import('./mcp.js')
-const { sandboxAgent } = await import('../sandbox/agent.js')
+const { sandboxAgent, Refusal } = await import('../sandbox/agent.js')
+
+/** What a funded commitment answers with, as far as confirm_booking reads it. */
+const funded = {
+  amount: 160,
+  left: 840,
+  link: 'https://sandbox.avow.finance/#verify=test',
+  reference: { kind: 'commitment' },
+  verify: async () => [{ name: 'reserve', passed: true }],
+}
 
 const NOW = BigInt(Math.floor(Date.now() / 1000))
 /** Tomorrow at 18:00 in Tokyo, as the agent works it out from "tomorrow 6pm JST". */
@@ -62,6 +92,17 @@ function world() {
     if (url.pathname === '/config.json') return json(wire(deployment))
     if (url.origin === supplier.url && url.pathname === '/offers') {
       const startsAt = BigInt(url.searchParams.get('startsAt') ?? '0')
+      if (startsAt > NOW + 7n * 86_400n) {
+        return json(
+          {
+            error: {
+              reason: 'message.invalid',
+              message: 'The window has to start within seven days',
+            },
+          },
+          400,
+        )
+      }
       const deliverBy = BigInt(url.searchParams.get('deliverBy') ?? '0')
       const listing = demoComputeOffers({ startsAt, deliverBy, listedAt: NOW })
       // The demo offers name the demo supplier, which this test's mandate names as supplier.id.
@@ -92,7 +133,8 @@ type Card = {
   status: string
   pending: string
   enforcement: string
-  enforcedBy: string[]
+  sdkHolds: string[]
+  confirmationCheckedBy: null
   asked: { label: string; value: string }[]
   options: {
     choice: number
@@ -112,7 +154,13 @@ describe('a booking made from what a person typed', () => {
     expect(card.status).toBe('needs_confirmation')
     expect(card.pending).toMatch(/^bk_[0-9a-f]{12}$/)
     expect(card.enforcement).toBe(CHAT_CONFIRMATION_ENFORCEMENT)
-    expect(card.enforcedBy).toEqual(['sdk'])
+    // The SDK holds the terms to the request and the card to one booking, and nothing checks
+    // that a person confirmed.
+    expect(card.sdkHolds).toEqual([
+      'The booked terms carry out the request on the card',
+      'A card books at most once, within its time',
+    ])
+    expect(card.confirmationCheckedBy).toBeNull()
     // The flexible offer is cheaper than the firm one. The later and the 16-GPU offers don't fit.
     expect(card.options.map((o) => [o.choice, o.offer, o.passes])).toEqual([
       [1, 'h100-flex', true],
@@ -163,7 +211,76 @@ describe('a booking made from what a person typed', () => {
     expect(checked.structured).not.toHaveProperty('pending')
   })
 
-  it('books nothing for an id that lapsed, was used or never was', async () => {
+  it('books exactly the option the person chose, and a used card books nothing', async () => {
+    const { fetch } = world()
+    const booked: { supplier: string; terms: unknown; request?: unknown }[] = []
+    fake.book = async (b) => {
+      booked.push(b)
+      return funded
+    }
+    try {
+      const agent = mcpAgent((await folder()).dir, { fetch })
+      const card = (await agent.call('book', asked)).structured as Card
+      const done = await agent.call('confirm_booking', { pending: card.pending, choice: 2 })
+      expect(done.structured).toMatchObject({ status: 'committed', choice: 2, offer: 'h100-firm' })
+      expect(booked).toHaveLength(1)
+      // The terms booked are the firm offer's, for the count asked, with the request beside them.
+      const listing = demoComputeOffers({
+        startsAt: START,
+        deliverBy: START + 3n * 3600n,
+        listedAt: NOW,
+      })
+      const firm = listing.offers.find((o) => o.id === 'h100-firm')
+      if (!firm) throw new Error('no firm offer')
+      expect(booked[0]?.terms).toEqual(
+        computeOfferTerms({ ...firm, supplier: supplier.id, expiry: START }, 4, deployment),
+      )
+      expect(booked[0]?.request).toEqual(readGpuRequest(asked, NOW).request)
+      const used = await agent.call('confirm_booking', { pending: card.pending, choice: 1 })
+      expect(used.structured.status).toBe('expired')
+      expect(booked).toHaveLength(1)
+    } finally {
+      fake.book = null
+    }
+  })
+
+  it('keeps the card when the SDK refuses before anything is signed', async () => {
+    const { fetch } = world()
+    let refuse = true
+    fake.book = async () => {
+      if (refuse) {
+        throw new Refusal({
+          code: 'approval.human_required',
+          layer: 'sdk',
+          amounts: {
+            needed: 160_000_000n,
+            left: 1_000_000_000n,
+            authority: 1_000_000_000n,
+            capPerCommitment: 500_000_000n,
+            dailyLimit: null,
+            dailyLeft: null,
+          },
+        })
+      }
+      return funded
+    }
+    try {
+      const agent = mcpAgent((await folder()).dir, { fetch })
+      const card = (await agent.call('book', asked)).structured as Card
+      const refused = await agent.call('confirm_booking', { pending: card.pending, choice: 1 })
+      expect(refused.structured).toMatchObject({ status: 'refused', cardStands: true })
+      // Said plainly, with no promise of a page that approves it.
+      expect(refused.text).toMatch(/nothing lets a person approve one booking yet/)
+      expect(refused.text).not.toMatch(/passkey/)
+      refuse = false
+      const again = await agent.call('confirm_booking', { pending: card.pending, choice: 1 })
+      expect(again.structured.status).toBe('committed')
+    } finally {
+      fake.book = null
+    }
+  })
+
+  it('books nothing for an id that lapsed or never was', async () => {
     const { fetch } = world()
     let now = NOW
     const agent = mcpAgent((await folder()).dir, { fetch, now: () => now })
@@ -173,6 +290,56 @@ describe('a booking made from what a person typed', () => {
     expect(lapsed.structured).toMatchObject({ status: 'expired' })
     const never = await agent.call('confirm_booking', { pending: 'bk_000000000000', choice: 1 })
     expect(never.structured.status).toBe('expired')
+  })
+
+  it('shows only quotes the mandate allows, and says so when it refuses every fit', async () => {
+    const { fetch } = world()
+    const agent = mcpAgent((await folder()).dir, { fetch })
+    // Sixteen GPUs reserve $640, past the mandate's $500 for one commitment.
+    const big = await agent.call('book', { ...asked, count: 16, maxTotal: 5000 })
+    expect(big.structured).toMatchObject({
+      status: 'no_fit',
+      refusedBy: { code: 'mandate.over_commitment_cap', layer: 'sdk' },
+    })
+    expect(big.structured.fitting).toBeGreaterThan(0)
+    expect(big.text).toMatch(/the mandate refuses every one/)
+  })
+
+  it("passes on a supplier's own sentence for a window it won't list", async () => {
+    const { fetch } = world()
+    const agent = mcpAgent((await folder()).dir, { fetch })
+    const far = new Date(Number(NOW + 9n * 86_400n) * 1000).toISOString().replace(/\.\d+Z$/, 'Z')
+    const answer = await agent.call('book', { ...asked, startAt: far })
+    expect(answer.structured).toMatchObject({
+      status: 'no_fit',
+      unlisted: [{ supplier: supplier.id, why: 'The window has to start within seven days' }],
+    })
+    expect(answer.text).toContain('said "The window has to start within seven days"')
+  })
+
+  it('asks for the GPU rather than choosing one, and narrows to a supplier named beside it', async () => {
+    const { fetch } = world()
+    const agent = mcpAgent((await folder()).dir, { fetch })
+    const { gpus: _g, ...noGpu } = asked
+    const unsaid = await agent.call('book', noGpu)
+    expect(unsaid.isError).toBe(true)
+    expect(unsaid.text).toMatch(/never choose one for them/)
+    const stranger = await agent.call('book', { ...asked, supplier: 'someone-else' })
+    expect(stranger.isError).toBe(true)
+    expect(stranger.text).toMatch(/isn't one of your agent's suppliers/)
+    const named = await agent.call('book', { ...asked, supplier: supplier.id })
+    expect(named.structured.status).toBe('needs_confirmation')
+  })
+
+  it('refuses a date or time the calendar does not hold', async () => {
+    const { fetch } = world()
+    const agent = mcpAgent((await folder()).dir, { fetch })
+    const year = new Date().getUTCFullYear() + 1
+    for (const startAt of [`${year}-02-30T18:00:00+09:00`, `${year}-03-01T24:00:00+09:00`]) {
+      const answer = await agent.call('book', { ...asked, startAt })
+      expect(answer.isError, startAt).toBe(true)
+      expect(answer.text).toMatch(/isn't a time the calendar holds/)
+    }
   })
 
   it('refuses a reserve beside constraints, and a start with no offset', async () => {

@@ -290,7 +290,10 @@ describe("the MCP server's tools for services", () => {
     expect(unsaid.isError).toBe(true)
     expect(unsaid.text).toMatch(/never choose it for them/)
     const card = await buyer.call('order', wanted)
-    expect(card.structured).toMatchObject({ status: 'needs_confirmation', enforcedBy: ['sdk'] })
+    expect(card.structured).toMatchObject({
+      status: 'needs_confirmation',
+      confirmationCheckedBy: null,
+    })
     const options = card.structured.options as { passes: boolean; rows: { label: string }[] }[]
     expect(options).toHaveLength(1)
     expect(options[0]?.passes).toBe(true)

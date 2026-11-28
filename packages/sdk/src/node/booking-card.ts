@@ -78,9 +78,7 @@ function renderCard(c) {
     const box = el('div', 'option');
     box.append(el('p', 'label', many ? 'Option ' + o.choice : 'The quote'), rows(o.rows));
     const actions = el('div', 'actions');
-    if (o.needsAdministrator) {
-      actions.append(el('p', 'text', 'Your mandate hands this booking to your administrator, who approves it with their passkey on Avow.'));
-    } else if (!o.passes) {
+    if (!o.passes) {
       actions.append(el('p', 'text failed', o.refusal.sentence));
     } else {
       const b = el('button', '', many ? 'Confirm option ' + o.choice : 'Confirm');
@@ -115,7 +113,17 @@ function render(c) {
     root.append(el('p', 'title', 'Order for ' + c.quantity + ' of ' + JSON.stringify(c.item)), el('p', 'text', words));
     if (c.link) root.append(el('p', 'text', 'Anyone can check the commitment at ' + c.link));
   } else if (c.status === 'no_fit') {
-    root.append(el('p', 'title', 'Nothing fits'), el('p', 'text', 'No offer carries out what you asked for, so nothing was booked.'));
+    const refused = c.fitting > 0;
+    root.append(
+      el('p', 'title', refused ? 'Your mandate refuses these' : 'Nothing fits'),
+      el('p', 'text', refused
+        ? 'Every offer that fits what you asked for is one your mandate refuses, so nothing was booked.'
+        : 'No offer carries out what you asked for, so nothing was booked.'),
+    );
+  } else if (c.cardStands && card) {
+    // Refused before anything was signed, so the card stays, with the refusal above it.
+    renderCard(card);
+    root.prepend(el('p', 'text failed', c.sentence || c.code));
   } else {
     card = null;
     root.append(el('p', 'title', 'Not booked'), el('p', 'text failed', c.sentence || c.code || c.status));

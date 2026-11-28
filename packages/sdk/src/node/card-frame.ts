@@ -95,6 +95,8 @@ function theme(context) {
 }
 
 window.addEventListener('message', (event) => {
+  // Only the client that framed the card speaks to it.
+  if (event.source !== window.parent) return;
   const m = event.data;
   if (!m || m.jsonrpc !== '2.0') return;
   if (m.id !== undefined && pending.has(m.id) && !m.method) {

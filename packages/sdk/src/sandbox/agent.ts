@@ -25,6 +25,7 @@ import {
   type RefusalAmounts,
   type RefusalLayer,
   type RequestKey,
+  rankBookingQuotes,
   refusalSentence,
   type SandboxDeployment,
   type SandboxTool,
@@ -175,11 +176,33 @@ export type SandboxPreflight =
   | { passes: true; amounts: RefusalAmounts }
   | { passes: false; code: ReasonCode; layer: RefusalLayer; amounts: RefusalAmounts }
 
+/** The refusal most of the quotes got, with its amounts, or null when none was refused. */
+function mostCommonRefusal(quotes: readonly CheckedGpuQuote[]): CheckedGpuQuotes['refusedBy'] {
+  const counts = new Map<ReasonCode, number>()
+  let best: Extract<SandboxPreflight, { passes: false }> | null = null
+  for (const { preflight: p } of quotes) {
+    if (p.passes) continue
+    const n = (counts.get(p.code) ?? 0) + 1
+    counts.set(p.code, n)
+    if (best === null || n > (counts.get(best.code) ?? 0)) best = p
+  }
+  return best && { code: best.code, layer: best.layer, amounts: best.amounts }
+}
+
 /** A GPU quote with what the mandate check makes of it now, for the card to show. */
 export type CheckedGpuQuote = GpuQuote & { preflight: SandboxPreflight }
 
-/** What quoting a GPU request found, each fitting quote checked against the mandate. */
-export type CheckedGpuQuotes = Omit<GpuQuotes, 'quotes'> & { quotes: CheckedGpuQuote[] }
+/**
+ * What quoting a GPU request found. `quotes` holds the best of those that fit and that the mandate
+ * check passes now, at most three. When some fit and the mandate refuses them all, `refusedBy` is
+ * the reason most of them got.
+ */
+export type CheckedGpuQuotes = Omit<GpuQuotes, 'fits'> & {
+  quotes: CheckedGpuQuote[]
+  /** How many quotes fit the request. */
+  fitting: number
+  refusedBy: { code: ReasonCode; layer: RefusalLayer; amounts: RefusalAmounts } | null
+}
 
 /** What a check can't know without sending the booking. */
 export const PREFLIGHT_UNCHECKED = ["Avow's relay budget", "the supplier's own answer"] as const
@@ -359,11 +382,12 @@ export interface SandboxAgent {
     request?: GpuBookingRequest
   }): Promise<SandboxCommitment>
   /**
-   * Asks each of the agent's suppliers for offers over the request's window and gives the quotes
-   * that carry it out, best first, at most three, each with what the mandate check makes of it
-   * now. It signs nothing, moves no money and picks no quote, so the person chooses on the card.
+   * Asks each of the agent's suppliers for offers over the request's window, or only the one named,
+   * runs the mandate check on every quote that carries the request out, and gives the best of those
+   * that pass, at most three. It signs nothing, moves no money and picks no quote, so the person
+   * chooses on the card.
    */
-  quoteGpu(request: GpuBookingRequest): Promise<CheckedGpuQuotes>
+  quoteGpu(request: GpuBookingRequest, options?: { supplier?: string }): Promise<CheckedGpuQuotes>
   /**
    * Asks the business's administrator to raise one of the agent's limits, to `to` dollars, from
    * what its current mandate holds. It only asks: the administrator decides with their passkey on
@@ -891,17 +915,21 @@ function booker(m: {
       return bookOn(b.supplier, b.terms, b.terms.backing.amount, b.request)
     },
 
-    async quoteGpu(request: GpuBookingRequest): Promise<CheckedGpuQuotes> {
+    async quoteGpu(request: GpuBookingRequest, options = {}): Promise<CheckedGpuQuotes> {
       const h = await current()
+      const named = options.supplier
       const found = await findGpuQuotes({
         request,
-        suppliers: m.suppliers.filter((s) => h.mandate.message.suppliers.includes(s.id)),
+        suppliers: m.suppliers.filter(
+          (s) =>
+            h.mandate.message.suppliers.includes(s.id) && (named === undefined || s.id === named),
+        ),
         deployment,
         send,
         now: systemClock(),
       })
-      const quotes = await Promise.all(
-        found.quotes.map(async (q): Promise<CheckedGpuQuote> => {
+      const checked = await Promise.all(
+        found.fits.map(async (q): Promise<CheckedGpuQuote> => {
           const { refused, amounts } = await limits(h, gpuAsk(h, q.supplier, q.terms))
           return {
             ...q,
@@ -909,7 +937,18 @@ function booker(m: {
           }
         }),
       )
-      return { ...found, quotes }
+      // Only what the mandate allows reaches the card, so the person never picks a refusal.
+      const quotes = rankBookingQuotes(
+        request,
+        checked.filter((q) => q.preflight.passes),
+      )
+      const { fits: _fits, ...rest } = found
+      return {
+        ...rest,
+        quotes,
+        fitting: found.fits.length,
+        refusedBy: quotes.length === 0 ? mostCommonRefusal(checked) : null,
+      }
     },
   }
 

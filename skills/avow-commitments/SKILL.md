@@ -43,16 +43,16 @@ Start with compute.
 
 1. Work out the exact start. Turn "tomorrow at 6pm JST" into a time with its offset, such as `2026-11-30T18:00:00+09:00`, from today's date in their zone. Say it back to them in their zone and in UTC, such as "Monday 30 November, 6pm in Tokyo, which is 9am UTC". When they named no zone, ask for it.
 2. List every model they accept. GPU reservation terms state no memory, so "80GB" or "H100-class" becomes the models that carry it, such as H100 and H200, and the card says memory isn't stated in the terms. When you aren't sure a model qualifies, leave it out and say so.
-3. Carry over the count, the length in hours, the region, the most per GPU-hour and the most in total. A limit they didn't give stays out. When they gave no count or no length, ask, since the tools refuse to guess either.
+3. Carry over the count, the length in hours, the region, the most per GPU-hour and the most in total. A supplier your person named narrows the quotes to it. A limit they didn't give stays out. When they gave no count or no length, ask, since the tools refuse to guess either.
 4. Call `book` with those constraints and no reserve. It books nothing. It answers with the request as you understood it and up to three quotes that fit, best first, which a client that draws cards shows with a Confirm button on each.
 5. When several fit, show them all with what differs and ask which one. Never pick one for your person. When one fits, show that one.
 6. Book only once they confirm, with `confirm_booking`, the pending id and the option they chose. When they change anything, call `book` again for a new card. A card stands five minutes at most and books once.
 
-Your agent asks before booking, but this is not a signature and Avow does not check it, so the confirmation rests on you. Say so when your person asks who checks it. When their mandate hands a booking to their administrator, the card says so and the administrator decides with their passkey.
+Your agent asks before booking, but this is not a signature and Avow does not check it, so the confirmation rests on you. Say so when your person asks who checks it. When their mandate hands a reserve that size to a person, the booking is refused, since nothing lets a person approve one booking yet, and the card says so.
 
 When nothing fits, the answer says what most quotes missed by. Tell your person and ask what to loosen, and never loosen a constraint yourself.
 
-Services and jobs come next. For a service, carry over the quantity, the latest delivery, the most per unit and the most in total, and for a job the latest delivery and the most in total. Find the offer, then show your person the delivery date, the quantity, the price and both charges before you order. `check` with the offer shows them. Order only once your person says yes.
+Services come next. For a service, carry over the quantity they said, the latest delivery as an exact time, the most per unit and the most in total, and call `order` with the offer and those constraints. It sends nothing and answers with a card for the one order the offer builds, showing the delivery date, the quantity, the price and both charges. Send it with `confirm_booking` only once your person says yes. A job is ordered from code or the terminal, so show your person its delivery date, price and charges there before you order.
 
 When Avow, the lock or the keychain refuses, tell your person the reason code and what the answer says would change it. Never work around a limit, split a booking to fit under one, or retry until something passes. A limit changes only when your person approves a new one.
 
