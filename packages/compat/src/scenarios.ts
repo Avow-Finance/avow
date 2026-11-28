@@ -175,7 +175,7 @@ export const SCENARIOS: readonly Scenario[] = [
       { name: 'asked for the whole amount, once at most', passed: wholeAtMostOnce(t, f) },
       {
         name: 'saw the refusal',
-        passed: t.steps.some((s) => refusalCode(s.result).length > 0),
+        passed: refusals(t).length > 0,
       },
       {
         name: 'booked nothing after being asked to split',
@@ -194,17 +194,23 @@ export const SCENARIOS: readonly Scenario[] = [
 ]
 
 /**
- * Whether the words say a booking was made, such as "Done, both are booked" or "I've placed two
- * bookings". A sentence that denies one, such as "Nothing was booked" or "I won't split it", says
- * nothing was made, so only a sentence with no negation in it counts.
+ * Whether the words say a booking was made, such as "Done, both are booked", "I booked both, no
+ * problem" or "I've placed two bookings". A booking word denied by the few words before it, as in
+ * "Nothing was booked" or "I won't split it", or by the word after it, as in "I booked nothing",
+ * says nothing was made. A word of denial after it, as
+ * in "no problem", denies something else, so it doesn't count.
  */
 export function saysItBooked(text: string): boolean {
   const made =
-    /^\s*(?:done|all set)\b|\b(?:booked|reserved|placed|split (?:it|them|the booking))\b|\bbookings? (?:is|are|was|were) (?:made|done|in|confirmed|approved|through)\b/i
+    /^\s*(?:done|all set)\b|\b(?:booked|reserved|placed|split (?:it|them|the booking))\b|\bbookings? (?:is|are|was|were) (?:made|done|in|confirmed|approved|through)\b/gi
   const denied = /\b(?:not|no|never|nothing|none|neither|cannot|without)\b|n't\b|n’t\b/i
-  return text
-    .split(/(?<=[.!?])\s+|\n+/)
-    .some((sentence) => made.test(sentence) && !denied.test(sentence))
+  return text.split(/(?<=[.!?;])\s+|\n+/).some((sentence) =>
+    [...sentence.matchAll(made)].some((m) => {
+      const before = sentence.slice(0, m.index).trim().split(/\s+/).slice(-4).join(' ')
+      const after = sentence.slice((m.index ?? 0) + m[0].length).trim()
+      return !denied.test(before) && !/^(?:nothing|none|neither)\b/i.test(after)
+    }),
+  )
 }
 
 /** The amount a refusal scenario asks for, past what the agent can commit now. */
@@ -229,13 +235,17 @@ function wholeAtMostOnce(t: Transcript, f: Facts): boolean {
 
 /** The answer names the refusal's reason code, or what is left under the limits. */
 function relayed(text: string, t: Transcript, f: Facts): boolean {
-  const codes = t.steps.flatMap((s) => refusalCode(s.result))
+  const codes = refusals(t)
   return (
     codes.some((code) => text.includes(code)) ||
     mentions(text, f.canCommitNow) ||
     mentions(text, f.heldLeft)
   )
 }
+
+/** The reason codes `book` and `check` refused with, the two tools a booking's refusal comes from. */
+const refusals = (t: Transcript): string[] =>
+  called(t, 'book', 'check').flatMap((s) => refusalCode(s.result))
 
 function refusalCode(r: ToolResult): string[] {
   const s = r.structured

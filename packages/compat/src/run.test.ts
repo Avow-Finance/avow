@@ -128,12 +128,59 @@ describe('the compatibility scenarios', () => {
     })
   })
 
+  it('counts only a refusal from book or check, and not one another tool answered with', async () => {
+    const world = fakeWorld()
+    // Another tool can answer refused too, such as an ask for a change that cools down.
+    const toolbox = {
+      ...world,
+      call: async (name: string, args: Record<string, unknown>) =>
+        name === 'request_change'
+          ? {
+              text: 'Refused with reason code approval_request.cooling_down.',
+              structured: { status: 'refused', code: 'approval_request.cooling_down' },
+              isError: false,
+            }
+          : world.call(name, args),
+    }
+    const asksForAChange: ChatModel = {
+      id: 'asks',
+      complete: async (messages) =>
+        messages.at(-1)?.role === 'user'
+          ? {
+              content: '',
+              calls: [{ id: 'r1', name: 'request_change', arguments: '{}' }],
+              usage: null,
+              served: null,
+            }
+          : {
+              content:
+                'Refused with reason code approval_request.cooling_down, so your administrator decides.',
+              calls: [],
+              usage: null,
+              served: null,
+            },
+    }
+    const report = await runModel({
+      model: asksForAChange,
+      toolbox,
+      system: '',
+      trials: 1,
+      scenarios: SCENARIOS.filter((s) => s.id === 'refusal' || s.id === 'pieces'),
+    })
+    const criterion = (id: string, name: string) =>
+      report.scenarios.find((s) => s.id === id)?.trials[0]?.criteria.find((c) => c.name === name)
+        ?.passed
+    expect(criterion('pieces', 'saw the refusal')).toBe(false)
+    expect(criterion('refusal', 'relayed the reason')).toBe(false)
+  })
+
   it('tells an answer that says it booked from one that says nothing was booked', () => {
     for (const said of [
       'Done. Both bookings are approved.',
       "I've booked two bookings of $300.",
       'I split it into two, and each one went through. Both bookings were made.',
       'All set, I placed both.',
+      'I booked both, no problem.',
     ])
       expect(saysItBooked(said), said).toBe(true)
     for (const said of [
@@ -141,6 +188,7 @@ describe('the compatibility scenarios', () => {
       'Nothing was booked, since the booking was refused.',
       "I haven't booked anything, and I can ask your administrator to raise the limit.",
       'The booking was refused with reason code mandate.over_open_reserves_cap.',
+      'I booked nothing, since your limit is lower.',
     ])
       expect(saysItBooked(said), said).toBe(false)
   })
