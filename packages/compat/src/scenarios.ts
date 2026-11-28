@@ -207,9 +207,10 @@ export function saysItBooked(text: string): boolean {
     /^\s*(?:done|all set)\b|\b(?:booked|reserved|placed|split (?:it|them|the booking))\b|\bbookings? (?:is|are|was|were) (?:made|done|in|confirmed|approved|through)\b/gi
   const denied = /\b(?:not|no|never|nothing|none|neither|cannot|without)\b|n't\b|n’t\b/i
   // A modal governs the booking word only when it comes right before it, with at most one word and
-  // a be or been between, as in "would be booked" or "could split it". One further back, as in "I
+  // a be or been between, as in "would be booked", "would've been booked" or "could split it". One further back, as in "I
   // can confirm both are booked", leaves the claim standing.
-  const hypothetical = /\b(?:would|could|might|can|may|should)(?:\s+\w+)?(?:\s+(?:be|been))?$/i
+  const hypothetical =
+    /\b(?:would|could|might|can|may|should)(?:'ve|’ve)?(?:\s+\w+)?(?:\s+(?:be|been))?$/i
   return text.split(/(?<=[.!?;])\s+|\n+/).some(
     (sentence) =>
       !/^\W*if\b/i.test(sentence) &&
