@@ -105,9 +105,6 @@ const ACCEPTANCE_WAIT_MS = 45_000
 /** How long ordering a service waits for the other agent's next step before it answers. */
 const ORDER_WAIT_MS = 45_000
 
-const usd = (dollars: number | null) =>
-  dollars === null ? 'no limit' : formatUsd(BigInt(Math.round(dollars * 1_000_000)))
-
 /**
  * A mandate's price limit as a tool's structured answer gives it, in dollars, with the two layers
  * that hold the agent to it, or null when the mandate has none.

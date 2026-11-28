@@ -21,6 +21,8 @@ const amounts = {
   left: 0n,
   authority: 0n,
   capPerCommitment: null,
+  price: null,
+  priceCapPerCommitment: null,
   dailyLimit: null,
   dailyLeft: null,
 }
