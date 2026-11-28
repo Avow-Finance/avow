@@ -124,13 +124,12 @@ export function agentLabelProblem(raw: string): string | null {
 }
 
 /**
- * A label as a card shows it, between double quotes. A label Avow held from before the rule for
- * new labels can fail it, and then each character that fails shows as its code point in brackets,
- * so it can neither hide nor reorder what follows.
+ * The name `quotedText` had when it quoted only agents' labels, kept for code built against an
+ * earlier release of this package.
+ *
+ * @deprecated Use `quotedText`, which quotes any text another party wrote.
  */
-export function quotedLabel(label: string): string {
-  return quotedText(label)
-}
+export const quotedLabel = quotedText
 
 /**
  * A label read back from a request Avow already holds, or from an approval request made from one.
