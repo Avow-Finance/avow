@@ -6,6 +6,7 @@ import {
   GPU_RESERVATION,
   type GpuBookingRequest,
   JOB,
+  REFUSED_BY,
   type ReasonCode,
   type RefusalAmounts,
   type RefusalLayer,
@@ -245,12 +246,21 @@ export function cardSentences(p: PendingBooking): string {
 
 /** What a request nothing carried out found: what missed it, and what the mandate refused. */
 export interface NoFit {
+  /** Whether the request was for a booking or an order, so the answer says which didn't happen. */
+  what: 'booked' | 'ordered'
   seen: number
   fitting: number
   missedBy: ReasonCode | null
   refusedBy: { code: ReasonCode; layer: RefusalLayer; amounts: RefusalAmounts | null } | null
   unlisted: { supplier: string; why: string | null }[]
 }
+
+/**
+ * Who refused, in words. The SDK's refusals here come from the mandate check, so they read as the
+ * mandate's, and every other layer reads as the spec words it.
+ */
+export const refuserOf = (layer: RefusalLayer): string =>
+  layer === 'sdk' ? 'your mandate' : REFUSED_BY[layer]
 
 /** Why no quote reached the card, in a few sentences. */
 export function noFitSentence(found: NoFit): string {
@@ -260,8 +270,8 @@ export function noFitSentence(found: NoFit): string {
       : ` ${u.supplier} listed nothing for that window, and said "${u.why}".`,
   )
   if (found.fitting > 0 && found.refusedBy) {
-    return `${found.fitting} quote${found.fitting === 1 ? '' : 's'} carried out what your person asked for, and the mandate refuses ${found.fitting === 1 ? 'it' : 'every one'}, so nothing was booked. ${refusalWords(found.refusedBy)}${unlisted.join('')}`
+    return `${found.fitting} quote${found.fitting === 1 ? '' : 's'} carried out what your person asked for, and ${refuserOf(found.refusedBy.layer)} refuses ${found.fitting === 1 ? 'it' : 'every one'}, so nothing was ${found.what}. ${refusalWords(found.refusedBy)}${unlisted.join('')}`
   }
   const missed = found.missedBy ? ` Most missed by this: ${describeReason(found.missedBy)}.` : ''
-  return `No offer carries out what your person asked for, so nothing was booked. The suppliers gave ${found.seen} quote${found.seen === 1 ? '' : 's'} for that window.${missed}${unlisted.join('')} Tell your person what was missed and ask what to loosen.`
+  return `No offer carries out what your person asked for, so nothing was ${found.what}. The suppliers gave ${found.seen} quote${found.seen === 1 ? '' : 's'} for that window.${missed}${unlisted.join('')} Tell your person what was missed and ask what to loosen.`
 }

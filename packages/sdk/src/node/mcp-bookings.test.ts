@@ -288,23 +288,32 @@ describe('a booking made from what a person typed', () => {
     const gate = new Promise<void>((done) => {
       release = done
     })
+    let atGate: () => void = () => {}
+    const reachedGate = new Promise<void>((done) => {
+      atGate = done
+    })
     fake.book = async (b) => {
       booked.push(b)
+      atGate()
       await gate
       return funded
     }
     try {
       const agent = mcpAgent((await folder()).dir, { fetch })
       const card = (await agent.call('book', asked)).structured as Card
-      const both = Promise.all([
+      const calls = [
         agent.call('confirm_booking', { pending: card.pending, choice: 1 }),
         agent.call('confirm_booking', { pending: card.pending, choice: 1 }),
-      ])
-      // Both are in before the first booking finishes.
-      await new Promise((done) => setTimeout(done, 20))
+      ]
+      // While the first booking is held at the gate, the other Confirm finds the card gone.
+      const first = await Promise.race(calls.map((c, i) => c.then((a) => ({ i, a }))))
+      expect(first.a.structured.status).toBe('expired')
+      // The gate is still closed, and the one booking that started is waiting at it.
+      await reachedGate
+      expect(booked).toHaveLength(1)
       release()
-      const statuses = (await both).map((a) => a.structured.status).sort()
-      expect(statuses).toEqual(['committed', 'expired'])
+      const other = await (calls[1 - first.i] as (typeof calls)[number])
+      expect(other.structured.status).toBe('committed')
       expect(booked).toHaveLength(1)
     } finally {
       fake.book = null
@@ -380,7 +389,8 @@ describe('a booking made from what a person typed', () => {
       refusedBy: { code: 'mandate.over_commitment_cap', layer: 'sdk' },
     })
     expect(big.structured.fitting).toBeGreaterThan(0)
-    expect(big.text).toMatch(/the mandate refuses every one/)
+    expect(big.text).toMatch(/your mandate refuses every one, so nothing was booked/)
+    expect(big.structured).toMatchObject({ what: 'booked', refusedBy: { by: 'your mandate' } })
   })
 
   it("passes on a supplier's own sentence for a window it won't list", async () => {

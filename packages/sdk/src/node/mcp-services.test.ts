@@ -345,8 +345,12 @@ describe("the MCP server's tools for services", () => {
     expect(refused.structured).toMatchObject({
       status: 'no_fit',
       fitting: 1,
-      refusedBy: { code: 'supplier.unknown', layer: 'avow' },
+      what: 'ordered',
+      refusedBy: { code: 'supplier.unknown', layer: 'avow', by: 'Avow' },
     })
+    // It names who refused, and says an order is what didn't happen.
+    expect(refused.text).toMatch(/and Avow refuses it, so nothing was ordered/)
+    expect(refused.text).not.toMatch(/mandate refuses/)
     expect(refused.structured).not.toHaveProperty('pending')
     expect(sent).toEqual([])
     // A card that passed is checked again before the order goes, and kept when that refuses.

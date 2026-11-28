@@ -21,6 +21,7 @@ import {
   noFitSentence,
   optionSentence,
   refusalWords,
+  refuserOf,
 } from './booking-words.js'
 import { type Claim, pendingBookings } from './pending-bookings.js'
 import { readSharedOffer } from './services.js'
@@ -51,7 +52,12 @@ export function bookingTools(deps: {
       seen: found.seen,
       fitting: found.fitting,
       missedBy: found.missedBy,
-      refusedBy: found.refusedBy && { code: found.refusedBy.code, layer: found.refusedBy.layer },
+      what: found.what,
+      refusedBy: found.refusedBy && {
+        code: found.refusedBy.code,
+        layer: found.refusedBy.layer,
+        by: refuserOf(found.refusedBy.layer),
+      },
       unlisted: found.unlisted,
       ...extra,
     },
@@ -70,7 +76,9 @@ export function bookingTools(deps: {
     }
     const found = await agent.quoteGpu(request, supplier === null ? {} : { supplier })
     const startAt = momentOf(request.startAt, zone)
-    if (found.quotes.length === 0) return noFit(found, { startAt, screen: screen() })
+    if (found.quotes.length === 0) {
+      return noFit({ ...found, what: 'booked' }, { startAt, screen: screen() })
+    }
     if (tool === 'check') {
       const options = cardOptions(found.quotes, zone, clock())
       return {
@@ -102,11 +110,11 @@ export function bookingTools(deps: {
     const { terms } = checked
     if (!terms) {
       throw new RangeError(
-        `The offer can't be ordered in that quantity (${checked.passes ? '' : checked.code}).`,
+        `The offer can't be ordered in that quantity${checked.passes ? '' : ` (${checked.code})`}.`,
       )
     }
     const missedBy = bookingRequestMismatch(request, terms)
-    const none = { seen: 1, unlisted: [] }
+    const none = { what: 'ordered' as const, seen: 1, unlisted: [] }
     if (missedBy) return noFit({ ...none, fitting: 0, missedBy, refusedBy: null })
     if (!checked.passes) {
       const { code, layer, amounts } = checked
