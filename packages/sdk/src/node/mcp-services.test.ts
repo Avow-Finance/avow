@@ -346,6 +346,103 @@ describe("the MCP server's tools for services", () => {
     expect(later.text).not.toMatch(/You had sent this order already/)
   })
 
+  it('put an order from what the person asked for on a card, and send exactly its terms once they confirm', async () => {
+    const sellerSide = mcpAgent(await folder(SELLER, true), { fetch: avow(() => null).fetch })
+    const { structured } = await sellerSide.call('publish_offer', asked)
+    const account = '0x00000000000000000000000000000000000000c3'
+    const sent: Record<string, unknown>[] = []
+    const { fetch, paths } = avow((path, body) => {
+      if (path === SANDBOX_PATHS.supplier(SELLER)) {
+        return json({ businessId: SELLER, account, payee: account, signingKey: account })
+      }
+      if (path === SANDBOX_PATHS.serviceOrders) {
+        if (!sent.some((s) => s.orderId === body.orderId)) sent.push(body)
+        return json(held(body, 'expired', { quote: null }))
+      }
+      const order = sent[0]
+      if (order && path === SANDBOX_PATHS.serviceOrder(String(order.orderId))) {
+        return json(held(order, 'expired', { quote: null }))
+      }
+      return null
+    })
+    let now = BigInt(Math.floor(Date.now() / 1000))
+    const buyer = mcpAgent(await folder(BUYER), { fetch, pollEvery: 20, now: () => now })
+    const wanted = { offer: structured.offer, quantity: 2, maxTotal: 100, timeZone: 'Asia/Tokyo' }
+    // A quantity the person never said is asked for, not chosen.
+    const unsaid = await buyer.call('order', { offer: structured.offer, maxTotal: 100 })
+    expect(unsaid.isError).toBe(true)
+    expect(unsaid.text).toMatch(/never choose it for them/)
+    const card = await buyer.call('order', wanted)
+    expect(card.structured).toMatchObject({
+      status: 'needs_confirmation',
+      confirmationCheckedBy: null,
+    })
+    const options = card.structured.options as { passes: boolean; rows: { label: string }[] }[]
+    expect(options).toHaveLength(1)
+    expect(options[0]?.passes).toBe(true)
+    expect(options[0]?.rows.map((r) => r.label)).toEqual([
+      'Item',
+      'Quantity',
+      'Delivery by',
+      'Price per unit',
+      'Total price',
+      'Reserve',
+      'Supplier',
+      'Cancellation',
+    ])
+    // Nothing is sent before the Confirm.
+    expect(sent).toEqual([])
+    const over = await buyer.call('order', { ...wanted, maxTotal: 99 })
+    expect(over.structured).toMatchObject({ status: 'no_fit', missedBy: 'booking.over_total' })
+    // Confirmed a minute later, the order carries the moment the card built its terms at.
+    const builtAt = BigInt(card.structured.expiresAt as number) - 300n
+    now += 60n
+    await buyer.call('confirm_booking', { pending: card.structured.pending })
+    expect(sent).toHaveLength(1)
+    expect(sent[0]).toMatchObject({ quantity: 2, builtAt: String(builtAt) })
+    // The card books once.
+    const twice = await buyer.call('confirm_booking', { pending: card.structured.pending })
+    expect(twice.structured.status).toBe('expired')
+    expect(sent).toHaveLength(1)
+    expect(paths).not.toContain(SANDBOX_PATHS.approvalRequests)
+  })
+
+  it('send nothing for an order card the checks refuse, and keep the card', async () => {
+    const sellerSide = mcpAgent(await folder(SELLER, true), { fetch: avow(() => null).fetch })
+    const { structured } = await sellerSide.call('publish_offer', asked)
+    const account = '0x00000000000000000000000000000000000000c3'
+    let known = false
+    const sent: unknown[] = []
+    const { fetch } = avow((path, body) => {
+      if (path === SANDBOX_PATHS.supplier(SELLER) && known) {
+        return json({ businessId: SELLER, account, payee: account, signingKey: account })
+      }
+      if (path === SANDBOX_PATHS.serviceOrders) sent.push(body)
+      return null
+    })
+    const buyer = mcpAgent(await folder(BUYER), { fetch })
+    const wanted = { offer: structured.offer, quantity: 2, maxTotal: 100 }
+    // Avow doesn't know the seller, so the card's one option wouldn't pass.
+    const refusedCard = await buyer.call('order', wanted)
+    const options = refusedCard.structured.options as { passes: boolean }[]
+    expect(options[0]?.passes).toBe(false)
+    const refused = await buyer.call('confirm_booking', { pending: refusedCard.structured.pending })
+    expect(refused.structured).toMatchObject({
+      status: 'refused',
+      code: 'supplier.unknown',
+      cardStands: true,
+    })
+    expect(sent).toEqual([])
+    // A card that passed is checked again before the order goes, and kept when that refuses.
+    known = true
+    const card = await buyer.call('order', wanted)
+    known = false
+    const again = await buyer.call('confirm_booking', { pending: card.structured.pending })
+    expect(again.structured).toMatchObject({ status: 'refused', code: 'supplier.unknown' })
+    expect(again.structured.cardStands).toBe(true)
+    expect(sent).toEqual([])
+  })
+
   it('show a supplier its inbox, and quote only an order for an offer it published', async () => {
     const posted: { path: string; body: Record<string, unknown> }[] = []
     let inbox: unknown[] = []

@@ -46,6 +46,8 @@ navigation:
     contents:
       - page: Tools and commands
         path: ./docs/pages/tools.mdx
+      - page: Bookings a person confirms
+        path: ./docs/pages/confirmed-bookings.mdx
       - page: Supplier adapter
         path: ./docs/pages/supplier-adapter.mdx
       - page: Services sold by quantity

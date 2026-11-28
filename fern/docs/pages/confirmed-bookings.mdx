@@ -1,0 +1,80 @@
+---
+title: Bookings a person confirms
+slug: docs/reference/confirmed-bookings
+subtitle: How an agent turns what a person typed into a booking, and books only what they confirm
+---
+
+A person types what they want, such as "4 H100-class GPUs, 80GB, under \$3 an hour or \$500 total, tomorrow at 6pm JST, us-east". Their agent turns it into constraints, finds the quotes that carry them out, and shows a card. Nothing is booked until `confirm_booking` is called, which a Confirm on the card does and which the agent does once the person says yes. Nothing checks that a person said it. An agent that books from words should always go this way, and the plain `book` with a reserve stays for agents that run unattended.
+
+## The request
+
+The agent's record of what the person asked for is a `BookingRequest` in `@avow-finance/spec`. For GPU capacity it names the start, the length, the count and the models accepted, and optionally the region, the most per GPU-hour and the most in total. Amounts are micros and times unix seconds. Nothing signs a request, and no supplier or Avow reads it.
+
+On the MCP server, `check` and `book` take the same constraints as inputs.
+
+| Input | What it holds |
+| --- | --- |
+| `startAt` | The exact start with its offset, such as `2026-11-30T18:00:00+09:00`. The agent works it out from the person's words and zone |
+| `timeZone` | The person's IANA zone, such as `Asia/Tokyo`, so the card says each time in their zone beside UTC |
+| `gpus` | Every model the person accepts, such as `["H100", "H200"]`. Required, so the agent asks rather than choosing |
+| `supplier` | Optional, one of the mandate's suppliers, which narrows the quotes to it |
+| `count`, `hours` | How many GPUs, and the least the window lasts. Both are required here, and a window can run at most fifteen minutes longer |
+| `region` | The region asked for |
+| `maxPricePerGpuHour`, `maxTotal` | The most the person pays per GPU-hour and for the whole booking, in dollars |
+
+A call with any of these takes no reserve, since the offer sets it, and needs `count` and `hours`, since a default would choose for the person.
+
+GPU reservation terms state no memory. The agent turns "80GB" into the models that carry it, and the card says memory isn't stated in the terms. A memory field would be a new version of the template.
+
+## Quotes and the card
+
+The agent asks each supplier its mandate names for offers over the window, at the supplier adapter's `GET /offers`, and builds the terms each offer gives for the count with `computeOfferTerms`. `bookingRequestMismatch` holds each quote to the request, and `rankBookingQuotes` keeps those that fit, by total price, then start, at most three. One fit shows one. Every quote that fits runs the mandate check Avow runs before the ranking, so the card shows only quotes the mandate allows. When it refuses every fit, the answer says so with the reason, and when a supplier lists nothing for the window, the answer quotes what the supplier said, such as a window too far ahead.
+
+`book` answers with a pending booking. It carries the request as understood, each option with the rows that differ between options marked, and a pending id. A client that renders MCP Apps draws the card from `ui://avow-sandbox/booking`, and every other client gets the same facts as text for the model to show. The model never chooses between options.
+
+| Row | From |
+| --- | --- |
+| GPU, count, region | The terms' resource |
+| Memory | Not stated in the terms |
+| Starts | The window's start, in the person's zone and in UTC |
+| Length | The window, which can run up to fifteen minutes past what was asked |
+| Price per GPU-hour, total price | The rate, and the rate over every GPU for the whole window |
+| Reserve | The largest charge, held in the business's lock |
+| Supplier | The supplier's business id |
+| Cancellation | Free cancellation until the terms' deadline, or none once it has passed, then the late cancellation charge and the no-show charge |
+
+## Confirming
+
+`confirm_booking` takes the pending id and the option chosen, and books exactly those terms with `bookTerms`, the request beside them. The SDK refuses terms that break any part of the request before it signs anything, with one of these codes.
+
+| Code | The terms |
+| --- | --- |
+| `booking.model_not_accepted` | Name a model the person didn't accept |
+| `booking.count_mismatch` | Hold another number of GPUs |
+| `booking.region_mismatch` | Name another region |
+| `booking.start_mismatch` | Start at another time |
+| `booking.duration_short` | Run shorter than asked |
+| `booking.window_too_long` | Run more than fifteen minutes longer than asked |
+| `booking.over_unit_price` | Charge more per GPU-hour, or per unit of a service |
+| `booking.over_total` | Cost more in total |
+| `booking.quantity_mismatch` | Take another number of units of a service |
+| `booking.delivery_late` | Deliver later than asked |
+| `booking.template_mismatch` | Are another kind of commitment |
+| `booking.terms_changed` | Differ, as the offer builds them at the card's moment, from the ones the card showed |
+| `booking.request_invalid` | Meet a request with nothing to hold them to |
+
+A pending booking stands five minutes at most, and less when an offer lapses sooner. It books once, and anything the person changes needs a new card. A refusal by the SDK comes before anything is signed, so it leaves the card standing for another try.
+
+## What the SDK holds
+
+The agent's SDK holds two things. The terms it books carry out the request on the card, and a card books at most once, within its time. The structured answer lists both as `sdkHolds`.
+
+Nothing checks that a person confirmed. A tap on the card reaches the MCP server as a tool call the model can make too, so it signs nothing, and `confirmationCheckedBy` is null. Every card says "Your agent asks before booking. This is not a signature and Avow does not check it."
+
+A mandate whose approval rule hands a reserve to a person refuses that booking, since nothing lets a person approve one booking yet. The card says so plainly and offers no Confirm for it.
+
+## Services and jobs
+
+The request and the check cover `service/1` and `job/1` too. A service request names the quantity, and optionally the latest delivery, the most per unit and the most in total. A job request names the latest delivery and the most in total. The card's rows for a service are the item, quantity, delivery date, unit price and charges, and for a job the work, start, delivery date and charges.
+
+On the MCP server, `order` takes a service's constraints as `deliverBy`, `maxUnitPrice` and `maxTotal`, with the `quantity` the person said and their `timeZone`. With any of them it sends nothing and answers with a card for the one order its offer builds. `confirm_booking` checks the order against the mandate again, rebuilds its terms at the card's moment and compares them with the card's, then sends it, so the seller's quote has to carry exactly the terms the card showed. An option the checks refuse sends nothing and leaves the card standing. No MCP tool orders a job, so a job goes through code or the terminal.

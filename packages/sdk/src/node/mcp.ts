@@ -9,6 +9,8 @@ import {
   type ApprovalRequest,
   agentLabelOf,
   agentLabelProblem,
+  bookingRequestMismatch,
+  canonicalJson,
   DECLINE_RETRY_MAX,
   type DeclineReason,
   describeReason,
@@ -22,6 +24,8 @@ import {
   offerVersionId,
   publishedOffer,
   quotedLabel,
+  type ReasonCode,
+  type RefusalLayer,
   refusalSentence,
   SANDBOX_TOOLS,
   type SandboxTool,
@@ -40,6 +44,7 @@ import { setRequestClient } from '../http.js'
 import {
   agentRequest,
   agentTopUp,
+  type CheckedGpuQuote,
   PREFLIGHT_UNCHECKED,
   Refusal,
   type SandboxAgent,
@@ -59,6 +64,23 @@ import { checkShared, isPayee, sharedJson, sharedSentences } from '../sandbox/sh
 import { toDollars } from '../sandbox/terms.js'
 import { sandboxTestSellers } from '../sandbox/test-sellers.js'
 import { APPROVAL_CARD_MIME, APPROVAL_CARD_URI, approvalCardHtml } from './approval-card.js'
+import { BOOKING_CARD_URI, bookingCardHtml } from './booking-card.js'
+import {
+  bothZones,
+  type CONSTRAINT_INPUTS,
+  cardOf,
+  cardOptions,
+  cardSentences,
+  HANDED_TO_PERSON,
+  namesConstraints,
+  noFitSentence,
+  orderNamesConstraints,
+  type PendingBooking,
+  pendingBookings,
+  readGpuRequest,
+  readServiceRequest,
+  refusalOf,
+} from './booking-confirm.js'
 import { addToClient, isMcpClient, MCP_CLIENTS, mcpServersJson } from './mcp-clients.js'
 import { type Connection, mcpConnection } from './mcp-connection.js'
 import { fileStore, SANDBOX_DIR, takeRun } from './platform.js'
@@ -103,6 +125,39 @@ const usd = (dollars: number | null) =>
   dollars === null ? 'no limit' : formatUsd(BigInt(Math.round(dollars * 1_000_000)))
 
 const noInput = { type: 'object', properties: {}, additionalProperties: false } as const
+
+/**
+ * The inputs that turn what a person typed into a booking they confirm. Any of them takes `check`
+ * and `book` down that path, where the reserve comes from the offer and `book` books nothing until
+ * `confirm_booking`.
+ */
+const CONSTRAINT_PROPERTIES = {
+  startAt: {
+    type: 'string',
+    description:
+      'When the window starts, as an exact time with its offset, such as 2026-11-30T18:00:00+09:00. Work it out from what your person said and their time zone, and say it back to them in their zone and in UTC',
+  },
+  timeZone: {
+    type: 'string',
+    description:
+      "Your person's IANA time zone, such as Asia/Tokyo, so the card says each time in their zone beside UTC",
+  },
+  gpus: {
+    type: 'array',
+    items: { type: 'string' },
+    description:
+      'Every GPU model your person accepts, such as ["H100", "H200"]. Terms state no memory, so turn "80GB" into the models that have it',
+  },
+  region: { type: 'string', description: 'The region asked for, such as us-east' },
+  maxPricePerGpuHour: {
+    type: 'number',
+    description: 'The most your person pays per GPU-hour, in dollars, such as 3',
+  },
+  maxTotal: {
+    type: 'number',
+    description: 'The most your person pays for the whole booking, in dollars, such as 500',
+  },
+} as const satisfies Record<(typeof CONSTRAINT_INPUTS)[number] | 'timeZone', object>
 
 /**
  * The tools that need no authority: setting the agent up, checking a commitment someone else
@@ -155,6 +210,12 @@ type RequestTool = (typeof REQUEST_TOOLS)[number]
  */
 const EVENT_TOOLS = ['commitment_events'] as const
 type EventTool = (typeof EVENT_TOOLS)[number]
+
+/**
+ * The tool that books what a person confirmed on a card `book` gave. It books as `book` does and
+ * reports to the runner's screen as `book`.
+ */
+type ConfirmTool = 'confirm_booking'
 
 /**
  * What a plain GPU booking asks for, as `check` and `book` read it from a call. A value of the
@@ -295,6 +356,7 @@ export const MCP_TOOLS = [
             "For a service order, the offer, whole, as the supplier's agent gave it. Leave reserve out",
         },
         quantity: { type: 'integer', description: 'How many units of the offer, 1 when left out' },
+        ...CONSTRAINT_PROPERTIES,
       },
       additionalProperties: false,
     },
@@ -309,23 +371,59 @@ export const MCP_TOOLS = [
       openWorldHint: true,
     },
     description:
-      "Books GPU capacity with one of your agent's suppliers, backed by a reserve in your business's own lock. Avow checks the booking against the mandate and what the lock holds before any money moves, the agent's machine runs the open verifier, and the supplier accepts on the lock. A refusal comes back with its reason code, the layer that refused it, the amounts and when the same booking could pass. A reserve that never landed with no reason given comes back as a failure. Held reserves come back as bookings end or are cancelled, the key's daily limit starts again each day, Avow's relay can be limiting how much it takes for now, and anything else in the mandate changes only when the business signs a new one.",
+      "Books GPU capacity with one of your agent's suppliers, backed by a reserve in your business's own lock. When your person said what they want in words, give their constraints (startAt, gpus, region, maxPricePerGpuHour, maxTotal) with the count and hours they said, and no reserve: it then books nothing, and answers with up to three quotes that fit, best first, for a card your person confirms, with a pending id for confirm_booking. Never pick one of several quotes for them. Give a reserve and no constraints for a plain booking that starts in a few minutes. Avow checks the booking against the mandate and what the lock holds before any money moves, the agent's machine runs the open verifier, and the supplier accepts on the lock. A refusal comes back with its reason code, the layer that refused it, the amounts and when the same booking could pass. A reserve that never landed with no reason given comes back as a failure. Held reserves come back as bookings end or are cancelled, the key's daily limit starts again each day, Avow's relay can be limiting how much it takes for now, and anything else in the mandate changes only when the business signs a new one.",
     inputSchema: {
       type: 'object',
       properties: {
-        reserve: { type: 'number', description: 'The reserve in dollars, such as 200' },
+        reserve: {
+          type: 'number',
+          description: 'For a plain booking, the reserve in dollars, such as 200',
+        },
         gpu: { type: 'string', description: 'The GPU model, H100 when left out' },
         count: { type: 'integer', description: 'How many GPUs, 8 when left out' },
         hours: { type: 'number', description: 'How many hours, 1 when left out' },
         supplier: {
           type: 'string',
           description:
-            "The supplier's business id. It can be left out when your agent has one supplier",
+            "For a plain booking, the supplier's business id. It can be left out when your agent has one supplier. A booking with constraints asks every supplier the mandate names, or only this one when it's given",
         },
+        ...CONSTRAINT_PROPERTIES,
       },
-      required: ['reserve'],
+      required: [],
       additionalProperties: false,
     },
+    // A client that renders MCP Apps shows the confirmation card. The text answer carries the
+    // same request, options and pending id, for every client that doesn't.
+    _meta: { ui: { resourceUri: BOOKING_CARD_URI } },
+  },
+  {
+    name: 'confirm_booking',
+    title: 'Book what your person confirmed',
+    annotations: {
+      readOnlyHint: false,
+      destructiveHint: false,
+      idempotentHint: false,
+      openWorldHint: true,
+    },
+    description:
+      'Books exactly the quote your person confirmed on the card `book` gave, and nothing else. Call it only after your person said yes to that option. Your agent asks before booking, but this is not a signature and Avow does not check it, so the confirmation rests on you. A pending booking stands for five minutes at most and books once, and anything your person changes needs a new card from `book`. A refusal before anything is signed leaves the card standing.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        pending: {
+          type: 'string',
+          description: 'The pending id the card gave, such as bk_1a2b3c4d5e6f',
+        },
+        choice: {
+          type: 'integer',
+          description:
+            'The option your person picked, numbered from 1 as the card shows them. Needed when the card shows more than one',
+        },
+      },
+      required: ['pending'],
+      additionalProperties: false,
+    },
+    _meta: { ui: { resourceUri: BOOKING_CARD_URI } },
   },
   {
     name: 'verify',
@@ -648,7 +746,7 @@ export const MCP_TOOLS = [
       openWorldHint: true,
     },
     description:
-      "Orders units of a service from the offer a supplier's agent gave you, and sees the order through. It sends the order with nothing reserved, waits for the supplier's quote, checks the quote carries exactly the terms the offer builds, funds the commitment under your mandate and waits for the supplier to accept. The reserve is the larger of the offer's two charges, and it backs only those charges. The price is paid separately, by the route the offer names. Each step waits on the other agent, so the tool answers with where the order stands after a while, and this server keeps seeing the order through while it runs. Call it again with the order's id to read where it got to, which never makes a second commitment. Calling it with the offer again carries on an order that's still open, and sends a new order once the first has ended. A refusal comes back with its reason code.",
+      "Orders units of a service from the offer a supplier's agent gave you, and sees the order through. It sends the order with nothing reserved, waits for the supplier's quote, checks the quote carries exactly the terms the offer builds, funds the commitment under your mandate and waits for the supplier to accept. The reserve is the larger of the offer's two charges, and it backs only those charges. The price is paid separately, by the route the offer names. Each step waits on the other agent, so the tool answers with where the order stands after a while, and this server keeps seeing the order through while it runs. Call it again with the order's id to read where it got to, which never makes a second commitment. Calling it with the offer again carries on an order that's still open, and sends a new order once the first has ended. A refusal comes back with its reason code. When your person said what they want in words, give the quantity they said with their constraints (deliverBy, maxUnitPrice, maxTotal): it then sends nothing, and answers with a card your person confirms, with a pending id for confirm_booking.",
     inputSchema: {
       type: 'object',
       properties: {
@@ -662,10 +760,29 @@ export const MCP_TOOLS = [
           type: 'string',
           description: 'The id of an order you already sent, to carry it on',
         },
+        deliverBy: {
+          type: 'string',
+          description:
+            'The latest delivery your person accepts, as an exact time with its offset, such as 2026-12-01T17:00:00+09:00',
+        },
+        timeZone: {
+          type: 'string',
+          description:
+            "Your person's IANA time zone, such as Asia/Tokyo, so the card says each time in their zone beside UTC",
+        },
+        maxUnitPrice: {
+          type: 'number',
+          description: 'The most your person pays per unit, in dollars, such as 50',
+        },
+        maxTotal: {
+          type: 'number',
+          description: 'The most your person pays for the whole order, in dollars, such as 100',
+        },
       },
       required: [],
       additionalProperties: false,
     },
+    _meta: { ui: { resourceUri: BOOKING_CARD_URI } },
   },
   {
     name: 'orders',
@@ -776,7 +893,7 @@ export const MCP_TOOLS = [
     },
   },
 ] as const satisfies readonly {
-  name: SandboxTool | FreeTool | ServiceTool | FundsTool | RequestTool | EventTool
+  name: SandboxTool | FreeTool | ServiceTool | FundsTool | RequestTool | EventTool | ConfirmTool
   /** What a client shows for the tool. */
   title: string
   /**
@@ -805,6 +922,22 @@ const APPROVAL_CARD = {
   description: "Where this agent's request for authority stands, with its pairing code and link.",
   mimeType: APPROVAL_CARD_MIME,
 } as const
+
+/** The card `book` and `confirm_booking` name, for the person to confirm a booking on. */
+const BOOKING_CARD = {
+  uri: BOOKING_CARD_URI,
+  name: 'booking-card',
+  title: 'Booking to confirm',
+  description:
+    'What your person asked for as the agent understood it, and up to three quotes to confirm one of. A tap signs nothing.',
+  mimeType: APPROVAL_CARD_MIME,
+} as const
+
+/** Each card the server serves, by its address, with the page it serves. */
+const CARDS: Record<string, { uri: string; html: () => string }> = {
+  [APPROVAL_CARD_URI]: { uri: APPROVAL_CARD_URI, html: approvalCardHtml },
+  [BOOKING_CARD_URI]: { uri: BOOKING_CARD_URI, html: bookingCardHtml },
+}
 
 export interface ToolAnswer {
   text: string
@@ -887,9 +1020,17 @@ function connectionAnswer(c: Connection, asked?: string): ToolAnswer {
 /** The MCP agent for one folder, answering each tool call through the SDK's agent. */
 export function mcpAgent(
   dir: string,
-  options: { fetch?: typeof fetch; pollEvery?: number; orderWait?: number } = {},
+  options: {
+    fetch?: typeof fetch
+    pollEvery?: number
+    orderWait?: number
+    /** Unix seconds, for the pending bookings' clock. */
+    now?: () => bigint
+  } = {},
 ) {
   const store = fileStore(join(dir, SANDBOX_DIR))
+  const clock = options.now ?? (() => BigInt(Math.floor(Date.now() / 1000)))
+  const held = pendingBookings(clock)
   const log = (line: string) => process.stderr.write(`${line}\n`)
   const connection = mcpConnection({
     store,
@@ -1033,7 +1174,213 @@ export function mcpAgent(
     }
   }
 
+  /**
+   * The quotes that carry out what the person asked for, each checked against the mandate. `book`
+   * holds them for a Confirm and `check` only shows them. Neither books anything.
+   */
+  async function quoted(
+    tool: 'check' | 'book',
+    args: Record<string, unknown>,
+  ): Promise<ToolAnswer> {
+    if (args.offer !== undefined) {
+      throw new RangeError('Constraints such as startAt are for a GPU booking, not an order')
+    }
+    const { request, zone } = readGpuRequest(args, clock())
+    const agent = await open(tool)
+    // A supplier named beside constraints narrows the quotes to that one.
+    const supplier = typeof args.supplier === 'string' ? args.supplier.trim() : undefined
+    if (supplier !== undefined && !agent.suppliers.some((s) => s.id === supplier)) {
+      throw new RangeError(`${supplier} isn't one of your agent's suppliers, so nothing was asked`)
+    }
+    const found = await agent.quoteGpu(request, supplier === undefined ? {} : { supplier })
+    const start = bothZones(request.startAt, zone)
+    if (found.quotes.length === 0) {
+      return {
+        text: noFitSentence(found),
+        structured: {
+          status: 'no_fit',
+          startAt: { unix: Number(request.startAt), ...start },
+          seen: found.seen,
+          fitting: found.fitting,
+          missedBy: found.missedBy,
+          refusedBy: found.refusedBy && {
+            code: found.refusedBy.code,
+            layer: found.refusedBy.layer,
+          },
+          unlisted: found.unlisted,
+          screen: screen(),
+        },
+        isError: false,
+      }
+    }
+    if (tool === 'check') {
+      const options = cardOptions(found.quotes, zone, clock())
+      return {
+        text: [
+          `${options.length} quote${options.length === 1 ? '' : 's'} fit, starting ${start.local}, which is ${start.utc}. Nothing was booked.`,
+          ...options.map(
+            (o) =>
+              `Option ${o.choice}: ${o.rows.map((r) => `${r.label}: ${r.value}`).join('; ')}. It would pass now.`,
+          ),
+          'Call book with the same constraints for a card your person confirms.',
+        ].join(' '),
+        structured: {
+          status: 'quoted',
+          startAt: { unix: Number(request.startAt), ...start },
+          options,
+          unchecked: [...PREFLIGHT_UNCHECKED],
+        },
+        isError: false,
+      }
+    }
+    const pending = held.hold({ kind: 'gpu', request, zone, quotes: found.quotes })
+    return { text: cardSentences(pending), structured: cardOf(pending), isError: false }
+  }
+
+  /**
+   * Sends the order the person confirmed, built at the moment its card was, so the seller's quote
+   * has to carry exactly the terms the card showed, and sees it through as `order` does.
+   */
+  async function confirmOrder(p: PendingBooking & { kind: 'service' }): Promise<ToolAnswer> {
+    const [quote] = p.quotes
+    // Refused before anything is sent, so the card stands for another try while it lasts.
+    const refuse = (code: ReasonCode, sentence: string, layer: RefusalLayer) => {
+      const kept = held.restore(p)
+      return {
+        text: `Refused by ${layer === 'sdk' ? 'the SDK' : layer}, with reason code ${code}. ${sentence} Nothing was sent${kept ? ', and the card stands until it lapses' : ', so call order again for a new card'}.`,
+        structured: { status: 'refused', cardStands: kept, pending: p.id, code, layer, sentence },
+        isError: false,
+      }
+    }
+    if (!quote.preflight.passes) {
+      return refuse(
+        quote.preflight.code,
+        refusalOf(quote.preflight).sentence,
+        quote.preflight.layer,
+      )
+    }
+    // The mandate is checked again now, on the terms the offer builds at the card's moment, which
+    // have to be the card's own and carry out the request, before the SDK signs the order.
+    const agent = await open('check')
+    const again = await agent.checkOrder({
+      offer: p.offer,
+      quantity: p.request.quantity,
+      builtAt: p.builtAt,
+    })
+    if (!again.passes) {
+      return refuse(again.code, refusalOf({ ...again, passes: false }).sentence, again.layer)
+    }
+    if (canonicalJson(toWire(again.terms)) !== canonicalJson(toWire(quote.terms))) {
+      return refuse('booking.terms_changed', `${describeReason('booking.terms_changed')}.`, 'sdk')
+    }
+    const mismatch = bookingRequestMismatch(p.request, again.terms)
+    if (mismatch) return refuse(mismatch, `${describeReason(mismatch)}.`, 'sdk')
+    const mine = await services()
+    const sent = await mine.order({
+      offer: p.offer,
+      quantity: p.request.quantity,
+      builtAt: p.builtAt,
+    })
+    const answer = await order({ order: sent.orderId })
+    return {
+      ...answer,
+      text: `Ordered as your person confirmed. ${answer.text}`,
+      structured: { ...answer.structured, pending: p.id },
+    }
+  }
+
+  /** Books exactly the quote the person confirmed, once. */
+  async function confirmBooking(args: Record<string, unknown>): Promise<ToolAnswer> {
+    const id = typeof args.pending === 'string' ? args.pending.trim() : ''
+    const p = held.get(id)
+    if (!p) {
+      return {
+        text: `There's no pending booking ${id || 'by that id'} to book. It lapsed, was booked already or was never given, so nothing was booked. Call book again for a new card, and book only once your person confirms that one.`,
+        structured: { status: 'expired', pending: id },
+        isError: false,
+      }
+    }
+    const choice = args.choice === undefined && p.quotes.length === 1 ? 1 : args.choice
+    const quote =
+      typeof choice === 'number' && Number.isInteger(choice) ? p.quotes[choice - 1] : undefined
+    if (!quote) {
+      // The card stays, so the person's answer can still book what they saw.
+      return {
+        text: `The card shows ${p.quotes.length} options, so ask your person which one they want and call confirm_booking with pending ${p.id} and that choice, from 1 to ${p.quotes.length}. Nothing was booked.`,
+        structured: { ...cardOf(p), status: 'needs_choice' },
+        isError: false,
+      }
+    }
+    // Taken out before anything is signed, so a card books at most once.
+    held.take(p.id)
+    if (p.kind === 'service') return confirmOrder(p)
+    const gpu = p.quotes[(choice as number) - 1] as CheckedGpuQuote
+    return bookGpu(p, gpu, choice as number)
+  }
+
+  /** Books the GPU quote the person picked, with the request beside it for the SDK to hold. */
+  async function bookGpu(
+    p: PendingBooking & { kind: 'gpu' },
+    quote: CheckedGpuQuote,
+    choice: number,
+  ): Promise<ToolAnswer> {
+    const agent = await open('book')
+    const start = bothZones(quote.terms.subject.windowStart, p.zone)
+    try {
+      const c = await agent.bookTerms({
+        supplier: quote.supplier,
+        terms: quote.terms,
+        request: p.request,
+      })
+      const checks = await c.verify()
+      const passed = checks.filter((k) => k.passed).length
+      return {
+        text: [
+          `Booked option ${choice} as your person confirmed: ${quote.terms.subject.resource.count} ${quote.terms.subject.resource.gpu} with ${quote.supplier} from ${start.local}, which is ${start.utc}, backed by ${usd(c.amount)} reserved in your business's lock.`,
+          `On this machine the open verifier passed ${passed} of ${checks.length} checks. The supplier accepts on the lock before the window opens, and the commitments tool shows when it does.`,
+          `Anyone can check the commitment at ${c.link}`,
+        ].join(' '),
+        structured: {
+          status: 'committed',
+          pending: p.id,
+          choice,
+          supplier: quote.supplier,
+          offer: quote.offer,
+          reserve: c.amount,
+          startAt: { unix: Number(quote.terms.subject.windowStart), ...start },
+          checks,
+          reference: toWire(c.reference),
+          link: c.link,
+          left: c.left,
+          screen: screen(),
+        },
+        isError: false,
+      }
+    } catch (error) {
+      if (!(error instanceof Refusal)) throw error
+      const failed = error.layer === 'unknown'
+      // The SDK refuses before anything is signed, so the card still stands for another choice.
+      const kept = error.layer === 'sdk' && held.restore(p)
+      const sentence = error.code === 'approval.human_required' ? HANDED_TO_PERSON : error.message
+      return {
+        text: `${failed ? 'The booking failed' : `Refused by ${error.layer === 'sdk' ? 'the SDK' : error.layer}`}, with reason code ${error.code}. ${sentence} ${kept ? 'Nothing was signed, so the card stands until it lapses.' : 'Nothing on this card can be booked again, so call book for a new one.'}`,
+        structured: {
+          status: failed ? 'failed' : 'refused',
+          cardStands: kept,
+          pending: p.id,
+          code: error.code,
+          layer: error.layer,
+          sentence,
+          retry: whenRetryPasses(error),
+          screen: screen(),
+        },
+        isError: false,
+      }
+    }
+  }
+
   async function check(args: Record<string, unknown>): Promise<ToolAnswer> {
+    if (namesConstraints(args)) return quoted('check', args)
     if (args.offer !== undefined) {
       if (args.reserve !== undefined) {
         throw new RangeError('Give a reserve to check a GPU booking, or an offer to check an order')
@@ -1095,6 +1442,7 @@ export function mcpAgent(
   }
 
   async function book(args: Record<string, unknown>): Promise<ToolAnswer> {
+    if (namesConstraints(args)) return quoted('book', args)
     const reserve = args.reserve
     if (typeof reserve !== 'number') throw new RangeError('The booking needs a reserve in dollars')
     const agent = await open('book')
@@ -1594,7 +1942,67 @@ export function mcpAgent(
         })
       : null
 
+  /**
+   * An order from what the person asked for: the terms its offer builds now, held to the request
+   * and checked against the mandate, put on a card. It sends nothing.
+   */
+  async function quotedOrder(args: Record<string, unknown>): Promise<ToolAnswer> {
+    const offer = readSharedOffer(args.offer)
+    if (!offer) {
+      throw new RangeError("Give the offer, whole, as the supplier's agent gave it.")
+    }
+    const { request, zone } = readServiceRequest(args, clock())
+    const builtAt = clock()
+    const agent = await open('check')
+    const checked = await agent.checkOrder({ offer, quantity: request.quantity, builtAt })
+    const { terms } = checked
+    if (!terms) {
+      throw new RangeError(
+        `The offer can't be ordered in that quantity${checked.passes ? '' : ` (${checked.code})`}.`,
+      )
+    }
+    const missedBy = bookingRequestMismatch(request, terms)
+    if (missedBy) {
+      return {
+        text: `The offer doesn't carry out what your person asked for, so nothing was sent. ${describeReason(missedBy)}. Tell your person and ask what to loosen.`,
+        structured: {
+          status: 'no_fit',
+          missedBy,
+          seen: 1,
+          fitting: 0,
+          refusedBy: null,
+          unlisted: [],
+        },
+        isError: false,
+      }
+    }
+    const pending = held.hold({
+      kind: 'service',
+      zone,
+      request,
+      offer,
+      builtAt,
+      quotes: [
+        {
+          supplier: offer.supplier,
+          offer: offerVersionId(offer),
+          terms,
+          preflight: checked.passes
+            ? { passes: true }
+            : {
+                passes: false,
+                code: checked.code,
+                layer: checked.layer,
+                amounts: checked.amounts,
+              },
+        },
+      ],
+    })
+    return { text: cardSentences(pending), structured: cardOf(pending), isError: false }
+  }
+
   async function order(args: Record<string, unknown>): Promise<ToolAnswer> {
+    if (args.order === undefined && orderNamesConstraints(args)) return quotedOrder(args)
     const mine = await services()
     let orderId = typeof args.order === 'string' ? args.order.trim() : ''
     const said: string[] = []
@@ -1880,6 +2288,7 @@ export function mcpAgent(
         if (name === 'test_sellers') return await testSellers()
         if (
           !SANDBOX_TOOLS.includes(name as SandboxTool) &&
+          name !== ('confirm_booking' satisfies ConfirmTool) &&
           !isServiceTool(name) &&
           !isFundsTool(name) &&
           !isRequestTool(name) &&
@@ -1907,6 +2316,7 @@ export function mcpAgent(
         if (name === 'authority') return await authority()
         if (name === 'check') return await check(args)
         if (name === 'book') return await book(args)
+        if (name === 'confirm_booking') return await confirmBooking(args)
         return await commitments()
       } catch (error) {
         return {
@@ -1966,10 +2376,11 @@ export function serve(dir: string, io = { input: process.stdin, output: process.
         write({ id, result: { tools: MCP_TOOLS } })
         return
       case 'resources/list':
-        write({ id, result: { resources: [APPROVAL_CARD] } })
+        write({ id, result: { resources: [APPROVAL_CARD, BOOKING_CARD] } })
         return
       case 'resources/read': {
-        if (params.uri !== APPROVAL_CARD_URI) {
+        const card = CARDS[String(params.uri)]
+        if (!card) {
           write({
             id,
             error: { code: -32002, message: `Resource not found: ${String(params.uri)}` },
@@ -1981,9 +2392,9 @@ export function serve(dir: string, io = { input: process.stdin, output: process.
           result: {
             contents: [
               {
-                uri: APPROVAL_CARD_URI,
+                uri: card.uri,
                 mimeType: APPROVAL_CARD_MIME,
-                text: approvalCardHtml(),
+                text: card.html(),
                 // The card loads nothing from anywhere and opens the link through the client.
                 _meta: {
                   ui: { prefersBorder: true, csp: { connectDomains: [], resourceDomains: [] } },

@@ -268,6 +268,11 @@ export interface SandboxServices {
     offer: ServiceOfferVersion
     quantity: number
     expiresIn?: bigint
+    /**
+     * When the order's terms are built, in unix seconds, now when left out. A card the person
+     * confirmed passes the moment it built its terms at, so the order carries exactly those.
+     */
+    builtAt?: bigint
   }): Promise<ServiceOrder>
   /** The orders this agent sent and hasn't seen through, oldest first, for `buy` to resume. */
   unfinished(): Promise<ServiceOrderRequest[]>
@@ -280,7 +285,7 @@ export interface SandboxServices {
    * stands instead of sending one, and never funds a commitment the lock already holds.
    */
   buy(
-    o: ({ offer: ServiceOfferVersion; quantity: number } | { resume: string }) & {
+    o: ({ offer: ServiceOfferVersion; quantity: number; builtAt?: bigint } | { resume: string }) & {
       expiresIn?: bigint
       onStep?: (step: ServiceBuyStep) => void
       pollEvery?: number
@@ -568,7 +573,7 @@ export async function sandboxServices(o: MailboxOptions = {}): Promise<SandboxSe
 
   /** Keeps a new order, then sends it, and answers with both the request and the mailbox's order. */
   async function send(p: Parameters<SandboxServices['order']>[0]) {
-    const builtAt = systemClock()
+    const builtAt = p.builtAt ?? systemClock()
     const wait = p.expiresIn ?? SERVICE_ORDER_SECONDS
     const request: ServiceOrderRequest = {
       orderId: random(16).slice(2),
@@ -579,7 +584,7 @@ export async function sandboxServices(o: MailboxOptions = {}): Promise<SandboxSe
       expiry: builtAt + (wait < SERVICE_ORDER_SECONDS ? wait : SERVICE_ORDER_SECONDS),
     }
     // An order the mailbox would refuse is refused here, before it's kept or sent.
-    const problem = serviceOrderProblem(request, builtAt)
+    const problem = serviceOrderProblem(request, systemClock())
     if (problem) throw new RangeError(`The order can't be sent: ${problem}`)
     await keep((k) => ({ buying: [...k.buying, request] }))
     const order = await place(request).catch(async (error: unknown) => {
