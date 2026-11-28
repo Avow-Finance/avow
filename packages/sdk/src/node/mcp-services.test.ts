@@ -446,6 +446,83 @@ describe("the MCP server's tools for services", () => {
     expect(sent).toEqual([])
   })
 
+  it("send one order for a card's Confirm and a plain order of the same offer at once", async () => {
+    const sellerSide = mcpAgent(await folder(SELLER, true), { fetch: avow(() => null).fetch })
+    const { structured } = await sellerSide.call('publish_offer', asked)
+    const account = '0x00000000000000000000000000000000000000c3'
+    const sent: Record<string, unknown>[] = []
+    const { fetch } = avow((path, body) => {
+      if (path === SANDBOX_PATHS.supplier(SELLER)) {
+        return json({ businessId: SELLER, account, payee: account, signingKey: account })
+      }
+      if (path === SANDBOX_PATHS.serviceOrders) {
+        if (!sent.some((s) => s.orderId === body.orderId)) sent.push(body)
+        return json(held(body, 'requested'))
+      }
+      const order = sent.find((o) => path === SANDBOX_PATHS.serviceOrder(String(o.orderId)))
+      return order ? json(held(order, 'requested')) : null
+    })
+    // The card is built half a minute back, so its order's moment differs from a plain one's.
+    const now = BigInt(Math.floor(Date.now() / 1000)) - 30n
+    const buyer = mcpAgent(await folder(BUYER), {
+      fetch,
+      pollEvery: 20,
+      orderWait: 50,
+      now: () => now,
+    })
+    const card = await buyer.call('order', { offer: structured.offer, quantity: 2, maxTotal: 100 })
+    const [plain, confirmed] = await Promise.all([
+      buyer.call('order', { offer: structured.offer, quantity: 2 }),
+      buyer.call('confirm_booking', { pending: card.structured.pending }),
+    ])
+    // Whichever reached the send first, one order went out and the other carries it on or
+    // refuses with the card still standing.
+    expect(sent).toHaveLength(1)
+    expect(plain.isError).toBe(false)
+    expect(plain.structured.order).toBe(sent[0]?.orderId)
+    if (confirmed.structured.status === 'refused') {
+      expect(confirmed.structured).toMatchObject({ code: 'order.already_open', cardStands: true })
+    } else {
+      expect(confirmed.structured.order).toBe(sent[0]?.orderId)
+    }
+  })
+
+  it('refuse a card whose offer and quantity already have an open order, and keep the card', async () => {
+    const sellerSide = mcpAgent(await folder(SELLER, true), { fetch: avow(() => null).fetch })
+    const { structured } = await sellerSide.call('publish_offer', asked)
+    const account = '0x00000000000000000000000000000000000000c3'
+    const sent: Record<string, unknown>[] = []
+    const { fetch } = avow((path, body) => {
+      if (path === SANDBOX_PATHS.supplier(SELLER)) {
+        return json({ businessId: SELLER, account, payee: account, signingKey: account })
+      }
+      if (path === SANDBOX_PATHS.serviceOrders) {
+        if (!sent.some((s) => s.orderId === body.orderId)) sent.push(body)
+        return json(held(body, 'requested'))
+      }
+      const order = sent.find((o) => path === SANDBOX_PATHS.serviceOrder(String(o.orderId)))
+      return order ? json(held(order, 'requested')) : null
+    })
+    const now = BigInt(Math.floor(Date.now() / 1000)) - 30n
+    const buyer = mcpAgent(await folder(BUYER), {
+      fetch,
+      pollEvery: 20,
+      orderWait: 50,
+      now: () => now,
+    })
+    const card = await buyer.call('order', { offer: structured.offer, quantity: 2, maxTotal: 100 })
+    // A plain order for the same offer and quantity goes out and stays open.
+    await buyer.call('order', { offer: structured.offer, quantity: 2 })
+    expect(sent).toHaveLength(1)
+    const confirmed = await buyer.call('confirm_booking', { pending: card.structured.pending })
+    expect(confirmed.structured).toMatchObject({
+      status: 'refused',
+      code: 'order.already_open',
+      cardStands: true,
+    })
+    expect(sent).toHaveLength(1)
+  })
+
   it('show a supplier its inbox, and quote only an order for an offer it published', async () => {
     const posted: { path: string; body: Record<string, unknown> }[] = []
     let inbox: unknown[] = []

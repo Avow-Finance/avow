@@ -20,6 +20,7 @@ import {
   type SellerMandateTerms,
   type ServiceOfferVersion,
   type ServiceOrder,
+  type ServiceOrderRequest,
   sellerMandateTermsJson,
   serviceOfferQuote,
   supplierMayDecline,
@@ -288,13 +289,13 @@ export async function unfinishedFor(
   services: SandboxServices,
   offer: ServiceOfferVersion,
   quantity: number,
-): Promise<string | null> {
+): Promise<ServiceOrderRequest | null> {
   const id = offerVersionId(offer)
   const now = BigInt(Math.floor(Date.now() / 1000))
   const left = (await services.unfinished()).find(
     (r) => r.quantity === quantity && r.expiry > now && offerVersionId(r.offer) === id,
   )
-  return left?.orderId ?? null
+  return left ?? null
 }
 
 const fail = (message: string): never => {
@@ -494,9 +495,9 @@ export async function orderServiceCommand(args: readonly string[]): Promise<void
   const services = await sandboxServices({ store: fileStore() })
   console.log(bookingSentence(offer, read.quantity))
   const left = await unfinishedFor(services, offer, read.quantity)
-  if (left) console.log(`Picking up order ${left}, sent before this agent stopped.`)
+  if (left) console.log(`Picking up order ${left.orderId}, sent before this agent stopped.`)
   const outcome = await services.buy({
-    ...(left ? { resume: left } : { offer, quantity: read.quantity }),
+    ...(left ? { resume: left.orderId } : { offer, quantity: read.quantity }),
     ...(read.expiresIn === null ? {} : { expiresIn: read.expiresIn }),
     signal: stop.signal,
     onStep: (step) => {
