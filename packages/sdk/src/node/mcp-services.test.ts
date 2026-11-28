@@ -324,7 +324,7 @@ describe("the MCP server's tools for services", () => {
     expect(paths).not.toContain(SANDBOX_PATHS.approvalRequests)
   })
 
-  it('send nothing for an order card the checks refuse, and keep the card', async () => {
+  it('make no card for an order the checks refuse, and keep a card refused when it is sent', async () => {
     const sellerSide = mcpAgent(await folder(SELLER, true), { fetch: avow(() => null).fetch })
     const { structured } = await sellerSide.call('publish_offer', asked)
     const account = '0x00000000000000000000000000000000000000c3'
@@ -339,16 +339,15 @@ describe("the MCP server's tools for services", () => {
     })
     const buyer = mcpAgent(await folder(BUYER), { fetch })
     const wanted = { offer: structured.offer, quantity: 2, maxTotal: 100 }
-    // Avow doesn't know the seller, so the card's one option wouldn't pass.
-    const refusedCard = await buyer.call('order', wanted)
-    const options = refusedCard.structured.options as { passes: boolean }[]
-    expect(options[0]?.passes).toBe(false)
-    const refused = await buyer.call('confirm_booking', { pending: refusedCard.structured.pending })
+    // Avow doesn't know the seller, so the mandate check refuses the order and no card is made,
+    // as for a GPU booking.
+    const refused = await buyer.call('order', wanted)
     expect(refused.structured).toMatchObject({
-      status: 'refused',
-      code: 'supplier.unknown',
-      cardStands: true,
+      status: 'no_fit',
+      fitting: 1,
+      refusedBy: { code: 'supplier.unknown', layer: 'avow' },
     })
+    expect(refused.structured).not.toHaveProperty('pending')
     expect(sent).toEqual([])
     // A card that passed is checked again before the order goes, and kept when that refuses.
     known = true
