@@ -23,6 +23,8 @@ const passes: SandboxPreflight = {
     left: 500_000_000n,
     authority: 500_000_000n,
     capPerCommitment: 100_000_000n,
+    price: null,
+    priceCapPerCommitment: null,
     dailyLimit: null,
     dailyLeft: null,
   },
