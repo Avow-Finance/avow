@@ -9,8 +9,6 @@ import {
   type ApprovalRequest,
   agentLabelOf,
   agentLabelProblem,
-  bookingRequestMismatch,
-  canonicalJson,
   DECLINE_RETRY_MAX,
   type DeclineReason,
   describeReason,
@@ -24,8 +22,6 @@ import {
   offerVersionId,
   publishedOffer,
   quotedLabel,
-  type ReasonCode,
-  type RefusalLayer,
   refusalSentence,
   SANDBOX_TOOLS,
   type SandboxTool,
@@ -44,7 +40,6 @@ import { setRequestClient } from '../http.js'
 import {
   agentRequest,
   agentTopUp,
-  type CheckedGpuQuote,
   PREFLIGHT_UNCHECKED,
   Refusal,
   type SandboxAgent,
@@ -65,22 +60,8 @@ import { toDollars } from '../sandbox/terms.js'
 import { sandboxTestSellers } from '../sandbox/test-sellers.js'
 import { APPROVAL_CARD_MIME, APPROVAL_CARD_URI, approvalCardHtml } from './approval-card.js'
 import { BOOKING_CARD_URI, bookingCardHtml } from './booking-card.js'
-import {
-  bothZones,
-  type CONSTRAINT_INPUTS,
-  cardOf,
-  cardOptions,
-  cardSentences,
-  HANDED_TO_PERSON,
-  namesConstraints,
-  noFitSentence,
-  orderNamesConstraints,
-  type PendingBooking,
-  pendingBookings,
-  readGpuRequest,
-  readServiceRequest,
-  refusalOf,
-} from './booking-confirm.js'
+import { type CONSTRAINT_INPUTS, namesConstraints, orderNamesConstraints } from './booking-input.js'
+import { bookingTools } from './booking-tools.js'
 import { addToClient, isMcpClient, MCP_CLIENTS, mcpServersJson } from './mcp-clients.js'
 import { type Connection, mcpConnection } from './mcp-connection.js'
 import { fileStore, SANDBOX_DIR, takeRun } from './platform.js'
@@ -97,6 +78,7 @@ import {
   SELLER_DECLINE_REASONS,
   unfinishedFor,
 } from './services.js'
+import { type ToolAnswer, usd } from './tool-answer.js'
 
 /**
  * `avow-sandbox-mcp` gives a model in Claude Code, Claude Desktop or any other MCP client an agent
@@ -120,9 +102,6 @@ const PROTOCOL = '2025-06-18'
 const ACCEPTANCE_WAIT_MS = 45_000
 /** How long ordering a service waits for the other agent's next step before it answers. */
 const ORDER_WAIT_MS = 45_000
-
-const usd = (dollars: number | null) =>
-  dollars === null ? 'no limit' : formatUsd(BigInt(Math.round(dollars * 1_000_000)))
 
 const noInput = { type: 'object', properties: {}, additionalProperties: false } as const
 
@@ -939,11 +918,7 @@ const CARDS: Record<string, { uri: string; html: () => string }> = {
   [BOOKING_CARD_URI]: { uri: BOOKING_CARD_URI, html: bookingCardHtml },
 }
 
-export interface ToolAnswer {
-  text: string
-  structured: Record<string, unknown>
-  isError: boolean
-}
+export type { ToolAnswer }
 
 /** The session the runner opened in this folder, while the runner still runs. */
 function runnerSession(dir: string): string | null {
@@ -1030,7 +1005,6 @@ export function mcpAgent(
 ) {
   const store = fileStore(join(dir, SANDBOX_DIR))
   const clock = options.now ?? (() => BigInt(Math.floor(Date.now() / 1000)))
-  const held = pendingBookings(clock)
   const log = (line: string) => process.stderr.write(`${line}\n`)
   const connection = mcpConnection({
     store,
@@ -1174,213 +1148,8 @@ export function mcpAgent(
     }
   }
 
-  /**
-   * The quotes that carry out what the person asked for, each checked against the mandate. `book`
-   * holds them for a Confirm and `check` only shows them. Neither books anything.
-   */
-  async function quoted(
-    tool: 'check' | 'book',
-    args: Record<string, unknown>,
-  ): Promise<ToolAnswer> {
-    if (args.offer !== undefined) {
-      throw new RangeError('Constraints such as startAt are for a GPU booking, not an order')
-    }
-    const { request, zone } = readGpuRequest(args, clock())
-    const agent = await open(tool)
-    // A supplier named beside constraints narrows the quotes to that one.
-    const supplier = typeof args.supplier === 'string' ? args.supplier.trim() : undefined
-    if (supplier !== undefined && !agent.suppliers.some((s) => s.id === supplier)) {
-      throw new RangeError(`${supplier} isn't one of your agent's suppliers, so nothing was asked`)
-    }
-    const found = await agent.quoteGpu(request, supplier === undefined ? {} : { supplier })
-    const start = bothZones(request.startAt, zone)
-    if (found.quotes.length === 0) {
-      return {
-        text: noFitSentence(found),
-        structured: {
-          status: 'no_fit',
-          startAt: { unix: Number(request.startAt), ...start },
-          seen: found.seen,
-          fitting: found.fitting,
-          missedBy: found.missedBy,
-          refusedBy: found.refusedBy && {
-            code: found.refusedBy.code,
-            layer: found.refusedBy.layer,
-          },
-          unlisted: found.unlisted,
-          screen: screen(),
-        },
-        isError: false,
-      }
-    }
-    if (tool === 'check') {
-      const options = cardOptions(found.quotes, zone, clock())
-      return {
-        text: [
-          `${options.length} quote${options.length === 1 ? '' : 's'} fit, starting ${start.local}, which is ${start.utc}. Nothing was booked.`,
-          ...options.map(
-            (o) =>
-              `Option ${o.choice}: ${o.rows.map((r) => `${r.label}: ${r.value}`).join('; ')}. It would pass now.`,
-          ),
-          'Call book with the same constraints for a card your person confirms.',
-        ].join(' '),
-        structured: {
-          status: 'quoted',
-          startAt: { unix: Number(request.startAt), ...start },
-          options,
-          unchecked: [...PREFLIGHT_UNCHECKED],
-        },
-        isError: false,
-      }
-    }
-    const pending = held.hold({ kind: 'gpu', request, zone, quotes: found.quotes })
-    return { text: cardSentences(pending), structured: cardOf(pending), isError: false }
-  }
-
-  /**
-   * Sends the order the person confirmed, built at the moment its card was, so the seller's quote
-   * has to carry exactly the terms the card showed, and sees it through as `order` does.
-   */
-  async function confirmOrder(p: PendingBooking & { kind: 'service' }): Promise<ToolAnswer> {
-    const [quote] = p.quotes
-    // Refused before anything is sent, so the card stands for another try while it lasts.
-    const refuse = (code: ReasonCode, sentence: string, layer: RefusalLayer) => {
-      const kept = held.restore(p)
-      return {
-        text: `Refused by ${layer === 'sdk' ? 'the SDK' : layer}, with reason code ${code}. ${sentence} Nothing was sent${kept ? ', and the card stands until it lapses' : ', so call order again for a new card'}.`,
-        structured: { status: 'refused', cardStands: kept, pending: p.id, code, layer, sentence },
-        isError: false,
-      }
-    }
-    if (!quote.preflight.passes) {
-      return refuse(
-        quote.preflight.code,
-        refusalOf(quote.preflight).sentence,
-        quote.preflight.layer,
-      )
-    }
-    // The mandate is checked again now, on the terms the offer builds at the card's moment, which
-    // have to be the card's own and carry out the request, before the SDK signs the order.
-    const agent = await open('check')
-    const again = await agent.checkOrder({
-      offer: p.offer,
-      quantity: p.request.quantity,
-      builtAt: p.builtAt,
-    })
-    if (!again.passes) {
-      return refuse(again.code, refusalOf({ ...again, passes: false }).sentence, again.layer)
-    }
-    if (canonicalJson(toWire(again.terms)) !== canonicalJson(toWire(quote.terms))) {
-      return refuse('booking.terms_changed', `${describeReason('booking.terms_changed')}.`, 'sdk')
-    }
-    const mismatch = bookingRequestMismatch(p.request, again.terms)
-    if (mismatch) return refuse(mismatch, `${describeReason(mismatch)}.`, 'sdk')
-    const mine = await services()
-    const sent = await mine.order({
-      offer: p.offer,
-      quantity: p.request.quantity,
-      builtAt: p.builtAt,
-    })
-    const answer = await order({ order: sent.orderId })
-    return {
-      ...answer,
-      text: `Ordered as your person confirmed. ${answer.text}`,
-      structured: { ...answer.structured, pending: p.id },
-    }
-  }
-
-  /** Books exactly the quote the person confirmed, once. */
-  async function confirmBooking(args: Record<string, unknown>): Promise<ToolAnswer> {
-    const id = typeof args.pending === 'string' ? args.pending.trim() : ''
-    const p = held.get(id)
-    if (!p) {
-      return {
-        text: `There's no pending booking ${id || 'by that id'} to book. It lapsed, was booked already or was never given, so nothing was booked. Call book again for a new card, and book only once your person confirms that one.`,
-        structured: { status: 'expired', pending: id },
-        isError: false,
-      }
-    }
-    const choice = args.choice === undefined && p.quotes.length === 1 ? 1 : args.choice
-    const quote =
-      typeof choice === 'number' && Number.isInteger(choice) ? p.quotes[choice - 1] : undefined
-    if (!quote) {
-      // The card stays, so the person's answer can still book what they saw.
-      return {
-        text: `The card shows ${p.quotes.length} options, so ask your person which one they want and call confirm_booking with pending ${p.id} and that choice, from 1 to ${p.quotes.length}. Nothing was booked.`,
-        structured: { ...cardOf(p), status: 'needs_choice' },
-        isError: false,
-      }
-    }
-    // Taken out before anything is signed, so a card books at most once.
-    held.take(p.id)
-    if (p.kind === 'service') return confirmOrder(p)
-    const gpu = p.quotes[(choice as number) - 1] as CheckedGpuQuote
-    return bookGpu(p, gpu, choice as number)
-  }
-
-  /** Books the GPU quote the person picked, with the request beside it for the SDK to hold. */
-  async function bookGpu(
-    p: PendingBooking & { kind: 'gpu' },
-    quote: CheckedGpuQuote,
-    choice: number,
-  ): Promise<ToolAnswer> {
-    const agent = await open('book')
-    const start = bothZones(quote.terms.subject.windowStart, p.zone)
-    try {
-      const c = await agent.bookTerms({
-        supplier: quote.supplier,
-        terms: quote.terms,
-        request: p.request,
-      })
-      const checks = await c.verify()
-      const passed = checks.filter((k) => k.passed).length
-      return {
-        text: [
-          `Booked option ${choice} as your person confirmed: ${quote.terms.subject.resource.count} ${quote.terms.subject.resource.gpu} with ${quote.supplier} from ${start.local}, which is ${start.utc}, backed by ${usd(c.amount)} reserved in your business's lock.`,
-          `On this machine the open verifier passed ${passed} of ${checks.length} checks. The supplier accepts on the lock before the window opens, and the commitments tool shows when it does.`,
-          `Anyone can check the commitment at ${c.link}`,
-        ].join(' '),
-        structured: {
-          status: 'committed',
-          pending: p.id,
-          choice,
-          supplier: quote.supplier,
-          offer: quote.offer,
-          reserve: c.amount,
-          startAt: { unix: Number(quote.terms.subject.windowStart), ...start },
-          checks,
-          reference: toWire(c.reference),
-          link: c.link,
-          left: c.left,
-          screen: screen(),
-        },
-        isError: false,
-      }
-    } catch (error) {
-      if (!(error instanceof Refusal)) throw error
-      const failed = error.layer === 'unknown'
-      // The SDK refuses before anything is signed, so the card still stands for another choice.
-      const kept = error.layer === 'sdk' && held.restore(p)
-      const sentence = error.code === 'approval.human_required' ? HANDED_TO_PERSON : error.message
-      return {
-        text: `${failed ? 'The booking failed' : `Refused by ${error.layer === 'sdk' ? 'the SDK' : error.layer}`}, with reason code ${error.code}. ${sentence} ${kept ? 'Nothing was signed, so the card stands until it lapses.' : 'Nothing on this card can be booked again, so call book for a new one.'}`,
-        structured: {
-          status: failed ? 'failed' : 'refused',
-          cardStands: kept,
-          pending: p.id,
-          code: error.code,
-          layer: error.layer,
-          sentence,
-          retry: whenRetryPasses(error),
-          screen: screen(),
-        },
-        isError: false,
-      }
-    }
-  }
-
   async function check(args: Record<string, unknown>): Promise<ToolAnswer> {
-    if (namesConstraints(args)) return quoted('check', args)
+    if (namesConstraints(args)) return tools.quoteGpu('check', args)
     if (args.offer !== undefined) {
       if (args.reserve !== undefined) {
         throw new RangeError('Give a reserve to check a GPU booking, or an offer to check an order')
@@ -1442,7 +1211,7 @@ export function mcpAgent(
   }
 
   async function book(args: Record<string, unknown>): Promise<ToolAnswer> {
-    if (namesConstraints(args)) return quoted('book', args)
+    if (namesConstraints(args)) return tools.quoteGpu('book', args)
     const reserve = args.reserve
     if (typeof reserve !== 'number') throw new RangeError('The booking needs a reserve in dollars')
     const agent = await open('book')
@@ -1759,6 +1528,16 @@ export function mcpAgent(
   const services = (): Promise<SandboxServices> =>
     sandboxServices({ store, ...(options.fetch ? { fetch: options.fetch } : {}) })
 
+  // A booking or an order a person confirms, which `check`, `book`, `order` and `confirm_booking`
+  // hand to.
+  const tools = bookingTools({
+    clock,
+    open,
+    services,
+    carryOn: (orderId) => order({ order: orderId }),
+    screen,
+  })
+
   const shared = (version: OfferVersion) => ({
     id: offerIdOf(version),
     offer: toWire(version),
@@ -1942,67 +1721,8 @@ export function mcpAgent(
         })
       : null
 
-  /**
-   * An order from what the person asked for: the terms its offer builds now, held to the request
-   * and checked against the mandate, put on a card. It sends nothing.
-   */
-  async function quotedOrder(args: Record<string, unknown>): Promise<ToolAnswer> {
-    const offer = readSharedOffer(args.offer)
-    if (!offer) {
-      throw new RangeError("Give the offer, whole, as the supplier's agent gave it.")
-    }
-    const { request, zone } = readServiceRequest(args, clock())
-    const builtAt = clock()
-    const agent = await open('check')
-    const checked = await agent.checkOrder({ offer, quantity: request.quantity, builtAt })
-    const { terms } = checked
-    if (!terms) {
-      throw new RangeError(
-        `The offer can't be ordered in that quantity${checked.passes ? '' : ` (${checked.code})`}.`,
-      )
-    }
-    const missedBy = bookingRequestMismatch(request, terms)
-    if (missedBy) {
-      return {
-        text: `The offer doesn't carry out what your person asked for, so nothing was sent. ${describeReason(missedBy)}. Tell your person and ask what to loosen.`,
-        structured: {
-          status: 'no_fit',
-          missedBy,
-          seen: 1,
-          fitting: 0,
-          refusedBy: null,
-          unlisted: [],
-        },
-        isError: false,
-      }
-    }
-    const pending = held.hold({
-      kind: 'service',
-      zone,
-      request,
-      offer,
-      builtAt,
-      quotes: [
-        {
-          supplier: offer.supplier,
-          offer: offerVersionId(offer),
-          terms,
-          preflight: checked.passes
-            ? { passes: true }
-            : {
-                passes: false,
-                code: checked.code,
-                layer: checked.layer,
-                amounts: checked.amounts,
-              },
-        },
-      ],
-    })
-    return { text: cardSentences(pending), structured: cardOf(pending), isError: false }
-  }
-
   async function order(args: Record<string, unknown>): Promise<ToolAnswer> {
-    if (args.order === undefined && orderNamesConstraints(args)) return quotedOrder(args)
+    if (args.order === undefined && orderNamesConstraints(args)) return tools.quoteOrder(args)
     const mine = await services()
     let orderId = typeof args.order === 'string' ? args.order.trim() : ''
     const said: string[] = []
@@ -2316,7 +2036,7 @@ export function mcpAgent(
         if (name === 'authority') return await authority()
         if (name === 'check') return await check(args)
         if (name === 'book') return await book(args)
-        if (name === 'confirm_booking') return await confirmBooking(args)
+        if (name === 'confirm_booking') return await tools.confirm(args)
         return await commitments()
       } catch (error) {
         return {

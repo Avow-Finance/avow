@@ -113,12 +113,13 @@ function render(c) {
     root.append(el('p', 'title', 'Order for ' + c.quantity + ' of ' + JSON.stringify(c.item)), el('p', 'text', words));
     if (c.link) root.append(el('p', 'text', 'Anyone can check the commitment at ' + c.link));
   } else if (c.status === 'no_fit') {
-    const refused = c.fitting > 0;
+    const by = c.fitting > 0 && c.refusedBy ? c.refusedBy.by : null;
+    const what = c.what || 'booked';
     root.append(
-      el('p', 'title', refused ? 'Your mandate refuses these' : 'Nothing fits'),
-      el('p', 'text', refused
-        ? 'Every offer that fits what you asked for is one your mandate refuses, so nothing was booked.'
-        : 'No offer carries out what you asked for, so nothing was booked.'),
+      el('p', 'title', by ? 'Refused by ' + by : 'Nothing fits'),
+      el('p', 'text', by
+        ? by.charAt(0).toUpperCase() + by.slice(1) + ' refuses every offer that fits what you asked for, so nothing was ' + what + '.'
+        : 'No offer carries out what you asked for, so nothing was ' + what + '.'),
     );
   } else if (c.cardStands && card) {
     // Refused before anything was signed, so the card stays, with the refusal above it.

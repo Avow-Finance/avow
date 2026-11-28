@@ -12,7 +12,8 @@ import {
 import { describe, expect, it, vi } from 'vitest'
 import { folderWithAgent, json, wire } from '../test/agent-folder.js'
 import { deployment, LOCK, supplier } from '../test/sandbox-business.js'
-import { bothZones, readGpuRequest } from './booking-confirm.js'
+import { readGpuRequest } from './booking-input.js'
+import { bothZones } from './booking-words.js'
 import { fileStore, SANDBOX_DIR } from './platform.js'
 
 // The lock holds nothing under the agent's mandate, and its key can still move $1,000 today.
@@ -280,6 +281,92 @@ describe('a booking made from what a person typed', () => {
     }
   })
 
+  it('books once for two Confirms of the same card at the same time', async () => {
+    const { fetch } = world()
+    const booked: unknown[] = []
+    let release: () => void = () => {}
+    const gate = new Promise<void>((done) => {
+      release = done
+    })
+    let atGate: () => void = () => {}
+    const reachedGate = new Promise<void>((done) => {
+      atGate = done
+    })
+    fake.book = async (b) => {
+      booked.push(b)
+      atGate()
+      await gate
+      return funded
+    }
+    try {
+      const agent = mcpAgent((await folder()).dir, { fetch })
+      const card = (await agent.call('book', asked)).structured as Card
+      const calls = [
+        agent.call('confirm_booking', { pending: card.pending, choice: 1 }),
+        agent.call('confirm_booking', { pending: card.pending, choice: 1 }),
+      ]
+      // While the first booking is held at the gate, the other Confirm finds the card gone.
+      const first = await Promise.race(calls.map((c, i) => c.then((a) => ({ i, a }))))
+      expect(first.a.structured.status).toBe('expired')
+      // The gate is still closed, and the one booking that started is waiting at it.
+      await reachedGate
+      expect(booked).toHaveLength(1)
+      release()
+      const other = await (calls[1 - first.i] as (typeof calls)[number])
+      expect(other.structured.status).toBe('committed')
+      expect(booked).toHaveLength(1)
+    } finally {
+      fake.book = null
+    }
+  })
+
+  it('leaves a card gone when it lapsed while a refused Confirm ran', async () => {
+    const { fetch } = world()
+    let now = NOW
+    fake.book = async () => {
+      // The booking takes past the card's time, then the SDK refuses it.
+      now += PENDING_BOOKING_TTL
+      throw new Refusal({
+        code: 'mandate.over_commitment_cap',
+        layer: 'sdk',
+        amounts: {
+          needed: 160_000_000n,
+          left: 0n,
+          authority: 0n,
+          capPerCommitment: 0n,
+          dailyLimit: null,
+          dailyLeft: null,
+        },
+      })
+    }
+    try {
+      const agent = mcpAgent((await folder()).dir, { fetch, now: () => now })
+      const card = (await agent.call('book', asked)).structured as Card
+      const refused = await agent.call('confirm_booking', { pending: card.pending, choice: 1 })
+      expect(refused.structured).toMatchObject({ status: 'refused', cardStands: false })
+      expect(refused.text).toMatch(/call book for a new one/)
+      const again = await agent.call('confirm_booking', { pending: card.pending, choice: 1 })
+      expect(again.structured.status).toBe('expired')
+    } finally {
+      fake.book = null
+    }
+  })
+
+  it('refuses an id no card could have, or a choice that is no option number', async () => {
+    const { fetch } = world()
+    const agent = mcpAgent((await folder()).dir, { fetch })
+    const odd = await agent.call('confirm_booking', { pending: 'anything' })
+    expect(odd.isError).toBe(true)
+    expect(odd.text).toMatch(/pending has to be the id a card gave/)
+    const card = (await agent.call('book', asked)).structured as Card
+    const half = await agent.call('confirm_booking', { pending: card.pending, choice: 1.5 })
+    expect(half.isError).toBe(true)
+    // The card still stands after a call refused at the door.
+    expect((await agent.call('confirm_booking', { pending: card.pending })).structured.status).toBe(
+      'needs_choice',
+    )
+  })
+
   it('books nothing for an id that lapsed or never was', async () => {
     const { fetch } = world()
     let now = NOW
@@ -302,7 +389,8 @@ describe('a booking made from what a person typed', () => {
       refusedBy: { code: 'mandate.over_commitment_cap', layer: 'sdk' },
     })
     expect(big.structured.fitting).toBeGreaterThan(0)
-    expect(big.text).toMatch(/the mandate refuses every one/)
+    expect(big.text).toMatch(/your mandate refuses every one, so nothing was booked/)
+    expect(big.structured).toMatchObject({ what: 'booked', refusedBy: { by: 'your mandate' } })
   })
 
   it("passes on a supplier's own sentence for a window it won't list", async () => {
