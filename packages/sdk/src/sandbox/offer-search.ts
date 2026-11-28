@@ -8,6 +8,7 @@ import {
   parseOfferSearch,
   parseOfferSearchResult,
   SANDBOX_PATHS,
+  type SellerCategory,
   toWire,
 } from '@avow-finance/spec'
 import type { Hex } from 'viem'
@@ -31,7 +32,12 @@ export interface OfferSearchInput {
   budget: bigint
   /** `USD` when left out, the one currency an offer takes today. */
   currency?: Currency
-  /** How many units the agent would book, 1 when left out. */
+  /**
+   * The one kind of offer to list, `SERVICE_CATEGORY` or `JOB_CATEGORY`. Left out or null, the
+   * search lists both.
+   */
+  category?: SellerCategory | null
+  /** How many units the agent would book, 1 when left out. A job is one unit. */
   quantity?: number
   /** The latest the agent needs delivery, in unix seconds, or null when any time will do. */
   deliverBy?: bigint | null
@@ -59,6 +65,7 @@ export function offerSearchOf(input: OfferSearchInput): OfferSearch {
       query: input.query ?? null,
       budget: input.budget,
       currency: input.currency ?? 'USD',
+      category: input.category ?? null,
       quantity: input.quantity ?? 1,
       deliverBy: input.deliverBy ?? null,
       needingApproval: input.needingApproval ?? false,
@@ -66,7 +73,7 @@ export function offerSearchOf(input: OfferSearchInput): OfferSearch {
   )
   if (!read.ok) {
     throw new RangeError(
-      `The search needs a budget above nothing, a whole number of units from 1 up, and at most ${OFFER_QUERY_MAX} characters of words.`,
+      `The search needs a budget above nothing, a whole number of units from 1 up, at most ${OFFER_QUERY_MAX} characters of words, and a kind of offer that is a service or a compute job if it names one.`,
     )
   }
   return read.value

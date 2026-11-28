@@ -1,6 +1,9 @@
 import {
   dollars,
+  JOB,
+  type JobOfferVersion,
   type OfferSearch,
+  type OfferVersion,
   offerMatch,
   offerSearchResult,
   SANDBOX_PATHS,
@@ -30,6 +33,24 @@ export const listedTranscript = (supplier = 'sandbox-seller'): ServiceOfferVersi
   },
 })
 
+/** A sandbox seller's job of transcribing an archive on one H100, for $120 within 3 hours. */
+export const listedArchiveJob = (supplier = 'sandbox-seller'): JobOfferVersion => ({
+  template: JOB,
+  supplier,
+  work: { kind: 'archive-transcript', summary: 'A whole audio archive transcribed into English' },
+  compute: { gpu: 'H100', count: 1, region: 'demo' },
+  currency: 'USD',
+  price: dollars(120),
+  rules: {
+    startAfter: HOUR,
+    turnaround: 2n * HOUR,
+    gracePeriod: 600n,
+    dailyCapacity: 3,
+    lateCancellationBps: 2_000,
+    noShowBps: 5_000,
+  },
+})
+
 /**
  * Avow's answer to a search as the route builds it, from the spec's own `offerMatch` and
  * `offerSearchResult`, with every version eligible and checked now.
@@ -37,7 +58,7 @@ export const listedTranscript = (supplier = 'sandbox-seller'): ServiceOfferVersi
 export function searchAnswer(
   search: OfferSearch,
   mandate: Hex,
-  versions: readonly ServiceOfferVersion[],
+  versions: readonly OfferVersion[],
   checkedAt = BigInt(Math.floor(Date.now() / 1000)),
 ) {
   return wire(

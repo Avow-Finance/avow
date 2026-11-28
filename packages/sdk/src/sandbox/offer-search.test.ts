@@ -1,4 +1,10 @@
-import { dollars, OFFER_QUERY_MAX, SANDBOX_PATHS, SERVICE_CATEGORY } from '@avow-finance/spec'
+import {
+  dollars,
+  JOB_CATEGORY,
+  OFFER_QUERY_MAX,
+  SANDBOX_PATHS,
+  SERVICE_CATEGORY,
+} from '@avow-finance/spec'
 import { describe, expect, it } from 'vitest'
 import { folderWithAgent, json, wire } from '../test/agent-folder.js'
 import { listedTranscript, searchAnswer, searchingAvow } from '../test/offer-search.js'
@@ -44,6 +50,7 @@ describe("a buyer's search of Avow's directory", () => {
         query: 'transcript',
         budget: dollars(200),
         currency: 'USD',
+        category: null,
         quantity: 2,
         deliverBy: null,
         needingApproval: false,
@@ -54,6 +61,27 @@ describe("a buyer's search of Avow's directory", () => {
     expect(found?.supplier).toEqual({ name: 'Test Transcripts', sandbox: true })
     expect(found?.quote.total).toBe(dollars(100))
     expect(outcome.result.mandate).toBe(held.toLowerCase())
+  })
+
+  it('sends the one kind of offer a search names, and an answer to another kind is refused', async () => {
+    const jobs = offerSearchOf({ budget: dollars(200), category: JOB_CATEGORY })
+    expect(jobs.category).toBe(JOB_CATEGORY)
+    const sent: Record<string, unknown>[] = []
+    let mandate = '0x' as `0x${string}`
+    const { agent, mandate: held } = await buyer((path, body) => {
+      if (path !== SANDBOX_PATHS.offerSearch) return null
+      sent.push(body)
+      // Avow answers a search for services, which isn't the search the agent sent.
+      return json(searchAnswer({ ...jobs, category: SERVICE_CATEGORY }, mandate, []))
+    })
+    mandate = held
+    await expect(
+      agent.searchOffers({ budget: dollars(200), category: JOB_CATEGORY }),
+    ).rejects.toThrow()
+    expect(sent[0]).toHaveProperty('category', JOB_CATEGORY)
+    expect(() =>
+      offerSearchOf({ budget: dollars(200), category: 'goods' as typeof JOB_CATEGORY }),
+    ).toThrow(RangeError)
   })
 
   it('refuses a search Avow would refuse, and sends nothing for it', async () => {

@@ -1,10 +1,14 @@
 import {
   formatUsd,
+  isJobOfferVersion,
   OFFER_QUERY_MAX,
   type OfferMatch,
   type OfferNeedingApproval,
+  offerItemOf,
   quotedText,
+  SELLER_CATEGORIES,
   SERVICE_QUANTITY_MAX,
+  type SellerCategory,
 } from '@avow-finance/spec'
 import type { OfferSearchInput, OfferSearchOutcome } from '../sandbox/offer-search.js'
 
@@ -19,6 +23,8 @@ export interface SearchInput {
   query?: unknown
   /** Dollars for the whole booking. */
   budget?: unknown
+  /** The one kind of offer to list, `service` or `compute-job`, or both when left out. */
+  kind?: unknown
   quantity?: unknown
   /** The latest delivery will do, as an ISO 8601 date or time. */
   deliver_by?: unknown
@@ -65,6 +71,16 @@ export function readSearchInput(input: SearchInput): OfferSearchInput | { error:
     }
     by = BigInt(Math.floor(at / 1000))
   }
+  const kind = input.kind
+  if (
+    kind !== undefined &&
+    kind !== null &&
+    !(SELLER_CATEGORIES as readonly unknown[]).includes(kind)
+  ) {
+    return {
+      error: `The kind of offer is ${SELLER_CATEGORIES.join(' or ')}, or left out for both.`,
+    }
+  }
   const needing = input.needing_approval
   if (needing !== undefined && typeof needing !== 'boolean') {
     return { error: 'needing_approval is true or false.' }
@@ -72,6 +88,7 @@ export function readSearchInput(input: SearchInput): OfferSearchInput | { error:
   return {
     query: typeof query === 'string' ? query : null,
     budget: BigInt(micros),
+    category: (kind ?? null) as SellerCategory | null,
     quantity: units,
     deliverBy: by,
     needingApproval: needing ?? false,
@@ -82,6 +99,7 @@ export function readSearchInput(input: SearchInput): OfferSearchInput | { error:
 const SEARCH_FLAGS: Record<string, [keyof SearchInput, 'text' | 'number' | 'switch']> = {
   '--query': ['query', 'text'],
   '--budget': ['budget', 'number'],
+  '--kind': ['kind', 'text'],
   '--quantity': ['quantity', 'number'],
   '--deliver-by': ['deliver_by', 'text'],
   '--needing-approval': ['needing_approval', 'switch'],
@@ -111,17 +129,23 @@ export function readSearchArgs(args: readonly string[]): OfferSearchInput | { er
 
 const iso = (seconds: bigint) => new Date(Number(seconds) * 1000).toISOString()
 
+/** What a search says of a job it found, since the tools that order take services alone. */
+export const JOB_FOUND =
+  "It's a job, one unit, and check and order take services only so far, so neither can book it."
+
 /**
  * One offer as a line. The item's and the supplier's names are what the supplier wrote, so each
  * shows in quotes after a label by the spec's `quotedText`, which writes any character that could
  * end the quotes, break the line or reorder it as its code point, even in an answer that skipped
- * the parser. The supplier is always called a sandbox business.
+ * the parser. A job is named by its kind of work. The supplier is always called a sandbox business.
  */
 function offerLine(m: OfferMatch | OfferNeedingApproval, quantity: number): string {
-  const units = `${quantity} unit${quantity === 1 ? '' : 's'}`
+  const job = isJobOfferVersion(m.version)
+  const units = job ? 'The job' : `${quantity} unit${quantity === 1 ? '' : 's'}`
   return [
-    `${m.id}, item ${quotedText(m.version.item.name)} from sandbox business ${quotedText(m.supplier.name)} (${m.version.supplier}), which no check has verified.`,
-    `${units} cost ${formatUsd(m.quote.total)} and reserve ${formatUsd(m.quote.reserve)}, with delivery due by ${iso(m.deliverBy)} if booked when Avow checked.`,
+    `${m.id}, ${job ? 'job' : 'item'} ${quotedText(offerItemOf(m.version).name)} from sandbox business ${quotedText(m.supplier.name)} (${m.version.supplier}), which no check has verified.`,
+    `${units} cost${job ? 's' : ''} ${formatUsd(m.quote.total)} and reserve${job ? 's' : ''} ${formatUsd(m.quote.reserve)}, with delivery due by ${iso(m.deliverBy)} if booked when Avow checked.`,
+    ...(job ? [JOB_FOUND] : []),
     ...('need' in m ? [`Your mandate refuses it now with ${m.need}.`] : []),
   ].join(' ')
 }
