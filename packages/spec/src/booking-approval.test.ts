@@ -1,4 +1,4 @@
-import type { Address } from 'viem'
+import { type Address, getAddress } from 'viem'
 import { describe, expect, it } from 'vitest'
 import {
   APPROVAL_EXECUTION_WINDOWS,
@@ -19,6 +19,7 @@ import {
   bookingApprovalOf,
   bookingTermsJson,
   carriesBookingApproval,
+  humanApprovalFits,
 } from './booking-approval.js'
 import { checkMandate } from './mandate.js'
 import { TESTNET_DEMO_PROFILE } from './profiles.js'
@@ -155,6 +156,17 @@ describe('the approval of one booking', () => {
     ]) {
       expect(carriesBookingApproval(asked, { ...built, ...change })).toBe(false)
     }
+  })
+
+  it('fits a booking only when it names that mandate, commitment, terms, supplier, payee and reserve', () => {
+    const built = bookingApprovalOf(asked, expiry)
+    const { nonce: _n, expiry: _e, ...named } = built
+    expect(humanApprovalFits(built, named)).toBe(true)
+    // The payee is an address however its letters are cased, and any other address is another.
+    expect(humanApprovalFits(built, { ...named, payee: getAddress(named.payee) })).toBe(true)
+    expect(humanApprovalFits(built, { ...named, payee: `0x${'99'.repeat(20)}` })).toBe(false)
+    expect(humanApprovalFits(built, { ...named, amount: named.amount - 1n })).toBe(false)
+    expect(humanApprovalFits(built, { ...named, supplier: 'biz_other' })).toBe(false)
   })
 
   it('lifts no limit, since the mandate check refuses a booking over a cap whatever a person approved', () => {

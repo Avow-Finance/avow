@@ -137,6 +137,25 @@ export function bookingApprovalOf(request: BookingApprovalSource, expiry: bigint
   }
 }
 
+/** The booking a `HumanApproval` has to name, as whoever holds the booking reads it. */
+export type ApprovedBooking = Omit<HumanApproval, 'nonce' | 'expiry'>
+
+/**
+ * Whether a `HumanApproval` names exactly this booking: the mandate, the commitment, its terms
+ * hash, the supplier, the payee and the reserve. Avow's reserve check and the agent's SDK both read
+ * an approval with this, and neither takes one that names anything else.
+ */
+export function humanApprovalFits(m: HumanApproval, b: ApprovedBooking): boolean {
+  return (
+    m.mandateHash.toLowerCase() === b.mandateHash.toLowerCase() &&
+    m.commitmentId.toLowerCase() === b.commitmentId.toLowerCase() &&
+    m.termsHash.toLowerCase() === b.termsHash.toLowerCase() &&
+    m.supplier === b.supplier &&
+    isAddressEqual(m.payee, b.payee) &&
+    m.amount === b.amount
+  )
+}
+
 /** Whether a `HumanApproval` is exactly the one `bookingApprovalOf` builds for this request. */
 export function carriesBookingApproval(request: BookingApprovalSource, m: HumanApproval): boolean {
   let built: HumanApproval
@@ -145,13 +164,5 @@ export function carriesBookingApproval(request: BookingApprovalSource, m: HumanA
   } catch {
     return false
   }
-  return (
-    built.mandateHash.toLowerCase() === m.mandateHash.toLowerCase() &&
-    built.commitmentId.toLowerCase() === m.commitmentId.toLowerCase() &&
-    built.termsHash.toLowerCase() === m.termsHash.toLowerCase() &&
-    built.supplier === m.supplier &&
-    isAddressEqual(built.payee, m.payee) &&
-    built.amount === m.amount &&
-    built.nonce === m.nonce
-  )
+  return humanApprovalFits(m, built) && built.nonce === m.nonce
 }
