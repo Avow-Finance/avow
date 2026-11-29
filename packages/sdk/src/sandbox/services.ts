@@ -43,6 +43,7 @@ import { type Address, type Hex, isAddressEqual, toHex } from 'viem'
 import { AvowApiError, signingRequestKey } from '../http.js'
 import { quoteService } from '../service/quote.js'
 import { pause } from './connect.js'
+import { listsNothing } from './listings-unavailable.js'
 import {
   awaitAccepted,
   listenFor,
@@ -50,7 +51,6 @@ import {
   mailboxContext,
   systemClock,
 } from './mailbox-context.js'
-import { listsNothing } from './listings-unavailable.js'
 import { readPublished, unreadableServices } from './published-offers.js'
 import {
   type AskedChange,

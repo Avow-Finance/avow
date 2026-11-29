@@ -1,9 +1,9 @@
 import {
   type AvowDomain,
   type Currency,
+  OFFER_QUERY_MAX,
   type OfferSearch,
   type OfferSearchResult,
-  OFFER_QUERY_MAX,
   offerSearchAnswerProblem,
   parseOfferSearch,
   parseOfferSearchResult,
