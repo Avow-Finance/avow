@@ -1,4 +1,4 @@
-import { dollars, encodeApiBody, mandateHash } from '@avow-finance/spec'
+import { type ApprovalRule, dollars, encodeApiBody, mandateHash } from '@avow-finance/spec'
 import { generatePrivateKey, privateKeyToAccount } from 'viem/accounts'
 import { Account } from 'viem/tempo'
 import { sandboxMandate } from '../sandbox/mandate.js'
@@ -19,7 +19,12 @@ export const json = (body: unknown, status = 200): Response =>
  */
 export async function folderWithAgent(
   businessId: string,
-  o: { sells?: boolean; suppliers: readonly string[]; categories: readonly string[] },
+  o: {
+    sells?: boolean
+    suppliers: readonly string[]
+    categories: readonly string[]
+    approvalRule?: ApprovalRule
+  },
 ) {
   const store = memoryStore()
   const root = Account.fromSecp256k1(generatePrivateKey())
@@ -35,6 +40,7 @@ export async function folderWithAgent(
     capPerCommitment: dollars(500),
     capOpenReserves: dollars(1000),
     expiry: 1_900_000_000n,
+    ...(o.approvalRule ? { approvalRule: o.approvalRule } : {}),
   })
   const business = { ...deployment, account: root.address, lock: LOCK, businessId }
   await saveAgentItem(store, {

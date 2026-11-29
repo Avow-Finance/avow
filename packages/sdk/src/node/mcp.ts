@@ -7,8 +7,10 @@ import {
   AGENT_LABEL_MAX,
   AGENT_LABEL_RULE,
   type ApprovalRequest,
+  type ApprovalRule,
   agentLabelOf,
   agentLabelProblem,
+  buyerApprovalWords,
   DECLINE_RETRY_MAX,
   type DeclineReason,
   describeReason,
@@ -104,6 +106,18 @@ const PROTOCOL = '2025-06-18'
 const ACCEPTANCE_WAIT_MS = 45_000
 /** How long ordering a service waits for the other agent's next step before it answers. */
 const ORDER_WAIT_MS = 45_000
+
+/**
+ * What the mandate's approval rule means for the agent, in a sentence, or nothing when it asks no
+ * one. It hands a booking to the administrator only after every limit has passed, so it widens
+ * nothing. Nothing lets the administrator approve one booking yet, so such a booking is refused.
+ */
+const askSentence = (rule: ApprovalRule): string[] =>
+  rule.kind === 'never'
+    ? []
+    : [
+        `Its mandate asks your administrator before a booking, with the rule "${buyerApprovalWords(rule)}". That never lifts a limit above, and nothing lets them approve one booking yet, so such a booking is refused.`,
+      ]
 
 const noInput = { type: 'object', properties: {}, additionalProperties: false } as const
 
@@ -1064,6 +1078,7 @@ export function mcpAgent(
 
   async function authority(): Promise<ToolAnswer> {
     const agent = await open('authority')
+    const rule = agent.mandate.message.approvalRule
     const left = await agent.left()
     const dailyLeft = await agent.dailyLeft()
     const now = dailyLeft === null ? left : Math.min(left, dailyLeft)
@@ -1073,12 +1088,18 @@ export function mcpAgent(
         `It holds at most ${usd(agent.authority)} in bookings at once, which Avow refuses past and the lock checks against Avow's approval, and ${usd(left)} of that is free.`,
         `Its key moves at most ${usd(agent.dailyLimit)} a day, a limit your business set on chain, and ${usd(dailyLeft)} of today's is left.`,
         `It may book with ${agent.suppliers.map((s) => s.id).join(', ')} only.`,
+        ...askSentence(rule),
       ].join(' '),
       structured: {
         canCommitNow: now,
         heldAtOnce: { limit: agent.authority, left },
         movedPerDay: { limit: agent.dailyLimit, left: dailyLeft },
         suppliers: agent.suppliers,
+        askBefore: {
+          kind: rule.kind,
+          reserveAbove: rule.kind === 'above' ? Number(rule.amount) / 1_000_000 : null,
+          words: buyerApprovalWords(rule),
+        },
         business: agent.business,
         mandateHash: agent.mandateHash,
         screen: screen(),
