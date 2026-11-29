@@ -221,6 +221,14 @@ describe('checkSlicedMandate', () => {
       expect(checkSlicedMandate(read).result).toBe('approved')
     })
 
+    it('refuses to run without a count for the mandate when it has the limit', async () => {
+      const read = {
+        ...(await counted(0n, 0n)),
+        committedInPeriod: { mandate: 'not_counted' as const, slices: [0n] },
+      }
+      expect(() => checkSlicedMandate(read)).toThrow(RangeError)
+    })
+
     it('refuses to run without a count for a slice that has the limit', async () => {
       const read = {
         ...(await counted(0n, 0n)),

@@ -22,6 +22,7 @@ import {
   termsAgreementTypedData,
   termsHash,
   type WorkerSlices,
+  type WorkerSlicesAnswer,
 } from '@avow-finance/spec'
 import { type Address, type Hex, isAddressEqual } from 'viem'
 import type { Landed, Reconciled } from '../agent.js'
@@ -53,17 +54,15 @@ export interface ParentSignerDeps {
   workerSlices: (subKey: Address) => Promise<WorkerSlices | null>
   /**
    * What a worker's chain holds, as Avow counts it from approved reserves: what is open under the
-   * agent's mandate and under each level, and what each level had approved within the period of
-   * its payment limit for the lock's token, in base units, top first.
+   * agent's mandate and under each level, what each level had approved within the period of its
+   * payment limit for the lock's token, in base units, and the prices committed within each
+   * level's limit over a period, top first.
    */
   holdings: (
     chain: SliceChain,
     /** A commitment to leave out of the counts, the one being funded, which Avow already counts. */
     excluding: Hex | null,
-  ) => Promise<{
-    openReserves: { mandate: bigint; slices: readonly bigint[] }
-    approvedWithin: readonly bigint[]
-  }>
+  ) => Promise<WorkerSlicesAnswer['holdings']>
   /** Whether the business account signed a digest, for a slice the administrator changed. */
   isAccountSignature?: SignatureCheck
   /** Sends the transaction that funds a reserve with the agent's key. */
@@ -154,6 +153,7 @@ export function createParentSigner(deps: ParentSignerDeps) {
       token,
       openReserves: held.openReserves,
       approvedWithin: held.approvedWithin,
+      committedInPeriod: held.committedInPeriod,
       revoked: false,
       now: deps.now(),
       profile: deps.profile,

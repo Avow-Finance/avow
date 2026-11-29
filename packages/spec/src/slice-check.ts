@@ -31,8 +31,8 @@ export interface SlicedCheckInput
    * The prices committed within each level's limit over a period, counted back from `now`: for the
    * agent's mandate, every commitment of the agent's key, and for each slice, top first, every
    * commitment made under that slice and every slice below it within the slice's own window.
-   * A level with no limit over a period reads `not_counted`. A slice with one has to be counted,
-   * since no other layer holds a worker to it.
+   * A level with no limit over a period reads `not_counted`. A level with one has to be counted,
+   * since a worker's commitments reach no supplier's count.
    */
   committedInPeriod: { mandate: CommittedInPeriod; slices: readonly CommittedInPeriod[] }
 }
@@ -68,15 +68,16 @@ export function checkSlicedMandate(input: SlicedCheckInput): SlicedCheck {
   ) {
     throw new RangeError('Name what is open, approved and committed under every level of the chain')
   }
+  const mandate = chain.mandates.current.proof.message
   if (
+    (mandate.pricePeriodLimit !== undefined && committedInPeriod.mandate === 'not_counted') ||
     chain.levels.some(
       (l, i) =>
         l.slice.pricePeriodLimit !== undefined && committedInPeriod.slices[i] === 'not_counted',
     )
   ) {
-    throw new RangeError('Count what was committed under every slice with a limit over a period')
+    throw new RangeError('Count what was committed under every level with a limit over a period')
   }
-  const mandate = chain.mandates.current.proof.message
   const levels = [
     { mandate, open: openReserves.mandate, committed: committedInPeriod.mandate },
     ...chain.levels.map((l, i) => ({

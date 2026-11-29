@@ -12,6 +12,7 @@ import {
   TESTNET_DEMO_PROFILE,
   type TermsAgreement,
   termsHash,
+  termsPrice,
   type WorkerSlices,
 } from '@avow-finance/spec'
 import { type Address, isAddressEqual } from 'viem'
@@ -39,6 +40,8 @@ let mandates: MandateChain
 let served: Map<string, WorkerSlices>
 let open: { mandate: bigint; slices: bigint[] }
 let approved: bigint[]
+/** The prices Avow counts as committed under each slice within its limit over a period. */
+let committed: bigint[]
 let sent: Call[][]
 /** Avow's approvals of reserves under the worker's slice, by commitment, in micros. */
 let avowApproved: Map<string, bigint>
@@ -86,6 +89,12 @@ function signer() {
           slices: chain.levels.map((_, i) => (open.slices[i] ?? 0n) + counted),
         },
         approvedWithin: chain.levels.map((_, i) => (approved[i] ?? 0n) + counted),
+        committedInPeriod: {
+          mandate: chain.mandates.current.proof.message.pricePeriodLimit ? 0n : 'not_counted',
+          slices: chain.levels.map((l, i) =>
+            l.slice.pricePeriodLimit ? (committed[i] ?? 0n) : 'not_counted',
+          ),
+        },
       }
     },
     send: (calls) => {
@@ -178,6 +187,7 @@ beforeEach(async () => {
   served = new Map()
   open = { mandate: 0n, slices: [] }
   approved = []
+  committed = []
   sent = []
   avowApproved = new Map()
   sendImpl = async () => ({ transactionHash: id('funded'), blockNumber: 7n })
@@ -196,6 +206,24 @@ describe('handing out a slice', () => {
   it('refuses limits wider than the mandate, before signing', async () => {
     await expect(give({ capPerCommitment: dollars(501) })).rejects.toThrow(SliceRefused)
     await expect(give({ suppliers: [] })).rejects.toThrow(SliceRefused)
+  })
+
+  it('signs the limit over a period it was given, and narrows it only to a longer window', async () => {
+    const DAY = 86_400n
+    const slice = await give({ pricePeriodLimit: { amount: dollars(100), period: 30n * DAY } })
+    expect(slice.message.pricePeriodLimit).toEqual({ amount: dollars(100), period: 30n * DAY })
+    const narrow = (pricePeriodLimit: AuthorityLimits['pricePeriodLimit']) =>
+      narrowSlice({
+        issuer: agentRequestKey(f.key),
+        domain: D,
+        current: slice.message,
+        limits: limits(pricePeriodLimit ? { pricePeriodLimit } : {}),
+      })
+    const longer = await narrow({ amount: dollars(100), period: 60n * DAY })
+    expect(longer.message.pricePeriodLimit?.period).toBe(60n * DAY)
+    await expect(narrow({ amount: dollars(100), period: DAY })).rejects.toThrow(SliceRefused)
+    await expect(narrow({ amount: dollars(101), period: 30n * DAY })).rejects.toThrow(SliceRefused)
+    await expect(narrow(undefined)).rejects.toThrow(SliceRefused)
   })
 
   it('narrows a slice only', async () => {
@@ -389,6 +417,21 @@ describe("the agent's signer for its workers", () => {
     expect(await signer().handle(await asked(agreementAsk()))).toEqual({
       ok: false,
       reason: 'mandate.over_payment_limit',
+    })
+  })
+
+  it("refuses a booking past the slice's own limit over a period, counted under the slice", async () => {
+    const price = termsPrice(agreementAsk().request.terms)
+    await give({ pricePeriodLimit: { amount: price * 2n, period: 30n * 86_400n } })
+    committed = [price]
+    expect(await signer().handle(await asked(agreementAsk()))).toMatchObject({
+      ok: true,
+      kind: 'agreement',
+    })
+    committed = [price + 1n]
+    expect(await signer().handle(await asked(agreementAsk()))).toEqual({
+      ok: false,
+      reason: 'mandate.over_price_period_limit',
     })
   })
 

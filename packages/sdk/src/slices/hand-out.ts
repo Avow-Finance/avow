@@ -55,6 +55,7 @@ function limitsOf(l: AuthorityLimits): AuthorityLimits {
     ...(l.priceCapPerCommitment === undefined
       ? {}
       : { priceCapPerCommitment: l.priceCapPerCommitment }),
+    ...(l.pricePeriodLimit === undefined ? {} : { pricePeriodLimit: { ...l.pricePeriodLimit } }),
     suppliers: [...l.suppliers],
     categories: [...l.categories],
     paymentLimits: l.paymentLimits.map((p) => ({ ...p })),
@@ -116,7 +117,12 @@ export async function narrowSlice(a: {
   limits: AuthorityLimits
 }): Promise<Signed<Slice>> {
   if (sliceWidensProblem(a.limits, a.current)) throw new SliceRefused('slice.widens')
-  const { priceCapPerCommitment: _price, replaces: _replaces, ...kept } = a.current
+  const {
+    priceCapPerCommitment: _price,
+    pricePeriodLimit: _period,
+    replaces: _replaces,
+    ...kept
+  } = a.current
   const s: Slice = {
     ...kept,
     ...limitsOf(a.limits),
