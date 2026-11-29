@@ -89,4 +89,26 @@ describe('a GPU booking that names no supplier when the mandate allows several',
     const answer = await agent.call('check', { reserve: 100 })
     expect(answer.structured).toMatchObject({ status: 'would_pass', supplier: supplier.id })
   })
+
+  it('reports only the suppliers the mandate allows in authority, and refuses a named one it leaves out', async () => {
+    const { fetch } = avow()
+    const agent = mcpAgent(await folder(), { fetch })
+    const answer = await agent.call('authority', {})
+    expect(answer.text).toMatch(`It may book with ${supplier.id}, ${other.id} only.`)
+    expect(answer.text).not.toMatch(/a-unnamed-gpu/)
+    expect(answer.structured.suppliers).toEqual([
+      expect.objectContaining({ id: supplier.id }),
+      expect.objectContaining({ id: other.id }),
+    ])
+    const startAt = new Date(Date.now() + 86_400_000).toISOString().replace('Z', '+00:00')
+    const outside = await agent.call('book', {
+      startAt,
+      gpus: ['H100'],
+      count: 1,
+      hours: 1,
+      supplier: 'a-unnamed-gpu',
+    })
+    expect(outside.isError).toBe(true)
+    expect(outside.text).toMatch(/doesn't let your agent book with a-unnamed-gpu/)
+  })
 })

@@ -71,8 +71,10 @@ export function bookingTools(deps: {
   async function quoteGpu(tool: 'check' | 'book', args: Record<string, unknown>) {
     const { request, zone, supplier } = readGpuRequest(args, clock())
     const agent = await open(tool)
-    if (supplier !== null && !agent.suppliers.some((s) => s.id === supplier)) {
-      throw new RangeError(`${supplier} isn't one of your agent's suppliers, so nothing was asked`)
+    if (supplier !== null && !(await agent.bookable()).some((s) => s.id === supplier)) {
+      throw new RangeError(
+        `Your mandate doesn't let your agent book with ${supplier}, so nothing was asked`,
+      )
     }
     const found = await agent.quoteGpu(request, supplier === null ? {} : { supplier })
     const startAt = momentOf(request.startAt, zone)

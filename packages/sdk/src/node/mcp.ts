@@ -257,7 +257,7 @@ async function eligibleSuppliers(
 function supplierRequired(suppliers: { id: string; name: string | null }[]): ToolAnswer {
   const code = 'booking.supplier_required' as const
   return {
-    text: `Your agent's mandate allows several suppliers: ${suppliers.map((s) => s.id).join(', ')}. Choose one of these suppliers and ask again, with supplier set to its id. Nothing was booked.`,
+    text: `Your mandate allows several suppliers, ${suppliers.map((s) => s.id).join(', ')}. Choose one of these suppliers and ask again, with supplier set to its id. Nothing was booked.`,
     structured: { status: 'needs_supplier', code, sentence: describeReason(code), suppliers },
     isError: false,
   }
@@ -1090,18 +1090,24 @@ export function mcpAgent(
     const left = await agent.left()
     const dailyLeft = await agent.dailyLeft()
     const now = dailyLeft === null ? left : Math.min(left, dailyLeft)
+    // Sorted by id, the order the answer that asks the agent to choose uses.
+    const suppliers = [...(await agent.bookable())].sort((a, b) =>
+      a.id < b.id ? -1 : a.id > b.id ? 1 : 0,
+    )
     return {
       text: [
         `Your agent can commit up to ${usd(now)} more right now.`,
         `It holds at most ${usd(agent.authority)} in bookings at once, which Avow refuses past and the lock checks against Avow's approval, and ${usd(left)} of that is free.`,
         `Its key moves at most ${usd(agent.dailyLimit)} a day, a limit your business set on chain, and ${usd(dailyLeft)} of today's is left.`,
-        `It may book with ${agent.suppliers.map((s) => s.id).join(', ')} only.`,
+        suppliers.length === 0
+          ? 'Its mandate names no supplier it can book with.'
+          : `It may book with ${suppliers.map((s) => s.id).join(', ')} only.`,
       ].join(' '),
       structured: {
         canCommitNow: now,
         heldAtOnce: { limit: agent.authority, left },
         movedPerDay: { limit: agent.dailyLimit, left: dailyLeft },
-        suppliers: agent.suppliers,
+        suppliers,
         business: agent.business,
         mandateHash: agent.mandateHash,
         screen: screen(),
