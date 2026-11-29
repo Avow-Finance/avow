@@ -28,6 +28,27 @@ export interface Quoted {
   sale: { units: number; price: bigint; deliverBy: bigint } | null
 }
 
+/**
+ * The quotes kept once `place` takes its item's place for the day, or when the soonest place
+ * frees when every one is taken. An order that already holds a place keeps it. A quote holds its
+ * place until the supplier can no longer accept it, and an accepted one for a day after it was made.
+ */
+export function takePlace(
+  quoted: readonly Quoted[],
+  place: Quoted,
+  dailyCapacity: number,
+  now: bigint,
+): { quoted: Quoted[] } | { full: bigint } {
+  if (quoted.some((q) => q.orderId === place.orderId)) return { quoted: [...quoted] }
+  const taken = quoted.filter(
+    (q) => q.item === place.item && (q.accepted ? q.at > now - DAY : q.until > now),
+  )
+  if (taken.length < dailyCapacity) return { quoted: [...quoted, place] }
+  return {
+    full: taken.map((q) => (q.accepted ? q.at + DAY : q.until)).reduce((a, b) => (a < b ? a : b)),
+  }
+}
+
 /** Whether a kept value is a time in unix seconds, as the store writes it. */
 export const isSeconds = (v: unknown): v is string =>
   typeof v === 'string' && /^[0-9]{1,15}$/.test(v)

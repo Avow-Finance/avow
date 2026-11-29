@@ -64,7 +64,6 @@ import {
   sellerMandateAsk,
 } from './requests.js'
 import {
-  DAY,
   holdOffer,
   holdToNamedMandate,
   SellerMandateRefusal,
@@ -72,7 +71,7 @@ import {
 } from './seller-mandate.js'
 import { sellerStandingOf } from './seller-mandate-read.js'
 import { type HeldSale, holdInTurn, holdToMandate } from './seller-sales.js'
-import { type Quoted, readQuoted } from './service-quoted.js'
+import { type Quoted, readQuoted, takePlace } from './service-quoted.js'
 import { addCommitment, inTurn, loadCommitments, readJson, write } from './store.js'
 import { type CounterChange, threadMoves } from './thread-moves.js'
 
@@ -894,16 +893,6 @@ export async function sandboxServices(o: MailboxOptions = {}): Promise<SandboxSe
       try {
         await keep(async (k) => {
           await holdToMandate(store, standing, heldSale(sale, terms, version), now)
-          if (k.quoted.some((q) => q.orderId === sale.orderId)) return {}
-          const taken = k.quoted.filter(
-            (q) => q.item === name && (q.accepted ? q.at > now - DAY : q.until > now),
-          )
-          if (taken.length >= version.rules.dailyCapacity) {
-            full = taken
-              .map((q) => (q.accepted ? q.at + DAY : q.until))
-              .reduce((a, b) => (a < b ? a : b))
-            return {}
-          }
           const place: Quoted = {
             orderId: sale.orderId,
             item: name,
@@ -913,7 +902,12 @@ export async function sandboxServices(o: MailboxOptions = {}): Promise<SandboxSe
             hashes: [],
             sale: counts,
           }
-          return { quoted: [...k.quoted, place] }
+          const held = takePlace(k.quoted, place, version.rules.dailyCapacity, now)
+          if ('full' in held) {
+            full = held.full
+            return {}
+          }
+          return { quoted: held.quoted }
         })
       } catch (error) {
         if (!(error instanceof SellerMandateRefusal)) throw error
@@ -1035,20 +1029,49 @@ export async function sandboxServices(o: MailboxOptions = {}): Promise<SandboxSe
       return (await buyerChecks).checkOrder(o)
     },
     sellerStanding,
-    holdSeller: (standing, sale) =>
-      holdInTurn(
-        store,
-        standing,
-        {
+    // A supplier's counter-offer or acceptance signs an agreement, so like a quote it's held to
+    // the seller's mandate and takes a place in the item's capacity for the day, in one change.
+    holdSale: async (standing, sale) => {
+      const now = systemClock()
+      const offer = proposedVersion(sale.thread.base, sale.proposal)
+      const terms = proposalTerms(sale.thread.base, sale.proposal, sale.thread.settlement)
+      const facts = saleFacts(terms)
+      if (!facts) throw new Error("The thread's terms aren't a service's.")
+      let full: bigint | null = null
+      await keep(async (k) => {
+        await holdToMandate(
+          store,
+          standing,
+          {
+            orderId: sale.orderId,
+            terms,
+            offer,
+            buyer: sale.buyer,
+            signingKey: sale.signingKey,
+            move: { thread: sale.thread, proposal: sale.proposal },
+          },
+          now,
+        )
+        const place: Quoted = {
           orderId: sale.orderId,
-          terms: proposalTerms(sale.thread.base, sale.proposal, sale.thread.settlement),
-          offer: proposedVersion(sale.thread.base, sale.proposal),
-          buyer: sale.buyer,
-          signingKey: sale.signingKey,
-          move: { thread: sale.thread, proposal: sale.proposal },
-        },
-        systemClock(),
-      ),
+          item: offer.item.name,
+          at: now,
+          until: sale.proposal.builtAt + SERVICE_ACCEPT_WITHIN,
+          accepted: false,
+          hashes: [],
+          sale: { units: facts.units, price: facts.price, deliverBy: facts.deliverBy },
+        }
+        const held = takePlace(k.quoted, place, offer.rules.dailyCapacity, now)
+        if ('full' in held) {
+          full = held.full
+          return {}
+        }
+        return { quoted: held.quoted }
+      })
+      return full
+    },
+    signedTerms: (orderId, hash) =>
+      change(orderId, (q) => ({ ...q, hashes: [...q.hashes, hash.toLowerCase() as Hex] })),
     now: systemClock,
   })
 

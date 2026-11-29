@@ -6,8 +6,8 @@ import {
   moveProblem,
   type NegotiationMove,
   type NegotiationThread,
-  offerVersionId,
   proposedVersion,
+  publishedOffer,
   type ReasonCode,
   SANDBOX_PATHS,
   type ServiceOfferVersion,
@@ -53,9 +53,9 @@ export interface CounterChange {
 /** Why the agent's own side made no move, and the code that names it. */
 export class ThreadMoveRefusal extends Error {
   readonly reason: ReasonCode
-  /** Which check refused: the thread's rules, or this side's own mandate. */
-  readonly by: 'thread' | 'mandate'
-  constructor(reason: ReasonCode, by: 'thread' | 'mandate', detail: string) {
+  /** Which check refused: the thread's rules, this side's own mandate, or the offer's capacity. */
+  readonly by: 'thread' | 'mandate' | 'capacity'
+  constructor(reason: ReasonCode, by: 'thread' | 'mandate' | 'capacity', detail: string) {
     super(`${detail} (${reason}). Nothing was signed or sent.`)
     this.name = 'ThreadMoveRefusal'
     this.reason = reason
@@ -82,9 +82,6 @@ export interface ThreadMoveDeps {
   /**
    * Whether the buyer's mandate lets its agent stand behind units of an offer version built at a
    * moment, as `checkOrder` answers it.
-   *
-   * TODO(N.3): once the buyer's mandate holds a price limit, this check reads it too, as Avow's
-   * reserve check will, so a move past it is refused before it's signed.
    */
   checkBuyer(o: {
     offer: ServiceOfferVersion
@@ -92,8 +89,12 @@ export interface ThreadMoveDeps {
     builtAt: bigint
   }): Promise<ServicePreflight>
   sellerStanding(): Promise<SellerStanding>
-  /** Holds a supplier's move to its seller's mandate, or throws its refusal. */
-  holdSeller(
+  /**
+   * Holds a supplier's move to its seller's mandate, or throws its refusal, and takes the sale's
+   * place in its item's capacity for the day, as a quote does. It answers when the soonest place
+   * frees when every one is taken, and null once the place is held.
+   */
+  holdSale(
     standing: SellerStanding,
     sale: {
       orderId: string
@@ -102,7 +103,9 @@ export interface ThreadMoveDeps {
       buyer: string
       signingKey: Hex
     },
-  ): Promise<void>
+  ): Promise<bigint | null>
+  /** Keeps the terms hash of an agreement the supplier signed for the thread order. */
+  signedTerms(orderId: string, termsHash: Hex): Promise<void>
   now(): bigint
 }
 
@@ -157,6 +160,8 @@ export function threadMoves(deps: ThreadMoveDeps) {
     proposal: NegotiationMove,
   ) {
     if (side === 'buyer') {
+      // TODO: once the buyer's mandate holds a price limit, this check reads it too, as Avow's
+      // reserve check will, so a move past it is refused before it's signed.
       const checked = await deps.checkBuyer({
         offer: proposedVersion(order.thread.base, proposal),
         quantity: proposal.quantity,
@@ -173,8 +178,9 @@ export function threadMoves(deps: ThreadMoveDeps) {
     }
     const standing = await deps.sellerStanding()
     const { signing } = deps.supplier()
+    let full: bigint | null
     try {
-      await deps.holdSeller(standing, {
+      full = await deps.holdSale(standing, {
         orderId: order.orderId,
         thread: order.thread,
         proposal,
@@ -187,6 +193,13 @@ export function threadMoves(deps: ThreadMoveDeps) {
         error.reason,
         'mandate',
         "The seller's mandate doesn't let this agent agree to these terms",
+      )
+    }
+    if (full !== null) {
+      throw new ThreadMoveRefusal(
+        'capacity.exhausted',
+        'capacity',
+        `The offer's places for the day are taken until ${full}, so decline with capacity.exhausted`,
       )
     }
     return standing
@@ -224,17 +237,22 @@ export function threadMoves(deps: ThreadMoveDeps) {
     }
   }
 
-  /** A supplier's moves are about an offer this business published, and no other. */
+  /**
+   * A supplier's moves are about an offer this business published, and no other. A version it
+   * replaced is refused as `offer.superseded`, and any other as `offer.withdrawn`, the reason its
+   * decline then gives.
+   */
   async function holdToPublished(order: ThreadOrder) {
-    const id = offerVersionId(order.thread.base).toLowerCase()
     const published = await deps.published()
-    if (!published.some((v) => offerVersionId(v).toLowerCase() === id)) {
-      throw new ThreadMoveRefusal(
-        'offer.withdrawn',
-        'thread',
-        "The thread is about an offer this business doesn't publish",
-      )
-    }
+    if (publishedOffer({ offer: order.thread.base }, published)) return
+    const replaced = published.some((v) => v.item.name === order.thread.base.item.name)
+    throw new ThreadMoveRefusal(
+      replaced ? 'offer.superseded' : 'offer.withdrawn',
+      'thread',
+      replaced
+        ? 'The thread is about a version of the offer this business replaced'
+        : "The thread is about an offer this business doesn't publish",
+    )
   }
 
   /** Signs a move with its side's key and sends it, with what travels beside it. */
@@ -289,6 +307,7 @@ export function threadMoves(deps: ThreadMoveDeps) {
       const agreed = await quoteFor(order, move, standing)
       quote = agreed.quote
       move = { ...move, termsHash: agreed.termsHash }
+      await deps.signedTerms(order.orderId, agreed.termsHash)
     }
     return send(order, side, move, quote)
   }
@@ -340,6 +359,7 @@ export function threadMoves(deps: ThreadMoveDeps) {
     const standing = await holdToOwnMandate(order, side, move)
     const agreed = await quoteFor(order, move, standing)
     move = { ...move, termsHash: agreed.termsHash }
+    await deps.signedTerms(order.orderId, agreed.termsHash)
     return send(order, side, move, agreed.quote)
   }
 

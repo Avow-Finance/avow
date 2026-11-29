@@ -109,11 +109,19 @@ function stands(order: ThreadOrder): string {
   return `Thread ${order.orderId} stands ${state}, its last move ${terms}.`
 }
 
+/** What a refusal says of the check that made it. */
+const BY: Record<ThreadMoveRefusal['by'], string> = {
+  mandate:
+    "Your own side's mandate refused it, so tell your person and don't try to work around it.",
+  thread: 'The thread refused it.',
+  capacity: 'The offer has no place left today, so decline the thread with capacity.exhausted.',
+}
+
 /** A refusal before anything was signed, in words the model can pass on. */
 function refused(error: unknown): ToolAnswer | null {
   if (!(error instanceof ThreadMoveRefusal)) return null
   return {
-    text: `${error.message} ${error.by === 'mandate' ? "Your own side's mandate refused it, so tell your person and don't try to work around it." : 'The thread refused it.'}`,
+    text: `${error.message} ${BY[error.by]}`,
     structured: { step: null, reason: error.reason, by: error.by },
     isError: true,
   }

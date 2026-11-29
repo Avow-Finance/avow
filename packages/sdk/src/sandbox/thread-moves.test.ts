@@ -91,11 +91,14 @@ function side(o: {
   published?: ServiceOfferVersion[]
   buyerCheck?: ServicePreflight
   sellerRefuses?: boolean
+  /** When the soonest place frees, as though every place for the day were taken. */
+  full?: bigint
 }) {
   const signing = privateKeyToAccount(generatePrivateKey())
   const sent: SignedMove[] = []
   const buyerChecks: { offer: ServiceOfferVersion; quantity: number }[] = []
   const sellerHolds: NegotiationMove[] = []
+  const signedHashes: Hex[] = []
   const answer = (move: SignedMove): ThreadOrder => {
     sent.push(move)
     return { ...o.order, thread: { ...o.order.thread, moves: [...o.order.thread.moves, move] } }
@@ -117,14 +120,19 @@ function side(o: {
       return o.buyerCheck ?? passes
     },
     sellerStanding: async () => ({ inForce: false, notice: '' }) as unknown as SellerStanding,
-    holdSeller: async (_standing, sale) => {
-      sellerHolds.push(sale.proposal)
+    holdSale: async (_standing, sale) => {
       if (o.sellerRefuses)
         throw new SellerMandateRefusal('seller_mandate.under_price_floor', 'sale')
+      if (o.full !== undefined) return o.full
+      sellerHolds.push(sale.proposal)
+      return null
+    },
+    signedTerms: async (_id, hash) => {
+      signedHashes.push(hash)
     },
     now: () => NOW + 10n,
   }
-  return { moves: threadMoves(deps), sent, buyerChecks, sellerHolds }
+  return { moves: threadMoves(deps), sent, buyerChecks, sellerHolds, signedHashes }
 }
 
 /** Whether a move the agent sent is one the thread takes, as Avow checks it. */
@@ -149,6 +157,22 @@ describe("a side's own moves in a thread", () => {
     expect(signed.quote?.agreement.termsHash).toBe(signed.move.termsHash)
     expect(fits(order, signed)).toBeNull()
     expect(seller.sellerHolds.map((p) => p.unitPrice)).toEqual([45_000_000n])
+    // The agent keeps the hash of the agreement it signed, as it does for a quote.
+    expect(seller.signedHashes).toEqual([signed.move.termsHash])
+  })
+
+  it("refuses a seller's acceptance or counter-offer once the offer's places for the day are taken", async () => {
+    const order = opened()
+    const seller = side({ as: 'supplier', order, full: NOW + HOUR })
+    await expect(seller.moves.acceptProposal(order.orderId)).rejects.toMatchObject({
+      reason: 'capacity.exhausted',
+      by: 'capacity',
+    })
+    await expect(
+      seller.moves.counterOffer(order.orderId, { unitPrice: 45_000_000n }),
+    ).rejects.toMatchObject({ reason: 'capacity.exhausted' })
+    expect(seller.sent).toEqual([])
+    expect(seller.signedHashes).toEqual([])
   })
 
   it('refuses a counter-offer above the listed price, or on a term the offer keeps fixed, and sends nothing', async () => {
@@ -186,7 +210,16 @@ describe("a side's own moves in a thread", () => {
     await expect(seller.moves.acceptProposal(order.orderId)).rejects.toMatchObject({
       reason: 'offer.withdrawn',
     })
-    expect([...buyer.sent, ...seller.sent]).toEqual([])
+    // A version the seller replaced names the replacement's reason.
+    const replaced = side({
+      as: 'supplier',
+      order,
+      published: [{ ...base, unitPrice: 55_000_000n }],
+    })
+    await expect(replaced.moves.acceptProposal(order.orderId)).rejects.toMatchObject({
+      reason: 'offer.superseded',
+    })
+    expect([...buyer.sent, ...seller.sent, ...replaced.sent]).toEqual([])
   })
 
   it("lets the buyer accept the seller's counter-offer once the buyer's mandate holds its terms", async () => {
@@ -243,6 +276,7 @@ describe("a side's own moves in a thread", () => {
       unitPrice: base.unitPrice,
     })
     expect(fits(order, accepted)).toBeNull()
+    expect(seller.sellerHolds).toHaveLength(1)
   })
 
   it("withdraws the buyer's order with its own decline, and refuses a seller's decline with no reason", async () => {

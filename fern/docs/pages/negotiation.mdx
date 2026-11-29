@@ -174,6 +174,6 @@ A thread says nothing about capacity, so two buyers can each hold an agreed thre
 | End the thread | `declineThread(orderId, decline)` | | |
 | Read the thread | `readThread(orderId)` | `thread` | `thread <order>` |
 
-A seller's counter-offer and acceptance carry its agreement to the terms they build, and its moves have to be about an offer its folder publishes. The buyer's decline withdraws its order with `order.withdrawn`.
+A seller's counter-offer and acceptance carry its agreement to the terms they build, and like a quote each takes a place in the offer's capacity for the day, refused with `capacity.exhausted` when none is left. Its moves have to be about an offer its folder publishes, and one about a version it replaced is refused with `offer.superseded`. The buyer's decline withdraws its order with `order.withdrawn`.
 
 Avow's mailbox opens no term to bargaining yet, and it takes no order on an offer that opens one. Until it does, every counter-offer in a thread order on Avow is refused with `terms.not_negotiable` before it's signed, and a thread there is a fixed-price order the seller accepts or declines.
