@@ -1001,6 +1001,11 @@ export function mcpAgent(
     orderWait?: number
     /** Unix seconds, for the pending bookings' clock. */
     now?: () => bigint
+    /**
+     * Told each time an order's send joins one on its way, waits for one, or goes out, from a plain
+     * `order` or a card's Confirm. It changes nothing, and lets a test act at that moment.
+     */
+    onSend?: (e: { from: 'order' | 'card'; at: 'joined' | 'waiting' | 'sending' }) => void
   } = {},
 ) {
   const store = fileStore(join(dir, SANDBOX_DIR))
@@ -1697,10 +1702,16 @@ export function mcpAgent(
     o: { offer: ServiceOfferVersion; quantity: number; builtAt?: bigint },
   ): Promise<{ orderId: string; carried: boolean; joined: boolean; builtAt: bigint | null }> {
     const key = `${offerVersionId(o.offer)}:${o.quantity}`
+    const from = o.builtAt === undefined ? 'order' : 'card'
     for (let busy = sending.get(key); busy; busy = sending.get(key)) {
-      if (o.builtAt === undefined) return { ...(await busy), joined: true }
+      if (from === 'order') {
+        options.onSend?.({ from, at: 'joined' })
+        return { ...(await busy), joined: true }
+      }
+      options.onSend?.({ from, at: 'waiting' })
       await busy.catch(() => null)
     }
+    options.onSend?.({ from, at: 'sending' })
     const sent = (async () => {
       const left = await unfinishedFor(mine, o.offer, o.quantity)
       if (left) return { orderId: left.orderId, carried: true, builtAt: left.builtAt }
