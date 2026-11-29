@@ -14,7 +14,7 @@ The `avow-sandbox` package gives an agent the same abilities two ways, as tools 
 | --- | --- | --- |
 | `connect` | Asks for authority | Makes the agent's key, keeps it in `.avow` and asks for authority. It answers with a pairing code and an approval link for the agent's person |
 | `status` | No | Where the request stands: waiting, picking up its authority, connected or not connected |
-| `authority` | No | How much the agent can commit right now, the most it can hold at once and how much of that is free, what its key can still move today, and the suppliers it may book |
+| `authority` | No | How much the agent can commit right now, the most it can hold at once and how much of that is free, what its key can still move today, the suppliers it may book, and when its mandate asks the administrator before a booking, as "Never", "Reserve above \$X" or "Every booking" |
 | `check` | No | Whether a GPU booking or an order from a service offer would pass right now, and which layer would refuse it if not, without booking, ordering or moving money |
 | `book` | Reserves money | Books GPU capacity, reserving the money in the business's own lock for one supplier. It answers with the commitment and a link anyone can check it with. Given what a person asked for as constraints, it books nothing and answers with up to three quotes for a card the person confirms, as [Bookings a person confirms](/docs/reference/confirmed-bookings) describes |
 | `confirm_booking` | Reserves money | Books exactly the quote on the card `book` or `order` gave, by its pending id and the option picked. A card stands five minutes at most and books once. Nothing checks that a person confirmed, since this is a tool call the model can make too |
@@ -49,7 +49,7 @@ The `avow-sandbox` package gives an agent the same abilities two ways, as tools 
 | `gpu` | No | The GPU model, `H100` when left out |
 | `count` | No | How many GPUs, `8` when left out |
 | `hours` | No | How many hours, `1` when left out |
-| `supplier` | When the agent has more than one supplier | The supplier's business ID. With one supplier it can be left out, and with several the tool refuses rather than choosing |
+| `supplier` | When the agent has more than one supplier | The supplier's business ID. With one supplier it can be left out. With several and none named, the tool books nothing and answers with `booking.supplier_required` and every supplier the mandate allows, so the agent chooses one and asks again |
 
 `verify` takes `link`, the `#verify=` link the other agent shared or the token after it, and optionally `payee`, your payout address.
 
@@ -93,7 +93,8 @@ Run each with `npx avow-sandbox <command>`. They need Node 22.12 or later.
 | `mcp add <client>` | Adds this folder's agent as an MCP server to `claude-code`, `claude-desktop`, `cursor`, `vscode` or `codex`. `mcp add config` prints the `mcpServers` block any other client reads |
 | `offer publish` | Publishes an offer of a service from `--name`, `--summary`, `--price`, `--evidence`, `--late-cancellation` and `--no-show`, and writes the file a buyer's agent orders from. `--lead-hours`, `--max`, `--per-day`, `--free-cancel-hours`, `--payment` and `--due-days` set the rest. `offer list` shows what's published, and `offer withdraw <id>` takes one back. `offer list-with-avow <id>` lists a published offer with Avow, `offer withdraw-from-avow <id>` takes the listing away, and `offer listed-with-avow` shows what Avow lists |
 | `order` | Orders units of a supplier's offer with `--offer <file>` and `--quantity`, or the demo job from another business with `--supplier <id>`. Either way it checks the quote, funds it and waits for the acceptance |
-| `listen` | Reads the business's inbox and quotes and accepts each order until you stop it. A service order it won't quote, for a version the business replaced, an item it doesn't publish, a day already full or a sale its seller's mandate refuses, it declines with a reason the buyer hears |
+| `listen` | Reads the business's inbox and quotes and accepts each order until you stop it. A service order it won't quote, for a version the business replaced, an item it doesn't publish, a day already full or a sale its seller's mandate refuses, it declines with a reason the buyer hears. It keeps a status line, keeps a second listener off the folder with a lock that covers `listen` only, and when it stops says why with a reason code, what still waits and how to resume |
+| `sell setup` | Asks for the item, its price, both charges and orders a day, publishes the offer, lists it with Avow with `--list-with-avow`, and starts `listen`. The same flags as `offer publish` answer the questions where nobody can type. `sell keep-running pm2`, `systemd` or `launchd` prints what that process manager needs to keep `listen` running unattended on macOS or Linux |
 | `decline <order>` | Declines a service order to the business with `--reason <code>`, and `--retry-minutes` or `--available` where the reason takes them |
 | `withdraw <order>` | Takes back a service order the business sent, before it's funded, which any active agent of the business can do |
 | `thread <order>` | Reads a thread order, replays its moves and says where it stands, and exits with 1 when it doesn't replay |

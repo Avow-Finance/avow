@@ -389,6 +389,12 @@ export interface SandboxAgent {
    */
   quoteGpu(request: GpuBookingRequest, options?: { supplier?: string }): Promise<CheckedGpuQuotes>
   /**
+   * The suppliers the agent can book with now, as `bookableSuppliers` says, under the newest
+   * mandate it holds, which it reads again from Avow at most every half minute. A replacement
+   * mandate that names another supplier shows here once it's read.
+   */
+  bookable(): Promise<SandboxSupplier[]>
+  /**
    * Asks the business's administrator to raise one of the agent's limits, to `to` dollars, from
    * what its current mandate holds. It only asks: the administrator decides with their passkey on
    * the page the link opens, and the agent can use the new limit once the request is active.
@@ -586,6 +592,16 @@ export async function sandboxAgent(options: SandboxAgentOptions = {}): Promise<S
   })
 }
 
+/**
+ * The suppliers an agent can book with: those its folder reaches that its mandate names, in the
+ * folder's order. It's the one rule for it, which the SDK's check, the quotes it finds and the
+ * MCP server's tools all read, and the mandate check refuses any other supplier.
+ */
+export const bookableSuppliers = (a: {
+  suppliers: readonly SandboxSupplier[]
+  mandate: MandateProof
+}): SandboxSupplier[] => a.suppliers.filter((s) => a.mandate.message.suppliers.includes(s.id))
+
 /** The mandate an agent acts under, and the hashes of those it replaced, newest first. */
 interface Held {
   mandate: MandateProof
@@ -762,9 +778,9 @@ function booker(m: {
     supplier: supplierId,
     category: 'compute',
     terms,
-    unreachable:
-      !m.suppliers.some((s) => s.id === supplierId) ||
-      !h.mandate.message.suppliers.includes(supplierId),
+    unreachable: !bookableSuppliers({ suppliers: m.suppliers, mandate: h.mandate }).some(
+      (s) => s.id === supplierId,
+    ),
   })
 
   /** A refusal under the mandate the booking ran under, with what's left now. */
@@ -915,14 +931,17 @@ function booker(m: {
       return bookOn(b.supplier, b.terms, b.terms.backing.amount, b.request)
     },
 
+    async bookable(): Promise<SandboxSupplier[]> {
+      return bookableSuppliers({ suppliers: m.suppliers, mandate: (await current()).mandate })
+    },
+
     async quoteGpu(request: GpuBookingRequest, options = {}): Promise<CheckedGpuQuotes> {
       const h = await current()
       const named = options.supplier
       const found = await findGpuQuotes({
         request,
-        suppliers: m.suppliers.filter(
-          (s) =>
-            h.mandate.message.suppliers.includes(s.id) && (named === undefined || s.id === named),
+        suppliers: bookableSuppliers({ suppliers: m.suppliers, mandate: h.mandate }).filter(
+          (s) => named === undefined || s.id === named,
         ),
         deployment,
         send,
