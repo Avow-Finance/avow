@@ -40,6 +40,7 @@ import { setRequestClient } from '../http.js'
 import {
   agentRequest,
   agentTopUp,
+  bookableSuppliers,
   PREFLIGHT_UNCHECKED,
   Refusal,
   type SandboxAgent,
@@ -238,14 +239,12 @@ export function readGpuBooking(
 }
 
 /**
- * The suppliers an agent may book a GPU with: those its mandate names that its folder can reach,
- * by id. They're sorted by id so that nothing reads their order as a preference. The sandbox keeps
- * no supplier's name, so each name is null until a directory gives one.
+ * The suppliers an agent may book a GPU with, as `bookableSuppliers` says, sorted by id so that
+ * nothing reads their order as a preference. The sandbox keeps no supplier's name, so each name is
+ * null until a directory gives one.
  */
 function eligibleSuppliers(agent: SandboxAgent): { id: string; name: string | null }[] {
-  const named = agent.mandate.message.suppliers
-  return agent.suppliers
-    .filter((s) => named.includes(s.id))
+  return bookableSuppliers(agent)
     .map((s) => ({ id: s.id, name: null }))
     .sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0))
 }

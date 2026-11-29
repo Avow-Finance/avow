@@ -586,6 +586,16 @@ export async function sandboxAgent(options: SandboxAgentOptions = {}): Promise<S
   })
 }
 
+/**
+ * The suppliers an agent can book with: those its folder reaches that its mandate names, in the
+ * folder's order. It's the one rule for it, which the SDK's check, the quotes it finds and the
+ * MCP server's tools all read, and the mandate check refuses any other supplier.
+ */
+export const bookableSuppliers = (a: {
+  suppliers: readonly SandboxSupplier[]
+  mandate: MandateProof
+}): SandboxSupplier[] => a.suppliers.filter((s) => a.mandate.message.suppliers.includes(s.id))
+
 /** The mandate an agent acts under, and the hashes of those it replaced, newest first. */
 interface Held {
   mandate: MandateProof
@@ -762,9 +772,9 @@ function booker(m: {
     supplier: supplierId,
     category: 'compute',
     terms,
-    unreachable:
-      !m.suppliers.some((s) => s.id === supplierId) ||
-      !h.mandate.message.suppliers.includes(supplierId),
+    unreachable: !bookableSuppliers({ suppliers: m.suppliers, mandate: h.mandate }).some(
+      (s) => s.id === supplierId,
+    ),
   })
 
   /** A refusal under the mandate the booking ran under, with what's left now. */
@@ -920,9 +930,8 @@ function booker(m: {
       const named = options.supplier
       const found = await findGpuQuotes({
         request,
-        suppliers: m.suppliers.filter(
-          (s) =>
-            h.mandate.message.suppliers.includes(s.id) && (named === undefined || s.id === named),
+        suppliers: bookableSuppliers({ suppliers: m.suppliers, mandate: h.mandate }).filter(
+          (s) => named === undefined || s.id === named,
         ),
         deployment,
         send,
