@@ -8,6 +8,7 @@ import {
   parseComputeOffers,
   type SandboxDeployment,
   TESTNET_DEMO_PROFILE,
+  termsPrice,
 } from '@avow-finance/spec'
 import {
   prepareReport,
@@ -167,7 +168,7 @@ export async function liveWorld(options: {
               left: BigInt(Math.round(booked.left * 1_000_000)),
               authority: agent.mandate.message.capOpenReserves,
               capPerCommitment: agent.mandate.message.capPerCommitment,
-              price: null,
+              price: termsPrice(terms),
               priceCapPerCommitment: agent.mandate.message.priceCapPerCommitment ?? null,
               dailyLimit: null,
               dailyLeft: null,
