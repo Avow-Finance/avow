@@ -2,8 +2,12 @@ import {
   digestOf,
   dollars,
   encodeApiBody,
+  type NegotiationMove,
+  openingProposal,
   parseApprovalAsk,
   parseServiceQuote,
+  proposalTerms,
+  proposedVersion,
   SANDBOX_PATHS,
   SERVICE_CATEGORY,
   type SellerMandate,
@@ -44,6 +48,7 @@ const { holdToNamedMandate, NAMED_MANDATE_CHANGED, NO_SELLER_MANDATE, SellerMand
   await import('./seller-mandate.js')
 const { readSellerStanding, SELLER_STANDING_RETRY_FOR } = await import('./seller-mandate-read.js')
 const { SELLER_MANDATE_ASKS_UNTAKEN } = await import('./services.js')
+const { holdInTurn } = await import('./seller-sales.js')
 
 /** A 32-byte id made from a word. */
 const id = (word: string): Hex => keccak256(stringToHex(word))
@@ -604,6 +609,62 @@ describe('a selling agent under a seller’s mandate', () => {
     await expect(services.publish(draft)).rejects.toMatchObject({
       reason: 'seller_mandate.expired',
     })
+  })
+
+  it('holds its move in a thread to the terms its mandate lets it move, as well as to the sale', async () => {
+    const { services, store, signingKey } = await under()
+    const standing = await services.sellerStanding()
+    const now = BigInt(Math.floor(Date.now() / 1000))
+    const base: ServiceOfferVersion = {
+      ...draft,
+      supplier: SELLER,
+      negotiation: { open: ['unitPrice'], leadTime: null },
+    }
+    const opening = openingProposal({
+      thread: id('thread-1'),
+      commitmentId: id('commitment-1'),
+      base,
+      quantity: 2,
+      builtAt: now,
+      expiry: now + 240n,
+    })
+    const thread = {
+      base,
+      buyer: { businessId: BUYER, mandateHash: id('buyer-mandate') },
+      settlement: {
+        arbiter: deployment.arbiter,
+        day90SupplierShareBps: deployment.day90SupplierShareBps,
+      },
+      moves: [{ move: opening, signature: '0x01' as Hex, quote: null, current: null }],
+    }
+    const hold = (proposal: NegotiationMove) =>
+      holdInTurn(
+        store,
+        standing,
+        {
+          orderId: 'a'.repeat(32),
+          terms: proposalTerms(base, proposal, thread.settlement),
+          offer: proposedVersion(base, proposal),
+          buyer: BUYER,
+          signingKey,
+          move: { thread, proposal },
+        },
+        now,
+      )
+    // The mandate lists no term its agent may move, so a counter on the price is refused, though
+    // the sale itself is within every limit.
+    const counter: NegotiationMove = {
+      ...opening,
+      seq: 1,
+      side: 'supplier',
+      kind: 'counter',
+      unitPrice: dollars(45),
+    }
+    await expect(hold(counter)).rejects.toMatchObject({
+      reason: 'seller_mandate.term_not_negotiable',
+    })
+    // The buyer's proposal at the listed price moves nothing, so accepting it passes.
+    await expect(hold(opening)).resolves.toBeUndefined()
   })
 })
 

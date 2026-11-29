@@ -78,6 +78,7 @@ import {
   SELLER_DECLINE_REASONS,
   unfinishedFor,
 } from './services.js'
+import { THREAD_MOVE_TOOLS, threadMoveTools } from './thread-tools.js'
 import { type ToolAnswer, usd } from './tool-answer.js'
 
 /**
@@ -148,7 +149,8 @@ type FreeTool = 'connect' | 'status' | 'verify' | 'test_sellers'
 /**
  * The tools for services between two agents. `order` and `withdraw_order` are a buyer's, and
  * `order` funds under the agent's mandate like any other commitment. The first four, `sell` and
- * `decline` are a supplier's, and `thread` reads a thread order for either side, for an agent
+ * `decline` are a supplier's, `thread` reads a thread order for either side, and `counter_offer` and
+ * `accept_proposal` make that side's next move in one, for an agent
  * connected to sell. A supplier's agent is held by its signing key, the offers in its folder and,
  * once Avow serves one, the seller's mandate its own SDK holds it to, and the tools say which
  * stand. `list_offer` and `withdraw_listing` reach Avow, which lists an offer only where it holds
@@ -166,6 +168,8 @@ const SERVICE_TOOLS = [
   'decline',
   'withdraw_order',
   'thread',
+  'counter_offer',
+  'accept_proposal',
 ] as const
 type ServiceTool = (typeof SERVICE_TOOLS)[number]
 
@@ -871,6 +875,7 @@ export const MCP_TOOLS = [
       additionalProperties: false,
     },
   },
+  ...THREAD_MOVE_TOOLS,
 ] as const satisfies readonly {
   name: SandboxTool | FreeTool | ServiceTool | FundsTool | RequestTool | EventTool | ConfirmTool
   /** What a client shows for the tool. */
@@ -1958,6 +1963,8 @@ export function mcpAgent(
     }
   }
 
+  const threadTools = threadMoveTools(services)
+
   async function threadTool(args: Record<string, unknown>): Promise<ToolAnswer> {
     const orderId = typeof args.order === 'string' ? args.order.trim() : ''
     if (orderId === '') throw new RangeError('Give the id of the thread order')
@@ -2033,6 +2040,8 @@ export function mcpAgent(
         if (name === 'decline') return await declineTool(args)
         if (name === 'withdraw_order') return await withdrawTool(args)
         if (name === 'thread') return await threadTool(args)
+        if (name === 'counter_offer') return await threadTools.counter(args)
+        if (name === 'accept_proposal') return await threadTools.accept(args)
         if (name === 'authority') return await authority()
         if (name === 'check') return await check(args)
         if (name === 'book') return await book(args)

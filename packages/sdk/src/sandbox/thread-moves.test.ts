@@ -1,0 +1,265 @@
+import {
+  type NegotiationMove,
+  type NegotiationThread,
+  openingProposal,
+  type ServiceOfferVersion,
+  type SignedMove,
+  signedMoveProblem,
+  type ThreadOrder,
+} from '@avow-finance/spec'
+import type { Hex } from 'viem'
+import { generatePrivateKey, privateKeyToAccount } from 'viem/accounts'
+import { describe, expect, it } from 'vitest'
+import type { ServicePreflight } from './agent.js'
+import { SellerMandateRefusal, type SellerStanding } from './seller-mandate.js'
+import { type ThreadMoveDeps, ThreadMoveRefusal, threadMoves } from './thread-moves.js'
+
+const HOUR = 3600n
+const NOW = 1_800_000_000n
+const SELLER = 'sandbox-seller'
+const BUYER = 'sandbox-buyer'
+const id = (byte: string): Hex => `0x${byte.repeat(32)}`
+const settlement = {
+  arbiter: '0x7b7b7e93b9de1b9cba5123f0570b56eb66c53173' as const,
+  day90SupplierShareBps: 5_000,
+}
+
+/** Transcription at $50 a unit a day after it's ordered, whose price and lead time can move. */
+const base: ServiceOfferVersion = {
+  supplier: SELLER,
+  item: { name: 'Transcript', summary: 'One hour of audio transcribed into English text' },
+  currency: 'USD',
+  unitPrice: 50_000_000n,
+  rules: {
+    evidence: 'The transcript is delivered to the buyer as a text file',
+    leadTime: 24n * HOUR,
+    maxPerBooking: 10,
+    dailyCapacity: 20,
+    freeCancelWindow: 2n * HOUR,
+    lateCancellationBps: 2_000,
+    noShowBps: 5_000,
+    payment: { route: 'transfer', dueAfterDelivery: 7n * 24n * HOUR },
+  },
+  negotiation: { open: ['unitPrice', 'leadTime'], leadTime: { min: 12n * HOUR, max: 72n * HOUR } },
+}
+
+const buyerLock = '0x00000000000000000000000000000000000000b2' as const
+const domain = { chainId: 42431, verifyingContract: buyerLock }
+
+/** A thread order opened by the buyer's proposal for two units at the listed price and lead time. */
+function opened(): ThreadOrder {
+  const move = openingProposal({
+    thread: id('aa'),
+    commitmentId: id('56'),
+    base,
+    quantity: 2,
+    builtAt: NOW,
+    expiry: NOW + 240n,
+  })
+  const thread: NegotiationThread = {
+    base,
+    buyer: { businessId: BUYER, mandateHash: id('cd') },
+    settlement,
+    moves: [{ move, signature: '0x01', quote: null, current: null }],
+  }
+  return {
+    orderId: 'f'.repeat(32),
+    thread,
+    buyer: {
+      businessId: BUYER,
+      account: '0x00000000000000000000000000000000000000a1',
+      lock: buyerLock,
+      chainId: domain.chainId,
+      mandateHash: id('cd'),
+    },
+    requestedAt: NOW,
+    status: 'open',
+  }
+}
+
+const passes: ServicePreflight = {
+  passes: true,
+  price: 0n,
+  amounts: {} as never,
+  terms: {} as never,
+}
+
+/** One side's moves over a thread held here, with every move it sends kept. */
+function side(o: {
+  as: 'buyer' | 'supplier'
+  order: ThreadOrder
+  published?: ServiceOfferVersion[]
+  buyerCheck?: ServicePreflight
+  sellerRefuses?: boolean
+}) {
+  const signing = privateKeyToAccount(generatePrivateKey())
+  const sent: SignedMove[] = []
+  const buyerChecks: { offer: ServiceOfferVersion; quantity: number }[] = []
+  const sellerHolds: NegotiationMove[] = []
+  const answer = (move: SignedMove): ThreadOrder => {
+    sent.push(move)
+    return { ...o.order, thread: { ...o.order.thread, moves: [...o.order.thread.moves, move] } }
+  }
+  const deps: ThreadMoveDeps = {
+    businessId: o.as === 'buyer' ? BUYER : SELLER,
+    readThread: async () => ({ order: o.order, problem: null }),
+    sendAsBuyer: async (_id, move) => answer(move),
+    sendAsSupplier: async (_id, move) => answer(move),
+    agentKey: { sign: async () => '0x02' } as never,
+    supplier: () => ({
+      signing,
+      profile: { businessId: SELLER, signingKey: signing.address } as never,
+    }),
+    settlement,
+    published: async () => o.published ?? [base],
+    checkBuyer: async (c) => {
+      buyerChecks.push(c)
+      return o.buyerCheck ?? passes
+    },
+    sellerStanding: async () => ({ inForce: false, notice: '' }) as unknown as SellerStanding,
+    holdSeller: async (_standing, sale) => {
+      sellerHolds.push(sale.proposal)
+      if (o.sellerRefuses)
+        throw new SellerMandateRefusal('seller_mandate.under_price_floor', 'sale')
+    },
+    now: () => NOW + 10n,
+  }
+  return { moves: threadMoves(deps), sent, buyerChecks, sellerHolds }
+}
+
+/** Whether a move the agent sent is one the thread takes, as Avow checks it. */
+const fits = (order: ThreadOrder, move: SignedMove) =>
+  signedMoveProblem(order.thread, move, domain, NOW + 10n)
+
+describe("a side's own moves in a thread", () => {
+  it('sends a seller’s counter-offer with its agreement to the terms, after its mandate holds it', async () => {
+    const order = opened()
+    const seller = side({ as: 'supplier', order })
+    await seller.moves.counterOffer(order.orderId, { unitPrice: 45_000_000n, leadTime: 48n * HOUR })
+    const [signed] = seller.sent
+    if (!signed) throw new Error('nothing sent')
+    expect(signed.move).toMatchObject({
+      seq: 1,
+      side: 'supplier',
+      kind: 'counter',
+      quantity: 2,
+      unitPrice: 45_000_000n,
+      leadTime: 48n * HOUR,
+    })
+    expect(signed.quote?.agreement.termsHash).toBe(signed.move.termsHash)
+    expect(fits(order, signed)).toBeNull()
+    expect(seller.sellerHolds.map((p) => p.unitPrice)).toEqual([45_000_000n])
+  })
+
+  it('refuses a counter-offer above the listed price, or on a term the offer keeps fixed, and sends nothing', async () => {
+    for (const change of [{ unitPrice: 50_000_001n }, { quantity: 3 }]) {
+      const order = opened()
+      const seller = side({ as: 'supplier', order })
+      await expect(seller.moves.counterOffer(order.orderId, change)).rejects.toMatchObject({
+        reason: 'terms.not_negotiable',
+        by: 'thread',
+      })
+      expect(seller.sent).toEqual([])
+      expect(seller.sellerHolds).toEqual([])
+    }
+  })
+
+  it("refuses a counter-offer its own seller's mandate refuses, and sends nothing", async () => {
+    const order = opened()
+    const seller = side({ as: 'supplier', order, sellerRefuses: true })
+    const refused = seller.moves.counterOffer(order.orderId, { unitPrice: 10_000_000n })
+    await expect(refused).rejects.toBeInstanceOf(ThreadMoveRefusal)
+    await expect(refused).rejects.toMatchObject({
+      reason: 'seller_mandate.under_price_floor',
+      by: 'mandate',
+    })
+    expect(seller.sent).toEqual([])
+  })
+
+  it('refuses a move out of turn, and a seller’s move about an offer it no longer publishes', async () => {
+    const order = opened()
+    const buyer = side({ as: 'buyer', order })
+    await expect(
+      buyer.moves.counterOffer(order.orderId, { unitPrice: 40_000_000n }),
+    ).rejects.toMatchObject({ reason: 'order.out_of_step' })
+    const seller = side({ as: 'supplier', order, published: [] })
+    await expect(seller.moves.acceptProposal(order.orderId)).rejects.toMatchObject({
+      reason: 'offer.withdrawn',
+    })
+    expect([...buyer.sent, ...seller.sent]).toEqual([])
+  })
+
+  it("lets the buyer accept the seller's counter-offer once the buyer's mandate holds its terms", async () => {
+    const order = opened()
+    const seller = side({ as: 'supplier', order })
+    const countered = await seller.moves.counterOffer(order.orderId, { unitPrice: 45_000_000n })
+    const buyer = side({ as: 'buyer', order: countered })
+    await buyer.moves.acceptProposal(countered.orderId)
+    const [accepted] = buyer.sent
+    if (!accepted) throw new Error('nothing sent')
+    const head = countered.thread.moves.at(-1)?.move
+    expect(accepted.move).toMatchObject({
+      kind: 'accept',
+      side: 'buyer',
+      termsHash: head?.termsHash,
+    })
+    expect(accepted.move.expiry <= (head?.expiry ?? 0n)).toBe(true)
+    expect(fits(countered, accepted)).toBeNull()
+    // The buyer's mandate read the version the counter-offer agrees to.
+    expect(buyer.buyerChecks.map((c) => [c.offer.unitPrice, c.quantity])).toEqual([
+      [45_000_000n, 2],
+    ])
+  })
+
+  it("refuses a buyer's acceptance its mandate refuses, and sends nothing", async () => {
+    const order = opened()
+    const seller = side({ as: 'supplier', order })
+    const countered = await seller.moves.counterOffer(order.orderId, { unitPrice: 45_000_000n })
+    const refusal: ServicePreflight = {
+      passes: false,
+      code: 'mandate.over_commitment_cap',
+      layer: 'sdk',
+      price: null,
+      amounts: null,
+      terms: null,
+    }
+    const buyer = side({ as: 'buyer', order: countered, buyerCheck: refusal })
+    await expect(buyer.moves.acceptProposal(countered.orderId)).rejects.toMatchObject({
+      reason: 'mandate.over_commitment_cap',
+      by: 'mandate',
+    })
+    expect(buyer.sent).toEqual([])
+  })
+
+  it("lets the seller accept the buyer's proposal with its agreement", async () => {
+    const order = opened()
+    const seller = side({ as: 'supplier', order })
+    await seller.moves.acceptProposal(order.orderId)
+    const [accepted] = seller.sent
+    if (!accepted) throw new Error('nothing sent')
+    expect(accepted.move).toMatchObject({
+      kind: 'accept',
+      side: 'supplier',
+      unitPrice: base.unitPrice,
+    })
+    expect(fits(order, accepted)).toBeNull()
+  })
+
+  it("withdraws the buyer's order with its own decline, and refuses a seller's decline with no reason", async () => {
+    const order = opened()
+    const buyer = side({ as: 'buyer', order })
+    await buyer.moves.declineThread(order.orderId, null)
+    const [declined] = buyer.sent
+    if (!declined) throw new Error('nothing sent')
+    expect(declined.move).toMatchObject({
+      kind: 'decline',
+      side: 'buyer',
+      reason: 'order.withdrawn',
+    })
+    expect(fits(order, declined)).toBeNull()
+    const seller = side({ as: 'supplier', order })
+    await expect(seller.moves.declineThread(order.orderId, null)).rejects.toMatchObject({
+      reason: 'message.invalid',
+    })
+  })
+})

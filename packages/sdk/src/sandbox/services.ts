@@ -20,6 +20,8 @@ import {
   parseServiceOrder,
   parseServiceOrderRequest,
   parseThreadOrder,
+  proposalTerms,
+  proposedVersion,
   publishedOffer,
   type ReasonCode,
   SANDBOX_PATHS,
@@ -42,6 +44,7 @@ import {
 import { type Address, type Hex, isAddressEqual, toHex } from 'viem'
 import { AvowApiError, signingRequestKey } from '../http.js'
 import { quoteService } from '../service/quote.js'
+import { type SandboxAgent, sandboxAgent } from './agent.js'
 import { pause } from './connect.js'
 import {
   awaitAccepted,
@@ -71,6 +74,7 @@ import { sellerStandingOf } from './seller-mandate-read.js'
 import { type HeldSale, holdInTurn, holdToMandate } from './seller-sales.js'
 import { type Quoted, readQuoted } from './service-quoted.js'
 import { addCommitment, inTurn, loadCommitments, readJson, write } from './store.js'
+import { type CounterChange, threadMoves } from './thread-moves.js'
 
 /**
  * Services through the sandbox mailbox, from an agent's side. A supplier's agent publishes offers
@@ -303,6 +307,29 @@ export interface SandboxServices {
    * before anything trusts them.
    */
   readThread(orderId: string): Promise<ReadThread>
+  /**
+   * Answers the open proposal in a thread order with a counter-offer on the agent's turn, as
+   * either side. It changes only the terms given, and only those the offer opens to bargaining,
+   * within its lead time band and never above its listed price. The move is checked against the
+   * thread and against this side's own mandate before it's signed, and refused with the reason
+   * as a `ThreadMoveRefusal` when either refuses it. Avow's mailbox holds no offer that opens a
+   * term yet, so it refuses a counter-offer and says why.
+   */
+  counterOffer(orderId: string, change: CounterChange): Promise<ThreadOrder>
+  /**
+   * Accepts the open proposal in a thread order on the agent's turn, as either side, after the
+   * same checks as a counter-offer. An agreed thread is no commitment until the supplier's
+   * acceptance is on the buyer's lock.
+   */
+  acceptProposal(orderId: string): Promise<ThreadOrder>
+  /**
+   * Ends a thread order with a decline. The supplier gives a reason its buyer may hear, and the
+   * buyer's decline withdraws its order. No step is taken once the lock holds the reserve.
+   */
+  declineThread(
+    orderId: string,
+    decline: { reason: DeclineReason; retryAt?: bigint; available?: number } | null,
+  ): Promise<ThreadOrder>
   /** The orders waiting on this business as supplier: new ones to quote, funded ones to accept. */
   inbox(): Promise<ServiceOrder[]>
   /**
@@ -971,6 +998,60 @@ export async function sandboxServices(o: MailboxOptions = {}): Promise<SandboxSe
   const listen = (p: Parameters<SandboxServices['listen']>[0] = {}) =>
     listenFor<ServiceOrder, ServiceSellStep>({ ...p, inbox, sell })
 
+  // A thread's moves, built and checked here and signed by the side that makes them.
+  let buyerChecks: Promise<SandboxAgent> | null = null
+  const threadMoveReader = (json: unknown) => {
+    const order = parseThreadOrder(json)
+    return order
+      ? { ok: true as const, value: order }
+      : { ok: false as const, reason: 'message.invalid' as const }
+  }
+  const moves = threadMoves({
+    businessId: business.businessId,
+    readThread,
+    sendAsBuyer: (orderId, move) =>
+      asAgent({
+        domain,
+        path: SANDBOX_PATHS.threadMove(orderId),
+        body: move,
+        read: threadMoveReader,
+      }),
+    sendAsSupplier: (orderId, move) =>
+      context.needSupplier().asSupplier({
+        domain,
+        path: SANDBOX_PATHS.threadMove(orderId),
+        body: move,
+        read: threadMoveReader,
+      }),
+    agentKey: context.agentKey,
+    supplier: () => {
+      const { signing, supplier } = context.needSupplier()
+      return { signing, profile: supplier.profile }
+    },
+    settlement,
+    published: publishedServices,
+    checkBuyer: async (o) => {
+      buyerChecks ??= sandboxAgent({ store, deployment, session: null, fetch: context.send })
+      return (await buyerChecks).checkOrder(o)
+    },
+    sellerStanding,
+    holdSeller: (standing, sale) =>
+      holdInTurn(
+        store,
+        standing,
+        {
+          orderId: sale.orderId,
+          terms: proposalTerms(sale.thread.base, sale.proposal, sale.thread.settlement),
+          offer: proposedVersion(sale.thread.base, sale.proposal),
+          buyer: sale.buyer,
+          signingKey: sale.signingKey,
+          move: { thread: sale.thread, proposal: sale.proposal },
+        },
+        systemClock(),
+      ),
+    now: systemClock,
+  })
+
   return {
     businessId: business.businessId,
     sells,
@@ -991,6 +1072,7 @@ export async function sandboxServices(o: MailboxOptions = {}): Promise<SandboxSe
     buy,
     withdrawOrder,
     readThread,
+    ...moves,
     inbox,
     decline,
     sell,

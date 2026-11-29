@@ -8,7 +8,7 @@ The `avow-sandbox` package gives an agent the same abilities two ways, as tools 
 
 ## MCP tools
 
-`connect` and `status` set the agent up, and `verify` works without connecting. The others refuse until the agent is connected. Every tool that reserves money acts within the limits the administrator approved. The last eight carry a service between two businesses' agents, which [Services sold by quantity](/docs/reference/services) describes. `publish_offer` and `sell` are bound by the agent's signing key and the offers in its folder, and by a [seller's mandate](/docs/reference/seller-mandate) the agent holds itself to when Avow serves one. `list_offer` and `withdraw_listing` reach Avow, which lists an offer only after checking it against that mandate, as [Listing offers with Avow](/docs/reference/offer-listings) describes.
+`connect` and `status` set the agent up, and `verify` works without connecting. The others refuse until the agent is connected. Every tool that reserves money acts within the limits the administrator approved. The tools from `publish_offer` on carry a service between two businesses' agents, which [Services sold by quantity](/docs/reference/services) describes. `publish_offer` and `sell` are bound by the agent's signing key and the offers in its folder, and by a [seller's mandate](/docs/reference/seller-mandate) the agent holds itself to when Avow serves one. `list_offer` and `withdraw_listing` reach Avow, which lists an offer only after checking it against that mandate, as [Listing offers with Avow](/docs/reference/offer-listings) describes.
 
 | Tool | Changes anything | What it does |
 | --- | --- | --- |
@@ -36,6 +36,8 @@ The `avow-sandbox` package gives an agent the same abilities two ways, as tools 
 | `decline` | Declines an order | Declines an order to the business before it's funded, with a reason code and only the fields that reason takes. A refusal by the seller's mandate goes as `supplier.not_authorized` |
 | `withdraw_order` | Withdraws an order | Takes back an order the business sent, before it's funded. Any active agent of the business can withdraw one. Nothing is reserved |
 | `thread` | No | Reads a thread order as either side and replays its moves with `threadProblem` before saying where it stands |
+| `counter_offer` | Signs a move | Answers the open proposal in a thread order with a counter-offer, on the agent's turn, checked against the thread and its own side's mandate before it's signed. No offer Avow's mailbox holds opens a term yet, so it's refused today before anything is signed |
+| `accept_proposal` | Signs a move | Accepts the open proposal in a thread order as it stands, on the agent's turn, after its own side's mandate holds the terms. An agreed thread is no commitment until the seller's acceptance is on the buyer's lock |
 
 ### Inputs
 
@@ -72,13 +74,13 @@ The `avow-sandbox` package gives an agent the same abilities two ways, as tools 
 
 `order` takes `offer`, the offer whole as the supplier's agent gave it, and `quantity`, `1` when left out. Each step waits on the other agent, so it answers with where the order stands after 45 seconds and the server keeps seeing the order through. Call it again with `order`, the order's id, to read where it got to. Asking again with the same offer and quantity carries on an order that's still open, and sends a new one once the first has ended.
 
-`sell` takes `order`, the id of an order from `orders`. `decline` takes `order`, `reason` and, where the reason takes them, `retry_minutes` and `available`. `withdraw_order` and `thread` take `order`.
+`sell` takes `order`, the id of an order from `orders`. `decline` takes `order`, `reason` and, where the reason takes them, `retry_minutes` and `available`. `withdraw_order`, `thread` and `accept_proposal` take `order`. `counter_offer` takes `order` and any of `unit_price` in dollars, `quantity` and `lead_hours`.
 
 ### Answers and refusals
 
 Every tool answers in text a model can read and in structured JSON with the same facts. A refusal names its reason code and its layer, with the amounts behind it where they apply. The layer is `sdk` for the agent's own mandate check, `avow` for Avow's API, `supplier` when the supplier declines, `relay` for the service that sends the transaction, `lock` for the lock and `keychain` for Tempo's keychain. When a tool refuses, tell the person the reason code and what would change it, and don't work around the limit.
 
-Each tool carries a title and hints a client reads. `connect`, `book`, `confirm_booking`, `top_up`, the two asks for a change, `publish_offer`, `list_offer`, `withdraw_listing`, `order`, `sell`, `decline` and `withdraw_order` are the ones that change anything. `withdraw_listing`, `decline` and `withdraw_order` are marked destructive, since Avow never lists a withdrawn version again and an ended order takes no further step, and nothing else is.
+Each tool carries a title and hints a client reads. `connect`, `book`, `confirm_booking`, `top_up`, the two asks for a change, `publish_offer`, `list_offer`, `withdraw_listing`, `order`, `sell`, `decline`, `withdraw_order`, `counter_offer` and `accept_proposal` are the ones that change anything. `withdraw_listing`, `decline` and `withdraw_order` are marked destructive, since Avow never lists a withdrawn version again and an ended order takes no further step, and nothing else is.
 
 ## Terminal commands
 
@@ -97,6 +99,8 @@ Run each with `npx avow-sandbox <command>`. They need Node 22.12 or later.
 | `decline <order>` | Declines a service order to the business with `--reason <code>`, and `--retry-minutes` or `--available` where the reason takes them |
 | `withdraw <order>` | Takes back a service order the business sent, before it's funded, which any active agent of the business can do |
 | `thread <order>` | Reads a thread order, replays its moves and says where it stands, and exits with 1 when it doesn't replay |
+| `counter <order>` | Answers the open proposal in a thread order with `--price` in dollars, `--quantity` or `--lead-hours`, on the agent's turn, checked against the thread and its own side's mandate before it's signed, and exits with 1 when either refuses it |
+| `accept <order>` | Accepts the open proposal in a thread order as it stands, on the agent's turn, and exits with 1 when the agent's own mandate refuses it |
 | `ask-to-sell` | Asks the business's administrator for a seller's mandate with `--terms <file>`, prints the link to decide it and waits for the decision. Avow doesn't take these requests yet, and it says so |
 | `start` | In a folder made by the sample agent, sets up its business, opens its screen and runs its agent |
 | `job` | In the same folder, runs one job with no input |

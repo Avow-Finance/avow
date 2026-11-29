@@ -59,6 +59,8 @@ describe('avow-sandbox-mcp', () => {
       'decline',
       'withdraw_order',
       'thread',
+      'counter_offer',
+      'accept_proposal',
     ])
     // An agent can ask without knowing its business.
     expect(tools.find((t) => t.name === 'verify')?.inputSchema.required).toEqual(['link'])
@@ -97,7 +99,12 @@ describe('avow-sandbox-mcp', () => {
       'sell',
       'decline',
       'withdraw_order',
+      'counter_offer',
+      'accept_proposal',
     ])
+    // A counter-offer names its thread, and an acceptance names nothing else.
+    expect(tools.find((t) => t.name === 'counter_offer')?.inputSchema.required).toEqual(['order'])
+    expect(tools.find((t) => t.name === 'accept_proposal')?.inputSchema.required).toEqual(['order'])
     // A change names its kind and values, and nothing an agent writes in its own words.
     expect(tools.find((t) => t.name === 'request_change')?.inputSchema.required).toEqual(['kind'])
     // An offer names both charges, since they set what a booking reserves.
