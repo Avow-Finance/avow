@@ -414,7 +414,7 @@ describe('a booking made from what a person typed', () => {
     expect(unsaid.text).toMatch(/never choose one for them/)
     const stranger = await agent.call('book', { ...asked, supplier: 'someone-else' })
     expect(stranger.isError).toBe(true)
-    expect(stranger.text).toMatch(/isn't one of your agent's suppliers/)
+    expect(stranger.text).toMatch(/doesn't let your agent book with someone-else/)
     const named = await agent.call('book', { ...asked, supplier: supplier.id })
     expect(named.structured.status).toBe('needs_confirmation')
   })
