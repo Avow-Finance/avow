@@ -14,7 +14,7 @@ The `avow-sandbox` package gives an agent the same abilities two ways, as tools 
 | --- | --- | --- |
 | `connect` | Asks for authority | Makes the agent's key, keeps it in `.avow` and asks for authority. It answers with a pairing code and an approval link for the agent's person |
 | `status` | No | Where the request stands: waiting, picking up its authority, connected or not connected |
-| `authority` | No | How much the agent can commit right now, the most it can hold at once and how much of that is free, what its key can still move today, and the suppliers it may book |
+| `authority` | No | How much the agent can commit right now, the most it can hold at once and how much of that is free, what its key can still move today, the suppliers it may book, and when its mandate asks the administrator before a booking, as "Never", "Reserve above \$X" or "Every booking" |
 | `check` | No | Whether a GPU booking or an order from a service offer would pass right now, and which layer would refuse it if not, without booking, ordering or moving money |
 | `book` | Reserves money | Books GPU capacity, reserving the money in the business's own lock for one supplier. It answers with the commitment and a link anyone can check it with. Given what a person asked for as constraints, it books nothing and answers with up to three quotes for a card the person confirms, as [Bookings a person confirms](/docs/reference/confirmed-bookings) describes |
 | `confirm_booking` | Reserves money | Books exactly the quote on the card `book` or `order` gave, by its pending id and the option picked. A card stands five minutes at most and books once. Nothing checks that a person confirmed, since this is a tool call the model can make too |
@@ -51,7 +51,7 @@ The `avow-sandbox` package gives an agent the same abilities two ways, as tools 
 | `gpu` | No | The GPU model, `H100` when left out |
 | `count` | No | How many GPUs, `8` when left out |
 | `hours` | No | How many hours, `1` when left out |
-| `supplier` | When the agent has more than one supplier | The supplier's business ID. With one supplier it can be left out, and with several the tool refuses rather than choosing |
+| `supplier` | When the agent has more than one supplier | The supplier's business ID. With one supplier it can be left out. With several and none named, the tool books nothing and answers with `booking.supplier_required` and every supplier the mandate allows, so the agent chooses one and asks again |
 
 `verify` takes `link`, the `#verify=` link the other agent shared or the token after it, and optionally `payee`, your payout address.
 

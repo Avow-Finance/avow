@@ -24,7 +24,7 @@ describe("a plain GPU booking's inputs", () => {
       hours: 1,
       supplier: 'avow-demo-gpu',
     })
-    expect(() => readGpuBooking({ supplier: null }, two)).toThrow(/so name the supplier/)
+    expect(readGpuBooking({ supplier: null }, two).supplier).toBeNull()
   })
 
   it('refuses a value of the wrong type instead of booking the default', () => {
@@ -38,10 +38,9 @@ describe("a plain GPU booking's inputs", () => {
     }
   })
 
-  it('refuses to choose a supplier when the agent has more than one', () => {
-    expect(() => readGpuBooking({}, two)).toThrow(
-      /can book with avow-demo-gpu, other-gpu, so name the supplier/,
-    )
+  it('picks no supplier when the agent has more than one, whatever their order', () => {
+    expect(readGpuBooking({}, two).supplier).toBeNull()
+    expect(readGpuBooking({}, [...two].reverse()).supplier).toBeNull()
   })
 
   it('says the mandate names no supplier when there is none, rather than asking for one', () => {

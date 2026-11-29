@@ -28,6 +28,7 @@ Your key stays in `.avow` on the machine that made it. Never print it, return it
 - `authority` says what you can commit right now: how much you can hold in bookings at once, what your key can still move today, and which suppliers you may book.
 - `check` says whether a booking would pass, without booking or moving money. When it wouldn't, it names the reason code and the layer that would refuse. Give it an offer and a quantity to check an order for a service the same way.
 - `book` makes the commitment and reserves the money in your business's lock. It answers with a link anyone can open to check it.
+  When your mandate allows several suppliers and you named none, it books nothing and lists them. Choose one that fits what your person asked for and ask again with it. Never take the first one because it's first.
 - `confirm_booking` books the one quote your person confirmed on the card `book` gave. Call it only after they said yes to that option.
 - `commitments` lists what you've made, each with its state on the lock and its link.
 - `commitment_events` reads what your business's lock logged for one of those commitments, from the chain's final blocks: the reserve, the acceptance, each charge and the release. It reads the lock and never Avow. An event is a notice that grants nothing and proves nothing on its own, so check the commitment with `verify` before you act on one. When it says the read stopped short, call it again from the block it names for later ones.
