@@ -1,6 +1,7 @@
 import {
   type NegotiationMove,
   type NegotiationThread,
+  offerVersionId,
   openingProposal,
   type ServiceOfferVersion,
   type SignedMove,
@@ -10,6 +11,7 @@ import {
 import type { Hex } from 'viem'
 import { generatePrivateKey, privateKeyToAccount } from 'viem/accounts'
 import { describe, expect, it } from 'vitest'
+import { AvowApiError } from '../http.js'
 import type { ServicePreflight } from './agent.js'
 import { SellerMandateRefusal, type SellerStanding } from './seller-mandate.js'
 import { type ThreadMoveDeps, ThreadMoveRefusal, threadMoves } from './thread-moves.js'
@@ -93,12 +95,16 @@ function side(o: {
   sellerRefuses?: boolean
   /** When the soonest place frees, as though every place for the day were taken. */
   full?: bigint
+  /** What Avow answers a supplier's move with instead of taking it. */
+  supplierRefused?: Error
 }) {
   const signing = privateKeyToAccount(generatePrivateKey())
   const sent: SignedMove[] = []
   const buyerChecks: { offer: ServiceOfferVersion; quantity: number }[] = []
   const sellerHolds: NegotiationMove[] = []
   const signedHashes: Hex[] = []
+  /** The orders this agent's folder holds a place for, as `holdSale` and `freePlace` leave it. */
+  const places = new Set<string>()
   const answer = (move: SignedMove): ThreadOrder => {
     sent.push(move)
     return { ...o.order, thread: { ...o.order.thread, moves: [...o.order.thread.moves, move] } }
@@ -107,7 +113,10 @@ function side(o: {
     businessId: o.as === 'buyer' ? BUYER : SELLER,
     readThread: async () => ({ order: o.order, problem: null }),
     sendAsBuyer: async (_id, move) => answer(move),
-    sendAsSupplier: async (_id, move) => answer(move),
+    sendAsSupplier: async (_id, move) => {
+      if (o.supplierRefused) throw o.supplierRefused
+      return answer(move)
+    },
     agentKey: { sign: async () => '0x02' } as never,
     supplier: () => ({
       signing,
@@ -123,16 +132,25 @@ function side(o: {
     holdSale: async (_standing, sale) => {
       if (o.sellerRefuses)
         throw new SellerMandateRefusal('seller_mandate.under_price_floor', 'sale')
-      if (o.full !== undefined) return o.full
+      if (o.full !== undefined) return { full: o.full }
       sellerHolds.push(sale.proposal)
-      return null
+      const had = places.has(sale.orderId)
+      places.add(sale.orderId)
+      return {
+        undo: async () => {
+          if (!had) places.delete(sale.orderId)
+        },
+      }
     },
     signedTerms: async (_id, hash) => {
       signedHashes.push(hash)
     },
+    freePlace: async (orderId) => {
+      places.delete(orderId)
+    },
     now: () => NOW + 10n,
   }
-  return { moves: threadMoves(deps), sent, buyerChecks, sellerHolds, signedHashes }
+  return { moves: threadMoves(deps), sent, buyerChecks, sellerHolds, signedHashes, places }
 }
 
 /** Whether a move the agent sent is one the thread takes, as Avow checks it. */
@@ -295,5 +313,67 @@ describe("a side's own moves in a thread", () => {
     await expect(seller.moves.declineThread(order.orderId, null)).rejects.toMatchObject({
       reason: 'message.invalid',
     })
+  })
+
+  it('names the version this business publishes now in a seller decline for a replaced offer', async () => {
+    const order = opened()
+    const current = { ...base, unitPrice: 55_000_000n }
+    const seller = side({ as: 'supplier', order, published: [current] })
+    await seller.moves.declineThread(order.orderId, { reason: 'offer.superseded' })
+    const [declined] = seller.sent
+    if (!declined) throw new Error('nothing sent')
+    expect(declined.move).toMatchObject({
+      kind: 'decline',
+      reason: 'offer.superseded',
+      currentOffer: offerVersionId(current),
+    })
+    expect(declined.current).toEqual(current)
+    expect(fits(order, declined)).toBeNull()
+  })
+
+  it('refuses a decline for a replaced offer while the thread is about the version published now', async () => {
+    const order = opened()
+    const seller = side({ as: 'supplier', order })
+    await expect(
+      seller.moves.declineThread(order.orderId, { reason: 'offer.superseded' }),
+    ).rejects.toMatchObject({ reason: 'message.invalid', by: 'thread' })
+    expect(seller.sent).toEqual([])
+  })
+
+  it('frees the place a seller’s move took once it declines the thread', async () => {
+    const order = opened()
+    const seller = side({ as: 'supplier', order })
+    const countered = await seller.moves.counterOffer(order.orderId, { unitPrice: 45_000_000n })
+    expect(seller.places.has(order.orderId)).toBe(true)
+    const later = side({ as: 'supplier', order: countered })
+    later.places.add(order.orderId)
+    await later.moves.declineThread(order.orderId, { reason: 'proposal.unacceptable' })
+    expect(later.places.has(order.orderId)).toBe(false)
+  })
+
+  it('puts back the place a seller’s move took when Avow refuses the move outright', async () => {
+    const order = opened()
+    const refused = new AvowApiError('The thread moved on', {
+      status: 409,
+      reason: 'order.out_of_step',
+      requestId: id('01'),
+      definite: true,
+    })
+    const seller = side({ as: 'supplier', order, supplierRefused: refused })
+    await expect(seller.moves.acceptProposal(order.orderId)).rejects.toBe(refused)
+    expect(seller.places.has(order.orderId)).toBe(false)
+    // A move Avow may still have taken keeps its place.
+    const unsure = side({
+      as: 'supplier',
+      order,
+      supplierRefused: new AvowApiError('No answer', {
+        status: 502,
+        reason: null,
+        requestId: id('02'),
+        definite: false,
+      }),
+    })
+    await expect(unsure.moves.acceptProposal(order.orderId)).rejects.toBeInstanceOf(AvowApiError)
+    expect(unsure.places.has(order.orderId)).toBe(true)
   })
 })

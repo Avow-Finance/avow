@@ -6,6 +6,7 @@ import {
   moveProblem,
   type NegotiationMove,
   type NegotiationThread,
+  offerVersionId,
   proposedVersion,
   publishedOffer,
   type ReasonCode,
@@ -20,6 +21,7 @@ import {
 } from '@avow-finance/spec'
 import { type Hex, zeroHash } from 'viem'
 import type { AgentKey } from '../agent.js'
+import { AvowApiError } from '../http.js'
 import { quoteService } from '../service/quote.js'
 import type { ServicePreflight } from './agent.js'
 import { SellerMandateRefusal, type SellerStanding } from './seller-mandate.js'
@@ -91,8 +93,10 @@ export interface ThreadMoveDeps {
   sellerStanding(): Promise<SellerStanding>
   /**
    * Holds a supplier's move to its seller's mandate, or throws its refusal, and takes the sale's
-   * place in its item's capacity for the day, as a quote does. It answers when the soonest place
-   * frees when every one is taken, and null once the place is held.
+   * place in its item's capacity for the day, as a quote does. A later move in the same thread
+   * replaces the place the order holds. It answers when the soonest place frees when every one is
+   * taken, or, once the place is held, how to put back what the order held before, for a move that
+   * never reaches Avow.
    */
   holdSale(
     standing: SellerStanding,
@@ -103,9 +107,11 @@ export interface ThreadMoveDeps {
       buyer: string
       signingKey: Hex
     },
-  ): Promise<bigint | null>
+  ): Promise<{ full: bigint } | { undo(): Promise<void> }>
   /** Keeps the terms hash of an agreement the supplier signed for the thread order. */
   signedTerms(orderId: string, termsHash: Hex): Promise<void>
+  /** Frees the place an order holds in its item's capacity, once the order can never be accepted. */
+  freePlace(orderId: string): Promise<void>
   now(): bigint
 }
 
@@ -158,9 +164,9 @@ export function threadMoves(deps: ThreadMoveDeps) {
     order: ThreadOrder,
     side: 'buyer' | 'supplier',
     proposal: NegotiationMove,
-  ) {
+  ): Promise<{ standing: SellerStanding; undo(): Promise<void> } | undefined> {
     if (side === 'buyer') {
-      // TODO: once the buyer's mandate holds a price limit, this check reads it too, as Avow's
+      // TODO: once the buyer's mandate holds a unit-price limit, this check reads it too, as Avow's
       // reserve check will, so a move past it is refused before it's signed.
       const checked = await deps.checkBuyer({
         offer: proposedVersion(order.thread.base, proposal),
@@ -178,9 +184,9 @@ export function threadMoves(deps: ThreadMoveDeps) {
     }
     const standing = await deps.sellerStanding()
     const { signing } = deps.supplier()
-    let full: bigint | null
+    let held: Awaited<ReturnType<ThreadMoveDeps['holdSale']>>
     try {
-      full = await deps.holdSale(standing, {
+      held = await deps.holdSale(standing, {
         orderId: order.orderId,
         thread: order.thread,
         proposal,
@@ -195,21 +201,48 @@ export function threadMoves(deps: ThreadMoveDeps) {
         "The seller's mandate doesn't let this agent agree to these terms",
       )
     }
-    if (full !== null) {
+    if ('full' in held) {
       throw new ThreadMoveRefusal(
         'capacity.exhausted',
         'capacity',
-        `The offer's places for the day are taken until ${full}, so decline with capacity.exhausted`,
+        `The offer's places for the day are taken until ${held.full}, so this agent can't agree to more now. Let the buyer's proposal lapse, or ask again after then`,
       )
     }
-    return standing
+    return { standing, undo: held.undo }
+  }
+
+  /**
+   * Signs a supplier's agreement to the terms `move` builds and sends the move with it. When the
+   * move never reaches Avow, or Avow refuses it outright, the place it took is put back as it was.
+   * A move Avow may still have recorded keeps its place and the agreement's hash.
+   */
+  async function sendAsSupplier(
+    order: ThreadOrder,
+    move: NegotiationMove,
+    held: { standing: SellerStanding; undo(): Promise<void> },
+  ): Promise<ThreadOrder> {
+    let agreed: Awaited<ReturnType<typeof quoteFor>>
+    try {
+      agreed = await quoteFor(order, move, held.standing)
+    } catch (error) {
+      await held.undo()
+      throw error
+    }
+    const signed = { ...move, termsHash: agreed.termsHash }
+    await deps.signedTerms(order.orderId, agreed.termsHash)
+    try {
+      return await send(order, 'supplier', signed, agreed.quote, null)
+    } catch (error) {
+      if (error instanceof AvowApiError && error.definite) await held.undo()
+      throw error
+    }
   }
 
   /** A supplier's agreement to the terms a proposal builds, for its counter-offer or acceptance. */
   async function quoteFor(
     order: ThreadOrder,
     proposal: NegotiationMove,
-    standing: SellerStanding | undefined,
+    standing: SellerStanding,
   ): Promise<{ quote: ThreadQuote; termsHash: Hex }> {
     const { signing, profile } = deps.supplier()
     const quoted = await quoteService({
@@ -225,7 +258,7 @@ export function threadMoves(deps: ThreadMoveDeps) {
       settlement: deps.settlement,
       // The agreement stands as long as the move it travels with, and no longer.
       expiry: proposal.expiry,
-      sellerMandate: standing?.inForce ? standing.chain.current.hash : null,
+      sellerMandate: standing.inForce ? standing.chain.current.hash : null,
     })
     return {
       quote: {
@@ -261,6 +294,7 @@ export function threadMoves(deps: ThreadMoveDeps) {
     side: 'buyer' | 'supplier',
     move: NegotiationMove,
     quote: ThreadQuote | null,
+    current: ServiceOfferVersion | null,
   ): Promise<ThreadOrder> {
     const hash = moveDigest(move, domainOf(order))
     if (side === 'buyer') {
@@ -268,7 +302,7 @@ export function threadMoves(deps: ThreadMoveDeps) {
       return deps.sendAsBuyer(order.orderId, { move, signature, quote: null, current: null })
     }
     const signature = await deps.supplier().signing.sign({ hash })
-    return deps.sendAsSupplier(order.orderId, { move, signature, quote, current: null })
+    return deps.sendAsSupplier(order.orderId, { move, signature, quote, current })
   }
 
   /**
@@ -282,7 +316,7 @@ export function threadMoves(deps: ThreadMoveDeps) {
     }
     const place = placeOf(order)
     const { head } = state
-    let move: NegotiationMove = {
+    const move: NegotiationMove = {
       ...quiet,
       thread: place.thread,
       commitmentId: place.commitmentId,
@@ -301,15 +335,9 @@ export function threadMoves(deps: ThreadMoveDeps) {
     // The thread's rules are checked on a stand-in hash, since the supplier's hash comes from
     // the agreement it signs only once the move is known to fit.
     holdToThread(order, side === 'supplier' ? { ...move, termsHash: placeholder } : move, now)
-    const standing = await holdToOwnMandate(order, side, move)
-    let quote: ThreadQuote | null = null
-    if (side === 'supplier') {
-      const agreed = await quoteFor(order, move, standing)
-      quote = agreed.quote
-      move = { ...move, termsHash: agreed.termsHash }
-      await deps.signedTerms(order.orderId, agreed.termsHash)
-    }
-    return send(order, side, move, quote)
+    const held = await holdToOwnMandate(order, side, move)
+    if (held) return sendAsSupplier(order, move, held)
+    return send(order, side, move, null, null)
   }
 
   /**
@@ -347,25 +375,26 @@ export function threadMoves(deps: ThreadMoveDeps) {
       }
       holdToThread(order, move, now)
       await holdToOwnMandate(order, side, move)
-      return send(order, side, move, null)
+      return send(order, side, move, null, null)
     }
     await holdToPublished(order)
-    let move: NegotiationMove = {
+    const move: NegotiationMove = {
       ...base,
       termsHash: placeholder,
       expiry: earliest(now + THREAD_MOVE_SECONDS, place.first.builtAt + THREAD_SECONDS),
     }
     holdToThread(order, move, now)
-    const standing = await holdToOwnMandate(order, side, move)
-    const agreed = await quoteFor(order, move, standing)
-    move = { ...move, termsHash: agreed.termsHash }
-    await deps.signedTerms(order.orderId, agreed.termsHash)
-    return send(order, side, move, agreed.quote)
+    const held = await holdToOwnMandate(order, side, move)
+    if (!held) throw new Error("A supplier's move is held to its own side")
+    return sendAsSupplier(order, move, held)
   }
 
   /**
    * Ends the thread with a decline. The supplier gives a reason its buyer may hear, and the
-   * buyer's decline withdraws its order as `order.withdrawn`.
+   * buyer's decline withdraws its order as `order.withdrawn`. A supplier's `offer.superseded`
+   * names the version this business publishes now for the thread's item, whole, as a plain
+   * order's decline does. Once Avow takes the decline, the order frees any place it held in this
+   * agent's folder, since it can never be accepted.
    */
   async function declineThread(
     orderId: string,
@@ -377,6 +406,7 @@ export function threadMoves(deps: ThreadMoveDeps) {
     if (!reason || !(reason in DECLINE_RULES)) {
       throw new ThreadMoveRefusal('message.invalid', 'thread', 'Give a reason the buyer may hear')
     }
+    const current = reason === 'offer.superseded' ? await replacing(order) : null
     const move: NegotiationMove = {
       ...quiet,
       thread: place.thread,
@@ -394,9 +424,32 @@ export function threadMoves(deps: ThreadMoveDeps) {
       reason,
       retryAt: side === 'supplier' ? (decline?.retryAt ?? 0n) : 0n,
       available: side === 'supplier' ? (decline?.available ?? 0) : 0,
+      currentOffer: current ? offerVersionId(current) : ZERO,
     }
     holdToThread(order, move, now)
-    return send(order, side, move, null)
+    const declined = await send(order, side, move, null, current)
+    await deps.freePlace(order.orderId)
+    return declined
+  }
+
+  /**
+   * The version this business publishes now for the thread's item, which a decline for a replaced
+   * offer names, or the refusal that says there is none.
+   */
+  async function replacing(order: ThreadOrder): Promise<ServiceOfferVersion> {
+    const base = order.thread.base
+    const baseId = offerVersionId(base)
+    const current = (await deps.published()).find(
+      (v) => v.item.name === base.item.name && offerVersionId(v) !== baseId,
+    )
+    if (!current) {
+      throw new ThreadMoveRefusal(
+        'message.invalid',
+        'thread',
+        "This business publishes no version that replaced the thread's offer, so it can't decline it as offer.superseded",
+      )
+    }
+    return current
   }
 
   return { counterOffer, acceptProposal, declineThread }

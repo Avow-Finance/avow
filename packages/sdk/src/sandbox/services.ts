@@ -814,6 +814,11 @@ export async function sandboxServices(o: MailboxOptions = {}): Promise<SandboxSe
   const change = (orderId: string, to: (q: Quoted) => Quoted) =>
     keep((k) => ({ quoted: k.quoted.map((q) => (q.orderId === orderId ? to(q) : q)) }))
 
+  /** A declined order is never accepted, so it holds no place against the day's capacity. */
+  const freePlace = async (orderId: string) => {
+    await keep((k) => ({ quoted: k.quoted.filter((q) => q.orderId !== orderId) }))
+  }
+
   async function decline(orderId: string, d: OrderDeclineRequest): Promise<ServiceOrder> {
     const { asSupplier } = context.needSupplier()
     const declined = await carried(
@@ -824,8 +829,7 @@ export async function sandboxServices(o: MailboxOptions = {}): Promise<SandboxSe
         read: orderReader,
       }),
     )
-    // A declined order is never accepted, so it holds no place against the day's capacity.
-    await keep((k) => ({ quoted: k.quoted.filter((q) => q.orderId !== orderId) }))
+    await freePlace(orderId)
     return declined
   }
 
@@ -1038,6 +1042,7 @@ export async function sandboxServices(o: MailboxOptions = {}): Promise<SandboxSe
       const facts = saleFacts(terms)
       if (!facts) throw new Error("The thread's terms aren't a service's.")
       let full: bigint | null = null
+      let before: Quoted | null = null
       await keep(async (k) => {
         await holdToMandate(
           store,
@@ -1066,12 +1071,25 @@ export async function sandboxServices(o: MailboxOptions = {}): Promise<SandboxSe
           full = held.full
           return {}
         }
+        before = k.quoted.find((q) => q.orderId === sale.orderId) ?? null
         return { quoted: held.quoted }
       })
-      return full
+      // Both are set inside the change, which the compiler can't follow.
+      const taken = full as bigint | null
+      const prior = before as Quoted | null
+      if (taken !== null) return { full: taken }
+      // A move that never reached Avow puts back the place the order held before it, or none.
+      const undo = () =>
+        keep((k) => ({
+          quoted: prior
+            ? k.quoted.map((q) => (q.orderId === sale.orderId ? prior : q))
+            : k.quoted.filter((q) => q.orderId !== sale.orderId),
+        }))
+      return { undo }
     },
     signedTerms: (orderId, hash) =>
       change(orderId, (q) => ({ ...q, hashes: [...q.hashes, hash.toLowerCase() as Hex] })),
+    freePlace,
     now: systemClock,
   })
 
