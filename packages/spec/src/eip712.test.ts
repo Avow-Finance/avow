@@ -86,6 +86,7 @@ const revocation: SellerKeyRevocation = {
 const slice: Slice = {
   ...demoSlice(mandate, id('mandate'), newKey().address),
   priceCapPerCommitment: 250_000_000n,
+  pricePeriodLimit: { amount: 1_000_000_000n, period: 86_400n },
   replaces: id('earlier slice'),
 }
 const sliceRevocation: SliceRevocation = {
