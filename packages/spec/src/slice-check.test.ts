@@ -93,6 +93,10 @@ async function input(
     token: TOKEN,
     openReserves: open,
     approvedWithin: slices.map(() => 0n),
+    committedInPeriod: {
+      mandate: m.pricePeriodLimit ? 0n : 'not_counted',
+      slices: slices.map((s) => (s.pricePeriodLimit ? 0n : 'not_counted')),
+    },
     revoked: false,
     now: NOW,
     profile: TESTNET_DEMO_PROFILE,
@@ -171,6 +175,58 @@ describe('checkSlicedMandate', () => {
     expect(checkSlicedMandate(await input([slice], undefined, pricedMandate))).toMatchObject({
       reason: 'mandate.over_price_limit',
       level: 0,
+    })
+  })
+
+  describe('a limit over a period', () => {
+    // The demo request is priced at $12. The mandate allows $100 in any 30 days, and the worker's
+    // slice $20 in any 30 days, counted under the slice alone.
+    const DAY = 86_400n
+    const monthly = { ...mandate, pricePeriodLimit: { amount: dollars(100), period: 30n * DAY } }
+    const sliced = {
+      ...demoSlice(monthly, mandateHash(monthly, DOMAIN), worker.address),
+      pricePeriodLimit: { amount: dollars(20), period: 30n * DAY },
+    }
+    const counted = async (mandateCount: bigint, sliceCount: bigint) => ({
+      ...(await input([sliced], undefined, monthly)),
+      committedInPeriod: { mandate: mandateCount, slices: [sliceCount] },
+    })
+
+    it("refuses at the slice what would pass the slice's own limit, counted under the slice", async () => {
+      expect(checkSlicedMandate(await counted(0n, dollars(8))).result).toBe('approved')
+      expect(checkSlicedMandate(await counted(0n, dollars(9)))).toEqual({
+        result: 'denied',
+        reason: 'mandate.over_price_period_limit',
+        level: 1,
+      })
+    })
+
+    it("refuses at the mandate what would pass the agent's limit, whatever the slice counted", async () => {
+      // Other workers and the agent itself took the mandate's window close to its limit.
+      expect(checkSlicedMandate(await counted(dollars(89), 0n))).toEqual({
+        result: 'denied',
+        reason: 'mandate.over_price_period_limit',
+        level: 0,
+      })
+    })
+
+    it('never reads the mandate limit for a slice, nor the slice count for the mandate', async () => {
+      // A slice with the mandate's limit and the agent's count would refuse here. Counted under the
+      // slice, the worker has room.
+      const same = { ...sliced, pricePeriodLimit: monthly.pricePeriodLimit }
+      const read = {
+        ...(await input([same], undefined, monthly)),
+        committedInPeriod: { mandate: dollars(80), slices: [0n] },
+      }
+      expect(checkSlicedMandate(read).result).toBe('approved')
+    })
+
+    it('refuses to run without a count for a slice that has the limit', async () => {
+      const read = {
+        ...(await counted(0n, 0n)),
+        committedInPeriod: { mandate: 0n, slices: ['not_counted' as const] },
+      }
+      expect(() => checkSlicedMandate(read)).toThrow(RangeError)
     })
   })
 

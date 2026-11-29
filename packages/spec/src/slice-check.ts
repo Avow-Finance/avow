@@ -1,12 +1,18 @@
 import { isAddressEqual } from 'viem'
 import { isChainedTerms } from './dependencies.js'
-import { checkMandate, type MandateCheck, type MandateCheckInput } from './mandate.js'
+import {
+  type CommittedInPeriod,
+  checkMandate,
+  type MandateCheck,
+  type MandateCheckInput,
+} from './mandate.js'
 import { toTokenUnits } from './rail.js'
 import { sliceAsMandate } from './slice.js'
 import type { SliceChain } from './slice-chain.js'
 import { enforceableTerms, plainTermsOf } from './terms.js'
 
-export interface SlicedCheckInput extends Omit<MandateCheckInput, 'mandate' | 'openReserves'> {
+export interface SlicedCheckInput
+  extends Omit<MandateCheckInput, 'mandate' | 'openReserves' | 'committedInPeriod'> {
   /** The worker's slices, checked back to the agent's mandate by `sliceChainProblem`. */
   chain: SliceChain
   /**
@@ -21,6 +27,14 @@ export interface SlicedCheckInput extends Omit<MandateCheckInput, 'mandate' | 'o
    * Avow already count the mandate's own limit, so it has no entry here.
    */
   approvedWithin: readonly bigint[]
+  /**
+   * The prices committed within each level's limit over a period, counted back from `now`: for the
+   * agent's mandate, every commitment of the agent's key, and for each slice, top first, every
+   * commitment made under that slice and every slice below it within the slice's own window.
+   * A level with no limit over a period reads `not_counted`. A slice with one has to be counted,
+   * since no other layer holds a worker to it.
+   */
+  committedInPeriod: { mandate: CommittedInPeriod; slices: readonly CommittedInPeriod[] }
 }
 
 /**
@@ -37,7 +51,8 @@ export type SlicedCheck = MandateCheck & { level: number }
  * what every slice holds together never passes its parent's caps, prices and payment limits.
  *
  * A slice's payment limit is totalled too, over what `approvedWithin` says was approved under it
- * within the limit's period, since no keychain holds a worker's key to it.
+ * within the limit's period, since no keychain holds a worker's key to it. A slice's limit over a
+ * period is checked against what `committedInPeriod` says was committed under it.
  *
  * It refuses with the first level that refuses, from the top. It sends the reserve to a person
  * when no level refuses and any level asks for one. A slice's limits are held only here, in the
@@ -45,24 +60,39 @@ export type SlicedCheck = MandateCheck & { level: number }
  * mandate a person signed.
  */
 export function checkSlicedMandate(input: SlicedCheckInput): SlicedCheck {
-  const { chain, openReserves, approvedWithin, ...rest } = input
+  const { chain, openReserves, approvedWithin, committedInPeriod, ...rest } = input
   if (
     openReserves.slices.length !== chain.levels.length ||
-    approvedWithin.length !== chain.levels.length
+    approvedWithin.length !== chain.levels.length ||
+    committedInPeriod.slices.length !== chain.levels.length
   ) {
-    throw new RangeError('Name what is open and approved under every level of the chain')
+    throw new RangeError('Name what is open, approved and committed under every level of the chain')
+  }
+  if (
+    chain.levels.some(
+      (l, i) =>
+        l.slice.pricePeriodLimit !== undefined && committedInPeriod.slices[i] === 'not_counted',
+    )
+  ) {
+    throw new RangeError('Count what was committed under every slice with a limit over a period')
   }
   const mandate = chain.mandates.current.proof.message
   const levels = [
-    { mandate, open: openReserves.mandate },
+    { mandate, open: openReserves.mandate, committed: committedInPeriod.mandate },
     ...chain.levels.map((l, i) => ({
       mandate: sliceAsMandate(mandate, l.slice),
       open: openReserves.slices[i] as bigint,
+      committed: committedInPeriod.slices[i] as CommittedInPeriod,
     })),
   ]
   let human: SlicedCheck | null = null
   for (const [level, l] of levels.entries()) {
-    const check = checkMandate({ ...rest, mandate: l.mandate, openReserves: l.open })
+    const check = checkMandate({
+      ...rest,
+      mandate: l.mandate,
+      openReserves: l.open,
+      committedInPeriod: l.committed,
+    })
     if (check.result === 'denied') return { ...check, level }
     if (level > 0) {
       // A worker's key is on no keychain, so a slice's payment limit is held only by this total.

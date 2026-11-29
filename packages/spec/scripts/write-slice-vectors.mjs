@@ -41,6 +41,7 @@ const narrowed = {
   ...first,
   capOpenReserves: 800_000_000n,
   priceCapPerCommitment: 400_000_000n,
+  pricePeriodLimit: { amount: 2_000_000_000n, period: 2_592_000n },
   nonce: 2n,
   replaces: sliceHash(first, domain),
 }
@@ -85,7 +86,10 @@ writeFileSync(
       domain,
       slices: [
         slice("a worker's first slice, handed out by the agent key", first),
-        slice('the same slice narrowed by its issuer, with a price limit', narrowed),
+        slice(
+          'the same slice narrowed by its issuer, with a price limit and a limit over a period',
+          narrowed,
+        ),
         slice('the same slice changed by the business account', byAccount),
         slice("a slice of the worker's slice, with text the encoding has to keep", below),
       ],

@@ -1197,6 +1197,10 @@ interface InterfacesMatchTables {
   >
   Slice: SameFields<keyof Slice | 'approvalAbove', FieldNames<typeof SLICE_TYPES.Slice>>
   SlicePaymentLimit: SameFields<keyof PaymentLimit, FieldNames<typeof SLICE_TYPES.PaymentLimit>>
+  SlicePricePeriodLimit: SameFields<
+    keyof PricePeriodLimit,
+    FieldNames<typeof SLICE_TYPES.PricePeriodLimit>
+  >
   SliceRevocation: SameFields<
     keyof SliceRevocation,
     FieldNames<typeof SLICE_REVOCATION_TYPES.SliceRevocation>
@@ -1251,6 +1255,7 @@ const _interfacesMatchTables: InterfacesMatchTables = {
   SellerKeyRevocation: true,
   Slice: true,
   SlicePaymentLimit: true,
+  SlicePricePeriodLimit: true,
   SliceRevocation: true,
   TermsAgreement: true,
   Approval: true,

@@ -37,10 +37,10 @@
         "expiry": "1800864000",
         "nonce": "1"
       },
-      "hash": "0x6adab8332dae79348df8d7971c4db8e8d47c73eda88f89557cf422e5b5c0dbae"
+      "hash": "0xc6f8d89b10319dc30405cfc11abbb9b0e4666444796ece6112deaf929095c838"
     },
     {
-      "name": "the same slice narrowed by its issuer, with a price limit",
+      "name": "the same slice narrowed by its issuer, with a price limit and a limit over a period",
       "message": {
         "sliceId": "0x72aac6138efefc1700ec7e0a413cacfb64fcc5fb0f0b45df8763aec635625754",
         "businessId": "biz_buyer",
@@ -71,9 +71,13 @@
         "expiry": "1800864000",
         "nonce": "2",
         "priceCapPerCommitment": "400000000",
-        "replaces": "0x6adab8332dae79348df8d7971c4db8e8d47c73eda88f89557cf422e5b5c0dbae"
+        "pricePeriodLimit": {
+          "amount": "2000000000",
+          "period": "2592000"
+        },
+        "replaces": "0xc6f8d89b10319dc30405cfc11abbb9b0e4666444796ece6112deaf929095c838"
       },
-      "hash": "0x8286a3e2d9831f5abb48d8f14c360755bdc7f1f84640ceed416d0b9f06ea5e42"
+      "hash": "0x84cb16743460fe13bacc0e3b5a6791c0a3d493f8dcc4f37452dc0eb637f7f5fa"
     },
     {
       "name": "the same slice changed by the business account",
@@ -106,9 +110,13 @@
         "expiry": "1800864000",
         "nonce": "3",
         "priceCapPerCommitment": "400000000",
-        "replaces": "0x8286a3e2d9831f5abb48d8f14c360755bdc7f1f84640ceed416d0b9f06ea5e42"
+        "pricePeriodLimit": {
+          "amount": "2000000000",
+          "period": "2592000"
+        },
+        "replaces": "0x84cb16743460fe13bacc0e3b5a6791c0a3d493f8dcc4f37452dc0eb637f7f5fa"
       },
-      "hash": "0x9d8326c984af820ab0260984af602d94ee4d970dc0193e57a82cb7c9329ab2be"
+      "hash": "0x4ee14ea0534cfabb3c900dbce635ac268626c11eb4a4ba5421179c6791ca8508"
     },
     {
       "name": "a slice of the worker's slice, with text the encoding has to keep",
@@ -141,7 +149,7 @@
         "expiry": "1800864000",
         "nonce": "1"
       },
-      "hash": "0x839b7c552a9d3f225473e06d622e8e9f516feea4e0a90acaf2963d5fe533f4e6"
+      "hash": "0x5f6b776e02231c2ef919e99d9142084e9e0d6fce4e1783264ccb5ba794060201"
     }
   ],
   "revocations": [

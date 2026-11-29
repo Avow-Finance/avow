@@ -2,6 +2,7 @@ import { type Address, type Hex, hashTypedData, isAddressEqual, zeroHash } from 
 import { z } from 'zod'
 import { type AvowDomain, domain, type Signed } from './eip712.js'
 import { address, bytes32, u64, u256 } from './json-fields.js'
+import { isPricePeriodLimit } from './mandate.js'
 import type { ReasonCode } from './reasons.js'
 import {
   type ApprovalRule,
@@ -12,9 +13,10 @@ import {
   type MandateAction,
   type MandateFields,
   type PaymentLimit,
+  type PricePeriodLimit,
 } from './types.js'
 import { MESSAGE_VERSIONS } from './version.js'
-import { type Parsed, parseSigned } from './wire.js'
+import { mandateJson, type Parsed, parseSigned } from './wire.js'
 
 /**
  * A slice is a narrower part of an agent's authority that the agent hands to an agent it starts,
@@ -64,6 +66,13 @@ export interface Slice {
    * Left out for no limit of its own, which only a slice of a mandate or slice with none may do.
    */
   priceCapPerCommitment?: bigint
+  /**
+   * The most the prices of what the worker and every worker below it commit may come to within
+   * any rolling window of `period` seconds, read as the mandate's limit over a period is, and
+   * counted under this slice alone. Left out for no limit of its own, which only a slice of a
+   * mandate or slice with none may do.
+   */
+  pricePeriodLimit?: PricePeriodLimit
   /** Business ids of the suppliers the worker may commit to, as a mandate names them. */
   suppliers: readonly string[]
   categories: readonly string[]
@@ -92,6 +101,7 @@ export type AuthorityLimits = Pick<
   | 'capPerCommitment'
   | 'capOpenReserves'
   | 'priceCapPerCommitment'
+  | 'pricePeriodLimit'
   | 'suppliers'
   | 'categories'
   | 'paymentLimits'
@@ -102,6 +112,10 @@ export type AuthorityLimits = Pick<
 export const SLICE_TYPES = {
   PaymentLimit: [
     { name: 'token', type: 'address' },
+    { name: 'amount', type: 'uint256' },
+    { name: 'period', type: 'uint64' },
+  ],
+  PricePeriodLimit: [
     { name: 'amount', type: 'uint256' },
     { name: 'period', type: 'uint64' },
   ],
@@ -120,6 +134,7 @@ export const SLICE_TYPES = {
     { name: 'capPerCommitment', type: 'uint256' },
     { name: 'capOpenReserves', type: 'uint256' },
     { name: 'priceCapPerCommitment', type: 'uint256' },
+    { name: 'pricePeriodLimit', type: 'PricePeriodLimit' },
     { name: 'suppliers', type: 'string[]' },
     { name: 'categories', type: 'string[]' },
     { name: 'paymentLimits', type: 'PaymentLimit[]' },
@@ -135,8 +150,9 @@ const RULE_CODES = { never: 0, above: 1, always: 2 } as const
 
 /**
  * A slice's EIP-712 typed data, under the business's lock. A slice with no price limit of its own
- * signs zero for it, and a first version signs the zero hash as the one it replaces. Neither zero
- * is a value a slice can hold, which `sliceProblem` checks.
+ * signs zero for it, one with no limit over a period signs zero for both its amount and its window,
+ * and a first version signs the zero hash as the one it replaces. No zero is a value a slice can
+ * hold, which `sliceProblem` checks.
  */
 export function sliceTypedData(s: Slice, d: AvowDomain) {
   return {
@@ -158,6 +174,9 @@ export function sliceTypedData(s: Slice, d: AvowDomain) {
       capPerCommitment: s.capPerCommitment,
       capOpenReserves: s.capOpenReserves,
       priceCapPerCommitment: s.priceCapPerCommitment ?? 0n,
+      pricePeriodLimit: s.pricePeriodLimit
+        ? { amount: s.pricePeriodLimit.amount, period: s.pricePeriodLimit.period }
+        : { amount: 0n, period: 0n },
       suppliers: [...s.suppliers],
       categories: [...s.categories],
       paymentLimits: s.paymentLimits.map((l) => ({
@@ -197,6 +216,15 @@ export function sliceProblem(s: Slice): ReasonCode | null {
   if (s.actions.length === 0) return bad
   if (s.capPerCommitment <= 0n || s.capPerCommitment > s.capOpenReserves) return bad
   if (s.priceCapPerCommitment !== undefined && s.priceCapPerCommitment <= 0n) return bad
+  if (s.pricePeriodLimit !== undefined) {
+    if (!isPricePeriodLimit(s.pricePeriodLimit)) return bad
+    if (
+      s.priceCapPerCommitment !== undefined &&
+      s.priceCapPerCommitment > s.pricePeriodLimit.amount
+    ) {
+      return bad
+    }
+  }
   if (s.paymentLimits.length === 0 || s.paymentLimits.some((l) => l.amount <= 0n)) return bad
   if (new Set(s.paymentLimits.map((l) => l.token.toLowerCase())).size !== s.paymentLimits.length) {
     return bad
@@ -220,7 +248,10 @@ const listNarrows = (child: readonly string[], parent: readonly string[]) =>
  * when they would. A slice is handed out and narrowed under this rule: every action, supplier and
  * category it names is its parent's, no cap, price limit or payment limit is larger, a price limit
  * stays when the parent has one, a payment limit keeps its token and period, its approval rule
- * leaves no more to the agent, and it ends no later.
+ * leaves no more to the agent, and it ends no later. A limit over a period stays when the parent
+ * has one, with an amount no larger and a window no shorter. A shorter window is the wider limit,
+ * since \$100 in any day allows more than \$100 in any 30 days, while a longer window with no
+ * larger amount holds the worker inside every window its parent counts.
  */
 export function sliceWidensProblem(
   child: AuthorityLimits,
@@ -236,6 +267,11 @@ export function sliceWidensProblem(
   if (parent.priceCapPerCommitment !== undefined) {
     if (child.priceCapPerCommitment === undefined) return widens
     if (child.priceCapPerCommitment > parent.priceCapPerCommitment) return widens
+  }
+  if (parent.pricePeriodLimit !== undefined) {
+    if (child.pricePeriodLimit === undefined) return widens
+    if (child.pricePeriodLimit.amount > parent.pricePeriodLimit.amount) return widens
+    if (child.pricePeriodLimit.period < parent.pricePeriodLimit.period) return widens
   }
   for (const limit of child.paymentLimits) {
     const theirs = parent.paymentLimits.find((p) => isAddressEqual(p.token, limit.token))
@@ -292,10 +328,16 @@ export function sliceReplacementProblem(
 /**
  * A slice read as a mandate with the slice's limits, for the mandate check to run on its level. It
  * keeps the agent's key, since the agent's key funds every reserve a worker makes, and the slice's
- * id stands as the mandate's.
+ * id stands as the mandate's. Its price limits are the slice's own, never the mandate's, so its
+ * limit over a period is checked against what was committed under the slice.
  */
 export function sliceAsMandate(mandate: Mandate, s: Slice): Mandate {
-  const { replaces: _replaces, priceCapPerCommitment: _price, ...fields } = mandate
+  const {
+    replaces: _replaces,
+    priceCapPerCommitment: _price,
+    pricePeriodLimit: _period,
+    ...fields
+  } = mandate
   return {
     ...fields,
     mandateId: s.sliceId,
@@ -306,6 +348,7 @@ export function sliceAsMandate(mandate: Mandate, s: Slice): Mandate {
     ...(s.priceCapPerCommitment === undefined
       ? {}
       : { priceCapPerCommitment: s.priceCapPerCommitment }),
+    ...(s.pricePeriodLimit === undefined ? {} : { pricePeriodLimit: s.pricePeriodLimit }),
     suppliers: s.suppliers,
     categories: s.categories,
     paymentLimits: s.paymentLimits,
@@ -337,6 +380,7 @@ export const sliceJson = z.strictObject({
   capPerCommitment: u256,
   capOpenReserves: u256,
   priceCapPerCommitment: u256.exactOptional(),
+  pricePeriodLimit: mandateJson.shape.pricePeriodLimit,
   suppliers: z.array(z.string().min(1)),
   categories: z.array(z.string().min(1)),
   paymentLimits: z.array(z.strictObject({ token: address, amount: u256, period: u64 })).min(1),

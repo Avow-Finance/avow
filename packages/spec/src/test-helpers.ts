@@ -98,6 +98,8 @@ export function demoSlice(mandate: Mandate, mandateHash: Hex, subKey: Address): 
     approvalRule: { kind: 'above', amount: dollars(550) },
     expiry: START + 10n * 86_400n,
     nonce: 1n,
+    // A slice keeps its mandate's limit over a period, since one without it would widen it.
+    ...(mandate.pricePeriodLimit ? { pricePeriodLimit: mandate.pricePeriodLimit } : {}),
   }
 }
 
