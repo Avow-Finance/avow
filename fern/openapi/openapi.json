@@ -12539,6 +12539,7 @@
                           "order.supplier_mismatch",
                           "order.limit_reached",
                           "order.unknown",
+                          "booking.supplier_required",
                           "order.already_open",
                           "order.out_of_step",
                           "order.terms_changed",
