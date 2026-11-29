@@ -130,8 +130,7 @@ export function readSearchArgs(args: readonly string[]): OfferSearchInput | { er
 const iso = (seconds: bigint) => new Date(Number(seconds) * 1000).toISOString()
 
 /** What a search says of a job it found, since the tools that order take services alone. */
-export const JOB_FOUND =
-  "It's a job, one unit, and check and order take services only so far, so neither can book it."
+export const JOB_FOUND = "A job found here can't be booked yet."
 
 /**
  * One offer as a line. The item's and the supplier's names are what the supplier wrote, so each
