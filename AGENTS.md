@@ -11,7 +11,7 @@ Avow lets a verified business give its AI agents the authority to make commitmen
 The model proposes, Avow checks, and the human signs. Every change keeps that order.
 
 - An agent asks for authority and commits within it. No tool or SDK call an agent can reach approves a request, widens a limit, or revokes another agent.
-- An agent may end a slice it handed out, with the MCP server's `end_slice` tool or the SDK's slice calls. That only narrows what the agent's own tree of workers holds, and an agent may revoke no other agent.
+- An agent, with the MCP server's `end_slice` tool or the SDK's slice calls, may end any slice in its own tree of workers, which only narrows what they hold, and may revoke no other agent.
 - The business's administrator approves in the console with a passkey. An approval grants ongoing authority under a mandate until a date, and it approves no single transaction. The one exception is a booking the mandate's approval rule hands to a person, which the administrator approves for that one reserve, inside every limit, and which widens none of them.
 - An approval link names a request. It grants nothing to whoever opens it, and the approval binds to the exact agent key and terms the administrator saw.
 - Three layers hold an agent to its limits. The mandate check refuses in the SDK and in Avow's API, the lock takes a reserve only with Avow's approval over the terms hash, and Tempo's keychain holds the agent's key to its daily limit and expiry. A revoked key can never be authorized again.
