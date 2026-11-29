@@ -114,17 +114,23 @@ export function unplainMarks(v: string): UnplainMark[] {
 export const codePointName = (c: number) => `U+${c.toString(16).toUpperCase().padStart(4, '0')}`
 
 /**
+ * Text as the pieces `markedUnplain` joins, one for each character, where each character
+ * `unplainMarks` finds is its code point in brackets. Shortening the text by whole pieces never
+ * cuts a marker in half.
+ */
+export function markedPieces(v: string): string[] {
+  const marked = new Set(unplainMarks(v).map((m) => m.at))
+  return (Array.from(v) as string[]).map((ch, i) =>
+    marked.has(i + 1) ? `[${codePointName(ch.codePointAt(0) as number)}]` : ch,
+  )
+}
+
+/**
  * Text with each character `unplainMarks` finds written as its code point in brackets, so a value
  * held from before a rule for plain text can neither hide nor reorder what follows it. Text that is
  * plain already comes back as it is.
  */
-export function markedUnplain(v: string): string {
-  const marked = new Set(unplainMarks(v).map((m) => m.at))
-  if (marked.size === 0) return v
-  return (Array.from(v) as string[])
-    .map((ch, i) => (marked.has(i + 1) ? `[${codePointName(ch.codePointAt(0) as number)}]` : ch))
-    .join('')
-}
+export const markedUnplain = (v: string): string => markedPieces(v).join('')
 
 /**
  * Text another party wrote, as a line shows it, between double quotes with each character

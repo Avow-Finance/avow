@@ -1,5 +1,5 @@
 import { SERVICE_NAME_MAX } from './service.js'
-import { isPlainText, markedUnplain } from './text.js'
+import { isPlainText, markedPieces } from './text.js'
 
 /**
  * The most characters a business's name has when it registers with Avow. It is the most an offer
@@ -34,16 +34,18 @@ const ELLIPSIS = '…'
  * business that registered before names were capped may hold a name that isn't plain text, and
  * each character that fails shows as its code point in brackets, the way a card quotes an agent's
  * label. A name still longer than `BUSINESS_NAME_MAX` is shortened to it, ending in an ellipsis, so
- * the supplier is still listed. It cuts between characters and never through one, and drops
- * spaces left before the ellipsis. A blank name comes back empty, which no result carries.
+ * the supplier is still listed. It cuts between characters and never through one or through a
+ * marker, so a marker that won't fit whole is left out, and it drops spaces left before the
+ * ellipsis. A blank name comes back empty, which no result carries.
  */
 export function shownBusinessName(name: string): string {
-  const marked = markedUnplain(name.trim())
+  const pieces = markedPieces(name.trim())
+  const marked = pieces.join('')
   if (marked.length <= BUSINESS_NAME_MAX) return marked
   let kept = ''
-  for (const ch of marked) {
-    if (kept.length + ch.length > BUSINESS_NAME_MAX - ELLIPSIS.length) break
-    kept += ch
+  for (const piece of pieces) {
+    if (kept.length + piece.length > BUSINESS_NAME_MAX - ELLIPSIS.length) break
+    kept += piece
   }
   return `${kept.trimEnd()}${ELLIPSIS}`
 }

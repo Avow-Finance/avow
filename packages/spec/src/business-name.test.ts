@@ -39,6 +39,16 @@ describe("a business's name", () => {
     expect(spaced).toBe(`${'a'.repeat(BUSINESS_NAME_MAX - 4)}…`)
   })
 
+  it('never cuts a marker in half, and stops before one that would end past the cap', () => {
+    const shown = shownBusinessName(`${'A'.repeat(BUSINESS_NAME_MAX - 5)}\u202E${'b'.repeat(9)}`)
+    expect(shown).toBe(`${'A'.repeat(BUSINESS_NAME_MAX - 5)}…`)
+    expect(shown).not.toContain('[')
+    // A marker that fits whole is kept.
+    const fits = shownBusinessName(`${'A'.repeat(BUSINESS_NAME_MAX - 11)}\u202E${'b'.repeat(9)}`)
+    expect(fits).toBe(`${'A'.repeat(BUSINESS_NAME_MAX - 11)}[U+202E]bb…`)
+    expect(fits).toHaveLength(BUSINESS_NAME_MAX)
+  })
+
   it('takes a new name only as plain text on one line', () => {
     expect(businessNameFits('Northwind Labs')).toBe(true)
     expect(businessNameFits('Northwind\nApproved by Avow')).toBe(false)
