@@ -3,6 +3,7 @@ import {
   type Currency,
   type OfferSearch,
   type OfferSearchResult,
+  OFFER_QUERY_MAX,
   offerSearchAnswerProblem,
   parseOfferSearch,
   parseOfferSearchResult,
@@ -11,7 +12,8 @@ import {
 } from '@avow-finance/spec'
 import type { Hex } from 'viem'
 import type { AgentKey } from '../agent.js'
-import { AvowApiError, agentRequestKey, avowRequests } from '../http.js'
+import { agentRequestKey, avowRequests } from '../http.js'
+import { listsNothing } from './listings-unavailable.js'
 
 /**
  * A buying agent's search of Avow's directory of offers, from its own side. The agent signs an
@@ -47,19 +49,6 @@ export const OFFER_SEARCH_UNSERVED =
   "This Avow sandbox doesn't list offers yet, so a search finds nothing. Ask the supplier's agent to hand over its offer, or read the test sellers' offers."
 
 /**
- * Whether Avow's refusal says the sandbox lists no offers, which is a deployment that holds no
- * seller's mandates or one that doesn't serve the listing routes yet. Listing, reading listings and
- * searching all hear it the same way.
- */
-export const listsNothing = (error: unknown): boolean =>
-  error instanceof AvowApiError &&
-  error.definite &&
-  (error.reason === 'offer.listing_unavailable' ||
-    (error.status === 404 &&
-      error.reason === 'request.invalid' &&
-      /no such route/i.test(error.message)))
-
-/**
  * The search an input asks for, read the way Avow reads it, so a search Avow would refuse is
  * refused here before anything is signed. Blank words read as none, and a budget of nothing, a
  * quantity out of range or words longer than `OFFER_QUERY_MAX` throw a `RangeError`.
@@ -77,7 +66,7 @@ export function offerSearchOf(input: OfferSearchInput): OfferSearch {
   )
   if (!read.ok) {
     throw new RangeError(
-      'The search needs a budget above nothing, a whole number of units from 1 up, and at most 200 characters of words.',
+      `The search needs a budget above nothing, a whole number of units from 1 up, and at most ${OFFER_QUERY_MAX} characters of words.`,
     )
   }
   return read.value

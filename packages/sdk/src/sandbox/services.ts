@@ -50,7 +50,7 @@ import {
   mailboxContext,
   systemClock,
 } from './mailbox-context.js'
-import { listsNothing } from './offer-search.js'
+import { listsNothing } from './listings-unavailable.js'
 import { readPublished, unreadableServices } from './published-offers.js'
 import {
   type AskedChange,

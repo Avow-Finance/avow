@@ -1,4 +1,4 @@
-import { dollars, SANDBOX_PATHS, SERVICE_CATEGORY } from '@avow-finance/spec'
+import { dollars, OFFER_QUERY_MAX, SANDBOX_PATHS, SERVICE_CATEGORY } from '@avow-finance/spec'
 import { describe, expect, it } from 'vitest'
 import { folderWithAgent, json, wire } from '../test/agent-folder.js'
 import { listedTranscript, searchAnswer, searchingAvow } from '../test/offer-search.js'
@@ -63,8 +63,8 @@ describe("a buyer's search of Avow's directory", () => {
       RangeError,
     )
     await expect(
-      agent.searchOffers({ budget: dollars(1), query: 'x'.repeat(201) }),
-    ).rejects.toThrow(RangeError)
+      agent.searchOffers({ budget: dollars(1), query: 'x'.repeat(OFFER_QUERY_MAX + 1) }),
+    ).rejects.toThrow(`at most ${OFFER_QUERY_MAX} characters of words`)
     expect(paths).not.toContain(SANDBOX_PATHS.offerSearch)
   })
 
