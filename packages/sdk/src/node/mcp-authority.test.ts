@@ -1,0 +1,75 @@
+import { mkdtempSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { type ApprovalRule, dollars } from '@avow-finance/spec'
+import { describe, expect, it, vi } from 'vitest'
+import { folderWithAgent, json, wire } from '../test/agent-folder.js'
+import { deployment, LOCK, supplier } from '../test/sandbox-business.js'
+import { fileStore, SANDBOX_DIR } from './platform.js'
+
+// The lock holds nothing under the agent's mandate, and its key can still move $1,000 today.
+vi.mock('../lock.js', async (original) => ({
+  ...(await original<typeof import('../lock.js')>()),
+  readOpenReserves: async () => 0n,
+}))
+vi.mock('../moderato.js', async (original) => ({
+  ...(await original<typeof import('../moderato.js')>()),
+  moderatoClient: () => ({
+    readContract: async (call: { functionName: string }) =>
+      call.functionName === 'getRemainingLimitWithPeriod' ? [1_000_000_000n, 0n] : LOCK,
+  }),
+}))
+
+const { mcpAgent } = await import('./mcp.js')
+
+async function agentWith(approvalRule?: ApprovalRule) {
+  const made = await folderWithAgent('sandbox-buyer', {
+    suppliers: [supplier.id],
+    categories: ['compute'],
+    ...(approvalRule ? { approvalRule } : {}),
+  })
+  const dir = mkdtempSync(join(tmpdir(), 'avow-mcp-authority-'))
+  const text = await made.store.read('agent')
+  if (text !== null) await fileStore(join(dir, SANDBOX_DIR)).write('agent', text)
+  const fetch = (async (input: string | URL | Request) =>
+    new URL(String(input)).pathname === '/config.json'
+      ? json(wire(deployment))
+      : json(
+          { error: { reason: 'request.invalid', message: 'No such route' } },
+          404,
+        )) as typeof globalThis.fetch
+  return mcpAgent(dir, { fetch })
+}
+
+describe('what authority says about asking before a booking', () => {
+  it('says nothing of it when the mandate asks no one', async () => {
+    const answer = await (await agentWith()).call('authority', {})
+    expect(answer.structured.askBefore).toEqual({
+      kind: 'never',
+      reserveAbove: null,
+      words: 'Never',
+    })
+    expect(answer.text).not.toMatch(/asks your administrator/)
+  })
+
+  it('names the reserve above which it asks, and says such a booking is refused for now', async () => {
+    const answer = await (await agentWith({ kind: 'above', amount: dollars(200) })).call(
+      'authority',
+      {},
+    )
+    expect(answer.structured.askBefore).toEqual({
+      kind: 'above',
+      reserveAbove: 200,
+      words: 'Reserve above $200',
+    })
+    expect(answer.text).toContain('with the rule "Reserve above $200"')
+    expect(answer.text).toMatch(/never lifts a limit/)
+    expect(answer.text).toMatch(/such a booking is refused/)
+    expect(answer.text).not.toMatch(/price|spending/i)
+  })
+
+  it('says every booking when it asks about each one', async () => {
+    const answer = await (await agentWith({ kind: 'always' })).call('authority', {})
+    expect(answer.structured.askBefore).toMatchObject({ kind: 'always', words: 'Every booking' })
+  })
+})

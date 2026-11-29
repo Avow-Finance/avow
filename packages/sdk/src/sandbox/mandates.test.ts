@@ -1,3 +1,6 @@
+import { mkdtempSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import {
   dollars,
   keychainSignatureCheck,
@@ -11,10 +14,11 @@ import type { Hex } from 'viem'
 import { generatePrivateKey } from 'viem/accounts'
 import { Account } from 'viem/tempo'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { fileStore, SANDBOX_DIR } from '../node/platform.js'
 import { accountSigner, signMandate } from '../sign.js'
 import { deployment, domain, LOCK, supplier, TOKEN } from '../test/sandbox-business.js'
 import { sandboxMandate } from './mandate.js'
-import { memoryStore, saveAgentItem } from './store.js'
+import { memoryStore, type SandboxSupplier, saveAgentItem } from './store.js'
 
 // What the lock holds under each mandate hash, the key's witness on the chain, and what Avow
 // serves as the agent's mandates.
@@ -49,6 +53,7 @@ vi.mock('../moderato.js', async (original) => ({
 }))
 
 const { sandboxAgent } = await import('./agent.js')
+const { mcpAgent } = await import('../node/mcp.js')
 
 const root = Account.fromSecp256k1(generatePrivateKey())
 const agentHex = generatePrivateKey()
@@ -85,9 +90,34 @@ const servedBy = async (by: typeof signer, ...mandates: Mandate[]) => {
   return JSON.parse(JSON.stringify(toWire({ current, earlier })))
 }
 
-async function started() {
+async function started(suppliers: SandboxSupplier[] = [supplier]) {
   const store = memoryStore()
-  await saveAgentItem(store, {
+  await saveAgentItem(store, await agentItem(suppliers))
+  // An API with no mandates route answers 404, as one from before replacements does, and a
+  // supplier counts as reached when anything asks it.
+  const fetch = (async (input: string | URL | Request) => {
+    if (!String(input).endsWith(SANDBOX_PATHS.agentMandates)) {
+      chain.supplierAsked++
+      return new Response('{}', { status: 500 })
+    }
+    return mandatesAnswer()
+  }) as typeof globalThis.fetch
+  return sandboxAgent({ store, deployment, session: null, fetch, log: () => {} })
+}
+
+/** What Avow answers for the agent's mandates, as the test sets them. */
+function mandatesAnswer(): Response {
+  if (chain.served === 'refused') {
+    return Response.json({ error: { code: 'request.invalid' } }, { status: 400 })
+  }
+  return chain.served
+    ? Response.json(chain.served)
+    : Response.json({ error: { code: 'request.invalid' } }, { status: 404 })
+}
+
+/** The agent's folder item, enrolled under the first mandate, reaching the suppliers given. */
+async function agentItem(suppliers: SandboxSupplier[]) {
+  return {
     agentKey: agentHex,
     business: {
       chainId: deployment.chainId,
@@ -100,24 +130,9 @@ async function started() {
     },
     mandate: await signMandate(first, domain, signer),
     mandateHash: firstHash,
-    keyAuthorizedIn: `0x${'ab'.repeat(32)}`,
-    suppliers: [supplier],
-  })
-  // An API with no mandates route answers 404, as one from before replacements does, and a
-  // supplier counts as reached when anything asks it.
-  const fetch = (async (input: string | URL | Request) => {
-    if (!String(input).endsWith(SANDBOX_PATHS.agentMandates)) {
-      chain.supplierAsked++
-      return new Response('{}', { status: 500 })
-    }
-    if (chain.served === 'refused') {
-      return Response.json({ error: { code: 'request.invalid' } }, { status: 400 })
-    }
-    return chain.served
-      ? Response.json(chain.served)
-      : Response.json({ error: { code: 'request.invalid' } }, { status: 404 })
-  }) as typeof globalThis.fetch
-  return sandboxAgent({ store, deployment, session: null, fetch, log: () => {} })
+    keyAuthorizedIn: `0x${'ab'.repeat(32)}` as Hex,
+    suppliers,
+  }
 }
 
 const booking = (reserve: number) => ({
@@ -227,5 +242,52 @@ describe('an agent whose administrator replaced its mandate', () => {
       layer: 'avow',
     })
     expect(chain.supplierAsked).toBe(0)
+  })
+})
+
+describe('the suppliers an agent can book after its mandate is replaced', () => {
+  const other: SandboxSupplier = { id: 'other-gpu', url: 'https://other.example' }
+  /** The administrator's replacement, which names a second supplier beside the first. */
+  const widened: Mandate = {
+    ...first,
+    suppliers: [supplier.id, other.id],
+    nonce: first.nonce + 1n,
+    replaces: firstHash,
+  }
+
+  it('lists a supplier the replacement names once the agent has read it', async () => {
+    chain.served = await served(first)
+    const a = await started([supplier, other])
+    expect((await a.bookable()).map((s) => s.id)).toEqual([supplier.id])
+    chain.served = await served(widened, first)
+    // The agent reads its mandates again at most every half minute.
+    vi.spyOn(Date, 'now').mockReturnValue(Date.now() + 31_000)
+    expect((await a.bookable()).map((s) => s.id)).toEqual([supplier.id, other.id])
+  })
+
+  it('asks which supplier, over MCP, once the replacement names a second', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'avow-mandates-mcp-'))
+    await saveAgentItem(fileStore(join(dir, SANDBOX_DIR)), await agentItem([supplier, other]))
+    const fetch = (async (input: string | URL | Request) => {
+      const path = new URL(String(input)).pathname
+      if (path === '/config.json')
+        return Response.json(JSON.parse(JSON.stringify(toWire(deployment))))
+      if (path === SANDBOX_PATHS.agentMandates) return mandatesAnswer()
+      return Response.json({ error: { code: 'request.invalid' } }, { status: 404 })
+    }) as typeof globalThis.fetch
+    const server = mcpAgent(dir, { fetch })
+    chain.served = await served(first)
+    const one = await server.call('check', { reserve: 100 })
+    expect(one.structured).toMatchObject({ status: 'would_pass', supplier: supplier.id })
+    chain.served = await served(widened, first)
+    const two = await server.call('check', { reserve: 100 })
+    expect(two.structured).toMatchObject({
+      status: 'needs_supplier',
+      code: 'booking.supplier_required',
+      suppliers: [
+        { id: supplier.id, name: null },
+        { id: other.id, name: null },
+      ],
+    })
   })
 })

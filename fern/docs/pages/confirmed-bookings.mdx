@@ -71,7 +71,7 @@ The agent's SDK holds two things. The terms it books carry out the request on th
 
 Nothing checks that a person confirmed. A tap on the card reaches the MCP server as a tool call the model can make too, so it signs nothing, and `confirmationCheckedBy` is null. Every card says "Your agent asks before booking. This is not a signature and Avow does not check it."
 
-A mandate whose approval rule hands a reserve to a person refuses that booking, since nothing lets a person approve one booking yet. The card says so plainly and offers no Confirm for it.
+A mandate can ask the administrator before a booking. The administrator sets it on the card that approves the agent, as "Never", "Reserve above \$X" or "Every booking", and `authority` says which. The amount is the reserve a booking takes, never its price. The rule hands a booking to a person only once every limit in the mandate has passed, so it widens nothing, and anything outside the authority still needs a new mandate. Nothing lets a person approve one booking yet, so a booking the rule hands over is refused. The card says so plainly and offers no Confirm for it.
 
 ## Services and jobs
 

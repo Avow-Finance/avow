@@ -446,6 +446,170 @@ describe("the MCP server's tools for services", () => {
     expect(sent).toEqual([])
   })
 
+  it('carry on an order still open after a restart, from the order kept in the folder', async () => {
+    const sellerSide = mcpAgent(await folder(SELLER, true), { fetch: avow(() => null).fetch })
+    const { structured } = await sellerSide.call('publish_offer', asked)
+    const sent: Record<string, unknown>[] = []
+    const { fetch } = avow((path, body) => {
+      if (path === SANDBOX_PATHS.serviceOrders) {
+        if (!sent.some((s) => s.orderId === body.orderId)) sent.push(body)
+        return json(held(body, 'requested'))
+      }
+      const order = sent.find((o) => path === SANDBOX_PATHS.serviceOrder(String(o.orderId)))
+      return order ? json(held(order, 'requested')) : null
+    })
+    const dir = await folder(BUYER)
+    const first = await mcpAgent(dir, { fetch, pollEvery: 20, orderWait: 50 }).call('order', {
+      offer: structured.offer,
+      quantity: 2,
+    })
+    expect(sent).toHaveLength(1)
+    // A new server on the same folder, as after a restart, knows nothing in memory of the order.
+    const restarted = mcpAgent(dir, { fetch, pollEvery: 20, orderWait: 50 })
+    const again = await restarted.call('order', { offer: structured.offer, quantity: 2 })
+    expect(sent).toHaveLength(1)
+    expect(again.structured.order).toBe(first.structured.order)
+    expect(again.text).toMatch(/You had sent this order already/)
+  })
+
+  it("refuse a card's Confirm that reaches the send while a plain order of the same offer is on its way", async () => {
+    const sellerSide = mcpAgent(await folder(SELLER, true), { fetch: avow(() => null).fetch })
+    const { structured } = await sellerSide.call('publish_offer', asked)
+    const account = '0x00000000000000000000000000000000000000c3'
+    const sent: Record<string, unknown>[] = []
+    let cardIn: () => void = () => {}
+    const cardAtSend = new Promise<void>((done) => {
+      cardIn = done
+    })
+    const { fetch } = avow((path, body) => {
+      if (path === SANDBOX_PATHS.supplier(SELLER)) {
+        return json({ businessId: SELLER, account, payee: account, signingKey: account })
+      }
+      if (path === SANDBOX_PATHS.serviceOrders) {
+        if (!sent.some((s) => s.orderId === body.orderId)) sent.push(body)
+        return json(held(body, 'requested'))
+      }
+      const order = sent.find((o) => path === SANDBOX_PATHS.serviceOrder(String(o.orderId)))
+      return order ? json(held(order, 'requested')) : null
+    })
+    // Avow answers the plain order's send only once the card has reached the send itself.
+    const heldBack = (async (input: string | URL | Request, init?: RequestInit) => {
+      if (new URL(String(input)).pathname === SANDBOX_PATHS.serviceOrders) await cardAtSend
+      return fetch(input, init)
+    }) as typeof globalThis.fetch
+    // The card is built half a minute back, so its order's moment differs from a plain one's.
+    const now = BigInt(Math.floor(Date.now() / 1000)) - 30n
+    const buyer = mcpAgent(await folder(BUYER), {
+      fetch: heldBack,
+      pollEvery: 20,
+      orderWait: 50,
+      now: () => now,
+      onSend: (e) => {
+        if (e.from === 'card' && e.at === 'waiting') cardIn()
+      },
+    })
+    const card = await buyer.call('order', { offer: structured.offer, quantity: 2, maxTotal: 100 })
+    const plain = buyer.call('order', { offer: structured.offer, quantity: 2 })
+    const confirmed = await buyer.call('confirm_booking', { pending: card.structured.pending })
+    expect(confirmed.structured).toMatchObject({
+      status: 'refused',
+      code: 'order.already_open',
+      cardStands: true,
+    })
+    expect((await plain).structured.order).toBe(sent[0]?.orderId)
+    expect(sent).toHaveLength(1)
+  })
+
+  it("carry a plain order on with a card's order still on its way, built at the card's moment", async () => {
+    const sellerSide = mcpAgent(await folder(SELLER, true), { fetch: avow(() => null).fetch })
+    const { structured } = await sellerSide.call('publish_offer', asked)
+    const account = '0x00000000000000000000000000000000000000c3'
+    const sent: Record<string, unknown>[] = []
+    let plainIn: () => void = () => {}
+    const plainJoined = new Promise<void>((done) => {
+      plainIn = done
+    })
+    const { fetch } = avow((path, body) => {
+      if (path === SANDBOX_PATHS.supplier(SELLER)) {
+        return json({ businessId: SELLER, account, payee: account, signingKey: account })
+      }
+      if (path === SANDBOX_PATHS.serviceOrders) {
+        if (!sent.some((s) => s.orderId === body.orderId)) sent.push(body)
+        return json(held(body, 'requested'))
+      }
+      const order = sent.find((o) => path === SANDBOX_PATHS.serviceOrder(String(o.orderId)))
+      return order ? json(held(order, 'requested')) : null
+    })
+    let cardOut: () => void = () => {}
+    const cardSending = new Promise<void>((done) => {
+      cardOut = done
+    })
+    // Avow answers the card's send only once a plain order has reached the send and joined it.
+    const heldBack = (async (input: string | URL | Request, init?: RequestInit) => {
+      if (new URL(String(input)).pathname === SANDBOX_PATHS.serviceOrders) {
+        cardOut()
+        await plainJoined
+      }
+      return fetch(input, init)
+    }) as typeof globalThis.fetch
+    const now = BigInt(Math.floor(Date.now() / 1000)) - 30n
+    const buyer = mcpAgent(await folder(BUYER), {
+      fetch: heldBack,
+      pollEvery: 20,
+      orderWait: 50,
+      now: () => now,
+      onSend: (e) => {
+        if (e.from === 'order' && e.at === 'joined') plainIn()
+      },
+    })
+    const card = await buyer.call('order', { offer: structured.offer, quantity: 2, maxTotal: 100 })
+    const confirmed = buyer.call('confirm_booking', { pending: card.structured.pending })
+    // The plain order goes once the card's send is on its way.
+    await cardSending
+    const plain = await buyer.call('order', { offer: structured.offer, quantity: 2 })
+    await confirmed
+    expect(sent).toHaveLength(1)
+    expect(sent[0]?.builtAt).toBe(String(now))
+    expect(plain.structured.order).toBe(sent[0]?.orderId)
+    expect(plain.text).toMatch(/You had sent this order already/)
+  })
+
+  it('refuse a card whose offer and quantity already have an open order, and keep the card', async () => {
+    const sellerSide = mcpAgent(await folder(SELLER, true), { fetch: avow(() => null).fetch })
+    const { structured } = await sellerSide.call('publish_offer', asked)
+    const account = '0x00000000000000000000000000000000000000c3'
+    const sent: Record<string, unknown>[] = []
+    const { fetch } = avow((path, body) => {
+      if (path === SANDBOX_PATHS.supplier(SELLER)) {
+        return json({ businessId: SELLER, account, payee: account, signingKey: account })
+      }
+      if (path === SANDBOX_PATHS.serviceOrders) {
+        if (!sent.some((s) => s.orderId === body.orderId)) sent.push(body)
+        return json(held(body, 'requested'))
+      }
+      const order = sent.find((o) => path === SANDBOX_PATHS.serviceOrder(String(o.orderId)))
+      return order ? json(held(order, 'requested')) : null
+    })
+    const now = BigInt(Math.floor(Date.now() / 1000)) - 30n
+    const buyer = mcpAgent(await folder(BUYER), {
+      fetch,
+      pollEvery: 20,
+      orderWait: 50,
+      now: () => now,
+    })
+    const card = await buyer.call('order', { offer: structured.offer, quantity: 2, maxTotal: 100 })
+    // A plain order for the same offer and quantity goes out and stays open.
+    await buyer.call('order', { offer: structured.offer, quantity: 2 })
+    expect(sent).toHaveLength(1)
+    const confirmed = await buyer.call('confirm_booking', { pending: card.structured.pending })
+    expect(confirmed.structured).toMatchObject({
+      status: 'refused',
+      code: 'order.already_open',
+      cardStands: true,
+    })
+    expect(sent).toHaveLength(1)
+  })
+
   it('show a supplier its inbox, and quote only an order for an offer it published', async () => {
     const posted: { path: string; body: Record<string, unknown> }[] = []
     let inbox: unknown[] = []
