@@ -26,7 +26,7 @@ import {
 } from './test-helpers.js'
 import type { Mandate } from './types.js'
 import { MANDATE_PERIOD_VERSION } from './version.js'
-import { toWire } from './wire.js'
+import { mandateJson, toWire } from './wire.js'
 
 const DAY = 86_400n
 const agent = newKey()
@@ -173,6 +173,20 @@ describe('a mandate with a limit over a period', () => {
     expect(validateMandate({ ...both, priceCapPerCommitment: dollars(101) })).toBe(
       'mandate.invalid',
     )
+  })
+
+  it('refuses nothing to spend, no window or a window over a year where a signed mandate is read', () => {
+    const limit = (amount: bigint, period: bigint) =>
+      toWire({ ...monthly, pricePeriodLimit: { amount, period } })
+    expect(mandateJson.safeParse(limit(0n, DAY)).success).toBe(false)
+    expect(mandateJson.safeParse(limit(dollars(1), 0n)).success).toBe(false)
+    expect(mandateJson.safeParse(limit(dollars(1), MAX_PRICE_PERIOD + 1n)).success).toBe(false)
+    expect(mandateJson.safeParse(limit(dollars(1), MAX_PRICE_PERIOD)).success).toBe(true)
+    const zero = { ...monthly, pricePeriodLimit: { amount: 0n, period: DAY } }
+    expect(parseMandateProof(envelope(zero, SIGNED), expected)).toEqual({
+      ok: false,
+      reason: 'message.invalid',
+    })
   })
 
   it('carries the limit through AP2 and back', () => {

@@ -25,6 +25,14 @@ export const PRICE_LIMIT_ENFORCED_BY = ['sdk', 'avow'] as const
 export const MAX_PRICE_PERIOD = 366n * 86_400n
 
 /**
+ * Whether a limit over a period can stand: something to commit, and a window of at least a second
+ * and at most `MAX_PRICE_PERIOD`. The wire refuses any other where a mandate enters, and
+ * `validateMandate` refuses it in a mandate built in code.
+ */
+export const isPricePeriodLimit = (p: { amount: bigint; period: bigint }): boolean =>
+  p.amount > 0n && p.period > 0n && p.period <= MAX_PRICE_PERIOD
+
+/**
  * What the agent's key committed within its mandate's rolling window before this commitment, as
  * the sum of each commitment's price, or that the caller doesn't count it. Avow counts every
  * commitment it approved for the key, under every mandate the key held, by when it approved each,
@@ -72,9 +80,7 @@ export function validateMandate(m: Mandate): ReasonCode | null {
   }
   const period = m.pricePeriodLimit
   if (period !== undefined) {
-    if (period.amount <= 0n || period.period <= 0n || period.period > MAX_PRICE_PERIOD) {
-      return 'mandate.invalid'
-    }
+    if (!isPricePeriodLimit(period)) return 'mandate.invalid'
     if (m.priceCapPerCommitment !== undefined && m.priceCapPerCommitment > period.amount) {
       return 'mandate.invalid'
     }
