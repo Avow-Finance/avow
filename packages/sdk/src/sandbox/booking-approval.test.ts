@@ -5,6 +5,7 @@ import {
   computeOfferTerms,
   demoComputeOffers,
   digestOf,
+  keychainSignatureCheck,
   MESSAGE_VERSIONS,
   parseApprovalAsk,
   parseApprovalRequest,
@@ -15,23 +16,41 @@ import {
 } from '@avow-finance/spec'
 import type { Hex } from 'viem'
 import { generatePrivateKey, privateKeyToAccount } from 'viem/accounts'
-import { describe, expect, it, vi } from 'vitest'
+import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { accountSigner, signMandate } from '../sign.js'
 import { folderWithAgent, json, wire } from '../test/agent-folder.js'
 import { deployment, domain, LOCK, supplier } from '../test/sandbox-business.js'
+import { loadAgentItem } from './store.js'
 import { waitingBooking } from './waiting-bookings.js'
 
-// The lock holds nothing under the agent's mandate, and its key can still move $1,000 today.
+// What the lock holds under the agent's mandate, what its key can still move today, the mandate
+// its key carries on the chain, and the mandates Avow serves, which a test changes.
+const chain = vi.hoisted(() => ({
+  open: 0n,
+  leftToday: 1_000_000_000n,
+  witness: null as `0x${string}` | null,
+  served: null as unknown,
+}))
 vi.mock('../lock.js', async (original) => ({
   ...(await original<typeof import('../lock.js')>()),
-  readOpenReserves: async () => 0n,
+  readOpenReserves: async () => chain.open,
 }))
 vi.mock('../moderato.js', async (original) => ({
   ...(await original<typeof import('../moderato.js')>()),
   moderatoClient: () => ({
     chain: { id: 42431 },
     readContract: async (call: { functionName: string }) =>
-      call.functionName === 'getRemainingLimitWithPeriod' ? [1_000_000_000n, 0n] : LOCK,
+      call.functionName === 'getRemainingLimitWithPeriod' ? [chain.leftToday, 0n] : LOCK,
   }),
+}))
+// The account's signature as the chain checks it, with no admin keys, so only the root key signs.
+vi.mock('@avow-finance/spec', async (original) => ({
+  ...(await original<typeof import('@avow-finance/spec')>()),
+  tempoKeychainCheck: () => keychainSignatureCheck(() => false),
+}))
+vi.mock('@avow-finance/verifier', async (original) => ({
+  ...(await original<typeof import('@avow-finance/verifier')>()),
+  readAgentKey: async () => ({ active: true, expiry: null, witness: chain.witness }),
 }))
 
 const { sandboxAgent, AwaitingAdministrator } = await import('./agent.js')
@@ -72,6 +91,11 @@ function world() {
       typeof raw === 'string' ? raw : raw ? new TextDecoder().decode(raw as Uint8Array) : ''
     const body = text ? JSON.parse(text) : null
     if (url.pathname === '/config.json') return json(wire(deployment))
+    if (url.pathname === SANDBOX_PATHS.agentMandates) {
+      return chain.served
+        ? json(chain.served)
+        : json({ error: { reason: 'request.invalid', message: 'No such route' } }, 404)
+    }
     if (url.origin === supplier.url && url.pathname === SUPPLIER_ADAPTER_PATHS.profile) {
       return json(
         toWire({
@@ -135,13 +159,22 @@ function world() {
 }
 
 async function agentAsking(fetch: typeof globalThis.fetch) {
-  const { store } = await folderWithAgent('sandbox-buyer', {
+  const { store, root } = await folderWithAgent('sandbox-buyer', {
     suppliers: [supplier.id],
     categories: ['compute'],
     approvalRule: { kind: 'always' },
   })
-  return { store, agent: await sandboxAgent({ store, fetch }) }
+  const item = await loadAgentItem(store)
+  if (!item) throw new Error('no agent')
+  chain.witness = item.mandateHash
+  chain.served = null
+  return { store, root, item, agent: await sandboxAgent({ store, fetch }) }
 }
+
+beforeEach(() => {
+  chain.open = 0n
+  chain.leftToday = 1_000_000_000n
+})
 
 describe('a booking the mandate hands to the administrator', () => {
   it('asks them about that one booking, keeps it in the folder, and asks Avow to fund nothing', async () => {
@@ -167,8 +200,11 @@ describe('a booking the mandate hands to the administrator', () => {
     const kept = await waitingBooking(store, domain, REQUEST)
     expect(kept?.agreement.message.commitmentId).toBe(ask.value.terms.commitmentId)
     expect(kept?.agreement.message.termsHash).toBe(ask.value.terms.termsHash)
-    const text = (await store.read('bookings')) ?? ''
-    expect(text).not.toMatch(/privateKey|agentKey/i)
+    // Nothing in it is the agent's key, in any case.
+    const text = ((await store.read('bookings')) ?? '').toLowerCase()
+    const item = await loadAgentItem(store)
+    expect(item?.agentKey).toMatch(/^0x[0-9a-f]{64}$/)
+    expect(text).not.toContain(item?.agentKey.toLowerCase().slice(2))
   })
 
   it('funds nothing while the request waits, or for a request this folder holds no booking for', async () => {
@@ -198,5 +234,57 @@ describe('a booking the mandate hands to the administrator', () => {
     expect(await waitingBooking(store, domain, REQUEST)).toBe(null)
     await expect(agent.confirmBooking(REQUEST)).rejects.toThrow(/holds no booking/)
     expect(seen.reserves).toHaveLength(1)
+  })
+
+  /** Asks about a booking, has the administrator approve it, and answers what each test needs. */
+  async function approvedBooking() {
+    const w = world()
+    const asking = await agentAsking(w.fetch)
+    w.seen.mandate = asking.agent.mandateHash
+    await asking.agent.bookTerms({ supplier: supplier.id, terms }).catch(() => {})
+    w.approve()
+    return { ...w, ...asking }
+  }
+
+  it('refuses an approved booking once a mandate replaced the one it was asked under, and asks Avow nothing', async () => {
+    const { agent, item, root, seen } = await approvedBooking()
+    const first = item.mandate.message
+    const replacement = {
+      ...first,
+      capOpenReserves: first.capOpenReserves + 1n,
+      nonce: first.nonce + 1n,
+      replaces: item.mandateHash,
+    }
+    const signer = accountSigner(root.address, root)
+    const [current, earlier] = await Promise.all([
+      signMandate(replacement, domain, signer),
+      signMandate(first, domain, signer),
+    ])
+    chain.served = JSON.parse(JSON.stringify(toWire({ current, earlier: [earlier] })))
+    await expect(agent.confirmBooking(REQUEST)).rejects.toMatchObject({
+      name: 'BookingNotCovered',
+      state: 'approved',
+    })
+    expect(seen.reserves).toHaveLength(0)
+  })
+
+  it('refuses an approved booking the lock or the key can no longer take, before Avow is asked', async () => {
+    const shrank = await approvedBooking()
+    // The lock now holds enough that this reserve would pass what the mandate lets it hold.
+    chain.open = shrank.item.mandate.message.capOpenReserves - terms.backing.amount + 1n
+    await expect(shrank.agent.confirmBooking(REQUEST)).rejects.toMatchObject({
+      code: 'mandate.over_open_reserves_cap',
+    })
+    expect(shrank.seen.reserves).toHaveLength(0)
+
+    chain.open = 0n
+    const spent = await approvedBooking()
+    // The key has spent most of today's limit since the administrator approved.
+    chain.leftToday = terms.backing.amount - 1n
+    await expect(spent.agent.confirmBooking(REQUEST)).rejects.toMatchObject({
+      code: 'keychain.over_daily_limit',
+      layer: 'keychain',
+    })
+    expect(spent.seen.reserves).toHaveLength(0)
   })
 })

@@ -58,7 +58,9 @@ vi.mock('../sandbox/agent.js', async (original) => {
 })
 
 const { mcpAgent } = await import('./mcp.js')
-const { sandboxAgent, Refusal, AwaitingAdministrator } = await import('../sandbox/agent.js')
+const { sandboxAgent, Refusal, AwaitingAdministrator, BookingNotCovered } = await import(
+  '../sandbox/agent.js'
+)
 
 /** What a funded commitment answers with, as far as confirm_booking reads it. */
 const funded = {
@@ -599,6 +601,29 @@ describe('a booking the mandate asks the administrator about', () => {
       const bad = await agent.call('confirm_booking', { request: 'not-a-request' })
       expect(bad.isError).toBe(true)
       expect(confirmed).toEqual([REQUEST])
+    } finally {
+      fake.confirm = null
+    }
+  })
+
+  it("answers a request that doesn't cover the booking with where it stands, and books nothing", async () => {
+    const { fetch } = world()
+    fake.confirm = async () => {
+      throw new BookingNotCovered(
+        `Request ${REQUEST} is waiting, so nothing was booked.`,
+        'waiting',
+      )
+    }
+    try {
+      const agent = mcpAgent((await folder()).dir, { fetch })
+      const done = await agent.call('confirm_booking', { request: REQUEST })
+      expect(done.isError).toBe(false)
+      expect(done.structured).toMatchObject({
+        status: 'refused',
+        request: REQUEST,
+        state: 'waiting',
+      })
+      expect(done.text).toContain('request_status')
     } finally {
       fake.confirm = null
     }

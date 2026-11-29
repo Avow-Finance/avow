@@ -14,6 +14,7 @@ import {
 } from '@avow-finance/spec'
 import {
   AwaitingAdministrator,
+  BookingNotCovered,
   PREFLIGHT_UNCHECKED,
   Refusal,
   type SandboxAgent,
@@ -293,12 +294,26 @@ export function bookingTools(deps: {
       const terms = c.commitment.terms
       if (terms.template !== GPU_RESERVATION)
         throw new Error('A booking that waited was no GPU booking')
+      // The folder keeps no zone with the booking, so the start is said in UTC alone.
       const startAt = momentOf(terms.subject.windowStart, 'UTC')
       const booking = { terms, supplier: c.commitment.supplier.businessId }
       return await committed(c, booking, 'Booked as your administrator approved', startAt, {
         request: requestId,
       })
     } catch (error) {
+      if (error instanceof BookingNotCovered) {
+        return {
+          text: `${error.message} Call request_status with request ${requestId} to see where it stands, or book again for a new card.`,
+          structured: {
+            status: 'refused',
+            request: requestId,
+            state: error.state,
+            sentence: error.message,
+            screen: screen(),
+          },
+          isError: false,
+        }
+      }
       return refused(error, () => false, { request: requestId })
     }
   }
@@ -317,7 +332,7 @@ export function bookingTools(deps: {
     const passed = checks.filter((k) => k.passed).length
     return {
       text: [
-        `${lead}: ${resource.count} ${resource.gpu} with ${supplier} from ${startAt.local}, which is ${startAt.utc}, backed by ${usd(c.amount)} reserved in your business's lock.`,
+        `${lead}: ${resource.count} ${resource.gpu} with ${supplier} from ${startAt.local === `${startAt.utc} (UTC)` ? startAt.utc : `${startAt.local}, which is ${startAt.utc}`}, backed by ${usd(c.amount)} reserved in your business's lock.`,
         `On this machine the open verifier passed ${passed} of ${checks.length} checks. The supplier accepts on the lock before the window opens, and the commitments tool shows when it does.`,
         `Anyone can check the commitment at ${c.link}`,
       ].join(' '),

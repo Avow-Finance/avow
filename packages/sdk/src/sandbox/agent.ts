@@ -1,5 +1,6 @@
 import {
   type AgentSource,
+  type ApprovalRequest,
   type AvowDomain,
   approvalCaps,
   approvalDigest,
@@ -140,6 +141,20 @@ export class AwaitingAdministrator extends Error {
     )
     this.name = 'AwaitingAdministrator'
     this.asked = asked
+  }
+}
+
+/**
+ * A booking `confirmBooking` won't fund, since its request doesn't cover it now, with where the
+ * request stands, or null when this folder holds no booking for it. Nothing was sent to fund it.
+ */
+export class BookingNotCovered extends Error {
+  readonly state: ApprovalRequest['status']['state'] | null
+
+  constructor(message: string, state: ApprovalRequest['status']['state'] | null) {
+    super(message)
+    this.name = 'BookingNotCovered'
+    this.state = state
   }
 }
 
@@ -995,10 +1010,11 @@ function booker(m: {
       const { request } = await readOwnRequest(asking, requestId)
       const h = await current(true)
       if (!bookingRequestCovers(request, h.hash, systemClock())) {
-        throw new RangeError(
+        throw new BookingNotCovered(
           request.kind !== 'booking'
-            ? `Request ${requestId} doesn't ask about a booking.`
+            ? `Request ${requestId} doesn't ask about a booking, so nothing was booked.`
             : `Request ${requestId} is ${request.status.state} and doesn't cover funding the booking under the mandate your agent holds now, so nothing was booked.`,
+          request.status.state,
         )
       }
       const prepared = await waitingBooking(m.store, domain, requestId)
@@ -1012,8 +1028,9 @@ function booker(m: {
         prepared.agreement.message.termsHash.toLowerCase() !== t.termsHash.toLowerCase() ||
         prepared.supplier.businessId !== t.supplier
       ) {
-        throw new RangeError(
+        throw new BookingNotCovered(
           `This folder holds no booking for request ${requestId}, so nothing was booked.`,
+          request.status.state,
         )
       }
       const terms = prepared.terms as GpuReservationTerms
@@ -1131,8 +1148,10 @@ function booker(m: {
       const watched = {
         ...avow,
         approveReserve: async (request) => {
-          askedAvow.add(request.request.commitmentId.toLowerCase())
           const answer = await avow.approveReserve(request)
+          // Only an answer means Avow decided, so a request that never arrived leaves the booking
+          // waiting for another try.
+          askedAvow.add(request.request.commitmentId.toLowerCase())
           if (!answer.ok) avowRefused = answer.reason
           return answer
         },

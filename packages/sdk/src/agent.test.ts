@@ -9,9 +9,11 @@ import {
   gpuReservationTerms,
   type HumanApproval,
   JOB_CATEGORY,
+  type Mandate,
   MESSAGE_VERSIONS,
   PRODUCTION_PROFILE,
   parseTerms,
+  type ReasonCode,
   type Signed,
   TESTNET_DEMO_PROFILE,
   type Terms,
@@ -1020,12 +1022,17 @@ function personApproves(
  * A booking both sides signed for these terms, as `prepare` would leave it, signed by the
  * supplier's key and the agent's own whatever the mandate says.
  */
-async function signedFor(s: Awaited<ReturnType<typeof setup>>, terms: Terms) {
+async function signedFor(
+  s: Awaited<ReturnType<typeof setup>>,
+  terms: Terms,
+  o: { category?: string } = {},
+) {
   const salt = id('a salt')
+  const category = o.category ?? 'compute'
   const agreement: TermsAgreement = {
     commitmentId: id('a booking over the cap'),
     termsHash: termsHash(terms, salt),
-    category: 'compute',
+    category,
     buyerBusinessId: 'biz_buyer',
     supplierBusinessId: 'biz_supplier',
     mandateHash: s.mHash,
@@ -1035,7 +1042,7 @@ async function signedFor(s: Awaited<ReturnType<typeof setup>>, terms: Terms) {
   const digest = digestOf(termsAgreementTypedData(agreement, D))
   const prepared: PreparedBooking = {
     supplier: s.supplier,
-    category: 'compute',
+    category,
     terms,
     salt,
     agreement: {
@@ -1115,20 +1122,39 @@ describe('a booking the mandate hands to a person', () => {
     expect(s.calls).toEqual(['signAgreement'])
   })
 
-  it('never gets a booking past a limit, however exactly a person approved it', async () => {
+  // Every limit the mandate check reads before the approval rule, each broken by a booking the
+  // supplier and the agent signed and a person approved exactly. The SDK refuses each before
+  // anything reaches Avow, so an approval never gets a booking past one.
+  const terms = gpuReservationTerms(gpuBooking())
+  const overLimit: [ReasonCode, Partial<Mandate>, { category?: string; terms?: Terms }][] = [
+    ['mandate.supplier_not_allowed', { suppliers: ['biz_other'] }, {}],
+    ['mandate.category_not_allowed', {}, { category: 'storage' }],
+    [
+      'mandate.over_payment_limit',
+      { paymentLimits: [{ token: TOKEN.token, amount: dollars(400), period: 86_400n }] },
+      {},
+    ],
+    [
+      'mandate.over_commitment_cap',
+      {},
+      { terms: gpuReservationTerms(gpuBooking({ noShow: dollars(600) })) },
+    ],
+    ['mandate.ends_before_window', { expiry: START + 60n }, {}],
+    ['mandate.action_not_permitted', { actions: ['cancel'] }, {}],
+  ]
+  for (const [reason, mandate, booking] of overLimit) {
+    it(`refuses a booking with ${reason} however exactly a person approved it`, async () => {
+      const s = await setup({ mandate: { ...always.mandate, ...mandate } })
+      const p = await signedFor(s, booking.terms ?? terms, booking)
+      expect(await s.agent.commitPrepared(p, personApproves(s, p))).toEqual({ ok: false, reason })
+      expect(s.calls).toEqual([])
+      expect(s.sent).toEqual([])
+    })
+  }
+
+  it('refuses a booking prepared in time once the mandate has ended, approval or not', async () => {
     const s = await setup(always)
-    // The reserve is the larger charge, $600, over the cap of $500 for one commitment.
-    const over = await signedFor(s, gpuReservationTerms(gpuBooking({ noShow: dollars(600) })))
-    expect(await s.agent.commitPrepared(over, personApproves(s, over))).toEqual({
-      ok: false,
-      reason: 'mandate.over_commitment_cap',
-    })
-    // A booking within every limit when prepared, past the mandate's end when funded.
-    const ready = await s.agent.prepare({
-      supplier: s.connection,
-      terms: gpuReservationTerms(gpuBooking()),
-      category: 'compute',
-    })
+    const ready = await s.agent.prepare({ supplier: s.connection, terms, category: 'compute' })
     if (!ready.ok) throw new Error(ready.reason)
     const approval = personApproves(s, ready.prepared)
     s.clock.now = NOW + 86_400n
