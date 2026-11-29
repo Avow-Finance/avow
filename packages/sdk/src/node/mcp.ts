@@ -245,9 +245,12 @@ export function readGpuBooking(
 async function eligibleSuppliers(
   agent: SandboxAgent,
 ): Promise<{ id: string; name: string | null }[]> {
-  return (await agent.bookable())
-    .map((s) => ({ id: s.id, name: null }))
-    .sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0))
+  return (await bookableById(agent)).map((s) => ({ id: s.id, name: null }))
+}
+
+/** The suppliers the agent's newest mandate lets it book with, sorted by id, never by list order. */
+async function bookableById(agent: SandboxAgent) {
+  return [...(await agent.bookable())].sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0))
 }
 
 /**
@@ -1090,10 +1093,7 @@ export function mcpAgent(
     const left = await agent.left()
     const dailyLeft = await agent.dailyLeft()
     const now = dailyLeft === null ? left : Math.min(left, dailyLeft)
-    // Sorted by id, the order the answer that asks the agent to choose uses.
-    const suppliers = [...(await agent.bookable())].sort((a, b) =>
-      a.id < b.id ? -1 : a.id > b.id ? 1 : 0,
-    )
+    const suppliers = await bookableById(agent)
     return {
       text: [
         `Your agent can commit up to ${usd(now)} more right now.`,
