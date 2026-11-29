@@ -114,7 +114,8 @@ const BY: Record<ThreadMoveRefusal['by'], string> = {
   mandate:
     "Your own side's mandate refused it, so tell your person and don't try to work around it.",
   thread: 'The thread refused it.',
-  capacity: 'The offer has no place left today, so decline the thread with capacity.exhausted.',
+  capacity:
+    "The offer has no place left today, so don't counter or accept now. Tell your person, and answer once a place frees, or let the buyer's proposal lapse.",
 }
 
 /** A refusal before anything was signed, in words the model can pass on. */

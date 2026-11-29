@@ -205,7 +205,7 @@ export function threadMoves(deps: ThreadMoveDeps) {
       throw new ThreadMoveRefusal(
         'capacity.exhausted',
         'capacity',
-        `The offer's places for the day are taken until ${held.full}, so this agent can't agree to more now. Let the buyer's proposal lapse, or ask again after then`,
+        `The offer's places for the day are taken until ${held.full}, so this agent can't agree to more now`,
       )
     }
     return { standing, undo: held.undo }
