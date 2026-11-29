@@ -277,6 +277,13 @@ export const SANDBOX_PATHS = {
   approvalExecution: (id: string) =>
     `/v1/sandbox/approval-requests/${approvalRequestId(id)}/execution`,
   /**
+   * Where the console sends the business account's approval of one booking, as the signed
+   * `HumanApproval` that `bookingApprovalOf` builds for the request. It needs no other signature,
+   * since only the account's root key approves. A decline goes to `approvalDecision`.
+   */
+  approvalBookingApproval: (id: string) =>
+    `/v1/sandbox/approval-requests/${approvalRequestId(id)}/booking-approval`,
+  /**
    * Where a business sets which changes its agents may ask for, signed by its account's root key
    * under its lock, with an `ApprovalPolicy`. Avow answers with the policy it holds.
    */
