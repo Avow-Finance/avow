@@ -7,6 +7,7 @@ import {
   MAX_PRICE_PERIOD,
   type MandateCheckInput,
   periodLimitProblem,
+  periodStart,
   validateMandate,
 } from './mandate.js'
 import { parseMandateProof } from './mandate-proof.js'
@@ -207,6 +208,13 @@ describe('checkMandate with a limit over a period', () => {
   it('refuses for the price limit first, when both refuse', () => {
     const tight = { ...both, priceCapPerCommitment: dollars(1) }
     expect(checkMandate(input(tight, dollars(100))).reason).toBe('mandate.over_price_limit')
+  })
+})
+
+describe('periodStart', () => {
+  it('opens the window exactly one period before now', () => {
+    expect(periodStart(NOW, 30n * DAY)).toBe(NOW - 30n * DAY)
+    expect(periodStart(NOW, 36n * 3_600n)).toBe(NOW - 129_600n)
   })
 })
 

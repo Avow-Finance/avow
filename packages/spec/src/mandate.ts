@@ -114,6 +114,13 @@ export function priceLimitProblem(
 }
 
 /**
+ * The moment a rolling window of `period` seconds opens, counted back from `now`. A commitment
+ * counts toward the window when it was made after this moment, so one made exactly `period`
+ * seconds ago has left it. Avow and the SDK both count from here.
+ */
+export const periodStart = (now: bigint, period: bigint): bigint => now - period
+
+/**
  * Whether a commitment priced as these terms are would take what the agent's key committed within
  * the mandate's rolling window past its limit over a period, or null when it wouldn't, when the
  * mandate has no such limit, or when the caller doesn't count the window. `checkMandate` makes the

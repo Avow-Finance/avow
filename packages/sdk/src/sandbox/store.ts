@@ -3,6 +3,7 @@ import {
   type MandateProof,
   parseMandateProof,
   parseReference,
+  periodStart,
   toWire,
 } from '@avow-finance/spec'
 import { type Address, type Hex, isAddress } from 'viem'
@@ -217,7 +218,7 @@ export async function committedWithin(
   period: bigint,
   now: bigint,
 ): Promise<bigint> {
-  const since = now - period
+  const since = periodStart(now, period)
   return (await loadCommitments(store))
     .filter((c) => c.madeAt > since)
     .reduce((sum, c) => sum + (c.price ?? 0n), 0n)

@@ -665,7 +665,6 @@ export function parseSessionEventAnswer(json: unknown): Parsed<SessionEventAnswe
     : { ok: false, reason: 'message.invalid' }
 }
 
-/** An amount in micros as dollars, such as `$1,500` or `$12.50`. */
 /**
  * A rolling window in words, as a limit over a period names it after "any": "day", "7 days",
  * "12 hours", or whole seconds for a window that isn't whole hours.
@@ -680,6 +679,7 @@ export function formatPeriod(seconds: bigint): string {
   return `${seconds} seconds`
 }
 
+/** An amount in micros as dollars, such as `$1,500` or `$12.50`. */
 export function formatUsd(micros: bigint): string {
   const sign = micros < 0n ? '-' : ''
   const abs = micros < 0n ? -micros : micros
