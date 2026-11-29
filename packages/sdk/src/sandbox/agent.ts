@@ -389,6 +389,12 @@ export interface SandboxAgent {
    */
   quoteGpu(request: GpuBookingRequest, options?: { supplier?: string }): Promise<CheckedGpuQuotes>
   /**
+   * The suppliers the agent can book with now, as `bookableSuppliers` says, under the newest
+   * mandate it holds, which it reads again from Avow at most every half minute. A replacement
+   * mandate that names another supplier shows here once it's read.
+   */
+  bookable(): Promise<SandboxSupplier[]>
+  /**
    * Asks the business's administrator to raise one of the agent's limits, to `to` dollars, from
    * what its current mandate holds. It only asks: the administrator decides with their passkey on
    * the page the link opens, and the agent can use the new limit once the request is active.
@@ -923,6 +929,10 @@ function booker(m: {
 
     bookTerms(b): Promise<SandboxCommitment> {
       return bookOn(b.supplier, b.terms, b.terms.backing.amount, b.request)
+    },
+
+    async bookable(): Promise<SandboxSupplier[]> {
+      return bookableSuppliers({ suppliers: m.suppliers, mandate: (await current()).mandate })
     },
 
     async quoteGpu(request: GpuBookingRequest, options = {}): Promise<CheckedGpuQuotes> {

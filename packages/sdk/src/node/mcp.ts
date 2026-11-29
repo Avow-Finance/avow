@@ -40,7 +40,6 @@ import { setRequestClient } from '../http.js'
 import {
   agentRequest,
   agentTopUp,
-  bookableSuppliers,
   PREFLIGHT_UNCHECKED,
   Refusal,
   type SandboxAgent,
@@ -239,12 +238,14 @@ export function readGpuBooking(
 }
 
 /**
- * The suppliers an agent may book a GPU with, as `bookableSuppliers` says, sorted by id so that
+ * The suppliers an agent may book a GPU with now, as its `bookable` says, sorted by id so that
  * nothing reads their order as a preference. The sandbox keeps no supplier's name, so each name is
  * null until a directory gives one.
  */
-function eligibleSuppliers(agent: SandboxAgent): { id: string; name: string | null }[] {
-  return bookableSuppliers(agent)
+async function eligibleSuppliers(
+  agent: SandboxAgent,
+): Promise<{ id: string; name: string | null }[]> {
+  return (await agent.bookable())
     .map((s) => ({ id: s.id, name: null }))
     .sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0))
 }
@@ -1185,7 +1186,7 @@ export function mcpAgent(
       throw new RangeError('The check needs a reserve in dollars, or an offer to order from')
     }
     const agent = await open('check')
-    const eligible = eligibleSuppliers(agent)
+    const eligible = await eligibleSuppliers(agent)
     const { gpu, count, hours, supplier } = readGpuBooking(args, eligible)
     if (supplier === null) return supplierRequired(eligible)
     const answer = await agent.check({ supplier, resource: { gpu, count, hours }, reserve })
@@ -1241,7 +1242,7 @@ export function mcpAgent(
     const reserve = args.reserve
     if (typeof reserve !== 'number') throw new RangeError('The booking needs a reserve in dollars')
     const agent = await open('book')
-    const eligible = eligibleSuppliers(agent)
+    const eligible = await eligibleSuppliers(agent)
     const { gpu, count, hours, supplier } = readGpuBooking(args, eligible)
     if (supplier === null) return supplierRequired(eligible)
     try {
