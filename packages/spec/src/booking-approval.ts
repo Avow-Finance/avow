@@ -140,12 +140,8 @@ export function bookingApprovalOf(request: BookingApprovalSource, expiry: bigint
 /** The booking a `HumanApproval` has to name, as whoever holds the booking reads it. */
 export type ApprovedBooking = Omit<HumanApproval, 'nonce' | 'expiry'>
 
-/**
- * Whether a `HumanApproval` names exactly this booking: the mandate, the commitment, its terms
- * hash, the supplier, the payee and the reserve. Avow's reserve check and the agent's SDK both read
- * an approval with this, and neither takes one that names anything else.
- */
-export function humanApprovalFits(m: HumanApproval, b: ApprovedBooking): boolean {
+/** Whether a `HumanApproval` names exactly this booking, whenever it's read. */
+function namesBooking(m: HumanApproval, b: ApprovedBooking): boolean {
   return (
     m.mandateHash.toLowerCase() === b.mandateHash.toLowerCase() &&
     m.commitmentId.toLowerCase() === b.commitmentId.toLowerCase() &&
@@ -156,13 +152,60 @@ export function humanApprovalFits(m: HumanApproval, b: ApprovedBooking): boolean
   )
 }
 
-/** Whether a `HumanApproval` is exactly the one `bookingApprovalOf` builds for this request. */
-export function carriesBookingApproval(request: BookingApprovalSource, m: HumanApproval): boolean {
+/**
+ * Whether a `HumanApproval` approves exactly this booking at `now`: it names the mandate, the
+ * commitment, its terms hash, the supplier, the payee and the reserve, it hasn't expired, and it
+ * has no more than `BOOKING_APPROVAL_LASTS` left. Avow's reserve check and the agent's SDK both read
+ * an approval with this, so neither takes one that names anything else or lasts longer than an
+ * hour, whoever signed it.
+ */
+export function humanApprovalFits(m: HumanApproval, b: ApprovedBooking, now: bigint): boolean {
+  return namesBooking(m, b) && m.expiry > now && m.expiry <= now + BOOKING_APPROVAL_LASTS
+}
+
+/** Whether a `HumanApproval` is the one `bookingApprovalOf` builds for this request, at any time. */
+function namesRequest(request: BookingApprovalSource, m: HumanApproval): boolean {
   let built: HumanApproval
   try {
     built = bookingApprovalOf(request, m.expiry)
   } catch {
     return false
   }
-  return humanApprovalFits(m, built) && built.nonce === m.nonce
+  return namesBooking(m, built) && built.nonce === m.nonce
 }
+
+/**
+ * Whether a `HumanApproval` is exactly the one `bookingApprovalOf` builds for this request, and
+ * approves it at `now` as `humanApprovalFits` says. Avow reads a signed approval with this before it
+ * keeps one on a request.
+ */
+export function carriesBookingApproval(
+  request: BookingApprovalSource,
+  m: HumanApproval,
+  now: bigint,
+): boolean {
+  return namesRequest(request, m) && humanApprovalFits(m, bookingApprovalOf(request, m.expiry), now)
+}
+
+/**
+ * Whether an approval kept on a request is the one for its booking, read at `at` when the record
+ * says when it was approved or used, and for identity alone when it doesn't.
+ */
+export function keptBookingApproval(
+  request: BookingApprovalSource,
+  m: HumanApproval,
+  at: bigint | null,
+): boolean {
+  return at === null ? namesRequest(request, m) : carriesBookingApproval(request, m, at)
+}
+
+/**
+ * Whether a booking declined in the last `APPROVAL_DECLINE_COOLDOWN` holds back a new ask about
+ * this one: a booking with the same supplier whose reserve is at or above the declined one. A
+ * smaller reserve, or another supplier, can still be asked about, so a decline stops the agent
+ * asking the same again without stopping a booking the person might take.
+ */
+export const bookingDeclineHolds = (
+  declined: Pick<BookingTerms, 'supplier' | 'reserve'>,
+  asked: Pick<BookingTerms, 'supplier' | 'reserve'>,
+): boolean => declined.supplier === asked.supplier && asked.reserve >= declined.reserve

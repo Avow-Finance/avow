@@ -6,6 +6,7 @@ import {
   bookingApprovalLapse,
   bookingTermsJson,
   carriesBookingApproval,
+  keptBookingApproval,
 } from './booking-approval.js'
 import { canonicalJson } from './canonical.js'
 import { type AvowDomain, domain, mandateHash } from './eip712.js'
@@ -109,7 +110,8 @@ export const APPROVAL_ASK_WINDOW = DAY
 
 /**
  * The most changes one agent can ask one business for in `APPROVAL_ASK_WINDOW`, merged repeats
- * aside. Asking for agent authority, which `connect` does, isn't counted.
+ * aside. An ask to approve one booking or one sale counts too. Asking for agent authority, which
+ * `connect` does, isn't counted.
  */
 export const APPROVAL_ASKS_PER_DAY = 10
 
@@ -131,7 +133,8 @@ export const APPROVAL_EXECUTION_WINDOWS: { readonly [K in ApprovalKind]: bigint 
 
 /**
  * How long after a decline an agent waits before it can ask the same again, in seconds. The same
- * means the same kind, and for a supplier, the same supplier.
+ * means the same kind, and for a supplier, the same supplier. For one booking it's a booking with
+ * the same supplier and a reserve at or above the declined one, as `bookingDeclineHolds` says.
  */
 export const APPROVAL_DECLINE_COOLDOWN = DAY
 
@@ -401,6 +404,16 @@ export function signingIdOf(hash: string): string | null {
   return isApprovalRequestId(id) ? id : null
 }
 
+/**
+ * When a booking request's record says a person approved it or it was used, which bounds the
+ * approval it keeps, or null where the record doesn't say.
+ */
+function approvalTimeOf(s: ApprovalStatus): bigint | null {
+  if (s.state === 'approved' || s.state === 'active') return s.at
+  if (s.state === 'expired') return s.approvedAt
+  return null
+}
+
 /** A `HumanApproval` as the business account signed it, with its envelope. */
 const signedHumanApprovalJson = z.strictObject({
   type: z.literal('HumanApproval'),
@@ -544,8 +557,11 @@ export const approvalRequestJson = z.discriminatedUnion('kind', [
       ({ status: s, humanApproval: h }) => bookingApprovalFits(s, h !== null),
       'a booking carries its approval once a person approved it, and none before',
     )
+    // Once approved, the approval lasts no more than `BOOKING_APPROVAL_LASTS` from its approval.
     .refine(
-      (r) => r.humanApproval === null || carriesBookingApproval(r, r.humanApproval.message),
+      (r) =>
+        r.humanApproval === null ||
+        keptBookingApproval(r, r.humanApproval.message, approvalTimeOf(r.status)),
       'the approval is the one for this booking',
     ),
 ])
@@ -777,4 +793,23 @@ export function approvalExpiresAt(
   if (ask.kind !== 'booking') return waits
   const lapse = bookingApprovalLapse(ask.terms)
   return lapse < waits ? lapse : waits
+}
+
+/**
+ * Whether a request to approve one booking lets the agent fund it at `now` under the mandate it
+ * holds: approved, carrying the approval for its booking, asked under that same mandate, and
+ * within the approval's time. A mandate that replaced the one the administrator read it against
+ * covers nothing, and Avow marks such a request stale.
+ */
+export function bookingRequestCovers(
+  request: ApprovalRequest,
+  currentMandate: Hex,
+  now: bigint,
+): request is Extract<ApprovalRequest, { kind: 'booking' }> & {
+  humanApproval: NonNullable<Extract<ApprovalRequest, { kind: 'booking' }>['humanApproval']>
+} {
+  if (request.kind !== 'booking' || request.status.state !== 'approved') return false
+  if (request.humanApproval === null) return false
+  if (request.basis.mandate.toLowerCase() !== currentMandate.toLowerCase()) return false
+  return carriesBookingApproval(request, request.humanApproval.message, now)
 }
