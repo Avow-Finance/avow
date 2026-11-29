@@ -57,6 +57,15 @@ export const SLICE_TOOL_DEFS = [
           exclusiveMinimum: 0,
           description: 'How many days the slice lasts, never past your mandate',
         },
+        inPeriod: dollarsField(
+          'The most the worker may commit in any window of periodDays, counting each price',
+        ),
+        periodDays: {
+          type: 'integer',
+          exclusiveMinimum: 0,
+          description:
+            "The window inPeriod counts over, in whole days, never shorter than your own. Left out, it's your own, or 30 days when you have none.",
+        },
       },
       required: [],
       additionalProperties: false,
@@ -104,6 +113,15 @@ const shownLimits = (w: DelegatedWorker) => {
     perCommitment: toDollars(s.capPerCommitment),
     atOnce: toDollars(s.capOpenReserves),
     held: toDollars(w.held.answer.holdings.openReserves.slices[at] ?? 0n),
+    inPeriod: s.pricePeriodLimit
+      ? {
+          most: toDollars(s.pricePeriodLimit.amount),
+          days: Number(s.pricePeriodLimit.period) / 86_400,
+          committed: toDollars(
+            (w.held.answer.holdings.committedInPeriod.slices[at] as bigint | undefined) ?? 0n,
+          ),
+        }
+      : null,
     suppliers: [...s.suppliers],
     until: new Date(Number(s.expiry) * 1000).toISOString(),
     heldBy: 'the SDK and Avow only',
@@ -135,6 +153,8 @@ export function sliceTools(dir: string, options: { fetch?: typeof fetch } = {}) 
     if (typeof args.perCommitment === 'number') ask.perCommitment = args.perCommitment
     if (typeof args.atOnce === 'number') ask.atOnce = args.atOnce
     if (typeof args.days === 'number') ask.days = args.days
+    if (typeof args.inPeriod === 'number') ask.inPeriod = args.inPeriod
+    if (typeof args.periodDays === 'number') ask.periodDays = args.periodDays
     if (suppliers) ask.suppliers = suppliers
     const handed = await (await delegation()).delegate(ask)
     const s = handed.slice.message

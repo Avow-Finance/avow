@@ -20,6 +20,8 @@ const workers = await delegationOnThisMachine()
 const { id } = await workers.delegate({ label: 'GPU scout', perCommitment: 200, atOnce: 400, days: 1 })
 ```
 
+Each limit left out is the agent's own. `inPeriod` and `periodDays` give the worker a limit over a period of its own, in dollars and whole days, and the window can't be shorter than the agent's.
+
 A worker in another process on the same machine books with the id it was handed. Its own key signs its requests to Avow, and the agent's process signs its agreement and funds its reserve.
 
 ```ts

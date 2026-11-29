@@ -2,6 +2,7 @@ import {
   type AuthorityLimits,
   type Mandate,
   type MandateChain,
+  type PricePeriodLimit,
   mandateChainProblem,
   type Signed,
   type Slice,
@@ -40,6 +41,39 @@ export interface WorkerLimitsAsk {
   suppliers?: readonly string[]
   /** How many days the slice lasts, never past the agent's mandate. */
   days?: number
+  /**
+   * The most the worker and the workers below it may commit in any window of `periodDays`, as the
+   * sum of each commitment's price. Left out, the agent's own amount, or no limit when it has none.
+   */
+  inPeriod?: number
+  /**
+   * The window `inPeriod` counts over, in whole days. Left out, the agent's own window, or 30 days
+   * when it has none. `handOutSlice` refuses one shorter than the agent's, since a shorter window
+   * allows more.
+   */
+  periodDays?: number
+}
+
+/** The worker's limit over a period: the agent's own, with any part of it the agent asked to change. */
+function periodLimitOf(mandate: Mandate, ask: WorkerLimitsAsk): PricePeriodLimit | undefined {
+  const own = mandate.pricePeriodLimit
+  if (ask.inPeriod === undefined && ask.periodDays === undefined) return own
+  if (ask.periodDays !== undefined && !Number.isInteger(ask.periodDays)) {
+    throw new RangeError('The window counts whole days')
+  }
+  if (ask.inPeriod === undefined && own === undefined) {
+    throw new RangeError('Name the most the worker may commit in a period')
+  }
+  return {
+    amount:
+      ask.inPeriod === undefined
+        ? (own as PricePeriodLimit).amount
+        : micros(ask.inPeriod, 'the most committed in a period'),
+    period:
+      ask.periodDays === undefined
+        ? (own?.period ?? 30n * 86_400n)
+        : BigInt(ask.periodDays) * 86_400n,
+  }
 }
 
 /**
@@ -55,6 +89,7 @@ export function workerLimits(mandate: Mandate, ask: WorkerLimitsAsk, now: bigint
           const end = now + BigInt(Math.round(ask.days * 86_400))
           return end < mandate.expiry ? end : mandate.expiry
         })()
+  const period = periodLimitOf(mandate, ask)
   return {
     actions: mandate.actions,
     currency: mandate.currency,
@@ -67,6 +102,7 @@ export function workerLimits(mandate: Mandate, ask: WorkerLimitsAsk, now: bigint
     ...(mandate.priceCapPerCommitment === undefined
       ? {}
       : { priceCapPerCommitment: mandate.priceCapPerCommitment }),
+    ...(period === undefined ? {} : { pricePeriodLimit: period }),
     suppliers: ask.suppliers ?? mandate.suppliers,
     categories: mandate.categories,
     paymentLimits: mandate.paymentLimits,
