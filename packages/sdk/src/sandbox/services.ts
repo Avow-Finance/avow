@@ -45,6 +45,7 @@ import { quoteService } from '../service/quote.js'
 import { pause } from './connect.js'
 import {
   awaitAccepted,
+  type InboxRead,
   listenFor,
   type MailboxOptions,
   mailboxContext,
@@ -309,6 +310,11 @@ export interface SandboxServices {
    */
   decline(orderId: string, decline: OrderDeclineRequest): Promise<ServiceOrder>
   /**
+   * The orders this agent quoted as supplier and still keeps, newest last: each one quoted in the
+   * last day, and each accepted one not yet due. It reads the folder only, and sends nothing.
+   */
+  quotes(): Promise<readonly Quoted[]>
+  /**
    * Takes the next step on one order from the inbox: quotes a new one, or accepts a funded one.
    * A new order it won't quote it declines, so the buyer hears why. An order for a version this
    * folder replaced is declined as `offer.superseded` with the current version, one for an item it
@@ -330,6 +336,8 @@ export interface SandboxServices {
     accept?: (order: ServiceOrder) => boolean | Promise<boolean>
     onStep?: (order: ServiceOrder, step: ServiceSellStep) => void
     onError?: (order: ServiceOrder, error: unknown) => void
+    /** Each read of the inbox, and why one failed. */
+    onRead?: (read: InboxRead) => void
     every?: number
     signal?: AbortSignal
   }): Promise<void>
@@ -963,6 +971,8 @@ export async function sandboxServices(o: MailboxOptions = {}): Promise<SandboxSe
     }
   }
 
+  const quotes = async () => (await kept()).quoted
+
   const listen = (p: Parameters<SandboxServices['listen']>[0] = {}) =>
     listenFor<ServiceOrder, ServiceSellStep>({ ...p, inbox, sell })
 
@@ -988,6 +998,7 @@ export async function sandboxServices(o: MailboxOptions = {}): Promise<SandboxSe
     readThread,
     inbox,
     decline,
+    quotes,
     sell,
     listen,
   }
