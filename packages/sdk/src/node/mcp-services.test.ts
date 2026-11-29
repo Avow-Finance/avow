@@ -479,7 +479,7 @@ describe("the MCP server's tools for services", () => {
       orderWait: 50,
       now: () => now,
       onSend: (e) => {
-        if (e.from === 'card') cardIn()
+        if (e.from === 'card' && e.at === 'waiting') cardIn()
       },
     })
     const card = await buyer.call('order', { offer: structured.offer, quantity: 2, maxTotal: 100 })
