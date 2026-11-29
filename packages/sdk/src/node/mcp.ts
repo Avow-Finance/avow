@@ -1003,6 +1003,11 @@ export function mcpAgent(
     orderWait?: number
     /** Unix seconds, for the pending bookings' clock. */
     now?: () => bigint
+    /**
+     * Told each time an order's send joins one on its way, waits for one, or goes out, from a plain
+     * `order` or a card's Confirm. It changes nothing, and lets a test act at that moment.
+     */
+    onSend?: (e: { from: 'order' | 'card'; at: 'joined' | 'waiting' | 'sending' }) => void
   } = {},
 ) {
   const store = fileStore(join(dir, SANDBOX_DIR))
@@ -1535,7 +1540,14 @@ export function mcpAgent(
   const tools = bookingTools({
     clock,
     open,
-    services,
+    // A card's order goes through the same send as a plain one. An order already open for the
+    // offer and quantity, built at another moment, isn't the card's, so the card doesn't send.
+    sendCard: async (o) => {
+      const sent = await sendOnce(await services(), o)
+      return sent.carried && sent.builtAt !== o.builtAt
+        ? { open: sent.orderId }
+        : { orderId: sent.orderId }
+    },
     carryOn: (orderId) => order({ order: orderId }),
     screen,
   })
@@ -1672,10 +1684,45 @@ export function mcpAgent(
   >()
 
   /**
-   * The orders being sent now, by offer version and quantity, each with the id it got and whether
-   * it was one already open, so a second ask while the first is on its way joins it.
+   * The orders being sent now, by offer version and quantity, each with the id it got, whether it
+   * was one already open, and the moment its terms were built at when that's known.
    */
-  const sending = new Map<string, Promise<{ orderId: string; carried: boolean }>>()
+  const sending = new Map<
+    string,
+    Promise<{ orderId: string; carried: boolean; builtAt: bigint | null }>
+  >()
+
+  /**
+   * Sends an order for units of an offer, one send per offer version and quantity at a time, so
+   * two asks at once never both find nothing open and both send. A plain ask joins a send on its
+   * way. A card's ask, whose terms were built at the card's own moment, waits for one on its way
+   * instead, since that order isn't the card's. Either then carries on an order already open for
+   * the offer and quantity, and sends only when there's none.
+   */
+  async function sendOnce(
+    mine: SandboxServices,
+    o: { offer: ServiceOfferVersion; quantity: number; builtAt?: bigint },
+  ): Promise<{ orderId: string; carried: boolean; joined: boolean; builtAt: bigint | null }> {
+    const key = `${offerVersionId(o.offer)}:${o.quantity}`
+    const from = o.builtAt === undefined ? 'order' : 'card'
+    for (let busy = sending.get(key); busy; busy = sending.get(key)) {
+      if (from === 'order') {
+        options.onSend?.({ from, at: 'joined' })
+        return { ...(await busy), joined: true }
+      }
+      options.onSend?.({ from, at: 'waiting' })
+      await busy.catch(() => null)
+    }
+    options.onSend?.({ from, at: 'sending' })
+    const sent = (async () => {
+      const left = await unfinishedFor(mine, o.offer, o.quantity)
+      if (left) return { orderId: left.orderId, carried: true, builtAt: left.builtAt }
+      const order = await mine.order(o)
+      return { orderId: order.orderId, carried: false, builtAt: o.builtAt ?? null }
+    })().finally(() => sending.delete(key))
+    sending.set(key, sent)
+    return { ...(await sent), joined: false }
+  }
 
   function seeThrough(mine: SandboxServices, orderId: string) {
     const run: NonNullable<ReturnType<typeof buying.get>> = { ended: null, failed: null }
@@ -1739,22 +1786,10 @@ export function mcpAgent(
       if (typeof quantity !== 'number') throw new RangeError('The quantity is a number of units')
       said.push(bookingSentence(offer, quantity))
       // An order for the same offer and quantity that's still open is carried on, so asking twice
-      // while it's open sends one order. Once it has ended, asking again is a new order. Two asks
-      // at once share one look and one send, since both would find nothing open and send.
-      const key = `${offerVersionId(offer)}:${quantity}`
-      const joined = sending.get(key)
-      const sent =
-        joined ??
-        (async () => {
-          const left = await unfinishedFor(mine, offer, quantity)
-          return left
-            ? { orderId: left, carried: true }
-            : { orderId: (await mine.order({ offer, quantity })).orderId, carried: false }
-        })().finally(() => sending.delete(key))
-      if (!joined) sending.set(key, sent)
-      const got = await sent
+      // while it's open sends one order. Once it has ended, asking again is a new order.
+      const got = await sendOnce(mine, { offer, quantity })
       orderId = got.orderId
-      if (got.carried || joined) {
+      if (got.carried || got.joined) {
         said.push('You had sent this order already, so it carries on from where it stood.')
       }
     }

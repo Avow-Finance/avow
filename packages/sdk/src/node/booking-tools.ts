@@ -6,11 +6,11 @@ import {
   type RefusalAmounts,
   type RefusalLayer,
   type SandboxTool,
+  type ServiceOfferVersion,
   toWire,
   whenRetryPasses,
 } from '@avow-finance/spec'
 import { PREFLIGHT_UNCHECKED, Refusal, type SandboxAgent } from '../sandbox/agent.js'
-import type { SandboxServices } from '../sandbox/services.js'
 import { readConfirm, readGpuRequest, readServiceRequest } from './booking-input.js'
 import {
   cardOf,
@@ -36,7 +36,15 @@ export function bookingTools(deps: {
   clock: () => bigint
   /** The agent, opened for a tool's run. */
   open: (tool: SandboxTool) => Promise<SandboxAgent>
-  services: () => Promise<SandboxServices>
+  /**
+   * Sends a card's order built at the card's moment, through the one send `order` uses, or says
+   * which order is already open for the same offer and quantity, built at another moment.
+   */
+  sendCard: (o: {
+    offer: ServiceOfferVersion
+    quantity: number
+    builtAt: bigint
+  }) => Promise<{ orderId: string } | { open: string }>
   /** Carries an order on and sees it through, as `order` with an order's id does. */
   carryOn: (orderId: string) => Promise<ToolAnswer>
   screen: () => string | null
@@ -200,12 +208,13 @@ export function bookingTools(deps: {
     }
     const mismatch = bookingRequestMismatch(p.request, again.terms)
     if (mismatch) return sdk(mismatch)
-    const mine = await deps.services()
-    const sent = await mine.order({
+    const sent = await deps.sendCard({
       offer: p.offer,
       quantity: p.request.quantity,
       builtAt: p.builtAt,
     })
+    // An order for the same offer and quantity is open already, so a second isn't sent.
+    if ('open' in sent) return refuse({ code: 'order.already_open', layer: 'sdk', amounts: null })
     const answer = await deps.carryOn(sent.orderId)
     return {
       ...answer,
