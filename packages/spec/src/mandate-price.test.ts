@@ -24,7 +24,7 @@ import {
 } from './test-helpers.js'
 import type { Mandate } from './types.js'
 import { MANDATE_PRICE_VERSION } from './version.js'
-import { toWire } from './wire.js'
+import { mandateJson, toWire } from './wire.js'
 
 const agent = newKey()
 const plain = demoMandate(newKey().address, agent.address)
@@ -206,6 +206,15 @@ describe('a mandate with a price limit', () => {
   it('is malformed with a limit of nothing', () => {
     expect(validateMandate({ ...priced, priceCapPerCommitment: 0n })).toBe('mandate.invalid')
     expect(validateMandate(priced)).toBeNull()
+  })
+
+  it('refuses a limit of nothing where a signed mandate is read', () => {
+    const json = toWire({ ...priced, priceCapPerCommitment: 0n })
+    expect(mandateJson.safeParse(json).success).toBe(false)
+    expect(mandateJson.safeParse(toWire(priced)).success).toBe(true)
+    expect(
+      parseMandateProof(envelope({ ...priced, priceCapPerCommitment: 0n }, SIGNED), expected),
+    ).toEqual({ ok: false, reason: 'message.invalid' })
   })
 
   it('carries the limit through AP2 and back', () => {

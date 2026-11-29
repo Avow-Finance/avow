@@ -296,7 +296,8 @@ export const mandateJson = z.strictObject({
   currency: z.enum(CURRENCIES),
   capPerCommitment: u256,
   capOpenReserves: u256,
-  priceCapPerCommitment: u256.exactOptional(),
+  /** A limit of nothing would refuse every booking, so a mandate leaves the field out instead. */
+  priceCapPerCommitment: u256.refine((v) => v > 0n, 'a price limit above zero').exactOptional(),
   suppliers: z.array(z.string().min(1)),
   categories: z.array(z.string().min(1)),
   paymentLimits: z.array(z.strictObject({ token: address, amount: u256, period: u64 })).min(1),
