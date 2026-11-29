@@ -317,7 +317,10 @@ describe("the signed form of a seller's mandate", () => {
     expect(sellerMandateVersion(bargaining)).toBe(SELLER_MANDATE_NEGOTIABLE_VERSION)
     expect(sellerMandateTypedData(mandate, DOMAIN).domain.version).toBe('1')
     expect(sellerMandateTypedData(bargaining, DOMAIN).domain.version).toBe('2')
-    // Version 1 is the table and domain it always was.
+    // Version 1 is the table and domain it always was, and hashes as it did on main.
+    expect(sellerMandateHash(mandate, DOMAIN)).toBe(
+      '0x7afe84a60e96c5d801fc682479b63aeff841338b070f43c35338ddf1fcc24685',
+    )
     expect(sellerMandateHash(mandate, DOMAIN)).toBe(
       hashTypedData({ ...sellerMandateTypedData(mandate, DOMAIN), domain: domain(DOMAIN, '1') }),
     )

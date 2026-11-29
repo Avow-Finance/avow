@@ -17,6 +17,7 @@ import { address, bytes32, u64, u256 } from './json-fields.js'
 import type { ReasonCode } from './reasons.js'
 import {
   BUSINESS_ID_MAX,
+  isOpenTermList,
   OPEN_TERMS,
   type OpenTerm,
   SERVICE,
@@ -388,13 +389,6 @@ export function sellerMandateTermsProblem(terms: SellerMandateTerms): ReasonCode
   return 'seller_mandate.invalid'
 }
 
-/** Whether a list names terms open to bargaining, each once, in the order of `OPEN_TERMS`. */
-function isNegotiableList(list: unknown): list is readonly OpenTerm[] {
-  if (!Array.isArray(list)) return false
-  const order = list.map((t) => OPEN_TERMS.indexOf(t))
-  return order.every((at, i) => at >= 0 && (i === 0 || at > (order[i - 1] as number)))
-}
-
 /** Whether the terms among a value's fields are well formed, whatever other fields it holds. */
 function termsAreSound(v: Record<string, unknown>): boolean {
   if (typeof v.signingKey !== 'string' || !LOWER_ADDRESS.test(v.signingKey)) return false
@@ -422,7 +416,7 @@ function termsAreSound(v: Record<string, unknown>): boolean {
   if (!ascendingList(v.excludedCountries, SELLER_LIST_MAX, country)) return false
   if (typeof v.requiresBusinessCheck !== 'boolean') return false
   const { negotiable, expiry } = v
-  if (!isNegotiableList(negotiable)) return false
+  if (!isOpenTermList(negotiable)) return false
   if (!isApprovalRule(v.approvalRule, maxOrderValue)) return false
   return isUint(expiry, 64, 1n) && expiry <= SELLER_EXPIRY_MAX
 }
