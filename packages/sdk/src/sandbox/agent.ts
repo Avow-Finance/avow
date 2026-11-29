@@ -7,13 +7,16 @@ import {
   approvalPartiesProblem,
   approvalTermsProblem,
   approvalTokenProblem,
+  bookingRequestCovers,
   bookingRequestMismatch,
   type CommitmentReference,
   checkEnvelope,
   checkMandate,
   dailyLimitOf,
+  GPU_RESERVATION,
   type GpuBookingRequest,
   type GpuReservationTerms,
+  type HumanApproval,
   isSessionId,
   lockTerms,
   type Mandate,
@@ -33,6 +36,7 @@ import {
   type ServiceOfferVersion,
   type ServiceTerms,
   type SessionEvent,
+  type Signed,
   serviceOfferTerms,
   serviceOrderProblem,
   servicePrice,
@@ -49,7 +53,14 @@ import {
 } from '@avow-finance/verifier'
 import { type Address, type Hex, isAddressEqual, zeroAddress, zeroHash } from 'viem'
 import { Abis, Account, Addresses } from 'viem/tempo'
-import { type AgentKey, BookingError, type Commitment, createAgent } from '../agent.js'
+import {
+  type AgentKey,
+  BookingError,
+  type BookResult,
+  type Commitment,
+  createAgent,
+  type PreparedBooking,
+} from '../agent.js'
 import type { AvowApi } from '../avow-api.js'
 import { agentRequestKey, httpAvowApi, relayReason } from '../http.js'
 import { readOpenReserves } from '../lock.js'
@@ -63,6 +74,7 @@ import { heldMandates } from './mandates.js'
 import {
   type AskedChange,
   askForChange,
+  bookingAsk,
   openModeAsk,
   raiseAsk,
   readOwnRequest,
@@ -81,6 +93,7 @@ import { connectSupplier } from './suppliers.js'
 import { micros, type SandboxResource, sandboxTerms, toDollars } from './terms.js'
 import { sandboxTopUp } from './top-up.js'
 import { trustedChainReader } from './trusted-readers.js'
+import { dropWaitingBooking, keepWaitingBooking, waitingBooking } from './waiting-bookings.js'
 
 /**
  * A booking refused before any money moved, by the SDK, Avow, Avow's relay, the lock or the
@@ -110,6 +123,23 @@ export class Refusal extends Error {
     this.layer = r.layer
     this.amounts = r.amounts
     this.decisionId = r.decisionId ?? null
+  }
+}
+
+/**
+ * A booking the mandate hands to the administrator. Nothing was funded. The agent asked the
+ * business about this one booking, keeps it in its folder, and funds it with `confirmBooking` once
+ * the request is approved. The link is the request's signing page, which grants nothing by itself.
+ */
+export class AwaitingAdministrator extends Error {
+  readonly asked: AskedChange
+
+  constructor(asked: AskedChange) {
+    super(
+      `The mandate asks the administrator before this booking, so nothing was booked. It waits for them at ${asked.link}.`,
+    )
+    this.name = 'AwaitingAdministrator'
+    this.asked = asked
   }
 }
 
@@ -173,7 +203,8 @@ export interface SandboxBooking {
  * sending the booking asks them.
  */
 export type SandboxPreflight =
-  | { passes: true; amounts: RefusalAmounts }
+  /** It passes, and the mandate hands it to the administrator when `needsAdministrator` says so. */
+  | { passes: true; amounts: RefusalAmounts; needsAdministrator: boolean }
   | { passes: false; code: ReasonCode; layer: RefusalLayer; amounts: RefusalAmounts }
 
 /** The refusal most of the quotes got, with its amounts, or null when none was refused. */
@@ -411,6 +442,14 @@ export interface SandboxAgent {
    * registry, up to `cap` dollars held with them at once, for every agent whose limits allow one.
    */
   askToOpen(cap: number): Promise<AskedChange>
+  /**
+   * Funds a booking the administrator approved, by the id of the request `bookTerms` or `book`
+   * filed for it when it threw `AwaitingAdministrator`. It funds only the booking the agent kept for
+   * that request, only while the request is approved under the mandate the agent holds now, and
+   * with the administrator's signed approval of exactly it. The mandate check runs again first, so
+   * a booking over any limit is still refused. It resolves and throws as `book` does.
+   */
+  confirmBooking(requestId: string): Promise<SandboxCommitment>
 }
 
 const DAY = 86_400n
@@ -643,6 +682,8 @@ function booker(m: {
   const domain: AvowDomain = { chainId: deployment.chainId, verifyingContract: lock }
   const token = moderatoUsdToken(deployment.token)
   const asking = { apiUrl: deployment.apiUrl, agentKey: m.agentKey, domain, send }
+  /** The commitments Avow was asked to fund in this run, by commitment id in lower case. */
+  const askedAvow = new Set<string>()
 
   // The mandate the agent acts under, which the administrator can replace without touching its
   // key, and the hashes of those it replaced, whose open reserves count against its limit too.
@@ -720,10 +761,16 @@ function booker(m: {
       terms: GpuReservationTerms | ServiceTerms
       /** Whether the SDK refuses the supplier itself, before the mandate is read. */
       unreachable: boolean
+      /**
+       * Whether the agent can put a booking the mandate hands to a person to the administrator,
+       * as it can a GPU booking. Where it can't, such a booking is refused.
+       */
+      forPerson: boolean
     },
   ): Promise<{
     refused: { code: ReasonCode; layer: RefusalLayer } | null
     amounts: RefusalAmounts
+    needsPerson: boolean
   }> {
     const { terms } = ask
     const reserve = terms.backing.amount
@@ -738,7 +785,11 @@ function booker(m: {
       dailyLimit: dailyLimitOf_(h),
       dailyLeft,
     }
-    const no = (code: ReasonCode, layer: RefusalLayer) => ({ refused: { code, layer }, amounts })
+    const no = (code: ReasonCode, layer: RefusalLayer) => ({
+      refused: { code, layer },
+      amounts,
+      needsPerson: false,
+    })
     if (problem) return no('service.unavailable', 'avow')
     if (ask.unreachable) return no('mandate.supplier_not_allowed', 'sdk')
     const allowed = checkMandate({
@@ -757,7 +808,8 @@ function booker(m: {
       now: systemClock(),
       profile: TESTNET_DEMO_PROFILE,
     })
-    if (allowed.result !== 'approved') {
+    const needsPerson = allowed.result === 'needs_human' && ask.forPerson
+    if (allowed.result !== 'approved' && !needsPerson) {
       // Only the open reserves come from the lock, which Avow's check reads too.
       return no(
         allowed.reason,
@@ -767,7 +819,7 @@ function booker(m: {
     if (dailyLeft !== null && toTokenUnits(reserve, token.decimals) > dailyLeft) {
       return no('keychain.over_daily_limit', 'keychain')
     }
-    return { refused: null, amounts }
+    return { refused: null, amounts, needsPerson }
   }
 
   /**
@@ -778,6 +830,7 @@ function booker(m: {
     supplier: supplierId,
     category: 'compute',
     terms,
+    forPerson: true,
     unreachable: !bookableSuppliers({ suppliers: m.suppliers, mandate: h.mandate }).some(
       (s) => s.id === supplierId,
     ),
@@ -867,8 +920,10 @@ function booker(m: {
       const reserve = micros(b.reserve, 'reserve')
       const terms = sandboxTerms({ deployment, resource: b.resource, reserve, now: systemClock() })
       const h = await current()
-      const { refused, amounts } = await limits(h, gpuAsk(h, b.supplier, terms))
-      return refused ? { passes: false, ...refused, amounts } : { passes: true, amounts }
+      const { refused, amounts, needsPerson } = await limits(h, gpuAsk(h, b.supplier, terms))
+      return refused
+        ? { passes: false, ...refused, amounts }
+        : { passes: true, amounts, needsAdministrator: needsPerson }
     },
 
     async checkOrder(o): Promise<ServicePreflight> {
@@ -907,6 +962,7 @@ function booker(m: {
         category: SERVICE_CATEGORY,
         terms,
         unreachable: false,
+        forPerson: false,
       })
       // Avow refuses an order a business sends itself, or one for a seller it doesn't know.
       const outright: ReasonCode | null =
@@ -935,6 +991,45 @@ function booker(m: {
       return bookableSuppliers({ suppliers: m.suppliers, mandate: (await current()).mandate })
     },
 
+    async confirmBooking(requestId: string): Promise<SandboxCommitment> {
+      const { request } = await readOwnRequest(asking, requestId)
+      const h = await current(true)
+      if (!bookingRequestCovers(request, h.hash, systemClock())) {
+        throw new RangeError(
+          request.kind !== 'booking'
+            ? `Request ${requestId} doesn't ask about a booking.`
+            : `Request ${requestId} is ${request.status.state} and doesn't cover funding the booking under the mandate your agent holds now, so nothing was booked.`,
+        )
+      }
+      const prepared = await waitingBooking(m.store, domain, requestId)
+      // Only the booking kept for the request can be funded, and only when it's exactly the one the
+      // administrator read.
+      const t = request.terms
+      if (
+        !prepared ||
+        prepared.terms.template !== GPU_RESERVATION ||
+        prepared.agreement.message.commitmentId.toLowerCase() !== t.commitmentId.toLowerCase() ||
+        prepared.agreement.message.termsHash.toLowerCase() !== t.termsHash.toLowerCase() ||
+        prepared.supplier.businessId !== t.supplier
+      ) {
+        throw new RangeError(
+          `This folder holds no booking for request ${requestId}, so nothing was booked.`,
+        )
+      }
+      const terms = prepared.terms as GpuReservationTerms
+      try {
+        return await bookOn(t.supplier, terms, terms.backing.amount, undefined, {
+          prepared,
+          humanApproval: request.humanApproval,
+        })
+      } finally {
+        // The approval is good once, so the booking is let go once Avow was asked about it.
+        if (askedAvow.has(t.commitmentId.toLowerCase())) {
+          await dropWaitingBooking(m.store, domain, requestId).catch(() => {})
+        }
+      }
+    },
+
     async quoteGpu(request: GpuBookingRequest, options = {}): Promise<CheckedGpuQuotes> {
       const h = await current()
       const named = options.supplier
@@ -949,10 +1044,12 @@ function booker(m: {
       })
       const checked = await Promise.all(
         found.fits.map(async (q): Promise<CheckedGpuQuote> => {
-          const { refused, amounts } = await limits(h, gpuAsk(h, q.supplier, q.terms))
+          const { refused, amounts, needsPerson } = await limits(h, gpuAsk(h, q.supplier, q.terms))
           return {
             ...q,
-            preflight: refused ? { passes: false, ...refused, amounts } : { passes: true, amounts },
+            preflight: refused
+              ? { passes: false, ...refused, amounts }
+              : { passes: true, amounts, needsAdministrator: needsPerson },
           }
         }),
       )
@@ -983,11 +1080,27 @@ function booker(m: {
     }
   }
 
+  /**
+   * Asks the administrator about one prepared booking, keeps it in the folder under the request's
+   * id, and returns what to throw, so the caller learns nothing was funded.
+   */
+  async function awaitAdministrator(prepared: PreparedBooking): Promise<AwaitingAdministrator> {
+    const asked = await askForChange(asking, bookingAsk(prepared))
+    await keepWaitingBooking(
+      m.store,
+      domain,
+      { requestId: asked.request.id, prepared },
+      systemClock(),
+    )
+    return new AwaitingAdministrator(asked)
+  }
+
   async function bookOn(
     supplierId: string,
     terms: GpuReservationTerms,
     reserve: bigint,
     request?: GpuBookingRequest,
+    approved?: { prepared: PreparedBooking; humanApproval: Signed<HumanApproval> },
   ): Promise<SandboxCommitment> {
     {
       // One mandate for the whole booking, so a refusal reports the limits it ran under.
@@ -1018,6 +1131,7 @@ function booker(m: {
       const watched = {
         ...avow,
         approveReserve: async (request) => {
+          askedAvow.add(request.request.commitmentId.toLowerCase())
           const answer = await avow.approveReserve(request)
           if (!answer.ok) avowRefused = answer.reason
           return answer
@@ -1040,10 +1154,17 @@ function booker(m: {
           return { transactionHash: receipt.transactionHash, blockNumber: receipt.blockNumber }
         },
       })
-      let booked: Awaited<ReturnType<typeof agent.book>>
+      let booked: BookResult
       try {
-        booked = await agent.book({ supplier: connection, terms, category: 'compute' })
+        if (approved) {
+          booked = await agent.commitPrepared(approved.prepared, approved.humanApproval)
+        } else {
+          const ready = await agent.prepare({ supplier: connection, terms, category: 'compute' })
+          if (ready.ok && ready.needsPerson) throw await awaitAdministrator(ready.prepared)
+          booked = ready.ok ? await agent.commitPrepared(ready.prepared) : ready
+        }
       } catch (error) {
+        if (error instanceof AwaitingAdministrator) throw error
         if (error instanceof SupplierDeclined) {
           throw await refusal(
             h,

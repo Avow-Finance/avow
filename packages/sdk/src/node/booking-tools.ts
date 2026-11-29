@@ -1,6 +1,8 @@
 import {
   bookingRequestMismatch,
   canonicalJson,
+  GPU_RESERVATION,
+  type GpuReservationTerms,
   offerVersionId,
   type ReasonCode,
   type RefusalAmounts,
@@ -10,9 +12,17 @@ import {
   toWire,
   whenRetryPasses,
 } from '@avow-finance/spec'
-import { PREFLIGHT_UNCHECKED, Refusal, type SandboxAgent } from '../sandbox/agent.js'
+import {
+  AwaitingAdministrator,
+  PREFLIGHT_UNCHECKED,
+  Refusal,
+  type SandboxAgent,
+  type SandboxCommitment,
+} from '../sandbox/agent.js'
+import { changeWords } from '../sandbox/requests.js'
 import { readConfirm, readGpuRequest, readServiceRequest } from './booking-input.js'
 import {
+  awaitingSentence,
   cardOf,
   cardOptions,
   cardSentences,
@@ -142,9 +152,11 @@ export function bookingTools(deps: {
     return { text: cardSentences(pending), structured: cardOf(pending), isError: false }
   }
 
-  /** Books exactly the quote on a card, once. */
+  /** Books exactly the quote on a card, once, or a booking the administrator approved. */
   async function confirm(args: Record<string, unknown>): Promise<ToolAnswer> {
-    const { pending: id, choice } = readConfirm(args)
+    const read = readConfirm(args)
+    if (read.kind === 'approved') return bookApproved(read.request)
+    const { pending: id, choice } = read
     // Claimed in one step, so of two Confirms at once only one gets the card.
     const claim = held.claim(id, choice)
     if (claim.kind === 'gone') {
@@ -232,62 +244,125 @@ export function bookingTools(deps: {
     choice,
   }: Extract<Claim, { kind: 'gpu' }>): Promise<ToolAnswer> {
     const agent = await open('book')
-    const { resource, windowStart } = quote.terms.subject
-    const startAt = momentOf(windowStart, p.zone)
+    const startAt = momentOf(quote.terms.subject.windowStart, p.zone)
+    const extra = { pending: p.id, choice, supplier: quote.supplier, offer: quote.offer }
     try {
       const c = await agent.bookTerms({
         supplier: quote.supplier,
         terms: quote.terms,
         request: p.request,
       })
-      const checks = await c.verify()
-      const passed = checks.filter((k) => k.passed).length
-      return {
-        text: [
-          `Booked option ${choice} as your person confirmed: ${resource.count} ${resource.gpu} with ${quote.supplier} from ${startAt.local}, which is ${startAt.utc}, backed by ${usd(c.amount)} reserved in your business's lock.`,
-          `On this machine the open verifier passed ${passed} of ${checks.length} checks. The supplier accepts on the lock before the window opens, and the commitments tool shows when it does.`,
-          `Anyone can check the commitment at ${c.link}`,
-        ].join(' '),
-        structured: {
-          status: 'committed',
-          pending: p.id,
-          choice,
-          supplier: quote.supplier,
-          offer: quote.offer,
-          reserve: c.amount,
-          startAt,
-          checks,
-          reference: toWire(c.reference),
-          link: c.link,
-          left: c.left,
-          screen: screen(),
-        },
-        isError: false,
-      }
+      return await committed(
+        c,
+        { terms: quote.terms, supplier: quote.supplier },
+        `Booked option ${choice} as your person confirmed`,
+        startAt,
+        extra,
+      )
     } catch (error) {
-      if (!(error instanceof Refusal)) throw error
-      const failed = error.layer === 'unknown'
+      if (error instanceof AwaitingAdministrator) {
+        const { request, link } = error.asked
+        return {
+          text: awaitingSentence(link, request.id),
+          structured: {
+            status: 'needs_administrator',
+            ...extra,
+            request: request.id,
+            state: request.status.state,
+            link,
+            expiresAt: Number(request.expiresAt),
+            change: changeWords(request),
+            startAt,
+            screen: screen(),
+          },
+          isError: false,
+        }
+      }
       // The SDK refuses before anything is signed, so the card stands for another try, unless it
       // lapsed while the booking ran.
-      const kept = error.layer === 'sdk' && held.restore(p)
-      const sentence =
-        error.code === 'approval.human_required'
-          ? refusalWords({ ...error, amounts: error.amounts })
-          : error.message
-      return {
-        text: `${failed ? 'The booking failed' : `Refused by ${error.layer === 'sdk' ? 'the SDK' : error.layer}`}, with reason code ${error.code}. ${sentence} ${kept ? 'Nothing was signed, so the card stands until it lapses.' : 'Nothing on this card can be booked again, so call book for a new one.'}`,
-        structured: {
-          status: failed ? 'failed' : 'refused',
-          cardStands: kept,
-          pending: p.id,
-          code: error.code,
-          layer: error.layer,
-          sentence,
-          retry: whenRetryPasses(error),
-          screen: screen(),
-        },
-        isError: false,
-      }
+      return refused(error, (e) => e.layer === 'sdk' && held.restore(p), { pending: p.id })
+    }
+  }
+
+  /** Books a booking the administrator approved, from the folder where it waited. */
+  async function bookApproved(requestId: string): Promise<ToolAnswer> {
+    const agent = await open('book')
+    try {
+      const c = await agent.confirmBooking(requestId)
+      // Only a GPU booking waits on the administrator, so the commitment's terms are one.
+      const terms = c.commitment.terms
+      if (terms.template !== GPU_RESERVATION)
+        throw new Error('A booking that waited was no GPU booking')
+      const startAt = momentOf(terms.subject.windowStart, 'UTC')
+      const booking = { terms, supplier: c.commitment.supplier.businessId }
+      return await committed(c, booking, 'Booked as your administrator approved', startAt, {
+        request: requestId,
+      })
+    } catch (error) {
+      return refused(error, () => false, { request: requestId })
+    }
+  }
+
+  /** What the agent says once a booking is funded, with the open verifier's checks. */
+  async function committed(
+    c: SandboxCommitment,
+    booking: { terms: GpuReservationTerms; supplier: string },
+    lead: string,
+    startAt: ReturnType<typeof momentOf>,
+    extra: Record<string, unknown>,
+  ): Promise<ToolAnswer> {
+    const { resource } = booking.terms.subject
+    const { supplier } = booking
+    const checks = await c.verify()
+    const passed = checks.filter((k) => k.passed).length
+    return {
+      text: [
+        `${lead}: ${resource.count} ${resource.gpu} with ${supplier} from ${startAt.local}, which is ${startAt.utc}, backed by ${usd(c.amount)} reserved in your business's lock.`,
+        `On this machine the open verifier passed ${passed} of ${checks.length} checks. The supplier accepts on the lock before the window opens, and the commitments tool shows when it does.`,
+        `Anyone can check the commitment at ${c.link}`,
+      ].join(' '),
+      structured: {
+        status: 'committed',
+        supplier,
+        ...extra,
+        reserve: c.amount,
+        startAt,
+        checks,
+        reference: toWire(c.reference),
+        link: c.link,
+        left: c.left,
+        screen: screen(),
+      },
+      isError: false,
+    }
+  }
+
+  /** A refusal as the tools answer it, saying whether the card still stands. */
+  function refused(
+    error: unknown,
+    restore: (e: Refusal) => boolean,
+    extra: Record<string, unknown>,
+  ): ToolAnswer {
+    if (!(error instanceof Refusal)) throw error
+    const failed = error.layer === 'unknown'
+    const kept = restore(error)
+    const sentence =
+      error.code === 'approval.human_required'
+        ? refusalWords({ ...error, amounts: error.amounts })
+        : error.message
+    return {
+      text: `${failed ? 'The booking failed' : `Refused by ${error.layer === 'sdk' ? 'the SDK' : error.layer}`}, with reason code ${error.code}. ${sentence} ${kept ? 'Nothing was signed, so the card stands until it lapses.' : 'Nothing on this card can be booked again, so call book for a new one.'}`,
+      structured: {
+        status: failed ? 'failed' : 'refused',
+        cardStands: kept,
+        ...extra,
+        code: error.code,
+        layer: error.layer,
+        sentence,
+        retry: whenRetryPasses(error),
+        screen: screen(),
+      },
+      isError: false,
     }
   }
 

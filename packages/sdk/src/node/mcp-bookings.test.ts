@@ -2,12 +2,14 @@ import { mkdtempSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import {
+  type ApprovalRule,
   bothZones,
   CHAT_CONFIRMATION_ENFORCEMENT,
   computeOfferTerms,
   demoComputeOffers,
   GPU_RESERVATION,
   PENDING_BOOKING_TTL,
+  termsHash,
   toWire,
 } from '@avow-finance/spec'
 import { describe, expect, it, vi } from 'vitest'
@@ -35,6 +37,7 @@ const fake = vi.hoisted(() => ({
   book: null as
     | null
     | ((b: { supplier: string; terms: unknown; request?: unknown }) => Promise<unknown>),
+  confirm: null as null | ((requestId: string) => Promise<unknown>),
 }))
 vi.mock('../sandbox/agent.js', async (original) => {
   const real = await original<typeof import('../sandbox/agent.js')>()
@@ -44,14 +47,18 @@ vi.mock('../sandbox/agent.js', async (original) => {
       const agent = await real.sandboxAgent(o)
       return new Proxy(agent, {
         get: (target, key, receiver) =>
-          key === 'bookTerms' && fake.book ? fake.book : Reflect.get(target, key, receiver),
+          key === 'bookTerms' && fake.book
+            ? fake.book
+            : key === 'confirmBooking' && fake.confirm
+              ? fake.confirm
+              : Reflect.get(target, key, receiver),
       })
     },
   }
 })
 
 const { mcpAgent } = await import('./mcp.js')
-const { sandboxAgent, Refusal } = await import('../sandbox/agent.js')
+const { sandboxAgent, Refusal, AwaitingAdministrator } = await import('../sandbox/agent.js')
 
 /** What a funded commitment answers with, as far as confirm_booking reads it. */
 const funded = {
@@ -76,6 +83,20 @@ async function folder() {
   const made = await folderWithAgent('sandbox-buyer', {
     suppliers: [supplier.id],
     categories: ['compute'],
+  })
+  const dir = mkdtempSync(join(tmpdir(), 'avow-mcp-bookings-'))
+  const store = fileStore(join(dir, SANDBOX_DIR))
+  const text = await made.store.read('agent')
+  if (text !== null) await store.write('agent', text)
+  return { dir, store }
+}
+
+/** A folder like `folder`, whose mandate asks the administrator by this rule. */
+async function folderFor(approvalRule: ApprovalRule) {
+  const made = await folderWithAgent('sandbox-buyer', {
+    suppliers: [supplier.id],
+    categories: ['compute'],
+    approvalRule,
   })
   const dir = mkdtempSync(join(tmpdir(), 'avow-mcp-bookings-'))
   const store = fileStore(join(dir, SANDBOX_DIR))
@@ -130,6 +151,9 @@ const asked = {
   maxTotal: 500,
 }
 
+/** What the person asked for, as the tests outside a describe name it. */
+const asked0 = asked
+
 type Card = {
   status: string
   pending: string
@@ -141,6 +165,7 @@ type Card = {
     choice: number
     offer: string
     passes: boolean
+    needsAdministrator: boolean
     rows: { label: string; value: string; differs: boolean }[]
   }[]
 }
@@ -270,8 +295,8 @@ describe('a booking made from what a person typed', () => {
       const card = (await agent.call('book', asked)).structured as Card
       const refused = await agent.call('confirm_booking', { pending: card.pending, choice: 1 })
       expect(refused.structured).toMatchObject({ status: 'refused', cardStands: true })
-      // Said plainly, with no promise of a page that approves it.
-      expect(refused.text).toMatch(/nothing lets a person approve one booking yet/)
+      // Said plainly, with no link, since nothing was put to the administrator.
+      expect(refused.text).toMatch(/wasn't put to them, so nothing was booked/)
       expect(refused.text).not.toMatch(/passkey/)
       refuse = false
       const again = await agent.call('confirm_booking', { pending: card.pending, choice: 1 })
@@ -474,5 +499,108 @@ describe("the SDK's hold on a confirmed quote", () => {
     const t = bothZones(START, 'Asia/Tokyo')
     expect(t.local).toMatch(/6:00 PM .*\(Asia\/Tokyo\)/)
     expect(t.utc).toMatch(/9:00 AM UTC/)
+  })
+})
+
+describe('a booking the mandate asks the administrator about', () => {
+  const REQUEST = 'c0'.repeat(16)
+  /** A request about one booking, as Avow answers with it once the agent asked. */
+  const asked = (state: 'waiting' | 'approved') => {
+    const terms = computeOfferTerms(
+      {
+        ...demoComputeOffers({ startsAt: START, deliverBy: START + 3n * 3600n, listedAt: NOW })
+          .offers[0],
+        supplier: supplier.id,
+        expiry: START,
+      } as never,
+      4,
+      deployment,
+    )
+    const salt = `0x${'55'.repeat(32)}` as const
+    return {
+      request: {
+        id: REQUEST,
+        kind: 'booking',
+        businessId: 'sandbox-buyer',
+        agentKey: `0x${'11'.repeat(20)}`,
+        terms: {
+          supplier: supplier.id,
+          payee: `0x${'be'.repeat(20)}`,
+          category: 'compute',
+          commitmentId: `0x${'c1'.repeat(32)}`,
+          salt,
+          terms,
+          termsHash: termsHash(terms, salt),
+          reserve: terms.backing.amount,
+          agreementExpiry: NOW + 600n,
+        },
+        reason: 'booking_needs_person',
+        basis: { mandate: `0x${'33'.repeat(32)}` },
+        requestedAt: NOW,
+        expiresAt: NOW + 600n,
+        status: state === 'waiting' ? { state } : { state, at: NOW },
+        humanApproval: null,
+      },
+      link: `https://sandbox.avow.finance/#sign-${REQUEST}`,
+    } as const
+  }
+
+  it('marks an option the administrator decides, and says confirming asks them', async () => {
+    const { fetch } = world()
+    const { dir } = await folderFor({ kind: 'always' })
+    const card = (await mcpAgent(dir, { fetch }).call('book', asked0)).structured as Card
+    expect(card.options.length).toBeGreaterThan(0)
+    expect(card.options.every((o) => o.passes && o.needsAdministrator)).toBe(true)
+  })
+
+  it('answers a Confirm with the link to review it on Avow and the request id, and books nothing', async () => {
+    const { fetch } = world()
+    fake.book = async () => {
+      throw new AwaitingAdministrator(asked('waiting') as never)
+    }
+    try {
+      const agent = mcpAgent((await folder()).dir, { fetch })
+      const card = (await agent.call('book', asked0)).structured as Card
+      const done = await agent.call('confirm_booking', { pending: card.pending, choice: 1 })
+      expect(done.structured).toMatchObject({
+        status: 'needs_administrator',
+        request: REQUEST,
+        state: 'waiting',
+        link: `https://sandbox.avow.finance/#sign-${REQUEST}`,
+        change: { title: 'Approve one booking' },
+      })
+      expect(done.text).toMatch(/Nothing is booked yet/)
+      expect(done.text).toContain(`confirm_booking with request ${REQUEST}`)
+      expect(done.text).toMatch(/changes none of your agent's limits/)
+    } finally {
+      fake.book = null
+    }
+  })
+
+  it('books an approved request through confirm_booking with its id, and nothing else', async () => {
+    const { fetch } = world()
+    const confirmed: string[] = []
+    const terms = asked('approved').request.terms.terms
+    fake.confirm = async (id) => {
+      confirmed.push(id)
+      return { ...funded, commitment: { terms, supplier: { businessId: supplier.id } } }
+    }
+    try {
+      const agent = mcpAgent((await folder()).dir, { fetch })
+      const done = await agent.call('confirm_booking', { request: REQUEST })
+      expect(done.structured).toMatchObject({ status: 'committed', request: REQUEST })
+      expect(confirmed).toEqual([REQUEST])
+      // A request id and a card's id together, or an id no request has, book nothing.
+      const both = await agent.call('confirm_booking', {
+        request: REQUEST,
+        pending: 'bk_0123456789ab',
+      })
+      expect(both.isError).toBe(true)
+      const bad = await agent.call('confirm_booking', { request: 'not-a-request' })
+      expect(bad.isError).toBe(true)
+      expect(confirmed).toEqual([REQUEST])
+    } finally {
+      fake.confirm = null
+    }
   })
 })

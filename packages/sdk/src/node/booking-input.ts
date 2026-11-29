@@ -1,6 +1,7 @@
 import {
   GPU_RESERVATION,
   type GpuBookingRequest,
+  isApprovalRequestId,
   SERVICE,
   type ServiceBookingRequest,
 } from '@avow-finance/spec'
@@ -116,15 +117,36 @@ export function readServiceRequest(
 /** A pending booking's id as `book` and `order` give it. */
 const PENDING_ID = /^bk_[0-9a-f]{12}$/
 
-/** What `confirm_booking` was asked to book: a card's id and the option picked, or none. */
-export interface ReadConfirm {
-  pending: string
-  /** The option picked, numbered from 1, or null when the call named none. */
-  choice: number | null
-}
+/**
+ * What `confirm_booking` was asked to book: a card's id and the option picked, or none, or a
+ * booking the administrator approved, by the id of the request the agent filed for it.
+ */
+export type ReadConfirm =
+  | {
+      kind: 'card'
+      pending: string
+      /** The option picked, numbered from 1, or null when the call named none. */
+      choice: number | null
+    }
+  | { kind: 'approved'; request: string }
 
-/** Reads a `confirm_booking` call, refusing an id no card could have or a choice that isn't one. */
+/**
+ * Reads a `confirm_booking` call, refusing an id no card could have, a choice that isn't one, a
+ * request id that isn't one, or a call that names both a card and a request.
+ */
 export function readConfirm(args: Record<string, unknown>): ReadConfirm {
+  if (args.request !== undefined) {
+    if (args.pending !== undefined || args.choice !== undefined) {
+      throw new RangeError("Give a card's pending id or an approved request's id, never both")
+    }
+    const request = typeof args.request === 'string' ? args.request.trim() : ''
+    if (!isApprovalRequestId(request)) {
+      throw new RangeError(
+        'request has to be the request id book answered with when it asked your administrator, so nothing was booked',
+      )
+    }
+    return { kind: 'approved', request }
+  }
   const pending = typeof args.pending === 'string' ? args.pending.trim() : ''
   if (!PENDING_ID.test(pending)) {
     throw new RangeError(
@@ -132,11 +154,11 @@ export function readConfirm(args: Record<string, unknown>): ReadConfirm {
     )
   }
   const choice = args.choice
-  if (choice === undefined) return { pending, choice: null }
+  if (choice === undefined) return { kind: 'card', pending, choice: null }
   if (typeof choice !== 'number' || !Number.isInteger(choice) || choice < 1) {
     throw new RangeError('choice has to be an option number from the card, from 1 up')
   }
-  return { pending, choice }
+  return { kind: 'card', pending, choice }
 }
 
 function gpuList(args: Record<string, unknown>): GpuBookingRequest['gpus'] {
