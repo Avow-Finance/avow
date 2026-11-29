@@ -362,18 +362,31 @@ describe("a side's own moves in a thread", () => {
     const seller = side({ as: 'supplier', order, supplierRefused: refused })
     await expect(seller.moves.acceptProposal(order.orderId)).rejects.toBe(refused)
     expect(seller.places.has(order.orderId)).toBe(false)
-    // A move Avow may still have taken keeps its place.
-    const unsure = side({
-      as: 'supplier',
-      order,
-      supplierRefused: new AvowApiError('No answer', {
+  })
+
+  it('keeps the place and the signed hash when the send ends with no definite answer', async () => {
+    const unclear = [
+      new AvowApiError('No answer', {
         status: 502,
         reason: null,
         requestId: id('02'),
         definite: false,
       }),
-    })
-    await expect(unsure.moves.acceptProposal(order.orderId)).rejects.toBeInstanceOf(AvowApiError)
-    expect(unsure.places.has(order.orderId)).toBe(true)
+      new TypeError('fetch failed'),
+    ]
+    for (const error of unclear) {
+      const order = opened()
+      const seller = side({ as: 'supplier', order, supplierRefused: error })
+      await expect(seller.moves.acceptProposal(order.orderId)).rejects.toBe(error)
+      // Avow may still have taken the move, so its place and its agreement stay on record.
+      expect(seller.places.has(order.orderId)).toBe(true)
+      expect(seller.signedHashes).toHaveLength(1)
+      const counter = side({ as: 'supplier', order, supplierRefused: error })
+      await expect(
+        counter.moves.counterOffer(order.orderId, { unitPrice: 45_000_000n }),
+      ).rejects.toBe(error)
+      expect(counter.places.has(order.orderId)).toBe(true)
+      expect(counter.signedHashes).toHaveLength(1)
+    }
   })
 })
