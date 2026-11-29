@@ -3,6 +3,7 @@ import { describe, expect, it } from 'vitest'
 import { dollars } from './demo.js'
 import { chainedJobTerms, JOB, jobTerms } from './job.js'
 import { type JobOfferVersion, jobOfferTerms, jobTermsMatchOffer } from './job-offer.js'
+import { PRICE_MAY_EXCEED_LISTING } from './negotiation.js'
 import { TESTNET_DEMO_PROFILE } from './profiles.js'
 import type { ReasonCode } from './reasons.js'
 import { SELLER_CATEGORIES, SELLER_TEMPLATES, type SellerMandate } from './seller-mandate.js'
@@ -509,6 +510,12 @@ describe("listing an offer under a seller's mandate", () => {
     expect(problem()).toBeNull()
     expect(problem(bulk())).toBeNull()
     expect(problem(withOffer({}, { leadTime: 7n * DAY, freeCancelWindow: DAY }))).toBeNull()
+  })
+
+  it('bounds a bargained booking by the listed one only while no move asks more than the listing', () => {
+    // The order-value check above reads the listed price as the most any move asks. If moves
+    // could ask more, an offer that opens its price would need a bound of its own here.
+    expect(PRICE_MAY_EXCEED_LISTING).toBe(false)
   })
 
   it('refuses an offer that opens a term the mandate doesn’t let the agent move', () => {

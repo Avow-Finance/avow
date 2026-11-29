@@ -15,9 +15,10 @@ import {
 /**
  * Each side's authority over a move in a negotiation thread. A side's agent signs a proposal, a
  * counter-offer or an acceptance only when the terms it builds pass what that side's person
- * signed: the buyer's mandate for the buyer, and the seller's mandate for the supplier. Avow runs
- * the same check on each move it keeps and again when it approves the reserve, so a move that
- * passed its own side's agent can still be refused where the mandate Avow holds says otherwise.
+ * signed: the buyer's mandate for the buyer, and the seller's mandate for the supplier. Each
+ * side's own agent runs its check before it signs. Avow checks the buyer's mandate when it
+ * approves the reserve, and it's to run both checks on each move it keeps once its mailbox takes
+ * counter-offers, so a move that passed its own side's agent can still be refused there.
  *
  * Each check reads only its own side's limits, and its reason goes back only to that side. A
  * supplier's counter-offer above the buyer's price limit is a move the supplier may make, and the

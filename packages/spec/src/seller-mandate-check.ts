@@ -443,8 +443,9 @@ function readServiceOffer(m: SellerMandate, v: ServiceOfferVersion): ReasonCode 
   }
   // An offer opens to bargaining only the terms the mandate lets its agent move, and a lead time
   // moved to the end of its band is still within the horizon. A moved price is never above the
-  // offer's, so the largest booking above bounds every bargained one. A price under the floor is
-  // refused at the move that proposes it.
+  // offer's while `PRICE_MAY_EXCEED_LISTING` is false, which a test pins, so the largest booking
+  // above bounds every bargained one. A price under the floor is refused at the move that
+  // proposes it.
   const n = v.negotiation
   if (n) {
     if (n.open.some((term) => !m.negotiable.includes(term))) {

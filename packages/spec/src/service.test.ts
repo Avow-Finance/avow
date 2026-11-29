@@ -160,6 +160,10 @@ describe('an offer version that opens terms to bargaining', () => {
     )
 
   it('hashes under its own label, and leaves a version that opens nothing as it was', () => {
+    // The id this version had before an offer could open a term.
+    expect(offerVersionId(version)).toBe(
+      '0xb0faf3011c6a99a741c7355cec758d68e4a9f4ed9edeae90cdaac532e0099fcd',
+    )
     expect(offerVersionId(version)).toBe(idUnder('avow:offer:service/1', version))
     expect(offerVersionId(negotiable)).toBe(idUnder('avow:offer:service/2', negotiable))
     expect(offerVersionFields({ ...version, negotiation: undefined })).toEqual(version)
