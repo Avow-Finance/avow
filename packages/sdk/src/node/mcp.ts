@@ -214,14 +214,16 @@ type ConfirmTool = 'confirm_booking'
 
 /**
  * What a plain GPU booking asks for, as `check` and `book` read it from a call. A value of the
- * wrong type is refused, never replaced with a default, and a call that names no supplier is
- * refused when the agent has more than one to choose from. Left out, or null, the GPU is an H100,
- * the count 8 and the length an hour, as the tools say.
+ * wrong type is refused, never replaced with a default. With no supplier named, the agent's one
+ * eligible supplier is used, a mandate with none is refused, and with several the supplier is
+ * null, so the agent chooses one and asks again. Nothing picks among several, by list order or
+ * any other way. Left out, or null, the GPU is an H100, the count 8 and the length an hour, as the
+ * tools say.
  */
 export function readGpuBooking(
   args: Record<string, unknown>,
   suppliers: readonly { id: string }[],
-): { gpu: string; count: number; hours: number; supplier: string } {
+): { gpu: string; count: number; hours: number; supplier: string | null } {
   // Some clients send null for an input the model left out, which counts as left out.
   const given = (key: string) => args[key] ?? undefined
   const {
@@ -242,16 +244,42 @@ export function readGpuBooking(
   if (supplier !== undefined && typeof supplier !== 'string') {
     throw new RangeError("supplier has to be a supplier's business id")
   }
-  const only = suppliers.length === 1 ? suppliers[0]?.id : undefined
-  const named = supplier ?? only
-  if (named === undefined) {
+  if (supplier === undefined && suppliers.length === 0) {
     throw new RangeError(
-      suppliers.length === 0
-        ? "Your agent's mandate names no supplier, so it can't book. Nothing was booked."
-        : `Your agent can book with ${suppliers.map((s) => s.id).join(', ')}, so name the supplier your person wants. Nothing was booked.`,
+      "Your agent's mandate names no supplier, so it can't book. Nothing was booked.",
     )
   }
-  return { gpu, count, hours, supplier: named }
+  const only = suppliers.length === 1 ? (suppliers[0]?.id ?? null) : null
+  return { gpu, count, hours, supplier: supplier ?? only }
+}
+
+/**
+ * The suppliers an agent may book a GPU with now, as its `bookable` says, sorted by id so that
+ * nothing reads their order as a preference. The sandbox keeps no supplier's name, so each name is
+ * null until a directory gives one.
+ */
+async function eligibleSuppliers(
+  agent: SandboxAgent,
+): Promise<{ id: string; name: string | null }[]> {
+  return (await bookableById(agent)).map((s) => ({ id: s.id, name: null }))
+}
+
+/** The suppliers the agent's newest mandate lets it book with, sorted by id, never by list order. */
+async function bookableById(agent: SandboxAgent) {
+  return [...(await agent.bookable())].sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0))
+}
+
+/**
+ * The answer when a booking names no supplier and the mandate allows several. It speaks to the
+ * agent, which chooses one within its authority and asks again, and lists every eligible supplier.
+ */
+function supplierRequired(suppliers: { id: string; name: string | null }[]): ToolAnswer {
+  const code = 'booking.supplier_required' as const
+  return {
+    text: `Your mandate allows several suppliers, ${suppliers.map((s) => s.id).join(', ')}. Choose one of these suppliers and ask again, with supplier set to its id. Nothing was booked.`,
+    structured: { status: 'needs_supplier', code, sentence: describeReason(code), suppliers },
+    isError: false,
+  }
 }
 
 /** The tools, kept to what shows the authority model and nothing more. */
@@ -343,7 +371,7 @@ export const MCP_TOOLS = [
         supplier: {
           type: 'string',
           description:
-            "The supplier's business id. It can be left out when your agent has one supplier",
+            "The supplier's business id. It can be left out when your agent has one supplier. With several, the answer lists them and you choose one",
         },
         offer: {
           type: 'object',
@@ -380,7 +408,7 @@ export const MCP_TOOLS = [
         supplier: {
           type: 'string',
           description:
-            "For a plain booking, the supplier's business id. It can be left out when your agent has one supplier. A booking with constraints asks every supplier the mandate names, or only this one when it's given",
+            "For a plain booking, the supplier's business id. It can be left out when your agent has one supplier. With several, the answer lists them and you choose one. A booking with constraints asks every supplier the mandate names, or only this one when it's given",
         },
         ...CONSTRAINT_PROPERTIES,
       },
@@ -1087,19 +1115,22 @@ export function mcpAgent(
     const left = await agent.left()
     const dailyLeft = await agent.dailyLeft()
     const now = dailyLeft === null ? left : Math.min(left, dailyLeft)
+    const suppliers = await bookableById(agent)
     return {
       text: [
         `Your agent can commit up to ${usd(now)} more right now.`,
         `It holds at most ${usd(agent.authority)} in bookings at once, which Avow refuses past and the lock checks against Avow's approval, and ${usd(left)} of that is free.`,
         `Its key moves at most ${usd(agent.dailyLimit)} a day, a limit your business set on chain, and ${usd(dailyLeft)} of today's is left.`,
-        `It may book with ${agent.suppliers.map((s) => s.id).join(', ')} only.`,
+        suppliers.length === 0
+          ? 'Its mandate names no supplier it can book with.'
+          : `It may book with ${suppliers.map((s) => s.id).join(', ')} only.`,
         ...askSentence(rule),
       ].join(' '),
       structured: {
         canCommitNow: now,
         heldAtOnce: { limit: agent.authority, left },
         movedPerDay: { limit: agent.dailyLimit, left: dailyLeft },
-        suppliers: agent.suppliers,
+        suppliers,
         askBefore: {
           kind: rule.kind,
           reserveAbove: rule.kind === 'above' ? Number(rule.amount) / 1_000_000 : null,
@@ -1189,7 +1220,9 @@ export function mcpAgent(
       throw new RangeError('The check needs a reserve in dollars, or an offer to order from')
     }
     const agent = await open('check')
-    const { gpu, count, hours, supplier } = readGpuBooking(args, agent.suppliers)
+    const eligible = await eligibleSuppliers(agent)
+    const { gpu, count, hours, supplier } = readGpuBooking(args, eligible)
+    if (supplier === null) return supplierRequired(eligible)
     const answer = await agent.check({ supplier, resource: { gpu, count, hours }, reserve })
     const dollars = (micros: bigint | null) => (micros === null ? null : Number(micros) / 1_000_000)
     const amounts = {
@@ -1243,7 +1276,9 @@ export function mcpAgent(
     const reserve = args.reserve
     if (typeof reserve !== 'number') throw new RangeError('The booking needs a reserve in dollars')
     const agent = await open('book')
-    const { gpu, count, hours, supplier } = readGpuBooking(args, agent.suppliers)
+    const eligible = await eligibleSuppliers(agent)
+    const { gpu, count, hours, supplier } = readGpuBooking(args, eligible)
+    if (supplier === null) return supplierRequired(eligible)
     try {
       const c = await agent.book({ supplier, resource: { gpu, count, hours }, reserve })
       const checks = await c.verify()

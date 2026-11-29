@@ -446,6 +446,32 @@ describe("the MCP server's tools for services", () => {
     expect(sent).toEqual([])
   })
 
+  it('carry on an order still open after a restart, from the order kept in the folder', async () => {
+    const sellerSide = mcpAgent(await folder(SELLER, true), { fetch: avow(() => null).fetch })
+    const { structured } = await sellerSide.call('publish_offer', asked)
+    const sent: Record<string, unknown>[] = []
+    const { fetch } = avow((path, body) => {
+      if (path === SANDBOX_PATHS.serviceOrders) {
+        if (!sent.some((s) => s.orderId === body.orderId)) sent.push(body)
+        return json(held(body, 'requested'))
+      }
+      const order = sent.find((o) => path === SANDBOX_PATHS.serviceOrder(String(o.orderId)))
+      return order ? json(held(order, 'requested')) : null
+    })
+    const dir = await folder(BUYER)
+    const first = await mcpAgent(dir, { fetch, pollEvery: 20, orderWait: 50 }).call('order', {
+      offer: structured.offer,
+      quantity: 2,
+    })
+    expect(sent).toHaveLength(1)
+    // A new server on the same folder, as after a restart, knows nothing in memory of the order.
+    const restarted = mcpAgent(dir, { fetch, pollEvery: 20, orderWait: 50 })
+    const again = await restarted.call('order', { offer: structured.offer, quantity: 2 })
+    expect(sent).toHaveLength(1)
+    expect(again.structured.order).toBe(first.structured.order)
+    expect(again.text).toMatch(/You had sent this order already/)
+  })
+
   it("refuse a card's Confirm that reaches the send while a plain order of the same offer is on its way", async () => {
     const sellerSide = mcpAgent(await folder(SELLER, true), { fetch: avow(() => null).fetch })
     const { structured } = await sellerSide.call('publish_offer', asked)

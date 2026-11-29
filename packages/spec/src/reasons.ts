@@ -162,6 +162,8 @@ export const REASON_CODES = {
   'order.limit_reached':
     'The supplier already holds as many open orders as the test customer allows, or the customer has reached its own total or daily limit',
   'order.unknown': 'The test customer has no order with that id',
+  'booking.supplier_required':
+    'The booking names no supplier and the mandate allows several, so the agent chooses one of them and asks again',
   'order.already_open':
     'An order for the same offer and quantity is already open, so a second one was not sent',
   'order.out_of_step':
