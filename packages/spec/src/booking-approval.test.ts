@@ -22,11 +22,13 @@ import {
   bookingApprovalLapse,
   bookingApprovalOf,
   bookingDeclineHolds,
+  bookingRequestIdOf,
   bookingTermsJson,
   carriesBookingApproval,
   humanApprovalFits,
 } from './booking-approval.js'
-import { checkMandate } from './mandate.js'
+import { type CommittedInPeriod, checkMandate } from './mandate.js'
+import { termsPrice } from './price.js'
 import { TESTNET_DEMO_PROFILE } from './profiles.js'
 import { toTokenUnits } from './rail.js'
 import { enforceableTerms, termsHash } from './terms.js'
@@ -148,6 +150,13 @@ describe('the approval of one booking', () => {
     })
   })
 
+  it('names its request by its nonce, which reads back to the request id', () => {
+    expect(bookingRequestIdOf(bookingApprovalOf(asked, expiry))).toBe(asked.id)
+    expect(bookingRequestIdOf({ nonce: 1n })).toBe(`${'0'.repeat(31)}1`)
+    expect(bookingRequestIdOf({ nonce: 1n << 128n })).toBe(null)
+    expect(bookingRequestIdOf({ nonce: -1n })).toBe(null)
+  })
+
   it("can't outlast the booking's agreement or its acceptance", () => {
     const lapse = bookingApprovalLapse(booking)
     expect(() => bookingApprovalOf(asked, lapse)).not.toThrow()
@@ -196,11 +205,13 @@ describe('a person can approve only a booking within every limit', () => {
     request,
     token: TOKEN,
     openReserves: 0n,
+    committedInPeriod: 'not_counted' as CommittedInPeriod,
     revoked: false,
     now: NOW,
     profile: TESTNET_DEMO_PROFILE,
   }
   type Input = typeof input
+  const price = termsPrice(request.terms)
   const m = input.mandate
   const units = toTokenUnits(enforced.reserve, TOKEN.decimals)
   const TOKEN_LIMIT = m.paymentLimits[0] as PaymentLimit
@@ -256,6 +267,18 @@ describe('a person can approve only a booking within every limit', () => {
     [
       'mandate.over_open_reserves_cap',
       (i) => ({ ...i, openReserves: m.capOpenReserves - enforced.reserve + 1n }),
+    ],
+    [
+      'mandate.over_price_limit',
+      (i) => ({ ...i, mandate: { ...m, priceCapPerCommitment: price - 1n } }),
+    ],
+    [
+      'mandate.over_price_period_limit',
+      (i) => ({
+        ...i,
+        mandate: { ...m, pricePeriodLimit: { amount: price, period: 86_400n } },
+        committedInPeriod: 1n,
+      }),
     ],
     [
       'mandate.ends_before_window',

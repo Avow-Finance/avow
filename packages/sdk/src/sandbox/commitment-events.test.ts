@@ -54,6 +54,7 @@ describe('readCommitmentEvents', () => {
       supplier: 'sandbox-supplier',
       mandateHash: h('3a'),
       madeAt: 1_900n,
+      price: 1n,
     })
     const { source, queries } = emptyChain(2_000n)
     const read = await readCommitmentEvents(on(source), store, h('c1'))
@@ -70,6 +71,7 @@ describe('readCommitmentEvents', () => {
       supplier: 'sandbox-supplier',
       mandateHash: h('3a'),
       madeAt: 1_900n,
+      price: 1n,
     })
     const { source, queries } = emptyChain(2_000n)
     await readCommitmentEvents(on(source), store, h('C1'), 1_500n)
@@ -84,6 +86,7 @@ describe('readCommitmentEvents', () => {
       supplier: 'sandbox-supplier',
       mandateHash: h('3a'),
       madeAt: 1_900n,
+      price: 1n,
     })
     const { source, queries } = emptyChain(2_000n)
     await expect(readCommitmentEvents(on(source, false), store, h('c1'))).rejects.toThrow(

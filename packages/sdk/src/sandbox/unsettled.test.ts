@@ -17,8 +17,10 @@ vi.mock('../agent.js', async (original) => {
   const real = await original<typeof import('../agent.js')>()
   return {
     ...real,
+    // A booking is prepared with nothing asked of anyone, and funding it settles as the test says.
     createAgent: () => ({
-      book: async () => {
+      prepare: async () => ({ ok: true, prepared: {}, needsPerson: false }),
+      commitPrepared: async () => {
         const commitment = { commitmentId: ID, termsHash: TERMS_HASH }
         if (booking.outcome === 'unknown') {
           throw new real.BookingError(

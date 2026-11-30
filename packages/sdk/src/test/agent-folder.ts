@@ -23,6 +23,10 @@ export async function folderWithAgent(
     sells?: boolean
     suppliers: readonly string[]
     categories: readonly string[]
+    /** The mandate's price limit for one commitment, none when left out. */
+    priceCap?: bigint
+    /** The mandate's limit over a period, none when left out. */
+    period?: { amount: bigint; period: bigint }
     approvalRule?: ApprovalRule
   },
 ) {
@@ -39,6 +43,8 @@ export async function folderWithAgent(
     token: TOKEN,
     capPerCommitment: dollars(500),
     capOpenReserves: dollars(1000),
+    ...(o.priceCap === undefined ? {} : { priceCapPerCommitment: o.priceCap }),
+    ...(o.period === undefined ? {} : { pricePeriodLimit: o.period }),
     expiry: 1_900_000_000n,
     ...(o.approvalRule ? { approvalRule: o.approvalRule } : {}),
   })

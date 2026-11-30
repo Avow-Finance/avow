@@ -3,6 +3,7 @@ import {
   type ApprovalRequest,
   type AvowDomain,
   BOOKING_APPROVAL_WORDS,
+  enforceableTerms,
   formatUsd,
   isApprovalFinal,
   type Mandate,
@@ -13,8 +14,9 @@ import {
   type SellerMandateTerms,
   sellerMandateTermsProblem,
   termsRows,
+  toWire,
 } from '@avow-finance/spec'
-import type { AgentKey } from '../agent.js'
+import type { AgentKey, PreparedBooking } from '../agent.js'
 import { agentRequestKey, avowRequests } from '../http.js'
 import { approvalRequestLink } from './connect.js'
 import { saleWords } from './sale-words.js'
@@ -63,6 +65,33 @@ export function supplierAsk(supplier: string): ApprovalAsk {
 export function openModeAsk(cap: bigint): ApprovalAsk {
   if (cap <= 0n) throw new RangeError('Open mode is a cap above zero')
   return { kind: 'open_mode', terms: { cap }, reason: 'listed_suppliers' }
+}
+
+/**
+ * The ask to approve one booking the mandate hands to a person, from the booking the agent and the
+ * supplier agreed: the supplier and its payee, the category, the commitment id and salt, the exact
+ * terms with their terms hash, the reserve and when the agreement expires, with the agreement both
+ * sides signed beside them for Avow to check. The reason is the one fixed code for it, so the ask
+ * carries no text of the agent's own.
+ */
+export function bookingAsk(p: PreparedBooking): ApprovalAsk {
+  const a = p.agreement.message
+  return {
+    kind: 'booking',
+    terms: {
+      supplier: p.supplier.businessId,
+      payee: p.supplier.payee,
+      category: p.category,
+      commitmentId: a.commitmentId,
+      salt: p.salt,
+      terms: p.terms,
+      termsHash: a.termsHash,
+      reserve: enforceableTerms(p.terms).reserve,
+      agreementExpiry: a.expiry,
+    },
+    reason: 'booking_needs_person',
+    agreement: toWire(p.agreement) as Record<string, unknown>,
+  }
 }
 
 /**
