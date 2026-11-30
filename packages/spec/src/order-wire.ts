@@ -9,8 +9,6 @@ import { bytes32, u64, u256 } from './json-fields.js'
  * a service order each add their own request and quote.
  */
 
-export const businessIdJson = z.string().min(1).max(100)
-
 /**
  * The reserve the buyer funded, as Avow read it from the buyer's lock. Avow reads the lock itself,
  * so the transaction is there only when the agent saw it land, and null after a restart.
