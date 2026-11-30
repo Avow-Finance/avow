@@ -1,10 +1,14 @@
 import { join } from 'node:path'
-import { type OrderDeclineRequest, offerItemOf } from '@avow-finance/spec'
+import { createInterface } from 'node:readline/promises'
+import { type OrderDeclineRequest, offerItemOf, type ReasonCode } from '@avow-finance/spec'
 import { sandboxMailbox } from '../sandbox/mailbox.js'
 import type { InboxRead } from '../sandbox/mailbox-context.js'
+import { type AskedChange, isUsable } from '../sandbox/requests.js'
+import { SellerMandateRefusal } from '../sandbox/seller-mandate.js'
 import { type KeptJobSale, keptJobSales } from '../sandbox/seller-sales.js'
 import type { Quoted } from '../sandbox/service-quoted.js'
 import { SERVICE_ORDERS_UNSERVED, sandboxServices } from '../sandbox/services.js'
+import { askLines, GUIDED_COMMAND, guidedSetup, soldCategory } from './guided-setup.js'
 import { type ListenLock, takeListenLock } from './listen-lock.js'
 import { fileStore, SANDBOX_DIR } from './platform.js'
 import { declineSentence } from './services.js'
@@ -29,6 +33,11 @@ export type ListenStopCode =
   | 'listen.not_seller'
   /** Another listener holds the folder, or may. */
   | 'listen.already_running'
+  /**
+   * Avow holds no seller's mandate for the agent and no ask for one is open, so it can sell
+   * nothing: guided setup wasn't finished, or the administrator declined or let the ask lapse.
+   */
+  | 'listen.no_mandate'
   /** Something it couldn't carry on past, such as a folder it can't read. */
   | 'listen.failed'
 
@@ -49,6 +58,7 @@ export const LISTEN_EXIT: Record<ListenStopCode, 0 | 1 | 2> = {
   'listen.failed': 1,
   'listen.not_seller': 2,
   'listen.already_running': 2,
+  'listen.no_mandate': 2,
 }
 
 /** What a listener has done since it started, and when Avow last answered it. */
@@ -216,6 +226,10 @@ export function stopLines(
     lines.push(
       'Connect this agent to sell with npx avow-sandbox connect --sell, then start the listener again.',
     )
+  } else if (stop.code === 'listen.no_mandate') {
+    lines.push(
+      `Run ${GUIDED_COMMAND} in ${folder} for guided setup of the seller's mandate. Once your administrator has signed it, start the listener again.`,
+    )
   } else if (stop.code === 'listen.already_running') {
     lines.push(
       `Stop the other listener first. Once you're sure none runs on this folder, remove ${stop.lockFile ?? join(folder, SANDBOX_DIR, 'listen.lock')} and start again.`,
@@ -234,11 +248,12 @@ export function stopLines(
  */
 export function stepLine(
   order: { orderId: string },
-  step: { step: string; decline?: OrderDeclineRequest },
+  step: { step: string; decline?: OrderDeclineRequest; refusal?: ReasonCode | null },
 ): string {
-  return step.decline
-    ? `${order.orderId}: declined. ${declineSentence(step.decline)}`
-    : `${order.orderId}: ${step.step}`
+  if (!step.decline) return `${order.orderId}: ${step.step}`
+  // The buyer hears only that the seller isn't authorized, and the seller hears which limit.
+  const own = step.refusal ? ` Your seller's mandate refused it as ${step.refusal}.` : ''
+  return `${order.orderId}: declined. ${declineSentence(step.decline)}${own}`
 }
 
 /** Where a listener writes. A terminal keeps the status on one line, and a log gets it when it changes. */
@@ -292,10 +307,23 @@ export function processOutput(tty = process.stdout.isTTY === true): ListenOutput
   }
 }
 
-type Mailbox = Pick<Awaited<ReturnType<typeof sandboxMailbox>>, 'businessId' | 'listen' | 'inbox'>
+type Mailbox = Pick<
+  Awaited<ReturnType<typeof sandboxMailbox>>,
+  'businessId' | 'listen' | 'inbox' | 'decline'
+>
 type Services = Pick<
   Awaited<ReturnType<typeof sandboxServices>>,
-  'sells' | 'listen' | 'inbox' | 'quotes' | 'published' | 'sellerStanding'
+  | 'sells'
+  | 'listen'
+  | 'inbox'
+  | 'quotes'
+  | 'published'
+  | 'sellerStanding'
+  | 'decline'
+  | 'keptSellAsk'
+  | 'termsToSell'
+  | 'askToSell'
+  | 'awaitSellRequest'
 >
 
 /** What a listener uses beyond its own logic, which a test replaces. */
@@ -311,11 +339,25 @@ export interface ListenDeps {
   out: ListenOutput
   /** Aborted with the name of the signal that asks the listener to stop. */
   signal: AbortSignal
+  /**
+   * Asks one of guided setup's questions on a terminal, or null where nobody can type. `asked`
+   * is called once the questions are done, so the terminal goes back to the listener.
+   */
+  ask?: ((question: string) => Promise<string | null>) | null
+  asked?: () => void
   lock?: (dir: string) => Promise<ListenLock>
   now?: () => Date
 }
 
 const message = (error: unknown) => (error instanceof Error ? error.message : String(error))
+
+/** What ends a listener whose ask for a seller's mandate ended with none. */
+class NoMandate extends Error {
+  constructor() {
+    super("The ask for a seller's mandate ended with none signed, so this agent can sell nothing.")
+    this.name = 'NoMandate'
+  }
+}
 
 /** A service inbox that a sandbox carrying no service orders reads as empty, and fails otherwise. */
 const serviceInbox = (services: Services) =>
@@ -402,14 +444,63 @@ export async function runListener(deps: ListenDeps): Promise<ListenStop> {
     out.log(
       "This is a sandbox business on Tempo's Moderato testnet, a test business that sells for test dollars and isn't verified.",
     )
-    // Said once up front, and read again before every quote and acceptance.
-    if (!unserved) {
-      out.log(
-        await services.sellerStanding().then(
-          (standing) => standing.notice,
-          (error: unknown) => message(error),
-        ),
-      )
+    const seconds = () => BigInt(Math.floor(now().getTime() / 1000))
+    /** The orders that wait for this business's quote, of either kind. */
+    const toQuote = async () => ({
+      jobs: (await mailbox.inbox()).filter((o) => o.status === 'requested'),
+      orders: unserved ? [] : (await services.inbox()).filter((o) => o.status === 'requested'),
+    })
+    /**
+     * Declines every order that waits for a quote, once the agent knows it can get no seller's
+     * mandate in time, so each buyer hears why now and can order elsewhere.
+     */
+    const declineWaiting = async () => {
+      const sent = { reason: 'supplier.not_authorized', retryAt: null, available: null } as const
+      const waits = await toQuote()
+      for (const [kind, id] of [
+        ...waits.jobs.map((o) => ['job', o.orderId] as const),
+        ...waits.orders.map((o) => ['order', o.orderId] as const),
+      ]) {
+        const declined = { ...sent, current: null }
+        await (kind === 'job'
+          ? mailbox.decline(id, declined)
+          : services.decline(id, declined)
+        ).then(
+          () => out.log(`${id}: declined, so its buyer hears supplier.not_authorized now.`),
+          (error: unknown) => out.error(`${id}: couldn't be declined. ${message(error)}`),
+        )
+      }
+    }
+    // Said once up front, and read again before every quote and acceptance. An agent Avow holds
+    // no seller's mandate for is led into guided setup, which asks for one or finds the ask.
+    let open: AskedChange | null = null
+    const standing = unserved ? null : await services.sellerStanding().catch(message)
+    if (typeof standing === 'string') out.log(standing)
+    else if (standing) {
+      out.log(standing.notice)
+      const waits = await toQuote()
+      const guided = await guidedSetup({
+        services,
+        category: soldCategory(offers),
+        input: {},
+        ask: deps.ask ?? null,
+        log: out.log,
+        now: seconds,
+        orders: [...waits.jobs, ...waits.orders].map((o) => o.orderId),
+        byName: false,
+      }).finally(() => deps.asked?.())
+      if (guided.at === 'open') open = guided.asked
+      else if (guided.at !== 'ready') {
+        await declineWaiting()
+        return say(
+          {
+            code: 'listen.no_mandate',
+            detail:
+              "Avow holds no seller's mandate for this agent and no ask for one is open, so it can sell nothing.",
+          },
+          await outstanding(),
+        )
+      }
     }
     out.log('Stop with Ctrl+C. A process manager stops it the same way.')
     const tally = newTally(now())
@@ -432,10 +523,19 @@ export async function runListener(deps: ListenDeps): Promise<ListenStop> {
         out.status(statusLine(tally))
       },
       onError: (order: { orderId: string }, error: unknown) => {
-        const line = `${order.orderId}: ${message(error)}`
+        // An order that meets no mandate while the ask is open isn't a failed step. It waits, and
+        // is held to the signed limits on the first read after the signature.
+        const waits =
+          open !== null && error instanceof SellerMandateRefusal && error.of === 'missing'
+        const line = waits
+          ? `${order.orderId}: waits for the seller's mandate to be signed.`
+          : `${order.orderId}: ${message(error)}`
         if (!said.has(line)) {
-          tally.failed += 1
-          out.error(line)
+          if (waits) out.log(line)
+          else {
+            tally.failed += 1
+            out.error(line)
+          }
         }
         said.add(line)
       },
@@ -445,7 +545,35 @@ export async function runListener(deps: ListenDeps): Promise<ListenStop> {
       },
     }
     out.status(statusLine(tally))
-    const loops = [mailbox.listen(told), ...(unserved ? [] : [services.listen(told)])]
+    /**
+     * Waits for the administrator's decision on the open ask while the inboxes are read. Once the
+     * mandate is in force the orders that waited are quoted on the next read, each under its own
+     * id, and one that lapsed meanwhile is said to have. An ask that ends with no mandate
+     * declines what waits and stops the listener.
+     */
+    const awaitMandate = async (asked: AskedChange) => {
+      const settled = await services.awaitSellRequest(asked.request.id, { signal: running.signal })
+      if (running.signal.aborted) return
+      for (const line of askLines(settled, `run ${GUIDED_COMMAND}`)) out.log(line)
+      if (!isUsable(settled.request)) {
+        await declineWaiting()
+        throw new NoMandate()
+      }
+      const waits = await toQuote()
+      const still = new Set([...waits.jobs, ...waits.orders].map((o) => o.orderId))
+      for (const id of (await services.keptSellAsk())?.orders ?? []) {
+        out.log(
+          still.has(id)
+            ? `${id}: waited for the mandate, and is held to the signed limits now.`
+            : `${id}: lapsed or was withdrawn while the ask waited, so nothing was booked for it.`,
+        )
+      }
+    }
+    const loops = [
+      mailbox.listen(told),
+      ...(unserved ? [] : [services.listen(told)]),
+      ...(open ? [awaitMandate(open)] : []),
+    ]
     try {
       await Promise.all(loops)
     } catch (error) {
@@ -453,6 +581,9 @@ export async function runListener(deps: ListenDeps): Promise<ListenStop> {
       // before it says it stopped, lets the folder go or exits.
       running.abort('failed')
       await Promise.allSettled(loops)
+      if (error instanceof NoMandate) {
+        return say({ code: 'listen.no_mandate', detail: error.message }, await outstanding())
+      }
       throw error
     } finally {
       deps.signal.removeEventListener('abort', stopRunning)
@@ -480,7 +611,19 @@ export async function listenCommand(): Promise<void> {
   const stop = new AbortController()
   for (const name of STOP_SIGNALS) process.once(name, () => stop.abort(name))
   const store = fileStore()
+  // Guided setup's questions are asked on a terminal, and nowhere else.
+  const lines = process.stdin.isTTY
+    ? createInterface({ input: process.stdin, output: process.stdout })
+    : null
+  let closed = lines === null
+  lines?.once('close', () => {
+    closed = true
+  })
   const ended = await runListener({
+    ask: lines
+      ? (question) => (closed ? Promise.resolve(null) : lines.question(question).catch(() => null))
+      : null,
+    asked: () => lines?.close(),
     folder: process.cwd(),
     open: async () => {
       const [mailbox, services] = await Promise.all([

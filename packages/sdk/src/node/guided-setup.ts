@@ -1,0 +1,612 @@
+import { createInterface } from 'node:readline/promises'
+import {
+  type ApprovalRequest,
+  type ApprovalRule,
+  describeReason,
+  formatUsd,
+  isJobOfferVersion,
+  JOB_CATEGORY,
+  type OfferVersion,
+  type OpenTerm,
+  SERVICE_CATEGORY,
+  type SellerCategory,
+  type SellerMandateTerms,
+} from '@avow-finance/spec'
+import { AvowApiError } from '../http.js'
+import { type AskedChange, hasSettled, isUsable } from '../sandbox/requests.js'
+import { sellerMandateWords } from '../sandbox/seller-mandate-words.js'
+import {
+  type SellerTermsAnswers,
+  type SellerTermsProblem,
+  type Selling,
+  sellingOf,
+} from '../sandbox/seller-terms.js'
+import { type SandboxServices, SellAskWaiting, sandboxServices } from '../sandbox/services.js'
+import { fileStore } from './platform.js'
+import { amount, MOST } from './services.js'
+
+/**
+ * Guided setup for a seller's mandate. A selling agent that Avow holds no mandate for sells
+ * nothing, and a mandate's terms are a person's to set. So the first attempt to sell leads here:
+ * the developer answers what only a person can say, the agent asks its business's administrator
+ * with exactly those terms, and the administrator grants the authority by signing. Nothing here
+ * approves anything, and no answer has a silent value.
+ *
+ * On a terminal it asks each question. Where nobody can type, it names the exact command to run
+ * with each answer still missing, and the MCP server names the exact tool call the same way.
+ */
+
+/** The command that runs guided setup, which every other selling command points to. */
+export const GUIDED_COMMAND = 'npx avow-sandbox ask-to-sell'
+
+/**
+ * What a folder sells, for guided setup: a job when it publishes one or publishes nothing, since
+ * a job can be sold from no offer and a service can't.
+ */
+export const soldCategory = (published: readonly OfferVersion[]): SellerCategory =>
+  published.length === 0 || published.some(isJobOfferVersion) ? JOB_CATEGORY : SERVICE_CATEGORY
+
+/** What a person answers in guided setup, as typed, by the flag or tool argument that sets it. */
+export interface GuidedInput {
+  sells?: unknown
+  lowest_price?: unknown
+  per_day?: unknown
+  most_per_order?: unknown
+  late_cancellation_percent?: unknown
+  no_show_percent?: unknown
+  most_outstanding?: unknown
+  horizon_hours?: unknown
+  ends?: unknown
+  buyers?: unknown
+  decides?: unknown
+  may_bargain?: unknown
+}
+type Key = keyof GuidedInput
+
+/** The flag each answer takes on the command line. */
+export const GUIDED_FLAGS = {
+  '--sells': 'sells',
+  '--lowest-price': 'lowest_price',
+  '--per-day': 'per_day',
+  '--most-per-order': 'most_per_order',
+  '--late-cancellation': 'late_cancellation_percent',
+  '--no-show': 'no_show_percent',
+  '--most-outstanding': 'most_outstanding',
+  '--horizon-hours': 'horizon_hours',
+  '--ends': 'ends',
+  '--buyers': 'buyers',
+  '--decides': 'decides',
+  '--may-bargain': 'may_bargain',
+} as const satisfies Record<string, Key>
+const flagOf = (key: Key) =>
+  (Object.entries(GUIDED_FLAGS).find(([, k]) => k === key) as [string, Key])[0]
+
+/** The answers an offer gives, which are asked only for a job sold from no offer. */
+const UNLISTED: readonly Key[] = [
+  'per_day',
+  'most_per_order',
+  'late_cancellation_percent',
+  'no_show_percent',
+]
+
+const WHO_DECIDES =
+  "Type person and your administrator approves every sale, so the sale that's waiting needs a second approval after the mandate is signed, and nothing asks for that approval yet. Type agent and it sells by itself inside these limits, so the sale that's waiting goes ahead once the mandate is signed"
+
+/** What each question asks, in order, with what it says of the offer the folder publishes. */
+function questions(selling: Selling): { key: Key; ask: string; optional?: true }[] {
+  const { offer } = selling
+  const job = selling.category === JOB_CATEGORY
+  const one = job ? 'job' : 'unit'
+  const kind = job ? 'job' : 'service'
+  const name = offer ? (isJobOfferVersion(offer) ? offer.work.kind : offer.item.name) : null
+  const listed = offer ? (isJobOfferVersion(offer) ? offer.price : offer.unitPrice) : null
+  const all: { key: Key; ask: string; optional?: true }[] = [
+    {
+      key: 'sells',
+      ask:
+        name === null
+          ? 'What may your agent sell? Type every for every job, or name the one kind of work'
+          : `What may your agent sell? Type item for "${name}" alone, or every for every ${kind}`,
+    },
+    {
+      key: 'lowest_price',
+      ask:
+        listed === null
+          ? `The lowest price it may accept for one ${one}, in test dollars`
+          : `The lowest price it may accept for one ${one}, in test dollars. Your offer lists ${formatUsd(listed)}, and the lowest is yours to set, at that or under it`,
+    },
+    { key: 'per_day', ask: 'How many jobs a day it may sell' },
+    { key: 'most_per_order', ask: 'The most one job may cost, in test dollars' },
+    {
+      key: 'late_cancellation_percent',
+      ask: 'The lowest charge it may offer for a late cancellation, as a percentage of the price',
+    },
+    {
+      key: 'no_show_percent',
+      ask: 'The lowest charge it may offer for a no-show, as a percentage of the price',
+    },
+    {
+      key: 'most_outstanding',
+      ask: 'The most it may have promised and not yet delivered at once, in test dollars',
+    },
+    { key: 'horizon_hours', ask: 'How far ahead it may promise delivery, in hours from a sale' },
+    { key: 'ends', ask: 'The last day the mandate runs, as YYYY-MM-DD' },
+    { key: 'buyers', ask: 'Who it may sell to. Type any, or business ids separated by commas' },
+    { key: 'decides', ask: `Who decides each sale. ${WHO_DECIDES}` },
+    {
+      key: 'may_bargain',
+      optional: true,
+      ask: 'Which terms it may bargain over. Type none, or any of price, quantity and lead-time separated by commas. Left empty, it is none',
+    },
+  ]
+  return all.filter((q) => offer === null || !UNLISTED.includes(q.key))
+}
+
+const numberOf = (v: unknown): unknown =>
+  typeof v === 'string' && /^[0-9]+(\.[0-9]+)?$/.test(v.trim()) ? Number(v.trim()) : v
+const listOf = (v: unknown): string[] | null =>
+  typeof v === 'string'
+    ? v.split(',').map((t) => t.trim())
+    : Array.isArray(v) && v.every((t) => typeof t === 'string')
+      ? v.map((t) => t.trim())
+      : null
+const micros = (dollars: number) => BigInt(Math.round(dollars * 1_000_000))
+const DOLLARS = `in dollars, above zero and up to ${MOST.dollars.toLocaleString('en-US')}`
+const BARGAIN: Record<string, OpenTerm> = {
+  price: 'unitPrice',
+  quantity: 'quantity',
+  'lead-time': 'leadTime',
+}
+
+type Read<T> = { value: T } | { error: string }
+const dollars = (v: unknown, what: string): Read<bigint> => {
+  const n = amount(numberOf(v), MOST.dollars, 0.000001, null)
+  return n === null || n === 0 ? { error: `Give ${what} ${DOLLARS}.` } : { value: micros(n) }
+}
+const share = (v: unknown): Read<number> => {
+  const n = amount(numberOf(v), 100, 0.01, null)
+  return n === null
+    ? { error: 'Give a percentage of the price from 0 to 100, to two decimals at most.' }
+    : { value: Math.round(n * 100) }
+}
+const nameOf = (selling: Selling) =>
+  selling.offer
+    ? isJobOfferVersion(selling.offer)
+      ? selling.offer.work.kind
+      : selling.offer.item.name
+    : null
+
+/**
+ * How each answer reads, with the words it refuses one with. A question takes exactly what its
+ * flag and its tool argument take, since all three read here.
+ */
+const READ = {
+  sells: (v: unknown, selling: Selling): Read<string | null> => {
+    const sells = typeof v === 'string' ? v.trim() : ''
+    const named = nameOf(selling)
+    if (sells === 'every') return { value: null }
+    if (named === null) {
+      return sells === '' || sells === 'item'
+        ? { error: 'Type every, or name the one kind of work it may sell.' }
+        : { value: sells }
+    }
+    return sells === 'item' || sells === named
+      ? { value: named }
+      : { error: `Type item for "${named}" alone, or every.` }
+  },
+  lowest_price: (v: unknown) => dollars(v, 'the lowest price'),
+  per_day: (v: unknown): Read<number> => {
+    const n = amount(numberOf(v), 1_000_000, 1, null)
+    return n ? { value: n } : { error: 'Jobs a day are a whole number, one or more.' }
+  },
+  most_per_order: (v: unknown) => dollars(v, 'the most one job may cost'),
+  late_cancellation_percent: share,
+  no_show_percent: share,
+  most_outstanding: (v: unknown) => dollars(v, 'the most outstanding'),
+  horizon_hours: (v: unknown): Read<bigint> => {
+    const hours = amount(numberOf(v), MOST.hours, 1 / 3600, null)
+    return hours
+      ? { value: BigInt(Math.round(hours * 3600)) }
+      : { error: 'Give how far ahead in hours, above zero and up to a year.' }
+  },
+  ends: (v: unknown, _: Selling, now: bigint): Read<bigint> => {
+    const day = typeof v === 'string' ? v.trim() : ''
+    const end = /^\d{4}-\d{2}-\d{2}$/.test(day) ? Date.parse(`${day}T23:59:59Z`) : Number.NaN
+    // A day no calendar holds, such as 31 February, parses to another day or to none.
+    if (Number.isNaN(end) || !new Date(end).toISOString().startsWith(day)) {
+      return { error: 'Give the last day as YYYY-MM-DD.' }
+    }
+    const expiry = BigInt(end / 1000)
+    return expiry > now ? { value: expiry } : { error: 'The last day has to be today or later.' }
+  },
+  buyers: (v: unknown): Read<string[]> => {
+    const who = listOf(v)
+    if (!who || who.length === 0 || who.some((id) => id === '')) {
+      return { error: 'Type any, or the business ids it may sell to, separated by commas.' }
+    }
+    return { value: who.length === 1 && who[0] === 'any' ? [] : who }
+  },
+  decides: (v: unknown): Read<ApprovalRule> =>
+    v === 'person' || v === 'agent'
+      ? { value: { kind: v === 'person' ? 'always' : 'never' } }
+      : { error: `Who decides each sale is person or agent. ${WHO_DECIDES}.` },
+  may_bargain: (v: unknown): Read<OpenTerm[]> => {
+    const terms = listOf(v)
+    const none = terms?.length === 1 && terms[0] === 'none'
+    if (!terms || (!none && terms.some((t) => !Object.hasOwn(BARGAIN, t)))) {
+      return { error: 'Type none, or any of price, quantity and lead-time separated by commas.' }
+    }
+    // A mandate lists them in the spec's own order, each once.
+    const listed = Object.entries(BARGAIN).flatMap(([word, term]) =>
+      terms.includes(word) ? [term] : [],
+    )
+    return { value: none ? [] : listed }
+  },
+} satisfies { [K in Key]: (v: unknown, selling: Selling, now: bigint) => Read<unknown> }
+
+type Values = { [K in Key]: Extract<ReturnType<(typeof READ)[K]>, { value: unknown }>['value'] }
+
+/**
+ * Reads the answers given so far into what the terms take, or says which are missing, or why one
+ * doesn't read. Every answer but what the agent may bargain over has to be given.
+ */
+export function readGuidedInput(
+  input: GuidedInput,
+  selling: Selling,
+  now: bigint,
+): { ok: true; answers: SellerTermsAnswers } | { ok: false; missing: Key[] } | { error: string } {
+  const asked = questions(selling)
+  const missing = asked.filter((q) => !q.optional && input[q.key] === undefined).map((q) => q.key)
+  if (missing.length > 0) return { ok: false, missing }
+  const got: Partial<Record<Key, unknown>> = {}
+  for (const { key } of asked) {
+    if (input[key] === undefined) continue
+    const read = READ[key](input[key], selling, now)
+    if ('error' in read) return read
+    got[key] = read.value
+  }
+  const v = got as Values
+  return {
+    ok: true,
+    answers: {
+      item: v.sells,
+      minUnitPrice: v.lowest_price,
+      maxOutstanding: v.most_outstanding,
+      maxDeliveryHorizon: v.horizon_hours,
+      expiry: v.ends,
+      buyers: v.buyers,
+      approvalRule: v.decides,
+      ...(got.may_bargain === undefined ? {} : { negotiable: v.may_bargain }),
+      ...(selling.offer === null
+        ? {
+            unlisted: {
+              maxUnitsPerDay: v.per_day,
+              maxOrderValue: v.most_per_order,
+              minLateCancellationBps: v.late_cancellation_percent,
+              minNoShowBps: v.no_show_percent,
+            },
+          }
+        : {}),
+    },
+  }
+}
+
+/** The flags `ask-to-sell` was given for guided setup, or what's wrong with them. */
+export function readGuidedArgs(args: readonly string[]): GuidedInput | { error: string } {
+  const input: GuidedInput = {}
+  for (let i = 0; i < args.length; i += 2) {
+    const flag = args[i] as string
+    const value = args[i + 1]
+    if (!Object.hasOwn(GUIDED_FLAGS, flag)) return { error: `ask-to-sell doesn't take ${flag}` }
+    if (value === undefined || value.startsWith('--')) return { error: `${flag} needs a value` }
+    input[GUIDED_FLAGS[flag as keyof typeof GUIDED_FLAGS]] = value
+  }
+  return input
+}
+
+/**
+ * The exact command that finishes guided setup where nobody can type: the answers given, as they
+ * were given, and a placeholder for each one still missing.
+ */
+export function guidedCommandFor(input: GuidedInput, missing: readonly Key[]): string {
+  const given = (Object.keys(input) as Key[])
+    .filter((key) => input[key] !== undefined && !missing.includes(key))
+    .map((key) => `${flagOf(key)} ${JSON.stringify(String(input[key]))}`)
+  const needed = missing.map((key) => `${flagOf(key)} <${key.replaceAll('_', '-')}>`)
+  return [GUIDED_COMMAND, ...given, ...needed].join(' ')
+}
+
+/** What each missing answer is, in the words its question asks it with. */
+export const missingAnswers = (selling: Selling, missing: readonly Key[]) =>
+  questions(selling)
+    .filter((q) => missing.includes(q.key))
+    .map((q) => ({ key: q.key, ask: q.ask }))
+
+/** The tool a model calls to finish guided setup, with the answers its person gave. */
+export const GUIDED_TOOL = 'request_seller_mandate'
+
+/**
+ * What a tool that can't ask a person answers with: each answer still missing, in the words its
+ * question asks it with, and the exact call to make once the person has given them.
+ */
+export function guidedNeeds(input: GuidedInput, selling: Selling, missing: readonly Key[]) {
+  const given = Object.fromEntries(
+    (Object.keys(input) as Key[])
+      .filter((key) => input[key] !== undefined && !missing.includes(key))
+      .map((key) => [key, input[key]]),
+  )
+  const needed = Object.fromEntries(missing.map((key) => [key, `<${key}>`]))
+  const answers = missingAnswers(selling, missing)
+  const call = { tool: GUIDED_TOOL, arguments: { guided: { ...given, ...needed } } }
+  return {
+    text: [
+      "Guided setup. Avow holds no seller's mandate for this agent, so it sells nothing until its business's administrator signs one. Ask your person for each of these answers, and never choose one yourself.",
+      ...answers.map((a) => `${a.key}: ${a.ask}.`),
+      `Then call ${GUIDED_TOOL} with ${JSON.stringify(call.arguments)}, each placeholder replaced by your person's answer. It asks the administrator and answers with the link to send them.`,
+    ].join(' '),
+    structured: { missing: answers, call },
+  }
+}
+
+const WRITTEN_WHOLE = `write the terms whole and run ${GUIDED_COMMAND} --terms <file>`
+
+/** Why the answers build no terms, in words the person who gave them can act on. */
+export function problemWords(p: SellerTermsProblem): string {
+  switch (p.problem) {
+    case 'several_offers':
+      return `Guided setup covers a folder that sells one thing, and this one publishes more. To ask for a mandate that covers them, ${WRITTEN_WHOLE}.`
+    case 'no_offer':
+      return 'This folder publishes no offer, so there is nothing a mandate would let the agent sell. Publish one first, with npx avow-sandbox offer publish or sell setup.'
+    case 'unlisted_unanswered':
+      return 'A job sold from no offer needs how many a day, the most one may cost and both charge floors.'
+    case 'outstanding_too_low':
+      return `The most outstanding has to be at least ${formatUsd(p.atLeast)}, which the largest order comes to.`
+    case 'terms_invalid':
+      return "These answers don't make a seller's mandate's terms. Check that each buyer is a business id, that the name of what it sells is plain text and that the end date isn't too far off."
+    case 'offer_refused':
+      return `These limits would stop the agent selling the offer this folder publishes (${p.reason}). ${describeReason(p.reason)}. Change the answer that refuses it and ask again.`
+  }
+}
+
+/**
+ * The terms about to be asked for, in rows, with where each came from: the person's answers, the
+ * offer, or the two values guided setup can only set one way.
+ */
+export function termsLines(terms: SellerMandateTerms, selling: Selling): string[] {
+  return [
+    'The agent asks your administrator for these limits, and nothing more.',
+    ...sellerMandateWords(terms).map((row) => `  ${row.label}: ${row.value}`),
+    selling.offer
+      ? 'What it sells, the lowest price, the most outstanding, how far ahead, the buyers, who decides and the end date are your answers. The units, the most for one order, both charge floors and the free cancellation are what your offer already fixes.'
+      : 'Every limit above is your answer. A job is one unit an order, and free cancellation ends when work starts.',
+    `It excludes no buyer or country and asks no business check. For those, ${WRITTEN_WHOLE}.`,
+  ]
+}
+
+const until = (seconds: bigint) => new Date(Number(seconds) * 1000).toISOString()
+
+/** The words for an ask that waits, with the link and the request id for the person who decides. */
+function waitingLines(asked: AskedChange): string[] {
+  const { request, link } = asked
+  return [
+    `Send your person this link to decide it with their passkey: ${link}`,
+    `The request id is ${request.id}. It waits until ${until(request.expiresAt)}, and the link grants nothing to whoever opens it.`,
+    'This agent sells nothing until its administrator signs.',
+  ]
+}
+
+const ENDED: Record<Exclude<ApprovalRequest['status']['state'], 'waiting' | 'active'>, string> = {
+  approved:
+    "Your administrator approved it, and their passkey still has to sign the seller's mandate. This agent sells nothing until it has.",
+  executing: "The seller's mandate is landing. This agent sells nothing until it has.",
+  declined:
+    "Your business's administrator declined it, so this agent sells nothing and asks for nothing more by itself.",
+  expired: 'It lapsed before anyone decided it, so this agent sells nothing.',
+  stale: "The agent's seller's mandate changed since it asked, so it can never apply.",
+  failed: "The seller's mandate didn't land, so this agent sells nothing.",
+}
+
+/** Where an ask for a seller's mandate stands, in lines a person or a model can act on. */
+export function askLines(asked: AskedChange, how: string): string[] {
+  const { request } = asked
+  const s = request.status.state
+  const head = `Request ${request.id} asks your business's administrator for a seller's mandate.`
+  if (s === 'waiting') return [head, ...waitingLines(asked)]
+  if (s === 'active') return [head, "It is signed, and the seller's mandate is in force."]
+  if (!hasSettled(request)) return [head, ENDED[s]]
+  return [
+    head,
+    ENDED[s],
+    `To ask again with other limits, ${how}. Avow takes no new ask for a day after a decline.`,
+  ]
+}
+
+type Services = Pick<
+  SandboxServices,
+  'sellerStanding' | 'keptSellAsk' | 'termsToSell' | 'askToSell' | 'published'
+>
+
+/** What guided setup needs from whoever runs it. */
+export interface GuidedDeps {
+  services: Services
+  /** What is being sold: a service, or a job. */
+  category: SellerCategory
+  /** The answers given up front, as flags or a tool's arguments. */
+  input: GuidedInput
+  /** Asks one question on a terminal, or null where nobody can type. */
+  ask: ((question: string) => Promise<string | null>) | null
+  log: (line: string) => void
+  now: () => bigint
+  /** The orders that wait on the business now, by id, which the ask is kept with. */
+  orders?: readonly string[]
+  /**
+   * Whether a person asked for guided setup by name. Then an ask that ended is asked again with
+   * their new answers. A sale attempt that leads here never asks again after one ended.
+   */
+  byName: boolean
+}
+
+/** How guided setup ended. Only `ready` and `open` leave the agent able to sell, now or later. */
+export type GuidedEnd =
+  /** A mandate is in force, or the deployment holds none, so there was nothing to set up. */
+  | { at: 'ready' }
+  /** An ask waits on the administrator, made now or found in the folder. */
+  | { at: 'open'; asked: AskedChange }
+  /** The ask the folder kept ended with no mandate, so nothing more is asked. */
+  | { at: 'ended'; asked: AskedChange }
+  /** Nobody could answer here, so the exact command to run was named. */
+  | { at: 'unanswered'; command: string }
+  /** The answers build no terms, or Avow refused the ask. */
+  | { at: 'refused'; why: string }
+
+/**
+ * Runs guided setup. It asks nothing where a mandate is in force or the deployment holds none.
+ * An ask the folder kept is read again and never made twice, and one whose answer never came back
+ * is sent once more. Otherwise it asks each missing question, shows the terms they make, asks the
+ * administrator with exactly those, and hands over the link.
+ */
+export async function guidedSetup(deps: GuidedDeps): Promise<GuidedEnd> {
+  const { services, log } = deps
+  const how = `run ${GUIDED_COMMAND}`
+  if ((await services.sellerStanding()).state !== 'missing') return { at: 'ready' }
+  const kept = await services.keptSellAsk()
+  if (kept?.asked) {
+    const { request } = kept.asked
+    const live = !hasSettled(request)
+    if (live || isUsable(request) || !deps.byName) {
+      for (const line of askLines(kept.asked, how)) log(line)
+      return isUsable(request)
+        ? { at: 'ready' }
+        : live
+          ? { at: 'open', asked: kept.asked }
+          : { at: 'ended', asked: kept.asked }
+    }
+  }
+  let terms: SellerMandateTerms
+  if (kept && kept.asked === null) {
+    // The folder kept terms whose ask never got an answer, so the same ask goes once more.
+    terms = kept.terms
+  } else {
+    const selling = sellingOf(await services.published(), deps.category)
+    if ('ok' in selling) return refuse(deps, problemWords(selling))
+    log(
+      "Guided setup. Avow holds no seller's mandate for this agent, so it sells nothing yet. Your answers become the limits it asks your administrator to sign.",
+    )
+    const input = { ...deps.input }
+    // Each answer still missing is asked on a terminal, and one that doesn't read is asked again
+    // with why. Where nobody can type, the answers given stand as they are.
+    let ask = deps.ask
+    for (const q of questions(selling)) {
+      if (input[q.key] !== undefined) {
+        const given = READ[q.key](input[q.key], selling, deps.now())
+        if (!('error' in given)) continue
+        if (!ask) return refuse(deps, `${flagOf(q.key)} doesn't read. ${given.error}`)
+        log(`${flagOf(q.key)} ${String(input[q.key])} doesn't read. ${given.error}`)
+        delete input[q.key]
+      }
+      while (ask) {
+        const typed = (await ask(`${q.ask}: `))?.trim()
+        if (typed === undefined) ask = null
+        else if (typed === '' && q.optional) break
+        else {
+          const read = READ[q.key](typed, selling, deps.now())
+          if ('error' in read) log(read.error)
+          else {
+            input[q.key] = typed
+            break
+          }
+        }
+      }
+    }
+    const read = readGuidedInput(input, selling, deps.now())
+    if ('error' in read) return refuse(deps, read.error)
+    if (!read.ok) {
+      const command = guidedCommandFor(input, read.missing)
+      log('Nobody can answer here, so nothing was asked. Run this with each answer filled in.')
+      log(`  ${command}`)
+      for (const q of missingAnswers(selling, read.missing)) log(`  ${flagOf(q.key)}: ${q.ask}`)
+      return { at: 'unanswered', command }
+    }
+    const built = await services.termsToSell(read.answers, deps.category)
+    if (!built.ok) return refuse(deps, problemWords(built))
+    terms = built.terms
+    for (const line of termsLines(terms, selling)) log(line)
+  }
+  try {
+    const outcome = await services.askToSell(terms, deps.orders)
+    if (!outcome.ok) return refuse(deps, outcome.notice)
+    for (const line of askLines(outcome.asked, how)) log(line)
+    return { at: 'open', asked: outcome.asked }
+  } catch (error) {
+    if (error instanceof SellAskWaiting) {
+      for (const line of askLines(error.asked, how)) log(line)
+      return { at: 'open', asked: error.asked }
+    }
+    // Avow refused the ask, as after ten in a day or within a day of a decline. Nothing asks again.
+    if (error instanceof AvowApiError && error.definite && error.reason) {
+      return refuse(
+        deps,
+        `Avow took no ask for a seller's mandate (${error.reason}). ${describeReason(error.reason)}. This agent sells nothing, and nothing asks again by itself.`,
+      )
+    }
+    throw error
+  }
+}
+
+function refuse(deps: GuidedDeps, why: string): GuidedEnd {
+  deps.log(why)
+  return { at: 'refused', why }
+}
+
+/**
+ * Runs guided setup and, when it leaves an ask open, waits for the administrator's decision. It
+ * answers whether the agent can sell now. A command that sells one thing and stops waits this
+ * way, so a first run pauses for the signature and carries on, where a listener waits beside its
+ * inboxes instead.
+ */
+export async function guidedUntilSigned(
+  deps: GuidedDeps & {
+    services: Services & Pick<SandboxServices, 'awaitSellRequest'>
+    signal?: AbortSignal
+  },
+): Promise<boolean> {
+  const end = await guidedSetup(deps)
+  if (end.at === 'ready') return true
+  if (end.at !== 'open') return false
+  deps.log('Waiting for the decision. Stop with Ctrl+C, and the request keeps waiting.')
+  const settled = await deps.services.awaitSellRequest(end.asked.request.id, {
+    ...(deps.signal ? { signal: deps.signal } : {}),
+  })
+  for (const line of askLines(settled, `run ${GUIDED_COMMAND}`)) deps.log(line)
+  return isUsable(settled.request)
+}
+
+/**
+ * `avow-sandbox ask-to-sell` with no `--terms`, which is guided setup by name. Flags answer the
+ * questions up front, a terminal asks the rest, and it waits for the decision. It exits with 0
+ * once the agent can sell, and 1 otherwise.
+ */
+export async function guidedCommand(args: readonly string[]): Promise<void> {
+  const input = readGuidedArgs(args)
+  if ('error' in input) {
+    console.error(input.error)
+    process.exit(1)
+  }
+  const stop = new AbortController()
+  process.once('SIGINT', () => stop.abort())
+  const lines = process.stdin.isTTY
+    ? createInterface({ input: process.stdin, output: process.stdout })
+    : null
+  const services = await sandboxServices({ store: fileStore() })
+  const ready = await guidedUntilSigned({
+    services,
+    category: soldCategory(await services.published()),
+    input,
+    ask: lines ? (question) => lines.question(question).catch(() => null) : null,
+    log: (line) => console.log(line),
+    now: () => BigInt(Math.floor(Date.now() / 1000)),
+    byName: true,
+    signal: stop.signal,
+  }).finally(() => lines?.close())
+  process.exit(ready ? 0 : 1)
+}

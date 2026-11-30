@@ -70,10 +70,15 @@ export interface OfferInput {
 }
 
 /** The most each input takes, so an offer always reads back from the folder it's kept in. */
-const MOST = { dollars: 1_000_000_000, hours: 24 * 365, days: 365 }
+export const MOST = { dollars: 1_000_000_000, hours: 24 * 365, days: 365 }
 
 /** A number from zero to `most`, exact to `step`, or null. Left out, it's `otherwise`. */
-function amount(v: unknown, most: number, step: number, otherwise: number | null): number | null {
+export function amount(
+  v: unknown,
+  most: number,
+  step: number,
+  otherwise: number | null,
+): number | null {
   if (v === undefined) return otherwise
   if (typeof v !== 'number' || !Number.isFinite(v) || v < 0 || v > most) return null
   // 12.345% or a price past six decimals would be rounded without saying so, so it's refused.
@@ -511,9 +516,10 @@ export function writeOfferFile(version: ServiceOfferVersion): string {
  */
 export function publishedLines(published: Published<ServiceOfferVersion>, file: string): string[] {
   const { version, id, standing } = published
+  // Guided setup is the next step for an agent Avow holds no seller's mandate for.
   const hand =
     standing?.state === 'missing'
-      ? "Once the seller's mandate is signed, give that file to a buyer's agent"
+      ? "Run npx avow-sandbox ask-to-sell for guided setup of the seller's mandate. Once it's signed, give that file to a buyer's agent"
       : "Give that file to a buyer's agent"
   return [
     `Published offer ${id}.`,

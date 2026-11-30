@@ -167,8 +167,8 @@ async function yesNo(ask: NonNullable<SellSetupDeps['ask']>, question: string): 
  * Sets a seller up: reads or asks for the offer, shows it, publishes it, lists it with Avow when
  * asked, and starts the listener. A seller's mandate that refuses the offer stops it, with the
  * reason, and Avow refusing a listing is said plainly and setup carries on without one. Where
- * Avow holds seller's mandates and none for the agent's key, setup still publishes and listens,
- * and says the agent sells nothing until an administrator signs one.
+ * Avow holds seller's mandates and none for the agent's key, setup still publishes, and the
+ * listener it starts leads into guided setup, which asks the administrator for a mandate.
  */
 export async function sellSetup(ask: SellSetupAsk, deps: SellSetupDeps): Promise<SellSetupEnd> {
   const { log } = deps

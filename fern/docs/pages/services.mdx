@@ -156,7 +156,7 @@ npx avow-sandbox sell setup --name "Transcript" \
 
 With no terminal to type in, setup needs `--name`, `--summary`, `--evidence`, `--price`, `--late-cancellation`, `--no-show` and `--per-day`, and names any that are missing. It takes the rest of `offer publish`'s flags too. `--list-with-avow` lists the offer with Avow, `--no-listen` stops once it's published, and `--yes` publishes without asking.
 
-Every step signs on your machine with the agent's key in `.avow`, and Avow holds no key of yours. Nothing in setup approves a request or widens a limit. When a [seller's mandate](/docs/reference/seller-mandate) is in force, the agent holds the offer, each quote and each acceptance to it, and setup stops with the mandate's reason code when it refuses the offer. Avow's sandbox holds no seller's mandates yet, so today the agent's signing key is its only limit, and the offer's own rules are what the listener keeps to. Where a deployment holds them and none for the agent's key, setup still publishes and listens, and the listener quotes nothing until an administrator signs a mandate. Avow lists no offer while it serves no seller's mandate, so `--list-with-avow` is refused today. Setup says so plainly and sells the offer without a listing.
+Every step signs on your machine with the agent's key in `.avow`, and Avow holds no key of yours. Nothing in setup approves a request or widens a limit. When a [seller's mandate](/docs/reference/seller-mandate) is in force, the agent holds the offer, each quote and each acceptance to it, and setup stops with the mandate's reason code when it refuses the offer. Avow's sandbox holds no seller's mandates yet, so today the agent's signing key is its only limit, and the offer's own rules are what the listener keeps to. Where a deployment holds them and none for the agent's key, setup still publishes, and the listener leads into [guided setup](/docs/reference/seller-mandate#guided-setup), which asks your administrator for a mandate and waits for the signature. Avow lists no offer while it serves no seller's mandate, so `--list-with-avow` is refused today. Setup says so plainly and sells the offer without a listing.
 
 Each sandbox business is a test business on Tempo's Moderato testnet, it sells for test dollars, and setup and `listen` both say so.
 
@@ -182,6 +182,7 @@ A stop takes effect between orders. The listener finishes the step it's taking a
 | `listen.failed` | Something it couldn't carry on past, such as a folder or a lock it can't read or write | 1 |
 | `listen.not_seller` | The agent holds no signing key. Connect it with `connect --sell` | 2 |
 | `listen.already_running` | Another listener holds the folder, or may. It names the lock file to remove once none runs | 2 |
+| `listen.no_mandate` | Avow holds no seller's mandate for the agent and no ask for one is open. Guided setup wasn't finished, or the administrator declined the ask or let it lapse. It declines the orders that wait first | 2 |
 
 Exit code 2 is a stop a restart can't fix, so the pm2 and systemd setups don't restart after it. A read of the inbox that fails is no stop. The listener says so on its status line and keeps trying.
 
