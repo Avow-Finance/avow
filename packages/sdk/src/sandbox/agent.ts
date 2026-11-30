@@ -8,6 +8,7 @@ import {
   approvalTermsProblem,
   approvalTokenProblem,
   bookingRequestMismatch,
+  COMPUTE_CATEGORY,
   type CommitmentReference,
   checkEnvelope,
   checkMandate,
@@ -60,6 +61,12 @@ import { findGpuQuotes, type GpuQuote, type GpuQuotes } from './booking-quotes.j
 import { loadSandboxDeployment, madeOn, trustedFactory } from './deployment.js'
 import type { SandboxClient } from './fees.js'
 import { heldMandates } from './mandates.js'
+import {
+  type OfferSearchInput,
+  type OfferSearchOutcome,
+  offerSearchOf,
+  searchOffers,
+} from './offer-search.js'
 import {
   type AskedChange,
   askForChange,
@@ -364,6 +371,21 @@ export interface SandboxAgent {
     builtAt?: bigint
   }): Promise<ServicePreflight>
   /**
+   * Searches Avow's directory of offers, signed by the agent's key under its business's lock. Avow
+   * answers with the listed offers that fit, each priced for the quantity and checked against the
+   * agent's current mandate and what its lock holds, the ones the mandate allows first. With
+   * `needingApproval`, those it doesn't allow yet follow, each with what the administrator would
+   * have to change. Every supplier listed is a sandbox business no check has verified, and the
+   * result says so on each.
+   *
+   * A result grants nothing. It says each offer passed the agent's mandate when Avow searched, and
+   * booking one checks the mandate and the funds again. Avow refuses a version replaced or
+   * withdrawn since. The answer is taken only once it answers this search under the mandate the
+   * agent holds, checked just now, and anything else throws. A sandbox that holds no seller's
+   * mandates lists nothing, and answers `{ ok: false }` with a notice saying so.
+   */
+  searchOffers(search: OfferSearchInput): Promise<OfferSearchOutcome>
+  /**
    * Books with one of the agent's suppliers. It resolves with the commitment once the reserve is
    * funded, and throws a `Refusal` when the booking is refused before any money moves.
    */
@@ -388,6 +410,12 @@ export interface SandboxAgent {
    * chooses on the card.
    */
   quoteGpu(request: GpuBookingRequest, options?: { supplier?: string }): Promise<CheckedGpuQuotes>
+  /**
+   * The suppliers the agent can book with now, as `bookableSuppliers` says, under the newest
+   * mandate it holds, which it reads again from Avow at most every half minute. A replacement
+   * mandate that names another supplier shows here once it's read.
+   */
+  bookable(): Promise<SandboxSupplier[]>
   /**
    * Asks the business's administrator to raise one of the agent's limits, to `to` dollars, from
    * what its current mandate holds. It only asks: the administrator decides with their passkey on
@@ -586,6 +614,16 @@ export async function sandboxAgent(options: SandboxAgentOptions = {}): Promise<S
   })
 }
 
+/**
+ * The suppliers an agent can book with: those its folder reaches that its mandate names, in the
+ * folder's order. It's the one rule for it, which the SDK's check, the quotes it finds and the
+ * MCP server's tools all read, and the mandate check refuses any other supplier.
+ */
+export const bookableSuppliers = (a: {
+  suppliers: readonly SandboxSupplier[]
+  mandate: MandateProof
+}): SandboxSupplier[] => a.suppliers.filter((s) => a.mandate.message.suppliers.includes(s.id))
+
 /** The mandate an agent acts under, and the hashes of those it replaced, newest first. */
 interface Held {
   mandate: MandateProof
@@ -760,11 +798,11 @@ function booker(m: {
    */
   const gpuAsk = (h: Held, supplierId: string, terms: GpuReservationTerms) => ({
     supplier: supplierId,
-    category: 'compute',
+    category: COMPUTE_CATEGORY,
     terms,
-    unreachable:
-      !m.suppliers.some((s) => s.id === supplierId) ||
-      !h.mandate.message.suppliers.includes(supplierId),
+    unreachable: !bookableSuppliers({ suppliers: m.suppliers, mandate: h.mandate }).some(
+      (s) => s.id === supplierId,
+    ),
   })
 
   /** A refusal under the mandate the booking ran under, with what's left now. */
@@ -905,6 +943,14 @@ function booker(m: {
         : { passes: true, price, amounts, terms }
     },
 
+    searchOffers: async (input) =>
+      searchOffers({
+        ...asking,
+        search: offerSearchOf(input),
+        heldMandate: async (fresh) => (await current(fresh)).hash,
+        now: systemClock,
+      }),
+
     book(b: SandboxBooking): Promise<SandboxCommitment> {
       const reserve = micros(b.reserve, 'reserve')
       const terms = sandboxTerms({ deployment, resource: b.resource, reserve, now: systemClock() })
@@ -915,14 +961,17 @@ function booker(m: {
       return bookOn(b.supplier, b.terms, b.terms.backing.amount, b.request)
     },
 
+    async bookable(): Promise<SandboxSupplier[]> {
+      return bookableSuppliers({ suppliers: m.suppliers, mandate: (await current()).mandate })
+    },
+
     async quoteGpu(request: GpuBookingRequest, options = {}): Promise<CheckedGpuQuotes> {
       const h = await current()
       const named = options.supplier
       const found = await findGpuQuotes({
         request,
-        suppliers: m.suppliers.filter(
-          (s) =>
-            h.mandate.message.suppliers.includes(s.id) && (named === undefined || s.id === named),
+        suppliers: bookableSuppliers({ suppliers: m.suppliers, mandate: h.mandate }).filter(
+          (s) => named === undefined || s.id === named,
         ),
         deployment,
         send,
@@ -1023,7 +1072,7 @@ function booker(m: {
       })
       let booked: Awaited<ReturnType<typeof agent.book>>
       try {
-        booked = await agent.book({ supplier: connection, terms, category: 'compute' })
+        booked = await agent.book({ supplier: connection, terms, category: COMPUTE_CATEGORY })
       } catch (error) {
         if (error instanceof SupplierDeclined) {
           throw await refusal(
