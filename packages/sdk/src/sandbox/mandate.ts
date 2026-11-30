@@ -1,6 +1,7 @@
 import {
   type ApprovalRule,
   type AvowDomain,
+  COMPUTE_CATEGORY,
   type Enrollment,
   type FirstMandate,
   type Mandate,
@@ -66,7 +67,7 @@ export function sandboxMandate(m: {
     capPerCommitment: m.capPerCommitment,
     capOpenReserves: m.capOpenReserves,
     suppliers: [...m.suppliers],
-    categories: [...(m.categories ?? ['compute'])],
+    categories: [...(m.categories ?? [COMPUTE_CATEGORY])],
     paymentLimits: [{ token: m.token, amount: m.dailyLimit ?? SANDBOX_DAILY_LIMIT, period: DAY }],
     approvalRule: m.approvalRule ?? { kind: 'never' },
     expiry: m.expiry,
