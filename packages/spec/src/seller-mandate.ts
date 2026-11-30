@@ -17,6 +17,7 @@ import { address, bytes32, u64, u256 } from './json-fields.js'
 import type { ReasonCode } from './reasons.js'
 import {
   BUSINESS_ID_MAX,
+  isOpenTermList,
   OPEN_TERMS,
   type OpenTerm,
   SERVICE,
@@ -26,7 +27,7 @@ import {
 } from './service.js'
 import { isPlainText, isSoundText } from './text.js'
 import { type ApprovalRule, CURRENCIES, type Currency } from './types.js'
-import { MESSAGE_VERSIONS } from './version.js'
+import { MESSAGE_VERSIONS, SELLER_MANDATE_NEGOTIABLE_VERSION } from './version.js'
 import { approvalRuleJson, type Parsed, parseSigned } from './wire.js'
 
 /**
@@ -137,8 +138,9 @@ export interface SellerMandate {
   /** Whether a buyer has to have passed Avow's business check, which is simulated on testnet. */
   requiresBusinessCheck: boolean
   /**
-   * The terms the agent may move when it bargains. Version 1 takes none, so every sale is on the
-   * offer's own terms.
+   * The terms the agent may move from an offer when it bargains, each once, in the order of
+   * `OPEN_TERMS`. A mandate that names none signs at version 1, so every sale is on the offer's
+   * own terms. One that names any signs at `SELLER_MANDATE_NEGOTIABLE_VERSION`.
    */
   negotiable: readonly OpenTerm[]
   /**
@@ -188,6 +190,14 @@ export const SELLER_MANDATE_TYPES = {
 } as const
 
 /**
+ * The domain version a seller's mandate signs at: version 1 when it lets its agent move no term,
+ * and `SELLER_MANDATE_NEGOTIABLE_VERSION` when it names any. The two share one table, so a
+ * mandate's version follows from its content and a reader can check one against the other.
+ */
+export const sellerMandateVersion = (m: Pick<SellerMandate, 'negotiable'>): string =>
+  m.negotiable.length === 0 ? MESSAGE_VERSIONS.SellerMandate : SELLER_MANDATE_NEGOTIABLE_VERSION
+
+/**
  * A seller's mandate's EIP-712 typed data, under the selling business's own lock. A line for every
  * other item signs an empty item name, and a mandate that replaces none signs a zero hash, which
  * `sellerMandateProblem` refuses as values of their own. It takes a mandate `sellerMandateProblem`
@@ -195,7 +205,7 @@ export const SELLER_MANDATE_TYPES = {
  */
 export function sellerMandateTypedData(m: SellerMandate, d: AvowDomain) {
   return {
-    domain: domain(d, MESSAGE_VERSIONS.SellerMandate),
+    domain: domain(d, sellerMandateVersion(m)),
     types: SELLER_MANDATE_TYPES,
     primaryType: 'SellerMandate' as const,
     message: {
@@ -406,7 +416,7 @@ function termsAreSound(v: Record<string, unknown>): boolean {
   if (!ascendingList(v.excludedCountries, SELLER_LIST_MAX, country)) return false
   if (typeof v.requiresBusinessCheck !== 'boolean') return false
   const { negotiable, expiry } = v
-  if (!Array.isArray(negotiable) || negotiable.length > 0) return false
+  if (!isOpenTermList(negotiable)) return false
   if (!isApprovalRule(v.approvalRule, maxOrderValue)) return false
   return isUint(expiry, 64, 1n) && expiry <= SELLER_EXPIRY_MAX
 }
@@ -507,5 +517,11 @@ export function parseSellerMandate(
   const signed = parseSigned(json, 'SellerMandate', sellerMandateJson, expected)
   if (!signed.ok) return signed
   const problem = sellerMandateProblem(signed.value.message)
-  return problem ? { ok: false, reason: problem } : signed
+  if (problem) return { ok: false, reason: problem }
+  // The envelope's version is the one the mandate signs at, so a reader that checks the version
+  // first reads the same terms its account signed.
+  if (signed.value.schemaVersion !== sellerMandateVersion(signed.value.message)) {
+    return { ok: false, reason: 'message.invalid' }
+  }
+  return signed
 }

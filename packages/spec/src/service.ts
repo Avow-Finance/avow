@@ -66,6 +66,16 @@ export const OPEN_TERMS = ['unitPrice', 'quantity', 'leadTime'] as const
 export type OpenTerm = (typeof OPEN_TERMS)[number]
 
 /**
+ * Whether a list names terms open to bargaining, each once, in the order of `OPEN_TERMS`. An
+ * offer's open terms and a seller's mandate's negotiable terms both read this way.
+ */
+export function isOpenTermList(list: unknown): list is readonly OpenTerm[] {
+  if (!Array.isArray(list)) return false
+  const order = list.map((t) => OPEN_TERMS.indexOf(t))
+  return order.every((at, i) => at >= 0 && (i === 0 || at > (order[i - 1] as number)))
+}
+
+/**
  * What an offer version opens to bargaining, which the supplier approves when it publishes it.
  *
  * - `open` names the terms a proposal or a counter-offer may move, each once, in the order of
@@ -309,11 +319,7 @@ function negotiationProblem(n: OfferNegotiation, rules: ServiceRules): string | 
   if (typeof n !== 'object' || n === null || !Array.isArray(n.open)) {
     return 'Say which terms a buyer can bargain over.'
   }
-  const order = n.open.map((t) => OPEN_TERMS.indexOf(t))
-  if (
-    order.length === 0 ||
-    order.some((at, i) => at < 0 || (i > 0 && at <= (order[i - 1] ?? -1)))
-  ) {
+  if (n.open.length === 0 || !isOpenTermList(n.open)) {
     return 'Name each term open to bargaining once, from price, quantity and lead time.'
   }
   if (n.open.includes('leadTime') !== (n.leadTime !== null)) {
