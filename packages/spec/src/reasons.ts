@@ -29,6 +29,8 @@ export const REASON_CODES = {
   'offer.unknown': 'Avow holds no listing of that offer version for this business',
   'offer.listing_unavailable':
     "This Avow deployment doesn't hold seller's mandates, so it lists no offer, since every listing is checked against one",
+  'offer.item_name_not_plain':
+    "The item's name isn't plain text on one line, so Avow doesn't list it where other businesses' agents read it. Name it without line breaks, double quotes or characters that hide or reorder text",
   'offer.listings_full':
     'The business already lists as many items as one business can, so withdraw one before listing another',
   'capacity.exhausted':
@@ -74,6 +76,8 @@ export const REASON_CODES = {
     "Delivery is due later than the seller's mandate lets the agent promise",
   'seller_mandate.charges_not_allowed':
     "A cancellation or no-show charge is under the seller's mandate's lowest, or free cancellation lasts longer than it allows",
+  'seller_mandate.term_not_negotiable':
+    "The seller's mandate doesn't let the agent move this term from its offer when it bargains",
   'seller_mandate.job_approval_unavailable':
     "The seller's mandate asks a person to decide a sale at this job offer's price, and a person can't approve a job's sale yet",
   'negotiation.rounds_exhausted':
@@ -83,12 +87,29 @@ export const REASON_CODES = {
   'mandate.over_payment_limit': "The amount is above the mandate's payment limit for the token",
   'mandate.over_commitment_cap': 'The amount is above the cap per commitment',
   'mandate.over_open_reserves_cap': "The amount would take open reserves above the mandate's cap",
+  'mandate.over_price_period_limit':
+    "The commitment would take the prices committed within the mandate's period above its limit, which the SDK and Avow hold an agent to",
+  'mandate.over_price_limit':
+    "The commitment's price is above the mandate's price limit, which the SDK and Avow hold an agent to",
   'mandate.ends_before_window': 'The mandate expires before the booking window ends',
   'mandate.replaces_mismatch':
     "The new mandate doesn't name the agent's current mandate as the one it replaces, or one in the agent's chain of mandates doesn't name the one before it",
   'mandate.change_pending':
     "The agent's limits just changed, and Avow approves under the new ones once every approval given under the old ones has expired, which takes at most a few minutes, so send it again then",
   'approval.human_required': 'The mandate asks the administrator to approve this reserve',
+  'slice.invalid':
+    "The slice isn't well formed: its limits conflict, or it names a worker's key that is the issuer's or the account's, or a signer that is neither",
+  'slice.widens':
+    'The slice would let the worker do something the authority it divides does not, so it was refused',
+  'slice.chain_mismatch':
+    "The worker's slices don't link back, level by level, to the agent's mandate and its key",
+  'slice.too_deep': 'The slice sits more levels below the mandate than a slice can',
+  'slice.replaces_mismatch':
+    "A version of the slice doesn't name the one before it, or changes what a new version can't",
+  'slice.revoked': "The worker's key, or the key of a worker above it, is revoked",
+  'slice.key_mismatch': "The request didn't come from the key the slice was handed to",
+  'slice.signature_invalid':
+    "A slice or one of its versions isn't signed by the key that handed it out or by the business account",
   'approval.acceptance_too_far':
     "The supplier could still accept more than 15 minutes from now, so Avow doesn't approve the reserve yet. Ask again closer to the acceptance deadline",
   'approval.human_invalid':
@@ -162,6 +183,10 @@ export const REASON_CODES = {
   'order.limit_reached':
     'The supplier already holds as many open orders as the test customer allows, or the customer has reached its own total or daily limit',
   'order.unknown': 'The test customer has no order with that id',
+  'booking.supplier_required':
+    'The booking names no supplier and the mandate allows several, so the agent chooses one of them and asks again',
+  'order.already_open':
+    'An order for the same offer and quantity is already open, so a second one was not sent',
   'order.out_of_step':
     "The order isn't at the step this request is for, such as a second quote or a delivery before acceptance",
   'order.terms_changed':
@@ -366,6 +391,24 @@ export const REASON_CODES = {
     'What was sent changes something other than what the request asked for, so nothing changed',
   'approval_request.signature_invalid':
     "The decision isn't signed by the business account's root key over this request, its terms and its expiry",
+  'booking.request_invalid':
+    'What the agent understood the person to ask for is incomplete, such as no GPU model, no count or a limit of zero',
+  'booking.template_mismatch':
+    'The quote is for another kind of commitment than the person asked for',
+  'booking.model_not_accepted': "The quote's GPU model isn't one the person accepts",
+  'booking.count_mismatch': 'The quote holds another number of GPUs than the person asked for',
+  'booking.region_mismatch': "The quote's region isn't the one the person asked for",
+  'booking.start_mismatch': "The quote's window doesn't start when the person asked",
+  'booking.duration_short': "The quote's window is shorter than the person asked for",
+  'booking.window_too_long':
+    "The quote's window runs more than fifteen minutes longer than the person asked for, and they'd pay for all of it",
+  'booking.quantity_mismatch': 'The quote takes another number of units than the person asked for',
+  'booking.delivery_late': 'The quote delivers later than the person asked',
+  'booking.over_unit_price':
+    "The quote's rate per GPU-hour or price per unit is above what the person said they'd pay",
+  'booking.over_total': "The quote's whole price is above what the person said they'd pay",
+  'booking.terms_changed':
+    'The terms the offer builds now differ from the ones the card showed, so the person needs a new card',
 } as const
 
 export type ReasonCode = keyof typeof REASON_CODES

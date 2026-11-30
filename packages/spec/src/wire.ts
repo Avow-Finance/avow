@@ -24,6 +24,7 @@ import type { ElidedTerms } from './elided-terms.js'
 import { GPU_RESERVATION } from './gpu-reservation.js'
 import { JOB, JOB_KIND_MAX, JOB_SUMMARY_MAX } from './job.js'
 import { address, bytes32, hexBytes, objectJson, side, u64, u256 } from './json-fields.js'
+import { isPricePeriodLimit } from './mandate.js'
 import { RAIL_STATES } from './rail.js'
 import type { ReasonCode } from './reasons.js'
 import { type Attribution, commitmentReferenceJson, type Reference } from './references.js'
@@ -296,13 +297,20 @@ export const mandateJson = z.strictObject({
   currency: z.enum(CURRENCIES),
   capPerCommitment: u256,
   capOpenReserves: u256,
+  /** A limit of nothing would refuse every booking, so a mandate leaves the field out instead. */
+  priceCapPerCommitment: u256.refine((v) => v > 0n, 'a price limit above zero').exactOptional(),
+  pricePeriodLimit: z
+    .strictObject({ amount: u256, period: u64 })
+    .refine((p) => isPricePeriodLimit(p), 'an amount above zero over a window that can stand')
+    .exactOptional(),
   suppliers: z.array(z.string().min(1)),
   categories: z.array(z.string().min(1)),
   paymentLimits: z.array(z.strictObject({ token: address, amount: u256, period: u64 })).min(1),
   approvalRule: approvalRuleJson,
   expiry: u64,
   nonce: u256,
-  replaces: bytes32.exactOptional(),
+  /** The mandate this one replaces, which is never the zero hash, since that marks a first one. */
+  replaces: bytes32.refine((h) => h !== zeroHash, "a mandate's hash").exactOptional(),
 })
 
 export const reserveRequestJson = z.strictObject({

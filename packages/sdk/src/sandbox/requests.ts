@@ -2,17 +2,21 @@ import {
   type ApprovalAsk,
   type ApprovalRequest,
   type AvowDomain,
+  BOOKING_APPROVAL_WORDS,
+  enforceableTerms,
   formatUsd,
   isApprovalFinal,
   type Mandate,
   parseApprovalRequest,
-  quotedLabel,
+  quotedText,
   type RaisableLimit,
   SANDBOX_PATHS,
   type SellerMandateTerms,
   sellerMandateTermsProblem,
+  termsRows,
+  toWire,
 } from '@avow-finance/spec'
-import type { AgentKey } from '../agent.js'
+import type { AgentKey, PreparedBooking } from '../agent.js'
 import { agentRequestKey, avowRequests } from '../http.js'
 import { approvalRequestLink } from './connect.js'
 import { saleWords } from './sale-words.js'
@@ -64,6 +68,33 @@ export function openModeAsk(cap: bigint): ApprovalAsk {
 }
 
 /**
+ * The ask to approve one booking the mandate hands to a person, from the booking the agent and the
+ * supplier agreed: the supplier and its payee, the category, the commitment id and salt, the exact
+ * terms with their terms hash, the reserve and when the agreement expires, with the agreement both
+ * sides signed beside them for Avow to check. The reason is the one fixed code for it, so the ask
+ * carries no text of the agent's own.
+ */
+export function bookingAsk(p: PreparedBooking): ApprovalAsk {
+  const a = p.agreement.message
+  return {
+    kind: 'booking',
+    terms: {
+      supplier: p.supplier.businessId,
+      payee: p.supplier.payee,
+      category: p.category,
+      commitmentId: a.commitmentId,
+      salt: p.salt,
+      terms: p.terms,
+      termsHash: a.termsHash,
+      reserve: enforceableTerms(p.terms).reserve,
+      agreementExpiry: a.expiry,
+    },
+    reason: 'booking_needs_person',
+    agreement: toWire(p.agreement) as Record<string, unknown>,
+  }
+}
+
+/**
  * The ask for a seller's mandate with exactly these terms: the signing key it would bind and every
  * limit on what the agent sells, without the fields that say which mandate it is and whose. The
  * reason is the fixed code for a first mandate, or for other limits than the ones the key holds,
@@ -108,7 +139,7 @@ const LIMIT_LABELS = {
 export function changeWords(request: ApprovalRequest): ChangeWords {
   switch (request.kind) {
     case 'agent_authority':
-      return { title: `Connect ${quotedLabel(request.terms.label)}`, rows: [] }
+      return { title: `Connect ${quotedText(request.terms.label)}`, rows: [] }
     case 'raise_limit':
       return {
         title: 'Raise a limit',
@@ -141,6 +172,19 @@ export function changeWords(request: ApprovalRequest): ChangeWords {
       return {
         title: 'Approve one sale',
         rows: saleWords(request.terms),
+      }
+    case 'booking':
+      // One booking, funded once. It changes no limit, since every limit held it before the
+      // mandate's rule handed it to a person. Its rows read in UTC, as they stood when it was asked.
+      return {
+        title: 'Approve one booking',
+        rows: [
+          { label: 'Approves', value: BOOKING_APPROVAL_WORDS },
+          ...termsRows(request.terms.terms, 'UTC', {
+            supplier: request.terms.supplier,
+            now: request.requestedAt,
+          }),
+        ],
       }
     case 'seller_mandate': {
       const first = request.basis.sellerMandate === null
@@ -198,11 +242,12 @@ export async function readOwnRequest(c: RequestContext, id: string): Promise<Ask
 
 /**
  * Whether the agent can act on what it asked for. For a change, approved isn't enough, since the
- * change still has to land, and only an active request is. One sale has no change to land, so it
- * can be made while its request is approved, and an active one was made already.
+ * change still has to land, and only an active request is. One sale or one booking has no change
+ * to land, so it can be made while its request is approved, and an active one was made already.
  */
 export const isUsable = (request: ApprovalRequest): boolean =>
-  request.status.state === (request.kind === 'sale' ? 'approved' : 'active')
+  request.status.state ===
+  (request.kind === 'sale' || request.kind === 'booking' ? 'approved' : 'active')
 
 /** Whether a request has stopped moving, so reading it again won't change it. */
 export const hasSettled = (request: ApprovalRequest): boolean =>

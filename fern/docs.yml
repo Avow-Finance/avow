@@ -14,6 +14,8 @@ navigation:
         path: ./docs/pages/trust-model.mdx
       - page: Connect your own agent
         path: ./docs/pages/connect-your-agent.mdx
+      - page: Model compatibility
+        path: ./docs/pages/model-compatibility.mdx
   - section: Walkthroughs
     contents:
       - page: Run all four in an hour
@@ -44,6 +46,8 @@ navigation:
     contents:
       - page: Tools and commands
         path: ./docs/pages/tools.mdx
+      - page: Bookings a person confirms
+        path: ./docs/pages/confirmed-bookings.mdx
       - page: Supplier adapter
         path: ./docs/pages/supplier-adapter.mdx
       - page: Services sold by quantity
@@ -52,6 +56,10 @@ navigation:
         path: ./docs/pages/offer-listings.mdx
       - page: Negotiation threads
         path: ./docs/pages/negotiation.mdx
+      - page: Price limits
+        path: ./docs/pages/price-limits.mdx
+      - page: Slices for workers
+        path: ./docs/pages/slices.mdx
       - page: Seller's mandates
         path: ./docs/pages/seller-mandate.mdx
       - page: Business checks
@@ -60,6 +68,8 @@ navigation:
         path: ./docs/pages/top-ups.mdx
       - page: Approval requests
         path: ./docs/pages/approval-requests.mdx
+      - page: Embeds
+        path: ./docs/pages/embeds.mdx
       - page: Commitment events
         path: ./docs/pages/commitment-events.mdx
       - api: API reference

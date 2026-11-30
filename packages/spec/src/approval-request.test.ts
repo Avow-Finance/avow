@@ -262,6 +262,10 @@ describe("a request's paths", () => {
       `/v1/sandbox/approval-requests/${raise.id}/execution`,
     )
     expect(() => SANDBOX_PATHS.approvalExecution('../agents')).toThrow(RangeError)
+    expect(SANDBOX_PATHS.approvalBookingApproval(raise.id)).toBe(
+      `/v1/sandbox/approval-requests/${raise.id}/booking-approval`,
+    )
+    expect(() => SANDBOX_PATHS.approvalBookingApproval('../agents')).toThrow(RangeError)
   })
 })
 
@@ -343,7 +347,7 @@ describe("a request for a seller's mandate", () => {
     const refused = (change: object) =>
       parseApprovalRequest(wire({ ...asked, terms: { ...terms, ...change } })).ok
     expect(refused({ limits: [] })).toBe(false)
-    expect(refused({ negotiable: ['unitPrice'] })).toBe(false)
+    expect(refused({ negotiable: ['leadTime', 'unitPrice'] })).toBe(false)
     expect(refused({ maxOutstanding: terms.maxOrderValue - 1n })).toBe(false)
     // Which mandate it is and whose aren't the agent's to ask for.
     expect(refused({ mandateId: MANDATE })).toBe(false)

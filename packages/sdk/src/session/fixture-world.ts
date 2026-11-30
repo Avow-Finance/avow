@@ -4,6 +4,7 @@ import {
   type BuyerSideReference,
   type ChainedJobTerms,
   type CheckedDependency,
+  COMPUTE_CATEGORY,
   type ComputeOffer,
   type CustomerFact,
   type CustomerRefusal,
@@ -453,6 +454,10 @@ export function fixtureWorld(options: FixtureOptions = {}): FixtureWorld {
         left: authority - open,
         authority,
         capPerCommitment: authority,
+        price,
+        // The fixture's mandate has no price limit.
+        priceCapPerCommitment: null,
+        pricePeriodLimit: null,
         dailyLimit: dollars(1000),
         dailyLeft: dollars(1000),
       }
@@ -461,7 +466,7 @@ export function fixtureWorld(options: FixtureOptions = {}): FixtureWorld {
         agentKey: agent.address,
         supplier: offer.supplier,
         payee: gpuCloud,
-        category: 'compute',
+        category: COMPUTE_CATEGORY,
         terms,
       }
       // The SDK runs the mandate check first, counting nothing open, as Avow's check does after it.
@@ -470,6 +475,8 @@ export function fixtureWorld(options: FixtureOptions = {}): FixtureWorld {
         request,
         token: TOKEN,
         openReserves: 0n,
+        // The fixture's mandate has no limit over a period, so nothing is counted toward one.
+        committedInPeriod: 'not_counted',
         revoked: false,
         now,
         profile: TESTNET_DEMO_PROFILE,
@@ -480,6 +487,7 @@ export function fixtureWorld(options: FixtureOptions = {}): FixtureWorld {
         request,
         token: TOKEN,
         openReserves: open,
+        committedInPeriod: 'not_counted',
         revoked: false,
         now,
         profile: TESTNET_DEMO_PROFILE,

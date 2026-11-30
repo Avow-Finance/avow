@@ -17,6 +17,7 @@ import { moderatoClient } from '../moderato.js'
 import { dailyLimitOf, keyLeftToday } from '../sandbox/agent.js'
 import { loadBusinessItem } from '../sandbox/business-store.js'
 import { loadSandboxDeployment } from '../sandbox/deployment.js'
+import { sandboxServices } from '../sandbox/services.js'
 import { sessionUrl } from '../sandbox/session.js'
 import {
   prepareSandboxBusiness,
@@ -28,8 +29,9 @@ import { MIN_PASSPHRASE } from '../sandbox/vault.js'
 import { connectCommand } from './connect.js'
 import { FIRST_RUN_STEPS } from './first-run.js'
 import { readJobFlags, runJobSession, SERVICE_FILE } from './job.js'
+import { listenCommand } from './listen.js'
 import { loopCommand } from './loop.js'
-import { listenCommand, orderCommand } from './mailbox.js'
+import { orderCommand } from './mailbox.js'
 import { mcpCommand } from './mcp.js'
 import { fileStore, latestRun, SANDBOX_DIR, takeRun } from './platform.js'
 import {
@@ -40,8 +42,17 @@ import {
   terminalPrompts,
 } from './runner.js'
 import { keepSession, sessionForNextRun } from './runner-session.js'
-import { askToSellCommand, offerCommand, orderServiceCommand } from './services.js'
+import { sellCommand } from './sell-setup.js'
+import {
+  askToSellCommand,
+  declineCommand,
+  offerCommand,
+  orderServiceCommand,
+  threadCommand,
+  withdrawCommand,
+} from './services.js'
 import { terminalInput } from './session-input.js'
+import { acceptCommand, counterCommand } from './thread-tools.js'
 import { topUpCommand } from './top-up.js'
 import { verifyCommand } from './verify.js'
 
@@ -78,12 +89,28 @@ const HELP = `avow-sandbox [start | job | fresh] [--provider local|anthropic] [-
            agent orders from. list shows what's published, and withdraw <id> takes one back.
            list-with-avow <id> lists a published offer in Avow's directory, checked against the
            seller's mandate, withdraw-from-avow <id> takes it away, and listed-with-avow shows
-           what Avow lists
+           what Avow lists. search --budget <dollars> finds listed offers your agent's mandate
+           allows, with --query, --quantity, --deliver-by <date> and --needing-approval
   order    orders units of a supplier's offer with --offer <file> and --quantity, or the demo
            job from another business with --supplier <id>. Either way it checks the quote, funds
            it and waits for the acceptance
   listen   reads the business's inbox and quotes and accepts each order, until you stop it. A
-           service order is quoted only for an offer this business published
+           service order it won't quote it declines with a reason the buyer hears. It keeps a status
+           line, keeps a second listener off the folder, and when it stops says why, what still
+           waits and how to resume
+  sell     setup asks for the item, its price, both charges and orders a day, publishes the offer,
+           lists it with Avow with --list-with-avow, and starts listen. Flags answer the questions
+           where nobody can type. keep-running pm2|systemd|launchd prints what a process manager
+           needs to keep listen running unattended on macOS or Linux
+  decline  declines a service order to this business with <order> --reason <code>, and
+           --retry-minutes <n> or --available <n> where the reason takes them
+  withdraw takes back a service order this agent sent, with <order>, before it's funded
+  thread   reads a thread order with <order> and replays its moves before saying where it stands
+  counter  answers the open proposal in a thread order with <order> and --price <dollars>,
+           --quantity <n> or --lead-hours <h>, on this agent's turn, checked against the thread
+           and this side's own mandate before it's signed. No offer Avow's mailbox holds opens a
+           term to bargaining yet, so a counter-offer is refused before it's signed
+  accept   accepts the open proposal in a thread order with <order>, on this agent's turn
   ask-to-sell  asks the business's administrator for a seller's mandate with --terms <file>,
            prints the link to decide it, and waits for the decision. Avow doesn't take these
            requests yet, and says so
@@ -143,6 +170,14 @@ async function main(args: readonly string[]): Promise<void> {
   if (args[0] === 'order' && args.includes('--offer')) return orderServiceCommand(args.slice(1))
   if (args[0] === 'order') return orderCommand(args.slice(1))
   if (args[0] === 'listen') return listenCommand()
+  if (args[0] === 'decline') return declineCommand(args.slice(1))
+  if (args[0] === 'withdraw') return withdrawCommand(args.slice(1))
+  if (args[0] === 'thread') return threadCommand(args.slice(1))
+  if (args[0] === 'counter' || args[0] === 'accept') {
+    const services = () => sandboxServices({ store: fileStore() })
+    return (args[0] === 'counter' ? counterCommand : acceptCommand)(args.slice(1), services)
+  }
+  if (args[0] === 'sell') return sellCommand(args.slice(1))
   if (args[0] === 'ask-to-sell') return askToSellCommand(args.slice(1))
   // The MCP server, so a model in Claude can connect the folder's agent and commit with it.
   if (args[0] === 'mcp') return mcpCommand(args.slice(1))
