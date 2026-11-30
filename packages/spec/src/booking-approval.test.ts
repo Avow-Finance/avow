@@ -22,6 +22,7 @@ import {
   bookingApprovalLapse,
   bookingApprovalOf,
   bookingDeclineHolds,
+  bookingRequestIdOf,
   bookingTermsJson,
   carriesBookingApproval,
   humanApprovalFits,
@@ -147,6 +148,13 @@ describe('the approval of one booking', () => {
       nonce: BigInt(`0x${asked.id}`),
       expiry,
     })
+  })
+
+  it('names its request by its nonce, which reads back to the request id', () => {
+    expect(bookingRequestIdOf(bookingApprovalOf(asked, expiry))).toBe(asked.id)
+    expect(bookingRequestIdOf({ nonce: 1n })).toBe(`${'0'.repeat(31)}1`)
+    expect(bookingRequestIdOf({ nonce: 1n << 128n })).toBe(null)
+    expect(bookingRequestIdOf({ nonce: -1n })).toBe(null)
   })
 
   it("can't outlast the booking's agreement or its acceptance", () => {

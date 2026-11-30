@@ -16,6 +16,7 @@ import { type Address, type Hex, isAddress } from 'viem'
  * commitments the agent made. `request` holds the key of an agent that asked a business for
  * authority and is waiting for the answer, so asking again after a restart keeps the same key.
  * `job-sales` holds the jobs a selling agent quoted, which its seller's mandate counts.
+ * `bookings` holds the bookings that wait on the administrator, with no key among them.
  */
 export type SandboxStoreItem =
   | 'business'
@@ -26,6 +27,7 @@ export type SandboxStoreItem =
   | 'mailbox'
   | 'services'
   | 'job-sales'
+  | 'bookings'
 
 /**
  * Where a sandbox keeps its items, as text. In Node it's the `.avow` folder of the working

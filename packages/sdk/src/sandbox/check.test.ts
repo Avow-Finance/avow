@@ -146,6 +146,7 @@ describe("checking a booking before it's made", () => {
     const agent = await enrolled()
     expect(await agent.check(booking(300))).toEqual({
       passes: true,
+      needsAdministrator: false,
       amounts: {
         needed: dollars(300),
         left: dollars(800),
