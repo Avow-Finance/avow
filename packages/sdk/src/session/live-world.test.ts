@@ -33,9 +33,10 @@ vi.mock('../moderato.js', async (original) => ({
 }))
 // Avow's test customer, which the job demo connects to, as far as booking needs it.
 const CUSTOMER = 'avow-test-customer'
+const orders = vi.fn()
 vi.mock('../job/customer.js', async (original) => ({
   ...(await original<typeof import('../job/customer.js')>()),
-  connectTestCustomer: async () => ({ profile: { businessId: CUSTOMER } }),
+  connectTestCustomer: async () => ({ profile: { businessId: CUSTOMER }, order: orders }),
 }))
 // Booking compute goes through the agent, which the test only watches.
 const bookings = vi.fn()
@@ -146,6 +147,7 @@ async function worldWhere(avow: { floor: bigint } | 'off' | 'missing') {
       : noRoute()
   }) as typeof globalThis.fetch
   bookings.mockReset()
+  orders.mockReset().mockResolvedValue(order)
   return liveWorld({
     store,
     deployment: { ...deployment, customerUrl: 'https://customer.test' } as never,
@@ -183,6 +185,7 @@ describe('the job demo under a seller’s mandate', () => {
 describe('the job demo with no seller’s mandate', () => {
   it('books compute as before where the deployment holds no seller’s mandates', async () => {
     const world = await worldWhere('off')
+    await expect(world.pullOrder()).resolves.toBe(order)
     bookings.mockRejectedValue(new Error('the booking went out'))
     await expect(world.book(computeOffer(), 1, order)).rejects.toThrow('the booking went out')
     expect(bookings).toHaveBeenCalledOnce()
@@ -190,6 +193,9 @@ describe('the job demo with no seller’s mandate', () => {
 
   it('books no compute and quotes nothing where Avow holds seller’s mandates and none for its key', async () => {
     const world = await worldWhere('missing')
+    // The standing is read before the test customer is asked, so no order is pulled to lapse.
+    await expect(world.pullOrder()).rejects.toMatchObject({ reason: 'seller_mandate.missing' })
+    expect(orders).not.toHaveBeenCalled()
     const booked = world.book(computeOffer(), 1, order)
     await expect(booked).rejects.toBeInstanceOf(SellerMandateRefusal)
     await expect(booked).rejects.toMatchObject({ reason: 'seller_mandate.missing', of: 'missing' })

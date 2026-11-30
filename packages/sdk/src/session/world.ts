@@ -42,7 +42,8 @@ export interface JobWorld {
   readonly token: ReservedJob['token']
   /**
    * Asks the test customer for a new order. With a scenario, the customer plays it out, as when it
-   * cancels the job after its start.
+   * cancels the job after its start. A live world reads where the agent stands as a seller first,
+   * and throws before it asks for an order the agent couldn't sell.
    */
   pullOrder(scenario?: OrderScenario): Promise<JobOffer>
   /** The compute supplier's offers for an order's window. */

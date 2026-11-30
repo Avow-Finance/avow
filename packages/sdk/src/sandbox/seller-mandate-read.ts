@@ -10,7 +10,7 @@ import {
 } from '@avow-finance/spec'
 import type { Address } from 'viem'
 import type { PrivateKeyAccount } from 'viem/accounts'
-import { AvowApiError, avowRequests, signingRequestKey } from '../http.js'
+import { AvowApiError, avowRequests, routeAbsent, signingRequestKey } from '../http.js'
 import { moderatoClient } from '../moderato.js'
 import {
   SELLER_MANDATE_MISSING,
@@ -35,13 +35,13 @@ export const SELLER_STANDING_RETRY_FOR = 25n
  * and it doesn't sell.
  */
 function withoutMandate(error: unknown): Exclude<SellerStanding, { state: 'in_force' }> | null {
-  if (!(error instanceof AvowApiError) || !error.definite || error.status !== 404) return null
-  if (error.reason === 'seller_mandate.missing') {
-    return { state: 'missing', notice: SELLER_MANDATE_MISSING }
-  }
-  return error.reason === 'request.invalid' && /no such route/i.test(error.message)
-    ? { state: 'off', notice: SELLER_MANDATES_OFF }
-    : null
+  if (routeAbsent(error)) return { state: 'off', notice: SELLER_MANDATES_OFF }
+  const missing =
+    error instanceof AvowApiError &&
+    error.definite &&
+    error.status === 404 &&
+    error.reason === 'seller_mandate.missing'
+  return missing ? { state: 'missing', notice: SELLER_MANDATE_MISSING } : null
 }
 
 /**

@@ -43,7 +43,7 @@ import {
   toWire,
 } from '@avow-finance/spec'
 import { type Address, type Hex, isAddressEqual, toHex } from 'viem'
-import { AvowApiError, signingRequestKey } from '../http.js'
+import { AvowApiError, routeAbsent, signingRequestKey } from '../http.js'
 import { quoteService } from '../service/quote.js'
 import { type SandboxAgent, sandboxAgent } from './agent.js'
 import { pause } from './connect.js'
@@ -98,12 +98,7 @@ export const SERVICE_ORDERS_UNSERVED = "This Avow sandbox doesn't carry service 
  */
 const carried = <T>(sent: Promise<T>): Promise<T> =>
   sent.catch((error: unknown) => {
-    const unserved =
-      error instanceof AvowApiError &&
-      error.status === 404 &&
-      error.reason === 'request.invalid' &&
-      /no such route/i.test(error.message)
-    throw unserved ? new Error(SERVICE_ORDERS_UNSERVED) : error
+    throw routeAbsent(error) ? new Error(SERVICE_ORDERS_UNSERVED) : error
   })
 
 const random = (bytes: number): Hex => toHex(crypto.getRandomValues(new Uint8Array(bytes)))

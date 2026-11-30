@@ -28,7 +28,7 @@ import { jobQuoteTerms, quoteJob } from '../job/quote.js'
 import { moderatoClient, moderatoUsdToken } from '../moderato.js'
 import { Refusal, sandboxAgent } from '../sandbox/agent.js'
 import { fundFees } from '../sandbox/fees.js'
-import { holdToNamedMandate } from '../sandbox/seller-mandate.js'
+import { holdToNamedMandate, mandateToHold } from '../sandbox/seller-mandate.js'
 import { sellerStandingOf } from '../sandbox/seller-mandate-read.js'
 import { holdInTurn, holdJobQuote, jobAccepted } from '../sandbox/seller-sales.js'
 import type { SandboxStore } from '../sandbox/store.js'
@@ -128,7 +128,12 @@ export async function liveWorld(options: {
     supplier: { account: profile.account, signingKey: profile.signingKey, payee: profile.payee },
     token: { address: token.token, decimals: token.decimals },
 
-    pullOrder: (scenario) => customer.order(profile, scenario),
+    async pullOrder(scenario) {
+      // Where Avow holds seller's mandates and none for this agent, no job can be sold, so the
+      // standing is read before the customer is asked for an order it would only see lapse.
+      mandateToHold(await sellerStanding())
+      return customer.order(profile, scenario)
+    },
 
     async offers(order): Promise<ComputeOffers> {
       const s = order.terms.subject

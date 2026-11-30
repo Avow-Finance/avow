@@ -80,6 +80,19 @@ export class AvowApiError extends Error {
   }
 }
 
+/**
+ * Whether Avow answered that it serves no such route, which is how a deployment says it doesn't
+ * carry a feature. It's a definite 404 in Avow's own words for it, so a 404 for anything else,
+ * such as a record Avow doesn't hold, never reads as a feature that's absent. Every caller that
+ * tells a missing feature from a refusal reads it here.
+ */
+export const routeAbsent = (error: unknown): boolean =>
+  error instanceof AvowApiError &&
+  error.definite &&
+  error.status === 404 &&
+  error.reason === 'request.invalid' &&
+  /no such route/i.test(error.message)
+
 /** The reason Avow gave somewhere in an error's causes, such as its relay's refusal. */
 export function relayReason(error: unknown): ReasonCode | null {
   let e: unknown = error
