@@ -2,6 +2,7 @@ import {
   type ApprovalAsk,
   type ApprovalRequest,
   type AvowDomain,
+  BOOKING_APPROVAL_WORDS,
   formatUsd,
   isApprovalFinal,
   type Mandate,
@@ -11,6 +12,7 @@ import {
   SANDBOX_PATHS,
   type SellerMandateTerms,
   sellerMandateTermsProblem,
+  termsRows,
 } from '@avow-finance/spec'
 import type { AgentKey } from '../agent.js'
 import { agentRequestKey, avowRequests } from '../http.js'
@@ -142,6 +144,19 @@ export function changeWords(request: ApprovalRequest): ChangeWords {
         title: 'Approve one sale',
         rows: saleWords(request.terms),
       }
+    case 'booking':
+      // One booking, funded once. It changes no limit, since every limit held it before the
+      // mandate's rule handed it to a person. Its rows read in UTC, as they stood when it was asked.
+      return {
+        title: 'Approve one booking',
+        rows: [
+          { label: 'Approves', value: BOOKING_APPROVAL_WORDS },
+          ...termsRows(request.terms.terms, 'UTC', {
+            supplier: request.terms.supplier,
+            now: request.requestedAt,
+          }),
+        ],
+      }
     case 'seller_mandate': {
       const first = request.basis.sellerMandate === null
       const before = first ? 'Not set' : 'Set by the mandate this replaces'
@@ -198,11 +213,12 @@ export async function readOwnRequest(c: RequestContext, id: string): Promise<Ask
 
 /**
  * Whether the agent can act on what it asked for. For a change, approved isn't enough, since the
- * change still has to land, and only an active request is. One sale has no change to land, so it
- * can be made while its request is approved, and an active one was made already.
+ * change still has to land, and only an active request is. One sale or one booking has no change
+ * to land, so it can be made while its request is approved, and an active one was made already.
  */
 export const isUsable = (request: ApprovalRequest): boolean =>
-  request.status.state === (request.kind === 'sale' ? 'approved' : 'active')
+  request.status.state ===
+  (request.kind === 'sale' || request.kind === 'booking' ? 'approved' : 'active')
 
 /** Whether a request has stopped moving, so reading it again won't change it. */
 export const hasSettled = (request: ApprovalRequest): boolean =>
