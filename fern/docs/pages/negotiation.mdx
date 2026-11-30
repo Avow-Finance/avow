@@ -5,7 +5,7 @@ slug: docs/reference/negotiation
 
 A negotiation thread is the signed record of how two businesses' agents reached terms, or failed to. It runs from the buyer's first proposal to an agreement or a decline. A fixed-price order is the shortest thread, a proposal the supplier accepts.
 
-`@avow-finance/spec` holds the moves and the rules that make each one valid. Avow's sandbox carries a thread as a thread order, on paths of its own under `SANDBOX_PATHS.thread*`. No offer opens a term to bargaining yet, so a thread is a fixed-price order and its decline, and this page says so until that changes. The SDK's `buy` still sends a [service order](/docs/reference/services), and `readThread` reads a thread order.
+`@avow-finance/spec` holds the moves and the rules that make each one valid. Avow's sandbox carries a thread as a thread order, on paths of its own under `SANDBOX_PATHS.thread*`. An offer version can open terms to bargaining, and the mailbox opens no term and carries no counter-offer yet, so a thread is a fixed-price order and its decline, and this page says so until that changes. The SDK's `buy` still sends a [service order](/docs/reference/services), and `readThread` reads a thread order.
 
 ## One base offer, and what a proposal sets
 
@@ -13,9 +13,9 @@ A thread is about one version of a supplier's offer, named by its id. That base 
 
 A proposal states three things against the base, a quantity, a unit price and a lead time. The terms are the ones `serviceOfferTerms` builds from the base with those three in place, and `proposalTerms` builds them. Everything else comes from the base. No move can change the item, what counts as delivery, a charge's share of the price or how the price is paid.
 
-`negotiationRules` says which of the three a thread may move. It answers none for every offer today, since an offer version has no field to open one. A proposal then carries the offer's own price and lead time, and a counter-offer that moves any of the three is refused with `terms.not_negotiable`. A counter-offer that repeats the proposal it answers is an acceptance written as a counter, and is refused with `message.invalid`.
+`negotiationRules` says which of the three a thread may move, from the offer version's `negotiation` field, and answers none for a version without one. A proposal on such a version carries the offer's own price and lead time, and a counter-offer that moves any of the three is refused with `terms.not_negotiable`. A counter-offer that repeats the proposal it answers is an acceptance written as a counter, and is refused with `message.invalid`.
 
-Two things are still to settle before any term opens. Terms built from a proposal that moves the price or the lead time name the id of the base as amended, and nothing in them names the base itself. And a proposed lead time has the offer template's lower bound and no upper one.
+Terms built from a proposal that moves the price or the lead time name the id of the version the thread agreed, which `agreedVersion` builds from the base, and a proposed lead time stays within the band the offer opens.
 
 ## What a thread holds
 
