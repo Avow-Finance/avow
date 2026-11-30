@@ -7,7 +7,7 @@ import {
   isApprovalFinal,
   type Mandate,
   parseApprovalRequest,
-  quotedLabel,
+  quotedText,
   type RaisableLimit,
   SANDBOX_PATHS,
   type SellerMandateTerms,
@@ -110,7 +110,7 @@ const LIMIT_LABELS = {
 export function changeWords(request: ApprovalRequest): ChangeWords {
   switch (request.kind) {
     case 'agent_authority':
-      return { title: `Connect ${quotedLabel(request.terms.label)}`, rows: [] }
+      return { title: `Connect ${quotedText(request.terms.label)}`, rows: [] }
     case 'raise_limit':
       return {
         title: 'Raise a limit',
