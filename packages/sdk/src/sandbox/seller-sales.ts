@@ -120,6 +120,8 @@ export interface HeldSale {
   offer: ServiceOfferVersion | null
   buyer: string
   signingKey: Address
+  /** The thread move the sale is agreed by, when it's agreed in a negotiation thread. */
+  move?: Parameters<typeof holdSale>[1]['move']
 }
 
 /**
@@ -145,6 +147,7 @@ export async function holdToMandate(
       buyer: sale.buyer,
       signingKey: sale.signingKey,
       ledger: ledgerFor(standing, facts.category, facts.item, sales, now),
+      ...(sale.move ? { move: sale.move } : {}),
     },
     now,
   )

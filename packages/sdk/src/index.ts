@@ -154,6 +154,7 @@ export {
 export { registerSandboxSupplier } from './sandbox/supplier-key.js'
 export * from './sandbox/terms.js'
 export { type SandboxTestSellers, sandboxTestSellers } from './sandbox/test-sellers.js'
+export { type CounterChange, ThreadMoveRefusal } from './sandbox/thread-moves.js'
 export * from './sandbox/top-up.js'
 export { lockReadersFor } from './sandbox/trusted-readers.js'
 export {

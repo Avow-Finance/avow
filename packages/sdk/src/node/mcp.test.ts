@@ -60,6 +60,8 @@ describe('avow-sandbox-mcp', () => {
       'decline',
       'withdraw_order',
       'thread',
+      'counter_offer',
+      'accept_proposal',
       'delegate',
       'slices',
       'end_slice',
@@ -102,9 +104,14 @@ describe('avow-sandbox-mcp', () => {
       'sell',
       'decline',
       'withdraw_order',
+      'counter_offer',
+      'accept_proposal',
       'delegate',
       'end_slice',
     ])
+    // A counter-offer names its thread, and an acceptance names nothing else.
+    expect(tools.find((t) => t.name === 'counter_offer')?.inputSchema.required).toEqual(['order'])
+    expect(tools.find((t) => t.name === 'accept_proposal')?.inputSchema.required).toEqual(['order'])
     // A change names its kind and values, and nothing an agent writes in its own words.
     expect(tools.find((t) => t.name === 'request_change')?.inputSchema.required).toEqual(['kind'])
     // A search needs only what the agent would pay, and only reads.

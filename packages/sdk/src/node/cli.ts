@@ -17,6 +17,7 @@ import { moderatoClient } from '../moderato.js'
 import { dailyLimitOf, keyLeftToday } from '../sandbox/agent.js'
 import { loadBusinessItem } from '../sandbox/business-store.js'
 import { loadSandboxDeployment } from '../sandbox/deployment.js'
+import { sandboxServices } from '../sandbox/services.js'
 import { sessionUrl } from '../sandbox/session.js'
 import {
   prepareSandboxBusiness,
@@ -51,6 +52,7 @@ import {
   withdrawCommand,
 } from './services.js'
 import { terminalInput } from './session-input.js'
+import { acceptCommand, counterCommand } from './thread-tools.js'
 import { topUpCommand } from './top-up.js'
 import { verifyCommand } from './verify.js'
 
@@ -104,6 +106,11 @@ const HELP = `avow-sandbox [start | job | fresh] [--provider local|anthropic] [-
            --retry-minutes <n> or --available <n> where the reason takes them
   withdraw takes back a service order this agent sent, with <order>, before it's funded
   thread   reads a thread order with <order> and replays its moves before saying where it stands
+  counter  answers the open proposal in a thread order with <order> and --price <dollars>,
+           --quantity <n> or --lead-hours <h>, on this agent's turn, checked against the thread
+           and this side's own mandate before it's signed. No offer Avow's mailbox holds opens a
+           term to bargaining yet, so a counter-offer is refused before it's signed
+  accept   accepts the open proposal in a thread order with <order>, on this agent's turn
   ask-to-sell  asks the business's administrator for a seller's mandate with --terms <file>,
            prints the link to decide it, and waits for the decision. Avow doesn't take these
            requests yet, and says so
@@ -166,6 +173,10 @@ async function main(args: readonly string[]): Promise<void> {
   if (args[0] === 'decline') return declineCommand(args.slice(1))
   if (args[0] === 'withdraw') return withdrawCommand(args.slice(1))
   if (args[0] === 'thread') return threadCommand(args.slice(1))
+  if (args[0] === 'counter' || args[0] === 'accept') {
+    const services = () => sandboxServices({ store: fileStore() })
+    return (args[0] === 'counter' ? counterCommand : acceptCommand)(args.slice(1), services)
+  }
   if (args[0] === 'sell') return sellCommand(args.slice(1))
   if (args[0] === 'ask-to-sell') return askToSellCommand(args.slice(1))
   // The MCP server, so a model in Claude can connect the folder's agent and commit with it.

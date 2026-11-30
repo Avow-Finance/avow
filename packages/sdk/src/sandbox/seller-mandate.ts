@@ -7,7 +7,9 @@ import {
   type SellerCategory,
   type SellerLedger,
   type SellerMandateChain,
+  type SellerMoveInput,
   type ServiceOfferVersion,
+  sellerMoveCheck,
   sellerOfferProblem,
   sellingLimitFor,
   TESTNET_DEMO_PROFILE,
@@ -162,6 +164,12 @@ export function holdSale(
     buyer: string
     signingKey: Address
     ledger: SellerLedger
+    /**
+     * The move in a negotiation thread the sale is agreed by, for a counter-offer or an
+     * acceptance. The sale is then read with `sellerMoveCheck`, which also refuses a move on a
+     * term the mandate doesn't let the agent move.
+     */
+    move?: Pick<SellerMoveInput, 'thread' | 'proposal'>
   },
   now: bigint,
 ): void {
@@ -171,10 +179,8 @@ export function holdSale(
     country: null,
     passedBusinessCheck: false,
   }
-  const verdict = checkSellerMandate({
+  const input = {
     mandate: standing.chain.current.signed.message,
-    terms: sale.terms,
-    offer: sale.offer,
     buyer,
     ledger: sale.ledger,
     approvedSale: null,
@@ -182,6 +188,9 @@ export function holdSale(
     signingKey: sale.signingKey,
     revoked: false,
     now,
-  })
+  }
+  const verdict = sale.move
+    ? sellerMoveCheck({ ...input, ...sale.move })
+    : checkSellerMandate({ ...input, terms: sale.terms, offer: sale.offer })
   if (verdict.result !== 'approved') throw new SellerMandateRefusal(verdict.reason, 'sale')
 }
