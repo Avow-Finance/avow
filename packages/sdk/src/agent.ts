@@ -9,6 +9,7 @@ import {
   approvalTokenProblem,
   type ChainedTerms,
   type CheckedDependency,
+  type CommittedInPeriod,
   chainedTermsShapeProblem,
   checkEnvelope,
   checkMandate,
@@ -27,6 +28,7 @@ import {
   MESSAGE_VERSIONS,
   mandateHash,
   newSalt,
+  periodLimitProblem,
   priceLimitProblem,
   type RailToken,
   type ReasonCode,
@@ -108,6 +110,12 @@ export interface AgentConfig<A extends AvowApi = AvowApi> {
   maxApprovalValidity?: bigint
   /** The clock, in unix seconds. The system clock by default. */
   now?: () => bigint
+  /**
+   * What the agent's key committed within the last `period` seconds, as the sum of each
+   * commitment's price, for a mandate with a limit over a period. The sandbox agent counts the
+   * commitments it stored. Left out, the agent counts nothing, and only Avow holds it to that limit.
+   */
+  committedInPeriod?: (period: bigint) => Promise<CommittedInPeriod>
   /**
    * Sends the transaction that funds a reserve and returns where it landed. By default the key
    * signs it and Avow's relay pays its fee, through `sendSponsored`. An agent whose wallet pays
@@ -612,16 +620,27 @@ export function createAgent<A extends AvowApi>(config: AgentConfig<A>): Agent<A>
     }
   }
 
+  /** What the key committed within the mandate's period, when it has one and the agent counts. */
+  async function committedFor(m: Mandate): Promise<CommittedInPeriod> {
+    const period = m.pricePeriodLimit?.period
+    return period === undefined || !config.committedInPeriod
+      ? 'not_counted'
+      : config.committedInPeriod(period)
+  }
+
   /**
    * The same check Avow and a supplier's verifier run. The lock enforces the open reserves cap,
-   * so this check counts none open, as the verifier does.
+   * so this check counts none open, as the verifier does. What the key committed over the
+   * mandate's period comes from `committedInPeriod`, when the agent was given it.
    */
-  function mandateResult(request: MandateCheckInput['request']): MandateCheck {
+  async function mandateResult(request: MandateCheckInput['request']): Promise<MandateCheck> {
+    const committed = await committedFor(mandate)
     return checkMandate({
       mandate,
       request,
       token,
       openReserves: 0n,
+      committedInPeriod: committed,
       revoked: false,
       now: now(),
       profile: config.profile,
@@ -633,11 +652,11 @@ export function createAgent<A extends AvowApi>(config: AgentConfig<A>): Agent<A>
    * person goes through only with that person's approval of exactly this booking, within its hour,
    * and every limit is read before the approval is, so none lifts a limit.
    */
-  function mandateCheck(
+  async function mandateCheck(
     request: MandateCheckInput['request'],
     person?: { approval: Signed<HumanApproval>; termsHash: Hex },
-  ): ReasonCode | null {
-    const allowed = mandateResult(request)
+  ): Promise<ReasonCode | null> {
+    const allowed = await mandateResult(request)
     if (allowed.result === 'approved') return null
     if (allowed.result === 'denied' || !person || isChainedTerms(request.terms)) {
       return allowed.reason
@@ -702,9 +721,11 @@ export function createAgent<A extends AvowApi>(config: AgentConfig<A>): Agent<A>
     disclosed?: readonly unknown[]
   }): Promise<QuoteResult> {
     // Version 3 terms meet the whole mandate check only once Avow's approval names the owner of
-    // each booking they rely on. The price limit reads no lock, so it's held here, before the agent
-    // signs anything or asks Avow.
-    const overPrice = priceLimitProblem(mandate, a.terms)
+    // each booking they rely on. The limits on the price read no lock, so they're held here, before
+    // the agent signs anything or asks Avow.
+    const overPrice =
+      priceLimitProblem(mandate, a.terms) ??
+      periodLimitProblem(mandate, a.terms, await committedFor(mandate))
     if (overPrice) return { ok: false, reason: overPrice, layer: 'sdk' }
     const signed = await signAsBuyer(a)
     if (typeof signed === 'string') return { ok: false, reason: signed, layer: 'sdk' }
@@ -756,7 +777,7 @@ export function createAgent<A extends AvowApi>(config: AgentConfig<A>): Agent<A>
         config.dependencies ?? { readers: [] },
       )
       if (!relied.ok) return { ...relied, layer: 'sdk', decisionId }
-      const allowed = mandateCheck({ ...request, terms: relied.terms })
+      const allowed = await mandateCheck({ ...request, terms: relied.terms })
       if (allowed) return { ok: false, reason: allowed, layer: 'sdk', decisionId }
       dependencies = relied.checked
     }
@@ -840,7 +861,7 @@ export function createAgent<A extends AvowApi>(config: AgentConfig<A>): Agent<A>
     }
     const supplier = b.supplier.profile
     const commitmentId = toHex(crypto.getRandomValues(new Uint8Array(32)))
-    const allowed = mandateResult(requestOf(commitmentId, supplier, b.category, terms))
+    const allowed = await mandateResult(requestOf(commitmentId, supplier, b.category, terms))
     if (allowed.result === 'denied') return { ok: false, reason: allowed.reason }
     const needsPerson = allowed.result === 'needs_human'
     if (needsPerson && !forPerson) return { ok: false, reason: allowed.reason }
@@ -908,7 +929,7 @@ export function createAgent<A extends AvowApi>(config: AgentConfig<A>): Agent<A>
         isKeySignature(digest, signed.buyerSignature, key.accessKeyAddress)
       if (!bothSigned) return refuse('message.signature_invalid')
       const request = requestOf(a.commitmentId, p.supplier, p.category, terms)
-      const allowed = mandateCheck(
+      const allowed = await mandateCheck(
         request,
         humanApproval ? { approval: humanApproval, termsHash: a.termsHash } : undefined,
       )
@@ -949,7 +970,7 @@ export function createAgent<A extends AvowApi>(config: AgentConfig<A>): Agent<A>
       // Version 3 terms go through it once their bookings are checked, since it takes them only as
       // checked terms.
       if (!isChainedTerms(terms)) {
-        const allowed = mandateCheck(requestOf(a.commitmentId, q.supplier, a.category, terms))
+        const allowed = await mandateCheck(requestOf(a.commitmentId, q.supplier, a.category, terms))
         if (allowed) return { ok: false, reason: allowed, layer: 'sdk' }
       }
       return commitAgreed({
