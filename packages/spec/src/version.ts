@@ -54,6 +54,12 @@ export const TERMS_AGREEMENT_SELLER_VERSION = '2'
  */
 export const SELLER_MANDATE_NEGOTIABLE_VERSION = '2'
 
+/**
+ * The domain version of a decision on a request to approve one booking, a kind version 1 never
+ * named. A decision on any other kind keeps version 1 byte for byte.
+ */
+export const APPROVAL_DECISION_BOOKING_VERSION = '2'
+
 type VersionedType = keyof typeof MESSAGE_VERSIONS
 
 /** The domain versions this package reads for each message type. */
@@ -75,7 +81,7 @@ export const SUPPORTED_MESSAGE_VERSIONS: { readonly [T in VersionedType]: readon
   NegotiationMove: [MESSAGE_VERSIONS.NegotiationMove],
   ApiRequest: [MESSAGE_VERSIONS.ApiRequest],
   Timestamp: [MESSAGE_VERSIONS.Timestamp],
-  ApprovalDecision: [MESSAGE_VERSIONS.ApprovalDecision],
+  ApprovalDecision: [MESSAGE_VERSIONS.ApprovalDecision, APPROVAL_DECISION_BOOKING_VERSION],
 }
 
 /**

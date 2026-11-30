@@ -1,11 +1,11 @@
 import {
-  bookingTotal,
+  bothZones,
+  type CardRow,
   CHAT_CONFIRMATION_ENFORCEMENT,
   describeReason,
   formatUsd,
-  GPU_RESERVATION,
   type GpuBookingRequest,
-  JOB,
+  lengthOf,
   REFUSED_BY,
   type ReasonCode,
   type RefusalAmounts,
@@ -13,56 +13,22 @@ import {
   refusalSentence,
   SERVICE,
   type ServiceBookingRequest,
-  type Terms,
+  termsRows,
+  whenIn,
 } from '@avow-finance/spec'
 import type { CardQuote, PendingBooking } from './pending-bookings.js'
 
 /**
  * What a booking card and its text say: the request as the agent understood it, each quote's
- * rows, and the sentences for a card, a refusal and a request nothing carried out. Every row comes
- * from the request or from the terms the agent would sign.
+ * rows from the spec's `termsRows`, and the sentences for a card, a refusal and a request nothing
+ * carried out. Every row comes from the request or from the terms the agent would sign.
  */
-
-/** A moment in the person's zone and in UTC, as the card and the text say it back. */
-export function bothZones(unix: bigint, zone: string): { local: string; utc: string } {
-  const at = new Date(Number(unix) * 1000)
-  const say = (timeZone: string) =>
-    new Intl.DateTimeFormat('en-US', {
-      timeZone,
-      weekday: 'short',
-      month: 'short',
-      day: 'numeric',
-      hour: 'numeric',
-      minute: '2-digit',
-      timeZoneName: 'short',
-    }).format(at)
-  return { local: `${say(zone)} (${zone})`, utc: say('UTC') }
-}
 
 /** A moment as a tool's structured answer gives it: unix seconds, in the person's zone and in UTC. */
 export const momentOf = (unix: bigint, zone: string) => ({
   unix: Number(unix),
   ...bothZones(unix, zone),
 })
-
-const length = (seconds: bigint) => {
-  const minutes = Number(seconds / 60n)
-  const h = Math.floor(minutes / 60)
-  const m = minutes % 60
-  return [h ? `${h} hour${h === 1 ? '' : 's'}` : '', m ? `${m} minute${m === 1 ? '' : 's'}` : '']
-    .filter(Boolean)
-    .join(' ')
-}
-
-export interface CardRow {
-  label: string
-  value: string
-}
-
-const when = (unix: bigint, zone: string) => {
-  const t = bothZones(unix, zone)
-  return zone === 'UTC' ? t.utc : `${t.local}, ${t.utc}`
-}
 
 const atMost = (micros: bigint | undefined) =>
   micros === undefined ? 'No limit' : `At most ${formatUsd(micros)}`
@@ -74,7 +40,8 @@ export function askedRows(r: GpuBookingRequest | ServiceBookingRequest, zone: st
       { label: 'Quantity', value: String(r.quantity) },
       {
         label: 'Delivery by',
-        value: r.deliverBy === undefined ? 'Any time' : `At the latest ${when(r.deliverBy, zone)}`,
+        value:
+          r.deliverBy === undefined ? 'Any time' : `At the latest ${whenIn(r.deliverBy, zone)}`,
       },
       { label: 'Price per unit', value: atMost(r.maxUnitPrice) },
       { label: 'Total price', value: atMost(r.maxTotal) },
@@ -84,71 +51,12 @@ export function askedRows(r: GpuBookingRequest | ServiceBookingRequest, zone: st
     { label: 'GPU models accepted', value: r.gpus.join(', ') },
     { label: 'Count', value: String(r.count) },
     { label: 'Memory', value: 'Not stated in the terms, so it rests on the models accepted' },
-    { label: 'Starts', value: when(r.startAt, zone) },
-    { label: 'Length', value: `At least ${length(r.duration)}` },
+    { label: 'Starts', value: whenIn(r.startAt, zone) },
+    { label: 'Length', value: `At least ${lengthOf(r.duration)}` },
     { label: 'Region', value: r.region ?? 'Any' },
     { label: 'Price per GPU-hour', value: atMost(r.maxPricePerGpuHour) },
     { label: 'Total price', value: atMost(r.maxTotal) },
   ]
-}
-
-/**
- * The rows a card shows for one quote's terms, under any template, in the person's zone, as they
- * stood at `now`. Every row comes from the terms the agent would sign, so the card shows what would
- * be booked.
- */
-export function termsRows(
-  t: Terms,
-  zone: string,
-  extra: { supplier: string; now: bigint },
-): CardRow[] {
-  const charge = (kind: string) => t.remedies.charges.find((c) => c.kind === kind)
-  const late = charge('lateCancellation')
-  const noShow = charge('noShow')
-  const freeUntil = t.remedies.freeCancelBy
-  const cancellation = [
-    freeUntil <= extra.now ? 'No free cancellation' : `Free until ${when(freeUntil, zone)}`,
-    late ? `then ${formatUsd(late.amount)} to cancel` : '',
-    noShow ? `${formatUsd(noShow.amount)} if not used` : '',
-  ]
-    .filter(Boolean)
-    .join(', ')
-  const common = [
-    { label: 'Total price', value: formatUsd(bookingTotal(t)) },
-    { label: 'Reserve', value: `${formatUsd(t.backing.amount)}, held in your business's lock` },
-    { label: 'Supplier', value: extra.supplier },
-    { label: 'Cancellation', value: cancellation },
-  ]
-  switch (t.template) {
-    case GPU_RESERVATION: {
-      const { resource, windowStart, windowDuration } = t.subject
-      return [
-        { label: 'GPU', value: resource.gpu },
-        { label: 'Count', value: String(resource.count) },
-        { label: 'Memory', value: 'Not stated in the terms' },
-        { label: 'Starts', value: when(windowStart, zone) },
-        { label: 'Length', value: length(windowDuration) },
-        { label: 'Region', value: resource.region },
-        { label: 'Price per GPU-hour', value: formatUsd(t.consideration.amount) },
-        ...common,
-      ]
-    }
-    case SERVICE:
-      return [
-        { label: 'Item', value: `"${t.subject.item.name}"` },
-        { label: 'Quantity', value: String(t.subject.quantity) },
-        { label: 'Delivery by', value: when(t.subject.delivery.by, zone) },
-        { label: 'Price per unit', value: formatUsd(t.consideration.amount) },
-        ...common,
-      ]
-    case JOB:
-      return [
-        { label: 'Work', value: `"${t.subject.work.kind}"` },
-        { label: 'Starts', value: when(t.subject.startsAt, zone) },
-        { label: 'Delivery by', value: when(t.subject.deliverBy, zone) },
-        ...common,
-      ]
-  }
 }
 
 /** One option on a card, numbered from 1 as the person picks it. */

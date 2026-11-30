@@ -4139,6 +4139,2409 @@
           "signingKey"
         ]
       },
+      "BookingTerms": {
+        "$id": "#/components/schemas/BookingTerms",
+        "type": "object",
+        "properties": {
+          "supplier": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9_-]{1,100}$"
+          },
+          "payee": {
+            "type": "string",
+            "pattern": "^0x[0-9a-fA-F]{40}$"
+          },
+          "category": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 200
+          },
+          "commitmentId": {
+            "type": "string",
+            "pattern": "^0x[0-9a-fA-F]{64}$"
+          },
+          "salt": {
+            "type": "string",
+            "pattern": "^0x[0-9a-fA-F]{64}$"
+          },
+          "terms": {
+            "anyOf": [
+              {
+                "oneOf": [
+                  {
+                    "type": "object",
+                    "properties": {
+                      "version": {
+                        "type": "number",
+                        "const": 2
+                      },
+                      "currency": {
+                        "type": "string",
+                        "enum": [
+                          "USD"
+                        ]
+                      },
+                      "amountDecimals": {
+                        "type": "number",
+                        "const": 6
+                      },
+                      "template": {
+                        "type": "string",
+                        "const": "gpu-reservation/1"
+                      },
+                      "subject": {
+                        "type": "object",
+                        "properties": {
+                          "resource": {
+                            "type": "object",
+                            "properties": {
+                              "gpu": {
+                                "type": "string",
+                                "minLength": 1
+                              },
+                              "count": {
+                                "type": "integer",
+                                "exclusiveMinimum": 0,
+                                "maximum": 9007199254740991
+                              },
+                              "region": {
+                                "type": "string",
+                                "minLength": 1
+                              },
+                              "sku": {
+                                "type": "string",
+                                "minLength": 1
+                              }
+                            },
+                            "required": [
+                              "gpu",
+                              "count",
+                              "region",
+                              "sku"
+                            ],
+                            "additionalProperties": false
+                          },
+                          "windowStart": {
+                            "type": "string",
+                            "pattern": "^(0|[1-9][0-9]*)$"
+                          },
+                          "windowDuration": {
+                            "type": "string",
+                            "pattern": "^(0|[1-9][0-9]*)$"
+                          }
+                        },
+                        "required": [
+                          "resource",
+                          "windowStart",
+                          "windowDuration"
+                        ],
+                        "additionalProperties": false
+                      },
+                      "consideration": {
+                        "oneOf": [
+                          {
+                            "type": "object",
+                            "properties": {
+                              "kind": {
+                                "type": "string",
+                                "const": "rate"
+                              },
+                              "amount": {
+                                "type": "string",
+                                "pattern": "^(0|[1-9][0-9]*)$"
+                              },
+                              "unit": {
+                                "type": "string",
+                                "minLength": 1
+                              }
+                            },
+                            "required": [
+                              "kind",
+                              "amount",
+                              "unit"
+                            ],
+                            "additionalProperties": false
+                          },
+                          {
+                            "type": "object",
+                            "properties": {
+                              "kind": {
+                                "type": "string",
+                                "const": "fixed"
+                              },
+                              "amount": {
+                                "type": "string",
+                                "pattern": "^(0|[1-9][0-9]*)$"
+                              }
+                            },
+                            "required": [
+                              "kind",
+                              "amount"
+                            ],
+                            "additionalProperties": false
+                          }
+                        ]
+                      },
+                      "remedies": {
+                        "type": "object",
+                        "properties": {
+                          "acceptBy": {
+                            "type": "string",
+                            "pattern": "^(0|[1-9][0-9]*)$"
+                          },
+                          "freeCancelBy": {
+                            "type": "string",
+                            "pattern": "^(0|[1-9][0-9]*)$"
+                          },
+                          "charges": {
+                            "minItems": 1,
+                            "maxItems": 4,
+                            "type": "array",
+                            "items": {
+                              "type": "object",
+                              "properties": {
+                                "kind": {
+                                  "type": "string",
+                                  "enum": [
+                                    "lateCancellation",
+                                    "noShow"
+                                  ]
+                                },
+                                "amount": {
+                                  "type": "string",
+                                  "pattern": "^(0|[1-9][0-9]*)$"
+                                },
+                                "earliest": {
+                                  "type": "string",
+                                  "pattern": "^(0|[1-9][0-9]*)$"
+                                }
+                              },
+                              "required": [
+                                "kind",
+                                "amount",
+                                "earliest"
+                              ],
+                              "additionalProperties": false
+                            }
+                          },
+                          "chargeDeadline": {
+                            "type": "string",
+                            "pattern": "^(0|[1-9][0-9]*)$"
+                          }
+                        },
+                        "required": [
+                          "acceptBy",
+                          "freeCancelBy",
+                          "charges",
+                          "chargeDeadline"
+                        ],
+                        "additionalProperties": false
+                      },
+                      "resolution": {
+                        "type": "object",
+                        "properties": {
+                          "contestWindow": {
+                            "type": "string",
+                            "pattern": "^(0|[1-9][0-9]*)$"
+                          },
+                          "arbiter": {
+                            "type": "string",
+                            "pattern": "^0x[0-9a-fA-F]{40}$"
+                          },
+                          "day90SupplierShareBps": {
+                            "type": "integer",
+                            "minimum": 0,
+                            "maximum": 10000
+                          }
+                        },
+                        "required": [
+                          "contestWindow",
+                          "arbiter",
+                          "day90SupplierShareBps"
+                        ],
+                        "additionalProperties": false
+                      },
+                      "backing": {
+                        "oneOf": [
+                          {
+                            "type": "object",
+                            "properties": {
+                              "kind": {
+                                "type": "string",
+                                "const": "reserve"
+                              },
+                              "side": {
+                                "type": "string",
+                                "const": "buyer"
+                              },
+                              "amount": {
+                                "type": "string",
+                                "pattern": "^(0|[1-9][0-9]*)$"
+                              },
+                              "releaseDate": {
+                                "type": "string",
+                                "pattern": "^(0|[1-9][0-9]*)$"
+                              }
+                            },
+                            "required": [
+                              "kind",
+                              "side",
+                              "amount",
+                              "releaseDate"
+                            ],
+                            "additionalProperties": false
+                          }
+                        ]
+                      }
+                    },
+                    "required": [
+                      "version",
+                      "currency",
+                      "amountDecimals",
+                      "template",
+                      "subject",
+                      "consideration",
+                      "remedies",
+                      "resolution",
+                      "backing"
+                    ],
+                    "additionalProperties": false
+                  },
+                  {
+                    "$ref": "#/components/schemas/JobTerms"
+                  },
+                  {
+                    "type": "object",
+                    "properties": {
+                      "version": {
+                        "type": "number",
+                        "const": 2
+                      },
+                      "currency": {
+                        "type": "string",
+                        "enum": [
+                          "USD"
+                        ]
+                      },
+                      "amountDecimals": {
+                        "type": "number",
+                        "const": 6
+                      },
+                      "template": {
+                        "type": "string",
+                        "const": "service/1"
+                      },
+                      "subject": {
+                        "type": "object",
+                        "properties": {
+                          "offer": {
+                            "type": "string",
+                            "pattern": "^0x[0-9a-fA-F]{64}$"
+                          },
+                          "item": {
+                            "type": "object",
+                            "properties": {
+                              "name": {
+                                "type": "string",
+                                "minLength": 1,
+                                "maxLength": 120
+                              },
+                              "summary": {
+                                "type": "string",
+                                "minLength": 1,
+                                "maxLength": 280
+                              }
+                            },
+                            "required": [
+                              "name",
+                              "summary"
+                            ],
+                            "additionalProperties": false
+                          },
+                          "quantity": {
+                            "type": "integer",
+                            "minimum": 1,
+                            "maximum": 1000000
+                          },
+                          "delivery": {
+                            "type": "object",
+                            "properties": {
+                              "by": {
+                                "type": "string",
+                                "pattern": "^(0|[1-9][0-9]*)$"
+                              },
+                              "evidence": {
+                                "type": "string",
+                                "minLength": 1,
+                                "maxLength": 280
+                              }
+                            },
+                            "required": [
+                              "by",
+                              "evidence"
+                            ],
+                            "additionalProperties": false
+                          },
+                          "payment": {
+                            "type": "object",
+                            "properties": {
+                              "route": {
+                                "type": "string",
+                                "enum": [
+                                  "transfer",
+                                  "invoice"
+                                ]
+                              },
+                              "dueBy": {
+                                "type": "string",
+                                "pattern": "^(0|[1-9][0-9]*)$"
+                              }
+                            },
+                            "required": [
+                              "route",
+                              "dueBy"
+                            ],
+                            "additionalProperties": false
+                          }
+                        },
+                        "required": [
+                          "offer",
+                          "item",
+                          "quantity",
+                          "delivery",
+                          "payment"
+                        ],
+                        "additionalProperties": false
+                      },
+                      "consideration": {
+                        "oneOf": [
+                          {
+                            "type": "object",
+                            "properties": {
+                              "kind": {
+                                "type": "string",
+                                "const": "rate"
+                              },
+                              "amount": {
+                                "type": "string",
+                                "pattern": "^(0|[1-9][0-9]*)$"
+                              },
+                              "unit": {
+                                "type": "string",
+                                "minLength": 1
+                              }
+                            },
+                            "required": [
+                              "kind",
+                              "amount",
+                              "unit"
+                            ],
+                            "additionalProperties": false
+                          },
+                          {
+                            "type": "object",
+                            "properties": {
+                              "kind": {
+                                "type": "string",
+                                "const": "fixed"
+                              },
+                              "amount": {
+                                "type": "string",
+                                "pattern": "^(0|[1-9][0-9]*)$"
+                              }
+                            },
+                            "required": [
+                              "kind",
+                              "amount"
+                            ],
+                            "additionalProperties": false
+                          }
+                        ]
+                      },
+                      "remedies": {
+                        "type": "object",
+                        "properties": {
+                          "acceptBy": {
+                            "type": "string",
+                            "pattern": "^(0|[1-9][0-9]*)$"
+                          },
+                          "freeCancelBy": {
+                            "type": "string",
+                            "pattern": "^(0|[1-9][0-9]*)$"
+                          },
+                          "charges": {
+                            "minItems": 1,
+                            "maxItems": 4,
+                            "type": "array",
+                            "items": {
+                              "type": "object",
+                              "properties": {
+                                "kind": {
+                                  "type": "string",
+                                  "enum": [
+                                    "lateCancellation",
+                                    "noShow"
+                                  ]
+                                },
+                                "amount": {
+                                  "type": "string",
+                                  "pattern": "^(0|[1-9][0-9]*)$"
+                                },
+                                "earliest": {
+                                  "type": "string",
+                                  "pattern": "^(0|[1-9][0-9]*)$"
+                                }
+                              },
+                              "required": [
+                                "kind",
+                                "amount",
+                                "earliest"
+                              ],
+                              "additionalProperties": false
+                            }
+                          },
+                          "chargeDeadline": {
+                            "type": "string",
+                            "pattern": "^(0|[1-9][0-9]*)$"
+                          }
+                        },
+                        "required": [
+                          "acceptBy",
+                          "freeCancelBy",
+                          "charges",
+                          "chargeDeadline"
+                        ],
+                        "additionalProperties": false
+                      },
+                      "resolution": {
+                        "type": "object",
+                        "properties": {
+                          "contestWindow": {
+                            "type": "string",
+                            "pattern": "^(0|[1-9][0-9]*)$"
+                          },
+                          "arbiter": {
+                            "type": "string",
+                            "pattern": "^0x[0-9a-fA-F]{40}$"
+                          },
+                          "day90SupplierShareBps": {
+                            "type": "integer",
+                            "minimum": 0,
+                            "maximum": 10000
+                          }
+                        },
+                        "required": [
+                          "contestWindow",
+                          "arbiter",
+                          "day90SupplierShareBps"
+                        ],
+                        "additionalProperties": false
+                      },
+                      "backing": {
+                        "oneOf": [
+                          {
+                            "type": "object",
+                            "properties": {
+                              "kind": {
+                                "type": "string",
+                                "const": "reserve"
+                              },
+                              "side": {
+                                "type": "string",
+                                "const": "buyer"
+                              },
+                              "amount": {
+                                "type": "string",
+                                "pattern": "^(0|[1-9][0-9]*)$"
+                              },
+                              "releaseDate": {
+                                "type": "string",
+                                "pattern": "^(0|[1-9][0-9]*)$"
+                              }
+                            },
+                            "required": [
+                              "kind",
+                              "side",
+                              "amount",
+                              "releaseDate"
+                            ],
+                            "additionalProperties": false
+                          }
+                        ]
+                      }
+                    },
+                    "required": [
+                      "version",
+                      "currency",
+                      "amountDecimals",
+                      "template",
+                      "subject",
+                      "consideration",
+                      "remedies",
+                      "resolution",
+                      "backing"
+                    ],
+                    "additionalProperties": false
+                  }
+                ]
+              },
+              {
+                "oneOf": [
+                  {
+                    "type": "object",
+                    "properties": {
+                      "version": {
+                        "type": "number",
+                        "const": 3
+                      },
+                      "currency": {
+                        "type": "string",
+                        "enum": [
+                          "USD"
+                        ]
+                      },
+                      "amountDecimals": {
+                        "type": "number",
+                        "const": 6
+                      },
+                      "template": {
+                        "type": "string",
+                        "const": "gpu-reservation/1"
+                      },
+                      "subject": {
+                        "type": "object",
+                        "properties": {
+                          "resource": {
+                            "type": "object",
+                            "properties": {
+                              "gpu": {
+                                "type": "string",
+                                "minLength": 1
+                              },
+                              "count": {
+                                "type": "integer",
+                                "exclusiveMinimum": 0,
+                                "maximum": 9007199254740991
+                              },
+                              "region": {
+                                "type": "string",
+                                "minLength": 1
+                              },
+                              "sku": {
+                                "type": "string",
+                                "minLength": 1
+                              }
+                            },
+                            "required": [
+                              "gpu",
+                              "count",
+                              "region",
+                              "sku"
+                            ],
+                            "additionalProperties": false
+                          },
+                          "windowStart": {
+                            "type": "string",
+                            "pattern": "^(0|[1-9][0-9]*)$"
+                          },
+                          "windowDuration": {
+                            "type": "string",
+                            "pattern": "^(0|[1-9][0-9]*)$"
+                          }
+                        },
+                        "required": [
+                          "resource",
+                          "windowStart",
+                          "windowDuration"
+                        ],
+                        "additionalProperties": false
+                      },
+                      "consideration": {
+                        "oneOf": [
+                          {
+                            "type": "object",
+                            "properties": {
+                              "kind": {
+                                "type": "string",
+                                "const": "rate"
+                              },
+                              "amount": {
+                                "type": "string",
+                                "pattern": "^(0|[1-9][0-9]*)$"
+                              },
+                              "unit": {
+                                "type": "string",
+                                "minLength": 1
+                              }
+                            },
+                            "required": [
+                              "kind",
+                              "amount",
+                              "unit"
+                            ],
+                            "additionalProperties": false
+                          },
+                          {
+                            "type": "object",
+                            "properties": {
+                              "kind": {
+                                "type": "string",
+                                "const": "fixed"
+                              },
+                              "amount": {
+                                "type": "string",
+                                "pattern": "^(0|[1-9][0-9]*)$"
+                              }
+                            },
+                            "required": [
+                              "kind",
+                              "amount"
+                            ],
+                            "additionalProperties": false
+                          }
+                        ]
+                      },
+                      "remedies": {
+                        "type": "object",
+                        "properties": {
+                          "acceptBy": {
+                            "type": "string",
+                            "pattern": "^(0|[1-9][0-9]*)$"
+                          },
+                          "freeCancelBy": {
+                            "type": "string",
+                            "pattern": "^(0|[1-9][0-9]*)$"
+                          },
+                          "charges": {
+                            "minItems": 1,
+                            "maxItems": 4,
+                            "type": "array",
+                            "items": {
+                              "type": "object",
+                              "properties": {
+                                "kind": {
+                                  "type": "string",
+                                  "enum": [
+                                    "lateCancellation",
+                                    "noShow"
+                                  ]
+                                },
+                                "amount": {
+                                  "type": "string",
+                                  "pattern": "^(0|[1-9][0-9]*)$"
+                                },
+                                "earliest": {
+                                  "type": "string",
+                                  "pattern": "^(0|[1-9][0-9]*)$"
+                                }
+                              },
+                              "required": [
+                                "kind",
+                                "amount",
+                                "earliest"
+                              ],
+                              "additionalProperties": false
+                            }
+                          },
+                          "chargeDeadline": {
+                            "type": "string",
+                            "pattern": "^(0|[1-9][0-9]*)$"
+                          }
+                        },
+                        "required": [
+                          "acceptBy",
+                          "freeCancelBy",
+                          "charges",
+                          "chargeDeadline"
+                        ],
+                        "additionalProperties": false
+                      },
+                      "resolution": {
+                        "type": "object",
+                        "properties": {
+                          "contestWindow": {
+                            "type": "string",
+                            "pattern": "^(0|[1-9][0-9]*)$"
+                          },
+                          "arbiter": {
+                            "type": "string",
+                            "pattern": "^0x[0-9a-fA-F]{40}$"
+                          },
+                          "day90SupplierShareBps": {
+                            "type": "integer",
+                            "minimum": 0,
+                            "maximum": 10000
+                          }
+                        },
+                        "required": [
+                          "contestWindow",
+                          "arbiter",
+                          "day90SupplierShareBps"
+                        ],
+                        "additionalProperties": false
+                      },
+                      "backing": {
+                        "oneOf": [
+                          {
+                            "type": "object",
+                            "properties": {
+                              "kind": {
+                                "type": "string",
+                                "const": "reserve"
+                              },
+                              "side": {
+                                "type": "string",
+                                "const": "buyer"
+                              },
+                              "amount": {
+                                "type": "string",
+                                "pattern": "^(0|[1-9][0-9]*)$"
+                              },
+                              "releaseDate": {
+                                "type": "string",
+                                "pattern": "^(0|[1-9][0-9]*)$"
+                              }
+                            },
+                            "required": [
+                              "kind",
+                              "side",
+                              "amount",
+                              "releaseDate"
+                            ],
+                            "additionalProperties": false
+                          }
+                        ]
+                      },
+                      "dependencyCheck": {
+                        "type": "string",
+                        "enum": [
+                          "buyer",
+                          "avow"
+                        ]
+                      },
+                      "dependencies": {
+                        "anyOf": [
+                          {
+                            "type": "array",
+                            "prefixItems": [
+                              {
+                                "type": "object",
+                                "properties": {
+                                  "on": {
+                                    "type": "object",
+                                    "properties": {
+                                      "kind": {
+                                        "type": "string",
+                                        "const": "commitment"
+                                      },
+                                      "chainId": {
+                                        "type": "integer",
+                                        "exclusiveMinimum": 0,
+                                        "maximum": 9007199254740991
+                                      },
+                                      "lock": {
+                                        "type": "string",
+                                        "pattern": "^0x[0-9a-fA-F]{40}$"
+                                      },
+                                      "commitmentId": {
+                                        "type": "string",
+                                        "pattern": "^0x[0-9a-fA-F]{64}$"
+                                      },
+                                      "side": {
+                                        "type": "string",
+                                        "const": "buyer"
+                                      },
+                                      "termsHash": {
+                                        "type": "string",
+                                        "pattern": "^0x[0-9a-fA-F]{64}$"
+                                      }
+                                    },
+                                    "required": [
+                                      "kind",
+                                      "chainId",
+                                      "lock",
+                                      "commitmentId",
+                                      "side",
+                                      "termsHash"
+                                    ],
+                                    "additionalProperties": false
+                                  },
+                                  "condition": {
+                                    "type": "string",
+                                    "enum": [
+                                      "accepted"
+                                    ]
+                                  },
+                                  "disclosed": {
+                                    "type": "string",
+                                    "enum": [
+                                      "subject"
+                                    ]
+                                  }
+                                },
+                                "required": [
+                                  "on",
+                                  "condition",
+                                  "disclosed"
+                                ],
+                                "additionalProperties": false
+                              }
+                            ],
+                            "items": false,
+                            "minItems": 1,
+                            "maxItems": 1
+                          },
+                          {
+                            "type": "array",
+                            "prefixItems": [
+                              {
+                                "type": "object",
+                                "properties": {
+                                  "on": {
+                                    "type": "object",
+                                    "properties": {
+                                      "kind": {
+                                        "type": "string",
+                                        "const": "commitment"
+                                      },
+                                      "chainId": {
+                                        "type": "integer",
+                                        "exclusiveMinimum": 0,
+                                        "maximum": 9007199254740991
+                                      },
+                                      "lock": {
+                                        "type": "string",
+                                        "pattern": "^0x[0-9a-fA-F]{40}$"
+                                      },
+                                      "commitmentId": {
+                                        "type": "string",
+                                        "pattern": "^0x[0-9a-fA-F]{64}$"
+                                      },
+                                      "side": {
+                                        "type": "string",
+                                        "const": "buyer"
+                                      },
+                                      "termsHash": {
+                                        "type": "string",
+                                        "pattern": "^0x[0-9a-fA-F]{64}$"
+                                      }
+                                    },
+                                    "required": [
+                                      "kind",
+                                      "chainId",
+                                      "lock",
+                                      "commitmentId",
+                                      "side",
+                                      "termsHash"
+                                    ],
+                                    "additionalProperties": false
+                                  },
+                                  "condition": {
+                                    "type": "string",
+                                    "enum": [
+                                      "accepted"
+                                    ]
+                                  },
+                                  "disclosed": {
+                                    "type": "string",
+                                    "enum": [
+                                      "subject"
+                                    ]
+                                  }
+                                },
+                                "required": [
+                                  "on",
+                                  "condition",
+                                  "disclosed"
+                                ],
+                                "additionalProperties": false
+                              },
+                              {
+                                "type": "object",
+                                "properties": {
+                                  "on": {
+                                    "type": "object",
+                                    "properties": {
+                                      "kind": {
+                                        "type": "string",
+                                        "const": "commitment"
+                                      },
+                                      "chainId": {
+                                        "type": "integer",
+                                        "exclusiveMinimum": 0,
+                                        "maximum": 9007199254740991
+                                      },
+                                      "lock": {
+                                        "type": "string",
+                                        "pattern": "^0x[0-9a-fA-F]{40}$"
+                                      },
+                                      "commitmentId": {
+                                        "type": "string",
+                                        "pattern": "^0x[0-9a-fA-F]{64}$"
+                                      },
+                                      "side": {
+                                        "type": "string",
+                                        "const": "buyer"
+                                      },
+                                      "termsHash": {
+                                        "type": "string",
+                                        "pattern": "^0x[0-9a-fA-F]{64}$"
+                                      }
+                                    },
+                                    "required": [
+                                      "kind",
+                                      "chainId",
+                                      "lock",
+                                      "commitmentId",
+                                      "side",
+                                      "termsHash"
+                                    ],
+                                    "additionalProperties": false
+                                  },
+                                  "condition": {
+                                    "type": "string",
+                                    "enum": [
+                                      "accepted"
+                                    ]
+                                  },
+                                  "disclosed": {
+                                    "type": "string",
+                                    "enum": [
+                                      "subject"
+                                    ]
+                                  }
+                                },
+                                "required": [
+                                  "on",
+                                  "condition",
+                                  "disclosed"
+                                ],
+                                "additionalProperties": false
+                              }
+                            ],
+                            "items": false,
+                            "minItems": 2,
+                            "maxItems": 2
+                          },
+                          {
+                            "type": "array",
+                            "prefixItems": [
+                              {
+                                "type": "object",
+                                "properties": {
+                                  "on": {
+                                    "type": "object",
+                                    "properties": {
+                                      "kind": {
+                                        "type": "string",
+                                        "const": "commitment"
+                                      },
+                                      "chainId": {
+                                        "type": "integer",
+                                        "exclusiveMinimum": 0,
+                                        "maximum": 9007199254740991
+                                      },
+                                      "lock": {
+                                        "type": "string",
+                                        "pattern": "^0x[0-9a-fA-F]{40}$"
+                                      },
+                                      "commitmentId": {
+                                        "type": "string",
+                                        "pattern": "^0x[0-9a-fA-F]{64}$"
+                                      },
+                                      "side": {
+                                        "type": "string",
+                                        "const": "buyer"
+                                      },
+                                      "termsHash": {
+                                        "type": "string",
+                                        "pattern": "^0x[0-9a-fA-F]{64}$"
+                                      }
+                                    },
+                                    "required": [
+                                      "kind",
+                                      "chainId",
+                                      "lock",
+                                      "commitmentId",
+                                      "side",
+                                      "termsHash"
+                                    ],
+                                    "additionalProperties": false
+                                  },
+                                  "condition": {
+                                    "type": "string",
+                                    "enum": [
+                                      "accepted"
+                                    ]
+                                  },
+                                  "disclosed": {
+                                    "type": "string",
+                                    "enum": [
+                                      "subject"
+                                    ]
+                                  }
+                                },
+                                "required": [
+                                  "on",
+                                  "condition",
+                                  "disclosed"
+                                ],
+                                "additionalProperties": false
+                              },
+                              {
+                                "type": "object",
+                                "properties": {
+                                  "on": {
+                                    "type": "object",
+                                    "properties": {
+                                      "kind": {
+                                        "type": "string",
+                                        "const": "commitment"
+                                      },
+                                      "chainId": {
+                                        "type": "integer",
+                                        "exclusiveMinimum": 0,
+                                        "maximum": 9007199254740991
+                                      },
+                                      "lock": {
+                                        "type": "string",
+                                        "pattern": "^0x[0-9a-fA-F]{40}$"
+                                      },
+                                      "commitmentId": {
+                                        "type": "string",
+                                        "pattern": "^0x[0-9a-fA-F]{64}$"
+                                      },
+                                      "side": {
+                                        "type": "string",
+                                        "const": "buyer"
+                                      },
+                                      "termsHash": {
+                                        "type": "string",
+                                        "pattern": "^0x[0-9a-fA-F]{64}$"
+                                      }
+                                    },
+                                    "required": [
+                                      "kind",
+                                      "chainId",
+                                      "lock",
+                                      "commitmentId",
+                                      "side",
+                                      "termsHash"
+                                    ],
+                                    "additionalProperties": false
+                                  },
+                                  "condition": {
+                                    "type": "string",
+                                    "enum": [
+                                      "accepted"
+                                    ]
+                                  },
+                                  "disclosed": {
+                                    "type": "string",
+                                    "enum": [
+                                      "subject"
+                                    ]
+                                  }
+                                },
+                                "required": [
+                                  "on",
+                                  "condition",
+                                  "disclosed"
+                                ],
+                                "additionalProperties": false
+                              },
+                              {
+                                "type": "object",
+                                "properties": {
+                                  "on": {
+                                    "type": "object",
+                                    "properties": {
+                                      "kind": {
+                                        "type": "string",
+                                        "const": "commitment"
+                                      },
+                                      "chainId": {
+                                        "type": "integer",
+                                        "exclusiveMinimum": 0,
+                                        "maximum": 9007199254740991
+                                      },
+                                      "lock": {
+                                        "type": "string",
+                                        "pattern": "^0x[0-9a-fA-F]{40}$"
+                                      },
+                                      "commitmentId": {
+                                        "type": "string",
+                                        "pattern": "^0x[0-9a-fA-F]{64}$"
+                                      },
+                                      "side": {
+                                        "type": "string",
+                                        "const": "buyer"
+                                      },
+                                      "termsHash": {
+                                        "type": "string",
+                                        "pattern": "^0x[0-9a-fA-F]{64}$"
+                                      }
+                                    },
+                                    "required": [
+                                      "kind",
+                                      "chainId",
+                                      "lock",
+                                      "commitmentId",
+                                      "side",
+                                      "termsHash"
+                                    ],
+                                    "additionalProperties": false
+                                  },
+                                  "condition": {
+                                    "type": "string",
+                                    "enum": [
+                                      "accepted"
+                                    ]
+                                  },
+                                  "disclosed": {
+                                    "type": "string",
+                                    "enum": [
+                                      "subject"
+                                    ]
+                                  }
+                                },
+                                "required": [
+                                  "on",
+                                  "condition",
+                                  "disclosed"
+                                ],
+                                "additionalProperties": false
+                              }
+                            ],
+                            "items": false,
+                            "minItems": 3,
+                            "maxItems": 3
+                          },
+                          {
+                            "type": "array",
+                            "prefixItems": [
+                              {
+                                "type": "object",
+                                "properties": {
+                                  "on": {
+                                    "type": "object",
+                                    "properties": {
+                                      "kind": {
+                                        "type": "string",
+                                        "const": "commitment"
+                                      },
+                                      "chainId": {
+                                        "type": "integer",
+                                        "exclusiveMinimum": 0,
+                                        "maximum": 9007199254740991
+                                      },
+                                      "lock": {
+                                        "type": "string",
+                                        "pattern": "^0x[0-9a-fA-F]{40}$"
+                                      },
+                                      "commitmentId": {
+                                        "type": "string",
+                                        "pattern": "^0x[0-9a-fA-F]{64}$"
+                                      },
+                                      "side": {
+                                        "type": "string",
+                                        "const": "buyer"
+                                      },
+                                      "termsHash": {
+                                        "type": "string",
+                                        "pattern": "^0x[0-9a-fA-F]{64}$"
+                                      }
+                                    },
+                                    "required": [
+                                      "kind",
+                                      "chainId",
+                                      "lock",
+                                      "commitmentId",
+                                      "side",
+                                      "termsHash"
+                                    ],
+                                    "additionalProperties": false
+                                  },
+                                  "condition": {
+                                    "type": "string",
+                                    "enum": [
+                                      "accepted"
+                                    ]
+                                  },
+                                  "disclosed": {
+                                    "type": "string",
+                                    "enum": [
+                                      "subject"
+                                    ]
+                                  }
+                                },
+                                "required": [
+                                  "on",
+                                  "condition",
+                                  "disclosed"
+                                ],
+                                "additionalProperties": false
+                              },
+                              {
+                                "type": "object",
+                                "properties": {
+                                  "on": {
+                                    "type": "object",
+                                    "properties": {
+                                      "kind": {
+                                        "type": "string",
+                                        "const": "commitment"
+                                      },
+                                      "chainId": {
+                                        "type": "integer",
+                                        "exclusiveMinimum": 0,
+                                        "maximum": 9007199254740991
+                                      },
+                                      "lock": {
+                                        "type": "string",
+                                        "pattern": "^0x[0-9a-fA-F]{40}$"
+                                      },
+                                      "commitmentId": {
+                                        "type": "string",
+                                        "pattern": "^0x[0-9a-fA-F]{64}$"
+                                      },
+                                      "side": {
+                                        "type": "string",
+                                        "const": "buyer"
+                                      },
+                                      "termsHash": {
+                                        "type": "string",
+                                        "pattern": "^0x[0-9a-fA-F]{64}$"
+                                      }
+                                    },
+                                    "required": [
+                                      "kind",
+                                      "chainId",
+                                      "lock",
+                                      "commitmentId",
+                                      "side",
+                                      "termsHash"
+                                    ],
+                                    "additionalProperties": false
+                                  },
+                                  "condition": {
+                                    "type": "string",
+                                    "enum": [
+                                      "accepted"
+                                    ]
+                                  },
+                                  "disclosed": {
+                                    "type": "string",
+                                    "enum": [
+                                      "subject"
+                                    ]
+                                  }
+                                },
+                                "required": [
+                                  "on",
+                                  "condition",
+                                  "disclosed"
+                                ],
+                                "additionalProperties": false
+                              },
+                              {
+                                "type": "object",
+                                "properties": {
+                                  "on": {
+                                    "type": "object",
+                                    "properties": {
+                                      "kind": {
+                                        "type": "string",
+                                        "const": "commitment"
+                                      },
+                                      "chainId": {
+                                        "type": "integer",
+                                        "exclusiveMinimum": 0,
+                                        "maximum": 9007199254740991
+                                      },
+                                      "lock": {
+                                        "type": "string",
+                                        "pattern": "^0x[0-9a-fA-F]{40}$"
+                                      },
+                                      "commitmentId": {
+                                        "type": "string",
+                                        "pattern": "^0x[0-9a-fA-F]{64}$"
+                                      },
+                                      "side": {
+                                        "type": "string",
+                                        "const": "buyer"
+                                      },
+                                      "termsHash": {
+                                        "type": "string",
+                                        "pattern": "^0x[0-9a-fA-F]{64}$"
+                                      }
+                                    },
+                                    "required": [
+                                      "kind",
+                                      "chainId",
+                                      "lock",
+                                      "commitmentId",
+                                      "side",
+                                      "termsHash"
+                                    ],
+                                    "additionalProperties": false
+                                  },
+                                  "condition": {
+                                    "type": "string",
+                                    "enum": [
+                                      "accepted"
+                                    ]
+                                  },
+                                  "disclosed": {
+                                    "type": "string",
+                                    "enum": [
+                                      "subject"
+                                    ]
+                                  }
+                                },
+                                "required": [
+                                  "on",
+                                  "condition",
+                                  "disclosed"
+                                ],
+                                "additionalProperties": false
+                              },
+                              {
+                                "type": "object",
+                                "properties": {
+                                  "on": {
+                                    "type": "object",
+                                    "properties": {
+                                      "kind": {
+                                        "type": "string",
+                                        "const": "commitment"
+                                      },
+                                      "chainId": {
+                                        "type": "integer",
+                                        "exclusiveMinimum": 0,
+                                        "maximum": 9007199254740991
+                                      },
+                                      "lock": {
+                                        "type": "string",
+                                        "pattern": "^0x[0-9a-fA-F]{40}$"
+                                      },
+                                      "commitmentId": {
+                                        "type": "string",
+                                        "pattern": "^0x[0-9a-fA-F]{64}$"
+                                      },
+                                      "side": {
+                                        "type": "string",
+                                        "const": "buyer"
+                                      },
+                                      "termsHash": {
+                                        "type": "string",
+                                        "pattern": "^0x[0-9a-fA-F]{64}$"
+                                      }
+                                    },
+                                    "required": [
+                                      "kind",
+                                      "chainId",
+                                      "lock",
+                                      "commitmentId",
+                                      "side",
+                                      "termsHash"
+                                    ],
+                                    "additionalProperties": false
+                                  },
+                                  "condition": {
+                                    "type": "string",
+                                    "enum": [
+                                      "accepted"
+                                    ]
+                                  },
+                                  "disclosed": {
+                                    "type": "string",
+                                    "enum": [
+                                      "subject"
+                                    ]
+                                  }
+                                },
+                                "required": [
+                                  "on",
+                                  "condition",
+                                  "disclosed"
+                                ],
+                                "additionalProperties": false
+                              }
+                            ],
+                            "items": false,
+                            "minItems": 4,
+                            "maxItems": 4
+                          }
+                        ]
+                      }
+                    },
+                    "required": [
+                      "version",
+                      "currency",
+                      "amountDecimals",
+                      "template",
+                      "subject",
+                      "consideration",
+                      "remedies",
+                      "resolution",
+                      "backing",
+                      "dependencyCheck",
+                      "dependencies"
+                    ],
+                    "additionalProperties": false
+                  },
+                  {
+                    "type": "object",
+                    "properties": {
+                      "version": {
+                        "type": "number",
+                        "const": 3
+                      },
+                      "currency": {
+                        "type": "string",
+                        "enum": [
+                          "USD"
+                        ]
+                      },
+                      "amountDecimals": {
+                        "type": "number",
+                        "const": 6
+                      },
+                      "template": {
+                        "type": "string",
+                        "const": "job/1"
+                      },
+                      "subject": {
+                        "type": "object",
+                        "properties": {
+                          "work": {
+                            "type": "object",
+                            "properties": {
+                              "kind": {
+                                "type": "string",
+                                "minLength": 1,
+                                "maxLength": 64
+                              },
+                              "summary": {
+                                "type": "string",
+                                "minLength": 1,
+                                "maxLength": 280
+                              }
+                            },
+                            "required": [
+                              "kind",
+                              "summary"
+                            ],
+                            "additionalProperties": false
+                          },
+                          "compute": {
+                            "type": "object",
+                            "properties": {
+                              "gpu": {
+                                "type": "string",
+                                "minLength": 1,
+                                "maxLength": 64
+                              },
+                              "count": {
+                                "type": "integer",
+                                "exclusiveMinimum": 0,
+                                "maximum": 9007199254740991
+                              },
+                              "region": {
+                                "type": "string",
+                                "minLength": 1,
+                                "maxLength": 64
+                              }
+                            },
+                            "required": [
+                              "gpu",
+                              "count",
+                              "region"
+                            ],
+                            "additionalProperties": false
+                          },
+                          "startsAt": {
+                            "type": "string",
+                            "pattern": "^(0|[1-9][0-9]*)$"
+                          },
+                          "deliverBy": {
+                            "type": "string",
+                            "pattern": "^(0|[1-9][0-9]*)$"
+                          }
+                        },
+                        "required": [
+                          "work",
+                          "compute",
+                          "startsAt",
+                          "deliverBy"
+                        ],
+                        "additionalProperties": false
+                      },
+                      "consideration": {
+                        "oneOf": [
+                          {
+                            "type": "object",
+                            "properties": {
+                              "kind": {
+                                "type": "string",
+                                "const": "rate"
+                              },
+                              "amount": {
+                                "type": "string",
+                                "pattern": "^(0|[1-9][0-9]*)$"
+                              },
+                              "unit": {
+                                "type": "string",
+                                "minLength": 1
+                              }
+                            },
+                            "required": [
+                              "kind",
+                              "amount",
+                              "unit"
+                            ],
+                            "additionalProperties": false
+                          },
+                          {
+                            "type": "object",
+                            "properties": {
+                              "kind": {
+                                "type": "string",
+                                "const": "fixed"
+                              },
+                              "amount": {
+                                "type": "string",
+                                "pattern": "^(0|[1-9][0-9]*)$"
+                              }
+                            },
+                            "required": [
+                              "kind",
+                              "amount"
+                            ],
+                            "additionalProperties": false
+                          }
+                        ]
+                      },
+                      "remedies": {
+                        "type": "object",
+                        "properties": {
+                          "acceptBy": {
+                            "type": "string",
+                            "pattern": "^(0|[1-9][0-9]*)$"
+                          },
+                          "freeCancelBy": {
+                            "type": "string",
+                            "pattern": "^(0|[1-9][0-9]*)$"
+                          },
+                          "charges": {
+                            "minItems": 1,
+                            "maxItems": 4,
+                            "type": "array",
+                            "items": {
+                              "type": "object",
+                              "properties": {
+                                "kind": {
+                                  "type": "string",
+                                  "enum": [
+                                    "lateCancellation",
+                                    "noShow"
+                                  ]
+                                },
+                                "amount": {
+                                  "type": "string",
+                                  "pattern": "^(0|[1-9][0-9]*)$"
+                                },
+                                "earliest": {
+                                  "type": "string",
+                                  "pattern": "^(0|[1-9][0-9]*)$"
+                                }
+                              },
+                              "required": [
+                                "kind",
+                                "amount",
+                                "earliest"
+                              ],
+                              "additionalProperties": false
+                            }
+                          },
+                          "chargeDeadline": {
+                            "type": "string",
+                            "pattern": "^(0|[1-9][0-9]*)$"
+                          }
+                        },
+                        "required": [
+                          "acceptBy",
+                          "freeCancelBy",
+                          "charges",
+                          "chargeDeadline"
+                        ],
+                        "additionalProperties": false
+                      },
+                      "resolution": {
+                        "type": "object",
+                        "properties": {
+                          "contestWindow": {
+                            "type": "string",
+                            "pattern": "^(0|[1-9][0-9]*)$"
+                          },
+                          "arbiter": {
+                            "type": "string",
+                            "pattern": "^0x[0-9a-fA-F]{40}$"
+                          },
+                          "day90SupplierShareBps": {
+                            "type": "integer",
+                            "minimum": 0,
+                            "maximum": 10000
+                          }
+                        },
+                        "required": [
+                          "contestWindow",
+                          "arbiter",
+                          "day90SupplierShareBps"
+                        ],
+                        "additionalProperties": false
+                      },
+                      "backing": {
+                        "oneOf": [
+                          {
+                            "type": "object",
+                            "properties": {
+                              "kind": {
+                                "type": "string",
+                                "const": "reserve"
+                              },
+                              "side": {
+                                "type": "string",
+                                "const": "buyer"
+                              },
+                              "amount": {
+                                "type": "string",
+                                "pattern": "^(0|[1-9][0-9]*)$"
+                              },
+                              "releaseDate": {
+                                "type": "string",
+                                "pattern": "^(0|[1-9][0-9]*)$"
+                              }
+                            },
+                            "required": [
+                              "kind",
+                              "side",
+                              "amount",
+                              "releaseDate"
+                            ],
+                            "additionalProperties": false
+                          }
+                        ]
+                      },
+                      "dependencyCheck": {
+                        "type": "string",
+                        "enum": [
+                          "buyer"
+                        ]
+                      },
+                      "dependencies": {
+                        "anyOf": [
+                          {
+                            "type": "array",
+                            "prefixItems": [
+                              {
+                                "type": "object",
+                                "properties": {
+                                  "on": {
+                                    "type": "object",
+                                    "properties": {
+                                      "kind": {
+                                        "type": "string",
+                                        "const": "commitment"
+                                      },
+                                      "chainId": {
+                                        "type": "integer",
+                                        "exclusiveMinimum": 0,
+                                        "maximum": 9007199254740991
+                                      },
+                                      "lock": {
+                                        "type": "string",
+                                        "pattern": "^0x[0-9a-fA-F]{40}$"
+                                      },
+                                      "commitmentId": {
+                                        "type": "string",
+                                        "pattern": "^0x[0-9a-fA-F]{64}$"
+                                      },
+                                      "side": {
+                                        "type": "string",
+                                        "const": "buyer"
+                                      },
+                                      "termsHash": {
+                                        "type": "string",
+                                        "pattern": "^0x[0-9a-fA-F]{64}$"
+                                      }
+                                    },
+                                    "required": [
+                                      "kind",
+                                      "chainId",
+                                      "lock",
+                                      "commitmentId",
+                                      "side",
+                                      "termsHash"
+                                    ],
+                                    "additionalProperties": false
+                                  },
+                                  "condition": {
+                                    "type": "string",
+                                    "enum": [
+                                      "accepted"
+                                    ]
+                                  },
+                                  "disclosed": {
+                                    "type": "string",
+                                    "enum": [
+                                      "subject"
+                                    ]
+                                  }
+                                },
+                                "required": [
+                                  "on",
+                                  "condition",
+                                  "disclosed"
+                                ],
+                                "additionalProperties": false
+                              }
+                            ],
+                            "items": false,
+                            "minItems": 1,
+                            "maxItems": 1
+                          },
+                          {
+                            "type": "array",
+                            "prefixItems": [
+                              {
+                                "type": "object",
+                                "properties": {
+                                  "on": {
+                                    "type": "object",
+                                    "properties": {
+                                      "kind": {
+                                        "type": "string",
+                                        "const": "commitment"
+                                      },
+                                      "chainId": {
+                                        "type": "integer",
+                                        "exclusiveMinimum": 0,
+                                        "maximum": 9007199254740991
+                                      },
+                                      "lock": {
+                                        "type": "string",
+                                        "pattern": "^0x[0-9a-fA-F]{40}$"
+                                      },
+                                      "commitmentId": {
+                                        "type": "string",
+                                        "pattern": "^0x[0-9a-fA-F]{64}$"
+                                      },
+                                      "side": {
+                                        "type": "string",
+                                        "const": "buyer"
+                                      },
+                                      "termsHash": {
+                                        "type": "string",
+                                        "pattern": "^0x[0-9a-fA-F]{64}$"
+                                      }
+                                    },
+                                    "required": [
+                                      "kind",
+                                      "chainId",
+                                      "lock",
+                                      "commitmentId",
+                                      "side",
+                                      "termsHash"
+                                    ],
+                                    "additionalProperties": false
+                                  },
+                                  "condition": {
+                                    "type": "string",
+                                    "enum": [
+                                      "accepted"
+                                    ]
+                                  },
+                                  "disclosed": {
+                                    "type": "string",
+                                    "enum": [
+                                      "subject"
+                                    ]
+                                  }
+                                },
+                                "required": [
+                                  "on",
+                                  "condition",
+                                  "disclosed"
+                                ],
+                                "additionalProperties": false
+                              },
+                              {
+                                "type": "object",
+                                "properties": {
+                                  "on": {
+                                    "type": "object",
+                                    "properties": {
+                                      "kind": {
+                                        "type": "string",
+                                        "const": "commitment"
+                                      },
+                                      "chainId": {
+                                        "type": "integer",
+                                        "exclusiveMinimum": 0,
+                                        "maximum": 9007199254740991
+                                      },
+                                      "lock": {
+                                        "type": "string",
+                                        "pattern": "^0x[0-9a-fA-F]{40}$"
+                                      },
+                                      "commitmentId": {
+                                        "type": "string",
+                                        "pattern": "^0x[0-9a-fA-F]{64}$"
+                                      },
+                                      "side": {
+                                        "type": "string",
+                                        "const": "buyer"
+                                      },
+                                      "termsHash": {
+                                        "type": "string",
+                                        "pattern": "^0x[0-9a-fA-F]{64}$"
+                                      }
+                                    },
+                                    "required": [
+                                      "kind",
+                                      "chainId",
+                                      "lock",
+                                      "commitmentId",
+                                      "side",
+                                      "termsHash"
+                                    ],
+                                    "additionalProperties": false
+                                  },
+                                  "condition": {
+                                    "type": "string",
+                                    "enum": [
+                                      "accepted"
+                                    ]
+                                  },
+                                  "disclosed": {
+                                    "type": "string",
+                                    "enum": [
+                                      "subject"
+                                    ]
+                                  }
+                                },
+                                "required": [
+                                  "on",
+                                  "condition",
+                                  "disclosed"
+                                ],
+                                "additionalProperties": false
+                              }
+                            ],
+                            "items": false,
+                            "minItems": 2,
+                            "maxItems": 2
+                          },
+                          {
+                            "type": "array",
+                            "prefixItems": [
+                              {
+                                "type": "object",
+                                "properties": {
+                                  "on": {
+                                    "type": "object",
+                                    "properties": {
+                                      "kind": {
+                                        "type": "string",
+                                        "const": "commitment"
+                                      },
+                                      "chainId": {
+                                        "type": "integer",
+                                        "exclusiveMinimum": 0,
+                                        "maximum": 9007199254740991
+                                      },
+                                      "lock": {
+                                        "type": "string",
+                                        "pattern": "^0x[0-9a-fA-F]{40}$"
+                                      },
+                                      "commitmentId": {
+                                        "type": "string",
+                                        "pattern": "^0x[0-9a-fA-F]{64}$"
+                                      },
+                                      "side": {
+                                        "type": "string",
+                                        "const": "buyer"
+                                      },
+                                      "termsHash": {
+                                        "type": "string",
+                                        "pattern": "^0x[0-9a-fA-F]{64}$"
+                                      }
+                                    },
+                                    "required": [
+                                      "kind",
+                                      "chainId",
+                                      "lock",
+                                      "commitmentId",
+                                      "side",
+                                      "termsHash"
+                                    ],
+                                    "additionalProperties": false
+                                  },
+                                  "condition": {
+                                    "type": "string",
+                                    "enum": [
+                                      "accepted"
+                                    ]
+                                  },
+                                  "disclosed": {
+                                    "type": "string",
+                                    "enum": [
+                                      "subject"
+                                    ]
+                                  }
+                                },
+                                "required": [
+                                  "on",
+                                  "condition",
+                                  "disclosed"
+                                ],
+                                "additionalProperties": false
+                              },
+                              {
+                                "type": "object",
+                                "properties": {
+                                  "on": {
+                                    "type": "object",
+                                    "properties": {
+                                      "kind": {
+                                        "type": "string",
+                                        "const": "commitment"
+                                      },
+                                      "chainId": {
+                                        "type": "integer",
+                                        "exclusiveMinimum": 0,
+                                        "maximum": 9007199254740991
+                                      },
+                                      "lock": {
+                                        "type": "string",
+                                        "pattern": "^0x[0-9a-fA-F]{40}$"
+                                      },
+                                      "commitmentId": {
+                                        "type": "string",
+                                        "pattern": "^0x[0-9a-fA-F]{64}$"
+                                      },
+                                      "side": {
+                                        "type": "string",
+                                        "const": "buyer"
+                                      },
+                                      "termsHash": {
+                                        "type": "string",
+                                        "pattern": "^0x[0-9a-fA-F]{64}$"
+                                      }
+                                    },
+                                    "required": [
+                                      "kind",
+                                      "chainId",
+                                      "lock",
+                                      "commitmentId",
+                                      "side",
+                                      "termsHash"
+                                    ],
+                                    "additionalProperties": false
+                                  },
+                                  "condition": {
+                                    "type": "string",
+                                    "enum": [
+                                      "accepted"
+                                    ]
+                                  },
+                                  "disclosed": {
+                                    "type": "string",
+                                    "enum": [
+                                      "subject"
+                                    ]
+                                  }
+                                },
+                                "required": [
+                                  "on",
+                                  "condition",
+                                  "disclosed"
+                                ],
+                                "additionalProperties": false
+                              },
+                              {
+                                "type": "object",
+                                "properties": {
+                                  "on": {
+                                    "type": "object",
+                                    "properties": {
+                                      "kind": {
+                                        "type": "string",
+                                        "const": "commitment"
+                                      },
+                                      "chainId": {
+                                        "type": "integer",
+                                        "exclusiveMinimum": 0,
+                                        "maximum": 9007199254740991
+                                      },
+                                      "lock": {
+                                        "type": "string",
+                                        "pattern": "^0x[0-9a-fA-F]{40}$"
+                                      },
+                                      "commitmentId": {
+                                        "type": "string",
+                                        "pattern": "^0x[0-9a-fA-F]{64}$"
+                                      },
+                                      "side": {
+                                        "type": "string",
+                                        "const": "buyer"
+                                      },
+                                      "termsHash": {
+                                        "type": "string",
+                                        "pattern": "^0x[0-9a-fA-F]{64}$"
+                                      }
+                                    },
+                                    "required": [
+                                      "kind",
+                                      "chainId",
+                                      "lock",
+                                      "commitmentId",
+                                      "side",
+                                      "termsHash"
+                                    ],
+                                    "additionalProperties": false
+                                  },
+                                  "condition": {
+                                    "type": "string",
+                                    "enum": [
+                                      "accepted"
+                                    ]
+                                  },
+                                  "disclosed": {
+                                    "type": "string",
+                                    "enum": [
+                                      "subject"
+                                    ]
+                                  }
+                                },
+                                "required": [
+                                  "on",
+                                  "condition",
+                                  "disclosed"
+                                ],
+                                "additionalProperties": false
+                              }
+                            ],
+                            "items": false,
+                            "minItems": 3,
+                            "maxItems": 3
+                          },
+                          {
+                            "type": "array",
+                            "prefixItems": [
+                              {
+                                "type": "object",
+                                "properties": {
+                                  "on": {
+                                    "type": "object",
+                                    "properties": {
+                                      "kind": {
+                                        "type": "string",
+                                        "const": "commitment"
+                                      },
+                                      "chainId": {
+                                        "type": "integer",
+                                        "exclusiveMinimum": 0,
+                                        "maximum": 9007199254740991
+                                      },
+                                      "lock": {
+                                        "type": "string",
+                                        "pattern": "^0x[0-9a-fA-F]{40}$"
+                                      },
+                                      "commitmentId": {
+                                        "type": "string",
+                                        "pattern": "^0x[0-9a-fA-F]{64}$"
+                                      },
+                                      "side": {
+                                        "type": "string",
+                                        "const": "buyer"
+                                      },
+                                      "termsHash": {
+                                        "type": "string",
+                                        "pattern": "^0x[0-9a-fA-F]{64}$"
+                                      }
+                                    },
+                                    "required": [
+                                      "kind",
+                                      "chainId",
+                                      "lock",
+                                      "commitmentId",
+                                      "side",
+                                      "termsHash"
+                                    ],
+                                    "additionalProperties": false
+                                  },
+                                  "condition": {
+                                    "type": "string",
+                                    "enum": [
+                                      "accepted"
+                                    ]
+                                  },
+                                  "disclosed": {
+                                    "type": "string",
+                                    "enum": [
+                                      "subject"
+                                    ]
+                                  }
+                                },
+                                "required": [
+                                  "on",
+                                  "condition",
+                                  "disclosed"
+                                ],
+                                "additionalProperties": false
+                              },
+                              {
+                                "type": "object",
+                                "properties": {
+                                  "on": {
+                                    "type": "object",
+                                    "properties": {
+                                      "kind": {
+                                        "type": "string",
+                                        "const": "commitment"
+                                      },
+                                      "chainId": {
+                                        "type": "integer",
+                                        "exclusiveMinimum": 0,
+                                        "maximum": 9007199254740991
+                                      },
+                                      "lock": {
+                                        "type": "string",
+                                        "pattern": "^0x[0-9a-fA-F]{40}$"
+                                      },
+                                      "commitmentId": {
+                                        "type": "string",
+                                        "pattern": "^0x[0-9a-fA-F]{64}$"
+                                      },
+                                      "side": {
+                                        "type": "string",
+                                        "const": "buyer"
+                                      },
+                                      "termsHash": {
+                                        "type": "string",
+                                        "pattern": "^0x[0-9a-fA-F]{64}$"
+                                      }
+                                    },
+                                    "required": [
+                                      "kind",
+                                      "chainId",
+                                      "lock",
+                                      "commitmentId",
+                                      "side",
+                                      "termsHash"
+                                    ],
+                                    "additionalProperties": false
+                                  },
+                                  "condition": {
+                                    "type": "string",
+                                    "enum": [
+                                      "accepted"
+                                    ]
+                                  },
+                                  "disclosed": {
+                                    "type": "string",
+                                    "enum": [
+                                      "subject"
+                                    ]
+                                  }
+                                },
+                                "required": [
+                                  "on",
+                                  "condition",
+                                  "disclosed"
+                                ],
+                                "additionalProperties": false
+                              },
+                              {
+                                "type": "object",
+                                "properties": {
+                                  "on": {
+                                    "type": "object",
+                                    "properties": {
+                                      "kind": {
+                                        "type": "string",
+                                        "const": "commitment"
+                                      },
+                                      "chainId": {
+                                        "type": "integer",
+                                        "exclusiveMinimum": 0,
+                                        "maximum": 9007199254740991
+                                      },
+                                      "lock": {
+                                        "type": "string",
+                                        "pattern": "^0x[0-9a-fA-F]{40}$"
+                                      },
+                                      "commitmentId": {
+                                        "type": "string",
+                                        "pattern": "^0x[0-9a-fA-F]{64}$"
+                                      },
+                                      "side": {
+                                        "type": "string",
+                                        "const": "buyer"
+                                      },
+                                      "termsHash": {
+                                        "type": "string",
+                                        "pattern": "^0x[0-9a-fA-F]{64}$"
+                                      }
+                                    },
+                                    "required": [
+                                      "kind",
+                                      "chainId",
+                                      "lock",
+                                      "commitmentId",
+                                      "side",
+                                      "termsHash"
+                                    ],
+                                    "additionalProperties": false
+                                  },
+                                  "condition": {
+                                    "type": "string",
+                                    "enum": [
+                                      "accepted"
+                                    ]
+                                  },
+                                  "disclosed": {
+                                    "type": "string",
+                                    "enum": [
+                                      "subject"
+                                    ]
+                                  }
+                                },
+                                "required": [
+                                  "on",
+                                  "condition",
+                                  "disclosed"
+                                ],
+                                "additionalProperties": false
+                              },
+                              {
+                                "type": "object",
+                                "properties": {
+                                  "on": {
+                                    "type": "object",
+                                    "properties": {
+                                      "kind": {
+                                        "type": "string",
+                                        "const": "commitment"
+                                      },
+                                      "chainId": {
+                                        "type": "integer",
+                                        "exclusiveMinimum": 0,
+                                        "maximum": 9007199254740991
+                                      },
+                                      "lock": {
+                                        "type": "string",
+                                        "pattern": "^0x[0-9a-fA-F]{40}$"
+                                      },
+                                      "commitmentId": {
+                                        "type": "string",
+                                        "pattern": "^0x[0-9a-fA-F]{64}$"
+                                      },
+                                      "side": {
+                                        "type": "string",
+                                        "const": "buyer"
+                                      },
+                                      "termsHash": {
+                                        "type": "string",
+                                        "pattern": "^0x[0-9a-fA-F]{64}$"
+                                      }
+                                    },
+                                    "required": [
+                                      "kind",
+                                      "chainId",
+                                      "lock",
+                                      "commitmentId",
+                                      "side",
+                                      "termsHash"
+                                    ],
+                                    "additionalProperties": false
+                                  },
+                                  "condition": {
+                                    "type": "string",
+                                    "enum": [
+                                      "accepted"
+                                    ]
+                                  },
+                                  "disclosed": {
+                                    "type": "string",
+                                    "enum": [
+                                      "subject"
+                                    ]
+                                  }
+                                },
+                                "required": [
+                                  "on",
+                                  "condition",
+                                  "disclosed"
+                                ],
+                                "additionalProperties": false
+                              }
+                            ],
+                            "items": false,
+                            "minItems": 4,
+                            "maxItems": 4
+                          }
+                        ]
+                      }
+                    },
+                    "required": [
+                      "version",
+                      "currency",
+                      "amountDecimals",
+                      "template",
+                      "subject",
+                      "consideration",
+                      "remedies",
+                      "resolution",
+                      "backing",
+                      "dependencyCheck",
+                      "dependencies"
+                    ],
+                    "additionalProperties": false
+                  }
+                ]
+              }
+            ]
+          },
+          "termsHash": {
+            "type": "string",
+            "pattern": "^0x[0-9a-fA-F]{64}$"
+          },
+          "reserve": {
+            "type": "string",
+            "pattern": "^(0|[1-9][0-9]*)$"
+          },
+          "agreementExpiry": {
+            "type": "string",
+            "pattern": "^(0|[1-9][0-9]*)$"
+          }
+        },
+        "required": [
+          "supplier",
+          "payee",
+          "category",
+          "commitmentId",
+          "salt",
+          "terms",
+          "termsHash",
+          "reserve",
+          "agreementExpiry"
+        ],
+        "additionalProperties": false
+      },
       "HealthAnswer": {
         "$id": "#/components/schemas/HealthAnswer",
         "type": "object",
@@ -4801,6 +7204,7 @@
                   "offer.withdrawn",
                   "offer.unknown",
                   "offer.listing_unavailable",
+                  "offer.item_name_not_plain",
                   "offer.listings_full",
                   "capacity.exhausted",
                   "quantity.out_of_range",
@@ -5103,6 +7507,7 @@
                   "offer.withdrawn",
                   "offer.unknown",
                   "offer.listing_unavailable",
+                  "offer.item_name_not_plain",
                   "offer.listings_full",
                   "capacity.exhausted",
                   "quantity.out_of_range",
@@ -5474,6 +7879,7 @@
                   "offer.withdrawn",
                   "offer.unknown",
                   "offer.listing_unavailable",
+                  "offer.item_name_not_plain",
                   "offer.listings_full",
                   "capacity.exhausted",
                   "quantity.out_of_range",
@@ -6641,6 +9047,39 @@
               "reason"
             ],
             "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "properties": {
+              "kind": {
+                "type": "string",
+                "const": "booking"
+              },
+              "terms": {
+                "$ref": "#/components/schemas/BookingTerms"
+              },
+              "reason": {
+                "type": "string",
+                "enum": [
+                  "booking_needs_person"
+                ]
+              },
+              "agreement": {
+                "type": "object",
+                "propertyNames": {
+                  "type": "string"
+                },
+                "additionalProperties": {},
+                "description": "The terms agreement both sides signed, as a SignedAgreement"
+              }
+            },
+            "required": [
+              "kind",
+              "terms",
+              "reason",
+              "agreement"
+            ],
+            "additionalProperties": false
           }
         ]
       },
@@ -6818,6 +9257,7 @@
                           "offer.withdrawn",
                           "offer.unknown",
                           "offer.listing_unavailable",
+                          "offer.item_name_not_plain",
                           "offer.listings_full",
                           "capacity.exhausted",
                           "quantity.out_of_range",
@@ -7330,6 +9770,7 @@
                           "offer.withdrawn",
                           "offer.unknown",
                           "offer.listing_unavailable",
+                          "offer.item_name_not_plain",
                           "offer.listings_full",
                           "capacity.exhausted",
                           "quantity.out_of_range",
@@ -7836,6 +10277,7 @@
                           "offer.withdrawn",
                           "offer.unknown",
                           "offer.listing_unavailable",
+                          "offer.item_name_not_plain",
                           "offer.listings_full",
                           "capacity.exhausted",
                           "quantity.out_of_range",
@@ -8338,6 +10780,7 @@
                           "offer.withdrawn",
                           "offer.unknown",
                           "offer.listing_unavailable",
+                          "offer.item_name_not_plain",
                           "offer.listings_full",
                           "capacity.exhausted",
                           "quantity.out_of_range",
@@ -8835,6 +11278,7 @@
                           "offer.withdrawn",
                           "offer.unknown",
                           "offer.listing_unavailable",
+                          "offer.item_name_not_plain",
                           "offer.listings_full",
                           "capacity.exhausted",
                           "quantity.out_of_range",
@@ -9505,6 +11949,7 @@
                           "offer.withdrawn",
                           "offer.unknown",
                           "offer.listing_unavailable",
+                          "offer.item_name_not_plain",
                           "offer.listings_full",
                           "capacity.exhausted",
                           "quantity.out_of_range",
@@ -9999,6 +12444,580 @@
               "basis"
             ],
             "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string",
+                "pattern": "^[0-9a-f]{32}$"
+              },
+              "agentKey": {
+                "type": "string",
+                "pattern": "^0x[0-9a-fA-F]{40}$"
+              },
+              "requestedAt": {
+                "type": "string",
+                "pattern": "^(0|[1-9][0-9]*)$"
+              },
+              "expiresAt": {
+                "type": "string",
+                "pattern": "^(0|[1-9][0-9]*)$"
+              },
+              "status": {
+                "oneOf": [
+                  {
+                    "type": "object",
+                    "properties": {
+                      "state": {
+                        "type": "string",
+                        "const": "waiting"
+                      }
+                    },
+                    "required": [
+                      "state"
+                    ],
+                    "additionalProperties": false
+                  },
+                  {
+                    "type": "object",
+                    "properties": {
+                      "state": {
+                        "type": "string",
+                        "const": "expired"
+                      },
+                      "approvedAt": {
+                        "anyOf": [
+                          {
+                            "type": "string",
+                            "pattern": "^(0|[1-9][0-9]*)$"
+                          },
+                          {
+                            "type": "null"
+                          }
+                        ]
+                      }
+                    },
+                    "required": [
+                      "state",
+                      "approvedAt"
+                    ],
+                    "additionalProperties": false
+                  },
+                  {
+                    "type": "object",
+                    "properties": {
+                      "state": {
+                        "type": "string",
+                        "const": "approved"
+                      },
+                      "at": {
+                        "type": "string",
+                        "pattern": "^(0|[1-9][0-9]*)$"
+                      }
+                    },
+                    "required": [
+                      "state",
+                      "at"
+                    ],
+                    "additionalProperties": false
+                  },
+                  {
+                    "type": "object",
+                    "properties": {
+                      "state": {
+                        "type": "string",
+                        "const": "executing"
+                      },
+                      "at": {
+                        "type": "string",
+                        "pattern": "^(0|[1-9][0-9]*)$"
+                      },
+                      "transaction": {
+                        "anyOf": [
+                          {
+                            "type": "string",
+                            "pattern": "^0x[0-9a-fA-F]{64}$"
+                          },
+                          {
+                            "type": "null"
+                          }
+                        ]
+                      }
+                    },
+                    "required": [
+                      "state",
+                      "at",
+                      "transaction"
+                    ],
+                    "additionalProperties": false
+                  },
+                  {
+                    "type": "object",
+                    "properties": {
+                      "state": {
+                        "type": "string",
+                        "const": "active"
+                      },
+                      "at": {
+                        "type": "string",
+                        "pattern": "^(0|[1-9][0-9]*)$"
+                      },
+                      "transaction": {
+                        "anyOf": [
+                          {
+                            "type": "string",
+                            "pattern": "^0x[0-9a-fA-F]{64}$"
+                          },
+                          {
+                            "type": "null"
+                          }
+                        ]
+                      }
+                    },
+                    "required": [
+                      "state",
+                      "at",
+                      "transaction"
+                    ],
+                    "additionalProperties": false
+                  },
+                  {
+                    "type": "object",
+                    "properties": {
+                      "state": {
+                        "type": "string",
+                        "const": "failed"
+                      },
+                      "at": {
+                        "type": "string",
+                        "pattern": "^(0|[1-9][0-9]*)$"
+                      },
+                      "reason": {
+                        "type": "string",
+                        "enum": [
+                          "approved",
+                          "business.unverified",
+                          "business.test_data",
+                          "administrator.no_authority",
+                          "agent.revoked",
+                          "agent.key_mismatch",
+                          "mandate.invalid",
+                          "mandate.ap2_mismatch",
+                          "mandate.signature_invalid",
+                          "mandate.missing",
+                          "mandate.expired",
+                          "mandate.revoked",
+                          "mandate.action_not_permitted",
+                          "mandate.supplier_not_allowed",
+                          "mandate.category_not_allowed",
+                          "terms.category_mismatch",
+                          "offer.superseded",
+                          "offer.withdrawn",
+                          "offer.unknown",
+                          "offer.listing_unavailable",
+                          "offer.item_name_not_plain",
+                          "offer.listings_full",
+                          "capacity.exhausted",
+                          "quantity.out_of_range",
+                          "terms.not_negotiable",
+                          "proposal.unacceptable",
+                          "counterparty.not_eligible",
+                          "supplier.not_authorized",
+                          "seller_mandate.missing",
+                          "seller_mandate.invalid",
+                          "seller_mandate.signature_invalid",
+                          "seller_mandate.expired",
+                          "seller_mandate.revoked",
+                          "seller_mandate.chain_mismatch",
+                          "seller_mandate.chain_full",
+                          "seller_mandate.key_mismatch",
+                          "seller_mandate.template_not_covered",
+                          "seller_mandate.currency_not_allowed",
+                          "seller_mandate.item_not_allowed",
+                          "seller_mandate.under_price_floor",
+                          "seller_mandate.over_order_value",
+                          "seller_mandate.over_units_per_order",
+                          "seller_mandate.over_daily_units",
+                          "seller_mandate.over_outstanding",
+                          "seller_mandate.over_delivery_horizon",
+                          "seller_mandate.charges_not_allowed",
+                          "seller_mandate.term_not_negotiable",
+                          "seller_mandate.job_approval_unavailable",
+                          "negotiation.rounds_exhausted",
+                          "mandate.currency_not_allowed",
+                          "mandate.token_not_allowed",
+                          "mandate.over_payment_limit",
+                          "mandate.over_commitment_cap",
+                          "mandate.over_open_reserves_cap",
+                          "mandate.ends_before_window",
+                          "mandate.replaces_mismatch",
+                          "mandate.change_pending",
+                          "approval.human_required",
+                          "approval.acceptance_too_far",
+                          "approval.human_invalid",
+                          "terms.invalid",
+                          "terms.reserve_mismatch",
+                          "terms.deadlines_out_of_order",
+                          "terms.contest_window_short",
+                          "terms.hash_mismatch",
+                          "terms.currency_mismatch",
+                          "terms.incomplete",
+                          "terms.dispute_invalid",
+                          "terms.version_unknown",
+                          "terms.template_unknown",
+                          "terms.template_invalid",
+                          "terms.backing_unsupported",
+                          "terms.charges_invalid",
+                          "message.schema_unknown",
+                          "event.code_unknown",
+                          "message.invalid",
+                          "message.validity_too_long",
+                          "message.wrong_chain",
+                          "message.wrong_contract",
+                          "message.expired",
+                          "message.replayed",
+                          "message.signature_invalid",
+                          "message.signer_unknown",
+                          "request.unsigned",
+                          "request.invalid",
+                          "request.signer_unknown",
+                          "request.id_reused",
+                          "request.in_progress",
+                          "service.unavailable",
+                          "sponsorship.refused",
+                          "sponsorship.over_cap",
+                          "sponsorship.rate_limited",
+                          "sponsorship.simulation_failed",
+                          "sponsorship.altered",
+                          "sponsorship.budget_spent",
+                          "business.unknown",
+                          "supplier.unknown",
+                          "supplier.not_named",
+                          "supplier.removed",
+                          "supplier.not_listed",
+                          "supplier.over_open_cap",
+                          "order.supplier_mismatch",
+                          "order.limit_reached",
+                          "order.unknown",
+                          "booking.supplier_required",
+                          "order.already_open",
+                          "order.out_of_step",
+                          "order.terms_changed",
+                          "order.withdrawn",
+                          "order.declined",
+                          "order.commitment_mismatch",
+                          "agreement.parties_mismatch",
+                          "commitment.unknown",
+                          "commitment.cancel_on_lock",
+                          "commitment.cancel_closed",
+                          "commitment.ended",
+                          "authorization.payee_mismatch",
+                          "authorization.terms_mismatch",
+                          "authorization.commitment_mismatch",
+                          "authorization.mandate_mismatch",
+                          "authorization.buyer_mismatch",
+                          "authorization.accept_by_passed",
+                          "authorization.token_not_accepted",
+                          "approval.commitment_mismatch",
+                          "approval.parties_mismatch",
+                          "approval.terms_mismatch",
+                          "approval.charges_mismatch",
+                          "approval.dispute_mismatch",
+                          "approval.mandate_mismatch",
+                          "consent.not_releasable",
+                          "consent.count_passed",
+                          "consent.count_out_of_range",
+                          "report.not_reportable",
+                          "report.open",
+                          "report.limit_reached",
+                          "report.kind_not_allowed",
+                          "report.amount_invalid",
+                          "report.too_early",
+                          "contest.not_contestable",
+                          "contest.already_contested",
+                          "contest.window_closed",
+                          "contest.reason_not_for_charge",
+                          "contest.statement_invalid",
+                          "contest.not_on_chain",
+                          "contest.statement_mismatch",
+                          "chain.reserve_missing",
+                          "keychain.over_daily_limit",
+                          "chain.reserve_mismatch",
+                          "chain.reserve_accepted",
+                          "chain.acceptance_reverted",
+                          "chain.lock_unknown",
+                          "chain.agent_key_inactive",
+                          "chain.mandate_mismatch",
+                          "chain.approval_mismatch",
+                          "chain.lock_timing_unexpected",
+                          "chain.supplier_mismatch",
+                          "reference.commitment_mismatch",
+                          "reference.unreadable",
+                          "payment.not_found",
+                          "payment.failed",
+                          "payment.not_final",
+                          "payment.not_memo_transfer",
+                          "payment.token_not_accepted",
+                          "payment.token_mismatch",
+                          "payment.sender_mismatch",
+                          "payment.recipient_mismatch",
+                          "payment.amount_mismatch",
+                          "payment.memo_mismatch",
+                          "payment.attributed_twice",
+                          "dependency.lock_unknown",
+                          "dependency.not_owned",
+                          "dependency.not_found",
+                          "dependency.self_supplied",
+                          "dependency.not_accepted",
+                          "dependency.charge_pending",
+                          "dependency.cancellable",
+                          "dependency.ended",
+                          "dependency.terms_mismatch",
+                          "dependency.disclosure_invalid",
+                          "dependency.does_not_fit",
+                          "dependency.unreadable",
+                          "dependency.stale",
+                          "dependency.required",
+                          "dependency.elided",
+                          "dependency.unrecorded",
+                          "service.compute_off",
+                          "service.over_budget",
+                          "service.unknown_offer",
+                          "service.unknown_booking",
+                          "service.quantity_unavailable",
+                          "supplier.declined",
+                          "supplier.not_accepted",
+                          "service.check_failed",
+                          "service.cancel_late",
+                          "service.cancel_declined",
+                          "chain.cancel_reverted",
+                          "chain.report_reverted",
+                          "service.booking_required",
+                          "sandbox.closed",
+                          "sandbox.limit_reached",
+                          "sandbox.budget_spent",
+                          "sandbox.pool_empty",
+                          "sandbox.faucet_fees_low",
+                          "sandbox.taken",
+                          "sandbox.session_taken",
+                          "sandbox.session_expired",
+                          "sandbox.session_full",
+                          "sandbox.event_too_large",
+                          "sandbox.session_rate",
+                          "approval_request.unknown",
+                          "approval_request.kind_not_allowed",
+                          "approval_request.kind_unavailable",
+                          "approval_request.already_waiting",
+                          "approval_request.asks_exhausted",
+                          "approval_request.cooling_down",
+                          "approval_request.terms_mismatch",
+                          "approval_request.stale",
+                          "approval_request.expired",
+                          "approval_request.decided",
+                          "approval_request.lock_unsupported",
+                          "approval_request.beyond_limits",
+                          "approval_request.not_landed",
+                          "approval_request.not_approved",
+                          "approval_request.change_mismatch",
+                          "approval_request.signature_invalid",
+                          "booking.request_invalid",
+                          "booking.template_mismatch",
+                          "booking.model_not_accepted",
+                          "booking.count_mismatch",
+                          "booking.region_mismatch",
+                          "booking.start_mismatch",
+                          "booking.duration_short",
+                          "booking.window_too_long",
+                          "booking.quantity_mismatch",
+                          "booking.delivery_late",
+                          "booking.over_unit_price",
+                          "booking.over_total",
+                          "booking.terms_changed"
+                        ]
+                      }
+                    },
+                    "required": [
+                      "state",
+                      "at",
+                      "reason"
+                    ],
+                    "additionalProperties": false
+                  },
+                  {
+                    "type": "object",
+                    "properties": {
+                      "state": {
+                        "type": "string",
+                        "const": "declined"
+                      },
+                      "at": {
+                        "type": "string",
+                        "pattern": "^(0|[1-9][0-9]*)$"
+                      }
+                    },
+                    "required": [
+                      "state",
+                      "at"
+                    ],
+                    "additionalProperties": false
+                  },
+                  {
+                    "type": "object",
+                    "properties": {
+                      "state": {
+                        "type": "string",
+                        "const": "stale"
+                      },
+                      "at": {
+                        "type": "string",
+                        "pattern": "^(0|[1-9][0-9]*)$"
+                      }
+                    },
+                    "required": [
+                      "state",
+                      "at"
+                    ],
+                    "additionalProperties": false
+                  }
+                ]
+              },
+              "kind": {
+                "type": "string",
+                "const": "booking"
+              },
+              "businessId": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 200
+              },
+              "terms": {
+                "$ref": "#/components/schemas/BookingTerms"
+              },
+              "reason": {
+                "type": "string",
+                "enum": [
+                  "booking_needs_person"
+                ]
+              },
+              "basis": {
+                "type": "object",
+                "properties": {
+                  "mandate": {
+                    "type": "string",
+                    "pattern": "^0x[0-9a-fA-F]{64}$"
+                  }
+                },
+                "required": [
+                  "mandate"
+                ],
+                "additionalProperties": false
+              },
+              "humanApproval": {
+                "anyOf": [
+                  {
+                    "type": "object",
+                    "properties": {
+                      "type": {
+                        "type": "string",
+                        "const": "HumanApproval"
+                      },
+                      "schemaVersion": {
+                        "type": "string",
+                        "const": "1"
+                      },
+                      "chainId": {
+                        "type": "integer",
+                        "exclusiveMinimum": 0,
+                        "maximum": 9007199254740991
+                      },
+                      "lock": {
+                        "type": "string",
+                        "pattern": "^0x[0-9a-fA-F]{40}$"
+                      },
+                      "message": {
+                        "type": "object",
+                        "properties": {
+                          "mandateHash": {
+                            "type": "string",
+                            "pattern": "^0x[0-9a-fA-F]{64}$"
+                          },
+                          "commitmentId": {
+                            "type": "string",
+                            "pattern": "^0x[0-9a-fA-F]{64}$"
+                          },
+                          "termsHash": {
+                            "type": "string",
+                            "pattern": "^0x[0-9a-fA-F]{64}$"
+                          },
+                          "supplier": {
+                            "type": "string",
+                            "minLength": 1
+                          },
+                          "payee": {
+                            "type": "string",
+                            "pattern": "^0x[0-9a-fA-F]{40}$"
+                          },
+                          "amount": {
+                            "type": "string",
+                            "pattern": "^(0|[1-9][0-9]*)$"
+                          },
+                          "nonce": {
+                            "type": "string",
+                            "pattern": "^(0|[1-9][0-9]*)$"
+                          },
+                          "expiry": {
+                            "type": "string",
+                            "pattern": "^(0|[1-9][0-9]*)$"
+                          }
+                        },
+                        "required": [
+                          "mandateHash",
+                          "commitmentId",
+                          "termsHash",
+                          "supplier",
+                          "payee",
+                          "amount",
+                          "nonce",
+                          "expiry"
+                        ],
+                        "additionalProperties": false
+                      },
+                      "signature": {
+                        "type": "string",
+                        "pattern": "^0x([0-9a-fA-F]{2})*$"
+                      }
+                    },
+                    "required": [
+                      "type",
+                      "schemaVersion",
+                      "chainId",
+                      "lock",
+                      "message",
+                      "signature"
+                    ],
+                    "additionalProperties": false
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              }
+            },
+            "required": [
+              "id",
+              "agentKey",
+              "requestedAt",
+              "expiresAt",
+              "status",
+              "kind",
+              "businessId",
+              "terms",
+              "reason",
+              "basis",
+              "humanApproval"
+            ],
+            "additionalProperties": false
           }
         ]
       },
@@ -10052,7 +13071,7 @@
         "type": "object",
         "properties": {
           "agentsMayAsk": {
-            "maxItems": 4,
+            "maxItems": 5,
             "type": "array",
             "items": {
               "type": "string",
@@ -10060,7 +13079,8 @@
                 "raise_limit",
                 "name_supplier",
                 "open_mode",
-                "seller_mandate"
+                "seller_mandate",
+                "booking"
               ]
             }
           }
@@ -10433,6 +13453,7 @@
                   "offer.withdrawn",
                   "offer.unknown",
                   "offer.listing_unavailable",
+                  "offer.item_name_not_plain",
                   "offer.listings_full",
                   "capacity.exhausted",
                   "quantity.out_of_range",
