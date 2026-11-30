@@ -12517,6 +12517,7 @@
                           "mandate.over_payment_limit",
                           "mandate.over_commitment_cap",
                           "mandate.over_open_reserves_cap",
+                          "mandate.over_price_period_limit",
                           "mandate.over_price_limit",
                           "mandate.ends_before_window",
                           "mandate.replaces_mismatch",
