@@ -20,6 +20,7 @@ import {
   type TermsAgreement,
   termsAgreementTypedData,
   termsHash,
+  termsPrice,
   testnetDemoJobTerms,
   testnetDemoTerms,
   testnetDemoTermsV1,
@@ -1200,6 +1201,7 @@ describe('a booking the mandate hands to a person', () => {
     ],
     ['mandate.ends_before_window', { expiry: START + 60n }, {}],
     ['mandate.action_not_permitted', { actions: ['cancel'] }, {}],
+    ['mandate.over_price_limit', { priceCapPerCommitment: termsPrice(terms) - 1n }, {}],
   ]
   for (const [reason, mandate, booking] of overLimit) {
     it(`refuses a booking with ${reason} however exactly a person approved it`, async () => {
@@ -1210,6 +1212,23 @@ describe('a booking the mandate hands to a person', () => {
       expect(s.sent).toEqual([])
     })
   }
+
+  it('refuses a booking past the limit over a period however exactly a person approved it', async () => {
+    // The window already holds all but a micro of the limit, so this booking's price passes it.
+    const limit = { amount: termsPrice(terms) * 2n, period: 86_400n }
+    const s = await setup({ mandate: { ...always.mandate, pricePeriodLimit: limit } })
+    const agent = createAgent({
+      ...s.config,
+      committedInPeriod: async () => limit.amount - termsPrice(terms) + 1n,
+    })
+    const p = await signedFor(s, terms)
+    expect(await agent.commitPrepared(p, personApproves(s, p))).toEqual({
+      ok: false,
+      reason: 'mandate.over_price_period_limit',
+    })
+    expect(s.calls).toEqual([])
+    expect(s.sent).toEqual([])
+  })
 
   it('refuses a booking prepared in time once the mandate has ended, approval or not', async () => {
     const s = await setup(always)
