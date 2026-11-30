@@ -44,8 +44,10 @@ import { type Address, type Hex, isAddressEqual, toHex } from 'viem'
 import { AvowApiError, signingRequestKey } from '../http.js'
 import { quoteService } from '../service/quote.js'
 import { pause } from './connect.js'
+import { listsNothing } from './listings-unavailable.js'
 import {
   awaitAccepted,
+  type InboxRead,
   listenFor,
   type MailboxOptions,
   mailboxContext,
@@ -162,18 +164,6 @@ export type ListOutcome =
 /** What an agent is told when the sandbox it talks to lists no offers. */
 export const OFFER_LISTINGS_UNTAKEN =
   "This Avow sandbox doesn't list offers yet, so nothing was listed. Hand the offer to the buyer's agent yourself, as before."
-
-/**
- * Whether Avow's refusal says the sandbox lists no offers: a deployment that holds no seller's
- * mandates, or one that doesn't serve the listing routes yet.
- */
-const listsNothing = (error: unknown): boolean =>
-  error instanceof AvowApiError &&
-  error.definite &&
-  (error.reason === 'offer.listing_unavailable' ||
-    (error.status === 404 &&
-      error.reason === 'request.invalid' &&
-      /no such route/i.test(error.message)))
 
 /** An offer as its supplier writes it, before its business is named for it. */
 export type ServiceOfferDraft = Omit<ServiceOfferVersion, 'supplier'>
@@ -315,6 +305,11 @@ export interface SandboxServices {
    */
   decline(orderId: string, decline: OrderDeclineRequest): Promise<ServiceOrder>
   /**
+   * The orders this agent quoted as supplier and still keeps, newest last: each one quoted in the
+   * last day, and each accepted one not yet due. It reads the folder only, and sends nothing.
+   */
+  quotes(): Promise<readonly Quoted[]>
+  /**
    * Takes the next step on one order from the inbox: quotes a new one, or accepts a funded one.
    * A new order it won't quote it declines, so the buyer hears why. An order for a version this
    * folder replaced is declined as `offer.superseded` with the current version, one for an item it
@@ -336,6 +331,8 @@ export interface SandboxServices {
     accept?: (order: ServiceOrder) => boolean | Promise<boolean>
     onStep?: (order: ServiceOrder, step: ServiceSellStep) => void
     onError?: (order: ServiceOrder, error: unknown) => void
+    /** Each read of the inbox, and why one failed. */
+    onRead?: (read: InboxRead) => void
     every?: number
     signal?: AbortSignal
   }): Promise<void>
@@ -970,6 +967,8 @@ export async function sandboxServices(o: MailboxOptions = {}): Promise<SandboxSe
     }
   }
 
+  const quotes = async () => (await kept()).quoted
+
   const listen = (p: Parameters<SandboxServices['listen']>[0] = {}) =>
     listenFor<ServiceOrder, ServiceSellStep>({ ...p, inbox, sell })
 
@@ -995,6 +994,7 @@ export async function sandboxServices(o: MailboxOptions = {}): Promise<SandboxSe
     readThread,
     inbox,
     decline,
+    quotes,
     sell,
     listen,
   }

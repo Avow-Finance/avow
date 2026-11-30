@@ -23,16 +23,18 @@ import {
   quoteTermsProblem,
   type ReasonCode,
   SANDBOX_PATHS,
+  standInComputeBooking,
   supplierDeclineReason,
   testnetDemoJobTerms,
 } from '@avow-finance/spec'
 import { type Hex, toHex } from 'viem'
 import { AvowApiError, signingRequestKey } from '../http.js'
-import { type ComputeBooking, jobQuoteTerms, quoteJob, standInBooking } from '../job/quote.js'
+import { type ComputeBooking, jobQuoteTerms, quoteJob } from '../job/quote.js'
 import { sandboxAgent } from './agent.js'
 import { pause } from './connect.js'
 import {
   awaitAccepted,
+  type InboxRead,
   listenFor,
   type MailboxOptions,
   mailboxContext,
@@ -186,6 +188,8 @@ export interface SandboxMailbox {
     accept?: (order: MailboxOrder) => boolean | Promise<boolean>
     onStep?: (order: MailboxOrder, step: SellStep) => void
     onError?: (order: MailboxOrder, error: unknown) => void
+    /** Each read of the inbox, and why one failed. */
+    onRead?: (read: InboxRead) => void
     every?: number
     signal?: AbortSignal
   }): Promise<void>
@@ -502,7 +506,9 @@ export async function sandboxMailbox(o: MailboxOptions = {}): Promise<SandboxMai
           await sellerStanding(),
           {
             orderId: job.orderId,
-            terms: jobQuoteTerms(job, standInBooking(deployment.chainId, business.lock)),
+            terms: jobQuoteTerms(job, {
+              reference: standInComputeBooking(deployment.chainId, business.lock),
+            }),
             offer: null,
             buyer: job.buyer.businessId,
             signingKey: signing.address,

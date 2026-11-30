@@ -148,7 +148,7 @@ export interface LoopDeps {
   reserve: number
   agent: Pick<
     SandboxAgent,
-    'suppliers' | 'mandate' | 'mandateHash' | 'check' | 'left' | 'dailyLeft' | 'book'
+    'bookable' | 'mandate' | 'mandateHash' | 'check' | 'left' | 'dailyLeft' | 'book'
   >
   /** Asks Avow to record the business cancelling a commitment, with Avow's own time. */
   cancel(commitmentId: Hex): Promise<{ cancelledAt: bigint }>
@@ -211,7 +211,7 @@ export async function runLoop(d: LoopDeps): Promise<LoopOutcome> {
       null,
     )
   }
-  if (!agent.suppliers.some((s) => s.id === supplier.id)) {
+  if (!(await agent.bookable()).some((s) => s.id === supplier.id)) {
     throw new LoopStopped(
       `Your agent's mandate doesn't name ${supplier.name}, ${supplier.id}, so it can't book there. Ask your administrator to add it to the agent's suppliers in the console, then run this again.`,
       'mandate.supplier_not_allowed',
