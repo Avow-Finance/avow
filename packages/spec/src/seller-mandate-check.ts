@@ -4,7 +4,13 @@ import { BPS, COUNTRY_CODE } from './fields.js'
 import { JOB, JOB_CATEGORY } from './job.js'
 import { type JobOfferVersion, jobOfferTerms } from './job-offer.js'
 import { handsToPerson, type MandateCheck } from './mandate.js'
-import { isJobOfferVersion, type OfferVersion, offerVersionProblem } from './offer-version.js'
+import {
+  isJobOfferVersion,
+  type OfferVersion,
+  offerItemNameIsPlain,
+  offerVersionProblem,
+} from './offer-version.js'
+import { termsPrice } from './price.js'
 import type { TermsProfile } from './profiles.js'
 import type { ReasonCode } from './reasons.js'
 import { coversSale, type SaleContent, saleContentProblem } from './sale-approval.js'
@@ -24,7 +30,6 @@ import {
   type ServiceOfferVersion,
   serviceOfferProblem,
   serviceOfferQuote,
-  servicePrice,
   serviceTermsMatchOffer,
 } from './service.js'
 import { SERVICE_ORDER_CLOCK_SKEW } from './service-order.js'
@@ -76,7 +81,7 @@ export function saleFacts(terms: Terms | ChainedTerms): SaleFacts | null {
       category: SERVICE_CATEGORY,
       item: terms.subject.item.name,
       units: terms.subject.quantity,
-      price: servicePrice(terms),
+      price: termsPrice(terms),
       deliverBy: terms.subject.delivery.by,
     }
   }
@@ -85,7 +90,7 @@ export function saleFacts(terms: Terms | ChainedTerms): SaleFacts | null {
       category: JOB_CATEGORY,
       item: terms.subject.work.kind,
       units: 1,
-      price: terms.consideration.amount,
+      price: termsPrice(terms),
       deliverBy: terms.subject.deliverBy,
     }
   }
@@ -124,7 +129,13 @@ export interface SaleCounterparty {
   passedBusinessCheck: boolean
 }
 
-function counterpartyAllowed(m: SellerMandate, buyer: SaleCounterparty): boolean {
+/**
+ * Whether a seller's mandate deals with a buyer: one of its buyers when it names any, none it
+ * excludes, from a known country it doesn't exclude when it excludes any, and past Avow's business
+ * check when it asks for one. `checkSellerMandate` refuses a sale it fails as
+ * `counterparty.not_eligible`, and a search of listings leaves the seller out by the same rule.
+ */
+export function counterpartyAllowed(m: SellerMandate, buyer: SaleCounterparty): boolean {
   if (m.buyers.length > 0 && !m.buyers.includes(buyer.businessId)) return false
   if (m.excludedBuyers.includes(buyer.businessId)) return false
   if (m.excludedCountries.length > 0) {
@@ -398,8 +409,10 @@ export function saleContentOf(
 export type SellerOfferInput = Standing & { mandate: SellerMandate; version: OfferVersion }
 
 /**
- * Why a seller's mandate doesn't let its agent list an offer version, or null when it does. The
- * offer is the mandate's business's, in its currency, for an item it may sell, and within the
+ * Why a seller's mandate doesn't let its agent list an offer version, or null when it does. An
+ * item named in anything but plain text, by `offerItemNameIsPlain`, is refused as
+ * `offer.item_name_not_plain`, since other businesses' agents read a listing. The offer is the
+ * mandate's business's, in its currency, for an item it may sell, and within the
  * limits `checkSellerMandate` holds a sale of it to. A service's largest booking is within the
  * units and the value one order may come to. A job is one unit, and the job its version builds is
  * held to the job's limits, with its start and turnaround leaving `SERVICE_ORDER_CLOCK_SKEW` of
@@ -426,6 +439,7 @@ function readOffer(input: SellerOfferInput): ReasonCode | null {
   if (!isObject(v) || offerVersionProblem(v) !== null || v.supplier !== m.businessId) {
     return 'message.invalid'
   }
+  if (!offerItemNameIsPlain(v)) return 'offer.item_name_not_plain'
   return isJobOfferVersion(v) ? readJobOffer(m, v, input.now) : readServiceOffer(m, v)
 }
 
@@ -440,6 +454,20 @@ function readServiceOffer(m: SellerMandate, v: ServiceOfferVersion): ReasonCode 
   if (v.rules.maxPerBooking > limit.maxUnitsPerOrder) return 'seller_mandate.over_units_per_order'
   if (v.unitPrice * BigInt(v.rules.maxPerBooking) > m.maxOrderValue) {
     return 'seller_mandate.over_order_value'
+  }
+  // An offer opens to bargaining only the terms the mandate lets its agent move, and a lead time
+  // moved to the end of its band is still within the horizon. A moved price is never above the
+  // offer's while `PRICE_MAY_EXCEED_LISTING` is false, which a test pins, so the largest booking
+  // above bounds every bargained one. A price under the floor is refused at the move that
+  // proposes it.
+  const n = v.negotiation
+  if (n) {
+    if (n.open.some((term) => !m.negotiable.includes(term))) {
+      return 'seller_mandate.term_not_negotiable'
+    }
+    if (n.leadTime && n.leadTime.max > m.maxDeliveryHorizon) {
+      return 'seller_mandate.over_delivery_horizon'
+    }
   }
   return null
 }

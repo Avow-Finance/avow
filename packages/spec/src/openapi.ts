@@ -28,6 +28,7 @@ import {
   approvalRequestJson,
   approvalRequestListJson,
 } from './approval-request.js'
+import { bookingTermsJson } from './booking-approval.js'
 import { businessCheckJson } from './business-check.js'
 import { orderDeclineRequestJson, orderWithdrawalJson } from './decline.js'
 import {
@@ -762,6 +763,7 @@ const SHARED: readonly (readonly [string, z.ZodType])[] = [
   ['QuoteRequest', quoteRequestJson],
   ['MailboxOrder', mailboxOrderJson],
   ['SupplierProfile', supplierProfileJson],
+  ['BookingTerms', bookingTermsJson],
 ]
 
 /**

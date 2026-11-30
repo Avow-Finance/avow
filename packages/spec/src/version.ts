@@ -23,6 +23,8 @@ export const MESSAGE_VERSIONS = {
   Mandate: '1',
   SellerMandate: '1',
   SellerKeyRevocation: '1',
+  Slice: '1',
+  SliceRevocation: '1',
   TermsAgreement: '1',
   SupplierAuthorization: '1',
   HumanApproval: '1',
@@ -41,11 +43,41 @@ export const MESSAGE_VERSIONS = {
 export const MANDATE_REPLACEMENT_VERSION = '2'
 
 /**
+ * The domain version of a mandate that limits the price of one commitment, first or replacement.
+ * It carries `priceCapPerCommitment`, and `replaces` as the zero hash for a first mandate. A
+ * mandate with no price limit keeps version 1 or 2 byte for byte, so it reads as one with no limit
+ * on the price, and every agent enrolled before the limit existed keeps working.
+ */
+export const MANDATE_PRICE_VERSION = '3'
+
+/**
+ * The domain version of a mandate that limits the prices an agent commits within a rolling window,
+ * first or replacement, with or without a price limit for one commitment. It carries
+ * `priceCapPerCommitment`, zero when the mandate has none, `pricePeriodLimit`, and `replaces` as
+ * the zero hash for a first mandate. A mandate without a period limit signs at version 1, 2 or 3
+ * exactly as before.
+ */
+export const MANDATE_PERIOD_VERSION = '4'
+
+/**
  * The domain version of a terms agreement that names the seller's mandate the supplier's agent
  * agreed under. An agreement that names none keeps version 1 byte for byte, so every sale made
  * under no seller's mandate signs and reads exactly as before.
  */
 export const TERMS_AGREEMENT_SELLER_VERSION = '2'
+
+/**
+ * The domain version of a seller's mandate that lets its agent move terms when it bargains, which
+ * names at least one in `negotiable`. A mandate that names none keeps version 1 byte for byte, so
+ * every selling agent's limits signed before bargaining read and hash exactly as before.
+ */
+export const SELLER_MANDATE_NEGOTIABLE_VERSION = '2'
+
+/**
+ * The domain version of a decision on a request to approve one booking, a kind version 1 never
+ * named. A decision on any other kind keeps version 1 byte for byte.
+ */
+export const APPROVAL_DECISION_BOOKING_VERSION = '2'
 
 type VersionedType = keyof typeof MESSAGE_VERSIONS
 
@@ -58,9 +90,16 @@ export const SUPPORTED_MESSAGE_VERSIONS: { readonly [T in VersionedType]: readon
   Evidence: [MESSAGE_VERSIONS.Evidence],
   BusinessAction: [MESSAGE_VERSIONS.BusinessAction],
   SupplierAction: [MESSAGE_VERSIONS.SupplierAction],
-  Mandate: [MESSAGE_VERSIONS.Mandate, MANDATE_REPLACEMENT_VERSION],
-  SellerMandate: [MESSAGE_VERSIONS.SellerMandate],
+  Mandate: [
+    MESSAGE_VERSIONS.Mandate,
+    MANDATE_REPLACEMENT_VERSION,
+    MANDATE_PRICE_VERSION,
+    MANDATE_PERIOD_VERSION,
+  ],
+  SellerMandate: [MESSAGE_VERSIONS.SellerMandate, SELLER_MANDATE_NEGOTIABLE_VERSION],
   SellerKeyRevocation: [MESSAGE_VERSIONS.SellerKeyRevocation],
+  Slice: [MESSAGE_VERSIONS.Slice],
+  SliceRevocation: [MESSAGE_VERSIONS.SliceRevocation],
   TermsAgreement: [MESSAGE_VERSIONS.TermsAgreement, TERMS_AGREEMENT_SELLER_VERSION],
   SupplierAuthorization: [MESSAGE_VERSIONS.SupplierAuthorization],
   HumanApproval: [MESSAGE_VERSIONS.HumanApproval],
@@ -68,7 +107,7 @@ export const SUPPORTED_MESSAGE_VERSIONS: { readonly [T in VersionedType]: readon
   NegotiationMove: [MESSAGE_VERSIONS.NegotiationMove],
   ApiRequest: [MESSAGE_VERSIONS.ApiRequest],
   Timestamp: [MESSAGE_VERSIONS.Timestamp],
-  ApprovalDecision: [MESSAGE_VERSIONS.ApprovalDecision],
+  ApprovalDecision: [MESSAGE_VERSIONS.ApprovalDecision, APPROVAL_DECISION_BOOKING_VERSION],
 }
 
 /**
@@ -90,8 +129,12 @@ export function isSupportedMessageVersion(type: string, version: string): boolea
  */
 export const COMMITMENT_RECORD_VERSION = '3'
 
-/** The version of the mandate check in `checkMandate`, recorded on every decision. */
-export const POLICY_VERSION = 'mandate-check/1'
+/**
+ * The version of the mandate check in `checkMandate`, recorded on every decision. Version 2 holds a
+ * commitment's price to the mandate's price limit, when it has one. Version 3 holds what the agent
+ * committed within the mandate's rolling window, with this commitment, to its limit over a period.
+ */
+export const POLICY_VERSION = 'mandate-check/3'
 
 /** The version of the seller's mandate check in `checkSellerMandate`, for a decision to record. */
 export const SELLER_POLICY_VERSION = 'seller-mandate-check/1'

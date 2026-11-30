@@ -1,10 +1,17 @@
 import { readFileSync, writeFileSync } from 'node:fs'
 import { resolve } from 'node:path'
 import {
+  DECLINE_RETRY_MAX,
+  DECLINE_RULES,
+  type DeclineNext,
+  type DeclineReason,
   formatUsd,
   isJobOfferVersion,
   type JobOfferVersion,
+  type OfferListing,
   type OfferVersion,
+  ORDER_DECLINES,
+  type OrderDeclineRequest,
   offerIdOf,
   offerVersionId,
   PAYMENT_ROUTES,
@@ -14,18 +21,24 @@ import {
   type SellerMandateTerms,
   type ServiceOfferVersion,
   type ServiceOrder,
+  type ServiceOrderRequest,
   sellerMandateTermsJson,
   serviceOfferQuote,
+  supplierMayDecline,
   toWire,
 } from '@avow-finance/spec'
 import type { Hex } from 'viem'
+import { sandboxAgent } from '../sandbox/agent.js'
+import type { OfferSearchInput } from '../sandbox/offer-search.js'
 import { SELLER_LIMITS_UNENFORCED } from '../sandbox/seller-mandate.js'
 import {
+  type Published,
   type SandboxServices,
   type ServiceBuyOutcome,
   type ServiceOfferDraft,
   sandboxServices,
 } from '../sandbox/services.js'
+import { readSearchArgs, searchSentences } from './offer-search.js'
 import { fileStore } from './platform.js'
 
 /**
@@ -68,33 +81,57 @@ function amount(v: unknown, most: number, step: number, otherwise: number | null
   return Math.abs(steps - Math.round(steps)) < 1e-6 ? v : null
 }
 
+const CHARGES_ERROR =
+  'Give both charges as percentages of the price from 0 to 100, to two decimals at most, what cancelling late can cost and what not being there to take delivery can cost.'
+
+const textOr = (error: string) => (v: unknown) => {
+  const t = typeof v === 'string' ? v.trim() : ''
+  return t ? t : { error }
+}
+const charge = (v: unknown) => amount(v, 100, 0.01, null) ?? { error: CHARGES_ERROR }
+
+/**
+ * How each input a seller has to give reads, with the limits and the words it refuses an answer
+ * with. `readOfferInput` reads them this way, and so does anything that asks for them one at a time.
+ */
+export const ASKED_INPUTS = {
+  name: textOr('Name what the offer sells.'),
+  summary: textOr('Say in a sentence what the buyer gets.'),
+  evidence: textOr('Say what counts as delivery.'),
+  price: (v: unknown) => {
+    const price = amount(v, MOST.dollars, 0.000001, null)
+    return price === null || price === 0
+      ? {
+          error: `Give the price of one unit in dollars, above zero, up to ${MOST.dollars.toLocaleString('en-US')} and to six decimals at most.`,
+        }
+      : price
+  },
+  late_cancellation_percent: charge,
+  no_show_percent: charge,
+  per_day: (v: unknown) =>
+    amount(v, SERVICE_QUANTITY_MAX, 1, null) || {
+      error: `Bookings a day are a whole number from 1 to ${SERVICE_QUANTITY_MAX}.`,
+    },
+} satisfies Partial<Record<keyof OfferInput, (v: unknown) => string | number | { error: string }>>
+
 /**
  * An offer as its supplier sets it, in dollars, percentages, hours and days, turned into the draft
  * the template takes. Both charges are asked for, since they set the reserve a booking takes, and
  * nothing else has to be given. The template's own rules are checked when it's published.
  */
 export function readOfferInput(input: OfferInput): ServiceOfferDraft | { error: string } {
-  const text = (v: unknown) => (typeof v === 'string' ? v.trim() : '')
-  const name = text(input.name)
-  const summary = text(input.summary)
-  const evidence = text(input.evidence)
-  if (!name) return { error: 'Name what the offer sells.' }
-  if (!summary) return { error: 'Say in a sentence what the buyer gets.' }
-  if (!evidence) return { error: 'Say what counts as delivery.' }
-  const price = amount(input.price, MOST.dollars, 0.000001, null)
-  if (price === null || price === 0) {
-    return {
-      error: 'Give the price of one unit in dollars, above zero and to six decimals at most.',
-    }
-  }
-  const late = amount(input.late_cancellation_percent, 100, 0.01, null)
-  const noShow = amount(input.no_show_percent, 100, 0.01, null)
-  if (late === null || noShow === null) {
-    return {
-      error:
-        'Give both charges as percentages of the price from 0 to 100, to two decimals at most, what cancelling late can cost and what not being there to take delivery can cost.',
-    }
-  }
+  const name = ASKED_INPUTS.name(input.name)
+  if (typeof name !== 'string') return name
+  const summary = ASKED_INPUTS.summary(input.summary)
+  if (typeof summary !== 'string') return summary
+  const evidence = ASKED_INPUTS.evidence(input.evidence)
+  if (typeof evidence !== 'string') return evidence
+  const price = ASKED_INPUTS.price(input.price)
+  if (typeof price !== 'number') return price
+  const late = ASKED_INPUTS.late_cancellation_percent(input.late_cancellation_percent)
+  if (typeof late !== 'number') return late
+  const noShow = ASKED_INPUTS.no_show_percent(input.no_show_percent)
+  if (typeof noShow !== 'number') return noShow
   const lead = amount(input.lead_hours, MOST.hours, 1 / 3600, 24)
   const free = amount(input.free_cancel_hours, MOST.hours, 1 / 3600, 0)
   const due = amount(input.payment_due_days, MOST.days, 1 / 86_400, 7)
@@ -102,10 +139,10 @@ export function readOfferInput(input: OfferInput): ServiceOfferDraft | { error: 
     return { error: 'Hours run from zero to a year, and days to pay from zero to 365.' }
   }
   const most = amount(input.max_per_booking, SERVICE_QUANTITY_MAX, 1, 1)
-  const perDay = amount(input.per_day, SERVICE_QUANTITY_MAX, 1, 10)
-  if (!most || !perDay) {
-    return { error: 'Units a booking and bookings a day are whole numbers from 1 up.' }
-  }
+  if (!most)
+    return { error: `Units a booking are a whole number from 1 to ${SERVICE_QUANTITY_MAX}.` }
+  const perDay = input.per_day === undefined ? 10 : ASKED_INPUTS.per_day(input.per_day)
+  if (typeof perDay !== 'number') return perDay
   const route = input.payment === undefined ? 'transfer' : input.payment
   if (!(PAYMENT_ROUTES as readonly unknown[]).includes(route)) {
     return { error: `Payment is ${PAYMENT_ROUTES.join(' or ')}.` }
@@ -198,6 +235,11 @@ export function orderSentence(order: ServiceOrder): string {
     return `${what}, waits for the supplier's quote until ${new Date(Number(order.expiry) * 1000).toISOString()}. Nothing is reserved.`
   }
   if (order.status === 'expired') return `${what}, lapsed with nothing reserved.`
+  if (order.status === 'declined') {
+    return `${what}, was declined by the supplier with nothing reserved. ${declineSentence(order.decline)}`
+  }
+  if (order.status === 'withdrawn')
+    return `${what}, was withdrawn by the buyer with nothing reserved.`
   if (order.status === 'quoted') return `${what}, is quoted and waits for the buyer to fund it.`
   if (order.status === 'reserved') {
     return `${what}, is funded and waits for the supplier to accept by ${new Date(Number(order.reserve.acceptBy) * 1000).toISOString()}.`
@@ -205,9 +247,46 @@ export function orderSentence(order: ServiceOrder): string {
   return `${what}, is accepted.`
 }
 
+/** What a decline's next step tells the agent that reads it to do. */
+const NEXT_WORDS: Record<DeclineNext, string> = {
+  retry_later: 'Send the order again later.',
+  change_order:
+    'This order as it stands won’t be taken, so send a different one. Never send the same one again unchanged.',
+  choose_another: 'This business won’t take the order, so look for another one.',
+  none: 'There is nothing to answer.',
+}
+
+/**
+ * What a decline says, from its reason code and typed fields alone, since it carries no words the
+ * other side wrote. A replaced offer's current version is named by its id and price, and the agent
+ * reads and checks it as any offer it has never seen before it orders it. A time to ask again is
+ * advice, and nothing holds either side to it.
+ */
+export function declineSentence(decline: OrderDeclineRequest): string {
+  const parts = [`Reason code ${decline.reason}.`, NEXT_WORDS[DECLINE_RULES[decline.reason].next]]
+  if (decline.retryAt !== null) {
+    parts.push(
+      `The supplier suggests asking again after ${new Date(Number(decline.retryAt) * 1000).toISOString()}.`,
+    )
+  }
+  if (decline.available !== null)
+    parts.push(`The supplier would take ${count(decline.available, 'unit')}.`)
+  if (decline.current) {
+    parts.push(
+      `The offer was replaced by version ${offerVersionId(decline.current)} at ${formatUsd(decline.current.unitPrice)} a unit. Check that version as a new offer before ordering it.`,
+    )
+  }
+  return parts.join(' ')
+}
+
 /** How buying ended, in a sentence. */
 export function outcomeSentence(outcome: ServiceBuyOutcome): string {
   if (outcome.ok) return 'The supplier accepted, so the commitment stands.'
+  if (outcome.order.status === 'declined') {
+    return `The supplier declined the order, and nothing was reserved. ${declineSentence(outcome.order.decline)}`
+  }
+  if (outcome.order.status === 'withdrawn')
+    return 'You withdrew the order, and nothing was reserved.'
   if (outcome.reason === 'order.expired') return 'The order lapsed, and nothing was reserved.'
   if (outcome.reason === 'acceptance.missed') {
     return "The supplier didn't accept in time, so the reserve goes back to the business."
@@ -239,13 +318,13 @@ export async function unfinishedFor(
   services: SandboxServices,
   offer: ServiceOfferVersion,
   quantity: number,
-): Promise<string | null> {
+): Promise<ServiceOrderRequest | null> {
   const id = offerVersionId(offer)
   const now = BigInt(Math.floor(Date.now() / 1000))
   const left = (await services.unfinished()).find(
     (r) => r.quantity === quantity && r.expiry > now && offerVersionId(r.offer) === id,
   )
-  return left?.orderId ?? null
+  return left ?? null
 }
 
 const fail = (message: string): never => {
@@ -296,7 +375,14 @@ const fileName = (name: string) =>
 
 /** The `offer` verbs that act on Avow's listing of one version, named by its id. */
 const AVOW_VERBS = ['list-with-avow', 'withdraw-from-avow'] as const
-const OFFER_VERBS = ['publish', 'list', 'withdraw', ...AVOW_VERBS, 'listed-with-avow'] as const
+const OFFER_VERBS = [
+  'publish',
+  'list',
+  'withdraw',
+  ...AVOW_VERBS,
+  'listed-with-avow',
+  'search',
+] as const
 type OfferVerb = (typeof OFFER_VERBS)[number]
 const isOfferVerb = (v: string | undefined): v is OfferVerb =>
   (OFFER_VERBS as readonly (string | undefined)[]).includes(v)
@@ -306,6 +392,7 @@ export type OfferAsk =
   | { verb: 'publish'; draft: ServiceOfferDraft }
   | { verb: 'list' | 'listed-with-avow' }
   | { verb: 'withdraw' | (typeof AVOW_VERBS)[number]; id: Hex }
+  | { verb: 'search'; search: OfferSearchInput }
 
 /** What `offer` was asked to do, or why it can't run, so a mistyped flag is the first thing said. */
 export function readOfferArgs(args: readonly string[]): OfferAsk | { error: string } {
@@ -318,6 +405,10 @@ export function readOfferArgs(args: readonly string[]): OfferAsk | { error: stri
     if ('error' in input) return input
     const draft = readOfferInput(input)
     return 'error' in draft ? draft : { verb, draft }
+  }
+  if (verb === 'search') {
+    const search = readSearchArgs(rest)
+    return 'error' in search ? search : { verb, search }
   }
   if (verb === 'list' || verb === 'listed-with-avow') {
     return rest.length === 0 ? { verb } : { error: `offer ${verb} takes nothing more` }
@@ -334,10 +425,18 @@ export function readOfferArgs(args: readonly string[]): OfferAsk | { error: stri
  * `list-with-avow <id> | withdraw-from-avow <id> | listed-with-avow`, which list a published
  * version in Avow's directory, take it away and show what Avow lists. Publishing writes the offer
  * to a file beside `.avow`, which is what a buyer's agent orders from, and sends nothing to Avow.
+ * `search` is the buyer's side, which searches Avow's directory under the agent's mandate.
  */
 export async function offerCommand(args: readonly string[]): Promise<void> {
   const ask = readOfferArgs(args)
   if ('error' in ask) return fail(ask.error)
+  if (ask.verb === 'search') {
+    // A search is the buyer's, signed by the agent's key under the mandate it holds.
+    const agent = await sandboxAgent({ store: fileStore(), session: null })
+    const outcome = await agent.searchOffers(ask.search)
+    console.log(searchSentences(outcome).join('\n'))
+    return
+  }
   const services = await sandboxServices({ store: fileStore() })
   if (ask.verb === 'list') {
     const published = await services.published()
@@ -350,15 +449,7 @@ export async function offerCommand(args: readonly string[]): Promise<void> {
   if (ask.verb === 'list-with-avow') {
     const listed = await services.listWithAvow(ask.id)
     if (!listed.ok) return fail(listed.notice)
-    console.log(
-      [
-        `Listed offer ${listed.listing.id} with Avow, checked against seller's mandate ${listed.listing.sellerMandate}.`,
-        ...(listed.listing.replaced
-          ? [`It replaces ${listed.listing.replaced}, which Avow no longer lists.`]
-          : []),
-        "Avow holds it as the item's current listing. A listing grants nothing, and every order is checked again.",
-      ].join('\n'),
-    )
+    console.log(listedLines(listed.listing).join('\n'))
     return
   }
   if (ask.verb === 'withdraw-from-avow') {
@@ -386,19 +477,44 @@ export async function offerCommand(args: readonly string[]): Promise<void> {
     return
   }
   if (ask.verb !== 'publish') return
-  const { version, id, standing } = await services.publish(ask.draft)
-  const file = resolve(fileName(version.item.name))
-  writeFileSync(file, `${JSON.stringify(toWire(version), null, 2)}\n`)
+  const published = await services.publish(ask.draft)
   console.log(
     [
-      `Published offer ${id}.`,
-      ...(standing ? [standing.notice] : []),
-      ...offerSentences(version),
-      `The offer is in ${file}. Give that file to a buyer's agent, which orders with`,
-      `  npx avow-sandbox order --offer ${fileName(version.item.name)} --quantity 1`,
+      ...publishedLines(published, writeOfferFile(published.version)),
       'Run npx avow-sandbox listen here to quote and accept the orders that come.',
     ].join('\n'),
   )
+}
+
+/** What listing a version with Avow says, once Avow has taken it. */
+export function listedLines(listing: OfferListing): string[] {
+  return [
+    `Listed offer ${listing.id} with Avow, checked against seller's mandate ${listing.sellerMandate}.`,
+    ...(listing.replaced ? [`It replaces ${listing.replaced}, which Avow no longer lists.`] : []),
+    "Avow holds it as the item's current listing. A listing grants nothing, and every order is checked again.",
+  ]
+}
+
+/**
+ * Writes a published offer to the file a buyer's agent orders from, in the working folder beside
+ * `.avow`, and answers with where it went.
+ */
+export function writeOfferFile(version: ServiceOfferVersion): string {
+  const file = resolve(fileName(version.item.name))
+  writeFileSync(file, `${JSON.stringify(toWire(version), null, 2)}\n`)
+  return file
+}
+
+/** What publishing an offer says: its id, where the seller stands, the offer and how to order it. */
+export function publishedLines(published: Published<ServiceOfferVersion>, file: string): string[] {
+  const { version, id, standing } = published
+  return [
+    `Published offer ${id}.`,
+    ...(standing ? [standing.notice] : []),
+    ...offerSentences(version),
+    `The offer is in ${file}. Give that file to a buyer's agent, which orders with`,
+    `  npx avow-sandbox order --offer ${fileName(version.item.name)} --quantity 1`,
+  ]
 }
 
 /** What `order --offer` takes, read from its arguments, or why it can't run. */
@@ -445,9 +561,9 @@ export async function orderServiceCommand(args: readonly string[]): Promise<void
   const services = await sandboxServices({ store: fileStore() })
   console.log(bookingSentence(offer, read.quantity))
   const left = await unfinishedFor(services, offer, read.quantity)
-  if (left) console.log(`Picking up order ${left}, sent before this agent stopped.`)
+  if (left) console.log(`Picking up order ${left.orderId}, sent before this agent stopped.`)
   const outcome = await services.buy({
-    ...(left ? { resume: left } : { offer, quantity: read.quantity }),
+    ...(left ? { resume: left.orderId } : { offer, quantity: read.quantity }),
     ...(read.expiresIn === null ? {} : { expiresIn: read.expiresIn }),
     signal: stop.signal,
     onStep: (step) => {
@@ -555,4 +671,146 @@ function defaultAskDeps(): AskToSellDeps {
     fail,
     signal: stop.signal,
   }
+}
+
+/**
+ * What `decline` is asked: the order, a reason code and the fields that reason takes, or what's
+ * wrong with its arguments. A time to ask again is given in minutes from now, at most a week.
+ */
+export function readDeclineArgs(
+  args: readonly string[],
+):
+  | { order: string; reason: DeclineReason; retryMinutes: number | null; available: number | null }
+  | { error: string } {
+  const usage = `decline takes <order> --reason <code>, with --retry-minutes <n> or --available <n> where the reason takes them. The codes are ${SELLER_DECLINE_REASONS.join(', ')}`
+  const [order, ...rest] = args
+  const flags = new Map<string, string>()
+  for (let i = 0; i < rest.length; i += 2) {
+    const flag = rest[i]
+    const value = rest[i + 1]
+    if (!flag?.startsWith('--') || value === undefined || flags.has(flag)) return { error: usage }
+    flags.set(flag, value)
+  }
+  const reason = flags.get('--reason')
+  const known = ['--reason', '--retry-minutes', '--available']
+  if (
+    !order ||
+    order.startsWith('--') ||
+    !reason ||
+    [...flags.keys()].some((f) => !known.includes(f))
+  ) {
+    return { error: usage }
+  }
+  if (!(SELLER_DECLINE_REASONS as readonly string[]).includes(reason)) return { error: usage }
+  const whole = (v: string | undefined, most: number) =>
+    v === undefined ? null : /^\d+$/.test(v) && Number(v) <= most ? Number(v) : Number.NaN
+  // A week at most, and `declineWaiting` holds it to a week from when Avow took the order.
+  const retryMinutes = whole(flags.get('--retry-minutes'), Number(DECLINE_RETRY_MAX / 60n))
+  const available = whole(flags.get('--available'), SERVICE_QUANTITY_MAX)
+  if (Number.isNaN(retryMinutes) || Number.isNaN(available)) return { error: usage }
+  return { order, reason: reason as DeclineReason, retryMinutes, available }
+}
+
+/** The reasons a supplier's agent can decline a service order with, so its buyer hears them. */
+export const SELLER_DECLINE_REASONS = ORDER_DECLINES.service.filter(supplierMayDecline)
+
+/** What declining an order came to: the order as Avow now holds it, or why it wasn't sent. */
+export type Declined =
+  | { ok: true; order: ServiceOrder; sent: OrderDeclineRequest }
+  | { ok: false; why: string }
+
+/**
+ * Declines a service order waiting on this business, for the command line and the MCP server
+ * alike. A replaced offer's decline names the version of the item this folder publishes now, and
+ * a time to ask again is that many minutes from now.
+ */
+export async function declineWaiting(
+  services: SandboxServices,
+  ask: {
+    order: string
+    reason: DeclineReason
+    retryMinutes: number | null
+    available: number | null
+  },
+): Promise<Declined> {
+  // Read by id, since a quoted order waits on the buyer and is no longer in the inbox.
+  const order = await services.read(ask.order)
+  // A quoted order past its expiry reads as expired with its quote, and can still be funded.
+  const open =
+    order.status === 'requested' ||
+    order.status === 'quoted' ||
+    (order.status === 'expired' && order.quote !== null)
+  if (!open) {
+    return {
+      ok: false,
+      why: `${orderSentence(order)} There's nothing to decline, since only an order the buyer hasn't funded can be.`,
+    }
+  }
+  const current =
+    ask.reason === 'offer.superseded'
+      ? ((await services.published()).find(
+          (o): o is ServiceOfferVersion =>
+            !isJobOfferVersion(o) && o.item.name === order.offer.item.name,
+        ) ?? null)
+      : null
+  if (ask.reason === 'offer.superseded' && !current) {
+    return {
+      ok: false,
+      why: 'This folder publishes no version of that item, so decline it as offer.withdrawn.',
+    }
+  }
+  let retryAt: bigint | null = null
+  if (ask.retryMinutes !== null) {
+    retryAt = BigInt(Math.floor(Date.now() / 1000) + ask.retryMinutes * 60)
+    // Avow takes a time within a week of when it took the order, which may be sooner than a week
+    // from now.
+    const latest = order.requestedAt + DECLINE_RETRY_MAX
+    if (retryAt > latest) {
+      return {
+        ok: false,
+        why: `A time to ask again is at most a week after the order was taken, so no later than ${new Date(Number(latest) * 1000).toISOString()}.`,
+      }
+    }
+  }
+  const sent: OrderDeclineRequest = {
+    reason: ask.reason,
+    retryAt,
+    available: ask.available,
+    current,
+  }
+  return { ok: true, order: await services.decline(ask.order, sent), sent }
+}
+
+/** Declines a service order to this folder's business, from a terminal. */
+export async function declineCommand(args: readonly string[]): Promise<void> {
+  const read = readDeclineArgs(args)
+  if ('error' in read) return fail(read.error)
+  const declined = await declineWaiting(await sandboxServices({ store: fileStore() }), read)
+  if (!declined.ok) return fail(declined.why)
+  console.log(orderSentence(declined.order))
+}
+
+/** Withdraws a service order this folder's agent sent, from a terminal. */
+export async function withdrawCommand(args: readonly string[]): Promise<void> {
+  const [order, ...rest] = args
+  if (!order || rest.length > 0) return fail('withdraw takes <order>')
+  const services = await sandboxServices({ store: fileStore() })
+  console.log(orderSentence(await services.withdrawOrder(order)))
+}
+
+/** Reads a thread order and replays its moves, from a terminal. */
+export async function threadCommand(args: readonly string[]): Promise<void> {
+  const [order, ...rest] = args
+  if (!order || rest.length > 0) return fail('thread takes <order>')
+  const services = await sandboxServices({ store: fileStore() })
+  const { order: read, problem } = await services.readThread(order)
+  for (const { move } of read.thread.moves) {
+    console.log(
+      move.kind === 'decline'
+        ? `${move.seq}. The ${move.side} declined with ${move.reason}.`
+        : `${move.seq}. The ${move.side} ${move.kind === 'propose' ? 'proposed' : `${move.kind}ed`} ${count(move.quantity, 'unit')} at ${formatUsd(move.unitPrice)} a unit.`,
+    )
+  }
+  if (problem) return fail(`The thread doesn't replay (${problem}), so don't act on it.`)
+  console.log(`It stands ${read.status}.`)
 }
