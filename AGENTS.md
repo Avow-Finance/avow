@@ -97,7 +97,7 @@ Terms never change after the agreement, and a change is a new commitment that na
 - A change also needs a maintainer's approval when it touches keys or code that signs with them, the workflows, what this repo publishes to npm, or these rules, and when it turns enforcement of a rule on or loosens a check the SDK or the verifier already enforces. Any other change to settlement or dispute rules, mandates, authority checks or permissions needs an independent review, with every finding fixed, before it merges.
 - Testnet only. Nothing here moves real money.
 - Never commit keys, tokens or `.env` files. Tests make their keys at run time.
-- Commit messages carry no session links. CI reads every commit a pull request adds, merge commits among them, and the merge queue's own commit with `scripts/commits/session-links.mjs`, and fails on one that does.
+- Commit messages carry no session links. CI reads the message of every commit a pull request adds, merge commits among them, and of the merge queue's own commit with `scripts/commits/session-links.mjs`. It fails on the session trailer, a bare session id and any link to claude.ai, and on nothing else, so another tool's link, a pull request's title and its description stay a reviewer's to read.
 - A package stays `"private": true` until it's ready for its first release. Public packages share one version and reach npm only through the Release workflow, which a maintainer runs.
 - A change to a signed message, the terms or their canonical form bumps the version of the layer it touches.
 - A simulated check or a test business is labelled as one wherever it shows. A dispute being raised is never written up as misconduct.
