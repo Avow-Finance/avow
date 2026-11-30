@@ -21,6 +21,9 @@ const amounts = {
   left: 0n,
   authority: 0n,
   capPerCommitment: null,
+  price: null,
+  priceCapPerCommitment: null,
+  pricePeriodLimit: null,
   dailyLimit: null,
   dailyLeft: null,
 }
@@ -33,7 +36,7 @@ const quote = (id: string, expiry = START): CheckedGpuQuote => {
     terms: computeOfferTerms(offer, 4, deployment),
     firm: false,
     expiry,
-    preflight: { passes: true, amounts },
+    preflight: { passes: true, amounts, needsAdministrator: false },
   }
 }
 const request: GpuBookingRequest = {

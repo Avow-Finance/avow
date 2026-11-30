@@ -13,7 +13,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { accountSigner, signMandate } from '../sign.js'
 import { deployment, domain, LOCK, supplier, TOKEN } from '../test/sandbox-business.js'
 import { sandboxMandate } from './mandate.js'
-import { memoryStore, saveAgentItem } from './store.js'
+import { addCommitment, memoryStore, saveAgentItem } from './store.js'
 
 // What the lock holds under the mandate and what the key can still move today, in base units.
 const chain = vi.hoisted(() => ({ open: 0n, leftToday: 0n, sent: 0, toSeller: 0 }))
@@ -40,7 +40,17 @@ const STRANGER = 'sandbox-00000000000000000000000000000000000000d4'
  * An agent enrolled with $500 a commitment, $1,000 held at once and $1,000 a day, for the example
  * supplier's compute unless `o` names other suppliers and categories.
  */
-async function enrolled(o: { suppliers?: string[]; categories?: string[]; days?: bigint } = {}) {
+async function enrolled(
+  o: {
+    suppliers?: string[]
+    categories?: string[]
+    days?: bigint
+    priceCap?: bigint
+    period?: { amount: bigint; period: bigint }
+    /** Commitments the agent already made, each with its price and how long ago, in seconds. */
+    made?: { price: bigint; ago: bigint }[]
+  } = {},
+) {
   const root = Account.fromSecp256k1(generatePrivateKey())
   const agentKey = generatePrivateKey()
   const agent = Account.fromSecp256k1(agentKey, { access: root.address })
@@ -54,6 +64,8 @@ async function enrolled(o: { suppliers?: string[]; categories?: string[]; days?:
     token: TOKEN,
     capPerCommitment: dollars(500),
     capOpenReserves: dollars(1000),
+    ...(o.priceCap === undefined ? {} : { priceCapPerCommitment: o.priceCap }),
+    ...(o.period === undefined ? {} : { pricePeriodLimit: o.period }),
     dailyLimit: dollars(1000),
     expiry: BigInt(Math.floor(Date.now() / 1000)) + (o.days ?? 300n) * 86_400n,
   })
@@ -74,6 +86,24 @@ async function enrolled(o: { suppliers?: string[]; categories?: string[]; days?:
     keyAuthorizedIn: `0x${'ab'.repeat(32)}`,
     suppliers: [supplier],
   })
+  const nowSeconds = BigInt(Math.floor(Date.now() / 1000))
+  for (const [i, c] of (o.made ?? []).entries()) {
+    await addCommitment(store, {
+      reference: {
+        kind: 'commitment',
+        chainId: deployment.chainId,
+        lock: LOCK,
+        commitmentId: `0x${(i + 1).toString(16).padStart(64, '0')}`,
+        side: 'buyer',
+        termsHash: `0x${'cc'.repeat(32)}`,
+      },
+      amount: dollars(100),
+      supplier: supplier.id,
+      mandateHash: mandateHash(message, domain),
+      madeAt: nowSeconds - c.ago,
+      price: c.price,
+    })
+  }
   // Anything sent anywhere is counted, since a check sends nothing. The agent reads its mandates
   // from Avow once when it starts, which this API answers it has no route for, so the agent keeps
   // the one it was enrolled with.
@@ -116,15 +146,62 @@ describe("checking a booking before it's made", () => {
     const agent = await enrolled()
     expect(await agent.check(booking(300))).toEqual({
       passes: true,
+      needsAdministrator: false,
       amounts: {
         needed: dollars(300),
         left: dollars(800),
         authority: dollars(1000),
         capPerCommitment: dollars(500),
+        price: dollars(24),
+        priceCapPerCommitment: null,
+        pricePeriodLimit: null,
         dailyLimit: dollars(1000),
         dailyLeft: dollars(800),
       },
     })
+    expect(chain.sent).toBe(0)
+  })
+
+  it('holds a booking to the limit over a period, counting what it made within the window', async () => {
+    const DAY = 86_400n
+    const period = { amount: dollars(100), period: 7n * DAY }
+    // $70 made two days ago counts, $500 made eight days ago doesn't, and this booking is $24.
+    const made = [
+      { price: dollars(70), ago: 2n * DAY },
+      { price: dollars(500), ago: 8n * DAY },
+    ]
+    const fits = await enrolled({ period, made })
+    expect(fits.pricePeriodLimit).toEqual({ limit: 100, periodSeconds: 7n * DAY })
+    expect(await fits.committedInPeriod()).toBe(70)
+    expect(await fits.check(booking(300))).toMatchObject({
+      passes: true,
+      amounts: {
+        pricePeriodLimit: { limit: dollars(100), period: 7n * DAY, committed: dollars(70) },
+      },
+    })
+    const full = await enrolled({ period, made: [{ price: dollars(77), ago: DAY }] })
+    expect(await full.check(booking(300))).toMatchObject({
+      passes: false,
+      code: 'mandate.over_price_period_limit',
+      layer: 'sdk',
+    })
+    expect((await enrolled()).pricePeriodLimit).toBeNull()
+    expect(chain.sent).toBe(0)
+  })
+
+  it('holds a booking to the price limit, which only the SDK and Avow read', async () => {
+    // Eight H100s for an hour at the example supplier's rate come to $24.
+    const agent = await enrolled({ priceCap: dollars(23) })
+    expect(agent.priceCapPerCommitment).toBe(23)
+    expect(await agent.check(booking(300))).toMatchObject({
+      passes: false,
+      code: 'mandate.over_price_limit',
+      layer: 'sdk',
+      amounts: { price: dollars(24), priceCapPerCommitment: dollars(23) },
+    })
+    const roomy = await enrolled({ priceCap: dollars(24) })
+    expect(await roomy.check(booking(300))).toMatchObject({ passes: true })
+    expect((await enrolled()).priceCapPerCommitment).toBeNull()
     expect(chain.sent).toBe(0)
   })
 
@@ -183,7 +260,9 @@ const transcripts = (from = SELLER): ServiceOfferVersion => ({
 })
 
 /** A buyer whose mandate names the seller and the categories an order between businesses needs. */
-const buyer = (o: { suppliers?: string[]; categories?: string[]; days?: bigint } = {}) =>
+const buyer = (
+  o: { suppliers?: string[]; categories?: string[]; days?: bigint; priceCap?: bigint } = {},
+) =>
   enrolled({
     suppliers: [SELLER, STRANGER, 'sandbox-business'],
     categories: ['compute', JOB_CATEGORY, SERVICE_CATEGORY],
@@ -209,6 +288,9 @@ describe("checking a service order before it's sent", () => {
         left: dollars(800),
         authority: dollars(1000),
         capPerCommitment: dollars(500),
+        price: dollars(200),
+        priceCapPerCommitment: null,
+        pricePeriodLimit: null,
         dailyLimit: dollars(1000),
         dailyLeft: dollars(1000),
       },
@@ -216,6 +298,19 @@ describe("checking a service order before it's sent", () => {
     // It asked Avow whether it knows the seller, and nothing else left the machine.
     expect(chain.toSeller).toBe(1)
     expect(chain.sent).toBe(0)
+  })
+
+  it("refuses an order whose price is over the mandate's price limit", async () => {
+    const agent = await buyer({ priceCap: dollars(150) })
+    expect(await agent.checkOrder({ offer: transcripts(), quantity: 4 })).toMatchObject({
+      passes: false,
+      code: 'mandate.over_price_limit',
+      layer: 'sdk',
+      price: dollars(200),
+    })
+    expect(await agent.checkOrder({ offer: transcripts(), quantity: 3 })).toMatchObject({
+      passes: true,
+    })
   })
 
   it("refuses an offer that can't be priced in that quantity, before anything is read", async () => {

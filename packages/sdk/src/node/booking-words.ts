@@ -67,15 +67,30 @@ export interface CardOption {
   rows: (CardRow & { differs: boolean })[]
   /** Whether the mandate check passes it now, and the reason when it doesn't. */
   passes: boolean
+  /** Whether the mandate hands it to the administrator, who approves it before it's booked. */
+  needsAdministrator: boolean
   refusal: { code: string; sentence: string } | null
 }
 
 /**
- * What a card or an answer says of a reserve the mandate hands to a person. Nothing lets a person
- * approve one booking yet, so the agent can't book it, and the card says that plainly.
+ * What a card or an answer says of a reserve the mandate hands to a person that reached no person,
+ * as with an order of a service, which can't be put to one yet. A GPU booking goes to the
+ * administrator instead, and this is what's said when one arrives without their approval.
  */
 export const HANDED_TO_PERSON =
-  "Your mandate hands a reserve this size to a person, and nothing lets a person approve one booking yet, so your agent can't book it. A booking with a smaller reserve can pass, or your administrator can change the mandate."
+  "Your mandate asks your administrator before a reserve this size, and this one wasn't put to them, so nothing was booked. A smaller reserve can pass, a GPU booking can be confirmed again to ask them, or your administrator can change the mandate."
+
+/** What a card says of an option the mandate hands to the administrator. */
+export const ASKS_ADMINISTRATOR =
+  'Your mandate asks your administrator before a reserve this size. Confirming sends this one booking to them, and it is booked only once they approve it with their passkey. Their approval changes none of your limits.'
+
+/**
+ * What the agent says when a booking waits on the administrator: nothing is booked, where they
+ * decide it, and how the agent funds it once they approve.
+ */
+export function awaitingSentence(link: string, requestId: string): string {
+  return `Nothing is booked yet. Your mandate asks your administrator before this booking, so your agent asked them about this one booking. Send your person this link to review it on Avow, where the administrator approves or declines it with their passkey: ${link}. Once request_status says request ${requestId} is approved, call confirm_booking with request ${requestId} to book it. The approval changes none of your agent's limits and lasts an hour at most.`
+}
 
 /** A refusal as a card or an answer says it. */
 export function refusalWords(r: {
@@ -103,6 +118,7 @@ export function cardOptions(quotes: readonly CardQuote[], zone: string, now: big
         differs: rows.length > 1 && rows.some((other) => other[r]?.value !== row.value),
       })),
       passes: p.passes,
+      needsAdministrator: p.passes && p.needsAdministrator === true,
       refusal: p.passes ? null : { code: p.code, sentence: refusalWords(p) },
     }
   })
@@ -111,7 +127,11 @@ export function cardOptions(quotes: readonly CardQuote[], zone: string, now: big
 /** One option in a sentence, for text a model reads. */
 export const optionSentence = (o: CardOption): string =>
   `Option ${o.choice}: ${o.rows.map((r) => `${r.label}: ${r.value}`).join('; ')}.${
-    o.passes ? '' : ` It wouldn't pass now: ${o.refusal?.sentence}`
+    o.passes
+      ? o.needsAdministrator
+        ? ` ${ASKS_ADMINISTRATOR}`
+        : ''
+      : ` It wouldn't pass now: ${o.refusal?.sentence}`
   }`
 
 /**

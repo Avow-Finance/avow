@@ -36,6 +36,7 @@ import {
   serviceQuoteProblem,
   supplierDeclineReason,
   type ThreadOrder,
+  termsPrice,
   threadProblem,
   toWire,
 } from '@avow-finance/spec'
@@ -751,6 +752,7 @@ export async function sandboxServices(o: MailboxOptions = {}): Promise<SandboxSe
         supplier: mine.offer.supplier,
         mandateHash: quote.agreement.mandateHash,
         madeAt: systemClock(),
+        price: termsPrice(quote.terms),
       })
     })
 

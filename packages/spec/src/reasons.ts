@@ -87,12 +87,29 @@ export const REASON_CODES = {
   'mandate.over_payment_limit': "The amount is above the mandate's payment limit for the token",
   'mandate.over_commitment_cap': 'The amount is above the cap per commitment',
   'mandate.over_open_reserves_cap': "The amount would take open reserves above the mandate's cap",
+  'mandate.over_price_period_limit':
+    "The commitment would take the prices committed within the mandate's period above its limit, which the SDK and Avow hold an agent to",
+  'mandate.over_price_limit':
+    "The commitment's price is above the mandate's price limit, which the SDK and Avow hold an agent to",
   'mandate.ends_before_window': 'The mandate expires before the booking window ends',
   'mandate.replaces_mismatch':
     "The new mandate doesn't name the agent's current mandate as the one it replaces, or one in the agent's chain of mandates doesn't name the one before it",
   'mandate.change_pending':
     "The agent's limits just changed, and Avow approves under the new ones once every approval given under the old ones has expired, which takes at most a few minutes, so send it again then",
   'approval.human_required': 'The mandate asks the administrator to approve this reserve',
+  'slice.invalid':
+    "The slice isn't well formed: its limits conflict, or it names a worker's key that is the issuer's or the account's, or a signer that is neither",
+  'slice.widens':
+    'The slice would let the worker do something the authority it divides does not, so it was refused',
+  'slice.chain_mismatch':
+    "The worker's slices don't link back, level by level, to the agent's mandate and its key",
+  'slice.too_deep': 'The slice sits more levels below the mandate than a slice can',
+  'slice.replaces_mismatch':
+    "A version of the slice doesn't name the one before it, or changes what a new version can't",
+  'slice.revoked': "The worker's key, or the key of a worker above it, is revoked",
+  'slice.key_mismatch': "The request didn't come from the key the slice was handed to",
+  'slice.signature_invalid':
+    "A slice or one of its versions isn't signed by the key that handed it out or by the business account",
   'approval.acceptance_too_far':
     "The supplier could still accept more than 15 minutes from now, so Avow doesn't approve the reserve yet. Ask again closer to the acceptance deadline",
   'approval.human_invalid':

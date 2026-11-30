@@ -3,6 +3,7 @@ import {
   type MandateProof,
   parseMandateProof,
   parseReference,
+  periodStart,
   toWire,
 } from '@avow-finance/spec'
 import { type Address, type Hex, isAddress } from 'viem'
@@ -15,6 +16,7 @@ import { type Address, type Hex, isAddress } from 'viem'
  * commitments the agent made. `request` holds the key of an agent that asked a business for
  * authority and is waiting for the answer, so asking again after a restart keeps the same key.
  * `job-sales` holds the jobs a selling agent quoted, which its seller's mandate counts.
+ * `bookings` holds the bookings that wait on the administrator, with no key among them.
  */
 export type SandboxStoreItem =
   | 'business'
@@ -25,6 +27,8 @@ export type SandboxStoreItem =
   | 'mailbox'
   | 'services'
   | 'job-sales'
+  | 'bookings'
+  | 'worker'
 
 /**
  * Where a sandbox keeps its items, as text. In Node it's the `.avow` folder of the working
@@ -88,6 +92,12 @@ export interface StoredCommitment {
   mandateHash: Hex
   /** Unix seconds. */
   madeAt: bigint
+  /**
+   * The commitment's price, as `termsPrice` reads it, in micros. A commitment stored before the SDK
+   * kept prices has none, and counts nothing toward a limit over a period here, though Avow counts
+   * it.
+   */
+  price?: bigint
 }
 
 const isKey = (v: unknown): v is Hex => typeof v === 'string' && /^0x[0-9a-f]{64}$/i.test(v)
@@ -165,6 +175,60 @@ export async function loadAgentItem(store: SandboxStore): Promise<AgentItem | nu
 
 export const saveAgentItem = (store: SandboxStore, item: AgentItem) => write(store, 'agent', item)
 
+/**
+ * A worker's item, in the worker's own folder under the agent's: the worker's own key, which signs
+ * its requests to Avow and nothing on the chain, the business, the agent's key by its addresses
+ * only, the agent's mandate the slice traces back to, the slice's id and the agent's suppliers.
+ * The agent's key is never in it.
+ */
+export interface WorkerItem {
+  workerKey: Hex
+  business: StoredBusiness
+  /** The agent's key on the business account, which funds every reserve the worker makes. */
+  agentKey: Address
+  mandate: MandateProof
+  sliceId: Hex
+  label: string | null
+  suppliers: SandboxSupplier[]
+}
+
+/** The worker's item, or null when the folder holds no worker. */
+export async function loadWorkerItem(store: SandboxStore): Promise<WorkerItem | null> {
+  const text = await store.read('worker')
+  if (text === null) return null
+  const json = readJson(text, 'worker')
+  const business = readBusiness(json.business)
+  const suppliers = readSuppliers(json.suppliers)
+  if (
+    !business ||
+    !suppliers ||
+    !isKey(json.workerKey) ||
+    !isKey(json.sliceId) ||
+    typeof json.agentKey !== 'string' ||
+    !isAddress(json.agentKey, { strict: false }) ||
+    !(json.label === null || typeof json.label === 'string')
+  ) {
+    return null
+  }
+  const mandate = parseMandateProof(json.mandate, {
+    chainId: business.chainId,
+    lock: business.lock,
+  })
+  if (!mandate.ok) return null
+  return {
+    workerKey: json.workerKey,
+    business,
+    agentKey: json.agentKey as Address,
+    mandate: mandate.value,
+    sliceId: json.sliceId,
+    label: json.label,
+    suppliers,
+  }
+}
+
+export const saveWorkerItem = (store: SandboxStore, item: WorkerItem) =>
+  write(store, 'worker', item)
+
 /** The commitments the agent made, as far as each still parses. */
 export async function loadCommitments(store: SandboxStore): Promise<StoredCommitment[]> {
   const text = await store.read('state')
@@ -182,7 +246,8 @@ export async function loadCommitments(store: SandboxStore): Promise<StoredCommit
       typeof c.supplier !== 'string' ||
       !isKey(c.mandateHash) ||
       typeof c.madeAt !== 'string' ||
-      !/^[0-9]+$/.test(c.madeAt)
+      !/^[0-9]+$/.test(c.madeAt) ||
+      (c.price !== undefined && (typeof c.price !== 'string' || !/^[0-9]+$/.test(c.price)))
     ) {
       return []
     }
@@ -193,16 +258,40 @@ export async function loadCommitments(store: SandboxStore): Promise<StoredCommit
         supplier: c.supplier,
         mandateHash: c.mandateHash,
         madeAt: BigInt(c.madeAt),
+        ...(typeof c.price === 'string' ? { price: BigInt(c.price) } : {}),
       },
     ]
   })
 }
 
+/**
+ * The prices of the commitments this agent made within the last `period` seconds before `now`,
+ * under every mandate its key held. It's the SDK's own count toward a mandate's limit over a period.
+ * It counts by when the SDK stored each commitment, a moment after Avow approved it, so it never
+ * counts one for less time than Avow does.
+ */
+export async function committedWithin(
+  store: SandboxStore,
+  period: bigint,
+  now: bigint,
+): Promise<bigint> {
+  const since = periodStart(now, period)
+  return (await loadCommitments(store))
+    .filter((c) => c.madeAt > since)
+    .reduce((sum, c) => sum + (c.price ?? 0n), 0n)
+}
+
 export const saveCommitments = (store: SandboxStore, commitments: readonly StoredCommitment[]) =>
   write(store, 'state', { commitments })
 
-/** Adds one commitment, reading the list again first so another process's addition isn't lost. */
-export async function addCommitment(store: SandboxStore, c: StoredCommitment): Promise<void> {
+/**
+ * Adds one commitment the agent just made, with its price, reading the list again first so
+ * another process's addition isn't lost.
+ */
+export async function addCommitment(
+  store: SandboxStore,
+  c: StoredCommitment & { price: bigint },
+): Promise<void> {
   await saveCommitments(store, [...(await loadCommitments(store)), c])
 }
 

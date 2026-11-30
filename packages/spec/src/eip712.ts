@@ -20,16 +20,27 @@ import type {
   sellerMandateTypedData,
 } from './seller-mandate.js'
 import type {
+  SLICE_REVOCATION_TYPES,
+  SLICE_TYPES,
+  Slice,
+  SliceRevocation,
+  sliceRevocationTypedData,
+  sliceTypedData,
+} from './slice.js'
+import type {
   ApprovalRule,
   Mandate,
   MandateFields,
   PaymentLimit,
+  PricePeriodLimit,
   ReplacementMandate,
   Side,
 } from './types.js'
 import {
   DOMAIN_NAME,
   isSupportedMessageVersion,
+  MANDATE_PERIOD_VERSION,
+  MANDATE_PRICE_VERSION,
   MANDATE_REPLACEMENT_VERSION,
   MESSAGE_VERSIONS,
   TERMS_AGREEMENT_SELLER_VERSION,
@@ -444,9 +455,52 @@ export const MANDATE_REPLACEMENT_TYPES = {
   Mandate: [...MANDATE_TYPES.Mandate, { name: 'replaces', type: 'bytes32' }],
 } as const
 
-/** The domain version a mandate signs at, which `replaces` decides. */
-export const mandateVersion = (m: Pick<Mandate, 'replaces'>): string =>
-  m.replaces === undefined ? MESSAGE_VERSIONS.Mandate : MANDATE_REPLACEMENT_VERSION
+/**
+ * A mandate's types when it limits the price of one commitment: a first mandate's fields, the price
+ * limit, then the hash of the mandate it replaces, which is the zero hash for a first mandate.
+ */
+export const MANDATE_PRICE_TYPES = {
+  PaymentLimit: MANDATE_TYPES.PaymentLimit,
+  Mandate: [
+    ...MANDATE_TYPES.Mandate,
+    { name: 'priceCapPerCommitment', type: 'uint256' },
+    { name: 'replaces', type: 'bytes32' },
+  ],
+} as const
+
+/**
+ * A mandate's types when it limits what an agent commits over a period: a first mandate's fields,
+ * the price limit for one commitment or zero for none, the limit over a period, then the hash of
+ * the mandate it replaces, the zero hash for a first mandate.
+ */
+export const MANDATE_PERIOD_TYPES = {
+  PaymentLimit: MANDATE_TYPES.PaymentLimit,
+  PricePeriodLimit: [
+    { name: 'amount', type: 'uint256' },
+    { name: 'period', type: 'uint64' },
+  ],
+  Mandate: [
+    ...MANDATE_TYPES.Mandate,
+    { name: 'priceCapPerCommitment', type: 'uint256' },
+    { name: 'pricePeriodLimit', type: 'PricePeriodLimit' },
+    { name: 'replaces', type: 'bytes32' },
+  ],
+} as const
+
+/**
+ * The domain version a mandate signs at. A limit over a period decides it first, then a price
+ * limit, and `replaces` decides it for a mandate with neither.
+ */
+export const mandateVersion = (
+  m: Pick<Mandate, 'replaces' | 'priceCapPerCommitment' | 'pricePeriodLimit'>,
+): string =>
+  m.pricePeriodLimit !== undefined
+    ? MANDATE_PERIOD_VERSION
+    : m.priceCapPerCommitment !== undefined
+      ? MANDATE_PRICE_VERSION
+      : m.replaces === undefined
+        ? MESSAGE_VERSIONS.Mandate
+        : MANDATE_REPLACEMENT_VERSION
 
 export const TERMS_AGREEMENT_TYPES = {
   TermsAgreement: [
@@ -668,11 +722,48 @@ export const TIMESTAMP_TYPES = {
 } as const
 
 /**
- * A mandate's EIP-712 typed data. A first mandate signs at version 1 under `MANDATE_TYPES`, exactly
- * as before replacements existed, and a replacement at version 2 with `replaces` as its last field.
+ * A mandate's EIP-712 typed data. A mandate with no price limit signs as it did before the limit
+ * existed: a first mandate at version 1 under `MANDATE_TYPES`, and a replacement at version 2 with
+ * `replaces` as its last field. A mandate with a price limit signs at version 3 under
+ * `MANDATE_PRICE_TYPES`, where a first mandate names the zero hash as the one it replaces. A
+ * mandate with a limit over a period signs at version 4 under `MANDATE_PERIOD_TYPES`, with a price
+ * limit of zero standing for none. A replacement that names the zero hash is refused, since it
+ * would sign as a first mandate.
  */
 export function mandateTypedData(m: Mandate, d: AvowDomain) {
   const fields = mandateFields(m)
+  if (m.replaces?.toLowerCase() === ZERO_HASH) {
+    throw new RangeError('A replacement mandate names the mandate it replaces by its hash')
+  }
+  if (m.pricePeriodLimit !== undefined) {
+    // Zero stands for no price limit here, so a limit of zero would sign as none.
+    if (m.priceCapPerCommitment === 0n) {
+      throw new RangeError('A price limit for one commitment is above zero, or left out')
+    }
+    return {
+      domain: domain(d, MANDATE_PERIOD_VERSION),
+      types: MANDATE_PERIOD_TYPES,
+      primaryType: 'Mandate' as const,
+      message: {
+        ...fields,
+        priceCapPerCommitment: m.priceCapPerCommitment ?? 0n,
+        pricePeriodLimit: { amount: m.pricePeriodLimit.amount, period: m.pricePeriodLimit.period },
+        replaces: m.replaces ?? ZERO_HASH,
+      },
+    }
+  }
+  if (m.priceCapPerCommitment !== undefined) {
+    return {
+      domain: domain(d, MANDATE_PRICE_VERSION),
+      types: MANDATE_PRICE_TYPES,
+      primaryType: 'Mandate' as const,
+      message: {
+        ...fields,
+        priceCapPerCommitment: m.priceCapPerCommitment,
+        replaces: m.replaces ?? ZERO_HASH,
+      },
+    }
+  }
   if (m.replaces === undefined) {
     return {
       domain: domain(d, MESSAGE_VERSIONS.Mandate),
@@ -985,19 +1076,33 @@ export function mandateHash(m: Mandate, d: AvowDomain): Hex {
 export type MandateTypedData = ReturnType<typeof mandateTypedData>
 
 /**
- * Whether a mandate's typed data is a replacement's. The two tables differ only in `replaces`, so
- * its presence in the message says which one it is, and a signer narrows on this before signing.
+ * Whether a mandate's typed data is a version 2 replacement's, which carries `replaces` and no
+ * price limit. A signer narrows on this and `isPriceTypedData` before signing.
  */
 export const isReplacementTypedData = (
   td: MandateTypedData,
 ): td is Extract<MandateTypedData, { types: typeof MANDATE_REPLACEMENT_TYPES }> =>
-  'replaces' in td.message
+  td.types === MANDATE_REPLACEMENT_TYPES
+
+/** Whether a mandate's typed data is a version 3 mandate's, which carries a price limit. */
+export const isPriceTypedData = (
+  td: MandateTypedData,
+): td is Extract<MandateTypedData, { types: typeof MANDATE_PRICE_TYPES }> =>
+  td.types === MANDATE_PRICE_TYPES
+
+/** Whether a mandate's typed data is a version 4 mandate's, which carries a limit over a period. */
+export const isPeriodTypedData = (
+  td: MandateTypedData,
+): td is Extract<MandateTypedData, { types: typeof MANDATE_PERIOD_TYPES }> =>
+  td.types === MANDATE_PERIOD_TYPES
 
 /**
- * The digest of a mandate's typed data under whichever table it signs with. Both branches make
+ * The digest of a mandate's typed data under whichever table it signs with. Every branch makes
  * the same call, since viem types its argument by one table, so each has to see a single table.
  */
 function hashMandateTypedData(td: MandateTypedData): Hex {
+  if (isPeriodTypedData(td)) return hashTypedData(td)
+  if (isPriceTypedData(td)) return hashTypedData(td)
   return isReplacementTypedData(td) ? hashTypedData(td) : hashTypedData(td)
 }
 
@@ -1020,6 +1125,8 @@ export type AvowTypedData =
   | ReturnType<typeof approvalDecisionTypedData>
   | ReturnType<typeof sellerMandateTypedData>
   | ReturnType<typeof sellerKeyRevocationTypedData>
+  | ReturnType<typeof sliceTypedData>
+  | ReturnType<typeof sliceRevocationTypedData>
 
 export type MessageType = AvowTypedData['primaryType']
 
@@ -1059,11 +1166,24 @@ interface InterfacesMatchTables {
   >
   Mandate: SameFields<
     keyof ReplacementMandate | 'approvalAbove',
+    FieldNames<typeof MANDATE_PERIOD_TYPES.Mandate>
+  >
+  PricedMandate: SameFields<
+    Exclude<keyof ReplacementMandate, 'pricePeriodLimit'> | 'approvalAbove',
+    FieldNames<typeof MANDATE_PRICE_TYPES.Mandate>
+  >
+  ReplacementMandate: SameFields<
+    | Exclude<keyof ReplacementMandate, 'priceCapPerCommitment' | 'pricePeriodLimit'>
+    | 'approvalAbove',
     FieldNames<typeof MANDATE_REPLACEMENT_TYPES.Mandate>
   >
   FirstMandate: SameFields<
-    keyof MandateFields | 'approvalAbove',
+    Exclude<keyof MandateFields, 'priceCapPerCommitment' | 'pricePeriodLimit'> | 'approvalAbove',
     FieldNames<typeof MANDATE_TYPES.Mandate>
+  >
+  PricePeriodLimit: SameFields<
+    keyof PricePeriodLimit,
+    FieldNames<typeof MANDATE_PERIOD_TYPES.PricePeriodLimit>
   >
   PaymentLimit: SameFields<keyof PaymentLimit, FieldNames<typeof MANDATE_TYPES.PaymentLimit>>
   SellerMandate: SameFields<
@@ -1074,6 +1194,16 @@ interface InterfacesMatchTables {
   SellerKeyRevocation: SameFields<
     keyof SellerKeyRevocation,
     FieldNames<typeof SELLER_KEY_REVOCATION_TYPES.SellerKeyRevocation>
+  >
+  Slice: SameFields<keyof Slice | 'approvalAbove', FieldNames<typeof SLICE_TYPES.Slice>>
+  SlicePaymentLimit: SameFields<keyof PaymentLimit, FieldNames<typeof SLICE_TYPES.PaymentLimit>>
+  SlicePricePeriodLimit: SameFields<
+    keyof PricePeriodLimit,
+    FieldNames<typeof SLICE_TYPES.PricePeriodLimit>
+  >
+  SliceRevocation: SameFields<
+    keyof SliceRevocation,
+    FieldNames<typeof SLICE_REVOCATION_TYPES.SliceRevocation>
   >
   TermsAgreement: SameFields<
     keyof TermsAgreement,
@@ -1115,11 +1245,18 @@ interface InterfacesMatchTables {
 const _interfacesMatchTables: InterfacesMatchTables = {
   ApprovalDecision: true,
   Mandate: true,
+  PricedMandate: true,
+  ReplacementMandate: true,
+  PricePeriodLimit: true,
   FirstMandate: true,
   PaymentLimit: true,
   SellerMandate: true,
   SellingLimit: true,
   SellerKeyRevocation: true,
+  Slice: true,
+  SlicePaymentLimit: true,
+  SlicePricePeriodLimit: true,
+  SliceRevocation: true,
   TermsAgreement: true,
   Approval: true,
   Charge: true,
@@ -1181,6 +1318,10 @@ export function digestOf(td: AvowTypedData): Hex {
     case 'SellerMandate':
       return hashTypedData(td)
     case 'SellerKeyRevocation':
+      return hashTypedData(td)
+    case 'Slice':
+      return hashTypedData(td)
+    case 'SliceRevocation':
       return hashTypedData(td)
   }
 }

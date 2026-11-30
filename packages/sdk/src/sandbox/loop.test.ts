@@ -18,11 +18,15 @@ const START = 1_800_000_000n
 const idOf = (n: number) => `0x${n.toString(16).padStart(64, '0')}` as Hex
 const passes: SandboxPreflight = {
   passes: true,
+  needsAdministrator: false,
   amounts: {
     needed: 10_000_000n,
     left: 500_000_000n,
     authority: 500_000_000n,
     capPerCommitment: 100_000_000n,
+    price: null,
+    priceCapPerCommitment: null,
+    pricePeriodLimit: null,
     dailyLimit: null,
     dailyLeft: null,
   },

@@ -74,7 +74,11 @@ describe('the buyer’s mandate at each move', () => {
     categories: ['service'],
     capPerCommitment: dollars(1000),
   }
-  const check = (change: Partial<NegotiationMove> = {}, m = mandate) =>
+  const check = (
+    change: Partial<NegotiationMove> = {},
+    m = mandate,
+    committedInPeriod: bigint | 'not_counted' = 0n,
+  ) =>
     buyerMoveCheck({
       thread,
       proposal: proposal(change),
@@ -83,6 +87,7 @@ describe('the buyer’s mandate at each move', () => {
       payee: PAYEE,
       token: TOKEN,
       openReserves: 0n,
+      committedInPeriod,
       revoked: false,
       now: NOW,
       profile: TESTNET_DEMO_PROFILE,
@@ -90,6 +95,16 @@ describe('the buyer’s mandate at each move', () => {
 
   it('passes a proposal whose terms the mandate allows', () => {
     expect(check()).toEqual({ result: 'approved', reason: 'approved' })
+  })
+
+  it('holds a limit over a period at the move, from what the key committed in it', () => {
+    const limited = { ...mandate, pricePeriodLimit: { amount: dollars(100), period: 86_400n } }
+    // Two units at $42 come to $84, which fits $100 with nothing committed and not with $20.
+    expect(check({}, limited, 0n).result).toBe('approved')
+    expect(check({}, limited, dollars(20))).toEqual({
+      result: 'denied',
+      reason: 'mandate.over_price_period_limit',
+    })
   })
 
   it('reads the terms the proposal builds, so a limit holds at the move as at the reserve', () => {

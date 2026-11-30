@@ -60,25 +60,29 @@ describe('avow-sandbox-mcp', () => {
       'decline',
       'withdraw_order',
       'thread',
+      'delegate',
+      'slices',
+      'end_slice',
     ])
     // An agent can ask without knowing its business.
     expect(tools.find((t) => t.name === 'verify')?.inputSchema.required).toEqual(['link'])
     expect(tools.find((t) => t.name === 'connect')?.inputSchema.required).toEqual([])
     // A booking takes a reserve, or the constraints a person confirms, so neither is required.
     expect(tools.find((t) => t.name === 'book')?.inputSchema.required).toEqual([])
-    expect(tools.find((t) => t.name === 'confirm_booking')?.inputSchema.required).toEqual([
-      'pending',
-    ])
+    // A Confirm names a card's pending id, or an approved request's id in its place.
+    expect(tools.find((t) => t.name === 'confirm_booking')?.inputSchema.required).toEqual([])
     // Every tool has a title and says how it acts. Booking, ordering and selling change
     // something beyond the agent's own request, publishing changes its own folder, and nothing
     // destroys. A supplier's offers stay in its folder, so the two tools for them reach nowhere.
     // Withdrawing a listing, declining an order and withdrawing one are the changes that can't be
-    // undone, since Avow never lists a withdrawn version again and an ended order takes no step.
+    // undone, since Avow never lists a withdrawn version again and an ended order takes no step,
+    // and so is ending a slice, since a revoked worker key never holds a slice again.
     for (const t of tools) expect(t.title).toBeTruthy()
     expect(tools.filter((t) => t.annotations?.destructiveHint).map((t) => t.name)).toEqual([
       'withdraw_listing',
       'decline',
       'withdraw_order',
+      'end_slice',
     ])
     expect(tools.filter((t) => !t.annotations?.openWorldHint).map((t) => t.name)).toEqual([
       'publish_offer',
@@ -98,6 +102,8 @@ describe('avow-sandbox-mcp', () => {
       'sell',
       'decline',
       'withdraw_order',
+      'delegate',
+      'end_slice',
     ])
     // A change names its kind and values, and nothing an agent writes in its own words.
     expect(tools.find((t) => t.name === 'request_change')?.inputSchema.required).toEqual(['kind'])

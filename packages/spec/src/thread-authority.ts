@@ -1,6 +1,6 @@
 import type { Address } from 'viem'
 import type { NegotiationMove } from './eip712.js'
-import { checkMandate, type MandateCheck } from './mandate.js'
+import { type CommittedInPeriod, checkMandate, type MandateCheck } from './mandate.js'
 import { type NegotiationThread, proposalTerms, termsMovedFrom } from './negotiation.js'
 import type { TermsProfile } from './profiles.js'
 import type { RailToken } from './rail.js'
@@ -45,6 +45,8 @@ export interface BuyerMoveInput {
   token: RailToken
   /** Micros already reserved and still open under the mandate, as the lock reports them. */
   openReserves: bigint
+  /** What the agent's key committed within the mandate's period, as `checkMandate` reads it. */
+  committedInPeriod: CommittedInPeriod
   revoked: boolean
   now: bigint
   profile: TermsProfile
@@ -67,8 +69,8 @@ function termsOf(
  * Whether the buyer's mandate lets its agent stand behind a proposal's terms: its own proposal or
  * counter-offer before it signs, and the supplier's proposal before it accepts. The terms are the
  * ones the thread would agree on, built by `proposalTerms`, checked by `checkMandate` as the
- * reserve request they become, so a limit on one commitment's price holds at every move as it
- * does at the reserve. It never throws.
+ * reserve request they become, so a limit on one commitment's price, or on the prices committed
+ * over a period, holds at every move as it does at the reserve. It never throws.
  */
 export function buyerMoveCheck(input: BuyerMoveInput): MandateCheck {
   const terms = termsOf(input.thread, input.proposal)
@@ -86,6 +88,7 @@ export function buyerMoveCheck(input: BuyerMoveInput): MandateCheck {
       },
       token: input.token,
       openReserves: input.openReserves,
+      committedInPeriod: input.committedInPeriod,
       revoked: input.revoked,
       now: input.now,
       profile: input.profile,
