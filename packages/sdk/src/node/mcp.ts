@@ -56,7 +56,7 @@ import {
   sandboxAgent,
 } from '../sandbox/agent.js'
 import { sandboxCommitmentEvents } from '../sandbox/commitment-events.js'
-import { type AskedChange, changeWords, hasSettled } from '../sandbox/requests.js'
+import { type AskedChange, changeWords, hasSettled, isUsable } from '../sandbox/requests.js'
 import { SELLER_MANDATE_HELD_BY, SellerMandateRefusal } from '../sandbox/seller-mandate.js'
 import { sellingOf } from '../sandbox/seller-terms.js'
 import {
@@ -1811,9 +1811,12 @@ export function mcpAgent(
    * buyer hears why now and can order elsewhere. A kept ask that reads as signed ended the same
    * way, since Avow serves this agent no mandate, and nothing here says one is in force.
    */
-  async function sellWithoutMandate(orderId: string, facts: Record<string, unknown>) {
+  async function sellWithoutMandate(
+    orderId: string,
+    facts: Record<string, unknown>,
+    kept: Awaited<ReturnType<SandboxServices['keptSellAsk']>>,
+  ) {
     const mine = await services()
-    const kept = await mine.keptSellAsk()
     const answer = (text: string, more: Record<string, unknown> = {}): ToolAnswer => ({
       text,
       structured: {
@@ -2295,28 +2298,47 @@ export function mcpAgent(
     let declined: OrderDeclineRequest | null = null
     // The seller's own reason for a decline, which its buyer never hears.
     let ownRefusal: string | null = null
-    try {
-      await mine.sell(waiting, (step) => {
-        notice = step.standing?.notice ?? ''
-        if (step.step === 'accepted') acceptedIn = step.acceptedIn
-        if (step.step === 'declined') {
-          declined = step.decline
-          ownRefusal = step.refusal
+    // The step is taken once more when the mandate was signed while the first try ran.
+    for (let again = false; ; again = true) {
+      try {
+        await mine.sell(waiting, (step) => {
+          notice = step.standing?.notice ?? ''
+          if (step.step === 'accepted') acceptedIn = step.acceptedIn
+          if (step.step === 'declined') {
+            declined = step.decline
+            ownRefusal = step.refusal
+          }
+        })
+        break
+      } catch (error) {
+        if (!(error instanceof SellerMandateRefusal)) throw error
+        // A new order that meets no mandate leads into guided setup, and waits for the signature.
+        if (error.of === 'missing' && waiting.status === 'requested') {
+          // The step read the standing before this reads the kept ask. A signature between the
+          // two leaves the standing as missing and the request as signed. Avow records the
+          // mandate and marks the request active in one step, so the standing read after the
+          // request says whether the order can be quoted now, and then it is.
+          const kept = await mine.keptSellAsk()
+          const signed =
+            kept?.asked &&
+            isUsable(kept.asked.request) &&
+            (await mine.sellerStanding()).state === 'in_force'
+          if (signed && !again) continue
+          return sellWithoutMandate(orderId, orderFacts(waiting), kept)
         }
-      })
-    } catch (error) {
-      if (!(error instanceof SellerMandateRefusal)) throw error
-      // A new order that meets no mandate leads into guided setup, and waits for the signature.
-      if (error.of === 'missing' && waiting.status === 'requested') {
-        return sellWithoutMandate(orderId, orderFacts(waiting))
-      }
-      return {
-        text:
-          waiting.status === 'requested'
-            ? `${error.message} No quote was sent, so the order is left to lapse.`
-            : `${error.message} The order isn't accepted, so the buyer's reserve goes back once the acceptance deadline passes.`,
-        structured: { ...orderFacts(waiting), step: null, acceptedIn: null, refused: error.reason },
-        isError: true,
+        return {
+          text:
+            waiting.status === 'requested'
+              ? `${error.message} No quote was sent, so the order is left to lapse.`
+              : `${error.message} The order isn't accepted, so the buyer's reserve goes back once the acceptance deadline passes.`,
+          structured: {
+            ...orderFacts(waiting),
+            step: null,
+            acceptedIn: null,
+            refused: error.reason,
+          },
+          isError: true,
+        }
       }
     }
     if (declined) {

@@ -251,11 +251,15 @@ describe('avow-sandbox ask-to-sell', () => {
       file?: string | null | undefined
       outcome?: SellAskOutcome
       states?: string[]
+      /** Whether Avow serves the agent a mandate once the request is read, which it does unless told. */
+      served?: boolean
     } = {},
   ) {
     const said: string[] = []
     const failed: string[] = []
     let asked = 0
+    let decided = false
+    const standings: string[] = []
     const states = [...(o.states ?? ['waiting', 'active'])]
     const deps: AskToSellDeps = {
       readFile: () => {
@@ -281,12 +285,18 @@ describe('avow-sandbox ask-to-sell', () => {
             last = request(state)
             w?.onRead?.({ request: last, link: '' } as never)
           }
+          decided = true
           return { request: last, link: '' } as never
+        },
+        // The standing is asked for after the request is read, which is the read that counts.
+        sellerStanding: async () => {
+          standings.push(decided ? 'after' : 'before')
+          return { state: o.served === false ? 'missing' : 'in_force', notice: '' } as never
         },
       }),
     }
     await askToSellCommand(args, deps)
-    return { said, failed, asked }
+    return { said, failed, asked, standings }
   }
 
   it('reads one --terms file and nothing else', () => {
@@ -345,6 +355,18 @@ describe('avow-sandbox ask-to-sell', () => {
     // A request goes active only where Avow holds seller's mandates, so it says Avow checks too.
     expect(r.said.at(-1)).toMatch(/Avow checks each service or job sale against it too/)
     expect(r.said.at(-1)).not.toMatch(/doesn't enforce/)
+    // It says so from what Avow serves, read after the request read as signed.
+    expect(r.standings).toEqual(['after'])
+  })
+
+  it('never says in force from the request alone, while Avow serves the agent no mandate', async () => {
+    const r = await run(['--terms', 't.json'], { states: ['waiting', 'active'], served: false })
+    expect(r.said.at(-1)).toMatch(/reads as signed, and Avow holds no seller's mandate/)
+    expect(r.said.join('\n')).not.toMatch(/is in force/)
+    // A request that ended another way says nothing of a mandate, and reads no standing.
+    const declined = await run(['--terms', 't.json'], { states: ['waiting', 'declined'] })
+    expect(declined.said.join('\n')).not.toMatch(/in force|reads as signed/)
+    expect(declined.standings).toEqual([])
   })
 })
 

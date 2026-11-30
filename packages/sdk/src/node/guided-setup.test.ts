@@ -274,6 +274,37 @@ describe('guided setup', () => {
     expect(named.asks).toHaveLength(1)
   })
 
+  it('finds the mandate in force when the signature lands between its two reads', async () => {
+    // Guided setup reads the standing first and the kept ask second. The administrator signs
+    // between the two, and Avow records the mandate and marks the request active in one step.
+    let signed = false
+    const reads: string[] = []
+    const { deps, said, asks } = folder({ kept: { asked: request('active') }, typed: [] })
+    const end = await guidedSetup({
+      ...deps,
+      services: {
+        ...deps.services,
+        sellerStanding: async () => {
+          reads.push(`standing ${signed ? 'in_force' : 'missing'}`)
+          return signed
+            ? ({ state: 'in_force', notice: '' } as never)
+            : { state: 'missing', notice: '' }
+        },
+        keptSellAsk: async () => {
+          signed = true
+          reads.push('kept ask active')
+          return { terms: KEPT, asked: request('active'), orders: ['cd'.repeat(16)] }
+        },
+      },
+    })
+    // The standing read after the request is the one that counts, so nothing ended.
+    expect(reads).toEqual(['standing missing', 'kept ask active', 'standing in_force'])
+    expect(end).toEqual({ at: 'ready' })
+    expect(said.join('\n')).toMatch(/It is signed, and the seller's mandate is in force/)
+    expect(said.join('\n')).not.toMatch(/sells nothing/)
+    expect(asks).toEqual([])
+  })
+
   it('refuses a person deciding a job’s sale, in the question and in the answer', async () => {
     const job = { category: JOB_CATEGORY, offer: null, currency: 'USD' } as const
     const unlisted = {

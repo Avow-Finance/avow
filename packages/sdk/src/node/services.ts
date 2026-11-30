@@ -30,7 +30,7 @@ import {
 import type { Hex } from 'viem'
 import { sandboxAgent } from '../sandbox/agent.js'
 import type { OfferSearchInput } from '../sandbox/offer-search.js'
-import { SELLER_MANDATE_HELD_BY } from '../sandbox/seller-mandate.js'
+import { SELLER_MANDATE_HELD_BY, SIGNED_AND_UNSERVED } from '../sandbox/seller-mandate.js'
 import {
   type Published,
   type SandboxServices,
@@ -621,7 +621,9 @@ export function readTermsText(
 
 /** What `ask-to-sell` uses beyond its arguments, which a test replaces. */
 export interface AskToSellDeps {
-  services: () => Promise<Pick<SandboxServices, 'askToSell' | 'awaitSellRequest'>>
+  services: () => Promise<
+    Pick<SandboxServices, 'askToSell' | 'awaitSellRequest' | 'sellerStanding'>
+  >
   readFile: (file: string) => string
   log: (line: string) => void
   fail: (message: string) => void
@@ -668,11 +670,14 @@ export async function askToSellCommand(
       last = r.status.state
     },
   })
-  if (settled.request.status.state === 'active') {
-    deps.log(
-      `The seller's mandate is in force. This agent holds itself to it before it publishes, quotes or accepts. ${SELLER_MANDATE_HELD_BY}`,
-    )
-  }
+  if (settled.request.status.state !== 'active') return
+  // Only what Avow serves says a mandate is in force, so the standing is read after the request.
+  const inForce = (await services.sellerStanding()).state === 'in_force'
+  deps.log(
+    inForce
+      ? `The seller's mandate is in force. This agent holds itself to it before it publishes, quotes or accepts. ${SELLER_MANDATE_HELD_BY}`
+      : SIGNED_AND_UNSERVED,
+  )
 }
 
 function defaultAskDeps(): AskToSellDeps {

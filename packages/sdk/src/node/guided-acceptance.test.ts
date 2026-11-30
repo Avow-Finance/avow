@@ -1,3 +1,6 @@
+import { mkdtempSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import {
   digestOf,
   dollars,
@@ -35,6 +38,8 @@ const { sandboxMailbox } = await import('../sandbox/mailbox.js')
 const { runListener } = await import('./listen.js')
 const { guidedSetup } = await import('./guided-setup.js')
 const { write } = await import('../sandbox/store.js')
+const { mcpAgent } = await import('./mcp.js')
+const { fileStore, SANDBOX_DIR } = await import('./platform.js')
 
 /**
  * The acceptance test for guided setup. A connected agent that has never sold anything skips
@@ -95,6 +100,8 @@ async function attempt(o: { routeAbsent?: boolean; answers?: Partial<typeof ANSW
   const posted: { path: string; body: Record<string, unknown> }[] = []
   /** The reason Avow refuses every new ask with, or null while it takes them. */
   let refused: string | null = null
+  /** Whether the administrator signs at the agent's next read of its request. */
+  let signsAtRead = false
   const held = () => ({ id: ID, businessId: SELLER, agentKey: `0x${'11'.repeat(20)}` })
   const asRequest = () => ({
     ...held(),
@@ -134,7 +141,14 @@ async function attempt(o: { routeAbsent?: boolean; answers?: Partial<typeof ANSW
       request = { ask: body, status: { state: 'waiting' } }
       return json(asRequest())
     }
-    if (path === SANDBOX_PATHS.approvalRequest(ID)) return json(asRequest())
+    if (path === SANDBOX_PATHS.approvalRequest(ID)) {
+      // The administrator signs just as the agent reads its request, after it read its standing.
+      if (signsAtRead) {
+        signsAtRead = false
+        approve()
+      }
+      return json(asRequest())
+    }
     if (path === SANDBOX_PATHS.serviceInbox) return json({ orders: order ? [order] : [] })
     if (path === SANDBOX_PATHS.mailboxInbox) return json({ orders: [] })
     if (order && path === SANDBOX_PATHS.serviceQuote(String(order.orderId))) {
@@ -187,6 +201,24 @@ async function attempt(o: { routeAbsent?: boolean; answers?: Partial<typeof ANSW
       replaces: null,
     }
     return sellerMandateHash(mandate, domain)
+  }
+  /**
+   * The administrator signs between the agent's two reads: after it read its standing as
+   * missing, and as it reads the request. Avow records the mandate and marks the request active
+   * in one step, so the request then reads as signed and a standing read after it is in force.
+   */
+  const signAtRequestRead = () => {
+    signsAtRead = true
+  }
+  /** The MCP server over this folder, written to disk as the server finds one. */
+  const mcp = async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'avow-guided-'))
+    const disk = fileStore(join(dir, SANDBOX_DIR))
+    for (const item of ['agent', 'supplier', 'services', 'seller-ask'] as const) {
+      const text = await store.read(item)
+      if (text !== null) await disk.write(item, text)
+    }
+    return mcpAgent(dir, { fetch })
   }
   /** Avow refuses every new ask from here on, as within a day of a decline. */
   const refuseAsks = (reason: string) => {
@@ -260,6 +292,8 @@ async function attempt(o: { routeAbsent?: boolean; answers?: Partial<typeof ANSW
     lapse,
     refuseAsks,
     byName,
+    signAtRequestRead,
+    mcp,
     sent,
     asks,
     store,
@@ -393,6 +427,48 @@ describe('a first sale by an agent that skipped seller setup', () => {
     again.stop()
     await again.ended
     expect(again.said).not.toContain(lapsed)
+  })
+
+  it('quotes the order when the signature lands between the listener’s two reads', async () => {
+    const { listen, signAtRequestRead, sent, asks, orderId } = await attempt()
+    const first = listen()
+    await until(() => first.said.some((l) => l.includes('Send your person this link')))
+    first.stop()
+    await first.ended
+    // A listener starts, reads its standing as missing, and the administrator signs before it
+    // reads the ask it kept. The order it was signed for must not be declined.
+    signAtRequestRead()
+    const run = listen()
+    await until(() => sent('/quote').length > 0)
+    await new Promise((r) => setTimeout(r, 60))
+    run.stop()
+    expect((await run.ended).code).toBe('listen.stopped')
+    expect(sent('/decline')).toEqual([])
+    expect(sent('/quote')).toHaveLength(1)
+    const said = run.said.join('\n')
+    expect(said).toMatch(/It is signed, and the seller's mandate is in force/)
+    expect(said).not.toMatch(/sells nothing|no_mandate/)
+    expect(said).toContain(`${orderId}: waited for the mandate`)
+    expect(run.asked).toEqual([])
+    expect(asks()).toHaveLength(1)
+  })
+
+  it('quotes the order when the signature lands between the two reads of the MCP server’s sell', async () => {
+    const { listen, signAtRequestRead, mcp, sent, asks, orderId } = await attempt()
+    const first = listen()
+    await until(() => first.said.some((l) => l.includes('Send your person this link')))
+    first.stop()
+    await first.ended
+    // `sell` reads the standing as missing, and the administrator signs before it reads the ask.
+    signAtRequestRead()
+    const seller = await mcp()
+    const answer = await seller.call('sell', { order: orderId })
+    expect(answer.isError).toBe(false)
+    expect(answer.structured).toMatchObject({ step: 'quoted' })
+    expect(answer.text).not.toMatch(/reads as signed|Declined/)
+    expect(sent('/decline')).toEqual([])
+    expect(sent('/quote')).toHaveLength(1)
+    expect(asks()).toHaveLength(1)
   })
 
   it('never says in force while Avow serves no mandate, though the request reads as signed', async () => {

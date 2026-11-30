@@ -14,6 +14,7 @@ import {
 } from '@avow-finance/spec'
 import { AvowApiError } from '../http.js'
 import { type AskedChange, hasSettled, isUsable } from '../sandbox/requests.js'
+import { SIGNED_AND_UNSERVED } from '../sandbox/seller-mandate.js'
 import { sellerMandateWords } from '../sandbox/seller-mandate-words.js'
 import {
   type SellerTermsAnswers,
@@ -433,11 +434,7 @@ export function askLines(asked: AskedChange, how: string, inForce: boolean): str
   if (s === 'active') {
     return inForce
       ? [head, "It is signed, and the seller's mandate is in force."]
-      : [
-          head,
-          "It reads as signed, and Avow holds no seller's mandate for this agent's signing key now, so this agent sells nothing.",
-          again,
-        ]
+      : [head, SIGNED_AND_UNSERVED, again]
   }
   return hasSettled(request) ? [head, ENDED[s], again] : [head, ENDED[s]]
 }
@@ -511,7 +508,7 @@ export async function guidedSetup(deps: GuidedDeps): Promise<GuidedEnd> {
   if (kept?.asked) {
     // An ask that waits is said to, with what it carries, and nothing more is asked. One that
     // ended is asked again only when a person runs this by name. A request that reads as signed
-    // counts as ended here, since Avow serves this agent no mandate.
+    // counts as ended only once Avow still serves this agent no mandate after it.
     if (!hasSettled(kept.asked.request)) {
       const lines =
         kept.asked.request.status.state === 'waiting'
@@ -519,6 +516,14 @@ export async function guidedSetup(deps: GuidedDeps): Promise<GuidedEnd> {
           : askLines(kept.asked, how, false)
       for (const line of lines) log(line)
       return { at: 'open', asked: kept.asked }
+    }
+    // The standing was read before the kept ask. A signature that landed between the two reads
+    // leaves the standing reading as missing and the request as signed. Avow records the mandate
+    // and marks the request active in one step, so the standing read after the request is the
+    // one that says whether a mandate is in force.
+    if (isUsable(kept.asked.request) && (await services.sellerStanding()).state === 'in_force') {
+      for (const line of askLines(kept.asked, how, true)) log(line)
+      return { at: 'ready' }
     }
     if (!deps.byName) {
       for (const line of askLines(kept.asked, how, false)) log(line)

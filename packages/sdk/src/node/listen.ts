@@ -511,7 +511,8 @@ export async function runListener(deps: ListenDeps): Promise<ListenStop> {
       }).finally(() => deps.asked?.())
       if (guided.at === 'open') open = guided.asked
       else if (guided.at === 'ready') {
-        if (standing.state === 'in_force') await reportWaited()
+        // Guided setup may have found the mandate signed since the standing above was read.
+        if ((await services.sellerStanding()).state === 'in_force') await reportWaited()
       } else {
         await declineWaiting()
         return say(
