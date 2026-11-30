@@ -5,8 +5,14 @@
  * marked, and a Confirm button for each that books exactly that quote through `confirm_booking`.
  * The card signs nothing. A tap reaches the server as a tool call the model could make too, so it
  * says on every card that the agent asks before booking and that Avow does not check it.
+ *
+ * When the mandate asks the administrator before a booking, a Confirm asks them about that one
+ * booking. The card then shows the booking as they will see it, a "Review on Avow" button that
+ * opens the request's signing page, and reads `request_status` every few seconds. Once the request
+ * is approved it offers to book, through `confirm_booking` with the request's id.
  */
 
+import { ASKS_ADMINISTRATOR } from './booking-words.js'
 import { CARD_MIME, cardPage } from './card-frame.js'
 
 /** The address `book` and `confirm_booking` name for the card. */
@@ -29,8 +35,12 @@ button[disabled] { opacity: 0.55; cursor: default; }
 
 // The booking card's own part of the page. The frame gives it root, send, notify, el and resize.
 const SCRIPT = `
+const ASKS_ADMINISTRATOR = ${JSON.stringify(ASKS_ADMINISTRATOR)};
 let card = null;
 let busy = false;
+let waiting = null;
+let timer = null;
+const REFRESH_MS = 4000;
 // An order's states, as the card says them.
 const ORDER_WORDS = {
   requested: 'Sent, waiting for the seller to quote',
@@ -81,6 +91,7 @@ function renderCard(c) {
     if (!o.passes) {
       actions.append(el('p', 'text failed', o.refusal.sentence));
     } else {
+      if (o.needsAdministrator) actions.append(el('p', 'text', ASKS_ADMINISTRATOR));
       const b = el('button', '', many ? 'Confirm option ' + o.choice : 'Confirm');
       b.type = 'button';
       b.addEventListener('click', () => confirm(o.choice));
@@ -92,10 +103,80 @@ function renderCard(c) {
   root.append(el('p', 'note', c.enforcement));
 }
 
+// A booking that waits on the administrator, as book's answer or request_status gives it.
+function renderWaiting(w) {
+  waiting = w;
+  card = null;
+  const at = w.state;
+  root.append(el('p', 'title', at === 'approved' ? 'Approved by your administrator' : at === 'waiting' ? 'Waiting for your administrator' : 'Not booked'));
+  if (w.sentence) root.append(el('p', 'text', w.sentence));
+  if (w.change && w.change.rows) {
+    const box = el('div', 'section');
+    box.append(el('p', 'label', w.change.title || 'The booking'), rows(w.change.rows));
+    root.append(box);
+  }
+  const actions = el('div', 'actions');
+  if (at === 'waiting') {
+    const open = el('button', '', 'Review on Avow');
+    open.type = 'button';
+    open.addEventListener('click', () => send('ui/open-link', { url: w.link }).catch(() => {}));
+    actions.append(open, stateLineOf('waiting', 'Nothing is booked until your administrator approves'));
+  } else if (at === 'approved') {
+    const b = el('button', '', 'Book it');
+    b.type = 'button';
+    b.addEventListener('click', () => bookApproved(w.id));
+    actions.append(b);
+  }
+  root.append(actions);
+  watch();
+}
+
+async function bookApproved(id) {
+  if (busy) return;
+  busy = true;
+  for (const b of root.querySelectorAll('button')) b.disabled = true;
+  try {
+    const result = await send('tools/call', { name: 'confirm_booking', arguments: { request: id } });
+    stop();
+    render(result && result.structuredContent);
+  } catch {
+    busy = false;
+  }
+}
+
+function stop() {
+  if (timer) clearInterval(timer);
+  timer = null;
+}
+
+function watch() {
+  if (!waiting || (waiting.state !== 'waiting' && waiting.state !== 'approved')) return stop();
+  if (timer) return;
+  timer = setInterval(async () => {
+    if (busy || !waiting) return;
+    try {
+      const result = await send('tools/call', { name: 'request_status', arguments: { id: waiting.id } });
+      const c = result && result.structuredContent;
+      if (c && c.kind === 'booking' && c.state !== waiting.state) render(c);
+    } catch {}
+  }, REFRESH_MS);
+}
+
 function render(c) {
-  if (!c || !c.status) return;
+  if (!c) return;
+  // request_status answers with the request's facts, which carry its kind and no status.
+  if (c.kind === 'booking' && c.id) {
+    root.replaceChildren();
+    busy = false;
+    renderWaiting({ id: c.id, state: c.state, link: c.link, change: c.change, sentence: c.sentence });
+    resize();
+    return;
+  }
+  if (!c.status) return;
   root.replaceChildren();
-  if (c.status === 'needs_confirmation' || c.status === 'needs_choice') {
+  if (c.status === 'needs_administrator') {
+    renderWaiting({ id: c.request, state: c.state, link: c.link, change: c.change, sentence: 'Nothing is booked yet. Your mandate asks your administrator before this booking. Their approval is for this one booking only and changes none of your limits.' });
+  } else if (c.status === 'needs_confirmation' || c.status === 'needs_choice') {
     renderCard(c);
   } else if (c.status === 'committed') {
     card = null;

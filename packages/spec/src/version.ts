@@ -23,6 +23,8 @@ export const MESSAGE_VERSIONS = {
   Mandate: '1',
   SellerMandate: '1',
   SellerKeyRevocation: '1',
+  Slice: '1',
+  SliceRevocation: '1',
   TermsAgreement: '1',
   SupplierAuthorization: '1',
   HumanApproval: '1',
@@ -39,6 +41,23 @@ export const MESSAGE_VERSIONS = {
  * whose limits were never changed.
  */
 export const MANDATE_REPLACEMENT_VERSION = '2'
+
+/**
+ * The domain version of a mandate that limits the price of one commitment, first or replacement.
+ * It carries `priceCapPerCommitment`, and `replaces` as the zero hash for a first mandate. A
+ * mandate with no price limit keeps version 1 or 2 byte for byte, so it reads as one with no limit
+ * on the price, and every agent enrolled before the limit existed keeps working.
+ */
+export const MANDATE_PRICE_VERSION = '3'
+
+/**
+ * The domain version of a mandate that limits the prices an agent commits within a rolling window,
+ * first or replacement, with or without a price limit for one commitment. It carries
+ * `priceCapPerCommitment`, zero when the mandate has none, `pricePeriodLimit`, and `replaces` as
+ * the zero hash for a first mandate. A mandate without a period limit signs at version 1, 2 or 3
+ * exactly as before.
+ */
+export const MANDATE_PERIOD_VERSION = '4'
 
 /**
  * The domain version of a terms agreement that names the seller's mandate the supplier's agent
@@ -71,9 +90,16 @@ export const SUPPORTED_MESSAGE_VERSIONS: { readonly [T in VersionedType]: readon
   Evidence: [MESSAGE_VERSIONS.Evidence],
   BusinessAction: [MESSAGE_VERSIONS.BusinessAction],
   SupplierAction: [MESSAGE_VERSIONS.SupplierAction],
-  Mandate: [MESSAGE_VERSIONS.Mandate, MANDATE_REPLACEMENT_VERSION],
+  Mandate: [
+    MESSAGE_VERSIONS.Mandate,
+    MANDATE_REPLACEMENT_VERSION,
+    MANDATE_PRICE_VERSION,
+    MANDATE_PERIOD_VERSION,
+  ],
   SellerMandate: [MESSAGE_VERSIONS.SellerMandate, SELLER_MANDATE_NEGOTIABLE_VERSION],
   SellerKeyRevocation: [MESSAGE_VERSIONS.SellerKeyRevocation],
+  Slice: [MESSAGE_VERSIONS.Slice],
+  SliceRevocation: [MESSAGE_VERSIONS.SliceRevocation],
   TermsAgreement: [MESSAGE_VERSIONS.TermsAgreement, TERMS_AGREEMENT_SELLER_VERSION],
   SupplierAuthorization: [MESSAGE_VERSIONS.SupplierAuthorization],
   HumanApproval: [MESSAGE_VERSIONS.HumanApproval],
@@ -103,8 +129,12 @@ export function isSupportedMessageVersion(type: string, version: string): boolea
  */
 export const COMMITMENT_RECORD_VERSION = '3'
 
-/** The version of the mandate check in `checkMandate`, recorded on every decision. */
-export const POLICY_VERSION = 'mandate-check/1'
+/**
+ * The version of the mandate check in `checkMandate`, recorded on every decision. Version 2 holds a
+ * commitment's price to the mandate's price limit, when it has one. Version 3 holds what the agent
+ * committed within the mandate's rolling window, with this commitment, to its limit over a period.
+ */
+export const POLICY_VERSION = 'mandate-check/3'
 
 /** The version of the seller's mandate check in `checkSellerMandate`, for a decision to record. */
 export const SELLER_POLICY_VERSION = 'seller-mandate-check/1'

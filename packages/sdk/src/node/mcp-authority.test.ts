@@ -65,7 +65,10 @@ describe('what authority says about asking before a booking', () => {
     expect(answer.text).toContain('with the rule "Reserve above $200"')
     expect(answer.text).toMatch(/never lifts a limit/)
     expect(answer.text).toMatch(/such a booking is refused/)
-    expect(answer.text).not.toMatch(/price|spending/i)
+    // The rule reads a reserve, so its words say nothing of a price or spending. The price limit
+    // has a sentence of its own before it.
+    const ask = answer.text.slice(answer.text.indexOf('Its mandate asks'))
+    expect(ask).not.toMatch(/price|spending/i)
   })
 
   it('says every booking when it asks about each one', async () => {

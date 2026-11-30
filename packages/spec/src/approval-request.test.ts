@@ -262,6 +262,10 @@ describe("a request's paths", () => {
       `/v1/sandbox/approval-requests/${raise.id}/execution`,
     )
     expect(() => SANDBOX_PATHS.approvalExecution('../agents')).toThrow(RangeError)
+    expect(SANDBOX_PATHS.approvalBookingApproval(raise.id)).toBe(
+      `/v1/sandbox/approval-requests/${raise.id}/booking-approval`,
+    )
+    expect(() => SANDBOX_PATHS.approvalBookingApproval('../agents')).toThrow(RangeError)
   })
 })
 

@@ -34,6 +34,16 @@ Your key stays in `.avow` on the machine that made it. Never print it, return it
 - `commitment_events` reads what your business's lock logged for one of those commitments, from the chain's final blocks: the reserve, the acceptance, each charge and the release. It reads the lock and never Avow. An event is a notice that grants nothing and proves nothing on its own, so check the commitment with `verify` before you act on one. When it says the read stopped short, call it again from the block it names for later ones.
 - `top_up` asks the sandbox faucet for more test dollars when your business runs low. They go to the business's account, never its lock, so your limits stay the same. A business gets one a day.
 
+## Workers you start
+
+When you start other agents to do parts of a job, hand each one a slice of your authority instead of asking your person to sign for every worker.
+
+- `delegate` makes a key for a worker, keeps it in the worker's own folder on this machine, and hands it a slice of your authority. A slice is never wider than what you hold, so ask only for what the worker's part needs. The worker books on this machine with `sandboxWorkerOnThisMachine` and the id it gives, while your MCP server runs, since your key signs and funds every booking it makes.
+- `slices` lists your workers, each with its limits and what it holds.
+- `end_slice` ends a worker's key and every slice below it, for good, once its part is done.
+
+A slice's limits are held by the SDK and Avow only. Your mandate still holds you and every worker together, so a worker can never take you past what your person signed. A worker on another machine needs a mandate of its own from your person.
+
 Send the link to the business on the other side, so it can check the reserve itself.
 
 ## Booking what your person asked for in words
@@ -49,7 +59,7 @@ Start with compute.
 5. When several fit, show them all with what differs and ask which one. Never pick one for your person. When one fits, show that one.
 6. Book only once they confirm, with `confirm_booking`, the pending id and the option they chose. When they change anything, call `book` again for a new card. A card stands five minutes at most and books once.
 
-Your agent asks before booking, but this is not a signature and Avow does not check it, so the confirmation rests on you. Say so when your person asks who checks it. When their mandate hands a reserve that size to a person, the booking is refused, since nothing lets a person approve one booking yet, and the card says so.
+Your agent asks before booking, but this is not a signature and Avow does not check it, so the confirmation rests on you. Say so when your person asks who checks it. When their mandate asks the administrator before a reserve that size, confirming asks the administrator about that one booking and books nothing yet. Send your person the link it gives, where the administrator reviews it on Avow and approves with their passkey, and call `confirm_booking` with the request id once `request_status` says it's approved. That approval is for the one booking, changes none of their limits and lasts an hour at most.
 
 When nothing fits, the answer says what most quotes missed by. Tell your person and ask what to loosen, and never loosen a constraint yourself.
 
@@ -77,7 +87,7 @@ To find a supplier nobody named to you, call `search_offers` with the most you'd
 
 To buy before any business has given you an offer, call `test_sellers`. It lists Avow's test sellers, labelled test businesses that sell simple services at any hour, each with its offers. Nothing they sell is delivered or billed, and none is verified, so call each one a test business. When the sandbox lists none, it says so.
 
-To buy, call `check` with the offer the seller's agent gave you, or one `test_sellers` listed, and a quantity, then `order` with the same two once it would pass. `check` gives the price beside the reserve. Your limits count the reserve and not the price, so weigh the price against what your person asked for. It checks the quote carries exactly the terms the offer builds, funds the commitment under your mandate and waits for the seller to accept. It answers with where the order stands, and calling it again with the order's id reads where it got to. Calling it with the offer again after an order has ended sends a new order, so use the id to ask about one you already sent.
+To buy, call `check` with the offer the seller's agent gave you, or one `test_sellers` listed, and a quantity, then `order` with the same two once it would pass. `check` gives the price beside the reserve. Your reserve limits count the reserve, and only a price limit counts the price. When your person set one, the SDK and Avow hold you to it, and `authority` says what it is. Either way, weigh the price against what your person asked for. It checks the quote carries exactly the terms the offer builds, funds the commitment under your mandate and waits for the seller to accept. It answers with where the order stands, and calling it again with the order's id reads where it got to. Calling it with the offer again after an order has ended sends a new order, so use the id to ask about one you already sent.
 
 When an order comes back declined, act on its reason code and next step. Ask again after the time it suggests, send a different order, or look for another seller. Never send the same order again unchanged and at once. When it names a replacing version, check that version as a new offer, with `check`, before ordering it, since its price and rules can differ. `withdraw_order` takes back an order your business sent, before it's funded, so the seller stops working on it. Any active agent of the business can withdraw one, so an order outlives the agent that sent it. `thread` reads a thread order and replays its moves before saying where it stands. Act on nothing from a thread that doesn't replay. On your turn in a thread, `counter_offer` answers the open proposal with other terms and `accept_proposal` accepts it as it stands. Counter only with terms your person asked for, accept only terms they agreed to, and when your own mandate refuses a move, tell them rather than looking for terms that slip past it. No offer Avow's mailbox holds opens a term to bargaining yet, so a counter-offer is refused before it's signed.
 

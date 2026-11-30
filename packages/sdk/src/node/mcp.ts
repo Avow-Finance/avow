@@ -14,6 +14,7 @@ import {
   DECLINE_RETRY_MAX,
   type DeclineReason,
   describeReason,
+  formatPeriod,
   formatUsd,
   isApprovalRequestId,
   isJobOfferVersion,
@@ -23,8 +24,11 @@ import {
   type OrderDeclineRequest,
   offerIdOf,
   offerVersionId,
+  PRICE_LIMIT_ENFORCED_BY,
+  PRICE_LIMIT_LAYERS,
   publishedOffer,
   quotedText,
+  type RefusalAmounts,
   refusalSentence,
   SANDBOX_TOOLS,
   type SandboxTool,
@@ -68,6 +72,7 @@ import { type CONSTRAINT_INPUTS, namesConstraints, orderNamesConstraints } from 
 import { bookingTools } from './booking-tools.js'
 import { addToClient, isMcpClient, MCP_CLIENTS, mcpServersJson } from './mcp-clients.js'
 import { type Connection, mcpConnection } from './mcp-connection.js'
+import { SLICE_TOOL_DEFS, SLICE_TOOLS, type SliceTool, sliceTools } from './mcp-slices.js'
 import { readSearchInput, searchSentences } from './offer-search.js'
 import { fileStore, SANDBOX_DIR, takeRun } from './platform.js'
 import {
@@ -110,6 +115,62 @@ const PROTOCOL = '2025-06-18'
 const ACCEPTANCE_WAIT_MS = 45_000
 /** How long ordering a service waits for the other agent's next step before it answers. */
 const ORDER_WAIT_MS = 45_000
+
+/**
+ * A mandate's price limit as a tool's structured answer gives it, in dollars, with the two layers
+ * that hold the agent to it, or null when the mandate has none.
+ */
+const priceLimit = (dollars: number | null) =>
+  dollars === null ? null : { limit: dollars, enforcedBy: [...PRICE_LIMIT_ENFORCED_BY] }
+
+/**
+ * A mandate's limit over a period as a tool's structured answer gives it, in dollars, with what
+ * the agent committed within it as its own records count it, or null when it has none.
+ */
+const periodLimit = (
+  limit: { limit: number; periodSeconds: bigint } | null,
+  committed: number | null,
+) =>
+  limit === null
+    ? null
+    : {
+        limit: limit.limit,
+        periodSeconds: Number(limit.periodSeconds),
+        committed,
+        enforcedBy: [...PRICE_LIMIT_ENFORCED_BY],
+      }
+
+/** A refusal's or a check's limit over a period, in dollars, as a tool's structured answer gives it. */
+const periodOfAmounts = (p: RefusalAmounts['pricePeriodLimit'] | undefined) =>
+  p == null
+    ? null
+    : periodLimit(
+        { limit: Number(p.limit) / 1_000_000, periodSeconds: p.period },
+        p.committed === null ? null : Number(p.committed) / 1_000_000,
+      )
+
+/** What a mandate's limit over a period means for the agent, in a sentence, or nothing. */
+const periodLimitSentence = (
+  limit: { limit: number; periodSeconds: bigint } | null,
+  committed: number | null,
+) =>
+  limit === null
+    ? []
+    : [
+        `What it commits within any ${formatPeriod(limit.periodSeconds)} can come to at most ${usd(limit.limit)}, a limit ${PRICE_LIMIT_LAYERS} hold it to${committed === null ? '' : `, and ${usd(committed)} is committed now by its own count`}.`,
+      ]
+
+/** The period sentence for a check's answer, from the limit as its structured answer gives it. */
+const periodSentenceOf = (p: ReturnType<typeof periodLimit>) =>
+  p === null
+    ? []
+    : periodLimitSentence({ limit: p.limit, periodSeconds: BigInt(p.periodSeconds) }, p.committed)
+
+/** What a mandate's price limit means for the agent, in a sentence, or that it has none. */
+const priceLimitSentence = (dollars: number | null) =>
+  dollars === null
+    ? 'Its mandate puts no limit on the price of a commitment, so weigh the price against what your person asked for.'
+    : `One commitment's price can come to at most ${usd(dollars)}, a limit ${PRICE_LIMIT_LAYERS} hold it to, since the lock never reads a price.`
 
 /**
  * What the mandate's approval rule means for the agent, in a sentence, or nothing when it asks no
@@ -353,7 +414,7 @@ export const MCP_TOOLS = [
       openWorldHint: true,
     },
     description:
-      "What your agent can commit right now. It has two limits. It holds at most so much in bookings at once, which Avow refuses past and the lock checks against Avow's approval. Its key moves at most so much a day, a limit the business set on chain. It names the suppliers the agent may book too.",
+      "What your agent can commit right now. It holds at most so much in bookings at once, which Avow refuses past and the lock checks against Avow's approval. Its key moves at most so much a day, a limit the business set on chain. When its mandate limits the price of one commitment, it gives that limit too, which the SDK and Avow hold the agent to, since the lock never reads a price. It names the suppliers the agent may book too.",
     inputSchema: noInput,
   },
   {
@@ -366,7 +427,7 @@ export const MCP_TOOLS = [
       openWorldHint: true,
     },
     description:
-      "Says whether a GPU booking or a service order would pass right now, without booking, ordering or moving any money. Give a reserve to check a GPU booking, or an offer to check an order for a service. Either way it runs the mandate check Avow runs, under the mandate your agent holds now, against what the lock holds under it and what the key can still move today. For an order it also prices the offer in that quantity and asks Avow whether it knows the seller. The mandate's limits count the reserve. A service's price is paid outside the lock and no limit counts it, so the answer gives the price for you to weigh. A check that wouldn't pass comes back with the reason code, the layer that would refuse it, the amounts and when it could pass. It can't know Avow's relay budget or the other side's answer, and for an order it can't know whether the seller still publishes that offer or has capacity left.",
+      "Says whether a GPU booking or a service order would pass right now, without booking, ordering or moving any money. Give a reserve to check a GPU booking, or an offer to check an order for a service. Either way it runs the mandate check Avow runs, under the mandate your agent holds now, against what the lock holds under it and what the key can still move today. For an order it also prices the offer in that quantity and asks Avow whether it knows the seller. The mandate's reserve limits count the reserve. A price is paid outside the lock, and only a price limit in the mandate counts it, which the SDK and Avow hold the agent to. The answer gives the price, and says when no limit counts it, so you weigh it against what your person asked for. A check that wouldn't pass comes back with the reason code, the layer that would refuse it, the amounts and when it could pass. It can't know Avow's relay budget or the other side's answer, and for an order it can't know whether the seller still publishes that offer or has capacity left.",
     inputSchema: {
       type: 'object',
       properties: {
@@ -438,7 +499,7 @@ export const MCP_TOOLS = [
       openWorldHint: true,
     },
     description:
-      'Books exactly the quote your person confirmed on the card `book` gave, and nothing else. Call it only after your person said yes to that option. Your agent asks before booking, but this is not a signature and Avow does not check it, so the confirmation rests on you. A pending booking stands for five minutes at most and books once, and anything your person changes needs a new card from `book`. A refusal before anything is signed leaves the card standing.',
+      'Books exactly the quote your person confirmed on the card `book` gave, and nothing else. Call it only after your person said yes to that option. Your agent asks before booking, but this is not a signature and Avow does not check it, so the confirmation rests on you. A pending booking stands for five minutes at most and books once, and anything your person changes needs a new card from `book`. A refusal before anything is signed leaves the card standing. When your mandate asks your administrator before a booking, confirming asks them about that one booking and books nothing, and answers with a link for your person and a request id. Once request_status says the request is approved, call this with that request id in place of pending to book it. Their approval is for that one booking only, changes none of your limits and lasts an hour at most.',
     inputSchema: {
       type: 'object',
       properties: {
@@ -446,13 +507,18 @@ export const MCP_TOOLS = [
           type: 'string',
           description: 'The pending id the card gave, such as bk_1a2b3c4d5e6f',
         },
+        request: {
+          type: 'string',
+          description:
+            'In place of pending, the request id book answered with when it asked your administrator about a booking, once request_status says it is approved',
+        },
         choice: {
           type: 'integer',
           description:
             'The option your person picked, numbered from 1 as the card shows them. Needed when the card shows more than one',
         },
       },
-      required: ['pending'],
+      required: [],
       additionalProperties: false,
     },
     _meta: { ui: { resourceUri: BOOKING_CARD_URI } },
@@ -620,13 +686,14 @@ export const MCP_TOOLS = [
       openWorldHint: true,
     },
     description:
-      "Where one of your agent's requests stands: waiting for the administrator, approved and landing, active so your agent can use the change, or ended as declined, lapsed, out of date or failed.",
+      "Where one of your agent's requests stands: waiting for the administrator, approved and landing, active so your agent can use the change, or ended as declined, lapsed, out of date or failed. A request about one booking is ready to book with confirm_booking once it's approved.",
     inputSchema: {
       type: 'object',
       properties: {
         id: {
           type: 'string',
-          description: 'The request id request_change or request_seller_mandate answered with',
+          description:
+            'The request id request_change, request_seller_mandate or book answered with',
         },
       },
       required: ['id'],
@@ -970,8 +1037,17 @@ export const MCP_TOOLS = [
     },
   },
   ...THREAD_MOVE_TOOLS,
+  ...SLICE_TOOL_DEFS,
 ] as const satisfies readonly {
-  name: SandboxTool | FreeTool | ServiceTool | FundsTool | RequestTool | EventTool | ConfirmTool
+  name:
+    | SandboxTool
+    | FreeTool
+    | ServiceTool
+    | FundsTool
+    | RequestTool
+    | EventTool
+    | ConfirmTool
+    | SliceTool
   /** What a client shows for the tool. */
   title: string
   /**
@@ -1173,6 +1249,7 @@ export function mcpAgent(
     const rule = agent.mandate.message.approvalRule
     const left = await agent.left()
     const dailyLeft = await agent.dailyLeft()
+    const committed = await agent.committedInPeriod()
     const now = dailyLeft === null ? left : Math.min(left, dailyLeft)
     const suppliers = await bookableById(agent)
     return {
@@ -1180,6 +1257,8 @@ export function mcpAgent(
         `Your agent can commit up to ${usd(now)} more right now.`,
         `It holds at most ${usd(agent.authority)} in bookings at once, which Avow refuses past and the lock checks against Avow's approval, and ${usd(left)} of that is free.`,
         `Its key moves at most ${usd(agent.dailyLimit)} a day, a limit your business set on chain, and ${usd(dailyLeft)} of today's is left.`,
+        priceLimitSentence(agent.priceCapPerCommitment),
+        ...periodLimitSentence(agent.pricePeriodLimit, committed),
         suppliers.length === 0
           ? 'Its mandate names no supplier it can book with.'
           : `It may book with ${suppliers.map((s) => s.id).join(', ')} only.`,
@@ -1189,6 +1268,8 @@ export function mcpAgent(
         canCommitNow: now,
         heldAtOnce: { limit: agent.authority, left },
         movedPerDay: { limit: agent.dailyLimit, left: dailyLeft },
+        pricePerCommitment: priceLimit(agent.priceCapPerCommitment),
+        pricePerPeriod: periodLimit(agent.pricePeriodLimit, committed),
         suppliers,
         askBefore: {
           kind: rule.kind,
@@ -1219,6 +1300,9 @@ export function mcpAgent(
       perCommitment: dollars(answer.amounts.capPerCommitment),
       movedPerDay: dollars(answer.amounts.dailyLimit),
       movedTodayLeft: dollars(answer.amounts.dailyLeft),
+      price: dollars(answer.amounts.price ?? null),
+      pricePerCommitment: priceLimit(dollars(answer.amounts.priceCapPerCommitment ?? null)),
+      pricePerPeriod: periodOfAmounts(answer.amounts.pricePeriodLimit),
     }
     const what = `${quantity} of ${offer.item.name} from ${offer.supplier}`
     const price = dollars(answer.price)
@@ -1228,7 +1312,9 @@ export function mcpAgent(
       return {
         text: [
           `Ordering ${what} would pass now, and nothing was ordered.`,
-          `It would reserve ${usd(amounts?.needed ?? null)}, which is what your mandate's limits count. The price is ${usd(price)}, paid outside the lock, and no limit in your mandate counts it.`,
+          `It would reserve ${usd(amounts?.needed ?? null)}, which is what your mandate's reserve limits count. The price is ${usd(price)}, paid outside the lock.`,
+          priceLimitSentence(amounts?.pricePerCommitment?.limit ?? null),
+          ...periodSentenceOf(amounts?.pricePerPeriod ?? null),
           `Your agent has ${usd(amounts?.heldAtOnceLeft ?? null)} left of its ${usd(amounts?.heldAtOnce ?? null)} held at once, and its key ${usd(amounts?.movedTodayLeft ?? null)} of today's ${usd(amounts?.movedPerDay ?? null)}.`,
           unchecked,
         ].join(' '),
@@ -1291,6 +1377,9 @@ export function mcpAgent(
       perCommitment: dollars(answer.amounts.capPerCommitment),
       movedPerDay: dollars(answer.amounts.dailyLimit),
       movedTodayLeft: dollars(answer.amounts.dailyLeft),
+      price: dollars(answer.amounts.price ?? null),
+      pricePerCommitment: priceLimit(dollars(answer.amounts.priceCapPerCommitment ?? null)),
+      pricePerPeriod: periodOfAmounts(answer.amounts.pricePeriodLimit),
     }
     const unchecked = `It doesn't check ${PREFLIGHT_UNCHECKED.join(' or ')}, so booking can still be refused there.`
     if (answer.passes) {
@@ -1298,6 +1387,9 @@ export function mcpAgent(
         text: [
           `Booking ${usd(reserve)} with ${supplier} for ${count} ${gpu} for ${hours} hour${hours === 1 ? '' : 's'} would pass now, and nothing was booked.`,
           `Your agent has ${usd(amounts.heldAtOnceLeft)} left of its ${usd(amounts.heldAtOnce)} held at once, and its key ${usd(amounts.movedTodayLeft)} of today's ${usd(amounts.movedPerDay)}.`,
+          `Its price comes to ${usd(amounts.price)} at the supplier's rate, paid outside the lock.`,
+          priceLimitSentence(amounts.pricePerCommitment?.limit ?? null),
+          ...periodSentenceOf(amounts.pricePerPeriod),
           unchecked,
         ].join(' '),
         structured: {
@@ -1395,6 +1487,9 @@ export function mcpAgent(
             perCommitment: dollars(error.amounts.capPerCommitment),
             movedPerDay: dollars(error.amounts.dailyLimit),
             movedToday: dollars(error.amounts.dailyLeft),
+            price: dollars(error.amounts.price ?? null),
+            pricePerCommitment: priceLimit(dollars(error.amounts.priceCapPerCommitment ?? null)),
+            pricePerPeriod: periodOfAmounts(error.amounts.pricePeriodLimit),
           },
           screen: screen(),
         },
@@ -1488,6 +1583,8 @@ export function mcpAgent(
     const s = request.status
     // One sale changes no limit, so none of the words about a change landing fit it.
     if (request.kind === 'sale') return saleSentence(request.status.state, link)
+    if (request.kind === 'booking')
+      return bookingRequestSentence(request.id, request.status.state, link)
     switch (s.state) {
       case 'waiting':
         return `It waits for your business's administrator until ${new Date(Number(request.expiresAt) * 1000).toISOString()}. Send your person this link to decide it with their passkey: ${link}. Keep within your current limits until it's active.`
@@ -1528,6 +1625,34 @@ export function mcpAgent(
       case 'executing':
       case 'failed':
         throw new RangeError('a request for one sale has no change to land')
+    }
+  }
+
+  /**
+   * Where a request to approve one booking stands. It's funded while approved, once, and the
+   * approval changes no limit.
+   */
+  function bookingRequestSentence(
+    id: string,
+    state: ApprovalRequest['status']['state'],
+    link: string,
+  ): string {
+    switch (state) {
+      case 'waiting':
+        return `It waits for your business's administrator. Send your person this link to review it on Avow, where they approve or decline it with their passkey: ${link}. Nothing is booked until it's approved.`
+      case 'approved':
+        return `Your administrator approved this one booking, and none of your limits changed. Call confirm_booking with request ${id} to book it. The approval lasts an hour at most.`
+      case 'active':
+        return 'This booking was funded on its approval, which is now used up.'
+      case 'declined':
+        return 'Your business declined this booking, so nothing was booked.'
+      case 'expired':
+        return 'It lapsed, so nothing was booked. Call book again for a new card.'
+      case 'stale':
+        return "Your agent's mandate changed since it asked, so this approval can never be used. Call book again for a new card."
+      case 'executing':
+      case 'failed':
+        throw new RangeError('a request for one booking has no change to land')
     }
   }
 
@@ -1608,7 +1733,7 @@ export function mcpAgent(
   async function requestStatus(args: Record<string, unknown>): Promise<ToolAnswer> {
     if (typeof args.id !== 'string' || !isApprovalRequestId(args.id)) {
       throw new RangeError(
-        'id is the request id request_change or request_seller_mandate answered with',
+        'id is the request id request_change, request_seller_mandate or book answered with',
       )
     }
     const asked = await agentRequest(args.id, {
@@ -2169,8 +2294,18 @@ export function mcpAgent(
     (REQUEST_TOOLS as readonly string[]).includes(name)
   const isServiceTool = (name: string): name is ServiceTool =>
     (SERVICE_TOOLS as readonly string[]).includes(name)
+  const isSliceTool = (name: string): name is SliceTool =>
+    (SLICE_TOOLS as readonly string[]).includes(name)
+  const workers = sliceTools(dir, options.fetch ? { fetch: options.fetch } : {})
 
   return {
+    /**
+     * Serves the agent's signer to the workers already in its folder, once it's connected, so
+     * their bookings go on while the server runs. Nothing starts for an agent with no workers.
+     */
+    async startWorkers(): Promise<void> {
+      if ((await connection.state()).at === 'connected') await workers.start()
+    },
     async call(name: string, args: Record<string, unknown>): Promise<ToolAnswer> {
       try {
         if (name === 'connect') return await connect(args)
@@ -2183,12 +2318,14 @@ export function mcpAgent(
           !isServiceTool(name) &&
           !isFundsTool(name) &&
           !isRequestTool(name) &&
-          !isEventTool(name)
+          !isEventTool(name) &&
+          !isSliceTool(name)
         ) {
           return { text: `There's no tool named ${name}.`, structured: {}, isError: true }
         }
         const waiting = await unready()
         if (waiting) return waiting
+        if (isSliceTool(name)) return await workers.call(name, args)
         if (name === 'top_up') return await topUp()
         if (name === 'commitment_events') return await commitmentEvents(args)
         if (name === 'request_change') return await requestChange(args)
@@ -2228,6 +2365,13 @@ type Message = { jsonrpc?: string; id?: string | number | null; method?: string;
 /** Serves MCP over stdio, a JSON-RPC message per line, for the agent in `dir`. */
 export function serve(dir: string, io = { input: process.stdin, output: process.stdout }): void {
   const agent = mcpAgent(dir)
+  agent
+    .startWorkers()
+    .catch((error: unknown) =>
+      process.stderr.write(
+        `The workers' signer didn't start: ${error instanceof Error ? error.message : String(error)}\n`,
+      ),
+    )
   const write = (message: object) =>
     io.output.write(`${JSON.stringify({ jsonrpc: '2.0', ...message })}\n`)
   const lines = createInterface({ input: io.input })

@@ -28,7 +28,7 @@ export interface CardQuote {
   offer: string
   terms: Terms
   preflight:
-    | { passes: true }
+    | { passes: true; needsAdministrator?: boolean }
     | { passes: false; code: ReasonCode; layer: RefusalLayer; amounts: RefusalAmounts | null }
 }
 
