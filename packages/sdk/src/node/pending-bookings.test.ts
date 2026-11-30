@@ -33,7 +33,7 @@ const quote = (id: string, expiry = START): CheckedGpuQuote => {
     terms: computeOfferTerms(offer, 4, deployment),
     firm: false,
     expiry,
-    preflight: { passes: true, amounts },
+    preflight: { passes: true, amounts, needsAdministrator: false },
   }
 }
 const request: GpuBookingRequest = {

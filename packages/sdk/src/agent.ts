@@ -13,11 +13,15 @@ import {
   checkEnvelope,
   checkMandate,
   digestOf,
+  enforceableTerms,
+  type HumanApproval,
+  humanApprovalFits,
   isChainedTerms,
   isKeySignature,
   isTermsV1,
   lockTerms,
   type Mandate,
+  type MandateCheck,
   type MandateCheckInput,
   type MandateProof,
   MESSAGE_VERSIONS,
@@ -130,6 +134,28 @@ export interface Booking {
   /** The mandate category the booking falls under, such as `compute`. */
   category: string
 }
+
+/**
+ * A booking agreed with its supplier and not yet put to Avow: the commitment id and salt the agent
+ * fixed, the version 2 terms and the agreement both sides signed. It holds no key. A booking the
+ * mandate hands to a person waits as this while the administrator decides, so the terms they
+ * approve are exactly the ones Avow is then asked about.
+ */
+export interface PreparedBooking {
+  supplier: SupplierProfile
+  category: string
+  terms: Terms
+  salt: Hex
+  agreement: SignedAgreement
+}
+
+/**
+ * A prepared booking, saying whether the mandate hands it to a person, or the reason it was
+ * refused before Avow was asked.
+ */
+export type PrepareResult =
+  | { ok: true; prepared: PreparedBooking; needsPerson: boolean }
+  | { ok: false; reason: ReasonCode }
 
 /** Terms a commitment can be made under: version 2, or version 3 through `commitToQuote`. */
 export type CommittedTerms = Terms | ChainedTerms
@@ -257,6 +283,23 @@ export interface AgentCalls {
    * a `BookingError`.
    */
   book(b: Booking): Promise<BookResult>
+  /**
+   * Agrees a booking with its supplier and asks nobody else. It fixes the commitment id and salt,
+   * runs the mandate check, has the supplier sign the agreement and signs it as the buyer. It
+   * refuses what `book` refuses before Avow is asked, except a reserve the mandate hands to a
+   * person, which it prepares and marks, so the agent can ask the administrator about exactly
+   * these terms. It moves no money.
+   */
+  prepare(b: Booking): Promise<PrepareResult>
+  /**
+   * Has Avow approve a prepared booking and funds it, as `book` does from that point. A booking
+   * the mandate hands to a person goes ahead only with `humanApproval`, the administrator's signed
+   * approval of exactly this booking, which has to name its mandate, commitment, terms hash,
+   * supplier, payee and reserve and have an hour at most left. The mandate check runs again
+   * first, so an approval never gets a booking past any limit, and Avow's API and the lock refuse
+   * one again on their own.
+   */
+  commitPrepared(p: PreparedBooking, humanApproval?: Signed<HumanApproval>): Promise<BookResult>
   /**
    * Commits as the buyer to a quote the supplier already signed, and funds the reserve. Before
    * anything is signed it refuses terms that don't hash to the agreement's terms hash, an
@@ -569,13 +612,11 @@ export function createAgent<A extends AvowApi>(config: AgentConfig<A>): Agent<A>
   }
 
   /**
-   * The same check Avow and a supplier's verifier run, or null when it approves. The lock enforces
-   * the open reserves cap, so this check counts none open, as the verifier does. The SDK can't yet
-   * carry the administrator's approval in person, so a reserve the mandate sends to them is
-   * refused.
+   * The same check Avow and a supplier's verifier run. The lock enforces the open reserves cap,
+   * so this check counts none open, as the verifier does.
    */
-  function mandateCheck(request: MandateCheckInput['request']): ReasonCode | null {
-    const allowed = checkMandate({
+  function mandateResult(request: MandateCheckInput['request']): MandateCheck {
+    return checkMandate({
       mandate,
       request,
       token,
@@ -584,14 +625,72 @@ export function createAgent<A extends AvowApi>(config: AgentConfig<A>): Agent<A>
       now: now(),
       profile: config.profile,
     })
-    return allowed.result === 'approved' ? null : allowed.reason
   }
 
   /**
-   * Signs the agreement as the buyer once the supplier's signature checks out, asks Avow to
-   * approve the reserve, and checks the approval against the terms and the mandate. Version 3
-   * terms then pass `verifyDependencies` on that approval, which names the owner of each booking
-   * they rely on, and the mandate check on the checked terms. Only then is the reserve funded.
+   * The mandate check, or null when it lets the booking through. A reserve the mandate hands to a
+   * person goes through only with that person's approval of exactly this booking, within its hour,
+   * and every limit is read before the approval is, so none lifts a limit.
+   */
+  function mandateCheck(
+    request: MandateCheckInput['request'],
+    person?: { approval: Signed<HumanApproval>; termsHash: Hex },
+  ): ReasonCode | null {
+    const allowed = mandateResult(request)
+    if (allowed.result === 'approved') return null
+    if (allowed.result === 'denied' || !person || isChainedTerms(request.terms)) {
+      return allowed.reason
+    }
+    const envelope = checkEnvelope(person.approval, {
+      type: 'HumanApproval',
+      chainId: d.chainId,
+      lock: d.verifyingContract,
+    })
+    const fits = humanApprovalFits(
+      person.approval.message,
+      {
+        mandateHash: mHash,
+        commitmentId: request.commitmentId,
+        termsHash: person.termsHash,
+        supplier: request.supplier,
+        payee: request.payee,
+        amount: enforceableTerms(request.terms).reserve,
+      },
+      now(),
+    )
+    return envelope === null && fits ? null : 'approval.human_invalid'
+  }
+
+  /** The agreement signed as the buyer, once the supplier's signature on it checks out. */
+  async function signAsBuyer(a: {
+    supplier: SupplierProfile
+    agreement: TermsAgreement
+    supplierSignature: Hex
+  }): Promise<SignedAgreement | ReasonCode> {
+    let digest: Hex
+    try {
+      digest = digestOf(termsAgreementTypedData(a.agreement, d))
+    } catch {
+      // An agreement that names a hash no seller's mandate has can't be signed, so it's refused.
+      return 'message.invalid'
+    }
+    if (!isKeySignature(digest, a.supplierSignature, a.supplier.signingKey)) {
+      return 'message.signature_invalid'
+    }
+    return {
+      type: 'TermsAgreement',
+      schemaVersion: termsAgreementVersion(a.agreement),
+      chainId: d.chainId,
+      lock: d.verifyingContract,
+      message: a.agreement,
+      buyerSignature: await key.sign({ hash: digest, raw: true }),
+      supplierSignature: a.supplierSignature,
+    }
+  }
+
+  /**
+   * Signs the agreement as the buyer once the supplier's signature checks out, then commits to it
+   * as `commitSigned` does.
    */
   async function commitAgreed(a: {
     supplier: SupplierProfile
@@ -601,27 +700,28 @@ export function createAgent<A extends AvowApi>(config: AgentConfig<A>): Agent<A>
     supplierSignature: Hex
     disclosed?: readonly unknown[]
   }): Promise<QuoteResult> {
-    const { supplier, terms, salt, agreement } = a
-    let digest: Hex
-    try {
-      digest = digestOf(termsAgreementTypedData(agreement, d))
-    } catch {
-      // An agreement that names a hash no seller's mandate has can't be signed, so it's refused.
-      return { ok: false, reason: 'message.invalid', layer: 'sdk' }
-    }
-    if (!isKeySignature(digest, a.supplierSignature, supplier.signingKey)) {
-      return { ok: false, reason: 'message.signature_invalid', layer: 'sdk' }
-    }
-    const buyerSignature = await key.sign({ hash: digest, raw: true })
-    const signed: SignedAgreement = {
-      type: 'TermsAgreement',
-      schemaVersion: termsAgreementVersion(agreement),
-      chainId: d.chainId,
-      lock: d.verifyingContract,
-      message: agreement,
-      buyerSignature,
-      supplierSignature: a.supplierSignature,
-    }
+    const signed = await signAsBuyer(a)
+    if (typeof signed === 'string') return { ok: false, reason: signed, layer: 'sdk' }
+    return commitSigned({ ...a, signed })
+  }
+
+  /**
+   * Asks Avow to approve the reserve on an agreement both sides signed, with a person's approval
+   * when the mandate hands the reserve to one, and checks the approval against the terms and the
+   * mandate. Version 3 terms then pass `verifyDependencies` on that approval, which names the
+   * owner of each booking they rely on, and the mandate check on the checked terms. Only then is
+   * the reserve funded.
+   */
+  async function commitSigned(a: {
+    supplier: SupplierProfile
+    terms: CommittedTerms
+    salt: Hex
+    signed: SignedAgreement
+    disclosed?: readonly unknown[]
+    humanApproval?: Signed<HumanApproval>
+  }): Promise<QuoteResult> {
+    const { supplier, terms, salt, signed } = a
+    const agreement = signed.message
     const { commitmentId } = agreement
     const request = requestOf(commitmentId, supplier, agreement.category, terms)
     const answer = await avow.approveReserve({
@@ -629,6 +729,7 @@ export function createAgent<A extends AvowApi>(config: AgentConfig<A>): Agent<A>
       salt,
       agreement: signed,
       fundedBy: 'agent',
+      ...(a.humanApproval ? { humanApproval: a.humanApproval } : {}),
     })
     if (!answer.ok) {
       return { ok: false, reason: answer.reason, layer: 'avow', decisionId: answer.decisionId }
@@ -718,6 +819,52 @@ export function createAgent<A extends AvowApi>(config: AgentConfig<A>): Agent<A>
       { cause: failure ?? undefined },
     )
   }
+  /**
+   * Agrees a booking with its supplier: fixes the commitment id and salt, runs the mandate check,
+   * and has both sides sign the agreement. A reserve the mandate hands to a person is prepared only
+   * when `forPerson` says the caller can put it to one.
+   */
+  async function prepareWith(b: Booking, forPerson: boolean): Promise<PrepareResult> {
+    const { terms } = b
+    // A new commitment takes version 2 terms. Version 1 is only for commitments made under it,
+    // and version 3 terms come signed by their supplier through `commitToQuote`, so both stop
+    // here, before anything is signed.
+    if (isTermsV1(terms) || isChainedTerms(terms)) {
+      return { ok: false, reason: 'terms.version_unknown' }
+    }
+    const supplier = b.supplier.profile
+    const commitmentId = toHex(crypto.getRandomValues(new Uint8Array(32)))
+    const allowed = mandateResult(requestOf(commitmentId, supplier, b.category, terms))
+    if (allowed.result === 'denied') return { ok: false, reason: allowed.reason }
+    const needsPerson = allowed.result === 'needs_human'
+    if (needsPerson && !forPerson) return { ok: false, reason: allowed.reason }
+
+    const salt = newSalt()
+    const agreement: TermsAgreement = {
+      commitmentId,
+      termsHash: termsHash(terms, salt),
+      category: b.category,
+      buyerBusinessId: mandate.businessId,
+      supplierBusinessId: supplier.businessId,
+      mandateHash: mHash,
+      nonce: randomUint(),
+      expiry: now() + offerValidity,
+    }
+    const supplierSignature = await b.supplier.signAgreement({
+      agreement,
+      terms,
+      salt,
+      domain: d,
+    })
+    const signed = await signAsBuyer({ supplier, agreement, supplierSignature })
+    if (typeof signed === 'string') return { ok: false, reason: signed }
+    return {
+      ok: true,
+      prepared: { supplier, category: b.category, terms, salt, agreement: signed },
+      needsPerson,
+    }
+  }
+
   const agent: AgentCalls & AgentRecordCalls = {
     account: mandate.account,
     lock: d.verifyingContract,
@@ -725,36 +872,48 @@ export function createAgent<A extends AvowApi>(config: AgentConfig<A>): Agent<A>
     mandateHash: mHash,
 
     async book(b: Booking): Promise<BookResult> {
-      const { terms } = b
-      // A new commitment takes version 2 terms. Version 1 is only for commitments made under it,
-      // and version 3 terms come signed by their supplier through `commitToQuote`, so both stop
-      // here, before anything is signed.
-      if (isTermsV1(terms) || isChainedTerms(terms)) {
-        return { ok: false, reason: 'terms.version_unknown' }
-      }
-      const supplier = b.supplier.profile
-      const commitmentId = toHex(crypto.getRandomValues(new Uint8Array(32)))
-      const allowed = mandateCheck(requestOf(commitmentId, supplier, b.category, terms))
-      if (allowed) return { ok: false, reason: allowed }
+      const ready = await prepareWith(b, false)
+      return ready.ok ? agent.commitPrepared(ready.prepared) : ready
+    },
 
-      const salt = newSalt()
-      const agreement: TermsAgreement = {
-        commitmentId,
-        termsHash: termsHash(terms, salt),
-        category: b.category,
-        buyerBusinessId: mandate.businessId,
-        supplierBusinessId: supplier.businessId,
-        mandateHash: mHash,
-        nonce: randomUint(),
-        expiry: now() + offerValidity,
+    prepare: (b: Booking) => prepareWith(b, true),
+
+    async commitPrepared(p, humanApproval) {
+      const { terms, salt, agreement: signed } = p
+      const a = signed.message
+      const refuse = (reason: ReasonCode): BookResult => ({ ok: false, reason })
+      if (isTermsV1(terms) || isChainedTerms(terms)) return refuse('terms.version_unknown')
+      const shape = termsShapeProblem(terms)
+      if (shape) return refuse(shape)
+      // A booking read back from where it waited holds to what both sides signed, or nothing goes.
+      if (termsHash(terms, salt).toLowerCase() !== a.termsHash.toLowerCase()) {
+        return refuse('terms.hash_mismatch')
       }
-      const supplierSignature = await b.supplier.signAgreement({
-        agreement,
+      const parties =
+        a.buyerBusinessId === mandate.businessId &&
+        a.mandateHash.toLowerCase() === mHash.toLowerCase() &&
+        a.supplierBusinessId === p.supplier.businessId &&
+        a.category === p.category
+      if (!parties) return refuse('agreement.parties_mismatch')
+      if (a.expiry <= now()) return refuse('message.expired')
+      const digest = digestOf(termsAgreementTypedData(a, d))
+      const bothSigned =
+        isKeySignature(digest, signed.supplierSignature, p.supplier.signingKey) &&
+        isKeySignature(digest, signed.buyerSignature, key.accessKeyAddress)
+      if (!bothSigned) return refuse('message.signature_invalid')
+      const request = requestOf(a.commitmentId, p.supplier, p.category, terms)
+      const allowed = mandateCheck(
+        request,
+        humanApproval ? { approval: humanApproval, termsHash: a.termsHash } : undefined,
+      )
+      if (allowed) return refuse(allowed)
+      const done = await commitSigned({
+        supplier: p.supplier,
         terms,
         salt,
-        domain: d,
+        signed,
+        ...(humanApproval ? { humanApproval } : {}),
       })
-      const done = await commitAgreed({ supplier, terms, salt, agreement, supplierSignature })
       if (done.ok) return { ok: true, commitment: { ...done.commitment, terms } }
       return done.decisionId === undefined
         ? { ok: false, reason: done.reason }

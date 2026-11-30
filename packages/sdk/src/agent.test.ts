@@ -7,11 +7,16 @@ import {
   discloseSection,
   dollars,
   gpuReservationTerms,
+  type HumanApproval,
   JOB_CATEGORY,
+  type Mandate,
+  MESSAGE_VERSIONS,
   PRODUCTION_PROFILE,
   parseTerms,
+  type ReasonCode,
   type Signed,
   TESTNET_DEMO_PROFILE,
+  type Terms,
   type TermsAgreement,
   termsAgreementTypedData,
   termsHash,
@@ -37,7 +42,13 @@ import { generatePrivateKey, privateKeyToAccount } from 'viem/accounts'
 import { tempoModerato } from 'viem/chains'
 import { Abis, Account } from 'viem/tempo'
 import { describe, expect, it } from 'vitest'
-import { type AgentConfig, BookingError, type CommittedTerms, createAgent } from './agent.js'
+import {
+  type AgentConfig,
+  BookingError,
+  type CommittedTerms,
+  createAgent,
+  type PreparedBooking,
+} from './agent.js'
 import type { AvowApi } from './avow-api.js'
 import { agentRequestKey, httpAvowApi } from './http.js'
 import { type Call, RESERVE_ABI } from './lock.js'
@@ -374,7 +385,7 @@ describe('booking with a supplier', () => {
     for (const x of [other, s, short, capped]) expect(x.calls).toEqual([])
   })
 
-  it('refuses a reserve the mandate sends to the administrator, which it cannot carry yet', async () => {
+  it('refuses to book a reserve the mandate sends to the administrator without their approval', async () => {
     const s = await setup({ mandate: { approvalRule: { kind: 'always' } } })
     expect(await book(s)).toEqual({ ok: false, reason: 'approval.human_required' })
     expect(s.calls).toEqual([])
@@ -985,5 +996,178 @@ describe('setting up an agent', () => {
     expect(() =>
       createAgent({ ...s.config, token: { ...TOKEN, currency: 'EUR' as never } }),
     ).toThrow('or in its currency')
+  })
+})
+
+/** A person's approval of one prepared booking, as the business account would sign it. */
+function personApproves(
+  s: Awaited<ReturnType<typeof setup>>,
+  p: PreparedBooking,
+  change: Partial<HumanApproval> = {},
+): Signed<HumanApproval> {
+  const a = p.agreement.message
+  return {
+    type: 'HumanApproval',
+    schemaVersion: MESSAGE_VERSIONS.HumanApproval,
+    chainId: D.chainId,
+    lock: D.verifyingContract,
+    message: {
+      mandateHash: s.mHash,
+      commitmentId: a.commitmentId,
+      termsHash: a.termsHash,
+      supplier: p.supplier.businessId,
+      payee: p.supplier.payee,
+      amount: p.terms.backing.amount,
+      nonce: 1n,
+      expiry: NOW + 600n,
+      ...change,
+    },
+    signature: `0x${'ab'.repeat(65)}`,
+  }
+}
+
+/**
+ * A booking both sides signed for these terms, as `prepare` would leave it, signed by the
+ * supplier's key and the agent's own whatever the mandate says.
+ */
+async function signedFor(
+  s: Awaited<ReturnType<typeof setup>>,
+  terms: Terms,
+  o: { category?: string } = {},
+) {
+  const salt = id('a salt')
+  const category = o.category ?? 'compute'
+  const agreement: TermsAgreement = {
+    commitmentId: id('a booking over the cap'),
+    termsHash: termsHash(terms, salt),
+    category,
+    buyerBusinessId: 'biz_buyer',
+    supplierBusinessId: 'biz_supplier',
+    mandateHash: s.mHash,
+    nonce: 1n,
+    expiry: NOW + 600n,
+  }
+  const digest = digestOf(termsAgreementTypedData(agreement, D))
+  const prepared: PreparedBooking = {
+    supplier: s.supplier,
+    category,
+    terms,
+    salt,
+    agreement: {
+      type: 'TermsAgreement',
+      schemaVersion: MESSAGE_VERSIONS.TermsAgreement,
+      chainId: D.chainId,
+      lock: D.verifyingContract,
+      message: agreement,
+      buyerSignature: await s.key.sign({ hash: digest, raw: true }),
+      supplierSignature: await s.hooks.signAgreementWith.sign({ hash: digest }),
+    },
+  }
+  return prepared
+}
+
+describe('a booking the mandate hands to a person', () => {
+  const always = { mandate: { approvalRule: { kind: 'always' as const } } }
+
+  it('is prepared with both signatures and put to nobody else, so a person can read its terms', async () => {
+    const s = await setup(always)
+    const ready = await s.agent.prepare({
+      supplier: s.connection,
+      terms: gpuReservationTerms(gpuBooking()),
+      category: 'compute',
+    })
+    if (!ready.ok) throw new Error(ready.reason)
+    expect(ready.needsPerson).toBe(true)
+    expect(s.calls).toEqual(['signAgreement'])
+    const { agreement, terms, salt } = ready.prepared
+    expect(agreement.message.termsHash).toBe(termsHash(terms, salt))
+    const digest = digestOf(termsAgreementTypedData(agreement.message, D))
+    const buyer = await recoverAddress({ hash: digest, signature: agreement.buyerSignature })
+    expect(buyer.toLowerCase()).toBe(s.key.accessKeyAddress.toLowerCase())
+  })
+
+  it('is funded with the approval of exactly it, which goes to Avow beside the reserve request', async () => {
+    const s = await setup(always)
+    const ready = await s.agent.prepare({
+      supplier: s.connection,
+      terms: gpuReservationTerms(gpuBooking()),
+      category: 'compute',
+    })
+    if (!ready.ok) throw new Error(ready.reason)
+    expect(await s.agent.commitPrepared(ready.prepared)).toEqual({
+      ok: false,
+      reason: 'approval.human_required',
+    })
+    const approval = personApproves(s, ready.prepared)
+    const done = await s.agent.commitPrepared(ready.prepared, approval)
+    if (!done.ok) throw new Error(done.reason)
+    expect(s.calls).toEqual(['signAgreement', 'approveReserve', 'send'])
+    expect(s.requests.at(-1)?.humanApproval).toEqual(approval)
+    expect(done.commitment.commitmentId).toBe(ready.prepared.agreement.message.commitmentId)
+  })
+
+  it('refuses an approval of anything else, or one that lasts over an hour, before Avow is asked', async () => {
+    const s = await setup(always)
+    const ready = await s.agent.prepare({
+      supplier: s.connection,
+      terms: gpuReservationTerms(gpuBooking()),
+      category: 'compute',
+    })
+    if (!ready.ok) throw new Error(ready.reason)
+    for (const change of [
+      { amount: ready.prepared.terms.backing.amount - 1n },
+      { termsHash: id('other terms') },
+      { mandateHash: id('another mandate') },
+      { expiry: NOW + 3_601n },
+      { expiry: NOW },
+    ]) {
+      const approval = personApproves(s, ready.prepared, change)
+      expect(await s.agent.commitPrepared(ready.prepared, approval)).toEqual({
+        ok: false,
+        reason: 'approval.human_invalid',
+      })
+    }
+    expect(s.calls).toEqual(['signAgreement'])
+  })
+
+  // Every limit the mandate check reads before the approval rule, each broken by a booking the
+  // supplier and the agent signed and a person approved exactly. The SDK refuses each before
+  // anything reaches Avow, so an approval never gets a booking past one.
+  const terms = gpuReservationTerms(gpuBooking())
+  const overLimit: [ReasonCode, Partial<Mandate>, { category?: string; terms?: Terms }][] = [
+    ['mandate.supplier_not_allowed', { suppliers: ['biz_other'] }, {}],
+    ['mandate.category_not_allowed', { categories: ['storage'] }, {}],
+    [
+      'mandate.over_payment_limit',
+      { paymentLimits: [{ token: TOKEN.token, amount: dollars(400), period: 86_400n }] },
+      {},
+    ],
+    [
+      'mandate.over_commitment_cap',
+      {},
+      { terms: gpuReservationTerms(gpuBooking({ noShow: dollars(600) })) },
+    ],
+    ['mandate.ends_before_window', { expiry: START + 60n }, {}],
+    ['mandate.action_not_permitted', { actions: ['cancel'] }, {}],
+  ]
+  for (const [reason, mandate, booking] of overLimit) {
+    it(`refuses a booking with ${reason} however exactly a person approved it`, async () => {
+      const s = await setup({ mandate: { ...always.mandate, ...mandate } })
+      const p = await signedFor(s, booking.terms ?? terms, booking)
+      expect(await s.agent.commitPrepared(p, personApproves(s, p))).toEqual({ ok: false, reason })
+      expect(s.calls).toEqual([])
+      expect(s.sent).toEqual([])
+    })
+  }
+
+  it('refuses a booking prepared in time once the mandate has ended, approval or not', async () => {
+    const s = await setup(always)
+    const ready = await s.agent.prepare({ supplier: s.connection, terms, category: 'compute' })
+    if (!ready.ok) throw new Error(ready.reason)
+    const approval = personApproves(s, ready.prepared)
+    s.clock.now = NOW + 86_400n
+    expect((await s.agent.commitPrepared(ready.prepared, approval)).ok).toBe(false)
+    expect(s.calls).toEqual(['signAgreement'])
+    expect(s.sent).toEqual([])
   })
 })

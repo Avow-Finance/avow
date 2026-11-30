@@ -434,7 +434,7 @@ export const MCP_TOOLS = [
       openWorldHint: true,
     },
     description:
-      'Books exactly the quote your person confirmed on the card `book` gave, and nothing else. Call it only after your person said yes to that option. Your agent asks before booking, but this is not a signature and Avow does not check it, so the confirmation rests on you. A pending booking stands for five minutes at most and books once, and anything your person changes needs a new card from `book`. A refusal before anything is signed leaves the card standing.',
+      'Books exactly the quote your person confirmed on the card `book` gave, and nothing else. Call it only after your person said yes to that option. Your agent asks before booking, but this is not a signature and Avow does not check it, so the confirmation rests on you. A pending booking stands for five minutes at most and books once, and anything your person changes needs a new card from `book`. A refusal before anything is signed leaves the card standing. When your mandate asks your administrator before a booking, confirming asks them about that one booking and books nothing, and answers with a link for your person and a request id. Once request_status says the request is approved, call this with that request id in place of pending to book it. Their approval is for that one booking only, changes none of your limits and lasts an hour at most.',
     inputSchema: {
       type: 'object',
       properties: {
@@ -442,13 +442,18 @@ export const MCP_TOOLS = [
           type: 'string',
           description: 'The pending id the card gave, such as bk_1a2b3c4d5e6f',
         },
+        request: {
+          type: 'string',
+          description:
+            'In place of pending, the request id book answered with when it asked your administrator about a booking, once request_status says it is approved',
+        },
         choice: {
           type: 'integer',
           description:
             'The option your person picked, numbered from 1 as the card shows them. Needed when the card shows more than one',
         },
       },
-      required: ['pending'],
+      required: [],
       additionalProperties: false,
     },
     _meta: { ui: { resourceUri: BOOKING_CARD_URI } },
@@ -616,13 +621,14 @@ export const MCP_TOOLS = [
       openWorldHint: true,
     },
     description:
-      "Where one of your agent's requests stands: waiting for the administrator, approved and landing, active so your agent can use the change, or ended as declined, lapsed, out of date or failed.",
+      "Where one of your agent's requests stands: waiting for the administrator, approved and landing, active so your agent can use the change, or ended as declined, lapsed, out of date or failed. A request about one booking is ready to book with confirm_booking once it's approved.",
     inputSchema: {
       type: 'object',
       properties: {
         id: {
           type: 'string',
-          description: 'The request id request_change or request_seller_mandate answered with',
+          description:
+            'The request id request_change, request_seller_mandate or book answered with',
         },
       },
       required: ['id'],
@@ -1483,6 +1489,8 @@ export function mcpAgent(
     const s = request.status
     // One sale changes no limit, so none of the words about a change landing fit it.
     if (request.kind === 'sale') return saleSentence(request.status.state, link)
+    if (request.kind === 'booking')
+      return bookingRequestSentence(request.id, request.status.state, link)
     switch (s.state) {
       case 'waiting':
         return `It waits for your business's administrator until ${new Date(Number(request.expiresAt) * 1000).toISOString()}. Send your person this link to decide it with their passkey: ${link}. Keep within your current limits until it's active.`
@@ -1523,6 +1531,34 @@ export function mcpAgent(
       case 'executing':
       case 'failed':
         throw new RangeError('a request for one sale has no change to land')
+    }
+  }
+
+  /**
+   * Where a request to approve one booking stands. It's funded while approved, once, and the
+   * approval changes no limit.
+   */
+  function bookingRequestSentence(
+    id: string,
+    state: ApprovalRequest['status']['state'],
+    link: string,
+  ): string {
+    switch (state) {
+      case 'waiting':
+        return `It waits for your business's administrator. Send your person this link to review it on Avow, where they approve or decline it with their passkey: ${link}. Nothing is booked until it's approved.`
+      case 'approved':
+        return `Your administrator approved this one booking, and none of your limits changed. Call confirm_booking with request ${id} to book it. The approval lasts an hour at most.`
+      case 'active':
+        return 'This booking was funded on its approval, which is now used up.'
+      case 'declined':
+        return 'Your business declined this booking, so nothing was booked.'
+      case 'expired':
+        return 'It lapsed, so nothing was booked. Call book again for a new card.'
+      case 'stale':
+        return "Your agent's mandate changed since it asked, so this approval can never be used. Call book again for a new card."
+      case 'executing':
+      case 'failed':
+        throw new RangeError('a request for one booking has no change to land')
     }
   }
 
@@ -1603,7 +1639,7 @@ export function mcpAgent(
   async function requestStatus(args: Record<string, unknown>): Promise<ToolAnswer> {
     if (typeof args.id !== 'string' || !isApprovalRequestId(args.id)) {
       throw new RangeError(
-        'id is the request id request_change or request_seller_mandate answered with',
+        'id is the request id request_change, request_seller_mandate or book answered with',
       )
     }
     const asked = await agentRequest(args.id, {
