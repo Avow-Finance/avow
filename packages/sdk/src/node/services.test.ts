@@ -320,8 +320,9 @@ describe('avow-sandbox ask-to-sell', () => {
     }
   })
 
-  it("says plainly that Avow doesn't take the ask yet, and waits for nothing", async () => {
-    const notice = "Avow doesn't take seller's mandate requests yet, so nothing was asked."
+  it("says plainly that the deployment doesn't take the ask, and waits for nothing", async () => {
+    const notice =
+      "This Avow deployment doesn't take seller's mandate requests, so nothing was asked."
     const r = await run(['--terms', 't.json'], {
       outcome: { ok: false, reason: 'approval_request.kind_unavailable', notice },
     })
@@ -341,7 +342,9 @@ describe('avow-sandbox ask-to-sell', () => {
       'The request is active.',
     ])
     expect(r.said.at(-1)).toMatch(/in force/)
-    expect(r.said.at(-1)).toMatch(/Avow doesn't enforce seller limits yet/)
+    // A request goes active only where Avow holds seller's mandates, so it says Avow checks too.
+    expect(r.said.at(-1)).toMatch(/Avow checks each service or job sale against it too/)
+    expect(r.said.at(-1)).not.toMatch(/doesn't enforce/)
   })
 })
 

@@ -13,6 +13,8 @@ import {
   DAY,
   holdSale,
   ledgerFor,
+  mandateToHold,
+  namedMandateOf,
   type SellerStanding,
 } from './seller-mandate.js'
 import { isSeconds, readQuoted, readSaleCounts } from './service-quoted.js'
@@ -126,8 +128,9 @@ export interface HeldSale {
 
 /**
  * Throws a refusal when the mandate in force doesn't allow this sale, counting every other sale the
- * folder quoted. It doesn't take the store's turn, so call it from inside one: from a change that
- * also takes the sale's place, or through `holdInTurn`.
+ * folder quoted, or when Avow holds seller's mandates and none for the key. It doesn't take the
+ * store's turn, so call it from inside one: from a change that also takes the sale's place, or
+ * through `holdInTurn`.
  */
 export async function holdToMandate(
   store: SandboxStore,
@@ -135,18 +138,19 @@ export async function holdToMandate(
   sale: HeldSale,
   now: bigint,
 ): Promise<void> {
-  if (!standing.inForce) return
+  const held = mandateToHold(standing)
+  if (!held) return
   const facts = saleFacts(sale.terms)
   if (!facts) throw new Error("The order's terms aren't a service's or a job's.")
   const sales = await everySale(store, { category: facts.category, orderId: sale.orderId }, now)
   holdSale(
-    standing,
+    held,
     {
       terms: sale.terms,
       offer: sale.offer,
       buyer: sale.buyer,
       signingKey: sale.signingKey,
-      ledger: ledgerFor(standing, facts.category, facts.item, sales, now),
+      ledger: ledgerFor(held, facts.category, facts.item, sales, now),
       ...(sale.move ? { move: sale.move } : {}),
     },
     now,
@@ -228,7 +232,8 @@ async function recordJob(
 /**
  * Holds a job to the mandate in force and to its offer's capacity for the day, and takes its
  * place, in one turn, before any compute is booked for it. A job refused by either books nothing,
- * and two jobs at once can't both book compute for the last place. The capacity is null for a job
+ * as does a job for an agent Avow holds no seller's mandate for where it holds them, and two jobs
+ * at once can't both book compute for the last place. The capacity is null for a job
  * sold from no offer. The quote keeps the place through `holdJobQuote`, and `releaseJob` gives it
  * back when the compute can't be booked.
  */
@@ -268,9 +273,9 @@ export const holdInTurn = (
 /**
  * Holds a job the agent is about to quote to the mandate in force and to its offer's capacity for
  * the day, null for a job sold from no offer, and records it in `job-sales`, in one turn, so two
- * jobs at once can't share the last place. It answers with the hash of the mandate the quote names, or null when none is in
- * force. A job quoted again keeps the time it was first quoted. It reads nothing from Avow, so read
- * the standing first.
+ * jobs at once can't share the last place. It answers with the hash of the mandate the quote
+ * names, or null where the deployment holds no seller's mandates. A job quoted again keeps the
+ * time it was first quoted. It reads nothing from Avow, so read the standing first.
  */
 export function holdJobQuote(
   store: SandboxStore,
@@ -286,7 +291,7 @@ export function holdJobQuote(
       throw new Error("The order's terms aren't a job's.")
     await holdToCapacity(store, { orderId: sale.orderId, item: facts.item, capacity }, now)
     await recordJob(store, sale, now)
-    return standing.inForce ? standing.chain.current.hash : null
+    return namedMandateOf(standing)
   })
 }
 

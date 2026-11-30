@@ -112,8 +112,9 @@ const HELP = `avow-sandbox [start | job | fresh] [--provider local|anthropic] [-
            term to bargaining yet, so a counter-offer is refused before it's signed
   accept   accepts the open proposal in a thread order with <order>, on this agent's turn
   ask-to-sell  asks the business's administrator for a seller's mandate with --terms <file>,
-           prints the link to decide it, and waits for the decision. Avow doesn't take these
-           requests yet, and says so
+           prints the link to decide it, and waits for the decision. Where Avow holds seller's
+           mandates, an agent sells nothing until one is signed. A deployment that holds none
+           takes no such request, and says so
   verify   checks a commitment someone shared, from its link, against the chain, with
            --payee <address> to check it pays you. It needs no agent or business
   loop     books twice with Avow's demo GPU supplier, a test business, within the limits the

@@ -12,7 +12,7 @@ import {
 } from '@avow-finance/spec'
 import { describe, expect, it, vi } from 'vitest'
 import { OFFER_SEARCH_UNSERVED } from '../sandbox/offer-search.js'
-import { NO_SELLER_MANDATE } from '../sandbox/seller-mandate.js'
+import { SELLER_MANDATE_MISSING, SELLER_MANDATES_OFF } from '../sandbox/seller-mandate.js'
 import { SELLER_MANDATE_ASKS_UNTAKEN } from '../sandbox/services.js'
 import { loadAgentItem } from '../sandbox/store.js'
 import { folderWithAgent, json, wire } from '../test/agent-folder.js'
@@ -130,8 +130,9 @@ describe("the MCP server's tools for services", () => {
     const published = await seller.call('publish_offer', asked)
     expect(published.isError).toBe(false)
     expect(published.text).toMatch(/The offer wasn't sent to Avow/)
-    // Avow serves no seller's mandate here, which the answer says plainly.
-    expect(published.text).toContain(NO_SELLER_MANDATE)
+    // This deployment holds no seller's mandates, which the answer says plainly.
+    expect(published.text).toContain(SELLER_MANDATES_OFF)
+    expect(published.text).toMatch(/\. Hand the buyer's agent the offer below, whole/)
     const offer = readSharedOffer(published.structured.offer)
     if (!offer) throw new Error('the answer carried no offer')
     expect(offer.supplier).toBe(SELLER)
@@ -263,7 +264,7 @@ describe("the MCP server's tools for services", () => {
     const listed = await seller.call('list_offer', { id: structured.id })
     expect(listed.isError).toBe(false)
     expect(listed.text).toMatch(/current listing/)
-    expect(listed.text).toContain(NO_SELLER_MANDATE)
+    expect(listed.text).toContain(SELLER_MANDATES_OFF)
     expect(listed.structured).toMatchObject({ listed: true, listing: { id: structured.id } })
     expect(sent.find((s) => s.path === SANDBOX_PATHS.offerListings)?.body).toEqual({
       version: structured.offer,
@@ -866,6 +867,52 @@ describe("the MCP server's tools for services", () => {
     expect(gone.text).toMatch(/No order cdcd/)
   })
 
+  it("say a supplier can't sell where Avow holds seller's mandates and none for its key, and send nothing for its order", async () => {
+    const posted: string[] = []
+    let inbox: unknown[] = []
+    const { fetch } = avow((path) => {
+      posted.push(path)
+      if (path === SANDBOX_PATHS.sellerMandates) {
+        return json({ error: { reason: 'seller_mandate.missing', message: 'No mandate' } }, 404)
+      }
+      if (path === SANDBOX_PATHS.serviceInbox) return json({ orders: inbox })
+      return /service-orders\/[0-9a-f]{32}$/.test(path) ? json(inbox[0]) : null
+    })
+    const seller = mcpAgent(await folder(SELLER, true), { fetch })
+    // The offer is kept in the folder, and the answer says it can't be sold yet and how to ask.
+    const published = await seller.call('publish_offer', asked)
+    expect(published.isError).toBe(false)
+    expect(published.text).toContain(SELLER_MANDATE_MISSING)
+    expect(published.text).toMatch(/Once the seller's mandate is signed, hand the buyer's agent/)
+    expect(published.text).not.toMatch(/sells as it did before/)
+    const builtAt = String(Math.floor(Date.now() / 1000))
+    const request = {
+      orderId: 'ab'.repeat(16),
+      commitmentId: `0x${'12'.repeat(32)}`,
+      offer: published.structured.offer,
+      quantity: 2,
+      builtAt,
+      expiry: String(Number(builtAt) + 600),
+    }
+    inbox = [held(request, 'requested')]
+    posted.length = 0
+    const refused = await seller.call('sell', { order: request.orderId })
+    expect(refused.isError).toBe(true)
+    expect(refused.structured).toMatchObject({ step: null, refused: 'seller_mandate.missing' })
+    expect(refused.text).toMatch(/until its business's administrator signs one/)
+    expect(refused.text).toMatch(/request_seller_mandate/)
+    expect(refused.text).toMatch(/No quote was sent, and nothing was reserved or declined/)
+    // The step read the inbox and the agent's mandates, and sent no quote and no decline.
+    expect(posted.filter((path) => /\/(quote|decline)$/.test(path))).toEqual([])
+    expect(posted).toContain(SANDBOX_PATHS.sellerMandates)
+    // A listing is refused the same way, before anything goes to Avow.
+    posted.length = 0
+    const listed = await seller.call('list_offer', { id: published.structured.id })
+    expect(listed.isError).toBe(true)
+    expect(listed.text).toMatch(/until its business's administrator signs one/)
+    expect(posted).not.toContain(SANDBOX_PATHS.offerListings)
+  })
+
   it('send one order while the first is still open, and say whether anything is seeing it through', async () => {
     const sellerSide = mcpAgent(await folder(SELLER, true), { fetch: avow(() => null).fetch })
     const { structured } = await sellerSide.call('publish_offer', asked)
@@ -1031,7 +1078,7 @@ describe("the MCP server's ask for a seller's mandate", () => {
     }
   }
 
-  it("says plainly that Avow doesn't take seller's mandate requests yet", async () => {
+  it("says plainly that the deployment takes no seller's mandate request, and where the agent stands", async () => {
     const dir = await folder(SELLER, true)
     const asks: Record<string, unknown>[] = []
     const { fetch } = avow((path, body) => {
@@ -1050,11 +1097,12 @@ describe("the MCP server's ask for a seller's mandate", () => {
     const seller = mcpAgent(dir, { fetch })
     const answer = await seller.call('request_seller_mandate', { terms: await termsIn(dir) })
     expect(answer.isError).toBe(false)
-    expect(answer.text).toBe(SELLER_MANDATE_ASKS_UNTAKEN)
+    const notice = `${SELLER_MANDATE_ASKS_UNTAKEN} ${SELLER_MANDATES_OFF}`
+    expect(answer.text).toBe(notice)
     expect(answer.structured).toEqual({
       asked: false,
       reason: 'approval_request.kind_unavailable',
-      notice: SELLER_MANDATE_ASKS_UNTAKEN,
+      notice,
     })
     expect(asks).toHaveLength(1)
     expect(asks[0]).toMatchObject({ kind: 'seller_mandate', reason: 'new_seller' })

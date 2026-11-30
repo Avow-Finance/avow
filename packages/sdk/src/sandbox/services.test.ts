@@ -196,7 +196,7 @@ describe("a supplier's listings with Avow", () => {
     if (!outcome.ok) throw new Error('the offer was listed')
     expect(outcome.listing.id).toBe(id)
     expect(outcome.listing.version).toEqual(offer)
-    expect(outcome.standing.inForce).toBe(false)
+    expect(outcome.standing.state).toBe('off')
     expect(sent).toEqual([{ version: wire(offer) }])
   })
 

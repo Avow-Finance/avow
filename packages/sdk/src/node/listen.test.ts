@@ -226,7 +226,7 @@ function world(o: {
       return orders
     },
     quotes: async () => [],
-    sellerStanding: async () => ({ inForce: false as const, notice: 'No mandate.' }),
+    sellerStanding: async () => ({ state: 'off' as const, notice: 'No mandate.' }),
     listen: (p: Parameters<typeof listenFor>[0]) =>
       listenFor({
         ...p,
@@ -347,7 +347,7 @@ describe('a listener', () => {
       published: async () => [],
       inbox: async () => [{ orderId: 'o1', status: 'requested' as const }],
       quotes: async () => [],
-      sellerStanding: async () => ({ inForce: false as const, notice: 'No mandate.' }),
+      sellerStanding: async () => ({ state: 'off' as const, notice: 'No mandate.' }),
       listen: (p: Parameters<typeof listenFor>[0]) =>
         listenFor({
           ...p,
@@ -394,7 +394,7 @@ describe('a listener', () => {
       published: async () => [],
       inbox: async () => [{ orderId: 'o1', status: 'requested' as const }],
       quotes: async () => [],
-      sellerStanding: async () => ({ inForce: false as const, notice: 'No mandate.' }),
+      sellerStanding: async () => ({ state: 'off' as const, notice: 'No mandate.' }),
       listen: (p: Parameters<typeof listenFor>[0]) =>
         listenFor({
           ...p,

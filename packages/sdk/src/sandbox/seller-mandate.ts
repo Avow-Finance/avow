@@ -20,46 +20,88 @@ import type { Address, Hex } from 'viem'
 /**
  * A selling agent's own reading of its seller's mandate, and the checks it holds itself to before
  * it lists an offer or quotes a sale. A seller's mandate is the authority its business's
- * administrator signed for its signing key. Avow doesn't enforce a seller's limits yet, and no lock
- * or keychain holds a seller to them, so this agent's own SDK is the only thing that does.
+ * administrator signed for its signing key. An Avow deployment either holds seller's mandates or
+ * holds none. Where it holds them, its API checks a sale against the key's newest one as well, and
+ * a key it holds none for sells nothing until an administrator signs one. Where it holds none, the
+ * agent's signing key is its only limit. No lock or keychain holds a seller to a mandate either
+ * way, and every word here follows which answer Avow gave.
  */
 
 /** A day, in seconds, which a sale's ledger and an offer's capacity count over. */
 export const DAY = 86_400n
 
-/** What every word about a seller's mandate ends with, until Avow enforces one. */
-export const SELLER_LIMITS_UNENFORCED = "Avow doesn't enforce seller limits yet."
+/**
+ * What a selling agent is told where the Avow deployment it talks to holds no seller's mandates,
+ * which it reads from the deployment not serving them.
+ */
+export const SELLER_MANDATES_OFF =
+  "Avow holds no seller's mandates on this deployment, so it holds this agent to no seller's limit. The agent's signing key is its only limit, and it sells as it did before."
 
-/** What a selling agent is told when no seller's mandate is in force for its signing key. */
-export const NO_SELLER_MANDATE = `No seller's mandate is in force for this agent's signing key, so its key is its only limit and it sells as it did before. ${SELLER_LIMITS_UNENFORCED}`
+/** How an agent asks for a seller's mandate, which only its business's administrator signs. */
+export const ASK_FOR_SELLER_MANDATE =
+  "Ask for one with the request_seller_mandate tool, npx avow-sandbox ask-to-sell or the SDK's askToSell, with the limits your person sets. Only the administrator's passkey signs one."
+
+/**
+ * Why an agent sells nothing where Avow holds seller's mandates and none for its signing key, as
+ * the start of a sentence a refusal ends with its reason code.
+ */
+export const SELLER_MANDATE_MISSING_WORDS =
+  "Avow holds no seller's mandate for this agent's signing key, so the agent can't sell a service or a job until its business's administrator signs one"
+
+/** What a selling agent is told where Avow holds seller's mandates and none for its signing key. */
+export const SELLER_MANDATE_MISSING = `${SELLER_MANDATE_MISSING_WORDS}. ${ASK_FOR_SELLER_MANDATE}`
+
+/**
+ * Who else holds a seller to a mandate Avow serves. An agent reads a mandate only from a
+ * deployment that holds seller's mandates, so these words are never said where Avow holds none.
+ */
+export const SELLER_MANDATE_HELD_BY =
+  "Avow checks each service or job sale against it too, when the agent quotes and before it approves the buyer's reserve. No lock or keychain holds a seller to it."
 
 /** What a selling agent is told when it acts under a seller's mandate. */
 export const sellerMandateNotice = (hash: Hex) =>
-  `This agent checked the sale against its seller's mandate ${hash}, which its own SDK holds it to. ${SELLER_LIMITS_UNENFORCED}`
+  `This agent checked the sale against its seller's mandate ${hash}, which its own SDK holds it to. ${SELLER_MANDATE_HELD_BY}`
 
 /**
- * Where a selling agent stands. With no mandate in force it sells as it did before, and says so.
- * With one, it acts under its newest mandate, read as one chain the business account signed.
+ * Where a selling agent stands, by what Avow answered when the agent read its mandates.
+ *
+ * - `off`: the deployment holds no seller's mandates, so the agent sells as it did before, with
+ *   its signing key as its only limit.
+ * - `missing`: Avow holds seller's mandates and none for this key, so the agent sells nothing
+ *   until an administrator signs one.
+ * - `in_force`: the agent acts under its newest mandate, read as one chain the business account
+ *   signed.
  */
 export type SellerStanding =
-  | { inForce: false; notice: string }
-  | { inForce: true; chain: SellerMandateChain; notice: string }
+  | { state: 'off'; notice: string }
+  | { state: 'missing'; notice: string }
+  | { state: 'in_force'; chain: SellerMandateChain; notice: string }
 
-/** What a refusal is about: an offer or a sale the mandate doesn't allow, or mandates that don't read. */
-export type RefusalOf = 'offer' | 'sale' | 'chain'
+/** A standing with a mandate in force. */
+export type MandateInForce = Extract<SellerStanding, { state: 'in_force' }>
+
+/**
+ * What a refusal is about: an offer or a sale the mandate doesn't allow, mandates that don't read,
+ * or no mandate where Avow holds them.
+ */
+export type RefusalOf = 'offer' | 'sale' | 'chain' | 'missing'
 
 const REFUSED: Record<RefusalOf, string> = {
   offer: "The seller's mandate doesn't allow this offer",
   sale: "The seller's mandate doesn't allow this sale",
   chain: "This agent couldn't read its seller's mandates, so it doesn't sell",
+  missing: SELLER_MANDATE_MISSING_WORDS,
 }
 
-/** A refusal by the agent's own seller's mandate, with the spec's reason for it. */
+/**
+ * A refusal by the agent's own reading of its seller's mandates, with the spec's reason for it.
+ * One for a missing mandate says how to ask for one.
+ */
 export class SellerMandateRefusal extends Error {
   readonly reason: ReasonCode
   readonly of: RefusalOf
   constructor(reason: ReasonCode, of: RefusalOf) {
-    super(`${REFUSED[of]} (${reason}). ${SELLER_LIMITS_UNENFORCED}`)
+    super(`${REFUSED[of]} (${reason}).${of === 'missing' ? ` ${ASK_FOR_SELLER_MANDATE}` : ''}`)
     this.name = 'SellerMandateRefusal'
     this.reason = reason
     this.of = of
@@ -67,9 +109,30 @@ export class SellerMandateRefusal extends Error {
 }
 
 /**
+ * The mandate an offer or a sale is held to, or null where the deployment holds no seller's
+ * mandates and the agent's signing key is its only limit. Where Avow holds seller's mandates and
+ * none for the key it throws a refusal, since Avow refuses every such sale, so the agent stops
+ * before it books, signs or sends anything for one.
+ */
+export function mandateToHold(standing: SellerStanding): MandateInForce | null {
+  if (standing.state === 'in_force') return standing
+  if (standing.state === 'off') return null
+  throw new SellerMandateRefusal('seller_mandate.missing', 'missing')
+}
+
+/**
+ * The hash of the mandate a quote's agreement names: the one in force, or null where the
+ * deployment holds no seller's mandates. It throws as `mandateToHold` does, so no agreement is
+ * signed for an agent that can't sell.
+ */
+export const namedMandateOf = (standing: SellerStanding): Hex | null =>
+  mandateToHold(standing)?.chain.current.hash ?? null
+
+/**
  * Throws a refusal when the mandate in force doesn't let the agent list this offer version, a
- * service's or a job's. A job priced where the mandate asks a person to decide is refused, since
- * nothing lets a person approve a job's sale yet.
+ * service's or a job's, or when Avow holds seller's mandates and none for the key. A job priced
+ * where the mandate asks a person to decide is refused, since nothing lets a person approve a
+ * job's sale yet.
  */
 export function holdOffer(
   standing: SellerStanding,
@@ -77,9 +140,10 @@ export function holdOffer(
   signingKey: Address,
   now: bigint,
 ): void {
-  if (!standing.inForce) return
+  const held = mandateToHold(standing)
+  if (!held) return
   const reason = sellerOfferProblem({
-    mandate: standing.chain.current.signed.message,
+    mandate: held.chain.current.signed.message,
     version,
     signingKey,
     revoked: false,
@@ -114,7 +178,7 @@ export interface CountedSale {
  * The agent reads only its own folder, so a sale another agent made with the same key isn't here.
  */
 export function ledgerFor(
-  standing: Extract<SellerStanding, { inForce: true }>,
+  standing: MandateInForce,
   category: SellerCategory,
   item: string,
   sales: readonly CountedSale[],
@@ -136,24 +200,29 @@ export function ledgerFor(
 }
 
 /** Why an order isn't accepted when its agreement names another mandate than the one in force. */
-export const NAMED_MANDATE_CHANGED = `The order's agreement names another seller's mandate than the one in force now, or one that has ended, so the sale wasn't held to the mandate in force. This agent doesn't accept it, and the order lapses. ${SELLER_LIMITS_UNENFORCED}`
+export const NAMED_MANDATE_CHANGED =
+  "The order's agreement names another seller's mandate than the one in force now, or one that has ended, so the sale wasn't held to the mandate in force. This agent doesn't accept it, and the order lapses."
 
 /**
  * Throws when the seller's mandate in force isn't the one a quote's agreement names, by its hash,
  * so an order is never accepted on an agreement that names a mandate the sale wasn't held to. An
- * agreement that names none matches only while none is in force.
+ * agreement that names none matches only where the deployment holds no seller's mandates. Where
+ * Avow holds them and none for the key, it throws the refusal for a missing mandate.
  */
 export function holdToNamedMandate(standing: SellerStanding, named: Hex | undefined): void {
-  const current = standing.inForce ? standing.chain.current.hash.toLowerCase() : undefined
+  const current =
+    standing.state === 'in_force' ? standing.chain.current.hash.toLowerCase() : undefined
   if (named?.toLowerCase() !== current) throw new Error(NAMED_MANDATE_CHANGED)
+  mandateToHold(standing)
 }
 
 /**
- * Throws a refusal when the mandate in force doesn't let the agent agree to these terms. Avow's
- * records of the buyer aren't open to a selling agent yet, so the buyer's country is unknown and it
- * counts as not having passed a business check, which a mandate that excludes any country or
- * requires a check refuses. Avow takes no request to approve one sale yet, so a sale a person
- * would have to approve is refused too.
+ * Throws a refusal when the mandate in force doesn't let the agent agree to these terms, or when
+ * Avow holds seller's mandates and none for the key. Avow's records of the buyer aren't open to a
+ * selling agent yet, so the buyer's country is unknown and it counts as not having passed a
+ * business check, which a mandate that excludes any country or requires a check refuses. Avow
+ * takes no request to approve one sale yet, so a sale a person would have to approve is refused
+ * too.
  */
 export function holdSale(
   standing: SellerStanding,
@@ -173,14 +242,15 @@ export function holdSale(
   },
   now: bigint,
 ): void {
-  if (!standing.inForce) return
+  const held = mandateToHold(standing)
+  if (!held) return
   const buyer: SaleCounterparty = {
     businessId: sale.buyer,
     country: null,
     passedBusinessCheck: false,
   }
   const input = {
-    mandate: standing.chain.current.signed.message,
+    mandate: held.chain.current.signed.message,
     buyer,
     ledger: sale.ledger,
     approvedSale: null,

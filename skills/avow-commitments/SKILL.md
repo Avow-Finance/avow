@@ -68,7 +68,7 @@ Services come next. For a service, carry over the quantity they said, the latest
 When Avow, the lock or the keychain refuses, tell your person the reason code and what the answer says would change it. Never work around a limit, split a booking to fit under one, or retry until something passes. A limit changes only when your person approves a new one.
 
 - `request_change` asks your business for a change when a booking needs it: a higher limit, a supplier named on the lock and in your mandate, or the lock opened to suppliers the testnet registry lists up to a cap. It answers with a link for your person, where the administrator approves or declines with their passkey. Ask once, for what the booking needs, and send the link.
-- `request_seller_mandate` asks your business for a seller's mandate, the limits on what your agent may sell. Ask your person for every limit and never choose them yourself. It answers with a link for your person, or says Avow doesn't take these requests yet, and then nothing was asked.
+- `request_seller_mandate` asks your business for a seller's mandate, the limits on what your agent may sell. Ask your person for every limit and never choose them yourself. It answers with a link for your person, or says the deployment takes no such request, and then nothing was asked. Where Avow holds seller's mandates and none for your signing key, you can't sell a service or a job until your administrator signs one, and every selling tool says so.
 - `request_status` says where that request stands. Keep within your current limits until it says the request is active, since approved isn't usable until the change lands.
 
 ## Selling and buying a service
