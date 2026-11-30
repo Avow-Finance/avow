@@ -89,8 +89,15 @@ const UNLISTED: readonly Key[] = [
   'no_show_percent',
 ]
 
-const WHO_DECIDES =
-  "Type person and your administrator approves every sale, so the sale that's waiting needs a second approval after the mandate is signed, and nothing asks for that approval yet. Type agent and it sells by itself inside these limits, so the sale that's waiting goes ahead once the mandate is signed"
+const AGENT_DECIDES =
+  "Type agent and it sells by itself inside these limits, so the sale that's waiting goes ahead once the mandate is signed"
+const NO_PERSON_FOR_A_JOB =
+  "No person can approve a job's sale yet, so a mandate where a person decides would sell no job, and person is refused"
+/** The choice of who decides each sale, with what each answer means for the sale that waits. */
+const whoDecides = (selling: Selling) =>
+  selling.category === JOB_CATEGORY
+    ? `${AGENT_DECIDES}. ${NO_PERSON_FOR_A_JOB}`
+    : `Type person and your administrator approves every sale, so the sale that's waiting needs a second approval after the mandate is signed, and nothing asks for that approval yet. ${AGENT_DECIDES}`
 
 /** What each question asks, in order, with what it says of the offer the folder publishes. */
 function questions(selling: Selling): { key: Key; ask: string; optional?: true }[] {
@@ -132,7 +139,7 @@ function questions(selling: Selling): { key: Key; ask: string; optional?: true }
     { key: 'horizon_hours', ask: 'How far ahead it may promise delivery, in hours from a sale' },
     { key: 'ends', ask: 'The last day the mandate runs, as YYYY-MM-DD' },
     { key: 'buyers', ask: 'Who it may sell to. Type any, or business ids separated by commas' },
-    { key: 'decides', ask: `Who decides each sale. ${WHO_DECIDES}` },
+    { key: 'decides', ask: `Who decides each sale. ${whoDecides(selling)}` },
     {
       key: 'may_bargain',
       optional: true,
@@ -226,10 +233,15 @@ const READ = {
     }
     return { value: who.length === 1 && who[0] === 'any' ? [] : who }
   },
-  decides: (v: unknown): Read<ApprovalRule> =>
-    v === 'person' || v === 'agent'
-      ? { value: { kind: v === 'person' ? 'always' : 'never' } }
-      : { error: `Who decides each sale is person or agent. ${WHO_DECIDES}.` },
+  decides: (v: unknown, selling: Selling): Read<ApprovalRule> => {
+    if (v === 'agent') return { value: { kind: 'never' } }
+    if (selling.category === JOB_CATEGORY) {
+      return { error: `${NO_PERSON_FOR_A_JOB}. ${AGENT_DECIDES}.` }
+    }
+    return v === 'person'
+      ? { value: { kind: 'always' } }
+      : { error: `Who decides each sale is person or agent. ${whoDecides(selling)}.` }
+  },
   may_bargain: (v: unknown): Read<OpenTerm[]> => {
     const terms = listOf(v)
     const none = terms?.length === 1 && terms[0] === 'none'
@@ -406,18 +418,41 @@ const ENDED: Record<Exclude<ApprovalRequest['status']['state'], 'waiting' | 'act
   failed: "The seller's mandate didn't land, so this agent sells nothing.",
 }
 
-/** Where an ask for a seller's mandate stands, in lines a person or a model can act on. */
-export function askLines(asked: AskedChange, how: string): string[] {
+/**
+ * Where an ask for a seller's mandate stands, in lines a person or a model can act on. `inForce`
+ * is whether Avow serves the agent a mandate now, which is the only thing that says one is in
+ * force. A request that reads as signed while Avow serves none is said as it is, so nobody is
+ * told the agent can sell when it can't.
+ */
+export function askLines(asked: AskedChange, how: string, inForce: boolean): string[] {
   const { request } = asked
   const s = request.status.state
   const head = `Request ${request.id} asks your business's administrator for a seller's mandate.`
+  const again = `To ask again with other limits, ${how}. Avow takes no new ask for a day after a decline.`
   if (s === 'waiting') return [head, ...waitingLines(asked)]
-  if (s === 'active') return [head, "It is signed, and the seller's mandate is in force."]
-  if (!hasSettled(request)) return [head, ENDED[s]]
+  if (s === 'active') {
+    return inForce
+      ? [head, "It is signed, and the seller's mandate is in force."]
+      : [
+          head,
+          "It reads as signed, and Avow holds no seller's mandate for this agent's signing key now, so this agent sells nothing.",
+          again,
+        ]
+  }
+  return hasSettled(request) ? [head, ENDED[s], again] : [head, ENDED[s]]
+}
+
+/**
+ * What a person is told when they ask while an ask already waits: that nothing more was asked,
+ * what the waiting ask carries, since that is what a signature would grant, and how to change it.
+ */
+export function waitingAskLines(asked: AskedChange, terms: SellerMandateTerms): string[] {
   return [
-    head,
-    ENDED[s],
-    `To ask again with other limits, ${how}. Avow takes no new ask for a day after a decline.`,
+    `An ask for a seller's mandate already waits on your business's administrator, request ${asked.request.id}, so nothing more was asked and no answer given now was sent.`,
+    'The ask that waits carries these limits.',
+    ...sellerMandateWords(terms).map((row) => `  ${row.label}: ${row.value}`),
+    ...waitingLines(asked),
+    'To change what it asks for, your administrator declines it, or it lapses, and then you ask again.',
   ]
 }
 
@@ -446,7 +481,10 @@ export interface GuidedDeps {
   byName: boolean
 }
 
-/** How guided setup ended. Only `ready` and `open` leave the agent able to sell, now or later. */
+/**
+ * How guided setup ended. Only `ready` and `open` leave the agent able to sell, now or later, and
+ * `ready` is said only of what Avow answers, never of an ask the folder kept.
+ */
 export type GuidedEnd =
   /** A mandate is in force, or the deployment holds none, so there was nothing to set up. */
   | { at: 'ready' }
@@ -471,15 +509,20 @@ export async function guidedSetup(deps: GuidedDeps): Promise<GuidedEnd> {
   if ((await services.sellerStanding()).state !== 'missing') return { at: 'ready' }
   const kept = await services.keptSellAsk()
   if (kept?.asked) {
-    const { request } = kept.asked
-    const live = !hasSettled(request)
-    if (live || isUsable(request) || !deps.byName) {
-      for (const line of askLines(kept.asked, how)) log(line)
-      return isUsable(request)
-        ? { at: 'ready' }
-        : live
-          ? { at: 'open', asked: kept.asked }
-          : { at: 'ended', asked: kept.asked }
+    // An ask that waits is said to, with what it carries, and nothing more is asked. One that
+    // ended is asked again only when a person runs this by name. A request that reads as signed
+    // counts as ended here, since Avow serves this agent no mandate.
+    if (!hasSettled(kept.asked.request)) {
+      const lines =
+        kept.asked.request.status.state === 'waiting'
+          ? waitingAskLines(kept.asked, kept.terms)
+          : askLines(kept.asked, how, false)
+      for (const line of lines) log(line)
+      return { at: 'open', asked: kept.asked }
+    }
+    if (!deps.byName) {
+      for (const line of askLines(kept.asked, how, false)) log(line)
+      return { at: 'ended', asked: kept.asked }
     }
   }
   let terms: SellerMandateTerms
@@ -535,11 +578,11 @@ export async function guidedSetup(deps: GuidedDeps): Promise<GuidedEnd> {
   try {
     const outcome = await services.askToSell(terms, deps.orders)
     if (!outcome.ok) return refuse(deps, outcome.notice)
-    for (const line of askLines(outcome.asked, how)) log(line)
+    for (const line of askLines(outcome.asked, how, false)) log(line)
     return { at: 'open', asked: outcome.asked }
   } catch (error) {
     if (error instanceof SellAskWaiting) {
-      for (const line of askLines(error.asked, how)) log(line)
+      for (const line of waitingAskLines(error.asked, error.terms)) log(line)
       return { at: 'open', asked: error.asked }
     }
     // Avow refused the ask, as after ten in a day or within a day of a decline. Nothing asks again.
@@ -577,8 +620,11 @@ export async function guidedUntilSigned(
   const settled = await deps.services.awaitSellRequest(end.asked.request.id, {
     ...(deps.signal ? { signal: deps.signal } : {}),
   })
-  for (const line of askLines(settled, `run ${GUIDED_COMMAND}`)) deps.log(line)
-  return isUsable(settled.request)
+  // A request that reads as signed is in force only once Avow serves the mandate.
+  const inForce =
+    isUsable(settled.request) && (await deps.services.sellerStanding()).state === 'in_force'
+  for (const line of askLines(settled, `run ${GUIDED_COMMAND}`, inForce)) deps.log(line)
+  return inForce
 }
 
 /**

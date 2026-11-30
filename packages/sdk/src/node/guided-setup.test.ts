@@ -52,6 +52,27 @@ const whole: GuidedInput = {
   decides: 'agent',
 }
 
+/** The terms an ask the folder kept carries: this item alone, from $40, sold by the agent. */
+const KEPT = (() => {
+  const made = sellerTermsFor({
+    selling,
+    signingKey: KEY,
+    business: { businessId: SELLER, account: `0x${'ac'.repeat(20)}` as Hex },
+    answers: {
+      item: 'Transcript',
+      minUnitPrice: dollars(40),
+      maxOutstanding: dollars(2000),
+      maxDeliveryHorizon: 48n * HOUR,
+      expiry: 1_893_455_999n,
+      buyers: [],
+      approvalRule: { kind: 'never' },
+    },
+    now: NOW,
+  })
+  if (!made.ok) throw new Error('the answers build terms')
+  return made.terms
+})()
+
 const request = (state: ApprovalRequest['status']['state']) =>
   ({
     request: {
@@ -82,9 +103,7 @@ function folder(o: {
     services: {
       sellerStanding: async () => ({ state: o.state ?? 'missing', notice: '' }),
       keptSellAsk: async () =>
-        o.kept
-          ? { terms: o.kept.terms ?? ({} as SellerMandateTerms), asked: o.kept.asked, orders: [] }
-          : null,
+        o.kept ? { terms: o.kept.terms ?? KEPT, asked: o.kept.asked, orders: [] } : null,
       published: async () => published,
       termsToSell: async (answers: SellerTermsAnswers, category) => {
         const sold = sellingOf(published, category)
@@ -214,10 +233,71 @@ describe('guided setup', () => {
     expect(await guidedSetup(open.deps)).toMatchObject({ at: 'open' })
     expect(open.asks).toEqual([])
     expect(open.asked).toEqual([])
+    expect(open.said.join('\n')).toMatch(/already waits.+so nothing more was asked/)
     const declined = folder({ kept: { asked: request('declined') }, typed: [] })
     expect(await guidedSetup(declined.deps)).toMatchObject({ at: 'ended' })
     expect(declined.asks).toEqual([])
     expect(declined.said.join('\n')).toMatch(/declined it, so this agent sells nothing/)
+  })
+
+  it('says the answers given now were not asked while an ask waits, and shows what the waiting one carries', async () => {
+    // Run by name with another lowest price, $45, while the ask for $40 still waits.
+    const input = { ...whole, lowest_price: '45' }
+    const { deps, asks, said } = folder({
+      kept: { asked: request('waiting') },
+      input,
+      byName: true,
+    })
+    expect(await guidedSetup(deps)).toMatchObject({ at: 'open' })
+    expect(asks).toEqual([])
+    const text = said.join('\n')
+    expect(text).toMatch(/nothing more was asked and no answer given now was sent/)
+    expect(text).toMatch(/The service "Transcript": From \$40 a unit/)
+    expect(text).not.toMatch(/\$45/)
+    expect(text).toMatch(/your administrator declines it, or it lapses, and then you ask again/)
+    expect(text).toMatch(/Send your person this link/)
+  })
+
+  it('never says a mandate is in force from an ask the folder kept, while Avow holds none', async () => {
+    // The kept ask reads as signed, and Avow still answers that it holds no mandate for the key.
+    const kept = { asked: request('active') }
+    const found = folder({ kept, typed: [] })
+    expect(await guidedSetup(found.deps)).toMatchObject({ at: 'ended' })
+    const text = found.said.join('\n')
+    expect(text).toMatch(/reads as signed, and Avow holds no seller's mandate.+sells nothing/)
+    expect(text).not.toMatch(/is in force/)
+    expect(found.asks).toEqual([])
+    // A person who runs guided setup by name asks again.
+    const typed = ['item', '40', '2000', '48', '2029-12-31', 'any', 'agent', '']
+    const named = folder({ kept, typed, byName: true })
+    expect(await guidedSetup(named.deps)).toMatchObject({ at: 'open' })
+    expect(named.asks).toHaveLength(1)
+  })
+
+  it('refuses a person deciding a job’s sale, in the question and in the answer', async () => {
+    const job = { category: JOB_CATEGORY, offer: null, currency: 'USD' } as const
+    const unlisted = {
+      ...whole,
+      sells: 'every',
+      per_day: '3',
+      most_per_order: '150',
+      late_cancellation_percent: '10',
+      no_show_percent: '25',
+    }
+    const refused = readGuidedInput({ ...unlisted, decides: 'person' }, job, NOW)
+    expect('error' in refused ? refused.error : '').toMatch(
+      /No person can approve a job's sale yet.+person is refused.+Type agent/,
+    )
+    expect(readGuidedInput(unlisted, job, NOW)).toMatchObject({ ok: true })
+    // The question says so before anyone answers it, and typing person is refused with why.
+    const typed = ['every', '100', '3', '150', '10', '25', '2000', '48', '2029-12-31', 'any']
+    const run = folder({ published: [], typed: [...typed, 'person', 'agent', ''] })
+    expect(await guidedSetup(run.deps)).toMatchObject({ at: 'open' })
+    expect(run.asked.find((q) => q.startsWith('Who decides each sale'))).toMatch(
+      /No person can approve a job's sale yet/,
+    )
+    expect(run.said.join('\n')).toMatch(/person is refused/)
+    expect(run.asks[0]?.approvalRule).toEqual({ kind: 'never' })
   })
 
   it('asks again after an ask ended only when a person runs it by name', async () => {
@@ -256,25 +336,35 @@ describe('guided setup', () => {
   })
 
   it('waits for the decision where a command sells one thing, and carries on only once it is signed', async () => {
-    for (const [state, ready] of [
-      ['active', true],
-      ['declined', false],
+    // The request reading as signed isn't enough: Avow has to serve the mandate too.
+    for (const [state, served, ready, says] of [
+      ['active', true, true, /is in force/],
+      ['active', false, false, /reads as signed, and Avow holds no seller's mandate/],
+      ['declined', false, false, /declined it/],
     ] as const) {
       const { deps, said } = folder({ input: whole })
       const waited: string[] = []
+      let decided = false
       const signed = await guidedUntilSigned({
         ...deps,
         services: {
           ...deps.services,
+          sellerStanding: async () =>
+            decided && served
+              ? ({ state: 'in_force', notice: '' } as never)
+              : { state: 'missing', notice: '' },
           awaitSellRequest: async (id) => {
             waited.push(id)
+            decided = true
             return request(state)
           },
         },
       })
-      expect(signed, state).toBe(ready)
+      expect(signed, `${state} ${served}`).toBe(ready)
       expect(waited).toEqual(['ab'.repeat(16)])
       expect(said.join('\n')).toMatch(/Waiting for the decision/)
+      expect(said.join('\n')).toMatch(says)
+      if (!ready) expect(said.join('\n')).not.toMatch(/is in force/)
     }
   })
 })

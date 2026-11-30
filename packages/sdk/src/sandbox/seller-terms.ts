@@ -84,7 +84,10 @@ export type SellerTermsProblem =
   | { problem: 'outstanding_too_low'; atLeast: bigint }
   /** The terms aren't well formed, such as an end date out of range or buyers that aren't ids. */
   | { problem: 'terms_invalid' }
-  /** The terms would refuse the offer the folder publishes, with the spec's reason. */
+  /**
+   * The terms would refuse the offer the folder publishes, or every job where one is sold from no
+   * offer, with the spec's reason.
+   */
   | { problem: 'offer_refused'; reason: ReasonCode }
 
 /** What an offer fixes, as the tightest limits that still allow every order it invites. */
@@ -159,6 +162,16 @@ export function sellerTermsFor(o: {
       ? { ...answers.unlisted, maxUnitsPerOrder: 1, maxFreeCancelWindow: 0n }
       : null
   if (!fixed) return { ok: false, problem: 'unlisted_unanswered' }
+  // No person can approve a job's sale yet. The spec refuses a job offer priced where a person
+  // would decide, and a job sold from no offer has no price to read, so any rule that hands a
+  // sale to a person is refused the same way, as a mandate that could sell no job.
+  if (!selling.offer && answers.approvalRule.kind !== 'never') {
+    return {
+      ok: false,
+      problem: 'offer_refused',
+      reason: 'seller_mandate.job_approval_unavailable',
+    }
+  }
   if (answers.maxOutstanding < fixed.maxOrderValue) {
     return { ok: false, problem: 'outstanding_too_low', atLeast: fixed.maxOrderValue }
   }

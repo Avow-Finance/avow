@@ -321,6 +321,7 @@ type Services = Pick<
   | 'sellerStanding'
   | 'decline'
   | 'keptSellAsk'
+  | 'takeWaitedOrders'
   | 'termsToSell'
   | 'askToSell'
   | 'awaitSellRequest'
@@ -471,6 +472,25 @@ export async function runListener(deps: ListenDeps): Promise<ListenStop> {
         )
       }
     }
+    /**
+     * Says, once, what became of each order that waited when the ask was made: it still waits and
+     * is held to the signed limits now, or it lapsed meanwhile and nothing was booked for it. The
+     * folder kept those orders with the ask, so a listener that wasn't running when the mandate
+     * was signed still says it when it starts.
+     */
+    const reportWaited = async () => {
+      const waited = await services.takeWaitedOrders()
+      if (waited.length === 0) return
+      const waits = await toQuote()
+      const still = new Set([...waits.jobs, ...waits.orders].map((o) => o.orderId))
+      for (const id of waited) {
+        out.log(
+          still.has(id)
+            ? `${id}: waited for the mandate, and is held to the signed limits now.`
+            : `${id}: lapsed or was withdrawn while the ask waited, so nothing was booked for it.`,
+        )
+      }
+    }
     // Said once up front, and read again before every quote and acceptance. An agent Avow holds
     // no seller's mandate for is led into guided setup, which asks for one or finds the ask.
     let open: AskedChange | null = null
@@ -490,7 +510,9 @@ export async function runListener(deps: ListenDeps): Promise<ListenStop> {
         byName: false,
       }).finally(() => deps.asked?.())
       if (guided.at === 'open') open = guided.asked
-      else if (guided.at !== 'ready') {
+      else if (guided.at === 'ready') {
+        if (standing.state === 'in_force') await reportWaited()
+      } else {
         await declineWaiting()
         return say(
           {
@@ -554,20 +576,15 @@ export async function runListener(deps: ListenDeps): Promise<ListenStop> {
     const awaitMandate = async (asked: AskedChange) => {
       const settled = await services.awaitSellRequest(asked.request.id, { signal: running.signal })
       if (running.signal.aborted) return
-      for (const line of askLines(settled, `run ${GUIDED_COMMAND}`)) out.log(line)
-      if (!isUsable(settled.request)) {
+      // A request that reads as signed is in force only once Avow serves the mandate.
+      const inForce =
+        isUsable(settled.request) && (await services.sellerStanding()).state === 'in_force'
+      for (const line of askLines(settled, `run ${GUIDED_COMMAND}`, inForce)) out.log(line)
+      if (!inForce) {
         await declineWaiting()
         throw new NoMandate()
       }
-      const waits = await toQuote()
-      const still = new Set([...waits.jobs, ...waits.orders].map((o) => o.orderId))
-      for (const id of (await services.keptSellAsk())?.orders ?? []) {
-        out.log(
-          still.has(id)
-            ? `${id}: waited for the mandate, and is held to the signed limits now.`
-            : `${id}: lapsed or was withdrawn while the ask waited, so nothing was booked for it.`,
-        )
-      }
+      await reportWaited()
     }
     const loops = [
       mailbox.listen(told),

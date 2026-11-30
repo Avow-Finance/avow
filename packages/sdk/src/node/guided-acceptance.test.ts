@@ -33,6 +33,8 @@ vi.mock('../moderato.js', async (original) => ({
 const { sandboxServices } = await import('../sandbox/services.js')
 const { sandboxMailbox } = await import('../sandbox/mailbox.js')
 const { runListener } = await import('./listen.js')
+const { guidedSetup } = await import('./guided-setup.js')
+const { write } = await import('../sandbox/store.js')
 
 /**
  * The acceptance test for guided setup. A connected agent that has never sold anything skips
@@ -91,6 +93,8 @@ async function attempt(o: { routeAbsent?: boolean; answers?: Partial<typeof ANSW
   let request: { ask: Record<string, unknown>; status: Record<string, unknown> } | null = null
   let order: Record<string, unknown> | null = null
   const posted: { path: string; body: Record<string, unknown> }[] = []
+  /** The reason Avow refuses every new ask with, or null while it takes them. */
+  let refused: string | null = null
   const held = () => ({ id: ID, businessId: SELLER, agentKey: `0x${'11'.repeat(20)}` })
   const asRequest = () => ({
     ...held(),
@@ -124,6 +128,9 @@ async function attempt(o: { routeAbsent?: boolean; answers?: Partial<typeof ANSW
       return json(JSON.parse(JSON.stringify(toWire({ current, earlier: [], revocation: null }))))
     }
     if (path === SANDBOX_PATHS.approvalRequests) {
+      if (refused) {
+        return json({ error: { reason: refused, message: 'Avow took no ask' } }, 409)
+      }
       request = { ask: body, status: { state: 'waiting' } }
       return json(asRequest())
     }
@@ -162,10 +169,15 @@ async function attempt(o: { routeAbsent?: boolean; answers?: Partial<typeof ANSW
     status: 'requested',
   }) as Record<string, unknown>
 
-  /** The administrator signs a mandate with exactly the terms the agent asked for. */
-  const approve = () => {
+  /**
+   * The administrator signs a mandate with exactly the terms the agent asked for. With `served`
+   * false the request reads as signed while Avow serves the agent no mandate.
+   */
+  const approve = (served = true) => {
     if (!request) throw new Error('nothing was asked')
     const terms = sellerMandateTermsJson.parse(request.ask.terms)
+    request.status = { state: 'active', at: '1800000100', transaction: null }
+    if (!served) return null
     mandate = {
       ...terms,
       mandateId: id('seller-mandate-1'),
@@ -174,8 +186,25 @@ async function attempt(o: { routeAbsent?: boolean; answers?: Partial<typeof ANSW
       nonce: 0n,
       replaces: null,
     }
-    request.status = { state: 'active', at: '1800000100', transaction: null }
     return sellerMandateHash(mandate, domain)
+  }
+  /** Avow refuses every new ask from here on, as within a day of a decline. */
+  const refuseAsks = (reason: string) => {
+    refused = reason
+  }
+  /** A developer runs guided setup by name, with every answer given as a flag. */
+  const byName = async () => {
+    const said: string[] = []
+    const end = await guidedSetup({
+      services: await sandboxServices({ store, fetch }),
+      category: SERVICE_CATEGORY,
+      input: { ...ANSWERS, may_bargain: undefined },
+      ask: null,
+      log: (line) => said.push(line),
+      now: () => BigInt(Math.floor(Date.now() / 1000)),
+      byName: true,
+    })
+    return { end, said }
   }
   const decline = () => {
     if (request) request.status = { state: 'declined', at: '1800000100' }
@@ -224,7 +253,19 @@ async function attempt(o: { routeAbsent?: boolean; answers?: Partial<typeof ANSW
 
   const sent = (end: string) => posted.filter((p) => p.path.endsWith(end))
   const asks = () => posted.filter((p) => p.path === SANDBOX_PATHS.approvalRequests)
-  return { listen, approve, decline, lapse, sent, asks, orderId: 'cd'.repeat(16) }
+  return {
+    listen,
+    approve,
+    decline,
+    lapse,
+    refuseAsks,
+    byName,
+    sent,
+    asks,
+    store,
+    signingKey: services.signingKey,
+    orderId: 'cd'.repeat(16),
+  }
 }
 
 describe('a first sale by an agent that skipped seller setup', () => {
@@ -328,6 +369,97 @@ describe('a first sale by an agent that skipped seller setup', () => {
     run.stop()
     await run.ended
     expect(sent('/quote')).toEqual([])
+  })
+
+  it('says once, when it starts, that an order lapsed while no listener ran', async () => {
+    const { listen, approve, lapse, sent, orderId } = await attempt()
+    const first = listen()
+    await until(() => first.said.some((l) => l.includes('Send your person this link')))
+    first.stop()
+    await first.ended
+    // The order lapses and the administrator signs while nothing is listening.
+    lapse()
+    approve()
+    const lapsed = `${orderId}: lapsed or was withdrawn while the ask waited, so nothing was booked for it.`
+    const later = listen()
+    await until(() => later.said.includes(lapsed))
+    later.stop()
+    await later.ended
+    expect(later.asked).toEqual([])
+    expect(sent('/quote')).toEqual([])
+    // It's said one time, and a listener started after that says nothing of it.
+    const again = listen()
+    await new Promise((r) => setTimeout(r, 80))
+    again.stop()
+    await again.ended
+    expect(again.said).not.toContain(lapsed)
+  })
+
+  it('never says in force while Avow serves no mandate, though the request reads as signed', async () => {
+    const { listen, approve, sent } = await attempt()
+    const run = listen()
+    await until(() => run.said.some((l) => l.includes('Send your person this link')))
+    approve(false)
+    expect((await run.ended).code).toBe('listen.no_mandate')
+    const said = run.said.join('\n')
+    expect(said).toMatch(/reads as signed, and Avow holds no seller's mandate.+sells nothing/)
+    expect(said).not.toMatch(/is in force/)
+    // The order isn't left to fail on every read: its buyer hears why now.
+    expect(sent('/quote')).toEqual([])
+    expect(sent('/decline')[0]?.body).toMatchObject({ reason: 'supplier.not_authorized' })
+    // A listener started again says the same, asks nothing and never says in force.
+    const again = listen()
+    expect((await again.ended).code).toBe('listen.no_mandate')
+    expect(again.asked).toEqual([])
+    expect(again.said.join('\n')).not.toMatch(/is in force/)
+  })
+
+  it('sets aside an ask kept for another signing key, and asks for the key it sells with now', async () => {
+    const { listen, asks, store, signingKey } = await attempt()
+    // What an earlier agent in this folder asked, before it connected to sell again with a new
+    // signing key. Avow would say that request was signed.
+    const first = listen()
+    await until(() => asks().length === 1)
+    first.stop()
+    await first.ended
+    const kept = JSON.parse((await store.read('seller-ask')) ?? '{}')
+    const other = `0x${'5e'.repeat(20)}`
+    expect(signingKey?.toLowerCase()).not.toBe(other)
+    await write(store, 'seller-ask', {
+      ...kept,
+      terms: { ...kept.terms, signingKey: other },
+    })
+    const run = listen()
+    await until(() => asks().length === 2)
+    run.stop()
+    await run.ended
+    // The questions are asked afresh, and nothing claims a mandate is in force.
+    expect(run.asked.length).toBeGreaterThanOrEqual(7)
+    expect(run.said.join('\n')).not.toMatch(/is in force|already waits/)
+    expect(asks()[1]?.body).toMatchObject({
+      terms: { signingKey: signingKey?.toLowerCase() },
+    })
+  })
+
+  it('asks nothing by itself after a decline, even once Avow refused a new ask within the day', async () => {
+    const { listen, decline, refuseAsks, byName, asks } = await attempt()
+    const run = listen()
+    await until(() => run.said.some((l) => l.includes('Send your person this link')))
+    decline()
+    expect((await run.ended).code).toBe('listen.no_mandate')
+    // A developer runs guided setup by name within the day, and Avow takes no ask.
+    refuseAsks('approval_request.cooling_down')
+    const named = await byName()
+    expect(named.end).toMatchObject({ at: 'refused' })
+    expect(named.said.join('\n')).toMatch(/approval_request\.cooling_down/)
+    // The folder still knows the ask that was declined, so a listener on a terminal asks no
+    // question and sends no ask.
+    const again = listen()
+    expect((await again.ended).code).toBe('listen.no_mandate')
+    expect(again.asked).toEqual([])
+    expect(again.said.join('\n')).toMatch(/administrator declined it/)
+    // Two asks went to Avow, the first and the one a person made by name. The listener sent none.
+    expect(asks()).toHaveLength(2)
   })
 
   it('books nothing for an order the signed limits do not cover, and says which limit', async () => {

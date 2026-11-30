@@ -986,6 +986,19 @@ describe("the MCP server's tools for services", () => {
         approvalRule: { kind: 'never' },
       },
     })
+    // Asking again with other answers while that ask waits sends nothing, and says so: nothing
+    // more was asked, and what the waiting ask carries is what a signature would grant.
+    const second = await seller.call('request_seller_mandate', {
+      guided: { ...guided, lowest_price: 45 },
+    })
+    expect(second.isError).toBe(false)
+    expect(second.structured).toMatchObject({ asked: false, waiting: ID })
+    expect(second.text).toMatch(/already waits.+so nothing more was asked/)
+    expect(second.text).toMatch(/The service "Transcript": From \$40 a unit/)
+    expect(second.text).not.toMatch(/\$45/)
+    expect(second.text).not.toMatch(/^Asked your business/)
+    expect(second.text).toMatch(/your administrator declines it, or it lapses/)
+    expect(asks).toHaveLength(1)
     // The order waits with the ask, and selling again asks nothing more.
     const waits = await seller.call('sell', { order: request.orderId })
     expect(waits.text).toContain(`Order ${request.orderId} waits`)
@@ -1005,6 +1018,14 @@ describe("the MCP server's tools for services", () => {
     expect(ended.structured).toMatchObject({ step: 'declined', reason: 'supplier.not_authorized' })
     expect(posted.filter((path) => path.endsWith('/decline'))).toHaveLength(1)
     expect(asks).toHaveLength(1)
+    // A kept ask that reads as signed while Avow holds no mandate for the key is never said to
+    // be in force. The order is declined, and selling again doesn't go round without end.
+    status = { state: 'active', at: '1800000100', transaction: null }
+    const unserved = await seller.call('sell', { order: request.orderId })
+    expect(unserved.text).toMatch(/reads as signed, and Avow holds no seller's mandate/)
+    expect(unserved.text).not.toMatch(/is in force|Call sell again/)
+    expect(unserved.structured).toMatchObject({ step: 'declined' })
+    expect(posted.filter((path) => path.endsWith('/decline'))).toHaveLength(2)
   })
 
   it('send one order while the first is still open, and say whether anything is seeing it through', async () => {

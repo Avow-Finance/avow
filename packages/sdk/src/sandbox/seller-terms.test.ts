@@ -197,6 +197,28 @@ describe('the terms guided setup asks a seller’s mandate for', () => {
     })
   })
 
+  it('refuses a job sold from no offer where a person would decide a sale, as it does a job offer', () => {
+    const unlisted = {
+      maxUnitsPerDay: 3,
+      maxOrderValue: dollars(150),
+      minLateCancellationBps: 1_000,
+      minNoShowBps: 2_500,
+    }
+    const job = { item: 'fine-tuning', minUnitPrice: dollars(100), unlisted }
+    // No person can approve a job's sale yet, so such a mandate could sell no job.
+    for (const approvalRule of [
+      { kind: 'always' },
+      { kind: 'above', amount: dollars(120) },
+    ] as const) {
+      expect(built({ ...job, approvalRule }, null)).toEqual({
+        ok: false,
+        problem: 'offer_refused',
+        reason: 'seller_mandate.job_approval_unavailable',
+      })
+    }
+    expect(built({ ...job, approvalRule: { kind: 'never' } }, null)).toMatchObject({ ok: true })
+  })
+
   it('refuses a job offer where a person would decide every sale, since no job is approved that way yet', () => {
     const selling = sellingOf([job], JOB_CATEGORY)
     if ('ok' in selling) throw new Error('the folder sells one thing')

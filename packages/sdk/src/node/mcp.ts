@@ -56,7 +56,7 @@ import {
   sandboxAgent,
 } from '../sandbox/agent.js'
 import { sandboxCommitmentEvents } from '../sandbox/commitment-events.js'
-import { type AskedChange, changeWords, hasSettled, isUsable } from '../sandbox/requests.js'
+import { type AskedChange, changeWords, hasSettled } from '../sandbox/requests.js'
 import { SELLER_MANDATE_HELD_BY, SellerMandateRefusal } from '../sandbox/seller-mandate.js'
 import { sellingOf } from '../sandbox/seller-terms.js'
 import {
@@ -82,6 +82,7 @@ import {
   readGuidedInput,
   soldCategory,
   termsLines,
+  waitingAskLines,
 } from './guided-setup.js'
 import { addToClient, isMcpClient, MCP_CLIENTS, mcpServersJson } from './mcp-clients.js'
 import { type Connection, mcpConnection } from './mcp-connection.js'
@@ -1771,10 +1772,19 @@ export function mcpAgent(
       terms = read.data
     }
     const outcome = await (await services()).askToSell(terms).catch((error: unknown) => {
-      // One ask is open at a time, so the one that waits is what the model hears about.
-      if (error instanceof SellAskWaiting) return { ok: true as const, asked: error.asked }
+      if (error instanceof SellAskWaiting) return error
       throw error
     })
+    // One ask is open at a time. These terms weren't sent, so the answer says nothing was asked,
+    // shows what the ask that waits carries, and says how to change it.
+    if (outcome instanceof SellAskWaiting) {
+      const facts = requestFacts(outcome.asked)
+      return {
+        text: waitingAskLines(outcome.asked, outcome.terms).join(' '),
+        structured: { ...facts, asked: false, waiting: outcome.asked.request.id },
+        isError: false,
+      }
+    }
     if (!outcome.ok) {
       return {
         text: outcome.notice,
@@ -1787,7 +1797,7 @@ export function mcpAgent(
       text: [
         `Asked your business to ${facts.change.title.toLowerCase()}, request ${outcome.asked.request.id}.`,
         ...shown,
-        ...askLines(outcome.asked, HOW_TO_ASK).slice(1),
+        ...askLines(outcome.asked, HOW_TO_ASK, false).slice(1),
       ].join(' '),
       structured: { asked: true, ...facts },
       isError: false,
@@ -1798,7 +1808,8 @@ export function mcpAgent(
    * What `sell` answers for an order while Avow holds no seller's mandate for the agent. An ask
    * that waits is said to, and the order waits with it. With no ask yet, guided setup's answers
    * are named with the exact call. An ask that ended with no mandate declines the order, so its
-   * buyer hears why now and can order elsewhere.
+   * buyer hears why now and can order elsewhere. A kept ask that reads as signed ended the same
+   * way, since Avow serves this agent no mandate, and nothing here says one is in force.
    */
   async function sellWithoutMandate(orderId: string, facts: Record<string, unknown>) {
     const mine = await services()
@@ -1816,8 +1827,8 @@ export function mcpAgent(
     })
     if (kept?.asked) {
       const { request } = kept.asked
-      const lines = askLines(kept.asked, HOW_TO_ASK)
-      if (!hasSettled(request) || isUsable(request)) {
+      const lines = askLines(kept.asked, HOW_TO_ASK, false)
+      if (!hasSettled(request)) {
         return answer(
           `${lines.join(' ')} Order ${orderId} waits. Call sell again once request_status says the request is active, and it's quoted if the signed limits cover it.`,
           { request: request.id },
