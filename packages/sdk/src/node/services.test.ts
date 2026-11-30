@@ -166,6 +166,7 @@ describe('avow-sandbox offer', () => {
       search: {
         query: 'transcript',
         budget: 200_000_000n,
+        category: null,
         quantity: 1,
         deliverBy: null,
         needingApproval: false,

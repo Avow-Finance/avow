@@ -224,6 +224,7 @@ describe("the MCP server's tools for services", () => {
         query: 'transcript',
         budget: '200000000',
         currency: 'USD',
+        category: null,
         quantity: 2,
         deliverBy: null,
         needingApproval: false,
