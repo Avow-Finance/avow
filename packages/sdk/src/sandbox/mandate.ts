@@ -1,5 +1,7 @@
 import {
+  type ApprovalRule,
   type AvowDomain,
+  COMPUTE_CATEGORY,
   type Enrollment,
   type FirstMandate,
   type Mandate,
@@ -53,6 +55,11 @@ export function sandboxMandate(m: {
   dailyLimit?: bigint
   /** Unix seconds. */
   expiry: bigint
+  /**
+   * When a booking goes to the administrator's passkey, never when left out. It hands one over
+   * only once every limit has passed, so it widens nothing.
+   */
+  approvalRule?: ApprovalRule
 }): FirstMandate {
   return {
     mandateId: toHex(crypto.getRandomValues(new Uint8Array(32))),
@@ -68,9 +75,9 @@ export function sandboxMandate(m: {
       ? {}
       : { priceCapPerCommitment: m.priceCapPerCommitment }),
     suppliers: [...m.suppliers],
-    categories: [...(m.categories ?? ['compute'])],
+    categories: [...(m.categories ?? [COMPUTE_CATEGORY])],
     paymentLimits: [{ token: m.token, amount: m.dailyLimit ?? SANDBOX_DAILY_LIMIT, period: DAY }],
-    approvalRule: { kind: 'never' },
+    approvalRule: m.approvalRule ?? { kind: 'never' },
     expiry: m.expiry,
     nonce: 1n,
   }

@@ -1,10 +1,17 @@
 import { type Hex, hashTypedData, keccak256, stringToHex, zeroHash } from 'viem'
 import { z } from 'zod'
 import { AGENT_REQUEST_LIFETIME, heldAgentLabelJson } from './agent-connect.js'
+import {
+  BOOKING_APPROVAL_LASTS,
+  bookingApprovalLapse,
+  bookingTermsJson,
+  carriesBookingApproval,
+  keptBookingApproval,
+} from './booking-approval.js'
 import { canonicalJson } from './canonical.js'
 import { type AvowDomain, domain, mandateHash } from './eip712.js'
 import { BUSINESS_ID } from './fields.js'
-import { address, bytes32, hexBytes, u64, u256 } from './json-fields.js'
+import { address, bytes32, hexBytes, objectJson, u64, u256 } from './json-fields.js'
 import {
   coversSale,
   SALE_APPROVAL_LASTS,
@@ -19,8 +26,8 @@ import {
 } from './seller-mandate.js'
 import { reasonCodeJson } from './session-fields.js'
 import type { Mandate, ReplacementMandate } from './types.js'
-import { MESSAGE_VERSIONS } from './version.js'
-import type { Parsed } from './wire.js'
+import { APPROVAL_DECISION_BOOKING_VERSION, MESSAGE_VERSIONS } from './version.js'
+import { humanApprovalJson, type Parsed } from './wire.js'
 
 /**
  * A request for a person's approval. When an agent needs authority it doesn't hold, it asks, and
@@ -38,6 +45,12 @@ import type { Parsed } from './wire.js'
  * declined, expired or stale. An agent treats the authority it asked for as usable only once its
  * request is active. A request to approve one sale is the exception. It has no change to land, so
  * the sale can be made while the request is approved, and it's active once the sale was made.
+ *
+ * A request to approve one booking is the other exception. The mandate's approval rule hands a
+ * reserve to a person only once the booking is within every limit, and the person approves it by
+ * having the root key sign a `HumanApproval` for exactly that booking, which Avow keeps on the
+ * request. That approval widens no limit, since Avow's API and the lock still refuse anything over
+ * one, and it's good for that one reserve once, before `bookingApprovalLapse`.
  */
 
 /** What a request asks a person to change. */
@@ -48,14 +61,14 @@ export const APPROVAL_KINDS = [
   'open_mode',
   'seller_mandate',
   'sale',
+  'booking',
 ] as const
 export type ApprovalKind = (typeof APPROVAL_KINDS)[number]
 
 /**
- * The kinds an agent the business already knows asks for, which a business decides its agents may
- * ask for. Each changes a buying agent's authority, or sets what a selling agent may promise. A
- * request to approve one sale changes no authority, so it isn't one of these, and the limits on
- * asking for one aren't set yet.
+ * The kinds an agent the business already knows asks for that change authority. Each changes a
+ * buying agent's authority, or sets what a selling agent may promise. A request to approve one
+ * sale or one booking changes no authority, so neither is one of these.
  */
 export const APPROVAL_CHANGE_KINDS = [
   'raise_limit',
@@ -65,7 +78,16 @@ export const APPROVAL_CHANGE_KINDS = [
 ] as const
 export type ApprovalChangeKind = (typeof APPROVAL_CHANGE_KINDS)[number]
 
+/**
+ * The kinds a business decides its agents may ask for: every change, and one booking its agents'
+ * mandates hand to a person. A sale isn't one, since the seller's mandate the administrator signed
+ * is what lets a selling agent ask.
+ */
+export const APPROVAL_POLICY_KINDS = [...APPROVAL_CHANGE_KINDS, 'booking'] as const
+export type ApprovalPolicyKind = (typeof APPROVAL_POLICY_KINDS)[number]
+
 const DAY = 86_400n
+const HOUR = 3_600n
 
 /**
  * How long each kind waits for a decision, in seconds, before it lapses. A change to authority
@@ -80,6 +102,7 @@ export const APPROVAL_LIFETIMES: { readonly [K in ApprovalKind]: bigint } = {
   open_mode: DAY,
   seller_mandate: DAY,
   sale: DAY,
+  booking: HOUR,
 }
 
 /** The window an agent's asks are counted over, in seconds. */
@@ -87,14 +110,16 @@ export const APPROVAL_ASK_WINDOW = DAY
 
 /**
  * The most changes one agent can ask one business for in `APPROVAL_ASK_WINDOW`, merged repeats
- * aside. Asking for agent authority, which `connect` does, isn't counted.
+ * aside. An ask to approve one booking or one sale counts too. Asking for agent authority, which
+ * `connect` does, isn't counted.
  */
 export const APPROVAL_ASKS_PER_DAY = 10
 
 /**
  * How long an approved request of each kind has before it lapses, in seconds from its approval. A
  * change has an hour to start, so an approval can't be held back and applied much later. An
- * approved sale has `SALE_APPROVAL_LASTS` to be made, since it waits on the buyer's next order.
+ * approved sale has `SALE_APPROVAL_LASTS` to be made, since it waits on the buyer's next order. An
+ * approved booking has an hour too, and less where `bookingApprovalLapse` comes first.
  */
 export const APPROVAL_EXECUTION_WINDOWS: { readonly [K in ApprovalKind]: bigint } = {
   agent_authority: 60n * 60n,
@@ -103,11 +128,13 @@ export const APPROVAL_EXECUTION_WINDOWS: { readonly [K in ApprovalKind]: bigint 
   open_mode: 60n * 60n,
   seller_mandate: 60n * 60n,
   sale: SALE_APPROVAL_LASTS,
+  booking: BOOKING_APPROVAL_LASTS,
 }
 
 /**
  * How long after a decline an agent waits before it can ask the same again, in seconds. The same
- * means the same kind, and for a supplier, the same supplier.
+ * means the same kind, and for a supplier, the same supplier. For one booking it's a booking with
+ * the same supplier and a reserve at or above the declined one, as `bookingDeclineHolds` says.
  */
 export const APPROVAL_DECLINE_COOLDOWN = DAY
 
@@ -151,6 +178,10 @@ export const APPROVAL_REASONS = {
   seller_limits: {
     kind: 'seller_mandate',
     text: 'The agent needs other limits on what it sells than the ones it holds',
+  },
+  booking_needs_person: {
+    kind: 'booking',
+    text: 'The mandate asks you before a booking with this reserve',
   },
 } as const satisfies Record<string, { kind: ApprovalKind; text: string }>
 export type ApprovalReason = keyof typeof APPROVAL_REASONS
@@ -241,6 +272,14 @@ const KIND_FIELDS = {
      */
     basis: z.strictObject({ sellerMandate: mandateHashJson.nullable() }),
   },
+  booking: {
+    terms: bookingTermsJson,
+    /**
+     * The hash of the agent's mandate the booking was checked under, which the approval names. A
+     * mandate that replaces it, or its revocation, makes the request stale.
+     */
+    basis: z.strictObject({ mandate: mandateHashJson }),
+  },
 } as const
 
 /**
@@ -272,6 +311,17 @@ export const approvalAskJson = z.discriminatedUnion('kind', [
     kind: z.literal('sale'),
     terms: KIND_FIELDS.sale.terms,
     reason: z.enum(reasonsFor('sale')),
+  }),
+  z.strictObject({
+    kind: z.literal('booking'),
+    terms: KIND_FIELDS.booking.terms,
+    reason: z.enum(reasonsFor('booking')),
+    /**
+     * The terms agreement both sides signed for this booking, which Avow checks against the terms
+     * before it keeps the ask. Avow keeps only the terms, and the agent sends the agreement again
+     * with the reserve request.
+     */
+    agreement: objectJson.describe('The terms agreement both sides signed, as a SignedAgreement'),
   }),
 ])
 export type ApprovalAsk = z.infer<typeof approvalAskJson>
@@ -352,6 +402,49 @@ export function signingHash(id: string): string {
 export function signingIdOf(hash: string): string | null {
   const id = hash.startsWith('#sign-') ? hash.slice('#sign-'.length) : ''
   return isApprovalRequestId(id) ? id : null
+}
+
+/**
+ * When a booking request's record says a person approved it or it was used, which bounds the
+ * approval it keeps, or null where the record doesn't say.
+ */
+function approvalTimeOf(s: ApprovalStatus): bigint | null {
+  if (s.state === 'approved' || s.state === 'active') return s.at
+  if (s.state === 'expired') return s.approvedAt
+  return null
+}
+
+/** A `HumanApproval` as the business account signed it, with its envelope. */
+const signedHumanApprovalJson = z.strictObject({
+  type: z.literal('HumanApproval'),
+  schemaVersion: z.literal(MESSAGE_VERSIONS.HumanApproval),
+  chainId: z.number().int().positive(),
+  lock: address,
+  message: humanApprovalJson,
+  signature: hexBytes,
+})
+
+/**
+ * Whether a booking request in this state carries a person's approval: always once approved or
+ * used, never while it waits, once declined or when it lapsed unanswered, and either way once stale
+ * or lapsed after an approval, since both can follow an approval or come without one.
+ */
+function bookingApprovalFits(s: ApprovalStatus, carries: boolean): boolean {
+  switch (s.state) {
+    case 'approved':
+    case 'active':
+      return carries
+    case 'waiting':
+    case 'declined':
+      return !carries
+    case 'expired':
+      return s.approvedAt !== null || !carries
+    case 'stale':
+      return true
+    case 'executing':
+    case 'failed':
+      return false
+  }
 }
 
 const recordBase = {
@@ -438,6 +531,39 @@ export const approvalRequestJson = z.discriminatedUnion('kind', [
         (s.state !== 'active' || s.transaction === null),
       'a sale has no change to land',
     ),
+  z
+    .strictObject({
+      ...recordBase,
+      kind: z.literal('booking'),
+      businessId: z.string().min(1).max(200),
+      terms: KIND_FIELDS.booking.terms,
+      reason: z.enum(reasonsFor('booking')),
+      basis: KIND_FIELDS.booking.basis,
+      /**
+       * The administrator's approval of the booking, signed by the business account, once they
+       * approved it, and null until then. The agent sends it with the reserve request.
+       */
+      humanApproval: signedHumanApprovalJson.nullable(),
+    })
+    // An approved booking is funded by the agent's reserve. It has no change of its own to land.
+    .refine(
+      ({ status: s }) =>
+        s.state !== 'executing' &&
+        s.state !== 'failed' &&
+        (s.state !== 'active' || s.transaction === null),
+      'a booking has no change to land',
+    )
+    .refine(
+      ({ status: s, humanApproval: h }) => bookingApprovalFits(s, h !== null),
+      'a booking carries its approval once a person approved it, and none before',
+    )
+    // Once approved, the approval lasts no more than `BOOKING_APPROVAL_LASTS` from its approval.
+    .refine(
+      (r) =>
+        r.humanApproval === null ||
+        keptBookingApproval(r, r.humanApproval.message, approvalTimeOf(r.status)),
+      'the approval is the one for this booking',
+    ),
 ])
 export type ApprovalRequest = z.infer<typeof approvalRequestJson>
 
@@ -473,17 +599,17 @@ export const approvalBasisHash = (r: Pick<ApprovalRequest, 'basis'>): Hex => has
 /**
  * What a business has its agents may ask for. Agent authority is always open to ask, since a
  * request grants nothing until the root key signs. A business with no policy lets its agents ask
- * for every change.
+ * for every change and for one booking their mandates hand to a person.
  */
 export const approvalPolicyJson = z.strictObject({
   agentsMayAsk: z
-    .array(z.enum(APPROVAL_CHANGE_KINDS))
-    .max(APPROVAL_CHANGE_KINDS.length)
+    .array(z.enum(APPROVAL_POLICY_KINDS))
+    .max(APPROVAL_POLICY_KINDS.length)
     .refine((kinds) => new Set(kinds).size === kinds.length, 'each kind once'),
 })
 export type ApprovalPolicy = z.infer<typeof approvalPolicyJson>
 
-export const DEFAULT_APPROVAL_POLICY: ApprovalPolicy = { agentsMayAsk: [...APPROVAL_CHANGE_KINDS] }
+export const DEFAULT_APPROVAL_POLICY: ApprovalPolicy = { agentsMayAsk: [...APPROVAL_POLICY_KINDS] }
 
 export function parseApprovalPolicy(json: unknown): Parsed<ApprovalPolicy> {
   const parsed = approvalPolicyJson.safeParse(json)
@@ -510,10 +636,20 @@ export const APPROVAL_DECISION_TYPES = {
 } as const
 
 /**
+ * The domain version a decision on a request of this kind signs at. A decision on a booking signs
+ * at `APPROVAL_DECISION_BOOKING_VERSION`, so no reader that knows only the earlier kinds takes one,
+ * and a decision on any other kind keeps version 1 byte for byte.
+ */
+export const approvalDecisionVersion = (kind: ApprovalKind): string =>
+  kind === 'booking' ? APPROVAL_DECISION_BOOKING_VERSION : MESSAGE_VERSIONS.ApprovalDecision
+
+/**
  * The typed data the account's root key signs to decide a request, under the business's lock. It
  * names the request, the business deciding it, the agent, the exact terms, the state they were
  * asked against and the expiry, so a signature decides that request and nothing else. A request
- * that named no business is decided by the business named here.
+ * that named no business is decided by the business named here. A booking is approved by the
+ * `HumanApproval` from `bookingApprovalOf` and only declined this way, so this refuses to build an
+ * approval of one.
  */
 export function approvalDecisionTypedData(
   r: ApprovalRequest,
@@ -523,8 +659,11 @@ export function approvalDecisionTypedData(
   if (r.businessId !== null && r.businessId !== decided.businessId) {
     throw new RangeError(`Request ${r.id} is for ${r.businessId}, not ${decided.businessId}`)
   }
+  if (r.kind === 'booking' && decided.decision === 'approve') {
+    throw new RangeError('A booking is approved with its HumanApproval, never with a decision')
+  }
   return {
-    domain: domain(d, MESSAGE_VERSIONS.ApprovalDecision),
+    domain: domain(d, approvalDecisionVersion(r.kind)),
     types: APPROVAL_DECISION_TYPES,
     primaryType: 'ApprovalDecision' as const,
     message: {
@@ -640,4 +779,37 @@ export function saleRequestCovers(
   if (typeof sellerMandate !== 'string') return false
   if (request.basis.sellerMandate !== sellerMandate.toLowerCase()) return false
   return coversSale(request.terms, sale)
+}
+
+/**
+ * When a request of this kind made at `now` lapses unanswered. A booking waits no longer than its
+ * approval could last, so nobody is asked about a booking that could no longer be funded.
+ */
+export function approvalExpiresAt(
+  ask: ApprovalAsk | { kind: Exclude<ApprovalKind, ApprovalAsk['kind']> },
+  now: bigint,
+): bigint {
+  const waits = now + APPROVAL_LIFETIMES[ask.kind]
+  if (ask.kind !== 'booking') return waits
+  const lapse = bookingApprovalLapse(ask.terms)
+  return lapse < waits ? lapse : waits
+}
+
+/**
+ * Whether a request to approve one booking lets the agent fund it at `now` under the mandate it
+ * holds: approved, carrying the approval for its booking, asked under that same mandate, and
+ * within the approval's time. A mandate that replaced the one the administrator read it against
+ * covers nothing, and Avow marks such a request stale.
+ */
+export function bookingRequestCovers(
+  request: ApprovalRequest,
+  currentMandate: Hex,
+  now: bigint,
+): request is Extract<ApprovalRequest, { kind: 'booking' }> & {
+  humanApproval: NonNullable<Extract<ApprovalRequest, { kind: 'booking' }>['humanApproval']>
+} {
+  if (request.kind !== 'booking' || request.status.state !== 'approved') return false
+  if (request.humanApproval === null) return false
+  if (request.basis.mandate.toLowerCase() !== currentMandate.toLowerCase()) return false
+  return carriesBookingApproval(request, request.humanApproval.message, now)
 }

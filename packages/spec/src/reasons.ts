@@ -29,6 +29,8 @@ export const REASON_CODES = {
   'offer.unknown': 'Avow holds no listing of that offer version for this business',
   'offer.listing_unavailable':
     "This Avow deployment doesn't hold seller's mandates, so it lists no offer, since every listing is checked against one",
+  'offer.item_name_not_plain':
+    "The item's name isn't plain text on one line, so Avow doesn't list it where other businesses' agents read it. Name it without line breaks, double quotes or characters that hide or reorder text",
   'offer.listings_full':
     'The business already lists as many items as one business can, so withdraw one before listing another',
   'capacity.exhausted':
@@ -164,6 +166,10 @@ export const REASON_CODES = {
   'order.limit_reached':
     'The supplier already holds as many open orders as the test customer allows, or the customer has reached its own total or daily limit',
   'order.unknown': 'The test customer has no order with that id',
+  'booking.supplier_required':
+    'The booking names no supplier and the mandate allows several, so the agent chooses one of them and asks again',
+  'order.already_open':
+    'An order for the same offer and quantity is already open, so a second one was not sent',
   'order.out_of_step':
     "The order isn't at the step this request is for, such as a second quote or a delivery before acceptance",
   'order.terms_changed':

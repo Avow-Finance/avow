@@ -4,6 +4,7 @@ import {
   type BuyerSideReference,
   type ChainedJobTerms,
   type CheckedDependency,
+  COMPUTE_CATEGORY,
   type ComputeOffer,
   type CustomerFact,
   type CustomerRefusal,
@@ -464,7 +465,7 @@ export function fixtureWorld(options: FixtureOptions = {}): FixtureWorld {
         agentKey: agent.address,
         supplier: offer.supplier,
         payee: gpuCloud,
-        category: 'compute',
+        category: COMPUTE_CATEGORY,
         terms,
       }
       // The SDK runs the mandate check first, counting nothing open, as Avow's check does after it.

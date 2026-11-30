@@ -110,7 +110,9 @@ export function checkMandate(input: MandateCheckInput): MandateCheck {
     ? validateChainedTerms(r.terms, input.profile)
     : validateTerms(r.terms, input.profile)
   if (termsProblem) return deny(termsProblem)
-  // Version 1 terms have no template, so no category of their own.
+  // Version 1 terms have no template, so no category of their own. No layer takes them for a new
+  // reserve, since the SDK refuses them and Avow's wire schema reads only version 2 and 3 terms, so
+  // they reach this check only when a supplier verifies a commitment made before version 2.
   const category = 'template' in r.terms ? templateCategoryProblem(r.terms, r.category) : null
   if (category) return deny(category)
   const enforced = enforceableTerms(isChainedTerms(r.terms) ? plainTermsOf(r.terms) : r.terms)

@@ -121,7 +121,8 @@ function world(
     supplier: { id: SUPPLIER, name: "Avow's demo GPU supplier (test business)" },
     reserve: 10,
     agent: {
-      suppliers: (o.suppliers ?? [SUPPLIER]).map((id) => ({ id, url: 'https://supplier.test' })),
+      bookable: async () =>
+        (o.suppliers ?? [SUPPLIER]).map((id) => ({ id, url: 'https://supplier.test' })),
       mandate: mandate as never,
       mandateHash: MANDATE_HASH,
       check: async () => o.check ?? passes,

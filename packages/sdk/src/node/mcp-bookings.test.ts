@@ -2,6 +2,7 @@ import { mkdtempSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import {
+  bothZones,
   CHAT_CONFIRMATION_ENFORCEMENT,
   computeOfferTerms,
   demoComputeOffers,
@@ -13,7 +14,6 @@ import { describe, expect, it, vi } from 'vitest'
 import { folderWithAgent, json, wire } from '../test/agent-folder.js'
 import { deployment, LOCK, supplier } from '../test/sandbox-business.js'
 import { readGpuRequest } from './booking-input.js'
-import { bothZones } from './booking-words.js'
 import { fileStore, SANDBOX_DIR } from './platform.js'
 
 // The lock holds nothing under the agent's mandate, and its key can still move $1,000 today.
@@ -418,7 +418,7 @@ describe('a booking made from what a person typed', () => {
     expect(unsaid.text).toMatch(/never choose one for them/)
     const stranger = await agent.call('book', { ...asked, supplier: 'someone-else' })
     expect(stranger.isError).toBe(true)
-    expect(stranger.text).toMatch(/isn't one of your agent's suppliers/)
+    expect(stranger.text).toMatch(/doesn't let your agent book with someone-else/)
     const named = await agent.call('book', { ...asked, supplier: supplier.id })
     expect(named.structured.status).toBe('needs_confirmation')
   })

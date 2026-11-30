@@ -28,8 +28,9 @@ import { MIN_PASSPHRASE } from '../sandbox/vault.js'
 import { connectCommand } from './connect.js'
 import { FIRST_RUN_STEPS } from './first-run.js'
 import { readJobFlags, runJobSession, SERVICE_FILE } from './job.js'
+import { listenCommand } from './listen.js'
 import { loopCommand } from './loop.js'
-import { listenCommand, orderCommand } from './mailbox.js'
+import { orderCommand } from './mailbox.js'
 import { mcpCommand } from './mcp.js'
 import { fileStore, latestRun, SANDBOX_DIR, takeRun } from './platform.js'
 import {
@@ -40,6 +41,7 @@ import {
   terminalPrompts,
 } from './runner.js'
 import { keepSession, sessionForNextRun } from './runner-session.js'
+import { sellCommand } from './sell-setup.js'
 import {
   askToSellCommand,
   declineCommand,
@@ -85,12 +87,19 @@ const HELP = `avow-sandbox [start | job | fresh] [--provider local|anthropic] [-
            agent orders from. list shows what's published, and withdraw <id> takes one back.
            list-with-avow <id> lists a published offer in Avow's directory, checked against the
            seller's mandate, withdraw-from-avow <id> takes it away, and listed-with-avow shows
-           what Avow lists
+           what Avow lists. search --budget <dollars> finds listed offers your agent's mandate
+           allows, with --query, --quantity, --deliver-by <date> and --needing-approval
   order    orders units of a supplier's offer with --offer <file> and --quantity, or the demo
            job from another business with --supplier <id>. Either way it checks the quote, funds
            it and waits for the acceptance
   listen   reads the business's inbox and quotes and accepts each order, until you stop it. A
-           service order it won't quote it declines with a reason the buyer hears
+           service order it won't quote it declines with a reason the buyer hears. It keeps a status
+           line, keeps a second listener off the folder, and when it stops says why, what still
+           waits and how to resume
+  sell     setup asks for the item, its price, both charges and orders a day, publishes the offer,
+           lists it with Avow with --list-with-avow, and starts listen. Flags answer the questions
+           where nobody can type. keep-running pm2|systemd|launchd prints what a process manager
+           needs to keep listen running unattended on macOS or Linux
   decline  declines a service order to this business with <order> --reason <code>, and
            --retry-minutes <n> or --available <n> where the reason takes them
   withdraw takes back a service order this agent sent, with <order>, before it's funded
@@ -157,6 +166,7 @@ async function main(args: readonly string[]): Promise<void> {
   if (args[0] === 'decline') return declineCommand(args.slice(1))
   if (args[0] === 'withdraw') return withdrawCommand(args.slice(1))
   if (args[0] === 'thread') return threadCommand(args.slice(1))
+  if (args[0] === 'sell') return sellCommand(args.slice(1))
   if (args[0] === 'ask-to-sell') return askToSellCommand(args.slice(1))
   // The MCP server, so a model in Claude can connect the folder's agent and commit with it.
   if (args[0] === 'mcp') return mcpCommand(args.slice(1))

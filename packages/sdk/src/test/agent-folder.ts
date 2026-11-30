@@ -1,4 +1,4 @@
-import { dollars, encodeApiBody, mandateHash } from '@avow-finance/spec'
+import { type ApprovalRule, dollars, encodeApiBody, mandateHash } from '@avow-finance/spec'
 import { generatePrivateKey, privateKeyToAccount } from 'viem/accounts'
 import { Account } from 'viem/tempo'
 import { sandboxMandate } from '../sandbox/mandate.js'
@@ -25,6 +25,7 @@ export async function folderWithAgent(
     categories: readonly string[]
     /** The mandate's price limit for one commitment, none when left out. */
     priceCap?: bigint
+    approvalRule?: ApprovalRule
   },
 ) {
   const store = memoryStore()
@@ -42,6 +43,7 @@ export async function folderWithAgent(
     capOpenReserves: dollars(1000),
     ...(o.priceCap === undefined ? {} : { priceCapPerCommitment: o.priceCap }),
     expiry: 1_900_000_000n,
+    ...(o.approvalRule ? { approvalRule: o.approvalRule } : {}),
   })
   const business = { ...deployment, account: root.address, lock: LOCK, businessId }
   await saveAgentItem(store, {

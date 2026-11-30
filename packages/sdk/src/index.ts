@@ -95,8 +95,14 @@ export {
   type SellStep,
   sandboxMailbox,
 } from './sandbox/mailbox.js'
+export type { InboxRead } from './sandbox/mailbox-context.js'
 export * from './sandbox/mandate.js'
 export { sandbox } from './sandbox/namespace.js'
+export {
+  OFFER_SEARCH_UNSERVED,
+  type OfferSearchInput,
+  type OfferSearchOutcome,
+} from './sandbox/offer-search.js'
 export {
   type AskedChange,
   type ChangeRow,
@@ -115,6 +121,7 @@ export {
   type SellerStanding,
   sellerMandateNotice,
 } from './sandbox/seller-mandate.js'
+export type { Quoted } from './sandbox/service-quoted.js'
 export {
   type JobOfferDraft,
   type OfferDraft,
