@@ -109,11 +109,14 @@ export interface LockInfo {
 }
 
 export interface AgentKeyInfo {
-  /** False once the key is revoked. */
+  /** False once the key is revoked. A key past its expiry stays true, so a caller compares that. */
   active: boolean
   /** When the key stops working, or null when it doesn't expire. */
   expiry: bigint | null
-  /** The mandate hash bound into the key's authorization, or null when there is none. */
+  /**
+   * The mandate hash bound into the key's authorization, or null when there is none. Tempo's
+   * reader gives a revoked key none.
+   */
   witness: Hex | null
 }
 
@@ -128,7 +131,8 @@ export interface ChainReader {
   backing(lock: Address, commitmentId: Hex, side: Side): Promise<LockedBacking | null>
   /**
    * A key on an account, with the mandate hash logged in the transaction that authorized it.
-   * Returns null when the account has no such key.
+   * Returns null when the account never held such a key. A key the account revoked is still a key
+   * it held, and reads as inactive.
    */
   agentKey(account: Address, key: Address, authorizedIn: Hex): Promise<AgentKeyInfo | null>
   /**
