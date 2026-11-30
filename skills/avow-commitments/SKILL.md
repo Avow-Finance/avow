@@ -49,7 +49,7 @@ Start with compute.
 5. When several fit, show them all with what differs and ask which one. Never pick one for your person. When one fits, show that one.
 6. Book only once they confirm, with `confirm_booking`, the pending id and the option they chose. When they change anything, call `book` again for a new card. A card stands five minutes at most and books once.
 
-Your agent asks before booking, but this is not a signature and Avow does not check it, so the confirmation rests on you. Say so when your person asks who checks it. When their mandate hands a reserve that size to a person, the booking is refused, since nothing lets a person approve one booking yet, and the card says so.
+Your agent asks before booking, but this is not a signature and Avow does not check it, so the confirmation rests on you. Say so when your person asks who checks it. When their mandate asks the administrator before a reserve that size, confirming asks the administrator about that one booking and books nothing yet. Send your person the link it gives, where the administrator reviews it on Avow and approves with their passkey, and call `confirm_booking` with the request id once `request_status` says it's approved. That approval is for the one booking, changes none of their limits and lasts an hour at most.
 
 When nothing fits, the answer says what most quotes missed by. Tell your person and ask what to loosen, and never loosen a constraint yourself.
 

@@ -66,9 +66,8 @@ describe('avow-sandbox-mcp', () => {
     expect(tools.find((t) => t.name === 'connect')?.inputSchema.required).toEqual([])
     // A booking takes a reserve, or the constraints a person confirms, so neither is required.
     expect(tools.find((t) => t.name === 'book')?.inputSchema.required).toEqual([])
-    expect(tools.find((t) => t.name === 'confirm_booking')?.inputSchema.required).toEqual([
-      'pending',
-    ])
+    // A Confirm names a card's pending id, or an approved request's id in its place.
+    expect(tools.find((t) => t.name === 'confirm_booking')?.inputSchema.required).toEqual([])
     // Every tool has a title and says how it acts. Booking, ordering and selling change
     // something beyond the agent's own request, publishing changes its own folder, and nothing
     // destroys. A supplier's offers stay in its folder, so the two tools for them reach nowhere.

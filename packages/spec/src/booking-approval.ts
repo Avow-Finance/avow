@@ -137,6 +137,15 @@ export function bookingApprovalOf(request: BookingApprovalSource, expiry: bigint
   }
 }
 
+/**
+ * The id of the request a `HumanApproval` approves a booking for, read back from its nonce, the
+ * way `bookingApprovalOf` wrote it, or null for a nonce no request id could give.
+ */
+export function bookingRequestIdOf(m: Pick<HumanApproval, 'nonce'>): string | null {
+  if (m.nonce < 0n || m.nonce >= 1n << 128n) return null
+  return m.nonce.toString(16).padStart(32, '0')
+}
+
 /** The booking a `HumanApproval` has to name, as whoever holds the booking reads it. */
 export type ApprovedBooking = Omit<HumanApproval, 'nonce' | 'expiry'>
 
