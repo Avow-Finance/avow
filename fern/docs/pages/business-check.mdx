@@ -26,7 +26,7 @@ A lock takes a reserve for a supplier its business named, or for a listed suppli
 | `supplier.not_listed` | The lock is open, and the registry doesn't list the supplier | The supplier's check passes, or the business names the supplier |
 | `supplier.over_open_cap` | The reserve would pass the most the lock holds at once with suppliers the business didn't name | Open commitments with those suppliers end, or the business raises the cap with its root key |
 
-Naming or removing a supplier takes the business account's root key or one of its admin keys. Opening the lock or setting its cap takes the root key. No agent's key does any of them.
+Naming or removing a supplier takes the business account's root key, and so does opening the lock or setting its cap. On Moderato an account has one key that signs as the account, its root key. No agent's key does any of them.
 
 A lock from Moderato's first factory has no supplier registry, so it can't be opened and takes only the suppliers its business named.
 

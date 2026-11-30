@@ -62,7 +62,7 @@ const SIGNATURE_TYPES = { secp256k1: 0, p256: 1, webAuthn: 2 } as const
  * in a transaction of its own. It sets exactly what a signed key authorization would: the expiry,
  * the spending limits, the call scopes, and the mandate's hash as the witness. The root's signature
  * on the transaction then covers the key and every call beside it, so approving an agent takes
- * one signature. Only the root or an admin key can make this call, so an agent can't give itself a
+ * one signature. Only the root key can make this call, so an agent can't give itself a
  * key. A key with no scopes may make no calls, as a signed authorization with an empty list means.
  */
 export function authorizeKeyCall(

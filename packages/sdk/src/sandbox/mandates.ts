@@ -35,7 +35,7 @@ export async function heldMandates(m: {
   keyAuthorizedIn: Hex
   domain: AvowDomain
   send: typeof fetch
-  /** Whether the account's root or an admin key signed a digest, as the chain checks it. */
+  /** Whether the account's root key signed a digest, as the chain checks it. */
   isAccountSignature: SignatureCheck
 }): Promise<MandateChain | null> {
   const ask = avowRequests({
