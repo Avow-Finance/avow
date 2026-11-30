@@ -1136,7 +1136,7 @@ describe('a booking the mandate hands to a person', () => {
   const terms = gpuReservationTerms(gpuBooking())
   const overLimit: [ReasonCode, Partial<Mandate>, { category?: string; terms?: Terms }][] = [
     ['mandate.supplier_not_allowed', { suppliers: ['biz_other'] }, {}],
-    ['mandate.category_not_allowed', {}, { category: 'storage' }],
+    ['mandate.category_not_allowed', { categories: ['storage'] }, {}],
     [
       'mandate.over_payment_limit',
       { paymentLimits: [{ token: TOKEN.token, amount: dollars(400), period: 86_400n }] },

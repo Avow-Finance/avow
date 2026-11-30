@@ -1208,7 +1208,11 @@ function booker(m: {
         if (approved) {
           booked = await agent.commitPrepared(approved.prepared, approved.humanApproval)
         } else {
-          const ready = await agent.prepare({ supplier: connection, terms, category: COMPUTE_CATEGORY })
+          const ready = await agent.prepare({
+            supplier: connection,
+            terms,
+            category: COMPUTE_CATEGORY,
+          })
           if (ready.ok && ready.needsPerson) throw await awaitAdministrator(ready.prepared)
           booked = ready.ok ? await agent.commitPrepared(ready.prepared) : ready
         }
