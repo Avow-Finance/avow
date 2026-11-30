@@ -7,6 +7,7 @@ import {
   bookingSentence,
   offerSentences,
   readAskToSellArgs,
+  readDeclineArgs,
   readOfferArgs,
   readOfferInput,
   readPublishArgs,
@@ -152,11 +153,26 @@ describe('avow-sandbox offer', () => {
   })
 
   it('names every verb when given one it has none of', () => {
-    expect(readOfferArgs(['search'])).toEqual({
+    expect(readOfferArgs(['find'])).toEqual({
       error:
-        'offer takes publish, list, withdraw, list-with-avow, withdraw-from-avow or listed-with-avow',
+        'offer takes publish, list, withdraw, list-with-avow, withdraw-from-avow, listed-with-avow or search',
     })
     expect(readOfferArgs([])).toHaveProperty('error')
+  })
+
+  it('reads a search from its flags, before the folder is read', () => {
+    expect(readOfferArgs(['search', '--budget', '200', '--query', 'transcript'])).toEqual({
+      verb: 'search',
+      search: {
+        query: 'transcript',
+        budget: 200_000_000n,
+        category: null,
+        quantity: 1,
+        deliverBy: null,
+        needingApproval: false,
+      },
+    })
+    expect(readOfferArgs(['search'])).toEqual({ error: 'offer search needs --budget, in dollars' })
   })
 
   it('reads an offer to publish from its flags', () => {
@@ -326,5 +342,27 @@ describe('avow-sandbox ask-to-sell', () => {
     ])
     expect(r.said.at(-1)).toMatch(/in force/)
     expect(r.said.at(-1)).toMatch(/Avow doesn't enforce seller limits yet/)
+  })
+})
+
+describe('the decline command', () => {
+  it('takes an order, a reason a buyer may hear and the fields it takes', () => {
+    expect(
+      readDeclineArgs(['ab'.repeat(16), '--reason', 'capacity.exhausted', '--retry-minutes', '30']),
+    ).toEqual({
+      order: 'ab'.repeat(16),
+      reason: 'capacity.exhausted',
+      retryMinutes: 30,
+      available: null,
+    })
+    expect(readDeclineArgs(['ab', '--reason', 'approval.human_required'])).toHaveProperty('error')
+    expect(readDeclineArgs(['ab', '--reason', 'order.withdrawn'])).toHaveProperty('error')
+    expect(
+      readDeclineArgs(['ab', '--reason', 'capacity.exhausted', '--note', 'hi']),
+    ).toHaveProperty('error')
+    expect(
+      readDeclineArgs(['ab', '--reason', 'capacity.exhausted', '--retry-minutes', '-1']),
+    ).toHaveProperty('error')
+    expect(readDeclineArgs(['--reason', 'capacity.exhausted'])).toHaveProperty('error')
   })
 })

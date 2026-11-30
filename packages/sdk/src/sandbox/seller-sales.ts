@@ -55,6 +55,31 @@ async function jobSales(store: SandboxStore, now: bigint): Promise<Record<string
   return sales
 }
 
+/** A job sale the folder keeps, as a listener reports what still waits. */
+export interface KeptJobSale {
+  orderId: string
+  item: string
+  /** The last moment the job can be accepted, in unix seconds. */
+  until: bigint
+  accepted: boolean
+  deliverBy: bigint
+}
+
+/** The job sales the folder keeps, oldest first. It reads the folder only, and takes no turn. */
+export async function keptJobSales(store: SandboxStore, now: bigint): Promise<KeptJobSale[]> {
+  return Object.entries(await jobSales(store, now))
+    .map(([orderId, s]) => ({
+      orderId,
+      item: s.item,
+      until: s.until,
+      accepted: s.accepted,
+      deliverBy: s.deliverBy,
+      at: s.at,
+    }))
+    .sort((x, y) => (x.at < y.at ? -1 : x.at > y.at ? 1 : 0))
+    .map(({ at: _, ...sale }) => sale)
+}
+
 /** One sale the ledger counts, named by its kind and its order, so the sale it checks is left out. */
 interface Apart {
   category: SellerCategory
@@ -95,6 +120,8 @@ export interface HeldSale {
   offer: ServiceOfferVersion | null
   buyer: string
   signingKey: Address
+  /** The thread move the sale is agreed by, when it's agreed in a negotiation thread. */
+  move?: Parameters<typeof holdSale>[1]['move']
 }
 
 /**
@@ -120,14 +147,24 @@ export async function holdToMandate(
       buyer: sale.buyer,
       signingKey: sale.signingKey,
       ledger: ledgerFor(standing, facts.category, facts.item, sales, now),
+      ...(sale.move ? { move: sale.move } : {}),
     },
     now,
   )
 }
 
-/** What a job past its offer's capacity for the day throws, before anything is booked or quoted. */
-const capacityTaken = () =>
-  new Error("The offer's capacity for the day is taken, so the order is left to lapse.")
+/**
+ * What a job past its offer's capacity for the day throws, before anything is booked or quoted,
+ * with when the soonest place it counted frees.
+ */
+export class CapacityTaken extends Error {
+  readonly freesAt: bigint
+  constructor(freesAt: bigint) {
+    super("The offer's capacity for the day is taken, so the order is declined.")
+    this.name = 'CapacityTaken'
+    this.freesAt = freesAt
+  }
+}
 
 /**
  * Throws when a job of this kind of work would take more places in a day than its offer's
@@ -146,7 +183,11 @@ async function holdToCapacity(
   const taken = Object.values(sales).filter(
     (s) => s.item === job.item && (s.accepted ? s.at > now - DAY : s.until > now),
   )
-  if (taken.length >= job.capacity) throw capacityTaken()
+  if (taken.length >= job.capacity) {
+    // An accepted job holds its place for a day, and a quoted one until it can't be accepted.
+    const frees = taken.map((t) => (t.accepted ? t.at + DAY : t.until))
+    throw new CapacityTaken(frees.reduce((a, b) => (a < b ? a : b)))
+  }
 }
 
 /** The kind of work of a job's terms, which its offer's capacity counts by. */

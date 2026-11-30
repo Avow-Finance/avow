@@ -1,5 +1,6 @@
 import { isAddressEqual } from 'viem'
 import { type CheckedChainedTerms, isChainedTerms } from './dependencies.js'
+import { termsPrice } from './price.js'
 import type { TermsProfile } from './profiles.js'
 import { type RailToken, toTokenUnits } from './rail.js'
 import type { ReasonCode } from './reasons.js'
@@ -12,7 +13,34 @@ import {
   validateChainedTerms,
   validateTerms,
 } from './terms.js'
-import type { ApprovalRule, Mandate, ReserveRequest } from './types.js'
+import type { ApprovalRule, ChainedTerms, Mandate, ReserveRequest } from './types.js'
+
+/**
+ * The layers that hold an agent to its mandate's price limit, in the order they check it. The lock
+ * never reads a price, so wherever a price limit shows, it's labelled with these two and no more.
+ */
+export const PRICE_LIMIT_ENFORCED_BY = ['sdk', 'avow'] as const
+
+/** The longest window a limit over a period may count back, a year of 366 days, in seconds. */
+export const MAX_PRICE_PERIOD = 366n * 86_400n
+
+/**
+ * Whether a limit over a period can stand: something to commit, and a window of at least a second
+ * and at most `MAX_PRICE_PERIOD`. The wire refuses any other where a mandate enters, and
+ * `validateMandate` refuses it in a mandate built in code.
+ */
+export const isPricePeriodLimit = (p: { amount: bigint; period: bigint }): boolean =>
+  p.amount > 0n && p.period > 0n && p.period <= MAX_PRICE_PERIOD
+
+/**
+ * What the agent's key committed within its mandate's rolling window before this commitment, as
+ * the sum of each commitment's price, or that the caller doesn't count it. Avow counts every
+ * commitment it approved for the key, under every mandate the key held, by when it approved each,
+ * whatever became of it after. The SDK counts the commitments it made. A supplier's verifier holds
+ * no such count, and checks the rest of the mandate with `not_counted`, which leaves the limit to
+ * the SDK and Avow.
+ */
+export type CommittedInPeriod = bigint | 'not_counted'
 
 export interface MandateCheckInput {
   mandate: Mandate
@@ -27,6 +55,11 @@ export interface MandateCheckInput {
   token: RailToken
   /** Micros already reserved and still open under this mandate, as the lock reports them. */
   openReserves: bigint
+  /**
+   * The prices the agent's key committed within the mandate's period, counted back from `now`,
+   * when the mandate has a limit over a period. Read only then.
+   */
+  committedInPeriod: CommittedInPeriod
   revoked: boolean
   now: bigint
   profile: TermsProfile
@@ -42,6 +75,16 @@ export function validateMandate(m: Mandate): ReasonCode | null {
   if (m.suppliers.length === 0 && m.categories.length === 0) return 'mandate.invalid'
   if (m.actions.length === 0) return 'mandate.invalid'
   if (m.capPerCommitment <= 0n || m.capPerCommitment > m.capOpenReserves) return 'mandate.invalid'
+  if (m.priceCapPerCommitment !== undefined && m.priceCapPerCommitment <= 0n) {
+    return 'mandate.invalid'
+  }
+  const period = m.pricePeriodLimit
+  if (period !== undefined) {
+    if (!isPricePeriodLimit(period)) return 'mandate.invalid'
+    if (m.priceCapPerCommitment !== undefined && m.priceCapPerCommitment > period.amount) {
+      return 'mandate.invalid'
+    }
+  }
   if (m.paymentLimits.length === 0 || m.paymentLimits.some((l) => l.amount <= 0n)) {
     return 'mandate.invalid'
   }
@@ -63,8 +106,48 @@ export function mandateEndsBeforeWindow(
 }
 
 /**
+ * Whether terms are priced over the mandate's price limit for one commitment, or null when the
+ * mandate has none or they fit it. It reads no lock, so version 3 terms come as they are, before
+ * anyone checked the bookings they rely on, and the SDK refuses them with it before it signs
+ * anything. `checkMandate` makes the same comparison.
+ */
+export function priceLimitProblem(
+  m: Pick<Mandate, 'priceCapPerCommitment'>,
+  terms: AnyTerms | ChainedTerms,
+): 'mandate.over_price_limit' | null {
+  if (m.priceCapPerCommitment === undefined) return null
+  return termsPrice(terms) > m.priceCapPerCommitment ? 'mandate.over_price_limit' : null
+}
+
+/**
+ * The moment a rolling window of `period` seconds opens, counted back from `now`. A commitment
+ * counts toward the window when it was made after this moment, so one made exactly `period`
+ * seconds ago has left it. Avow and the SDK both count from here.
+ */
+export const periodStart = (now: bigint, period: bigint): bigint => now - period
+
+/**
+ * Whether a commitment priced as these terms are would take what the agent's key committed within
+ * the mandate's rolling window past its limit over a period, or null when it wouldn't, when the
+ * mandate has no such limit, or when the caller doesn't count the window. `checkMandate` makes the
+ * same comparison.
+ */
+export function periodLimitProblem(
+  m: Pick<Mandate, 'pricePeriodLimit'>,
+  terms: AnyTerms | ChainedTerms,
+  committed: CommittedInPeriod,
+): 'mandate.over_price_period_limit' | null {
+  if (m.pricePeriodLimit === undefined || committed === 'not_counted') return null
+  return committed + termsPrice(terms) > m.pricePeriodLimit.amount
+    ? 'mandate.over_price_period_limit'
+    : null
+}
+
+/**
  * The mandate check Avow runs before it signs an approval. It's pure, so the SDK and a supplier
- * can run the same check on the signed mandate. The caller checks the mandate's signature first.
+ * can run the same check on the signed mandate. A mandate's price limit is held here and nowhere
+ * on the chain, so the SDK's run and Avow's are the two layers that enforce it. The caller checks
+ * the mandate's signature first.
  * It reads version 3 terms as the plain booking they make, and it can't read a lock, so it takes
  * them only as the checked terms the dependency check produces. The types hold a caller to that,
  * short of a deliberate cast, and nothing checks it at run time.
@@ -84,7 +167,9 @@ export function checkMandate(input: MandateCheckInput): MandateCheck {
     ? validateChainedTerms(r.terms, input.profile)
     : validateTerms(r.terms, input.profile)
   if (termsProblem) return deny(termsProblem)
-  // Version 1 terms have no template, so no category of their own.
+  // Version 1 terms have no template, so no category of their own. No layer takes them for a new
+  // reserve, since the SDK refuses them and Avow's wire schema reads only version 2 and 3 terms, so
+  // they reach this check only when a supplier verifies a commitment made before version 2.
   const category = 'template' in r.terms ? templateCategoryProblem(r.terms, r.category) : null
   if (category) return deny(category)
   const enforced = enforceableTerms(isChainedTerms(r.terms) ? plainTermsOf(r.terms) : r.terms)
@@ -112,6 +197,12 @@ export function checkMandate(input: MandateCheckInput): MandateCheck {
   if (units > limit.amount) return deny('mandate.over_payment_limit')
   if (amount > m.capPerCommitment) return deny('mandate.over_commitment_cap')
   if (input.openReserves + amount > m.capOpenReserves) return deny('mandate.over_open_reserves_cap')
+  // The lock never reads a price, so this check, in the SDK and in Avow's API, is all that holds
+  // an agent to the price limit.
+  const overPrice = priceLimitProblem(m, r.terms)
+  if (overPrice) return deny(overPrice)
+  const overPeriod = periodLimitProblem(m, r.terms, input.committedInPeriod)
+  if (overPeriod) return deny(overPeriod)
   if (mandateEndsBeforeWindow(m, enforced)) return deny('mandate.ends_before_window')
 
   if (handsToPerson(m.approvalRule, amount)) {

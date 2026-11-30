@@ -9,7 +9,8 @@ import { isApiAudience } from './api-request.js'
 import { isApprovalRequestId } from './approval-request.js'
 import { BUSINESS_ID } from './fields.js'
 import { JOB_EVENT_SCHEMAS, JOB_EVENT_TYPES, type JobEvent } from './job-session.js'
-import { address, businessIdJson, bytes32, u256 } from './json-fields.js'
+import { address, businessIdJson, bytes32, u64, u256 } from './json-fields.js'
+import { PRICE_LIMIT_ENFORCED_BY } from './mandate.js'
 import { isTestnetChain } from './networks.js'
 import { describeReason, type ReasonCode } from './reasons.js'
 import type { CommitmentReference } from './references.js'
@@ -87,7 +88,30 @@ export const SANDBOX_PATHS = {
   },
   /**
    * Where an agent searches the directory of offers, signed by its key under its business's lock,
-   * with an `OfferSearch`. Avow answers with an `OfferSearchResult`.
+   * with an `OfferSearch`. Avow answers with an `OfferSearchResult` and records nothing, and the
+   * answer grants nothing, since booking an offer checks the agent's mandate, its funds and the
+   * seller again.
+   *
+   * Avow refuses a request out of form as `request.invalid`, a key that isn't an enrolled agent of
+   * the lock's business as `request.signer_unknown`, a revoked agent as `agent.revoked` and a
+   * revoked mandate as `mandate.revoked`. A body that doesn't parse as an `OfferSearch` is
+   * `message.invalid`. A deployment that holds no seller's mandates can't check a listing again,
+   * so it answers `offer.listing_unavailable` with status 409. While a change of the agent's
+   * mandate is pending, until every approval given under the mandates before it has expired,
+   * booking refuses every offer, so the search answers `mandate.change_pending` with status 409.
+   *
+   * A listing shows only while its supplier is a sandbox business in the agent's own environment,
+   * other than the agent's own, whose registered signing key listed it. It has to fit the search by
+   * `offerFits` at Avow's clock, which holds it to the kind of offer the search names, if any, and
+   * finds a job only in a search for one unit. Its seller's newest mandate has to let the seller
+   * offer it then by `sellerOfferProblem`, and `checkMandate` has to approve the terms it builds
+   * for the search's quantity, under its own category, under the agent's current mandate and what
+   * its lock holds. A refusal of the mandate check that an administrator can lift puts it among the
+   * offers needing approval instead, and any other leaves it out. A seller whose newest mandate
+   * won't deal with the agent's business, by `counterpartyAllowed`, is left out too, and the answer
+   * says nothing of why a seller is missing. The search doesn't read what a booking alone settles,
+   * which is what Avow approved within each payment limit's period, how the lock stands toward the
+   * supplier, and the agent's key on chain, with its expiry and daily limit.
    */
   offerSearch: '/v1/sandbox/offers/search',
   /**
@@ -151,6 +175,31 @@ export const SANDBOX_PATHS = {
   agentMandate: (agentKey: Address) => `/v1/sandbox/agents/${agentKey.toLowerCase()}/mandate`,
   /** Where an agent reads every mandate it has held, the current one first, as `AgentMandates`. */
   agentMandates: '/v1/sandbox/agents/mandates',
+  /**
+   * Where a key that hands out a slice posts it, or a new version of it, as a signed `Slice`, with
+   * a request the slice's issuer signs: the agent's key, or the key of a worker whose own slice is
+   * live. Avow answers with the worker's slices as a `WorkerSlicesAnswer`. It takes a first
+   * version only when it fits inside its parent's current version, and a new version only when
+   * `sliceReplacementProblem` passes against the version it holds as current. It refuses a key it
+   * holds a revocation for as `slice.revoked`, a slice that doesn't fit as `slice.widens`, and a
+   * version that doesn't replace the current one as `slice.replaces_mismatch`.
+   */
+  slices: '/v1/sandbox/agents/slices',
+  /**
+   * Where a worker reads its slices, or a key above it reads them for it, as a `WorkerSlicesRead`
+   * naming the worker's key, signed by that key or by the agent's key or a worker key above it.
+   * Avow answers with a `WorkerSlicesAnswer`, and a reader trusts the slices only once
+   * `sliceChainProblem` reads them as one chain. A key Avow holds no slice for is
+   * `slice.key_mismatch`, with status 404.
+   */
+  workerSlices: '/v1/sandbox/agents/slices/read',
+  /**
+   * Where the agent's key or a worker key above another posts a signed `SliceRevocation`, with a
+   * request the revocation's signer signs. Avow stores it only once `sliceRevocationProblem`
+   * passes, and refuses one that doesn't as `slice.signature_invalid`. Posting it again changes
+   * nothing. The administrator revokes from the console instead.
+   */
+  sliceRevocations: '/v1/sandbox/agents/slices/revocations',
   /**
    * Where a business's console is to send a seller's mandate for one selling agent's signing key,
    * as a `SellerMandatePost`. Avow doesn't take this route yet. Anyone may post one, unsigned,
@@ -277,6 +326,13 @@ export const SANDBOX_PATHS = {
    */
   approvalExecution: (id: string) =>
     `/v1/sandbox/approval-requests/${approvalRequestId(id)}/execution`,
+  /**
+   * Where the console sends the business account's approval of one booking, as the signed
+   * `HumanApproval` that `bookingApprovalOf` builds for the request. It needs no other signature,
+   * since only the account's root key approves. A decline goes to `approvalDecision`.
+   */
+  approvalBookingApproval: (id: string) =>
+    `/v1/sandbox/approval-requests/${approvalRequestId(id)}/booking-approval`,
   /**
    * Where a business sets which changes its agents may ask for, signed by its account's root key
    * under its lock, with an `ApprovalPolicy`. Avow answers with the policy it holds.
@@ -447,6 +503,24 @@ export interface RefusalAmounts {
    */
   capPerCommitment: bigint | null
   /**
+   * The booking's price, as `termsPrice` reads it from its terms, or null when the refusal came
+   * before there were terms, or was posted before refusals recorded it.
+   */
+  price: bigint | null
+  /**
+   * The most the agent's mandate allows one commitment's price to come to, or null when its
+   * mandate has no price limit or the refusal was posted before refusals recorded it. The lock never
+   * reads a price, so the SDK and Avow are the two layers that hold an agent to it.
+   */
+  priceCapPerCommitment: bigint | null
+  /**
+   * The mandate's limit over a rolling window: the most the prices may come to, the window in
+   * seconds, and what the agent's key had committed within it before the booking as whoever
+   * refused counted it, or null when it wasn't counted. Null when the mandate has no such limit,
+   * or the refusal was posted before refusals recorded it.
+   */
+  pricePeriodLimit: { limit: bigint; period: bigint; committed: bigint | null } | null
+  /**
    * The most the agent's key can move in a day, the spending limit the business's root key set on
    * the account's keychain, or null when the key has no daily limit on the lock's token.
    */
@@ -586,6 +660,12 @@ const sandboxEventJson = z.discriminatedUnion('type', [
       left: u256,
       authority: u256,
       capPerCommitment: u256.nullable().default(null),
+      price: u256.nullable().default(null),
+      priceCapPerCommitment: u256.nullable().default(null),
+      pricePeriodLimit: z
+        .strictObject({ limit: u256, period: u64, committed: u256.nullable() })
+        .nullable()
+        .default(null),
       dailyLimit: u256.nullable(),
       dailyLeft: u256.nullable(),
     }),
@@ -639,6 +719,20 @@ export function parseSessionEventAnswer(json: unknown): Parsed<SessionEventAnswe
     : { ok: false, reason: 'message.invalid' }
 }
 
+/**
+ * A rolling window in words, as a limit over a period names it after "any": "day", "7 days",
+ * "12 hours", or whole seconds for a window that isn't whole hours.
+ */
+export function formatPeriod(seconds: bigint): string {
+  const DAY = 86_400n
+  const HOUR = 3_600n
+  if (seconds === DAY) return 'day'
+  if (seconds % DAY === 0n) return `${seconds / DAY} days`
+  if (seconds === HOUR) return 'hour'
+  if (seconds % HOUR === 0n) return `${seconds / HOUR} hours`
+  return `${seconds} seconds`
+}
+
 /** An amount in micros as dollars, such as `$1,500` or `$12.50`. */
 export function formatUsd(micros: bigint): string {
   const sign = micros < 0n ? '-' : ''
@@ -664,6 +758,12 @@ export const REFUSED_BY: Record<RefusalLayer, string> = {
 }
 
 /**
+ * The layers that hold an agent to a price limit, in words, as `PRICE_LIMIT_ENFORCED_BY` lists
+ * them, such as "the SDK and Avow".
+ */
+export const PRICE_LIMIT_LAYERS = PRICE_LIMIT_ENFORCED_BY.map((l) => REFUSED_BY[l]).join(' and ')
+
+/**
  * A refusal in plain words with its amounts, then when the same booking could pass, so the
  * developer's terminal, a model's MCP tools and the session's screen say the same thing from the
  * same event.
@@ -682,6 +782,7 @@ export function refusalSentence(r: Pick<Refused, 'code' | 'layer' | 'amounts'>):
 export function refusalReason(r: Pick<Refused, 'code' | 'layer' | 'amounts'>): string {
   const who = REFUSED_BY[r.layer]
   const { needed, left, authority, capPerCommitment, dailyLimit, dailyLeft } = r.amounts
+  const { price, priceCapPerCommitment: priceCap } = r.amounts
   const onChain =
     r.layer !== 'sdk' && r.layer !== 'avow'
       ? ''
@@ -702,6 +803,19 @@ export function refusalReason(r: Pick<Refused, 'code' | 'layer' | 'amounts'>): s
       return `This booking needs ${formatUsd(needed)} and your agent has ${formatUsd(left)} left of its ${formatUsd(authority)} held at once, so ${who} refused the reserve and no money moved.${onChain}`
     case 'mandate.over_commitment_cap':
       return `This booking needs ${formatUsd(needed)}, more than ${capPerCommitment === null ? 'your mandate allows' : `the ${formatUsd(capPerCommitment)} your mandate allows`} for one commitment, so ${who} refused the reserve and no money moved.${onChain}`
+    case 'mandate.over_price_period_limit': {
+      const held = r.amounts.pricePeriodLimit
+      const within = held === null ? 'its period' : `any ${formatPeriod(held.period)}`
+      const allows =
+        held === null
+          ? 'what your mandate allows'
+          : `the ${formatUsd(held.limit)} your mandate allows`
+      const already =
+        held?.committed == null ? '' : `, with ${formatUsd(held.committed)} already committed`
+      return `This booking's price ${price === null ? '' : `of ${formatUsd(price)} `}would take what your agent commits within ${within} past ${allows}${already}, so ${who} refused it and no money moved. The lock never reads a price, so ${PRICE_LIMIT_LAYERS} are what hold your agent to this limit.`
+    }
+    case 'mandate.over_price_limit':
+      return `This booking's price is ${price === null ? 'more than your mandate allows' : `${formatUsd(price)}, more than ${priceCap === null ? 'your mandate allows' : `the ${formatUsd(priceCap)} your mandate allows`}`} for one commitment, so ${who} refused it and no money moved. The lock never reads a price, so ${PRICE_LIMIT_LAYERS} are what hold your agent to this limit.`
     default:
       return `${who.charAt(0).toUpperCase()}${who.slice(1)} refused this ${formatUsd(needed)} booking and no money moved. ${describeReason(r.code)}.${onChain}`
   }

@@ -17,6 +17,13 @@ import {
  */
 export const GPU_RESERVATION = 'gpu-reservation/1' as const
 
+/**
+ * The mandate category every GPU reservation falls under, which its terms agreement and reserve
+ * request name. A mandate allows GPU reservations by naming it, and GPU reservation terms under any
+ * other category are refused as `terms.category_mismatch`.
+ */
+export const COMPUTE_CATEGORY = 'compute' as const
+
 /** The unit a GPU reservation's rate is charged per. */
 export const GPU_HOUR = 'gpu-hour'
 
@@ -26,6 +33,13 @@ export interface GpuSubject {
   windowStart: bigint
   windowDuration: bigint
 }
+
+/**
+ * What `count` GPUs cost for a window of `seconds` at a rate per GPU-hour, in micros, rounded down
+ * to a whole micro. An offer's quote and a reservation's price both read it, so the two agree.
+ */
+export const gpuWindowPrice = (perGpuHour: bigint, count: number, seconds: bigint): bigint =>
+  (perGpuHour * BigInt(count) * seconds) / 3600n
 
 /** GPU reservation terms. Usage is charged per GPU-hour and paid like any other purchase. */
 export type GpuReservationTerms = TermsOf<GpuSubject, typeof GPU_RESERVATION>

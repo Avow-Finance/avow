@@ -95,8 +95,14 @@ export {
   type SellStep,
   sandboxMailbox,
 } from './sandbox/mailbox.js'
+export type { InboxRead } from './sandbox/mailbox-context.js'
 export * from './sandbox/mandate.js'
 export { sandbox } from './sandbox/namespace.js'
+export {
+  OFFER_SEARCH_UNSERVED,
+  type OfferSearchInput,
+  type OfferSearchOutcome,
+} from './sandbox/offer-search.js'
 export {
   type AskedChange,
   type ChangeRow,
@@ -115,6 +121,7 @@ export {
   type SellerStanding,
   sellerMandateNotice,
 } from './sandbox/seller-mandate.js'
+export type { Quoted } from './sandbox/service-quoted.js'
 export {
   type JobOfferDraft,
   type OfferDraft,
@@ -147,6 +154,7 @@ export {
 export { registerSandboxSupplier } from './sandbox/supplier-key.js'
 export * from './sandbox/terms.js'
 export { type SandboxTestSellers, sandboxTestSellers } from './sandbox/test-sellers.js'
+export { type CounterChange, ThreadMoveRefusal } from './sandbox/thread-moves.js'
 export * from './sandbox/top-up.js'
 export { lockReadersFor } from './sandbox/trusted-readers.js'
 export {
@@ -156,4 +164,8 @@ export {
 export * from './send.js'
 export * from './service/quote.js'
 export * from './sign.js'
+export * from './slices/hand-out.js'
+export * from './slices/parent-signer.js'
+export * from './slices/worker-request.js'
+export * from './slices/worker-wire.js'
 export * from './supplier.js'

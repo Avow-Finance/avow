@@ -35,6 +35,9 @@ describe('Refusal', () => {
       left: dollars(300),
       authority: dollars(500),
       capPerCommitment: dollars(500),
+      price: null,
+      priceCapPerCommitment: null,
+      pricePeriodLimit: null,
       dailyLimit: dollars(500),
       dailyLeft: dollars(300),
     }
@@ -195,6 +198,7 @@ describe("the sandbox's items", () => {
       supplier: supplier.id,
       mandateHash: hash,
       madeAt: 1_800_000_000n,
+      price: dollars(150),
     })
     expect(await loadCommitments(store)).toEqual([
       {
@@ -203,6 +207,7 @@ describe("the sandbox's items", () => {
         supplier: supplier.id,
         mandateHash: hash,
         madeAt: 1_800_000_000n,
+        price: dollars(150),
       },
     ])
   })

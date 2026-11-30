@@ -3,6 +3,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import {
   offerVersionId,
+  parseOfferSearch,
   parseServiceQuote,
   SANDBOX_PATHS,
   SERVICE_CATEGORY,
@@ -10,9 +11,12 @@ import {
   toWire,
 } from '@avow-finance/spec'
 import { describe, expect, it, vi } from 'vitest'
+import { OFFER_SEARCH_UNSERVED } from '../sandbox/offer-search.js'
 import { NO_SELLER_MANDATE } from '../sandbox/seller-mandate.js'
 import { SELLER_MANDATE_ASKS_UNTAKEN } from '../sandbox/services.js'
+import { loadAgentItem } from '../sandbox/store.js'
 import { folderWithAgent, json, wire } from '../test/agent-folder.js'
+import { listedTranscript, searchAnswer } from '../test/offer-search.js'
 import { deployment, LOCK } from '../test/sandbox-business.js'
 import { testPing, testSellersList } from '../test/test-sellers.js'
 import { fileStore, SANDBOX_DIR } from './platform.js'
@@ -30,6 +34,21 @@ vi.mock('../moderato.js', async (original) => ({
       call.functionName === 'getRemainingLimitWithPeriod' ? [1_000_000_000n, 0n] : LOCK,
   }),
 }))
+
+// Counts the orders that reached the open-order guard. Each order says what it books just before
+// the guard, with no wait in between, so once two have said it both have reached the guard.
+const reached = vi.hoisted(() => ({ count: 0, both: () => {} }))
+vi.mock('./services.js', async (original) => {
+  const real = await original<typeof import('./services.js')>()
+  return {
+    ...real,
+    bookingSentence: (...a: Parameters<typeof real.bookingSentence>) => {
+      reached.count += 1
+      if (reached.count === 2) reached.both()
+      return real.bookingSentence(...a)
+    },
+  }
+})
 
 const { mcpAgent } = await import('./mcp.js')
 
@@ -50,9 +69,16 @@ const asked = {
 }
 
 /** A folder on disk with a connected agent, as the MCP server finds one. */
-async function folder(businessId: string, sells = false) {
+async function folder(
+  businessId: string,
+  sells = false,
+  priceCap?: bigint,
+  period?: { amount: bigint; period: bigint },
+) {
   const made = await folderWithAgent(businessId, {
     sells,
+    ...(priceCap === undefined ? {} : { priceCap }),
+    ...(period === undefined ? {} : { period }),
     suppliers: [SELLER],
     categories: [SERVICE_CATEGORY],
   })
@@ -127,6 +153,85 @@ describe("the MCP server's tools for services", () => {
     expect(new Set(paths)).toEqual(new Set(['/config.json', SANDBOX_PATHS.sellerMandates]))
   })
 
+  it('give the price limit with the two layers that hold the agent to it, or say there is none', async () => {
+    const sellerSide = mcpAgent(await folder(SELLER, true), { fetch: avow(() => null).fetch })
+    const { structured } = await sellerSide.call('publish_offer', asked)
+    const account = '0x00000000000000000000000000000000000000c3'
+    const answering = () =>
+      avow((path) =>
+        path === SANDBOX_PATHS.supplier(SELLER)
+          ? json({ businessId: SELLER, account, payee: account, signingKey: account })
+          : null,
+      ).fetch
+    const limited = mcpAgent(await folder(BUYER, false, 150_000_000n), { fetch: answering() })
+    const authority = await limited.call('authority', {})
+    expect(authority.structured).toMatchObject({
+      pricePerCommitment: { limit: 150, enforcedBy: ['sdk', 'avow'] },
+    })
+    expect(authority.text).toMatch(
+      /One commitment's price can come to at most \$150, a limit the SDK and Avow hold it to, since the lock never reads a price\./,
+    )
+    // Three units come to $150, at the limit, and four to $200, over it.
+    const fits = await limited.call('check', { offer: structured.offer, quantity: 3 })
+    expect(fits.structured).toMatchObject({
+      status: 'would_pass',
+      price: 150,
+      amounts: { price: 150, pricePerCommitment: { limit: 150, enforcedBy: ['sdk', 'avow'] } },
+    })
+    expect(fits.text).toMatch(/at most \$150, a limit the SDK and Avow hold it to/)
+    const over = await limited.call('check', { offer: structured.offer, quantity: 4 })
+    expect(over.structured).toMatchObject({
+      status: 'would_be_refused',
+      code: 'mandate.over_price_limit',
+      layer: 'sdk',
+    })
+    expect(over.text).toMatch(
+      /price is \$200, more than the \$150 your mandate allows for one commitment, so the SDK refused it/,
+    )
+    const open = mcpAgent(await folder(BUYER), { fetch: answering() })
+    const none = await open.call('authority', {})
+    expect(none.structured).toMatchObject({ pricePerCommitment: null })
+    expect(none.text).toMatch(/Its mandate puts no limit on the price of a commitment/)
+  })
+
+  it('give the limit over a period, what the agent committed within it, and the two layers', async () => {
+    const sellerSide = mcpAgent(await folder(SELLER, true), { fetch: avow(() => null).fetch })
+    const { structured } = await sellerSide.call('publish_offer', asked)
+    const account = '0x00000000000000000000000000000000000000c3'
+    const fetch = avow((path) =>
+      path === SANDBOX_PATHS.supplier(SELLER)
+        ? json({ businessId: SELLER, account, payee: account, signingKey: account })
+        : null,
+    ).fetch
+    const period = { amount: 120_000_000n, period: 7n * 86_400n }
+    const limited = mcpAgent(await folder(BUYER, false, undefined, period), { fetch })
+    const authority = await limited.call('authority', {})
+    expect(authority.structured).toMatchObject({
+      pricePerPeriod: {
+        limit: 120,
+        periodSeconds: 604_800,
+        committed: 0,
+        enforcedBy: ['sdk', 'avow'],
+      },
+    })
+    expect(authority.text).toMatch(
+      /What it commits within any 7 days can come to at most \$120, a limit the SDK and Avow hold it to, and \$0 is committed now by its own count\./,
+    )
+    // Two units come to $100, within the $120, and three to $150, past it.
+    const fits = await limited.call('check', { offer: structured.offer, quantity: 2 })
+    expect(fits.structured).toMatchObject({
+      status: 'would_pass',
+      amounts: { pricePerPeriod: { limit: 120, committed: 0, enforcedBy: ['sdk', 'avow'] } },
+    })
+    const over = await limited.call('check', { offer: structured.offer, quantity: 3 })
+    expect(over.structured).toMatchObject({
+      status: 'would_be_refused',
+      code: 'mandate.over_price_period_limit',
+      layer: 'sdk',
+    })
+    expect(over.text).toMatch(/within any 7 days past the \$120 your mandate allows/)
+  })
+
   it('list a published offer with Avow, withdraw it, and say plainly when Avow lists none', async () => {
     let unavailable = false
     const sent: { path: string; body: Record<string, unknown> }[] = []
@@ -175,6 +280,56 @@ describe("the MCP server's tools for services", () => {
     expect((await seller.call('list_offer', { id: 'x' })).isError).toBe(true)
     expect((await seller.call('list_offer', { id: `0x${'12'.repeat(32)}` })).isError).toBe(true)
     expect(sent.slice(before).some((s) => s.path === SANDBOX_PATHS.offerListings)).toBe(false)
+  })
+
+  it("search Avow's directory under the buyer's mandate, label each supplier a sandbox business, and say when Avow lists none", async () => {
+    const dir = await folder(BUYER)
+    const item = await loadAgentItem(fileStore(join(dir, SANDBOX_DIR)))
+    if (!item) throw new Error('the folder holds an agent')
+    const sent: Record<string, unknown>[] = []
+    let unavailable = false
+    const { fetch, paths } = avow((path, body) => {
+      if (path !== SANDBOX_PATHS.offerSearch) return null
+      if (unavailable) {
+        return json({ error: { reason: 'offer.listing_unavailable', message: 'None' } }, 409)
+      }
+      sent.push(body)
+      const search = parseOfferSearch(body)
+      if (!search.ok) throw new Error('the search parses')
+      return json(searchAnswer(search.value, item.mandateHash, [listedTranscript(SELLER)]))
+    })
+    const buyer = mcpAgent(dir, { fetch })
+    const found = await buyer.call('search_offers', {
+      query: 'transcript',
+      budget: 200,
+      quantity: 2,
+    })
+    expect(found.isError).toBe(false)
+    expect(sent).toEqual([
+      {
+        query: 'transcript',
+        budget: '200000000',
+        currency: 'USD',
+        category: null,
+        quantity: 2,
+        deliverBy: null,
+        needingApproval: false,
+      },
+    ])
+    expect(found.text).toContain('from sandbox business "Test Transcripts"')
+    expect(found.text).toMatch(/A result grants nothing\./)
+    // Each offer comes back whole, as check and order take it.
+    const offers = (found.structured.eligible as { offers: { version: unknown }[] }).offers
+    expect(found.structured.listed).toBe(true)
+    expect(readSharedOffer(offers[0]?.version)).toEqual(listedTranscript(SELLER))
+    unavailable = true
+    const none = await buyer.call('search_offers', { budget: 200 })
+    expect(none).toMatchObject({ isError: false, structured: { listed: false } })
+    expect(none.text).toBe(OFFER_SEARCH_UNSERVED)
+    // A budget it would have to guess at sends nothing.
+    const before = paths.filter((p) => p === SANDBOX_PATHS.offerSearch).length
+    expect((await buyer.call('search_offers', { budget: 'lots' })).isError).toBe(true)
+    expect(paths.filter((p) => p === SANDBOX_PATHS.offerSearch).length).toBe(before)
   })
 
   it('check an order from the offer without sending it, with the price beside what is reserved', async () => {
@@ -263,12 +418,356 @@ describe("the MCP server's tools for services", () => {
     expect((await buyer.call('orders', {})).text).toMatch(/wasn't connected to sell/)
   })
 
+  it('send one order for two asks at once for the same offer and quantity', async () => {
+    const sellerSide = mcpAgent(await folder(SELLER, true), { fetch: avow(() => null).fetch })
+    const { structured } = await sellerSide.call('publish_offer', asked)
+    const sent: Record<string, unknown>[] = []
+    reached.count = 0
+    const bothIn = new Promise<void>((done) => {
+      reached.both = done
+    })
+    const { fetch } = avow((path, body) => {
+      if (path === SANDBOX_PATHS.serviceOrders) {
+        if (!sent.some((s) => s.orderId === body.orderId)) sent.push(body)
+        return json(held(body, 'expired', { quote: null }))
+      }
+      const order = sent[0]
+      if (order && path === SANDBOX_PATHS.serviceOrder(String(order.orderId))) {
+        return json(held(order, 'expired', { quote: null }))
+      }
+      return null
+    })
+    // Avow answers an order only once both asks have reached the guard.
+    const heldBack = (async (input: string | URL | Request, init?: RequestInit) => {
+      if (new URL(String(input)).pathname === SANDBOX_PATHS.serviceOrders) await bothIn
+      return fetch(input, init)
+    }) as typeof globalThis.fetch
+    const buyer = mcpAgent(await folder(BUYER), { fetch: heldBack, pollEvery: 20 })
+    const both = Promise.all([
+      buyer.call('order', { offer: structured.offer, quantity: 2 }),
+      buyer.call('order', { offer: structured.offer, quantity: 2 }),
+    ])
+    const [a, b] = await both
+    expect(sent).toHaveLength(1)
+    expect(a.structured.order).toBe(b.structured.order)
+    expect([a.text, b.text].filter((t) => /You had sent this order already/.test(t))).toHaveLength(
+      1,
+    )
+  })
+
+  it('send a later order after a send that failed, for the same offer and quantity', async () => {
+    const sellerSide = mcpAgent(await folder(SELLER, true), { fetch: avow(() => null).fetch })
+    const { structured } = await sellerSide.call('publish_offer', asked)
+    const sent: Record<string, unknown>[] = []
+    let refuse = true
+    const { fetch } = avow((path, body) => {
+      if (path === SANDBOX_PATHS.serviceOrders) {
+        if (refuse) {
+          return json({ error: { reason: 'request.invalid', message: 'Not now' } }, 400)
+        }
+        if (!sent.some((s) => s.orderId === body.orderId)) sent.push(body)
+        return json(held(body, 'expired', { quote: null }))
+      }
+      const order = sent[0]
+      if (order && path === SANDBOX_PATHS.serviceOrder(String(order.orderId))) {
+        return json(held(order, 'expired', { quote: null }))
+      }
+      return null
+    })
+    const buyer = mcpAgent(await folder(BUYER), { fetch, pollEvery: 20 })
+    const failed = await buyer.call('order', { offer: structured.offer, quantity: 2 })
+    expect(failed.isError).toBe(true)
+    expect(sent).toEqual([])
+    // The failed send no longer holds the offer and quantity, so the next ask sends.
+    refuse = false
+    const later = await buyer.call('order', { offer: structured.offer, quantity: 2 })
+    expect(later.isError).toBe(false)
+    expect(sent).toHaveLength(1)
+    expect(later.text).not.toMatch(/You had sent this order already/)
+  })
+
+  it('put an order from what the person asked for on a card, and send exactly its terms once they confirm', async () => {
+    const sellerSide = mcpAgent(await folder(SELLER, true), { fetch: avow(() => null).fetch })
+    const { structured } = await sellerSide.call('publish_offer', asked)
+    const account = '0x00000000000000000000000000000000000000c3'
+    const sent: Record<string, unknown>[] = []
+    const { fetch, paths } = avow((path, body) => {
+      if (path === SANDBOX_PATHS.supplier(SELLER)) {
+        return json({ businessId: SELLER, account, payee: account, signingKey: account })
+      }
+      if (path === SANDBOX_PATHS.serviceOrders) {
+        if (!sent.some((s) => s.orderId === body.orderId)) sent.push(body)
+        return json(held(body, 'expired', { quote: null }))
+      }
+      const order = sent[0]
+      if (order && path === SANDBOX_PATHS.serviceOrder(String(order.orderId))) {
+        return json(held(order, 'expired', { quote: null }))
+      }
+      return null
+    })
+    let now = BigInt(Math.floor(Date.now() / 1000))
+    const buyer = mcpAgent(await folder(BUYER), { fetch, pollEvery: 20, now: () => now })
+    const wanted = { offer: structured.offer, quantity: 2, maxTotal: 100, timeZone: 'Asia/Tokyo' }
+    // A quantity the person never said is asked for, not chosen.
+    const unsaid = await buyer.call('order', { offer: structured.offer, maxTotal: 100 })
+    expect(unsaid.isError).toBe(true)
+    expect(unsaid.text).toMatch(/never choose it for them/)
+    const card = await buyer.call('order', wanted)
+    expect(card.structured).toMatchObject({
+      status: 'needs_confirmation',
+      confirmationCheckedBy: null,
+    })
+    const options = card.structured.options as { passes: boolean; rows: { label: string }[] }[]
+    expect(options).toHaveLength(1)
+    expect(options[0]?.passes).toBe(true)
+    expect(options[0]?.rows.map((r) => r.label)).toEqual([
+      'Item',
+      'Quantity',
+      'Delivery by',
+      'Price per unit',
+      'Total price',
+      'Reserve',
+      'Supplier',
+      'Cancellation',
+    ])
+    // Nothing is sent before the Confirm.
+    expect(sent).toEqual([])
+    const over = await buyer.call('order', { ...wanted, maxTotal: 99 })
+    expect(over.structured).toMatchObject({ status: 'no_fit', missedBy: 'booking.over_total' })
+    // Confirmed a minute later, the order carries the moment the card built its terms at.
+    const builtAt = BigInt(card.structured.expiresAt as number) - 300n
+    now += 60n
+    await buyer.call('confirm_booking', { pending: card.structured.pending })
+    expect(sent).toHaveLength(1)
+    expect(sent[0]).toMatchObject({ quantity: 2, builtAt: String(builtAt) })
+    // The card books once.
+    const twice = await buyer.call('confirm_booking', { pending: card.structured.pending })
+    expect(twice.structured.status).toBe('expired')
+    expect(sent).toHaveLength(1)
+    expect(paths).not.toContain(SANDBOX_PATHS.approvalRequests)
+  })
+
+  it('make no card for an order the checks refuse, and keep a card refused when it is sent', async () => {
+    const sellerSide = mcpAgent(await folder(SELLER, true), { fetch: avow(() => null).fetch })
+    const { structured } = await sellerSide.call('publish_offer', asked)
+    const account = '0x00000000000000000000000000000000000000c3'
+    let known = false
+    const sent: unknown[] = []
+    const { fetch } = avow((path, body) => {
+      if (path === SANDBOX_PATHS.supplier(SELLER) && known) {
+        return json({ businessId: SELLER, account, payee: account, signingKey: account })
+      }
+      if (path === SANDBOX_PATHS.serviceOrders) sent.push(body)
+      return null
+    })
+    const buyer = mcpAgent(await folder(BUYER), { fetch })
+    const wanted = { offer: structured.offer, quantity: 2, maxTotal: 100 }
+    // Avow doesn't know the seller, so the mandate check refuses the order and no card is made,
+    // as for a GPU booking.
+    const refused = await buyer.call('order', wanted)
+    expect(refused.structured).toMatchObject({
+      status: 'no_fit',
+      fitting: 1,
+      what: 'ordered',
+      refusedBy: { code: 'supplier.unknown', layer: 'avow', by: 'Avow' },
+    })
+    // It names who refused, and says an order is what didn't happen.
+    expect(refused.text).toMatch(/and Avow refuses it, so nothing was ordered/)
+    expect(refused.text).not.toMatch(/mandate refuses/)
+    expect(refused.structured).not.toHaveProperty('pending')
+    expect(sent).toEqual([])
+    // A card that passed is checked again before the order goes, and kept when that refuses.
+    known = true
+    const card = await buyer.call('order', wanted)
+    known = false
+    const again = await buyer.call('confirm_booking', { pending: card.structured.pending })
+    expect(again.structured).toMatchObject({ status: 'refused', code: 'supplier.unknown' })
+    expect(again.structured.cardStands).toBe(true)
+    expect(sent).toEqual([])
+  })
+
+  it('carry on an order still open after a restart, from the order kept in the folder', async () => {
+    const sellerSide = mcpAgent(await folder(SELLER, true), { fetch: avow(() => null).fetch })
+    const { structured } = await sellerSide.call('publish_offer', asked)
+    const sent: Record<string, unknown>[] = []
+    const { fetch } = avow((path, body) => {
+      if (path === SANDBOX_PATHS.serviceOrders) {
+        if (!sent.some((s) => s.orderId === body.orderId)) sent.push(body)
+        return json(held(body, 'requested'))
+      }
+      const order = sent.find((o) => path === SANDBOX_PATHS.serviceOrder(String(o.orderId)))
+      return order ? json(held(order, 'requested')) : null
+    })
+    const dir = await folder(BUYER)
+    const first = await mcpAgent(dir, { fetch, pollEvery: 20, orderWait: 50 }).call('order', {
+      offer: structured.offer,
+      quantity: 2,
+    })
+    expect(sent).toHaveLength(1)
+    // A new server on the same folder, as after a restart, knows nothing in memory of the order.
+    const restarted = mcpAgent(dir, { fetch, pollEvery: 20, orderWait: 50 })
+    const again = await restarted.call('order', { offer: structured.offer, quantity: 2 })
+    expect(sent).toHaveLength(1)
+    expect(again.structured.order).toBe(first.structured.order)
+    expect(again.text).toMatch(/You had sent this order already/)
+  })
+
+  it("refuse a card's Confirm that reaches the send while a plain order of the same offer is on its way", async () => {
+    const sellerSide = mcpAgent(await folder(SELLER, true), { fetch: avow(() => null).fetch })
+    const { structured } = await sellerSide.call('publish_offer', asked)
+    const account = '0x00000000000000000000000000000000000000c3'
+    const sent: Record<string, unknown>[] = []
+    let cardIn: () => void = () => {}
+    const cardAtSend = new Promise<void>((done) => {
+      cardIn = done
+    })
+    const { fetch } = avow((path, body) => {
+      if (path === SANDBOX_PATHS.supplier(SELLER)) {
+        return json({ businessId: SELLER, account, payee: account, signingKey: account })
+      }
+      if (path === SANDBOX_PATHS.serviceOrders) {
+        if (!sent.some((s) => s.orderId === body.orderId)) sent.push(body)
+        return json(held(body, 'requested'))
+      }
+      const order = sent.find((o) => path === SANDBOX_PATHS.serviceOrder(String(o.orderId)))
+      return order ? json(held(order, 'requested')) : null
+    })
+    // Avow answers the plain order's send only once the card has reached the send itself.
+    const heldBack = (async (input: string | URL | Request, init?: RequestInit) => {
+      if (new URL(String(input)).pathname === SANDBOX_PATHS.serviceOrders) await cardAtSend
+      return fetch(input, init)
+    }) as typeof globalThis.fetch
+    // The card is built half a minute back, so its order's moment differs from a plain one's.
+    const now = BigInt(Math.floor(Date.now() / 1000)) - 30n
+    const buyer = mcpAgent(await folder(BUYER), {
+      fetch: heldBack,
+      pollEvery: 20,
+      orderWait: 50,
+      now: () => now,
+      onSend: (e) => {
+        if (e.from === 'card' && e.at === 'waiting') cardIn()
+      },
+    })
+    const card = await buyer.call('order', { offer: structured.offer, quantity: 2, maxTotal: 100 })
+    const plain = buyer.call('order', { offer: structured.offer, quantity: 2 })
+    const confirmed = await buyer.call('confirm_booking', { pending: card.structured.pending })
+    expect(confirmed.structured).toMatchObject({
+      status: 'refused',
+      code: 'order.already_open',
+      cardStands: true,
+    })
+    expect((await plain).structured.order).toBe(sent[0]?.orderId)
+    expect(sent).toHaveLength(1)
+  })
+
+  it("carry a plain order on with a card's order still on its way, built at the card's moment", async () => {
+    const sellerSide = mcpAgent(await folder(SELLER, true), { fetch: avow(() => null).fetch })
+    const { structured } = await sellerSide.call('publish_offer', asked)
+    const account = '0x00000000000000000000000000000000000000c3'
+    const sent: Record<string, unknown>[] = []
+    let plainIn: () => void = () => {}
+    const plainJoined = new Promise<void>((done) => {
+      plainIn = done
+    })
+    const { fetch } = avow((path, body) => {
+      if (path === SANDBOX_PATHS.supplier(SELLER)) {
+        return json({ businessId: SELLER, account, payee: account, signingKey: account })
+      }
+      if (path === SANDBOX_PATHS.serviceOrders) {
+        if (!sent.some((s) => s.orderId === body.orderId)) sent.push(body)
+        return json(held(body, 'requested'))
+      }
+      const order = sent.find((o) => path === SANDBOX_PATHS.serviceOrder(String(o.orderId)))
+      return order ? json(held(order, 'requested')) : null
+    })
+    let cardOut: () => void = () => {}
+    const cardSending = new Promise<void>((done) => {
+      cardOut = done
+    })
+    // Avow answers the card's send only once a plain order has reached the send and joined it.
+    const heldBack = (async (input: string | URL | Request, init?: RequestInit) => {
+      if (new URL(String(input)).pathname === SANDBOX_PATHS.serviceOrders) {
+        cardOut()
+        await plainJoined
+      }
+      return fetch(input, init)
+    }) as typeof globalThis.fetch
+    const now = BigInt(Math.floor(Date.now() / 1000)) - 30n
+    const buyer = mcpAgent(await folder(BUYER), {
+      fetch: heldBack,
+      pollEvery: 20,
+      orderWait: 50,
+      now: () => now,
+      onSend: (e) => {
+        if (e.from === 'order' && e.at === 'joined') plainIn()
+      },
+    })
+    const card = await buyer.call('order', { offer: structured.offer, quantity: 2, maxTotal: 100 })
+    const confirmed = buyer.call('confirm_booking', { pending: card.structured.pending })
+    // The plain order goes once the card's send is on its way.
+    await cardSending
+    const plain = await buyer.call('order', { offer: structured.offer, quantity: 2 })
+    await confirmed
+    expect(sent).toHaveLength(1)
+    expect(sent[0]?.builtAt).toBe(String(now))
+    expect(plain.structured.order).toBe(sent[0]?.orderId)
+    expect(plain.text).toMatch(/You had sent this order already/)
+  })
+
+  it('refuse a card whose offer and quantity already have an open order, and keep the card', async () => {
+    const sellerSide = mcpAgent(await folder(SELLER, true), { fetch: avow(() => null).fetch })
+    const { structured } = await sellerSide.call('publish_offer', asked)
+    const account = '0x00000000000000000000000000000000000000c3'
+    const sent: Record<string, unknown>[] = []
+    const { fetch } = avow((path, body) => {
+      if (path === SANDBOX_PATHS.supplier(SELLER)) {
+        return json({ businessId: SELLER, account, payee: account, signingKey: account })
+      }
+      if (path === SANDBOX_PATHS.serviceOrders) {
+        if (!sent.some((s) => s.orderId === body.orderId)) sent.push(body)
+        return json(held(body, 'requested'))
+      }
+      const order = sent.find((o) => path === SANDBOX_PATHS.serviceOrder(String(o.orderId)))
+      return order ? json(held(order, 'requested')) : null
+    })
+    const now = BigInt(Math.floor(Date.now() / 1000)) - 30n
+    const buyer = mcpAgent(await folder(BUYER), {
+      fetch,
+      pollEvery: 20,
+      orderWait: 50,
+      now: () => now,
+    })
+    const card = await buyer.call('order', { offer: structured.offer, quantity: 2, maxTotal: 100 })
+    // A plain order for the same offer and quantity goes out and stays open.
+    await buyer.call('order', { offer: structured.offer, quantity: 2 })
+    expect(sent).toHaveLength(1)
+    const confirmed = await buyer.call('confirm_booking', { pending: card.structured.pending })
+    expect(confirmed.structured).toMatchObject({
+      status: 'refused',
+      code: 'order.already_open',
+      cardStands: true,
+    })
+    expect(sent).toHaveLength(1)
+  })
+
   it('show a supplier its inbox, and quote only an order for an offer it published', async () => {
     const posted: { path: string; body: Record<string, unknown> }[] = []
     let inbox: unknown[] = []
+    // The order a read by its id answers with, which is the inbox's first unless set.
+    let readable: unknown = null
     const { fetch } = avow((path, body) => {
       posted.push({ path, body })
       if (path === SANDBOX_PATHS.serviceInbox) return json({ orders: inbox })
+      if (/service-orders\/[0-9a-f]{32}$/.test(path)) return json(readable ?? inbox[0])
+      if (path.endsWith('/decline')) {
+        const { quote: _, ...order } = (readable ?? inbox[0]) as Record<string, unknown>
+        return json({
+          ...order,
+          status: 'declined',
+          quote: null,
+          decline: { ...body, declinedAt: '1' },
+        })
+      }
       return path.endsWith('/quote') ? json(inbox[0]) : null
     })
     const seller = mcpAgent(await folder(SELLER, true), { fetch })
@@ -315,10 +814,53 @@ describe("the MCP server's tools for services", () => {
       ),
     ]
     posted.length = 0
+    // It's declined as a replaced offer, naming the version this business publishes now.
     const forged = await seller.call('sell', { order: request.orderId })
-    expect(forged.isError).toBe(true)
-    expect(forged.text).toMatch(/hasn't published/)
+    expect(forged.isError).toBe(false)
+    expect(forged.structured).toMatchObject({ step: 'declined', reason: 'offer.superseded' })
+    expect(forged.text).toMatch(/Check that version as a new offer/)
     expect(posted.some((p) => p.path.endsWith('/quote'))).toBe(false)
+    // The seller can decline an order for its own reason, with only the fields that reason takes.
+    posted.length = 0
+    inbox = [held(request, 'requested')]
+    const full = await seller.call('decline', {
+      order: request.orderId,
+      reason: 'capacity.exhausted',
+      retry_minutes: 60,
+    })
+    expect(full.isError).toBe(false)
+    expect(posted.find((p) => p.path.endsWith('/decline'))?.body).toMatchObject({
+      reason: 'capacity.exhausted',
+      available: null,
+      current: null,
+    })
+    await expect(
+      seller.call('decline', { order: request.orderId, reason: 'approval.human_required' }),
+    ).resolves.toMatchObject({ isError: true })
+    // A quoted order waits on the buyer and leaves the inbox, and past its expiry Avow reads it as
+    // expired with its quote. The buyer can still fund it, so the seller can still decline it.
+    inbox = []
+    readable = held(request, 'expired', { quote: toWire(quote) })
+    posted.length = 0
+    const late = await seller.call('decline', {
+      order: request.orderId,
+      reason: 'proposal.unacceptable',
+    })
+    expect(late.isError).toBe(false)
+    expect(posted.some((p) => p.path.endsWith('/decline'))).toBe(true)
+    // A time to ask again falls within a week of when Avow took the order, not a week from now.
+    const weekAgo = Math.floor(Date.now() / 1000) - 7 * 86_400 + 1800
+    readable = held(request, 'quoted', { quote: toWire(quote), requestedAt: String(weekAgo) })
+    posted.length = 0
+    const tooLate = await seller.call('decline', {
+      order: request.orderId,
+      reason: 'capacity.exhausted',
+      retry_minutes: 60,
+    })
+    expect(tooLate.isError).toBe(true)
+    expect(tooLate.text).toMatch(/at most a week after the order was taken/)
+    expect(posted.some((p) => p.path.endsWith('/decline'))).toBe(false)
+    readable = null
     const gone = await seller.call('sell', { order: 'cd'.repeat(16) })
     expect(gone.isError).toBe(true)
     expect(gone.text).toMatch(/No order cdcd/)

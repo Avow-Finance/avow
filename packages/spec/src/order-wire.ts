@@ -1,7 +1,7 @@
 import type { Hex } from 'viem'
 import { z } from 'zod'
 import { type OrderDecline, orderDeclineJson } from './decline.js'
-import { businessIdJson, bytes32, u64, u256 } from './json-fields.js'
+import { bytes32, u64, u256 } from './json-fields.js'
 
 /**
  * What every kind of order the sandbox mailbox carries shares on the wire: how a business is

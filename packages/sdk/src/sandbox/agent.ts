@@ -1,5 +1,6 @@
 import {
   type AgentSource,
+  type ApprovalRequest,
   type AvowDomain,
   approvalCaps,
   approvalDigest,
@@ -7,22 +8,31 @@ import {
   approvalPartiesProblem,
   approvalTermsProblem,
   approvalTokenProblem,
+  bookingRequestCovers,
+  bookingRequestMismatch,
+  COMPUTE_CATEGORY,
   type CommitmentReference,
+  type CommittedInPeriod,
   checkEnvelope,
   checkMandate,
   dailyLimitOf,
+  GPU_RESERVATION,
+  type GpuBookingRequest,
   type GpuReservationTerms,
+  type HumanApproval,
   isSessionId,
   lockTerms,
   type Mandate,
   type MandateChain,
   type MandateProof,
+  type PricePeriodLimit,
   type RailState,
   type RaisableLimit,
   type ReasonCode,
   type RefusalAmounts,
   type RefusalLayer,
   type RequestKey,
+  rankBookingQuotes,
   refusalSentence,
   type SandboxDeployment,
   type SandboxTool,
@@ -30,12 +40,13 @@ import {
   type ServiceOfferVersion,
   type ServiceTerms,
   type SessionEvent,
+  type Signed,
   serviceOfferTerms,
   serviceOrderProblem,
-  servicePrice,
   TESTNET_DEMO_PROFILE,
   type TopUp,
   tempoKeychainCheck,
+  termsPrice,
   toTokenUnits,
 } from '@avow-finance/spec'
 import {
@@ -46,19 +57,34 @@ import {
 } from '@avow-finance/verifier'
 import { type Address, type Hex, isAddressEqual, zeroAddress, zeroHash } from 'viem'
 import { Abis, Account, Addresses } from 'viem/tempo'
-import { type AgentKey, BookingError, type Commitment, createAgent } from '../agent.js'
+import {
+  type AgentKey,
+  BookingError,
+  type BookResult,
+  type Commitment,
+  createAgent,
+  type PreparedBooking,
+} from '../agent.js'
 import type { AvowApi } from '../avow-api.js'
 import { agentRequestKey, httpAvowApi, relayReason } from '../http.js'
 import { readOpenReserves } from '../lock.js'
 import { moderatoClient, moderatoUsdToken } from '../moderato.js'
 import { landedReverted, sendErrorIn, sendSponsored } from '../send.js'
 import { SupplierDeclined } from '../supplier.js'
+import { findGpuQuotes, type GpuQuote, type GpuQuotes } from './booking-quotes.js'
 import { loadSandboxDeployment, madeOn, trustedFactory } from './deployment.js'
 import type { SandboxClient } from './fees.js'
 import { heldMandates } from './mandates.js'
 import {
+  type OfferSearchInput,
+  type OfferSearchOutcome,
+  offerSearchOf,
+  searchOffers,
+} from './offer-search.js'
+import {
   type AskedChange,
   askForChange,
+  bookingAsk,
   openModeAsk,
   raiseAsk,
   readOwnRequest,
@@ -67,6 +93,7 @@ import {
 import { SANDBOX_SCREEN_URL, sessionRelay, verifyUrl } from './session.js'
 import {
   addCommitment,
+  committedWithin,
   loadAgentItem,
   loadCommitments,
   type SandboxStore,
@@ -77,6 +104,7 @@ import { connectSupplier } from './suppliers.js'
 import { micros, type SandboxResource, sandboxTerms, toDollars } from './terms.js'
 import { sandboxTopUp } from './top-up.js'
 import { trustedChainReader } from './trusted-readers.js'
+import { dropWaitingBooking, keepWaitingBooking, waitingBooking } from './waiting-bookings.js'
 
 /**
  * A booking refused before any money moved, by the SDK, Avow, Avow's relay, the lock or the
@@ -106,6 +134,37 @@ export class Refusal extends Error {
     this.layer = r.layer
     this.amounts = r.amounts
     this.decisionId = r.decisionId ?? null
+  }
+}
+
+/**
+ * A booking the mandate hands to the administrator. Nothing was funded. The agent asked the
+ * business about this one booking, keeps it in its folder, and funds it with `confirmBooking` once
+ * the request is approved. The link is the request's signing page, which grants nothing by itself.
+ */
+export class AwaitingAdministrator extends Error {
+  readonly asked: AskedChange
+
+  constructor(asked: AskedChange) {
+    super(
+      `The mandate asks the administrator before this booking, so nothing was booked. It waits for them at ${asked.link}.`,
+    )
+    this.name = 'AwaitingAdministrator'
+    this.asked = asked
+  }
+}
+
+/**
+ * A booking `confirmBooking` won't fund, since its request doesn't cover it now, with where the
+ * request stands, or null when this folder holds no booking for it. Nothing was sent to fund it.
+ */
+export class BookingNotCovered extends Error {
+  readonly state: ApprovalRequest['status']['state'] | null
+
+  constructor(message: string, state: ApprovalRequest['status']['state'] | null) {
+    super(message)
+    this.name = 'BookingNotCovered'
+    this.state = state
   }
 }
 
@@ -169,8 +228,37 @@ export interface SandboxBooking {
  * sending the booking asks them.
  */
 export type SandboxPreflight =
-  | { passes: true; amounts: RefusalAmounts }
+  /** It passes, and the mandate hands it to the administrator when `needsAdministrator` says so. */
+  | { passes: true; amounts: RefusalAmounts; needsAdministrator: boolean }
   | { passes: false; code: ReasonCode; layer: RefusalLayer; amounts: RefusalAmounts }
+
+/** The refusal most of the quotes got, with its amounts, or null when none was refused. */
+function mostCommonRefusal(quotes: readonly CheckedGpuQuote[]): CheckedGpuQuotes['refusedBy'] {
+  const counts = new Map<ReasonCode, number>()
+  let best: Extract<SandboxPreflight, { passes: false }> | null = null
+  for (const { preflight: p } of quotes) {
+    if (p.passes) continue
+    const n = (counts.get(p.code) ?? 0) + 1
+    counts.set(p.code, n)
+    if (best === null || n > (counts.get(best.code) ?? 0)) best = p
+  }
+  return best && { code: best.code, layer: best.layer, amounts: best.amounts }
+}
+
+/** A GPU quote with what the mandate check makes of it now, for the card to show. */
+export type CheckedGpuQuote = GpuQuote & { preflight: SandboxPreflight }
+
+/**
+ * What quoting a GPU request found. `quotes` holds the best of those that fit and that the mandate
+ * check passes now, at most three. When some fit and the mandate refuses them all, `refusedBy` is
+ * the reason most of them got.
+ */
+export type CheckedGpuQuotes = Omit<GpuQuotes, 'fits'> & {
+  quotes: CheckedGpuQuote[]
+  /** How many quotes fit the request. */
+  fitting: number
+  refusedBy: { code: ReasonCode; layer: RefusalLayer; amounts: RefusalAmounts } | null
+}
 
 /** What a check can't know without sending the booking. */
 export const PREFLIGHT_UNCHECKED = ["Avow's relay budget", "the supplier's own answer"] as const
@@ -185,13 +273,15 @@ export const PREFLIGHT_UNCHECKED = ["Avow's relay budget", "the supplier's own a
  * carries it for the agent to weigh itself.
  */
 export type ServicePreflight =
-  | { passes: true; price: bigint; amounts: RefusalAmounts }
+  | { passes: true; price: bigint; amounts: RefusalAmounts; terms: ServiceTerms }
   | {
       passes: false
       code: ReasonCode
       layer: RefusalLayer
       price: bigint | null
       amounts: RefusalAmounts | null
+      /** The terms the check read, or null when the offer can't be priced in that quantity. */
+      terms: ServiceTerms | null
     }
 
 /**
@@ -297,6 +387,24 @@ export interface SandboxAgent {
   readonly authority: number
   /** The most the agent's key can move in a day, in dollars, or null when it has no daily limit. */
   readonly dailyLimit: number | null
+  /**
+   * The most one commitment's price may come to, in dollars, or null when the agent's mandate has
+   * no price limit. The lock never reads a price, so the SDK and Avow are the two layers that hold
+   * the agent to it.
+   */
+  readonly priceCapPerCommitment: number | null
+  /**
+   * The most the prices of the agent's commitments may come to within any rolling window, in
+   * dollars, with the window in seconds, or null when its mandate has no such limit. The SDK and
+   * Avow hold the agent to it, and the lock never reads a price.
+   */
+  readonly pricePeriodLimit: { limit: number; periodSeconds: bigint } | null
+  /**
+   * What the agent committed within that window, in dollars, as its own records count it, or null
+   * when its mandate has no such limit. Avow counts every commitment it approved for the key, by
+   * when it approved each, and its count is the one that binds.
+   */
+  committedInPeriod(): Promise<number | null>
   readonly suppliers: readonly SandboxSupplier[]
   readonly business: { account: Address; lock: Address; businessId: string }
   /** The mandate the business's root key authorized for the agent. */
@@ -323,7 +431,27 @@ export interface SandboxAgent {
    * lock already holds, the mandate's end against the commitment's window, and what the keychain
    * lets the key move today. Nothing is sent to the seller.
    */
-  checkOrder(order: { offer: ServiceOfferVersion; quantity: number }): Promise<ServicePreflight>
+  checkOrder(order: {
+    offer: ServiceOfferVersion
+    quantity: number
+    /** When the order's terms are built, in unix seconds, now when left out. */
+    builtAt?: bigint
+  }): Promise<ServicePreflight>
+  /**
+   * Searches Avow's directory of offers, signed by the agent's key under its business's lock. Avow
+   * answers with the listed offers that fit, each priced for the quantity and checked against the
+   * agent's current mandate and what its lock holds, the ones the mandate allows first. With
+   * `needingApproval`, those it doesn't allow yet follow, each with what the administrator would
+   * have to change. Every supplier listed is a sandbox business no check has verified, and the
+   * result says so on each.
+   *
+   * A result grants nothing. It says each offer passed the agent's mandate when Avow searched, and
+   * booking one checks the mandate and the funds again. Avow refuses a version replaced or
+   * withdrawn since. The answer is taken only once it answers this search under the mandate the
+   * agent holds, checked just now, and anything else throws. A sandbox that holds no seller's
+   * mandates lists nothing, and answers `{ ok: false }` with a notice saying so.
+   */
+  searchOffers(search: OfferSearchInput): Promise<OfferSearchOutcome>
   /**
    * Books with one of the agent's suppliers. It resolves with the commitment once the reserve is
    * funded, and throws a `Refusal` when the booking is refused before any money moves.
@@ -333,7 +461,28 @@ export interface SandboxAgent {
    * Books with one of the agent's suppliers on terms already written, such as an offer's, with the
    * reserve those terms set. It checks, refuses and funds as `book` does.
    */
-  bookTerms(booking: { supplier: string; terms: GpuReservationTerms }): Promise<SandboxCommitment>
+  bookTerms(booking: {
+    supplier: string
+    terms: GpuReservationTerms
+    /**
+     * What the person asked for. When it's given, terms that break any part of it are refused
+     * with its `booking.*` code before anything is signed.
+     */
+    request?: GpuBookingRequest
+  }): Promise<SandboxCommitment>
+  /**
+   * Asks each of the agent's suppliers for offers over the request's window, or only the one named,
+   * runs the mandate check on every quote that carries the request out, and gives the best of those
+   * that pass, at most three. It signs nothing, moves no money and picks no quote, so the person
+   * chooses on the card.
+   */
+  quoteGpu(request: GpuBookingRequest, options?: { supplier?: string }): Promise<CheckedGpuQuotes>
+  /**
+   * The suppliers the agent can book with now, as `bookableSuppliers` says, under the newest
+   * mandate it holds, which it reads again from Avow at most every half minute. A replacement
+   * mandate that names another supplier shows here once it's read.
+   */
+  bookable(): Promise<SandboxSupplier[]>
   /**
    * Asks the business's administrator to raise one of the agent's limits, to `to` dollars, from
    * what its current mandate holds. It only asks: the administrator decides with their passkey on
@@ -351,6 +500,14 @@ export interface SandboxAgent {
    * registry, up to `cap` dollars held with them at once, for every agent whose limits allow one.
    */
   askToOpen(cap: number): Promise<AskedChange>
+  /**
+   * Funds a booking the administrator approved, by the id of the request `bookTerms` or `book`
+   * filed for it when it threw `AwaitingAdministrator`. It funds only the booking the agent kept for
+   * that request, only while the request is approved under the mandate the agent holds now, and
+   * with the administrator's signed approval of exactly it. The mandate check runs again first, so
+   * a booking over any limit is still refused. It resolves and throws as `book` does.
+   */
+  confirmBooking(requestId: string): Promise<SandboxCommitment>
 }
 
 const DAY = 86_400n
@@ -532,6 +689,16 @@ export async function sandboxAgent(options: SandboxAgentOptions = {}): Promise<S
   })
 }
 
+/**
+ * The suppliers an agent can book with: those its folder reaches that its mandate names, in the
+ * folder's order. It's the one rule for it, which the SDK's check, the quotes it finds and the
+ * MCP server's tools all read, and the mandate check refuses any other supplier.
+ */
+export const bookableSuppliers = (a: {
+  suppliers: readonly SandboxSupplier[]
+  mandate: MandateProof
+}): SandboxSupplier[] => a.suppliers.filter((s) => a.mandate.message.suppliers.includes(s.id))
+
 /** The mandate an agent acts under, and the hashes of those it replaced, newest first. */
 interface Held {
   mandate: MandateProof
@@ -573,6 +740,8 @@ function booker(m: {
   const domain: AvowDomain = { chainId: deployment.chainId, verifyingContract: lock }
   const token = moderatoUsdToken(deployment.token)
   const asking = { apiUrl: deployment.apiUrl, agentKey: m.agentKey, domain, send }
+  /** The commitments Avow was asked to fund in this run, by commitment id in lower case. */
+  const askedAvow = new Set<string>()
 
   // The mandate the agent acts under, which the administrator can replace without touching its
   // key, and the hashes of those it replaced, whose open reserves count against its limit too.
@@ -606,6 +775,27 @@ function booker(m: {
     return held
   }
   const capOf = (h: Held) => h.mandate.message.capOpenReserves
+  const priceCapOf = (h: Held) => h.mandate.message.priceCapPerCommitment ?? null
+  /** What the key committed within the mandate's period, as this agent's own records count it. */
+  const committedFor = (period: bigint) => committedWithin(m.store, period, systemClock())
+  const committedUnder = async (h: Held): Promise<CommittedInPeriod> => {
+    const period = h.mandate.message.pricePeriodLimit?.period
+    return period === undefined ? 'not_counted' : committedFor(period)
+  }
+  /** The mandate's limit over a period as a refusal gives it, with what the key committed. */
+  const periodAmounts = (limit: PricePeriodLimit, committed: CommittedInPeriod) => ({
+    limit: limit.amount,
+    period: limit.period,
+    committed: committed === 'not_counted' ? null : committed,
+  })
+  const periodLimitOf = async (h: Held) => {
+    const limit = h.mandate.message.pricePeriodLimit
+    if (!limit) return null
+    return periodAmounts(
+      limit,
+      await committedUnder(h).catch((): CommittedInPeriod => 'not_counted'),
+    )
+  }
   const dailyLimitOf_ = (h: Held) => dailyLimitOf(h.mandate.message, deployment.token)
 
   /** What the lock holds open under the current mandate and every one it replaced. */
@@ -650,25 +840,47 @@ function booker(m: {
       terms: GpuReservationTerms | ServiceTerms
       /** Whether the SDK refuses the supplier itself, before the mandate is read. */
       unreachable: boolean
+      /**
+       * Whether the agent can put a booking the mandate hands to a person to the administrator,
+       * as it can a GPU booking. Where it can't, such a booking is refused.
+       */
+      forPerson: boolean
     },
   ): Promise<{
     refused: { code: ReasonCode; layer: RefusalLayer } | null
     amounts: RefusalAmounts
+    /** The booking's price, as the mandate check reads it. */
+    price: bigint
+    needsPerson: boolean
   }> {
     const { terms } = ask
     const reserve = terms.backing.amount
     const { mandate } = h
     const cap = capOf(h)
-    const [open, dailyLeft] = await Promise.all([openAcross(h), dailyLeftUnder(h)])
+    const price = termsPrice(terms)
+    const [open, dailyLeft, committed] = await Promise.all([
+      openAcross(h),
+      dailyLeftUnder(h),
+      committedUnder(h),
+    ])
+    const period = h.mandate.message.pricePeriodLimit
     const amounts: RefusalAmounts = {
       needed: reserve,
       left: open >= cap ? 0n : cap - open,
       authority: cap,
       capPerCommitment: mandate.message.capPerCommitment,
+      price,
+      priceCapPerCommitment: priceCapOf(h),
+      pricePeriodLimit: period ? periodAmounts(period, committed) : null,
       dailyLimit: dailyLimitOf_(h),
       dailyLeft,
     }
-    const no = (code: ReasonCode, layer: RefusalLayer) => ({ refused: { code, layer }, amounts })
+    const no = (code: ReasonCode, layer: RefusalLayer) => ({
+      refused: { code, layer },
+      amounts,
+      price,
+      needsPerson: false,
+    })
     if (problem) return no('service.unavailable', 'avow')
     if (ask.unreachable) return no('mandate.supplier_not_allowed', 'sdk')
     const allowed = checkMandate({
@@ -683,11 +895,13 @@ function booker(m: {
       },
       token,
       openReserves: open,
+      committedInPeriod: committed,
       revoked: false,
       now: systemClock(),
       profile: TESTNET_DEMO_PROFILE,
     })
-    if (allowed.result !== 'approved') {
+    const needsPerson = allowed.result === 'needs_human' && ask.forPerson
+    if (allowed.result !== 'approved' && !needsPerson) {
       // Only the open reserves come from the lock, which Avow's check reads too.
       return no(
         allowed.reason,
@@ -697,7 +911,7 @@ function booker(m: {
     if (dailyLeft !== null && toTokenUnits(reserve, token.decimals) > dailyLeft) {
       return no('keychain.over_daily_limit', 'keychain')
     }
-    return { refused: null, amounts }
+    return { refused: null, amounts, price, needsPerson }
   }
 
   /**
@@ -706,28 +920,38 @@ function booker(m: {
    */
   const gpuAsk = (h: Held, supplierId: string, terms: GpuReservationTerms) => ({
     supplier: supplierId,
-    category: 'compute',
+    category: COMPUTE_CATEGORY,
     terms,
-    unreachable:
-      !m.suppliers.some((s) => s.id === supplierId) ||
-      !h.mandate.message.suppliers.includes(supplierId),
+    forPerson: true,
+    unreachable: !bookableSuppliers({ suppliers: m.suppliers, mandate: h.mandate }).some(
+      (s) => s.id === supplierId,
+    ),
   })
 
   /** A refusal under the mandate the booking ran under, with what's left now. */
   async function refusal(
     h: Held,
-    r: { code: ReasonCode; layer: RefusalLayer; needed: bigint; leftBefore: bigint },
+    r: {
+      code: ReasonCode
+      layer: RefusalLayer
+      needed: bigint
+      price: bigint
+      leftBefore: bigint
+    },
     extra: { decisionId?: string | null; cause?: unknown },
   ): Promise<Refusal> {
     const open = await openAcross(h).catch(() => null)
     const cap = capOf(h)
     const left = open === null ? r.leftBefore : open >= cap ? 0n : cap - open
     const dailyLeft = await dailyLeftUnder(h).catch(() => null)
-    const amounts = {
+    const amounts: RefusalAmounts = {
       needed: r.needed,
       left,
       authority: cap,
       capPerCommitment: h.mandate.message.capPerCommitment,
+      price: r.price,
+      priceCapPerCommitment: priceCapOf(h),
+      pricePeriodLimit: await periodLimitOf(h),
       dailyLimit: dailyLimitOf_(h),
       dailyLeft,
     }
@@ -745,6 +969,18 @@ function booker(m: {
     get dailyLimit() {
       const limit = dailyLimitOf_(held)
       return limit === null ? null : toDollars(limit)
+    },
+    get priceCapPerCommitment() {
+      const cap = priceCapOf(held)
+      return cap === null ? null : toDollars(cap)
+    },
+    get pricePeriodLimit() {
+      const limit = held.mandate.message.pricePeriodLimit
+      return limit ? { limit: toDollars(limit.amount), periodSeconds: limit.period } : null
+    },
+    async committedInPeriod() {
+      const counted = await committedUnder(await current())
+      return counted === 'not_counted' ? null : toDollars(counted)
     },
     suppliers: m.suppliers,
     business: m.business,
@@ -797,18 +1033,21 @@ function booker(m: {
       const reserve = micros(b.reserve, 'reserve')
       const terms = sandboxTerms({ deployment, resource: b.resource, reserve, now: systemClock() })
       const h = await current()
-      const { refused, amounts } = await limits(h, gpuAsk(h, b.supplier, terms))
-      return refused ? { passes: false, ...refused, amounts } : { passes: true, amounts }
+      const { refused, amounts, needsPerson } = await limits(h, gpuAsk(h, b.supplier, terms))
+      return refused
+        ? { passes: false, ...refused, amounts }
+        : { passes: true, amounts, needsAdministrator: needsPerson }
     },
 
     async checkOrder(o): Promise<ServicePreflight> {
-      const now = systemClock()
+      const now = o.builtAt ?? systemClock()
       const early = (code: ReasonCode, layer: RefusalLayer): ServicePreflight => ({
         passes: false,
         code,
         layer,
         price: null,
         amounts: null,
+        terms: null,
       })
       // The order's own times are set when it's sent, so the check gives it ones that pass and
       // reads only whether the offer can be priced in this quantity.
@@ -828,14 +1067,14 @@ function booker(m: {
         arbiter: deployment.arbiter,
         day90SupplierShareBps: deployment.day90SupplierShareBps,
       })
-      const price = servicePrice(terms)
       const { supplier } = o.offer
       const h = await current()
-      const { refused, amounts } = await limits(h, {
+      const { refused, amounts, price } = await limits(h, {
         supplier,
         category: SERVICE_CATEGORY,
         terms,
         unreachable: false,
+        forPerson: false,
       })
       // Avow refuses an order a business sends itself, or one for a seller it doesn't know.
       const outright: ReasonCode | null =
@@ -844,11 +1083,20 @@ function booker(m: {
           : (await sandboxSupplierProfile(deployment.apiUrl, supplier, send))
             ? null
             : 'supplier.unknown'
-      if (outright) return { passes: false, code: outright, layer: 'avow', price, amounts }
+      // The price is the one the mandate check read, so the answer and the check agree.
+      if (outright) return { passes: false, code: outright, layer: 'avow', price, amounts, terms }
       return refused
-        ? { passes: false, ...refused, price, amounts }
-        : { passes: true, price, amounts }
+        ? { passes: false, ...refused, price, amounts, terms }
+        : { passes: true, price, amounts, terms }
     },
+
+    searchOffers: async (input) =>
+      searchOffers({
+        ...asking,
+        search: offerSearchOf(input),
+        heldMandate: async (fresh) => (await current(fresh)).hash,
+        now: systemClock,
+      }),
 
     book(b: SandboxBooking): Promise<SandboxCommitment> {
       const reserve = micros(b.reserve, 'reserve')
@@ -856,8 +1104,90 @@ function booker(m: {
       return bookOn(b.supplier, terms, reserve)
     },
 
-    bookTerms(b: { supplier: string; terms: GpuReservationTerms }): Promise<SandboxCommitment> {
-      return bookOn(b.supplier, b.terms, b.terms.backing.amount)
+    bookTerms(b): Promise<SandboxCommitment> {
+      return bookOn(b.supplier, b.terms, b.terms.backing.amount, b.request)
+    },
+
+    async bookable(): Promise<SandboxSupplier[]> {
+      return bookableSuppliers({ suppliers: m.suppliers, mandate: (await current()).mandate })
+    },
+
+    async confirmBooking(requestId: string): Promise<SandboxCommitment> {
+      const { request } = await readOwnRequest(asking, requestId)
+      const h = await current(true)
+      if (!bookingRequestCovers(request, h.hash, systemClock())) {
+        throw new BookingNotCovered(
+          request.kind !== 'booking'
+            ? `Request ${requestId} doesn't ask about a booking, so nothing was booked.`
+            : `Request ${requestId} is ${request.status.state} and doesn't cover funding the booking under the mandate your agent holds now, so nothing was booked.`,
+          request.status.state,
+        )
+      }
+      const prepared = await waitingBooking(m.store, domain, requestId)
+      // Only the booking kept for the request can be funded, and only when it's exactly the one the
+      // administrator read.
+      const t = request.terms
+      if (
+        !prepared ||
+        prepared.terms.template !== GPU_RESERVATION ||
+        prepared.agreement.message.commitmentId.toLowerCase() !== t.commitmentId.toLowerCase() ||
+        prepared.agreement.message.termsHash.toLowerCase() !== t.termsHash.toLowerCase() ||
+        prepared.supplier.businessId !== t.supplier
+      ) {
+        throw new BookingNotCovered(
+          `This folder holds no booking for request ${requestId}, so nothing was booked.`,
+          request.status.state,
+        )
+      }
+      const terms = prepared.terms as GpuReservationTerms
+      try {
+        return await bookOn(t.supplier, terms, terms.backing.amount, undefined, {
+          prepared,
+          humanApproval: request.humanApproval,
+        })
+      } finally {
+        // The approval is good once, so the booking is let go once Avow was asked about it.
+        if (askedAvow.has(t.commitmentId.toLowerCase())) {
+          await dropWaitingBooking(m.store, domain, requestId).catch(() => {})
+        }
+      }
+    },
+
+    async quoteGpu(request: GpuBookingRequest, options = {}): Promise<CheckedGpuQuotes> {
+      const h = await current()
+      const named = options.supplier
+      const found = await findGpuQuotes({
+        request,
+        suppliers: bookableSuppliers({ suppliers: m.suppliers, mandate: h.mandate }).filter(
+          (s) => named === undefined || s.id === named,
+        ),
+        deployment,
+        send,
+        now: systemClock(),
+      })
+      const checked = await Promise.all(
+        found.fits.map(async (q): Promise<CheckedGpuQuote> => {
+          const { refused, amounts, needsPerson } = await limits(h, gpuAsk(h, q.supplier, q.terms))
+          return {
+            ...q,
+            preflight: refused
+              ? { passes: false, ...refused, amounts }
+              : { passes: true, amounts, needsAdministrator: needsPerson },
+          }
+        }),
+      )
+      // Only what the mandate allows reaches the card, so the person never picks a refusal.
+      const quotes = rankBookingQuotes(
+        request,
+        checked.filter((q) => q.preflight.passes),
+      )
+      const { fits: _fits, ...rest } = found
+      return {
+        ...rest,
+        quotes,
+        fitting: found.fits.length,
+        refusedBy: quotes.length === 0 ? mostCommonRefusal(checked) : null,
+      }
     },
   }
 
@@ -873,10 +1203,27 @@ function booker(m: {
     }
   }
 
+  /**
+   * Asks the administrator about one prepared booking, keeps it in the folder under the request's
+   * id, and returns what to throw, so the caller learns nothing was funded.
+   */
+  async function awaitAdministrator(prepared: PreparedBooking): Promise<AwaitingAdministrator> {
+    const asked = await askForChange(asking, bookingAsk(prepared))
+    await keepWaitingBooking(
+      m.store,
+      domain,
+      { requestId: asked.request.id, prepared },
+      systemClock(),
+    )
+    return new AwaitingAdministrator(asked)
+  }
+
   async function bookOn(
     supplierId: string,
     terms: GpuReservationTerms,
     reserve: bigint,
+    request?: GpuBookingRequest,
+    approved?: { prepared: PreparedBooking; humanApproval: Signed<HumanApproval> },
   ): Promise<SandboxCommitment> {
     {
       // One mandate for the whole booking, so a refusal reports the limits it ran under.
@@ -884,10 +1231,20 @@ function booker(m: {
       const { mandate, hash: mandateHash } = h
       const before = await limits(h, gpuAsk(h, supplierId, terms))
       const leftBefore = before.amounts.left
+      const price = termsPrice(terms)
+      // Terms that break what the person asked for are refused before anything is signed.
+      const mismatch = request ? bookingRequestMismatch(request, terms) : null
+      if (mismatch) {
+        throw await refusal(
+          h,
+          { code: mismatch, layer: 'sdk', needed: reserve, price, leftBefore },
+          {},
+        )
+      }
       // The lock caps each mandate hash on its own, so the agent checks the total itself before
       // it signs anything, whatever cap Avow's approval carries.
       if (before.refused)
-        throw await refusal(h, { ...before.refused, needed: reserve, leftBefore }, {})
+        throw await refusal(h, { ...before.refused, needed: reserve, price, leftBefore }, {})
       const supplier = m.suppliers.find((s) => s.id === supplierId) as SandboxSupplier
       const connection = await connectSupplier(supplier, send)
       const avow = httpAvowApi({
@@ -903,6 +1260,9 @@ function booker(m: {
         ...avow,
         approveReserve: async (request) => {
           const answer = await avow.approveReserve(request)
+          // Only an answer means Avow decided, so a request that never arrived leaves the booking
+          // waiting for another try.
+          askedAvow.add(request.request.commitmentId.toLowerCase())
           if (!answer.ok) avowRefused = answer.reason
           return answer
         },
@@ -914,6 +1274,7 @@ function booker(m: {
         token,
         profile: TESTNET_DEMO_PROFILE,
         avow: watched,
+        committedInPeriod: committedFor,
         send: async (calls) => {
           const receipt = await sendSponsored({
             client,
@@ -924,21 +1285,32 @@ function booker(m: {
           return { transactionHash: receipt.transactionHash, blockNumber: receipt.blockNumber }
         },
       })
-      let booked: Awaited<ReturnType<typeof agent.book>>
+      let booked: BookResult
       try {
-        booked = await agent.book({ supplier: connection, terms, category: 'compute' })
+        if (approved) {
+          booked = await agent.commitPrepared(approved.prepared, approved.humanApproval)
+        } else {
+          const ready = await agent.prepare({
+            supplier: connection,
+            terms,
+            category: COMPUTE_CATEGORY,
+          })
+          if (ready.ok && ready.needsPerson) throw await awaitAdministrator(ready.prepared)
+          booked = ready.ok ? await agent.commitPrepared(ready.prepared) : ready
+        }
       } catch (error) {
+        if (error instanceof AwaitingAdministrator) throw error
         if (error instanceof SupplierDeclined) {
           throw await refusal(
             h,
-            { code: 'supplier.declined', layer: 'supplier', needed: reserve, leftBefore },
+            { code: 'supplier.declined', layer: 'supplier', needed: reserve, price, leftBefore },
             { cause: error },
           )
         }
         if (error instanceof BookingError && error.outcome === 'failed') {
           throw await refusal(
             h,
-            { ...fundingRefusal(error), needed: reserve, leftBefore },
+            { ...fundingRefusal(error), needed: reserve, price, leftBefore },
             { cause: error },
           )
         }
@@ -959,7 +1331,7 @@ function booker(m: {
         const layer: RefusalLayer = avowRefused === booked.reason ? 'avow' : 'sdk'
         throw await refusal(
           h,
-          { code: booked.reason, layer, needed: reserve, leftBefore },
+          { code: booked.reason, layer, needed: reserve, price, leftBefore },
           { decisionId: booked.decisionId ?? null },
         )
       }
@@ -971,6 +1343,7 @@ function booker(m: {
         supplier: supplier.id,
         mandateHash,
         madeAt: systemClock(),
+        price,
       }).catch((error: unknown) => {
         throw new UnsettledCommitment(
           `The reserve is funded, and saving the commitment in the agent's folder failed: ${describe(error)}`,
