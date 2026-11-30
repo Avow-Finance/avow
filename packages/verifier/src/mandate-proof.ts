@@ -19,7 +19,8 @@ const same = (a: Hex, b: Hex) => a.toLowerCase() === b.toLowerCase()
  * account there with this mandate's hash as its witness. Only the account's root or an admin key
  * can put a key on, so any change to any field of the mandate, or a transaction that put on a
  * different key or a different hash, is refused. Whether the key is still active, and lasts long
- * enough, is the caller's to check.
+ * enough, is the caller's to check. Tempo's reader gives a revoked key no witness, so there a
+ * mandate a transaction authorized has no proof once its key is revoked.
  */
 export async function mandateProofProblem(
   chain: Pick<ChainReader, 'isAccountSignature' | 'agentKey'>,

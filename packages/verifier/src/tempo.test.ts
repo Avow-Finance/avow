@@ -1,4 +1,4 @@
-import { chainedTerms, testnetDemoTerms } from '@avow-finance/spec'
+import { chainedTerms, type MandateProof, testnetDemoTerms } from '@avow-finance/spec'
 import {
   type Address,
   createClient,
@@ -22,13 +22,19 @@ import { describe, expect, it } from 'vitest'
 import { MemoryChain } from './chain.js'
 import { verifyDependencies } from './dependency.js'
 import { FACTORY_ABI, LOCK_ABI, LOCK_PAUSED_EVENT_ABI, PAUSE_CAUSES } from './lock-abi.js'
+import { mandateProofProblem } from './mandate-proof.js'
 import { readAgentKey, readContest, tempoLockReader } from './tempo.js'
 import {
   ARBITER,
+  buyer,
   CHAIN_ID,
+  DOMAIN,
   dependencyOn,
   FACTORY,
   gpuCloud,
+  mandate as heldMandate,
+  LOCK,
+  mHash,
   START,
   SUPPLIER_LOCK,
   shownUpstream,
@@ -45,7 +51,10 @@ const MAX_U64 = 2n ** 64n - 1n
 
 type KeychainLog = { event: 'KeyAuthorized'; key: Address } | { event: 'Witness'; witness: Hex }
 
-function node(account: Address, entries: KeychainLog[], revoked = false) {
+/** What the keychain's `getKey` answers for a key, beyond the fields no reader here looks at. */
+type StoredKey = { keyId: Address; expiry: bigint; isRevoked: boolean }
+
+function node(account: Address, entries: KeychainLog[], stored: Partial<StoredKey> = {}) {
   const logs = entries.map((e, i) => {
     const base = {
       address: Addresses.accountKeychain,
@@ -89,7 +98,8 @@ function node(account: Address, entries: KeychainLog[], revoked = false) {
               keyId: args?.[1] as Address,
               expiry: MAX_U64,
               enforceLimits: true,
-              isRevoked: revoked,
+              isRevoked: false,
+              ...stored,
             },
           })
         }
@@ -134,16 +144,96 @@ describe('readAgentKey', () => {
     })
   })
 
-  it('reads a revoked key as inactive', async () => {
+  /** A node that answers `getKey` with one record and nothing else, so reading a receipt throws. */
+  const keychainOnly = (stored: StoredKey) =>
+    createClient({
+      transport: custom({
+        async request({ method }) {
+          if (method !== 'eth_call') throw new Error(`unexpected ${method}`)
+          return encodeFunctionResult({
+            abi: Abis.accountKeychain,
+            functionName: 'getKey',
+            result: { signatureType: 0, enforceLimits: false, ...stored },
+          })
+        },
+      }),
+    })
+
+  it('reads a key Moderato revoked as present and inactive, and a key the account never held as none', async () => {
+    // Moderato clears a revoked key's record down to its revoked mark, so it answers with no key
+    // id. A key the account never held answers the same way with the mark unset.
+    const revoked = keychainOnly({ keyId: zeroAddress, expiry: 0n, isRevoked: true })
+    const never = keychainOnly({ keyId: zeroAddress, expiry: 0n, isRevoked: false })
+    // Neither reads the transaction the caller names, which this node would refuse.
+    expect(await readAgentKey(revoked, account, key, TX)).toEqual({
+      active: false,
+      expiry: 0n,
+      witness: null,
+    })
+    expect(await readAgentKey(never, account, key, TX)).toBeNull()
+  })
+
+  it('reads a revoked key as inactive with no witness, where the keychain keeps its record too', async () => {
     const client = node(
       account,
       [
         { event: 'KeyAuthorized', key },
         { event: 'Witness', witness: mandate },
       ],
-      true,
+      { isRevoked: true },
     )
-    expect((await readAgentKey(client, account, key, TX))?.active).toBe(false)
+    expect(await readAgentKey(client, account, key, TX)).toEqual({
+      active: false,
+      expiry: null,
+      witness: null,
+    })
+  })
+
+  it('leaves a mandate with no proof once its key is revoked, where it had one while the key was live', async () => {
+    const logs: KeychainLog[] = [
+      { event: 'KeyAuthorized', key: heldMandate.agentKey },
+      { event: 'Witness', witness: mHash },
+    ]
+    const proof: MandateProof = {
+      type: 'Mandate',
+      schemaVersion: '1',
+      chainId: CHAIN_ID,
+      lock: LOCK,
+      message: heldMandate,
+      authorizedIn: TX,
+    }
+    const problem = (client: Parameters<typeof readAgentKey>[0]) =>
+      mandateProofProblem(
+        {
+          agentKey: (a, k, tx) => readAgentKey(client, a, k, tx),
+          isAccountSignature: async () => false,
+        },
+        proof,
+        { account: buyer.address, domain: DOMAIN, keyAuthorizedIn: TX },
+      )
+    expect(await problem(node(buyer.address, logs))).toBeNull()
+    // Revoked, whether the keychain keeps the key's record or clears it as Moderato does.
+    expect(await problem(node(buyer.address, logs, { isRevoked: true }))).toBe(
+      'chain.mandate_mismatch',
+    )
+    const cleared = keychainOnly({ keyId: zeroAddress, expiry: 0n, isRevoked: true })
+    expect(await problem(cleared)).toBe('chain.mandate_mismatch')
+  })
+
+  it('reads an expired key as active with its expiry and its witness, which the caller compares', async () => {
+    const client = node(
+      account,
+      [
+        { event: 'KeyAuthorized', key },
+        { event: 'Witness', witness: mandate },
+      ],
+      { expiry: 1_000n },
+    )
+    expect(await readAgentKey(client, account, key, TX)).toEqual({
+      active: true,
+      expiry: 1_000n,
+      witness: mandate,
+    })
   })
 
   it("won't credit a mandate to a key when the transaction authorized two keys", async () => {

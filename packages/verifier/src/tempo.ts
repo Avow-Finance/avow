@@ -41,6 +41,14 @@ const NO_EXPIRY = 2n ** 64n - 1n
  * authorized the key, and Moderato's public RPC searches logs only over short block ranges, so the
  * caller names that transaction. Its receipt comes from the chain, so naming it proves nothing on
  * its own: the key and the witness must both appear in it.
+ *
+ * The keychain's revoked mark is read before anything else. Moderato clears a revoked key's record
+ * down to that mark, so it answers with no key id and `isRevoked` set, and a key the account never
+ * held answers with no key id and the mark unset. The first reads as a key that's present and
+ * inactive, and only the second as no key. A revoked key carries no witness, whatever record the
+ * keychain keeps of it, and the transaction the caller names is never read for one, so nothing
+ * that asks which mandate a key holds passes on a key the account revoked. An expired key keeps its
+ * id and its expiry, and reads as active with that expiry, which the caller compares.
  */
 export async function readAgentKey(
   client: Client,
@@ -54,6 +62,8 @@ export async function readAgentKey(
     functionName: 'getKey',
     args: [account, key],
   })
+  const expiry = stored.expiry >= NO_EXPIRY ? null : stored.expiry
+  if (stored.isRevoked) return { active: false, expiry, witness: null }
   if (isAddressEqual(stored.keyId, zeroAddress)) return null
 
   const receipt = await getTransactionReceipt(client, { hash: authorizedIn })
@@ -76,8 +86,8 @@ export async function readAgentKey(
   const onlyThisKey =
     authorizedKeys.length === 1 && isAddressEqual(authorizedKeys[0] ?? zeroAddress, key)
   return {
-    active: !stored.isRevoked,
-    expiry: stored.expiry >= NO_EXPIRY ? null : stored.expiry,
+    active: true,
+    expiry,
     witness: onlyThisKey && witnesses.length === 1 ? (witnesses[0] ?? null) : null,
   }
 }
