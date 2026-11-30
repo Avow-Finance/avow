@@ -12466,6 +12466,7 @@
                           "offer.withdrawn",
                           "offer.unknown",
                           "offer.listing_unavailable",
+                          "offer.item_name_not_plain",
                           "offer.listings_full",
                           "capacity.exhausted",
                           "quantity.out_of_range",
