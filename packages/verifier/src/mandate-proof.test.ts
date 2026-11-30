@@ -77,6 +77,14 @@ describe('a mandate and what shows the business authorized it', () => {
     expect(await check(new MemoryChain(CHAIN_ID), authorized())).toBe('chain.mandate_mismatch')
   })
 
+  it("refuses a mandate its key's transaction authorized once the account revokes the key", async () => {
+    const chain = chainWith()
+    expect(await check(chain, authorized())).toBeNull()
+    // A revoked key carries no witness, on this chain as on Tempo's, so nothing proves the mandate.
+    chain.revokeAgentKey(buyer.address, mandate.agentKey)
+    expect(await check(chain, authorized())).toBe('chain.mandate_mismatch')
+  })
+
   it('still takes a mandate the root signed, and refuses one signed by anyone else', async () => {
     const signed = parseMandateProof(await signedMandate(mandate), {
       chainId: CHAIN_ID,

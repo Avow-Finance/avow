@@ -544,14 +544,15 @@ describe("the buyer's mandate and the agent's authority", () => {
   })
 
   it('refuses an agent key that is revoked, expires too soon or carries another mandate', async () => {
-    const set = (info: { active: boolean; expiry: bigint | null; witness: `0x${string}` }) =>
+    const set = (info: { active: true; expiry: bigint | null; witness: `0x${string}` }) =>
       chain.setAgentKey(buyer.address, agent.address, info, KEY_TX)
-    set({ active: false, expiry: null, witness: mHash })
-    expect(await prepare()).toEqual(refused('chain.agent_key_inactive'))
     set({ active: true, expiry: LOCK_TERMS.releaseDate - 1n, witness: mHash })
     expect(await prepare()).toEqual(refused('chain.agent_key_inactive'))
     set({ active: true, expiry: null, witness: id('another mandate') })
     expect(await prepare()).toEqual(refused('chain.mandate_mismatch'))
+    // A revoked key reads as the chain gives one, inactive and with no witness left.
+    chain.revokeAgentKey(buyer.address, agent.address)
+    expect(await prepare()).toEqual(refused('chain.agent_key_inactive'))
   })
 
   it("refuses a reserve outside the mandate's scope", async () => {

@@ -220,6 +220,28 @@ describe('readAgentKey', () => {
     expect(await problem(cleared)).toBe('chain.mandate_mismatch')
   })
 
+  it('reads a revoked key, a key never held and an expired key as the in-memory chain does', async () => {
+    // The in-memory chain stands in for this reader in tests, so the two have to agree on each.
+    const logs: KeychainLog[] = [
+      { event: 'KeyAuthorized', key },
+      { event: 'Witness', witness: mandate },
+    ]
+    const memory = new MemoryChain(CHAIN_ID)
+    const never = keychainOnly({ keyId: zeroAddress, expiry: 0n, isRevoked: false })
+    expect(await memory.agentKey(account, key, TX)).toEqual(
+      await readAgentKey(never, account, key, TX),
+    )
+    memory.setAgentKey(account, key, { active: true, expiry: 1_000n, witness: mandate }, TX)
+    expect(await memory.agentKey(account, key, TX)).toEqual(
+      await readAgentKey(node(account, logs, { expiry: 1_000n }), account, key, TX),
+    )
+    memory.revokeAgentKey(account, key)
+    const revoked = keychainOnly({ keyId: zeroAddress, expiry: 0n, isRevoked: true })
+    expect(await memory.agentKey(account, key, TX)).toEqual(
+      await readAgentKey(revoked, account, key, TX),
+    )
+  })
+
   it('reads an expired key as active with its expiry and its witness, which the caller compares', async () => {
     const client = node(
       account,
