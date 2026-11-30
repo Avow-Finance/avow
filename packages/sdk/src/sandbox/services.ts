@@ -69,6 +69,8 @@ import {
 import {
   holdOffer,
   holdToNamedMandate,
+  mandateToHold,
+  namedMandateOf,
   SellerMandateRefusal,
   type SellerStanding,
 } from './seller-mandate.js'
@@ -155,9 +157,12 @@ export type SellAskOutcome =
   | { ok: true; asked: AskedChange }
   | { ok: false; reason: 'approval_request.kind_unavailable'; notice: string }
 
-/** What an agent is told when Avow refuses to take its ask for a seller's mandate. */
+/**
+ * What an agent is told when Avow refuses to take its ask for a seller's mandate. The notice an
+ * ask answers with adds where the agent stands as a seller, as it read that before it asked.
+ */
 export const SELLER_MANDATE_ASKS_UNTAKEN =
-  "Avow doesn't take seller's mandate requests yet, so nothing was asked. This agent sells as it did before, and no seller's mandate is in force for its signing key."
+  "This Avow deployment doesn't take seller's mandate requests, so nothing was asked."
 
 /** What Avow said to a listing. */
 export type ListOutcome =
@@ -199,7 +204,9 @@ export interface SandboxServices {
    * replaced, since an item has one current version, and a service and a job that share a name are
    * two items. Publishing keeps the offer in this folder and tells nobody, so
    * hand the version to whoever should order. An agent that sells under a seller's mandate lists
-   * only an offer the mandate allows, and throws a `SellerMandateRefusal` for any other.
+   * only an offer the mandate allows, and throws a `SellerMandateRefusal` for any other. Where
+   * Avow holds seller's mandates and none for the agent's key, the offer is still kept here, and
+   * the standing says the agent can't sell it until an administrator signs one.
    */
   publish(draft: JobOfferDraft): Promise<Published<JobOfferVersion>>
   // A service's comes last, so a type read from `publish` alone keeps reading a service's answer.
@@ -208,8 +215,8 @@ export interface SandboxServices {
    * Asks the business's administrator for a seller's mandate with exactly these terms, signed with
    * the agent's own enrolled key. It only asks: the administrator decides with their passkey on
    * the page the link opens, and nothing here can approve it. The reason is a first mandate, or
-   * other limits than the ones in force. Avow doesn't take seller's mandate requests yet, and then
-   * it answers with a plain notice and nothing was asked.
+   * other limits than the ones in force. A deployment that holds no seller's mandates takes no
+   * such request, and then it answers with a plain notice and nothing was asked.
    */
   askToSell(terms: SellerMandateTerms): Promise<SellAskOutcome>
   /**
@@ -221,9 +228,11 @@ export interface SandboxServices {
     o?: { every?: number; signal?: AbortSignal; onRead?: (asked: AskedChange) => void },
   ): Promise<AskedChange>
   /**
-   * Reads where the agent stands as a seller: the seller's mandate in force for its signing key,
-   * read from Avow and checked as one chain the business account signed, or none. With none, it
-   * sells as it did before, and Avow doesn't enforce seller limits yet either way.
+   * Reads where the agent stands as a seller, from Avow: the seller's mandate in force for its
+   * signing key, checked as one chain the business account signed, or one of two standings with
+   * none. Where the deployment holds no seller's mandates the agent sells as it did before, with
+   * its signing key as its only limit. Where Avow holds them and none for the key, the agent sells
+   * nothing until an administrator signs one. The standing's notice says which, in plain words.
    */
   sellerStanding(): Promise<SellerStanding>
   /** The offers of either kind this business has published and not withdrawn, oldest first. */
@@ -238,8 +247,9 @@ export interface SandboxServices {
    * signing key, for Avow's directory of offers. It becomes its item's current
    * listing there, in place of any version of the item listed before. The agent holds the version
    * to its newest seller's mandate first and throws a `SellerMandateRefusal` for one the mandate
-   * doesn't allow, and Avow checks it against the newest mandate again and refuses it with the
-   * reason. A version replaced or withdrawn with Avow is refused as `offer.superseded` or
+   * doesn't allow, or for any version where Avow holds seller's mandates and none for the key,
+   * before anything is sent. Avow checks it against the newest mandate again and refuses it with
+   * the reason. A version replaced or withdrawn with Avow is refused as `offer.superseded` or
    * `offer.withdrawn`. A sandbox that holds no seller's mandates lists nothing, and the answer says
    * so plainly.
    */
@@ -345,7 +355,10 @@ export interface SandboxServices {
    * checks the sale against the newest mandate before it quotes and again before it accepts. A
    * sale the mandate or Avow refuses at the quote is declined as `supplier.not_authorized`, and
    * the step carries the agent's own reason. It accepts only an order whose quote it signed, and
-   * throws a `SellerMandateRefusal` for an acceptance the mandate no longer allows.
+   * throws a `SellerMandateRefusal` for an acceptance the mandate no longer allows. Where Avow
+   * holds seller's mandates and none for the agent's key, it throws that refusal before it signs
+   * or sends anything, a decline among it, so the order is quoted once an administrator signs a
+   * mandate, or lapses.
    */
   sell(order: ServiceOrder, onStep?: (step: ServiceSellStep) => void): Promise<void>
   /**
@@ -460,12 +473,13 @@ export async function sandboxServices(o: MailboxOptions = {}): Promise<SandboxSe
     }
     // The reason says whether the key holds a mandate now, which the ask would replace.
     const standing = await sellerStanding()
-    const ask = sellerMandateAsk(terms, standing.inForce)
+    const ask = sellerMandateAsk(terms, standing.state === 'in_force')
     try {
       return { ok: true, asked: await askForChange(asking, ask) }
     } catch (error) {
       if (error instanceof AvowApiError && error.reason === 'approval_request.kind_unavailable') {
-        return { ok: false, reason: error.reason, notice: SELLER_MANDATE_ASKS_UNTAKEN }
+        const notice = `${SELLER_MANDATE_ASKS_UNTAKEN} ${standing.notice}`
+        return { ok: false, reason: error.reason, notice }
       }
       throw error
     }
@@ -492,8 +506,11 @@ export async function sandboxServices(o: MailboxOptions = {}): Promise<SandboxSe
     const problem = offerVersionProblem(version)
     if (problem) throw new RangeError(problem)
     // An agent that can sell lists only what its seller's mandate allows, when one is in force.
+    // Publishing keeps the offer here and sells nothing, so an agent Avow holds no mandate for
+    // may publish while it waits on one, and its standing says it can't sell yet. Every listing
+    // and every sale is refused until one is in force, and held to it from then on.
     const standing = sells ? await sellerStanding() : null
-    if (standing)
+    if (standing && standing.state !== 'missing')
       holdOffer(standing, version, context.needSupplier().signing.address, systemClock())
     // An offer that wouldn't read back, such as one with a time too long to write, is never kept.
     if (!parseOfferVersion(JSON.parse(JSON.stringify(toWire(version)))).ok) {
@@ -529,7 +546,8 @@ export async function sandboxServices(o: MailboxOptions = {}): Promise<SandboxSe
     const { asSupplier, signing } = context.needSupplier()
     const version = (await published()).find((v) => offerIdOf(v) === id.toLowerCase())
     if (!version) throw new Error(`This business hasn't published an offer with id ${id} here.`)
-    // The agent's own layer holds the listing to its mandate before Avow's does.
+    // The agent's own layer holds the listing to its mandate before Avow's does, and sends none
+    // where Avow holds seller's mandates and none for its key.
     const standing = await sellerStanding()
     holdOffer(standing, version, signing.address, systemClock())
     try {
@@ -876,6 +894,10 @@ export async function sandboxServices(o: MailboxOptions = {}): Promise<SandboxSe
       if (early) throw new Error(`The order can't be quoted: ${early}`)
       // The mandate in force is read first, so nothing below waits on Avow inside a change.
       const standing = await sellerStanding()
+      // Where Avow holds seller's mandates and none for this key, the sale stops here, before a
+      // place is taken or anything is signed or sent. The refusal is thrown and the order isn't
+      // declined, so it's quoted once an administrator signs a mandate, or lapses.
+      mandateToHold(standing)
       // The read can take a while, so the order, the mandate and the quote's expiry are all held
       // to the clock as it reads once the mandate is in hand.
       const now = systemClock()
@@ -934,7 +956,7 @@ export async function sandboxServices(o: MailboxOptions = {}): Promise<SandboxSe
         settlement,
         expiry: now + QUOTE_VALIDITY,
         // The quote names the mandate it was held to above, so the agreement says which one.
-        sellerMandate: standing.inForce ? standing.chain.current.hash : null,
+        sellerMandate: namedMandateOf(standing),
       })
       // The quote signs exactly the terms the mandate read, or it goes nowhere.
       if (JSON.stringify(toWire(quote.terms)) !== JSON.stringify(toWire(terms))) {
@@ -972,7 +994,7 @@ export async function sandboxServices(o: MailboxOptions = {}): Promise<SandboxSe
       const standing = await sellerStanding()
       holdToNamedMandate(standing, sale.quote.agreement.sellerMandate)
       const version = publishedOffer(sale, await publishedServices())
-      if (standing.inForce) {
+      if (standing.state === 'in_force') {
         if (!version) {
           throw new Error("The order is for an offer this business hasn't published.")
         }

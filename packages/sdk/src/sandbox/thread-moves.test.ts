@@ -93,6 +93,8 @@ function side(o: {
   published?: ServiceOfferVersion[]
   buyerCheck?: ServicePreflight
   sellerRefuses?: boolean
+  /** Avow holds seller's mandates and none for this agent's key. */
+  sellerUnsigned?: boolean
   /** When the soonest place frees, as though every place for the day were taken. */
   full?: bigint
   /** What Avow answers a supplier's move with instead of taking it. */
@@ -128,8 +130,9 @@ function side(o: {
       buyerChecks.push(c)
       return o.buyerCheck ?? passes
     },
-    sellerStanding: async () => ({ inForce: false, notice: '' }) as unknown as SellerStanding,
+    sellerStanding: async (): Promise<SellerStanding> => ({ state: 'off', notice: '' }),
     holdSale: async (_standing, sale) => {
+      if (o.sellerUnsigned) throw new SellerMandateRefusal('seller_mandate.missing', 'missing')
       if (o.sellerRefuses)
         throw new SellerMandateRefusal('seller_mandate.under_price_floor', 'sale')
       if (o.full !== undefined) return { full: o.full }
@@ -215,6 +218,21 @@ describe("a side's own moves in a thread", () => {
       reason: 'seller_mandate.under_price_floor',
       by: 'mandate',
     })
+    expect(seller.sent).toEqual([])
+  })
+
+  it("makes no move for a seller Avow holds no seller's mandate for, and says it waits on one", async () => {
+    const order = opened()
+    const seller = side({ as: 'supplier', order, sellerUnsigned: true })
+    for (const move of [
+      seller.moves.counterOffer(order.orderId, { unitPrice: 10_000_000n }),
+      seller.moves.acceptProposal(order.orderId),
+    ]) {
+      await expect(move).rejects.toMatchObject({ reason: 'seller_mandate.missing', by: 'mandate' })
+      await expect(move).rejects.toThrow(
+        /Avow holds no seller's mandate for this agent's signing key.+Nothing was signed or sent/,
+      )
+    }
     expect(seller.sent).toEqual([])
   })
 

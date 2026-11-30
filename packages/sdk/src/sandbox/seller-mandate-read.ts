@@ -3,6 +3,7 @@ import {
   parseSellerMandates,
   SANDBOX_PATHS,
   type SandboxDeployment,
+  type SellerMandates,
   type SignatureCheck,
   sellerMandateChainProblem,
   tempoKeychainCheck,
@@ -12,7 +13,8 @@ import type { PrivateKeyAccount } from 'viem/accounts'
 import { AvowApiError, avowRequests, signingRequestKey } from '../http.js'
 import { moderatoClient } from '../moderato.js'
 import {
-  NO_SELLER_MANDATE,
+  SELLER_MANDATE_MISSING,
+  SELLER_MANDATES_OFF,
   SellerMandateRefusal,
   type SellerStanding,
   sellerMandateNotice,
@@ -26,23 +28,29 @@ import {
 export const SELLER_STANDING_RETRY_FOR = 25n
 
 /**
- * Whether a 404 says no seller's mandate is in force: Avow answering that it holds none for the
- * key, or a sandbox that doesn't serve the route yet. Any other 404 is a refusal the agent can't
- * read, and it doesn't sell.
+ * What a 404 says about the agent's standing, which the two answers that mean no mandate tell
+ * apart. A deployment that doesn't serve the route holds no seller's mandates, so the agent sells
+ * as it did before. Avow answering `seller_mandate.missing` holds them and none for this key, so
+ * the agent sells nothing until one is signed. Any other 404 is a refusal the agent can't read,
+ * and it doesn't sell.
  */
-function noMandate(error: AvowApiError): boolean {
-  if (!error.definite || error.status !== 404) return false
-  if (error.reason === 'seller_mandate.missing') return true
+function withoutMandate(error: unknown): Exclude<SellerStanding, { state: 'in_force' }> | null {
+  if (!(error instanceof AvowApiError) || !error.definite || error.status !== 404) return null
+  if (error.reason === 'seller_mandate.missing') {
+    return { state: 'missing', notice: SELLER_MANDATE_MISSING }
+  }
   return error.reason === 'request.invalid' && /no such route/i.test(error.message)
+    ? { state: 'off', notice: SELLER_MANDATES_OFF }
+    : null
 }
 
 /**
  * Reads every seller's mandate the agent's signing key has held from Avow, signed by that key, and
- * checks they link into one chain the business account signed, with no revocation of the key. No
- * mandate in force is a standing of its own, and the agent sells as it did before. A chain that
- * doesn't read as one, or a revoked key, throws a `SellerMandateRefusal` with the spec's reason,
- * and anything else that fails, no answer in time among it, throws as it came, so the agent never
- * sells under mandates it couldn't read.
+ * checks they link into one chain the business account signed, with no revocation of the key. A
+ * deployment that holds no seller's mandates, and one that holds none for this key, are each a
+ * standing of their own. A chain that doesn't read as one, or a revoked key, throws a
+ * `SellerMandateRefusal` with the spec's reason, and anything else that fails, no answer in time
+ * among it, throws as it came, so the agent never sells under mandates it couldn't read.
  */
 export async function readSellerStanding(r: {
   apiUrl: string
@@ -63,16 +71,19 @@ export async function readSellerStanding(r: {
     fetch: r.fetch,
   })
   const expected = { chainId: r.domain.chainId, lock: r.domain.verifyingContract }
-  const served = await ask({
-    domain: r.domain,
-    path: SANDBOX_PATHS.sellerMandates,
-    body: {},
-    read: (json) => parseSellerMandates(json, expected),
-  }).catch((error: unknown) => {
-    if (error instanceof AvowApiError && noMandate(error)) return null
+  let served: SellerMandates
+  try {
+    served = await ask({
+      domain: r.domain,
+      path: SANDBOX_PATHS.sellerMandates,
+      body: {},
+      read: (json) => parseSellerMandates(json, expected),
+    })
+  } catch (error) {
+    const none = withoutMandate(error)
+    if (none) return none
     throw error
-  })
-  if (served === null) return { inForce: false, notice: NO_SELLER_MANDATE }
+  }
   const chain = await sellerMandateChainProblem(
     served,
     { domain: r.domain, ...r.agent },
@@ -80,7 +91,7 @@ export async function readSellerStanding(r: {
   )
   if (!chain.ok) throw new SellerMandateRefusal(chain.reason, 'chain')
   return {
-    inForce: true,
+    state: 'in_force',
     chain: chain.value,
     notice: sellerMandateNotice(chain.value.current.hash),
   }

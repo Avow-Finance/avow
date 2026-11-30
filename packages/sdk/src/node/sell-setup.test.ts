@@ -1,6 +1,6 @@
 import { offerVersionId, type ServiceOfferVersion } from '@avow-finance/spec'
 import { describe, expect, it } from 'vitest'
-import { SellerMandateRefusal } from '../sandbox/seller-mandate.js'
+import { SELLER_MANDATE_MISSING, SellerMandateRefusal } from '../sandbox/seller-mandate.js'
 import { OFFER_LISTINGS_UNTAKEN, type ServiceOfferDraft } from '../sandbox/services.js'
 import {
   fromNpxCache,
@@ -66,6 +66,8 @@ function world(o: {
   answers?: string[]
   refuse?: boolean
   lists?: 'untaken' | 'throws'
+  /** Avow holds seller's mandates and none for this agent's key. */
+  unsigned?: boolean
 }) {
   const said: string[] = []
   const asked: string[] = []
@@ -81,10 +83,14 @@ function world(o: {
         if (o.refuse) throw new SellerMandateRefusal('seller_mandate.expired', 'offer')
         const version = { ...draft, supplier: 'biz_test' }
         published.push(version)
-        return { version, id: offerVersionId(version), standing: null }
+        const standing = o.unsigned
+          ? ({ state: 'missing', notice: SELLER_MANDATE_MISSING } as const)
+          : null
+        return { version, id: offerVersionId(version), standing }
       },
       listWithAvow: async (id) => {
         listed.push(id)
+        if (o.unsigned) throw new SellerMandateRefusal('seller_mandate.missing', 'missing')
         if (o.lists === 'throws') throw new Error('Avow refused it.')
         return { ok: false, reason: 'offer.listing_unavailable', notice: OFFER_LISTINGS_UNTAKEN }
       },
@@ -200,7 +206,25 @@ describe('sell setup', () => {
   it('carries on without a listing when Avow refuses one', async () => {
     const w = world({ lists: 'throws' })
     await sellSetup(ask([...FLAGS, '--list-with-avow']), w.deps)
-    expect(w.said.join('\n')).toContain('Not listed with Avow. Avow refused it.')
+    expect(w.said.join('\n')).toContain(
+      'Not listed with Avow. Avow refused it. The offer stays published here, and the listener still sells it.',
+    )
+    expect(w.listening()).toBe(true)
+  })
+
+  it("publishes and listens where Avow holds no seller's mandate for the agent, and says it sells nothing yet", async () => {
+    const w = world({ unsigned: true })
+    const end = await sellSetup(ask([...FLAGS, '--list-with-avow']), w.deps)
+    expect(end).toEqual({ ok: true, published: true })
+    expect(w.published).toHaveLength(1)
+    const said = w.said.join('\n')
+    // Where the agent stands is said with the offer, with how to ask for a mandate.
+    expect(said).toContain(SELLER_MANDATE_MISSING)
+    expect(said).toContain("Once the seller's mandate is signed, give that file to a buyer's agent")
+    expect(said).toContain(
+      'The offer stays published here, and the listener sells it once the mandate is signed.',
+    )
+    expect(said).not.toContain('the listener still sells it')
     expect(w.listening()).toBe(true)
   })
 

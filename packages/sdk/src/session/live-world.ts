@@ -143,7 +143,8 @@ export async function liveWorld(options: {
 
     async book(offer, gpus, order) {
       // The job is held to the seller's mandate before any compute is booked for it, so a job the
-      // mandate refuses leaves nothing booked. Its limits don't read the booking a job relies on,
+      // mandate refuses leaves nothing booked, and neither does a job for an agent Avow holds no
+      // mandate for where it holds them. Its limits don't read the booking a job relies on,
       // so this check runs on the job's terms with a stand-in for the booking, and the quote holds
       // the exact terms it signs again.
       if (order) {

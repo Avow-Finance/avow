@@ -30,7 +30,7 @@ import {
 import type { Hex } from 'viem'
 import { sandboxAgent } from '../sandbox/agent.js'
 import type { OfferSearchInput } from '../sandbox/offer-search.js'
-import { SELLER_LIMITS_UNENFORCED } from '../sandbox/seller-mandate.js'
+import { SELLER_MANDATE_HELD_BY } from '../sandbox/seller-mandate.js'
 import {
   type Published,
   type SandboxServices,
@@ -505,14 +505,21 @@ export function writeOfferFile(version: ServiceOfferVersion): string {
   return file
 }
 
-/** What publishing an offer says: its id, where the seller stands, the offer and how to order it. */
+/**
+ * What publishing an offer says: its id, where the seller stands, the offer and how to order it.
+ * An agent that can't sell yet is told to hand the offer on once its seller's mandate is signed.
+ */
 export function publishedLines(published: Published<ServiceOfferVersion>, file: string): string[] {
   const { version, id, standing } = published
+  const hand =
+    standing?.state === 'missing'
+      ? "Once the seller's mandate is signed, give that file to a buyer's agent"
+      : "Give that file to a buyer's agent"
   return [
     `Published offer ${id}.`,
     ...(standing ? [standing.notice] : []),
     ...offerSentences(version),
-    `The offer is in ${file}. Give that file to a buyer's agent, which orders with`,
+    `The offer is in ${file}. ${hand}, which orders with`,
     `  npx avow-sandbox order --offer ${fileName(version.item.name)} --quantity 1`,
   ]
 }
@@ -620,7 +627,8 @@ export interface AskToSellDeps {
  * mandate with the terms in the file, as the spec writes them, signed with the agent's own key.
  * It prints the link for the person who decides, then reads where the request stands every few
  * seconds and says when it moves, until it settles or is active, or until Ctrl+C stops it. It
- * only asks: nothing here approves it. Avow doesn't take these requests yet, and then it says so.
+ * only asks: nothing here approves it. A deployment that holds no seller's mandates takes no such
+ * request, and then it says so.
  */
 export async function askToSellCommand(
   args: readonly string[],
@@ -656,7 +664,7 @@ export async function askToSellCommand(
   })
   if (settled.request.status.state === 'active') {
     deps.log(
-      `The seller's mandate is in force. This agent holds itself to it before it publishes, quotes or accepts. ${SELLER_LIMITS_UNENFORCED}`,
+      `The seller's mandate is in force. This agent holds itself to it before it publishes, quotes or accepts. ${SELLER_MANDATE_HELD_BY}`,
     )
   }
 }

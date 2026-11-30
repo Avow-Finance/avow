@@ -431,10 +431,6 @@ export async function sandboxMailbox(o: MailboxOptions = {}): Promise<SandboxMai
     return declined
   }
 
-  /**
-   * Quotes a new job, or declines it when the seller's mandate or Avow refuses it, so its buyer
-   * hears why. Any other failure is the caller's.
-   */
   /** Books the compute a job relies on, from the testnet's compute offers, and waits for it. */
   async function bookCompute(job: MailboxOrder) {
     const agent = await sandboxAgent({
@@ -456,11 +452,18 @@ export async function sandboxMailbox(o: MailboxOptions = {}): Promise<SandboxMai
     return { compute, reservedIn: booked.commitment.reservedIn }
   }
 
+  /**
+   * Quotes a new job, or declines it when the seller's mandate or Avow refuses it, so its buyer
+   * hears why. Any other failure is the caller's. Where Avow holds seller's mandates and none for
+   * the agent's key, it throws before any compute is booked and sends nothing, a decline among it,
+   * so the job is quoted once an administrator signs a mandate, or lapses.
+   */
   async function sell(job: MailboxOrder, onStep?: (step: SellStep) => void): Promise<void> {
     if (job.status !== 'requested') return take(job, onStep)
     try {
       await take(job, onStep)
     } catch (error) {
+      if (error instanceof SellerMandateRefusal && error.of === 'missing') throw error
       // A day already full says when its soonest place frees, as advice the buyer can act on.
       if (error instanceof CapacityTaken) {
         const sent: OrderDeclineRequest = {
@@ -497,7 +500,8 @@ export async function sandboxMailbox(o: MailboxOptions = {}): Promise<SandboxMai
       let compute = (await kept()).sales[job.orderId]?.compute ?? null
       if (!compute) {
         // The job is held to the seller's mandate before any compute is booked for it, so a job the
-        // mandate refuses leaves nothing booked. Its limits don't read the booking a job relies on,
+        // mandate refuses leaves nothing booked, and neither does a job for an agent Avow holds no
+        // mandate for where it holds them. Its limits don't read the booking a job relies on,
         // so this check runs on the job's terms with a stand-in for the booking, and the check
         // below holds the exact terms the quote signs. A job past its offer's capacity for the day
         // books nothing either.

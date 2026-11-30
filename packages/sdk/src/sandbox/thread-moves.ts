@@ -24,7 +24,12 @@ import type { AgentKey } from '../agent.js'
 import { AvowApiError } from '../http.js'
 import { quoteService } from '../service/quote.js'
 import type { ServicePreflight } from './agent.js'
-import { SellerMandateRefusal, type SellerStanding } from './seller-mandate.js'
+import {
+  namedMandateOf,
+  SELLER_MANDATE_MISSING_WORDS,
+  SellerMandateRefusal,
+  type SellerStanding,
+} from './seller-mandate.js'
 import type { ReadThread } from './services.js'
 
 /**
@@ -198,7 +203,9 @@ export function threadMoves(deps: ThreadMoveDeps) {
       throw new ThreadMoveRefusal(
         error.reason,
         'mandate',
-        "The seller's mandate doesn't let this agent agree to these terms",
+        error.of === 'missing'
+          ? SELLER_MANDATE_MISSING_WORDS
+          : "The seller's mandate doesn't let this agent agree to these terms",
       )
     }
     if ('full' in held) {
@@ -258,7 +265,7 @@ export function threadMoves(deps: ThreadMoveDeps) {
       settlement: deps.settlement,
       // The agreement stands as long as the move it travels with, and no longer.
       expiry: proposal.expiry,
-      sellerMandate: standing.inForce ? standing.chain.current.hash : null,
+      sellerMandate: namedMandateOf(standing),
     })
     return {
       quote: {

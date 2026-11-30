@@ -116,7 +116,8 @@ export {
   supplierAsk,
 } from './sandbox/requests.js'
 export {
-  NO_SELLER_MANDATE,
+  SELLER_MANDATE_MISSING,
+  SELLER_MANDATES_OFF,
   SellerMandateRefusal,
   type SellerStanding,
   sellerMandateNotice,

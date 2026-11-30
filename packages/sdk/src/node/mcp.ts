@@ -56,7 +56,7 @@ import {
 } from '../sandbox/agent.js'
 import { sandboxCommitmentEvents } from '../sandbox/commitment-events.js'
 import { type AskedChange, changeWords } from '../sandbox/requests.js'
-import { SellerMandateRefusal } from '../sandbox/seller-mandate.js'
+import { SELLER_MANDATE_HELD_BY, SellerMandateRefusal } from '../sandbox/seller-mandate.js'
 import {
   type SandboxServices,
   type ServiceBuyOutcome,
@@ -661,7 +661,7 @@ export const MCP_TOOLS = [
       openWorldHint: true,
     },
     description:
-      "Asks your business's administrator for a seller's mandate: the limits on what your agent may sell, for the signing key it sells with. Ask your person for every limit and never choose them yourself. It only asks. It answers with a link for your person to open, where the administrator approves or declines with their passkey, and nothing changes until then. Avow doesn't take seller's mandate requests yet, and then it says so and nothing is asked. Avow doesn't enforce seller limits yet either. Your agent holds itself to its newest mandate before it publishes, quotes or accepts. Call request_status to see where the request stands.",
+      "Asks your business's administrator for a seller's mandate: the limits on what your agent may sell, for the signing key it sells with. Ask your person for every limit and never choose them yourself. It only asks. It answers with a link for your person to open, where the administrator approves or declines with their passkey, and nothing changes until then. Your agent holds itself to its newest mandate before it publishes, quotes or accepts. Where Avow holds seller's mandates it checks each sale against the newest one too, and your agent can't sell a service or a job until one is signed for its key. A deployment that holds no seller's mandates takes no such request, and then the answer says so and nothing is asked. Call request_status to see where the request stands.",
     inputSchema: {
       type: 'object',
       properties: {
@@ -951,7 +951,7 @@ export const MCP_TOOLS = [
       openWorldHint: true,
     },
     description:
-      "Takes the next step on a service order to your business, for an agent connected to sell. A new order is quoted, which signs your business's agreement to the terms the offer builds, so the buyer can fund it. A funded order is accepted on the buyer's lock, after the open verifier's checks pass, and only when its quote is one this agent signed. It quotes only an offer your business published from this folder, since the offer in an order is the buyer's copy, and it refuses an order past the offer's bookings for the day. When Avow serves a seller's mandate for your signing key, it also refuses a quote or an acceptance the mandate doesn't allow, with the reason. Avow serves none and enforces no seller limit yet, and the answer says which applies. An order it won't quote it declines with a reason the buyer hears: a version you replaced, an item you don't publish, a day already full, or a sale your seller's mandate or Avow refuses, which the buyer hears only as supplier.not_authorized. Call decline to turn an order away for another reason.",
+      "Takes the next step on a service order to your business, for an agent connected to sell. A new order is quoted, which signs your business's agreement to the terms the offer builds, so the buyer can fund it. A funded order is accepted on the buyer's lock, after the open verifier's checks pass, and only when its quote is one this agent signed. It quotes only an offer your business published from this folder, since the offer in an order is the buyer's copy, and it refuses an order past the offer's bookings for the day. When Avow serves a seller's mandate for your signing key, it also refuses a quote or an acceptance the mandate doesn't allow, with the reason. Where Avow holds seller's mandates and none for your signing key, it quotes and accepts nothing until your administrator signs one, sends nothing, and says how to ask. Where the deployment holds no seller's mandates, your signing key is your only limit. The answer says which applies. An order it won't quote it declines with a reason the buyer hears: a version you replaced, an item you don't publish, a day already full, or a sale your seller's mandate or Avow refuses, which the buyer hears only as supplier.not_authorized. Call decline to turn an order away for another reason.",
     inputSchema: {
       type: 'object',
       properties: {
@@ -1594,7 +1594,7 @@ export function mcpAgent(
         return "It's approved and the change is landing. Keep within your current limits until it's active."
       case 'active':
         return request.kind === 'seller_mandate'
-          ? "It is active. Your agent reads its seller's mandate before it next publishes, quotes or accepts, and holds itself to it. Avow doesn't enforce seller limits yet."
+          ? `It is active. Your agent reads its seller's mandate before it next publishes, quotes or accepts, and holds itself to it. ${SELLER_MANDATE_HELD_BY}`
           : 'It is active. Your agent picks up the new limit the next time it reads its mandates, within half a minute.'
       case 'declined':
         return 'Your business declined it, so nothing changed.'
@@ -1806,7 +1806,11 @@ export function mcpAgent(
         `Published offer ${id}, kept in this folder. The offer wasn't sent to Avow, and list_offer lists it there.`,
         ...(standing ? [standing.notice] : []),
         ...offerSentences(version),
-        "Hand the buyer's agent the offer below, whole, and it orders from it with its order tool. Call orders to see what comes, and sell to quote and accept.",
+        `${
+          standing?.state === 'missing'
+            ? "Once the seller's mandate is signed, hand the buyer's agent the offer below"
+            : "Hand the buyer's agent the offer below"
+        }, whole, and it orders from it with its order tool. Call orders to see what comes, and sell to quote and accept.`,
         JSON.stringify(toWire(version)),
       ].join(' '),
       structured: shared(version),
@@ -2174,10 +2178,15 @@ export function mcpAgent(
       })
     } catch (error) {
       if (!(error instanceof SellerMandateRefusal)) throw error
+      // An order that waits on a first mandate can still be quoted once one is signed.
+      const unquoted =
+        error.of === 'missing'
+          ? 'No quote was sent, and nothing was reserved or declined. Call sell again once the mandate is signed, or call decline with supplier.not_authorized so the buyer hears now. Left alone, the order lapses.'
+          : 'No quote was sent, so the order is left to lapse.'
       return {
         text:
           waiting.status === 'requested'
-            ? `${error.message} No quote was sent, so the order is left to lapse.`
+            ? `${error.message} ${unquoted}`
             : `${error.message} The order isn't accepted, so the buyer's reserve goes back once the acceptance deadline passes.`,
         structured: { ...orderFacts(waiting), step: null, acceptedIn: null, refused: error.reason },
         isError: true,
