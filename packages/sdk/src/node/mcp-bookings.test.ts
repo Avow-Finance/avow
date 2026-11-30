@@ -2,6 +2,7 @@ import { mkdtempSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import {
+  bothZones,
   CHAT_CONFIRMATION_ENFORCEMENT,
   computeOfferTerms,
   demoComputeOffers,
@@ -13,7 +14,6 @@ import { describe, expect, it, vi } from 'vitest'
 import { folderWithAgent, json, wire } from '../test/agent-folder.js'
 import { deployment, LOCK, supplier } from '../test/sandbox-business.js'
 import { readGpuRequest } from './booking-input.js'
-import { bothZones } from './booking-words.js'
 import { fileStore, SANDBOX_DIR } from './platform.js'
 
 // The lock holds nothing under the agent's mandate, and its key can still move $1,000 today.

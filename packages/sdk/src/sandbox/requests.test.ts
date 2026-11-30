@@ -1,4 +1,13 @@
-import { API_AUTH_SCHEME, type Mandate, SANDBOX_PATHS, toWire } from '@avow-finance/spec'
+import {
+  API_AUTH_SCHEME,
+  BOOKING_APPROVAL_WORDS,
+  type Mandate,
+  SANDBOX_PATHS,
+  termsHash,
+  termsRows,
+  testnetDemoTerms,
+  toWire,
+} from '@avow-finance/spec'
 import { generatePrivateKey } from 'viem/accounts'
 import { Account } from 'viem/tempo'
 import { describe, expect, it } from 'vitest'
@@ -216,6 +225,39 @@ describe("a request's words", () => {
     const at = base.requestedAt
     expect(isUsable({ ...sale, status: { state: 'approved', at } })).toBe(true)
     expect(isUsable({ ...sale, status: { state: 'active', at, transaction: null } })).toBe(false)
+  })
+
+  it('shows one booking a person is asked to approve from its terms, and says it changes no limit', () => {
+    const terms = testnetDemoTerms(1_800_000_000n, `0x${'a4'.repeat(20)}`)
+    const salt = `0x${'55'.repeat(32)}` as const
+    const booking = {
+      ...base,
+      kind: 'booking',
+      terms: {
+        supplier: 'biz_supplier',
+        payee: `0x${'be'.repeat(20)}`,
+        category: 'compute',
+        commitmentId: `0x${'c1'.repeat(32)}`,
+        salt,
+        terms,
+        termsHash: termsHash(terms, salt),
+        reserve: terms.backing.amount,
+        agreementExpiry: base.requestedAt + 3_600n,
+      },
+      reason: 'booking_needs_person',
+      basis: { mandate: `0x${'33'.repeat(32)}` },
+      humanApproval: null,
+    } as const
+    const words = changeWords(booking)
+    expect(words.title).toBe('Approve one booking')
+    expect(words.rows[0]).toEqual({ label: 'Approves', value: BOOKING_APPROVAL_WORDS })
+    expect(words.rows.slice(1)).toEqual(
+      termsRows(terms, 'UTC', { supplier: 'biz_supplier', now: base.requestedAt }),
+    )
+    // A booking can be funded while its request is approved, and an active one was funded.
+    const at = base.requestedAt
+    expect(isUsable({ ...booking, status: { state: 'approved', at } } as never)).toBe(true)
+    expect(isUsable({ ...booking, status: { state: 'active', at, transaction: null } })).toBe(false)
   })
 
   it("shows every limit a seller's mandate would set, and what on testnet is self-declared or simulated", () => {

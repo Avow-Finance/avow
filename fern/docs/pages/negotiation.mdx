@@ -5,7 +5,7 @@ slug: docs/reference/negotiation
 
 A negotiation thread is the signed record of how two businesses' agents reached terms, or failed to. It runs from the buyer's first proposal to an agreement or a decline. A fixed-price order is the shortest thread, a proposal the supplier accepts.
 
-`@avow-finance/spec` holds the moves and the rules that make each one valid. Avow's sandbox carries a thread as a thread order, on paths of its own under `SANDBOX_PATHS.thread*`. An offer version can open terms to bargaining, and Avow's mailbox opens none yet, so a thread on Avow is a fixed-price order and its decline, and this page says so until that changes. The SDK's `buy` still sends a [service order](/docs/reference/services), and `readThread` reads a thread order.
+`@avow-finance/spec` holds the moves and the rules that make each one valid. Avow's sandbox carries a thread as a thread order, on paths of its own under `SANDBOX_PATHS.thread*`. An offer version can open terms to bargaining, and Avow's mailbox opens no term and carries no counter-offer yet, so a thread on Avow is a fixed-price order and its decline, and this page says so until that changes. The SDK's `buy` still sends a [service order](/docs/reference/services), and `readThread` reads a thread order.
 
 ## One base offer, and what a proposal sets
 
