@@ -1,10 +1,18 @@
-import { mkdtempSync, readFileSync, statSync, writeFileSync } from 'node:fs'
+import { execFileSync } from 'node:child_process'
+import { mkdirSync, mkdtempSync, readFileSync, statSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { newSessionId } from '@avow-finance/spec'
 import { afterEach, describe, expect, it } from 'vitest'
 import { inTurn } from '../sandbox/store.js'
-import { fileStore, latestRun, nodePlatform, RUNNER_ENV, takeRun } from './platform.js'
+import {
+  fileStore,
+  keepOutOfGit,
+  latestRun,
+  nodePlatform,
+  RUNNER_ENV,
+  takeRun,
+} from './platform.js'
 
 describe('takeRun', () => {
   it('gives each run in a session its own number, whichever process takes it', () => {
@@ -71,6 +79,33 @@ describe('fileStore', () => {
     expect(statSync(join(dir, 'business.json')).mode & 0o777).toBe(0o600)
     expect(statSync(dir).mode & 0o777).toBe(0o700)
     expect(readFileSync(join(dir, '.gitignore'), 'utf8')).toMatch(/^\*$/m)
+  })
+})
+
+describe('keepOutOfGit', () => {
+  it('keeps every file in a key folder out of the repository around it, and its own file too', () => {
+    const repo = mkdtempSync(join(tmpdir(), 'avow-repo-'))
+    const git = (...args: string[]) =>
+      execFileSync('git', args, {
+        cwd: repo,
+        encoding: 'utf8',
+        env: { ...process.env, GIT_CONFIG_GLOBAL: '/dev/null', GIT_CONFIG_SYSTEM: '/dev/null' },
+      })
+    git('init', '-q')
+    const dir = join(repo, '.avow-supplier')
+    mkdirSync(join(dir, 'bookings'), { recursive: true })
+    writeFileSync(join(dir, 'keys.json'), '{}')
+    writeFileSync(join(dir, 'bookings', 'one.json'), '{}')
+    keepOutOfGit(dir)
+    git('add', '-A')
+    expect(git('ls-files')).toBe('')
+  })
+
+  it('leaves a .gitignore already in the folder as it is', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'avow-ignore-'))
+    writeFileSync(join(dir, '.gitignore'), 'mine\n')
+    keepOutOfGit(dir)
+    expect(readFileSync(join(dir, '.gitignore'), 'utf8')).toBe('mine\n')
   })
 })
 

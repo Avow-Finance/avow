@@ -8,7 +8,12 @@ import {
   writeFileSync,
 } from 'node:fs'
 import { join } from 'node:path'
-import type { ApprovedCommitment, Commitment, LandedContest } from '@avow-finance/sdk'
+import {
+  type ApprovedCommitment,
+  type Commitment,
+  keepOutOfGit,
+  type LandedContest,
+} from '@avow-finance/sdk'
 import {
   type Approval,
   approvalJson,
@@ -292,7 +297,7 @@ function agreedAfter(a: BuyerBooking, b: BuyerBooking): boolean {
 
 /**
  * The business's state directory: its keys, its setup, and one file per booking, per cancellation
- * and per contest. Keep it out of version control and back it up, since the keys can't be made
+ * and per contest. It tells git to ignore all of it. Back it up, since the keys can't be made
  * again. A booking's file holds its salt, which only the two parties should see. Each file is
  * parsed as it's read, and one that doesn't hold what it should is refused, so nothing unchecked
  * from disk reaches the agent.
@@ -307,6 +312,7 @@ export class BuyerStore {
     this.#cancellations = join(dir, 'cancellations')
     this.#contests = join(dir, 'contests')
     mkdirSync(this.#bookings, { recursive: true, mode: 0o700 })
+    keepOutOfGit(dir)
   }
 
   keys(): BuyerKeys | null {

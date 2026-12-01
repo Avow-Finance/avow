@@ -31,4 +31,4 @@ pnpm build
 
 Then follow each quickstart's README. Avow gives you the settings it asks for when it registers you.
 
-Each quickstart keeps its keys in a state directory beside where it runs. The keys hold testnet funds only. Keep the directory out of version control and back it up, since the keys can't be made again.
+Each quickstart keeps its keys in a state directory beside where it runs. The keys hold testnet funds only. The directory tells git to ignore everything in it, so the keys stay out of commits. Back it up, since the keys can't be made again.

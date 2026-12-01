@@ -11,7 +11,7 @@
     "build": "pnpm -r build",
     "check": "pnpm lint && pnpm build && pnpm typecheck && pnpm test",
     "format": "biome check --write .",
-    "lint": "biome check .",
+    "lint": "biome check . && node scripts/keys/scan.mjs",
     "test": "pnpm -r test && node --test \"scripts/**/*.test.mjs\"",
     "typecheck": "pnpm -r typecheck",
     "eval": "node packages/sdk/dist/node/eval.js",

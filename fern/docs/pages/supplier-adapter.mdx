@@ -44,7 +44,7 @@ A buyer's agent can reserve with you only once its business has named your accou
 | Account key | Holds your account. It's the address businesses name on their locks, and your payout address, where charges are paid. `serve` never signs with it |
 | Signing key | Signs agreements, acceptances and reports, and pays the network fee for each transaction it sends. `init` has Moderato's faucet fund it |
 
-Keep `keys.json` out of version control and back it up, since your account is where charges arrive.
+The state directory tells git to ignore everything in it, so `keys.json` stays out of your commits. Back it up, since your account is where charges arrive.
 
 ## Run it from this repository
 

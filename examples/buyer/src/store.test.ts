@@ -71,6 +71,10 @@ const write = (name: string, value: unknown) =>
   )
 
 describe("the business's state directory", () => {
+  it('tells git to ignore everything in it from the moment it is made', () => {
+    expect(readFileSync(join(dir, '.gitignore'), 'utf8')).toMatch(/^\*$/m)
+  })
+
   it('makes the keys once and reads them back, and refuses a key file that holds anything else', () => {
     expect(store.keys()).toBeNull()
     const keys = store.makeKeys()
