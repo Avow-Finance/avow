@@ -220,7 +220,9 @@ describe('sell setup', () => {
     const said = w.said.join('\n')
     // Where the agent stands is said with the offer, with how to ask for a mandate.
     expect(said).toContain(SELLER_MANDATE_MISSING)
-    expect(said).toContain("Once the seller's mandate is signed, give that file to a buyer's agent")
+    expect(said).toContain(
+      "Run npx avow-sandbox ask-to-sell for guided setup of the seller's mandate. Once it's signed, give that file to a buyer's agent",
+    )
     expect(said).toContain(
       'The offer stays published here, and the listener sells it once the mandate is signed.',
     )

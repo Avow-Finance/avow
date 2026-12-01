@@ -52,8 +52,9 @@ const {
   SellerMandateRefusal,
 } = await import('./seller-mandate.js')
 const { readSellerStanding, SELLER_STANDING_RETRY_FOR } = await import('./seller-mandate-read.js')
-const { SELLER_MANDATE_ASKS_UNTAKEN } = await import('./services.js')
+const { SELLER_MANDATE_ASKS_UNTAKEN, SellAskWaiting } = await import('./services.js')
 const { holdInTurn } = await import('./seller-sales.js')
+const { write } = await import('./store.js')
 
 /** A 32-byte id made from a word. */
 const id = (word: string): Hex => keccak256(stringToHex(word))
@@ -899,7 +900,12 @@ describe('asking for a seller’s mandate', () => {
     agentKey: `0x${'11'.repeat(20)}`,
     requestedAt: '1800000000',
     expiresAt: '1800086400',
-    status: state === 'active' ? { state, at: '1800000100', transaction: null } : { state },
+    status:
+      state === 'active'
+        ? { state, at: '1800000100', transaction: null }
+        : state === 'waiting'
+          ? { state }
+          : { state, at: '1800000100' },
     ...ask,
     basis: { sellerMandate },
   })
@@ -910,6 +916,8 @@ describe('asking for a seller’s mandate', () => {
     /** Avow holds seller's mandates and none for this key. */
     unsigned?: boolean
     answer?: (body: Record<string, unknown>) => Response
+    /** Where the request stands when it's read, in place of waiting and then active. */
+    readAs?: () => string
   }) {
     const s = await seller()
     const mandate = mandateFor(s.root.address, s.signingKey)
@@ -930,7 +938,7 @@ describe('asking for a seller’s mandate', () => {
       }
       if (path === SANDBOX_PATHS.approvalRequest(ID)) {
         reads.push(path)
-        const state = reads.length < 3 ? 'waiting' : 'active'
+        const state = o.readAs?.() ?? (reads.length < 3 ? 'waiting' : 'active')
         return json(requestAs(asks[0] ?? {}, state, null))
       }
       return null
@@ -938,7 +946,7 @@ describe('asking for a seller’s mandate', () => {
     const services = await sandboxServices({ store: s.store, fetch: api.fetch })
     const raw = () =>
       api.posted.filter((p) => p.path === SANDBOX_PATHS.approvalRequests).map((p) => p.raw)
-    return { ...s, mandate, services, asks, reads, raw, posted: api.posted }
+    return { ...s, mandate, services, asks, reads, raw, posted: api.posted, fetch: api.fetch }
   }
 
   it('asks with the exact terms and the reason for a first mandate, and answers with the link', async () => {
@@ -991,6 +999,126 @@ describe('asking for a seller’s mandate', () => {
     })
     expect(SELLER_MANDATE_ASKS_UNTAKEN).toMatch(/doesn't take seller's mandate requests/)
     expect(SELLER_MANDATE_ASKS_UNTAKEN).toMatch(/nothing was asked/)
+  })
+
+  it('keeps the ask and its orders in the folder, so a restart finds it and asks nothing twice', async () => {
+    const { services, store, mandate, raw, fetch } = await asking({ unsigned: true })
+    expect(await services.keptSellAsk()).toBeNull()
+    const outcome = await services.askToSell(termsOf(mandate), ['cd'.repeat(16)])
+    if (!outcome.ok) throw new Error('the ask was taken')
+    // A new process over the same folder reads the ask it made, with the request as Avow holds it.
+    const again = await sandboxServices({ store, fetch })
+    const kept = await again.keptSellAsk()
+    expect(kept?.asked?.request.id).toBe(ID)
+    expect(kept?.orders).toEqual(['cd'.repeat(16)])
+    expect(kept?.terms).toEqual(termsOf(mandate))
+    expect(raw()).toHaveLength(1)
+  })
+
+  it('keeps one ask open at a time, and sends the same terms again to find the one that waits', async () => {
+    const { services, mandate, raw } = await asking({ unsigned: true })
+    await services.askToSell(termsOf(mandate))
+    const other = { ...termsOf(mandate), maxOrderValue: dollars(400) }
+    const refused = await services.askToSell(other).catch((e) => e)
+    expect(refused).toBeInstanceOf(SellAskWaiting)
+    expect(refused.asked.request.id).toBe(ID)
+    expect(raw()).toHaveLength(1)
+    // The same terms go again, which Avow answers with the request already waiting.
+    await expect(services.askToSell(termsOf(mandate))).resolves.toMatchObject({ ok: true })
+    expect(raw()).toHaveLength(2)
+  })
+
+  it('keeps the ask that ended when Avow refuses a new one, so nothing asks again by itself', async () => {
+    let refuse = false
+    let state = 'waiting'
+    const { services, mandate, raw } = await asking({
+      unsigned: true,
+      readAs: () => state,
+      answer: (body) =>
+        refuse
+          ? json(
+              { error: { reason: 'approval_request.cooling_down', message: 'Declined today' } },
+              409,
+            )
+          : json(requestAs(body, 'waiting', null)),
+    })
+    await services.askToSell(termsOf(mandate))
+    // The administrator declines, and a person asks for other limits within the day.
+    state = 'declined'
+    refuse = true
+    const other = { ...termsOf(mandate), maxOrderValue: dollars(400) }
+    await expect(services.askToSell(other)).rejects.toMatchObject({
+      reason: 'approval_request.cooling_down',
+    })
+    expect(raw()).toHaveLength(2)
+    // The terms Avow never held are forgotten, and the ask that was declined is still known.
+    const kept = await services.keptSellAsk()
+    expect(kept?.asked?.request.status.state).toBe('declined')
+    expect(kept?.terms).toEqual(termsOf(mandate))
+  })
+
+  it('keeps the ask Avow still holds when it answers that another one waits', async () => {
+    let waits = true
+    const { services, store, mandate, raw } = await asking({
+      unsigned: true,
+      answer: (body) =>
+        waits
+          ? json(
+              { error: { reason: 'approval_request.already_waiting', message: 'One waits' } },
+              409,
+            )
+          : json(requestAs(body, 'waiting', null)),
+    })
+    // The folder kept terms whose ask Avow took, and the answer never came back.
+    await write(store, 'seller-ask', { terms: termsOf(mandate), requestId: null, orders: [] })
+    const other = { ...termsOf(mandate), maxOrderValue: dollars(400) }
+    await expect(services.askToSell(other)).rejects.toMatchObject({
+      reason: 'approval_request.already_waiting',
+    })
+    // The folder still holds the terms Avow holds, and not the ones it refused.
+    expect(await services.keptSellAsk()).toMatchObject({ terms: termsOf(mandate), asked: null })
+    // Sending those same terms again finds the request that waits.
+    waits = false
+    await services.askToSell(termsOf(mandate))
+    expect((await services.keptSellAsk())?.asked?.request.id).toBe(ID)
+    expect(raw()).toHaveLength(2)
+  })
+
+  it('counts a kept ask only for the signing key the agent sells with now', async () => {
+    const { services, store, mandate, reads } = await asking({ unsigned: true })
+    // An ask kept from before the folder's agent connected to sell again, with another key.
+    const earlier = { ...termsOf(mandate), signingKey: `0x${'5e'.repeat(20)}` as Address }
+    await write(store, 'seller-ask', { terms: earlier, requestId: ID, orders: ['cd'.repeat(16)] })
+    expect(await services.keptSellAsk()).toBeNull()
+    expect(await services.takeWaitedOrders()).toEqual([])
+    // It's set aside without asking Avow about a request that isn't this agent's.
+    expect(reads).toEqual([])
+    // A new ask for the key it sells with now goes out as a first one.
+    await expect(services.askToSell(termsOf(mandate))).resolves.toMatchObject({ ok: true })
+  })
+
+  it('gives the orders that waited once, so what became of each is said one time', async () => {
+    const { services, mandate } = await asking({ unsigned: true })
+    await services.askToSell(termsOf(mandate), ['cd'.repeat(16)])
+    expect(await services.takeWaitedOrders()).toEqual(['cd'.repeat(16)])
+    expect(await services.takeWaitedOrders()).toEqual([])
+    // The ask itself is still kept.
+    expect((await services.keptSellAsk())?.asked?.request.id).toBe(ID)
+  })
+
+  it('keeps no ask Avow refused, so nothing asks it again', async () => {
+    const { services, mandate } = await asking({
+      unsigned: true,
+      answer: () =>
+        json(
+          { error: { reason: 'approval_request.cooling_down', message: 'Declined today' } },
+          409,
+        ),
+    })
+    await expect(services.askToSell(termsOf(mandate))).rejects.toMatchObject({
+      reason: 'approval_request.cooling_down',
+    })
+    expect(await services.keptSellAsk()).toBeNull()
   })
 
   it('refuses terms for another signing key than its own before it asks', async () => {

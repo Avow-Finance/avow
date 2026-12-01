@@ -58,6 +58,13 @@ export const SELLER_MANDATE_MISSING = `${SELLER_MANDATE_MISSING_WORDS}. ${ASK_FO
 export const SELLER_MANDATE_HELD_BY =
   "Avow checks each service or job sale against it too, when the agent quotes and before it approves the buyer's reserve. No lock or keychain holds a seller to it."
 
+/**
+ * What is said of a request that reads as signed while Avow serves the agent no mandate. Only
+ * what Avow serves says a mandate is in force, so a request's own state never does.
+ */
+export const SIGNED_AND_UNSERVED =
+  "It reads as signed, and Avow holds no seller's mandate for this agent's signing key now, so this agent sells nothing."
+
 /** What a selling agent is told when it acts under a seller's mandate. */
 export const sellerMandateNotice = (hash: Hex) =>
   `This agent checked the sale against its seller's mandate ${hash}, which its own SDK holds it to. ${SELLER_MANDATE_HELD_BY}`
