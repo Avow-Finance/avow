@@ -4,7 +4,7 @@ import { existsSync, mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join, relative, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { SHARED_BUSINESS } from './shared-business.mjs'
+import { RUN_FIRST, SHARED_BUSINESS } from './shared-business.mjs'
 
 /**
  * Runs every live test file against Tempo's Moderato testnet, one after another. A live test is
@@ -45,13 +45,23 @@ function packageOf(root, file) {
   throw new Error(`${file} is in no workspace package, so nothing knows how to run it.`)
 }
 
-/** Every live test file git tracks under `root`, in order, each with its package. */
-export function liveTests(root) {
-  return execFileSync('git', ['ls-files', '--', LIVE_PATTERN], { cwd: root, encoding: 'utf8' })
+/**
+ * Every live test file git tracks under `root`, each with its package, in the order they run: the
+ * files in `first` in its order, then the rest by name.
+ */
+export function liveTests(root, first = Object.keys(RUN_FIRST)) {
+  const files = execFileSync('git', ['ls-files', '--', LIVE_PATTERN], {
+    cwd: root,
+    encoding: 'utf8',
+  })
     .split('\n')
     .filter(Boolean)
     .sort()
-    .map((file) => ({ file, package: packageOf(root, file) }))
+  const rank = (file) => (first.includes(file) ? first.indexOf(file) : first.length)
+  return files
+    .map((file, at) => ({ file, at }))
+    .sort((a, b) => rank(a.file) - rank(b.file) || a.at - b.at)
+    .map(({ file }) => ({ file, package: packageOf(root, file) }))
 }
 
 /** Signals every process in a group, and says nothing when the group has already ended. */

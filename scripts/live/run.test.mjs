@@ -6,6 +6,7 @@ import { dirname, join, resolve } from 'node:path'
 import { test } from 'node:test'
 import { fileURLToPath } from 'node:url'
 import { liveTests, runAll, runCommand } from './run.mjs'
+import { RUN_FIRST } from './shared-business.mjs'
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '../..')
 
@@ -16,14 +17,40 @@ test('finds every live test file in this repository, each in a workspace package
     .filter((file) => file.endsWith('.live.test.ts'))
     .sort()
   assert.ok(tracked.length > 0)
-  assert.deepEqual(
-    found.map((t) => t.file),
-    tracked,
-  )
+  assert.deepEqual(found.map((t) => t.file).sort(), tracked)
   for (const { file, package: dir } of found) {
     assert.ok(file.startsWith(`${dir}/`), file)
     assert.ok(existsSync(join(ROOT, dir, 'package.json')), dir)
   }
+})
+
+test('runs the files that have to come first ahead of the rest, limits before bypass', () => {
+  const order = liveTests(ROOT).map((t) => t.file)
+  const first = Object.keys(RUN_FIRST)
+  assert.deepEqual(order.slice(0, first.length), first)
+  assert.ok(
+    order.indexOf('examples/starter/src/limits.live.test.ts') <
+      order.indexOf('examples/starter/src/bypass.live.test.ts'),
+  )
+  for (const why of Object.values(RUN_FIRST)) assert.ok(why.trim().length > 0)
+  // Every other file keeps its order by name.
+  const rest = order.slice(first.length)
+  assert.deepEqual(rest, [...rest].sort())
+})
+
+test('puts the files named first ahead, in the order named, and the rest by name', () => {
+  const cwd = mkdtempSync(join(tmpdir(), 'avow-live-order-'))
+  const git = (...args) => execFileSync('git', args, { cwd, encoding: 'utf8' })
+  git('init', '-q')
+  const files = ['a', 'b', 'c', 'd'].map((n) => `packages/one/src/${n}.live.test.ts`)
+  for (const file of ['packages/one/package.json', ...files]) {
+    mkdirSync(join(cwd, dirname(file)), { recursive: true })
+    writeFileSync(join(cwd, file), '{}\n')
+  }
+  git('add', '-A')
+  const order = (first) => liveTests(cwd, first).map((t) => t.file.slice(17, 18))
+  assert.deepEqual(order([]), ['a', 'b', 'c', 'd'])
+  assert.deepEqual(order([files[3], files[1]]), ['d', 'b', 'a', 'c'])
 })
 
 test('picks up a new live test file by its name alone', () => {

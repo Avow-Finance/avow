@@ -12,7 +12,7 @@ import { fileURLToPath } from 'node:url'
  * with its lock on chain, registers nothing, and signs a new mandate for a new agent key of the
  * file's own, which revokes every other key on the account. Each file then holds its own key, its
  * own mandate and its own commitments. The lock is shared, with its test dollars and the approval
- * the account last gave it, which a file that counts the keychain's daily limit reads first.
+ * the account last gave it, so a file that counts the keychain's daily limit runs first.
  *
  * Run outside the runner, with nothing named, a file registers a business of its own as before.
  */
@@ -31,6 +31,15 @@ export const LIVE_SUPPLIER = { id: 'avow-demo-gpu', url: 'https://supplier.testn
  * registration a run makes. None does today.
  */
 export const OWN_BUSINESS = Object.freeze({})
+
+/**
+ * Live files that have to run on the shared business before any other file touches its lock, each
+ * with why. The runner runs them first, in this order, ahead of every other file.
+ */
+export const RUN_FIRST = Object.freeze({
+  'examples/starter/src/limits.live.test.ts':
+    "It counts the keychain's daily limit, which counts each rise in the lock's approval, and the bypass file leaves an approval on the lock.",
+})
 
 /** The SDK as Node loads it, from its build, which the runner's job makes before it runs. */
 const sdk = () => import('../../packages/sdk/dist/node.js')

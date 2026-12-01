@@ -52,8 +52,8 @@ describe.skipIf(!live)('the two limits on Moderato', () => {
       const agent = await sandbox.agent({ store, session: null, log: () => {} })
       expect(agent.dailyLimit).toBe(1000)
       // The keychain counts each rise in the lock's approval against the day's limit, and a
-      // booking sets the approval to its reserve. So an approval an earlier key left on the run's
-      // business, such as the bypass file's dollar, is counted less on the first booking.
+      // booking sets the approval to its reserve, so an approval another file left on the lock
+      // would make the first booking count less. The runner runs this file first for that.
       const { token } = await loadSandboxDeployment()
       const leftOver = await moderatoClient().readContract({
         address: token,
@@ -61,17 +61,14 @@ describe.skipIf(!live)('the two limits on Moderato', () => {
         functionName: 'allowance',
         args: [agent.business.account, agent.business.lock],
       })
-      const counted = 800_000_000n - (leftOver < 400_000_000n ? leftOver : 400_000_000n)
-      const dailyLeft = 1_000_000_000n - counted
-      // The third $400 has to be past what the day has left, or this checks nothing.
-      expect(dailyLeft).toBeLessThan(400_000_000n)
+      expect(leftOver, 'another file left an approval on the lock before this one ran').toBe(0n)
       // Twice, the agent books $400 and the business cancels it inside free cancellation.
       for (let i = 0; i < 2; i++) {
         const c = await agent.book(booking(400))
         await cancelSandboxCommitment({ commitmentId: c.commitment.commitmentId, prompts, store })
       }
       expect(await agent.left()).toBe(500)
-      expect(await agent.dailyLeft()).toBe(Number(dailyLeft) / 1_000_000)
+      expect(await agent.dailyLeft()).toBe(200)
       const refused = await agent.book(booking(400)).then(
         () => null,
         (error: unknown) => error,
@@ -84,7 +81,7 @@ describe.skipIf(!live)('the two limits on Moderato', () => {
           needed: 400_000_000n,
           left: 500_000_000n,
           dailyLimit: 1_000_000_000n,
-          dailyLeft,
+          dailyLeft: 200_000_000n,
         },
       })
     },
