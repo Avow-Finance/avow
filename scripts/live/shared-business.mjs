@@ -11,7 +11,8 @@ import { fileURLToPath } from 'node:url'
  * business's item into the file's own store, so the setup finds a business already registered
  * with its lock on chain, registers nothing, and signs a new mandate for a new agent key of the
  * file's own, which revokes every other key on the account. Each file then holds its own key, its
- * own mandate and its own commitments, and only the lock's test dollars are shared.
+ * own mandate and its own commitments. The lock is shared, with its test dollars and the approval
+ * the account last gave it, which a file that counts the keychain's daily limit reads first.
  *
  * Run outside the runner, with nothing named, a file registers a business of its own as before.
  */
