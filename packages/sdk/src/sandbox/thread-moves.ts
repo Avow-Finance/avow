@@ -46,8 +46,9 @@ import type { ReadThread } from './services.js'
  *
  * Each side signs its own moves, the buyer with its agent key and the supplier with its signing
  * key, and a supplier's counter-offer or acceptance brings its agreement to the terms it builds.
- * Avow's mailbox takes a move only once its own copy of the thread takes it, and no offer it holds
- * opens a term to bargaining yet, so it refuses a counter-offer today and says why.
+ * Avow's mailbox takes a move only once its own copy of the thread takes it. It opens a term only
+ * where the offer opens it and the seller's mandate lets its agent move it, and refuses a
+ * counter-offer on any other with the reason.
  */
 
 /** What a counter-offer changes about the proposal it answers. Anything left out stays as it was. */

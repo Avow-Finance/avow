@@ -109,8 +109,9 @@ const HELP = `avow-sandbox [start | job | fresh] [--provider local|anthropic] [-
   thread   reads a thread order with <order> and replays its moves before saying where it stands
   counter  answers the open proposal in a thread order with <order> and --price <dollars>,
            --quantity <n> or --lead-hours <h>, on this agent's turn, checked against the thread
-           and this side's own mandate before it's signed. No offer Avow's mailbox holds opens a
-           term to bargaining yet, so a counter-offer is refused before it's signed
+           and this side's own mandate before it's signed. Avow's mailbox opens a term only
+           where the offer opens it and the seller's mandate lets its agent move it, and
+           refuses a counter-offer on any other
   accept   accepts the open proposal in a thread order with <order>, on this agent's turn
   ask-to-sell  guided setup for a seller's mandate. It asks what only a person can say, what
            the agent may sell, its lowest price, the most outstanding, how far ahead, the end

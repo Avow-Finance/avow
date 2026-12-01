@@ -369,8 +369,9 @@ export interface SandboxServices {
    * either side. It changes only the terms given, and only those the offer opens to bargaining,
    * within its lead time band and never above its listed price. The move is checked against the
    * thread and against this side's own mandate before it's signed, and refused with the reason
-   * as a `ThreadMoveRefusal` when either refuses it. Avow's mailbox holds no offer that opens a
-   * term yet, so it refuses a counter-offer and says why.
+   * as a `ThreadMoveRefusal` when either refuses it. Avow's mailbox opens a term only where the
+   * offer opens it and the seller's mandate lets its agent move it, and refuses a counter-offer on
+   * any other with the reason.
    */
   counterOffer(orderId: string, change: CounterChange): Promise<ThreadOrder>
   /**
