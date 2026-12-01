@@ -75,10 +75,14 @@ export async function lockCreatedIn(m: {
 }
 
 /**
- * Every key the account's keychain still lets sign for the account, read from the chain: each
- * access key and each admin key authorized since `fromBlock` that isn't revoked or expired. The
- * account's root key isn't in the keychain, so it's never among them. Nothing the agent can write
- * decides this list.
+ * Every key the account's keychain still lets act for the account, read from the chain: each
+ * access key authorized since `fromBlock` that isn't revoked or expired. The account's root key
+ * isn't in the keychain, so it's never among them. Nothing the agent can write decides this list.
+ *
+ * On Moderato an account has one key that signs as the account, its root key. The testnet dropped
+ * admin keys, so none can be authorized, and `isAdminKey` is false for every key but the
+ * account's own address. The read of them stays, so a key the chain did call an admin key would
+ * still be found and revoked.
  */
 export async function liveKeys(
   client: SandboxClient,
@@ -159,7 +163,7 @@ export const revokeKeyCalls = (keys: readonly Address[]): Call[] =>
   }))
 
 /**
- * Revokes every key the account's keychain still authorizes, access or admin, apart from `keep`, in
+ * Revokes every key the account's keychain still authorizes, apart from `keep`, in
  * a transaction of its own from the root key. It reads the keys from the chain since `since`, which
  * the caller takes from the chain too, so no file the agent changed or deleted can keep one live.
  * It gives the keys it revoked.

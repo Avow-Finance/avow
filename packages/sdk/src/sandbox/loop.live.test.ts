@@ -2,18 +2,22 @@ import { mkdtempSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
+import {
+  LIVE_PASSPHRASE,
+  LIVE_SUPPLIER,
+  useSharedBusiness,
+} from '../../../../scripts/live/shared-business.mjs'
 import { fileStore } from '../node/platform.js'
 import { type LoopStep, sandboxLoop } from './loop.js'
 import { prepareSandboxBusiness } from './setup.js'
 
 /**
- * The whole loop on Moderato against Avow's demo GPU supplier, from a sandbox business set up for
- * the run with keys held in a folder made for it. The setup stands in for the administrator's
- * approval, and the loop runs with only the agent's key after it. Runs when AVOW_LIVE_TEMPO=1,
- * once Avow's sandbox can pay a new business.
+ * The whole loop on Moderato against Avow's demo GPU supplier, from the run's sandbox business
+ * with an agent key made for this file and held in a folder made for it. The setup stands in for
+ * the administrator's approval, and the loop runs with only the agent's key after it. Runs when
+ * AVOW_LIVE_TEMPO=1.
  */
 const live = process.env.AVOW_LIVE_TEMPO === '1'
-const PASSPHRASE = 'a passphrase made for this run'
 
 describe.skipIf(!live)('the loop on Moderato', () => {
   it(
@@ -21,16 +25,17 @@ describe.skipIf(!live)('the loop on Moderato', () => {
     async () => {
       const dir = mkdtempSync(join(tmpdir(), 'avow-loop-live-'))
       const store = fileStore(join(dir, '.avow'))
+      await useSharedBusiness(store)
       await prepareSandboxBusiness({
         config: {
           name: 'Loop Live Test',
           authority: 500,
           dailyLimit: 1000,
-          suppliers: [{ id: 'avow-demo-gpu', url: 'https://supplier.testnet.avow.finance' }],
+          suppliers: [LIVE_SUPPLIER],
         },
         prompts: {
-          newPassphrase: async () => PASSPHRASE,
-          passphrase: async () => PASSPHRASE,
+          newPassphrase: async () => LIVE_PASSPHRASE,
+          passphrase: async () => LIVE_PASSPHRASE,
           confirm: async () => true,
         },
         store,

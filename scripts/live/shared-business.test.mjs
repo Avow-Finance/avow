@@ -1,0 +1,71 @@
+import assert from 'node:assert/strict'
+import { execFileSync } from 'node:child_process'
+import { mkdtempSync, readFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { dirname, join, resolve } from 'node:path'
+import { test } from 'node:test'
+import { fileURLToPath } from 'node:url'
+import { fileStore, memoryStore } from '../../packages/sdk/dist/node.js'
+import { OWN_BUSINESS, SHARED_BUSINESS, useSharedBusiness } from './shared-business.mjs'
+
+const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '../..')
+
+/**
+ * The most businesses one run may register. The sandbox's daily dollar limit for one client holds
+ * two payouts at its defaults, and a run from one machine counts as one client.
+ */
+const MOST_PER_RUN = 2
+
+/** A business's item as the sandbox keeps it, which only its shape matters to here. */
+const ITEM = JSON.stringify({ account: '0x0000000000000000000000000000000000000001', key: {} })
+
+test('does nothing when no run named a business, so the file registers its own', async () => {
+  const store = memoryStore()
+  assert.equal(await useSharedBusiness(store, {}), false)
+  assert.equal(await store.read('business'), null)
+})
+
+test("puts the run's business in the file's store, and only that item", async () => {
+  const dir = join(mkdtempSync(join(tmpdir(), 'avow-live-shared-')), '.avow')
+  await fileStore(dir).write('business', ITEM)
+  await fileStore(dir).write('agent', '{"held":"by the run"}')
+  const store = memoryStore()
+  assert.equal(await useSharedBusiness(store, { [SHARED_BUSINESS]: dir }), true)
+  assert.equal(await store.read('business'), ITEM)
+  // Each file gets an agent key of its own, so the run's agent stays where it is.
+  assert.equal(await store.read('agent'), null)
+})
+
+test("fails a file at once when the run's business couldn't be made, registering nothing", async () => {
+  const store = memoryStore()
+  await assert.rejects(useSharedBusiness(store, { [SHARED_BUSINESS]: '' }), /couldn't be made/)
+  const empty = join(mkdtempSync(join(tmpdir(), 'avow-live-shared-')), '.avow')
+  await assert.rejects(
+    useSharedBusiness(store, { [SHARED_BUSINESS]: empty }),
+    /No sandbox business/,
+  )
+  assert.equal(await store.read('business'), null)
+})
+
+test("every live file that sets a business up takes the run's, unless it says why not", () => {
+  const files = execFileSync('git', ['ls-files', '--', '*.live.test.ts'], {
+    cwd: ROOT,
+    encoding: 'utf8',
+  })
+    .split('\n')
+    .filter(Boolean)
+  const setsUp = files.filter((file) =>
+    /prepareSandboxBusiness\(|sandbox\.business\(/.test(readFileSync(join(ROOT, file), 'utf8')),
+  )
+  assert.ok(setsUp.length > 0)
+  for (const file of setsUp) {
+    const takes = /await useSharedBusiness\(/.test(readFileSync(join(ROOT, file), 'utf8'))
+    assert.equal(takes, !(file in OWN_BUSINESS), file)
+  }
+  for (const [file, why] of Object.entries(OWN_BUSINESS)) {
+    assert.ok(setsUp.includes(file), `${file} sets no business up`)
+    assert.ok(why.trim().length > 0, file)
+  }
+  // The run's business, and one for each file that needs its own.
+  assert.ok(1 + Object.keys(OWN_BUSINESS).length <= MOST_PER_RUN)
+})

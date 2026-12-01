@@ -1,9 +1,10 @@
 name: Live Tempo checks
 
-# Checks on Moderato that what the SDK builds still works on Tempo. The envelope check asks Tempo's
-# own signature verifier and only reads. The agent key check authorizes a key with keys made for
-# the run, paid for by the testnet faucet. Neither needs a secret or touches real money. It runs
-# daily, so a Tempo upgrade that changes a rule shows up before a business's signature fails.
+# Checks on Moderato that what the SDK builds still works on Tempo. Every file named
+# `*.live.test.ts` runs, found by that name, so a new one runs each night with no edit here. They
+# authorize keys, make locks and book with keys made for the run, paid for by the testnet faucet
+# and Avow's own testnet sandbox. None needs a secret or touches real money. It runs daily, so a
+# Tempo upgrade that changes a rule shows up before a business's signature fails.
 on:
   schedule:
     - cron: "17 3 * * *"
@@ -13,10 +14,10 @@ permissions:
   contents: read
 
 jobs:
-  keychain:
-    name: Keychain envelope and agent keys against Moderato
+  live:
+    name: Every live check against Moderato
     runs-on: ubuntu-24.04
-    timeout-minutes: 10
+    timeout-minutes: 60
     steps:
       - name: Check out
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -38,12 +39,9 @@ jobs:
       - name: Build
         run: pnpm build
 
-      - name: Check the envelope on Moderato
-        run: pnpm --filter @avow-finance/spec exec vitest run src/keychain.live.test.ts
-        env:
-          AVOW_LIVE_TEMPO: "1"
-
-      - name: Authorize an agent key from a mandate on Moderato
-        run: pnpm --filter @avow-finance/sdk exec vitest run src/agent-key.live.test.ts
-        env:
-          AVOW_LIVE_TEMPO: "1"
+      # One sandbox business for the whole run, registered first and taken by every file that
+      # needs one, so a run stays inside the sandbox's daily limits for one client. Then one file
+      # at a time, each stopped at a time limit, and every file even after one fails, so a night's
+      # run shows everything a Tempo upgrade broke.
+      - name: Run every live test file
+        run: node scripts/live/run.mjs

@@ -22,7 +22,8 @@ import {
 } from 'viem'
 
 /**
- * Signs for a business account with its root key or an admin key. Every signature comes out in
+ * Signs for a business account with its root key, which on Moderato is the one key that signs as
+ * the account, since the testnet dropped admin keys. Every signature comes out in
  * Tempo's keychain V2 envelope, which the lock's `verifyKeychainAdmin` check and Avow's API need.
  * A browser passkey from viem's `Account.fromWebAuthnP256` signs bare, so pass it here as `key`
  * and the envelope is added for it.

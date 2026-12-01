@@ -30,6 +30,8 @@ import {
   mandateHash,
   newSalt,
   type Signed,
+  signForAccount,
+  tempoKeychainCheck,
   termsHash,
 } from '@avow-finance/spec'
 import {
@@ -40,6 +42,7 @@ import {
   type Hex,
   hexToBigInt,
   keccak256,
+  parseAbi,
   toHex,
 } from 'viem'
 import { generatePrivateKey, privateKeyToAccount } from 'viem/accounts'
@@ -379,7 +382,7 @@ describe.skipIf(!live)('the chain, around the SDK and Avow', () => {
   )
 
   it(
-    'revokes every key the keychain still authorizes, admin keys too, from where the chain says the lock began',
+    'revokes every key the keychain still authorizes, from where the chain says the lock began, on an account whose root key is its one key',
     async () => {
       const deployment = await sandbox.deployment()
       const client = moderatoClient(deployment.rpcUrl)
@@ -423,22 +426,55 @@ describe.skipIf(!live)('the chain, around the SDK and Avow', () => {
       }
       const first = await authorize()
       const second = await authorize()
-      // An admin key signs for the account at the lock as the root key does.
-      const admin = privateKeyToAccount(generatePrivateKey()).address.toLowerCase()
-      await sendOwn({
-        client,
-        account: root,
-        calls: [
-          {
-            to: Addresses.accountKeychain,
-            data: encodeFunctionData({
-              abi: Abis.accountKeychain,
-              functionName: 'authorizeAdminKey',
-              args: [admin as Address, 0, keccak256(toHex('chain-check'))],
-            }),
-          },
+      // Moderato dropped admin keys at its T14 upgrade, so the root key is the one key that signs
+      // as the account. The keychain no longer has `authorizeAdminKey`, and the root key's own
+      // call to it is refused with the selector it doesn't know.
+      const other = privateKeyToAccount(generatePrivateKey())
+      const authorizeAdmin = {
+        abi: [
+          ...Abis.accountKeychain,
+          ...parseAbi(['error UnknownFunctionSelector(bytes4 selector)']),
         ],
+        functionName: 'authorizeAdminKey',
+        args: [other.address, 0, keccak256(toHex('chain-check'))],
+      } as const
+      const refused = await simulateContract(client, {
+        account: root.address,
+        address: Addresses.accountKeychain,
+        ...authorizeAdmin,
+      }).then(
+        () => null,
+        (error: unknown) =>
+          error instanceof BaseError
+            ? error.walk((e) => e instanceof ContractFunctionRevertedError)
+            : error,
+      )
+      expect(refused).toBeInstanceOf(ContractFunctionRevertedError)
+      expect((refused as ContractFunctionRevertedError).data).toMatchObject({
+        errorName: 'UnknownFunctionSelector',
+        args: [encodeFunctionData(authorizeAdmin).slice(0, 10)],
       })
+      // Only the account's own address reads as its admin key, so no other key signs as it.
+      const isAdmin = (key: Address) =>
+        client.readContract({
+          address: Addresses.accountKeychain,
+          abi: Abis.accountKeychain,
+          functionName: 'isAdminKey',
+          args: [root.address, key],
+        })
+      expect(await isAdmin(other.address)).toBe(false)
+      expect(await isAdmin(root.address)).toBe(true)
+      // The root key's signature still verifies through Tempo's `verifyKeychainAdmin`, the check
+      // the lock makes, and another key's signature for the account doesn't.
+      const digest = keccak256(toHex(`chain-check ${Date.now()}`))
+      const signedBy = async (key: Parameters<typeof signForAccount>[2]) =>
+        tempoKeychainCheck(client)({
+          signer: root.address,
+          digest,
+          signature: await signForAccount(root.address, digest, key),
+        })
+      expect(await signedBy(root)).toBe(true)
+      expect(await signedBy(other)).toBe(false)
       // The agent rewrites every file it can reach. The start of the scan comes from the factory's
       // event on chain, so the keys authorized before any of that are still found.
       const store = memoryStore()
@@ -452,10 +488,10 @@ describe.skipIf(!live)('the chain, around the SDK and Avow', () => {
       })
       expect(since).toBe(created.blockNumber)
       const live = await liveKeys(client, root.address, since)
-      expect(live.map((k) => k.toLowerCase()).sort()).toEqual([first, second, admin].sort())
-      expect((await revokeOtherKeys({ client, root, since })).length).toBe(3)
+      expect(live.map((k) => k.toLowerCase()).sort()).toEqual([first, second].sort())
+      expect((await revokeOtherKeys({ client, root, since })).length).toBe(2)
       expect(await liveKeys(client, root.address, since)).toEqual([])
-      for (const key of [first, second, admin]) {
+      for (const key of [first, second]) {
         const k = await client.readContract({
           address: Addresses.accountKeychain,
           abi: Abis.accountKeychain,
@@ -464,14 +500,6 @@ describe.skipIf(!live)('the chain, around the SDK and Avow', () => {
         })
         expect(k.isRevoked).toBe(true)
       }
-      expect(
-        await client.readContract({
-          address: Addresses.accountKeychain,
-          abi: Abis.accountKeychain,
-          functionName: 'isAdminKey',
-          args: [root.address, admin as Address],
-        }),
-      ).toBe(false)
     },
     10 * 60_000,
   )
