@@ -1,19 +1,23 @@
 import { moderatoClient, Refusal, sandbox } from '@avow-finance/sdk'
 import { Abis, Addresses } from 'viem/tempo'
 import { describe, expect, it } from 'vitest'
+import {
+  LIVE_PASSPHRASE,
+  LIVE_SUPPLIER,
+  useSharedBusiness,
+} from '../../../scripts/live/shared-business.mjs'
 
 /**
- * The starter's loop on Moderato, as the runner and agent.ts run it, from keys made for the run
- * and held only in memory. The business's side signs the mandate and the agent's side books with
- * only the agent's key. Avow's sandbox registers the business and pays its test dollars, so it
- * needs no secrets. Runs when AVOW_LIVE_TEMPO=1.
+ * The starter's loop on Moderato, as the runner and agent.ts run it, with keys held only in memory.
+ * The business's side signs the mandate and the agent's side books with only the agent's key.
+ * Avow's sandbox registers the business, the run's one, and pays its test dollars, so it needs no
+ * secrets. Runs when AVOW_LIVE_TEMPO=1.
  */
 const live = process.env.AVOW_LIVE_TEMPO === '1'
-const supplier = { id: 'avow-demo-gpu', url: 'https://supplier.testnet.avow.finance' }
-const PASSPHRASE = 'a passphrase made for this run'
+const supplier = LIVE_SUPPLIER
 const prompts = {
-  newPassphrase: async () => PASSPHRASE,
-  passphrase: async () => PASSPHRASE,
+  newPassphrase: async () => LIVE_PASSPHRASE,
+  passphrase: async () => LIVE_PASSPHRASE,
   confirm: async () => true,
 }
 const booking = (reserve: number) => ({
@@ -27,6 +31,7 @@ describe.skipIf(!live)('the starter on Moderato', () => {
     'commits $200, refuses $400 with $300 left, commits $250, then revokes the key for a new authority',
     async () => {
       const store = sandbox.memoryStore()
+      await useSharedBusiness(store)
       const lines: string[] = []
       const log = (l: string) => lines.push(l)
       const business = (authority: number) =>

@@ -39,7 +39,9 @@ jobs:
       - name: Build
         run: pnpm build
 
-      # One file at a time, and every file even after one fails, so a night's run shows
-      # everything a Tempo upgrade broke.
+      # One sandbox business for the whole run, registered first and taken by every file that
+      # needs one, so a run stays inside the sandbox's daily limits for one client. Then one file
+      # at a time, each stopped at a time limit, and every file even after one fails, so a night's
+      # run shows everything a Tempo upgrade broke.
       - name: Run every live test file
         run: node scripts/live/run.mjs

@@ -2,18 +2,18 @@ import { mkdtempSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
+import { LIVE_PASSPHRASE, useSharedBusiness } from '../../../../scripts/live/shared-business.mjs'
 import { loadSandboxDeployment } from '../sandbox/deployment.js'
 import { prepareSandboxBusiness } from '../sandbox/setup.js'
 import { fileStore } from './platform.js'
 import { keepSession } from './runner-session.js'
 
 /**
- * A restart against Avow's hosted relay, for a business Avow's sandbox registers for the run. The
+ * A restart against Avow's hosted relay, for the business Avow's sandbox registers for the run. The
  * first start signs the mandate into a new session, and the next keeps that session. Runs when
  * AVOW_LIVE_TEMPO=1.
  */
 const live = process.env.AVOW_LIVE_TEMPO === '1'
-const PASSPHRASE = 'a passphrase made for this run'
 
 describe.skipIf(!live)('the runner session on the hosted relay', () => {
   it(
@@ -21,6 +21,7 @@ describe.skipIf(!live)('the runner session on the hosted relay', () => {
     async () => {
       const dir = join(mkdtempSync(join(tmpdir(), 'avow-session-live-')), '.avow')
       const store = fileStore(dir)
+      await useSharedBusiness(store)
       const deployment = await loadSandboxDeployment()
       const first = await keepSession({ dir, apiUrl: deployment.apiUrl, account: null })
       expect(first.fresh).toBe(true)
@@ -31,8 +32,8 @@ describe.skipIf(!live)('the runner session on the hosted relay', () => {
           suppliers: [{ id: 'avow-demo-gpu', url: deployment.supplierUrl }],
         },
         prompts: {
-          newPassphrase: async () => PASSPHRASE,
-          passphrase: async () => PASSPHRASE,
+          newPassphrase: async () => LIVE_PASSPHRASE,
+          passphrase: async () => LIVE_PASSPHRASE,
           confirm: async () => true,
         },
         store,

@@ -1,8 +1,10 @@
 #!/usr/bin/env node
-import { execFileSync, spawnSync } from 'node:child_process'
-import { existsSync } from 'node:fs'
+import { execFileSync, spawn } from 'node:child_process'
+import { existsSync, mkdtempSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
 import { dirname, join, relative, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { SHARED_BUSINESS } from './shared-business.mjs'
 
 /**
  * Runs every live test file against Tempo's Moderato testnet, one after another. A live test is
@@ -12,11 +14,28 @@ import { fileURLToPath } from 'node:url'
  *
  * Every file runs even after one fails, so a night's run shows everything a Tempo upgrade broke,
  * and the run fails if any file did. They run one at a time, which keeps the faucet's work small
- * and each file's time its own.
+ * and each file's time its own. A file that runs past its time limit is stopped and counted as
+ * failed, so one that hangs can't take the job's whole hour and leave no summary.
+ *
+ * Before the first file, it registers one sandbox business for the whole run, which every file
+ * that needs a business takes in place of registering its own, as `shared-business.mjs` says. A run
+ * registers that one business, inside the sandbox's daily limits for one client.
  */
 
 /** The name that makes a test file a live one. */
 export const LIVE_PATTERN = '*.live.test.ts'
+
+/**
+ * How long one file may run. A full run of every file took under 22 minutes, and the job has an
+ * hour, so a file that hangs still leaves time for the rest and the summary.
+ */
+export const FILE_LIMIT_SECONDS = 20 * 60
+
+/** How long registering the run's business may take, which is a few transactions on Moderato. */
+const BUSINESS_LIMIT_SECONDS = 5 * 60
+
+/** How long a stopped file has to end before every process it started is killed. */
+const GRACE_SECONDS = 30
 
 /** The workspace package a file belongs to: the nearest folder above it with a `package.json`. */
 function packageOf(root, file) {
@@ -35,7 +54,102 @@ export function liveTests(root) {
     .map((file) => ({ file, package: packageOf(root, file) }))
 }
 
-function main() {
+/** Signals every process in a group, and says nothing when the group has already ended. */
+function signalGroup(pid, signal) {
+  try {
+    process.kill(-pid, signal)
+  } catch {}
+}
+
+/**
+ * Runs a command with its own output, and answers with its exit status and whether it ran out of
+ * time. The command leads a process group of its own, so the time limit stops what it started as
+ * well: a test runner's workers would otherwise go on spending the faucet after the runner ends.
+ */
+export function runCommand(command, args, { cwd, env, limitSeconds }) {
+  return new Promise((done) => {
+    const child = spawn(command, args, { cwd, env, stdio: 'inherit', detached: true })
+    let timedOut = false
+    const stop = () => signalGroup(child.pid, 'SIGTERM')
+    // A stop from outside, such as the job being cancelled, reaches the group too.
+    process.on('SIGINT', stop)
+    process.on('SIGTERM', stop)
+    let kill
+    const limit = setTimeout(() => {
+      timedOut = true
+      signalGroup(child.pid, 'SIGTERM')
+      kill = setTimeout(() => signalGroup(child.pid, 'SIGKILL'), GRACE_SECONDS * 1000)
+    }, limitSeconds * 1000)
+    const end = (status) => {
+      clearTimeout(limit)
+      clearTimeout(kill)
+      process.off('SIGINT', stop)
+      process.off('SIGTERM', stop)
+      // What the command left running when it ran out of time goes with it.
+      if (timedOut) signalGroup(child.pid, 'SIGKILL')
+      done({ status, timedOut })
+    }
+    child.on('error', () => end(null))
+    child.on('exit', (code) => end(code))
+  })
+}
+
+/**
+ * Runs one live file with vitest in its own package, allowed to spend the faucet's test tokens,
+ * with the run's business named, or named as missing when it couldn't be made.
+ */
+function runFile(root, test, business) {
+  return runCommand('pnpm', ['exec', 'vitest', 'run', relative(test.package, test.file)], {
+    cwd: join(root, test.package),
+    // The tests skip themselves unless this says they may spend the faucet's test tokens.
+    env: { ...process.env, AVOW_LIVE_TEMPO: '1', [SHARED_BUSINESS]: business ?? '' },
+    limitSeconds: FILE_LIMIT_SECONDS,
+  })
+}
+
+/** Registers the run's business in a folder under `dir`, and answers with it, or null. */
+async function makeBusiness(dir) {
+  const business = join(dir, '.avow')
+  console.log('\n== One sandbox business for the run')
+  const made = await runCommand(
+    process.execPath,
+    [fileURLToPath(new URL('./shared-business.mjs', import.meta.url)), business],
+    { cwd: dir, env: process.env, limitSeconds: BUSINESS_LIMIT_SECONDS },
+  )
+  if (made.status === 0) return business
+  console.error(
+    made.timedOut
+      ? "Registering the run's business ran out of time, so every file that needs it fails."
+      : "The run's business couldn't be registered, so every file that needs it fails.",
+  )
+  return null
+}
+
+/**
+ * Runs each file with `run`, every one even after a failure, then prints a line for each and
+ * answers with the exit code: 0 when every file passed, and 1 when any failed or ran out of time.
+ */
+export async function runAll(tests, run, log = console.log, now = Date.now) {
+  const results = []
+  for (const test of tests) {
+    log(`\n== ${test.file}`)
+    const started = now()
+    const { status, timedOut } = await run(test)
+    results.push({
+      ...test,
+      outcome: timedOut ? 'TIMED OUT' : status === 0 ? 'passed' : 'FAILED',
+      seconds: Math.round((now() - started) / 1000),
+    })
+  }
+  log('\nLive checks against Moderato')
+  for (const r of results) log(`  ${r.outcome} ${r.file} (${r.seconds}s)`)
+  const passed = results.filter((r) => r.outcome === 'passed').length
+  const total = results.reduce((sum, r) => sum + r.seconds, 0)
+  log(`${passed} of ${results.length} files passed in ${total}s.`)
+  return passed === results.length ? 0 : 1
+}
+
+async function main() {
   const root = resolve(dirname(fileURLToPath(import.meta.url)), '../..')
   const tests = liveTests(root)
   // A pattern that finds nothing would pass every night and check nothing.
@@ -43,28 +157,15 @@ function main() {
     console.error(`No file matches ${LIVE_PATTERN}, so there is nothing to check.`)
     return 1
   }
-  const results = []
-  for (const test of tests) {
-    console.log(`\n== ${test.file}`)
-    const started = Date.now()
-    const ran = spawnSync('pnpm', ['exec', 'vitest', 'run', relative(test.package, test.file)], {
-      cwd: join(root, test.package),
-      stdio: 'inherit',
-      // The tests skip themselves unless this says they may spend the faucet's test tokens.
-      env: { ...process.env, AVOW_LIVE_TEMPO: '1' },
-    })
-    results.push({
-      ...test,
-      ok: ran.status === 0,
-      seconds: Math.round((Date.now() - started) / 1000),
-    })
+  // The business's folder holds its sealed key, made for this run, and goes when the run ends.
+  const dir = mkdtempSync(join(tmpdir(), 'avow-live-'))
+  try {
+    const business = await makeBusiness(dir)
+    const code = await runAll(tests, (test) => runFile(root, test, business))
+    return business === null ? 1 : code
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
   }
-  console.log('\nLive checks against Moderato')
-  for (const r of results) console.log(`  ${r.ok ? 'passed' : 'FAILED'} ${r.file} (${r.seconds}s)`)
-  const failed = results.filter((r) => !r.ok)
-  const total = results.reduce((sum, r) => sum + r.seconds, 0)
-  console.log(`${results.length - failed.length} of ${results.length} files passed in ${total}s.`)
-  return failed.length === 0 ? 0 : 1
 }
 
-if (process.argv[1] === fileURLToPath(import.meta.url)) process.exit(main())
+if (process.argv[1] === fileURLToPath(import.meta.url)) process.exitCode = await main()

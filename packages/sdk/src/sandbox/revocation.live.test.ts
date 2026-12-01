@@ -15,6 +15,11 @@ import { generatePrivateKey, privateKeyToAccount } from 'viem/accounts'
 import { simulateContract } from 'viem/actions'
 import { Abis, Account, Addresses } from 'viem/tempo'
 import { describe, expect, it } from 'vitest'
+import {
+  LIVE_PASSPHRASE,
+  LIVE_SUPPLIER,
+  useSharedBusiness,
+} from '../../../../scripts/live/shared-business.mjs'
 import { moderatoClient } from '../moderato.js'
 import { loadBusinessItem } from './business-store.js'
 import { liveKeys, lockCreatedIn } from './keys.js'
@@ -23,7 +28,7 @@ import { loadAgentItem, memoryStore } from './store.js'
 import { openKey } from './vault.js'
 
 /**
- * Lowering the authority on Moderato, for a business Avow's sandbox registers for the run. In the
+ * Lowering the authority on Moderato, for the business Avow's sandbox registers for the run. In the
  * first test the new mandate revokes the old agent key, so only the new agent key is left. In the
  * second the verifier reads the revoked agent key as one the account held and revoked, the new key
  * as active, and a key the account never held as none.
@@ -34,23 +39,22 @@ import { openKey } from './vault.js'
  * verifies through `verifyKeychainAdmin`. Runs when AVOW_LIVE_TEMPO=1.
  */
 const live = process.env.AVOW_LIVE_TEMPO === '1'
-const supplier = { id: 'avow-demo-gpu', url: 'https://supplier.testnet.avow.finance' }
-const PASSPHRASE = 'a passphrase made for this run'
 const KEYCHAIN = Addresses.accountKeychain as Address
 /** What Tempo's precompiles revert with for a selector they don't have. */
 const UNKNOWN_SELECTOR = parseAbi(['error UnknownFunctionSelector(bytes4 selector)'])
 
 /**
- * A business for one test, kept in memory, which says yes to every question and keeps what it was
- * asked. Each call to `business` sets it up at an authority, and a lower one signs a new mandate
- * that revokes every other key on the account.
+ * The run's business for one test, kept in memory, which says yes to every question and keeps what
+ * it was asked. Each call to `business` sets it up at an authority, and a lower one signs a new
+ * mandate that revokes every other key on the account.
  */
-function liveBusiness() {
+async function liveBusiness() {
   const store = memoryStore()
+  await useSharedBusiness(store)
   const asked: string[] = []
   const prompts = {
-    newPassphrase: async () => PASSPHRASE,
-    passphrase: async () => PASSPHRASE,
+    newPassphrase: async () => LIVE_PASSPHRASE,
+    passphrase: async () => LIVE_PASSPHRASE,
     confirm: async (question: string, details: readonly string[] = []) => {
       asked.push([question, ...details].join(' '))
       return true
@@ -62,7 +66,7 @@ function liveBusiness() {
         name: 'Revocation Live Test',
         authority,
         dailyLimit: 1000,
-        suppliers: [supplier],
+        suppliers: [LIVE_SUPPLIER],
       },
       prompts,
       store,
@@ -76,13 +80,13 @@ describe.skipIf(!live)('revocation on Moderato', () => {
   it(
     'revokes the old agent key when the authority goes down, on an account whose root key is its one key',
     async () => {
-      const { store, asked, business } = liveBusiness()
+      const { store, asked, business } = await liveBusiness()
       expect((await business(500)).signed).toBe(true)
       const before = await loadAgentItem(store)
       const item = await loadBusinessItem(store)
       if (!before || !item?.business) throw new Error('The business has no agent')
       const client = moderatoClient()
-      const root = Account.fromSecp256k1(await openKey(item.key, PASSPHRASE, item.account))
+      const root = Account.fromSecp256k1(await openKey(item.key, LIVE_PASSPHRASE, item.account))
       // The key a business would once have made an admin key of its account.
       const other = privateKeyToAccount(generatePrivateKey())
       const isAdmin = (key: Address) =>
@@ -157,7 +161,7 @@ describe.skipIf(!live)('revocation on Moderato', () => {
   it(
     'reads the revoked agent key as held and inactive, apart from a key the account never held',
     async () => {
-      const { store, business } = liveBusiness()
+      const { store, business } = await liveBusiness()
       expect((await business(500)).signed).toBe(true)
       const before = await loadAgentItem(store)
       expect((await business(100)).signed).toBe(true)

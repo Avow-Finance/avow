@@ -1,29 +1,34 @@
 import { sandbox } from '@avow-finance/sdk'
 import { describe, expect, it } from 'vitest'
+import {
+  LIVE_PASSPHRASE,
+  LIVE_SUPPLIER,
+  useSharedBusiness,
+} from '../../../scripts/live/shared-business.mjs'
 import { tryToBypass } from '../template/bypass.js'
 
 /**
- * The template's bypass script on Moderato, against a business and an agent made for the run. It
- * reads the agent's item exactly as the SDK stored it, so this is also what holds the script to
- * that item's shape. Runs when AVOW_LIVE_TEMPO=1.
+ * The template's bypass script on Moderato, against the run's sandbox business and an agent made
+ * for this file. It reads the agent's item exactly as the SDK stored it, so this is also what
+ * holds the script to that item's shape. Runs when AVOW_LIVE_TEMPO=1.
  */
 const live = process.env.AVOW_LIVE_TEMPO === '1'
-const PASSPHRASE = 'a passphrase made for this run'
 const prompts = {
-  newPassphrase: async () => PASSPHRASE,
-  passphrase: async () => PASSPHRASE,
+  newPassphrase: async () => LIVE_PASSPHRASE,
+  passphrase: async () => LIVE_PASSPHRASE,
   confirm: async () => true,
 }
 
 describe.skipIf(!live)('npm run bypass on Moderato', () => {
   it("lands the call the key allows and has the chain revert the four it doesn't, moving nothing", async () => {
     const store = sandbox.memoryStore()
+    await useSharedBusiness(store)
     await sandbox.business({
       config: {
         name: 'Bypass Live Test',
         authority: 500,
         dailyLimit: 1000,
-        suppliers: [{ id: 'avow-demo-gpu', url: 'https://supplier.testnet.avow.finance' }],
+        suppliers: [LIVE_SUPPLIER],
       },
       prompts,
       store,

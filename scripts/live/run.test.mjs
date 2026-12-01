@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { test } from 'node:test'
 import { fileURLToPath } from 'node:url'
-import { liveTests } from './run.mjs'
+import { liveTests, runAll, runCommand } from './run.mjs'
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '../..')
 
@@ -60,4 +60,94 @@ test('the nightly workflow runs them all by pattern, reads only, and takes no se
   assert.doesNotMatch(workflow, /\.live\.test\.ts(?!`)/)
   assert.match(workflow, /\npermissions:\n {2}contents: read\n/)
   assert.doesNotMatch(workflow, /secrets\./)
+})
+
+/** A run of `runAll` with each file's outcome given, which keeps what it ran and printed. */
+async function loop(outcomes) {
+  const ran = []
+  const said = []
+  const tests = Object.keys(outcomes).map((file) => ({ file, package: 'packages/one' }))
+  const code = await runAll(
+    tests,
+    async (test) => {
+      ran.push(test.file)
+      return outcomes[test.file]
+    },
+    (line) => said.push(line),
+    () => 0,
+  )
+  return { code, ran, summary: said.slice(said.indexOf('\nLive checks against Moderato')) }
+}
+
+test('runs every file after one fails, lists each, and ends red', async () => {
+  const { code, ran, summary } = await loop({
+    'a.live.test.ts': { status: 0, timedOut: false },
+    'b.live.test.ts': { status: 1, timedOut: false },
+    'c.live.test.ts': { status: null, timedOut: true },
+    'd.live.test.ts': { status: 0, timedOut: false },
+  })
+  assert.deepEqual(ran, ['a.live.test.ts', 'b.live.test.ts', 'c.live.test.ts', 'd.live.test.ts'])
+  assert.equal(code, 1)
+  assert.deepEqual(summary, [
+    '\nLive checks against Moderato',
+    '  passed a.live.test.ts (0s)',
+    '  FAILED b.live.test.ts (0s)',
+    '  TIMED OUT c.live.test.ts (0s)',
+    '  passed d.live.test.ts (0s)',
+    '2 of 4 files passed in 0s.',
+  ])
+})
+
+test('ends green only when every file passed, and red on a file that never started', async () => {
+  const passed = await loop({
+    'a.live.test.ts': { status: 0, timedOut: false },
+    'b.live.test.ts': { status: 0, timedOut: false },
+  })
+  assert.equal(passed.code, 0)
+  assert.equal(passed.summary.at(-1), '2 of 2 files passed in 0s.')
+  const unstarted = await loop({ 'a.live.test.ts': { status: null, timedOut: false } })
+  assert.equal(unstarted.code, 1)
+})
+
+test('stops a file at its time limit, with every process it started', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'avow-live-hang-'))
+  const pidFile = join(dir, 'pid')
+  // A command that starts a worker of its own, as a test runner does, and then never ends.
+  const hang = [
+    "const { spawn } = require('node:child_process')",
+    "const worker = spawn(process.execPath, ['-e', 'setInterval(() => {}, 1000)'], { stdio: 'ignore' })",
+    `require('node:fs').writeFileSync(${JSON.stringify(pidFile)}, String(worker.pid))`,
+    'setInterval(() => {}, 1000)',
+  ].join('\n')
+  const started = Date.now()
+  const ran = await runCommand(process.execPath, ['-e', hang], {
+    cwd: dir,
+    env: process.env,
+    limitSeconds: 1,
+  })
+  assert.deepEqual(ran, { status: null, timedOut: true })
+  assert.ok(Date.now() - started < 10_000)
+  const worker = Number(readFileSync(pidFile, 'utf8'))
+  // The worker goes with the command, so it can't go on spending the faucet.
+  const alive = () => {
+    try {
+      process.kill(worker, 0)
+      return true
+    } catch {
+      return false
+    }
+  }
+  for (let i = 0; i < 50 && alive(); i++) await new Promise((r) => setTimeout(r, 100))
+  assert.equal(alive(), false)
+})
+
+test('answers with the exit status of a file that ends in time', async () => {
+  const run = (code) =>
+    runCommand(process.execPath, ['-e', `process.exit(${code})`], {
+      cwd: tmpdir(),
+      env: process.env,
+      limitSeconds: 30,
+    })
+  assert.deepEqual(await run(0), { status: 0, timedOut: false })
+  assert.deepEqual(await run(3), { status: 3, timedOut: false })
 })

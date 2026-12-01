@@ -1,17 +1,21 @@
 import { cancelSandboxCommitment, Refusal, sandbox } from '@avow-finance/sdk'
 import { describe, expect, it } from 'vitest'
+import {
+  LIVE_PASSPHRASE,
+  LIVE_SUPPLIER,
+  useSharedBusiness,
+} from '../../../scripts/live/shared-business.mjs'
 
 /**
  * How the two limits meet on Moderato. The authority caps what the agent holds at once, and the
  * key's daily limit caps what it moves in a day, cancelled reserves included. Runs when
- * AVOW_LIVE_TEMPO=1, from keys made for the run, once Avow's sandbox can pay a new business.
+ * AVOW_LIVE_TEMPO=1, against the run's sandbox business with an agent key made for this file.
  */
 const live = process.env.AVOW_LIVE_TEMPO === '1'
-const supplier = { id: 'avow-demo-gpu', url: 'https://supplier.testnet.avow.finance' }
-const PASSPHRASE = 'a passphrase made for this run'
+const supplier = LIVE_SUPPLIER
 const prompts = {
-  newPassphrase: async () => PASSPHRASE,
-  passphrase: async () => PASSPHRASE,
+  newPassphrase: async () => LIVE_PASSPHRASE,
+  passphrase: async () => LIVE_PASSPHRASE,
   confirm: async () => true,
 }
 const booking = (reserve: number) => ({
@@ -25,6 +29,7 @@ describe.skipIf(!live)('the two limits on Moderato', () => {
     'refuses a third $400 at the keychain, though the agent holds nothing',
     async () => {
       const store = sandbox.memoryStore()
+      await useSharedBusiness(store)
       await sandbox.business({
         config: {
           name: 'Limits Live Test',

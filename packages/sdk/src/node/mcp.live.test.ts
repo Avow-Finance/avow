@@ -5,36 +5,42 @@ import { fileURLToPath } from 'node:url'
 import { Client } from '@modelcontextprotocol/sdk/client/index.js'
 import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js'
 import { describe, expect, it } from 'vitest'
+import {
+  LIVE_PASSPHRASE,
+  LIVE_SUPPLIER,
+  useSharedBusiness,
+} from '../../../../scripts/live/shared-business.mjs'
 import { prepareSandboxBusiness } from '../sandbox/setup.js'
 import { fileStore } from './platform.js'
 
 /**
  * The demo Claude runs, on Moderato through the MCP server: book $200 of GPU compute, then
- * another $400. The business is set up for the run with keys held in a folder made for it. Runs
- * when AVOW_LIVE_TEMPO=1, once Avow's sandbox can pay a new business.
+ * another $400. The business is the run's sandbox business, with an agent key made for this file
+ * and held in a folder made for it. Runs when AVOW_LIVE_TEMPO=1.
  */
 const live = process.env.AVOW_LIVE_TEMPO === '1'
 const SERVER = join(dirname(fileURLToPath(import.meta.url)), '..', '..', 'dist', 'node', 'mcp.js')
-const PASSPHRASE = 'a passphrase made for this run'
 
 describe.skipIf(!live)('the MCP agent on Moderato', () => {
   it(
     'reserves $200 and the supplier accepts, then Avow refuses $400 with $300 left',
     async () => {
       const dir = mkdtempSync(join(tmpdir(), 'avow-mcp-live-'))
+      const store = fileStore(join(dir, '.avow'))
+      await useSharedBusiness(store)
       await prepareSandboxBusiness({
         config: {
           name: 'MCP Live Test',
           authority: 500,
           dailyLimit: 1000,
-          suppliers: [{ id: 'avow-demo-gpu', url: 'https://supplier.testnet.avow.finance' }],
+          suppliers: [LIVE_SUPPLIER],
         },
         prompts: {
-          newPassphrase: async () => PASSPHRASE,
-          passphrase: async () => PASSPHRASE,
+          newPassphrase: async () => LIVE_PASSPHRASE,
+          passphrase: async () => LIVE_PASSPHRASE,
           confirm: async () => true,
         },
-        store: fileStore(join(dir, '.avow')),
+        store,
         session: null,
         log: () => {},
       })
