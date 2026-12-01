@@ -46,7 +46,9 @@ describe("a selling agent's key revocation", () => {
       { businessId: '' },
       { businessId: 7 },
       { businessId: 'a'.repeat(101) },
-      { account: admin.address },
+      // Every letter upper case. A random account's checksummed form is all lower case about one
+      // time in two thousand, which would pass as the lower case this refuses.
+      { account: `0x${ACCOUNT.slice(2).toUpperCase()}` },
       { account: '0x12' },
       { signingKey: getAddress(KEY).replace('5e11', '5E11') },
       { signingKey: null },
