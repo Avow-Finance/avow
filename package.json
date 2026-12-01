@@ -12,7 +12,7 @@
     "check": "pnpm lint && pnpm build && pnpm typecheck && pnpm test",
     "format": "biome check --write .",
     "lint": "biome check .",
-    "test": "pnpm -r test",
+    "test": "pnpm -r test && node --test \"scripts/**/*.test.mjs\"",
     "typecheck": "pnpm -r typecheck",
     "eval": "node packages/sdk/dist/node/eval.js",
     "compat": "node packages/compat/dist/cli.js"
