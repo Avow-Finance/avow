@@ -34,6 +34,7 @@ import {
   type SandboxTool,
   SELLER_CATEGORIES,
   SERVICE_QUANTITY_MAX,
+  type SellerMandateTerms,
   type ServiceOfferVersion,
   type ServiceOrder,
   sellerMandateTermsJson,
@@ -55,10 +56,12 @@ import {
   sandboxAgent,
 } from '../sandbox/agent.js'
 import { sandboxCommitmentEvents } from '../sandbox/commitment-events.js'
-import { type AskedChange, changeWords } from '../sandbox/requests.js'
-import { SellerMandateRefusal } from '../sandbox/seller-mandate.js'
+import { type AskedChange, changeWords, hasSettled, isUsable } from '../sandbox/requests.js'
+import { SELLER_MANDATE_HELD_BY, SellerMandateRefusal } from '../sandbox/seller-mandate.js'
+import { sellingOf } from '../sandbox/seller-terms.js'
 import {
   type SandboxServices,
+  SellAskWaiting,
   type ServiceBuyOutcome,
   sandboxServices,
 } from '../sandbox/services.js'
@@ -70,6 +73,17 @@ import { APPROVAL_CARD_MIME, APPROVAL_CARD_URI, approvalCardHtml } from './appro
 import { BOOKING_CARD_URI, bookingCardHtml } from './booking-card.js'
 import { type CONSTRAINT_INPUTS, namesConstraints, orderNamesConstraints } from './booking-input.js'
 import { bookingTools } from './booking-tools.js'
+import {
+  askLines,
+  GUIDED_TOOL,
+  type GuidedInput,
+  guidedNeeds,
+  problemWords,
+  readGuidedInput,
+  soldCategory,
+  termsLines,
+  waitingAskLines,
+} from './guided-setup.js'
 import { addToClient, isMcpClient, MCP_CLIENTS, mcpServersJson } from './mcp-clients.js'
 import { type Connection, mcpConnection } from './mcp-connection.js'
 import { SLICE_TOOL_DEFS, SLICE_TOOLS, type SliceTool, sliceTools } from './mcp-slices.js'
@@ -661,7 +675,7 @@ export const MCP_TOOLS = [
       openWorldHint: true,
     },
     description:
-      "Asks your business's administrator for a seller's mandate: the limits on what your agent may sell, for the signing key it sells with. Ask your person for every limit and never choose them yourself. It only asks. It answers with a link for your person to open, where the administrator approves or declines with their passkey, and nothing changes until then. Avow doesn't take seller's mandate requests yet, and then it says so and nothing is asked. Avow doesn't enforce seller limits yet either. Your agent holds itself to its newest mandate before it publishes, quotes or accepts. Call request_status to see where the request stands.",
+      "Asks your business's administrator for a seller's mandate: the limits on what your agent may sell, for the signing key it sells with. Ask your person for every limit and never choose them yourself. It only asks. It answers with a link for your person to open, where the administrator approves or declines with their passkey, and nothing changes until then. Give guided for guided setup: your person's answers to what the agent may sell, its lowest price, the most outstanding, how far ahead, the end date, the buyers and who decides each sale, for a folder that publishes one offer or sells a job from none. Call it with an empty guided and it names each answer to ask for and the exact call to make. Give terms to ask with terms written whole. Your agent holds itself to its newest mandate before it publishes, quotes or accepts. Where Avow holds seller's mandates it checks each sale against the newest one too, and your agent can't sell a service or a job until one is signed for its key. A deployment that holds no seller's mandates takes no such request, and then the answer says so and nothing is asked. Call request_status to see where the request stands.",
     inputSchema: {
       type: 'object',
       properties: {
@@ -670,8 +684,12 @@ export const MCP_TOOLS = [
           description:
             'The mandate\'s terms exactly as the spec writes a SellerMandate without mandateId, businessId, account, nonce and replaces: signingKey, currency, limits, maxOrderValue, maxOutstanding, maxDeliveryHorizon, minLateCancellationBps, minNoShowBps, maxFreeCancelWindow, buyers, excludedBuyers, excludedCountries, requiresBusinessCheck, negotiable, approvalRule and expiry. Amounts are decimal strings of micros, so $40 is "40000000", and times are decimal strings of seconds',
         },
+        guided: {
+          type: 'object',
+          description:
+            "Guided setup's answers, each your person's own: sells (item for the one offer's item alone, or every for every service or job), lowest_price in dollars, most_outstanding in dollars, horizon_hours, ends as YYYY-MM-DD, buyers (any, or business ids) and decides (person when the administrator approves every sale, agent when it sells by itself inside the limits). may_bargain is none unless given. A job sold from no offer also takes per_day, most_per_order in dollars, late_cancellation_percent and no_show_percent. Any left out are named in the answer, and nothing is asked",
+        },
       },
-      required: ['terms'],
       additionalProperties: false,
     },
     _meta: { ui: { resourceUri: APPROVAL_CARD_URI } },
@@ -951,7 +969,7 @@ export const MCP_TOOLS = [
       openWorldHint: true,
     },
     description:
-      "Takes the next step on a service order to your business, for an agent connected to sell. A new order is quoted, which signs your business's agreement to the terms the offer builds, so the buyer can fund it. A funded order is accepted on the buyer's lock, after the open verifier's checks pass, and only when its quote is one this agent signed. It quotes only an offer your business published from this folder, since the offer in an order is the buyer's copy, and it refuses an order past the offer's bookings for the day. When Avow serves a seller's mandate for your signing key, it also refuses a quote or an acceptance the mandate doesn't allow, with the reason. Avow serves none and enforces no seller limit yet, and the answer says which applies. An order it won't quote it declines with a reason the buyer hears: a version you replaced, an item you don't publish, a day already full, or a sale your seller's mandate or Avow refuses, which the buyer hears only as supplier.not_authorized. Call decline to turn an order away for another reason.",
+      "Takes the next step on a service order to your business, for an agent connected to sell. A new order is quoted, which signs your business's agreement to the terms the offer builds, so the buyer can fund it. A funded order is accepted on the buyer's lock, after the open verifier's checks pass, and only when its quote is one this agent signed. It quotes only an offer your business published from this folder, since the offer in an order is the buyer's copy, and it refuses an order past the offer's bookings for the day. When Avow serves a seller's mandate for your signing key, it also refuses a quote or an acceptance the mandate doesn't allow, with the reason. Where Avow holds seller's mandates and none for your signing key, it quotes and accepts nothing until your administrator signs one, sends nothing, and says how to ask. Where the deployment holds no seller's mandates, your signing key is your only limit. The answer says which applies. An order it won't quote it declines with a reason the buyer hears: a version you replaced, an item you don't publish, a day already full, or a sale your seller's mandate or Avow refuses, which the buyer hears only as supplier.not_authorized. Call decline to turn an order away for another reason.",
     inputSchema: {
       type: 'object',
       properties: {
@@ -1594,7 +1612,7 @@ export function mcpAgent(
         return "It's approved and the change is landing. Keep within your current limits until it's active."
       case 'active':
         return request.kind === 'seller_mandate'
-          ? "It is active. Your agent reads its seller's mandate before it next publishes, quotes or accepts, and holds itself to it. Avow doesn't enforce seller limits yet."
+          ? `It is active. Your agent reads its seller's mandate before it next publishes, quotes or accepts, and holds itself to it. ${SELLER_MANDATE_HELD_BY}`
           : 'It is active. Your agent picks up the new limit the next time it reads its mandates, within half a minute.'
       case 'declined':
         return 'Your business declined it, so nothing changed.'
@@ -1707,14 +1725,66 @@ export function mcpAgent(
     }
   }
 
+  /** How a model finishes guided setup, in place of a command it can't run. */
+  const HOW_TO_ASK = `call ${GUIDED_TOOL} with guided answers from your person`
+
+  /**
+   * Guided setup from a tool. A model can't ask its person a question here, so answers still
+   * missing come back named, with the exact call to make, and nothing is asked until all are in.
+   */
+  async function guidedTerms(input: GuidedInput) {
+    const mine = await services()
+    const published = await mine.published()
+    const category = soldCategory(published)
+    const selling = sellingOf(published, category)
+    if ('ok' in selling) return { stop: problemWords(selling) }
+    const read = readGuidedInput(input, selling, BigInt(Math.floor(Date.now() / 1000)))
+    if ('error' in read) throw new RangeError(read.error)
+    if (!read.ok) return { needs: guidedNeeds(input, selling, read.missing) }
+    const built = await mine.termsToSell(read.answers, category)
+    return built.ok
+      ? { terms: built.terms, shown: termsLines(built.terms, selling) }
+      : { stop: problemWords(built) }
+  }
+
   async function requestSellerMandate(args: Record<string, unknown>): Promise<ToolAnswer> {
-    const read = sellerMandateTermsJson.safeParse(args.terms)
-    if (!read.success) {
-      throw new RangeError(
-        "terms has to be a seller's mandate's terms as the spec writes them, with amounts and times as decimal strings",
-      )
+    let terms: SellerMandateTerms
+    let shown: string[] = []
+    if (args.terms === undefined) {
+      const guided = typeof args.guided === 'object' && args.guided !== null ? args.guided : {}
+      const built = await guidedTerms(guided as GuidedInput)
+      if ('needs' in built) {
+        const { text, structured } = built.needs
+        return { text, structured: { asked: false, guidedSetup: structured }, isError: false }
+      }
+      if ('stop' in built) {
+        return { text: built.stop, structured: { asked: false, notice: built.stop }, isError: true }
+      }
+      terms = built.terms
+      shown = built.shown
+    } else {
+      const read = sellerMandateTermsJson.safeParse(args.terms)
+      if (!read.success) {
+        throw new RangeError(
+          "terms has to be a seller's mandate's terms as the spec writes them, with amounts and times as decimal strings",
+        )
+      }
+      terms = read.data
     }
-    const outcome = await (await services()).askToSell(read.data)
+    const outcome = await (await services()).askToSell(terms).catch((error: unknown) => {
+      if (error instanceof SellAskWaiting) return error
+      throw error
+    })
+    // One ask is open at a time. These terms weren't sent, so the answer says nothing was asked,
+    // shows what the ask that waits carries, and says how to change it.
+    if (outcome instanceof SellAskWaiting) {
+      const facts = requestFacts(outcome.asked)
+      return {
+        text: waitingAskLines(outcome.asked, outcome.terms).join(' '),
+        structured: { ...facts, asked: false, waiting: outcome.asked.request.id },
+        isError: false,
+      }
+    }
     if (!outcome.ok) {
       return {
         text: outcome.notice,
@@ -1724,10 +1794,66 @@ export function mcpAgent(
     }
     const facts = requestFacts(outcome.asked)
     return {
-      text: `Asked your business to ${facts.change.title.toLowerCase()}, request ${outcome.asked.request.id}. ${facts.sentence}`,
+      text: [
+        `Asked your business to ${facts.change.title.toLowerCase()}, request ${outcome.asked.request.id}.`,
+        ...shown,
+        ...askLines(outcome.asked, HOW_TO_ASK, false).slice(1),
+      ].join(' '),
       structured: { asked: true, ...facts },
       isError: false,
     }
+  }
+
+  /**
+   * What `sell` answers for an order while Avow holds no seller's mandate for the agent. An ask
+   * that waits is said to, and the order waits with it. With no ask yet, guided setup's answers
+   * are named with the exact call. An ask that ended with no mandate declines the order, so its
+   * buyer hears why now and can order elsewhere. A kept ask that reads as signed ended the same
+   * way, since Avow serves this agent no mandate, and nothing here says one is in force.
+   */
+  async function sellWithoutMandate(
+    orderId: string,
+    facts: Record<string, unknown>,
+    kept: Awaited<ReturnType<SandboxServices['keptSellAsk']>>,
+  ) {
+    const mine = await services()
+    const answer = (text: string, more: Record<string, unknown> = {}): ToolAnswer => ({
+      text,
+      structured: {
+        ...facts,
+        step: null,
+        acceptedIn: null,
+        refused: 'seller_mandate.missing',
+        ...more,
+      },
+      isError: true,
+    })
+    if (kept?.asked) {
+      const { request } = kept.asked
+      const lines = askLines(kept.asked, HOW_TO_ASK, false)
+      if (!hasSettled(request)) {
+        return answer(
+          `${lines.join(' ')} Order ${orderId} waits. Call sell again once request_status says the request is active, and it's quoted if the signed limits cover it.`,
+          { request: request.id },
+        )
+      }
+      const sent = { reason: 'supplier.not_authorized', retryAt: null, available: null } as const
+      await mine.decline(orderId, { ...sent, current: null })
+      return answer(
+        `${lines.join(' ')} Declined order ${orderId}, so its buyer hears supplier.not_authorized now and nothing is reserved.`,
+        { request: request.id, step: 'declined', reason: sent.reason },
+      )
+    }
+    const built = await guidedTerms({})
+    if ('needs' in built) {
+      return answer(
+        `No quote was sent for order ${orderId}, and nothing was reserved or declined. ${built.needs.text} Order ${orderId} waits meanwhile. Call sell again once the mandate is signed, and it's quoted if the signed limits cover it.`,
+        { guidedSetup: built.needs.structured },
+      )
+    }
+    return answer(
+      `No quote was sent for order ${orderId}, and nothing was reserved or declined. ${'stop' in built ? built.stop : ''}`.trim(),
+    )
   }
 
   async function requestStatus(args: Record<string, unknown>): Promise<ToolAnswer> {
@@ -1806,7 +1932,11 @@ export function mcpAgent(
         `Published offer ${id}, kept in this folder. The offer wasn't sent to Avow, and list_offer lists it there.`,
         ...(standing ? [standing.notice] : []),
         ...offerSentences(version),
-        "Hand the buyer's agent the offer below, whole, and it orders from it with its order tool. Call orders to see what comes, and sell to quote and accept.",
+        `${
+          standing?.state === 'missing'
+            ? `Guided setup of the seller's mandate comes next: call ${GUIDED_TOOL} with an empty guided, and it names each answer to ask your person for. Once the mandate is signed, hand the buyer's agent the offer below`
+            : "Hand the buyer's agent the offer below"
+        }, whole, and it orders from it with its order tool. Call orders to see what comes, and sell to quote and accept.`,
         JSON.stringify(toWire(version)),
       ].join(' '),
       structured: shared(version),
@@ -2166,27 +2296,55 @@ export function mcpAgent(
     let acceptedIn: string | null = null
     let notice = ''
     let declined: OrderDeclineRequest | null = null
-    try {
-      await mine.sell(waiting, (step) => {
-        notice = step.standing?.notice ?? ''
-        if (step.step === 'accepted') acceptedIn = step.acceptedIn
-        if (step.step === 'declined') declined = step.decline
-      })
-    } catch (error) {
-      if (!(error instanceof SellerMandateRefusal)) throw error
-      return {
-        text:
-          waiting.status === 'requested'
-            ? `${error.message} No quote was sent, so the order is left to lapse.`
-            : `${error.message} The order isn't accepted, so the buyer's reserve goes back once the acceptance deadline passes.`,
-        structured: { ...orderFacts(waiting), step: null, acceptedIn: null, refused: error.reason },
-        isError: true,
+    // The seller's own reason for a decline, which its buyer never hears.
+    let ownRefusal: string | null = null
+    // The step is taken once more when the mandate was signed while the first try ran.
+    for (let again = false; ; again = true) {
+      try {
+        await mine.sell(waiting, (step) => {
+          notice = step.standing?.notice ?? ''
+          if (step.step === 'accepted') acceptedIn = step.acceptedIn
+          if (step.step === 'declined') {
+            declined = step.decline
+            ownRefusal = step.refusal
+          }
+        })
+        break
+      } catch (error) {
+        if (!(error instanceof SellerMandateRefusal)) throw error
+        // A new order that meets no mandate leads into guided setup, and waits for the signature.
+        if (error.of === 'missing' && waiting.status === 'requested') {
+          // The step read the standing before this reads the kept ask. A signature between the
+          // two leaves the standing as missing and the request as signed. Avow records the
+          // mandate and marks the request active in one step, so the standing read after the
+          // request says whether the order can be quoted now, and then it is.
+          const kept = await mine.keptSellAsk()
+          const signed =
+            kept?.asked &&
+            isUsable(kept.asked.request) &&
+            (await mine.sellerStanding()).state === 'in_force'
+          if (signed && !again) continue
+          return sellWithoutMandate(orderId, orderFacts(waiting), kept)
+        }
+        return {
+          text:
+            waiting.status === 'requested'
+              ? `${error.message} No quote was sent, so the order is left to lapse.`
+              : `${error.message} The order isn't accepted, so the buyer's reserve goes back once the acceptance deadline passes.`,
+          structured: {
+            ...orderFacts(waiting),
+            step: null,
+            acceptedIn: null,
+            refused: error.reason,
+          },
+          isError: true,
+        }
       }
     }
     if (declined) {
       const sent: OrderDeclineRequest = declined
       return {
-        text: `Declined order ${orderId}, so the buyer's agent hears why and nothing is reserved. ${declineSentence(sent)} ${notice}`.trim(),
+        text: `Declined order ${orderId}, so the buyer's agent hears why and nothing is reserved. ${declineSentence(sent)}${ownRefusal ? ` Your seller's mandate refused it as ${ownRefusal}.` : ''} ${notice}`.trim(),
         structured: { ...orderFacts(waiting), step: 'declined', reason: sent.reason },
         isError: false,
       }

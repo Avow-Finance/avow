@@ -115,12 +115,14 @@ const mandateFor = (account: Address, signingKey: Address, change: Partial<Selle
 
 /**
  * A selling agent's folder with the compute booked for each order, and Avow answering it: the
- * orders in its inbox, the seller's mandate it serves or none, and a record of what was sent.
+ * orders in its inbox, the seller's mandate it serves or none, and a record of what was sent. With
+ * no mandate, Avow answers as a deployment that holds no seller's mandates does, with no such
+ * route, or with `unsigned` as one that holds them and none for this key.
  */
 async function sellingJobs(
   orderIds: string[],
   change?: Partial<SellerMandate> | null,
-  o: { booked?: boolean; refuseQuotes?: boolean } = {},
+  o: { booked?: boolean; refuseQuotes?: boolean; unsigned?: boolean } = {},
 ) {
   const { store, root } = await folderWithAgent(SELLER, {
     sells: true,
@@ -155,6 +157,11 @@ async function sellingJobs(
   const serve = async (next: Partial<SellerMandate>) => {
     served = await servedFor(mandateFor(root.address, signingKey, { ...change, ...next }))
   }
+  let unsigned = o.unsigned === true
+  /** Answers from here on as a deployment that holds seller's mandates and none for this key. */
+  const holdMandates = () => {
+    unsigned = true
+  }
   const posted: { path: string; body: Record<string, unknown> }[] = []
   const fetch = (async (input: string | URL | Request, init?: RequestInit) => {
     const path = new URL(String(input)).pathname
@@ -162,8 +169,9 @@ async function sellingJobs(
     const body = init?.body ? JSON.parse(new TextDecoder().decode(init.body as Uint8Array)) : {}
     posted.push({ path, body })
     if (path === SANDBOX_PATHS.sellerMandates) {
-      return served
-        ? json(JSON.parse(JSON.stringify(served)))
+      if (served) return json(JSON.parse(JSON.stringify(served)))
+      return unsigned
+        ? json({ error: { reason: 'seller_mandate.missing', message: 'No mandate' } }, 404)
         : json({ error: { reason: 'request.invalid', message: 'No such route' } }, 404)
     }
     const held = orders.map((o) => ({
@@ -203,11 +211,22 @@ async function sellingJobs(
     })
     return refusal
   }
-  return { mailbox, mandate, signingKey, quoted, store, posted, serve, declinedWith, refusedFor }
+  return {
+    mailbox,
+    mandate,
+    signingKey,
+    quoted,
+    store,
+    posted,
+    serve,
+    holdMandates,
+    declinedWith,
+    refusedFor,
+  }
 }
 
 describe('a job sold through the mailbox', () => {
-  it('names no seller’s mandate when none is in force, and signs at version 1', async () => {
+  it('names no seller’s mandate where the deployment holds none, and signs at version 1', async () => {
     const { mailbox, quoted } = await sellingJobs(['a1'.repeat(16)], null)
     const [order] = await mailbox.inbox()
     if (!order) throw new Error('the inbox read no order')
@@ -219,7 +238,7 @@ describe('a job sold through the mailbox', () => {
     expect(termsAgreementVersion(quote.value.agreement)).toBe('1')
     expect(steps).toContainEqual({
       step: 'quoted',
-      standing: expect.objectContaining({ inForce: false }),
+      standing: expect.objectContaining({ state: 'off' }),
     })
   })
 
@@ -366,6 +385,84 @@ describe('a job sold through the mailbox', () => {
     await expect(mailbox.sell(order)).rejects.toThrow('The compute supplier listed no offers')
   })
 
+  it('goes on to book compute as before where the deployment holds no seller’s mandates', async () => {
+    bookings.mockReset()
+    const { mailbox } = await sellingJobs(['e5'.repeat(16)], null, { booked: false })
+    const [order] = await mailbox.inbox()
+    if (!order) throw new Error('the inbox read no order')
+    await expect(mailbox.sell(order)).rejects.toThrow('The compute supplier listed no offers')
+  })
+
+  it('books no compute and sends nothing where Avow holds seller’s mandates and none for its key', async () => {
+    bookings.mockReset()
+    const { mailbox, quoted, declinedWith, posted, store, serve } = await sellingJobs(
+      ['e3'.repeat(16)],
+      null,
+      { booked: false, unsigned: true },
+    )
+    const [order] = await mailbox.inbox()
+    if (!order) throw new Error('the inbox read no order')
+    const steps: unknown[] = []
+    const refused = await mailbox.sell(order, (s) => steps.push(s)).catch((e) => e)
+    expect(refused).toBeInstanceOf(SellerMandateRefusal)
+    expect(refused).toMatchObject({ reason: 'seller_mandate.missing', of: 'missing' })
+    expect(refused.message).toMatch(/until its business's administrator signs one/)
+    // Nothing was booked, quoted or declined, and the job took no place in the day.
+    expect(bookings).not.toHaveBeenCalled()
+    expect(quoted(order.orderId)).toBeNull()
+    expect(declinedWith(order.orderId)).toBeNull()
+    expect(steps).toEqual([])
+    expect(posted.map((p) => p.path)).toEqual([
+      SANDBOX_PATHS.mailboxInbox,
+      SANDBOX_PATHS.sellerMandates,
+    ])
+    const kept = JSON.parse((await store.read('job-sales')) ?? '{}')
+    expect(kept.sales ?? {}).toEqual({})
+    // Once an administrator signs a mandate that allows the job, the same order goes on to book.
+    await serve({})
+    await expect(mailbox.sell(order)).rejects.toThrow('The compute supplier listed no offers')
+  })
+
+  it('sends no quote for compute it already booked where Avow holds none for its key, then quotes once one is signed', async () => {
+    const { mailbox, quoted, declinedWith, serve, mandate } = await sellingJobs(
+      ['e4'.repeat(16)],
+      null,
+      { unsigned: true },
+    )
+    expect(mandate).toBeNull()
+    const [order] = await mailbox.inbox()
+    if (!order) throw new Error('the inbox read no order')
+    await expect(mailbox.sell(order)).rejects.toMatchObject({ of: 'missing' })
+    expect(quoted(order.orderId)).toBeNull()
+    expect(declinedWith(order.orderId)).toBeNull()
+    await serve({})
+    await mailbox.sell(order)
+    const quote = quoted(order.orderId)
+    if (!quote?.ok) throw new Error('the seller quoted the order')
+    expect(termsAgreementVersion(quote.value.agreement)).toBe('2')
+  })
+
+  it('doesn’t accept a job quoted under no mandate once Avow holds seller’s mandates and none for its key', async () => {
+    const { mailbox, quoted, posted, holdMandates } = await sellingJobs(['e6'.repeat(16)], null)
+    const [order] = await mailbox.inbox()
+    if (!order) throw new Error('the inbox read no order')
+    await mailbox.sell(order)
+    const quote = quoted(order.orderId)
+    if (!quote?.ok) throw new Error('the seller quoted the order')
+    expect(quote.value.agreement).not.toHaveProperty('sellerMandate')
+    holdMandates()
+    const reserved = {
+      ...order,
+      status: 'reserved',
+      quote: quote.value,
+      reserve: { fundedIn: null, amount: 1n, acceptBy: NOW + 900n },
+    } as unknown as typeof order
+    await expect(mailbox.sell(reserved)).rejects.toMatchObject({
+      reason: 'seller_mandate.missing',
+    })
+    expect(posted.some((p) => p.path === SANDBOX_PATHS.mailboxAccepted(order.orderId))).toBe(false)
+  })
+
   it('counts the jobs it quoted today, and refuses one past the day’s units', async () => {
     const ids = ['b1', 'b2', 'b3'].map((p) => p.repeat(16))
     const { mailbox, quoted, declinedWith, refusedFor } = await sellingJobs(ids)
@@ -387,7 +484,8 @@ describe('a job sold through the mailbox', () => {
 })
 
 describe("a job's place in its offer's capacity", () => {
-  const none = { inForce: false as const, notice: 'No seller mandate is in force.' }
+  const none = { state: 'off' as const, notice: "Avow holds no seller's mandates here." }
+  const missing = { state: 'missing' as const, notice: "Avow holds none for this agent's key." }
   const DAY = 86_400n
   /** A job held to its place, accepted by `acceptBy`, which the demo job starts at. */
   const held = (orderId: string, acceptBy = NOW + 1_200n) => ({
@@ -406,6 +504,18 @@ describe("a job's place in its offer's capacity", () => {
     )
     // The job that took the place keeps it through its quote.
     await expect(holdJobQuote(store, none, held('first'), NOW, 1)).resolves.toBeNull()
+  })
+
+  it('is never taken by a job for an agent Avow holds no seller’s mandate for', async () => {
+    const store = memoryStore()
+    await expect(holdJobInTurn(store, missing, held('first'), 1, NOW)).rejects.toMatchObject({
+      reason: 'seller_mandate.missing',
+    })
+    await expect(holdJobQuote(store, missing, held('first'), NOW, 1)).rejects.toMatchObject({
+      reason: 'seller_mandate.missing',
+    })
+    // The one place is still free for a job the agent may sell.
+    await expect(holdJobInTurn(store, none, held('second'), 1, NOW)).resolves.toBeUndefined()
   })
 
   it('is given back when the compute behind it is never booked', async () => {

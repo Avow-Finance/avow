@@ -2,7 +2,7 @@
 import { spawn } from 'node:child_process'
 import { existsSync, renameSync } from 'node:fs'
 import { join, resolve } from 'node:path'
-import { formatUsd, type SandboxDeployment } from '@avow-finance/spec'
+import { formatUsd, JOB_CATEGORY, type SandboxDeployment } from '@avow-finance/spec'
 import {
   banner,
   clean,
@@ -28,6 +28,7 @@ import { loadAgentItem } from '../sandbox/store.js'
 import { MIN_PASSPHRASE } from '../sandbox/vault.js'
 import { connectCommand } from './connect.js'
 import { FIRST_RUN_STEPS } from './first-run.js'
+import { guidedCommand, guidedUntilSigned } from './guided-setup.js'
 import { readJobFlags, runJobSession, SERVICE_FILE } from './job.js'
 import { listenCommand } from './listen.js'
 import { loopCommand } from './loop.js'
@@ -111,9 +112,13 @@ const HELP = `avow-sandbox [start | job | fresh] [--provider local|anthropic] [-
            and this side's own mandate before it's signed. No offer Avow's mailbox holds opens a
            term to bargaining yet, so a counter-offer is refused before it's signed
   accept   accepts the open proposal in a thread order with <order>, on this agent's turn
-  ask-to-sell  asks the business's administrator for a seller's mandate with --terms <file>,
-           prints the link to decide it, and waits for the decision. Avow doesn't take these
-           requests yet, and says so
+  ask-to-sell  guided setup for a seller's mandate. It asks what only a person can say, what
+           the agent may sell, its lowest price, the most outstanding, how far ahead, the end
+           date, the buyers and who decides each sale, then asks the business's administrator
+           and prints the link to decide it. Flags answer the questions where nobody can type,
+           and --terms <file> asks with terms written whole. Where Avow holds seller's
+           mandates, an agent sells nothing until one is signed. A deployment that holds none
+           takes no such request, and says so
   verify   checks a commitment someone shared, from its link, against the chain, with
            --payee <address> to check it pays you. It needs no agent or business
   loop     books twice with Avow's demo GPU supplier, a test business, within the limits the
@@ -178,7 +183,10 @@ async function main(args: readonly string[]): Promise<void> {
     return (args[0] === 'counter' ? counterCommand : acceptCommand)(args.slice(1), services)
   }
   if (args[0] === 'sell') return sellCommand(args.slice(1))
-  if (args[0] === 'ask-to-sell') return askToSellCommand(args.slice(1))
+  // Terms written whole are asked for as they are, and anything else is guided setup.
+  if (args[0] === 'ask-to-sell') {
+    return args.includes('--terms') ? askToSellCommand(args.slice(1)) : guidedCommand(args.slice(1))
+  }
   // The MCP server, so a model in Claude can connect the folder's agent and commit with it.
   if (args[0] === 'mcp') return mcpCommand(args.slice(1))
   // Checking a commitment someone shared, which needs no agent or business.
@@ -363,6 +371,21 @@ async function main(args: readonly string[]): Promise<void> {
       say()
       rail.open(command === 'job' ? 'One job' : 'Your agent session')
     }
+    // A job is a sale, so an agent Avow holds no seller's mandate for is led into guided setup
+    // before any order is asked for, and the job runs once its administrator has signed.
+    const selling = await sandboxServices({ store })
+    const signed =
+      !selling.sells ||
+      (await guidedUntilSigned({
+        services: selling,
+        category: JOB_CATEGORY,
+        input: {},
+        ask: (question) => input.ask(`   ${question}`),
+        log: (line) => say(`   ${line}`),
+        now: () => BigInt(Math.floor(Date.now() / 1000)),
+        byName: false,
+      }))
+    if (!signed) process.exit(1)
     const code = await runJobSession({
       firstRun,
       mode: command === 'job' ? 'one' : 'interactive',

@@ -30,7 +30,7 @@ import {
 import type { Hex } from 'viem'
 import { sandboxAgent } from '../sandbox/agent.js'
 import type { OfferSearchInput } from '../sandbox/offer-search.js'
-import { SELLER_LIMITS_UNENFORCED } from '../sandbox/seller-mandate.js'
+import { SELLER_MANDATE_HELD_BY, SIGNED_AND_UNSERVED } from '../sandbox/seller-mandate.js'
 import {
   type Published,
   type SandboxServices,
@@ -70,10 +70,15 @@ export interface OfferInput {
 }
 
 /** The most each input takes, so an offer always reads back from the folder it's kept in. */
-const MOST = { dollars: 1_000_000_000, hours: 24 * 365, days: 365 }
+export const MOST = { dollars: 1_000_000_000, hours: 24 * 365, days: 365 }
 
 /** A number from zero to `most`, exact to `step`, or null. Left out, it's `otherwise`. */
-function amount(v: unknown, most: number, step: number, otherwise: number | null): number | null {
+export function amount(
+  v: unknown,
+  most: number,
+  step: number,
+  otherwise: number | null,
+): number | null {
   if (v === undefined) return otherwise
   if (typeof v !== 'number' || !Number.isFinite(v) || v < 0 || v > most) return null
   // 12.345% or a price past six decimals would be rounded without saying so, so it's refused.
@@ -505,14 +510,22 @@ export function writeOfferFile(version: ServiceOfferVersion): string {
   return file
 }
 
-/** What publishing an offer says: its id, where the seller stands, the offer and how to order it. */
+/**
+ * What publishing an offer says: its id, where the seller stands, the offer and how to order it.
+ * An agent that can't sell yet is told to hand the offer on once its seller's mandate is signed.
+ */
 export function publishedLines(published: Published<ServiceOfferVersion>, file: string): string[] {
   const { version, id, standing } = published
+  // Guided setup is the next step for an agent Avow holds no seller's mandate for.
+  const hand =
+    standing?.state === 'missing'
+      ? "Run npx avow-sandbox ask-to-sell for guided setup of the seller's mandate. Once it's signed, give that file to a buyer's agent"
+      : "Give that file to a buyer's agent"
   return [
     `Published offer ${id}.`,
     ...(standing ? [standing.notice] : []),
     ...offerSentences(version),
-    `The offer is in ${file}. Give that file to a buyer's agent, which orders with`,
+    `The offer is in ${file}. ${hand}, which orders with`,
     `  npx avow-sandbox order --offer ${fileName(version.item.name)} --quantity 1`,
   ]
 }
@@ -608,7 +621,9 @@ export function readTermsText(
 
 /** What `ask-to-sell` uses beyond its arguments, which a test replaces. */
 export interface AskToSellDeps {
-  services: () => Promise<Pick<SandboxServices, 'askToSell' | 'awaitSellRequest'>>
+  services: () => Promise<
+    Pick<SandboxServices, 'askToSell' | 'awaitSellRequest' | 'sellerStanding'>
+  >
   readFile: (file: string) => string
   log: (line: string) => void
   fail: (message: string) => void
@@ -620,7 +635,8 @@ export interface AskToSellDeps {
  * mandate with the terms in the file, as the spec writes them, signed with the agent's own key.
  * It prints the link for the person who decides, then reads where the request stands every few
  * seconds and says when it moves, until it settles or is active, or until Ctrl+C stops it. It
- * only asks: nothing here approves it. Avow doesn't take these requests yet, and then it says so.
+ * only asks: nothing here approves it. A deployment that holds no seller's mandates takes no such
+ * request, and then it says so.
  */
 export async function askToSellCommand(
   args: readonly string[],
@@ -654,11 +670,14 @@ export async function askToSellCommand(
       last = r.status.state
     },
   })
-  if (settled.request.status.state === 'active') {
-    deps.log(
-      `The seller's mandate is in force. This agent holds itself to it before it publishes, quotes or accepts. ${SELLER_LIMITS_UNENFORCED}`,
-    )
-  }
+  if (settled.request.status.state !== 'active') return
+  // Only what Avow serves says a mandate is in force, so the standing is read after the request.
+  const inForce = (await services.sellerStanding()).state === 'in_force'
+  deps.log(
+    inForce
+      ? `The seller's mandate is in force. This agent holds itself to it before it publishes, quotes or accepts. ${SELLER_MANDATE_HELD_BY}`
+      : SIGNED_AND_UNSERVED,
+  )
 }
 
 function defaultAskDeps(): AskToSellDeps {

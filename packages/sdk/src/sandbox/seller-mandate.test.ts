@@ -44,11 +44,17 @@ vi.mock('../moderato.js', async (original) => ({
 }))
 
 const { sandboxServices } = await import('./services.js')
-const { holdToNamedMandate, NAMED_MANDATE_CHANGED, NO_SELLER_MANDATE, SellerMandateRefusal } =
-  await import('./seller-mandate.js')
+const {
+  holdToNamedMandate,
+  NAMED_MANDATE_CHANGED,
+  SELLER_MANDATE_MISSING,
+  SELLER_MANDATES_OFF,
+  SellerMandateRefusal,
+} = await import('./seller-mandate.js')
 const { readSellerStanding, SELLER_STANDING_RETRY_FOR } = await import('./seller-mandate-read.js')
-const { SELLER_MANDATE_ASKS_UNTAKEN } = await import('./services.js')
+const { SELLER_MANDATE_ASKS_UNTAKEN, SellAskWaiting } = await import('./services.js')
 const { holdInTurn } = await import('./seller-sales.js')
+const { write } = await import('./store.js')
 
 /** A 32-byte id made from a word. */
 const id = (word: string): Hex => keccak256(stringToHex(word))
@@ -208,15 +214,18 @@ async function lastStep(
   return steps.at(-1) ?? null
 }
 
-describe('a selling agent with no seller’s mandate', () => {
-  it('says plainly that none is in force and Avow enforces no seller limits, and sells as before', async () => {
+describe('a selling agent where Avow holds no seller’s mandates', () => {
+  it('says plainly that the deployment holds none and Avow holds it to no limit, and sells as before', async () => {
     const { store } = await seller()
     const { fetch, posted } = avow(null)
     const services = await sandboxServices({ store, fetch })
     const standing = await services.sellerStanding()
-    expect(standing).toEqual({ inForce: false, notice: NO_SELLER_MANDATE })
-    expect(NO_SELLER_MANDATE).toMatch(/Avow doesn't enforce seller limits yet/)
-    expect(NO_SELLER_MANDATE).not.toMatch(/Avow (enforces|holds)/)
+    expect(standing).toEqual({ state: 'off', notice: SELLER_MANDATES_OFF })
+    expect(SELLER_MANDATES_OFF).toMatch(/holds no seller's mandates on this deployment/)
+    expect(SELLER_MANDATES_OFF).toMatch(/holds this agent to no seller's limit/)
+    expect(SELLER_MANDATES_OFF).toMatch(/sells as it did before/)
+    // Where the route is absent, nothing says Avow enforces a seller's authority.
+    expect(SELLER_MANDATES_OFF).not.toMatch(/Avow (enforces|checks)/)
     // An offer no mandate would allow, at $1 a unit, is published as it was before.
     const { version, standing: said } = await services.publish({ ...draft, unitPrice: dollars(1) })
     expect(said).toEqual(standing)
@@ -251,61 +260,70 @@ describe('a selling agent with no seller’s mandate', () => {
   })
 })
 
-describe('a selling agent under a seller’s mandate', () => {
-  async function under(change: Partial<SellerMandate> = {}) {
-    const s = await seller()
-    const mandate = mandateFor(s.root.address, s.signingKey, change)
-    let current: SellerMandate | null = mandate
-    // The orders sold here, so a decline is answered with the order it ends, as the mailbox does.
-    const seen = new Map<string, unknown>()
-    const api = avow(
-      null,
-      async () =>
-        current
-          ? json(toWire({ current: await signed(current, s.root), earlier: [], revocation: null }))
-          : json({ error: { reason: 'seller_mandate.missing', message: 'No mandate' } }, 404),
-      (path, body) => {
-        const orderId = /service-orders\/([0-9a-f]{32})\/decline$/.exec(path)?.[1]
-        const order = orderId ? seen.get(orderId) : undefined
-        if (!order) return null
-        const declinedAt = String(Math.floor(Date.now() / 1000))
-        const { quote: _, ...rest } = toWire(order) as Record<string, unknown>
-        return json({ ...rest, status: 'declined', quote: null, decline: { ...body, declinedAt } })
-      },
-    )
-    const opened = await sandboxServices({ store: s.store, fetch: api.fetch })
-    const services: typeof opened = {
-      ...opened,
-      sell: (order, onStep) => {
-        seen.set(order.orderId, order)
-        return opened.sell(order, onStep)
-      },
-    }
-    /** Serves a mandate with these changes in place of the first, as an administrator's new one. */
-    const changeTo = (next: Partial<SellerMandate>) => {
-      current = mandateFor(s.root.address, s.signingKey, { ...change, ...next })
-    }
-    /** Serves no mandate, as once the one in force has ended and Avow holds none for the key. */
-    const end = () => {
-      current = null
-    }
-    return { ...s, mandate, services, changeTo, end, ...api }
+/**
+ * A seller Avow serves a seller's mandate for, with ways to serve another in its place or none,
+ * as a deployment that holds seller's mandates answers each.
+ */
+async function under(change: Partial<SellerMandate> = {}) {
+  const s = await seller()
+  const mandate = mandateFor(s.root.address, s.signingKey, change)
+  let current: SellerMandate | null = mandate
+  // The orders sold here, so a decline is answered with the order it ends, as the mailbox does.
+  const seen = new Map<string, unknown>()
+  const api = avow(
+    null,
+    async () =>
+      current
+        ? json(toWire({ current: await signed(current, s.root), earlier: [], revocation: null }))
+        : json({ error: { reason: 'seller_mandate.missing', message: 'No mandate' } }, 404),
+    (path, body) => {
+      const orderId = /service-orders\/([0-9a-f]{32})\/decline$/.exec(path)?.[1]
+      const order = orderId ? seen.get(orderId) : undefined
+      if (!order) return null
+      const declinedAt = String(Math.floor(Date.now() / 1000))
+      const { quote: _, ...rest } = toWire(order) as Record<string, unknown>
+      return json({ ...rest, status: 'declined', quote: null, decline: { ...body, declinedAt } })
+    },
+  )
+  const opened = await sandboxServices({ store: s.store, fetch: api.fetch })
+  const services: typeof opened = {
+    ...opened,
+    sell: (order, onStep) => {
+      seen.set(order.orderId, order)
+      return opened.sell(order, onStep)
+    },
   }
+  /** Serves a mandate with these changes in place of the first, as an administrator's new one. */
+  const changeTo = (next: Partial<SellerMandate>) => {
+    current = mandateFor(s.root.address, s.signingKey, { ...change, ...next })
+  }
+  /** Serves no mandate, as once the one in force has ended and Avow holds none for the key. */
+  const end = () => {
+    current = null
+  }
+  return { ...s, mandate, services, changeTo, end, ...api }
+}
 
-  it('reads its newest mandate as one chain the business account signed, and says it holds itself to it', async () => {
+describe('a selling agent under a seller’s mandate', () => {
+  it('reads its newest mandate as one chain the business account signed, and says who holds it to it', async () => {
     const { services, mandate } = await under()
     const standing = await services.sellerStanding()
-    if (!standing.inForce) throw new Error('a mandate is in force')
+    if (standing.state !== 'in_force') throw new Error('a mandate is in force')
     const hash = sellerMandateHash(mandate, domain)
     expect(standing.chain.current.hash).toBe(hash)
     expect(standing.notice).toContain(hash)
     expect(standing.notice).toMatch(/its own SDK holds it to/)
-    expect(standing.notice).toMatch(/Avow doesn't enforce seller limits yet/)
+    // Avow served the mandate, so it holds seller's mandates and checks the sale as well.
+    expect(standing.notice).toMatch(/Avow checks each service or job sale against it too/)
+    expect(standing.notice).toMatch(/No lock or keychain holds a seller to it/)
+    expect(standing.notice).not.toMatch(/doesn't enforce/)
   })
 
   it('publishes an offer the mandate allows, and refuses one under its price floor', async () => {
     const { services } = await under()
-    await expect(services.publish(draft)).resolves.toMatchObject({ standing: { inForce: true } })
+    await expect(services.publish(draft)).resolves.toMatchObject({
+      standing: { state: 'in_force' },
+    })
     const cheap = services.publish({ ...draft, unitPrice: dollars(10) })
     await expect(cheap).rejects.toBeInstanceOf(SellerMandateRefusal)
     await expect(cheap).rejects.toMatchObject({ reason: 'seller_mandate.under_price_floor' })
@@ -339,7 +357,9 @@ describe('a selling agent under a seller’s mandate', () => {
         noShowBps: 5_000,
       },
     } as const
-    await expect(services.publish(job)).resolves.toMatchObject({ standing: { inForce: true } })
+    await expect(services.publish(job)).resolves.toMatchObject({
+      standing: { state: 'in_force' },
+    })
     const dear = services.publish({ ...job, price: dollars(200) })
     await expect(dear).rejects.toBeInstanceOf(SellerMandateRefusal)
     await expect(dear).rejects.toMatchObject({ reason: 'seller_mandate.job_approval_unavailable' })
@@ -382,7 +402,7 @@ describe('a selling agent under a seller’s mandate', () => {
     const { services, posted } = await under()
     const { version } = await services.publish(draft)
     const fine = orderFor(version, 2)
-    const steps: { step: string; standing: { inForce: boolean } | null }[] = []
+    const steps: ServiceSellStep[] = []
     await services.sell(fine, (s) => steps.push(s)).catch(() => {})
     expect(quoted(posted, fine.orderId)).not.toBeNull()
 
@@ -589,19 +609,24 @@ describe('a selling agent under a seller’s mandate', () => {
     expect(posted.some((p) => p.path === SANDBOX_PATHS.serviceAccepted(order.orderId))).toBe(false)
   })
 
-  it('reads an agreement that names no mandate as the one in force only while none is', () => {
-    const standing = { inForce: false, notice: NO_SELLER_MANDATE } as const
-    expect(() => holdToNamedMandate(standing, undefined)).not.toThrow()
-    expect(() => holdToNamedMandate(standing, id('seller-mandate-1'))).toThrow(
-      NAMED_MANDATE_CHANGED,
-    )
+  it('reads an agreement that names no mandate as the one in force only where Avow holds none', () => {
+    const off = { state: 'off', notice: SELLER_MANDATES_OFF } as const
+    expect(() => holdToNamedMandate(off, undefined)).not.toThrow()
+    expect(() => holdToNamedMandate(off, id('seller-mandate-1'))).toThrow(NAMED_MANDATE_CHANGED)
+    // Where Avow holds seller's mandates and none for the key, an agreement that names none was
+    // held to no mandate, so it isn't accepted either.
+    const missing = { state: 'missing', notice: SELLER_MANDATE_MISSING } as const
+    expect(() => holdToNamedMandate(missing, undefined)).toThrow(SellerMandateRefusal)
+    expect(() => holdToNamedMandate(missing, id('seller-mandate-1'))).toThrow(NAMED_MANDATE_CHANGED)
   })
 
-  it('says in the refusal itself, once, that Avow enforces no seller limit', async () => {
+  it('never says in a refusal under a mandate Avow served that Avow enforces no seller limit', async () => {
     const { services } = await under()
     const refused = await services.publish({ ...draft, unitPrice: dollars(10) }).catch((e) => e)
     expect(refused).toBeInstanceOf(SellerMandateRefusal)
-    expect(refused.message.match(/Avow doesn't enforce seller limits yet/g)).toHaveLength(1)
+    expect(refused.message).toBe(
+      "The seller's mandate doesn't allow this offer (seller_mandate.under_price_floor).",
+    )
   })
 
   it('refuses to sell at all once its mandate has ended', async () => {
@@ -668,6 +693,84 @@ describe('a selling agent under a seller’s mandate', () => {
   })
 })
 
+describe('a selling agent Avow holds no seller’s mandate for, where it holds them', () => {
+  /** A seller whose mandate route answers `seller_mandate.missing` until `sign` serves one. */
+  async function unsigned() {
+    const s = await under()
+    s.end()
+    return { ...s, sign: () => s.changeTo({}) }
+  }
+  const sent = (posted: { path: string }[]) =>
+    posted.map((p) => p.path).filter((path) => path !== SANDBOX_PATHS.sellerMandates)
+
+  it('says it can’t sell until its administrator signs one, and how to ask', async () => {
+    const { services } = await unsigned()
+    const standing = await services.sellerStanding()
+    expect(standing).toEqual({ state: 'missing', notice: SELLER_MANDATE_MISSING })
+    expect(standing.notice).toMatch(/Avow holds no seller's mandate for this agent's signing key/)
+    expect(standing.notice).toMatch(
+      /can't sell a service or a job until its business's administrator signs one/,
+    )
+    expect(standing.notice).toMatch(/request_seller_mandate/)
+    expect(standing.notice).toMatch(/npx avow-sandbox ask-to-sell/)
+    expect(standing.notice).toMatch(/askToSell/)
+    // It doesn't sell as before, and its key isn't its only limit.
+    expect(standing.notice).not.toMatch(/sells as it did before|only limit/)
+  })
+
+  it('keeps an offer it publishes in its folder, and says it can’t sell it yet', async () => {
+    const { services, posted } = await unsigned()
+    const { standing } = await services.publish(draft)
+    expect(standing).toEqual({ state: 'missing', notice: SELLER_MANDATE_MISSING })
+    expect(await services.published()).toMatchObject([{ unitPrice: dollars(50) }])
+    expect(sent(posted)).toEqual([])
+  })
+
+  it('stops a sale before it takes a place, signs or sends anything, and declines nothing', async () => {
+    const { services, store, posted } = await unsigned()
+    const { version } = await services.publish(draft)
+    const order = orderFor(version, 2)
+    const steps: ServiceSellStep[] = []
+    const refused = await services.sell(order, (s) => steps.push(s)).catch((e) => e)
+    expect(refused).toBeInstanceOf(SellerMandateRefusal)
+    expect(refused).toMatchObject({ reason: 'seller_mandate.missing', of: 'missing' })
+    expect(refused.message).toMatch(/until its business's administrator signs one/)
+    expect(refused.message).toMatch(/request_seller_mandate/)
+    // No quote and no decline went to Avow, no step was taken, and the day's places are untouched.
+    expect(sent(posted)).toEqual([])
+    expect(steps).toEqual([])
+    const kept = JSON.parse((await store.read('services')) ?? '{}')
+    expect(kept.quoted ?? []).toEqual([])
+  })
+
+  it('quotes the order it stopped once an administrator signs a mandate that allows it', async () => {
+    const { services, posted, sign, mandate } = await unsigned()
+    const { version } = await services.publish(draft)
+    const order = orderFor(version, 2)
+    await expect(services.sell(order)).rejects.toMatchObject({ of: 'missing' })
+    expect(quoted(posted, order.orderId)).toBeNull()
+    sign()
+    await services.sell(order).catch(() => {})
+    const quote = quoted(posted, order.orderId)
+    if (!quote) throw new Error('the seller quoted the order')
+    expect(quote.agreement.sellerMandate).toBe(sellerMandateHash(mandate, domain))
+    // Once a mandate is in force, a sale it doesn't allow is refused by it as any other is.
+    const excluded = orderFor(version, 2, 'sandbox-blocked')
+    expect(await lastStep(services, excluded)).toMatchObject({ step: 'declined' })
+    expect(quoted(posted, excluded.orderId)).toBeNull()
+  })
+
+  it('sends no listing to Avow', async () => {
+    const { services, posted } = await unsigned()
+    const { id: offerId } = await services.publish(draft)
+    await expect(services.listWithAvow(offerId)).rejects.toMatchObject({
+      reason: 'seller_mandate.missing',
+      of: 'missing',
+    })
+    expect(sent(posted)).toEqual([])
+  })
+})
+
 describe('a selling agent whose mandates don’t read as one chain', () => {
   it('says it couldn’t read its mandates when the chain doesn’t read', async () => {
     const s = await seller()
@@ -681,13 +784,16 @@ describe('a selling agent whose mandates don’t read as one chain', () => {
     expect(refused.message).toMatch(/couldn't read its seller's mandates/)
   })
 
-  it('reads Avow holding no mandate for its key as none in force, and any other 404 as a refusal', async () => {
+  it('reads Avow holding no mandate for its key as a missing mandate, and any other 404 as a refusal', async () => {
     const s = await seller()
     const missing = avow(null, async () =>
       json({ error: { reason: 'seller_mandate.missing', message: 'No mandate' } }, 404),
     )
     const none = await sandboxServices({ store: s.store, fetch: missing.fetch })
-    expect(await none.sellerStanding()).toEqual({ inForce: false, notice: NO_SELLER_MANDATE })
+    expect(await none.sellerStanding()).toEqual({
+      state: 'missing',
+      notice: SELLER_MANDATE_MISSING,
+    })
     const unknown = avow(null, async () =>
       json({ error: { reason: 'request.signer_unknown', message: 'Unknown key' } }, 404),
     )
@@ -794,7 +900,12 @@ describe('asking for a seller’s mandate', () => {
     agentKey: `0x${'11'.repeat(20)}`,
     requestedAt: '1800000000',
     expiresAt: '1800086400',
-    status: state === 'active' ? { state, at: '1800000100', transaction: null } : { state },
+    status:
+      state === 'active'
+        ? { state, at: '1800000100', transaction: null }
+        : state === 'waiting'
+          ? { state }
+          : { state, at: '1800000100' },
     ...ask,
     basis: { sellerMandate },
   })
@@ -802,7 +913,11 @@ describe('asking for a seller’s mandate', () => {
 
   async function asking(o: {
     holds?: boolean
+    /** Avow holds seller's mandates and none for this key. */
+    unsigned?: boolean
     answer?: (body: Record<string, unknown>) => Response
+    /** Where the request stands when it's read, in place of waiting and then active. */
+    readAs?: () => string
   }) {
     const s = await seller()
     const mandate = mandateFor(s.root.address, s.signingKey)
@@ -812,7 +927,9 @@ describe('asking for a seller’s mandate', () => {
       : null
     const asks: Record<string, unknown>[] = []
     const reads: string[] = []
-    const api = avow(served, undefined, (path, body) => {
+    const missing = async () =>
+      json({ error: { reason: 'seller_mandate.missing', message: 'No mandate' } }, 404)
+    const api = avow(served, o.unsigned ? missing : undefined, (path, body) => {
       if (path === SANDBOX_PATHS.approvalRequests) {
         asks.push(body)
         return o.answer
@@ -821,7 +938,7 @@ describe('asking for a seller’s mandate', () => {
       }
       if (path === SANDBOX_PATHS.approvalRequest(ID)) {
         reads.push(path)
-        const state = reads.length < 3 ? 'waiting' : 'active'
+        const state = o.readAs?.() ?? (reads.length < 3 ? 'waiting' : 'active')
         return json(requestAs(asks[0] ?? {}, state, null))
       }
       return null
@@ -829,7 +946,7 @@ describe('asking for a seller’s mandate', () => {
     const services = await sandboxServices({ store: s.store, fetch: api.fetch })
     const raw = () =>
       api.posted.filter((p) => p.path === SANDBOX_PATHS.approvalRequests).map((p) => p.raw)
-    return { ...s, mandate, services, asks, reads, raw, posted: api.posted }
+    return { ...s, mandate, services, asks, reads, raw, posted: api.posted, fetch: api.fetch }
   }
 
   it('asks with the exact terms and the reason for a first mandate, and answers with the link', async () => {
@@ -847,13 +964,20 @@ describe('asking for a seller’s mandate', () => {
     expect(outcome.asked.link).toContain(ID)
   })
 
+  it('asks for a first mandate where Avow holds seller’s mandates and none for its key', async () => {
+    const { services, asks, mandate } = await asking({ unsigned: true })
+    const outcome = await services.askToSell(termsOf(mandate))
+    expect(outcome.ok).toBe(true)
+    expect(asks[0]?.reason).toBe('new_seller')
+  })
+
   it('gives the reason for other limits when a mandate is in force', async () => {
     const { services, asks, mandate } = await asking({ holds: true })
     await services.askToSell({ ...termsOf(mandate), maxOrderValue: dollars(400) })
     expect(asks[0]?.reason).toBe('seller_limits')
   })
 
-  it('says plainly that Avow doesn’t take these requests yet, and that nothing was asked', async () => {
+  it('says plainly that the deployment takes no such request, that nothing was asked and where the agent stands', async () => {
     const { services, mandate } = await asking({
       answer: () =>
         json(
@@ -867,13 +991,134 @@ describe('asking for a seller’s mandate', () => {
         ),
     })
     const outcome = await services.askToSell(termsOf(mandate))
+    // The notice ends with the standing the agent read before it asked, so it follows the answer.
     expect(outcome).toEqual({
       ok: false,
       reason: 'approval_request.kind_unavailable',
-      notice: SELLER_MANDATE_ASKS_UNTAKEN,
+      notice: `${SELLER_MANDATE_ASKS_UNTAKEN} ${SELLER_MANDATES_OFF}`,
     })
-    expect(SELLER_MANDATE_ASKS_UNTAKEN).toMatch(/doesn't take seller's mandate requests yet/)
+    expect(SELLER_MANDATE_ASKS_UNTAKEN).toMatch(/doesn't take seller's mandate requests/)
     expect(SELLER_MANDATE_ASKS_UNTAKEN).toMatch(/nothing was asked/)
+  })
+
+  it('keeps the ask and its orders in the folder, so a restart finds it and asks nothing twice', async () => {
+    const { services, store, mandate, raw, fetch } = await asking({ unsigned: true })
+    expect(await services.keptSellAsk()).toBeNull()
+    const outcome = await services.askToSell(termsOf(mandate), ['cd'.repeat(16)])
+    if (!outcome.ok) throw new Error('the ask was taken')
+    // A new process over the same folder reads the ask it made, with the request as Avow holds it.
+    const again = await sandboxServices({ store, fetch })
+    const kept = await again.keptSellAsk()
+    expect(kept?.asked?.request.id).toBe(ID)
+    expect(kept?.orders).toEqual(['cd'.repeat(16)])
+    expect(kept?.terms).toEqual(termsOf(mandate))
+    expect(raw()).toHaveLength(1)
+  })
+
+  it('keeps one ask open at a time, and sends the same terms again to find the one that waits', async () => {
+    const { services, mandate, raw } = await asking({ unsigned: true })
+    await services.askToSell(termsOf(mandate))
+    const other = { ...termsOf(mandate), maxOrderValue: dollars(400) }
+    const refused = await services.askToSell(other).catch((e) => e)
+    expect(refused).toBeInstanceOf(SellAskWaiting)
+    expect(refused.asked.request.id).toBe(ID)
+    expect(raw()).toHaveLength(1)
+    // The same terms go again, which Avow answers with the request already waiting.
+    await expect(services.askToSell(termsOf(mandate))).resolves.toMatchObject({ ok: true })
+    expect(raw()).toHaveLength(2)
+  })
+
+  it('keeps the ask that ended when Avow refuses a new one, so nothing asks again by itself', async () => {
+    let refuse = false
+    let state = 'waiting'
+    const { services, mandate, raw } = await asking({
+      unsigned: true,
+      readAs: () => state,
+      answer: (body) =>
+        refuse
+          ? json(
+              { error: { reason: 'approval_request.cooling_down', message: 'Declined today' } },
+              409,
+            )
+          : json(requestAs(body, 'waiting', null)),
+    })
+    await services.askToSell(termsOf(mandate))
+    // The administrator declines, and a person asks for other limits within the day.
+    state = 'declined'
+    refuse = true
+    const other = { ...termsOf(mandate), maxOrderValue: dollars(400) }
+    await expect(services.askToSell(other)).rejects.toMatchObject({
+      reason: 'approval_request.cooling_down',
+    })
+    expect(raw()).toHaveLength(2)
+    // The terms Avow never held are forgotten, and the ask that was declined is still known.
+    const kept = await services.keptSellAsk()
+    expect(kept?.asked?.request.status.state).toBe('declined')
+    expect(kept?.terms).toEqual(termsOf(mandate))
+  })
+
+  it('keeps the ask Avow still holds when it answers that another one waits', async () => {
+    let waits = true
+    const { services, store, mandate, raw } = await asking({
+      unsigned: true,
+      answer: (body) =>
+        waits
+          ? json(
+              { error: { reason: 'approval_request.already_waiting', message: 'One waits' } },
+              409,
+            )
+          : json(requestAs(body, 'waiting', null)),
+    })
+    // The folder kept terms whose ask Avow took, and the answer never came back.
+    await write(store, 'seller-ask', { terms: termsOf(mandate), requestId: null, orders: [] })
+    const other = { ...termsOf(mandate), maxOrderValue: dollars(400) }
+    await expect(services.askToSell(other)).rejects.toMatchObject({
+      reason: 'approval_request.already_waiting',
+    })
+    // The folder still holds the terms Avow holds, and not the ones it refused.
+    expect(await services.keptSellAsk()).toMatchObject({ terms: termsOf(mandate), asked: null })
+    // Sending those same terms again finds the request that waits.
+    waits = false
+    await services.askToSell(termsOf(mandate))
+    expect((await services.keptSellAsk())?.asked?.request.id).toBe(ID)
+    expect(raw()).toHaveLength(2)
+  })
+
+  it('counts a kept ask only for the signing key the agent sells with now', async () => {
+    const { services, store, mandate, reads } = await asking({ unsigned: true })
+    // An ask kept from before the folder's agent connected to sell again, with another key.
+    const earlier = { ...termsOf(mandate), signingKey: `0x${'5e'.repeat(20)}` as Address }
+    await write(store, 'seller-ask', { terms: earlier, requestId: ID, orders: ['cd'.repeat(16)] })
+    expect(await services.keptSellAsk()).toBeNull()
+    expect(await services.takeWaitedOrders()).toEqual([])
+    // It's set aside without asking Avow about a request that isn't this agent's.
+    expect(reads).toEqual([])
+    // A new ask for the key it sells with now goes out as a first one.
+    await expect(services.askToSell(termsOf(mandate))).resolves.toMatchObject({ ok: true })
+  })
+
+  it('gives the orders that waited once, so what became of each is said one time', async () => {
+    const { services, mandate } = await asking({ unsigned: true })
+    await services.askToSell(termsOf(mandate), ['cd'.repeat(16)])
+    expect(await services.takeWaitedOrders()).toEqual(['cd'.repeat(16)])
+    expect(await services.takeWaitedOrders()).toEqual([])
+    // The ask itself is still kept.
+    expect((await services.keptSellAsk())?.asked?.request.id).toBe(ID)
+  })
+
+  it('keeps no ask Avow refused, so nothing asks it again', async () => {
+    const { services, mandate } = await asking({
+      unsigned: true,
+      answer: () =>
+        json(
+          { error: { reason: 'approval_request.cooling_down', message: 'Declined today' } },
+          409,
+        ),
+    })
+    await expect(services.askToSell(termsOf(mandate))).rejects.toMatchObject({
+      reason: 'approval_request.cooling_down',
+    })
+    expect(await services.keptSellAsk()).toBeNull()
   })
 
   it('refuses terms for another signing key than its own before it asks', async () => {

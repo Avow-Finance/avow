@@ -17,6 +17,8 @@ import { type Address, type Hex, isAddress } from 'viem'
  * authority and is waiting for the answer, so asking again after a restart keeps the same key.
  * `job-sales` holds the jobs a selling agent quoted, which its seller's mandate counts.
  * `bookings` holds the bookings that wait on the administrator, with no key among them.
+ * `seller-ask` holds the terms a selling agent asked a seller's mandate for and the request Avow
+ * took them as, so a restart finds the ask it made and never makes it twice.
  */
 export type SandboxStoreItem =
   | 'business'
@@ -28,6 +30,7 @@ export type SandboxStoreItem =
   | 'services'
   | 'job-sales'
   | 'bookings'
+  | 'seller-ask'
   | 'worker'
 
 /**

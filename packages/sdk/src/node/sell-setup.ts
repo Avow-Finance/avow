@@ -166,7 +166,9 @@ async function yesNo(ask: NonNullable<SellSetupDeps['ask']>, question: string): 
 /**
  * Sets a seller up: reads or asks for the offer, shows it, publishes it, lists it with Avow when
  * asked, and starts the listener. A seller's mandate that refuses the offer stops it, with the
- * reason, and Avow refusing a listing is said plainly and setup carries on without one.
+ * reason, and Avow refusing a listing is said plainly and setup carries on without one. Where
+ * Avow holds seller's mandates and none for the agent's key, setup still publishes, and the
+ * listener it starts leads into guided setup, which asks the administrator for a mandate.
  */
 export async function sellSetup(ask: SellSetupAsk, deps: SellSetupDeps): Promise<SellSetupEnd> {
   const { log } = deps
@@ -240,8 +242,13 @@ export async function sellSetup(ask: SellSetupAsk, deps: SellSetupDeps): Promise
       const listed = await services.listWithAvow(published.id)
       for (const line of listed.ok ? listedLines(listed.listing) : [listed.notice]) log(line)
     } catch (error) {
+      // An agent Avow holds no seller's mandate for sells nothing yet, a listing or an order.
+      const sells =
+        error instanceof SellerMandateRefusal && error.of === 'missing'
+          ? 'the listener sells it once the mandate is signed'
+          : 'the listener still sells it'
       log(
-        `Not listed with Avow. ${error instanceof Error ? error.message : String(error)} The offer stays published here, and the listener still sells it.`,
+        `Not listed with Avow. ${error instanceof Error ? error.message : String(error)} The offer stays published here, and ${sells}.`,
       )
     }
   }

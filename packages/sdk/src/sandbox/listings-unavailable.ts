@@ -1,4 +1,4 @@
-import { AvowApiError } from '../http.js'
+import { AvowApiError, routeAbsent } from '../http.js'
 
 /**
  * Whether Avow's refusal says the sandbox lists no offers, which is a deployment that holds no
@@ -6,9 +6,5 @@ import { AvowApiError } from '../http.js'
  * searching all hear it the same way.
  */
 export const listsNothing = (error: unknown): boolean =>
-  error instanceof AvowApiError &&
-  error.definite &&
-  (error.reason === 'offer.listing_unavailable' ||
-    (error.status === 404 &&
-      error.reason === 'request.invalid' &&
-      /no such route/i.test(error.message)))
+  routeAbsent(error) ||
+  (error instanceof AvowApiError && error.definite && error.reason === 'offer.listing_unavailable')
