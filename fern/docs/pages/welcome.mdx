@@ -17,9 +17,49 @@ Avow runs on testnet today. Nothing here moves real money.
 
 <Steps>
   <Step title="Connect your agent">
-    Your agent asks for authority itself, whatever model or framework it runs on. In Claude Desktop, install [the extension](https://github.com/Avow-Finance/avow/releases/latest/download/avow-sandbox.mcpb). In Claude Code, Cursor, VS Code or Codex, run `npx avow-sandbox mcp add` with the client's name in the agent's folder, and `mcp add config` prints the block any other MCP client reads. From any terminal, run `npx avow-sandbox connect`. Everything but the extension needs Node 22.12 or later.
+    Pick where your agent runs, and run its one line in the agent's folder.
 
-    Then ask the agent to connect. It makes its own key, keeps it on your machine and hands you a link and a pairing code.
+    <Tabs>
+      <Tab title="Claude Code">
+        ```bash
+        npx avow-sandbox mcp add claude-code
+        ```
+      </Tab>
+      <Tab title="Claude Desktop">
+        Download [the extension](https://github.com/Avow-Finance/avow/releases/latest/download/avow-sandbox.mcpb) and double-click it. Claude Desktop runs it with its own Node, so nothing else needs installing.
+      </Tab>
+      <Tab title="Cursor">
+        ```bash
+        npx avow-sandbox mcp add cursor
+        ```
+      </Tab>
+      <Tab title="VS Code">
+        ```bash
+        npx avow-sandbox mcp add vscode
+        ```
+      </Tab>
+      <Tab title="Codex">
+        ```bash
+        npx avow-sandbox mcp add codex
+        ```
+      </Tab>
+      <Tab title="Other MCP client">
+        ```bash
+        npx avow-sandbox mcp add config
+        ```
+
+        It prints the block to paste into your client's settings.
+      </Tab>
+      <Tab title="Terminal">
+        ```bash
+        npx avow-sandbox connect
+        ```
+
+        For an agent that runs without an MCP client.
+      </Tab>
+    </Tabs>
+
+    The command lines need Node 22.12 or later. Then ask your agent to connect. It makes its own key, keeps it on your machine and hands you a link and a pairing code.
   </Step>
 
   <Step title="Approve it">
