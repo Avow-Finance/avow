@@ -150,9 +150,8 @@ describe('a supplier verifies from the chain and the signatures alone', () => {
     )
   })
 
-  it("refuses an agent key that's missing, revoked, expired or ends before the release date", async () => {
+  it("refuses an agent key that's revoked, expired or ends before the release date", async () => {
     const cases = [
-      { active: false, expiry: null },
       { active: true, expiry: NOW },
       { active: true, expiry: LOCK_TERMS.releaseDate - 1n },
     ]
@@ -160,6 +159,9 @@ describe('a supplier verifies from the chain and the signatures alone', () => {
       chain.setAgentKey(buyer.address, agent.address, { ...c, witness: mHash }, KEY_TX)
       expect(await verify(), JSON.stringify(toWire(c))).toEqual(refused('chain.agent_key_inactive'))
     }
+    // A revoked key reads as the chain gives one, inactive and with no witness left.
+    chain.revokeAgentKey(buyer.address, agent.address)
+    expect(await verify()).toEqual(refused('chain.agent_key_inactive'))
     chain.setAgentKey(
       buyer.address,
       agent.address,

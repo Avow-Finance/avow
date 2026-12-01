@@ -148,8 +148,10 @@ describe.skipIf(!live)('revocation on Moderato', () => {
       expect(isAddressEqual(old.keyId, zeroAddress)).toBe(true)
       const read = (key: Address, authorizedIn = before.keyAuthorizedIn) =>
         readAgentKey(client, item.account, key, authorizedIn)
-      expect(await read(before.mandate.message.agentKey)).toMatchObject({
+      // Nothing is left of its expiry either, which is what the in-memory chain answers too.
+      expect(await read(before.mandate.message.agentKey)).toEqual({
         active: false,
+        expiry: 0n,
         witness: null,
       })
       expect(await read(after.mandate.message.agentKey, after.keyAuthorizedIn)).toMatchObject({

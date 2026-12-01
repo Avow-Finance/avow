@@ -160,11 +160,23 @@ export interface ChainReader {
   ): Promise<ContestOnChain | null>
 }
 
-/** A chain reader held in memory, for tests and dry runs. */
+/**
+ * What Tempo's reader returns for a key its account revoked on Moderato. The keychain there keeps
+ * a revoked key's mark and nothing else, so the key reads as inactive, with no witness and no time
+ * left.
+ */
+const REVOKED_KEY: AgentKeyInfo = { active: false, expiry: 0n, witness: null }
+
+/**
+ * A chain reader held in memory, for tests and dry runs. It answers for an agent's key as Tempo's
+ * reader does on Moderato, so a check that passes here reads the same shapes it will on the chain.
+ * A key the account never held reads as null, a revoked key as inactive with no witness, and an
+ * expired key as active with its expiry and its witness.
+ */
 export class MemoryChain implements ChainReader {
   readonly #locks = new Map<string, LockInfo>()
   readonly #backings = new Map<string, LockedBacking>()
-  readonly #keys = new Map<string, AgentKeyInfo & { authorizedIn: Hex | null }>()
+  readonly #keys = new Map<string, (AgentKeyInfo & { authorizedIn: Hex | null }) | 'revoked'>()
   readonly #admins = new Set<string>()
   readonly #transfers = new Map<string, ObservedTransfer>()
   readonly #contests = new Map<string, ContestOnChain>()
@@ -184,12 +196,29 @@ export class MemoryChain implements ChainReader {
     else this.#backings.delete(key)
   }
 
-  /** Records a key. With `authorizedIn`, the witness reads back only for that transaction. */
+  /**
+   * Records a key. With `authorizedIn`, the witness reads back only for that transaction. A key
+   * recorded as inactive is a revoked one, so it reads back as `revokeAgentKey` leaves it,
+   * whatever expiry and witness came with it.
+   */
   setAgentKey(account: Address, key: Address, info: AgentKeyInfo, authorizedIn?: Hex): void {
-    this.#keys.set(`${account.toLowerCase()}:${key.toLowerCase()}`, {
-      ...info,
-      authorizedIn: authorizedIn ?? null,
-    })
+    this.#keys.set(
+      `${account.toLowerCase()}:${key.toLowerCase()}`,
+      info.active ? { ...info, authorizedIn: authorizedIn ?? null } : 'revoked',
+    )
+  }
+
+  /**
+   * Revokes a key on an account. From then on it reads as inactive, with no witness and no time
+   * left, whichever transaction a caller names. It still reads as a key, which tells it from one
+   * the account never held.
+   *
+   * One thing here is looser than the chain. `setAgentKey` on a revoked key brings it back, which
+   * Tempo never allows, since a revoked key can't be authorized again. A test that does it is
+   * showing something no chain can.
+   */
+  revokeAgentKey(account: Address, key: Address): void {
+    this.#keys.set(`${account.toLowerCase()}:${key.toLowerCase()}`, 'revoked')
   }
 
   /** Records what the chain holds at one log index of one transaction. */
@@ -218,6 +247,7 @@ export class MemoryChain implements ChainReader {
   async agentKey(account: Address, key: Address, authorizedIn: Hex): Promise<AgentKeyInfo | null> {
     const stored = this.#keys.get(`${account.toLowerCase()}:${key.toLowerCase()}`)
     if (!stored) return null
+    if (stored === 'revoked') return { ...REVOKED_KEY }
     const { authorizedIn: tx, ...info } = stored
     const sameTx = tx === null || tx.toLowerCase() === authorizedIn.toLowerCase()
     return sameTx ? info : { ...info, witness: null }
