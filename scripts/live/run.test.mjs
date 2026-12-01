@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { test } from 'node:test'
 import { fileURLToPath } from 'node:url'
-import { liveTests, runAll, runCommand } from './run.mjs'
+import { liveTests, runAll, runCommand, stoppedExitCode } from './run.mjs'
 import { RUN_FIRST } from './shared-business.mjs'
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '../..')
@@ -108,10 +108,10 @@ async function loop(outcomes) {
 
 test('runs every file after one fails, lists each, and ends red', async () => {
   const { code, ran, summary } = await loop({
-    'a.live.test.ts': { status: 0, timedOut: false },
-    'b.live.test.ts': { status: 1, timedOut: false },
-    'c.live.test.ts': { status: null, timedOut: true },
-    'd.live.test.ts': { status: 0, timedOut: false },
+    'a.live.test.ts': { status: 0, timedOut: false, stoppedBy: null },
+    'b.live.test.ts': { status: 1, timedOut: false, stoppedBy: null },
+    'c.live.test.ts': { status: null, timedOut: true, stoppedBy: null },
+    'd.live.test.ts': { status: 0, timedOut: false, stoppedBy: null },
   })
   assert.deepEqual(ran, ['a.live.test.ts', 'b.live.test.ts', 'c.live.test.ts', 'd.live.test.ts'])
   assert.equal(code, 1)
@@ -127,12 +127,14 @@ test('runs every file after one fails, lists each, and ends red', async () => {
 
 test('ends green only when every file passed, and red on a file that never started', async () => {
   const passed = await loop({
-    'a.live.test.ts': { status: 0, timedOut: false },
-    'b.live.test.ts': { status: 0, timedOut: false },
+    'a.live.test.ts': { status: 0, timedOut: false, stoppedBy: null },
+    'b.live.test.ts': { status: 0, timedOut: false, stoppedBy: null },
   })
   assert.equal(passed.code, 0)
   assert.equal(passed.summary.at(-1), '2 of 2 files passed in 0s.')
-  const unstarted = await loop({ 'a.live.test.ts': { status: null, timedOut: false } })
+  const unstarted = await loop({
+    'a.live.test.ts': { status: null, timedOut: false, stoppedBy: null },
+  })
   assert.equal(unstarted.code, 1)
 })
 
@@ -152,7 +154,7 @@ test('stops a file at its time limit, with every process it started', async () =
     env: process.env,
     limitSeconds: 1,
   })
-  assert.deepEqual(ran, { status: null, timedOut: true })
+  assert.deepEqual(ran, { status: null, timedOut: true, stoppedBy: null })
   assert.ok(Date.now() - started < 10_000)
   const worker = Number(readFileSync(pidFile, 'utf8'))
   // The worker goes with the command, so it can't go on spending the faucet.
@@ -175,6 +177,51 @@ test('answers with the exit status of a file that ends in time', async () => {
       env: process.env,
       limitSeconds: 30,
     })
-  assert.deepEqual(await run(0), { status: 0, timedOut: false })
-  assert.deepEqual(await run(3), { status: 3, timedOut: false })
+  assert.deepEqual(await run(0), { status: 0, timedOut: false, stoppedBy: null })
+  assert.deepEqual(await run(3), { status: 3, timedOut: false, stoppedBy: null })
+})
+
+test('stops the run at a file a stop from outside ended, and exits as that signal does', async () => {
+  const { code, ran, summary } = await loop({
+    'a.live.test.ts': { status: 1, timedOut: false, stoppedBy: null },
+    'b.live.test.ts': { status: null, timedOut: false, stoppedBy: 'SIGTERM' },
+    'c.live.test.ts': { status: 0, timedOut: false, stoppedBy: null },
+  })
+  // The file after the stopped one never starts.
+  assert.deepEqual(ran, ['a.live.test.ts', 'b.live.test.ts'])
+  assert.equal(code, 143)
+  assert.equal(stoppedExitCode('SIGINT'), 130)
+  assert.deepEqual(summary, [
+    '\nLive checks against Moderato',
+    '  FAILED a.live.test.ts (0s)',
+    '  STOPPED b.live.test.ts (0s)',
+    '0 of 2 files passed in 0s.',
+    "SIGTERM stopped the run, so 1 file didn't run.",
+  ])
+})
+
+test('passes a stop from outside to the file and says it came, without ending this process', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'avow-live-stop-'))
+  const ready = join(dir, 'ready')
+  // A command that says when it's running and then never ends, as a hung test runner does.
+  const hang = [
+    `require('node:fs').writeFileSync(${JSON.stringify(ready)}, '')`,
+    'setInterval(() => {}, 1000)',
+  ].join('\n')
+  const running = runCommand(process.execPath, ['-e', hang], {
+    cwd: dir,
+    env: process.env,
+    limitSeconds: 30,
+  })
+  for (let i = 0; i < 100 && !existsSync(ready); i++) await new Promise((r) => setTimeout(r, 50))
+  assert.ok(existsSync(ready))
+  // The stop a cancelled job sends. While the command runs, it reaches the command in place of
+  // ending this process.
+  process.kill(process.pid, 'SIGTERM')
+  const started = Date.now()
+  assert.deepEqual(await running, { status: null, timedOut: false, stoppedBy: 'SIGTERM' })
+  assert.ok(Date.now() - started < 10_000)
+  // Once it has answered, a stop from outside ends this process as Node does by default again.
+  assert.equal(process.listenerCount('SIGTERM'), 0)
+  assert.equal(process.listenerCount('SIGINT'), 0)
 })

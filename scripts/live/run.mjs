@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 import { execFileSync, spawn } from 'node:child_process'
 import { existsSync, mkdtempSync, rmSync } from 'node:fs'
-import { tmpdir } from 'node:os'
+import { constants, tmpdir } from 'node:os'
 import { dirname, join, relative, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { RUN_FIRST, SHARED_BUSINESS } from './shared-business.mjs'
@@ -13,9 +13,11 @@ import { RUN_FIRST, SHARED_BUSINESS } from './shared-business.mjs'
  * run needs no secret.
  *
  * Every file runs even after one fails, so a night's run shows everything a Tempo upgrade broke,
- * and the run fails if any file did. They run one at a time, which keeps the faucet's work small
- * and each file's time its own. A file that runs past its time limit is stopped and counted as
- * failed, so one that hangs can't take the job's whole hour and leave no summary.
+ * and the run fails if any file did. A stop from outside, such as the job being cancelled, ends
+ * the run after the file it stopped, and the run exits as a process that signal stopped. They run
+ * one at a time, which keeps the faucet's work small and each file's time its own. A file that
+ * runs past its time limit is stopped and counted as failed, so one that hangs can't take the
+ * job's whole hour and leave no summary.
  *
  * Before the first file, it registers one sandbox business for the whole run, which every file
  * that needs a business takes in place of registering its own, as `shared-business.mjs` says. A run
@@ -71,33 +73,49 @@ function signalGroup(pid, signal) {
   } catch {}
 }
 
+/** The exit code of a process a signal stopped, as a shell reports it: 130 for SIGINT. */
+export const stoppedExitCode = (signal) => 128 + constants.signals[signal]
+
 /**
- * Runs a command with its own output, and answers with its exit status and whether it ran out of
- * time. The command leads a process group of its own, so the time limit stops what it started as
- * well: a test runner's workers would otherwise go on spending the faucet after the runner ends.
+ * Runs a command with its own output, and answers with its exit status, whether it ran out of
+ * time, and the signal that stopped the run from outside, or null. The command leads a process
+ * group of its own, so the time limit stops what it started as well: a test runner's workers would
+ * otherwise go on spending the faucet after the runner ends.
+ *
+ * While the command runs, a SIGINT or SIGTERM sent to this process reaches the group in place of
+ * ending this process, so the caller learns of it from `stoppedBy` and has to stop too.
  */
 export function runCommand(command, args, { cwd, env, limitSeconds }) {
   return new Promise((done) => {
     const child = spawn(command, args, { cwd, env, stdio: 'inherit', detached: true })
     let timedOut = false
-    const stop = () => signalGroup(child.pid, 'SIGTERM')
-    // A stop from outside, such as the job being cancelled, reaches the group too.
-    process.on('SIGINT', stop)
-    process.on('SIGTERM', stop)
+    let stoppedBy = null
     let kill
+    // Ends the group, and kills what's left of it once the grace runs out.
+    const stop = () => {
+      signalGroup(child.pid, 'SIGTERM')
+      clearTimeout(kill)
+      kill = setTimeout(() => signalGroup(child.pid, 'SIGKILL'), GRACE_SECONDS * 1000)
+    }
+    // A stop from outside, such as the job being cancelled, reaches the group too.
+    const stopFrom = (signal) => {
+      stoppedBy ??= signal
+      stop()
+    }
+    process.on('SIGINT', stopFrom)
+    process.on('SIGTERM', stopFrom)
     const limit = setTimeout(() => {
       timedOut = true
-      signalGroup(child.pid, 'SIGTERM')
-      kill = setTimeout(() => signalGroup(child.pid, 'SIGKILL'), GRACE_SECONDS * 1000)
+      stop()
     }, limitSeconds * 1000)
     const end = (status) => {
       clearTimeout(limit)
       clearTimeout(kill)
-      process.off('SIGINT', stop)
-      process.off('SIGTERM', stop)
-      // What the command left running when it ran out of time goes with it.
-      if (timedOut) signalGroup(child.pid, 'SIGKILL')
-      done({ status, timedOut })
+      process.off('SIGINT', stopFrom)
+      process.off('SIGTERM', stopFrom)
+      // What the command left running when it was stopped goes with it.
+      if (timedOut || stoppedBy) signalGroup(child.pid, 'SIGKILL')
+      done({ status, timedOut, stoppedBy })
     }
     child.on('error', () => end(null))
     child.on('exit', (code) => end(code))
@@ -117,7 +135,10 @@ function runFile(root, test, business) {
   })
 }
 
-/** Registers the run's business in a folder under `dir`, and answers with it, or null. */
+/**
+ * Registers the run's business in a folder under `dir`, and answers with it, or null, and the
+ * signal that stopped the run while it was registering, or null.
+ */
 async function makeBusiness(dir) {
   const business = join(dir, '.avow')
   console.log('\n== One sandbox business for the run')
@@ -126,36 +147,55 @@ async function makeBusiness(dir) {
     [fileURLToPath(new URL('./shared-business.mjs', import.meta.url)), business],
     { cwd: dir, env: process.env, limitSeconds: BUSINESS_LIMIT_SECONDS },
   )
-  if (made.status === 0) return business
+  if (made.stoppedBy) return { business: null, stoppedBy: made.stoppedBy }
+  if (made.status === 0) return { business, stoppedBy: null }
   console.error(
     made.timedOut
       ? "Registering the run's business ran out of time, so every file that needs it fails."
       : "The run's business couldn't be registered, so every file that needs it fails.",
   )
-  return null
+  return { business: null, stoppedBy: null }
 }
 
 /**
  * Runs each file with `run`, every one even after a failure, then prints a line for each and
  * answers with the exit code: 0 when every file passed, and 1 when any failed or ran out of time.
+ * A file a stop from outside ended is the last to run, and the code is then the one a process that
+ * signal stopped exits with.
  */
 export async function runAll(tests, run, log = console.log, now = Date.now) {
   const results = []
+  let stoppedBy = null
   for (const test of tests) {
     log(`\n== ${test.file}`)
     const started = now()
-    const { status, timedOut } = await run(test)
+    const ran = await run(test)
     results.push({
       ...test,
-      outcome: timedOut ? 'TIMED OUT' : status === 0 ? 'passed' : 'FAILED',
+      outcome: ran.stoppedBy
+        ? 'STOPPED'
+        : ran.timedOut
+          ? 'TIMED OUT'
+          : ran.status === 0
+            ? 'passed'
+            : 'FAILED',
       seconds: Math.round((now() - started) / 1000),
     })
+    if (ran.stoppedBy) {
+      stoppedBy = ran.stoppedBy
+      break
+    }
   }
   log('\nLive checks against Moderato')
   for (const r of results) log(`  ${r.outcome} ${r.file} (${r.seconds}s)`)
   const passed = results.filter((r) => r.outcome === 'passed').length
   const total = results.reduce((sum, r) => sum + r.seconds, 0)
   log(`${passed} of ${results.length} files passed in ${total}s.`)
+  if (stoppedBy) {
+    const left = tests.length - results.length
+    log(`${stoppedBy} stopped the run, so ${left} ${left === 1 ? 'file' : 'files'} didn't run.`)
+    return stoppedExitCode(stoppedBy)
+  }
   return passed === results.length ? 0 : 1
 }
 
@@ -170,9 +210,11 @@ async function main() {
   // The business's folder holds its sealed key, made for this run, and goes when the run ends.
   const dir = mkdtempSync(join(tmpdir(), 'avow-live-'))
   try {
-    const business = await makeBusiness(dir)
+    const { business, stoppedBy } = await makeBusiness(dir)
+    // A run stopped while it registered runs no file.
+    if (stoppedBy) return stoppedExitCode(stoppedBy)
     const code = await runAll(tests, (test) => runFile(root, test, business))
-    return business === null ? 1 : code
+    return code !== 0 ? code : business === null ? 1 : 0
   } finally {
     rmSync(dir, { recursive: true, force: true })
   }
