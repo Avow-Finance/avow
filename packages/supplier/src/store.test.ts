@@ -1,4 +1,4 @@
-import { writeFileSync } from 'node:fs'
+import { readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { toWire } from '@avow-finance/spec'
 import { type Hex, keccak256, stringToHex } from 'viem'
@@ -23,6 +23,10 @@ const writeBooking = (id: Hex, change: (json: Record<string, unknown>) => void) 
 }
 
 describe("the supplier's state directory", () => {
+  it('tells git to ignore everything in it from the moment it is made', () => {
+    expect(readFileSync(join(store.dir, '.gitignore'), 'utf8')).toMatch(/^\*$/m)
+  })
+
   it('makes the keys once and reads them back, and refuses a key file that holds anything else', () => {
     expect(store.keys()).toBeNull()
     const keys = store.makeKeys()

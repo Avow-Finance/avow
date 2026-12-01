@@ -1,5 +1,6 @@
 import { existsSync, mkdirSync, readdirSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
+import { keepOutOfGit } from '@avow-finance/sdk'
 import {
   CHARGE_KINDS,
   type ChargeKind,
@@ -140,8 +141,8 @@ function readJson(path: string): unknown {
 
 /**
  * The supplier's state directory: its keys, one file per booking and one per report it files. The
- * keys file is readable only by the user who made it. Keep the directory out of version control
- * and back it up, since the keys can't be made again. Each file is parsed once as it's read, terms
+ * keys file is readable only by the user who made it, and the directory tells git to ignore all of
+ * it. Back it up, since the keys can't be made again. Each file is parsed once as it's read, terms
  * included, and one that doesn't hold what it should is refused, so nothing unchecked from disk
  * reaches the verifier.
  */
@@ -162,6 +163,7 @@ export class SupplierStore {
     this.#bookings = join(dir, 'bookings')
     this.#reports = join(dir, 'reports')
     mkdirSync(this.#bookings, { recursive: true, mode: 0o700 })
+    keepOutOfGit(dir)
   }
 
   get #keysFile() {

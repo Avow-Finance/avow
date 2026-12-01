@@ -8,8 +8,22 @@ import type { SandboxStore } from '../sandbox/store.js'
 /** The folder in the working directory where the sandbox keeps its keys and its setup. */
 export const SANDBOX_DIR = '.avow'
 
-/** What the sandbox's folder tells git, so nothing in it ever reaches a commit. */
-const IGNORE_ALL = '# The sandbox keeps its keys here. Never commit them.\n*\n'
+/** What a folder that keeps keys tells git, so nothing in it ever reaches a commit. */
+const IGNORE_ALL = '# Keys are kept here. Never commit them.\n*\n'
+
+/**
+ * Has git ignore everything in `dir`, a folder that keeps keys, by writing a `.gitignore` there
+ * that matches every file, itself included. One already there is left as it is. The folder has to
+ * exist. It works wherever the folder is, so a key folder made inside someone else's repository
+ * stays out of its commits without that repository ignoring it.
+ */
+export function keepOutOfGit(dir: string): void {
+  try {
+    writeFileSync(join(dir, '.gitignore'), IGNORE_ALL, { flag: 'wx' })
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error
+  }
+}
 
 /**
  * A sandbox store in a folder on this machine. Each item is a JSON file only its owner can read,
@@ -30,11 +44,7 @@ export function fileStore(dir: string = join(process.cwd(), SANDBOX_DIR)): Sandb
     },
     async write(item, text) {
       await mkdir(dir, { recursive: true, mode: 0o700 })
-      await writeFile(join(dir, '.gitignore'), IGNORE_ALL, { flag: 'wx' }).catch(
-        (error: NodeJS.ErrnoException) => {
-          if (error.code !== 'EEXIST') throw error
-        },
-      )
+      keepOutOfGit(dir)
       const temporary = `${file(item)}.${process.pid}.tmp`
       await writeFile(temporary, text, { mode: 0o600 })
       await rename(temporary, file(item))

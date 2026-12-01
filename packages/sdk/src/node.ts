@@ -8,7 +8,7 @@ import { setSandboxPlatform } from './sandbox/agent.js'
 setSandboxPlatform(nodePlatform)
 
 export * from './index.js'
-export { fileStore } from './node/platform.js'
+export { fileStore, keepOutOfGit } from './node/platform.js'
 export {
   serveWorkers,
   WorkerRefused,
