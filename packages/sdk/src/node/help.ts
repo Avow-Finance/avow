@@ -1,0 +1,105 @@
+/**
+ * What `avow-sandbox help` prints. The short help names the commands a developer reaches for in
+ * their first hour and points at the rest, so first contact reads as a few steps. The full help
+ * describes every command and option. `help.test.ts` holds both to every command `cli.ts` runs.
+ */
+
+/** What `avow-sandbox help`, `--help` and a mistyped command print. */
+export const HELP = `avow-sandbox <command>
+
+Start here
+  connect   connects the agent in this folder to a business. It prints a link and a pairing
+            code, and you approve on any device that has your passkey
+  mcp add   gives a model in claude-code, claude-desktop, cursor, vscode or codex this folder's
+            agent, with tools to connect and commit. add config prints the block any other MCP
+            client reads
+  loop      books twice with Avow's demo GPU supplier, a test business, within the limits you
+            approved, keeps one booking and cancels the other late, in about ten minutes
+  verify    checks a commitment someone shared, from its link, against the chain
+  top-up    asks the faucet for more test dollars for this agent's business, once a day
+  start     sets up and runs the sample agent in a folder create-avow-agent made
+
+Also here: offer, order, listen, sell, ask-to-sell, decline, withdraw, thread, counter, accept,
+job and fresh. avow-sandbox help --all describes every command and option.
+
+It runs on Tempo's Moderato testnet with test dollars. Nothing here moves real money.`
+
+/** What `avow-sandbox help --all` prints. */
+export const HELP_ALL = `avow-sandbox [start | job | fresh] [--provider local|anthropic] [--model id] [--scripted]
+
+  start    sets up your business, opens your screen, and runs your agent session when the folder
+           has service.ts, or agent.ts each time you press Enter when it doesn't
+  job      sets up when it's needed, then runs one job with no input
+  connect  connects the agent in this folder to a business, through a link where you sign in
+           or set up the business and approve, with --business <id> to name one up front,
+           --name for what the console calls it, and --sell when it also quotes and accepts
+           jobs and service orders for the business
+  offer    publish makes an offer of a service this business sells, from --name, --summary,
+           --price, --evidence, --late-cancellation and --no-show, and writes the file a buyer's
+           agent orders from. list shows what's published, and withdraw <id> takes one back.
+           list-with-avow <id> lists a published offer in Avow's directory, checked against the
+           seller's mandate, withdraw-from-avow <id> takes it away, and listed-with-avow shows
+           what Avow lists. search --budget <dollars> finds listed offers your agent's mandate
+           allows, with --query, --quantity, --deliver-by <date> and --needing-approval
+  order    orders units of a supplier's offer with --offer <file> and --quantity, or the demo
+           job from another business with --supplier <id>. Either way it checks the quote, funds
+           it and waits for the acceptance
+  listen   reads the business's inbox and quotes and accepts each order, until you stop it. A
+           service order it won't quote it declines with a reason the buyer hears. It keeps a status
+           line, keeps a second listener off the folder, and when it stops says why, what still
+           waits and how to resume
+  sell     setup asks for the item, its price, both charges and orders a day, publishes the offer,
+           lists it with Avow with --list-with-avow, and starts listen. Flags answer the questions
+           where nobody can type. keep-running pm2|systemd|launchd prints what a process manager
+           needs to keep listen running unattended on macOS or Linux
+  decline  declines a service order to this business with <order> --reason <code>, and
+           --retry-minutes <n> or --available <n> where the reason takes them
+  withdraw takes back a service order this agent sent, with <order>, before it's funded
+  thread   reads a thread order with <order> and replays its moves before saying where it stands
+  counter  answers the open proposal in a thread order with <order> and --price <dollars>,
+           --quantity <n> or --lead-hours <h>, on this agent's turn, checked against the thread
+           and this side's own mandate before it's signed. No offer Avow's mailbox holds opens a
+           term to bargaining yet, so a counter-offer is refused before it's signed
+  accept   accepts the open proposal in a thread order with <order>, on this agent's turn
+  ask-to-sell  guided setup for a seller's mandate. It asks what only a person can say, what
+           the agent may sell, its lowest price, the most outstanding, how far ahead, the end
+           date, the buyers and who decides each sale, then asks the business's administrator
+           and prints the link to decide it. Flags answer the questions where nobody can type,
+           and --terms <file> asks with terms written whole. Where Avow holds seller's
+           mandates, an agent sells nothing until one is signed. A deployment that holds none
+           takes no such request, and says so
+  verify   checks a commitment someone shared, from its link, against the chain, with
+           --payee <address> to check it pays you. It needs no agent or business
+  loop     books twice with Avow's demo GPU supplier, a test business, within the limits the
+           agent in this folder was approved for, keeps one booking and cancels the other late,
+           and prints what the lock and Avow did with each, in about ten minutes. --reserve
+           sets each booking's reserve, $10 by default, and the late charge takes half of one
+  top-up   asks the sandbox faucet for more test dollars for the business of the agent in this
+           folder, sent to its account and never its lock, once a day
+  mcp      add claude-code, claude-desktop, cursor, vscode or codex gives a model there this
+           folder's agent, with tools to connect it to a business and commit within the limits
+           approved. add config prints the block any other MCP client reads
+  fresh    moves your business aside, keys and all, and sets up a fresh one
+
+  --provider local       a model Ollama runs on this machine, at no charge
+  --provider anthropic   Claude, with ANTHROPIC_API_KEY from your environment, billed to that key
+  --model id             the model to ask for, such as qwen3:8b
+  --scripted             scripted decisions, the same every run, with no model
+  --details              every tool call, receipt, address and link, as your screen shows them
+
+With no provider chosen, the session picks a supported model Ollama has pulled, and runs the
+scripted decisions when there's none. AVOW_MODEL_PROVIDER and AVOW_MODEL choose the same as the
+flags.
+
+It runs on Tempo's Moderato testnet with test dollars. Your business's key stays in .avow on this
+machine, sealed under your passphrase.`
+
+/**
+ * The help a command line asks for, or null when it asks for none. `help`, `--help` and `-h` give
+ * the short help, and any of them with `--all` the full one.
+ */
+export function helpFor(args: readonly string[]): string | null {
+  const [first] = args
+  if (first !== 'help' && first !== '--help' && first !== '-h') return null
+  return args.includes('--all') ? HELP_ALL : HELP
+}
