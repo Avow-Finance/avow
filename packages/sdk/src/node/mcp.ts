@@ -189,13 +189,15 @@ const priceLimitSentence = (dollars: number | null) =>
 /**
  * What the mandate's approval rule means for the agent, in a sentence, or nothing when it asks no
  * one. It hands a booking to the administrator only after every limit has passed, so it widens
- * nothing. Nothing lets the administrator approve one booking yet, so such a booking is refused.
+ * nothing. For a GPU booking the agent asks the administrator, who approves that one booking with
+ * the passkey, and nothing is booked until then. An order of a service can't be put to a person
+ * yet, so one the rule hands to the administrator is refused.
  */
 const askSentence = (rule: ApprovalRule): string[] =>
   rule.kind === 'never'
     ? []
     : [
-        `Its mandate asks your administrator before a booking, with the rule "${buyerApprovalWords(rule)}". That never lifts a limit above, and nothing lets them approve one booking yet, so such a booking is refused.`,
+        `Its mandate asks your administrator before a booking, with the rule "${buyerApprovalWords(rule)}". That never lifts a limit above. For such a GPU booking your agent asks your administrator about that one booking, and they approve it with their passkey, within every limit. Nothing is booked until they do. An order of a service it hands to them can't be put to them yet, so it's refused.`,
       ]
 
 const noInput = { type: 'object', properties: {}, additionalProperties: false } as const
