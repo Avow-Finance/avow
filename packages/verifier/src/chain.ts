@@ -212,6 +212,10 @@ export class MemoryChain implements ChainReader {
    * Revokes a key on an account. From then on it reads as inactive, with no witness and no time
    * left, whichever transaction a caller names. It still reads as a key, which tells it from one
    * the account never held.
+   *
+   * One thing here is looser than the chain. `setAgentKey` on a revoked key brings it back, which
+   * Tempo never allows, since a revoked key can't be authorized again. A test that does it is
+   * showing something no chain can.
    */
   revokeAgentKey(account: Address, key: Address): void {
     this.#keys.set(`${account.toLowerCase()}:${key.toLowerCase()}`, 'revoked')
