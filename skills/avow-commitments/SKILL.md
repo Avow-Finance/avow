@@ -1,6 +1,6 @@
 ---
 name: avow-commitments
-description: Use when an agent has to promise a business it may never have dealt with, such as reserving GPU capacity ahead or ordering a service from another business's agent, backed by money set aside for that one supplier, or when an agent receives such a commitment and has to check it before relying on it. Covers connecting to a business through Avow, staying inside the limits its person approved, booking, selling and buying a service between two agents, and checking a shared commitment on Tempo's testnet.
+description: Use when your person asks you to install or set up Avow, to buy or reserve compute such as GPU time ahead, to make a commitment to a business or agent you may never have dealt with, to sell or order a service between two agents, or to check a commitment another agent sent you. A commitment is a promise to one named supplier backed by money the business reserves for it, on Tempo's testnet with test dollars. Covers adding Avow's MCP server with your person's permission, connecting to a business, staying inside the limits its person approved, booking, selling and buying a service, and checking a shared commitment.
 ---
 
 # Avow commitments
@@ -12,6 +12,10 @@ Avow lets an agent make a commitment for its business, which is a promise to one
 Reach for a commitment when the other side holds something for you ahead of time and wants to know you'll stand behind it. Reserving GPU capacity for a training run next week is the case it's built for. The supplier sees money set aside for it, the most it can charge for a no-show or a late cancellation, and when the reserve goes back.
 
 A commitment is the wrong tool for paying as you go. When you pay for what you've already used, a payment does the job and nothing needs reserving. It's also the wrong tool for anything your person hasn't authorised, since every commitment has to fit limits they approved.
+
+## Installing Avow
+
+When Avow's tools haven't reached you yet, follow https://avow.docs.buildwithfern.com/docs/get-started/agent-setup.md, Avow's own steps for an agent. Ask your person before you run any `npx avow-sandbox` line, add the server to a client or edit an MCP client's settings, and name the exact command and what it changes. `npx avow-sandbox mcp add claude-code` adds the server to Claude Code, and the page has the line for Claude Desktop, Cursor, VS Code, Codex and any other MCP client. Run it in the agent's folder, since that's where your key will live. Your client loads the server when it next starts, and until then `npx avow-sandbox connect` in the same folder starts setup from the terminal.
 
 ## Connecting
 

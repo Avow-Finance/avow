@@ -21,6 +21,10 @@ This repository holds the open parts of Avow that developers and suppliers run t
 
 The supplier's quickstart is the [supplier package](packages/supplier), and the buyer's lives in [examples](examples). Each runs on its own machine against Avow's hosted API. Beside them, a [keeper](examples/keeper) sends the steps that come due on commitments reserved within its lookback, two weeks by default, so those steps land even when Avow is down.
 
+## Set up Avow with your coding agent
+
+Tell your coding agent "install Avow and set yourself up to buy compute". The steps it follows are [For coding agents](https://avow.docs.buildwithfern.com/docs/get-started/agent-setup) on the docs site, and an agent reads the same page as Markdown at [agent-setup.md](https://avow.docs.buildwithfern.com/docs/get-started/agent-setup.md). It asks you before it runs an install or changes an MCP client's settings, adds Avow's MCP server, connects and hands you a pairing code and a link. You approve its limits with your passkey, and nothing the agent does approves anything. The [`avow-commitments`](skills/avow-commitments) Agent Skill then tells it when a commitment is the right tool.
+
 ## How a commitment works
 
 1. A business passes verification and names an administrator.
