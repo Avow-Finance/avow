@@ -17,9 +17,9 @@ The scenario reads the most your agent's mandate lets one commitment reserve, th
 
 - It asks your administrator to raise the most one commitment may reserve to that amount.
 - When the agent's authority left wouldn't hold that booking, it also asks to raise the most held at once.
-- When the mandate doesn't name the demo supplier, it also asks to name it.
+- When the mandate doesn't name the demo supplier, it also asks to name it. Naming a supplier names it on your business's lock as well, so every agent of your business whose mandate allows it can commit with it, and the signing page says so.
 
-You approve or decline each in the console with your passkey. The booking after the raise holds the amount in your business's lock, and the agent keeps it, so the lock gives every dollar back at the release date, about eight minutes after booking. The key's daily limit is held on chain by your business's root key and no request lifts it, so a booking past what the key can move today stops the scenario before anything is asked.
+You approve or decline each in the console with your passkey. The booking after the raise holds the amount in your business's lock, and the agent keeps it, so the lock gives every dollar back at the release date, about eight minutes after booking. The key's daily limit is held on chain by your business's root key and no request lifts it, so a booking past what the key can move today stops the scenario before anything is asked. A mandate that asks your administrator before a booking, with "Reserve above \$X" or for every booking, stops it too, with `approval.human_required` and nothing booked, since this scenario asks only for changes to the mandate and never for one booking.
 
 ## The steps
 
@@ -29,4 +29,8 @@ You approve or decline each in the console with your passkey. The booking after 
 4. **The wait.** The scenario reads the request every five seconds and says when it moves. Ctrl+C stops waiting, and the request keeps waiting for a day.
 5. **The booking.** Once the request is active, the agent checks again, picks up the new mandate within a minute, and books. The scenario prints the booking's link and waits for the supplier to accept.
 
-A request your administrator declines, or one that lapses, ends the scenario with nothing more booked. The new limit stands until your administrator signs another mandate, so the agent can use it again. [Limits that hold](/docs/walkthroughs/limits) lists every limit's reason code.
+A request your administrator declines, or one that lapses, ends the scenario with nothing more booked. The new limit stands until your administrator signs another mandate, so the agent can use it again.
+
+## Running it again
+
+Each run starts over from the limit the mandate holds then, so every run you approve raises the most one commitment may reserve by another dollar, for good, until your administrator signs a mandate with a lower one. A run you stop after it booked leaves that booking in your business's lock, and the lock gives the reserve back at its release date whether or not the run is still watching. [Limits that hold](/docs/walkthroughs/limits) lists every limit's reason code.
