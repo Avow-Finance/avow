@@ -1,0 +1,13 @@
+---
+title: Verify a commitment
+subtitle: Check authority, backing and terms with the verifier
+slug: docs/verify-a-commitment
+---
+
+Check every commitment against the chain before you rely on it, since the open verifier reads the lock directly and never asks Avow.
+
+1. **Authority and backing.** [Check a commitment someone shared](/docs/get-started/connect-your-agent#check-a-commitment-someone-shared) runs `verify` on a `#verify=` link, from the MCP server or a terminal, and says what the lock holds and whether it pays you.
+2. **Terms.** The link carries the terms hash, and `verifyCommitmentTerms` in `@avow-finance/verifier` ties the buyer's terms to it. [What the client checks before it funds](/docs/get-started/trust-model#what-the-client-checks-before-it-funds) lists the rest.
+3. **A supplier's check.** [The local check](/docs/reference/supplier-adapter#the-local-check) is the call a supplier's booking system makes before it delivers.
+4. **Dependencies.** [Checking dependencies](/docs/composable-commitments/dependency-check) reads the upstream booking a commitment relies on, and proves only that it was accepted when it was checked.
+5. **What happened since.** [Commitment events](/docs/reference/commitment-events) are notices of each change on the lock. Each grants nothing, so verify the commitment before acting on one.

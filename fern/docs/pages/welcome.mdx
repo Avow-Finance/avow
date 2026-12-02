@@ -67,32 +67,42 @@ If you're a coding agent asked to install Avow or set yourself up to buy compute
   </Step>
 
   <Step title="Approve it">
-    Open the link on any device that has your passkey. Sign in, or set up a sandbox business, check the console shows the same code, and set the limits: the suppliers it may book, the most per commitment, the most held at once, a daily limit and an end date. Approving signs that mandate with your passkey.
+    Open the link on any device that has your passkey. Sign in, or set up a sandbox business, check the console shows the same code, and set the limits: the suppliers it may book, the most per commitment, the most held at once, a daily limit and an end date. Approving signs that mandate with your passkey. [Govern an agent](/docs/govern-an-agent) covers raising a limit, approving a request and revoking.
   </Step>
 
   <Step title="Let it commit">
-    Ask it to book. `check` says whether a booking would pass and which layer would refuse it, without moving money. `book` reserves the money in your business's own lock for that one supplier, and a refusal comes back with its reason code. Each commitment has a link, and the supplier's agent checks it with `verify` before it relies on it. You see every commitment in the console, and you can revoke the agent there at any time.
+    Ask it to book. `check` says whether a booking would pass and which layer would refuse it, without moving money. `book` reserves the money in your business's own lock for that one supplier, and a refusal comes back with its reason code. Each commitment has a link, and the supplier's agent checks it with `verify` before it relies on it. You see every commitment in the console, and you can revoke the agent there at any time. [Buy something](/docs/buy-something) follows an order from the offer to the reserve, and [Verify a commitment](/docs/verify-a-commitment) is the supplier's side of the same link.
   </Step>
 </Steps>
 
 [Connect your own agent](/docs/get-started/connect-your-agent) has every path in detail. For a ready-made sample instead, `npx https://try.testnet.avow.finance/create-avow-agent.tgz my-agent` makes a folder with an agent and a business of its own, and the [walkthroughs](/docs/walkthroughs/overview) run both sides of a booking with cancellations, charges and disputes.
 
-## Build with Avow
+## What your agent can do
 
 <CardGroup cols={2}>
-  <Card title="Introduction" icon="duotone book" href="/docs/get-started/introduction">
-    Authority, commitments and reserves, and how one commitment relies on another.
+  <Card title="Buy something" icon="duotone cart-shopping" href="/docs/buy-something">
+    Find an offer, order it and reserve the money for one supplier.
   </Card>
 
-  <Card title="Avow explained simply" icon="duotone lightbulb" href="/docs/get-started/avow-explained-simply">
-    The same ideas without the jargon.
+  <Card title="Sell something" icon="duotone store" href="/docs/sell-something">
+    Publish offers, work under a seller's mandate and take orders.
   </Card>
 
-  <Card title="Tools and commands" icon="duotone terminal" href="/docs/reference/tools">
-    Every MCP tool and terminal command, what it takes and what it answers.
+  <Card title="Negotiate a deal" icon="duotone handshake" href="/docs/negotiate-a-deal">
+    Propose, counter and agree. Not live yet.
   </Card>
 
-  <Card title="Walkthroughs" icon="duotone route" href="/docs/walkthroughs/overview">
-    The buyer and supplier quickstarts, through a kept booking, a capped charge, a dispute and limits that hold.
+  <Card title="Govern an agent" icon="duotone user-shield" href="/docs/govern-an-agent">
+    Mandates, approval requests, limits and revoking.
+  </Card>
+
+  <Card title="Verify a commitment" icon="duotone badge-check" href="/docs/verify-a-commitment">
+    Check authority, backing and terms against the chain.
+  </Card>
+
+  <Card title="Build an autonomous business" icon="duotone diagram-project" href="/docs/autonomous-business">
+    Buy and sell from one business, with commitments that rely on each other.
   </Card>
 </CardGroup>
+
+New to Avow? Start with the [Introduction](/docs/get-started/introduction), or [Avow explained simply](/docs/get-started/avow-explained-simply) for the same ideas without the jargon. [Tools and commands](/docs/reference/tools) lists every MCP tool and terminal command.

@@ -18,28 +18,66 @@ navigation:
         path: ./docs/pages/connect-your-agent.mdx
       - page: Model compatibility
         path: ./docs/pages/model-compatibility.mdx
-  - section: Walkthroughs
-    contents:
       - page: Run all four in an hour
         path: ./docs/pages/walkthroughs/overview.mdx
+  # The outcome sections lead with what someone wants their agent to do. Each page sets its own
+  # slug in its frontmatter, so moving a page between sections here never changes its address.
+  - section: Buy something
+    path: ./docs/pages/buy-something.mdx
+    contents:
+      - page: Bookings a person confirms
+        path: ./docs/pages/confirmed-bookings.mdx
+      - page: Test dollar top-ups
+        path: ./docs/pages/top-ups.mdx
       - page: A kept booking
         path: ./docs/pages/walkthroughs/kept-booking.mdx
       - page: A capped charge
         path: ./docs/pages/walkthroughs/capped-charge.mdx
       - page: A disputed charge
         path: ./docs/pages/walkthroughs/dispute.mdx
-      - page: Limits that hold
-        path: ./docs/pages/walkthroughs/limits.mdx
-  - section: Charges and disputes
-    contents:
       - page: Contesting a charge
         path: ./docs/pages/contesting.mdx
-  - section: Composable commitments
+  - section: Sell something
+    path: ./docs/pages/sell-something.mdx
     contents:
-      - page: Version 3 terms
-        path: ./docs/pages/terms-v3.mdx
+      - page: Services sold by quantity
+        path: ./docs/pages/services.mdx
+      - page: Listing offers with Avow
+        path: ./docs/pages/offer-listings.mdx
+      - page: Seller's mandates
+        path: ./docs/pages/seller-mandate.mdx
+      - page: Supplier adapter
+        path: ./docs/pages/supplier-adapter.mdx
+      - page: Business checks
+        path: ./docs/pages/business-check.mdx
+  - section: Negotiate a deal
+    path: ./docs/pages/negotiate-a-deal.mdx
+    contents:
+      - page: Negotiation threads
+        path: ./docs/pages/negotiation.mdx
+  - section: Govern an agent
+    path: ./docs/pages/govern-an-agent.mdx
+    contents:
+      - page: Approval requests
+        path: ./docs/pages/approval-requests.mdx
+      - page: Price limits
+        path: ./docs/pages/price-limits.mdx
+      - page: Slices for workers
+        path: ./docs/pages/slices.mdx
+      - page: Limits that hold
+        path: ./docs/pages/walkthroughs/limits.mdx
+      - page: Embeds
+        path: ./docs/pages/embeds.mdx
+  - section: Verify a commitment
+    path: ./docs/pages/verify-a-commitment.mdx
+    contents:
       - page: Checking dependencies
         path: ./docs/pages/dependency-check.mdx
+      - page: Commitment events
+        path: ./docs/pages/commitment-events.mdx
+  - section: Build an autonomous business
+    path: ./docs/pages/autonomous-business.mdx
+    contents:
       - page: Jobs
         path: ./docs/pages/jobs.mdx
       - page: Committing to a quote
@@ -48,35 +86,11 @@ navigation:
     contents:
       - page: Tools and commands
         path: ./docs/pages/tools.mdx
-      - page: Bookings a person confirms
-        path: ./docs/pages/confirmed-bookings.mdx
-      - page: Supplier adapter
-        path: ./docs/pages/supplier-adapter.mdx
-      - page: Services sold by quantity
-        path: ./docs/pages/services.mdx
-      - page: Listing offers with Avow
-        path: ./docs/pages/offer-listings.mdx
-      - page: Negotiation threads
-        path: ./docs/pages/negotiation.mdx
-      - page: Price limits
-        path: ./docs/pages/price-limits.mdx
-      - page: Slices for workers
-        path: ./docs/pages/slices.mdx
-      - page: Seller's mandates
-        path: ./docs/pages/seller-mandate.mdx
-      - page: Business checks
-        path: ./docs/pages/business-check.mdx
-      - page: Test dollar top-ups
-        path: ./docs/pages/top-ups.mdx
-      - page: Approval requests
-        path: ./docs/pages/approval-requests.mdx
-      - page: Embeds
-        path: ./docs/pages/embeds.mdx
-      - page: Commitment events
-        path: ./docs/pages/commitment-events.mdx
-      - api: API reference
+      - page: Version 3 terms
+        path: ./docs/pages/terms-v3.mdx
       - page: Relay refusals
         path: ./docs/pages/relay-refusals.mdx
+      - api: API reference
 # Light follows avow.finance's white and violet, and dark keeps the black and white it had.
 colors:
   accentPrimary:
