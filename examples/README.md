@@ -1,16 +1,16 @@
 # Examples
 
-The starter gives an agent $500 of authority on Tempo's Moderato testnet in two commands, and the sandbox registers its business itself. Two quickstarts run Avow's flow on Moderato against Avow's hosted API. A buyer and a supplier each run one on their own machine, so the flow is proven between two parties Avow doesn't operate. A keeper sends the steps the locks' deadlines bring due on recent commitments, so those don't wait on Avow either.
+Setting up a business is self-service. A person creates one in the console with a passkey, or an agent runs `npx avow-sandbox connect` and its person approves, as [Connect your own agent](https://avow.docs.buildwithfern.com/docs/get-started/connect-your-agent) shows. The starter gives an agent $500 of authority on Tempo's Moderato testnet in two commands, and the sandbox registers its business itself. Two quickstarts run Avow's flow on Moderato against Avow's hosted API. A buyer and a supplier each run one on their own machine, so the flow is proven between two parties Avow doesn't operate. A keeper sends the steps the locks' deadlines bring due on recent commitments, so those don't wait on Avow either.
 
 - [starter](starter) is where a developer starts. One command makes a folder holding `agent.ts`, and `npm start` registers a sandbox business, enrolls its agent's mandate and runs the agent against Avow's demo supplier, refusals included. Then `npm run loop` shows the whole loop in about ten minutes, with a kept booking released whole and a late cancellation charged per its terms.
 - [supplier](../packages/supplier) is the supplier adapter, which lives in its own package. It signs terms agreements for agents, asks Avow to authorize each funded reserve, checks Avow's authorization, the buyer's mandate and the lock with the verifier, and sends its acceptance to the lock. It reports a charge on a booking cancelled late or never used.
-- [buyer](buyer) takes a business from an empty account to a reserve the supplier accepts. It creates the business's lock, signs its agent's mandate, puts the agent's key on the account, enrolls the agent with Avow and books. It cancels a booking too, and contests a charge the supplier reports.
+- [buyer](buyer) is a legacy quickstart, from before setup was self-service. It takes a business from an empty account to a reserve the supplier accepts. It creates the business's lock, signs its agent's mandate, puts the agent's key on the account, enrolls the agent with Avow and books. It cancels a booking too, and contests a charge the supplier reports.
 - [keeper](keeper) finds every lock a factory created and sends each step that has come due on a side reserved within its lookback, two weeks by default, such as returning a kept reserve at its release date. It sends from a key made for the run, with no Avow credentials, and a scheduled workflow runs it every 10 minutes.
 
 ## The flow
 
-1. The supplier runs `init` and sends Avow the three addresses it prints, to be registered.
-2. The buyer runs `init` and sends Avow its account and lock, to be registered. On testnet Avow then sends the account test tUSD to reserve with.
+1. The supplier runs `init`, which registers it with Avow's sandbox and prints its business id.
+2. The buyer runs `init`, which makes its account and lock. The legacy buyer quickstart registers no business, so the buyer books only once Avow's sandbox knows it, with test tUSD to reserve with.
 3. The supplier runs `serve`, which stays up.
 4. The buyer runs `enroll`, then `book`. The agent agrees terms with the supplier, Avow approves the reserve, the agent funds it while Avow pays the fee, and the supplier accepts it. The supplier grants the capacity once its acceptance lands.
 5. At the booking's release date, with nothing reported, Avow's settlement service returns the reserve to the business. When Avow doesn't, the keeper does.
@@ -29,6 +29,6 @@ pnpm install
 pnpm build
 ```
 
-Then follow each quickstart's README. Avow gives you the settings it asks for when it registers you.
+Then follow each quickstart's README, which lists the settings it reads. The testnet publishes its own at https://try.testnet.avow.finance/config.json.
 
 Each quickstart keeps its keys in a state directory beside where it runs. The keys hold testnet funds only. The directory tells git to ignore everything in it, so the keys stay out of commits. Back it up, since the keys can't be made again.
