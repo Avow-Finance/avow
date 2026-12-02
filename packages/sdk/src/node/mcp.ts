@@ -74,6 +74,7 @@ import { APPROVAL_CARD_MIME, APPROVAL_CARD_URI, approvalCardHtml } from './appro
 import { BOOKING_CARD_URI, bookingCardHtml } from './booking-card.js'
 import { type CONSTRAINT_INPUTS, namesConstraints, orderNamesConstraints } from './booking-input.js'
 import { bookingTools } from './booking-tools.js'
+import { bargainAsk, bargainWayOut, ignoredWords, openedByAll } from './guided-bargain.js'
 import {
   askLines,
   GUIDED_TOOL,
@@ -403,7 +404,7 @@ export const MCP_TOOLS = [
         sell: {
           type: 'boolean',
           description:
-            'Also ask to quote and accept jobs and service orders for the business, with a signing key of its own. No limit the administrator sets applies to what it sells. Leave it out to only buy.',
+            "Also ask to quote and accept jobs and service orders for the business, with a signing key of its own. Where Avow holds seller's mandates, as testnet does, it sells nothing until the administrator signs one for that key and is held to it from then on. Where Avow holds none, its signing key is its only limit. Leave it out to only buy.",
         },
       },
       required: [],
@@ -695,7 +696,7 @@ export const MCP_TOOLS = [
         guided: {
           type: 'object',
           description:
-            "Guided setup's answers, each your person's own: sells (item for the one offer's item alone, or every for every service or job), lowest_price in dollars, most_outstanding in dollars, horizon_hours, ends as YYYY-MM-DD, buyers (any, or business ids) and decides (person when the administrator approves every sale, agent when it sells by itself inside the limits). may_bargain is none unless given. A job sold from no offer also takes per_day, most_per_order in dollars, late_cancellation_percent and no_show_percent. Any left out are named in the answer, and nothing is asked",
+            "Guided setup's answers, each your person's own: sells (item for the one offer's item alone, or every for every service or job), lowest_price in dollars, most_outstanding in dollars, horizon_hours, ends as YYYY-MM-DD, buyers (any, or business ids) and decides (person when the administrator approves every sale, agent when it sells by itself inside the limits). When the folder's offer opens terms to bargaining, may_bargain is asked too, yes or no to bargaining over all of them, since a mandate that keeps one fixed stops the agent selling the offer. When the offer opens none, the agent may bargain over none. Under a seller's mandate in force, give may_bargain alone, yes for the terms the folder's offers open or the terms named such as price,lead-time, and it asks for a mandate that replaces it with every other limit as it stands, and says which other answers it ignored A job sold from no offer also takes per_day, most_per_order in dollars, late_cancellation_percent and no_show_percent. Any left out are named in the answer, and nothing is asked",
         },
       },
       additionalProperties: false,
@@ -757,7 +758,7 @@ export const MCP_TOOLS = [
       openWorldHint: false,
     },
     description:
-      "Publishes an offer of a service your business sells by the unit at a fixed price, such as a transcript or a design review, for an agent connected to sell. It keeps the offer in this folder and answers with the offer to hand a buyer's agent, which orders from it. Nothing is sent to Avow until list_offer lists it. Take the price and both charges from your person and never choose them yourself. No limit your administrator approved applies to what this agent sells, so the offer is the only bound on what sell will sign. A booking reserves the larger of the two charges from the buyer, and the supplier can charge nothing else. Publishing an item of the same name again replaces its offer, and orders for the old one are no longer quoted.",
+      "Publishes an offer of a service your business sells by the unit at a fixed price, such as a transcript or a design review, for an agent connected to sell. It keeps the offer in this folder and answers with the offer to hand a buyer's agent, which orders from it. Nothing is sent to Avow until list_offer lists it. Take the price and both charges from your person and never choose them yourself. Where Avow holds a seller's mandate for your signing key, your agent holds the offer, and everything sell signs, to the newest one and refuses what it doesn't allow, with the reason. Where the deployment holds none, the offer and your signing key are the only bounds on what sell will sign. A booking reserves the larger of the two charges from the buyer, and the supplier can charge nothing else. Publishing an item of the same name again replaces its offer, and orders for the old one are no longer quoted. Give bargain only when your person wants terms open to bargaining, with the lead time's band when lead-time is open, and never open one yourself. An offer that opens nothing stays exactly as before. A term opens only where your seller's mandate also lets your agent move it, and publishing is refused when the mandate keeps one fixed, with the call that asks for a mandate replacing it. No SDK call opens a thread order yet, so an order an SDK buyer sends books at the listed terms, and a buyer that opens a thread order through Avow's API bargains with your agent over the terms both open.",
     inputSchema: {
       type: 'object',
       properties: {
@@ -802,6 +803,21 @@ export const MCP_TOOLS = [
         payment_due_days: {
           type: 'number',
           description: 'How long after the delivery deadline payment is due, 7 days when left out',
+        },
+        bargain: {
+          type: 'string',
+          description:
+            "The terms open to bargaining, your person's choice: none, or any of price, quantity and lead-time separated by commas. Left out, the offer opens nothing. A bargained price is never above the listed price, and a bargained quantity stays from 1 to max_per_booking",
+        },
+        lead_hours_min: {
+          type: 'number',
+          description:
+            'When lead-time is open, the shortest lead time a buyer may bargain for, in hours. It has to leave you 15 minutes to accept, outlast free cancellation and be no longer than lead_hours',
+        },
+        lead_hours_max: {
+          type: 'number',
+          description:
+            'When lead-time is open, the longest lead time a buyer may bargain for, in hours, at least lead_hours',
         },
       },
       required: [
@@ -1073,7 +1089,7 @@ export const MCP_TOOLS = [
       openWorldHint: true,
     },
     description:
-      "Reads a thread order, a service order carried as a signed record of moves, as either side. It replays every move with the open spec's threadProblem before saying where the thread stands, and says so when the record doesn't replay. No offer opens a term to bargaining, so a thread is a proposal the supplier accepts or declines. An agreed thread is no commitment until the supplier's acceptance is on the buyer's lock.",
+      "Reads a thread order, a service order carried as a signed record of moves, as either side. It replays every move with the open spec's threadProblem before saying where the thread stands, and says so when the record doesn't replay. Avow's mailbox opens a term only where the offer opens it and the seller's newest mandate lets its agent move it, so on an offer that opens none a thread is a proposal the supplier accepts or declines. No SDK call opens a thread order yet, so one comes from a buyer using Avow's API. An agreed thread is no commitment until the supplier's acceptance is on the buyer's lock.",
     inputSchema: {
       type: 'object',
       properties: {
@@ -1763,6 +1779,25 @@ export function mcpAgent(
    */
   async function guidedTerms(input: GuidedInput) {
     const mine = await services()
+    // Under a mandate in force, guided setup asks only for one that replaces it and lets the
+    // agent bargain over the terms the person named, with every other limit as it stands.
+    const standing = await mine.sellerStanding()
+    if (standing.state === 'in_force' && input.may_bargain !== undefined) {
+      const ignored = (Object.keys(input) as (keyof GuidedInput)[]).filter(
+        (key) => key !== 'may_bargain' && input[key] !== undefined,
+      )
+      const unused = ignoredWords(ignored, `call ${GUIDED_TOOL} with terms written whole`)
+      const asked = bargainAsk(
+        standing.chain.current.signed.message,
+        input.may_bargain,
+        openedByAll(await mine.published()),
+      )
+      if (!unused) return asked
+      if ('shown' in asked) return { ...asked, shown: [unused, ...asked.shown] }
+      return 'said' in asked
+        ? { said: `${unused} ${asked.said}` }
+        : { stop: `${unused} ${asked.stop}` }
+    }
     const published = await mine.published()
     const category = soldCategory(published)
     const selling = sellingOf(published, category)
@@ -1788,6 +1823,13 @@ export function mcpAgent(
       }
       if ('stop' in built) {
         return { text: built.stop, structured: { asked: false, notice: built.stop }, isError: true }
+      }
+      if ('said' in built) {
+        return {
+          text: built.said,
+          structured: { asked: false, notice: built.said },
+          isError: false,
+        }
       }
       terms = built.terms
       shown = built.shown
@@ -1992,7 +2034,15 @@ export function mcpAgent(
   async function publishOffer(args: Record<string, unknown>): Promise<ToolAnswer> {
     const draft = readOfferInput(args as OfferInput)
     if ('error' in draft) throw new RangeError(draft.error)
-    const { version, id, standing } = await (await services()).publish(draft)
+    const { version, id, standing } = await (await services()).publish(draft).catch((error) => {
+      const way = bargainWayOut(
+        error,
+        draft,
+        (answer) =>
+          `Once your person agrees, call ${GUIDED_TOOL} with ${JSON.stringify({ guided: { may_bargain: answer } })} to ask your administrator for a mandate that replaces it, with every other limit as it stands and those terms open to bargaining.`,
+      )
+      throw way ? new RangeError(way) : error
+    })
     return {
       text: [
         `Published offer ${id}, kept in this folder. The offer wasn't sent to Avow, and list_offer lists it there.`,

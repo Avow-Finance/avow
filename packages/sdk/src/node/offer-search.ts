@@ -11,6 +11,7 @@ import {
   type SellerCategory,
 } from '@avow-finance/spec'
 import type { OfferSearchInput, OfferSearchOutcome } from '../sandbox/offer-search.js'
+import { NO_THREAD_YET, openTermsSentence } from './bargain.js'
 
 /**
  * A search of Avow's directory in the units a person or a model gives it, dollars and a date, and
@@ -139,12 +140,15 @@ export const JOB_FOUND = "A job found here can't be booked yet."
  * the parser. A job is named by its kind of work. The supplier is always called a sandbox business.
  */
 function offerLine(m: OfferMatch | OfferNeedingApproval, quantity: number): string {
-  const job = isJobOfferVersion(m.version)
+  const { version } = m
+  const job = isJobOfferVersion(version)
+  const open = job ? null : openTermsSentence(version)
   const units = job ? 'The job' : `${quantity} unit${quantity === 1 ? '' : 's'}`
   return [
     `${m.id}, ${job ? 'job' : 'item'} ${quotedText(offerItemOf(m.version).name)} from sandbox business ${quotedText(m.supplier.name)} (${m.version.supplier}), which no check has verified.`,
     `${units} cost${job ? 's' : ''} ${formatUsd(m.quote.total)} and reserve${job ? 's' : ''} ${formatUsd(m.quote.reserve)}, with delivery due by ${iso(m.deliverBy)} if booked when Avow checked.`,
     ...(job ? [JOB_FOUND] : []),
+    ...(open ? [open] : []),
     ...('need' in m ? [`Your mandate refuses it now with ${m.need}.`] : []),
   ].join(' ')
 }
@@ -178,6 +182,11 @@ export function searchSentences(outcome: OfferSearchOutcome): string[] {
         ]
       : []),
     ...(eligible.offers.length > 0 || needingApproval.offers.length > 0 ? [STRANGERS_WORDS] : []),
+    ...([...eligible.offers, ...needingApproval.offers].some(
+      (m) => !isJobOfferVersion(m.version) && openTermsSentence(m.version) !== null,
+    )
+      ? [NO_THREAD_YET]
+      : []),
     'A result grants nothing. Booking an offer checks your mandate and funds again, and Avow refuses a version replaced or withdrawn since.',
   ]
 }

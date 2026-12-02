@@ -1,5 +1,7 @@
 import { formatUsd, type SellerMandateTerms, type SellingLimit } from '@avow-finance/spec'
-import { duration, percent } from './words.js'
+import { duration, percent, saidTerms } from './words.js'
+
+const capitalised = (s: string) => `${s.charAt(0).toUpperCase()}${s.slice(1)}`
 
 /** One limit of a seller's mandate, in words a card or page can show. */
 export interface SellerLimitWords {
@@ -88,7 +90,8 @@ const TERM_WORDS: { [K in keyof SellerMandateTerms]: (t: SellerMandateTerms) => 
   requiresBusinessCheck: () => null,
   negotiable: (t) => ({
     label: 'Terms it may bargain over',
-    value: t.negotiable.length > 0 ? t.negotiable.join(', ') : 'None',
+    // The same words guided setup asks with, so the card a person signs reads as they answered.
+    value: t.negotiable.length > 0 ? capitalised(saidTerms(t.negotiable)) : 'None',
   }),
   approvalRule: (t) => ({ label: 'A person decides', value: personWords(t.approvalRule) }),
   expiry: (t) => ({ label: 'Ends', value: endWords(t.expiry) }),

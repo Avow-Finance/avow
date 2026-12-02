@@ -141,6 +141,43 @@ describe('what a search found, in words', () => {
     expect(words).toContain(STRANGERS_WORDS)
   })
 
+  it('says which terms an offer opens to bargaining, and that orders book at the listed terms', () => {
+    const plain = searchSentences({
+      ok: true,
+      result: offerSearchResult({
+        search,
+        checkedAt,
+        mandate: `0x${'cd'.repeat(32)}`,
+        eligible: [match],
+        needingApproval: [],
+      }),
+    }).join(' ')
+    expect(plain).not.toMatch(/bargain|thread order/)
+    const open = offerMatch(
+      search,
+      {
+        ...listedTranscript(),
+        negotiation: { open: ['leadTime'], leadTime: { min: 12n * 3600n, max: 48n * 3600n } },
+      },
+      'Test Transcripts',
+      checkedAt,
+    )
+    const words = searchSentences({
+      ok: true,
+      result: offerSearchResult({
+        search,
+        checkedAt,
+        mandate: `0x${'cd'.repeat(32)}`,
+        eligible: [open],
+        needingApproval: [],
+      }),
+    }).join(' ')
+    expect(words).toContain(
+      'It opens the lead time to bargaining. A bargained lead time stays from 12 hours to 2 days.',
+    )
+    expect(words).toContain('an order an SDK buyer sends books at the listed terms')
+  })
+
   it("marks a quote, a line break or a direction mark in a stranger's names, so none reaches a model raw", () => {
     // Avow refuses such names and the spec's parser refuses a result with one, so this answer is
     // built by hand, as one that skipped both would be.

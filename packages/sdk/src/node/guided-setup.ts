@@ -17,12 +17,17 @@ import { type AskedChange, hasSettled, isUsable } from '../sandbox/requests.js'
 import { SIGNED_AND_UNSERVED } from '../sandbox/seller-mandate.js'
 import { sellerMandateWords } from '../sandbox/seller-mandate-words.js'
 import {
+  NOT_NEGOTIABLE,
+  openedBy,
   type SellerTermsAnswers,
   type SellerTermsProblem,
   type Selling,
   sellingOf,
 } from '../sandbox/seller-terms.js'
 import { type SandboxServices, SellAskWaiting, sandboxServices } from '../sandbox/services.js'
+import { saidTerms } from '../sandbox/words.js'
+import { readOpenTerms } from './bargain.js'
+import { bargainAsk, ignoredWords, openedByAll } from './guided-bargain.js'
 import { fileStore } from './platform.js'
 import { amount, MOST } from './services.js'
 
@@ -101,14 +106,15 @@ const whoDecides = (selling: Selling) =>
     : `Type person and your administrator approves every sale, so the sale that's waiting needs a second approval after the mandate is signed, which this agent asks your administrator for, one sale at a time. ${AGENT_DECIDES}`
 
 /** What each question asks, in order, with what it says of the offer the folder publishes. */
-function questions(selling: Selling): { key: Key; ask: string; optional?: true }[] {
+function questions(selling: Selling): { key: Key; ask: string }[] {
   const { offer } = selling
   const job = selling.category === JOB_CATEGORY
   const one = job ? 'job' : 'unit'
   const kind = job ? 'job' : 'service'
   const name = offer ? (isJobOfferVersion(offer) ? offer.work.kind : offer.item.name) : null
   const listed = offer ? (isJobOfferVersion(offer) ? offer.price : offer.unitPrice) : null
-  const all: { key: Key; ask: string; optional?: true }[] = [
+  const open = openedBy(offer)
+  const all: { key: Key; ask: string }[] = [
     {
       key: 'sells',
       ask:
@@ -143,11 +149,14 @@ function questions(selling: Selling): { key: Key; ask: string; optional?: true }
     { key: 'decides', ask: `Who decides each sale. ${whoDecides(selling)}` },
     {
       key: 'may_bargain',
-      optional: true,
-      ask: 'Which terms it may bargain over. Type none, or any of price, quantity and lead-time separated by commas. Left empty, it is none',
+      ask: `Your offer opens ${saidTerms(open)} to bargaining. May your agent bargain over ${open.length === 1 ? 'it' : 'them'}? Type yes or no. A mandate that keeps any of them fixed stops the agent selling this offer, so no means publishing a version of the offer without them first`,
     },
   ]
-  return all.filter((q) => offer === null || !UNLISTED.includes(q.key))
+  // Bargaining is asked only about an offer that opens a term, since there is nothing else to move.
+  return all.filter(
+    (q) =>
+      (offer === null || !UNLISTED.includes(q.key)) && (q.key !== 'may_bargain' || open.length > 0),
+  )
 }
 
 const numberOf = (v: unknown): unknown =>
@@ -160,13 +169,12 @@ const listOf = (v: unknown): string[] | null =>
       : null
 const micros = (dollars: number) => BigInt(Math.round(dollars * 1_000_000))
 const DOLLARS = `in dollars, above zero and up to ${MOST.dollars.toLocaleString('en-US')}`
-const BARGAIN: Record<string, OpenTerm> = {
-  price: 'unitPrice',
-  quantity: 'quantity',
-  'lead-time': 'leadTime',
-}
 
-type Read<T> = { value: T } | { error: string }
+/**
+ * How an answer reads: a value, words to ask it again with, or a reason guided setup ends there,
+ * for an answer that reads but leaves nothing a mandate could be asked for.
+ */
+type Read<T> = { value: T } | { error: string } | { stop: string }
 const dollars = (v: unknown, what: string): Read<bigint> => {
   const n = amount(numberOf(v), MOST.dollars, 0.000001, null)
   return n === null || n === 0 ? { error: `Give ${what} ${DOLLARS}.` } : { value: micros(n) }
@@ -243,25 +251,36 @@ const READ = {
       ? { value: { kind: 'always' } }
       : { error: `Who decides each sale is person or agent. ${whoDecides(selling)}.` }
   },
-  may_bargain: (v: unknown): Read<OpenTerm[]> => {
-    const terms = listOf(v)
-    const none = terms?.length === 1 && terms[0] === 'none'
-    if (!terms || (!none && terms.some((t) => !Object.hasOwn(BARGAIN, t)))) {
-      return { error: 'Type none, or any of price, quantity and lead-time separated by commas.' }
+  // The spec refuses an offer that opens a term its mandate keeps fixed, and a mandate may name
+  // no term the offer doesn't open, so the one list that works is every term the offer opens.
+  may_bargain: (v: unknown, selling: Selling): Read<OpenTerm[]> => {
+    const open = openedBy(selling.offer)
+    if (open.length === 0) {
+      const none = readOpenTerms(v, open)
+      return 'error' in none
+        ? { error: 'Your offer opens no term to bargaining, so the agent may bargain over none.' }
+        : none
     }
-    // A mandate lists them in the spec's own order, each once.
-    const listed = Object.entries(BARGAIN).flatMap(([word, term]) =>
-      terms.includes(word) ? [term] : [],
-    )
-    return { value: none ? [] : listed }
+    const said = typeof v === 'string' ? v.trim().toLowerCase() : ''
+    if (said === 'yes') return { value: [...open] }
+    const listed = said === 'no' ? { value: [] } : readOpenTerms(v, open)
+    if ('error' in listed) {
+      return { error: `Type yes or no. Your offer opens ${saidTerms(open)} to bargaining.` }
+    }
+    return listed.value.length === open.length ? listed : { stop: keptFixed(open) }
   },
 } satisfies { [K in Key]: (v: unknown, selling: Selling, now: bigint) => Read<unknown> }
 
 type Values = { [K in Key]: Extract<ReturnType<(typeof READ)[K]>, { value: unknown }>['value'] }
 
+/** Why guided setup ends at an answer that keeps fixed a term the offer opens. */
+const keptFixed = (open: readonly OpenTerm[]) =>
+  `Your offer opens ${saidTerms(open)} to bargaining, and a seller's mandate that keeps any of them fixed stops the agent selling it, so nothing was asked. Publish a version of the offer without the terms it may not bargain over, then run guided setup again.`
+
 /**
  * Reads the answers given so far into what the terms take, or says which are missing, or why one
- * doesn't read. Every answer but what the agent may bargain over has to be given.
+ * doesn't read. Every answer asked has to be given. Which terms the agent may bargain over is asked
+ * only when the offer opens any, and otherwise it is none and an answer naming one is refused.
  */
 export function readGuidedInput(
   input: GuidedInput,
@@ -269,13 +288,18 @@ export function readGuidedInput(
   now: bigint,
 ): { ok: true; answers: SellerTermsAnswers } | { ok: false; missing: Key[] } | { error: string } {
   const asked = questions(selling)
-  const missing = asked.filter((q) => !q.optional && input[q.key] === undefined).map((q) => q.key)
+  const missing = asked.filter((q) => input[q.key] === undefined).map((q) => q.key)
   if (missing.length > 0) return { ok: false, missing }
   const got: Partial<Record<Key, unknown>> = {}
-  for (const { key } of asked) {
+  const bargains = asked.some((q) => q.key === 'may_bargain')
+  // An answer to a question not asked is ignored, except one that names a term to bargain over
+  // when the offer opens none, since the person meant the agent to bargain and it can't.
+  const keys = [...asked.map((q) => q.key), ...(bargains ? [] : (['may_bargain'] as const))]
+  for (const key of keys) {
     if (input[key] === undefined) continue
     const read = READ[key](input[key], selling, now)
     if ('error' in read) return read
+    if ('stop' in read) return { error: read.stop }
     got[key] = read.value
   }
   const v = got as Values
@@ -289,7 +313,7 @@ export function readGuidedInput(
       expiry: v.ends,
       buyers: v.buyers,
       approvalRule: v.decides,
-      ...(got.may_bargain === undefined ? {} : { negotiable: v.may_bargain }),
+      negotiable: bargains ? v.may_bargain : NOT_NEGOTIABLE,
       ...(selling.offer === null
         ? {
             unlisted: {
@@ -372,6 +396,12 @@ export function problemWords(p: SellerTermsProblem): string {
       return 'This folder publishes no offer, so there is nothing a mandate would let the agent sell. Publish one first, with npx avow-sandbox offer publish or sell setup.'
     case 'unlisted_unanswered':
       return 'A job sold from no offer needs how many a day, the most one may cost and both charge floors.'
+    case 'bargain_unanswered':
+      return `Your offer opens ${saidTerms(p.open)} to bargaining, so say which of them the agent may bargain over, or none.`
+    case 'bargain_not_open':
+      return p.open.length === 0
+        ? 'Your offer opens no term to bargaining, so the agent may bargain over none.'
+        : `Your offer opens only ${saidTerms(p.open)} to bargaining, so the agent may bargain over none of the others.`
     case 'outstanding_too_low':
       return `The most outstanding has to be at least ${formatUsd(p.atLeast)}, which the largest order comes to.`
     case 'terms_invalid':
@@ -390,8 +420,11 @@ export function termsLines(terms: SellerMandateTerms, selling: Selling): string[
     'The agent asks your administrator for these limits, and nothing more.',
     ...sellerMandateWords(terms).map((row) => `  ${row.label}: ${row.value}`),
     selling.offer
-      ? 'What it sells, the lowest price, the most outstanding, how far ahead, the buyers, who decides and the end date are your answers. The units, the most for one order, both charge floors and the free cancellation are what your offer already fixes.'
+      ? `What it sells, the lowest price, the most outstanding, how far ahead, the buyers, who decides${openedBy(selling.offer).length > 0 ? ', the terms it may bargain over' : ''} and the end date are your answers. The units, the most for one order, both charge floors and the free cancellation are what your offer already fixes.`
       : 'Every limit above is your answer. A job is one unit an order, and free cancellation ends when work starts.',
+    ...(openedBy(selling.offer).length > 0
+      ? []
+      : ['Your offer opens no term to bargaining, so the agent may bargain over none.']),
     `It excludes no buyer or country and asks no business check. For those, ${WRITTEN_WHOLE}.`,
   ]
 }
@@ -503,7 +536,32 @@ export type GuidedEnd =
 export async function guidedSetup(deps: GuidedDeps): Promise<GuidedEnd> {
   const { services, log } = deps
   const how = `run ${GUIDED_COMMAND}`
-  if ((await services.sellerStanding()).state !== 'missing') return { at: 'ready' }
+  const standing = await services.sellerStanding()
+  // A mandate in force is replaced, never set up again, and the one change guided setup asks
+  // for then is to let the agent bargain over terms the person names.
+  if (standing.state === 'in_force' && deps.input.may_bargain !== undefined) {
+    const ignored = (Object.keys(deps.input) as Key[]).filter(
+      (key) => key !== 'may_bargain' && deps.input[key] !== undefined,
+    )
+    const unused = ignoredWords(
+      ignored.map(flagOf),
+      `write the terms whole and run ${GUIDED_COMMAND} --terms <file>`,
+    )
+    if (unused) log(unused)
+    const asked = bargainAsk(
+      standing.chain.current.signed.message,
+      deps.input.may_bargain,
+      openedByAll(await services.published()),
+    )
+    if ('stop' in asked) return refuse(deps, asked.stop)
+    if ('said' in asked) {
+      log(asked.said)
+      return { at: 'ready' }
+    }
+    for (const line of asked.shown) log(line)
+    return sendAsk(deps, asked.terms)
+  }
+  if (standing.state !== 'missing') return { at: 'ready' }
   const kept = await services.keptSellAsk()
   if (kept?.asked) {
     // An ask that waits is said to, with what it carries, and nothing more is asked. One that
@@ -547,6 +605,7 @@ export async function guidedSetup(deps: GuidedDeps): Promise<GuidedEnd> {
     for (const q of questions(selling)) {
       if (input[q.key] !== undefined) {
         const given = READ[q.key](input[q.key], selling, deps.now())
+        if ('stop' in given) return refuse(deps, given.stop)
         if (!('error' in given)) continue
         if (!ask) return refuse(deps, `${flagOf(q.key)} doesn't read. ${given.error}`)
         log(`${flagOf(q.key)} ${String(input[q.key])} doesn't read. ${given.error}`)
@@ -555,9 +614,9 @@ export async function guidedSetup(deps: GuidedDeps): Promise<GuidedEnd> {
       while (ask) {
         const typed = (await ask(`${q.ask}: `))?.trim()
         if (typed === undefined) ask = null
-        else if (typed === '' && q.optional) break
         else {
           const read = READ[q.key](typed, selling, deps.now())
+          if ('stop' in read) return refuse(deps, read.stop)
           if ('error' in read) log(read.error)
           else {
             input[q.key] = typed
@@ -580,6 +639,13 @@ export async function guidedSetup(deps: GuidedDeps): Promise<GuidedEnd> {
     terms = built.terms
     for (const line of termsLines(terms, selling)) log(line)
   }
+  return sendAsk(deps, terms)
+}
+
+/** Asks the administrator for these terms, and says where the ask stands or why none was taken. */
+async function sendAsk(deps: GuidedDeps, terms: SellerMandateTerms): Promise<GuidedEnd> {
+  const { services, log } = deps
+  const how = `run ${GUIDED_COMMAND}`
   try {
     const outcome = await services.askToSell(terms, deps.orders)
     if (!outcome.ok) return refuse(deps, outcome.notice)

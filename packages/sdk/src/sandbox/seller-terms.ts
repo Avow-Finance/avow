@@ -4,6 +4,7 @@ import {
   isJobOfferVersion,
   JOB_CATEGORY,
   type OfferVersion,
+  OPEN_TERMS,
   type OpenTerm,
   type ReasonCode,
   SELLER_UNITS_MAX,
@@ -23,11 +24,15 @@ import type { Address, Hex } from 'viem'
  * listing doesn't say the lowest price a business would accept. The rest comes from the person's
  * other answers and from what the one offer the folder publishes already fixes, taken as the
  * tightest limit that still allows that offer. Who decides a sale is always asked, since a person
- * who has to approve every sale means a second approval before the first one. The one answer a
- * person may leave out, which terms the agent may bargain over, stands at none.
+ * who has to approve every sale means a second approval before the first one. Which terms the
+ * agent may bargain over is asked whenever the offer opens any, and can name only those. Where the
+ * offer opens none, the agent may bargain over none, the one answer there is.
  */
 
-/** What a person answers in guided setup. Only what the agent may bargain over may be left out. */
+/**
+ * What a person answers in guided setup. What the agent may bargain over may be left out only
+ * where the offer opens nothing to bargaining.
+ */
 export interface SellerTermsAnswers {
   /** The item the agent may sell, or null for every item in the category. */
   item: string | null
@@ -43,7 +48,10 @@ export interface SellerTermsAnswers {
   buyers: readonly string[]
   /** Whether a person decides every sale, or the agent sells by itself inside the limits. */
   approvalRule: ApprovalRule
-  /** The terms the agent may move when it bargains. Left out, it's `NOT_NEGOTIABLE`. */
+  /**
+   * The terms the agent may move when it bargains, from those the offer opens. Left out, it's
+   * `NOT_NEGOTIABLE`, which is refused for an offer that opens any, since then it's a question.
+   */
   negotiable?: readonly OpenTerm[]
   /** What an offer would fix, which the person answers for a job sold from no offer. */
   unlisted?: UnlistedLimits
@@ -59,8 +67,8 @@ export interface UnlistedLimits {
 }
 
 /**
- * What stands when a person leaves out which terms the agent may bargain over: none, the most
- * restrictive answer. Whoever asks the question says so in it.
+ * What stands when there is nothing to bargain over: none, for an offer that opens no term. An
+ * offer that opens one makes this a question for the person, and leaving it out is refused.
  */
 export const NOT_NEGOTIABLE: readonly OpenTerm[] = []
 
@@ -80,6 +88,10 @@ export type SellerTermsProblem =
   | { problem: 'no_offer' }
   /** A job sold from no offer needs the answers an offer would give. */
   | { problem: 'unlisted_unanswered' }
+  /** The offer opens terms to bargaining, and nobody answered which the agent may move. */
+  | { problem: 'bargain_unanswered'; open: readonly OpenTerm[] }
+  /** The answer names a term the offer doesn't open to bargaining. */
+  | { problem: 'bargain_not_open'; open: readonly OpenTerm[] }
   /** The most outstanding is under what the largest order comes to. */
   | { problem: 'outstanding_too_low'; atLeast: bigint }
   /** The terms aren't well formed, such as an end date out of range or buyers that aren't ids. */
@@ -89,6 +101,23 @@ export type SellerTermsProblem =
    * offer, with the spec's reason.
    */
   | { problem: 'offer_refused'; reason: ReasonCode }
+
+/** The terms an offer opens to bargaining, none for a job or for a job sold from no offer. */
+export const openedBy = (offer: OfferVersion | null): readonly OpenTerm[] =>
+  offer && !isJobOfferVersion(offer) ? (offer.negotiation?.open ?? []) : []
+
+/**
+ * The terms of a mandate that replaces one in force with every limit as it stands, and lets its
+ * agent move `more` as well as what it already may, in the spec's own order. Only the list of terms
+ * it may bargain over changes, so the replacing mandate widens nothing else.
+ */
+export function withBargaining(
+  current: SellerMandateTerms,
+  more: readonly OpenTerm[],
+): SellerMandateTerms {
+  const negotiable = OPEN_TERMS.filter((t) => current.negotiable.includes(t) || more.includes(t))
+  return { ...current, negotiable }
+}
 
 /** What an offer fixes, as the tightest limits that still allow every order it invites. */
 function limitsOf(v: OfferVersion): UnlistedLimits & {
@@ -171,6 +200,14 @@ export function sellerTermsFor(o: {
       problem: 'offer_refused',
       reason: 'seller_mandate.job_approval_unavailable',
     }
+  }
+  // A mandate lets its agent move only what the offer opens, and only what the person said.
+  const open = openedBy(selling.offer)
+  if (answers.negotiable === undefined && open.length > 0) {
+    return { ok: false, problem: 'bargain_unanswered', open }
+  }
+  if (answers.negotiable?.some((term) => !open.includes(term))) {
+    return { ok: false, problem: 'bargain_not_open', open }
   }
   if (answers.maxOutstanding < fixed.maxOrderValue) {
     return { ok: false, problem: 'outstanding_too_low', atLeast: fixed.maxOrderValue }

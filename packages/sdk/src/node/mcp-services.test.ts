@@ -150,6 +150,34 @@ describe("the MCP server's tools for services", () => {
     })
     expect(free.isError).toBe(true)
     expect((await seller.call('offers', {})).structured.offers).toHaveLength(1)
+    // Terms open to bargaining are the person's to name, and say so in words with the offer.
+    const open = await seller.call('publish_offer', {
+      ...asked,
+      name: 'Rush transcript',
+      free_cancel_hours: 2,
+      bargain: 'price, lead-time',
+      lead_hours_min: 12,
+      lead_hours_max: 48,
+    })
+    expect(open.isError).toBe(false)
+    expect(open.text).toContain(
+      'It opens the price and the lead time to bargaining. A bargained price is never above the listed $50 and a bargained lead time stays from 12 hours to 2 days.',
+    )
+    expect(open.text).toContain('an order an SDK buyer sends books at the listed terms')
+    expect(readSharedOffer(open.structured.offer)?.negotiation).toEqual({
+      open: ['unitPrice', 'leadTime'],
+      leadTime: { min: 43_200n, max: 172_800n },
+    })
+    const band = await seller.call('publish_offer', {
+      ...asked,
+      name: 'Slow transcript',
+      bargain: 'lead-time',
+      lead_hours_min: 30,
+      lead_hours_max: 48,
+    })
+    expect(band.isError).toBe(true)
+    expect(band.text).toMatch(/holds the offer's own lead time/)
+    expect((await seller.call('offers', {})).structured.offers).toHaveLength(2)
     // Publishing reaches Avow for nothing but the deployment and the agent's seller's mandates.
     expect(new Set(paths)).toEqual(new Set(['/config.json', SANDBOX_PATHS.sellerMandates]))
   })

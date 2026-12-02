@@ -49,7 +49,7 @@ No seller's mandate covers GPU reservations yet. A reservation under `gpu-reserv
 | `excludedBuyers` | Businesses the agent may never sell to, named only when `buyers` is empty |
 | `excludedCountries` | Countries the agent may not sell into |
 | `requiresBusinessCheck` | Whether a buyer has to have passed Avow's business check |
-| `negotiable` | The terms the agent may move when it bargains. Version 1 takes none, so every sale is on its offer's own terms |
+| `negotiable` | The terms the agent may move when it bargains. It has to name every term an offer the agent sells opens to bargaining, and Avow's mailbox opens a term in a thread order only where both the offer and this list do |
 | `approvalRule` | Whether a person decides a sale: never, always, or above an order value under `maxOrderValue` |
 | `expiry` | When the agent's authority to sell ends, by the end of the year 9999 at the latest |
 
@@ -100,7 +100,11 @@ Every answer is the person's. None has a silent value.
 | `--ends` | The last day the mandate runs, as `YYYY-MM-DD` |
 | `--buyers` | `any`, or the business ids it may sell to |
 | `--decides` | `person` when the administrator approves every sale, or `agent` when it sells by itself inside the limits |
-| `--may-bargain` | The terms it may bargain over. Left out, none |
+| `--may-bargain` | `yes`, `no`, or the terms named from `price`, `quantity` and `lead-time`, such as `price,lead-time`. `yes` always means exactly the terms the folder's offer opens. For a first mandate it's asked only when the offer opens a term, and then it has to be answered, and naming the terms counts as `yes` only when it names all of them. Where the offer opens none, the agent may bargain over none |
+
+The spec refuses an offer that opens a term its seller's mandate keeps fixed, with `seller_mandate.term_not_negotiable`, and a mandate guided setup builds names no term the offer doesn't open. So `yes` is the one answer that gets this offer a mandate, and `no` ends guided setup at that question with nothing asked. To sell with fewer terms open, publish a version of the offer that opens fewer and run guided setup again, which asks while no mandate is in force.
+
+Once a mandate is in force, guided setup isn't run again. Publishing an offer that opens a term the mandate keeps fixed is refused with `seller_mandate.term_not_negotiable` and names the way on, `npx avow-sandbox ask-to-sell --may-bargain price,lead-time`, or `request_seller_mandate` with `guided` holding only `may_bargain`, after the person agrees. Either asks the administrator for a mandate that replaces the one in force, with every other limit as it stands and those terms added to `negotiable`, and shows those terms before it asks. `yes` there means the terms the offers the folder publishes open, and a refused offer was never published, so name its terms as the refusal does. Every other answer given beside it is ignored, and guided setup says which, since the other limits change only with terms written whole. The mandate in force stays until the administrator signs, and the offer publishes after that.
 
 `--decides person` means the sale that's waiting needs a second approval after the mandate is signed, which the agent asks its administrator for by itself, one sale at a time, as [Approving one sale](#approving-one-sale) says. `--decides agent` lets the waiting sale go ahead once the mandate is signed. No person can approve a job's sale yet, so `person` is refused for a job, in the question and in the terms, as a mandate that could sell no job.
 

@@ -314,8 +314,13 @@ export interface ServiceOfferVersion {
   negotiation?: OfferNegotiation | undefined
 }
 
-/** What's wrong with what an offer opens to bargaining, in words for the person setting it. */
-function negotiationProblem(n: OfferNegotiation, rules: ServiceRules): string | null {
+/**
+ * What's wrong with what an offer opens to bargaining, under the offer's own rules, in words for
+ * the person setting it, or null when nothing is. `serviceOfferProblem` checks a version's
+ * `negotiation` with it, and whatever reads a seller's answers checks them with it before it
+ * builds a version, so both refuse the same things in the same words.
+ */
+export function offerNegotiationProblem(n: OfferNegotiation, rules: ServiceRules): string | null {
   if (typeof n !== 'object' || n === null || !Array.isArray(n.open)) {
     return 'Say which terms a buyer can bargain over.'
   }
@@ -390,7 +395,7 @@ export function serviceOfferProblem(v: ServiceOfferVersion): string | null {
   if (typeof r.payment.dueAfterDelivery !== 'bigint' || r.payment.dueAfterDelivery < 0n) {
     return 'Payment is due at or after delivery.'
   }
-  return v.negotiation === undefined ? null : negotiationProblem(v.negotiation, r)
+  return v.negotiation === undefined ? null : offerNegotiationProblem(v.negotiation, r)
 }
 
 const text = (max: number) => z.string().min(1).max(max)

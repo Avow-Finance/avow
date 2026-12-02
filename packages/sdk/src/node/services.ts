@@ -9,10 +9,12 @@ import {
   isJobOfferVersion,
   type JobOfferVersion,
   type OfferListing,
+  type OfferNegotiation,
   type OfferVersion,
   ORDER_DECLINES,
   type OrderDeclineRequest,
   offerIdOf,
+  offerNegotiationProblem,
   offerVersionId,
   PAYMENT_ROUTES,
   type PaymentRoute,
@@ -38,6 +40,8 @@ import {
   type ServiceOfferDraft,
   sandboxServices,
 } from '../sandbox/services.js'
+import { NO_THREAD_YET, openTermsSentence, readOpenTerms } from './bargain.js'
+import { bargainWayOut } from './guided-bargain.js'
 import { readSearchArgs, searchSentences } from './offer-search.js'
 import { fileStore } from './platform.js'
 
@@ -67,6 +71,15 @@ export interface OfferInput {
   free_cancel_hours?: unknown
   payment?: unknown
   payment_due_days?: unknown
+  /**
+   * The terms open to bargaining, as `none` or any of price, quantity and lead-time separated by
+   * commas. Left out, the offer opens nothing and reads exactly as one always did.
+   */
+  bargain?: unknown
+  /** The shortest lead time a buyer may bargain for, in hours, when the lead time is open. */
+  lead_hours_min?: unknown
+  /** The longest lead time a buyer may bargain for, in hours, when the lead time is open. */
+  lead_hours_max?: unknown
 }
 
 /** The most each input takes, so an offer always reads back from the folder it's kept in. */
@@ -152,7 +165,7 @@ export function readOfferInput(input: OfferInput): ServiceOfferDraft | { error: 
   if (!(PAYMENT_ROUTES as readonly unknown[]).includes(route)) {
     return { error: `Payment is ${PAYMENT_ROUTES.join(' or ')}.` }
   }
-  return {
+  const draft: ServiceOfferDraft = {
     item: { name, summary },
     currency: 'USD',
     unitPrice: BigInt(Math.round(price * 1_000_000)),
@@ -167,6 +180,43 @@ export function readOfferInput(input: OfferInput): ServiceOfferDraft | { error: 
       payment: { route: route as PaymentRoute, dueAfterDelivery: BigInt(Math.round(due * DAY)) },
     },
   }
+  const negotiation = readNegotiation(input, draft.rules)
+  if (negotiation === null) return draft
+  return 'error' in negotiation ? negotiation : { ...draft, negotiation }
+}
+
+/**
+ * What an offer opens to bargaining, read from the seller's answers and checked with the spec's
+ * own rule for it, or null for an offer that opens nothing. Such an offer has no `negotiation`
+ * field at all, so its id and its file stay byte for byte what they always were.
+ */
+function readNegotiation(
+  input: OfferInput,
+  rules: ServiceOfferDraft['rules'],
+): OfferNegotiation | null | { error: string } {
+  const banded = input.lead_hours_min !== undefined || input.lead_hours_max !== undefined
+  const open = input.bargain === undefined ? { value: [] } : readOpenTerms(input.bargain)
+  if ('error' in open) return { error: `The terms open to bargaining don't read. ${open.error}` }
+  if (open.value.length === 0) {
+    return banded
+      ? { error: 'A lead time band is for an offer that opens lead-time to bargaining.' }
+      : null
+  }
+  let leadTime: OfferNegotiation['leadTime'] = null
+  if (open.value.includes('leadTime') || banded) {
+    const min = amount(input.lead_hours_min, MOST.hours, 1 / 3600, null)
+    const max = amount(input.lead_hours_max, MOST.hours, 1 / 3600, null)
+    if (min === null || max === null) {
+      return {
+        error:
+          'Give the shortest and the longest lead time a buyer may bargain for, in hours up to a year, when lead-time is open to bargaining.',
+      }
+    }
+    leadTime = { min: BigInt(Math.round(min * HOUR)), max: BigInt(Math.round(max * HOUR)) }
+  }
+  const negotiation: OfferNegotiation = { open: open.value, leadTime }
+  const problem = offerNegotiationProblem(negotiation, rules)
+  return problem ? { error: problem } : negotiation
 }
 
 const count = (n: number, one: string) => `${n} ${one}${n === 1 ? '' : 's'}`
@@ -203,7 +253,14 @@ export function offerSentences(v: OfferVersion): string[] {
     r.freeCancelWindow === 0n
       ? 'No booking is free to cancel.'
       : `Cancelling is free for ${span(r.freeCancelWindow)} after booking.`,
+    ...bargainSentences(v),
   ]
+}
+
+/** What an offer opens to bargaining and what stands between that and a bargained booking. */
+function bargainSentences(v: ServiceOfferVersion): string[] {
+  const open = openTermsSentence(v)
+  return open ? [open, NO_THREAD_YET] : []
 }
 
 /** A job offer in sentences, with every rule that sets what a job costs and reserves. */
@@ -351,6 +408,9 @@ const PUBLISH_FLAGS: Record<string, [keyof OfferInput, 'text' | 'number']> = {
   '--free-cancel-hours': ['free_cancel_hours', 'number'],
   '--payment': ['payment', 'text'],
   '--due-days': ['payment_due_days', 'number'],
+  '--bargain': ['bargain', 'text'],
+  '--lead-hours-min': ['lead_hours_min', 'number'],
+  '--lead-hours-max': ['lead_hours_max', 'number'],
 }
 
 /** What `offer publish` was given, read from its flags, or why it can't run. */
@@ -482,7 +542,12 @@ export async function offerCommand(args: readonly string[]): Promise<void> {
     return
   }
   if (ask.verb !== 'publish') return
-  const published = await services.publish(ask.draft)
+  const draft = ask.draft
+  const published = await services.publish(draft).catch((error: unknown) => {
+    const way = bargainWayOut(error, draft, askToBargain)
+    if (way) return fail(way)
+    throw error
+  })
   console.log(
     [
       ...publishedLines(published, writeOfferFile(published.version)),
@@ -490,6 +555,10 @@ export async function offerCommand(args: readonly string[]): Promise<void> {
     ].join('\n'),
   )
 }
+
+/** The command that asks for a mandate replacing the one in force, with these terms open. */
+export const askToBargain = (answer: string) =>
+  `To ask your administrator for a mandate that replaces it, with every other limit as it stands and those terms open to bargaining, run npx avow-sandbox ask-to-sell --may-bargain ${answer}.`
 
 /** What listing a version with Avow says, once Avow has taken it. */
 export function listedLines(listing: OfferListing): string[] {

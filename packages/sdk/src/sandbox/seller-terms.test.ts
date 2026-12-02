@@ -146,6 +146,37 @@ describe('the terms guided setup asks a seller’s mandate for', () => {
     })
   })
 
+  it('lets the agent bargain over only the terms the offer opens, and asks rather than assume', () => {
+    const bargained: ServiceOfferVersion = {
+      ...service,
+      negotiation: {
+        open: ['unitPrice', 'leadTime'],
+        leadTime: { min: 12n * HOUR, max: 48n * HOUR },
+      },
+    }
+    const open = ['unitPrice', 'leadTime']
+    expect(built({}, bargained)).toEqual({ ok: false, problem: 'bargain_unanswered', open })
+    expect(built({ negotiable: ['quantity'] }, bargained)).toEqual({
+      ok: false,
+      problem: 'bargain_not_open',
+      open,
+    })
+    // The spec refuses an offer that opens a term its mandate keeps fixed.
+    expect(built({ negotiable: ['unitPrice'] }, bargained)).toEqual({
+      ok: false,
+      problem: 'offer_refused',
+      reason: 'seller_mandate.term_not_negotiable',
+    })
+    const made = built({ negotiable: ['unitPrice', 'leadTime'] }, bargained)
+    expect(made).toMatchObject({ ok: true, terms: { negotiable: ['unitPrice', 'leadTime'] } })
+    // An offer that opens nothing leaves nothing to move.
+    expect(built({ negotiable: ['unitPrice'] })).toEqual({
+      ok: false,
+      problem: 'bargain_not_open',
+      open: [],
+    })
+  })
+
   it('covers a folder that sells one thing, and a job sold from no offer', () => {
     expect(
       sellingOf(
