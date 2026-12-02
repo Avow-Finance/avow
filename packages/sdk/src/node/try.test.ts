@@ -1,5 +1,6 @@
 import {
   type ApprovalRequest,
+  type ApprovalRule,
   type RefusalAmounts,
   SERVICE_CATEGORY,
   type SellerMandateTerms,
@@ -97,6 +98,11 @@ function limitedAgent(o: {
   lag?: number
   /** A reserve above which the mandate hands a booking to the administrator. */
   personAbove?: number
+  /**
+   * Whether that rule comes only with the mandate a change brings, so the mandate the agent holds
+   * when it starts hands nothing to a person.
+   */
+  ruleComesLater?: boolean
 }) {
   const r = requests()
   const limits = { cap: micros(o.cap), authority: micros(o.authority), names: o.names ?? true }
@@ -148,7 +154,14 @@ function limitedAgent(o: {
     }
     return asked
   }
+  const rule = (): ApprovalRule =>
+    o.personAbove === undefined || (o.ruleComesLater && r.made.length === 0)
+      ? { kind: 'never' }
+      : { kind: 'above', amount: micros(o.personAbove) }
   const agent = {
+    get mandate() {
+      return { message: { approvalRule: rule() } } as unknown as SandboxAgent['mandate']
+    },
     check,
     left: async () => Number(limits.authority - held) / 1_000_000,
     dailyLeft: async () => null,
@@ -341,13 +354,30 @@ describe('try limits', () => {
     expect(booked).toEqual([])
   })
 
-  it('stops with approval.human_required when the mandate hands the raised booking to a person', async () => {
-    const { agent, r, booked } = limitedAgent({ cap: 10, authority: 100, personAbove: 10 })
+  it('asks for nothing when the mandate would hand the raised booking to a person', async () => {
+    // "Reserve above $5" passes the dollar's probe and hands the $11 booking to a person.
+    const { agent, r, booked } = limitedAgent({ cap: 10, authority: 100, personAbove: 5 })
+    const { said, wait } = waiting(r)
+    const end = await runLimits({ supplier, agent, wait })
+    expect(end).toMatchObject({ ok: false, reason: 'approval.human_required' })
+    expect(!end.ok && end.why).toContain('before a $11 booking')
+    // No raise is asked for, so nothing is approved for good for a booking never made.
+    expect(r.made).toEqual([])
+    expect(booked).toEqual([])
+    expect(said).toEqual([])
+  })
+
+  it('stops with approval.human_required when the raised mandate hands the booking to a person', async () => {
+    const { agent, r, booked } = limitedAgent({
+      cap: 10,
+      authority: 100,
+      personAbove: 10,
+      ruleComesLater: true,
+    })
     const { said, wait } = waiting(r)
     const end = await runLimits({ supplier, agent, wait })
     expect(end).toMatchObject({ ok: false, reason: 'approval.human_required' })
     expect(!end.ok && end.why).toContain('never for one booking, so nothing was booked')
-    // The raise was asked and approved, and the booking it was for was never made.
     expect(r.made).toHaveLength(1)
     expect(booked).toEqual([])
     expect(said.join('\n')).not.toContain('passes your agent')
@@ -458,6 +488,7 @@ describe('try limits', () => {
   })
 
   it.each([
+    ['approval_request.kind_not_allowed'],
     ['approval_request.cooling_down'],
     ['approval_request.already_waiting'],
     ['approval_request.asks_exhausted'],

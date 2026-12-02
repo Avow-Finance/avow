@@ -1,4 +1,4 @@
-import { formatUsd, refusalSentence } from '@avow-finance/spec'
+import { formatUsd, handsToPerson, refusalSentence } from '@avow-finance/spec'
 import {
   AwaitingAdministrator,
   Refusal,
@@ -27,7 +27,14 @@ export interface LimitsDeps {
   supplier: { id: string; name: string }
   agent: Pick<
     SandboxAgent,
-    'check' | 'book' | 'left' | 'dailyLeft' | 'askToRaise' | 'askToNameSupplier' | 'bookable'
+    | 'mandate'
+    | 'check'
+    | 'book'
+    | 'left'
+    | 'dailyLeft'
+    | 'askToRaise'
+    | 'askToNameSupplier'
+    | 'bookable'
   >
   wait: WaitDeps
 }
@@ -73,6 +80,11 @@ export async function runLimits(d: LimitsDeps): Promise<TryEnd> {
     }
   }
   const over = cap + 1_000_000n
+  // A raise would be approved for good, so a mandate that hands the raised booking to a person
+  // stops the scenario before anyone is asked for one.
+  if (handsToPerson(agent.mandate.message.approvalRule, over)) {
+    return { ok: false, ...HANDED_TO_PERSON(over) }
+  }
   const reserve = toDollars(over)
   const [left, dailyLeft, bookable] = await Promise.all([
     agent.left(),
@@ -132,7 +144,7 @@ export async function runLimits(d: LimitsDeps): Promise<TryEnd> {
     ...(first.code === 'mandate.over_commitment_cap' ? { shown: first.code } : {}),
   })
   if (!passing.passes) return { ok: false, why: passing.why, reason: passing.reason }
-  // The scenario asks only for changes to the mandate, so a booking it hands to a person stops it.
+  // The mandate the change brought can hand the booking to a person, as the check now says.
   if (passing.needsAdministrator) return { ok: false, ...HANDED_TO_PERSON(over) }
 
   log(`The ${formatUsd(over)} booking passes your agent's check now. Booking it.`)
