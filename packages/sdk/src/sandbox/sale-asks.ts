@@ -1,5 +1,6 @@
 import {
   APPROVAL_LIFETIMES,
+  APPROVAL_STATES,
   type ApprovalRequest,
   type ApprovalState,
   coversSale,
@@ -63,6 +64,18 @@ export interface KeptSaleAsk {
 const KEPT_FOR = APPROVAL_LIFETIMES.sale + SALE_APPROVAL_LASTS
 
 /**
+ * Whether a kept ask can still matter at `now`. One whose approval an order used is kept until
+ * that approval's day is over, by when Avow approved it, so each order quoted on it is accepted on
+ * it. Any other is kept for as long as it could still wait or be approved and used.
+ */
+const stillMatters = (k: KeptSaleAsk, now: bigint) =>
+  k.used ? now < k.used.approvedAt + SALE_APPROVAL_LASTS : now < k.askedAt + KEPT_FOR
+
+/** A state the folder kept, or null for anything that isn't one a request can be in. */
+const stateOf = (v: unknown): ApprovalState | null =>
+  (APPROVAL_STATES as readonly unknown[]).includes(v) ? (v as ApprovalState) : null
+
+/**
  * Avow keeps one ask to approve a sale waiting for each buyer and item, and the folder keeps them
  * apart by the signing key too, so an approval asked under an earlier key holds no order now.
  */
@@ -90,7 +103,7 @@ function readKept(v: unknown): KeptSaleAsk | null {
     key: v.key,
     sale: sale.data as SaleContent,
     requestId,
-    state: typeof state === 'string' ? (state as ApprovalState) : null,
+    state: stateOf(state),
     askedAt: BigInt(v.askedAt),
     orders: orderIds(v.orders),
     used,
@@ -179,7 +192,7 @@ export function saleAsks(
     const now = clock()
     return (Array.isArray(json.asks) ? json.asks : []).flatMap((a) => {
       const kept = readKept(a)
-      return kept && now < kept.askedAt + KEPT_FOR ? [kept] : []
+      return kept && stillMatters(kept, now) ? [kept] : []
     })
   }
 
@@ -226,8 +239,12 @@ export function saleAsks(
           coversSale(k.sale, sale) &&
           (k.state === null || !isApprovalFinal(k.state)),
       )
-      // One this order was quoted on first, then the oldest.
-      .sort((a, b) => Number(isUsedBy(b, orderId)) - Number(isUsedBy(a, orderId)))
+      // One this order was quoted on first, then the oldest asked.
+      .sort(
+        (a, b) =>
+          Number(isUsedBy(b, orderId)) - Number(isUsedBy(a, orderId)) ||
+          (a.askedAt < b.askedAt ? -1 : a.askedAt > b.askedAt ? 1 : 0),
+      )
     for (const kept of candidates) {
       const { request } = await read(kept)
       if (request.status.state !== 'approved') continue

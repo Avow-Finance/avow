@@ -1362,6 +1362,55 @@ describe('asking a person to approve one sale', () => {
     expect(posted.some((p) => p.path === SANDBOX_PATHS.serviceAccepted(first.orderId))).toBe(true)
   })
 
+  it('reads a state it doesn’t know in what the folder kept as none, and sells on', async () => {
+    const { services, version, store, asks } = await selling()
+    const order = orderFor(version, 4)
+    await steps(services, order)
+    const kept = JSON.parse((await store.read('sale-asks')) ?? '{}')
+    kept.asks[0].state = 'misplaced'
+    await store.write('sale-asks', JSON.stringify(kept))
+    expect(await steps(services, order)).toMatchObject([
+      { step: 'awaiting_approval', first: false },
+    ])
+    expect(await steps(services, orderFor(version, 3))).toMatchObject([
+      { step: 'awaiting_approval', first: true },
+    ])
+    expect(asks).toHaveLength(1)
+  })
+
+  it('keeps a used approval until its day is over by when it was approved, whenever it was asked', async () => {
+    const { services, version, decide, posted, store } = await selling()
+    const order = orderFor(version, 4)
+    await steps(services, order)
+    decide(0, 'approved')
+    await steps(services, order)
+    const quote = quoted(posted, order.orderId)
+    if (!quote) throw new Error('the seller quoted the order')
+    const reserved = {
+      ...order,
+      status: 'reserved',
+      quote,
+      reserve: { fundedIn: null, amount: dollars(100), acceptBy: order.builtAt + 900n },
+    } as const
+    const age = async (askedAt: bigint, approvedAt: bigint) => {
+      const kept = JSON.parse((await store.read('sale-asks')) ?? '{}')
+      kept.asks[0].askedAt = String(askedAt)
+      kept.asks[0].used.approvedAt = String(approvedAt)
+      await store.write('sale-asks', JSON.stringify(kept))
+    }
+    // Asked three days ago by this clock, and approved a minute ago by Avow's, it's still kept.
+    await age(now() - 3n * 86_400n, now() - 60n)
+    const before = accepted.calls
+    await services.sell(reserved).catch(() => {})
+    expect(accepted.calls).toBe(before + 1)
+    // Once its day is over it's gone, and nothing approved the sale the acceptance holds again.
+    await age(now() - 60n, now() - SALE_APPROVAL_LASTS - 1n)
+    await expect(services.sell(reserved)).rejects.toMatchObject({
+      reason: 'approval.human_required',
+    })
+    expect(accepted.calls).toBe(before + 1)
+  })
+
   it('uses an approval only while it lasts past the sale’s acceptance deadline, as Avow does', async () => {
     const { services, version, asks, decide, quotes } = await selling()
     const order = orderFor(version, 4)
