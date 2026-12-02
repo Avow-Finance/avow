@@ -244,12 +244,24 @@ export function stopLines(
 
 /**
  * A step a listener took, as `listen` prints it. A decline says it as the buyer hears it, with
- * its reason code and what the buyer can do next.
+ * its reason code and what the buyer can do next. An order that waits on a person to approve its
+ * sale says where they decide it.
  */
 export function stepLine(
   order: { orderId: string },
-  step: { step: string; decline?: OrderDeclineRequest; refusal?: ReasonCode | null },
+  step: {
+    step: string
+    decline?: OrderDeclineRequest
+    refusal?: ReasonCode | null
+    asked?: AskedChange | null
+  },
 ): string {
+  if (step.step === 'awaiting_approval') {
+    const where = step.asked
+      ? `Send your person this link to approve or decline it with their passkey: ${step.asked.link}`
+      : 'Another agent of your business already asked, so your person decides it there.'
+    return `${order.orderId}: waits for your administrator to approve this one sale, which your seller's mandate hands to a person. ${where} The order stays open and its buyer hears nothing new. It's quoted once the sale is approved, or the buyer's next order of the same sale within a day is, if this one lapses first. It's declined if the sale is declined or lapses.`
+  }
   if (!step.decline) return `${order.orderId}: ${step.step}`
   // The buyer hears only that the seller isn't authorized, and the seller hears which limit.
   const own = step.refusal ? ` Your seller's mandate refused it as ${step.refusal}.` : ''
@@ -539,8 +551,10 @@ export async function runListener(deps: ListenDeps): Promise<ListenStop> {
       signal: running.signal,
       onStep: (
         order: { orderId: string },
-        step: { step: string; decline?: OrderDeclineRequest },
+        step: { step: string; decline?: OrderDeclineRequest; first?: boolean },
       ) => {
+        // An order that waits on a person is found again on every read, and said once.
+        if (step.step === 'awaiting_approval' && step.first === false) return
         countStep(tally, step)
         out.log(stepLine(order, step))
         out.status(statusLine(tally))

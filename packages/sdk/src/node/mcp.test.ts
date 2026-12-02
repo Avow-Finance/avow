@@ -47,6 +47,7 @@ describe('avow-sandbox-mcp', () => {
       'top_up',
       'request_change',
       'request_seller_mandate',
+      'request_sale_approval',
       'request_status',
       'publish_offer',
       'offers',
@@ -97,6 +98,7 @@ describe('avow-sandbox-mcp', () => {
       'top_up',
       'request_change',
       'request_seller_mandate',
+      'request_sale_approval',
       'publish_offer',
       'list_offer',
       'withdraw_listing',
@@ -114,6 +116,10 @@ describe('avow-sandbox-mcp', () => {
     expect(tools.find((t) => t.name === 'accept_proposal')?.inputSchema.required).toEqual(['order'])
     // A change names its kind and values, and nothing an agent writes in its own words.
     expect(tools.find((t) => t.name === 'request_change')?.inputSchema.required).toEqual(['kind'])
+    // An ask about one sale names the order, and the sale is read from it and the folder's offer.
+    expect(tools.find((t) => t.name === 'request_sale_approval')?.inputSchema.required).toEqual([
+      'order',
+    ])
     // A search needs only what the agent would pay, and only reads.
     expect(tools.find((t) => t.name === 'search_offers')?.inputSchema.required).toEqual(['budget'])
     // An offer names both charges, since they set what a booking reserves.
@@ -127,7 +133,7 @@ describe('avow-sandbox-mcp', () => {
     ])
   }, 30_000)
 
-  it('offers the approval card with connect and the two asks for a change, and the booking card with book, confirm_booking and order, for a client that renders MCP Apps, and only then', async () => {
+  it('offers the approval card with connect and the three asks, and the booking card with book, confirm_booking and order, for a client that renders MCP Apps, and only then', async () => {
     const c = await connect(mkdtempSync(join(tmpdir(), 'avow-mcp-')))
     const { tools } = await c.listTools()
     // Only the tools that ask or book name a card, so no other answer turns into one.
@@ -137,6 +143,7 @@ describe('avow-sandbox-mcp', () => {
       ['confirm_booking', { resourceUri: 'ui://avow-sandbox/booking' }],
       ['request_change', { resourceUri: 'ui://avow-sandbox/approval' }],
       ['request_seller_mandate', { resourceUri: 'ui://avow-sandbox/approval' }],
+      ['request_sale_approval', { resourceUri: 'ui://avow-sandbox/approval' }],
       ['order', { resourceUri: 'ui://avow-sandbox/booking' }],
     ])
     const { resources } = await c.listResources()

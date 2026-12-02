@@ -102,7 +102,7 @@ Every answer is the person's. None has a silent value.
 | `--decides` | `person` when the administrator approves every sale, or `agent` when it sells by itself inside the limits |
 | `--may-bargain` | The terms it may bargain over. Left out, none |
 
-`--decides person` means the sale that's waiting needs a second approval after the mandate is signed, and no call asks for that approval yet, so the agent then sells nothing by itself. `--decides agent` lets the waiting sale go ahead once the mandate is signed. No person can approve a job's sale yet, so `person` is refused for a job, in the question and in the terms, as a mandate that could sell no job.
+`--decides person` means the sale that's waiting needs a second approval after the mandate is signed, which the agent asks its administrator for by itself, one sale at a time, as [Approving one sale](#approving-one-sale) says. `--decides agent` lets the waiting sale go ahead once the mandate is signed. No person can approve a job's sale yet, so `person` is refused for a job, in the question and in the terms, as a mandate that could sell no job.
 
 The units an order and a day may take, the most for one order, both charge floors and the free cancellation come from the offer the folder publishes, as the tightest limits that still allow it. `sellerTermsFor` builds the terms and checks them with `sellerOfferProblem`, so the agent never asks for a mandate that would stop its own offer. A job sold from no offer has no offer to read, so guided setup also asks `--per-day`, `--most-per-order`, `--late-cancellation` and `--no-show`. Nothing comes from a buyer's order. The terms exclude no buyer or country and ask no business check.
 
@@ -153,11 +153,11 @@ A sale inside every limit and above the approval rule's amount comes back as `ne
 
 ### Approving one sale
 
-Avow takes a request to approve one sale where a deployment has seller's mandates on, and refuses it anywhere else with `approval_request.kind_unavailable`. No SDK call or tool asks for one yet, so the SDK's selling agent refuses a sale its mandate hands to a person as `approval.human_required`.
-
 A person approves one sale, and only that one. The approval names the signing key that makes it, the buyer, the whole offer version and the units, as `SaleContent` in `@avow-finance/spec`. The total it comes to is the offer's price for each unit times the units, which `salePrice` gives, and the card shows the offer whole so the person reads its price, its charges and its delivery. `coversSale` says whether a sale is exactly the approved one, the same key, buyer, offer version and units.
 
 An approval is good once, within 24 hours of being given, which is `SALE_APPROVAL_LASTS`, and lapses unused after that. It names no terms hash, since a service's supplier has minutes to accept, and the buyer's next order of those units from that version is the sale that was approved. Whoever records sales keeps an approval to one sale and to its day, since the check reads only what it's handed. The request rests on the mandate the sale would be made under, so a mandate that replaces it, or a revocation of the key, makes the request stale. An approval lifts no limit, since every limit is checked first, and no job is approved this way, since the request names a service's offer version and a job's terms name no offer. The [approval request](/docs/reference/approval-requests#asking-a-person-to-approve-one-sale) page has the request itself.
+
+Avow takes a `sale` request where a deployment turns seller's mandates on, and the SDK's selling agent asks for one by itself. When `sell` or `listen` meets an order the newest mandate hands to a person, the agent holds the sale to every limit, asks the business's administrator to approve exactly that sale, signed with its enrolled key, and keeps the order open with nothing said to the buyer. It asks once for each buyer and item, quotes the order of exactly the approved sale once the request is approved, and only once, and declines every order that waited when the request is declined, lapses or goes stale. A service order lapses ten minutes after it's built, so when a person decides later, the buyer's next order of the same sale within the day is the one quoted. `askToApproveSale(order)` on `sandboxServices`, `npx avow-sandbox ask-to-approve-sale <order>` and the MCP server's `request_sale_approval` ask before anything quotes, and `request_status` reads the request. Nothing an agent can reach approves one.
 
 The arbiter and the day-90 share in a sale's terms are Avow's to hold to its own when it approves the reserve, as for any commitment.
 
@@ -244,7 +244,7 @@ The check reads only what it's handed, so four things fall to whoever stores man
 
 The amounts a seller's mandate sets stay with the seller. `buyerFacingReason` passes on two of the check's answers, that the sale is approved and that the seller won't deal with this buyer. Every other answer becomes `supplier.not_authorized`, which says the supplier's agent isn't authorized to sell on these terms and names no limit. The two it passes on are the ones `BUYER_HEARS` lists, so a reason added to the check later reaches no buyer until someone lists it there. The seller's agent hears the specific reason. A revoked selling key is one of those answers, so a buyer whose reserve is refused for one hears `supplier.not_authorized` too.
 
-A sale that waits on a person is for the seller's side to settle, so its buyer hears `supplier.not_authorized` too.
+While a person decides a sale, its buyer hears nothing new. `approval.human_required` isn't in `BUYER_HEARS`, so no reason reaches the buyer while the order waits, and the order stays open with no decline. When no approval comes, the buyer hears `supplier.not_authorized`.
 
 A buyer that varies its orders can still infer roughly where a limit sits from which of them are refused.
 
@@ -262,6 +262,6 @@ The SDK's selling agent is the first of the two layers. Before `publish` lists a
 
 The agent counts its own ledger from the quotes it keeps in its `.avow` folder. A sale it quoted today under the same line of limits counts toward the day's units while it can still bind the seller or binds it, and its price counts as outstanding until it's due. Another agent with the same key, in another folder, isn't counted, so run one seller on a key. Services and jobs count in one ledger, since a mandate's limits hold across everything the seller sells. The services file keeps the services it quoted and `job-sales` the jobs, and every check reads both in the same turn as the sale it records.
 
-Avow's records of a buyer aren't open to a selling agent yet, so the agent reads a buyer's country as unknown and treats it as not having passed a business check. A mandate that excludes any country, or requires a check, refuses every sale until they are. No SDK call asks a person to approve one sale yet, so a sale the mandate hands to a person is refused as `approval.human_required`, and its buyer sees the order lapse.
+Avow's records of a buyer aren't open to a selling agent yet, so the agent reads a buyer's country as unknown and treats it as not having passed a business check. A mandate that excludes any country, or requires a check, refuses every sale until they are. A sale the mandate hands to a person waits on one, as [Approving one sale](#approving-one-sale) says, and a job the mandate hands to a person is refused as `seller_mandate.job_approval_unavailable`, since no job is approved this way.
 
 The agent holds itself to its mandate in its own process, and a seller running other code isn't held by this. Avow is the second layer where a deployment has seller's mandates on, and anywhere else nothing but the agent's own process holds it to a mandate.

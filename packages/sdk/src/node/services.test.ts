@@ -1,8 +1,9 @@
 import { dollars, offerVersionId, toWire } from '@avow-finance/spec'
 import { describe, expect, it } from 'vitest'
-import type { SellAskOutcome } from '../sandbox/services.js'
+import type { SaleAskOutcome, SellAskOutcome } from '../sandbox/services.js'
 import {
   type AskToSellDeps,
+  askToApproveSaleCommand,
   askToSellCommand,
   bookingSentence,
   offerSentences,
@@ -367,6 +368,58 @@ describe('avow-sandbox ask-to-sell', () => {
     const declined = await run(['--terms', 't.json'], { states: ['waiting', 'declined'] })
     expect(declined.said.join('\n')).not.toMatch(/in force|reads as signed/)
     expect(declined.standings).toEqual([])
+  })
+})
+
+describe('avow-sandbox ask-to-approve-sale', () => {
+  const ORDER = 'cd'.repeat(16)
+  async function run(args: string[], outcome: SaleAskOutcome, status = 'requested') {
+    const said: string[] = []
+    const failed: string[] = []
+    const sent: unknown[] = []
+    await askToApproveSaleCommand(args, {
+      services: async () => ({
+        inbox: async () => [{ orderId: ORDER, status }] as never,
+        askToApproveSale: async (order) => {
+          sent.push(order)
+          return outcome
+        },
+      }),
+      log: (line) => said.push(line),
+      fail: (line) => failed.push(line),
+    })
+    return { said, failed, sent }
+  }
+  const link = `https://console.example/#sign-${'ab'.repeat(16)}`
+  const taken: SaleAskOutcome = {
+    ok: true,
+    asked: { request: { id: 'ab'.repeat(16), status: { state: 'waiting' } } as never, link },
+  }
+
+  it('asks about the new order named, and prints the request and the link for the person', async () => {
+    const { said, sent } = await run([ORDER], taken)
+    expect(sent).toEqual([{ orderId: ORDER, status: 'requested' }])
+    expect(said.join('\n')).toContain(link)
+    expect(said[0]).toContain(`request ${'ab'.repeat(16)}`)
+    expect(said.join('\n')).toMatch(/buyer hears nothing new/)
+  })
+
+  it('says what Avow or the agent answered when nothing was asked', async () => {
+    const notice = 'Nothing was asked.'
+    const { said } = await run([ORDER], {
+      ok: false,
+      reason: 'approval_request.cooling_down',
+      notice,
+    })
+    expect(said).toEqual([notice])
+  })
+
+  it('takes one order id, and asks about no order that isn’t new', async () => {
+    expect((await run([], taken)).failed).toEqual(['ask-to-approve-sale takes <order>'])
+    expect((await run([ORDER, 'more'], taken)).failed).toHaveLength(1)
+    const quoted = await run([ORDER], taken, 'quoted')
+    expect(quoted.sent).toHaveLength(0)
+    expect(quoted.failed[0]).toMatch(/No new order/)
   })
 })
 

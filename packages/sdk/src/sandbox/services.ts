@@ -2,6 +2,7 @@ import {
   type CommitmentReference,
   canonicalJson,
   type DeclineReason,
+  handsToPerson,
   isJobOfferVersion,
   type JobOfferVersion,
   type OfferListing,
@@ -26,6 +27,7 @@ import {
   publishedOffer,
   type ReasonCode,
   SANDBOX_PATHS,
+  type SaleContent,
   SERVICE_ACCEPT_WITHIN,
   SERVICE_ORDER_ACCEPT_MARGIN,
   type SellerCategory,
@@ -34,6 +36,7 @@ import {
   type ServiceOrder,
   type ServiceOrderRequest,
   type ServiceQuote,
+  saleContentOf,
   saleFacts,
   serviceOfferTerms,
   serviceOrderProblem,
@@ -68,6 +71,7 @@ import {
   readOwnRequest,
   sellerMandateAsk,
 } from './requests.js'
+import { saleAsks } from './sale-asks.js'
 import { dropSellAsk, keepSellAsk, loadSellAsk } from './seller-ask.js'
 import {
   holdOffer,
@@ -148,6 +152,20 @@ export type ServiceSellStep =
       refusal: ReasonCode | null
       standing: SellerStanding | null
     }
+  /**
+   * The seller's mandate hands this sale to a person and no approval covers it yet, so the agent
+   * asked its business's administrator to approve this one sale, or found the ask already open for
+   * this buyer and item, and left the order open. The buyer hears nothing new while it waits.
+   * `asked` is the request with the link for the agent's person, or null where another agent of
+   * the business holds the ask. `first` is true the first time the order is found waiting, so the
+   * person is told once.
+   */
+  | {
+      step: 'awaiting_approval'
+      asked: AskedChange | null
+      first: boolean
+      standing: SellerStanding
+    }
 
 /** A thread order read from Avow, with what its replay found, or null when it replays. */
 export interface ReadThread {
@@ -167,6 +185,23 @@ export type SellAskOutcome =
  */
 export const SELLER_MANDATE_ASKS_UNTAKEN =
   "This Avow deployment doesn't take seller's mandate requests, so nothing was asked."
+
+/** What asking a person to approve one sale came to. */
+export type SaleAskOutcome =
+  | { ok: true; asked: AskedChange }
+  | { ok: false; reason: ReasonCode; notice: string }
+
+/** What an agent is told when the deployment holds no seller's mandates, so no sale waits on a person. */
+export const SALE_ASKS_UNTAKEN =
+  "This Avow deployment holds no seller's mandates, so no sale waits on a person and nothing was asked."
+
+/** What an agent is told when another agent of its business holds the ask for this buyer and item. */
+export const SALE_ASK_ELSEWHERE =
+  'Another agent of your business already asked to approve a sale of this item to this buyer, so nothing more was asked. The order stays open while that ask waits.'
+
+/** What an agent is told when no approval will come for a sale, with its own reason. */
+export const saleAskEnded = (refusal: ReasonCode) =>
+  `No approval will come for this sale (${refusal}), so nothing more was asked for this order.`
 
 /** What Avow said to a listing. */
 export type ListOutcome =
@@ -284,6 +319,18 @@ export interface SandboxServices {
     id: string,
     o?: { every?: number; signal?: AbortSignal; onRead?: (asked: AskedChange) => void },
   ): Promise<AskedChange>
+  /**
+   * Asks the business's administrator to approve one sale its seller's mandate hands to a person,
+   * for a new order in the inbox, signed with the agent's own enrolled key. The ask names exactly
+   * what the spec's `sale` request names: the signing key, the buyer, the whole offer version this
+   * folder publishes and the units. The sale is held to every limit of the newest mandate first, so
+   * nobody is asked about a sale that could never be made, and an order the mandate doesn't hand to
+   * a person throws. It only asks, and only the administrator's passkey approves. One ask is open
+   * for each buyer and item, so an order that finds one open waits on it, and an order that waited
+   * on an ask that was declined or lapsed isn't asked about again. `sell` and `listen` ask the
+   * same way by themselves, and quote the order once the request is approved.
+   */
+  askToApproveSale(order: ServiceOrder): Promise<SaleAskOutcome>
   /**
    * Reads where the agent stands as a seller, from Avow: the seller's mandate in force for its
    * signing key, checked as one chain the business account signed, or one of two standings with
@@ -519,6 +566,10 @@ export async function sandboxServices(o: MailboxOptions = {}): Promise<SandboxSe
     domain,
     send: context.send,
   }
+
+  // Asking a person to approve one sale.
+
+  const sales = saleAsks(store, asking)
 
   async function askToSell(
     terms: SellerMandateTerms,
@@ -1035,11 +1086,27 @@ export async function sandboxServices(o: MailboxOptions = {}): Promise<SandboxSe
       // are one change, so two orders at once can't share the last place or both pass a limit. An
       // order already quoted is checked again and keeps its place either way.
       const name = version.item.name
+      // A sale the mandate hands to a person is quoted only on an approval of exactly this sale,
+      // read from Avow before the change, and taken by this order inside it, once.
+      const content = saleContentOf(terms, version, {
+        signingKey: signing.address,
+        buyer: sale.buyer.businessId,
+      })
+      const approval = await approvalFor(standing, content, sale.orderId, facts.price, now)
       // When the day's places are all taken, the soonest one frees, which the decline suggests.
       let full: bigint | null = null
       try {
         await keep(async (k) => {
-          await holdToMandate(store, standing, heldSale(sale, terms, version), now)
+          const approvedSale =
+            approval && content && (await sales.unused(content, sale.orderId))
+              ? approval.sale
+              : null
+          await holdToMandate(
+            store,
+            standing,
+            { ...heldSale(sale, terms, version), approvedSale },
+            now,
+          )
           const place: Quoted = {
             orderId: sale.orderId,
             item: name,
@@ -1054,10 +1121,18 @@ export async function sandboxServices(o: MailboxOptions = {}): Promise<SandboxSe
             full = held.full
             return {}
           }
+          // Marked used before the quote is sent, so no second order is quoted on it.
+          if (approvedSale && content && approval) {
+            await sales.use(content, sale.orderId, approval.approvedAt)
+          }
           return { quoted: held.quoted }
         })
       } catch (error) {
         if (!(error instanceof SellerMandateRefusal)) throw error
+        // The mandate hands the sale to a person, so the order waits on one while they decide.
+        if (error.reason === 'approval.human_required' && content) {
+          return awaitPerson(sale, content, standing, onStep)
+        }
         const as = refusedAs(error.reason)
         return turnAway(sale, { reason: as.reason }, as.refusal, standing, onStep)
       }
@@ -1120,8 +1195,11 @@ export async function sandboxServices(o: MailboxOptions = {}): Promise<SandboxSe
         if (!version) {
           throw new Error("The order is for an offer this business hasn't published.")
         }
-        const held = heldSale(sale, sale.quote.terms, version)
-        await holdInTurn(store, standing, held, systemClock())
+        // A sale a person approved passes again on the approval its quote used, and on no other.
+        const now = systemClock()
+        const approvedSale = await sales.usedBy(sale.orderId, now)
+        const held = { ...heldSale(sale, sale.quote.terms, version), approvedSale }
+        await holdInTurn(store, standing, held, now)
       }
       // Null when an earlier run's acceptance was already on the lock, which Avow reads either way.
       const acceptedIn = await context.accept(sale.buyer, sale.quote)
@@ -1134,6 +1212,91 @@ export async function sandboxServices(o: MailboxOptions = {}): Promise<SandboxSe
       })
       onStep?.({ step: 'accepted', acceptedIn, standing })
     }
+  }
+
+  /**
+   * The approved sale an order can be quoted on, or null. Avow is read only where the mandate in
+   * force hands a sale at this price to a person and the sale is one a person can approve.
+   */
+  async function approvalFor(
+    standing: SellerStanding,
+    content: SaleContent | null,
+    orderId: string,
+    price: bigint,
+    now: bigint,
+  ) {
+    if (!content || standing.state !== 'in_force') return null
+    if (!handsToPerson(standing.chain.current.signed.message.approvalRule, price)) return null
+    return sales.usable(content, orderId, standing.chain.current.hash, now)
+  }
+
+  /**
+   * Keeps an order open while a person decides the one sale it would make, asking once for its
+   * buyer and item, and says so once. When the ask ends with no approval, the order is declined,
+   * and its buyer hears only what `supplierDeclineReason` gives for the agent's own reason.
+   */
+  async function awaitPerson(
+    sale: ServiceOrder,
+    content: SaleContent,
+    standing: SellerStanding,
+    onStep?: (step: ServiceSellStep) => void,
+  ) {
+    const wait = await sales.wait(content, sale.orderId)
+    if (wait.at === 'waiting') {
+      onStep?.({ step: 'awaiting_approval', asked: wait.asked, first: wait.first, standing })
+      return
+    }
+    const as = refusedAs(wait.refusal)
+    return turnAway(sale, { reason: as.reason }, as.refusal, standing, onStep)
+  }
+
+  async function askToApproveSale(order: ServiceOrder): Promise<SaleAskOutcome> {
+    const { signing } = context.needSupplier()
+    if (order.status !== 'requested') {
+      throw new Error('Only a new order can wait on a person to approve its sale.')
+    }
+    const version = publishedOffer(order, await publishedServices())
+    if (!version) {
+      throw new Error(
+        "The order is for an offer version this folder doesn't publish, so it makes no sale.",
+      )
+    }
+    const standing = await sellerStanding()
+    if (standing.state === 'off') {
+      return {
+        ok: false,
+        reason: 'approval_request.kind_unavailable',
+        notice: `${SALE_ASKS_UNTAKEN} ${standing.notice}`,
+      }
+    }
+    // Throws where Avow holds seller's mandates and none for the key.
+    mandateToHold(standing)
+    const now = systemClock()
+    const terms = serviceOfferTerms(version, order.quantity, order.builtAt, settlement)
+    const content = saleContentOf(terms, version, {
+      signingKey: signing.address,
+      buyer: order.buyer.businessId,
+    })
+    if (!content) throw new Error("The order's terms make no sale a person can approve.")
+    // Held to every limit first, with no approval, so nobody is asked about a sale past one.
+    try {
+      await holdInTurn(store, standing, heldSale(order, terms, version), now)
+    } catch (error) {
+      if (!(error instanceof SellerMandateRefusal) || error.reason !== 'approval.human_required') {
+        throw error
+      }
+      const wait = await sales.wait(content, order.orderId)
+      if (wait.at === 'ended') {
+        return { ok: false, reason: wait.refusal, notice: saleAskEnded(wait.refusal) }
+      }
+      if (!wait.asked) {
+        return { ok: false, reason: 'approval_request.already_waiting', notice: SALE_ASK_ELSEWHERE }
+      }
+      return { ok: true, asked: wait.asked }
+    }
+    throw new RangeError(
+      "The seller's mandate doesn't hand this sale to a person, so there's nothing to approve. Quote it with sell.",
+    )
   }
 
   const quotes = async () => (await kept()).quoted
@@ -1250,6 +1413,7 @@ export async function sandboxServices(o: MailboxOptions = {}): Promise<SandboxSe
     takeWaitedOrders,
     termsToSell,
     awaitSellRequest,
+    askToApproveSale,
     published,
     withdraw,
     listWithAvow,

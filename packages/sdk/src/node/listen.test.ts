@@ -62,6 +62,21 @@ describe("a listener's status", () => {
     expect(line).toContain('The supplier would take 2 units.')
   })
 
+  it('says where a person decides a sale the mandate hands to one, and that the buyer hears nothing new', () => {
+    const link = `https://console.example/#sign-${'ab'.repeat(16)}`
+    const asked = { request: {} as never, link }
+    const line = stepLine({ orderId: 'o1' }, { step: 'awaiting_approval', asked })
+    expect(line).toContain(link)
+    expect(line).toMatch(/approve this one sale/)
+    expect(line).toMatch(/its buyer hears nothing new/)
+    const elsewhere = stepLine({ orderId: 'o1' }, { step: 'awaiting_approval', asked: null })
+    expect(elsewhere).toMatch(/Another agent of your business already asked/)
+    // Waiting is no step a listener counts.
+    const tally = newTally(new Date())
+    countStep(tally, { step: 'awaiting_approval' })
+    expect([tally.quoted, tally.accepted, tally.declined]).toEqual([0, 0, 0])
+  })
+
   it('hears every read of the inbox, a failed one included', async () => {
     const stop = new AbortController()
     const reads: boolean[] = []

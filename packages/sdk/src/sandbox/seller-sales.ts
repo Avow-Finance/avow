@@ -1,6 +1,7 @@
 import {
   type ChainedTerms,
   JOB_CATEGORY,
+  type SaleContent,
   SERVICE_CATEGORY,
   type SellerCategory,
   type ServiceOfferVersion,
@@ -124,6 +125,8 @@ export interface HeldSale {
   signingKey: Address
   /** The thread move the sale is agreed by, when it's agreed in a negotiation thread. */
   move?: Parameters<typeof holdSale>[1]['move']
+  /** The sale a person approved, which a sale the mandate hands to a person has to be exactly. */
+  approvedSale?: SaleContent | null
 }
 
 /**
@@ -152,6 +155,7 @@ export async function holdToMandate(
       signingKey: sale.signingKey,
       ledger: ledgerFor(held, facts.category, facts.item, sales, now),
       ...(sale.move ? { move: sale.move } : {}),
+      approvedSale: sale.approvedSale ?? null,
     },
     now,
   )

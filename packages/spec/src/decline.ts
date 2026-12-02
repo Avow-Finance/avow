@@ -99,9 +99,10 @@ export const DECLINE_RETRY_MAX = 7n * 24n * 60n * 60n
 
 /**
  * The answers of the seller's mandate check a buyer hears as they are. A buyer acts on hearing
- * that its seller won't deal with it. `approval.human_required` isn't here, since Avow takes no
- * request to approve one sale yet, so a buyer told to wait would wait for nothing. It joins this
- * list once Avow takes that request.
+ * that its seller won't deal with it. `approval.human_required` isn't here. A selling agent whose
+ * sale waits on a person keeps the order open and sends no reason while it waits, since a decline
+ * would end an order a person may still approve, and the buyer hears `supplier.not_authorized`
+ * only once no approval will come.
  */
 export const BUYER_HEARS = [
   'approved',
@@ -199,7 +200,7 @@ export interface OrderDecline extends OrderDeclineRequest {
  * The reasons a supplier's agent can decline a mailbox order with. A job order books no offer
  * version, so nothing about an offer applies to one. Neither kind is open to bargaining, so
  * neither takes a reason about a term or a round of proposals. `approval.human_required` joins a
- * list once `BUYER_HEARS` does, since a buyer told to wait would otherwise wait for nothing.
+ * list only once `BUYER_HEARS` does, and an order whose sale waits on a person stays open meanwhile.
  */
 export const ORDER_DECLINES = {
   job: [

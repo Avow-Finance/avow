@@ -692,6 +692,50 @@ function defaultAskDeps(): AskToSellDeps {
   }
 }
 
+/** What `ask-to-approve-sale` uses beyond its arguments, which a test replaces. */
+export interface AskToApproveSaleDeps {
+  services: () => Promise<Pick<SandboxServices, 'inbox' | 'askToApproveSale'>>
+  log: (line: string) => void
+  fail: (message: string) => void
+}
+
+/**
+ * `avow-sandbox ask-to-approve-sale <order>`. Asks the business's administrator to approve the one
+ * sale a new order would make, where the seller's mandate hands it to a person, signed with the
+ * agent's own key, and prints the link for the person who decides. It only asks: nothing here
+ * approves it. `listen` asks the same way by itself, and quotes the order once it's approved.
+ */
+export async function askToApproveSaleCommand(
+  args: readonly string[],
+  deps: AskToApproveSaleDeps = {
+    services: () => sandboxServices({ store: fileStore() }),
+    log: (line) => console.log(line),
+    fail,
+  },
+): Promise<void> {
+  const [order, ...rest] = args
+  if (!order || order.startsWith('--') || rest.length > 0) {
+    return deps.fail('ask-to-approve-sale takes <order>')
+  }
+  const services = await deps.services()
+  const waiting = (await services.inbox()).find((o) => o.orderId === order)
+  if (waiting?.status !== 'requested') {
+    return deps.fail(
+      `No new order ${order} is waiting on this business, so there's no sale to ask about.`,
+    )
+  }
+  const outcome = await services.askToApproveSale(waiting)
+  if (!outcome.ok) return deps.log(outcome.notice)
+  const { request, link } = outcome.asked
+  deps.log(
+    `Asked your administrator to approve this one sale, request ${request.id}. It's ${request.status.state}.`,
+  )
+  deps.log(`Send your person this link to approve or decline it with their passkey: ${link}`)
+  deps.log(
+    'The order stays open and its buyer hears nothing new. listen quotes it once the sale is approved, and declines it if the sale is declined or lapses.',
+  )
+}
+
 /**
  * What `decline` is asked: the order, a reason code and the fields that reason takes, or what's
  * wrong with its arguments. A time to ask again is given in minutes from now, at most a week.

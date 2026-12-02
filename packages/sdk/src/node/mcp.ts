@@ -60,6 +60,7 @@ import { type AskedChange, changeWords, hasSettled, isUsable } from '../sandbox/
 import { SELLER_MANDATE_HELD_BY, SellerMandateRefusal } from '../sandbox/seller-mandate.js'
 import { sellingOf } from '../sandbox/seller-terms.js'
 import {
+  SALE_ASK_ELSEWHERE,
   type SandboxServices,
   SellAskWaiting,
   type ServiceBuyOutcome,
@@ -282,7 +283,12 @@ type FundsTool = (typeof FUNDS_TOOLS)[number]
  * The tools that ask the business for a change to the agent's authority, and read where it stands.
  * They ask and read: only the business's administrator decides, with their passkey.
  */
-const REQUEST_TOOLS = ['request_change', 'request_seller_mandate', 'request_status'] as const
+const REQUEST_TOOLS = [
+  'request_change',
+  'request_seller_mandate',
+  'request_sale_approval',
+  'request_status',
+] as const
 type RequestTool = (typeof REQUEST_TOOLS)[number]
 
 /**
@@ -697,6 +703,27 @@ export const MCP_TOOLS = [
     _meta: { ui: { resourceUri: APPROVAL_CARD_URI } },
   },
   {
+    name: 'request_sale_approval',
+    title: 'Ask to approve one sale',
+    annotations: {
+      readOnlyHint: false,
+      destructiveHint: false,
+      idempotentHint: true,
+      openWorldHint: true,
+    },
+    description:
+      "Asks your business's administrator to approve one sale your seller's mandate hands to a person, for a new order waiting on your business. It asks about exactly that sale: your signing key, the buyer, the offer version you publish and the units. It only asks, and approves nothing. It answers with a link for your person, where the administrator approves or declines with their passkey. An approval is good for that one sale, once, within a day, and changes no limit. sell asks the same way by itself, so call this only to ask before you call sell. The order stays open while your person decides and its buyer hears nothing new. Call sell again once request_status says it's approved, and the order is quoted, or the buyer's next order of the same sale within a day if this one lapses first. A sale a person declines, or one that lapses, is declined with supplier.not_authorized. No job is approved this way.",
+    inputSchema: {
+      type: 'object',
+      properties: {
+        order: { type: 'string', description: 'The id of the order, from orders' },
+      },
+      required: ['order'],
+      additionalProperties: false,
+    },
+    _meta: { ui: { resourceUri: APPROVAL_CARD_URI } },
+  },
+  {
     name: 'request_status',
     title: 'Where a request stands',
     annotations: {
@@ -713,7 +740,7 @@ export const MCP_TOOLS = [
         id: {
           type: 'string',
           description:
-            'The request id request_change, request_seller_mandate or book answered with',
+            'The request id request_change, request_seller_mandate, request_sale_approval, sell or book answered with',
         },
       },
       required: ['id'],
@@ -971,7 +998,7 @@ export const MCP_TOOLS = [
       openWorldHint: true,
     },
     description:
-      "Takes the next step on a service order to your business, for an agent connected to sell. A new order is quoted, which signs your business's agreement to the terms the offer builds, so the buyer can fund it. A funded order is accepted on the buyer's lock, after the open verifier's checks pass, and only when its quote is one this agent signed. It quotes only an offer your business published from this folder, since the offer in an order is the buyer's copy, and it refuses an order past the offer's bookings for the day. When Avow serves a seller's mandate for your signing key, it also refuses a quote or an acceptance the mandate doesn't allow, with the reason. Where Avow holds seller's mandates and none for your signing key, it quotes and accepts nothing until your administrator signs one, sends nothing, and says how to ask. Where the deployment holds no seller's mandates, your signing key is your only limit. The answer says which applies. An order it won't quote it declines with a reason the buyer hears: a version you replaced, an item you don't publish, a day already full, or a sale your seller's mandate or Avow refuses, which the buyer hears only as supplier.not_authorized. Call decline to turn an order away for another reason.",
+      "Takes the next step on a service order to your business, for an agent connected to sell. A new order is quoted, which signs your business's agreement to the terms the offer builds, so the buyer can fund it. A funded order is accepted on the buyer's lock, after the open verifier's checks pass, and only when its quote is one this agent signed. It quotes only an offer your business published from this folder, since the offer in an order is the buyer's copy, and it refuses an order past the offer's bookings for the day. When Avow serves a seller's mandate for your signing key, it also refuses a quote or an acceptance the mandate doesn't allow, with the reason. Where Avow holds seller's mandates and none for your signing key, it quotes and accepts nothing until your administrator signs one, sends nothing, and says how to ask. Where the deployment holds no seller's mandates, your signing key is your only limit. The answer says which applies. An order it won't quote it declines with a reason the buyer hears: a version you replaced, an item you don't publish, a day already full, or a sale your seller's mandate or Avow refuses, which the buyer hears only as supplier.not_authorized. When your seller's mandate hands a sale to a person, it asks your administrator to approve that one sale, once for each buyer and item, and answers with the link for your person. The order stays open and its buyer hears nothing new. Call sell again once request_status says the sale is approved, and it's quoted once. If the sale is declined or lapses, sell declines the order. Call decline to turn an order away for another reason.",
     inputSchema: {
       type: 'object',
       properties: {
@@ -1858,10 +1885,47 @@ export function mcpAgent(
     )
   }
 
+  async function requestSaleApproval(args: Record<string, unknown>): Promise<ToolAnswer> {
+    const orderId = typeof args.order === 'string' ? args.order.trim() : ''
+    if (orderId === '') throw new RangeError('Give the id of the order, from orders')
+    const mine = await services()
+    const waiting = (await mine.inbox()).find((o) => o.orderId === orderId)
+    if (waiting?.status !== 'requested') {
+      return {
+        text: `No new order ${orderId} is waiting on your business, so there's no sale to ask about. It may have lapsed, been quoted, or its next step is the buyer's.`,
+        structured: { order: orderId, asked: false },
+        isError: true,
+      }
+    }
+    const outcome = await mine.askToApproveSale(waiting)
+    if (!outcome.ok) {
+      return {
+        text: outcome.notice,
+        structured: {
+          order: orderId,
+          asked: false,
+          reason: outcome.reason,
+          notice: outcome.notice,
+        },
+        isError: false,
+      }
+    }
+    const facts = requestFacts(outcome.asked)
+    return {
+      text: `${saleWaitSentence(orderId, outcome.asked)} ${requestSentence(outcome.asked)}`,
+      structured: { order: orderId, asked: true, ...facts },
+      isError: false,
+    }
+  }
+
+  /** What an agent is told of an order that waits on a person to approve its one sale. */
+  const saleWaitSentence = (orderId: string, asked: AskedChange | null) =>
+    `Order ${orderId} waits on your administrator to approve this one sale, which your seller's mandate hands to a person${asked ? `, request ${asked.request.id}` : ''}. No quote was sent, and the order stays open with nothing new said to its buyer. Call sell again once ${asked ? 'request_status says it is approved' : 'that ask is approved'}, and it's quoted, once. An order lapses ten minutes after it was built, so if this one lapses first, the buyer's next order of the same units from the same offer version within a day is quoted on the approval. If the sale is declined or lapses, sell declines the order with supplier.not_authorized.`
+
   async function requestStatus(args: Record<string, unknown>): Promise<ToolAnswer> {
     if (typeof args.id !== 'string' || !isApprovalRequestId(args.id)) {
       throw new RangeError(
-        'id is the request id request_change, request_seller_mandate or book answered with',
+        'id is the request id request_change, request_seller_mandate, request_sale_approval, sell or book answered with',
       )
     }
     const asked = await agentRequest(args.id, {
@@ -2300,6 +2364,8 @@ export function mcpAgent(
     let declined: OrderDeclineRequest | null = null
     // The seller's own reason for a decline, which its buyer never hears.
     let ownRefusal: string | null = null
+    // The request a person decides the sale on, when the mandate hands it to one.
+    let awaiting: { asked: AskedChange | null } | null = null
     // The step is taken once more when the mandate was signed while the first try ran.
     for (let again = false; ; again = true) {
       try {
@@ -2310,6 +2376,7 @@ export function mcpAgent(
             declined = step.decline
             ownRefusal = step.refusal
           }
+          if (step.step === 'awaiting_approval') awaiting = { asked: step.asked }
         })
         break
       } catch (error) {
@@ -2341,6 +2408,19 @@ export function mcpAgent(
           },
           isError: true,
         }
+      }
+    }
+    if (awaiting) {
+      const { asked } = awaiting as { asked: AskedChange | null }
+      return {
+        text: `${saleWaitSentence(orderId, asked)} ${asked ? requestSentence(asked) : SALE_ASK_ELSEWHERE}`,
+        structured: {
+          ...orderFacts(waiting),
+          step: 'awaiting_approval',
+          acceptedIn: null,
+          ...(asked ? { request: requestFacts(asked) } : { request: null }),
+        },
+        isError: false,
       }
     }
     if (declined) {
@@ -2490,6 +2570,7 @@ export function mcpAgent(
         if (name === 'commitment_events') return await commitmentEvents(args)
         if (name === 'request_change') return await requestChange(args)
         if (name === 'request_seller_mandate') return await requestSellerMandate(args)
+        if (name === 'request_sale_approval') return await requestSaleApproval(args)
         if (name === 'request_status') return await requestStatus(args)
         if (name === 'publish_offer') return await publishOffer(args)
         if (name === 'offers') return await offers()

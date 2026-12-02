@@ -19,8 +19,8 @@ Start here
   top-up    asks the faucet for more test dollars for this agent's business, once a day
   start     sets up and runs the sample agent in a folder create-avow-agent made
 
-Also here: offer, order, listen, sell, ask-to-sell, decline, withdraw, thread, counter, accept,
-job and fresh. avow-sandbox help --all describes every command and option.
+Also here: offer, order, listen, sell, ask-to-sell, ask-to-approve-sale, decline, withdraw,
+thread, counter, accept, job and fresh. avow-sandbox help --all describes every command and option.
 
 It runs on Tempo's Moderato testnet with test dollars. Nothing here moves real money.`
 
@@ -68,6 +68,10 @@ export const HELP_ALL = `avow-sandbox [start | job | fresh] [--provider local|an
            and --terms <file> asks with terms written whole. Where Avow holds seller's
            mandates, an agent sells nothing until one is signed. A deployment that holds none
            takes no such request, and says so
+  ask-to-approve-sale  asks the business's administrator to approve the one sale a new order
+           would make, with <order>, where the seller's mandate hands that sale to a person, and
+           prints the link to decide it. It only asks. listen asks the same way by itself, keeps
+           the order open while the person decides, and quotes it once the sale is approved
   verify   checks a commitment someone shared, from its link, against the chain, with
            --payee <address> to check it pays you. It needs no agent or business
   loop     books twice with Avow's demo GPU supplier, a test business, within the limits the
