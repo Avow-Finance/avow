@@ -25,7 +25,9 @@ import {
   sellingOf,
 } from '../sandbox/seller-terms.js'
 import { type SandboxServices, SellAskWaiting, sandboxServices } from '../sandbox/services.js'
-import { readOpenTerms, saidTerms, typedTerms } from './bargain.js'
+import { saidTerms } from '../sandbox/words.js'
+import { readOpenTerms } from './bargain.js'
+import { bargainAsk } from './guided-bargain.js'
 import { fileStore } from './platform.js'
 import { amount, MOST } from './services.js'
 
@@ -147,7 +149,7 @@ function questions(selling: Selling): { key: Key; ask: string }[] {
     { key: 'decides', ask: `Who decides each sale. ${whoDecides(selling)}` },
     {
       key: 'may_bargain',
-      ask: `Your offer opens ${saidTerms(open)} to bargaining. Which of them may your agent bargain over? A mandate that keeps one of them fixed stops the agent selling this offer, until you publish a version that opens fewer. Type none, or any of ${typedTerms(open)} separated by commas`,
+      ask: `Your offer opens ${saidTerms(open)} to bargaining. May your agent bargain over ${open.length === 1 ? 'it' : 'them'}? Type yes or no. A mandate that keeps any of them fixed stops the agent selling this offer, so no means publishing a version of the offer without them first`,
     },
   ]
   // Bargaining is asked only about an offer that opens a term, since there is nothing else to move.
@@ -168,7 +170,11 @@ const listOf = (v: unknown): string[] | null =>
 const micros = (dollars: number) => BigInt(Math.round(dollars * 1_000_000))
 const DOLLARS = `in dollars, above zero and up to ${MOST.dollars.toLocaleString('en-US')}`
 
-type Read<T> = { value: T } | { error: string }
+/**
+ * How an answer reads: a value, words to ask it again with, or a reason guided setup ends there,
+ * for an answer that reads but leaves nothing a mandate could be asked for.
+ */
+type Read<T> = { value: T } | { error: string } | { stop: string }
 const dollars = (v: unknown, what: string): Read<bigint> => {
   const n = amount(numberOf(v), MOST.dollars, 0.000001, null)
   return n === null || n === 0 ? { error: `Give ${what} ${DOLLARS}.` } : { value: micros(n) }
@@ -245,18 +251,31 @@ const READ = {
       ? { value: { kind: 'always' } }
       : { error: `Who decides each sale is person or agent. ${whoDecides(selling)}.` }
   },
-  // Only the terms the offer opens can be named, so a mandate never lets its agent move another.
+  // The spec refuses an offer that opens a term its mandate keeps fixed, and a mandate may name
+  // no term the offer doesn't open, so the one list that works is every term the offer opens.
   may_bargain: (v: unknown, selling: Selling): Read<OpenTerm[]> => {
     const open = openedBy(selling.offer)
-    const read = readOpenTerms(v, open)
-    if (!('error' in read)) return read
-    return open.length === 0
-      ? { error: 'Your offer opens no term to bargaining, so the agent may bargain over none.' }
-      : { error: `Your offer opens only ${saidTerms(open)} to bargaining. ${read.error}` }
+    if (open.length === 0) {
+      const none = readOpenTerms(v, open)
+      return 'error' in none
+        ? { error: 'Your offer opens no term to bargaining, so the agent may bargain over none.' }
+        : none
+    }
+    const said = typeof v === 'string' ? v.trim().toLowerCase() : ''
+    if (said === 'yes') return { value: [...open] }
+    const listed = said === 'no' ? { value: [] } : readOpenTerms(v, open)
+    if ('error' in listed) {
+      return { error: `Type yes or no. Your offer opens ${saidTerms(open)} to bargaining.` }
+    }
+    return listed.value.length === open.length ? listed : { stop: keptFixed(open) }
   },
 } satisfies { [K in Key]: (v: unknown, selling: Selling, now: bigint) => Read<unknown> }
 
 type Values = { [K in Key]: Extract<ReturnType<(typeof READ)[K]>, { value: unknown }>['value'] }
+
+/** Why guided setup ends at an answer that keeps fixed a term the offer opens. */
+const keptFixed = (open: readonly OpenTerm[]) =>
+  `Your offer opens ${saidTerms(open)} to bargaining, and a seller's mandate that keeps any of them fixed stops the agent selling it, so nothing was asked. Publish a version of the offer without the terms it may not bargain over, then run guided setup again.`
 
 /**
  * Reads the answers given so far into what the terms take, or says which are missing, or why one
@@ -280,6 +299,7 @@ export function readGuidedInput(
     if (input[key] === undefined) continue
     const read = READ[key](input[key], selling, now)
     if ('error' in read) return read
+    if ('stop' in read) return { error: read.stop }
     got[key] = read.value
   }
   const v = got as Values
@@ -516,7 +536,20 @@ export type GuidedEnd =
 export async function guidedSetup(deps: GuidedDeps): Promise<GuidedEnd> {
   const { services, log } = deps
   const how = `run ${GUIDED_COMMAND}`
-  if ((await services.sellerStanding()).state !== 'missing') return { at: 'ready' }
+  const standing = await services.sellerStanding()
+  // A mandate in force is replaced, never set up again, and the one change guided setup asks
+  // for then is to let the agent bargain over terms the person names.
+  if (standing.state === 'in_force' && deps.input.may_bargain !== undefined) {
+    const asked = bargainAsk(standing.chain.current.signed.message, deps.input.may_bargain)
+    if ('stop' in asked) return refuse(deps, asked.stop)
+    if ('said' in asked) {
+      log(asked.said)
+      return { at: 'ready' }
+    }
+    for (const line of asked.shown) log(line)
+    return sendAsk(deps, asked.terms)
+  }
+  if (standing.state !== 'missing') return { at: 'ready' }
   const kept = await services.keptSellAsk()
   if (kept?.asked) {
     // An ask that waits is said to, with what it carries, and nothing more is asked. One that
@@ -560,6 +593,7 @@ export async function guidedSetup(deps: GuidedDeps): Promise<GuidedEnd> {
     for (const q of questions(selling)) {
       if (input[q.key] !== undefined) {
         const given = READ[q.key](input[q.key], selling, deps.now())
+        if ('stop' in given) return refuse(deps, given.stop)
         if (!('error' in given)) continue
         if (!ask) return refuse(deps, `${flagOf(q.key)} doesn't read. ${given.error}`)
         log(`${flagOf(q.key)} ${String(input[q.key])} doesn't read. ${given.error}`)
@@ -570,6 +604,7 @@ export async function guidedSetup(deps: GuidedDeps): Promise<GuidedEnd> {
         if (typed === undefined) ask = null
         else {
           const read = READ[q.key](typed, selling, deps.now())
+          if ('stop' in read) return refuse(deps, read.stop)
           if ('error' in read) log(read.error)
           else {
             input[q.key] = typed
@@ -592,6 +627,13 @@ export async function guidedSetup(deps: GuidedDeps): Promise<GuidedEnd> {
     terms = built.terms
     for (const line of termsLines(terms, selling)) log(line)
   }
+  return sendAsk(deps, terms)
+}
+
+/** Asks the administrator for these terms, and says where the ask stands or why none was taken. */
+async function sendAsk(deps: GuidedDeps, terms: SellerMandateTerms): Promise<GuidedEnd> {
+  const { services, log } = deps
+  const how = `run ${GUIDED_COMMAND}`
   try {
     const outcome = await services.askToSell(terms, deps.orders)
     if (!outcome.ok) return refuse(deps, outcome.notice)

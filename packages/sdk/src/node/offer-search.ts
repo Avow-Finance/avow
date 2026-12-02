@@ -140,8 +140,9 @@ export const JOB_FOUND = "A job found here can't be booked yet."
  * the parser. A job is named by its kind of work. The supplier is always called a sandbox business.
  */
 function offerLine(m: OfferMatch | OfferNeedingApproval, quantity: number): string {
-  const job = isJobOfferVersion(m.version)
-  const open = isJobOfferVersion(m.version) ? null : openTermsSentence(m.version)
+  const { version } = m
+  const job = isJobOfferVersion(version)
+  const open = job ? null : openTermsSentence(version)
   const units = job ? 'The job' : `${quantity} unit${quantity === 1 ? '' : 's'}`
   return [
     `${m.id}, ${job ? 'job' : 'item'} ${quotedText(offerItemOf(m.version).name)} from sandbox business ${quotedText(m.supplier.name)} (${m.version.supplier}), which no check has verified.`,

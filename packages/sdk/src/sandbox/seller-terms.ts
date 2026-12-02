@@ -4,6 +4,7 @@ import {
   isJobOfferVersion,
   JOB_CATEGORY,
   type OfferVersion,
+  OPEN_TERMS,
   type OpenTerm,
   type ReasonCode,
   SELLER_UNITS_MAX,
@@ -104,6 +105,19 @@ export type SellerTermsProblem =
 /** The terms an offer opens to bargaining, none for a job or for a job sold from no offer. */
 export const openedBy = (offer: OfferVersion | null): readonly OpenTerm[] =>
   offer && !isJobOfferVersion(offer) ? (offer.negotiation?.open ?? []) : []
+
+/**
+ * The terms of a mandate that replaces one in force with every limit as it stands, and lets its
+ * agent move `more` as well as what it already may, in the spec's own order. Only the list of terms
+ * it may bargain over changes, so the replacing mandate widens nothing else.
+ */
+export function withBargaining(
+  current: SellerMandateTerms,
+  more: readonly OpenTerm[],
+): SellerMandateTerms {
+  const negotiable = OPEN_TERMS.filter((t) => current.negotiable.includes(t) || more.includes(t))
+  return { ...current, negotiable }
+}
 
 /** What an offer fixes, as the tightest limits that still allow every order it invites. */
 function limitsOf(v: OfferVersion): UnlistedLimits & {

@@ -41,6 +41,7 @@ import {
   sandboxServices,
 } from '../sandbox/services.js'
 import { NO_THREAD_YET, openTermsSentence, readOpenTerms } from './bargain.js'
+import { bargainWayOut } from './guided-bargain.js'
 import { readSearchArgs, searchSentences } from './offer-search.js'
 import { fileStore } from './platform.js'
 
@@ -541,7 +542,12 @@ export async function offerCommand(args: readonly string[]): Promise<void> {
     return
   }
   if (ask.verb !== 'publish') return
-  const published = await services.publish(ask.draft)
+  const draft = ask.draft
+  const published = await services.publish(draft).catch((error: unknown) => {
+    const way = bargainWayOut(error, draft, askToBargain)
+    if (way) return fail(way)
+    throw error
+  })
   console.log(
     [
       ...publishedLines(published, writeOfferFile(published.version)),
@@ -549,6 +555,10 @@ export async function offerCommand(args: readonly string[]): Promise<void> {
     ].join('\n'),
   )
 }
+
+/** The command that asks for a mandate replacing the one in force, with these terms open. */
+export const askToBargain = (answer: string) =>
+  `To ask your administrator for a mandate that replaces it, with every other limit as it stands and those terms open to bargaining, run npx avow-sandbox ask-to-sell --may-bargain ${answer}.`
 
 /** What listing a version with Avow says, once Avow has taken it. */
 export function listedLines(listing: OfferListing): string[] {

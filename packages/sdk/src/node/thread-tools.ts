@@ -28,7 +28,7 @@ export const THREAD_MOVE_TOOLS = [
       openWorldHint: true,
     },
     description:
-      "Answers the open proposal in a thread order with a counter-offer, on your turn, as the buyer or the seller. Change only what your person asked to change, and only terms the offer opens to bargaining: the unit price, the quantity or the lead time within the offer's band. No move asks more than the offer's listed price. It's checked against the thread and against your own side's mandate before it's signed, and nothing is sent when either refuses it. No offer Avow's mailbox holds opens a term to bargaining yet, so every counter-offer is refused today, before it's signed. An agreed thread is no commitment until the seller's acceptance is on the buyer's lock.",
+      "Answers the open proposal in a thread order with a counter-offer, on your turn, as the buyer or the seller. Change only what your person asked to change, and only terms the offer opens to bargaining: the unit price, the quantity or the lead time within the offer's band. No move asks more than the offer's listed price. It's checked against the thread and against your own side's mandate before it's signed, and nothing is sent when either refuses it. Avow's mailbox opens a term only where the offer opens it and the seller's newest mandate lets its agent move it, and refuses a counter-offer on any other term. An agreed thread is no commitment until the seller's acceptance is on the buyer's lock.",
     inputSchema: {
       type: 'object',
       properties: {

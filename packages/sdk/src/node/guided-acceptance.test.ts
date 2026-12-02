@@ -12,6 +12,7 @@ import {
   sellerMandateHash,
   sellerMandateTermsJson,
   sellerMandateTypedData,
+  sellerMandateVersion,
   toWire,
 } from '@avow-finance/spec'
 import { type Address, type Hex, keccak256, recoverAddress, stringToHex } from 'viem'
@@ -39,6 +40,8 @@ const { runListener } = await import('./listen.js')
 const { guidedSetup } = await import('./guided-setup.js')
 const { write } = await import('../sandbox/store.js')
 const { mcpAgent } = await import('./mcp.js')
+const { bargainWayOut } = await import('./guided-bargain.js')
+const { askToBargain } = await import('./services.js')
 const { fileStore, SANDBOX_DIR } = await import('./platform.js')
 
 /**
@@ -94,7 +97,11 @@ async function attempt(o: { routeAbsent?: boolean; answers?: Partial<typeof ANSW
     categories: [SERVICE_CATEGORY],
   })
   let mandate: SellerMandate | null = null
-  let request: { ask: Record<string, unknown>; status: Record<string, unknown> } | null = null
+  let request: {
+    ask: Record<string, unknown>
+    status: Record<string, unknown>
+    basis: Hex | null
+  } | null = null
   let order: Record<string, unknown> | null = null
   const posted: { path: string; body: Record<string, unknown> }[] = []
   /** The reason Avow refuses every new ask with, or null while it takes them. */
@@ -108,7 +115,8 @@ async function attempt(o: { routeAbsent?: boolean; answers?: Partial<typeof ANSW
     expiresAt: '1800086400',
     ...request?.ask,
     status: request?.status,
-    basis: { sellerMandate: null },
+    // The mandate in force when the ask arrived, which an ask to replace it rests on.
+    basis: { sellerMandate: request?.basis ?? null },
   })
   const fetch = (async (input: string | URL | Request, init?: RequestInit) => {
     const path = new URL(String(input)).pathname
@@ -125,7 +133,7 @@ async function attempt(o: { routeAbsent?: boolean; answers?: Partial<typeof ANSW
       const signature = await root.sign({ hash: digestOf(sellerMandateTypedData(mandate, domain)) })
       const current = {
         type: 'SellerMandate',
-        schemaVersion: '1',
+        schemaVersion: sellerMandateVersion(mandate),
         chainId: deployment.chainId,
         lock: LOCK.toLowerCase(),
         message: mandate,
@@ -137,7 +145,11 @@ async function attempt(o: { routeAbsent?: boolean; answers?: Partial<typeof ANSW
       if (refused) {
         return json({ error: { reason: refused, message: 'Avow took no ask' } }, 409)
       }
-      request = { ask: body, status: { state: 'waiting' } }
+      request = {
+        ask: body,
+        status: { state: 'waiting' },
+        basis: mandate ? sellerMandateHash(mandate, domain) : null,
+      }
       return json(asRequest())
     }
     if (path === SANDBOX_PATHS.approvalRequest(ID)) {
@@ -224,12 +236,12 @@ async function attempt(o: { routeAbsent?: boolean; answers?: Partial<typeof ANSW
     refused = reason
   }
   /** A developer runs guided setup by name, with every answer given as a flag. */
-  const byName = async () => {
+  const byName = async (input: Record<string, string> = ANSWERS) => {
     const said: string[] = []
     const end = await guidedSetup({
       services: await sandboxServices({ store, fetch }),
       category: SERVICE_CATEGORY,
-      input: ANSWERS,
+      input,
       ask: null,
       log: (line) => said.push(line),
       now: () => BigInt(Math.floor(Date.now() / 1000)),
@@ -298,6 +310,7 @@ async function attempt(o: { routeAbsent?: boolean; answers?: Partial<typeof ANSW
     store,
     signingKey: services.signingKey,
     orderId: 'cd'.repeat(16),
+    services: () => sandboxServices({ store, fetch }),
   }
 }
 
@@ -594,5 +607,72 @@ describe('a first sale by an agent that skipped seller setup', () => {
     expect(parseServiceQuote(sent('/quote')[0]?.body)?.agreement).not.toHaveProperty(
       'sellerMandate',
     )
+  })
+})
+
+describe('a seller under a mandate in force that opens terms to bargaining', () => {
+  const bargained = {
+    ...draft,
+    negotiation: {
+      open: ['unitPrice', 'leadTime'],
+      leadTime: { min: 12n * HOUR, max: 48n * HOUR },
+    },
+  } as const
+
+  it('is refused with the way on, asks for a mandate replacing it with only the terms added, and publishes once it is signed', async () => {
+    const { byName, approve, asks, services, mcp } = await attempt()
+    expect((await byName()).end).toMatchObject({ at: 'open' })
+    approve()
+    const first = sellerMandateTermsJson.parse(asks()[0]?.body.terms)
+    expect(first.negotiable).toEqual([])
+    // Publishing an offer that opens terms the mandate keeps fixed is refused, and says how on.
+    const refused = await (await services()).publish(bargained).catch((e: unknown) => e)
+    expect(refused).toMatchObject({ reason: 'seller_mandate.term_not_negotiable' })
+    const way = bargainWayOut(refused, bargained, askToBargain)
+    expect(way).toMatch(/the price and the lead time/)
+    expect(way).toContain('npx avow-sandbox ask-to-sell --may-bargain price,lead-time')
+    expect(await (await services()).published()).toMatchObject([{ item: draft.item }])
+    expect((await (await services()).published())[0]).not.toHaveProperty('negotiation')
+    // The MCP server names the exact call, and keeps nothing.
+    const server = await mcp()
+    const said = await server.call('publish_offer', {
+      name: 'Transcript',
+      summary: draft.item.summary,
+      price: 50,
+      evidence: draft.rules.evidence,
+      late_cancellation_percent: 20,
+      no_show_percent: 50,
+      max_per_booking: 4,
+      per_day: 20,
+      free_cancel_hours: 2,
+      bargain: 'price,lead-time',
+      lead_hours_min: 12,
+      lead_hours_max: 48,
+    })
+    expect(said.isError).toBe(true)
+    expect(said.text).toContain(
+      'request_seller_mandate with {"guided":{"may_bargain":"price,lead-time"}}',
+    )
+    // Guided setup by name asks only for the bargaining, under the mandate in force.
+    const asked = await byName({ may_bargain: 'price,lead-time' })
+    expect(asked.end).toMatchObject({ at: 'open' })
+    expect(asked.said.join('\n')).toMatch(
+      /asks only to let the agent bargain over the price and the lead time/,
+    )
+    expect(asked.said.join('\n')).toMatch(/Terms it may bargain over: The price and the lead time/)
+    expect(asks()).toHaveLength(2)
+    expect(asks()[1]?.body.reason).toBe('seller_limits')
+    const replacing = sellerMandateTermsJson.parse(asks()[1]?.body.terms)
+    expect(replacing).toEqual({ ...first, negotiable: ['unitPrice', 'leadTime'] })
+    // Once the administrator signs it, the offer publishes.
+    approve()
+    await expect((await services()).publish(bargained)).resolves.toMatchObject({
+      standing: { state: 'in_force' },
+    })
+    // Asking again for what the mandate already allows asks nothing.
+    const again = await byName({ may_bargain: 'price' })
+    expect(again.end).toEqual({ at: 'ready' })
+    expect(again.said.join('\n')).toMatch(/already lets the agent bargain over the price/)
+    expect(asks()).toHaveLength(2)
   })
 })

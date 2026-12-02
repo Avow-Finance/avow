@@ -175,7 +175,7 @@ describe('what a search found, in words', () => {
     expect(words).toContain(
       'It opens the lead time to bargaining. A bargained lead time stays from 12 hours to 2 days.',
     )
-    expect(words).toContain('every order today books at the listed terms')
+    expect(words).toContain('an order an SDK buyer sends books at the listed terms')
   })
 
   it("marks a quote, a line break or a direction mark in a stranger's names, so none reaches a model raw", () => {

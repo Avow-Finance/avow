@@ -10,10 +10,12 @@ import {
   type ServiceOfferDraft,
   sandboxServices,
 } from '../sandbox/services.js'
+import { bargainWayOut } from './guided-bargain.js'
 import { listenCommand } from './listen.js'
 import { fileStore } from './platform.js'
 import {
   ASKED_INPUTS,
+  askToBargain,
   listedLines,
   type OfferInput,
   offerSentences,
@@ -224,6 +226,8 @@ export async function sellSetup(ask: SellSetupAsk, deps: SellSetupDeps): Promise
   try {
     published = await services.publish(draft)
   } catch (error) {
+    const way = bargainWayOut(error, draft, askToBargain)
+    if (way) return { ok: false, exitCode: 2, error: way }
     if (error instanceof SellerMandateRefusal) {
       return {
         ok: false,

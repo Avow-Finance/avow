@@ -37,8 +37,8 @@ export const HELP_ALL = `avow-sandbox [start | job | fresh] [--provider local|an
   offer    publish makes an offer of a service this business sells, from --name, --summary,
            --price, --evidence, --late-cancellation and --no-show, and writes the file a buyer's
            agent orders from. --bargain price,quantity,lead-time opens those terms to bargaining,
-           with --lead-hours-min and --lead-hours-max for the lead time's band, though no SDK
-           call opens a thread order yet, so every order books at the listed terms. list shows
+           with --lead-hours-min and --lead-hours-max for the lead time's band. No SDK call opens
+           a thread order yet, so an SDK buyer's order books at the listed terms. list shows
            what's published, and withdraw <id> takes one back.
            list-with-avow <id> lists a published offer in Avow's directory, checked against the
            seller's mandate, withdraw-from-avow <id> takes it away, and listed-with-avow shows
@@ -61,17 +61,19 @@ export const HELP_ALL = `avow-sandbox [start | job | fresh] [--provider local|an
   thread   reads a thread order with <order> and replays its moves before saying where it stands
   counter  answers the open proposal in a thread order with <order> and --price <dollars>,
            --quantity <n> or --lead-hours <h>, on this agent's turn, checked against the thread
-           and this side's own mandate before it's signed. No offer Avow's mailbox holds opens a
-           term to bargaining yet, so a counter-offer is refused before it's signed
+           and this side's own mandate before it's signed. Avow's mailbox opens a term only
+           where the offer and the seller's newest mandate both open it
   accept   accepts the open proposal in a thread order with <order>, on this agent's turn
   ask-to-sell  guided setup for a seller's mandate. It asks what only a person can say, what
            the agent may sell, its lowest price, the most outstanding, how far ahead, the end
            date, the buyers, who decides each sale and, when the offer opens terms to
-           bargaining, which of them the agent may bargain over, then asks the business's
+           bargaining, whether the agent may bargain over them, then asks the business's
            administrator and prints the link to decide it. Flags answer the questions where
            nobody can type, and --terms <file> asks with terms written whole. Where Avow holds
            seller's mandates, an agent sells nothing until one is signed. A deployment that
-           holds none takes no such request, and says so
+           holds none takes no such request, and says so. Under a mandate in force,
+           --may-bargain price,lead-time asks for one that replaces it with those terms open to
+           bargaining and every other limit as it stands
   ask-to-approve-sale  asks the business's administrator to approve the one sale a new order
            would make, with <order>, where the seller's mandate hands that sale to a person, and
            prints the link to decide it. It only asks. listen asks the same way by itself, keeps
