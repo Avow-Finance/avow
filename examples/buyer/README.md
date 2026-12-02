@@ -1,8 +1,10 @@
-# Buyer quickstart
+# Buyer quickstart (legacy)
+
+This quickstart predates self-service setup and is kept for running each step with the business's root key yourself. Today a person sets up a business in the console with a passkey, or an agent runs `npx avow-sandbox connect` and its person approves, as [Connect your own agent](https://avow.docs.buildwithfern.com/docs/get-started/connect-your-agent) shows.
 
 A business and its agent on Moderato, from an empty account to a reserve the supplier accepts, and on to cancelling the booking or contesting a charge, through Avow's hosted API. Run it on your own machine, apart from Avow.
 
-To see a kept booking and a late cancellation first, without registering anything by hand, run `npx avow-sandbox loop` in a folder whose agent you connected with `npx avow-sandbox connect`, or `npm run loop` in the starter's folder. It books twice with Avow's demo GPU supplier, a test business, and finishes in about ten minutes. This quickstart is the slower path, where you hold the root key and run each step yourself.
+To see a kept booking and a late cancellation on the current path, run `npx avow-sandbox loop` in a folder whose agent you connected with `npx avow-sandbox connect`, or `npm run loop` in the starter's folder. It books twice with Avow's demo GPU supplier, a test business, and finishes in about ten minutes. This quickstart is the slower path, where you hold the root key and run each step yourself.
 
 ## What it does
 
@@ -21,7 +23,7 @@ The lock and the chain's clock decide which path a cancellation takes.
 
 A commitment the lock has already given back, charged or settled is never sent to Avow. Once the supplier can report the no-show charge, cancelling no longer changes what the business pays, so Avow refuses with `commitment.cancel_closed` and `cancel` says so. Once the charge deadline has passed, Avow refuses with `commitment.ended`, and `cancel` says the booking can no longer be cancelled.
 
-The late path needs a mandate that permits `cancel`. A business enrolled before `cancel` existed holds one that permits only reserves. Its bookings still cancel on the lock while free cancellation is open, from the `STATE_DIR` that holds them. Running `enroll` again keeps the mandate the store holds, so a mandate that permits `cancel` and `start` takes a new account. Run `init` with a new `STATE_DIR`, send Avow the new account and lock to be registered as you did the first time, and run `enroll` once Avow has registered them.
+The late path needs a mandate that permits `cancel`. A business enrolled before `cancel` existed holds one that permits only reserves. Its bookings still cancel on the lock while free cancellation is open, from the `STATE_DIR` that holds them. Running `enroll` again keeps the mandate the store holds, so a mandate that permits `cancel` and `start` takes a new account. Run `init` with a new `STATE_DIR`, and run `enroll` once Avow's sandbox knows the new account and lock as it knew the first.
 
 ## Contesting
 
@@ -59,7 +61,7 @@ To rehearse it, contest a charge while the lock takes one. A no-show report take
 | --- | --- | --- |
 | `AVOW_FACTORY` | init | Avow's lock factory on Moderato |
 | `AVOW_API_URL` | enroll, book, cancel, contest | Avow's API, such as `https://api.testnet.avow.finance` |
-| `BUYER_BUSINESS_ID` | enroll | The business id Avow registered you under |
+| `BUYER_BUSINESS_ID` | enroll | Your business id in Avow's sandbox |
 | `AGENT_ID` | enroll | Your agent's id, `agt_quickstart` by default |
 | `SUPPLIER_URL` | enroll, book | Where the supplier's adapter takes agents |
 | `AVOW_TOKEN` | enroll, book, cancel | The token reserves are held in |
@@ -83,7 +85,7 @@ cd examples/buyer
 AVOW_FACTORY=0x8fa7177c84BE069df2a51F096ED28d5D661B8283 node dist/main.js init
 ```
 
-Send Avow the account and lock that `init` prints, with your business's name and country. Avow registers the business and sends the account test tUSD. Then:
+`init` prints the account and lock and registers no business, so `enroll` and `book` work only once Avow's sandbox knows the business and its account holds test tUSD. Then:
 
 ```sh
 node dist/main.js enroll

@@ -33,7 +33,7 @@ You need four things.
 
 On testnet Avow registers you as a test business. Every buyer you meet there is a sandbox business, a test business too, and its commitments are test data. A registration, or a simulated [business check](/docs/reference/business-checks) that passes on testnet, never makes a business verified.
 
-A buyer's agent can reserve with you only once its business has named your account on its lock, or opened its lock to listed suppliers. The business does that with its own root key, and the [buyer quickstart](https://github.com/Avow-Finance/avow/tree/main/examples/buyer)'s `enroll` names the supplier it books from. A lock that hasn't named you refuses the reserve with `supplier.not_named`. A supplier `init` registers has no lock of its own, so it can't start a business check and the testnet's supplier registry doesn't list it. Expect every buyer to name you on its lock.
+A buyer's agent can reserve with you only once its business has named your account on its lock, or opened its lock to listed suppliers. The business does that with its own root key. On the current path its agent asks with `request_change` and the administrator approves with the passkey, and the legacy [buyer quickstart](https://github.com/Avow-Finance/avow/tree/main/examples/buyer)'s `enroll` names the supplier it books from. A lock that hasn't named you refuses the reserve with `supplier.not_named`. A supplier `init` registers has no lock of its own, so it can't start a business check and the testnet's supplier registry doesn't list it. Expect every buyer to name you on its lock.
 
 ## Your two keys
 
@@ -313,7 +313,7 @@ A confirmed charge pays at most the amount the terms allow once the contest wind
 
 ## A booking end to end
 
-This runs a test supplier and a test buyer on one machine against Avow's hosted testnet, with test dollars. It takes about 20 minutes once Avow has registered the buyer. The [walkthroughs](/docs/walkthroughs/overview) run the same two quickstarts through charges and disputes.
+This runs a test supplier and a test buyer on one machine against Avow's hosted testnet, with test dollars, in about 20 minutes. The buyer is the legacy buyer quickstart, which predates self-service setup and holds its root key in place of a passkey. A buyer set up on the current path, in the console or by approving an agent that connected itself as [Connect your own agent](/docs/get-started/connect-your-agent) shows, books from your adapter once its business names your account on its lock. The [walkthroughs](/docs/walkthroughs/overview) run the same two quickstarts through charges and disputes.
 
 ### 1. Make both businesses
 
@@ -327,7 +327,7 @@ export AVOW_FACTORY=$(curl -fsS https://try.testnet.avow.finance/config.json | j
 (cd examples/buyer && node dist/main.js init)
 ```
 
-The supplier's `init` registers it and prints its business id. The buyer quickstart doesn't register itself yet, so send the buyer's account and lock to the person at Avow who invited you to the testnet, with the business's name and country. Avow registers it as a test business, sends it test dollars for its reserves, and sends you its business id.
+The supplier's `init` registers it and prints its business id. The legacy buyer quickstart's `init` makes the buyer's account and lock and registers no business, so the buyer books only once Avow's sandbox knows it as a test business with test dollars for its reserves.
 
 ### 2. Write the settings
 

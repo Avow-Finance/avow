@@ -19,7 +19,7 @@ This repository holds the open parts of Avow that developers and suppliers run t
 | `@avow-finance/supplier` | The adapter a supplier runs beside its own booking system. It signs agreements for agents, checks and accepts each reserve with the verifier, calls the supplier's webhook as a reserve is held and accepted, and answers one local call that checks a commitment | In progress |
 | `@avow-finance/spec` | The commitment schema the others share: records, terms and their templates, references, signed messages, reason codes and the mandate check | In progress |
 
-The supplier's quickstart is the [supplier package](packages/supplier), and the buyer's lives in [examples](examples). Each runs on its own machine against Avow's hosted API. Beside them, a [keeper](examples/keeper) sends the steps that come due on commitments reserved within its lookback, two weeks by default, so those steps land even when Avow is down.
+The supplier's quickstart is the [supplier package](packages/supplier), and a legacy buyer quickstart, from before setup was self-service, lives in [examples](examples). Each runs on its own machine against Avow's hosted API. Beside them, a [keeper](examples/keeper) sends the steps that come due on commitments reserved within its lookback, two weeks by default, so those steps land even when Avow is down.
 
 ## Set up Avow with your coding agent
 
