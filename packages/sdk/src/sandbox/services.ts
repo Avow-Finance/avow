@@ -67,6 +67,7 @@ import { orderAgainBefore, PURCHASE_WINDOW, type Purchase, purchases } from './p
 import {
   type AskedChange,
   askForChange,
+  awaitRequest,
   hasSettled,
   isUsable,
   type RequestContext,
@@ -724,14 +725,12 @@ export async function sandboxServices(o: MailboxOptions = {}): Promise<SandboxSe
     id: string,
     o: Parameters<SandboxServices['awaitSellRequest']>[1] = {},
   ): Promise<AskedChange> {
-    for (;;) {
-      const asked = await readOwnRequest(asking, id)
-      o.onRead?.(asked)
-      const { request } = asked
-      if (hasSettled(request) || isUsable(request) || o.signal?.aborted) return asked
-      await pause(o.every ?? 5000, o.signal).catch(() => {})
-      if (o.signal?.aborted) return asked
-    }
+    return awaitRequest({
+      read: () => readOwnRequest(asking, id),
+      pause: () => pause(o.every ?? 5000, o.signal).catch(() => {}),
+      ...(o.onRead ? { onRead: o.onRead } : {}),
+      ...(o.signal ? { signal: o.signal } : {}),
+    })
   }
 
   // The supplier's offers.

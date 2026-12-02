@@ -58,10 +58,21 @@ export async function runDealGoesWrong(
       ...(options.store ? { store: options.store } : {}),
       reserve: options.reserve,
       shape: DEAL_GOES_WRONG,
-      onStep: (step) => log(stepLine(step, false)),
+      onStep: (step) => log(stepLine(step)),
     })
     for (const line of outcomeLines(outcome)) log(line)
-    return { ok: true }
+    // The scenario follows the charge until the lock pays it, and anything short of that is said
+    // as it stands above and ends it unfinished.
+    const { charge } = outcome.cancelled
+    if (charge.outcome === 'charged') return { ok: true }
+    return {
+      ok: false,
+      why:
+        charge.outcome === 'payment_overdue'
+          ? "The scenario stopped before it saw the lock pay the charge, so it didn't finish."
+          : "The charge didn't reach the point where the lock pays it, so the scenario didn't finish.",
+      reason: null,
+    }
   } catch (error) {
     if (!(error instanceof LoopStopped)) throw error
     return { ok: false, why: stoppedLines(error).join('\n'), reason: error.reason }

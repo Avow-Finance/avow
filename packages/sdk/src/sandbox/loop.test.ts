@@ -233,8 +233,8 @@ describe('runLoop', () => {
     const w = world({ left: 15 })
     const outcome = await runLoop({ ...w.deps, shape: single })
     expect(w.booked()).toBe(1)
-    // A lock that doesn't pay by the end of the wait leaves the charge confirmed, with what it holds.
-    expect(outcome.cancelled.charge).toMatchObject({ outcome: 'confirmed', held: 5_000_000n })
+    // A lock that doesn't pay by the end of the wait leaves the charge overdue, with what it holds.
+    expect(outcome.cancelled.charge).toMatchObject({ outcome: 'payment_overdue', held: 5_000_000n })
   })
 
   it.each([
@@ -259,6 +259,11 @@ describe('runLoop', () => {
         } as SandboxPreflight,
       },
       'mandate.over_commitment_cap',
+    ],
+    [
+      'a booking the mandate hands to the administrator',
+      { check: { ...passes, needsAdministrator: true } as SandboxPreflight },
+      'approval.human_required',
     ],
     ['too little authority left for two reserves', { left: 15 }, 'mandate.over_open_reserves_cap'],
     ['too little left on the key today', { dailyLeft: 19.99 }, 'keychain.over_daily_limit'],

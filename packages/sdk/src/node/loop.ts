@@ -15,11 +15,14 @@ import { fileStore } from './platform.js'
 const at = (unix: bigint) => new Date(Number(unix) * 1000).toISOString()
 
 /** What `avow-sandbox loop` takes, read from its arguments, or why it can't run. */
-export function readLoopArgs(args: readonly string[]): { reserve: number } | { error: string } {
+export function readLoopArgs(
+  args: readonly string[],
+  command = 'loop',
+): { reserve: number } | { error: string } {
   let reserve = LOOP_RESERVE
   for (let i = 0; i < args.length; i++) {
     const flag = args[i]
-    if (flag !== '--reserve') return { error: `loop doesn't take ${flag}` }
+    if (flag !== '--reserve') return { error: `${command} doesn't take ${flag}` }
     const value = Number(args[++i])
     try {
       micros(value, 'reserve')
@@ -40,8 +43,22 @@ export function introLines(reserve: number): string[] {
   ]
 }
 
-/** The line a step prints, for a run that keeps a booking unless `keeps` says it keeps none. */
-export function stepLine(step: LoopStep, keeps = true): string {
+/** What a run says it waits for. */
+function waitingLine(step: Extract<LoopStep, { type: 'waiting' }>): string {
+  switch (step.for) {
+    case 'free_cancellation':
+      return `Waiting until ${at(step.until)}, when free cancellation has ended, so the cancellation counts as late.`
+    case 'payment':
+      return `Waiting until ${at(step.until)}, past the close of the contest window, when the lock pays the charge unless your business contests it first.`
+    case 'confirmation':
+      return `Waiting for Avow to confirm the charge, by ${at(step.until)}.`
+    case 'confirmation_and_release':
+      return `Waiting for Avow to confirm the charge, by ${at(step.until)}, and for the kept booking's release.`
+  }
+}
+
+/** The line a step prints. */
+export function stepLine(step: LoopStep): string {
   const which = (role: 'kept' | 'cancelled') =>
     role === 'kept' ? 'the booking it keeps' : 'the booking it cancels'
   switch (step.type) {
@@ -52,14 +69,7 @@ export function stepLine(step: LoopStep, keeps = true): string {
     case 'accepted':
       return `${SUPPLIER} accepted ${which(step.role)} on the lock.`
     case 'waiting':
-      switch (step.for) {
-        case 'free_cancellation':
-          return `Waiting until ${at(step.until)}, when free cancellation has ended, so the cancellation counts as late.`
-        case 'payment':
-          return `Waiting until ${at(step.until)}, past the close of the contest window, when the lock pays the charge unless your business contests it first.`
-        default:
-          return `Waiting for Avow to confirm the charge, by ${at(step.until)}${keeps ? ", and for the kept booking's release" : ''}.`
-      }
+      return waitingLine(step)
     case 'cancelled':
       return `Avow recorded the cancellation at ${at(step.cancelledAt)}, after free cancellation ended.`
     case 'reported':
@@ -98,6 +108,8 @@ export function outcomeLines(o: LoopOutcome): string[] {
         return `Avow confirmed the ${formatUsd(c.amount)} late-cancellation charge from its own record of the cancellation, and ${whileConfirmed}.${c.paysAt ? ` The charge pays the supplier at ${at(c.paysAt)}, once the contest window closes, unless your business contests it first.` : ''}`
       case 'charged':
         return `The ${formatUsd(c.amount)} late-cancellation charge has paid the supplier, and ${afterPaid}.`
+      case 'payment_overdue':
+        return `Avow confirmed the ${formatUsd(c.amount)} late-cancellation charge, and its payment to the supplier was due${c.paysAt ? ` at ${at(c.paysAt)}, when the contest window closed,` : ''} and hadn't landed on the lock when the run stopped waiting. Avow's settlement service sends it, and anyone can, so check it again shortly.`
       case 'ruling':
         return `Avow referred the ${formatUsd(c.amount)} late-cancellation charge to a ruling, so the lock holds it until someone rules.`
       case 'awaiting_avow':

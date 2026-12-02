@@ -6,8 +6,16 @@ import {
   type RefusalLayer,
   refusalSentence,
 } from '@avow-finance/spec'
+import { AvowApiError } from '../http.js'
 import type { SandboxAgent } from '../sandbox/agent.js'
-import { type AskedChange, changeWords, hasSettled, isUsable } from '../sandbox/requests.js'
+import {
+  type AskedChange,
+  awaitRequest,
+  changeRowText,
+  changeWords,
+  isUsable,
+} from '../sandbox/requests.js'
+import { toDollars } from '../sandbox/terms.js'
 
 /**
  * How a try scenario gets past a refusal a person could lift. It names the one change that lifts
@@ -21,7 +29,11 @@ export type TryEnd = { ok: true } | { ok: false; why: string; reason: ReasonCode
 
 /** A check's answer, as a booking's or an order's preflight gives it. */
 export type Checked =
-  | { passes: true }
+  | {
+      passes: true
+      /** Present on a booking's check, true when the mandate hands the booking to a person. */
+      needsAdministrator?: boolean
+    }
   | {
       passes: false
       code: ReasonCode
@@ -42,8 +54,6 @@ export type LiftingChange =
   | { kind: 'name_supplier'; supplier: string }
   | { kind: 'raise_limit'; limit: 'per_commitment' | 'open_reserves'; to: number }
 
-const dollars = (micros: bigint) => Number(micros) / 1_000_000
-
 /**
  * The one change that lifts a refusal, or null when no request can. The key's daily limit is
  * held on chain by a key the agent can't ask to change, so no request lifts it.
@@ -56,11 +66,11 @@ export function liftingChange(
   if (!r.amounts) return null
   const { needed, left, authority } = r.amounts
   if (r.code === 'mandate.over_commitment_cap') {
-    return { kind: 'raise_limit', limit: 'per_commitment', to: dollars(needed) }
+    return { kind: 'raise_limit', limit: 'per_commitment', to: toDollars(needed) }
   }
   if (r.code === 'mandate.over_open_reserves_cap') {
     // What the lock holds now stays held, so the new limit has room for it and this booking.
-    return { kind: 'raise_limit', limit: 'open_reserves', to: dollars(authority - left + needed) }
+    return { kind: 'raise_limit', limit: 'open_reserves', to: toDollars(authority - left + needed) }
   }
   return null
 }
@@ -70,7 +80,9 @@ export function liftingChange(
  * the administrator is asked to do.
  */
 export function changeSaid(c: LiftingChange): string {
-  if (c.kind === 'name_supplier') return `name ${c.supplier} among your agent's suppliers`
+  if (c.kind === 'name_supplier') {
+    return `name ${c.supplier} among your agent's suppliers, which also names it on your business's lock, so every agent of your business whose mandate allows it can commit with it`
+  }
   const which =
     c.limit === 'per_commitment' ? 'the most one commitment may reserve' : 'the most held at once'
   return `raise ${which} to ${formatUsd(BigInt(Math.round(c.to * 1_000_000)))}`
@@ -79,9 +91,7 @@ export function changeSaid(c: LiftingChange): string {
 /** What the scenario says once the agent has asked, with how the person approves in the console. */
 export function askedLines(asked: AskedChange): string[] {
   const { title, rows } = changeWords(asked.request)
-  const change = rows.map((r) =>
-    'value' in r ? `${r.label} ${r.value}` : `${r.label} from ${r.before} to ${r.after}`,
-  )
+  const change = rows.map(changeRowText)
   return [
     `Your agent asked your business's administrator to ${title.toLowerCase()}${change.length ? `, ${change.join(', ')}` : ''}, request ${asked.request.id}. It only asks, and nothing changes until they approve.`,
     'To approve it, open this link on a device that has your business passkey, sign in, check the console shows the same change, and approve. Declining stops the scenario with nothing booked.',
@@ -117,18 +127,18 @@ const STATE_WORDS: Record<AskedChange['request']['status']['state'], string> = {
  */
 export async function waitForDecision(asked: AskedChange, d: WaitDeps): Promise<AskedChange> {
   d.log('Waiting for the decision. Ctrl+C stops waiting, and the request keeps waiting for a day.')
-  let last = asked
   let said: string | null = null
-  for (;;) {
-    const state = last.request.status.state
-    if (state !== said) {
+  return awaitRequest({
+    first: asked,
+    read: () => d.read(asked.request.id),
+    pause: () => d.sleep(READ_EVERY_MS),
+    onRead: ({ request }) => {
+      const state = request.status.state
+      if (state === said) return
       d.log(STATE_WORDS[state])
       said = state
-    }
-    if (isUsable(last.request) || hasSettled(last.request)) return last
-    await d.sleep(READ_EVERY_MS)
-    last = await d.read(asked.request.id)
-  }
+    },
+  })
 }
 
 /** What getting a check to pass uses, which a test replaces. */
@@ -151,8 +161,41 @@ const MOST_ASKS = 3
 const RECHECKS = 9
 const RECHECK_MS = 10_000
 
-/** Whether a check now passes, or why the scenario stops, with the reason code where one applies. */
-export type Passing = { passes: true } | { passes: false; why: string; reason: ReasonCode | null }
+/**
+ * Whether a check now passes, and whether the mandate hands what passed to a person, or why the
+ * scenario stops, with the reason code where one applies.
+ */
+export type Passing =
+  | { passes: true; needsAdministrator: boolean }
+  | { passes: false; why: string; reason: ReasonCode | null }
+
+/**
+ * Refusals of an ask that leave nothing asked. The scenario stops on one and says why, since asking
+ * again at once would be refused the same way.
+ */
+const ASK_REFUSALS: readonly ReasonCode[] = [
+  'approval_request.kind_not_allowed',
+  'approval_request.already_waiting',
+  'approval_request.asks_exhausted',
+  'approval_request.cooling_down',
+]
+
+/** Asks for a change, or answers with the refusal that left nothing asked. */
+async function ask(
+  agent: PassDeps['agent'],
+  change: LiftingChange,
+): Promise<AskedChange | { refused: ReasonCode }> {
+  try {
+    return change.kind === 'name_supplier'
+      ? await agent.askToNameSupplier(change.supplier)
+      : await agent.askToRaise({ limit: change.limit, to: change.to })
+  } catch (error) {
+    if (error instanceof AvowApiError && error.reason && ASK_REFUSALS.includes(error.reason)) {
+      return { refused: error.reason }
+    }
+    throw error
+  }
+}
 
 /**
  * Checks, and while a refusal is one a person could lift, asks for the change that lifts it and
@@ -165,7 +208,9 @@ export async function untilPasses(d: PassDeps): Promise<Passing> {
   let rechecks = 0
   for (;;) {
     const checked = await d.check()
-    if (checked.passes) return { passes: true }
+    if (checked.passes) {
+      return { passes: true, needsAdministrator: checked.needsAdministrator === true }
+    }
     // A change that's active reaches the agent's checks within a minute, so the same refusal is
     // checked again for a while before anything new is asked.
     if (checked.code === waitingFor && rechecks < RECHECKS) {
@@ -189,10 +234,14 @@ export async function untilPasses(d: PassDeps): Promise<Passing> {
       }
     }
     if (checked.code !== d.shown) log(`Refused with ${checked.code}. ${refusedWords(checked)}`)
-    const asked =
-      change.kind === 'name_supplier'
-        ? await d.agent.askToNameSupplier(change.supplier)
-        : await d.agent.askToRaise({ limit: change.limit, to: change.to })
+    const asked = await ask(d.agent, change)
+    if ('refused' in asked) {
+      return {
+        passes: false,
+        why: `Your agent asked to ${changeSaid(change)}, and Avow took no request. ${describeReason(asked.refused)}. Nothing was booked.`,
+        reason: asked.refused,
+      }
+    }
     asks++
     for (const line of askedLines(asked)) log(line)
     const decided = await waitForDecision(asked, d.wait)

@@ -1,7 +1,12 @@
 import { formatUsd, refusalSentence } from '@avow-finance/spec'
-import { AwaitingAdministrator, Refusal, type SandboxAgent } from '../sandbox/agent.js'
+import {
+  AwaitingAdministrator,
+  Refusal,
+  type SandboxAgent,
+  UnsettledCommitment,
+} from '../sandbox/agent.js'
 import { LOOP_RESOURCE } from '../sandbox/loop.js'
-import { fromDollars } from '../sandbox/terms.js'
+import { fromDollars, toDollars } from '../sandbox/terms.js'
 import {
   changeSaid,
   type LiftingChange,
@@ -27,8 +32,6 @@ export interface LimitsDeps {
   wait: WaitDeps
 }
 
-const dollars = (micros: bigint) => Number(micros) / 1_000_000
-
 /** What the scenario tries, and what it says before it books or asks for anything. */
 export function limitsIntro(o: {
   supplier: string
@@ -44,6 +47,13 @@ export function limitsIntro(o: {
   ]
 }
 
+/** Why the scenario stops when the mandate hands a booking of `reserve` to a person. */
+const HANDED_TO_PERSON = (reserve: bigint) =>
+  ({
+    why: `Your agent's mandate asks your administrator before a ${formatUsd(reserve)} booking, and this scenario asks only for changes to the mandate, never for one booking, so nothing was booked. Run it once your administrator signs a mandate that doesn't ask before a booking this size.`,
+    reason: 'approval.human_required',
+  }) as const
+
 /** Runs the scenario, as the module's comment sets out, saying each step through `log`. */
 export async function runLimits(d: LimitsDeps): Promise<TryEnd> {
   const { agent, supplier } = d
@@ -51,6 +61,9 @@ export async function runLimits(d: LimitsDeps): Promise<TryEnd> {
   const booking = (reserve: number) => ({ supplier: supplier.id, resource: LOOP_RESOURCE, reserve })
   // A dollar's booking reads the limits the mandate holds now, whether or not it would pass.
   const probe = await agent.check(booking(1))
+  // A mandate that hands even a dollar's booking to a person hands every one to them.
+  if (probe.passes && probe.needsAdministrator)
+    return { ok: false, ...HANDED_TO_PERSON(1_000_000n) }
   const cap = probe.amounts.capPerCommitment
   if (cap === null) {
     return {
@@ -60,7 +73,7 @@ export async function runLimits(d: LimitsDeps): Promise<TryEnd> {
     }
   }
   const over = cap + 1_000_000n
-  const reserve = dollars(over)
+  const reserve = toDollars(over)
   const [left, dailyLeft, bookable] = await Promise.all([
     agent.left(),
     agent.dailyLeft(),
@@ -81,7 +94,7 @@ export async function runLimits(d: LimitsDeps): Promise<TryEnd> {
   asks.push({ kind: 'raise_limit', limit: 'per_commitment', to: reserve })
   const held = probe.amounts.authority - fromDollars(left)
   if (fromDollars(left) < over) {
-    asks.push({ kind: 'raise_limit', limit: 'open_reserves', to: dollars(held + over) })
+    asks.push({ kind: 'raise_limit', limit: 'open_reserves', to: toDollars(held + over) })
   }
   for (const line of limitsIntro({ supplier: supplier.name, cap, over, asks })) log(line)
 
@@ -119,6 +132,8 @@ export async function runLimits(d: LimitsDeps): Promise<TryEnd> {
     ...(first.code === 'mandate.over_commitment_cap' ? { shown: first.code } : {}),
   })
   if (!passing.passes) return { ok: false, why: passing.why, reason: passing.reason }
+  // The scenario asks only for changes to the mandate, so a booking it hands to a person stops it.
+  if (passing.needsAdministrator) return { ok: false, ...HANDED_TO_PERSON(over) }
 
   log(`The ${formatUsd(over)} booking passes your agent's check now. Booking it.`)
   let made: Awaited<ReturnType<typeof agent.book>>
@@ -134,6 +149,18 @@ export async function runLimits(d: LimitsDeps): Promise<TryEnd> {
     }
     if (error instanceof Refusal) {
       return { ok: false, why: refusalSentence(error), reason: error.code }
+    }
+    // The reserve may sit in the lock though the booking didn't finish, so the person hears where.
+    if (error instanceof UnsettledCommitment) {
+      const back = new Date(Number(error.releaseDate) * 1000).toISOString()
+      return {
+        ok: false,
+        why:
+          error.landed === 'unknown'
+            ? `Your business's lock may hold ${formatUsd(error.amount)} for ${error.reference.commitmentId}, since its reserve's transaction went out and the chain didn't show whether it landed. If it did, it comes back whole by its release date, ${back}. Check it at ${error.link}`
+            : `Your business's lock holds ${formatUsd(error.amount)} for ${error.reference.commitmentId}, and your agent's folder couldn't keep the commitment. It comes back whole by its release date, ${back}. Check it at ${error.link}`,
+        reason: null,
+      }
     }
     throw error
   }

@@ -8,20 +8,24 @@ import {
 } from '@avow-finance/spec'
 import type { Address, Hex } from 'viem'
 import { describe, expect, it } from 'vitest'
+import { AvowApiError } from '../http.js'
 import {
+  AwaitingAdministrator,
   Refusal,
   type SandboxAgent,
   type SandboxBooking,
   type SandboxCommitment,
   type SandboxPreflight,
+  UnsettledCommitment,
 } from '../sandbox/agent.js'
 import { type LoopOutcome, LoopStopped } from '../sandbox/loop.js'
 import type { AskedChange } from '../sandbox/requests.js'
+import { SellerMandateRefusal } from '../sandbox/seller-mandate.js'
 import { sellerTermsFor, sellingOf } from '../sandbox/seller-terms.js'
 import type { ServiceBuyOutcome, ServiceBuyStep } from '../sandbox/services.js'
 import { SELLER, testPing, testSellersList } from '../test/test-sellers.js'
 import { readTryArgs } from './try.js'
-import { liftingChange, type WaitDeps } from './try-ask.js'
+import { liftingChange, untilPasses, type WaitDeps } from './try-ask.js'
 import { DEAL_GOES_WRONG, runDealGoesWrong } from './try-deal-goes-wrong.js'
 import { runFirstDeal } from './try-first-deal.js'
 import { runLimits } from './try-limits.js'
@@ -36,6 +40,7 @@ function requests() {
   const made: { kind: string; terms: Record<string, unknown> }[] = []
   const kinds = new Map<string, string>()
   const states = new Map<string, ApprovalRequest['status']['state'][]>()
+  let reads = 0
   const asked = (id: string, kind: string, terms: Record<string, unknown>): AskedChange =>
     ({
       request: {
@@ -60,6 +65,8 @@ function requests() {
       return asked(id, kind, terms)
     },
     read: async (id: string) => {
+      // A wait that never stops reading would hang the test, so it fails here instead.
+      if (++reads > 100) throw new Error('read a request more than a hundred times')
       const left = states.get(id) ?? []
       if (left.length > 1) left.shift()
       return asked(id, kinds.get(id) ?? 'raise_limit', made[Number(id[0]) - 1]?.terms ?? {})
@@ -81,7 +88,16 @@ function waiting(r: ReturnType<typeof requests>) {
  * An agent whose mandate holds a cap per commitment and on what it holds at once, checked as the
  * SDK checks them, and raised once the administrator's change is active.
  */
-function limitedAgent(o: { cap: number; authority: number; held?: number; names?: boolean }) {
+function limitedAgent(o: {
+  cap: number
+  authority: number
+  held?: number
+  names?: boolean
+  /** How many checks after a change is active still read the old mandate, as the agent's cache does. */
+  lag?: number
+  /** A reserve above which the mandate hands a booking to the administrator. */
+  personAbove?: number
+}) {
   const r = requests()
   const limits = { cap: micros(o.cap), authority: micros(o.authority), names: o.names ?? true }
   const held = micros(o.held ?? 0)
@@ -97,14 +113,22 @@ function limitedAgent(o: { cap: number; authority: number; held?: number; names?
     dailyLimit: null,
     dailyLeft: null,
   })
+  // Changes that are active but not yet read by the agent's checks, applied once `lag` runs out.
+  let pending: (() => void)[] = []
+  let lag = 0
   const check = async (b: SandboxBooking): Promise<SandboxPreflight> => {
+    if (pending.length > 0 && lag-- <= 0) {
+      for (const apply of pending) apply()
+      pending = []
+    }
     const needed = micros(b.reserve)
     const refused = (code: Refusal['code']) =>
       ({ passes: false, code, layer: 'sdk', amounts: amounts(needed) }) as const
     if (!limits.names) return refused('mandate.supplier_not_allowed')
     if (needed > limits.cap) return refused('mandate.over_commitment_cap')
     if (needed > limits.authority - held) return refused('mandate.over_open_reserves_cap')
-    return { passes: true, needsAdministrator: false, amounts: amounts(needed) }
+    const person = o.personAbove !== undefined && needed > micros(o.personAbove)
+    return { passes: true, needsAdministrator: person, amounts: amounts(needed) }
   }
   // A change lands once its request reads as active, as Avow's newest mandate reaches the agent.
   const land = (kind: string, terms: Record<string, unknown>) => {
@@ -113,9 +137,12 @@ function limitedAgent(o: { cap: number; authority: number; held?: number; names?
     r.read = async (id) => {
       const now = await read(id)
       if (id === asked.request.id && now.request.status.state === 'active') {
-        if (kind === 'name_supplier') limits.names = true
-        if (terms.limit === 'per_commitment') limits.cap = terms.to as bigint
-        if (terms.limit === 'open_reserves') limits.authority = terms.to as bigint
+        pending.push(() => {
+          if (kind === 'name_supplier') limits.names = true
+          if (terms.limit === 'per_commitment') limits.cap = terms.to as bigint
+          if (terms.limit === 'open_reserves') limits.authority = terms.to as bigint
+        })
+        lag = o.lag ?? 0
       }
       return now
     }
@@ -154,13 +181,16 @@ function limitedAgent(o: { cap: number; authority: number; held?: number; names?
 
 describe('avow-sandbox try', () => {
   it('takes one of the four scenarios, and a reserve only for the late cancellation', () => {
-    expect(readTryArgs(['first-deal'])).toEqual({ scenario: 'first-deal', reserve: 10 })
+    expect(readTryArgs(['first-deal'])).toEqual({ scenario: 'first-deal' })
+    expect(readTryArgs(['deal-goes-wrong'])).toEqual({ scenario: 'deal-goes-wrong', reserve: 10 })
     expect(readTryArgs(['deal-goes-wrong', '--reserve', '4'])).toEqual({
       scenario: 'deal-goes-wrong',
       reserve: 4,
     })
     expect(readTryArgs(['limits', '--reserve', '4'])).toHaveProperty('error')
-    expect(readTryArgs(['deal-goes-wrong', '--approve'])).toHaveProperty('error')
+    expect(readTryArgs(['deal-goes-wrong', '--approve'])).toEqual({
+      error: "try deal-goes-wrong doesn't take --approve",
+    })
     expect(readTryArgs([])).toEqual({
       error: 'try takes one of first-deal, limits, deal-goes-wrong, salesperson',
     })
@@ -236,7 +266,9 @@ describe('try limits', () => {
     const { agent, r, booked } = limitedAgent({ cap: 10, authority: 10, names: false })
     const { said, wait } = waiting(r)
     expect(await runLimits({ supplier, agent, wait })).toEqual({ ok: true })
-    expect(said[1]).toContain(`to name ${DEMO} among your agent's suppliers, then to raise`)
+    expect(said[1]).toContain(
+      `to name ${DEMO} among your agent's suppliers, which also names it on your business's lock, so every agent of your business whose mandate allows it can commit with it, then to raise`,
+    )
     expect(r.made.map((m) => m.kind)).toEqual(['name_supplier', 'raise_limit', 'raise_limit'])
     // The supplier's refusal wasn't printed by a booking, so it's said when the agent asks.
     expect(said.join('\n')).toContain('Refused with mandate.supplier_not_allowed.')
@@ -266,6 +298,247 @@ describe('try limits', () => {
     expect(r.made).toEqual([])
     expect(said).toEqual([])
   })
+
+  it('checks again while the agent reads its new mandate, and books once it does', async () => {
+    const { agent, r, booked } = limitedAgent({ cap: 10, authority: 100, lag: 3 })
+    const { said, wait } = waiting(r)
+    const slept: number[] = []
+    wait.sleep = async (ms) => {
+      slept.push(ms)
+    }
+    expect(await runLimits({ supplier, agent, wait })).toEqual({ ok: true })
+    // Three checks read the old mandate, ten seconds apart, and nothing more is asked.
+    expect(slept.filter((ms) => ms === 10_000)).toHaveLength(3)
+    expect(r.made).toHaveLength(1)
+    expect(booked).toHaveLength(1)
+    expect(said.join('\n')).not.toContain('still refuses')
+  })
+
+  it('stops when the change is active and the check still refuses, asking nothing twice', async () => {
+    const { agent, r, booked } = limitedAgent({
+      cap: 10,
+      authority: 100,
+      lag: Number.POSITIVE_INFINITY,
+    })
+    const { wait } = waiting(r)
+    const end = await runLimits({ supplier, agent, wait })
+    expect(end).toMatchObject({ ok: false, reason: 'mandate.over_commitment_cap' })
+    expect(!end.ok && end.why).toContain(
+      "The change is active, and your agent's check still refuses",
+    )
+    expect(r.made).toHaveLength(1)
+    expect(booked).toEqual([])
+  })
+
+  it('stops with nothing asked when a booking a dollar over the limit passes already', async () => {
+    const { agent, r, booked } = limitedAgent({ cap: 10, authority: 100 })
+    const { wait } = waiting(r)
+    const passing = await agent.check({ supplier: DEMO, resource: {} as never, reserve: 1 })
+    const end = await runLimits({ supplier, agent: { ...agent, check: async () => passing }, wait })
+    expect(end).toMatchObject({ ok: false, reason: null })
+    expect(!end.ok && end.why).toContain("passes your agent's check already")
+    expect(r.made).toEqual([])
+    expect(booked).toEqual([])
+  })
+
+  it('stops with approval.human_required when the mandate hands the raised booking to a person', async () => {
+    const { agent, r, booked } = limitedAgent({ cap: 10, authority: 100, personAbove: 10 })
+    const { said, wait } = waiting(r)
+    const end = await runLimits({ supplier, agent, wait })
+    expect(end).toMatchObject({ ok: false, reason: 'approval.human_required' })
+    expect(!end.ok && end.why).toContain('never for one booking, so nothing was booked')
+    // The raise was asked and approved, and the booking it was for was never made.
+    expect(r.made).toHaveLength(1)
+    expect(booked).toEqual([])
+    expect(said.join('\n')).not.toContain('passes your agent')
+  })
+
+  it('stops before asking anything when the mandate hands every booking to a person', async () => {
+    const { agent, r, booked } = limitedAgent({ cap: 10, authority: 100, personAbove: 0 })
+    const { said, wait } = waiting(r)
+    const end = await runLimits({ supplier, agent, wait })
+    expect(end).toMatchObject({ ok: false, reason: 'approval.human_required' })
+    expect(r.made).toEqual([])
+    expect(booked).toEqual([])
+    expect(said).toEqual([])
+  })
+
+  it('stops with the link when the final booking still goes to the administrator', async () => {
+    const { agent, r } = limitedAgent({ cap: 10, authority: 100 })
+    const { wait } = waiting(r)
+    const book = agent.book
+    let calls = 0
+    const end = await runLimits({
+      supplier,
+      agent: {
+        ...agent,
+        book: async (b) => {
+          // The first booking is the refused one, and the one after the raise goes to a person.
+          if (++calls === 1) return book(b)
+          throw new AwaitingAdministrator({
+            link: 'https://try.testnet.avow.finance/approve#booking',
+          } as AskedChange)
+        },
+      },
+      wait,
+    })
+    expect(end).toMatchObject({ ok: false, reason: null })
+    expect(!end.ok && end.why).toContain('https://try.testnet.avow.finance/approve#booking')
+    expect(!end.ok && end.why).toContain('nothing was booked')
+  })
+
+  it('stops with the reason code when the final booking is refused', async () => {
+    const { agent, r } = limitedAgent({ cap: 10, authority: 100 })
+    const { wait } = waiting(r)
+    const book = agent.book
+    let calls = 0
+    const end = await runLimits({
+      supplier,
+      agent: {
+        ...agent,
+        book: async (b) => {
+          if (++calls === 1) return book(b)
+          throw new Refusal({
+            code: 'keychain.over_daily_limit',
+            layer: 'keychain',
+            amounts: {
+              ...(await agent.check(b)).amounts,
+              dailyLimit: micros(5),
+              dailyLeft: micros(5),
+            },
+          } as never)
+        },
+      },
+      wait,
+    })
+    expect(end).toMatchObject({ ok: false, reason: 'keychain.over_daily_limit' })
+  })
+
+  it('says what the lock may hold when the final booking does not settle', async () => {
+    const { agent, r } = limitedAgent({ cap: 10, authority: 100 })
+    const { wait } = waiting(r)
+    const book = agent.book
+    let calls = 0
+    const end = await runLimits({
+      supplier,
+      agent: {
+        ...agent,
+        book: async (b) => {
+          if (++calls === 1) return book(b)
+          throw new UnsettledCommitment('No receipt', {
+            reference: { commitmentId: `0x${'ab'.repeat(32)}` } as never,
+            link: 'https://try.testnet.avow.finance/#verify=unsettled',
+            amount: micros(11),
+            releaseDate: NOW + 480n,
+            landed: 'unknown',
+            cause: null,
+          })
+        },
+      },
+      wait,
+    })
+    expect(end).toMatchObject({ ok: false, reason: null })
+    expect(!end.ok && end.why).toContain("Your business's lock may hold $11")
+    expect(!end.ok && end.why).toContain('#verify=unsettled')
+  })
+
+  it('says the reserve comes back when the supplier does not accept', async () => {
+    const { agent, r } = limitedAgent({ cap: 10, authority: 100 })
+    const { wait } = waiting(r)
+    const end = await runLimits({
+      supplier,
+      agent: {
+        ...agent,
+        book: async (b) => ({ ...(await agent.book(b)), accepted: async () => false }),
+      },
+      wait,
+    })
+    expect(end).toMatchObject({ ok: false, reason: null })
+    expect(!end.ok && end.why).toContain("didn't accept before its deadline")
+  })
+
+  it.each([
+    ['approval_request.cooling_down'],
+    ['approval_request.already_waiting'],
+    ['approval_request.asks_exhausted'],
+  ] as const)('stops with %s when Avow takes no request', async (reason) => {
+    const { agent, r, booked } = limitedAgent({ cap: 10, authority: 100 })
+    const { wait } = waiting(r)
+    const end = await runLimits({
+      supplier,
+      agent: {
+        ...agent,
+        askToRaise: async () => {
+          throw new AvowApiError('Refused', {
+            status: 409,
+            reason,
+            requestId: `0x${'00'.repeat(32)}`,
+            definite: true,
+          })
+        },
+      },
+      wait,
+    })
+    expect(end).toMatchObject({ ok: false, reason })
+    expect(!end.ok && end.why).toContain('Avow took no request')
+    expect(booked).toEqual([])
+  })
+
+  it.each([
+    ['expired', 'It lapsed unanswered.'],
+    ['stale', "Your agent's authority changed since it asked"],
+  ] as const)('stops with nothing booked when the request ends %s', async (state, words) => {
+    const { agent, r, booked } = limitedAgent({ cap: 10, authority: 100 })
+    r.path = ['waiting', state]
+    const { said, wait } = waiting(r)
+    const end = await runLimits({ supplier, agent, wait })
+    expect(end).toMatchObject({ ok: false, reason: null })
+    expect(!end.ok && end.why).toContain(`ended ${state}`)
+    expect(said.join('\n')).toContain(words)
+    expect(booked).toEqual([])
+  })
+})
+
+describe('untilPasses', () => {
+  it('asks for three changes at most, and stops when a fourth refusal could be lifted', async () => {
+    const r = requests()
+    r.path = ['active']
+    const { wait } = waiting(r)
+    const codes = [
+      'mandate.supplier_not_allowed',
+      'mandate.over_commitment_cap',
+      'mandate.over_open_reserves_cap',
+      'mandate.over_commitment_cap',
+    ] as const
+    let checks = 0
+    const amounts: RefusalAmounts = {
+      needed: micros(11),
+      left: micros(5),
+      authority: micros(10),
+      capPerCommitment: micros(10),
+      price: null,
+      priceCapPerCommitment: null,
+      pricePeriodLimit: null,
+      dailyLimit: null,
+      dailyLeft: null,
+    }
+    const passing = await untilPasses({
+      check: async () => {
+        const code = codes[checks++]
+        return code ? { passes: false, code, layer: 'sdk', amounts } : { passes: true }
+      },
+      agent: {
+        askToNameSupplier: async (supplier) => r.ask('name_supplier', { supplier }),
+        askToRaise: async (raise) =>
+          r.ask('raise_limit', { limit: raise.limit, from: micros(10), to: micros(raise.to) }),
+      },
+      supplier: DEMO,
+      wait,
+    })
+    expect(passing).toMatchObject({ passes: false, reason: 'mandate.over_commitment_cap' })
+    expect(!passing.passes && passing.why).toContain('asked for as many changes as it will')
+    expect(r.made).toHaveLength(3)
+  })
 })
 
 describe('try first-deal', () => {
@@ -288,6 +561,8 @@ describe('try first-deal', () => {
       listed?: boolean
       again?: boolean
       unfinished?: string
+      /** A refusal the order's check gives whatever the mandate names. */
+      refused?: Refusal['code']
     } = {},
   ) {
     const r = requests()
@@ -324,14 +599,16 @@ describe('try first-deal', () => {
           : { listed: true, sellers: [{ ...testSellersList[0], offers: [testPing] }] as never },
       agent: {
         checkOrder: async () =>
-          names.now
-            ? ({ passes: true } as never)
-            : ({
-                passes: false,
-                code: 'mandate.supplier_not_allowed',
-                layer: 'sdk',
-                amounts: null,
-              } as never),
+          o.refused
+            ? ({ passes: false, code: o.refused, layer: 'sdk', amounts: null } as never)
+            : names.now
+              ? ({ passes: true } as never)
+              : ({
+                  passes: false,
+                  code: 'mandate.supplier_not_allowed',
+                  layer: 'sdk',
+                  amounts: null,
+                } as never),
         askToNameSupplier: async (supplier) => asked('name_supplier', { supplier }),
         askToRaise: async () => {
           throw new Error('no raise is asked for')
@@ -384,6 +661,15 @@ describe('try first-deal', () => {
     expect(r.made).toEqual([{ kind: 'name_supplier', terms: { supplier: SELLER } }])
     expect(said.join('\n')).toContain('Refused with mandate.supplier_not_allowed.')
     expect(bought).toHaveLength(1)
+  })
+
+  it('stops with the reason code and nothing asked for a refusal no request lifts', async () => {
+    const { end, r, bought } = deal({ refused: 'mandate.category_not_allowed' })
+    const stopped = await end
+    expect(stopped).toMatchObject({ ok: false, reason: 'mandate.category_not_allowed' })
+    expect(!stopped.ok && stopped.why).toContain('No request your agent can make lifts that')
+    expect(r.made).toEqual([])
+    expect(bought).toEqual([])
   })
 
   it('says when the seller had not answered and the same order went again as one purchase', async () => {
@@ -474,6 +760,27 @@ describe('try deal-goes-wrong', () => {
     expect(said[4]).toContain('the other $5 of the $10 reserve is back with your business')
   })
 
+  it('ends unfinished when the lock has not paid the charge by the end of the wait', async () => {
+    const said: string[] = []
+    const end = await runDealGoesWrong({
+      reserve: 10,
+      log: (line) => said.push(line),
+      run: async () => {
+        const o = outcome(micros(5), 'confirmed')
+        return {
+          ...o,
+          cancelled: {
+            ...o.cancelled,
+            charge: { ...o.cancelled.charge, outcome: 'payment_overdue' },
+          },
+        }
+      },
+    })
+    expect(end).toMatchObject({ ok: false, reason: null })
+    expect(said.at(-1)).toContain('its payment to the supplier was due at')
+    expect(said.at(-1)).not.toContain('unless your business contests it first')
+  })
+
   it('says what the lock holds while the charge waits for the window to close', async () => {
     const said: string[] = []
     await runDealGoesWrong({
@@ -506,7 +813,14 @@ describe('try salesperson', () => {
   const KEY = `0x${'5e'.repeat(20)}` as Address
   const BUSINESS = 'sandbox-seller'
 
-  function seller(o: { sells?: boolean; typed?: (string | null)[] } = {}) {
+  function seller(
+    o: {
+      sells?: boolean
+      typed?: (string | null)[]
+      /** Where the agent stands as a seller before anything is signed. */
+      standing?: 'missing' | 'in_force' | 'off'
+    } = {},
+  ) {
     const said: string[] = []
     const asks: SellerMandateTerms[] = []
     const typed = [...(o.typed ?? [])]
@@ -523,7 +837,7 @@ describe('try salesperson', () => {
         },
         published: async () => (published ? [published] : []),
         sellerStanding: async () =>
-          ({ state: signed ? 'in_force' : 'missing', notice: '' }) as never,
+          ({ state: signed ? 'in_force' : (o.standing ?? 'missing'), notice: '' }) as never,
         keptSellAsk: async () => null,
         termsToSell: async (answers) => {
           const selling = sellingOf(published ? [published] : [], SERVICE_CATEGORY)
@@ -586,6 +900,43 @@ describe('try salesperson', () => {
     expect(text).toContain('Nothing orders from your agent by itself')
     expect(s.listens()).toBe(1)
     expect(SAMPLE_OFFER.item.summary).toContain('Nothing is delivered and nothing is billed')
+  })
+
+  it('says a sale a person decides comes to the administrator one at a time', async () => {
+    const s = seller({ typed: ['item', '1', '20', '24', '2029-12-31', 'any', 'agent'] })
+    await runSalesperson(s.deps)
+    expect(s.said.join('\n')).toContain(
+      'If the mandate says a person decides each sale, every sale also comes to your administrator, one at a time',
+    )
+  })
+
+  it('says no mandate is set up or enforced on a deployment that holds none', async () => {
+    const s = seller({ standing: 'off' })
+    expect(await runSalesperson(s.deps)).toEqual({ ok: true })
+    const text = s.said.join('\n')
+    expect(text).toContain("This deployment holds no seller's mandates")
+    expect(text).not.toContain('within it')
+    expect(text).not.toContain('a person decides each sale')
+    expect(s.asks).toEqual([])
+    expect(s.listens()).toBe(1)
+  })
+
+  it('publishes nothing and listens to nothing when the mandate in force refuses the offer', async () => {
+    const s = seller({ standing: 'in_force' })
+    const end = await runSalesperson({
+      ...s.deps,
+      services: {
+        ...s.deps.services,
+        publish: async () => {
+          throw new SellerMandateRefusal('seller_mandate.item_not_allowed', 'offer')
+        },
+      },
+    })
+    expect(!end.ok && end.why).toContain('Not published.')
+    expect(!end.ok && end.why).toContain('ask-to-sell')
+    expect(s.said.join('\n')).toContain("A seller's mandate is in force for your agent already")
+    expect(s.asks).toEqual([])
+    expect(s.listens()).toBe(0)
   })
 
   it('listens to nothing when nobody answers guided setup, and asks nothing', async () => {

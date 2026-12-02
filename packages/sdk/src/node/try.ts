@@ -1,6 +1,6 @@
 import { createInterface } from 'node:readline/promises'
 import { agentContext, agentRequest, sandboxAgent } from '../sandbox/agent.js'
-import { DEMO_SUPPLIER_NAME, demoSupplierId, LOOP_RESERVE } from '../sandbox/loop.js'
+import { DEMO_SUPPLIER_NAME, demoSupplierId } from '../sandbox/loop.js'
 import { sandboxServices } from '../sandbox/services.js'
 import { sandboxTestSellers } from '../sandbox/test-sellers.js'
 import { listenCommand } from './listen.js'
@@ -26,33 +26,34 @@ export type TryScenario = (typeof TRY_SCENARIOS)[number]
 
 const USAGE = `try takes one of ${TRY_SCENARIOS.join(', ')}`
 
+/**
+ * What `avow-sandbox try` was asked to run. Only the late cancellation takes a reserve, read as
+ * `loop` reads it, so only that scenario carries one.
+ */
+export type TryRun =
+  | { scenario: Exclude<TryScenario, 'deal-goes-wrong'> }
+  | { scenario: 'deal-goes-wrong'; reserve: number }
+
 /** What `avow-sandbox try` was asked to run, or why it can't. */
-export function readTryArgs(
-  args: readonly string[],
-): { scenario: TryScenario; reserve: number } | { error: string } {
+export function readTryArgs(args: readonly string[]): TryRun | { error: string } {
   const [name, ...rest] = args
   const scenario = TRY_SCENARIOS.find((s) => s === name)
   if (!scenario) return { error: USAGE }
-  // Only the late cancellation takes a reserve, read as loop reads it.
   if (scenario !== 'deal-goes-wrong') {
-    return rest.length === 0
-      ? { scenario, reserve: LOOP_RESERVE }
-      : { error: `try ${scenario} takes nothing more` }
+    return rest.length === 0 ? { scenario } : { error: `try ${scenario} takes nothing more` }
   }
-  const read = readLoopArgs(rest)
-  return 'error' in read
-    ? { error: read.error.replace('loop', 'try deal-goes-wrong') }
-    : { scenario, ...read }
+  const read = readLoopArgs(rest, 'try deal-goes-wrong')
+  return 'error' in read ? read : { scenario, reserve: read.reserve }
 }
 
 const sleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms))
 
 /** Runs a scenario with the agent in this folder. */
-async function run(scenario: TryScenario, reserve: number): Promise<TryEnd> {
+async function run(r: TryRun): Promise<TryEnd> {
   const store = fileStore()
   const log = (line: string) => console.log(line)
   const wait: WaitDeps = { read: (id) => agentRequest(id, { store }), sleep, log }
-  switch (scenario) {
+  switch (r.scenario) {
     case 'first-deal': {
       const [agent, services] = await Promise.all([
         sandboxAgent({ store, session: null }),
@@ -69,7 +70,7 @@ async function run(scenario: TryScenario, reserve: number): Promise<TryEnd> {
       return runLimits({ supplier: { id, name: DEMO_SUPPLIER_NAME }, agent, wait })
     }
     case 'deal-goes-wrong':
-      return runDealGoesWrong({ store, reserve, log })
+      return runDealGoesWrong({ store, reserve: r.reserve, log })
     case 'salesperson': {
       const services = await sandboxServices({ store })
       // Guided setup's questions are asked on a terminal, and the listener takes it back after.
@@ -98,7 +99,7 @@ export async function tryCommand(args: readonly string[]): Promise<void> {
     console.error(read.error)
     process.exit(1)
   }
-  const end = await run(read.scenario, read.reserve)
+  const end = await run(read)
   if (!end.ok) {
     console.error(end.why)
     if (end.reason && !end.why.includes(end.reason)) {

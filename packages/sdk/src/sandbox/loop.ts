@@ -81,7 +81,11 @@ export type LoopStep =
   | {
       type: 'waiting'
       until: bigint
-      for: 'free_cancellation' | 'confirmation' | 'release' | 'payment'
+      /**
+       * What the run waits for. A run that keeps a booking waits for its release beside the
+       * charge's confirmation, and one that follows until paid then waits for the payment.
+       */
+      for: 'free_cancellation' | 'confirmation' | 'confirmation_and_release' | 'payment'
     }
   | { type: 'cancelled'; cancelledAt: bigint }
   | { type: 'reported'; amount: bigint; transaction: Hex }
@@ -91,7 +95,11 @@ export interface LoopCharge {
   /** In base units of the lock's token. */
   amount: bigint
   transaction: Hex
-  outcome: LateChargeOutcome
+  /**
+   * Where the report stood at the last read. `payment_overdue` is a confirmed charge that a run
+   * following it until paid waited for past its payment time, and the lock hadn't paid.
+   */
+  outcome: LateChargeOutcome | 'payment_overdue'
   /** When the confirmed charge pays the supplier, unless the business contests it first. */
   paysAt: bigint | null
   /**
@@ -263,6 +271,13 @@ export async function runLoop(d: LoopDeps): Promise<LoopOutcome> {
       checked.code,
     )
   }
+  // The run approves nothing and asks nobody, so a booking the mandate hands to a person stops it.
+  if (checked.needsAdministrator) {
+    throw new LoopStopped(
+      `Your agent's mandate asks your administrator before a $${d.reserve} booking, and this run asks nobody, so it books nothing. Run it with a smaller --reserve, or once your administrator signs a mandate that doesn't ask before a booking this size.`,
+      'approval.human_required',
+    )
+  }
   const [left, dailyLeft] = await Promise.all([agent.left(), agent.dailyLeft()])
   if (fromDollars(left) < count * reserve) {
     throw new LoopStopped(
@@ -355,7 +370,11 @@ async function bookAndFollow(
   d.onStep({ type: 'reported', amount: report.amount, transaction: report.transaction })
 
   const confirmBy = d.now() + CONFIRM_WITHIN
-  d.onStep({ type: 'waiting', until: confirmBy, for: 'confirmation' })
+  d.onStep({
+    type: 'waiting',
+    until: confirmBy,
+    for: kept ? 'confirmation_and_release' : 'confirmation',
+  })
   const [confirmed, keptState] = await Promise.all([
     followCharge(d, id, report, confirmBy, late.contestWindow),
     kept
@@ -394,8 +413,14 @@ async function followPayment(d: LoopDeps, id: Hex, charge: LoopCharge): Promise<
   d.onStep({ type: 'waiting', until: due, for: 'payment' })
   await waitUntil(d, due)
   const paid = await follow(d, id, charge.paysAt + PAYMENT_WITHIN, (b) => b?.state === 'charged')
-  if (paid === undefined) return charge
-  return { ...charge, outcome: chargeOutcome(paid, charge.outcome), held: paid?.held ?? 0n }
+  // A charge still confirmed, or never read again, is past the time it was due to pay.
+  if (paid === undefined) return { ...charge, outcome: 'payment_overdue' }
+  const outcome = chargeOutcome(paid, 'confirmed')
+  return {
+    ...charge,
+    outcome: outcome === 'confirmed' ? 'payment_overdue' : outcome,
+    held: paid?.held ?? 0n,
+  }
 }
 
 /** One booking, with the mandate it was made under and the times its terms set. */

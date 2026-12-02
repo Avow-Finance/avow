@@ -1,5 +1,5 @@
 import { offerItemKey, SERVICE_CATEGORY, type ServiceOfferVersion } from '@avow-finance/spec'
-import { SellerMandateRefusal } from '../sandbox/seller-mandate.js'
+import { SellerMandateRefusal, type SellerStanding } from '../sandbox/seller-mandate.js'
 import type { Published, SandboxServices, ServiceOfferDraft } from '../sandbox/services.js'
 import { type GuidedDeps, guidedUntilSigned } from './guided-setup.js'
 import { offerSentences, readOfferInput } from './services.js'
@@ -48,12 +48,35 @@ export interface SalespersonDeps {
 }
 
 /** What the scenario does and what it says before it publishes or asks for anything. */
-export function salespersonIntro(businessId: string, draft: ServiceOfferDraft): string[] {
+export function salespersonIntro(
+  businessId: string,
+  draft: ServiceOfferDraft,
+  standing: SellerStanding['state'],
+): string[] {
+  const person =
+    'If the mandate says a person decides each sale, every sale also comes to your administrator, one at a time, to approve in the console, and this scenario approves none of them.'
+  const setup: Record<SellerStanding['state'], string[]> = {
+    missing: [
+      "Then guided setup asks you its limits, among them who decides each sale, and your agent asks your administrator to sign a seller's mandate with exactly those. You approve or decline it in the console with your passkey, and this scenario approves nothing.",
+      person,
+    ],
+    in_force: [
+      "A seller's mandate is in force for your agent already, so guided setup asks nothing, and the offer has to fit that mandate to be published. This scenario approves nothing.",
+      person,
+    ],
+    off: [
+      "This deployment holds no seller's mandates, so guided setup asks nothing and nobody is asked to approve anything. Your agent's signing key is its only limit, and only your own agent holds it to the offer.",
+    ],
+  }
+  const listens =
+    standing === 'off'
+      ? 'Your agent then listens and quotes and accepts each order for the offer'
+      : 'Once the mandate is in force, your agent listens and quotes and accepts each order within it'
   return [
     `Your agent publishes a sample offer from ${businessId}, a sandbox business that sells for test dollars and that no check has verified. It sells one item.`,
     ...offerSentences({ ...draft, supplier: businessId }).map((line) => `  ${line}`),
-    "Then, unless a seller's mandate is in force already, guided setup asks you its limits, and your agent asks your administrator to sign one with exactly those. You approve or decline in the console with your passkey, and this scenario approves nothing.",
-    "Selling reserves none of your business's test dollars, since each buyer's reserve sits in the buyer's own lock. Once the mandate is signed, your agent listens and quotes and accepts each order within it, until you stop it with Ctrl+C. It runs on Tempo's Moderato testnet, and nothing moves real money.",
+    ...setup[standing],
+    `Selling reserves none of your business's test dollars, since each buyer's reserve sits in the buyer's own lock. ${listens}, until you stop it with Ctrl+C. It runs on Tempo's Moderato testnet, and nothing moves real money.`,
   ]
 }
 
@@ -80,15 +103,20 @@ export async function runSalesperson(d: SalespersonDeps): Promise<TryEnd> {
   // Guided setup builds a seller's mandate around the one offer a folder publishes, so a folder
   // that publishes another and holds no mandate yet would publish the sample and then stop.
   const sample = offerItemKey({ ...SAMPLE_OFFER, supplier: services.businessId })
-  const others = (await services.published()).filter((v) => offerItemKey(v) !== sample)
-  if (others.length > 0 && (await services.sellerStanding()).state === 'missing') {
+  const [others, standing] = await Promise.all([
+    services.published().then((all) => all.filter((v) => offerItemKey(v) !== sample)),
+    services.sellerStanding(),
+  ])
+  if (others.length > 0 && standing.state === 'missing') {
     return {
       ok: false,
       why: `This folder already publishes ${others.length === 1 ? 'an offer' : `${others.length} offers`} and holds no seller's mandate, and guided setup builds one around a single offer. Nothing was published. Run this in a new folder connected with npx avow-sandbox connect --sell, or ask for a mandate for what this folder sells with npx avow-sandbox ask-to-sell.`,
       reason: null,
     }
   }
-  for (const line of salespersonIntro(services.businessId, SAMPLE_OFFER)) log(line)
+  for (const line of salespersonIntro(services.businessId, SAMPLE_OFFER, standing.state)) {
+    log(line)
+  }
   let published: Awaited<ReturnType<typeof services.publish>>
   try {
     published = await services.publish(SAMPLE_OFFER)

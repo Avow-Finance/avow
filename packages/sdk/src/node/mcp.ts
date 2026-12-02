@@ -57,7 +57,13 @@ import {
   sandboxAgent,
 } from '../sandbox/agent.js'
 import { sandboxCommitmentEvents } from '../sandbox/commitment-events.js'
-import { type AskedChange, changeWords, hasSettled, isUsable } from '../sandbox/requests.js'
+import {
+  type AskedChange,
+  changeRowText,
+  changeWords,
+  hasSettled,
+  isUsable,
+} from '../sandbox/requests.js'
 import { SELLER_MANDATE_HELD_BY, SellerMandateRefusal } from '../sandbox/seller-mandate.js'
 import { sellingOf } from '../sandbox/seller-terms.js'
 import {
@@ -1767,9 +1773,7 @@ export function mcpAgent(
     // Asking reads the authority the agent holds now, which is where a raise starts from.
     const made = await asked(await open('authority'), args)
     const facts = requestFacts(made)
-    const rows = facts.change.rows.map((r) =>
-      'value' in r ? `${r.label} ${r.value}` : `${r.label} from ${r.before} to ${r.after}`,
-    )
+    const rows = facts.change.rows.map(changeRowText)
     return {
       text: `Asked your business to ${facts.change.title.toLowerCase()}${rows.length ? `: ${rows.join(', ')}` : ''}, request ${made.request.id}. ${facts.sentence}`,
       structured: facts,
