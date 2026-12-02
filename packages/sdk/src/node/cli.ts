@@ -57,6 +57,7 @@ import {
 import { terminalInput } from './session-input.js'
 import { acceptCommand, counterCommand } from './thread-tools.js'
 import { topUpCommand } from './top-up.js'
+import { tryCommand } from './try.js'
 import { verifyCommand } from './verify.js'
 
 /**
@@ -130,6 +131,8 @@ async function main(args: readonly string[]): Promise<void> {
   if (args[0] === 'top-up') return topUpCommand()
   // A kept booking and a late cancellation, within the mandate the agent already holds.
   if (args[0] === 'loop') return loopCommand(args.slice(1))
+  // Four scenarios a developer runs to see their agent do something new, each approving nothing.
+  if (args[0] === 'try') return tryCommand(args.slice(1))
   const help = helpFor(args)
   if (help !== null) {
     console.log(help)
