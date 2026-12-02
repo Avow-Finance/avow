@@ -40,8 +40,8 @@ export function introLines(reserve: number): string[] {
   ]
 }
 
-/** The line a step prints. */
-export function stepLine(step: LoopStep): string {
+/** The line a step prints, for a run that keeps a booking unless `keeps` says it keeps none. */
+export function stepLine(step: LoopStep, keeps = true): string {
   const which = (role: 'kept' | 'cancelled') =>
     role === 'kept' ? 'the booking it keeps' : 'the booking it cancels'
   switch (step.type) {
@@ -52,9 +52,14 @@ export function stepLine(step: LoopStep): string {
     case 'accepted':
       return `${SUPPLIER} accepted ${which(step.role)} on the lock.`
     case 'waiting':
-      return step.for === 'free_cancellation'
-        ? `Waiting until ${at(step.until)}, when free cancellation has ended, so the cancellation counts as late.`
-        : `Waiting for Avow to confirm the charge, by ${at(step.until)}, and for the kept booking's release.`
+      switch (step.for) {
+        case 'free_cancellation':
+          return `Waiting until ${at(step.until)}, when free cancellation has ended, so the cancellation counts as late.`
+        case 'payment':
+          return `Waiting until ${at(step.until)}, past the close of the contest window, when the lock pays the charge unless your business contests it first.`
+        default:
+          return `Waiting for Avow to confirm the charge, by ${at(step.until)}${keeps ? ", and for the kept booking's release" : ''}.`
+      }
     case 'cancelled':
       return `Avow recorded the cancellation at ${at(step.cancelledAt)}, after free cancellation ended.`
     case 'reported':
@@ -65,16 +70,34 @@ export function stepLine(step: LoopStep): string {
 /** What the run prints once it stops following both bookings. */
 export function outcomeLines(o: LoopOutcome): string[] {
   const kept =
-    o.kept.state === 'released'
-      ? `The lock gave the kept booking's whole reserve back to your business at its release date. ${o.kept.link}`
-      : `The kept booking's release is due and hasn't landed yet. Avow's settlement service sends it, and anyone can, so check it again shortly. ${o.kept.link}`
+    o.kept === null
+      ? []
+      : [
+          o.kept.state === 'released'
+            ? `The lock gave the kept booking's whole reserve back to your business at its release date. ${o.kept.link}`
+            : `The kept booking's release is due and hasn't landed yet. Avow's settlement service sends it, and anyone can, so check it again shortly. ${o.kept.link}`,
+        ]
   const c = o.cancelled.charge
+  const { reserve } = o.cancelled
+  // What the lock was read to hold says what came back, and a run that read nothing says less.
+  const whileConfirmed =
+    c.held === null
+      ? 'the rest of the reserve went back to your business'
+      : c.held >= reserve
+        ? `the lock holds the whole ${formatUsd(reserve)} reserve until the charge pays`
+        : `the lock gave ${formatUsd(reserve - c.held)} of the ${formatUsd(reserve)} reserve back to your business and holds ${formatUsd(c.held)} for the charge`
+  const afterPaid =
+    c.held === null
+      ? 'the rest of the reserve went back to your business'
+      : c.held === 0n
+        ? `the lock holds nothing more for the booking, so the other ${formatUsd(reserve - c.amount)} of the ${formatUsd(reserve)} reserve is back with your business`
+        : `the lock still holds ${formatUsd(c.held)} for the booking`
   const charge = (() => {
     switch (c.outcome) {
       case 'confirmed':
-        return `Avow confirmed the ${formatUsd(c.amount)} late-cancellation charge from its own record of the cancellation, and the rest of the reserve went back to your business.${c.paysAt ? ` The charge pays the supplier at ${at(c.paysAt)}, once the contest window closes, unless your business contests it first.` : ''}`
+        return `Avow confirmed the ${formatUsd(c.amount)} late-cancellation charge from its own record of the cancellation, and ${whileConfirmed}.${c.paysAt ? ` The charge pays the supplier at ${at(c.paysAt)}, once the contest window closes, unless your business contests it first.` : ''}`
       case 'charged':
-        return `The ${formatUsd(c.amount)} late-cancellation charge has paid the supplier, and the rest of the reserve went back to your business.`
+        return `The ${formatUsd(c.amount)} late-cancellation charge has paid the supplier, and ${afterPaid}.`
       case 'ruling':
         return `Avow referred the ${formatUsd(c.amount)} late-cancellation charge to a ruling, so the lock holds it until someone rules.`
       case 'awaiting_avow':
@@ -83,7 +106,7 @@ export function outcomeLines(o: LoopOutcome): string[] {
         return `The late-cancellation report stands as ${c.outcome} on the lock.`
     }
   })()
-  return [kept, `${charge} ${o.cancelled.link}`]
+  return [...kept, `${charge} ${o.cancelled.link}`]
 }
 
 /**
