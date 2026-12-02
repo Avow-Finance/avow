@@ -49,7 +49,7 @@ No seller's mandate covers GPU reservations yet. A reservation under `gpu-reserv
 | `excludedBuyers` | Businesses the agent may never sell to, named only when `buyers` is empty |
 | `excludedCountries` | Countries the agent may not sell into |
 | `requiresBusinessCheck` | Whether a buyer has to have passed Avow's business check |
-| `negotiable` | The terms the agent may move when it bargains. Version 1 takes none, so every sale is on its offer's own terms |
+| `negotiable` | The terms the agent may move when it bargains. It has to name every term an offer the agent sells opens to bargaining. Avow's mailbox opens no term yet, so every sale is on its offer's own terms |
 | `approvalRule` | Whether a person decides a sale: never, always, or above an order value under `maxOrderValue` |
 | `expiry` | When the agent's authority to sell ends, by the end of the year 9999 at the latest |
 
@@ -100,7 +100,9 @@ Every answer is the person's. None has a silent value.
 | `--ends` | The last day the mandate runs, as `YYYY-MM-DD` |
 | `--buyers` | `any`, or the business ids it may sell to |
 | `--decides` | `person` when the administrator approves every sale, or `agent` when it sells by itself inside the limits |
-| `--may-bargain` | The terms it may bargain over. Left out, none |
+| `--may-bargain` | The terms it may bargain over, `none` or any of the terms the offer opens, from `price`, `quantity` and `lead-time`. It's asked only when the folder's offer opens a term to bargaining, and then it has to be answered. Where the offer opens none, the agent may bargain over none |
+
+The spec refuses an offer that opens a term its seller's mandate keeps fixed, with `seller_mandate.term_not_negotiable`, so an answer that names fewer terms than the offer opens is refused before anything is asked. To sell with fewer open, publish a version of the offer that opens fewer and run guided setup again.
 
 `--decides person` means the sale that's waiting needs a second approval after the mandate is signed, which the agent asks its administrator for by itself, one sale at a time, as [Approving one sale](#approving-one-sale) says. `--decides agent` lets the waiting sale go ahead once the mandate is signed. No person can approve a job's sale yet, so `person` is refused for a job, in the question and in the terms, as a mandate that could sell no job.
 

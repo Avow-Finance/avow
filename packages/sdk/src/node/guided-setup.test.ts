@@ -42,6 +42,12 @@ const offer: ServiceOfferVersion = {
   },
 }
 const selling = { category: SERVICE_CATEGORY, offer, currency: 'USD' } as const
+/** The same offer opening its price and its lead time, from 12 hours to 2 days, to bargaining. */
+const bargained: ServiceOfferVersion = {
+  ...offer,
+  negotiation: { open: ['unitPrice', 'leadTime'], leadTime: { min: 12n * HOUR, max: 48n * HOUR } },
+}
+const sellingBargained = { category: SERVICE_CATEGORY, offer: bargained, currency: 'USD' } as const
 const whole: GuidedInput = {
   sells: 'item',
   lowest_price: '40',
@@ -139,7 +145,11 @@ function folder(o: {
 
 describe('guided setup’s answers', () => {
   it('read into the terms’ units, with who decides as a plain choice', () => {
-    const read = readGuidedInput({ ...whole, may_bargain: 'lead-time,price' }, selling, NOW)
+    const read = readGuidedInput(
+      { ...whole, may_bargain: 'lead-time,price' },
+      sellingBargained,
+      NOW,
+    )
     expect(read).toEqual({
       ok: true,
       answers: {
@@ -154,6 +164,8 @@ describe('guided setup’s answers', () => {
         negotiable: ['unitPrice', 'leadTime'],
       },
     })
+    // An offer that opens nothing leaves nothing to bargain over, and no question about it.
+    expect(readGuidedInput(whole, selling, NOW)).toMatchObject({ answers: { negotiable: [] } })
     expect(readGuidedInput({ ...whole, decides: 'person' }, selling, NOW)).toMatchObject({
       answers: { approvalRule: { kind: 'always' } },
     })
@@ -182,11 +194,36 @@ describe('guided setup’s answers', () => {
       [{ ends: '2020-01-01' }, /today or later/],
       [{ decides: 'whoever' }, /person or agent/],
       [{ sells: 'Other' }, /Type item for "Transcript" alone, or every/],
-      [{ may_bargain: 'colour' }, /price, quantity and lead-time/],
+      [{ may_bargain: 'price' }, /opens no term to bargaining/],
     ] as const) {
       const read = readGuidedInput({ ...whole, ...change }, selling, NOW)
       expect('error' in read ? read.error : '', JSON.stringify(change)).toMatch(said)
     }
+    // Only the terms the offer opens can be named.
+    for (const [bargain, said] of [
+      ['colour', /Type none, or any of price and lead-time/],
+      ['quantity', /opens only the price and the lead time to bargaining/],
+      ['price,quantity', /opens only the price and the lead time/],
+    ] as const) {
+      const read = readGuidedInput({ ...whole, may_bargain: bargain }, sellingBargained, NOW)
+      expect('error' in read ? read.error : '', bargain).toMatch(said)
+    }
+    expect(readGuidedInput({ ...whole, may_bargain: 'none' }, selling, NOW)).toMatchObject({
+      answers: { negotiable: [] },
+    })
+  })
+
+  it('ask which terms the agent may bargain over whenever the offer opens any, and never assume', () => {
+    expect(readGuidedInput(whole, sellingBargained, NOW)).toEqual({
+      ok: false,
+      missing: ['may_bargain'],
+    })
+    expect(readGuidedInput({ ...whole, may_bargain: 'none' }, sellingBargained, NOW)).toMatchObject(
+      { answers: { negotiable: [] } },
+    )
+    expect(
+      readGuidedInput({ ...whole, may_bargain: 'price' }, sellingBargained, NOW),
+    ).toMatchObject({ answers: { negotiable: ['unitPrice'] } })
   })
 
   it('make the exact command, with the answers given and a place for each one missing', () => {
@@ -205,10 +242,16 @@ describe('guided setup', () => {
   })
 
   it('asks each question, again for an answer that doesn’t read, shows the terms and asks once', async () => {
-    const typed = ['item', 'cheap', '40', '2000', '48', '2029-12-31', 'any', 'agent', '']
+    const typed = ['item', 'cheap', '40', '2000', '48', '2029-12-31', 'any', 'agent']
     const { deps, asks, said, asked } = folder({ typed })
     expect(await guidedSetup(deps)).toMatchObject({ at: 'open' })
-    expect(asked).toHaveLength(9)
+    // The offer opens nothing to bargaining, so nothing asks about it and the terms say so.
+    expect(asked).toHaveLength(8)
+    expect(asked.join('\n')).not.toMatch(/bargain/)
+    expect(said.join('\n')).toMatch(
+      /opens no term to bargaining, so the agent may bargain over none/,
+    )
+    expect(asks[0]?.negotiable).toEqual([])
     expect(said.join('\n')).toMatch(/Give the lowest price in dollars/)
     expect(said.join('\n')).toMatch(/The service "Transcript": From \$40 a unit/)
     expect(said.join('\n')).toMatch(/are your answers\..+are what your offer already fixes/)
@@ -220,12 +263,51 @@ describe('guided setup', () => {
   it('takes flags for the answers, and asks only what they leave out', async () => {
     const { deps, asks, asked } = folder({
       input: { ...whole, decides: undefined },
-      typed: ['person', ''],
+      typed: ['person'],
     })
     expect(await guidedSetup(deps)).toMatchObject({ at: 'open' })
-    expect(asked).toHaveLength(2)
+    expect(asked).toHaveLength(1)
     expect(asked[0]).toMatch(/Who decides each sale/)
     expect(asks[0]?.approvalRule).toEqual({ kind: 'always' })
+  })
+
+  it('asks which of the terms the offer opens the agent may bargain over, again until one reads', async () => {
+    const { deps, asks, said, asked } = folder({
+      published: [bargained],
+      input: whole,
+      typed: ['', 'quantity', 'lead-time, price'],
+    })
+    expect(await guidedSetup(deps)).toMatchObject({ at: 'open' })
+    expect(asked).toHaveLength(3)
+    expect(asked[0]).toMatch(
+      /Your offer opens the price and the lead time to bargaining\. Which of them may your agent bargain over\?/,
+    )
+    expect(asked[0]).toMatch(/keeps one of them fixed stops the agent selling this offer/)
+    expect(asked[0]).toMatch(/Type none, or any of price and lead-time/)
+    expect(said.join('\n')).toMatch(/opens only the price and the lead time/)
+    expect(said.join('\n')).toMatch(
+      /the terms it may bargain over and the end date are your answers/,
+    )
+    expect(asks[0]?.negotiable).toEqual(['unitPrice', 'leadTime'])
+  })
+
+  it('refuses an answer that keeps a term the offer opens fixed, with the spec’s reason', async () => {
+    const { deps, asks } = folder({
+      published: [bargained],
+      input: { ...whole, may_bargain: 'none' },
+    })
+    const end = await guidedSetup(deps)
+    expect(end).toMatchObject({ at: 'refused' })
+    expect('why' in end ? end.why : '').toMatch(/seller_mandate\.term_not_negotiable/)
+    expect(asks).toEqual([])
+  })
+
+  it('names the bargaining answer as missing where nobody can type', async () => {
+    const { deps, asks } = folder({ published: [bargained], input: whole })
+    const end = await guidedSetup(deps)
+    expect(end).toMatchObject({ at: 'unanswered' })
+    expect('command' in end ? end.command : '').toMatch(/--may-bargain <may-bargain>/)
+    expect(asks).toEqual([])
   })
 
   it('reads an ask the folder kept and never makes it twice', async () => {

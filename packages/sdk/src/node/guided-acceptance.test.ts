@@ -79,7 +79,6 @@ const ANSWERS = {
   ends: '2029-12-31',
   buyers: 'any',
   decides: 'agent',
-  may_bargain: '',
 }
 
 const until = async (what: () => boolean, tries = 400) => {
@@ -230,7 +229,7 @@ async function attempt(o: { routeAbsent?: boolean; answers?: Partial<typeof ANSW
     const end = await guidedSetup({
       services: await sandboxServices({ store, fetch }),
       category: SERVICE_CATEGORY,
-      input: { ...ANSWERS, may_bargain: undefined },
+      input: ANSWERS,
       ask: null,
       log: (line) => said.push(line),
       now: () => BigInt(Math.floor(Date.now() / 1000)),

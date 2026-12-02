@@ -36,7 +36,10 @@ export const HELP_ALL = `avow-sandbox [start | job | fresh] [--provider local|an
            jobs and service orders for the business
   offer    publish makes an offer of a service this business sells, from --name, --summary,
            --price, --evidence, --late-cancellation and --no-show, and writes the file a buyer's
-           agent orders from. list shows what's published, and withdraw <id> takes one back.
+           agent orders from. --bargain price,quantity,lead-time opens those terms to bargaining,
+           with --lead-hours-min and --lead-hours-max for the lead time's band, though no SDK
+           call opens a thread order yet, so every order books at the listed terms. list shows
+           what's published, and withdraw <id> takes one back.
            list-with-avow <id> lists a published offer in Avow's directory, checked against the
            seller's mandate, withdraw-from-avow <id> takes it away, and listed-with-avow shows
            what Avow lists. search --budget <dollars> finds listed offers your agent's mandate
@@ -63,11 +66,12 @@ export const HELP_ALL = `avow-sandbox [start | job | fresh] [--provider local|an
   accept   accepts the open proposal in a thread order with <order>, on this agent's turn
   ask-to-sell  guided setup for a seller's mandate. It asks what only a person can say, what
            the agent may sell, its lowest price, the most outstanding, how far ahead, the end
-           date, the buyers and who decides each sale, then asks the business's administrator
-           and prints the link to decide it. Flags answer the questions where nobody can type,
-           and --terms <file> asks with terms written whole. Where Avow holds seller's
-           mandates, an agent sells nothing until one is signed. A deployment that holds none
-           takes no such request, and says so
+           date, the buyers, who decides each sale and, when the offer opens terms to
+           bargaining, which of them the agent may bargain over, then asks the business's
+           administrator and prints the link to decide it. Flags answer the questions where
+           nobody can type, and --terms <file> asks with terms written whole. Where Avow holds
+           seller's mandates, an agent sells nothing until one is signed. A deployment that
+           holds none takes no such request, and says so
   ask-to-approve-sale  asks the business's administrator to approve the one sale a new order
            would make, with <order>, where the seller's mandate hands that sale to a person, and
            prints the link to decide it. It only asks. listen asks the same way by itself, keeps

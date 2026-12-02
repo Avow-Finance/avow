@@ -72,11 +72,70 @@ describe("an offer's inputs", () => {
     ).toMatchObject({ unitPrice: 12_500_000n, rules: { noShowBps: 1_250, leadTime: 1_800n } })
   })
 
+  it('open the terms a seller names to bargaining, checked with the spec’s own rule', () => {
+    const plain = readOfferInput({ ...asked, free_cancel_hours: 2 })
+    if ('error' in plain) throw new Error(plain.error)
+    // An offer that opens nothing has no negotiation field at all, so its id never changes.
+    expect(plain).not.toHaveProperty('negotiation')
+    const none = readOfferInput({ ...asked, free_cancel_hours: 2, bargain: 'none' })
+    expect(none).toEqual(plain)
+    expect(offerVersionId({ ...(none as typeof plain), supplier: 's' })).toBe(
+      offerVersionId({ ...plain, supplier: 's' }),
+    )
+    expect(
+      readOfferInput({
+        ...asked,
+        free_cancel_hours: 2,
+        bargain: 'lead-time, price',
+        lead_hours_min: 12,
+        lead_hours_max: 72,
+      }),
+    ).toMatchObject({
+      negotiation: { open: ['unitPrice', 'leadTime'], leadTime: { min: 43_200n, max: 259_200n } },
+    })
+    expect(readOfferInput({ ...asked, bargain: ['quantity'] })).toMatchObject({
+      negotiation: { open: ['quantity'], leadTime: null },
+    })
+  })
+
+  it('refuse terms open to bargaining that the spec refuses, in its own words', () => {
+    const lead = { bargain: 'lead-time', lead_hours_min: 12, lead_hours_max: 72 }
+    for (const [change, said] of [
+      [{ bargain: 'colour' }, /Type none, or any of price, quantity and lead-time/],
+      [{ bargain: 'lead-time' }, /shortest and the longest lead time/],
+      [{ ...lead, lead_hours_max: undefined }, /shortest and the longest lead time/],
+      [{ lead_hours_min: 12, lead_hours_max: 72 }, /opens lead-time to bargaining/],
+      [{ bargain: 'none', lead_hours_min: 12 }, /opens lead-time to bargaining/],
+      // The spec's own words, from offerNegotiationProblem.
+      [{ bargain: 'price', lead_hours_min: 12, lead_hours_max: 72 }, /exactly when the lead time/],
+      [{ ...lead, lead_hours_min: 30 }, /holds the offer's own lead time/],
+      [{ ...lead, lead_hours_max: 12 }, /holds the offer's own lead time/],
+      [{ ...lead, lead_hours_min: 0.1 }, /time to accept/],
+      [{ ...lead, free_cancel_hours: 13 }, /outlasts free cancellation/],
+    ] as const) {
+      const read = readOfferInput({ ...asked, ...change })
+      expect('error' in read ? read.error : '', JSON.stringify(change)).toMatch(said)
+    }
+  })
+
   it('read from the flags of offer publish', () => {
     expect(
       readPublishArgs(['--name', 'Transcript', '--price', '12.5', '--no-show', '50', '--max', '4']),
     ).toEqual({ name: 'Transcript', price: 12.5, no_show_percent: 50, max_per_booking: 4 })
     expect(readPublishArgs(['--price', 'fifty'])).toEqual({ error: '--price takes a number' })
+    expect(
+      readPublishArgs([
+        '--bargain',
+        'price,lead-time',
+        '--lead-hours-min',
+        '12',
+        '--lead-hours-max',
+        '72',
+      ]),
+    ).toEqual({ bargain: 'price,lead-time', lead_hours_min: 12, lead_hours_max: 72 })
+    expect(readPublishArgs(['--lead-hours-min', 'soon'])).toEqual({
+      error: '--lead-hours-min takes a number',
+    })
     expect(readPublishArgs(['--name'])).toEqual({ error: '--name needs a value' })
     expect(readPublishArgs(['--supplier', 'x'])).toHaveProperty('error')
     expect(readPublishArgs(['toString', 'x'])).toHaveProperty('error')
@@ -99,6 +158,29 @@ describe('an offer in words', () => {
     expect(words).not.toMatch(/bond|coverage|premium|guarantee|escrow|\bclaim/i)
     expect(bookingSentence(offer, 2)).toBe(
       '2 units of Transcript from sandbox-seller costs $100 and reserves $50.',
+    )
+  })
+
+  it('says which terms are open to bargaining and their bounds, and that orders book at the listed terms', () => {
+    // An offer that opens nothing says nothing about bargaining.
+    expect(offerSentences(offer).join(' ')).not.toMatch(/bargain/)
+    const words = offerSentences({
+      ...offer,
+      negotiation: {
+        open: ['unitPrice', 'quantity', 'leadTime'],
+        leadTime: { min: 12n * 3600n, max: 72n * 3600n },
+      },
+    }).join(' ')
+    expect(words).toContain(
+      'It opens the price, the quantity and the lead time to bargaining. A bargained price is never above the listed $50, a bargained quantity stays from 1 to 10 units and a bargained lead time stays from 12 hours to 3 days.',
+    )
+    expect(words).toContain('no SDK call opens a thread order yet')
+    expect(words).toContain('every order today books at the listed terms')
+    expect(words).not.toMatch(/bond|coverage|premium|guarantee|escrow|\bclaim|—/i)
+    expect(
+      offerSentences({ ...offer, negotiation: { open: ['unitPrice'], leadTime: null } }).join(' '),
+    ).toContain(
+      'It opens the price to bargaining. A bargained price is never above the listed $50.',
     )
   })
 
@@ -193,6 +275,26 @@ describe('avow-sandbox offer', () => {
       '50',
     ])
     expect(read).toMatchObject({ verb: 'publish', draft: { unitPrice: dollars(50) } })
+    expect(read).not.toHaveProperty('draft.negotiation')
+    expect(
+      readOfferArgs([
+        'publish',
+        '--name',
+        'Transcript',
+        '--summary',
+        'One hour of audio transcribed into English text',
+        '--price',
+        '50',
+        '--evidence',
+        'The transcript is delivered to the buyer as a text file',
+        '--late-cancellation',
+        '20',
+        '--no-show',
+        '50',
+        '--bargain',
+        'quantity',
+      ]),
+    ).toMatchObject({ draft: { negotiation: { open: ['quantity'], leadTime: null } } })
     expect(readOfferArgs(['publish', '--colour', 'red'])).toHaveProperty('error')
   })
 })
