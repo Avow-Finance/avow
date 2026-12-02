@@ -1,0 +1,146 @@
+import { Base64, Bytes, Hash, Address as OxAddress } from 'ox'
+import { SignatureEnvelope } from 'ox/tempo'
+import { type Address, type Hex, isAddressEqual } from 'viem'
+import { z } from 'zod'
+import type { ReasonCode } from './reasons.js'
+import { type RootProof, rootProofCheck, signedChallengeOf } from './root-proof.js'
+
+/**
+ * A setup is approved only with a passkey assertion made for Avow's own site, so the root key's
+ * word has to come as a WebAuthn assertion, in either form a root proof takes. It stops an approval
+ * made with a bare key, and an agent approving its own setup by accident. A software passkey built
+ * on purpose for Avow's site still passes every check here, and the user-verification flag is the
+ * authenticator's own claim, so this never stops a determined agent and never proves a person
+ * approved. A business's verification and its administrator's authority stay separate
+ * requirements before any real money.
+ */
+
+/** The site a setup's passkey signs for, from the deployment's settings and never the request. */
+export interface PasskeySite {
+  /** The console's origin, such as `https://testnet.avow.finance`. */
+  origin: string
+  /** The relying party the console's passkeys are made for, the console's host name. */
+  rpId: string
+}
+
+/** How a setup's approval was said: a passkey's signature over its digest, or the transaction. */
+export const SETUP_PROOF_KINDS = ['webauthn_signature', 'webauthn_transaction'] as const
+export type SetupProofKind = (typeof SETUP_PROOF_KINDS)[number]
+
+/** The reasons `setupProofCheck` refuses with, each naming the one thing that didn't hold. */
+export type SetupProofRefusal = Extract<
+  ReasonCode,
+  | 'passkey.required'
+  | 'passkey.type_invalid'
+  | 'passkey.challenge_mismatch'
+  | 'passkey.origin_mismatch'
+  | 'passkey.rp_id_mismatch'
+  | 'passkey.user_not_present'
+  | 'passkey.user_not_verified'
+  | 'passkey.credential_mismatch'
+  | 'message.signature_invalid'
+>
+
+export type SetupProofCheck =
+  | { ok: true; transaction: Hex | null; kind: SetupProofKind }
+  | { ok: false; reason: SetupProofRefusal; detail: string }
+
+/** The fields of a WebAuthn assertion's client data that the check reads. Others may come too. */
+const clientDataJson = z.looseObject({
+  type: z.string(),
+  challenge: z.string(),
+  origin: z.string(),
+  crossOrigin: z.boolean().optional(),
+})
+
+/** The authenticator data's flags: the user was present, and the user was verified. */
+const USER_PRESENT = 0x01
+const USER_VERIFIED = 0x04
+
+/** The challenge a client data's base64url names, as hex, or null when it can't be read. */
+function challengeOf(text: string): Hex | null {
+  try {
+    return Bytes.toHex(Base64.toBytes(text))
+  } catch {
+    return null
+  }
+}
+
+const sameHex = (a: Hex, b: Hex) => a.toLowerCase() === b.toLowerCase()
+
+/**
+ * Whether a setup approval's proof is the account's passkey saying `digest` on Avow's site. The
+ * root key's signature, over the digest or over the transaction carrying it, has to be a WebAuthn
+ * assertion: its client data a `webauthn.get` from the site's origin and not from a frame of
+ * another, over the digest for a signature and over the transaction's sign payload for a
+ * transaction; its authenticator data for the site's relying party, with the user present and
+ * verified, as the authenticator reports; and its public key the account's own key, since a
+ * passkey account's address is its public key's. Then `rootProofCheck` holds the rest: the
+ * signature verifies, and a transaction carries this digest in its one digest call. A bare
+ * secp256k1 or P-256 signature is refused, and so is an access key's.
+ */
+export function setupProofCheck(
+  proof: RootProof,
+  c: { account: Address; digest: Hex; chainId: number; site: PasskeySite },
+): SetupProofCheck {
+  const no = (reason: SetupProofRefusal, detail: string): SetupProofCheck => ({
+    ok: false,
+    reason,
+    detail,
+  })
+  const signed = signedChallengeOf(proof, c)
+  if (!signed.ok) return no('message.signature_invalid', signed.detail)
+  let envelope: SignatureEnvelope.SignatureEnvelope
+  try {
+    envelope = SignatureEnvelope.deserialize(signed.signature)
+  } catch {
+    return no('message.signature_invalid', "The signature can't be read")
+  }
+  if (envelope.type !== 'webAuthn') {
+    return no(
+      'passkey.required',
+      "A setup is approved with a passkey on Avow's site, not a bare key",
+    )
+  }
+  const { authenticatorData, clientDataJSON } = envelope.metadata
+  let client: z.infer<typeof clientDataJson>
+  try {
+    const read = clientDataJson.safeParse(JSON.parse(clientDataJSON))
+    if (!read.success) return no('passkey.type_invalid', "The passkey's client data can't be read")
+    client = read.data
+  } catch {
+    return no('passkey.type_invalid', "The passkey's client data can't be read")
+  }
+  if (client.type !== 'webauthn.get') {
+    return no('passkey.type_invalid', 'The passkey made a credential instead of signing')
+  }
+  const challenge = challengeOf(client.challenge)
+  if (challenge === null || !sameHex(challenge, signed.challenge)) {
+    return no('passkey.challenge_mismatch', 'The passkey signed another challenge')
+  }
+  if (client.origin !== c.site.origin || client.crossOrigin === true) {
+    return no('passkey.origin_mismatch', "The passkey signed on another site than Avow's console")
+  }
+  const data = Bytes.fromHex(authenticatorData)
+  const rpIdHash = Hash.sha256(Bytes.fromString(c.site.rpId))
+  if (data.length < 37 || !Bytes.isEqual(data.slice(0, 32), rpIdHash)) {
+    return no('passkey.rp_id_mismatch', "The passkey belongs to another site than Avow's console")
+  }
+  const flags = data[32] ?? 0
+  if ((flags & USER_PRESENT) === 0) {
+    return no('passkey.user_not_present', "The authenticator doesn't report anyone present")
+  }
+  if ((flags & USER_VERIFIED) === 0) {
+    return no('passkey.user_not_verified', "The authenticator doesn't report verifying its user")
+  }
+  if (!isAddressEqual(OxAddress.fromPublicKey(envelope.publicKey), c.account)) {
+    return no('passkey.credential_mismatch', "Another key than the account's own signed")
+  }
+  const said = rootProofCheck(proof, c)
+  if (!said.ok) return no('message.signature_invalid', said.detail)
+  return {
+    ok: true,
+    transaction: said.transaction,
+    kind: proof.kind === 'signature' ? 'webauthn_signature' : 'webauthn_transaction',
+  }
+}

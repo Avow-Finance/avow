@@ -400,6 +400,20 @@ export const REASON_CODES = {
     'The account already has a business, and a setup only ever makes a new one, so nothing was set up',
   'setup.buyer_required':
     "Avow doesn't take a setup without a buyer's mandate yet, so nothing was asked",
+  'setup.approval_used':
+    'That approval was already taken for its setup, which has ended, so it approves nothing again',
+  'passkey.required':
+    "A setup is approved only with a passkey assertion made for Avow's site, so a bare key's signature approves nothing",
+  'passkey.type_invalid': "The passkey's answer isn't a signature it made when asked to sign in",
+  'passkey.challenge_mismatch': 'The passkey signed another challenge than this approval',
+  'passkey.origin_mismatch':
+    "The passkey signed on another site than Avow's console, or inside another site's frame",
+  'passkey.rp_id_mismatch': "The passkey was made for another site than Avow's console",
+  'passkey.user_not_present': "The passkey's authenticator doesn't report anyone present",
+  'passkey.user_not_verified':
+    "The passkey's authenticator doesn't report verifying its user, such as with a fingerprint, face or PIN",
+  'passkey.credential_mismatch':
+    "Another key than the account's own signed, so it isn't the account's root key",
   'approval_request.signature_invalid':
     "The decision isn't signed by the business account's root key over this request, its terms and its expiry",
   'booking.request_invalid':

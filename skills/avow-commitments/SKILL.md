@@ -27,8 +27,8 @@ Use the `avow-sandbox` MCP server's tools, or the `avow-sandbox` command from a 
 
 When your person asks you to set up Avow and has no business yet, set one up instead of connecting:
 
-1. Call `set_up_avow`, or run `npx avow-sandbox set-up --proposal <file>`, with the business's name and country as your person gave them, and the mandate your task needs: a buyer's to commit with suppliers, a seller's to sell, or both. Take every limit from your person or the task, never a guess, and give one line of your own for each saying why.
-2. Send your person the one link and the pairing code. They create the business's passkey there, check the code, review the card, change any limit they want and approve. The limits that land are theirs.
+1. Call `set_up_avow`, or run `npx avow-sandbox set-up --proposal <file>`, with the business's name and country as your person gave them, and the mandate your task needs. A buyer's mandate is required for now, with a seller's beside it when the task sells. Take every limit from your person or the task, never a guess, and give one line of your own for each saying why.
+2. Send your person the one link and the pairing code. They create the business's passkey there, check the code, review the card, change any limit they want and approve with that passkey, the business account's root key. The limits that land are the ones that key approved.
 3. Call `setup_status` to see once it's done and you're connected. To change a proposal that waits, call `cancel_setup` and propose again.
 
 Your key stays in `.avow` on the machine that made it. Never print it, return it or send it to anyone, your person included.

@@ -15,8 +15,8 @@ import type { ToolAnswer } from './tool-answer.js'
 /**
  * The tools that set a business up from the agent's side. `set_up_avow` starts or resumes a setup
  * and keeps waiting in the background, `setup_status` reads it and `cancel_setup` takes it back
- * while it waits. They propose and read: only the person who opens the link approves, with the
- * business's new passkey, and what lands is what they approved.
+ * while it waits. They propose and read: only the new business account's root key approves, whoever
+ * holds it, and what lands is what it approved.
  */
 export const SETUP_TOOLS = ['set_up_avow', 'setup_status', 'cancel_setup'] as const
 export type SetupTool = (typeof SETUP_TOOLS)[number]
@@ -35,7 +35,7 @@ export const SETUP_TOOL_DEFS = [
       openWorldHint: true,
     },
     description:
-      "Sets up a new business on Avow's testnet for your person, when they ask you to set up Avow and have no business yet. It makes this agent's key and keeps it on this machine, drafts the business from what your person told you, and proposes the mandate your task needs: a buyer's to commit with suppliers, a seller's to sell, or both. Give one line of your own for each limit saying why, and take every limit from your person or the task, never a guess. It answers with one link and a pairing code for your person, who creates the business's passkey there, checks the code, reviews the card, changes what they want and approves. Nothing is granted until they approve, and the limits that land are theirs. It keeps waiting in the background, and setup_status says where it stands. Call it with no arguments to resume this folder's setup. To change a proposal that waits, call cancel_setup first. For a business that already exists, call connect instead.",
+      "Sets up a new business on Avow's testnet for your person, when they ask you to set up Avow and have no business yet. It makes this agent's key and keeps it on this machine, drafts the business from what your person told you, and proposes the mandate your task needs: a buyer's mandate is required for now, with a seller's beside it when the task sells. Give one line of your own for each limit saying why, and take every limit from your person or the task, never a guess. It answers with one link and a pairing code for your person, who creates the business's passkey there, checks the code, reviews the card, changes what they want and approves with that passkey, the business account's root key. Nothing is granted until that key approves, and the limits that land are the ones it approved. It keeps waiting in the background, and setup_status says where it stands. Call it with no arguments to resume this folder's setup. To change a proposal that waits, call cancel_setup first. For a business that already exists, call connect instead.",
     inputSchema: SETUP_INPUT_SHAPE,
   },
   {
@@ -124,13 +124,13 @@ export function setupAnswer(s: SetupState): ToolAnswer {
       return answer([
         `Proposed setting up ${quotedText(s.businessName)}, with this agent as ${quotedText(s.label)} and pairing code ${s.pairingCode}.`,
         `Send your person this link, on their phone or anywhere else. They create the business's passkey there, check the code, review the card and approve: ${s.link}`,
-        'The link grants nothing by itself, and only their passkey approves. They may change any limit before they do.',
+        "The link grants nothing by itself. Only the business account's root key approves, as a passkey on Avow's site, and they may change any limit before it does.",
         `It waits until ${when(s.expiresAt)}. This server keeps waiting in the background, and setup_status says once it's done.`,
         KEY_STAYS,
       ])
     case 'executing':
       return answer(
-        "Your person approved the setup, and Avow is carrying it out. This agent holds no authority until every step has landed, and setup_status says once it's connected.",
+        "The business account's root key approved the setup, and Avow is carrying it out. This agent holds no authority until every step has landed, and setup_status says once it's connected.",
       )
     case 'connected':
       return answer(

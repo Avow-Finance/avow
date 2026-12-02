@@ -100,8 +100,17 @@ describe("a setup's input", () => {
     )
     const period = { ...input.buyer, inPeriod: 500, periodDays: 7 }
     expect(() => readSetupInput({ ...input, buyer: period })).toThrow('buyer.reasons.inPeriod')
-    expect(() => readSetupInput({ ...input, buyer: undefined })).toThrow("buyer's mandate")
+    expect(() => readSetupInput({ ...input, buyer: undefined })).toThrow(
+      "A buyer's mandate is required for now",
+    )
     expect(() => readSetupInput({ ...input, country: 'Japan' })).toThrow('country')
+  })
+
+  it("refuses a seller's mandate alone, since a buyer's is required for now", () => {
+    const seller = { terms: {}, reason: 'It sells evaluation runs' }
+    expect(() => readSetupInput({ ...input, buyer: undefined, seller })).toThrow(
+      "Avow doesn't take a setup without a buyer's mandate yet",
+    )
   })
 
   it('refuses a signing key in seller terms, since the agent makes its own', () => {

@@ -60,8 +60,51 @@ export const digestCall = (c: { account: Address; digest: Hex; token: Address })
   }),
 })
 
-/** What a transaction proof proved: the transaction's hash, for a reader that also reads the chain. */
+/** What a root proof proved: the transaction's hash, for a reader that also reads the chain. */
 export type RootProofCheck = { ok: true; transaction: Hex | null } | { ok: false; detail: string }
+
+/**
+ * The single key's signature a proof carries and the challenge it signs: the digest itself for a
+ * signature, and the sign payload of a transaction, with the transaction read. It checks nothing
+ * the signature says, so a reader goes on to `rootProofCheck`.
+ */
+export type SignedChallenge =
+  | {
+      ok: true
+      signature: Hex
+      challenge: Hex
+      transaction: TxEnvelopeTempo.TxEnvelopeTempo | null
+    }
+  | { ok: false; detail: string }
+
+export function signedChallengeOf(
+  proof: RootProof,
+  c: { digest: Hex; chainId: number },
+): SignedChallenge {
+  if (proof.kind === 'signature') {
+    return { ok: true, signature: proof.signature, challenge: c.digest, transaction: null }
+  }
+  let tx: TxEnvelopeTempo.TxEnvelopeTempo
+  try {
+    if (!proof.transaction.startsWith(TxEnvelopeTempo.serializedType)) {
+      return { ok: false, detail: "The transaction isn't a Tempo transaction" }
+    }
+    tx = TxEnvelopeTempo.deserialize(proof.transaction as TxEnvelopeTempo.Serialized)
+  } catch {
+    return { ok: false, detail: "The transaction can't be read" }
+  }
+  if (tx.chainId !== c.chainId) return { ok: false, detail: 'The transaction is for another chain' }
+  if (tx.feePayerSignature !== undefined) {
+    return { ok: false, detail: 'A transaction with a fee payer is not taken as a proof yet' }
+  }
+  if (!tx.signature) return { ok: false, detail: "The transaction isn't signed" }
+  try {
+    const signature = SignatureEnvelope.serialize(tx.signature)
+    return { ok: true, signature, challenge: TxEnvelopeTempo.getSignPayload(tx), transaction: tx }
+  } catch {
+    return { ok: false, detail: "The transaction's signature can't be read" }
+  }
+}
 
 /** The memo of each `transferWithMemo` a call makes on the token, or null for any other call. */
 function memoCall(call: { to?: Address | undefined; data?: Hex | undefined }, token: Address) {
@@ -94,37 +137,18 @@ export function rootProofCheck(
   proof: RootProof,
   c: { account: Address; digest: Hex; chainId: number },
 ): RootProofCheck {
-  if (proof.kind === 'signature') {
-    return isKeySignature(c.digest, proof.signature, c.account)
+  const signed = signedChallengeOf(proof, c)
+  if (!signed.ok) return signed
+  const tx = signed.transaction
+  if (proof.kind === 'signature' || tx === null) {
+    return isKeySignature(c.digest, signed.signature, c.account)
       ? { ok: true, transaction: null }
       : { ok: false, detail: "The account's root key didn't sign this" }
   }
-  let tx: TxEnvelopeTempo.TxEnvelopeTempo
-  try {
-    if (!proof.transaction.startsWith(TxEnvelopeTempo.serializedType)) {
-      return { ok: false, detail: "The transaction isn't a Tempo transaction" }
-    }
-    tx = TxEnvelopeTempo.deserialize(proof.transaction as TxEnvelopeTempo.Serialized)
-  } catch {
-    return { ok: false, detail: "The transaction can't be read" }
-  }
-  if (tx.chainId !== c.chainId) return { ok: false, detail: 'The transaction is for another chain' }
-  if (tx.feePayerSignature !== undefined) {
-    return { ok: false, detail: 'A transaction with a fee payer is not taken as a proof yet' }
-  }
-  if (!tx.signature) return { ok: false, detail: "The transaction isn't signed" }
   const token = typeof tx.feeToken === 'string' ? tx.feeToken : null
   if (!token) return { ok: false, detail: "The transaction doesn't name the token it pays fees in" }
-  let signature: Hex
-  let payload: Hex
-  try {
-    signature = SignatureEnvelope.serialize(tx.signature)
-    payload = TxEnvelopeTempo.getSignPayload(tx)
-  } catch {
-    return { ok: false, detail: "The transaction's signature can't be read" }
-  }
   // `isKeySignature` refuses a keychain envelope, which is how an access key signs for the account.
-  if (!isKeySignature(payload, signature, c.account)) {
+  if (!isKeySignature(signed.challenge, signed.signature, c.account)) {
     return { ok: false, detail: "The account's root key didn't sign the transaction" }
   }
   const memos = tx.calls.map((call) => memoCall(call, token)).filter((m) => m !== null)
