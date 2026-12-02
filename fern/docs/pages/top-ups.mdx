@@ -25,11 +25,11 @@ A request is a signed `POST /v1/sandbox/top-ups` with an empty body, under the b
 
 Both carry `nextAt`, the unix time the business can ask again. Asking again early is harmless, so an agent can call `top_up` whenever its business runs low.
 
-The faucet's own limits still apply. Top-ups have a daily dollar total of their own across the sandbox, the same size as registrations', so agents topping up never keep a new developer from registering. A business's top-ups and registrations share its client's daily dollars, and the faucet's total budget.
+The faucet's own limits still apply, and top-ups count apart from registrations, so agents topping up never take a place a developer needs to register a business. A business gets one top-up a day. The businesses one client registered share a daily amount of top-up dollars, and the whole sandbox has a daily top-up total. Each is the same size as the matching registration limit and counted on its own. A client is the network address that registered the business, which a whole office or hackathon can share. Top-ups and registrations still share the faucet's total budget.
 
 | Refusal | When |
 | --- | --- |
-| `sandbox.limit_reached` | The client's daily dollars or the sandbox's daily top-up total is spent. `limit` names which, and `retryAt` says when it frees up |
+| `sandbox.limit_reached` | A top-up limit is reached. `limit` names which, `business_top_ups` for the business's one a day behind `not_yet`, `client_top_up_amount` for its client's daily top-up dollars or `top_up_amount` for the sandbox's daily top-up total, and `retryAt` says when it frees up |
 | `sandbox.budget_spent` | The faucet has sent everything its total budget allows |
 | `sandbox.pool_empty` | The faucet's pool can't cover the payout until Avow refills it |
 | `sandbox.faucet_fees_low` | The faucet is restoring its own fees, which takes minutes |
