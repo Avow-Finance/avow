@@ -140,7 +140,9 @@ export async function createSandboxBusiness(deps: SandboxBusinessDeps): Promise<
   }).catch((error: unknown) => {
     if (!(error instanceof AvowApiError)) throw error
     throw new Error(
-      `Avow's sandbox didn't register the business (${error.reason ?? 'no answer'}): ${error.message}. The lock is ready, so the next run picks up from registering.`,
+      error.sandboxLimit
+        ? `Avow's sandbox didn't register the business. ${error.message} The lock is ready, so running this again then picks up from registering.`
+        : `Avow's sandbox didn't register the business (${error.reason ?? 'no answer'}): ${error.message}. The lock is ready, so the next run picks up from registering.`,
       { cause: error },
     )
   })

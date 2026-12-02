@@ -163,6 +163,34 @@ describe('registering the business as a sandbox supplier', () => {
       }),
     ).rejects.toThrow("didn't register your business as a supplier (message.invalid)")
   })
+
+  it('says a supplier limit in plain words, with when it frees up', async () => {
+    const root = Account.fromSecp256k1(generatePrivateKey())
+    const error = {
+      reason: 'sandbox.limit_reached',
+      message: 'Registering or topping up would take one of the sandbox limits past what it allows',
+      limit: 'supplier_client_registrations',
+      retryAt: String(NOW + 3600n),
+    }
+    const refused = (async () =>
+      new Response(JSON.stringify({ error }), {
+        status: 429,
+        headers: { 'content-type': 'application/json' },
+      })) as unknown as typeof fetch
+    const e = await registerSandboxSupplier({
+      deployment,
+      root,
+      signingKey: privateKeyToAccount(generatePrivateKey()),
+      payee: root.address,
+      fetch: refused,
+    }).then(
+      () => new Error('registered'),
+      (x: unknown) => x as Error,
+    )
+    expect(e.message).toMatch(
+      /^Avow's sandbox didn't register your business as a supplier\. One network address can register a limited number of suppliers a day, and the one you're on has reached it\. You can try again (at|tomorrow at) \d{1,2}:\d\d [ap]m\.$/,
+    )
+  })
 })
 
 describe("the business's supplier item", () => {

@@ -119,7 +119,9 @@ export async function registerSandboxSupplier(deps: {
   }).catch((error: unknown) => {
     if (!(error instanceof AvowApiError)) throw error
     throw new Error(
-      `Avow's sandbox didn't register your business as a supplier (${error.reason ?? 'no answer'}): ${error.message}`,
+      error.sandboxLimit
+        ? `Avow's sandbox didn't register your business as a supplier. ${error.message}`
+        : `Avow's sandbox didn't register your business as a supplier (${error.reason ?? 'no answer'}): ${error.message}`,
       { cause: error },
     )
   })

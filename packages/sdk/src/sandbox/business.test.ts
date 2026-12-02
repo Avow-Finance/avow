@@ -116,4 +116,34 @@ describe('making a sandbox business', () => {
     })
     expect(made).toMatchObject({ factory: SECOND, lock: lockOf(SECOND, root.address) })
   })
+
+  it('says a registration limit in plain words, when it frees up and that running again resumes', async () => {
+    const root = Account.fromSecp256k1(generatePrivateKey())
+    const w = world(root.address, [SECOND])
+    const error = {
+      reason: 'sandbox.limit_reached',
+      message: 'Registering or topping up would take one of the sandbox limits past what it allows',
+      limit: 'client_registrations',
+      retryAt: String(Math.floor(Date.now() / 1000) + 600),
+    }
+    const refused = (async () =>
+      new Response(JSON.stringify({ error }), {
+        status: 429,
+        headers: { 'content-type': 'application/json' },
+      })) as unknown as typeof globalThis.fetch
+    const e = await createSandboxBusiness({
+      deployment,
+      client: w.client,
+      root,
+      legalName: 'Busy Co',
+      country: 'US',
+      fetch: refused,
+    }).then(
+      () => new Error('registered'),
+      (x: unknown) => x as Error,
+    )
+    expect(e.message).toMatch(
+      /^Avow's sandbox didn't register the business\. One network address can set up a limited number of businesses a day, and the one you're on has reached it\. You can try again (at|tomorrow at) \d{1,2}:\d\d [ap]m\. The lock is ready, so running this again then picks up from registering\.$/,
+    )
+  })
 })
