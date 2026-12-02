@@ -1,3 +1,4 @@
+import { isOrderId } from '@avow-finance/spec'
 import type { Hex } from 'viem'
 import { isSeconds } from './service-quoted.js'
 import { inTurn, isRecord, readJson, type SandboxStore, write } from './store.js'
@@ -9,9 +10,11 @@ import { inTurn, isRecord, readJson, type SandboxStore, write } from './store.js
  * An order lasts ten minutes, since its terms count from the moment it was built and the supplier
  * accepts within 15 minutes of that. A supplier can take longer to answer, whatever the reason,
  * so the buyer can send the same order again, a new order it signs, for an hour from its first.
- * It sends again only once the order before lapsed with no quote, and withdraws that one first,
- * so at most one order of a purchase is ever quoted, funded and accepted. The folder keeps each
- * purchase, so the hour runs from the first order however many runs or calls carry it on.
+ * It sends again only once the order before lapsed with no quote, withdraws that one first and
+ * keeps the new order before it lets go of the old, all while it holds the folder's sending line,
+ * so with Avow's refusal to quote a lapsed or withdrawn order, at most one order of a purchase from
+ * one folder is funded. The folder keeps each purchase, so the hour runs from the first order for
+ * every run or call from that folder.
  */
 
 /** How long after its first order was built a purchase can be sent again, in seconds. */
@@ -47,17 +50,16 @@ export function orderAgainBefore(p: Purchase, now: bigint): bigint | null {
   return now + RESEND_LEAST <= until ? until : null
 }
 
-const ORDER_ID = /^[0-9a-f]{32}$/
 const BYTES32 = /^0x[0-9a-f]{64}$/
 
 function readPurchase(v: unknown): Purchase | null {
-  if (!isRecord(v) || typeof v.first !== 'string' || !ORDER_ID.test(v.first)) return null
+  if (!isRecord(v) || typeof v.first !== 'string' || !isOrderId(v.first)) return null
   if (!isSeconds(v.firstBuiltAt) || typeof v.offer !== 'string' || !BYTES32.test(v.offer)) {
     return null
   }
   if (!Number.isSafeInteger(v.quantity) || typeof v.fixed !== 'boolean') return null
   const orders = Array.isArray(v.orders) ? v.orders : []
-  if (!orders.every((o): o is string => typeof o === 'string' && ORDER_ID.test(o))) return null
+  if (!orders.every((o): o is string => typeof o === 'string' && isOrderId(o))) return null
   if (orders[0] !== v.first) return null
   return {
     first: v.first,
@@ -69,7 +71,11 @@ function readPurchase(v: unknown): Purchase | null {
   }
 }
 
-/** The purchases a buyer's agent keeps in its folder. */
+/**
+ * The purchases a buyer's agent keeps in its folder. A change reads the file and writes it back,
+ * so whoever calls `put` or `drop` holds the store's sending line, `whileSending`, which other
+ * processes on the folder respect too.
+ */
 export interface Purchases {
   /** Every purchase whose hour hasn't ended at `now`. One the folder can't read is dropped. */
   all(now: bigint): Promise<Purchase[]>

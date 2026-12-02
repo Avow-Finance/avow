@@ -3,12 +3,14 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
 import {
+  BUYING_LOCK,
   judgeLock,
   LISTEN_LOCK,
   type LockFacts,
   type LockHolder,
   takeListenLock,
 } from './listen-lock.js'
+import { fileStore } from './platform.js'
 
 const made: string[] = []
 const folder = () => {
@@ -105,5 +107,23 @@ describe("a folder's listener lock", () => {
     expect(await takeListenLock(dir, live)).toMatchObject({ ok: false })
     utimesSync(file, new Date(now - 60_000), new Date(now - 60_000))
     expect((await takeListenLock(dir, live)).ok).toBe(true)
+  })
+})
+
+describe("a folder's buying lock", () => {
+  it('waits while another process sends an order from the folder, and goes on once it lets go', async () => {
+    const dir = folder()
+    const file = join(dir, BUYING_LOCK)
+    // Process 100 still runs and holds the folder's buying lock.
+    writeFileSync(file, `${JSON.stringify(holder())}\n`)
+    const live = facts({}, { 100: '5000' })
+    const store = fileStore(dir, { facts: live, waitMs: 300 })
+    await expect(store.hold?.('buying')).rejects.toThrow(/Another process is sending an order/)
+    const waiting = store.hold?.('buying')
+    setTimeout(() => rmSync(file), 100)
+    const release = await waiting
+    expect(readFileSync(file, 'utf8')).toContain('"pid":200')
+    release?.()
+    expect(existsSync(file)).toBe(false)
   })
 })

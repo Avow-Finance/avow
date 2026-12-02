@@ -18,6 +18,7 @@ import {
   formatUsd,
   isApprovalRequestId,
   isJobOfferVersion,
+  isOrderId,
   isSessionId,
   OFFER_QUERY_MAX,
   type OfferVersion,
@@ -2295,10 +2296,7 @@ export function mcpAgent(
       if (typeof quantity !== 'number') throw new RangeError('The quantity is a number of units')
       said.push(bookingSentence(offer, quantity))
       const againFor = args.again_for
-      if (
-        againFor !== undefined &&
-        (typeof againFor !== 'string' || !/^[0-9a-f]{32}$/.test(againFor))
-      ) {
+      if (againFor !== undefined && (typeof againFor !== 'string' || !isOrderId(againFor))) {
         throw new RangeError('again_for is the purchase an earlier answer named, 32 hex characters')
       }
       // An order for the same offer and quantity that's still open is carried on, so asking twice

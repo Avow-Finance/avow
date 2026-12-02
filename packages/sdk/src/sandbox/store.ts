@@ -51,7 +51,16 @@ export interface SandboxStore {
    * over the same place take their changes in one turn. A store with none takes turns by itself.
    */
   readonly place?: string
+  /**
+   * Holds a lock on the place that other processes over it respect too, waiting while one holds
+   * it, and answers with the way to let it go. In Node it's a file in `.avow`, as `listen.lock`
+   * is. A store with none, such as one held in memory, relies on the turns in this process alone.
+   */
+  hold?(name: StoreLock): Promise<() => void>
 }
+
+/** The locks a store holds across processes. `buying` covers sending an order of a purchase. */
+export type StoreLock = 'buying'
 
 /** A store held in memory, for a test or a page that shouldn't keep anything. */
 export function memoryStore(): SandboxStore {
@@ -312,15 +321,38 @@ export async function addCommitment(
  * by this. `avow-sandbox listen` takes a lock so a second listener won't start, but the MCP server's
  * `sell`, the SDK's `sell` and a `start` session take none, so run one seller on a folder at a time.
  */
+export const inTurn = <T>(store: SandboxStore, change: () => Promise<T>): Promise<T> =>
+  inLine('items', store, change)
+
+/**
+ * One send of a buyer's order at a time from a place: in this process by its turn, and across
+ * processes by the store's `buying` lock where it holds one. A send reads the purchases the folder
+ * keeps, ends the order it replaces and keeps the new one, so two at once could both carry the
+ * same purchase on. It takes its own line, so a change of items inside it never waits on itself.
+ */
+export const whileSending = <T>(store: SandboxStore, send: () => Promise<T>): Promise<T> =>
+  inLine('buying', store, async () => {
+    const release = store.hold ? await store.hold('buying') : null
+    try {
+      return await send()
+    } finally {
+      release?.()
+    }
+  })
+
 const placeTurns = new Map<string, Promise<unknown>>()
-const storeTurns = new WeakMap<SandboxStore, Promise<unknown>>()
-export function inTurn<T>(store: SandboxStore, change: () => Promise<T>): Promise<T> {
+const storeTurns = new WeakMap<SandboxStore, Map<string, Promise<unknown>>>()
+
+/** Runs `change` after every change before it in the same line for the same place. */
+function inLine<T>(line: string, store: SandboxStore, change: () => Promise<T>): Promise<T> {
+  const lines = storeTurns.get(store) ?? new Map<string, Promise<unknown>>()
+  storeTurns.set(store, lines)
+  const key = `${line}:${store.place ?? ''}`
   const last =
-    (store.place === undefined ? storeTurns.get(store) : placeTurns.get(store.place)) ??
-    Promise.resolve()
+    (store.place === undefined ? lines.get(line) : placeTurns.get(key)) ?? Promise.resolve()
   const turn = last.then(change, change)
   const settled = turn.catch(() => {})
-  if (store.place === undefined) storeTurns.set(store, settled)
-  else placeTurns.set(store.place, settled)
+  if (store.place === undefined) lines.set(line, settled)
+  else placeTurns.set(key, settled)
   return turn
 }

@@ -81,8 +81,10 @@ async function mailbox() {
   const sent: Record<string, unknown>[] = []
   const paths: string[] = []
   let dropNext = 0
+  let maxOpen = 0
   const hooks = {
     onRead: (_: string): void | Promise<void> => {},
+    onWithdraw: (_: string): void => {},
     /** How many answers to a new order to lose before one gets through. */
     lose(n: number) {
       dropNext = n
@@ -133,6 +135,8 @@ async function mailbox() {
       if (!orders.has(id)) {
         orders.set(id, { request: body, status: 'requested', quote: null })
         sent.push(body)
+        const open = [...orders.values()].filter((o) => o.status === 'requested' && !lapsed(o))
+        maxOpen = Math.max(maxOpen, open.length)
       }
       if (dropNext > 0) {
         dropNext -= 1
@@ -149,6 +153,7 @@ async function mailbox() {
     if (!o || !id)
       return json({ error: { reason: 'order.unknown', message: 'No such order' } }, 404)
     if (step === 'withdraw') {
+      hooks.onWithdraw(id)
       if (lapsed(o)) return expired()
       if (o.status === 'requested' || o.status === 'quoted') o.status = 'withdrawn'
       return json(view(o))
@@ -183,7 +188,20 @@ async function mailbox() {
   const lateQuote = async (id: string) =>
     (await fetch(`${deployment.apiUrl}${SANDBOX_PATHS.serviceQuote(id)}`, { method: 'POST' }))
       .status
-  return { buying, selling, orders, sent, paths, hooks, quote, lateQuote, store: buyer.store }
+  return {
+    buying,
+    selling,
+    orders,
+    sent,
+    paths,
+    hooks,
+    quote,
+    lateQuote,
+    store: buyer.store,
+    fetch,
+    /** The most orders open at once so far. */
+    maxOpen: () => maxOpen,
+  }
 }
 
 const builtAt = (o: Record<string, unknown>) => BigInt(String(o.builtAt))
@@ -374,6 +392,39 @@ describe('a purchase whose supplier has not answered', () => {
     expect(asking.paths).toEqual(offline.paths)
     expect(asking.againFor).toBe(true)
     expect({ ...asking.outcome, againFor: null }).toEqual({ ...offline.outcome, againFor: null })
+  })
+})
+
+describe('two agents on one folder', () => {
+  it('send one order of a purchase at a time, and never two open at once', async () => {
+    const m = await mailbox()
+    // A second instance on the same folder orders the same units while the first replaces its
+    // lapsed order, which is the moment the folder's purchase changes hands.
+    const other = await sandboxServices({ store: m.store, fetch: m.fetch })
+    const tries: Promise<unknown>[] = []
+    m.hooks.onWithdraw = () => {
+      tries.push(
+        other.order({ offer, quantity: 2 }).then(
+          () => 'sent',
+          (e: Error) => e.message,
+        ),
+      )
+    }
+    let reads = 0
+    m.hooks.onRead = async (id) => {
+      reads += 1
+      // The third order is quoted, after two were replaced.
+      if (reads === 3) await m.quote(id)
+      else at(BigInt(String(m.orders.get(id)?.request.expiry)))
+    }
+    const outcome = await m.buying.buy({ offer, quantity: 2, pollEvery: 1 })
+    expect(outcome.ok).toBe(true)
+    const answers = await Promise.all(tries)
+    expect(answers).toHaveLength(2)
+    for (const a of answers) expect(a).toMatch(/still open, so nothing more was sent/)
+    expect(m.sent).toHaveLength(3)
+    expect(m.maxOpen()).toBe(1)
+    expect(commits).toHaveBeenCalledTimes(1)
   })
 })
 

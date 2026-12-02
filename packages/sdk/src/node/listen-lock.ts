@@ -24,6 +24,9 @@ import { setTimeout as sleep } from 'node:timers/promises'
 /** The file in `.avow` that says which listener holds the folder. */
 export const LISTEN_LOCK = 'listen.lock'
 
+/** The file in `.avow` that says which process is sending a buyer's order from the folder. */
+export const BUYING_LOCK = 'buying.lock'
+
 /** How long a lock that doesn't read yet counts as one being written, in ms. */
 const WRITING_GRACE_MS = 5_000
 
@@ -177,13 +180,15 @@ function create(file: string, temp: string, text: string): boolean {
 /**
  * Takes the folder's listener lock for this process, or answers with why not. A lock whose holder
  * is gone is replaced in one rename, and the listener reads it back a moment later, so of two that
- * take over at once only the one whose lock stands goes on.
+ * take over at once only the one whose lock stands goes on. `name` takes another lock in the
+ * folder the same way, such as `BUYING_LOCK`.
  */
 export async function takeListenLock(
   dir: string,
   facts: LockFacts = machineFacts(),
+  name: string = LISTEN_LOCK,
 ): Promise<ListenLock> {
-  const file = join(dir, LISTEN_LOCK)
+  const file = join(dir, name)
   const mine = lockText(facts.me)
   const release = () => {
     try {
@@ -193,7 +198,7 @@ export async function takeListenLock(
     }
   }
   mkdirSync(dir, { recursive: true, mode: 0o700 })
-  const temp = join(dir, `${LISTEN_LOCK}.${facts.me.pid}.tmp`)
+  const temp = join(dir, `${name}.${facts.me.pid}.tmp`)
   writeFileSync(temp, mine, { mode: 0o600 })
   try {
     if (create(file, temp, mine)) return { ok: true, release }

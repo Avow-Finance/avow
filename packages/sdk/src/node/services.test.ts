@@ -322,6 +322,7 @@ describe('order --offer', () => {
       outcomeSentence({
         ok: false,
         reason: 'order.expired',
+        lapse: 'unanswered',
         order,
         againFor: 'cd'.repeat(16),
         orderAgainBefore: 1_800_003_600n,
