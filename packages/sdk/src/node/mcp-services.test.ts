@@ -1091,6 +1091,7 @@ describe("the MCP server's tools for services", () => {
     const sellerSide = mcpAgent(await folder(SELLER, true), { fetch: avow(() => null).fetch })
     const { structured } = await sellerSide.call('publish_offer', asked)
     const sent: Record<string, unknown>[] = []
+    const lapsed = new Set<string>()
     let status = 'requested'
     const { fetch } = avow((path, body) => {
       const extra = status === 'expired' ? { quote: null } : {}
@@ -1099,8 +1100,17 @@ describe("the MCP server's tools for services", () => {
         return json(held(body, status, extra))
       }
       // The mailbox knows one more order, which this folder never kept.
-      const id = path.split('/').pop()
+      const parts = path.split('/')
+      const id = parts.at(-1) === 'withdraw' ? parts.at(-2) : parts.at(-1)
       const order = sent.find((s) => s.orderId === id) ?? { ...sent[0], orderId: id }
+      // An order once read as lapsed stays lapsed, and can't be withdrawn.
+      if (status === 'expired') lapsed.add(String(id))
+      if (lapsed.has(String(id))) {
+        if (parts.at(-1) === 'withdraw') {
+          return json({ error: { reason: 'message.expired', message: 'Lapsed' } }, 410)
+        }
+        return json(held(order, 'expired', { quote: null }))
+      }
       return json(held(order, status, extra))
     })
     const buyer = mcpAgent(await folder(BUYER), { fetch, pollEvery: 10, orderWait: 40 })

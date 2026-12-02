@@ -428,6 +428,27 @@ describe('two agents on one folder', () => {
   })
 })
 
+describe('a folder that lost track of its open order', () => {
+  it('sends nothing beside an order Avow still holds open', async () => {
+    const m = await mailbox()
+    // Nobody answers, and the order stays open as the buyer reads it.
+    m.hooks.onRead = () => {}
+    const placed = await m.buying.order({ offer, quantity: 2 })
+    // The folder forgets the order it sent, as a lost or older services file would.
+    const kept = JSON.parse((await m.store.read('services')) ?? '{}')
+    await m.store.write('services', JSON.stringify({ ...kept, buying: [] }))
+    expect(await m.buying.unfinished()).toEqual([])
+    await expect(m.buying.order({ offer, quantity: 2 })).rejects.toThrow(
+      `Order ${placed.orderId} of this purchase is still open`,
+    )
+    await expect(m.buying.order({ offer, quantity: 2, againFor: placed.orderId })).rejects.toThrow(
+      'still open',
+    )
+    expect(m.sent).toHaveLength(1)
+    expect(m.paths).not.toContain(SANDBOX_PATHS.serviceWithdraw(placed.orderId))
+  })
+})
+
 describe('when a purchase can be sent again', () => {
   const purchase = { first: 'ab'.repeat(16), offer: `0x${'11'.repeat(32)}` as const, quantity: 1 }
   it('is until an hour after its first order, with at least a minute left, and never from a card', () => {

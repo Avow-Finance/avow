@@ -576,11 +576,18 @@ export async function sandboxServices(o: MailboxOptions = {}): Promise<SandboxSe
    * Changes what's kept, one change at a time. The change sees the file as it is when its turn
    * comes, and a change that throws writes nothing.
    */
-  const keep = (change: (k: Kept) => Partial<Kept> | Promise<Partial<Kept>>) =>
+  const keepNow = (change: (k: Kept) => Partial<Kept> | Promise<Partial<Kept>>) =>
     inTurn(store, async () => {
       const now = await kept()
       await write(store, 'services', toWire({ ...now, ...(await change(now)) }) as object)
     })
+  /**
+   * Changes what's kept while holding the store's sending line, so a seller's change in another
+   * process on the folder can't write over an order a buyer just kept. A change made while sending
+   * already holds it and uses `keepNow`.
+   */
+  const keep = (change: (k: Kept) => Partial<Kept> | Promise<Partial<Kept>>) =>
+    whileSending(store, () => keepNow(change))
 
   const signingKey = (() => {
     try {
@@ -833,8 +840,9 @@ export async function sandboxServices(o: MailboxOptions = {}): Promise<SandboxSe
 
   // The buyer's side.
 
-  const finish = (orderId: string) =>
-    keep((k) => ({ buying: k.buying.filter((r) => r.orderId !== orderId) }))
+  const finishNow = (orderId: string) =>
+    keepNow((k) => ({ buying: k.buying.filter((r) => r.orderId !== orderId) }))
+  const finish = (orderId: string) => whileSending(store, () => finishNow(orderId))
 
   const place = (request: ServiceOrderRequest) =>
     carried(
@@ -911,9 +919,15 @@ export async function sandboxServices(o: MailboxOptions = {}): Promise<SandboxSe
     const lastId = lastOf(purchase)
     if (open.has(lastId)) return refuse(`its order ${lastId} is still being seen through.`)
     const last = lapsed ?? (await read(lastId))
+    // Open at Avow though this folder lost track of it, so it isn't sent again beside it.
+    if (last.status === 'requested') {
+      throw new RangeError(
+        `Order ${lastId} of this purchase is still open, so nothing more was sent. Carry it on with resume.`,
+      )
+    }
     if (last.status !== 'expired' || last.quote !== null) {
       // The supplier answered it, or it was funded or withdrawn, so the purchase ended there.
-      if (last.status !== 'requested') await bought.drop(purchase.first, now)
+      await bought.drop(purchase.first, now)
       return refuse(`its order ${lastId} is ${last.status}.`)
     }
     await endLapsed(lastId)
@@ -956,12 +970,12 @@ export async function sandboxServices(o: MailboxOptions = {}): Promise<SandboxSe
           fixed: p.builtAt !== undefined,
           orders: [request.orderId],
         }
-    await keep((k) => ({ buying: [...k.buying, request] }))
+    await keepNow((k) => ({ buying: [...k.buying, request] }))
     await bought.put(next, now)
     const order = await place(request).catch(async (error: unknown) => {
       // An order Avow refused outright was never held, so there's nothing to pick up later.
       if (!(error instanceof AvowApiError) || error.definite) {
-        await finish(request.orderId)
+        await finishNow(request.orderId)
         if (purchase) await bought.put(purchase, now)
         else await bought.drop(next.first, now)
       }
@@ -1053,10 +1067,12 @@ export async function sandboxServices(o: MailboxOptions = {}): Promise<SandboxSe
     p.onStep?.({ step: 'ordered', order: current })
     // A purchase whose order lapsed is kept until its hour ends, and one answered is forgotten.
     const end = async (outcome: ServiceBuyOutcome) => {
-      await finish(mine.orderId)
       const lapsed = !outcome.ok && outcome.reason === 'order.expired'
       const ended = purchase
-      if (ended && !lapsed) await whileSending(store, () => bought.drop(ended.first, systemClock()))
+      await whileSending(store, async () => {
+        await finishNow(mine.orderId)
+        if (ended && !lapsed) await bought.drop(ended.first, systemClock())
+      })
       return outcome
     }
     // Sending again builds new terms, so only an order this call built itself, at no given moment.

@@ -126,4 +126,16 @@ describe("a folder's buying lock", () => {
     release?.()
     expect(existsSync(file)).toBe(false)
   })
+
+  it('names who holds it when it refuses', async () => {
+    const dir = folder()
+    // A lock that doesn't read yet is one being written right now.
+    writeFileSync(join(dir, BUYING_LOCK), '')
+    const now = facts({}, {})
+    const refused = await takeListenLock(dir, { ...now, nowMs: () => Date.now() }, BUYING_LOCK)
+    expect(refused).toMatchObject({
+      ok: false,
+      why: 'Another process sending an order is taking the folder right now.',
+    })
+  })
 })
