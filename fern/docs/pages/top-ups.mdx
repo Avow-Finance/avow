@@ -34,3 +34,9 @@ The faucet's own limits still apply, and top-ups count apart from registrations,
 | `sandbox.pool_empty` | The faucet's pool can't cover the payout until Avow refills it |
 | `sandbox.faucet_fees_low` | The faucet is restoring its own fees, which takes minutes |
 | `sandbox.closed` | The sandbox is closed |
+
+## How a limit reads
+
+The SDK and `avow-sandbox` say a limit in plain words, what it counts and the local time it frees up, rounded up to the minute. A developer whose network address has set up as many businesses as it may in a day reads "One network address can set up a limited number of businesses a day, and the one you're on has reached it. You can try again at 3:40 pm." A top-up's refusal adds that the business keeps the test dollars it already has, and a registration's adds that running it again picks up where it stopped.
+
+`AvowApiError` carries the limit's name and time in `sandboxLimit`, and `parseSandboxLimitRefusal` in `@avow-finance/spec` reads them from any error body. `SANDBOX_LIMITS` holds the one sentence for each limit, which says what the limit counts and never a size a deployment can change, and `sandboxLimitText` puts it together with the time. A limit the reader doesn't know yet reads as a general sentence, still with its time.

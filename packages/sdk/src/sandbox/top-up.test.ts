@@ -2,6 +2,8 @@ import {
   type AvowDomain,
   encodeApiBody,
   SANDBOX_PATHS,
+  sandboxLimitText,
+  TOP_UP_LIMIT_MEANWHILE,
   type TopUp,
   verifyApiRequest,
 } from '@avow-finance/spec'
@@ -97,5 +99,25 @@ describe('sandboxTopUp', () => {
     })
     const wrong = json(201, { ...sent, outcome: 'reverted' })
     await expect(topUp(fakeApi([wrong]).fetcher)).rejects.toBeInstanceOf(AvowApiError)
+  })
+
+  it('says a top-up limit in plain words, when it frees up and what the business can do meanwhile', async () => {
+    const error = {
+      reason: 'sandbox.limit_reached',
+      message: 'Registering or topping up would take one of the sandbox limits past what it allows',
+      limit: 'client_top_up_amount',
+      retryAt: '1800003600',
+    }
+    const e = await topUp(fakeApi([json(429, { error })]).fetcher).catch((x: unknown) => x)
+    const sandboxLimit = {
+      reason: 'sandbox.limit_reached',
+      limit: 'client_top_up_amount',
+      retryAt: 1_800_003_600n,
+    } as const
+    expect(e).toBeInstanceOf(AvowApiError)
+    expect(e).toMatchObject({ status: 429, reason: 'sandbox.limit_reached', sandboxLimit })
+    expect((e as Error).message).toBe(
+      `${sandboxLimitText(sandboxLimit, { now: 1_800_000_000n })} ${TOP_UP_LIMIT_MEANWHILE}`,
+    )
   })
 })

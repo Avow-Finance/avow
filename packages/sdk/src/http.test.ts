@@ -4,6 +4,7 @@ import {
   contestStatementHash,
   encodeApiBody,
   type RequestKey,
+  sandboxLimitText,
   toWire,
   verifyApiRequest,
 } from '@avow-finance/spec'
@@ -265,6 +266,32 @@ describe('httpAvowApi', () => {
       expect((e as AvowApiError).sponsorship).toEqual({ reason, ...details })
       expect(seen).toHaveLength(1)
     }
+  })
+
+  it('says a sandbox limit in plain words, with the limit and when it frees up kept beside', async () => {
+    const retryAt = NOW + 3600n
+    const { fetcher } = fakeApi([
+      error(429, 'sandbox.limit_reached', { limit: 'client_registrations', retryAt }),
+    ])
+    const e = (await client(fetcher)
+      .sponsor('0x1234')
+      .catch((x: unknown) => x)) as AvowApiError
+    const sandboxLimit = {
+      reason: 'sandbox.limit_reached',
+      limit: 'client_registrations',
+      retryAt,
+    } as const
+    expect(e).toMatchObject({ status: 429, reason: 'sandbox.limit_reached', sandboxLimit })
+    expect(e.message).toBe(sandboxLimitText(sandboxLimit, { now: NOW }))
+    expect(e.message).toMatch(/^One network address can set up .* You can try again .*\.$/)
+    expect(e.message).not.toContain('retryAt')
+
+    // One that names no limit, as a refusal of too many waiting requests, keeps Avow's sentence.
+    const plain = fakeApi([error(429, 'sandbox.limit_reached')])
+    const p = (await client(plain.fetcher)
+      .sponsor('0x1234')
+      .catch((x: unknown) => x)) as AvowApiError
+    expect(p).toMatchObject({ sandboxLimit: null, message: 'refused: sandbox.limit_reached' })
   })
 
   it("throws an answer that is JSON but not the call's answer at once, with the parser's reason", async () => {

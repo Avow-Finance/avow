@@ -18,6 +18,7 @@ import {
   parseContestStatementAnswer,
   parseEnrollment,
   parseReserveApproval,
+  parseSandboxLimitRefusal,
   parseSponsorship,
   parseSponsorshipRefusal,
   parseStartReceiptAnswer,
@@ -26,9 +27,11 @@ import {
   parseWaitingRequest,
   type ReasonCode,
   type RequestKey,
+  type SandboxLimitRefusal,
   type Signed,
   type SponsorshipRefusal,
   type SupplierAuthorizationAnswer,
+  sandboxLimitText,
   signApiRequest,
 } from '@avow-finance/spec'
 import type { Address, Hex } from 'viem'
@@ -60,6 +63,11 @@ export class AvowApiError extends Error {
    */
   readonly sponsorship: SponsorshipRefusal | null
   /**
+   * The limit a sandbox registration or top-up reached and when it frees up, or null for any other
+   * answer. The error's message then says both in plain words, in this machine's time zone.
+   */
+  readonly sandboxLimit: SandboxLimitRefusal | null
+  /**
    * The approval request a refusal with `approval_request.already_waiting` names, which already
    * waits on the same subject, or null for any other answer.
    */
@@ -73,6 +81,7 @@ export class AvowApiError extends Error {
       requestId: Hex
       definite: boolean
       sponsorship?: SponsorshipRefusal | null
+      sandboxLimit?: SandboxLimitRefusal | null
       waitingRequest?: string | null
     },
     options?: { cause?: unknown },
@@ -84,6 +93,7 @@ export class AvowApiError extends Error {
     this.requestId = details.requestId
     this.definite = details.definite
     this.sponsorship = details.sponsorship ?? null
+    this.sandboxLimit = details.sandboxLimit ?? null
     this.waitingRequest = details.waitingRequest ?? null
   }
 }
@@ -319,14 +329,21 @@ export function avowRequests(config: AvowRequestConfig) {
           lastReason = error?.reason ?? null
           last = error?.message ?? `Avow's API answered ${response.status}`
           if (response.status < 500 && lastReason !== 'request.in_progress') {
-            throw new AvowApiError(last, {
-              status: lastStatus,
-              reason: lastReason,
-              requestId,
-              definite: true,
-              sponsorship: parseSponsorshipRefusal(json),
-              waitingRequest: parseWaitingRequest(json),
-            })
+            const sandboxLimit = parseSandboxLimitRefusal(json)
+            // A sandbox limit says what it counts and when it frees up, which the API's own
+            // sentence leaves to its fields.
+            throw new AvowApiError(
+              sandboxLimit ? sandboxLimitText(sandboxLimit, { now: now() }) : last,
+              {
+                status: lastStatus,
+                reason: lastReason,
+                requestId,
+                definite: true,
+                sponsorship: parseSponsorshipRefusal(json),
+                sandboxLimit,
+                waitingRequest: parseWaitingRequest(json),
+              },
+            )
           }
         }
       } catch (e) {
