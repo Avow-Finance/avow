@@ -3,6 +3,7 @@ import {
   checkSellerMandate,
   type OfferVersion,
   type ReasonCode,
+  type SaleContent,
   type SaleCounterparty,
   type SellerCategory,
   type SellerLedger,
@@ -227,9 +228,10 @@ export function holdToNamedMandate(standing: SellerStanding, named: Hex | undefi
  * Throws a refusal when the mandate in force doesn't let the agent agree to these terms, or when
  * Avow holds seller's mandates and none for the key. Avow's records of the buyer aren't open to a
  * selling agent yet, so the buyer's country is unknown and it counts as not having passed a
- * business check, which a mandate that excludes any country or requires a check refuses. Avow
- * takes no request to approve one sale yet, so a sale a person would have to approve is refused
- * too.
+ * business check, which a mandate that excludes any country or requires a check refuses. A sale
+ * the mandate hands to a person passes only as the exact sale `approvedSale` names, and is refused
+ * as `approval.human_required` otherwise, so its agent can ask. A job is never approved this way,
+ * so a job the mandate hands to a person is refused as `seller_mandate.job_approval_unavailable`.
  */
 export function holdSale(
   standing: SellerStanding,
@@ -246,6 +248,11 @@ export function holdSale(
      * term the mandate doesn't let the agent move.
      */
     move?: Pick<SellerMoveInput, 'thread' | 'proposal'>
+    /**
+     * The sale a person approved under this mandate, which the caller read as approved, within
+     * `SALE_APPROVAL_LASTS` of its approval and used by no other sale, or null for none.
+     */
+    approvedSale?: SaleContent | null
   },
   now: bigint,
 ): void {
@@ -260,7 +267,7 @@ export function holdSale(
     mandate: held.chain.current.signed.message,
     buyer,
     ledger: sale.ledger,
-    approvedSale: null,
+    approvedSale: sale.approvedSale ?? null,
     profile: TESTNET_DEMO_PROFILE,
     signingKey: sale.signingKey,
     revoked: false,
@@ -269,5 +276,11 @@ export function holdSale(
   const verdict = sale.move
     ? sellerMoveCheck({ ...input, ...sale.move })
     : checkSellerMandate({ ...input, terms: sale.terms, offer: sale.offer })
-  if (verdict.result !== 'approved') throw new SellerMandateRefusal(verdict.reason, 'sale')
+  if (verdict.result === 'approved') return
+  // A job books no offer version, so nothing a person approves names one.
+  const job = verdict.result === 'needs_human' && sale.offer === null && !sale.move
+  throw new SellerMandateRefusal(
+    job ? 'seller_mandate.job_approval_unavailable' : verdict.reason,
+    'sale',
+  )
 }

@@ -46,6 +46,7 @@ import {
 import { keepSession, sessionForNextRun } from './runner-session.js'
 import { sellCommand } from './sell-setup.js'
 import {
+  askToApproveSaleCommand,
   askToSellCommand,
   declineCommand,
   offerCommand,
@@ -119,6 +120,8 @@ async function main(args: readonly string[]): Promise<void> {
   if (args[0] === 'ask-to-sell') {
     return args.includes('--terms') ? askToSellCommand(args.slice(1)) : guidedCommand(args.slice(1))
   }
+  // One sale the seller's mandate hands to a person, asked about and never approved here.
+  if (args[0] === 'ask-to-approve-sale') return askToApproveSaleCommand(args.slice(1))
   // The MCP server, so a model in Claude can connect the folder's agent and commit with it.
   if (args[0] === 'mcp') return mcpCommand(args.slice(1))
   // Checking a commitment someone shared, which needs no agent or business.

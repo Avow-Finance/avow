@@ -1,6 +1,6 @@
 /**
- * The card a client that renders MCP Apps shows when the model calls `connect`, `request_change`
- * or `request_seller_mandate`. For a connection it shows the agent's name, its pairing code and a
+ * The card a client that renders MCP Apps shows when the model calls `connect`, `request_change`,
+ * `request_seller_mandate` or `request_sale_approval`. For a connection it shows the agent's name, its pairing code and a
  * button that opens the approval link. For a change it shows each value as it stands now beside
  * the value asked for, and a button that opens the request's signing page. When Avow takes no ask
  * of that kind yet, it shows Avow's notice and that nothing was asked. Only the administrator's

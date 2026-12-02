@@ -13,7 +13,7 @@ import {
 import { describe, expect, it, vi } from 'vitest'
 import { OFFER_SEARCH_UNSERVED } from '../sandbox/offer-search.js'
 import { SELLER_MANDATE_MISSING, SELLER_MANDATES_OFF } from '../sandbox/seller-mandate.js'
-import { SELLER_MANDATE_ASKS_UNTAKEN } from '../sandbox/services.js'
+import { SALE_ASKS_UNTAKEN, SELLER_MANDATE_ASKS_UNTAKEN } from '../sandbox/services.js'
 import { loadAgentItem } from '../sandbox/store.js'
 import { folderWithAgent, json, wire } from '../test/agent-folder.js'
 import { listedTranscript, searchAnswer } from '../test/offer-search.js'
@@ -749,6 +749,37 @@ describe("the MCP server's tools for services", () => {
       cardStands: true,
     })
     expect(sent).toHaveLength(1)
+  })
+
+  it('ask about one sale only for a new order, and say plainly where no sale waits on a person', async () => {
+    let inbox: unknown[] = []
+    const { fetch, paths } = avow((path) =>
+      path === SANDBOX_PATHS.serviceInbox ? json({ orders: inbox }) : null,
+    )
+    const seller = mcpAgent(await folder(SELLER, true), { fetch })
+    const { structured } = await seller.call('publish_offer', asked)
+    const builtAt = String(Math.floor(Date.now() / 1000))
+    const request = {
+      orderId: 'ab'.repeat(16),
+      commitmentId: `0x${'12'.repeat(32)}`,
+      offer: structured.offer,
+      quantity: 2,
+      builtAt,
+      expiry: String(Number(builtAt) + 600),
+    }
+    const unknown = await seller.call('request_sale_approval', { order: request.orderId })
+    expect(unknown.isError).toBe(true)
+    expect(unknown.text).toMatch(/No new order abab/)
+    inbox = [held(request, 'requested')]
+    // This deployment holds no seller's mandates, so nothing is asked, and the answer says so.
+    const off = await seller.call('request_sale_approval', { order: request.orderId })
+    expect(off.isError).toBe(false)
+    expect(off.text).toBe(`${SALE_ASKS_UNTAKEN} ${SELLER_MANDATES_OFF}`)
+    expect(off.structured).toMatchObject({
+      asked: false,
+      reason: 'approval_request.kind_unavailable',
+    })
+    expect(paths).not.toContain(SANDBOX_PATHS.approvalRequests)
   })
 
   it('show a supplier its inbox, and quote only an order for an offer it published', async () => {

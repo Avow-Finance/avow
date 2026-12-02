@@ -11,7 +11,9 @@ import {
   quotedText,
   type RaisableLimit,
   SANDBOX_PATHS,
+  type SaleContent,
   type SellerMandateTerms,
+  saleContentProblem,
   sellerMandateTermsProblem,
   termsRows,
   toWire,
@@ -108,6 +110,18 @@ export function sellerMandateAsk(terms: SellerMandateTerms, holdsOne: boolean): 
     terms,
     reason: holdsOne ? 'seller_limits' : 'new_seller',
   }
+}
+
+/**
+ * The ask to approve one sale a seller's mandate hands to a person: the signing key that would make
+ * it, the buyer, the whole offer version and the units, as the spec's `saleContentOf` builds them
+ * from the sale's terms. The reason is the one fixed code for it, so the ask carries no text of the
+ * agent's own beyond the offer's name, summary and what counts as delivery.
+ */
+export function saleAsk(sale: SaleContent): ApprovalAsk {
+  if (saleContentProblem(sale))
+    throw new RangeError("The sale can't be asked about: message.invalid")
+  return { kind: 'sale', terms: sale, reason: 'sale_needs_person' }
 }
 
 /**

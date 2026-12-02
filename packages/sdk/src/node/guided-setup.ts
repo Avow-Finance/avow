@@ -98,7 +98,7 @@ const NO_PERSON_FOR_A_JOB =
 const whoDecides = (selling: Selling) =>
   selling.category === JOB_CATEGORY
     ? `${AGENT_DECIDES}. ${NO_PERSON_FOR_A_JOB}`
-    : `Type person and your administrator approves every sale, so the sale that's waiting needs a second approval after the mandate is signed, and nothing asks for that approval yet. ${AGENT_DECIDES}`
+    : `Type person and your administrator approves every sale, so the sale that's waiting needs a second approval after the mandate is signed, which this agent asks your administrator for, one sale at a time. ${AGENT_DECIDES}`
 
 /** What each question asks, in order, with what it says of the offer the folder publishes. */
 function questions(selling: Selling): { key: Key; ask: string; optional?: true }[] {

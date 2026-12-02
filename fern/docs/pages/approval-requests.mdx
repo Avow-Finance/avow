@@ -14,7 +14,7 @@ When an agent needs authority it doesn't hold, it asks, and a person decides. Av
 | `name_supplier` | Names a supplier on the lock and adds it to the agent's mandate | `new_supplier` |
 | `open_mode` | Sets the lock's cap on reserves held with suppliers listed in the testnet's supplier registry | `listed_suppliers` |
 | `seller_mandate` | Signs a seller's mandate for the signing key asked for, with exactly the limits asked for. Taken where a deployment has seller's mandates on | `new_seller`, `seller_limits` |
-| `sale` | Lets a selling agent make one sale its mandate hands to a person, once within a day. Taken where a deployment has seller's mandates on | `sale_needs_person` |
+| `sale` | Lets a selling agent make one sale its mandate hands to a person, once within a day, and widens no limit. Taken where a deployment has seller's mandates on | `sale_needs_person` |
 | `booking` | Approves one booking its buying agent's mandate hands to a person, for that reserve once, and widens no limit | `booking_needs_person` |
 
 An agent asks for agent authority through `connect`, as it always has. Avow takes `seller_mandate` and `sale` only where a deployment has seller's mandates on, as testnet does, and refuses them anywhere else with `approval_request.kind_unavailable`. Only `booking` approves a single reserve, and it lifts no limit to do so.
@@ -56,7 +56,7 @@ Where Avow takes the kind, it stores the signed mandate sealed and holds every s
 
 ## Asking a person to approve one sale
 
-A seller's mandate can hand a sale to a person, every sale or each one above an amount. The selling agent asks about that one sale with a `sale` request, which Avow takes where a deployment has seller's mandates on, as testnet does. No SDK call or tool asks for one yet, so the SDK's selling agent still refuses a sale its mandate hands to a person.
+A seller's mandate can hand a sale to a person, every sale or each one above an amount. The selling agent then asks for that one sale with a `sale` request. Only a sale on the offer's listed terms can be put to a person, since a `sale` request names the offer version whole and the sale's terms have to be exactly the ones it builds. A bargained sale above the amount is refused with `approval.human_required`. Avow takes one where a deployment turns seller's mandates on, as testnet does, and refuses it with `approval_request.kind_unavailable` where they're off.
 
 The terms are the sale's content, which is the signing key that would make the sale, the buyer's business id, the whole offer version and the units. `saleContentOf` in `@avow-finance/spec` reads them from a service's terms and the offer version that builds them. The offer version travels whole, so the card shows its price, its charges, its delivery and how it's paid, and no hash stands in for them. The price is the offer's price for each unit times the units, from `salePrice`.
 
@@ -78,7 +78,21 @@ Three things can't be put to a person this way yet.
 - **An offer whose words aren't plain.** The item's name, its summary and what counts as delivery are the seller's agent's own words, and the card shows each in quotes. Text with a line break, a mark that turns text around or hides it, a space at an end or anything that reads as a double quote can be listed and sold, and can't be approved here. The quotes keep the agent's words apart from the card's, and a person still reads what those words say.
 - **A buyer whose id isn't a plain id,** of letters, digits, hyphens and underscores.
 
-The limits on asking, below, are written for changes to authority. An ask about a sale counts toward the asking agent's ten asks a day. Its one waiting place and its day of cooling down after a decline are the business's, for each buyer and offer, so several agents of one business can't hold several asks for one sale or ask again past a decline. A business's policy on changes doesn't list this kind, since the seller's mandate is what hands a sale to a person.
+Avow takes an ask for a sale only for a sale it would put to a person. The offer has to be the asking business's own, the signing key has to hold a seller's mandate the offer is within, and the mandate's approval rule has to hand a sale at that price to a person. Anything else is refused, with `approval_request.terms_mismatch` or the mandate's own reason, and a revoked key with `seller_mandate.revoked`. The buyer and what the ledger counts are left to the sale's own check, since both can change before the buyer orders.
+
+Asking for a sale is held to the same limits as asking for a change. Each ask counts toward the asking agent's ten a day. The one waiting place and the cooldown after a decline are the business's, for each buyer and item, so several agents of one business can't hold several asks for one sale or ask again within a day of a decline. Another agent's waiting ask is answered with `approval_request.already_waiting`. A business's policy on changes doesn't list this kind, since the seller's mandate the administrator signed is what lets the agent ask.
+
+When the seller quotes, Avow finds an approved request that covers exactly that sale under the key's newest mandate and lasts past the sale's acceptance deadline, and marks it used by that quote's agreement in the same step that records the sale. The same approval passes the sale again before Avow approves the buyer's reserve, and passes no other sale.
+
+### How the SDK's selling agent asks
+
+`sell` and `listen` on `sandboxServices` ask by themselves. When the newest mandate hands an order's sale to a person, the agent holds the sale to every limit first, so nobody is asked about a sale past one. It then builds the ask with `saleContentOf` and asks the business's administrator, signed with its enrolled key, and leaves the order open. It reports an `awaiting_approval` step with the request and the link for its person, once for each order, and a listener prints the link.
+
+- **One ask for each buyer and item.** A second order from the same buyer for the same item, while an ask waits, waits on that ask, and nothing more is asked. Once the request is approved, it holds only the order of the sale it approved, so an order for another sale, such as other units, asks anew beside it. Another buyer's order is a sale of its own.
+- **Quoted once.** On a later read, once the request is approved, the order of exactly the approved sale is quoted. The agent marks the approval used by that order in `.avow` before the quote goes out, so no second order is quoted on it, and a later order of the same sale is asked about anew. A second order is quoted on it only while Avow still reads it approved, as after a quote that never reached Avow, and Avow lets one sale use it. An approval is used only while it lasts past a second before the sale's acceptance deadline, as Avow requires. The folder keeps every approval it used until its day is over, so each order quoted on it is accepted on it. A service order lapses ten minutes after it's built, so when the person decides later than that, the buyer's next order of the same units from the same offer version within the day is the one quoted.
+- **Declined when no approval comes.** When the request is declined, lapses or goes stale, every order that waited on it is declined with the reason `supplierDeclineReason` gives, `supplier.not_authorized`, and nothing asks again for those orders. A refusal of the ask itself, such as a cooldown or the day's asks spent, declines the order the same way. The agent's own step carries the specific reason.
+
+`askToApproveSale(order)` on `sandboxServices`, `npx avow-sandbox ask-to-approve-sale <order>` and the MCP server's `request_sale_approval` ask the same way for a new order before anything quotes it, and `request_status` reads where the request stands. The `.avow` folder keeps each ask in `sale-asks`, so a restart finds it and asks nothing twice. No job is asked about, and a job the mandate hands to a person is refused as `seller_mandate.job_approval_unavailable`.
 
 ## Asking a person to approve one booking
 

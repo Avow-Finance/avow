@@ -365,7 +365,7 @@ describe('declines', () => {
     t.add(t.plain({ side: 'buyer', kind: 'propose' }))
     const from = (side: 'buyer' | 'supplier', reason: string) =>
       t.problem(t.plain({ side, kind: 'decline', reason }))
-    // Avow takes no request to approve one sale yet, so a buyer told to wait would wait for nothing.
+    // A sale that waits on a person keeps its order open, so no decline says to wait for one.
     expect(from('supplier', 'approval.human_required')).toBe('message.invalid')
     expect(from('supplier', 'supplier.not_authorized')).toBeNull()
     expect(from('supplier', 'counterparty.not_eligible')).toBeNull()
