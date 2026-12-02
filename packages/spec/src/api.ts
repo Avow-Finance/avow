@@ -1,5 +1,6 @@
 import type { Address, Hex } from 'viem'
 import { z } from 'zod'
+import { isApprovalRequestId } from './approval-request.js'
 import { type ContestStatement, parseContestStatement } from './contest.js'
 import {
   type ApiRequest,
@@ -616,6 +617,24 @@ export function parseApiError(
   if (!parsed.success) return null
   const { reason, message } = parsed.data.error
   return { reason: Object.hasOwn(REASON_CODES, reason) ? (reason as ReasonCode) : null, message }
+}
+
+/**
+ * The request a refusal with `approval_request.already_waiting` names, which already waits on the
+ * same subject, or null for any other body or one that names no request.
+ */
+export function parseWaitingRequest(json: unknown): string | null {
+  const parsed = z
+    .object({
+      error: z.object({
+        reason: z.literal('approval_request.already_waiting'),
+        requestId: z.string(),
+      }),
+    })
+    .safeParse(json)
+  if (!parsed.success) return null
+  const { requestId } = parsed.data.error
+  return isApprovalRequestId(requestId) ? requestId : null
 }
 
 /**

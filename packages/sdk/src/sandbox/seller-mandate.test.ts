@@ -10,6 +10,7 @@ import {
   parseServiceQuote,
   proposalTerms,
   proposedVersion,
+  SALE_APPROVAL_LASTS,
   SANDBOX_PATHS,
   SERVICE_CATEGORY,
   type SellerMandate,
@@ -42,6 +43,19 @@ vi.mock('@avow-finance/spec', async (original) => ({
     () =>
     async ({ signer, digest, signature }: { signer: Address; digest: Hex; signature: Hex }) =>
       (await recoverAddress({ hash: digest, signature })).toLowerCase() === signer.toLowerCase(),
+}))
+// Accepting on the buyer's lock is the chain's part, which these tests stand in for and count.
+const accepted = vi.hoisted(() => ({ calls: 0 }))
+vi.mock('../job/accept.js', async (original) => ({
+  ...(await original<typeof import('../job/accept.js')>()),
+  acceptJob: async () => {
+    accepted.calls += 1
+    return { ok: true, sent: null }
+  },
+}))
+vi.mock('./fees.js', async (original) => ({
+  ...(await original<typeof import('./fees.js')>()),
+  fundFees: async () => {},
 }))
 vi.mock('../moderato.js', async (original) => ({
   ...(await original<typeof import('../moderato.js')>()),
@@ -1159,7 +1173,7 @@ describe('asking a person to approve one sale', () => {
    */
   async function selling(
     o: {
-      answer?: (body: Record<string, unknown>) => Response | null
+      answer?: (body: Record<string, unknown>, asks: readonly { id: string }[]) => Response | null
       change?: Partial<SellerMandate>
     } = {},
   ) {
@@ -1181,10 +1195,19 @@ describe('asking a person to approve one sale', () => {
     })
     const u = await under({ ...RULE, ...o.change }, (path, body) => {
       if (path === SANDBOX_PATHS.serviceInbox) return json({ orders: inbox })
-      // A quoted order leaves the inbox, whatever this stand-in answers the quote with.
-      if (/service-orders\/[0-9a-f]{32}\/quote$/.test(path)) inbox = []
+      // A quoted order leaves the inbox, whatever this stand-in answers the quote with, and Avow
+      // marks the approval the quote's sale used as used.
+      if (/service-orders\/[0-9a-f]{32}\/quote$/.test(path)) {
+        inbox = []
+        const units = (body.terms as { subject: { quantity: number } }).subject.quantity
+        const used = asks.find(
+          (a) =>
+            a.status.state === 'approved' && (a.body.terms as { units: number }).units === units,
+        )
+        if (used) used.status = { state: 'active', at: String(now()), transaction: null }
+      }
       if (path === SANDBOX_PATHS.approvalRequests) {
-        const refused = o.answer?.(body)
+        const refused = o.answer?.(body, asks)
         if (refused) return refused
         const ask = { id: (asks.length + 1).toString(16).padStart(32, '0'), body, status: {} }
         ask.status = { state: 'waiting' }
@@ -1197,11 +1220,14 @@ describe('asking a person to approve one sale', () => {
     hash = sellerMandateHash(u.mandate, domain)
     const { version } = await u.services.publish(draft)
     /** Decides the nth ask, as the administrator's passkey or the clock would. */
-    const decide = (n: number, state: 'approved' | 'declined' | 'expired' | 'stale') => {
+    const decide = (
+      n: number,
+      state: 'approved' | 'declined' | 'expired' | 'stale',
+      at = now() - 60n,
+    ) => {
       const ask = asks[n]
       if (!ask) throw new Error(`no ask ${n}`)
-      ask.status =
-        state === 'expired' ? { state, approvedAt: null } : { state, at: String(now() - 60n) }
+      ask.status = state === 'expired' ? { state, approvedAt: null } : { state, at: String(at) }
     }
     const quotes = (orderId: string) =>
       u.posted.filter((p) => p.path === SANDBOX_PATHS.serviceQuote(orderId)).length
@@ -1277,9 +1303,8 @@ describe('asking a person to approve one sale', () => {
   })
 
   it('keeps a second order from the same buyer waiting on the open ask, and asks nothing more', async () => {
-    const { services, version, asks, decide, quotes, posted } = await selling()
-    const first = orderFor(version, 4)
-    await steps(services, first)
+    const { services, version, asks, posted } = await selling()
+    await steps(services, orderFor(version, 4))
     // Three units is $150, a different sale of the same item to the same buyer.
     const second = orderFor(version, 3)
     const [step] = await steps(services, second)
@@ -1287,14 +1312,153 @@ describe('asking a person to approve one sale', () => {
     expect(step?.step === 'awaiting_approval' && step.asked?.request.id).toBe(asks[0]?.id)
     expect(asks).toHaveLength(1)
     expect(declinedWith(posted, second.orderId)).toBeNull()
-    // The approval is for the four units asked about, so only that order is quoted on it.
+    // Another buyer's order is a sale of its own, with an ask of its own.
+    await steps(services, orderFor(version, 4, 'sandbox-other'))
+    expect(asks).toHaveLength(2)
+  })
+
+  it('asks anew for an order the approved request doesn’t cover, and quotes the one it does', async () => {
+    const { services, version, asks, decide, quotes } = await selling()
+    const first = orderFor(version, 4)
+    const second = orderFor(version, 3)
+    await steps(services, first)
+    await steps(services, second)
+    // The approval is for the four units asked about. It holds the waiting place no longer, so the
+    // order for three asks about its own sale, as Avow takes.
     decide(0, 'approved')
-    expect(await steps(services, second)).toMatchObject([{ step: 'awaiting_approval' }])
+    const [step] = await steps(services, second)
+    expect(step).toMatchObject({ step: 'awaiting_approval', first: true })
+    expect(step?.step === 'awaiting_approval' && step.asked?.request.id).toBe(asks[1]?.id)
+    expect(asks[1]?.body.terms).toMatchObject({ units: 3 })
     expect(quotes(second.orderId)).toBe(0)
     await steps(services, first)
     expect(quotes(first.orderId)).toBe(1)
-    // Another buyer's order is a sale of its own, with an ask of its own.
-    await steps(services, orderFor(version, 4, 'sandbox-other'))
+    expect(asks).toHaveLength(2)
+  })
+
+  it('accepts the order quoted on an approval after the same buyer orders the same sale again', async () => {
+    const { services, version, asks, decide, quotes, posted } = await selling()
+    const first = orderFor(version, 4)
+    await steps(services, first)
+    decide(0, 'approved')
+    await steps(services, first)
+    const quote = quoted(posted, first.orderId)
+    if (!quote) throw new Error('the seller quoted the order')
+    // Before the first is funded, the buyer orders the same sale again, which is asked anew.
+    const again = named(orderFor(version, 4), 'again-before-funding')
+    expect(await steps(services, again)).toMatchObject([{ step: 'awaiting_approval' }])
+    expect(asks).toHaveLength(2)
+    expect(quotes(again.orderId)).toBe(0)
+    // The buyer funds the first, which is accepted on the approval its quote used.
+    const before = accepted.calls
+    const reserved = {
+      ...first,
+      status: 'reserved',
+      quote,
+      reserve: { fundedIn: null, amount: dollars(100), acceptBy: first.builtAt + 900n },
+    } as const
+    await services.sell(reserved).catch(() => {})
+    expect(accepted.calls).toBe(before + 1)
+    expect(posted.some((p) => p.path === SANDBOX_PATHS.serviceAccepted(first.orderId))).toBe(true)
+  })
+
+  it('uses an approval only while it lasts past the sale’s acceptance deadline, as Avow does', async () => {
+    const { services, version, asks, decide, quotes } = await selling()
+    const order = orderFor(version, 4)
+    await steps(services, order)
+    // Approved almost a day ago, so it lapses before the order's acceptance deadline.
+    decide(0, 'approved', now() - SALE_APPROVAL_LASTS + 300n)
+    expect(await steps(services, order)).toMatchObject([{ step: 'awaiting_approval' }])
+    expect(quotes(order.orderId)).toBe(0)
+    expect(asks).toHaveLength(2)
+  })
+
+  it('quotes the next identical order on an approval whose first quote never reached Avow', async () => {
+    const { services, version, decide, quotes, store, asks } = await selling()
+    const lost = orderFor(version, 4)
+    await steps(services, lost)
+    decide(0, 'approved')
+    // The folder marked the approval used by an order whose quote never reached Avow, as after a
+    // crash, so Avow still reads it approved.
+    const kept = JSON.parse((await store.read('sale-asks')) ?? '{}')
+    kept.asks[0].used = { orders: [lost.orderId], approvedAt: String(now() - 60n) }
+    await store.write('sale-asks', JSON.stringify(kept))
+    const next = named(orderFor(version, 4), 'after-a-crash')
+    await steps(services, next)
+    expect(quotes(next.orderId)).toBe(1)
+    expect(asks).toHaveLength(1)
+  })
+
+  it('waits on its own request when Avow answers that it already waits, and asks no more', async () => {
+    let lost = false
+    const { services, version, asks, store, posted } = await selling({
+      answer: (_, taken) =>
+        lost && taken[0]
+          ? json(
+              {
+                error: {
+                  reason: 'approval_request.already_waiting',
+                  requestId: taken[0].id,
+                  message: 'One waits',
+                },
+              },
+              409,
+            )
+          : null,
+    })
+    const order = orderFor(version, 4)
+    await steps(services, order)
+    // The folder loses what it kept, and the next order asks again.
+    await store.write('sale-asks', JSON.stringify({ version: 1, asks: [] }))
+    lost = true
+    const next = named(orderFor(version, 4), 'after-a-loss')
+    const [step] = await steps(services, next)
+    expect(step).toMatchObject({
+      step: 'awaiting_approval',
+      link: expect.stringContaining(asks[0]?.id ?? 'no ask'),
+    })
+    expect(step?.step === 'awaiting_approval' && step.asked?.request.id).toBe(asks[0]?.id)
+    const sent = () => posted.filter((p) => p.path === SANDBOX_PATHS.approvalRequests).length
+    const before = sent()
+    await steps(services, next)
+    expect(sent()).toBe(before)
+  })
+
+  it('gives the link of another agent’s ask, and asks again only after a while', async () => {
+    const theirs = 'ff'.repeat(16)
+    const { services, version, posted } = await selling({
+      answer: () =>
+        json(
+          {
+            error: {
+              reason: 'approval_request.already_waiting',
+              requestId: theirs,
+              message: 'One waits',
+            },
+          },
+          409,
+        ),
+    })
+    const order = orderFor(version, 4)
+    const [step] = await steps(services, order)
+    expect(step).toMatchObject({
+      step: 'awaiting_approval',
+      asked: null,
+      link: expect.stringContaining(theirs),
+      first: true,
+    })
+    await steps(services, order)
+    expect(posted.filter((p) => p.path === SANDBOX_PATHS.approvalRequests)).toHaveLength(1)
+  })
+
+  it('holds no order on an ask made under an earlier signing key', async () => {
+    const { services, version, asks, store } = await selling()
+    const order = orderFor(version, 4)
+    await steps(services, order)
+    const kept = JSON.parse((await store.read('sale-asks')) ?? '{}')
+    kept.asks[0].sale.signingKey = `0x${'44'.repeat(20)}`
+    await store.write('sale-asks', JSON.stringify(kept))
+    await steps(services, order)
     expect(asks).toHaveLength(2)
   })
 

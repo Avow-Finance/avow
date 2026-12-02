@@ -23,6 +23,7 @@ import {
   parseStartReceiptAnswer,
   parseStartRequestAnswer,
   parseSupplierAuthorizationAnswer,
+  parseWaitingRequest,
   type ReasonCode,
   type RequestKey,
   type Signed,
@@ -58,6 +59,11 @@ export class AvowApiError extends Error {
    * spent, or null for any other answer.
    */
   readonly sponsorship: SponsorshipRefusal | null
+  /**
+   * The approval request a refusal with `approval_request.already_waiting` names, which already
+   * waits on the same subject, or null for any other answer.
+   */
+  readonly waitingRequest: string | null
 
   constructor(
     message: string,
@@ -67,6 +73,7 @@ export class AvowApiError extends Error {
       requestId: Hex
       definite: boolean
       sponsorship?: SponsorshipRefusal | null
+      waitingRequest?: string | null
     },
     options?: { cause?: unknown },
   ) {
@@ -77,6 +84,7 @@ export class AvowApiError extends Error {
     this.requestId = details.requestId
     this.definite = details.definite
     this.sponsorship = details.sponsorship ?? null
+    this.waitingRequest = details.waitingRequest ?? null
   }
 }
 
@@ -317,6 +325,7 @@ export function avowRequests(config: AvowRequestConfig) {
               requestId,
               definite: true,
               sponsorship: parseSponsorshipRefusal(json),
+              waitingRequest: parseWaitingRequest(json),
             })
           }
         }

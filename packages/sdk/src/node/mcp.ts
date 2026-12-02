@@ -2365,7 +2365,7 @@ export function mcpAgent(
     // The seller's own reason for a decline, which its buyer never hears.
     let ownRefusal: string | null = null
     // The request a person decides the sale on, when the mandate hands it to one.
-    let awaiting: { asked: AskedChange | null } | null = null
+    let awaiting: { asked: AskedChange | null; link: string | null } | null = null
     // The step is taken once more when the mandate was signed while the first try ran.
     for (let again = false; ; again = true) {
       try {
@@ -2376,7 +2376,7 @@ export function mcpAgent(
             declined = step.decline
             ownRefusal = step.refusal
           }
-          if (step.step === 'awaiting_approval') awaiting = { asked: step.asked }
+          if (step.step === 'awaiting_approval') awaiting = { asked: step.asked, link: step.link }
         })
         break
       } catch (error) {
@@ -2411,14 +2411,18 @@ export function mcpAgent(
       }
     }
     if (awaiting) {
-      const { asked } = awaiting as { asked: AskedChange | null }
+      const { asked, link } = awaiting as { asked: AskedChange | null; link: string | null }
+      const elsewhere = link
+        ? `${SALE_ASK_ELSEWHERE} Send your person this link to decide it with their passkey: ${link}`
+        : SALE_ASK_ELSEWHERE
       return {
-        text: `${saleWaitSentence(orderId, asked)} ${asked ? requestSentence(asked) : SALE_ASK_ELSEWHERE}`,
+        text: `${saleWaitSentence(orderId, asked)} ${asked ? requestSentence(asked) : elsewhere}`,
         structured: {
           ...orderFacts(waiting),
           step: 'awaiting_approval',
           acceptedIn: null,
           ...(asked ? { request: requestFacts(asked) } : { request: null }),
+          link,
         },
         isError: false,
       }

@@ -156,13 +156,14 @@ export type ServiceSellStep =
    * The seller's mandate hands this sale to a person and no approval covers it yet, so the agent
    * asked its business's administrator to approve this one sale, or found the ask already open for
    * this buyer and item, and left the order open. The buyer hears nothing new while it waits.
-   * `asked` is the request with the link for the agent's person, or null where another agent of
-   * the business holds the ask. `first` is true the first time the order is found waiting, so the
-   * person is told once.
+   * `asked` is the request, or null where another agent of the business holds the ask, and `link`
+   * opens the request for the agent's person, or is null where Avow named none. `first` is true
+   * the first time the order is found waiting, so the person is told once.
    */
   | {
       step: 'awaiting_approval'
       asked: AskedChange | null
+      link: string | null
       first: boolean
       standing: SellerStanding
     }
@@ -569,7 +570,7 @@ export async function sandboxServices(o: MailboxOptions = {}): Promise<SandboxSe
 
   // Asking a person to approve one sale.
 
-  const sales = saleAsks(store, asking)
+  const sales = saleAsks(store, asking, systemClock)
 
   async function askToSell(
     terms: SellerMandateTerms,
@@ -1092,15 +1093,12 @@ export async function sandboxServices(o: MailboxOptions = {}): Promise<SandboxSe
         signingKey: signing.address,
         buyer: sale.buyer.businessId,
       })
-      const approval = await approvalFor(standing, content, sale.orderId, facts.price, now)
+      const approval = await approvalFor(standing, content, sale.orderId, terms, now)
       // When the day's places are all taken, the soonest one frees, which the decline suggests.
       let full: bigint | null = null
       try {
         await keep(async (k) => {
-          const approvedSale =
-            approval && content && (await sales.unused(content, sale.orderId))
-              ? approval.sale
-              : null
+          const approvedSale = approval && (await sales.untaken(approval)) ? approval.sale : null
           await holdToMandate(
             store,
             standing,
@@ -1122,9 +1120,7 @@ export async function sandboxServices(o: MailboxOptions = {}): Promise<SandboxSe
             return {}
           }
           // Marked used before the quote is sent, so no second order is quoted on it.
-          if (approvedSale && content && approval) {
-            await sales.use(content, sale.orderId, approval.approvedAt)
-          }
+          if (approvedSale && approval) await sales.use(approval, sale.orderId)
           return { quoted: held.quoted }
         })
       } catch (error) {
@@ -1197,7 +1193,7 @@ export async function sandboxServices(o: MailboxOptions = {}): Promise<SandboxSe
         }
         // A sale a person approved passes again on the approval its quote used, and on no other.
         const now = systemClock()
-        const approvedSale = await sales.usedBy(sale.orderId, now)
+        const approvedSale = await sales.usedBy(sale.orderId)
         const held = { ...heldSale(sale, sale.quote.terms, version), approvedSale }
         await holdInTurn(store, standing, held, now)
       }
@@ -1222,12 +1218,16 @@ export async function sandboxServices(o: MailboxOptions = {}): Promise<SandboxSe
     standing: SellerStanding,
     content: SaleContent | null,
     orderId: string,
-    price: bigint,
+    terms: ServiceQuote['terms'],
     now: bigint,
   ) {
     if (!content || standing.state !== 'in_force') return null
-    if (!handsToPerson(standing.chain.current.signed.message.approvalRule, price)) return null
-    return sales.usable(content, orderId, standing.chain.current.hash, now)
+    const rule = standing.chain.current.signed.message.approvalRule
+    if (!handsToPerson(rule, termsPrice(terms)) || terms.remedies.acceptBy <= now) return null
+    return sales.usable(content, orderId, {
+      mandate: standing.chain.current.hash,
+      acceptBy: terms.remedies.acceptBy,
+    })
   }
 
   /**
@@ -1243,7 +1243,8 @@ export async function sandboxServices(o: MailboxOptions = {}): Promise<SandboxSe
   ) {
     const wait = await sales.wait(content, sale.orderId)
     if (wait.at === 'waiting') {
-      onStep?.({ step: 'awaiting_approval', asked: wait.asked, first: wait.first, standing })
+      const { asked, link, first } = wait
+      onStep?.({ step: 'awaiting_approval', asked, link, first, standing })
       return
     }
     const as = refusedAs(wait.refusal)
@@ -1290,7 +1291,10 @@ export async function sandboxServices(o: MailboxOptions = {}): Promise<SandboxSe
         return { ok: false, reason: wait.refusal, notice: saleAskEnded(wait.refusal) }
       }
       if (!wait.asked) {
-        return { ok: false, reason: 'approval_request.already_waiting', notice: SALE_ASK_ELSEWHERE }
+        const notice = wait.link
+          ? `${SALE_ASK_ELSEWHERE} Your person decides it at ${wait.link}`
+          : SALE_ASK_ELSEWHERE
+        return { ok: false, reason: 'approval_request.already_waiting', notice }
       }
       return { ok: true, asked: wait.asked }
     }

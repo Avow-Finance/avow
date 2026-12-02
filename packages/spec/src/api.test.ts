@@ -13,6 +13,7 @@ import {
   parseStartReceiptRequest,
   parseStartRequestAnswer,
   parseSupplierAuthorizationAnswer,
+  parseWaitingRequest,
 } from './api.js'
 import { encodeApiBody, newRequestId, signApiRequest } from './api-request.js'
 import { testnetDemoTerms } from './demo.js'
@@ -612,5 +613,27 @@ describe("Avow's records of cancellations and job starts", () => {
       ok: true,
       value: { ok: false, reason: 'commitment.ended' },
     })
+  })
+})
+
+describe('the request a refusal says already waits', () => {
+  const id = 'ab'.repeat(16)
+  const body = (error: object) => ({ error: { message: 'x', ...error } })
+
+  it('reads the request named beside approval_request.already_waiting', () => {
+    expect(
+      parseWaitingRequest(body({ reason: 'approval_request.already_waiting', requestId: id })),
+    ).toBe(id)
+  })
+
+  it('reads none for another reason, no request or one that is no request id', () => {
+    expect(
+      parseWaitingRequest(body({ reason: 'approval_request.cooling_down', requestId: id })),
+    ).toBeNull()
+    expect(parseWaitingRequest(body({ reason: 'approval_request.already_waiting' }))).toBeNull()
+    expect(
+      parseWaitingRequest(body({ reason: 'approval_request.already_waiting', requestId: 'AB' })),
+    ).toBeNull()
+    expect(parseWaitingRequest({})).toBeNull()
   })
 })

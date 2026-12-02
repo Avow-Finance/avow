@@ -254,12 +254,14 @@ export function stepLine(
     decline?: OrderDeclineRequest
     refusal?: ReasonCode | null
     asked?: AskedChange | null
+    link?: string | null
   },
 ): string {
   if (step.step === 'awaiting_approval') {
-    const where = step.asked
-      ? `Send your person this link to approve or decline it with their passkey: ${step.asked.link}`
-      : 'Another agent of your business already asked, so your person decides it there.'
+    const own = step.asked ? '' : 'Another agent of your business already asked. '
+    const where = step.link
+      ? `${own}Send your person this link to approve or decline it with their passkey: ${step.link}`
+      : `${own}Your person decides it on Avow.`
     return `${order.orderId}: waits for your administrator to approve this one sale, which your seller's mandate hands to a person. ${where} The order stays open and its buyer hears nothing new. It's quoted once the sale is approved, or the buyer's next order of the same sale within a day is, if this one lapses first. It's declined if the sale is declined or lapses.`
   }
   if (!step.decline) return `${order.orderId}: ${step.step}`
