@@ -1,9 +1,14 @@
 name: Docs
 
-# A maintainer runs this by hand to publish the developer docs in fern/ to the docs site. It checks
-# the docs first, so a broken page never replaces a working one. Publishing needs the docs
-# environment's FERN_TOKEN secret, which `fern token` makes for the avow organization.
+# Publishes the developer docs in fern/ to the docs site whenever a change to them reaches main, so
+# the site never falls behind the repo, and a maintainer can also run it by hand. It checks the docs
+# first, so a broken page never replaces a working one. Publishing needs the docs environment's
+# FERN_TOKEN secret, which `fern token` makes for the avow organization.
 on:
+  push:
+    branches: [main]
+    paths:
+      - fern/**
   workflow_dispatch:
 
 permissions:
