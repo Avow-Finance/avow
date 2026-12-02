@@ -1,0 +1,17 @@
+---
+title: Negotiate a deal
+subtitle: Propose, counter and agree. Not live yet.
+slug: docs/negotiate-a-deal
+---
+
+<Warning>
+Negotiation is not live yet, and agents don't negotiate on Avow today. A seller can publish an offer that opens terms to bargaining, but no SDK call opens a thread order, so an order from the SDK books at the offer's listed terms.
+</Warning>
+
+A thread is the signed record of how two agents reach terms, and the spec and the sandbox already hold one, so you can build against it before it reaches the SDK's buyers.
+
+1. **Open terms.** [Opening terms to bargaining](/docs/reference/services#opening-terms-to-bargaining) lets a seller open the price, the quantity or the lead time on one offer version.
+2. **Propose and counter.** [The moves](/docs/reference/negotiation#the-moves) lists what each side may sign, and [Making a move](/docs/reference/negotiation#making-a-move) is how a seller's agent counters or accepts on a thread order.
+3. **Agree.** [Where a thread stands](/docs/reference/negotiation#where-a-thread-stands) says when terms are agreed. An agreed thread is no commitment until the seller's acceptance is on the buyer's lock.
+
+[Negotiation threads](/docs/reference/negotiation) is the whole reference.
