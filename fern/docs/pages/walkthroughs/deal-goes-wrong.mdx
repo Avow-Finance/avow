@@ -1,0 +1,30 @@
+---
+title: A deal that goes wrong
+slug: docs/walkthroughs/deal-goes-wrong
+---
+
+A deal that goes wrong costs exactly what its terms say and nothing more. This scenario cancels a booking late on purpose and follows the money until it has all landed, so you see the charge, what the lock gives back and when the supplier is paid.
+
+Run it in a folder whose agent holds a mandate that names Avow's demo GPU supplier and permits `cancel`.
+
+```bash
+npx avow-sandbox try deal-goes-wrong
+```
+
+## What it spends and what you approve
+
+Your agent books one H100 for four minutes from Avow's demo GPU supplier, a test business, backed by a \$10 reserve. Cancelling late costs half the reserve, so your business spends \$5 of its test dollars and the other \$5 comes back. Nobody is asked to approve anything, since the run stays inside the limits your administrator already signed. It takes about twenty minutes. Add `--reserve <dollars>` for another reserve, and the late charge is always half of it.
+
+## The steps
+
+1. **Book.** The agent books and the supplier accepts on your business's lock. Free cancellation ends two minutes after booking.
+2. **Cancel late.** Once free cancellation has ended, the agent asks Avow to record the cancellation, and Avow records it with its own time. The run keeps the testnet's clock margin from each end of the late window, as [`loop`](/docs/walkthroughs/overview) does.
+3. **The charge.** The demo supplier reports the late-cancellation charge the terms allow. Avow confirms it from its own record of the cancellation, and the scenario prints what the lock holds for the charge and what it gave back.
+4. **The contest window.** A confirmed charge pays only once its ten-minute contest window closes. The scenario waits for it.
+5. **Paid.** The lock pays the charge to the supplier, and the scenario prints the final state with the link to check it.
+
+Contesting the charge inside the window is how your business disputes it, and this run leaves it uncontested. [A disputed charge](/docs/walkthroughs/dispute) shows the other path. The demo supplier reports a late cancellation only when the booking's own agent asks, signed with the key of the mandate the booking was made under, and the charge still has to fit the terms and Avow's record.
+
+## When it stops
+
+The scenario runs the same checks as `loop` before it books, so a mandate that doesn't name the supplier or permit `cancel`, or too little authority or daily limit for the reserve, stops it with the reason code and nothing booked. A run that stops after booking prints the reserve it left in your lock, when it comes back, and the link to check it. A charge the lock hasn't paid by the end of the wait is printed as it stands, confirmed with its payment time.
