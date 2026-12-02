@@ -1,36 +1,112 @@
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
+import { HELP_ALL } from './help.js'
 import { MCP_TOOLS } from './mcp.js'
+import { MCP_CLIENTS } from './mcp-clients.js'
 
-const SKILL = readFileSync(
-  join(import.meta.dirname, '../../../../skills/avow-commitments/SKILL.md'),
-  'utf8',
-)
+const ROOT = join(import.meta.dirname, '../../../..')
+const read = (path: string) => readFileSync(join(ROOT, path), 'utf8')
+
+const SKILL = read('skills/avow-commitments/SKILL.md')
+const AGENT_PAGE = read('fern/docs/pages/agent-setup.mdx')
+const TOOLS = MCP_TOOLS.map((t) => t.name) as readonly string[]
+
+/** Words in backticks that look like an MCP tool's name. */
+const toolLikeNames = (text: string) => new Set([...text.matchAll(/`([a-z_]+)`/g)].map((m) => m[1]))
+
+/** Each command line the text runs through npx, as the words after `npx`. */
+const npxLines = (text: string) =>
+  [...text.matchAll(/`npx ([^`]+)`/g)].map((m) => (m[1] as string).split(/\s+/))
+
+// TODO(AN.2): once the `set_up_avow` tool and `avow-sandbox set-up` merge, switch this sentence on
+// the agent page to name them, and this constant with it. It's the one place the page says how
+// an agent starts setup, so the switch lands here and nowhere else in the page.
+const START_SETUP =
+  "Start setup by calling the `connect` tool, or by running `npx avow-sandbox connect --name \"<your name>\"` in the agent's folder when Avow's tools haven't reached you yet."
 
 describe('the agent skill', () => {
   it('names every tool the MCP server has, and none it lacks', () => {
-    const named = new Set([...SKILL.matchAll(/`([a-z_]+)`/g)].map((m) => m[1]))
-    const tools = MCP_TOOLS.map((t) => t.name)
-    for (const tool of tools) expect(named, `the skill should mention ${tool}`).toContain(tool)
+    const named = toolLikeNames(SKILL)
+    for (const tool of TOOLS) expect(named, `the skill should mention ${tool}`).toContain(tool)
     // Words in backticks that look like tools have to be tools, or one of the few other names.
     const others = new Set(['payee'])
     for (const name of named) {
-      if (name && !others.has(name)) expect(tools as readonly string[]).toContain(name)
+      if (name && !others.has(name)) expect(TOOLS).toContain(name)
     }
   })
 
   it('opens with the name and a description an agent can match on', () => {
     expect(SKILL).toMatch(/^---\nname: avow-commitments\ndescription: Use when .+\n---\n/)
+    const description = /^description: (.+)$/m.exec(SKILL)?.[1] ?? ''
+    // Agent Skills cap a description at 1024 characters, and a harness picks the skill by it.
+    expect(description.length).toBeLessThanOrEqual(1024)
+    for (const ask of ['set up Avow', 'buy or reserve compute', 'make a commitment']) {
+      expect(description).toContain(ask)
+    }
+  })
+
+  it('sends an agent without the tools to the agent page', () => {
+    expect(SKILL).toContain('https://avow.docs.buildwithfern.com/docs/get-started/agent-setup.md')
   })
 })
 
 describe('the tools reference', () => {
   it('lists every tool the MCP server has', () => {
-    const page = readFileSync(
-      join(import.meta.dirname, '../../../../fern/docs/pages/tools.mdx'),
-      'utf8',
-    )
+    const page = read('fern/docs/pages/tools.mdx')
     for (const tool of MCP_TOOLS) expect(page).toContain(`| \`${tool.name}\` |`)
+  })
+})
+
+describe('the page for coding agents', () => {
+  it('is listed on the docs site, at the address the README and the starter point to', () => {
+    expect(read('fern/docs.yml')).toContain('path: ./docs/pages/agent-setup.mdx')
+    expect(AGENT_PAGE).toMatch(/^slug: docs\/get-started\/agent-setup$/m)
+    for (const file of ['README.md', 'examples/starter/template/AGENTS.md']) {
+      expect(read(file), file).toContain('docs/get-started/agent-setup')
+    }
+  })
+
+  it('gives the mcp add line for every client the command sets up, and none it lacks', () => {
+    const added = npxLines(AGENT_PAGE)
+      .filter((words) => words[1] === 'mcp' && words[2] === 'add')
+      .map((words) => words.slice(3).join(' '))
+    expect(new Set(added)).toEqual(new Set([...MCP_CLIENTS, 'config']))
+    // One row of the install table for each, so the agent finds its client's line in one place.
+    for (const client of [...MCP_CLIENTS, 'config']) {
+      expect(AGENT_PAGE).toMatch(
+        new RegExp(`^\\| [^|]+ \\| \`npx avow-sandbox mcp add ${client}\` \\| [^|]+ \\|$`, 'm'),
+      )
+    }
+  })
+
+  it('runs only the avow-sandbox command, with commands it has, and installs the SDK by name', () => {
+    const lines = npxLines(AGENT_PAGE)
+    expect(lines.length).toBeGreaterThan(0)
+    for (const words of lines) {
+      expect(words[0]).toBe('avow-sandbox')
+      // A bare `npx avow-sandbox` names the package, and anything after it is a command it has.
+      if (words[1] !== undefined) {
+        expect(HELP_ALL, words.join(' ')).toMatch(new RegExp(`^  ${words[1]}\\s`, 'm'))
+      }
+    }
+    const sdk = JSON.parse(read('packages/sdk/package.json')).name as string
+    expect(AGENT_PAGE).toContain(`\`npm install ${sdk}\``)
+  })
+
+  it('names only tools the MCP server has', () => {
+    for (const name of toolLikeNames(AGENT_PAGE)) {
+      expect(TOOLS, `the page names ${name}, which the MCP server lacks`).toContain(name)
+    }
+  })
+
+  it('says once how to start setup', () => {
+    expect(AGENT_PAGE.split(START_SETUP)).toHaveLength(2)
+  })
+
+  it('asks before installing, and never lets the agent approve or hand over its key', () => {
+    expect(AGENT_PAGE).toContain("Get your person's yes before each of these")
+    expect(AGENT_PAGE).toContain('Approve your own request.')
+    expect(AGENT_PAGE).toContain('Print, return, copy or send your key')
   })
 })

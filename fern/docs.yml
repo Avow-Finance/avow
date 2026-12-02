@@ -6,6 +6,8 @@ navigation:
     path: ./docs/pages/welcome.mdx
   - section: Get started
     contents:
+      - page: For coding agents
+        path: ./docs/pages/agent-setup.mdx
       - page: Introduction
         path: ./docs/pages/introduction.mdx
       - page: Avow explained simply

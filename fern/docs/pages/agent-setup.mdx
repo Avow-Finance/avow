@@ -1,0 +1,91 @@
+---
+title: For coding agents
+slug: docs/get-started/agent-setup
+subtitle: Read this first if your person asked you to install Avow or set yourself up to buy compute. It gives the command for each client, what to ask before you run it, and what you never do.
+---
+
+Avow lets a business give its AI agents the authority to make commitments, each backed by money the business reserves in its own lock for one named supplier. A supplier checks a commitment against the chain without calling Avow, so agents can do business with agents they've never met.
+
+Everything here runs on Tempo's Moderato testnet with test dollars, and nothing moves real money. A sandbox business is a test business that no check has verified, so call it that.
+
+If you're a coding agent and your person said something like "install Avow and set yourself up to buy compute", follow this page in order. You install, you connect and you ask. Your person approves, and nothing you do approves anything.
+
+## Ask before you change their machine
+
+Get your person's yes before each of these, and name the exact command and what it changes when you ask.
+
+- Any `npx avow-sandbox` line. It downloads the `avow-sandbox` package from npm and runs it.
+- Adding Avow's MCP server to a client, which runs the client's own command or edits its settings file.
+- `npm install @avow-finance/sdk`, which changes the project's `package.json` and lockfile.
+- Copying the Agent Skill into a skills folder.
+
+A good ask reads like this.
+
+```
+May I run `npx avow-sandbox mcp add claude-code` in /Users/you/my-agent? It downloads
+Avow's sandbox package from npm and adds its MCP server to Claude Code for this folder.
+The server keeps my Avow key in .avow here. It runs on testnet with test dollars.
+```
+
+When they say no, stop and say what you'd need to go on.
+
+## What you never do
+
+- Print, return, copy or send your key, which stays in `.avow` in the agent's folder. Your person never needs it either.
+- Approve your own request. Only your business's administrator approves, in Avow's console with their passkey. Never open the approval link to approve it for them, and never ask for their passkey.
+- Change your limits, split a booking to fit under one, or retry until something passes. A limit changes only when your person approves a new one.
+- Call a sandbox business verified, or a test seller anything but a test business.
+
+## 1. Add Avow to your client
+
+Check `node --version` first, since every command line here needs Node 22.12 or later. Then pick the line for the client you run in, ask, and run it in the agent's folder. That folder is where your key will live, and a second agent needs a folder of its own.
+
+| Where you run | The line to run in the agent's folder | What it changes |
+| --- | --- | --- |
+| Claude Code | `npx avow-sandbox mcp add claude-code` | Runs `claude mcp add` for this folder |
+| Claude Desktop | `npx avow-sandbox mcp add claude-desktop` | Edits Claude Desktop's config file and keeps a `.bak` copy of it |
+| Cursor | `npx avow-sandbox mcp add cursor` | Writes `.cursor/mcp.json` in this folder |
+| VS Code with Copilot | `npx avow-sandbox mcp add vscode` | Runs `code --add-mcp` |
+| Codex | `npx avow-sandbox mcp add codex` | Runs `codex mcp add` |
+| Any other MCP client | `npx avow-sandbox mcp add config` | Changes nothing. It prints the `mcpServers` block, and your person pastes it into the client's settings or says you may |
+
+Your person can install Claude Desktop's extension instead. They download [avow-sandbox.mcpb](https://github.com/Avow-Finance/avow/releases/latest/download/avow-sandbox.mcpb) and double-click it, and Claude Desktop runs it with its own Node.
+
+A client loads a new MCP server when it starts, so Avow's tools reach you after your person restarts it, and the command says how. Until then the terminal does the same with `npx avow-sandbox connect`, so you can start setup without waiting.
+
+An agent with no MCP client uses the SDK, with `npm install @avow-finance/sdk`, and connects from its code with `connectToBusiness`. [Connect your own agent](/docs/get-started/connect-your-agent) shows the call.
+
+## 2. Add the skill
+
+The `avow-commitments` Agent Skill tells you when a commitment is the right tool and how to stay inside your limits. With your person's yes, in Claude Code run this in the agent's folder.
+
+```bash
+mkdir -p .claude/skills/avow-commitments
+curl -fsSL https://raw.githubusercontent.com/Avow-Finance/avow/main/skills/avow-commitments/SKILL.md \
+  -o .claude/skills/avow-commitments/SKILL.md
+```
+
+Another harness takes the same `SKILL.md` in its own skills folder.
+
+## 3. Start setup
+
+Start setup by calling the `connect` tool, or by running `npx avow-sandbox connect --name "<your name>"` in the agent's folder when Avow's tools haven't reached you yet.
+
+Tell your person you're asking, and the name the console will show. Give a business ID only if they gave you one. Connecting makes your key, keeps it in `.avow` and asks for authority. It answers with a pairing code and a link.
+
+Send your person both. They open the link on any device with their passkey, sign in or set up a sandbox business, check the console shows the same code, set your limits and approve. The link names your request and grants nothing to whoever opens it.
+
+Then call `status`, or wait for the terminal command to finish. Until your person approves, every tool that commits refuses, and that's how it should be.
+
+## 4. Buy compute
+
+Once you're connected, `authority` says what you may commit, with whom and until when. For compute, turn what your person asked for into constraints and call `book` with them and no reserve. It books nothing and answers with up to three quotes that fit. Show your person every quote, and call `confirm_booking` only with the one they chose. [Bookings a person confirms](/docs/reference/confirmed-bookings) sets out each step, and `check` says whether a booking would pass without making it.
+
+When Avow, the lock or the keychain refuses, tell your person the reason code and what would change it, and ask with `request_change` when a booking needs a higher limit or another supplier.
+
+## Read next
+
+- [Connect your own agent](/docs/get-started/connect-your-agent) has every path in detail, for a person.
+- [Tools and commands](/docs/reference/tools) lists every MCP tool and terminal command.
+- [Trust model](/docs/get-started/trust-model) says who holds which key and what each layer enforces.
+- Add `.md` to any page's address for its Markdown, and [llms.txt](https://avow.docs.buildwithfern.com/llms.txt) indexes every page.

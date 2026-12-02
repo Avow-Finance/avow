@@ -20,6 +20,8 @@ With Avow's MCP server added (`npm run mcp:claude-code`), use its tools.
 - `authority` says what the agent can commit right now. Check it before you book.
 - `book` makes a commitment within those limits, and `commitments` lists the ones it made.
 
+To set Avow up for an agent in another project or client, follow [For coding agents](https://avow.docs.buildwithfern.com/docs/get-started/agent-setup.md). Ask your person before you run an install or change an MCP client's settings, and send them the link to approve, since nothing you do approves anything.
+
 An approval gives the agent ongoing authority until its end date, within the suppliers and limits your person signed. It approves no single booking, and you can't widen it. Ask your person when a booking needs more.
 
 ## Commitments that rely on other commitments
