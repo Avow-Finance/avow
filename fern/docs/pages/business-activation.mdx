@@ -1,0 +1,68 @@
+---
+title: Business activation
+slug: docs/reference/business-activation
+---
+
+A developer tells their agent to set up Avow, and the agent does the setting up. It makes its own key, drafts the business, proposes the authority its task needs and sends its person one link. The person creates the business's passkey, reviews one card, changes what they want and approves. Agents operate and people govern, so nothing is granted until the person's new passkey signs, and the limits that land are the ones the person approved.
+
+A setup is an approval request of the kind `setup`, so it has the same record, the same states and the same reason list as every other request. It names no business while it waits, since none exists yet, and it names the business it made once it's active.
+
+## What an agent proposes
+
+| Part | What it holds |
+| --- | --- |
+| `business` | The legal name, plain text of at most 120 characters, and the country as two capital letters |
+| `label` | The name the person sees for the agent, held to the same rule as `connect` |
+| `chainId` | The network the setup is for. Avow takes a setup only for its own chain |
+| `buyer` | A buyer's mandate: the suppliers, the most per commitment, the most reserved at once, an optional limit over a rolling period and the end date, or null |
+| `seller` | A seller's mandate's terms, with the signing key the agent made, or null |
+| `reasons` | One line in the agent's own words for each limit it proposes, kept apart from the limits |
+
+The agent picks a buyer's mandate, a seller's or both from what its task needs, and the person approves each on its own terms. They may approve the buyer's and leave the seller's out. Every reason is one line of plain text, and a card shows each in quotes beside its limit, so a reason never reads as a limit or as the card's own words. Amounts are in the reserve token's base units, so $40 is `40000000`.
+
+`setupTermsProblem` in `@avow-finance/spec` is the one check of what a setup may propose or approve. A buyer's mandate allows something above zero for one commitment, no more for one than at once, ends after now, and holds any period limit to one that can stand. A seller's mandate binds a signing key other than the agent's own. Each is then held to the deployment's ceilings, which `SetupCeilings` carries and `NO_SETUP_CEILINGS` leaves empty until the ceilings are set.
+
+Avow takes a setup only with a buyer's mandate for now, and refuses one without as `setup.buyer_required`. It takes a seller's mandate in a setup only where it takes seller's mandates, as testnet does.
+
+## Starting a setup
+
+| From | Start or resume | Read | Cancel |
+| --- | --- | --- | --- |
+| The SDK | `setUpAvow({ proposal })`, or `setUpAvow({})` to resume | `readSetupStanding()` | `cancelSetup()` |
+| The MCP server | `set_up_avow`, with no arguments to resume | `setup_status` | `cancel_setup` |
+| The command line | `avow-sandbox set-up --proposal <file>`, or `set-up` to resume | `set-up status` | `set-up cancel` |
+
+Each makes the agent's key and keeps it in `.avow`, with a selling agent's signing key beside it, before anything is sent, and nothing prints, returns or sends either key. The agent signs its ask with its own key under the factory, at `POST /v1/sandbox/setup-requests`, which proves it holds that key. A seller's proposal also carries the signing key's signature over a `SetupSigningKey` naming both keys, which proves the agent holds the key the seller's mandate would bind.
+
+Avow answers with the request, and the SDK gives the link and the pairing code the same way `connect` does. The link is `#setup-<request id>` on the console, made by `setupLink`. It names the request and grants nothing to whoever opens it, and the request lapses after 30 minutes. The MCP server answers at once and keeps waiting in the background, and the command waits in the terminal.
+
+Asking the same again while the setup waits answers the same request. A different ask while one waits is refused with `approval_request.already_waiting`, naming the waiting one, so the agent cancels it first and the person never approves a proposal the agent has since changed. A key asks at most ten setups a day, a key that holds authority anywhere is refused with `sandbox.taken`, and so is a selling key another business holds.
+
+## Approving
+
+The person opens the link on any device. The page reads the setup at `GET /v1/sandbox/console/setup-requests/{requestId}` with no sign-in, since the person has no passkey yet, and shows the pairing code worked out from the agent's key. The person creates the passkey, Avow's one-off key creates the business's lock as it always has, and the person reviews the card and approves.
+
+The approval is one `SetupApproval`, signed under the new lock. It names the request and the agent's key, the account, the business's name and country, the hash of the proposal the card showed, the basis it was asked against, the hash of the limits the person approved, the hash of each mandate that carries them out, Avow's one-time challenge and the console session the same touch starts. So what's shown is what's signed, the person's changes included, and neither the page nor Avow can change any of it afterwards.
+
+Its proof is a `RootProof`, which one shared check reads, `rootProofCheck` in `@avow-finance/spec`. It's either the root key's signature over the approval's digest, or the one Tempo transaction the root key signed that puts the agent's key on the account with the mandate's hash as its witness, approves the suppliers on the lock, and carries the approval's digest in a zero `transferWithMemo` from the account to itself on the transaction's fee token. A transaction proof has to be for this chain, name its fee token, have no fee payer and carry exactly one digest call. Only the root key's own word counts, so a signature or a transaction inside a keychain envelope, which is how an agent's access key signs for the account, is refused. A new person's setup is then two touches of the passkey, one to create it and one to approve, plus one more to sign a seller's mandate when the agent sells, since every reader of a seller's mandate checks the account signed it.
+
+The page sends the approval to `POST /v1/sandbox/console/setup-requests/{requestId}/approval`, signed by the session key the approval starts. Avow checks the approval approves this request as it stands, the proof, the lock, that the account has no business and no other setup on its way, that the agent's key holds no authority, and that each mandate carries exactly the limits approved. A change after the card was shown, even to one reason, no longer matches and is refused with `setup.approval_mismatch`, and the person reviews again. A setup never reaches a business that exists already, and one for such an account is refused with `setup.business_exists`.
+
+## Carrying it out
+
+Once the approval passes, Avow takes the challenge, keeps what the page sent and marks the setup `executing`, in one transaction. Then every step lands together or none does: the business registers and gets its test dollars, the agent's approved ask is recorded for it to enroll with, a selling agent's signing key is registered as the business's supplier key and its seller's mandate recorded, and the setup becomes `active`, naming the business. A half-finished setup grants nothing and leaves no business and no agent.
+
+Carrying it out is resumable and idempotent. Until the chain shows the agent's key with the mandate's hash, the setup stays executing, and so it does while a sandbox limit refuses for now. Whoever reads it next carries it on, the page sending the same approval again or the agent reading its setup, and the same approval sent again after it's active is answered alike. A setup whose key hasn't landed an hour after its approval fails with the chain's reason, and any other refusal fails it with its own. Once the setup is active the agent picks up its approval and enrolls as any connected agent does, from then on acting within the limits the person approved.
+
+## States
+
+| State | What it means |
+| --- | --- |
+| `waiting` | The link is live and nobody has approved it |
+| `executing` | The person approved it and Avow is carrying it out. The agent holds nothing yet |
+| `active` | Every step landed. The request names the business |
+| `expired` | Nobody approved it within 30 minutes |
+| `cancelled` | The agent took it back while it waited |
+| `failed` | It was approved and couldn't be carried out, with the reason. Nothing was set up |
+
+No business exists to decline a setup, so a person who won't approve leaves it to lapse.

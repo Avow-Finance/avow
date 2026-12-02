@@ -20,6 +20,12 @@ import type {
   sellerMandateTypedData,
 } from './seller-mandate.js'
 import type {
+  SETUP_APPROVAL_TYPES,
+  SetupApproval,
+  setupApprovalTypedData,
+} from './setup-approval.js'
+import type { SETUP_SIGNING_KEY_TYPES, setupSigningKeyTypedData } from './setup-request.js'
+import type {
   SLICE_REVOCATION_TYPES,
   SLICE_TYPES,
   Slice,
@@ -1127,6 +1133,8 @@ export type AvowTypedData =
   | ReturnType<typeof sellerKeyRevocationTypedData>
   | ReturnType<typeof sliceTypedData>
   | ReturnType<typeof sliceRevocationTypedData>
+  | ReturnType<typeof setupApprovalTypedData>
+  | ReturnType<typeof setupSigningKeyTypedData>
 
 export type MessageType = AvowTypedData['primaryType']
 
@@ -1160,6 +1168,14 @@ type SameFields<Keys extends PropertyKey, Names extends PropertyKey> = [
  * and the amount of an `above` rule as `approvalAbove`.
  */
 interface InterfacesMatchTables {
+  SetupApproval: SameFields<
+    keyof SetupApproval,
+    FieldNames<typeof SETUP_APPROVAL_TYPES.SetupApproval>
+  >
+  SetupSigningKey: SameFields<
+    keyof ReturnType<typeof setupSigningKeyTypedData>['message'],
+    FieldNames<typeof SETUP_SIGNING_KEY_TYPES.SetupSigningKey>
+  >
   ApprovalDecision: SameFields<
     keyof ReturnType<typeof approvalDecisionTypedData>['message'],
     FieldNames<typeof APPROVAL_DECISION_TYPES.ApprovalDecision>
@@ -1243,6 +1259,8 @@ interface InterfacesMatchTables {
   >
 }
 const _interfacesMatchTables: InterfacesMatchTables = {
+  SetupApproval: true,
+  SetupSigningKey: true,
   ApprovalDecision: true,
   Mandate: true,
   PricedMandate: true,
@@ -1322,6 +1340,10 @@ export function digestOf(td: AvowTypedData): Hex {
     case 'Slice':
       return hashTypedData(td)
     case 'SliceRevocation':
+      return hashTypedData(td)
+    case 'SetupApproval':
+      return hashTypedData(td)
+    case 'SetupSigningKey':
       return hashTypedData(td)
   }
 }

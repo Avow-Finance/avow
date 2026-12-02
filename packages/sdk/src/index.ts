@@ -160,6 +160,19 @@ export {
   type SandboxPrompts,
 } from './sandbox/setup.js'
 export {
+  cancelSetup,
+  readSetupStanding,
+  type SetUpOptions,
+  type SetupCallOptions,
+  type SetupEvent,
+  type SetupProposal,
+  type SetupStanding,
+  savedSetup,
+  setUpAvow,
+  setupEndedSentence,
+  setupLink,
+} from './sandbox/setup-request.js'
+export {
   memoryStore,
   type SandboxStore,
   type SandboxStoreItem,

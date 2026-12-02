@@ -35,7 +35,7 @@ import {
   saveAgentItem,
   write,
 } from './store.js'
-import { completeSupplierRegistration } from './supplier-key.js'
+import { adoptSupplierRegistration, completeSupplierRegistration } from './supplier-key.js'
 
 /** Where a business's administrator approves an agent on the testnet. */
 export const SANDBOX_CONSOLE_URL = 'https://testnet.avow.finance'
@@ -159,8 +159,8 @@ export const pause = (ms: number, signal?: AbortSignal) =>
     )
   })
 
-/** The agent's key as the signer of its open request, which names no account yet. */
-function openRequestKey(keyHex: Hex): RequestKey {
+/** The agent's key as the signer of a request that names no account yet, under the factory. */
+export function openRequestKey(keyHex: Hex): RequestKey {
   const key = privateKeyToAccount(keyHex)
   return { address: key.address, signDigest: (hash) => key.sign({ hash }) }
 }
@@ -273,6 +273,44 @@ export async function connectToBusiness(o: ConnectOptions): Promise<AgentItem> {
     await remember(businessId)
     o.onEvent?.({ type: 'bound', businessId })
   }
+  return pickUpAuthority({
+    store,
+    deployment,
+    keyHex,
+    signingHex,
+    businessId,
+    label,
+    supplier: 'agent_completes',
+    send,
+    onEvent: o.onEvent,
+    pollEvery: o.pollEvery,
+    signal: o.signal,
+  })
+}
+
+/**
+ * Picks up the authority a business approved for this agent's key: asks the business with the
+ * same key until Avow holds its approval, enrolls with it and keeps the agent item. An agent that
+ * sells then has its signing key registered as the business's supplier key. After `connect`, the
+ * account signed that registration and the agent completes it with its signing key. After a setup,
+ * Avow registered the key itself, on the account's approval and the key's own proof, and the agent
+ * reads the registration back and keeps it.
+ */
+export async function pickUpAuthority(o: {
+  store: SandboxStore
+  deployment: Awaited<ReturnType<typeof loadSandboxDeployment>>
+  keyHex: Hex
+  signingHex: Hex | undefined
+  businessId: string
+  label: string
+  supplier: 'agent_completes' | 'avow_registered'
+  send: typeof fetch
+  onEvent: ConnectOptions['onEvent']
+  pollEvery: number | undefined
+  signal: AbortSignal | undefined
+}): Promise<AgentItem> {
+  const { store, deployment, keyHex, signingHex, businessId, label, send } = o
+  const signing = signingHex ? privateKeyToAccount(signingHex) : null
 
   // The business's account from its id. Anyone can create an account's lock at any factory, so
   // the account may have one at more than one trusted factory, and Avow, which holds the business
@@ -377,8 +415,19 @@ export async function connectToBusiness(o: ConnectOptions): Promise<AgentItem> {
   }
   await saveAgentItem(store, item)
 
-  // An agent that sells completes its signing key's registration, which the account signed.
-  if (signingHex) {
+  // An agent that sells completes its signing key's registration, which the account signed, or
+  // after a setup keeps the registration Avow made.
+  if (signingHex && o.supplier === 'avow_registered') {
+    const supplier = await adoptSupplierRegistration({
+      store,
+      deployment,
+      business,
+      client,
+      signingKey: signingHex,
+      fetch: send,
+    })
+    o.onEvent?.({ type: 'supplier', signingKey: supplier.profile.signingKey })
+  } else if (signingHex) {
     if (!status.supplierRegistration) {
       throw new Error(
         'The administrator approved this agent to buy only. Connect again without selling, or ask them to approve selling.',

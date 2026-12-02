@@ -450,6 +450,7 @@ const ENDED: Record<Exclude<ApprovalRequest['status']['state'], 'waiting' | 'act
   expired: 'It lapsed before anyone decided it, so this agent sells nothing.',
   stale: "The agent's seller's mandate changed since it asked, so it can never apply.",
   failed: "The seller's mandate didn't land, so this agent sells nothing.",
+  cancelled: 'It was taken back before anyone decided it, so this agent sells nothing.',
 }
 
 /**

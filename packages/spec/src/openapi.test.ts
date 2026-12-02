@@ -45,6 +45,7 @@ describe("the API reference's OpenAPI document", () => {
       SANDBOX_PATHS.topUps,
       SANDBOX_PATHS.agentRequests,
       SANDBOX_PATHS.openAgentRequests,
+      SANDBOX_PATHS.setupRequests,
       SANDBOX_PATHS.mailboxOrders,
       SANDBOX_PATHS.mailboxInbox,
     ]) {

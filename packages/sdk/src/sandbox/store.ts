@@ -23,6 +23,8 @@ import { type Address, type Hex, isAddress } from 'viem'
  * that wait on each and the order an approval was used for, so no approval is used twice.
  * `purchases` holds each service a buying agent is buying, by its first order, with the orders it
  * sent again while the supplier hadn't answered, so the hour runs from the first order.
+ * `setup` holds the keys of an agent that started a setup and the request Avow took, so resuming it
+ * after a restart keeps the same keys and pairing code.
  */
 export type SandboxStoreItem =
   | 'business'
@@ -38,6 +40,7 @@ export type SandboxStoreItem =
   | 'sale-asks'
   | 'purchases'
   | 'worker'
+  | 'setup'
 
 /**
  * Where a sandbox keeps its items, as text. In Node it's the `.avow` folder of the working

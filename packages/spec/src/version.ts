@@ -33,6 +33,8 @@ export const MESSAGE_VERSIONS = {
   ApiRequest: '1',
   Timestamp: '1',
   ApprovalDecision: '1',
+  SetupApproval: '1',
+  SetupSigningKey: '1',
 } as const
 
 /**
@@ -108,6 +110,8 @@ export const SUPPORTED_MESSAGE_VERSIONS: { readonly [T in VersionedType]: readon
   ApiRequest: [MESSAGE_VERSIONS.ApiRequest],
   Timestamp: [MESSAGE_VERSIONS.Timestamp],
   ApprovalDecision: [MESSAGE_VERSIONS.ApprovalDecision, APPROVAL_DECISION_BOOKING_VERSION],
+  SetupApproval: [MESSAGE_VERSIONS.SetupApproval],
+  SetupSigningKey: [MESSAGE_VERSIONS.SetupSigningKey],
 }
 
 /**

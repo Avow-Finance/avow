@@ -165,6 +165,29 @@ export const SANDBOX_PATHS = {
    * hear whether an approval bound it to one.
    */
   openAgentRequests: '/v1/sandbox/agent-requests/open',
+  /**
+   * Where an agent starts a setup, signed by its own key under the factory, with a `SetupAsk`.
+   * Avow answers with the `ApprovalRequest`, of the kind `setup`. Asking the same again while it
+   * waits answers the same request. A different ask while one waits is refused as
+   * `approval_request.already_waiting`, naming the waiting one, which the agent cancels first, so a
+   * person never approves a proposal the agent has since changed. A key that already holds
+   * authority, or a selling key the business can't take, is refused, and an agent asks at most
+   * `APPROVAL_ASKS_PER_DAY` setups in `APPROVAL_ASK_WINDOW`.
+   */
+  setupRequests: '/v1/sandbox/setup-requests',
+  /**
+   * Where the same key reads its setup, signed the same way with an empty object, as an
+   * `ApprovalRequest`. Reading a setup whose approval waits on its transaction carries it on, so
+   * an agent that keeps reading finishes a setup the page left part way. Another key's setup is
+   * answered as unknown.
+   */
+  setupRequest: (id: string) => `/v1/sandbox/setup-requests/${approvalRequestId(id)}`,
+  /**
+   * Where the same key cancels its setup while it waits, signed the same way with an empty object.
+   * Avow answers with the request, cancelled. A setup already approved can't be cancelled, and
+   * cancelling one already cancelled answers it again.
+   */
+  setupCancel: (id: string) => `/v1/sandbox/setup-requests/${approvalRequestId(id)}/cancel`,
   /** Where the business's console sends the administrator's approval of one agent's request. */
   agentApproval: (agentKey: Address) =>
     `/v1/sandbox/agent-requests/${agentKey.toLowerCase()}/approval`,

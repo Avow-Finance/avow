@@ -16,6 +16,7 @@ When an agent needs authority it doesn't hold, it asks, and a person decides. Av
 | `seller_mandate` | Signs a seller's mandate for the signing key asked for, with exactly the limits asked for. Taken where a deployment has seller's mandates on | `new_seller`, `seller_limits` |
 | `sale` | Lets a selling agent make one sale its mandate hands to a person, once within a day, and widens no limit. Taken where a deployment has seller's mandates on | `sale_needs_person` |
 | `booking` | Approves one booking its buying agent's mandate hands to a person, for that reserve once, and widens no limit | `booking_needs_person` |
+| `setup` | Creates a new business and gives its agent the mandate its person approved, as [Business activation](/docs/reference/business-activation) describes. Approved with a `SetupApproval`, never a decision | `new_business` |
 
 An agent asks for agent authority through `connect`, as it always has. Avow takes `seller_mandate` and `sale` only where a deployment has seller's mandates on, as testnet does, and refuses them anywhere else with `approval_request.kind_unavailable`. Only `booking` approves a single reserve, and it lifts no limit to do so.
 
@@ -139,6 +140,7 @@ Avow checks the signature first, then checks the basis again under a lock on the
 | `declined` | The root key declined it |
 | `expired` | It lapsed before anyone decided it, or it was approved and its time ran out, in which case it carries `approvedAt`. A change has an hour from approval to start, one sale has a day to be made, and one booking has at most an hour to be funded |
 | `stale` | What it would change changed first, so it never applies |
+| `cancelled` | The agent took it back while it waited. Only a setup is ever cancelled |
 
 An agent treats what it asked for as usable only once its request is `active`. A request for one sale or one booking is the exception, as each one's section says. Applying a change is idempotent, so a retry never applies it twice.
 

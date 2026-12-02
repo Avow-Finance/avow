@@ -47,6 +47,8 @@ import {
 } from './eip712.js'
 import { type SellerKeyRevocation, sellerKeyRevocationTypedData } from './seller-key-revocation.js'
 import { sellerMandateTypedData } from './seller-mandate.js'
+import { type SetupApproval, setupApprovalTypedData } from './setup-approval.js'
+import { setupSigningKeyTypedData } from './setup-request.js'
 import {
   type Slice,
   type SliceRevocation,
@@ -290,7 +292,26 @@ const decided: ApprovalRequest = {
   status: { state: 'waiting' },
 }
 
+const setupApproval: SetupApproval = {
+  requestId: `0x${'ab'.repeat(16)}`,
+  agentKey: agent.address,
+  account: admin.address,
+  legalName: 'Acme Robotics',
+  country: 'JP',
+  proposal: id('proposal'),
+  basis: id('basis'),
+  approved: id('approved'),
+  buyerMandate: id('buyer mandate'),
+  sellerMandate: id('seller mandate'),
+  challenge: id('challenge'),
+  session: id('session'),
+  expiry: NOW + 600n,
+}
+const setupKeys = { agentKey: agent.address, signingKey: admin.address }
+
 const builders = {
+  setupApproval: (d = DOMAIN) => setupApprovalTypedData(setupApproval, d),
+  setupSigningKey: (d = DOMAIN) => setupSigningKeyTypedData(setupKeys, d),
   decision: (d = DOMAIN) =>
     approvalDecisionTypedData(decided, { businessId: 'sandbox-test', decision: 'approve' }, d),
   mandate: (d = DOMAIN) => mandateTypedData(mandate, d),
@@ -355,6 +376,8 @@ describe('signed messages', () => {
     // optional fields, so its keys are the interface's keys.
     const samples: { [T in MessageType]: { typedData: AvowTypedData; from: object } } = {
       ApprovalDecision: { typedData: builders.decision(), from: builders.decision().message },
+      SetupApproval: { typedData: builders.setupApproval(), from: setupApproval },
+      SetupSigningKey: { typedData: builders.setupSigningKey(), from: setupKeys },
       Mandate: { typedData: builders.mandate(), from: mandate },
       SellerMandate: { typedData: builders.sellerMandate(), from: sellerMandate },
       SellerKeyRevocation: { typedData: builders.revocation(), from: revocation },

@@ -10,6 +10,8 @@ export const HELP = `avow-sandbox <command>
 Start here
   connect   connects the agent in this folder to a business. It prints a link and a pairing
             code, and you approve on any device that has your passkey
+  set-up    sets up a new business from this folder's agent, with --proposal <file>. It prints
+            one link where your person creates the passkey, reviews the card and approves
   mcp add   gives a model in claude-code, claude-desktop, cursor, vscode or codex this folder's
             agent, with tools to connect and commit. add config prints the block any other MCP
             client reads
@@ -36,6 +38,12 @@ export const HELP_ALL = `avow-sandbox [start | job | fresh] [--provider local|an
            or set up the business and approve, with --business <id> to name one up front,
            --name for what the console calls it, and --sell when it also quotes and accepts
            jobs and service orders for the business
+  set-up   sets up a new business from this folder's agent. --proposal <file> holds the business
+           drafted and the mandates proposed, each limit with a reason in the agent's words, in
+           the shape the MCP server's set_up_avow takes. It prints one link and a pairing code,
+           where the person creates the business's passkey, reviews the card, changes what they
+           want and approves, and waits until the agent is connected. With nothing it resumes
+           this folder's setup, status reads it, and cancel takes it back while it waits
   offer    publish makes an offer of a service this business sells, from --name, --summary,
            --price, --evidence, --late-cancellation and --no-show, and writes the file a buyer's
            agent orders from. --bargain price,quantity,lead-time opens those terms to bargaining,

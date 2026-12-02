@@ -66,6 +66,9 @@ describe('avow-sandbox-mcp', () => {
       'delegate',
       'slices',
       'end_slice',
+      'set_up_avow',
+      'setup_status',
+      'cancel_setup',
     ])
     // An agent can ask without knowing its business.
     expect(tools.find((t) => t.name === 'verify')?.inputSchema.required).toEqual(['link'])
@@ -79,13 +82,15 @@ describe('avow-sandbox-mcp', () => {
     // destroys. A supplier's offers stay in its folder, so the two tools for them reach nowhere.
     // Withdrawing a listing, declining an order and withdrawing one are the changes that can't be
     // undone, since Avow never lists a withdrawn version again and an ended order takes no step,
-    // and so is ending a slice, since a revoked worker key never holds a slice again.
+    // and so is ending a slice, since a revoked worker key never holds a slice again, and
+    // cancelling a setup, since a cancelled setup's link approves nothing again.
     for (const t of tools) expect(t.title).toBeTruthy()
     expect(tools.filter((t) => t.annotations?.destructiveHint).map((t) => t.name)).toEqual([
       'withdraw_listing',
       'decline',
       'withdraw_order',
       'end_slice',
+      'cancel_setup',
     ])
     expect(tools.filter((t) => !t.annotations?.openWorldHint).map((t) => t.name)).toEqual([
       'publish_offer',
@@ -110,6 +115,8 @@ describe('avow-sandbox-mcp', () => {
       'accept_proposal',
       'delegate',
       'end_slice',
+      'set_up_avow',
+      'cancel_setup',
     ])
     // A counter-offer names its thread, and an acceptance names nothing else.
     expect(tools.find((t) => t.name === 'counter_offer')?.inputSchema.required).toEqual(['order'])
