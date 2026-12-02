@@ -27,7 +27,7 @@ import {
 import { type SandboxServices, SellAskWaiting, sandboxServices } from '../sandbox/services.js'
 import { saidTerms } from '../sandbox/words.js'
 import { readOpenTerms } from './bargain.js'
-import { bargainAsk } from './guided-bargain.js'
+import { bargainAsk, ignoredWords, openedByAll } from './guided-bargain.js'
 import { fileStore } from './platform.js'
 import { amount, MOST } from './services.js'
 
@@ -540,7 +540,19 @@ export async function guidedSetup(deps: GuidedDeps): Promise<GuidedEnd> {
   // A mandate in force is replaced, never set up again, and the one change guided setup asks
   // for then is to let the agent bargain over terms the person names.
   if (standing.state === 'in_force' && deps.input.may_bargain !== undefined) {
-    const asked = bargainAsk(standing.chain.current.signed.message, deps.input.may_bargain)
+    const ignored = (Object.keys(deps.input) as Key[]).filter(
+      (key) => key !== 'may_bargain' && deps.input[key] !== undefined,
+    )
+    const unused = ignoredWords(
+      ignored.map(flagOf),
+      `write the terms whole and run ${GUIDED_COMMAND} --terms <file>`,
+    )
+    if (unused) log(unused)
+    const asked = bargainAsk(
+      standing.chain.current.signed.message,
+      deps.input.may_bargain,
+      openedByAll(await services.published()),
+    )
     if ('stop' in asked) return refuse(deps, asked.stop)
     if ('said' in asked) {
       log(asked.said)

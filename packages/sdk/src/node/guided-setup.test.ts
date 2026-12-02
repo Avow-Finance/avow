@@ -315,8 +315,8 @@ describe('guided setup', () => {
       nonce: 1n,
       replaces: null,
     }
-    const inForce = (input: GuidedInput) => {
-      const made = folder({ input, byName: true })
+    const inForce = (input: GuidedInput, published = [offer]) => {
+      const made = folder({ input, byName: true, published })
       made.deps.services.sellerStanding = async () =>
         ({
           state: 'in_force',
@@ -335,6 +335,19 @@ describe('guided setup', () => {
     const none = inForce({ may_bargain: 'none' })
     expect(await guidedSetup(none.deps)).toEqual({ at: 'ready' })
     expect([...bad.asks, ...none.asks]).toEqual([])
+    // Yes means exactly the terms the folder's offer opens, here and for a first mandate alike.
+    const yes = inForce({ may_bargain: 'yes' }, [bargained])
+    expect(await guidedSetup(yes.deps)).toMatchObject({ at: 'open' })
+    expect(yes.asks).toEqual([{ ...KEPT, negotiable: ['unitPrice', 'leadTime'] }])
+    const nothingOpen = inForce({ may_bargain: 'yes' })
+    expect(await guidedSetup(nothingOpen.deps)).toMatchObject({ at: 'refused' })
+    expect(nothingOpen.said.join('\n')).toMatch(/yes names none and nothing was asked/)
+    expect(nothingOpen.asks).toEqual([])
+    // The other answers given beside it aren't used, and guided setup says which.
+    const extra = inForce({ may_bargain: 'price', lowest_price: '45', ends: '2030-01-01' })
+    expect(await guidedSetup(extra.deps)).toMatchObject({ at: 'open' })
+    expect(extra.said.join('\n')).toMatch(/ignored --lowest-price, --ends\. To change those limits/)
+    expect(extra.asks).toEqual([{ ...KEPT, negotiable: ['unitPrice'] }])
     // Without the answer, a mandate in force leaves nothing for guided setup to do.
     const plain = inForce(whole)
     expect(await guidedSetup(plain.deps)).toEqual({ at: 'ready' })

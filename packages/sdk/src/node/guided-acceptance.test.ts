@@ -620,7 +620,7 @@ describe('a seller under a mandate in force that opens terms to bargaining', () 
   } as const
 
   it('is refused with the way on, asks for a mandate replacing it with only the terms added, and publishes once it is signed', async () => {
-    const { byName, approve, asks, services, mcp } = await attempt()
+    const { byName, approve, decline, asks, services, mcp } = await attempt()
     expect((await byName()).end).toMatchObject({ at: 'open' })
     approve()
     const first = sellerMandateTermsJson.parse(asks()[0]?.body.terms)
@@ -653,6 +653,17 @@ describe('a seller under a mandate in force that opens terms to bargaining', () 
     expect(said.text).toContain(
       'request_seller_mandate with {"guided":{"may_bargain":"price,lead-time"}}',
     )
+    // The MCP server says which other guided answers it ignored under a mandate in force.
+    const ignored = await server.call('request_seller_mandate', {
+      guided: { may_bargain: 'price', lowest_price: '45' },
+    })
+    expect(ignored.text).toMatch(
+      /ignored lowest_price\. To change those limits, call request_seller_mandate with terms written whole/,
+    )
+    expect(asks()).toHaveLength(2)
+    expect(sellerMandateTermsJson.parse(asks()[1]?.body.terms).negotiable).toEqual(['unitPrice'])
+    // The administrator declines that one, and the person asks again from a terminal.
+    decline()
     // Guided setup by name asks only for the bargaining, under the mandate in force.
     const asked = await byName({ may_bargain: 'price,lead-time' })
     expect(asked.end).toMatchObject({ at: 'open' })
@@ -660,9 +671,9 @@ describe('a seller under a mandate in force that opens terms to bargaining', () 
       /asks only to let the agent bargain over the price and the lead time/,
     )
     expect(asked.said.join('\n')).toMatch(/Terms it may bargain over: The price and the lead time/)
-    expect(asks()).toHaveLength(2)
-    expect(asks()[1]?.body.reason).toBe('seller_limits')
-    const replacing = sellerMandateTermsJson.parse(asks()[1]?.body.terms)
+    expect(asks()).toHaveLength(3)
+    expect(asks()[2]?.body.reason).toBe('seller_limits')
+    const replacing = sellerMandateTermsJson.parse(asks()[2]?.body.terms)
     expect(replacing).toEqual({ ...first, negotiable: ['unitPrice', 'leadTime'] })
     // Once the administrator signs it, the offer publishes.
     approve()
@@ -673,6 +684,6 @@ describe('a seller under a mandate in force that opens terms to bargaining', () 
     const again = await byName({ may_bargain: 'price' })
     expect(again.end).toEqual({ at: 'ready' })
     expect(again.said.join('\n')).toMatch(/already lets the agent bargain over the price/)
-    expect(asks()).toHaveLength(2)
+    expect(asks()).toHaveLength(3)
   })
 })

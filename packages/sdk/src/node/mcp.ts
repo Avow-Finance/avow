@@ -74,7 +74,7 @@ import { APPROVAL_CARD_MIME, APPROVAL_CARD_URI, approvalCardHtml } from './appro
 import { BOOKING_CARD_URI, bookingCardHtml } from './booking-card.js'
 import { type CONSTRAINT_INPUTS, namesConstraints, orderNamesConstraints } from './booking-input.js'
 import { bookingTools } from './booking-tools.js'
-import { bargainAsk, bargainWayOut } from './guided-bargain.js'
+import { bargainAsk, bargainWayOut, ignoredWords, openedByAll } from './guided-bargain.js'
 import {
   askLines,
   GUIDED_TOOL,
@@ -404,7 +404,7 @@ export const MCP_TOOLS = [
         sell: {
           type: 'boolean',
           description:
-            'Also ask to quote and accept jobs and service orders for the business, with a signing key of its own. No limit the administrator sets applies to what it sells. Leave it out to only buy.',
+            "Also ask to quote and accept jobs and service orders for the business, with a signing key of its own. Where Avow holds seller's mandates, as testnet does, it sells nothing until the administrator signs one for that key and is held to it from then on. Where Avow holds none, its signing key is its only limit. Leave it out to only buy.",
         },
       },
       required: [],
@@ -696,7 +696,7 @@ export const MCP_TOOLS = [
         guided: {
           type: 'object',
           description:
-            "Guided setup's answers, each your person's own: sells (item for the one offer's item alone, or every for every service or job), lowest_price in dollars, most_outstanding in dollars, horizon_hours, ends as YYYY-MM-DD, buyers (any, or business ids) and decides (person when the administrator approves every sale, agent when it sells by itself inside the limits). When the folder's offer opens terms to bargaining, may_bargain is asked too, yes or no to bargaining over all of them, since a mandate that keeps one fixed stops the agent selling the offer. When the offer opens none, the agent may bargain over none. Under a seller's mandate in force, give may_bargain alone as the terms to open, such as price,lead-time, and it asks for a mandate that replaces it with every other limit as it stands A job sold from no offer also takes per_day, most_per_order in dollars, late_cancellation_percent and no_show_percent. Any left out are named in the answer, and nothing is asked",
+            "Guided setup's answers, each your person's own: sells (item for the one offer's item alone, or every for every service or job), lowest_price in dollars, most_outstanding in dollars, horizon_hours, ends as YYYY-MM-DD, buyers (any, or business ids) and decides (person when the administrator approves every sale, agent when it sells by itself inside the limits). When the folder's offer opens terms to bargaining, may_bargain is asked too, yes or no to bargaining over all of them, since a mandate that keeps one fixed stops the agent selling the offer. When the offer opens none, the agent may bargain over none. Under a seller's mandate in force, give may_bargain alone, yes for the terms the folder's offers open or the terms named such as price,lead-time, and it asks for a mandate that replaces it with every other limit as it stands, and says which other answers it ignored A job sold from no offer also takes per_day, most_per_order in dollars, late_cancellation_percent and no_show_percent. Any left out are named in the answer, and nothing is asked",
         },
       },
       additionalProperties: false,
@@ -1783,7 +1783,20 @@ export function mcpAgent(
     // agent bargain over the terms the person named, with every other limit as it stands.
     const standing = await mine.sellerStanding()
     if (standing.state === 'in_force' && input.may_bargain !== undefined) {
-      return bargainAsk(standing.chain.current.signed.message, input.may_bargain)
+      const ignored = (Object.keys(input) as (keyof GuidedInput)[]).filter(
+        (key) => key !== 'may_bargain' && input[key] !== undefined,
+      )
+      const unused = ignoredWords(ignored, `call ${GUIDED_TOOL} with terms written whole`)
+      const asked = bargainAsk(
+        standing.chain.current.signed.message,
+        input.may_bargain,
+        openedByAll(await mine.published()),
+      )
+      if (!unused) return asked
+      if ('shown' in asked) return { ...asked, shown: [unused, ...asked.shown] }
+      return 'said' in asked
+        ? { said: `${unused} ${asked.said}` }
+        : { stop: `${unused} ${asked.stop}` }
     }
     const published = await mine.published()
     const category = soldCategory(published)

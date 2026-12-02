@@ -1,5 +1,8 @@
 import {
   type OfferNegotiation,
+  type OfferVersion,
+  OPEN_TERMS,
+  type OpenTerm,
   type SellerMandate,
   type SellerMandateTerms,
   sellerMandateTermsOf,
@@ -7,8 +10,8 @@ import {
 } from '@avow-finance/spec'
 import { SellerMandateRefusal } from '../sandbox/seller-mandate.js'
 import { sellerMandateWords } from '../sandbox/seller-mandate-words.js'
-import { withBargaining } from '../sandbox/seller-terms.js'
-import { saidTerms, TYPED_TERM } from '../sandbox/words.js'
+import { openedBy, withBargaining } from '../sandbox/seller-terms.js'
+import { saidTerms, TYPED_TERM, typedTerms } from '../sandbox/words.js'
 import { readOpenTerms } from './bargain.js'
 
 /**
@@ -30,13 +33,28 @@ export type BargainAsk =
 
 /**
  * The terms of a mandate that replaces `current`, with every limit as it stands and the terms the
- * person named open to bargaining too, and the lines that show them. `answer` names the terms, as
- * `--may-bargain` or the guided `may_bargain` answer does, from price, quantity and lead-time.
+ * person named open to bargaining too, and the lines that show them. `answer` is the one
+ * `--may-bargain` or the guided `may_bargain` takes everywhere: `yes` for exactly the terms the
+ * folder's offers open, which `opened` holds, `no`, or the terms named from price, quantity and
+ * lead-time.
  */
-export function bargainAsk(current: SellerMandate, answer: unknown): BargainAsk {
-  const read = readOpenTerms(answer)
+export function bargainAsk(
+  current: SellerMandate,
+  answer: unknown,
+  opened: readonly OpenTerm[],
+): BargainAsk {
+  const said = typeof answer === 'string' ? answer.trim().toLowerCase() : ''
+  if (said === 'yes' && opened.length === 0) {
+    return {
+      stop: 'No offer this folder publishes opens a term to bargaining, so yes names none and nothing was asked. Name the terms instead, such as price,lead-time.',
+    }
+  }
+  const read =
+    said === 'yes' ? { value: [...opened] } : said === 'no' ? { value: [] } : readOpenTerms(answer)
   if ('error' in read) {
-    return { stop: `Which terms the agent may bargain over doesn't read. ${read.error}` }
+    return {
+      stop: `Which terms the agent may bargain over doesn't read. Type yes for the terms your offer opens, no, or any of ${typedTerms(OPEN_TERMS)} separated by commas.`,
+    }
   }
   const before = sellerMandateTermsOf(current)
   const terms = withBargaining(before, read.value)
@@ -62,6 +80,20 @@ export function bargainAsk(current: SellerMandate, answer: unknown): BargainAsk 
     ],
   }
 }
+
+/**
+ * What guided setup says of the other answers given under a mandate in force, which it doesn't
+ * use, so nobody takes one for part of the ask. `names` are the answers as the caller took them,
+ * and `whole` says how to change those limits from there. Null when there were none.
+ */
+export function ignoredWords(names: readonly string[], whole: string): string | null {
+  if (names.length === 0) return null
+  return `A seller's mandate is in force, so guided setup used only which terms the agent may bargain over and ignored ${names.join(', ')}. To change those limits, ${whole}.`
+}
+
+/** The terms the offers a folder publishes open to bargaining, each once, in the spec's order. */
+export const openedByAll = (published: readonly OfferVersion[]): OpenTerm[] =>
+  OPEN_TERMS.filter((t) => published.some((v) => openedBy(v).includes(t)))
 
 /** The answer that names an offer's open terms, as `--may-bargain` and `may_bargain` take it. */
 export const bargainAnswer = (n: OfferNegotiation): string =>
