@@ -7,6 +7,8 @@ import {
   askToSellCommand,
   bookingSentence,
   offerSentences,
+  orderedAgainSentence,
+  outcomeSentence,
   readAskToSellArgs,
   readDeclineArgs,
   readOfferArgs,
@@ -312,6 +314,34 @@ describe('order --offer', () => {
     expect(readServiceOrderArgs(['--offer', 'a.json', '--quantity', '1.5'])).toHaveProperty('error')
     expect(readServiceOrderArgs(['--offer', 'a.json', '--supplier', 'x'])).toHaveProperty('error')
     expect(readServiceOrderArgs(['--quantity', '2'])).toHaveProperty('error')
+  })
+
+  it("says only that the supplier hasn't answered yet when an order lapses unanswered", () => {
+    const order = { status: 'expired', orderId: 'ab'.repeat(16), expiry: 1_800_000_600n } as never
+    const words = [
+      outcomeSentence({
+        ok: false,
+        reason: 'order.expired',
+        lapse: 'unanswered',
+        order,
+        againFor: 'cd'.repeat(16),
+        orderAgainBefore: 1_800_003_600n,
+      }),
+      orderedAgainSentence({
+        step: 'ordered_again',
+        order,
+        replaces: 'cd'.repeat(16),
+        purchase: 'cd'.repeat(16),
+      }),
+    ]
+    expect(words[0]).toBe(
+      `The supplier hasn't answered yet, and nothing was reserved. You can send the same order again for purchase ${'cd'.repeat(16)} before 2027-01-15T09:00:00.000Z.`,
+    )
+    expect(words[1]).toMatch(/^The supplier hadn't answered order/)
+    for (const w of words) expect(w).not.toMatch(/approv|person|limit|threshold|rule/i)
+    expect(outcomeSentence({ ok: false, reason: 'order.expired', order })).toBe(
+      'The order lapsed, and nothing was reserved.',
+    )
   })
 })
 

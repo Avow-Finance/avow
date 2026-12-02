@@ -30,6 +30,7 @@ import {
   type SaleContent,
   SERVICE_ACCEPT_WITHIN,
   SERVICE_ORDER_ACCEPT_MARGIN,
+  SERVICE_ORDER_CLOCK_SKEW,
   type SellerCategory,
   type SellerMandateTerms,
   type ServiceOfferVersion,
@@ -62,6 +63,7 @@ import {
   systemClock,
 } from './mailbox-context.js'
 import { readPublished, unreadableServices } from './published-offers.js'
+import { orderAgainBefore, PURCHASE_WINDOW, type Purchase, purchases } from './purchases.js'
 import {
   type AskedChange,
   askForChange,
@@ -90,7 +92,7 @@ import {
   sellingOf,
 } from './seller-terms.js'
 import { type Quoted, readQuoted, takePlace } from './service-quoted.js'
-import { addCommitment, inTurn, loadCommitments, readJson, write } from './store.js'
+import { addCommitment, inTurn, loadCommitments, readJson, whileSending, write } from './store.js'
 import { type CounterChange, threadMoves } from './thread-moves.js'
 
 /**
@@ -127,11 +129,38 @@ export type ServiceBuyStep =
   | { step: 'quoted'; order: ServiceOrder }
   | { step: 'reserved'; fundedIn: Hex | null }
   | { step: 'accepted'; acceptedIn: Hex | null }
+  /**
+   * The order `replaces` lapsed with no answer from the supplier, so the agent withdrew it and sent
+   * the same units of the same offer version again, as a new order built now, for the purchase its
+   * first order `purchase` names.
+   */
+  | { step: 'ordered_again'; order: ServiceOrder; replaces: string; purchase: string }
 
 /** How buying a service ended. */
 export type ServiceBuyOutcome =
   | { ok: true; order: ServiceOrder }
   | { ok: false; reason: ReasonCode | 'order.expired' | 'acceptance.missed'; order: ServiceOrder }
+  | UnansweredLapse
+
+/**
+ * How buying ended when the order lapsed with no answer from the supplier, and `buy` didn't send
+ * it again itself, as for an order it resumed. The purchase, named by its first order, can be
+ * sent again with `againFor` until `orderAgainBefore`.
+ */
+export interface UnansweredLapse {
+  ok: false
+  reason: 'order.expired'
+  lapse: 'unanswered'
+  order: ServiceOrder
+  againFor: string
+  orderAgainBefore: bigint
+}
+
+/** Whether buying ended with a lapse whose purchase can still be sent again. */
+export const canOrderAgain = (outcome: ServiceBuyOutcome): outcome is UnansweredLapse =>
+  !outcome.ok &&
+  outcome.reason === 'order.expired' &&
+  (outcome as { lapse?: unknown }).lapse === 'unanswered'
 
 /**
  * Where selling a service got to, in order. Each step says where the agent stood as a seller when
@@ -379,22 +408,47 @@ export interface SandboxServices {
     expiresIn?: bigint
     /**
      * When the order's terms are built, in unix seconds, now when left out. A card the person
-     * confirmed passes the moment it built its terms at, so the order carries exactly those.
+     * confirmed passes the moment it built its terms at, so the order carries exactly those, and
+     * the order is never sent again.
      */
     builtAt?: bigint
+    /**
+     * The first order of a purchase to send again, whose last order lapsed with no answer from
+     * the supplier. Without it, an order of the same units of the same offer version carries on
+     * the purchase the folder keeps for them, while its hour lasts. Either way the hour runs from
+     * the purchase's first order, and an order built at a given moment carries on none.
+     */
+    againFor?: string
   }): Promise<ServiceOrder>
   /** The orders this agent sent and hasn't seen through, oldest first, for `buy` to resume. */
   unfinished(): Promise<ServiceOrderRequest[]>
   /** Reads one order, as either side. */
   read(orderId: string): Promise<ServiceOrder>
   /**
+   * The purchase an order this agent sent belongs to, while its hour lasts: its first order,
+   * whether it was built at a given moment, as from a card, and until when it can be sent again,
+   * or null for none. Null when the folder keeps no purchase for the order.
+   */
+  purchaseOf(
+    orderId: string,
+  ): Promise<{ first: string; fixed: boolean; orderAgainBefore: bigint | null } | null>
+  /**
    * Orders units of an offer and sees it through: waits for the quote, checks it against the
    * order, funds the commitment, tells the mailbox, and waits for the supplier to accept. An order
    * nobody quotes lapses unfunded. With `resume`, it picks up an unfinished order from where it
    * stands instead of sending one, and never funds a commitment the lock already holds.
+   *
+   * An order it sent that lapses with no answer from the supplier is withdrawn and sent again,
+   * the same units of the same offer version built now, until an hour after the purchase's first
+   * order, with at least a minute left, and each is reported as an `ordered_again` step. An order
+   * built at a given moment is never sent again. An order it resumed isn't sent again here, and
+   * ends with `againFor` and `orderAgainBefore` while its purchase can still be sent again.
    */
   buy(
-    o: ({ offer: ServiceOfferVersion; quantity: number; builtAt?: bigint } | { resume: string }) & {
+    o: (
+      | { offer: ServiceOfferVersion; quantity: number; builtAt?: bigint; againFor?: string }
+      | { resume: string }
+    ) & {
       expiresIn?: bigint
       onStep?: (step: ServiceBuyStep) => void
       pollEvery?: number
@@ -522,11 +576,18 @@ export async function sandboxServices(o: MailboxOptions = {}): Promise<SandboxSe
    * Changes what's kept, one change at a time. The change sees the file as it is when its turn
    * comes, and a change that throws writes nothing.
    */
-  const keep = (change: (k: Kept) => Partial<Kept> | Promise<Partial<Kept>>) =>
+  const keepNow = (change: (k: Kept) => Partial<Kept> | Promise<Partial<Kept>>) =>
     inTurn(store, async () => {
       const now = await kept()
       await write(store, 'services', toWire({ ...now, ...(await change(now)) }) as object)
     })
+  /**
+   * Changes what's kept while holding the store's sending line, so a seller's change in another
+   * process on the folder can't write over an order a buyer just kept. A change made while sending
+   * already holds it and uses `keepNow`.
+   */
+  const keep = (change: (k: Kept) => Partial<Kept> | Promise<Partial<Kept>>) =>
+    whileSending(store, () => keepNow(change))
 
   const signingKey = (() => {
     try {
@@ -779,36 +840,148 @@ export async function sandboxServices(o: MailboxOptions = {}): Promise<SandboxSe
 
   // The buyer's side.
 
-  const finish = (orderId: string) =>
-    keep((k) => ({ buying: k.buying.filter((r) => r.orderId !== orderId) }))
+  const finishNow = (orderId: string) =>
+    keepNow((k) => ({ buying: k.buying.filter((r) => r.orderId !== orderId) }))
+  const finish = (orderId: string) => whileSending(store, () => finishNow(orderId))
 
   const place = (request: ServiceOrderRequest) =>
     carried(
       asAgent({ domain, path: SANDBOX_PATHS.serviceOrders, body: request, read: orderReader }),
     )
 
-  /** Keeps a new order, then sends it, and answers with both the request and the mailbox's order. */
-  async function send(p: Parameters<SandboxServices['order']>[0]) {
-    const builtAt = p.builtAt ?? systemClock()
-    const wait = p.expiresIn ?? SERVICE_ORDER_SECONDS
+  const bought = purchases(store)
+
+  /**
+   * Ends an order that lapsed with no quote before its purchase is sent again, and leaves the
+   * folder's copy for the caller to finish once the new order is kept. Avow refuses to
+   * withdraw an order that lapsed unquoted, since nothing can quote or fund it any more, and says
+   * so with `message.expired`. A withdrawal it takes ends the order too, even one a quote reached
+   * meanwhile, so no order sent before is ever funded.
+   */
+  async function endLapsed(orderId: string): Promise<void> {
+    const path = SANDBOX_PATHS.serviceWithdraw(orderId)
+    try {
+      await carried(asAgent({ domain, path, body: {}, read: orderReader }))
+    } catch (error) {
+      if (!(error instanceof AvowApiError) || error.reason !== 'message.expired') throw error
+    }
+  }
+
+  /**
+   * The purchase a new order carries on, or null for a new one. It's the one `againFor` names, or
+   * else one the folder keeps for these units of this offer version, while its hour lasts and its
+   * last order isn't open. That last order has to have lapsed with no quote, read now unless
+   * `lapsed` is how it was just read, and it's ended before anything is sent. `lapsed` is the
+   * order the caller replaces, which it keeps open until the new one is kept, so another run on
+   * the folder never finds the purchase with no open order. A purchase whose last order is still
+   * open isn't started again beside it, and a named purchase that can't be carried on throws with
+   * why. An order built at a given moment carries on none. Call it while sending.
+   */
+  async function carriedOn(
+    p: Parameters<SandboxServices['order']>[0],
+    now: bigint,
+    lapsed?: ServiceOrder,
+  ): Promise<Purchase | null> {
+    const named = p.againFor
+    if (p.builtAt !== undefined) {
+      if (named === undefined) return null
+      throw new RangeError(
+        'An order built at a given moment carries the deadlines a person confirmed, so it never carries on a purchase. Get a new card instead.',
+      )
+    }
+    const offer = offerVersionId(p.offer)
+    const open = new Set((await unfinished()).map((r) => r.orderId))
+    if (lapsed) open.delete(lapsed.orderId)
+    const lastOf = (k: Purchase) => k.orders[k.orders.length - 1] as string
+    const kept = await bought.all(now)
+    const purchase =
+      named === undefined
+        ? kept.find((k) => !k.fixed && k.offer === offer && k.quantity === p.quantity)
+        : kept.find((k) => k.first === named)
+    if (named === undefined && purchase && open.has(lastOf(purchase))) {
+      throw new RangeError(
+        `Order ${lastOf(purchase)} of this purchase is still open, so nothing more was sent. Carry it on with resume.`,
+      )
+    }
+    const refuse = (why: string) => {
+      if (named === undefined) return null
+      throw new RangeError(`Purchase ${named} can't be sent again: ${why}`)
+    }
+    if (!purchase) return refuse('this folder keeps no such purchase, or its hour is over.')
+    if (purchase.fixed) {
+      return refuse('its first order came from a card a person confirmed. Get a new card instead.')
+    }
+    if (purchase.offer !== offer || purchase.quantity !== p.quantity) {
+      return refuse('it was for other units or another offer version.')
+    }
+    if (orderAgainBefore(purchase, now) === null)
+      return refuse('less than a minute of its hour is left.')
+    const lastId = lastOf(purchase)
+    if (open.has(lastId)) return refuse(`its order ${lastId} is still being seen through.`)
+    const last = lapsed ?? (await read(lastId))
+    // Open at Avow though this folder lost track of it, so it isn't sent again beside it.
+    if (last.status === 'requested') {
+      throw new RangeError(
+        `Order ${lastId} of this purchase is still open, so nothing more was sent. Carry it on with resume.`,
+      )
+    }
+    if (last.status !== 'expired' || last.quote !== null) {
+      // The supplier answered it, or it was funded or withdrawn, so the purchase ended there.
+      await bought.drop(purchase.first, now)
+      return refuse(`its order ${lastId} is ${last.status}.`)
+    }
+    await endLapsed(lastId)
+    return purchase
+  }
+
+  /**
+   * Keeps a new order with its purchase, then sends it, and answers with the request, the
+   * mailbox's order and the purchase.
+   */
+  const send = (p: Parameters<SandboxServices['order']>[0], lapsed?: ServiceOrder) =>
+    whileSending(store, () => sendNow(p, lapsed))
+
+  async function sendNow(p: Parameters<SandboxServices['order']>[0], lapsed?: ServiceOrder) {
+    const now = systemClock()
+    const purchase = await carriedOn(p, now, lapsed)
+    const builtAt = p.builtAt ?? now
+    let wait = p.expiresIn ?? SERVICE_ORDER_SECONDS
+    if (wait > SERVICE_ORDER_SECONDS) wait = SERVICE_ORDER_SECONDS
+    // An order sent again lapses with its purchase's hour at the latest.
+    const left = purchase ? purchase.firstBuiltAt + PURCHASE_WINDOW - now : wait
     const request: ServiceOrderRequest = {
       orderId: random(16).slice(2),
       commitmentId: random(32),
       offer: p.offer,
       quantity: p.quantity,
       builtAt,
-      expiry: builtAt + (wait < SERVICE_ORDER_SECONDS ? wait : SERVICE_ORDER_SECONDS),
+      expiry: builtAt + (left < wait ? left : wait),
     }
     // An order the mailbox would refuse is refused here, before it's kept or sent.
     const problem = serviceOrderProblem(request, systemClock())
     if (problem) throw new RangeError(`The order can't be sent: ${problem}`)
-    await keep((k) => ({ buying: [...k.buying, request] }))
+    const next: Purchase = purchase
+      ? { ...purchase, orders: [...purchase.orders, request.orderId] }
+      : {
+          first: request.orderId,
+          firstBuiltAt: builtAt,
+          offer: offerVersionId(p.offer),
+          quantity: p.quantity,
+          fixed: p.builtAt !== undefined,
+          orders: [request.orderId],
+        }
+    await keepNow((k) => ({ buying: [...k.buying, request] }))
+    await bought.put(next, now)
     const order = await place(request).catch(async (error: unknown) => {
       // An order Avow refused outright was never held, so there's nothing to pick up later.
-      if (!(error instanceof AvowApiError) || error.definite) await finish(request.orderId)
+      if (!(error instanceof AvowApiError) || error.definite) {
+        await finishNow(request.orderId)
+        if (purchase) await bought.put(purchase, now)
+        else await bought.drop(next.first, now)
+      }
       throw error
     })
-    return { request, order }
+    return { request, order, purchase: next }
   }
 
   const order = async (p: Parameters<SandboxServices['order']>[0]) => (await send(p)).order
@@ -825,6 +998,12 @@ export async function sandboxServices(o: MailboxOptions = {}): Promise<SandboxSe
         return context.needSupplier().asSupplier({ domain, path, body: {}, read: orderReader })
       }),
     )
+  }
+
+  async function purchaseOf(orderId: string) {
+    const now = systemClock()
+    const p = await bought.of(orderId, now)
+    return p ? { first: p.first, fixed: p.fixed, orderAgainBefore: orderAgainBefore(p, now) } : null
   }
 
   async function withdrawOrder(orderId: string): Promise<ServiceOrder> {
@@ -864,6 +1043,7 @@ export async function sandboxServices(o: MailboxOptions = {}): Promise<SandboxSe
     // of the order says where it stands and carries the quote, and is trusted for nothing else.
     let mine: ServiceOrderRequest
     let current: ServiceOrder
+    let purchase: Purchase | null
     if ('resume' in p) {
       const resumed = (await unfinished()).find((r) => r.orderId === p.resume)
       if (!resumed) throw new Error(`This agent has no unfinished order ${p.resume}.`)
@@ -877,19 +1057,63 @@ export async function sandboxServices(o: MailboxOptions = {}): Promise<SandboxSe
         }
         throw error
       })
+      purchase = await bought.of(mine.orderId, systemClock())
     } else {
       const sent = await send(p)
       mine = sent.request
       current = sent.order
+      purchase = sent.purchase
     }
     p.onStep?.({ step: 'ordered', order: current })
+    // A purchase whose order lapsed is kept until its hour ends, and one answered is forgotten.
     const end = async (outcome: ServiceBuyOutcome) => {
-      await finish(mine.orderId)
+      const lapsed = !outcome.ok && outcome.reason === 'order.expired'
+      const ended = purchase
+      await whileSending(store, async () => {
+        await finishNow(mine.orderId)
+        if (ended && !lapsed) await bought.drop(ended.first, systemClock())
+      })
       return outcome
     }
-    while (current.status === 'requested') {
-      await pause(every, p.signal)
-      current = await read(mine.orderId)
+    // Sending again builds new terms, so only an order this call built itself, at no given moment.
+    const mayOrderAgain = !('resume' in p) && p.builtAt === undefined
+    for (;;) {
+      while (current.status === 'requested') {
+        await pause(every, p.signal)
+        current = await read(mine.orderId)
+      }
+      if (current.status !== 'expired' || current.quote !== null || !purchase) break
+      const now = systemClock()
+      // An order Avow ended well before its expiry by this clock lapsed for some other reason.
+      if (now + SERVICE_ORDER_CLOCK_SKEW < mine.expiry) break
+      const before = orderAgainBefore(purchase, now)
+      if (before === null) break
+      if (!mayOrderAgain) {
+        return end({
+          ok: false,
+          reason: 'order.expired',
+          lapse: 'unanswered',
+          order: current,
+          againFor: purchase.first,
+          orderAgainBefore: before,
+        })
+      }
+      // The order it replaces stays open in the folder until the new one is kept.
+      const replaces = mine.orderId
+      const again = await send(
+        {
+          offer: mine.offer,
+          quantity: mine.quantity,
+          againFor: purchase.first,
+          ...(p.expiresIn === undefined ? {} : { expiresIn: p.expiresIn }),
+        },
+        current,
+      )
+      await finish(replaces)
+      mine = again.request
+      current = again.order
+      purchase = again.purchase
+      p.onStep?.({ step: 'ordered_again', order: current, replaces, purchase: purchase.first })
     }
     if (current.status === 'expired')
       return end({ ok: false, reason: 'order.expired', order: current })
@@ -1426,6 +1650,7 @@ export async function sandboxServices(o: MailboxOptions = {}): Promise<SandboxSe
     order,
     unfinished,
     read,
+    purchaseOf,
     buy,
     withdrawOrder,
     readThread,

@@ -4,6 +4,7 @@ import { join, resolve } from 'node:path'
 import { isSessionId } from '@avow-finance/spec'
 import type { SandboxPlatform } from '../sandbox/agent.js'
 import type { SandboxStore } from '../sandbox/store.js'
+import { BUYING_LOCK, type LockFacts, machineFacts, takeListenLock } from './listen-lock.js'
 
 /** The folder in the working directory where the sandbox keeps its keys and its setup. */
 export const SANDBOX_DIR = '.avow'
@@ -25,15 +26,38 @@ export function keepOutOfGit(dir: string): void {
   }
 }
 
+/** How long a store waits for another process to finish sending an order from its folder, in ms. */
+const BUYING_WAIT_MS = 30_000
+
 /**
  * A sandbox store in a folder on this machine. Each item is a JSON file only its owner can read,
  * written whole through a temporary file, and the folder ignores itself in git. The business's
  * root key in it is sealed under the passphrase, so reading the folder doesn't give the key.
  */
-export function fileStore(dir: string = join(process.cwd(), SANDBOX_DIR)): SandboxStore {
+export function fileStore(
+  dir: string = join(process.cwd(), SANDBOX_DIR),
+  lock: { facts?: LockFacts; waitMs?: number } = {},
+): SandboxStore {
   const file = (item: string) => join(dir, `${item}.json`)
   return {
     place: resolve(dir),
+    // Another process sending an order from the folder holds it for a moment, so this one waits.
+    async hold() {
+      const until = Date.now() + (lock.waitMs ?? BUYING_WAIT_MS)
+      for (;;) {
+        const taken = await takeListenLock(dir, lock.facts ?? machineFacts(), BUYING_LOCK)
+        if (taken.ok) {
+          keepOutOfGit(dir)
+          return taken.release
+        }
+        if (Date.now() >= until) {
+          throw new Error(
+            `Another process is sending an order from ${dir}. ${taken.why} Once you're sure none is, remove ${taken.file}.`,
+          )
+        }
+        await new Promise((done) => setTimeout(done, 100))
+      }
+    },
     async read(item) {
       try {
         return await readFile(file(item), 'utf8')

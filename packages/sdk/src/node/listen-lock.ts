@@ -14,7 +14,8 @@ import { setTimeout as sleep } from 'node:timers/promises'
 /**
  * The lock that keeps a second `avow-sandbox listen` off a folder. The day's capacity is counted in
  * the folder, so two listeners could both take the last place. The lock covers listeners only: the
- * MCP server's `sell`, the SDK's `sell` and a `start` session take no lock.
+ * MCP server's `sell`, the SDK's `sell` and a `start` session take no lock. A folder's
+ * `buying.lock` is taken the same way, for a moment, by whatever writes the orders a buyer sends.
  *
  * The lock names the process that holds it, the machine, the machine's boot and when the process
  * started, so a lock is taken over only when its holder is known to be gone. Anything less certain
@@ -23,6 +24,15 @@ import { setTimeout as sleep } from 'node:timers/promises'
 
 /** The file in `.avow` that says which listener holds the folder. */
 export const LISTEN_LOCK = 'listen.lock'
+
+/** The file in `.avow` that says which process is sending a buyer's order from the folder. */
+export const BUYING_LOCK = 'buying.lock'
+
+/** Who holds each lock, as its refusals name them. */
+const HOLDERS: Record<string, string> = {
+  [LISTEN_LOCK]: 'listener',
+  [BUYING_LOCK]: 'process sending an order',
+}
 
 /** How long a lock that doesn't read yet counts as one being written, in ms. */
 const WRITING_GRACE_MS = 5_000
@@ -120,11 +130,12 @@ export function judgeLock(
   held: LockHolder | null,
   writtenMs: number,
   facts: LockFacts,
+  who = HOLDERS[LISTEN_LOCK],
 ): { take: true } | { take: false; why: string } {
   const { me } = facts
   if (!held) {
     return facts.nowMs() - writtenMs < WRITING_GRACE_MS
-      ? { take: false, why: 'Another listener is taking the folder right now.' }
+      ? { take: false, why: `Another ${who} is taking the folder right now.` }
       : { take: true }
   }
   if (held.host !== me.host) {
@@ -177,13 +188,16 @@ function create(file: string, temp: string, text: string): boolean {
 /**
  * Takes the folder's listener lock for this process, or answers with why not. A lock whose holder
  * is gone is replaced in one rename, and the listener reads it back a moment later, so of two that
- * take over at once only the one whose lock stands goes on.
+ * take over at once only the one whose lock stands goes on. `name` takes another lock in the
+ * folder the same way, such as `BUYING_LOCK`.
  */
 export async function takeListenLock(
   dir: string,
   facts: LockFacts = machineFacts(),
+  name: string = LISTEN_LOCK,
 ): Promise<ListenLock> {
-  const file = join(dir, LISTEN_LOCK)
+  const file = join(dir, name)
+  const who = HOLDERS[name] ?? 'process'
   const mine = lockText(facts.me)
   const release = () => {
     try {
@@ -193,7 +207,7 @@ export async function takeListenLock(
     }
   }
   mkdirSync(dir, { recursive: true, mode: 0o700 })
-  const temp = join(dir, `${LISTEN_LOCK}.${facts.me.pid}.tmp`)
+  const temp = join(dir, `${name}.${facts.me.pid}.tmp`)
   writeFileSync(temp, mine, { mode: 0o600 })
   try {
     if (create(file, temp, mine)) return { ok: true, release }
@@ -206,9 +220,9 @@ export async function takeListenLock(
       // Released between the two reads, so it's free to create.
       return create(file, temp, mine)
         ? { ok: true, release }
-        : { ok: false, why: 'Another listener took the folder just now.', file }
+        : { ok: false, why: `Another ${who} took the folder just now.`, file }
     }
-    const judged = judgeLock(readHolder(text), writtenMs, facts)
+    const judged = judgeLock(readHolder(text), writtenMs, facts, who)
     if (!judged.take) return { ok: false, why: judged.why, file }
     writeFileSync(temp, mine, { mode: 0o600 })
     renameSync(temp, file)
@@ -220,7 +234,7 @@ export async function takeListenLock(
       // Gone again, which the check below treats as lost.
     }
     if (kept === mine) return { ok: true, release }
-    return { ok: false, why: 'Another listener took the folder over at the same moment.', file }
+    return { ok: false, why: `Another ${who} took the folder over at the same moment.`, file }
   } finally {
     try {
       unlinkSync(temp)

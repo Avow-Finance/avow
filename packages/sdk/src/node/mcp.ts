@@ -18,6 +18,7 @@ import {
   formatUsd,
   isApprovalRequestId,
   isJobOfferVersion,
+  isOrderId,
   isSessionId,
   OFFER_QUERY_MAX,
   type OfferVersion,
@@ -60,6 +61,7 @@ import { type AskedChange, changeWords, hasSettled, isUsable } from '../sandbox/
 import { SELLER_MANDATE_HELD_BY, SellerMandateRefusal } from '../sandbox/seller-mandate.js'
 import { sellingOf } from '../sandbox/seller-terms.js'
 import {
+  canOrderAgain,
   SALE_ASK_ELSEWHERE,
   type SandboxServices,
   SellAskWaiting,
@@ -713,7 +715,7 @@ export const MCP_TOOLS = [
       openWorldHint: true,
     },
     description:
-      "Asks your business's administrator to approve one sale your seller's mandate hands to a person, for a new order waiting on your business. It asks about exactly that sale: your signing key, the buyer, the offer version you publish and the units. It only asks, and approves nothing. It answers with a link for your person, where the administrator approves or declines with their passkey. An approval is good for that one sale, once, within a day, and changes no limit. sell asks the same way by itself, so call this only to ask before you call sell. The order stays open while your person decides and its buyer hears nothing new. Call sell again once request_status says it's approved, and the order is quoted, or the buyer's next order of the same sale within a day if this one lapses first. A sale a person declines, or one that lapses, is declined with supplier.not_authorized. No job is approved this way.",
+      "Asks your business's administrator to approve one sale your seller's mandate hands to a person, for a new order waiting on your business. It asks about exactly that sale: your signing key, the buyer, the offer version you publish and the units. It only asks, and approves nothing. It answers with a link for your person, where the administrator approves or declines with their passkey. An approval is good for that one sale, once, within a day, and changes no limit. sell asks the same way by itself, so call this only to ask before you call sell. The order stays open while your person decides and its buyer hears nothing new. Call sell again once request_status says it's approved. An order lasts ten minutes and its buyer can send the same order again for up to an hour, so the order of that sale then open is quoted, or the buyer's next one within a day. A sale a person declines, or one that lapses, is declined with supplier.not_authorized. No job is approved this way.",
     inputSchema: {
       type: 'object',
       properties: {
@@ -953,7 +955,7 @@ export const MCP_TOOLS = [
       openWorldHint: true,
     },
     description:
-      "Orders units of a service from the offer a supplier's agent gave you, and sees the order through. It sends the order with nothing reserved, waits for the supplier's quote, checks the quote carries exactly the terms the offer builds, funds the commitment under your mandate and waits for the supplier to accept. The reserve is the larger of the offer's two charges, and it backs only those charges. The price is paid separately, by the route the offer names. Each step waits on the other agent, so the tool answers with where the order stands after a while, and this server keeps seeing the order through while it runs. Call it again with the order's id to read where it got to, which never makes a second commitment. Calling it with the offer again carries on an order that's still open, and sends a new order once the first has ended. A refusal comes back with its reason code. When your person said what they want in words, give the quantity they said with their constraints (deliverBy, maxUnitPrice, maxTotal): it then sends nothing, and answers with a card your person confirms, with a pending id for confirm_booking.",
+      "Orders units of a service from the offer a supplier's agent gave you, and sees the order through. It sends the order with nothing reserved, waits for the supplier's quote, checks the quote carries exactly the terms the offer builds, funds the commitment under your mandate and waits for the supplier to accept. The reserve is the larger of the offer's two charges, and it backs only those charges. The price is paid separately, by the route the offer names. Each step waits on the other agent, so the tool answers with where the order stands after a while, and this server keeps seeing the order through while it runs. Call it again with the order's id to read where it got to, which never makes a second commitment. Calling it with the offer again carries on an order that's still open, and sends a new order once the first has ended. An order lasts ten minutes. When the supplier hasn't answered by then, the answer says so with again_for and orderAgainBefore, and you can call order with the same offer, quantity and again_for before that time to send the same order again, for up to an hour from the first. An order from a card your person confirmed is never sent again, so make a new card instead. A refusal comes back with its reason code. When your person said what they want in words, give the quantity they said with their constraints (deliverBy, maxUnitPrice, maxTotal): it then sends nothing, and answers with a card your person confirms, with a pending id for confirm_booking.",
     inputSchema: {
       type: 'object',
       properties: {
@@ -966,6 +968,11 @@ export const MCP_TOOLS = [
         order: {
           type: 'string',
           description: 'The id of an order you already sent, to carry it on',
+        },
+        again_for: {
+          type: 'string',
+          description:
+            "The purchase to send again, as the answer named it when the supplier hadn't answered. Give it with the same offer and quantity",
         },
         deliverBy: {
           type: 'string',
@@ -1034,7 +1041,7 @@ export const MCP_TOOLS = [
       openWorldHint: true,
     },
     description:
-      "Declines a service order to your business before the buyer funds it, for an agent connected to sell, so the buyer's agent learns why instead of waiting for the order to lapse. Give a reason code from the list, and only the fields it allows. Use supplier.not_authorized when your seller's mandate refuses the order, since a buyer never hears a seller's limits. offer.superseded names the version of the item you publish now, which this server reads from your folder. A time to ask again is advice to the buyer, and nothing holds either side to it. Nothing is reserved, and a declined order takes no quote.",
+      "Declines a service order to your business before the buyer funds it, for an agent connected to sell, so the buyer's agent learns why instead of waiting for the order to lapse. Give a reason code from the list, and only the fields it allows. Use supplier.not_authorized when your seller's mandate refuses the order, since a decline names no limit. offer.superseded names the version of the item you publish now, which this server reads from your folder. A time to ask again is advice to the buyer, and nothing holds either side to it. Nothing is reserved, and a declined order takes no quote.",
     inputSchema: {
       type: 'object',
       properties: {
@@ -1962,7 +1969,7 @@ export function mcpAgent(
 
   /** What an agent is told of an order that waits on a person to approve its one sale. */
   const saleWaitSentence = (orderId: string, asked: AskedChange | null) =>
-    `Order ${orderId} waits on your administrator to approve this one sale, which your seller's mandate hands to a person${asked ? `, request ${asked.request.id}` : ''}. No quote was sent, and the order stays open with nothing new said to its buyer. Call sell again once ${asked ? 'request_status says it is approved' : 'that ask is approved'}, and it's quoted, once. An order lapses ten minutes after it was built, so if this one lapses first, the buyer's next order of the same units from the same offer version within a day is quoted on the approval. If the sale is declined or lapses, sell declines the order with supplier.not_authorized.`
+    `Order ${orderId} waits on your administrator to approve this one sale, which your seller's mandate hands to a person${asked ? `, request ${asked.request.id}` : ''}. No quote was sent, and the order stays open with nothing new said to its buyer. Call sell again once ${asked ? 'request_status says it is approved' : 'that ask is approved'}, and it's quoted, once. An order lapses ten minutes after it was built, and its buyer can send the same order again for up to an hour, so the order of the same units from the same offer version open when the sale is approved is quoted on it, or the buyer's next one within a day. If the sale is declined or lapses, sell declines the order with supplier.not_authorized.`
 
   async function requestStatus(args: Record<string, unknown>): Promise<ToolAnswer> {
     if (typeof args.id !== 'string' || !isApprovalRequestId(args.id)) {
@@ -2204,7 +2211,7 @@ export function mcpAgent(
    */
   async function sendOnce(
     mine: SandboxServices,
-    o: { offer: ServiceOfferVersion; quantity: number; builtAt?: bigint },
+    o: { offer: ServiceOfferVersion; quantity: number; builtAt?: bigint; againFor?: string },
   ): Promise<{ orderId: string; carried: boolean; joined: boolean; builtAt: bigint | null }> {
     const key = `${offerVersionId(o.offer)}:${o.quantity}`
     const from = o.builtAt === undefined ? 'order' : 'card'
@@ -2288,9 +2295,18 @@ export function mcpAgent(
       const quantity = args.quantity === undefined ? 1 : args.quantity
       if (typeof quantity !== 'number') throw new RangeError('The quantity is a number of units')
       said.push(bookingSentence(offer, quantity))
+      const againFor = args.again_for
+      if (againFor !== undefined && (typeof againFor !== 'string' || !isOrderId(againFor))) {
+        throw new RangeError('again_for is the purchase an earlier answer named, 32 hex characters')
+      }
       // An order for the same offer and quantity that's still open is carried on, so asking twice
-      // while it's open sends one order. Once it has ended, asking again is a new order.
-      const got = await sendOnce(mine, { offer, quantity })
+      // while it's open sends one order. Once it has ended, asking again is a new order, of the
+      // same purchase while its hour lasts.
+      const got = await sendOnce(mine, {
+        offer,
+        quantity,
+        ...(againFor === undefined ? {} : { againFor }),
+      })
       orderId = got.orderId
       if (got.carried || got.joined) {
         said.push('You had sent this order already, so it carries on from where it stood.')
@@ -2316,17 +2332,23 @@ export function mcpAgent(
     const now = outcome ? outcome.order : await mine.read(orderId)
     const link = linkOf(now)
     const open = now.status !== 'accepted' && now.status !== 'expired'
+    const again = outcome && canOrderAgain(outcome) ? outcome : null
+    // A lapsed order from a card isn't sent again, since its deadlines are the person's.
+    const fromCard =
+      outcome && !again && now.status === 'expired' && (await mine.purchaseOf(orderId))?.fixed
     return {
       text: [
         ...said,
         orderSentence(now),
-        outcome
-          ? outcomeSentence(outcome)
-          : !open
-            ? ''
-            : run
-              ? `This server keeps seeing it through while it runs. Call order again with order ${orderId} to read where it got to.`
-              : "This agent isn't seeing that order through, so this is only where it stands.",
+        again
+          ? `The supplier hasn't answered yet, and nothing was reserved. To send the same order again, call order with the same offer and quantity and again_for ${again.againFor} before ${new Date(Number(again.orderAgainBefore) * 1000).toISOString()}.`
+          : outcome
+            ? `${outcomeSentence(outcome)}${fromCard ? ' It came from a card your person confirmed, so it is never sent again. Make a new card to order again.' : ''}`
+            : !open
+              ? ''
+              : run
+                ? `This server keeps seeing it through while it runs. Call order again with order ${orderId} to read where it got to.`
+                : "This agent isn't seeing that order through, so this is only where it stands.",
         link ? `Anyone can check the commitment at ${link}` : '',
       ]
         .filter(Boolean)
@@ -2334,6 +2356,8 @@ export function mcpAgent(
       structured: {
         ...orderFacts(now),
         ended: outcome ? (outcome.ok ? 'accepted' : outcome.reason) : null,
+        againFor: again ? again.againFor : null,
+        orderAgainBefore: again ? Number(again.orderAgainBefore) : null,
         seeingThrough: run !== null && outcome === null,
         link,
       },

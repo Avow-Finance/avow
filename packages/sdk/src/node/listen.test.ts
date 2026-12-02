@@ -19,6 +19,7 @@ import {
   statusLine,
   stepLine,
   stopLines,
+  toldOnce,
 } from './listen.js'
 import { LISTEN_LOCK, machineFacts, takeListenLock } from './listen-lock.js'
 
@@ -72,6 +73,19 @@ describe("a listener's status", () => {
     const elsewhere = stepLine({ orderId: 'o1' }, { step: 'awaiting_approval', asked: null, link })
     expect(elsewhere).toMatch(/Another agent of your business already asked/)
     expect(elsewhere).toContain(link)
+    // A buyer can send the same order again, so the ask's link is printed once.
+    const told = new Set<string>()
+    const asking = { request: { id: 'ab'.repeat(16) } as never, link }
+    expect(
+      toldOnce(told, { orderId: 'o1' }, { step: 'awaiting_approval', asked: asking, link }),
+    ).toContain(link)
+    const again = toldOnce(
+      told,
+      { orderId: 'o2' },
+      { step: 'awaiting_approval', asked: asking, link },
+    )
+    expect(again).not.toContain(link)
+    expect(again).toMatch(/^o2: waits on the same ask/)
     // Waiting is no step a listener counts.
     const tally = newTally(new Date())
     countStep(tally, { step: 'awaiting_approval' })

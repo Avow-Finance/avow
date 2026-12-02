@@ -103,6 +103,7 @@ export {
   type OfferSearchInput,
   type OfferSearchOutcome,
 } from './sandbox/offer-search.js'
+export { PURCHASE_WINDOW } from './sandbox/purchases.js'
 export {
   type AskedChange,
   type ChangeRow,
@@ -133,6 +134,7 @@ export {
 } from './sandbox/seller-terms.js'
 export type { Quoted } from './sandbox/service-quoted.js'
 export {
+  canOrderAgain,
   type JobOfferDraft,
   type OfferDraft,
   type Published,
@@ -146,6 +148,7 @@ export {
   type ServiceOfferDraft,
   type ServiceSellStep,
   sandboxServices,
+  type UnansweredLapse,
 } from './sandbox/services.js'
 export * from './sandbox/session.js'
 export {

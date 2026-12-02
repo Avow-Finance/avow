@@ -114,9 +114,9 @@ export type BuyerFacingReason = (typeof BUYER_HEARS)[number] | 'supplier.not_aut
 /**
  * What a buyer hears for an answer the seller's mandate check gave. Every answer outside
  * `BUYER_HEARS` becomes `supplier.not_authorized`, which names no limit, so a reason added to the
- * check later reaches no buyer until someone lists it there. The amounts a mandate sets stay with
- * the seller. A buyer that varies its orders can still infer roughly where a limit sits from which
- * of them are refused.
+ * check later reaches no buyer until someone lists it there. A refusal names no amount a mandate
+ * sets, though a buyer can still infer roughly where a limit sits from which of its orders are
+ * refused, and where the approval rule's amount sits from how fast they're quoted.
  */
 export function buyerFacingReason(reason: ReasonCode): BuyerFacingReason {
   const heard = BUYER_HEARS.find((r) => r === reason)
@@ -143,8 +143,8 @@ export function supplierMayDecline(reason: DeclineReason): boolean {
 /**
  * The reason a supplier's agent declines with when it meets a refusal of its own: from its
  * seller's mandate check, or from Avow when Avow refuses its quote. A reason the supplier may send
- * as it is goes as it is, and every other one becomes `supplier.not_authorized`, so the seller's
- * own reason and its limits never reach the buyer.
+ * as it is goes as it is, and every other one becomes `supplier.not_authorized`, so the decline
+ * names neither the seller's own reason nor a limit.
  */
 export function supplierDeclineReason(refusal: ReasonCode): DeclineReason {
   return isDeclineReason(refusal) && supplierMayDecline(refusal)
