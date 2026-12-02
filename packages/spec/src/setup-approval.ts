@@ -1,10 +1,23 @@
 import { type Address, type Hex, hashTypedData, isAddressEqual, zeroHash } from 'viem'
 import { z } from 'zod'
-import { type ApprovalRequest, approvalBasisHash, approvalTermsHash } from './approval-request.js'
-import { type AvowDomain, domain } from './eip712.js'
-import { address, bytes32, objectJson, u64 } from './json-fields.js'
+import {
+  type ApprovalRequest,
+  approvalBasisHash,
+  approvalTermsHash,
+  isApprovalRequestId,
+} from './approval-request.js'
+import { HELD_BUSINESS_NAME_MAX } from './business-name.js'
+import { type AvowDomain, domain, mandateVersion, type Signed } from './eip712.js'
+import { COUNTRY_CODE } from './fields.js'
+import { address, bytes32, hexBytes, u64 } from './json-fields.js'
+import type { AuthorizedMandate } from './mandate-proof.js'
 import { rootProofJson } from './root-proof.js'
-import { sandboxBusinessId } from './sandbox.js'
+import {
+  type SellerMandate,
+  sellerMandateJson,
+  sellerMandateProblem,
+  sellerMandateVersion,
+} from './seller-mandate.js'
 import {
   type SetupApproved,
   type SetupBuyer,
@@ -16,7 +29,7 @@ import {
 } from './setup-request.js'
 import type { Mandate } from './types.js'
 import { MESSAGE_VERSIONS } from './version.js'
-import type { Parsed } from './wire.js'
+import { mandateJson, type Parsed } from './wire.js'
 
 /**
  * The account's approval of a setup. The person's root key signs one `SetupApproval`, under the
@@ -83,8 +96,8 @@ export const setupApprovalJson = z.strictObject({
     .transform((v) => v as Hex),
   agentKey: address,
   account: address,
-  legalName: z.string().min(1).max(200),
-  country: z.string().regex(/^[A-Z]{2}$/),
+  legalName: z.string().min(1).max(HELD_BUSINESS_NAME_MAX),
+  country: z.string().regex(COUNTRY_CODE),
   proposal: bytes32,
   basis: bytes32,
   approved: bytes32,
@@ -107,19 +120,72 @@ export const setupApprovalTypedData = (a: SetupApproval, d: AvowDomain) => ({
 export const setupApprovalDigest = (a: SetupApproval, d: AvowDomain): Hex =>
   hashTypedData(setupApprovalTypedData(a, d))
 
+const same = (a: string, b: string) => a.toLowerCase() === b.toLowerCase()
+
+/**
+ * The buyer's mandate a setup carries, as the enrollment the agent will send: a first mandate the
+ * account authorized in the transaction that put the agent's key on with the mandate's hash as its
+ * witness, and that transaction. A signed mandate is refused, since it shows no key on the chain,
+ * and a setup is active only once its key is. The envelope's version is the one the mandate signs
+ * at. Whoever reads it checks its chain and lock.
+ */
+export const setupBuyerMandateJson = z
+  .strictObject({
+    mandate: z.strictObject({
+      type: z.literal('Mandate'),
+      schemaVersion: z.string(),
+      chainId: z.number().int().positive(),
+      lock: address,
+      message: mandateJson,
+      authorizedIn: bytes32,
+    }),
+    keyAuthorizedIn: bytes32,
+  })
+  .refine((b) => same(b.mandate.authorizedIn, b.keyAuthorizedIn), 'the transaction the key went on')
+  .refine((b) => b.mandate.message.replaces === undefined, 'a first mandate')
+  .refine(
+    (b) => b.mandate.schemaVersion === mandateVersion(b.mandate.message),
+    'the version the mandate signs at',
+  )
+  .transform(({ mandate, keyAuthorizedIn }) => {
+    const { replaces: _none, ...message } = mandate.message
+    return {
+      mandate: { ...mandate, message } as AuthorizedMandate,
+      keyAuthorizedIn: keyAuthorizedIn as Hex,
+    }
+  })
+
+/**
+ * The seller's mandate a setup carries, signed by the account, since every reader of a seller's
+ * mandate checks the account signed it. It's well formed and its envelope's version is the one it
+ * signs at. Whoever reads it checks its chain, lock and signature.
+ */
+export const setupSellerMandateJson = z
+  .strictObject({
+    type: z.literal('SellerMandate'),
+    schemaVersion: z.string(),
+    chainId: z.number().int().positive(),
+    lock: address,
+    message: sellerMandateJson,
+    signature: hexBytes,
+  })
+  .refine((m) => sellerMandateProblem(m.message) === null, "a well-formed seller's mandate")
+  .refine(
+    (m) => m.schemaVersion === sellerMandateVersion(m.message),
+    'the version the mandate signs at',
+  )
+  .transform((m) => m as Signed<SellerMandate>)
+
 /**
  * What the setup page sends Avow once the person approves: the approval, its proof, the limits
- * the person approved, and the signed mandates that carry them out. The buyer's mandate comes as
- * an enrollment, with the transaction that put the agent's key on the account. The seller's comes
- * as a signed seller's mandate, which carries its own signature, since every reader of a seller's
- * mandate checks the account signed it.
+ * the person approved, and the mandates that carry them out, each read here at the boundary.
  */
 export const setupCompletionJson = z.strictObject({
   approval: setupApprovalJson,
   proof: rootProofJson,
   approved: setupApprovedJson,
-  buyer: objectJson.nullable().describe('The enrollment the agent will send, or null'),
-  seller: objectJson.nullable().describe("The signed seller's mandate, or null"),
+  buyer: setupBuyerMandateJson.nullable(),
+  seller: setupSellerMandateJson.nullable(),
 })
 export type SetupCompletion = z.infer<typeof setupCompletionJson>
 
@@ -168,16 +234,17 @@ export function setupApprovalProblem(
     return no("It names a seller's mandate exactly when one is approved")
   }
   if (a.session === zeroHash) return no('It starts a console session')
+  // The account is the business's root key, which is never the agent's key or its signing key.
+  if (isAddressEqual(a.account, request.agentKey)) return no("The account is the agent's own key")
+  if (approved.seller && isAddressEqual(a.account, approved.seller.signingKey)) {
+    return no("The account is the seller's signing key")
+  }
   return setupApprovedProblem(request.terms, approved, {
     agentKey: request.agentKey,
     now: c.now,
     ceilings: c.ceilings,
   })
 }
-
-/** The business id a setup's approval registers, made from its account. */
-export const setupBusinessId = (a: Pick<SetupApproval, 'account'>): string =>
-  sandboxBusinessId(a.account)
 
 const sameSet = (a: readonly string[], b: readonly string[]) =>
   a.length === b.length && new Set(a).size === a.length && b.every((x) => a.includes(x))
@@ -204,4 +271,20 @@ export function mandateCarriesSetupBuyer(m: Mandate, b: SetupBuyer): boolean {
     m.expiry === b.expiry &&
     periodFits
   )
+}
+
+/**
+ * The hash of the console link that opens one setup. It names the request by its id and grants
+ * nothing, since whoever opens it still makes a passkey and signs, and a setup lapses within
+ * `SETUP_LIFETIME`.
+ */
+export function setupHash(id: string): string {
+  if (!isApprovalRequestId(id)) throw new RangeError(`${id} isn't a request id`)
+  return `#setup-${id}`
+}
+
+/** The setup a console link's hash names, or null when it names none. */
+export function setupIdOf(hash: string): string | null {
+  const id = hash.startsWith('#setup-') ? hash.slice('#setup-'.length) : ''
+  return isApprovalRequestId(id) ? id : null
 }

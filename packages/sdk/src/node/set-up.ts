@@ -62,7 +62,7 @@ export function standingLines(s: SetupStanding): string[] {
     return [`The setup is done, for ${r.businessId}. Run set-up to pick up the agent's authority.`]
   }
   return [
-    'Your person approved the setup, and Avow is carrying it out. Run set-up to keep waiting.',
+    "The business account's root key approved the setup, and Avow is carrying it out. Run set-up to keep waiting.",
   ]
 }
 

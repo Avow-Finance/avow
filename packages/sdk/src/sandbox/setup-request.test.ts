@@ -64,7 +64,9 @@ const proposal = {
  * Avow as an agent starting a setup sees it. A setup waits for `activeAfter` reads, then reads as
  * active for the business, and the business then answers the agent's ask with its approval.
  */
-function avow(o: { activeAfter?: number; end?: 'expired' | 'cancelled' | 'failed' } = {}) {
+function avow(
+  o: { activeAfter?: number; end?: 'expired' | 'cancelled' | 'failed'; reworded?: boolean } = {},
+) {
   const asks: { body: unknown; signer: string; lock: string }[] = []
   const reads: string[] = []
   const signed = (path: string, init: RequestInit) => {
@@ -102,12 +104,18 @@ function avow(o: { activeAfter?: number; end?: 'expired' | 'cancelled' | 'failed
       if (!setupAskJson.safeParse(body).success) {
         return json({ error: { reason: 'message.invalid' } }, 400)
       }
+      // A new key's ask is a new setup, which waits afresh.
+      if (request && request.agentKey !== signer.toLowerCase()) {
+        request = null
+        state = { state: 'waiting' }
+        reads.length = 0
+      }
       request ??= {
         id: 'ab'.repeat(16),
         kind: 'setup',
         businessId: null,
         agentKey: signer.toLowerCase(),
-        terms: body.terms,
+        terms: o.reworded ? { ...body.terms, label: 'Another agent' } : body.terms,
         reason: 'new_business',
         basis: { mandate: null },
         requestedAt: String(NOW),
@@ -352,6 +360,24 @@ describe('setting a business up from the agent', () => {
       ).rejects.toThrow('nothing was set up')
       expect(await loadAgentItem(store)).toBeNull()
     }
+  })
+
+  it('makes fresh keys after a setup that failed once approved', async () => {
+    const store = memoryStore()
+    const world = avow({ end: 'failed' })
+    await expect(setUpAvow({ proposal, store, fetch: world.fetch, pollEvery: 1 })).rejects.toThrow(
+      'Avow made no business',
+    )
+    await expect(setUpAvow({ proposal, store, fetch: world.fetch, pollEvery: 1 })).rejects.toThrow()
+    expect(world.asks).toHaveLength(2)
+    expect(world.asks[1]?.signer).not.toBe(world.asks[0]?.signer)
+  })
+
+  it("won't wait on a setup Avow answers with other terms than the ones asked for", async () => {
+    const world = avow({ reworded: true })
+    await expect(
+      setUpAvow({ proposal, store: memoryStore(), fetch: world.fetch, pollEvery: 1 }),
+    ).rejects.toThrow('another setup')
   })
 
   it('refuses to start in a folder that already has an agent, or to resume one it never started', async () => {

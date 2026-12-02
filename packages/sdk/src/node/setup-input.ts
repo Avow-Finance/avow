@@ -1,4 +1,5 @@
 import {
+  describeReason,
   type SellerMandateTerms,
   type SetupBuyer,
   setupBusinessJson,
@@ -9,7 +10,8 @@ import type { SetupProposal } from '../sandbox/setup-request.js'
 
 /**
  * A setup's proposal as a model or a person writes it, for the MCP server's `set_up_avow` and the
- * command's `set-up --proposal`. Amounts are dollars and the end date is a day, and every reason is
+ * command's `set-up --proposal`. A buyer's mandate is required for now, and a seller's may come
+ * beside it. Amounts are dollars and the end date is a day, and every reason is
  * the agent's own line for the limit beside it. Nothing here chooses a limit: each one left out is
  * named, and nothing is asked.
  */
@@ -28,12 +30,12 @@ export const SETUP_INPUT_SHAPE = {
     buyer: {
       type: 'object',
       description:
-        "The buyer's mandate to propose, when the task buys: suppliers (business ids), perCommitment and atOnce in dollars, an optional inPeriod in dollars over periodDays, ends as YYYY-MM-DD, and reasons with one line of your own for each of suppliers, perCommitment, atOnce, inPeriod when you give it, and ends",
+        "The buyer's mandate to propose, which a setup needs for now: suppliers (business ids), perCommitment and atOnce in dollars, an optional inPeriod in dollars over periodDays, ends as YYYY-MM-DD, and reasons with one line of your own for each of suppliers, perCommitment, atOnce, inPeriod when you give it, and ends",
     },
     seller: {
       type: 'object',
       description:
-        "The seller's mandate to propose, when the task sells: terms exactly as a seller's mandate's terms without signingKey, which this agent makes, with amounts as decimal strings of micros and times as decimal strings of seconds, and reason, one line of your own for the whole of it",
+        "The seller's mandate to propose beside the buyer's, when the task sells: terms exactly as a seller's mandate's terms without signingKey, which this agent makes, with amounts as decimal strings of micros and times as decimal strings of seconds, and reason, one line of your own for the whole of it",
     },
   },
   additionalProperties: false,
@@ -147,18 +149,21 @@ export function readSetupInput(args: Record<string, unknown>): SetupProposal {
   if (typeof args.name !== 'string' || args.name.trim() === '') {
     throw new RangeError('name has to be the name your person sees for this agent')
   }
-  const buyer = args.buyer === undefined ? null : buyerOf(record(args.buyer, 'buyer'))
-  const seller = args.seller === undefined ? null : sellerOf(record(args.seller, 'seller'))
-  if (!buyer && !seller) {
-    throw new RangeError("Propose a buyer's mandate, a seller's mandate or both, as the task needs")
+  // Avow takes a setup only with a buyer's mandate for now, so one without is refused here first.
+  if (args.buyer === undefined) {
+    throw new RangeError(
+      `${describeReason('setup.buyer_required')}. A buyer's mandate is required for now, with a seller's beside it when the task sells.`,
+    )
   }
+  const buyer = buyerOf(record(args.buyer, 'buyer'))
+  const seller = args.seller === undefined ? null : sellerOf(record(args.seller, 'seller'))
   return {
     business: business.data,
     label: args.name,
-    buyer: buyer?.buyer ?? null,
+    buyer: buyer.buyer,
     seller: seller?.seller ?? null,
     reasons: {
-      buyer: buyer?.reasons ?? null,
+      buyer: buyer.reasons,
       seller: seller ? { terms: seller.reason } : null,
     },
   }

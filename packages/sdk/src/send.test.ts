@@ -235,7 +235,9 @@ vi.mock('viem/actions', () => ({
   },
 }))
 
-const { SendError, sendOwn, sendSponsored, withGasHeadroom } = await import('./send.js')
+const { SendError, sendOwn, sendSigned, sendSponsored, signOwn, withGasHeadroom } = await import(
+  './send.js'
+)
 const { SPONSORED_RESERVE_GAS_CAP } = await import('@avow-finance/spec')
 
 const limits = { prepareTries: 3, sendTries: 3, signings: 3, wait: 1, receiptTimeout: 300 }
@@ -535,6 +537,54 @@ describe('sending a transaction its account pays for', () => {
     const e = await failure(sendOwn({ client, account: sender as never, calls: CALLS, limits }))
     expect(e.outcome).toBe('failed')
     expect(e.hashes).toEqual([keccak256(node.state.sent[0] as Hex)])
+  })
+})
+
+describe('signing a transaction now and sending it later', () => {
+  const FEE_TOKEN = '0x20c0000000000000000000000000000000000001' as const
+
+  it('signs in the fee token named, on an expiring nonce, and sends nothing', async () => {
+    const signed = await signOwn({
+      client,
+      account: sender as never,
+      calls: CALLS,
+      feeToken: FEE_TOKEN,
+      limits,
+    })
+    expect(node.state.preparedWith).toMatchObject({
+      calls: CALLS,
+      nonceKey: 'expiring',
+      feeToken: FEE_TOKEN,
+    })
+    expect(node.state.sent).toHaveLength(0)
+    const tx = TxEnvelopeTempo.deserialize(signed as TxEnvelopeTempo.Serialized)
+    expect(tx.feePayerSignature).toBeUndefined()
+  })
+
+  it('sends exactly the bytes it was given and answers the receipt, or throws without signing again', async () => {
+    node.state.outcomes = ['success']
+    const signed = await signOwn({
+      client,
+      account: sender as never,
+      calls: CALLS,
+      feeToken: FEE_TOKEN,
+      limits,
+    })
+    const receipt = await sendSigned({ client, transaction: signed, limits })
+    expect(node.state.sent).toEqual([signed])
+    expect(receipt.transactionHash).toBe(keccak256(signed))
+
+    node.state.outcomes = ['reverted']
+    const again = await signOwn({
+      client,
+      account: sender as never,
+      calls: CALLS,
+      feeToken: FEE_TOKEN,
+      limits,
+    })
+    const e = await failure(sendSigned({ client, transaction: again, limits }))
+    expect(e.outcome).toBe('failed')
+    expect(node.state.sent.filter((b) => b === again)).toHaveLength(1)
   })
 })
 

@@ -1,5 +1,6 @@
 import {
   type ApprovalRule,
+  type AuthorizedMandate,
   type AvowDomain,
   COMPUTE_CATEGORY,
   type Enrollment,
@@ -142,10 +143,39 @@ export interface SandboxAuthorizeDeps {
 export async function authorizeSandboxKey(
   deps: SandboxAuthorizeDeps,
 ): Promise<AuthorizedSandboxKey> {
-  const { deployment, client, root, agent, lock, mandate } = deps
-  if (!isAddressEqual(mandate.account, root.address)) {
+  const { client, root } = deps
+  if (!isAddressEqual(deps.mandate.account, root.address)) {
     throw new Error("The mandate names another account than the root key's")
   }
+  const built = sandboxKeyCalls(deps)
+  const receipt = await sendOwn({ client, account: root, calls: built.calls })
+  return {
+    mandate: { ...built.mandate, authorizedIn: receipt.transactionHash },
+    mandateHash: built.mandateHash,
+    keyAuthorizedIn: receipt.transactionHash,
+  }
+}
+
+/** The calls that put an agent's key on the account, and the mandate they authorize. */
+export interface SandboxKeyCalls {
+  calls: { to: Address; data: Hex }[]
+  /** The mandate's hash under the lock, which the key carries as its witness. */
+  mandateHash: Hex
+  /** The mandate's proof, but for the transaction that carries the calls, which isn't sent yet. */
+  mandate: Omit<AuthorizedMandate, 'authorizedIn'>
+}
+
+/**
+ * Builds, without sending, the calls `authorizeSandboxKey` sends: any key revoked, the agent's key
+ * put on the account with the mandate's hash as its witness, any supplier removed and every
+ * supplier the mandate names approved on the lock. A page that adds a call of its own, such as a
+ * setup approval's digest call, signs them all in one transaction with `signOwn`, from the account
+ * the mandate names, since the keychain takes the key only from that account's root key.
+ */
+export function sandboxKeyCalls(
+  deps: Omit<SandboxAuthorizeDeps, 'client' | 'root'>,
+): SandboxKeyCalls {
+  const { deployment, agent, lock, mandate } = deps
   const d: AvowDomain = { chainId: deployment.chainId, verifyingContract: lock }
   const terms = agentKeyTerms(mandate, d, { lock, lockSelectors: [RESERVE_SELECTOR] })
   const calls = [
@@ -165,18 +195,16 @@ export async function authorizeSandboxKey(
     ...(deps.remove ?? []).map((s) => removeSupplierCall(lock, s)),
     ...deps.suppliers.map((s) => approveSupplierCall(lock, s.account)),
   ]
-  const receipt = await sendOwn({ client, account: root, calls })
   return {
+    calls,
+    mandateHash: terms.witness,
     mandate: {
       type: 'Mandate',
       schemaVersion: mandateVersion(mandate),
       chainId: d.chainId,
       lock,
       message: mandate,
-      authorizedIn: receipt.transactionHash,
     },
-    mandateHash: terms.witness,
-    keyAuthorizedIn: receipt.transactionHash,
   }
 }
 

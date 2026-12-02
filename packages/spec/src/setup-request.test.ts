@@ -9,12 +9,15 @@ import {
   approvalTermsHash,
   parseApprovalRequest,
 } from './approval-request.js'
+import { sandboxBusinessId } from './sandbox.js'
 import { sellerMandateTermsOf } from './seller-mandate.js'
 import {
   type SetupApproval,
   type SetupRequest,
   setupApprovalProblem,
-  setupBusinessId,
+  setupBuyerMandateJson,
+  setupHash,
+  setupIdOf,
 } from './setup-approval.js'
 import {
   NO_SETUP_CEILINGS,
@@ -24,8 +27,6 @@ import {
   setupApprovedHash,
   setupApprovedProblem,
   setupAskJson,
-  setupHash,
-  setupIdOf,
   setupTermsProblem,
 } from './setup-request.js'
 import { demoSellerMandate, id, NOW, newKey } from './test-helpers.js'
@@ -259,8 +260,7 @@ describe("a setup's record", () => {
     const active = { ...wire, status: { state: 'active', at: '1', transaction: null } }
     expect(parseApprovalRequest(active).ok).toBe(false)
     expect(
-      parseApprovalRequest({ ...active, businessId: setupBusinessId({ account: account.address }) })
-        .ok,
+      parseApprovalRequest({ ...active, businessId: sandboxBusinessId(account.address) }).ok,
     ).toBe(true)
     expect(parseApprovalRequest({ ...wire, businessId: 'sandbox-x' }).ok).toBe(false)
   })
@@ -344,6 +344,25 @@ describe("a setup's approval", () => {
     ).toBe('setup.approval_mismatch')
   })
 
+  it("never names the agent's own key or the seller's signing key as the account", () => {
+    expect(
+      setupApprovalProblem(request, { ...approval, account: agent.address }, approved, c)?.code,
+    ).toBe('setup.approval_mismatch')
+    const withSeller: SetupRequest = {
+      ...request,
+      terms: { ...terms, seller, reasons: { ...reasons, seller: { terms: 'Sells runs' } } },
+    }
+    const both = { ...approved, seller }
+    const a = {
+      ...approval,
+      proposal: approvalTermsHash(withSeller),
+      approved: setupApprovedHash(both),
+      sellerMandate: id('seller'),
+      account: signer.address,
+    }
+    expect(setupApprovalProblem(withSeller, a, both, c)?.code).toBe('setup.approval_mismatch')
+  })
+
   it("names a mandate's hash exactly when that mandate was approved", () => {
     expect(
       setupApprovalProblem(request, { ...approval, buyerMandate: zeroHash }, approved, c)?.code,
@@ -362,5 +381,59 @@ describe("a setup's link", () => {
     expect(setupIdOf(`#sign-${request.id}`)).toBeNull()
     expect(setupIdOf('#setup-../../x')).toBeNull()
     expect(() => setupHash('not-an-id')).toThrow()
+  })
+})
+
+describe("a setup's completion, read at the boundary", () => {
+  const LOCK = `0x${'10'.repeat(20)}` as const
+  const TX = id('the setup transaction')
+  const mandate = {
+    mandateId: id('m'),
+    businessId: 'sandbox-x',
+    agentId: 'agt',
+    account: account.address,
+    agentKey: agent.address,
+    actions: ['reserve'],
+    currency: 'USD',
+    capPerCommitment: '50000000',
+    capOpenReserves: '200000000',
+    suppliers: ['sandbox-gpu'],
+    categories: ['compute'],
+    paymentLimits: [{ token: `0x${'20'.repeat(20)}`, amount: '1', period: '86400' }],
+    approvalRule: { kind: 'never' },
+    expiry: String(NOW + DAY),
+    nonce: '1',
+  }
+  const envelope = {
+    type: 'Mandate',
+    schemaVersion: '1',
+    chainId: 42431,
+    lock: LOCK,
+    message: mandate,
+  }
+  const read = (buyer: unknown) => setupBuyerMandateJson.safeParse(buyer).success
+
+  it('takes a first mandate the transaction that put the key on authorized', () => {
+    expect(read({ mandate: { ...envelope, authorizedIn: TX }, keyAuthorizedIn: TX })).toBe(true)
+  })
+
+  it('refuses a signed mandate, since it shows no key on the chain', () => {
+    expect(read({ mandate: { ...envelope, signature: '0x1234' }, keyAuthorizedIn: TX })).toBe(false)
+  })
+
+  it('refuses another transaction, a replacement, or the wrong version', () => {
+    expect(read({ mandate: { ...envelope, authorizedIn: TX }, keyAuthorizedIn: id('other') })).toBe(
+      false,
+    )
+    const replacing = { ...mandate, replaces: id('older') }
+    expect(
+      read({
+        mandate: { ...envelope, schemaVersion: '2', message: replacing, authorizedIn: TX },
+        keyAuthorizedIn: TX,
+      }),
+    ).toBe(false)
+    expect(
+      read({ mandate: { ...envelope, schemaVersion: '9', authorizedIn: TX }, keyAuthorizedIn: TX }),
+    ).toBe(false)
   })
 })

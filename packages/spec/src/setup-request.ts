@@ -323,22 +323,3 @@ export const setupSigningKeyTypedData = (
   primaryType: 'SetupSigningKey' as const,
   message: keys,
 })
-
-/** A setup id: 16 random bytes as 32 lower-case hex characters, the same as any request's. */
-const SETUP_ID = /^[0-9a-f]{32}$/
-
-/**
- * The hash of the console link that opens one setup. It names the request by its id and grants
- * nothing, since whoever opens it still makes a passkey and signs, and a setup lapses within
- * `SETUP_LIFETIME`.
- */
-export function setupHash(id: string): string {
-  if (!SETUP_ID.test(id)) throw new RangeError(`${id} isn't a request id`)
-  return `#setup-${id}`
-}
-
-/** The setup a console link's hash names, or null when it names none. */
-export function setupIdOf(hash: string): string | null {
-  const id = hash.startsWith('#setup-') ? hash.slice('#setup-'.length) : ''
-  return SETUP_ID.test(id) ? id : null
-}

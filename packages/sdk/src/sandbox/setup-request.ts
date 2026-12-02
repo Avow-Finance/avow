@@ -1,5 +1,6 @@
 import {
   type ApprovalRequest,
+  approvalTermsHash,
   describeReason,
   pairingCode,
   parseApprovalRequest,
@@ -10,8 +11,10 @@ import {
   type SetupBuyer,
   type SetupRequest,
   type SetupTerms,
+  setupAskJson,
   setupHash,
   setupSigningKeyDigest,
+  toWire,
 } from '@avow-finance/spec'
 import { type Address, type Hex, isAddressEqual } from 'viem'
 import { generatePrivateKey, privateKeyToAccount } from 'viem/accounts'
@@ -48,12 +51,16 @@ import { type AgentItem, loadAgentItem, readJson, type SandboxStore, write } fro
 export const setupLink = (requestId: string, consoleUrl: string = SANDBOX_CONSOLE_URL): string =>
   `${new URL(consoleUrl).origin}/${setupHash(requestId)}`
 
-/** What an agent proposes. The SDK makes the seller's signing key, so the terms leave it out. */
+/**
+ * What an agent proposes. The SDK makes the seller's signing key, so the terms leave it out. Avow
+ * takes a setup only with a buyer's mandate for now, so a proposal always carries one, with a
+ * seller's beside it when the agent sells.
+ */
 export interface SetupProposal {
   business: SetupBusiness
   /** The name the person sees for the agent, held to `AGENT_LABEL_RULE`. */
   label: string
-  buyer: SetupBuyer | null
+  buyer: SetupBuyer
   seller: Omit<SellerMandateTerms, 'signingKey'> | null
   /** One line in the agent's own words for each limit it proposes. */
   reasons: SetupTerms['reasons']
@@ -71,7 +78,7 @@ export type SetupEvent =
       expiresAt: bigint
     }
   | { type: 'waiting'; expiresAt: bigint }
-  /** The person approved, and Avow is carrying the setup out. */
+  /** The account's root key approved, and Avow is carrying the setup out. */
   | { type: 'executing' }
   | { type: 'active'; businessId: string }
   | Extract<ConnectEvent, { type: 'approved' | 'enrolled' | 'supplier' }>
@@ -208,7 +215,7 @@ export function setupEndedSentence(request: ApprovalRequest): string | null {
     case 'stale':
       return "This agent's key took on authority some other way since it asked, so the setup can never apply."
     case 'failed':
-      return `The setup didn't finish, so nothing was set up and this agent holds no authority. ${describeReason(s.reason)}.`
+      return `The setup didn't finish, so Avow made no business and holds no authority for this agent. Its key may still have landed on the account it named, where Avow approves nothing. ${describeReason(s.reason)}.`
     case 'declined':
       return 'The setup was declined, so nothing was set up.'
     default:
@@ -227,10 +234,13 @@ const standing = (request: SetupRequest, consoleUrl: string | undefined): SetupS
  * agent's authority and gives back the agent item every SDK and MCP call reads.
  *
  * With a proposal it asks Avow, with a key it makes and keeps first, or the folder's key when the
- * folder started a setup before. Asking the same again while it waits answers the same request,
- * and Avow refuses a different ask while one waits, so a person never approves a proposal the
- * agent has since changed: cancel the waiting one first. Without a proposal it resumes the setup
- * the folder started. It refuses when the folder already holds an agent.
+ * folder started a setup before that didn't fail. A setup that failed after its approval may have
+ * put its key on an account Avow made no business for, so the next one makes fresh keys. It checks
+ * the request Avow answers with is the one it asked for, by this key and with these terms. Asking
+ * the same again while it waits answers the same request, and Avow refuses a different ask while
+ * one waits, so a person never approves a proposal the agent has since changed: cancel the waiting
+ * one first. Without a proposal it resumes the setup the folder started. It refuses when the
+ * folder already holds an agent.
  */
 export async function setUpAvow(o: SetUpOptions): Promise<AgentItem> {
   const send = o.fetch ?? ((input, init) => fetch(input, init))
@@ -245,11 +255,18 @@ export async function setUpAvow(o: SetUpOptions): Promise<AgentItem> {
     throw new Error('This folder has no setup to resume. Start one with what the business needs.')
   }
   const sells = o.proposal ? o.proposal.seller !== null : held?.signingKey !== undefined
-  // A key kept from an earlier setup is reused, so the pairing code and the folder stay the same.
+  // A key kept from an earlier setup is reused, so the pairing code and the folder stay the same,
+  // unless that setup failed once approved, when its key may sit on an account with no business.
+  const failedBefore =
+    o.proposal !== undefined && held?.requestId
+      ? (await setupClient(deployment, held.agentKey, send).read(held.requestId)).status.state ===
+        'failed'
+      : false
+  const kept = failedBefore ? null : held
   const item: SetupItem = {
-    agentKey: held?.agentKey ?? generatePrivateKey(),
-    ...(sells ? { signingKey: held?.signingKey ?? generatePrivateKey() } : {}),
-    requestId: held?.requestId ?? null,
+    agentKey: kept?.agentKey ?? generatePrivateKey(),
+    ...(sells ? { signingKey: kept?.signingKey ?? generatePrivateKey() } : {}),
+    requestId: kept?.requestId ?? null,
     label: o.proposal?.label ?? held?.label ?? '',
   }
   // The keys are kept before anything is sent, so a crash after Avow holds the request loses none.
@@ -264,6 +281,14 @@ export async function setUpAvow(o: SetUpOptions): Promise<AgentItem> {
       deployment,
     )
     request = await client.start(body)
+    // Avow's answer has to be the setup asked for, with these terms, by this key.
+    const sent = setupAskJson.parse(toWire(body))
+    const asked = { kind: 'setup' as const, reason: sent.reason, terms: sent.terms }
+    if (approvalTermsHash(request) !== approvalTermsHash(asked)) {
+      throw new Error(
+        "Avow answered with another setup than the one asked for, so it won't wait on it.",
+      )
+    }
   } else {
     if (item.requestId === null) {
       throw new Error('This folder started a setup that Avow never took. Start it again.')
