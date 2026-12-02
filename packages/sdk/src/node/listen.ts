@@ -243,6 +243,24 @@ export function stopLines(
 }
 
 /**
+ * A step as `listen` prints it, where an order that waits on an ask whose link was already printed
+ * says so instead of printing the link again, since its buyer can send the same order again while
+ * the ask waits. `told` holds the asks printed so far.
+ */
+export function toldOnce(
+  told: Set<string>,
+  order: { orderId: string },
+  step: Parameters<typeof stepLine>[1],
+): string {
+  const ask = step.step === 'awaiting_approval' ? (step.asked?.request.id ?? step.link) : null
+  if (!ask) return stepLine(order, step)
+  if (told.has(ask))
+    return `${order.orderId}: waits on the same ask to approve this sale as before.`
+  told.add(ask)
+  return stepLine(order, step)
+}
+
+/**
  * A step a listener took, as `listen` prints it. A decline says it as the buyer hears it, with
  * its reason code and what the buyer can do next. An order that waits on a person to approve its
  * sale says where they decide it.
@@ -262,7 +280,7 @@ export function stepLine(
     const where = step.link
       ? `${own}Send your person this link to approve or decline it with their passkey: ${step.link}`
       : `${own}Your person decides it on Avow.`
-    return `${order.orderId}: waits for your administrator to approve this one sale, which your seller's mandate hands to a person. ${where} The order stays open and its buyer hears nothing new. It's quoted once the sale is approved, or the buyer's next order of the same sale within a day is, if this one lapses first. It's declined if the sale is declined or lapses.`
+    return `${order.orderId}: waits for your administrator to approve this one sale, which your seller's mandate hands to a person. ${where} The order stays open and its buyer hears nothing new. An order lasts ten minutes, and its buyer can send the same order again for up to an hour, so the order of this sale open once it's approved is quoted, once, or the buyer's next one within a day. It's declined if the sale is declined or lapses.`
   }
   if (!step.decline) return `${order.orderId}: ${step.step}`
   // The buyer hears only that the seller isn't authorized, and the seller hears which limit.
@@ -543,6 +561,7 @@ export async function runListener(deps: ListenDeps): Promise<ListenStop> {
     const tally = newTally(now())
     // A step that fails is tried again on every read, so its reason is said once an order.
     const said = new Set<string>()
+    const linked = new Set<string>()
     // Both inboxes stop on the caller's signal, and on a failure in either, so none keeps taking
     // steps once the listener says it stopped.
     const running = new AbortController()
@@ -553,12 +572,18 @@ export async function runListener(deps: ListenDeps): Promise<ListenStop> {
       signal: running.signal,
       onStep: (
         order: { orderId: string },
-        step: { step: string; decline?: OrderDeclineRequest; first?: boolean },
+        step: {
+          step: string
+          decline?: OrderDeclineRequest
+          first?: boolean
+          asked?: AskedChange | null
+          link?: string | null
+        },
       ) => {
         // An order that waits on a person is found again on every read, and said once.
         if (step.step === 'awaiting_approval' && step.first === false) return
         countStep(tally, step)
-        out.log(stepLine(order, step))
+        out.log(toldOnce(linked, order, step))
         out.status(statusLine(tally))
       },
       onError: (order: { orderId: string }, error: unknown) => {

@@ -21,6 +21,8 @@ import { type Address, type Hex, isAddress } from 'viem'
  * took them as, so a restart finds the ask it made and never makes it twice. `sale-asks` holds the
  * sales a selling agent asked a person to approve, one for each buyer and item, with the orders
  * that wait on each and the order an approval was used for, so no approval is used twice.
+ * `purchases` holds each service a buying agent is buying, by its first order, with the orders it
+ * sent again while the supplier hadn't answered, so the hour runs from the first order.
  */
 export type SandboxStoreItem =
   | 'business'
@@ -34,6 +36,7 @@ export type SandboxStoreItem =
   | 'bookings'
   | 'seller-ask'
   | 'sale-asks'
+  | 'purchases'
   | 'worker'
 
 /**

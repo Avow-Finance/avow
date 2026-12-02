@@ -1291,3 +1291,118 @@ describe("the MCP server's ask for a seller's mandate", () => {
     expect(paths).not.toContain(SANDBOX_PATHS.approvalRequests)
   })
 })
+
+describe("the MCP server's order, when the supplier hasn't answered", () => {
+  const T0 = 1_800_000_000n
+  const at = (seconds: bigint) => vi.setSystemTime(Number(seconds) * 1000)
+
+  /** A mailbox where every order lapses unanswered as the buyer reads it. */
+  function silent() {
+    const sent: Record<string, unknown>[] = []
+    const api = avow((path, body) => {
+      if (path === SANDBOX_PATHS.serviceOrders) {
+        if (!sent.some((s) => s.orderId === body.orderId)) sent.push(body)
+        return json(held(body, 'requested'))
+      }
+      const order = sent.find((s) => path.includes(String(s.orderId)))
+      if (!order) return null
+      if (path.endsWith('/withdraw')) {
+        return json({ error: { reason: 'message.expired', message: 'Lapsed' } }, 410)
+      }
+      // The clock only moves on, to the order's expiry the first time it's read.
+      const expiry = BigInt(String(order.expiry))
+      if (BigInt(Math.floor(Date.now() / 1000)) < expiry) at(expiry)
+      return json(held(order, 'expired', { quote: null }))
+    })
+    return { ...api, sent }
+  }
+
+  it('names the purchase, and carries its hour on with again_for', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] })
+    try {
+      at(T0)
+      const sellerSide = mcpAgent(await folder(SELLER, true), { fetch: avow(() => null).fetch })
+      const { structured } = await sellerSide.call('publish_offer', asked)
+      const { fetch, sent } = silent()
+      const buyer = mcpAgent(await folder(BUYER), { fetch, pollEvery: 5 })
+      let first = await buyer.call('order', { offer: structured.offer, quantity: 2 })
+      for (let i = 0; first.structured.ended === null && i < 200; i++) {
+        first = await buyer.call('order', { order: first.structured.order })
+      }
+      const purchase = first.structured.order
+      expect(first.structured).toMatchObject({
+        ended: 'order.expired',
+        againFor: purchase,
+        orderAgainBefore: Number(T0 + 3600n),
+      })
+      expect(first.text).toMatch(/The supplier hasn't answered yet, and nothing was reserved/)
+      expect(first.text).toContain(`again_for ${purchase}`)
+      // Nothing it says names a reason, a limit or a person.
+      expect(first.text).not.toMatch(/approv|person|limit|threshold/i)
+      at(T0 + 1800n)
+      let next = await buyer.call('order', {
+        offer: structured.offer,
+        quantity: 2,
+        again_for: purchase,
+      })
+      for (let i = 0; next.structured.ended === null && i < 200; i++) {
+        next = await buyer.call('order', { order: next.structured.order })
+      }
+      expect(sent.map((s) => BigInt(String(s.builtAt)))).toEqual([T0, T0 + 1800n])
+      // The hour still runs from the first order.
+      expect(next.structured).toMatchObject({
+        againFor: purchase,
+        orderAgainBefore: Number(T0 + 3600n),
+      })
+      at(T0 + 3590n)
+      const late = await buyer.call('order', {
+        offer: structured.offer,
+        quantity: 2,
+        again_for: purchase,
+      })
+      expect(late.isError).toBe(true)
+      expect(late.text).toMatch(/can't be sent again/)
+      expect(sent).toHaveLength(2)
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it("gives nothing to send a card's order again with, and says to make a new card", async () => {
+    vi.useFakeTimers({ toFake: ['Date'] })
+    try {
+      at(T0)
+      const sellerSide = mcpAgent(await folder(SELLER, true), { fetch: avow(() => null).fetch })
+      const { structured } = await sellerSide.call('publish_offer', asked)
+      const { fetch, sent } = silent()
+      const dir = await folder(BUYER)
+      const { sandboxServices } = await import('../sandbox/services.js')
+      const card = await sandboxServices({ store: fileStore(join(dir, SANDBOX_DIR)), fetch })
+      const offer = readSharedOffer(structured.offer)
+      if (!offer) throw new Error("the offer didn't read")
+      const placed = await card.order({ offer, quantity: 2, builtAt: T0 })
+      const buyer = mcpAgent(dir, { fetch, pollEvery: 5 })
+      let lapsed = await buyer.call('order', { order: placed.orderId })
+      for (let i = 0; lapsed.structured.ended === null && i < 200; i++) {
+        lapsed = await buyer.call('order', { order: placed.orderId })
+      }
+      expect(lapsed.structured).toMatchObject({
+        ended: 'order.expired',
+        againFor: null,
+        orderAgainBefore: null,
+      })
+      expect(lapsed.text).toMatch(/Make a new card to order again/)
+      const again = await buyer.call('order', {
+        offer: structured.offer,
+        quantity: 2,
+        again_for: placed.orderId,
+      })
+      expect(again.isError).toBe(true)
+      expect(again.text).toMatch(/card/)
+      // Its deadline never moved, since no order was built again.
+      expect(sent.map((s) => BigInt(String(s.builtAt)))).toEqual([T0])
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+})

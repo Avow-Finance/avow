@@ -34,9 +34,11 @@ import { sandboxAgent } from '../sandbox/agent.js'
 import type { OfferSearchInput } from '../sandbox/offer-search.js'
 import { SELLER_MANDATE_HELD_BY, SIGNED_AND_UNSERVED } from '../sandbox/seller-mandate.js'
 import {
+  canOrderAgain,
   type Published,
   type SandboxServices,
   type ServiceBuyOutcome,
+  type ServiceBuyStep,
   type ServiceOfferDraft,
   sandboxServices,
 } from '../sandbox/services.js'
@@ -341,8 +343,21 @@ export function declineSentence(decline: OrderDeclineRequest): string {
   return parts.join(' ')
 }
 
+/** A unix time in seconds, written as ISO 8601. */
+const isoAt = (seconds: bigint) => new Date(Number(seconds) * 1000).toISOString()
+
+/** What sending an order again, because the supplier hadn't answered, says. */
+export function orderedAgainSentence(
+  step: Extract<ServiceBuyStep, { step: 'ordered_again' }>,
+): string {
+  return `The supplier hadn't answered order ${step.replaces} yet, so it was withdrawn and the same order was sent again as order ${step.order.orderId}, which waits for a quote until ${isoAt(step.order.expiry)}. Nothing is reserved until a quote is funded.`
+}
+
 /** How buying ended, in a sentence. */
 export function outcomeSentence(outcome: ServiceBuyOutcome): string {
+  if (canOrderAgain(outcome)) {
+    return `The supplier hasn't answered yet, and nothing was reserved. You can send the same order again for purchase ${outcome.againFor} before ${isoAt(outcome.orderAgainBefore)}.`
+  }
   if (outcome.ok) return 'The supplier accepted, so the commitment stands.'
   if (outcome.order.status === 'declined') {
     return `The supplier declined the order, and nothing was reserved. ${declineSentence(outcome.order.decline)}`
@@ -650,6 +665,7 @@ export async function orderServiceCommand(args: readonly string[]): Promise<void
     signal: stop.signal,
     onStep: (step) => {
       if (step.step === 'ordered') console.log(orderSentence(step.order))
+      else if (step.step === 'ordered_again') console.log(orderedAgainSentence(step))
       else if (step.step === 'quoted') console.log('Quoted. Checking the terms against the order.')
       else if (step.step === 'reserved') console.log('Funded. Waiting for the supplier to accept.')
       else console.log('Accepted.')
