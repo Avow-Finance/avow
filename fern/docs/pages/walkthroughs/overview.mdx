@@ -28,6 +28,8 @@ It acts with only your agent's key, within the limits your administrator already
 
 The rest run the buyer and supplier quickstarts on one machine against Avow's hosted testnet service, and you play both sides. The buyer quickstart is a business and its agent, and the supplier quickstart is the business the agent books from. Every amount is test tUSD on Tempo's Moderato testnet, so nothing here moves real money.
 
+Setting up a business is self-service. A person creates one in the console with a passkey, or an agent runs `npx avow-sandbox connect` and its person approves, as [Connect your own agent](/docs/get-started/connect-your-agent) shows, and `loop` above then runs a kept booking and a late cancellation. The buyer quickstart below is a legacy path, kept for running each step with the business's root key yourself. It predates self-service setup, so its `init` makes an account and a lock and registers no business.
+
 | Walkthrough | What it shows |
 | --- | --- |
 | [A kept booking](/docs/walkthroughs/kept-booking) | The supplier accepts, and the whole reserve goes back to the business at its release date |
@@ -46,14 +48,14 @@ export AVOW_FACTORY=$(curl -fsS https://try.testnet.avow.finance/config.json | j
 (cd packages/supplier && node dist/main.js init)
 ```
 
-The second buyer is a spare, so a booking that has to be made again doesn't wait on a new registration. The supplier's `init` registers it with Avow's sandbox and prints its business id. Each buyer prints its account and lock. The buyer quickstart doesn't register through the sandbox yet, so send both buyers, with a name and country for each, to the person at Avow who invited you to the testnet. Nothing past this point works until Avow has registered them. Avow sends each buyer's account enough test tUSD for three \$500 reserves, and sends you each buyer's business id. The other settings are the testnet's own, published at https://try.testnet.avow.finance/config.json.
+The second buyer is a spare, so a booking that has to be made again doesn't wait on a new registration. The supplier's `init` registers it with Avow's sandbox and prints its business id. Each buyer prints its account and lock. The legacy buyer quickstart registers no business, and nothing past this point works for a buyer Avow's sandbox doesn't know. Each buyer needs enough test tUSD for three \$500 reserves and its business id. For a business you can book with today, set one up on the current path in [Connect your own agent](/docs/get-started/connect-your-agent). The other settings are the testnet's own, published at https://try.testnet.avow.finance/config.json.
 
 | Setting | Side | What it is |
 | --- | --- | --- |
 | `AVOW_FACTORY` | Both | Avow's lock factory, `factory` in `config.json` |
 | `AVOW_API_URL` | Both | Avow's hosted API, `https://api.testnet.avow.finance` |
 | `AVOW_TOKEN` | Both | The token reserves are held in |
-| `BUYER_BUSINESS_ID` | Buyer | The business id Avow registered the buyer under, with a second one for the spare |
+| `BUYER_BUSINESS_ID` | Buyer | The buyer's business id in Avow's sandbox, with a second one for the spare |
 | `AVOW_ARBITER` | Buyer | The arbiter Avow's approvals name |
 | `SUPPLIER_BUSINESS_ID` | Supplier | The business id the supplier's `init` printed |
 | `AVOW_APPROVAL_KEYS` | Supplier | The address Avow signs authorizations with |
@@ -67,7 +69,7 @@ export AVOW_API_URL=$(echo "$CONFIG" | jq -r .apiUrl)
 export AVOW_TOKEN=$(echo "$CONFIG" | jq -r .token)
 export AVOW_ARBITER=$(echo "$CONFIG" | jq -r .arbiter)
 export AVOW_APPROVAL_KEYS=$(echo "$CONFIG" | jq -r .approvalKey)
-export BUYER_BUSINESS_ID=<from Avow>
+export BUYER_BUSINESS_ID=<the buyer's business id>
 export SUPPLIER_BUSINESS_ID=<the businessId the supplier's init printed>
 export SUPPLIER_URL=http://localhost:8790
 ```

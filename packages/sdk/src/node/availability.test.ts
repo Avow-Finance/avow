@@ -1,0 +1,99 @@
+import { readFileSync } from 'node:fs'
+import { join } from 'node:path'
+import { describe, expect, it } from 'vitest'
+import {
+  type Availability,
+  availabilityCell,
+  COMMAND_AVAILABILITY,
+  TOOL_AVAILABILITY,
+} from './availability.js'
+import { HELP_ALL } from './help.js'
+import { MCP_TOOLS } from './mcp.js'
+
+const PAGE = readFileSync(
+  join(import.meta.dirname, '../../../../fern/docs/pages/tools.mdx'),
+  'utf8',
+)
+
+/** Every command the full help describes, by the first word of its line. */
+const COMMANDS = [...HELP_ALL.matchAll(/^ {2}([a-z][a-z-]*)\s/gm)].map((m) => m[1] as string)
+
+/**
+ * The rows of the table under one heading, each as its first word in backticks and its cells. A
+ * cell can hold an escaped pipe, which stays in the cell.
+ */
+function rows(heading: string): Map<string, string[]> {
+  const start = PAGE.indexOf(`\n${heading}\n`)
+  expect(start, heading).toBeGreaterThanOrEqual(0)
+  const rest = PAGE.slice(start + heading.length + 2)
+  const end = rest.search(/\n#{2,3} /)
+  const table = new Map<string, string[]>()
+  for (const line of (end < 0 ? rest : rest.slice(0, end)).split('\n')) {
+    const name = /^\| `([a-z][a-z_-]*)[^`]*` \|/.exec(line)?.[1]
+    if (name === undefined) continue
+    const cells = line
+      .slice(1, -1)
+      .split(/(?<!\\)\|/)
+      .map((cell) => cell.trim())
+    expect(table.has(name), `${heading} lists ${name} twice`).toBe(false)
+    table.set(name, cells)
+  }
+  return table
+}
+
+/** Holds a table's Available column, its second, to the availability of each entry. */
+function expectColumn(heading: string, entries: Record<string, Availability>) {
+  const table = rows(heading)
+  expect([...table.keys()].sort()).toEqual(Object.keys(entries).sort())
+  for (const [name, cells] of table) {
+    expect(cells[1], name).toBe(availabilityCell(entries[name] as Availability))
+  }
+}
+
+describe('availability', () => {
+  it('has an entry for every tool the MCP server lists, and none it lacks', () => {
+    expect(Object.keys(TOOL_AVAILABILITY).sort()).toEqual(MCP_TOOLS.map((t) => t.name).sort())
+  })
+
+  it('has an entry for every command the full help describes, and none it lacks', () => {
+    expect(COMMANDS.length).toBeGreaterThanOrEqual(18)
+    expect(Object.keys(COMMAND_AVAILABILITY).sort()).toEqual([...COMMANDS].sort())
+  })
+
+  it('says why whatever is coming is not live yet, in one line', () => {
+    for (const entry of [
+      ...Object.values(TOOL_AVAILABILITY),
+      ...Object.values(COMMAND_AVAILABILITY),
+    ] as Availability[]) {
+      if (entry.status !== 'coming') continue
+      expect(entry.why).not.toContain('\n')
+      expect(entry.why.length).toBeGreaterThan(0)
+    }
+  })
+
+  it('words each status for the page', () => {
+    expect(availabilityCell({ status: 'testnet' })).toBe('Testnet')
+    expect(availabilityCell({ status: 'testnet', nextRelease: '`x`' })).toBe(
+      'Testnet. The next release adds `x`',
+    )
+    expect(availabilityCell({ status: 'next-release' })).toBe('Next release')
+    expect(availabilityCell({ status: 'coming', why: 'Because' })).toBe(
+      'Not live on testnet yet. Because',
+    )
+  })
+})
+
+describe('the tools reference', () => {
+  it('heads both tables with an Available column', () => {
+    expect(PAGE).toContain('| Tool | Available | Changes anything | What it does |')
+    expect(PAGE).toContain('| Command | Available | What it does |')
+  })
+
+  it('shows each MCP tool as available where availability says', () => {
+    expectColumn('## MCP tools', TOOL_AVAILABILITY)
+  })
+
+  it('shows each command as available where availability says', () => {
+    expectColumn('## Terminal commands', COMMAND_AVAILABILITY)
+  })
+})
