@@ -116,6 +116,7 @@ const STATE_WORDS: Record<AskedChange['request']['status']['state'], string> = {
   executing: 'Your administrator approved it, and the change is landing.',
   active: 'The change is active.',
   declined: 'Your administrator declined it.',
+  cancelled: 'It was taken back before anyone decided it.',
   expired: 'It lapsed unanswered.',
   stale: "Your agent's authority changed since it asked, so this request can never be used.",
   failed: "The change didn't land.",
