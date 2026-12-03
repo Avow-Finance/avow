@@ -69,6 +69,8 @@ These checks stop an approval made with a bare key, and an agent approving its o
 
 The page sends the approval to `POST /v1/sandbox/console/setup-requests/{requestId}/approval`, signed by the session key the approval starts. Avow checks the approval approves this request as it stands, the proof, the lock, that the account has no business and no other setup on its way, that the agent's key holds no authority, and that each mandate carries exactly the limits approved. A change after the card was shown, even to one reason, no longer matches and is refused with `setup.approval_mismatch`, and the person reviews again. A setup never reaches a business that exists already, and one for such an account is refused with `setup.business_exists`.
 
+A transaction proof is good only until its `validBefore`, about 25 seconds after the passkey signs it, and Avow records it only while it has time left to reach Tempo. One that has passed that time, or comes within 5 seconds of it, is refused as `setup.proof_lapsing` when the approval arrives and again once Avow holds the agent's key, and Avow keeps none of it, so the page signs the same approval again.
+
 ## Carrying it out
 
 Once the approval passes, Avow takes the challenge, keeps what the page sent and marks the setup `executing`, in one transaction. Then every step lands together or none does: the business registers and gets its test dollars, the agent's approved ask is recorded for it to enroll with, a selling agent's signing key is registered as the business's supplier key and its seller's mandate recorded, and the setup becomes `active`, naming the business. A half-finished setup grants nothing and leaves no business and no agent.
@@ -76,6 +78,21 @@ Once the approval passes, Avow takes the challenge, keeps what the page sent and
 Carrying it out is resumable and idempotent. Until the chain shows the agent's key active, put on in the transaction the approval named with the mandate's hash as its witness and an end no earlier than the mandate's, and every supplier the mandate names approved on the lock, the setup stays executing, and so it does while a sandbox limit or a closed sandbox refuses for now. Whoever reads it next carries it on: the page sending the same approval again, the page asking at `POST /v1/sandbox/console/setup-requests/{requestId}/carry-on`, which needs no sign-in and carries a setup on only from what Avow kept, or the agent reading its setup. The same approval sent again from its session while the setup executes carries it on, and once the setup has ended it's refused as `setup.approval_used`. An hour after its approval a setup still executing fails, with the chain's reason or the refusal that held it, and any other refusal fails it at once. A setup never makes a business that registered some other way while it waited, and fails with `setup.business_exists` instead.
 
 A setup that fails made no business and gave Avow nothing to approve under, but its transaction can still land on the chain later and put the agent's key on that account, where it sits with nothing at Avow behind it until the key's end date or until the account revokes it. The SDK makes fresh keys for the next setup after one fails. Once the setup is active the agent picks up its approval and enrolls as any connected agent does, from then on acting within the limits the root key approved.
+
+### Replacing a transaction that lapsed
+
+A transaction Avow recorded can still lapse before it lands, when the network is slow or the page closes before it sends. The page then signs a fresh transaction with the same passkey and sends it to `POST /v1/sandbox/console/setup-requests/{requestId}/replace-proof`, signed by the session key the approval starts, with the session, the hash of the transaction it replaces and the fresh transaction. Avow takes it only for a setup that's executing, before the setup's own expiry, and only when all of these hold.
+
+| Check | Refused as |
+| --- | --- |
+| The hash named is the transaction Avow keeps for the setup now | `setup.proof_replaced` |
+| The fresh transaction passes every passkey check above, for the same account and the same approval's digest | the check's own `passkey.*` reason |
+| It makes exactly the calls the kept one made, in order, on the same fee token, so it puts on the same agent key with the same mandate's hash as its witness and approves the same suppliers | `setup.approval_mismatch` |
+| It has more than 5 seconds left before its own `validBefore` | `setup.proof_lapsing` |
+| The chain's finalized clock has passed the kept transaction's `validBefore`, so no block can take it any more | `setup.proof_pending` |
+| The kept transaction has no receipt, and the agent's key isn't on the account | `setup.proof_landed` |
+
+Avow reads the chain before it holds anything, then holds the agent's key, checks the kept transaction is still the one it read for, and records the fresh one as the setup's transaction, so of two replacements sent at once exactly one is kept and the other is refused as `setup.proof_replaced`. The setup then carries on from the fresh transaction as it would have from the first. A replacement approves nothing new. The approval, its limits and its mandates stay exactly as Avow first took them, and only the transaction that proves and carries them changes.
 
 ## States
 

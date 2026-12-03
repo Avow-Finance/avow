@@ -1,9 +1,14 @@
 import { SignatureEnvelope, TxEnvelopeTempo } from 'ox/tempo'
-import type { Address, Hex } from 'viem'
+import { type Address, type Hex, keccak256 } from 'viem'
 import { Account, P256 } from 'viem/tempo'
 import { describe, expect, it } from 'vitest'
 import { digestCall } from './root-proof.js'
-import { setupProofCheck } from './setup-proof.js'
+import {
+  SETUP_PROOF_MARGIN,
+  setupProofCheck,
+  setupProofLapsing,
+  setupProofReplacementCheck,
+} from './setup-proof.js'
 import { id, newKey } from './test-helpers.js'
 
 const CHAIN_ID = 42431
@@ -21,16 +26,27 @@ const root = P256.randomPrivateKey()
 const account = passkey({}, root).address
 const c = { account, digest, chainId: CHAIN_ID, site }
 
+/** A call standing in for the key's calls a setup page signs before its digest call. */
+const keyCall = (data: Hex) => ({
+  to: '0xaaaaaaaa00000000000000000000000000000000' as Address,
+  data,
+})
+
 /** The one transaction a setup page signs: the key's calls stand in, then the digest call. */
-async function transactionBy(signer: Signer, d: Hex = digest): Promise<Hex> {
+async function transactionBy(
+  signer: Signer,
+  d: Hex = digest,
+  o: { before?: { to: Address; data: Hex }[]; validBefore?: number; nonce?: bigint } = {},
+): Promise<Hex> {
   const tx = TxEnvelopeTempo.from({
     chainId: CHAIN_ID,
-    calls: [digestCall({ account, digest: d, token: TOKEN })],
-    nonce: 0n,
+    calls: [...(o.before ?? []), digestCall({ account, digest: d, token: TOKEN })],
+    nonce: o.nonce ?? 0n,
     gas: 5_000_000n,
     maxFeePerGas: 1n,
     maxPriorityFeePerGas: 1n,
     feeToken: TOKEN,
+    ...(o.validBefore === undefined ? {} : { validBefore: o.validBefore }),
   })
   const signature = await signer.sign({ hash: TxEnvelopeTempo.getSignPayload(tx) })
   return TxEnvelopeTempo.serialize(tx, { signature: SignatureEnvelope.deserialize(signature) })
@@ -47,12 +63,32 @@ describe("a setup approval's passkey", () => {
       ok: true,
       transaction: null,
       kind: 'webauthn_signature',
+      validBefore: null,
     })
     const transaction = await transactionBy(passkey({}, root))
     expect(setupProofCheck({ kind: 'transaction', transaction }, c)).toMatchObject({
       ok: true,
       kind: 'webauthn_transaction',
+      validBefore: null,
     })
+  })
+
+  it('says when a transaction stops being good, so its reader can refuse one about to lapse', async () => {
+    const transaction = await transactionBy(passkey({}, root), digest, {
+      validBefore: 1_800_000_025,
+    })
+    expect(setupProofCheck({ kind: 'transaction', transaction }, c)).toMatchObject({
+      ok: true,
+      validBefore: 1_800_000_025n,
+    })
+  })
+
+  it('counts a transaction as lapsing once it has the margin or less left, and one with no end never', () => {
+    const end = 1_800_000_025n
+    expect(setupProofLapsing(end, end - SETUP_PROOF_MARGIN - 1n)).toBe(false)
+    expect(setupProofLapsing(end, end - SETUP_PROOF_MARGIN)).toBe(true)
+    expect(setupProofLapsing(end, end + 1n)).toBe(true)
+    expect(setupProofLapsing(null, end + 1_000n)).toBe(false)
   })
 
   it('refuses a bare secp256k1 or P-256 key, even one that is the account', async () => {
@@ -125,5 +161,75 @@ describe("a setup approval's passkey", () => {
     expect(reasonOf(setupProofCheck({ kind: 'transaction', transaction }, c))).toBe(
       'message.signature_invalid',
     )
+  })
+})
+
+describe('a fresh transaction for a setup whose transaction lapsed', () => {
+  const calls = [keyCall('0x01'), keyCall('0x02')]
+  const keptBy = (signer: Signer) =>
+    transactionBy(signer, digest, { before: calls, validBefore: 1_800_000_025 })
+  const freshBy = (signer: Signer, o: Parameters<typeof transactionBy>[2] = {}) =>
+    transactionBy(signer, digest, { before: calls, validBefore: 1_800_000_100, nonce: 1n, ...o })
+  const reasonOf = (check: ReturnType<typeof setupProofReplacementCheck>) =>
+    check.ok ? null : check.reason
+
+  it("takes the account's passkey signing the same calls again, and says when the fresh one lapses", async () => {
+    const signer = passkey({}, root)
+    const kept = await keptBy(signer)
+    const fresh = await freshBy(signer)
+    const check = setupProofReplacementCheck(kept, fresh, c)
+    expect(check).toEqual({
+      ok: true,
+      transaction: keccak256(fresh),
+      kind: 'webauthn_transaction',
+      validBefore: 1_800_000_100n,
+      keptValidBefore: 1_800_000_025n,
+    })
+  })
+
+  it('refuses the kept transaction sent again as its own replacement', async () => {
+    const kept = await keptBy(passkey({}, root))
+    expect(reasonOf(setupProofReplacementCheck(kept, kept, c))).toBe('setup.approval_mismatch')
+  })
+
+  it('refuses a fresh transaction that adds, drops, changes or reorders a call', async () => {
+    const signer = passkey({}, root)
+    const kept = await keptBy(signer)
+    for (const before of [
+      [...calls, keyCall('0x03')],
+      [calls[0] as { to: Address; data: Hex }],
+      [keyCall('0x01'), keyCall('0x03')],
+      [...calls].reverse(),
+    ]) {
+      const fresh = await freshBy(signer, { before })
+      expect(reasonOf(setupProofReplacementCheck(kept, fresh, c))).toBe('setup.approval_mismatch')
+    }
+  })
+
+  it('refuses a fresh transaction that carries another approval', async () => {
+    const signer = passkey({}, root)
+    const kept = await keptBy(signer)
+    const fresh = await transactionBy(signer, id('another approval'), { before: calls, nonce: 1n })
+    expect(reasonOf(setupProofReplacementCheck(kept, fresh, c))).toBe('message.signature_invalid')
+  })
+
+  it("refuses a fresh transaction another passkey or a bare key signed, with the passkey's reason", async () => {
+    const kept = await keptBy(passkey({}, root))
+    expect(reasonOf(setupProofReplacementCheck(kept, await freshBy(passkey()), c))).toBe(
+      'passkey.credential_mismatch',
+    )
+    const p256 = Account.fromP256(root)
+    expect(reasonOf(setupProofReplacementCheck(kept, await freshBy(p256), c))).toBe(
+      'passkey.required',
+    )
+    const elsewhere = passkey({ origin: 'https://avow.example' }, root)
+    expect(reasonOf(setupProofReplacementCheck(kept, await freshBy(elsewhere), c))).toBe(
+      'passkey.origin_mismatch',
+    )
+  })
+
+  it("refuses when the kept transaction can't be read for this chain", async () => {
+    const fresh = await freshBy(passkey({}, root))
+    expect(reasonOf(setupProofReplacementCheck('0x76c0', fresh, c))).toBe('setup.approval_mismatch')
   })
 })

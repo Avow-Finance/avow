@@ -1,6 +1,6 @@
 import { Base64, Bytes, Hash, Address as OxAddress } from 'ox'
-import { SignatureEnvelope } from 'ox/tempo'
-import { type Address, type Hex, isAddressEqual } from 'viem'
+import { SignatureEnvelope, type TxEnvelopeTempo } from 'ox/tempo'
+import { type Address, type Hex, isAddressEqual, keccak256 } from 'viem'
 import { z } from 'zod'
 import type { ReasonCode } from './reasons.js'
 import { type RootProof, rootProofCheck, signedChallengeOf } from './root-proof.js'
@@ -23,6 +23,19 @@ export interface PasskeySite {
   rpId: string
 }
 
+/**
+ * The least time, in seconds, a setup's transaction proof needs left before its `validBefore` when
+ * Avow records it, so the bytes still have time to reach Tempo once they're recorded.
+ */
+export const SETUP_PROOF_MARGIN = 5n
+
+/**
+ * Whether a transaction proof that stays good until `validBefore` has `SETUP_PROOF_MARGIN` or less
+ * left at `now`, so Avow records none of it. A proof with no end never lapses.
+ */
+export const setupProofLapsing = (validBefore: bigint | null, now: bigint): boolean =>
+  validBefore !== null && validBefore <= now + SETUP_PROOF_MARGIN
+
 /** How a setup's approval was said: a passkey's signature over its digest, or the transaction. */
 export const SETUP_PROOF_KINDS = ['webauthn_signature', 'webauthn_transaction'] as const
 export type SetupProofKind = (typeof SETUP_PROOF_KINDS)[number]
@@ -41,8 +54,13 @@ export type SetupProofRefusal = Extract<
   | 'message.signature_invalid'
 >
 
+/**
+ * What a setup's proof said once it passed: the transaction's hash for a transaction proof, how the
+ * passkey said it, and the transaction's `validBefore`, the chain time from which no block can take
+ * it, or null for a signature or a transaction with no end.
+ */
 export type SetupProofCheck =
-  | { ok: true; transaction: Hex | null; kind: SetupProofKind }
+  | { ok: true; transaction: Hex | null; kind: SetupProofKind; validBefore: bigint | null }
   | { ok: false; reason: SetupProofRefusal; detail: string }
 
 /** The fields of a WebAuthn assertion's client data that the check reads. Others may come too. */
@@ -138,9 +156,96 @@ export function setupProofCheck(
   }
   const said = rootProofCheck(proof, c)
   if (!said.ok) return no('message.signature_invalid', said.detail)
+  const validBefore = signed.transaction?.validBefore
   return {
     ok: true,
     transaction: said.transaction,
     kind: proof.kind === 'signature' ? 'webauthn_signature' : 'webauthn_transaction',
+    validBefore: validBefore === undefined ? null : BigInt(validBefore),
   }
+}
+
+/** A transaction proof read back from its bytes, or null when they aren't one. */
+function transactionOf(bytes: Hex, chainId: number): TxEnvelopeTempo.TxEnvelopeTempo | null {
+  const signed = signedChallengeOf(
+    { kind: 'transaction', transaction: bytes },
+    { digest: bytes, chainId },
+  )
+  return signed.ok ? signed.transaction : null
+}
+
+/** A value with every bigint as text, so two parts of a transaction compare as JSON. */
+const plain = (v: unknown) =>
+  JSON.stringify(v, (_k, x) => (typeof x === 'bigint' ? x.toString() : x)) ?? 'none'
+
+/** Whether two transactions make exactly the same calls, in the same order. */
+function sameCalls(a: TxEnvelopeTempo.TxEnvelopeTempo, b: TxEnvelopeTempo.TxEnvelopeTempo) {
+  return (
+    a.calls.length === b.calls.length &&
+    a.calls.every((call, i) => {
+      const other = b.calls[i]
+      return (
+        other !== undefined &&
+        (call.to ?? '').toLowerCase() === (other.to ?? '').toLowerCase() &&
+        (call.data ?? '0x').toLowerCase() === (other.data ?? '0x').toLowerCase() &&
+        (call.value ?? 0n) === (other.value ?? 0n)
+      )
+    })
+  )
+}
+
+/** The reasons `setupProofReplacementCheck` refuses with. */
+export type SetupProofReplacementRefusal = SetupProofRefusal | 'setup.approval_mismatch'
+
+/**
+ * What a fresh transaction said once it passed, as `setupProofCheck` says it, with the kept
+ * transaction's `validBefore`, which the caller holds the chain's clock to before it takes the
+ * fresh one.
+ */
+export type SetupProofReplacementCheck =
+  | (Extract<SetupProofCheck, { ok: true }> & { keptValidBefore: bigint | null })
+  | { ok: false; reason: SetupProofReplacementRefusal; detail: string }
+
+/**
+ * Whether `fresh` can stand in for `kept` as a setup's transaction proof, once `kept` lapsed before
+ * it landed. A transaction on an expiring nonce lands only before its `validBefore`, and a passkey
+ * signs it a few seconds before that, so a setup page that lost the race signs the same transaction
+ * afresh. The fresh one has to pass `setupProofCheck` for the same account and digest, which is the
+ * account's passkey on Avow's site saying the same approval, and be another transaction than the
+ * one kept. Then it has to make exactly the calls the kept one made, in order, on the same fee
+ * token and with the same key authorization or none, so it puts the same agent key on with the
+ * same limits and the same mandate's hash as its witness, approves the same suppliers on the same
+ * lock and carries the same digest call. It reads no chain, so whether `kept` lapsed and whether
+ * any key is already on the account are the caller's to read.
+ */
+export function setupProofReplacementCheck(
+  kept: Hex,
+  fresh: Hex,
+  c: { account: Address; digest: Hex; chainId: number; site: PasskeySite },
+): SetupProofReplacementCheck {
+  const no = (detail: string): SetupProofReplacementCheck => ({
+    ok: false,
+    reason: 'setup.approval_mismatch',
+    detail,
+  })
+  const was = transactionOf(kept, c.chainId)
+  if (!was) return no("The transaction kept for the setup can't be read for this chain")
+  const said = setupProofCheck({ kind: 'transaction', transaction: fresh }, c)
+  if (!said.ok) return said
+  const now = transactionOf(fresh, c.chainId)
+  if (!now || said.transaction === null) return no("The fresh transaction can't be read")
+  if (sameHex(said.transaction, keccak256(kept))) {
+    return no('The fresh transaction is the one kept, so it replaces nothing')
+  }
+  if (!sameCalls(was, now)) {
+    return no('The fresh transaction makes other calls than the one kept')
+  }
+  if (plain(was.feeToken) !== plain(now.feeToken)) {
+    return no('The fresh transaction pays its fees in another token than the one kept')
+  }
+  if (plain(was.keyAuthorization) !== plain(now.keyAuthorization)) {
+    return no('The fresh transaction authorizes another key in its envelope than the one kept')
+  }
+  const keptValidBefore = was.validBefore === undefined ? null : BigInt(was.validBefore)
+  return { ...said, keptValidBefore }
 }
