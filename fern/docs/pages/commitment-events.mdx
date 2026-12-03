@@ -5,7 +5,7 @@ slug: docs/reference/commitment-events
 
 A commitment event is the notice of one change in a commitment's life, such as a reserve reaching the lock, the supplier's acceptance or a charge leaving the reserve. It is one typed record with a code and that code's fixed fields, so your code can act on a change without parsing a sentence.
 
-`@avow-finance/spec` holds the shape, its JSON form, its slot and its hash. An agent reads a commitment's events straight from its lock with the SDK or the MCP server's `commitment_events` tool. Avow can also post a business's events to an address it adds, signed with a key Avow publishes, though that isn't switched on for testnet yet. The supplier's adapter sends its webhook events in this shape too.
+`@avow-finance/spec` holds the shape, its JSON form, its slot and its hash. An agent reads a commitment's events straight from its lock with the SDK or the MCP server's `commitment_events` tool. Avow can also post a business's events to an address it adds, signed with a key Avow publishes, though that isn't switched on for testnet yet. The supplier's adapter sends its webhook events in this shape too. [A commitment's lifecycle](/docs/get-started/commitment-lifecycle) draws the states these events move a commitment between.
 
 ## An event is a notice
 

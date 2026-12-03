@@ -1,0 +1,69 @@
+---
+title: A commitment's lifecycle
+slug: docs/get-started/commitment-lifecycle
+subtitle: Every state a commitment passes through, and who moves it to the next
+---
+
+A commitment starts as terms the buyer's agent proposes and ends in one of four states, and at every step the money in the lock can go only back to the business or to the supplier. The states before the reserve live on Avow's servers. From the moment the reserve is locked, the lock holds the state, and anyone can read it from Tempo without asking Avow.
+
+```mermaid
+stateDiagram-v2
+    direction TB
+    state "Draft" as draft
+    state "Agreed" as agreed
+    state "Awaiting approval" as awaiting_approval
+    state "Reserved" as reserved
+    state "Accepted" as accepted
+    state "Charge pending" as charge_pending
+    state "Paused for a ruling" as paused
+    state "Expired" as expired
+    state "Released" as released
+    state "Charged" as charged
+    state "Resolved" as resolved
+    note left of draft: Counter-offers are coming
+
+    [*] --> draft: Buyer's agent proposes terms
+    draft --> agreed: Both sides sign the terms
+    agreed --> awaiting_approval: Avow's mandate check passes
+    agreed --> expired: Lapses
+    awaiting_approval --> reserved: Avow approves, buyer's agent funds
+    awaiting_approval --> expired: Lapses
+    reserved --> accepted: Supplier accepts
+    reserved --> released: Not accepted in time (trigger), or Avow returns it
+    accepted --> released: Buyer's agent cancels in time, supplier consents, or release date (trigger)
+    accepted --> charge_pending: Supplier reports, Avow confirms
+    accepted --> paused: Report referred by Avow, unanswered (trigger) or contested by administrator
+    charge_pending --> charged: Contest window closes (trigger)
+    charge_pending --> paused: Administrator contests, or Avow pauses
+    charge_pending --> released: Supplier consents
+    paused --> resolved: Ruling or day-90 default (trigger)
+    paused --> released: Supplier consents before a ruling
+
+    classDef offChain stroke-dasharray: 4 4
+    classDef ending stroke-width: 3px
+    class draft,agreed,awaiting_approval,expired offChain
+    class expired,released,charged,resolved ending
+```
+
+Dashed states live on Avow's servers and the rest live on the lock, and the four with a heavy border are endings, which move nowhere. A step marked trigger happens once its deadline has passed, when any account sends `trigger` to the lock, so no step after the reserve waits on Avow to end.
+
+## Who moves each step
+
+- **Before the reserve.** The buyer's agent and the supplier sign the terms. Avow runs the mandate check and approves the reserve over the terms hash, and when the mandate asks for a person, the business's administrator approves first. The buyer's agent then funds the reserve with its own key, within the daily limit the keychain holds it to. No SDK call opens a thread order yet, so a buyer's order books at the listed terms and a draft moves straight to agreed. [Negotiation threads](/docs/reference/negotiation) sets out the signed moves a counter-offer will take.
+- **The reserve.** The supplier's signing key accepts it on the lock, and that acceptance is when the commitment exists. A reserve nobody accepts goes back to the business at the acceptance deadline, and Avow's settlement key can return it sooner.
+- **A charge.** The supplier reports a late cancellation or a no-show, inside the cap and the times the terms fixed, and the commitment stays accepted until Avow answers. The supplier can withdraw the report before then. Avow confirms it, which starts the contest window, or refers it to a ruling. A report Avow leaves unanswered past its deadline pauses for a ruling too.
+- **A dispute.** The administrator contests a charge with the business's root key, which pauses it, and nothing pays until someone rules. A contest is the ordinary way a business disagrees with a charge, and [Contesting a charge](/docs/charges-and-disputes/contesting) sets out its reasons. Avow rules until day 30 and the arbiter the terms name from day 30, and a ruling pays after its delay. With no ruling by day 90 the lock applies its default.
+- **Consent.** The supplier can give the reserve back at any point from acceptance until a ruling is posted, because the commitment was kept or because it failed to provide.
+
+## The four endings
+
+| Ending | How it got there | Where the money went |
+| --- | --- | --- |
+| Expired | `expired` | Nothing was locked |
+| Released | `kept`, `reached_release_date`, `cancelled_in_time`, `supplier_failed`, `not_accepted`, `agent_revoked` | The whole reserve back to the business |
+| Charged | `cancelled_late`, `no_show` | The charge to the supplier, and the rest of the reserve back to the business |
+| Resolved | `ruled`, `day_90_default` | What the ruling or the default gave each side, and never more than the reported charge to the supplier |
+
+The middle column lists the outcome a commitment record carries in `@avow-finance/spec`. Avow doesn't return a revoked agent's reserves yet, so today an unaccepted reserve from a revoked agent goes back at its acceptance deadline as `not_accepted`.
+
+`COMMITMENT_STATES`, `TRANSITIONS` and `OUTCOME_ENDINGS` in `@avow-finance/spec` hold the same states in code, and a test there fails when this page draws a state or a move they don't have. The lock pauses a report Avow referred, left unanswered or saw contested straight from accepted, a move `TRANSITIONS` doesn't list yet. [Commitment events](/docs/reference/commitment-events) names the event each step writes, and [Trust model](/docs/get-started/trust-model) says what happens to each state if Avow stops answering.
