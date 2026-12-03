@@ -5,7 +5,7 @@ slug: docs/reference/commitment-events
 
 A commitment event is the notice of one change in a commitment's life, such as a reserve reaching the lock, the supplier's acceptance or a charge leaving the reserve. It is one typed record with a code and that code's fixed fields, so your code can act on a change without parsing a sentence.
 
-`@avow-finance/spec` holds the shape, its JSON form, its slot and its hash. An agent reads a commitment's events straight from its lock with the SDK or the MCP server's `commitment_events` tool. Avow can also post a business's events to an address it adds, signed with a key Avow publishes, though that isn't switched on for testnet yet. The supplier's adapter sends its webhook events in this shape too.
+`@avow-finance/spec` holds the shape, its JSON form, its slot and its hash. An agent reads a commitment's events straight from its lock with the SDK or the MCP server's `commitment_events` tool. Avow can also post a business's events to an address it adds, signed with a key Avow publishes, though that isn't switched on for testnet yet. The supplier's adapter sends its webhook events in this shape too. [A commitment's lifecycle](/docs/get-started/commitment-lifecycle) draws the states these events move a commitment between.
 
 ## An event is a notice
 
@@ -105,7 +105,7 @@ A release says which of the lock's five steps made it and what reason that step 
 | `not_accepted` | A reserve nobody accepted went back at the acceptance deadline | 0 and null |
 | `reached_release_date` | A reserve with nothing reported went back at its release date | 0 and null |
 
-Avow doesn't return reserves for a revoked agent yet, so no lock has logged that reason. Until it does, a revoked agent's unaccepted reserve goes back at its acceptance deadline as `not_accepted`.
+When a business revokes an agent, Avow returns each reserve that agent made which no supplier has accepted yet, as `returned_by_avow` with reason code 1. A return the lock refuses is left to go back at its acceptance deadline as `not_accepted`.
 
 A business cancelling in time has no code of its own. It takes its reserve back on the lock, so it is a `reserve.released` with the cause `cancelled_in_time`. `booking.cancelled_late` is the cancellation Avow records once free cancellation has ended, which a late-cancellation charge rests on.
 

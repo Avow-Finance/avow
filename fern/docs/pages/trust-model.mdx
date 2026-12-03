@@ -6,7 +6,7 @@ subtitle: Who holds which key, what the lock holds Avow to, and what a reserve l
 
 Avow never holds a business's money. Every reserve sits in the business's own lock, and the lock sends it to two places only, back to the business or to the payee Avow's approval names. You do trust Avow with three decisions on each commitment. Avow approves the reserve, confirms or refers a charge the supplier reports, and rules on a disputed charge for the first 30 days. The lock caps what each of those decisions can move.
 
-This page lists the keys, what the lock enforces whatever Avow does, the most a dishonest Avow could cost each side, what happens when Avow stops answering, and what a reserve leaves unbacked.
+This page lists the keys, what the lock enforces whatever Avow does, which layer holds an agent to each limit, the most a dishonest Avow could cost each side, what happens when Avow stops answering, and what a reserve leaves unbacked.
 
 ## Who holds which key
 
@@ -34,6 +34,48 @@ None of Avow's keys can put money into a lock. The lock pulls a reserve only fro
 - **The lock can't be changed.** Avow's three key addresses and every timing are fixed when the lock is created. It has no owner, no upgrade path and no switch that freezes it.
 
 The limits on the agent sit under these. The account's keychain holds the access key to its daily limit, and the root key revokes it there, whatever Avow's API says. [Limits that hold](/docs/walkthroughs/limits) walks through each check.
+
+## Who holds an agent to its limits
+
+Three layers hold a buying agent to its limits, and each one refuses on its own. The SDK and Avow's API run the same mandate check under the mandate the administrator signed, Tempo's keychain holds the agent's key to the daily limit and expiry the root key set, and the lock takes a reserve only with Avow's approval over the terms hash.
+
+```mermaid
+flowchart TB
+    agent["Buyer's agent<br/>access key"]
+    subgraph check["The mandate check"]
+        sdk["Agent's SDK"]
+        api["Avow's API"]
+    end
+    keychain["Tempo's keychain<br/>daily limit and expiry"]
+    lock["The business's lock<br/>a reserve only with Avow's<br/>approval of the terms hash"]
+    verifier["Supplier's open verifier"]
+    agent -- "books" --> sdk
+    sdk -- "asks to approve" --> api
+    api -- "approval, which the<br/>agent sends with<br/>its access key" --> keychain
+    keychain --> lock
+    lock -. "read on the chain,<br/>never by calling Avow" .-> verifier
+```
+
+The lock never reads a price, so the SDK and Avow's API are the only layers holding an agent to a [price limit](/docs/reference/price-limits) or a mandate's limit over a rolling period. The supplier checks a commitment against the chain with the open verifier and never calls Avow.
+
+A seller's mandate stands apart. It has two layers, the selling agent's SDK and Avow's API, and no lock or keychain behind it, since the seller reserves nothing and its signing key moves no money.
+
+```mermaid
+flowchart TB
+    admin["Seller's administrator<br/>root key"]
+    agent["Selling agent<br/>signing key"]
+    subgraph sellerCheck["The two layers"]
+        sdk["Selling agent's SDK"]
+        api["Avow's API, where<br/>seller's mandates are on"]
+    end
+    lock["Buyer's lock<br/>never reads a<br/>seller's mandate"]
+    admin -- "signs a seller's<br/>mandate for the key" --> agent
+    agent -- "lists, quotes,<br/>accepts" --> sdk
+    sdk -- "sale within<br/>the mandate" --> api
+    api -- "the agent's acceptance<br/>after both checks" --> lock
+```
+
+Avow holds a selling agent to its mandate only on a deployment with seller's mandates on, as testnet has them, and checks each sale when the seller quotes and again before it approves the buyer's reserve. A seller running other code meets only Avow's layer, and where seller's mandates are off its signing key is its only limit. [Seller's mandates](/docs/reference/seller-mandate) sets out both layers.
 
 ## What the client checks before it funds
 

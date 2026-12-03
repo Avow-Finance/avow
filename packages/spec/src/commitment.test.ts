@@ -1,3 +1,5 @@
+import { readFileSync } from 'node:fs'
+import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
 import {
   COMMITMENT_STATES,
@@ -7,6 +9,7 @@ import {
   type CommitmentState,
   canMove,
   ENDINGS,
+  type Ending,
   isContested,
   isEnding,
   isOffChain,
@@ -112,5 +115,83 @@ describe('commitment states', () => {
     for (const state of COMMITMENT_STATES) {
       expect((RAIL_STATES as readonly string[]).includes(state), state).toBe(!isOffChain(state))
     }
+  })
+})
+
+describe('the lifecycle page', () => {
+  const page = readFileSync(
+    join(import.meta.dirname, '../../../fern/docs/pages/commitment-lifecycle.mdx'),
+    'utf8',
+  )
+  // The page draws the lifecycle in several diagrams, so every check reads all of them as one.
+  const diagrams = [...page.matchAll(/```mermaid\n([\s\S]*?)```/g)].map((m) => m[1] as string)
+  const lines = diagrams.flatMap((d) => d.split('\n').map((line) => line.trim()))
+  const classed = (name: string) => [
+    ...new Set(
+      lines.flatMap((line) => {
+        const m = /^class ([a-z_,]+) ([A-Za-z]+)$/.exec(line)
+        return m && m[2] === name ? (m[1] as string).split(',') : []
+      }),
+    ),
+  ]
+  const arrows = lines.filter((line) => line.includes('-->'))
+
+  // A counter-offer moves a draft to itself, which the page marks as coming, since no SDK call
+  // opens a thread order yet.
+  const COMING = ['draft draft']
+  // Moves the lock takes that TRANSITIONS doesn't list yet. The lock pauses a report Avow
+  // referred, left unanswered or saw contested straight from accepted, and takes a paused
+  // commitment back to accepted when the supplier withdraws a report contested before Avow acted.
+  const LOCK_ONLY = ['accepted paused', 'paused accepted']
+
+  it('has diagrams to read', () => {
+    expect(diagrams.length).toBeGreaterThan(0)
+  })
+
+  it('draws every state and nothing else', () => {
+    const drawn = lines.flatMap((line) => /^state "[^"]+" as ([a-z_]+)$/.exec(line)?.[1] ?? [])
+    expect([...new Set(drawn)].sort()).toEqual([...COMMITMENT_STATES].sort())
+  })
+
+  it('draws every move once, each with who makes it', () => {
+    const edges = arrows.flatMap((line) => {
+      const m = /^([a-z_]+) --> ([a-z_]+)\b/.exec(line)
+      return m ? [`${m[1]} ${m[2]}`] : []
+    })
+    const listed = Object.entries(TRANSITIONS).flatMap(([from, targets]) =>
+      targets.map((to) => `${from} ${to}`),
+    )
+    expect(edges.sort()).toEqual(
+      [...listed.filter((e) => !COMING.includes(e)), ...LOCK_ONLY].sort(),
+    )
+    for (const e of LOCK_ONLY) expect(listed).not.toContain(e)
+    expect(lines.some((line) => /^note (left|right) of draft: .*\bcoming\b/i.test(line))).toBe(true)
+    for (const line of arrows) expect(line).toMatch(/: \S/)
+  })
+
+  it('marks the states off the chain and the endings', () => {
+    expect(classed('offChain').sort()).toEqual([...OFF_CHAIN_STATES].sort())
+    expect(classed('ending').sort()).toEqual([...ENDINGS].sort())
+  })
+
+  it("lists each ending's outcomes as the spec holds them", () => {
+    const section = page.slice(page.indexOf('## The four endings'))
+    const listed = Object.fromEntries(
+      ENDINGS.map((ending: Ending) => {
+        const label = ending[0]?.toUpperCase() + ending.slice(1)
+        const row = new RegExp(`^\\| ${label} \\| ([^|]+) \\|`, 'm').exec(section)?.[1] ?? ''
+        return [ending, [...row.matchAll(/`([a-z_0-9]+)`/g)].map((m) => m[1]).sort()]
+      }),
+    )
+    const held = Object.fromEntries(
+      ENDINGS.map((ending: Ending) => [
+        ending,
+        Object.entries(OUTCOME_ENDINGS)
+          .filter(([, e]) => e === ending)
+          .map(([kind]) => kind)
+          .sort(),
+      ]),
+    )
+    expect(listed).toEqual(held)
   })
 })
