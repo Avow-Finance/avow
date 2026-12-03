@@ -7,22 +7,17 @@ import {
   type CommitmentFields,
   type CommitmentState,
   type ContestRecord,
+  canHoldContest,
   canMove,
   ENDINGS,
-  isContested,
   isEnding,
+  isReleaseAfterContest,
   OUTCOME_ENDINGS,
   type OutcomeKind,
   TRANSITIONS,
 } from './commitment.js'
 import { testnetDemoTerms } from './demo.js'
-import {
-  ERC8183_STATUS_OF,
-  ERC8183_TRANSITIONS,
-  type Erc8183Status,
-  erc8183Status,
-  toErc8183Job,
-} from './erc8183.js'
+import { ERC8183_TRANSITIONS, type Erc8183Status, erc8183Status, toErc8183Job } from './erc8183.js'
 import { lockTerms, termsHash } from './terms.js'
 import { ARBITER, CHAIN_ID, id, LOCK, newKey, PAYEE, START, TOKEN } from './test-helpers.js'
 import { COMMITMENT_RECORD_VERSION } from './version.js'
@@ -95,6 +90,14 @@ function ended(
   } as Commitment
 }
 
+/** A record in a state before an ending, holding the business's contest when `contested`. */
+const liveIn = (state: CommitmentState, contested: boolean): Commitment =>
+  ({ ...fields, state, contest: contested ? contest : null, outcome: null }) as Commitment
+
+/** Whether a record in `state` can be without a contest, and whether it can hold one. */
+const contestsIn = (state: CommitmentState): boolean[] =>
+  canHoldContest(state) ? [false, true] : [false]
+
 /** Every amount a kind of ending can charge: all of the reserve, half of it, or none. */
 const chargesFor = (kind: OutcomeKind): bigint[] => {
   const ending = OUTCOME_ENDINGS[kind]
@@ -132,45 +135,60 @@ describe('commitments as ERC-8183 jobs', () => {
   it('moves a job only as ERC-8183 allows, for every move a commitment makes', () => {
     const allowed = (from: Erc8183Status, to: Erc8183Status) =>
       from === to || ERC8183_TRANSITIONS[from].includes(to)
-    const statusOf = (state: CommitmentState) =>
-      ERC8183_STATUS_OF[state as keyof typeof ERC8183_STATUS_OF]
-    // Every move into an ending, with each kind of outcome that ending holds.
-    const endings: { from: CommitmentState; kind: OutcomeKind }[] = []
     for (const [from, targets] of Object.entries(TRANSITIONS) as [
       CommitmentState,
       readonly CommitmentState[],
     ][]) {
       if (!live(from)) continue
       for (const to of targets) {
-        if (live(to)) {
-          const [start, end] = [statusOf(from), statusOf(to)]
-          expect(allowed(start, end), `${from} to ${to} moves a job ${start} to ${end}`).toBe(true)
-          continue
+        for (const before of contestsIn(from)) {
+          // The supplier withdraws only a report the business contested, so the lock moves a
+          // paused commitment back to accepted only with a contest on record.
+          if (from === 'paused' && to === 'accepted' && !before) continue
+          const start = erc8183Status(liveIn(from, before))
+          if (live(to)) {
+            // A contest stays on record once made, and only a move into paused makes one.
+            const after = before ? [true] : to === 'paused' ? [false, true] : [false]
+            for (const contested of after.filter((c) => !c || canHoldContest(to))) {
+              const end = erc8183Status(liveIn(to, contested))
+              const move = `${from} to ${to}${contested ? ' with a contest' : ''}`
+              expect(allowed(start, end), `${move} moves a job ${start} to ${end}`).toBe(true)
+            }
+            continue
+          }
+          for (const kind of OUTCOME_KINDS.filter((k) => OUTCOME_ENDINGS[k] === to)) {
+            if (before && to === 'released' && !isReleaseAfterContest(kind)) continue
+            for (const charged of chargesFor(kind)) {
+              const end = erc8183Status(ended(kind, charged, before))
+              const move = `${from} to ${kind}, charging ${charged}, moves a job ${start} to ${end}`
+              expect(allowed(start, end), move).toBe(true)
+              // ERC-8183 lets a job expire only once block.timestamp reaches expiredAt.
+              if (ENDS_BEFORE_RELEASE_DATE[kind]) expect(end, move).not.toBe('Expired')
+            }
+          }
         }
-        const kinds = OUTCOME_KINDS.filter((kind) => OUTCOME_ENDINGS[kind] === to)
-        endings.push(...kinds.map((kind) => ({ from, kind })))
       }
     }
-    for (const { from, kind } of endings) {
-      const start = statusOf(from)
-      for (const charged of chargesFor(kind)) {
-        const end = erc8183Status(ended(kind, charged))
-        const move = `${from} to ${kind}, charging ${charged}, moves a job ${start} to ${end}`
-        expect(allowed(start, end), move).toBe(true)
-        // ERC-8183 lets a job expire only once block.timestamp reaches expiredAt.
-        if (ENDS_BEFORE_RELEASE_DATE[kind]) expect(end, move).not.toBe('Expired')
-      }
-    }
+  })
+
+  it('keeps a job submitted when a contested report is withdrawn', () => {
+    expect(erc8183Status(liveIn('paused', true))).toBe('Submitted')
+    expect(erc8183Status(liveIn('accepted', true))).toBe('Submitted')
+    expect(erc8183Status(liveIn('accepted', false))).toBe('Funded')
+    expect(ERC8183_TRANSITIONS.Submitted).not.toContain('Funded')
   })
 
   it('shows an early release by consent as a rejection, which the evaluator can make at any time', () => {
     for (const from of CONSENT_STATES) {
       expect(canMove(from, 'released'), from).toBe(true)
-      for (const kind of CONSENT_OUTCOMES) {
-        // A consent after a contest leaves the contest on the record.
-        const status = erc8183Status(ended(kind, 0n, isContested(from)))
-        expect(status, `${kind} from ${from}`).toBe('Rejected')
-        expect(ERC8183_TRANSITIONS[ERC8183_STATUS_OF[from]]).toContain(status)
+      for (const contested of contestsIn(from)) {
+        const start = erc8183Status(liveIn(from, contested))
+        for (const kind of CONSENT_OUTCOMES) {
+          // A consent after a contest leaves the contest on the record.
+          const status = erc8183Status(ended(kind, 0n, contested))
+          expect(status, `${kind} from ${from}`).toBe('Rejected')
+          expect(ERC8183_TRANSITIONS[start]).toContain(status)
+        }
       }
     }
   })
