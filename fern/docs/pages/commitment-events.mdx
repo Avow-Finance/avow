@@ -105,7 +105,7 @@ A release says which of the lock's five steps made it and what reason that step 
 | `not_accepted` | A reserve nobody accepted went back at the acceptance deadline | 0 and null |
 | `reached_release_date` | A reserve with nothing reported went back at its release date | 0 and null |
 
-Avow doesn't return reserves for a revoked agent yet, so no lock has logged that reason. Until it does, a revoked agent's unaccepted reserve goes back at its acceptance deadline as `not_accepted`.
+When a business revokes an agent, Avow returns each reserve that agent made which no supplier has accepted yet, as `returned_by_avow` with reason code 1. A return the lock refuses is left to go back at its acceptance deadline as `not_accepted`.
 
 A business cancelling in time has no code of its own. It takes its reserve back on the lock, so it is a `reserve.released` with the cause `cancelled_in_time`. `booking.cancelled_late` is the cancellation Avow records once free cancellation has ended, which a late-cancellation charge rests on.
 
