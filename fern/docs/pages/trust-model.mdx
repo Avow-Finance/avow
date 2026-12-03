@@ -37,57 +37,45 @@ The limits on the agent sit under these. The account's keychain holds the access
 
 ## Who holds an agent to its limits
 
-Three layers hold a buying agent to its limits, and each one refuses on its own. The SDK and Avow's API run the same mandate check, the lock takes a reserve only with Avow's approval over the terms hash, and Tempo's keychain holds the agent's key to its daily limit and expiry.
+Three layers hold a buying agent to its limits, and each one refuses on its own. The SDK and Avow's API run the same mandate check under the mandate the administrator signed, Tempo's keychain holds the agent's key to the daily limit and expiry the root key set, and the lock takes a reserve only with Avow's approval over the terms hash.
 
 ```mermaid
 flowchart TB
-    subgraph buyer["Buyer's business"]
-        admin["Administrator<br/>passkey and root key"]
-        agent["Buyer's agent<br/>access key"]
-    end
-    subgraph check["Layer 1, the mandate check"]
+    agent["Buyer's agent<br/>access key"]
+    subgraph check["The mandate check"]
         sdk["Agent's SDK"]
         api["Avow's API"]
     end
-    subgraph tempo["Tempo"]
-        keychain["Layer 3, the keychain<br/>daily limit and expiry"]
-        lock["Layer 2, the business's lock<br/>reserve only with Avow's approval"]
-    end
-    subgraph supplier["Supplier"]
-        supplierAgent["Supplier's agent<br/>signing key"]
-        verifier["Open verifier"]
-    end
-    admin -- "signs the mandate" --> check
-    admin -- "enrolls the key" --> keychain
+    keychain["Tempo's keychain<br/>daily limit and expiry"]
+    lock["The business's lock<br/>a reserve only with Avow's<br/>approval of the terms hash"]
+    verifier["Supplier's open verifier"]
     agent -- "books" --> sdk
     sdk -- "asks to approve" --> api
-    api -. "approval over the terms hash" .-> lock
-    agent -- "funds the reserve" --> keychain
+    api -- "approval, which the<br/>agent sends with<br/>its access key" --> keychain
     keychain --> lock
-    supplierAgent -- "accepts" --> lock
-    verifier -. "reads, never calls Avow" .-> lock
+    lock -. "read on the chain,<br/>never by calling Avow" .-> verifier
 ```
 
-The lock never reads a price, so the SDK and Avow's API are the only layers holding an agent to a [price limit](/docs/reference/price-limits) or a limit over a rolling period. The supplier checks a commitment against the chain with the open verifier and never calls Avow.
+The lock never reads a price, so the SDK and Avow's API are the only layers holding an agent to a [price limit](/docs/reference/price-limits) or a mandate's limit over a rolling period. The supplier checks a commitment against the chain with the open verifier and never calls Avow.
 
 A seller's mandate stands apart. It has two layers, the selling agent's SDK and Avow's API, and no lock or keychain behind it, since the seller reserves nothing and its signing key moves no money.
 
 ```mermaid
 flowchart TB
-    sellerAdmin["Seller's administrator<br/>root key"]
-    subgraph sellerCheck["Two layers"]
-        sellerSdk["Selling agent's SDK"]
-        sellerApi["Avow's API<br/>where seller's mandates are on"]
+    admin["Seller's administrator<br/>root key"]
+    agent["Selling agent<br/>signing key"]
+    subgraph sellerCheck["The two layers"]
+        sdk["Selling agent's SDK"]
+        api["Avow's API, where<br/>seller's mandates are on"]
     end
-    sellingAgent["Selling agent<br/>signing key"]
-    buyerLock["Buyer's lock<br/>never reads a seller's mandate"]
-    sellerAdmin -- "signs the seller's mandate" --> sellerCheck
-    sellingAgent -- "lists, quotes, accepts" --> sellerSdk
-    sellerSdk --> sellerApi
-    sellingAgent -- "acceptance" --> buyerLock
+    lock["Buyer's lock<br/>never reads a<br/>seller's mandate"]
+    admin -- "signs a seller's<br/>mandate for the key" --> agent
+    agent -- "lists, quotes,<br/>accepts" --> sdk
+    sdk -- "sale within<br/>the mandate" --> api
+    api -- "the agent's acceptance<br/>after both checks" --> lock
 ```
 
-Avow holds a selling agent to its mandate only on a deployment with seller's mandates on, as testnet has them. A seller running other code meets only Avow's layer, and where seller's mandates are off its signing key is its only limit. [Seller's mandates](/docs/reference/seller-mandate) sets out both layers.
+Avow holds a selling agent to its mandate only on a deployment with seller's mandates on, as testnet has them, and checks each sale when the seller quotes and again before it approves the buyer's reserve. A seller running other code meets only Avow's layer, and where seller's mandates are off its signing key is its only limit. [Seller's mandates](/docs/reference/seller-mandate) sets out both layers.
 
 ## What the client checks before it funds
 
