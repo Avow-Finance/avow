@@ -52,12 +52,13 @@ export type SetupProofRefusal = Extract<
   | 'passkey.user_not_verified'
   | 'passkey.credential_mismatch'
   | 'message.signature_invalid'
+  | 'setup.proof_endless'
 >
 
 /**
  * What a setup's proof said once it passed: the transaction's hash for a transaction proof, how the
  * passkey said it, and the transaction's `validBefore`, the chain time from which no block can take
- * it, or null for a signature or a transaction with no end.
+ * it, or null for a signature.
  */
 export type SetupProofCheck =
   | { ok: true; transaction: Hex | null; kind: SetupProofKind; validBefore: bigint | null }
@@ -156,12 +157,20 @@ export function setupProofCheck(
   }
   const said = rootProofCheck(proof, c)
   if (!said.ok) return no('message.signature_invalid', said.detail)
-  const validBefore = signed.transaction?.validBefore
+  if (signed.transaction === null) {
+    return { ok: true, transaction: null, kind: 'webauthn_signature', validBefore: null }
+  }
+  // A transaction with no end could land at any time, even after its setup failed, and nothing
+  // could ever show it can't land, so it's never taken as a setup's proof.
+  const validBefore = signed.transaction.validBefore
+  if (validBefore === undefined) {
+    return no('setup.proof_endless', 'The transaction names no time it stops being good')
+  }
   return {
     ok: true,
     transaction: said.transaction,
-    kind: proof.kind === 'signature' ? 'webauthn_signature' : 'webauthn_transaction',
-    validBefore: validBefore === undefined ? null : BigInt(validBefore),
+    kind: 'webauthn_transaction',
+    validBefore: BigInt(validBefore),
   }
 }
 
@@ -177,6 +186,33 @@ function transactionOf(bytes: Hex, chainId: number): TxEnvelopeTempo.TxEnvelopeT
 /** A value with every bigint as text, so two parts of a transaction compare as JSON. */
 const plain = (v: unknown) =>
   JSON.stringify(v, (_k, x) => (typeof x === 'bigint' ? x.toString() : x)) ?? 'none'
+
+/**
+ * The fields a fresh transaction may set afresh: its nonce, the window it's good in, what it pays
+ * for gas and its signature, and the sender the signature names. Every other field it carries, or
+ * leaves out, has to be exactly the kept transaction's.
+ */
+const MAY_DIFFER: ReadonlySet<string> = new Set([
+  'nonce',
+  'validBefore',
+  'validAfter',
+  'gas',
+  'maxFeePerGas',
+  'maxPriorityFeePerGas',
+  'signature',
+  'from',
+])
+
+/** The first field outside `MAY_DIFFER` the two transactions don't hold alike, or null. */
+function fixedFieldDiffering(
+  a: TxEnvelopeTempo.TxEnvelopeTempo,
+  b: TxEnvelopeTempo.TxEnvelopeTempo,
+): string | null {
+  const fields = new Set([...Object.keys(a), ...Object.keys(b)])
+  const at = (tx: TxEnvelopeTempo.TxEnvelopeTempo, k: string) =>
+    plain((tx as Record<string, unknown>)[k])
+  return [...fields].sort().find((k) => !MAY_DIFFER.has(k) && at(a, k) !== at(b, k)) ?? null
+}
 
 /** Whether two transactions make exactly the same calls, in the same order. */
 function sameCalls(a: TxEnvelopeTempo.TxEnvelopeTempo, b: TxEnvelopeTempo.TxEnvelopeTempo) {
@@ -212,11 +248,14 @@ export type SetupProofReplacementCheck =
  * signs it a few seconds before that, so a setup page that lost the race signs the same transaction
  * afresh. The fresh one has to pass `setupProofCheck` for the same account and digest, which is the
  * account's passkey on Avow's site saying the same approval, and be another transaction than the
- * one kept. Then it has to make exactly the calls the kept one made, in order, on the same fee
- * token and with the same key authorization or none, so it puts the same agent key on with the
- * same limits and the same mandate's hash as its witness, approves the same suppliers on the same
- * lock and carries the same digest call. It reads no chain, so whether `kept` lapsed and whether
- * any key is already on the account are the caller's to read.
+ * one kept, with an end of its own, since `setupProofCheck` takes no transaction without one. Then
+ * it has to make exactly the calls the kept one made, in order, so it puts the same agent key on
+ * with the same limits and the same mandate's hash as its witness, approves the same suppliers on
+ * the same lock and carries the same digest call. Every other field outside `MAY_DIFFER` has to be
+ * the kept one's too, among them the fee token, the nonce lane, the key authorization, the
+ * authorization list and the access list, so a fresh transaction can't move to a lane it could
+ * land on at any time or carry anything the kept one didn't. It reads no chain, so whether `kept`
+ * lapsed and whether any key is already on the account are the caller's to read.
  */
 export function setupProofReplacementCheck(
   kept: Hex,
@@ -240,11 +279,9 @@ export function setupProofReplacementCheck(
   if (!sameCalls(was, now)) {
     return no('The fresh transaction makes other calls than the one kept')
   }
-  if (plain(was.feeToken) !== plain(now.feeToken)) {
-    return no('The fresh transaction pays its fees in another token than the one kept')
-  }
-  if (plain(was.keyAuthorization) !== plain(now.keyAuthorization)) {
-    return no('The fresh transaction authorizes another key in its envelope than the one kept')
+  const differing = fixedFieldDiffering({ ...was, calls: [] }, { ...now, calls: [] })
+  if (differing !== null) {
+    return no(`The fresh transaction's ${differing} isn't the one kept's`)
   }
   const keptValidBefore = was.validBefore === undefined ? null : BigInt(was.validBefore)
   return { ...said, keptValidBefore }

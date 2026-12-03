@@ -1,4 +1,5 @@
-import { SignatureEnvelope, TxEnvelopeTempo } from 'ox/tempo'
+import { Secp256k1 } from 'ox'
+import { AuthorizationTempo, SignatureEnvelope, TxEnvelopeTempo } from 'ox/tempo'
 import { type Address, type Hex, keccak256 } from 'viem'
 import { Account, P256 } from 'viem/tempo'
 import { describe, expect, it } from 'vitest'
@@ -36,7 +37,12 @@ const keyCall = (data: Hex) => ({
 async function transactionBy(
   signer: Signer,
   d: Hex = digest,
-  o: { before?: { to: Address; data: Hex }[]; validBefore?: number; nonce?: bigint } = {},
+  o: {
+    before?: { to: Address; data: Hex }[]
+    validBefore?: number | null
+    nonce?: bigint
+    extra?: Record<string, unknown>
+  } = {},
 ): Promise<Hex> {
   const tx = TxEnvelopeTempo.from({
     chainId: CHAIN_ID,
@@ -46,8 +52,10 @@ async function transactionBy(
     maxFeePerGas: 1n,
     maxPriorityFeePerGas: 1n,
     feeToken: TOKEN,
-    ...(o.validBefore === undefined ? {} : { validBefore: o.validBefore }),
-  })
+    // A setup page signs on an expiring nonce, good for 25 seconds, unless a test says otherwise.
+    ...(o.validBefore === null ? {} : { validBefore: o.validBefore ?? 1_800_000_025 }),
+    ...o.extra,
+  } as never)
   const signature = await signer.sign({ hash: TxEnvelopeTempo.getSignPayload(tx) })
   return TxEnvelopeTempo.serialize(tx, { signature: SignatureEnvelope.deserialize(signature) })
 }
@@ -69,8 +77,15 @@ describe("a setup approval's passkey", () => {
     expect(setupProofCheck({ kind: 'transaction', transaction }, c)).toMatchObject({
       ok: true,
       kind: 'webauthn_transaction',
-      validBefore: null,
+      validBefore: 1_800_000_025n,
     })
+  })
+
+  it('refuses a transaction that names no time it stops being good, since it could land at any time', async () => {
+    const transaction = await transactionBy(passkey({}, root), digest, { validBefore: null })
+    expect(reasonOf(setupProofCheck({ kind: 'transaction', transaction }, c))).toBe(
+      'setup.proof_endless',
+    )
   })
 
   it('says when a transaction stops being good, so its reader can refuse one about to lapse', async () => {
@@ -226,6 +241,69 @@ describe('a fresh transaction for a setup whose transaction lapsed', () => {
     expect(reasonOf(setupProofReplacementCheck(kept, await freshBy(elsewhere), c))).toBe(
       'passkey.origin_mismatch',
     )
+  })
+
+  it('refuses a fresh transaction with no end, though it passes every other check', async () => {
+    const signer = passkey({}, root)
+    const kept = await keptBy(signer)
+    const fresh = await freshBy(signer, { validBefore: null, extra: { nonceKey: 7n } })
+    expect(reasonOf(setupProofReplacementCheck(kept, fresh, c))).toBe('setup.proof_endless')
+  })
+
+  it('refuses a fresh transaction on another nonce lane, or carrying what the kept one left out', async () => {
+    const signer = passkey({}, root)
+    const EXPIRING = 2n ** 256n - 1n
+    const kept = await keptBy(signer)
+    const keptExpiring = await transactionBy(signer, digest, {
+      before: calls,
+      extra: { nonceKey: EXPIRING },
+    })
+    const pk = Secp256k1.randomPrivateKey()
+    const auth = AuthorizationTempo.from({
+      address: '0xbbbbbbbb00000000000000000000000000000000',
+      chainId: CHAIN_ID,
+      nonce: 0n,
+    })
+    const sig = Secp256k1.sign({ payload: AuthorizationTempo.getSignPayload(auth), privateKey: pk })
+    const delegated = AuthorizationTempo.from(auth, {
+      signature: SignatureEnvelope.from(sig),
+    } as never)
+    const cases: [Hex, Hex][] = [
+      [keptExpiring, await freshBy(signer, { extra: { nonceKey: 7n } })],
+      [kept, await freshBy(signer, { extra: { authorizationList: [delegated] } })],
+      [
+        kept,
+        await freshBy(signer, {
+          extra: { accessList: [{ address: TOKEN, storageKeys: [id('slot')] }] },
+        }),
+      ],
+      [
+        kept,
+        await freshBy(signer, {
+          extra: { feeToken: '0x20c0000000000000000000000000000000000002' },
+        }),
+      ],
+    ]
+    for (const [was, fresh] of cases) {
+      const check = setupProofReplacementCheck(was, fresh, c)
+      expect(reasonOf(check), JSON.stringify(check.ok ? null : check.detail)).not.toBeNull()
+    }
+  })
+
+  it('lets a fresh transaction set its own nonce, window and gas', async () => {
+    const signer = passkey({}, root)
+    const kept = await keptBy(signer)
+    const fresh = await freshBy(signer, {
+      nonce: 9n,
+      validBefore: 1_800_000_200,
+      extra: {
+        validAfter: 1_800_000_090,
+        gas: 4_000_000n,
+        maxFeePerGas: 2n,
+        maxPriorityFeePerGas: 2n,
+      },
+    })
+    expect(setupProofReplacementCheck(kept, fresh, c).ok).toBe(true)
   })
 
   it("refuses when the kept transaction can't be read for this chain", async () => {
