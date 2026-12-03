@@ -51,12 +51,12 @@ export const ERC8183_STATUS_OF: {
  * Every other ending gave the whole reserve back, often before the release date, or never held
  * one, as a rejected job does. An accepted commitment that holds a contest came back from paused
  * when the supplier withdrew the contested report, and ERC-8183 never moves a submitted job back
- * to funded, so it stays submitted.
+ * to funded, so it stays where paused put it.
  */
 export function erc8183Status(c: Commitment): Erc8183Status {
   switch (c.state) {
     case 'accepted':
-      return c.contest === null ? ERC8183_STATUS_OF.accepted : 'Submitted'
+      return c.contest === null ? ERC8183_STATUS_OF.accepted : ERC8183_STATUS_OF.paused
     case 'charged':
       return 'Completed'
     case 'resolved':
