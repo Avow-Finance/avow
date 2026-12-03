@@ -104,7 +104,11 @@ export const COMMAND_AVAILABILITY = {
   },
   'ask-to-approve-sale': NEXT_RELEASE,
   verify: TESTNET,
-  loop: TESTNET,
+  loop: {
+    status: 'testnet',
+    nextRelease: 'stopping before a booking the mandate hands to a person',
+  },
+  try: NEXT_RELEASE,
   'top-up': { status: 'testnet', nextRelease: PLAIN_LIMITS },
   mcp: TESTNET,
   fresh: { status: 'testnet', nextRelease: PLAIN_LIMITS },
