@@ -5,6 +5,8 @@ slug: docs/reference/business-activation
 
 A developer tells their agent to set up Avow, and the agent does the setting up. It makes its own key, drafts the business, proposes the authority its task needs and sends its person one link. The person creates the business's passkey, reviews one card, changes what they want and approves. Agents operate and people govern, so nothing is granted until the new business account's root key approves with a passkey on Avow's site, and the limits that land are the ones that key approved.
 
+On testnet today an agent can start, read and cancel a setup, and nobody can approve one yet, since the console's page that a setup's link opens hasn't shipped. Until it does, an agent whose person has no business connects with `connect`, and its person sets up a sandbox business from that link. [Tools and commands](/docs/reference/tools) marks the setup tools and `set-up` the same way.
+
 A setup is an approval request of the kind `setup`, so it has the same record, the same states and the same reason list as every other request. It names no business while it waits, since none exists yet, and it names the business it made once it's active.
 
 ## What an agent proposes
