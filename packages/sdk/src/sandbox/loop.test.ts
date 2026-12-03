@@ -52,6 +52,8 @@ function world(
     chargeFails?: unknown
     /** Makes the second booking come back under a mandate the agent no longer holds. */
     mandateReplaced?: boolean
+    /** Makes the lock pay a confirmed charge once its contest window closes. */
+    pays?: boolean
   } = {},
 ) {
   let now = START
@@ -113,7 +115,10 @@ function world(
       if (o.confirms === false || now < reportedAt + 60n) {
         return { ...base, state: 'accepted', hasReport: true }
       }
-      return { ...base, state: 'charge_pending', chargeStart: reportedAt + 60n }
+      const chargeStart = reportedAt + 60n
+      // A confirmed charge holds its amount, gives the rest back, and pays when the window closes.
+      if (o.pays && now >= chargeStart + 600n + 5n) return { ...base, state: 'charged', held: 0n }
+      return { ...base, state: 'charge_pending', chargeStart, held: 5_000_000n }
     }
     const released = o.releases !== false && now >= t.releaseDate + 20n
     return { ...base, state: released ? 'released' : 'accepted' }
@@ -172,8 +177,8 @@ describe('runLoop', () => {
     const w = world()
     const outcome = await runLoop(w.deps)
     expect(w.booked()).toBe(2)
-    expect(outcome.kept.state).toBe('released')
-    expect(outcome.kept.reference.commitmentId).toBe(idOf(2))
+    expect(outcome.kept?.state).toBe('released')
+    expect(outcome.kept?.reference.commitmentId).toBe(idOf(2))
     expect(outcome.cancelled.reference.commitmentId).toBe(idOf(1))
     // Avow is asked to record the cancellation the clock margin inside the late window, and the
     // supplier is asked to report the margin after it, so Avow confirms rather than refers.
@@ -199,6 +204,39 @@ describe('runLoop', () => {
     ])
   })
 
+  it('books only the booking it cancels, and follows the charge until the lock pays it', async () => {
+    const w = world({ pays: true })
+    const outcome = await runLoop({ ...w.deps, shape: { keep: false, untilPaid: true } })
+    expect(w.booked()).toBe(1)
+    expect(outcome.kept).toBeNull()
+    expect(outcome.cancelled.reserve).toBe(10_000_000n)
+    expect(outcome.cancelled.charge).toMatchObject({ outcome: 'charged', held: 0n })
+    // The run waits past the close of the contest window, which the confirmed charge set.
+    const paysAt = w.reportedAt() + 60n + 600n
+    expect(w.now()).toBeGreaterThanOrEqual(paysAt)
+    expect(w.steps.map((s) => s.type)).toEqual([
+      'booking',
+      'booked',
+      'accepted',
+      'waiting',
+      'cancelled',
+      'reported',
+      'waiting',
+      'waiting',
+    ])
+    expect(w.steps.at(-1)).toMatchObject({ type: 'waiting', for: 'payment' })
+  })
+
+  it('needs room for one reserve when it keeps none, and says where an unpaid charge stands', async () => {
+    const single = { keep: false, untilPaid: true }
+    // Fifteen dollars left fits one $10 reserve, which the whole loop's two wouldn't.
+    const w = world({ left: 15 })
+    const outcome = await runLoop({ ...w.deps, shape: single })
+    expect(w.booked()).toBe(1)
+    // A lock that doesn't pay by the end of the wait leaves the charge overdue, with what it holds.
+    expect(outcome.cancelled.charge).toMatchObject({ outcome: 'payment_overdue', held: 5_000_000n })
+  })
+
   it.each([
     [
       'a mandate that names another supplier',
@@ -221,6 +259,11 @@ describe('runLoop', () => {
         } as SandboxPreflight,
       },
       'mandate.over_commitment_cap',
+    ],
+    [
+      'a booking the mandate hands to the administrator',
+      { check: { ...passes, needsAdministrator: true } as SandboxPreflight },
+      'approval.human_required',
     ],
     ['too little authority left for two reserves', { left: 15 }, 'mandate.over_open_reserves_cap'],
     ['too little left on the key today', { dailyLeft: 19.99 }, 'keychain.over_daily_limit'],
@@ -278,7 +321,7 @@ describe('runLoop', () => {
     const w = world({ confirms: false, releases: false })
     const outcome = await runLoop(w.deps)
     expect(outcome.cancelled.charge).toMatchObject({ outcome: 'awaiting_avow', paysAt: null })
-    expect(outcome.kept.state).toBe('accepted')
+    expect(outcome.kept?.state).toBe('accepted')
   })
 
   describe('a run that stops after booking says what it left in the lock', () => {

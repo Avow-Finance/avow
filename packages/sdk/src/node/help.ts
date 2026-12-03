@@ -15,6 +15,8 @@ Start here
             client reads
   loop      books twice with Avow's demo GPU supplier, a test business, within the limits you
             approved, keeps one booking and cancels the other late, in about ten minutes
+  try       runs one of four scenarios, first-deal, limits, deal-goes-wrong or salesperson,
+            each saying first what it spends and what you'll be asked to approve
   verify    checks a commitment someone shared, from its link, against the chain
   top-up    asks the faucet for more test dollars for this agent's business, once a day
   start     sets up and runs the sample agent in a folder create-avow-agent made
@@ -84,6 +86,14 @@ export const HELP_ALL = `avow-sandbox [start | job | fresh] [--provider local|an
            agent in this folder was approved for, keeps one booking and cancels the other late,
            and prints what the lock and Avow did with each, in about ten minutes. --reserve
            sets each booking's reserve, $10 by default, and the late charge takes half of one
+  try      runs one scenario with the agent in this folder, saying first what it spends in test
+           dollars and what you'll be asked to approve. first-deal orders from one of Avow's test
+           sellers and ends with an accepted commitment and its link. limits tries a booking over
+           the limit for one commitment, shows the refusal, asks your administrator to raise it
+           and books once you approve. deal-goes-wrong books with the demo GPU supplier, cancels
+           late and follows the charge until the lock pays it, with --reserve as loop takes it.
+           salesperson publishes a sample offer, runs guided setup for a seller's mandate and
+           listens for orders. None of them approves anything
   top-up   asks the sandbox faucet for more test dollars for the business of the agent in this
            folder, sent to its account and never its lock, once a day
   mcp      add claude-code, claude-desktop, cursor, vscode or codex gives a model there this

@@ -29,12 +29,16 @@ navigation:
         path: ./docs/pages/confirmed-bookings.mdx
       - page: Test dollar top-ups
         path: ./docs/pages/top-ups.mdx
+      - page: Your agent's first deal
+        path: ./docs/pages/walkthroughs/first-deal.mdx
       - page: A kept booking
         path: ./docs/pages/walkthroughs/kept-booking.mdx
       - page: A capped charge
         path: ./docs/pages/walkthroughs/capped-charge.mdx
       - page: A disputed charge
         path: ./docs/pages/walkthroughs/dispute.mdx
+      - page: A deal that goes wrong
+        path: ./docs/pages/walkthroughs/deal-goes-wrong.mdx
       - page: Contesting a charge
         path: ./docs/pages/contesting.mdx
   - section: Sell something
@@ -46,6 +50,8 @@ navigation:
         path: ./docs/pages/offer-listings.mdx
       - page: Seller's mandates
         path: ./docs/pages/seller-mandate.mdx
+      - page: Your agent as a salesperson
+        path: ./docs/pages/walkthroughs/salesperson.mdx
       - page: Supplier adapter
         path: ./docs/pages/supplier-adapter.mdx
       - page: Business checks
@@ -66,6 +72,8 @@ navigation:
         path: ./docs/pages/slices.mdx
       - page: Limits that hold
         path: ./docs/pages/walkthroughs/limits.mdx
+      - page: A limit raised on approval
+        path: ./docs/pages/walkthroughs/raise-a-limit.mdx
       - page: Embeds
         path: ./docs/pages/embeds.mdx
   - section: Verify a commitment

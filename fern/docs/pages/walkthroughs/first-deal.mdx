@@ -1,0 +1,32 @@
+---
+title: Your agent's first deal
+slug: docs/walkthroughs/first-deal
+---
+
+One command takes your agent from holding a mandate to an accepted commitment it can show anyone. It orders from one of Avow's test sellers, funds the reserve in your business's own lock, waits for the seller to accept on that lock, and prints the link anyone can check the commitment at without asking Avow.
+
+Run it in a folder whose agent you connected with `npx avow-sandbox connect`, or in the folder the agent starter made.
+
+```bash
+npx avow-sandbox try first-deal
+```
+
+## What it spends and what you approve
+
+Before it orders, the scenario names the seller, the item, the price and the reserve. A test seller is a test business Avow runs in the sandbox, no check has verified it, and nothing it sells is delivered or billed. The test sellers' ping costs \$1, which is never billed, and reserves \$1 of your business's test dollars, and the scenario prints the numbers of the offer it found before it orders. The reserve backs only the charges the offer names, and it comes back by the release date unless the seller reports one of them.
+
+You approve something only when your agent's mandate doesn't name the seller. Then your agent asks your administrator to name it, and you approve or decline in the console with your passkey. The scenario approves nothing, and your agent's key stays in `.avow`.
+
+## The steps
+
+1. **Find a seller.** The agent reads the test sellers the sandbox lists and takes the first one with an offer. When the sandbox lists none, it stops and says so.
+2. **Check.** The agent runs the same mandate check Avow runs, on the terms the offer builds, before it sends anything. A refusal for a seller the mandate doesn't name becomes a `name_supplier` request, with the link to approve it, and the agent waits for the decision and checks again. A refusal no request can lift, such as `mandate.category_not_allowed` for a mandate without the `service` category, stops the scenario with that reason code and nothing sent.
+3. **Order.** The agent sends the order with nothing reserved and waits for the seller's quote. An order lasts ten minutes, and when the seller hasn't answered, the agent withdraws it and sends the same order again, as one purchase, for up to an hour from the first. An order this folder sent for the same offer and didn't see through, from a run you stopped, is picked up instead of sent again, so one folder never has two orders of the purchase open.
+4. **Fund.** It checks the quote carries exactly the terms the offer builds, then funds the reserve under its mandate.
+5. **Accept.** The seller accepts on your business's lock, and the commitment stands.
+
+The last lines give the commitment's `#verify=` link. Anyone you send it to can run `npx avow-sandbox verify '<link>'`, which reads the lock through the factories the SDK trusts and never asks Avow.
+
+## When it stops
+
+A seller that declines, a purchase still unanswered after its hour or an acceptance that misses its deadline ends the scenario with the reason, and the command exits with 1. An order that lapsed reserved nothing, and a reserve the seller didn't accept goes back to your business.

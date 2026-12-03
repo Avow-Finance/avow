@@ -15,12 +15,14 @@ const outcome = (
     cancelled: {
       link: 'https://try.testnet.avow.finance/#verify=late',
       reference: ref(1),
+      reserve: 10_000_000n,
       cancelledAt: 1_800_000_130n,
       charge: {
         amount: 5_000_000n,
         transaction: `0x${'ee'.repeat(32)}`,
         outcome: 'confirmed',
         paysAt: 1_800_000_800n,
+        held: null,
         ...charge,
       },
     },
@@ -72,6 +74,39 @@ describe('avow-sandbox loop', () => {
     expect(late).toContain('2027-01-15T08:13:20.000Z')
     expect(outcomeLines(outcome({ outcome: 'ruling', paysAt: null }))[1]).toContain('ruling')
     expect(outcomeLines(outcome({}, 'accepted'))[0]).toContain("hasn't landed yet")
+  })
+
+  it('leaves out the kept booking for a run that keeps none, and says what the lock was read to hold', () => {
+    const lines = outcomeLines({ ...outcome({ held: 5_000_000n }), kept: null })
+    expect(lines).toHaveLength(1)
+    expect(lines[0]).toContain('gave $5 of the $10 reserve back to your business and holds $5')
+    const waiting = { type: 'waiting', until: 1_800_000_800n, for: 'confirmation' } as const
+    expect(stepLine({ ...waiting, for: 'confirmation_and_release' })).toContain(
+      "the kept booking's release",
+    )
+    expect(stepLine(waiting)).not.toContain('kept booking')
+    expect(stepLine({ ...waiting, for: 'payment' })).toContain(
+      'past the close of the contest window',
+    )
+  })
+
+  it('says a charge past its payment time is due and has not landed, never that it pays later', () => {
+    const confirmed = outcomeLines({ ...outcome({ held: 5_000_000n }), kept: null })
+    const overdue = outcomeLines({
+      ...outcome({ held: 5_000_000n, outcome: 'payment_overdue' }),
+      kept: null,
+    })
+    expect(overdue[0]).toContain('its payment to the supplier was due at')
+    expect(overdue[0]).toContain("hadn't landed on the lock")
+    expect(overdue[0]).not.toContain('unless your business contests it first')
+    expect(confirmed[0]).not.toContain('was due')
+  })
+
+  it('names the command whose arguments it reads', () => {
+    expect(readLoopArgs(['--fast'])).toEqual({ error: "loop doesn't take --fast" })
+    expect(readLoopArgs(['--fast'], 'try deal-goes-wrong')).toEqual({
+      error: "try deal-goes-wrong doesn't take --fast",
+    })
   })
 
   it('prints the reason code and every reserve a stopped run left, with its release and link', () => {

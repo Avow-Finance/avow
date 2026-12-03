@@ -266,3 +266,31 @@ export const isUsable = (request: ApprovalRequest): boolean =>
 /** Whether a request has stopped moving, so reading it again won't change it. */
 export const hasSettled = (request: ApprovalRequest): boolean =>
   isApprovalFinal(request.status.state)
+
+/** One row of a change in a line of text, as a tool's answer or a terminal says it. */
+export const changeRowText = (r: ChangeRow): string =>
+  'value' in r ? `${r.label} ${r.value}` : `${r.label} from ${r.before} to ${r.after}`
+
+/**
+ * Reads one of the agent's own requests until the agent can act on it, it settles or the signal
+ * stops it, and answers with where it stood last. `first` is where it stood when it was asked,
+ * judged before any read, and `onRead` sees every state the request is found in, that one first.
+ */
+export async function awaitRequest(o: {
+  read: () => Promise<AskedChange>
+  first?: AskedChange
+  /** Waits between reads. */
+  pause: () => Promise<void>
+  onRead?: (asked: AskedChange) => void
+  signal?: AbortSignal
+}): Promise<AskedChange> {
+  let asked = o.first ?? (await o.read())
+  for (;;) {
+    o.onRead?.(asked)
+    const { request } = asked
+    if (hasSettled(request) || isUsable(request) || o.signal?.aborted) return asked
+    await o.pause()
+    if (o.signal?.aborted) return asked
+    asked = await o.read()
+  }
+}

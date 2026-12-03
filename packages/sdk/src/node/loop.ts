@@ -15,11 +15,14 @@ import { fileStore } from './platform.js'
 const at = (unix: bigint) => new Date(Number(unix) * 1000).toISOString()
 
 /** What `avow-sandbox loop` takes, read from its arguments, or why it can't run. */
-export function readLoopArgs(args: readonly string[]): { reserve: number } | { error: string } {
+export function readLoopArgs(
+  args: readonly string[],
+  command = 'loop',
+): { reserve: number } | { error: string } {
   let reserve = LOOP_RESERVE
   for (let i = 0; i < args.length; i++) {
     const flag = args[i]
-    if (flag !== '--reserve') return { error: `loop doesn't take ${flag}` }
+    if (flag !== '--reserve') return { error: `${command} doesn't take ${flag}` }
     const value = Number(args[++i])
     try {
       micros(value, 'reserve')
@@ -40,6 +43,20 @@ export function introLines(reserve: number): string[] {
   ]
 }
 
+/** What a run says it waits for. */
+function waitingLine(step: Extract<LoopStep, { type: 'waiting' }>): string {
+  switch (step.for) {
+    case 'free_cancellation':
+      return `Waiting until ${at(step.until)}, when free cancellation has ended, so the cancellation counts as late.`
+    case 'payment':
+      return `Waiting until ${at(step.until)}, past the close of the contest window, when the lock pays the charge unless your business contests it first.`
+    case 'confirmation':
+      return `Waiting for Avow to confirm the charge, by ${at(step.until)}.`
+    case 'confirmation_and_release':
+      return `Waiting for Avow to confirm the charge, by ${at(step.until)}, and for the kept booking's release.`
+  }
+}
+
 /** The line a step prints. */
 export function stepLine(step: LoopStep): string {
   const which = (role: 'kept' | 'cancelled') =>
@@ -52,9 +69,7 @@ export function stepLine(step: LoopStep): string {
     case 'accepted':
       return `${SUPPLIER} accepted ${which(step.role)} on the lock.`
     case 'waiting':
-      return step.for === 'free_cancellation'
-        ? `Waiting until ${at(step.until)}, when free cancellation has ended, so the cancellation counts as late.`
-        : `Waiting for Avow to confirm the charge, by ${at(step.until)}, and for the kept booking's release.`
+      return waitingLine(step)
     case 'cancelled':
       return `Avow recorded the cancellation at ${at(step.cancelledAt)}, after free cancellation ended.`
     case 'reported':
@@ -65,16 +80,36 @@ export function stepLine(step: LoopStep): string {
 /** What the run prints once it stops following both bookings. */
 export function outcomeLines(o: LoopOutcome): string[] {
   const kept =
-    o.kept.state === 'released'
-      ? `The lock gave the kept booking's whole reserve back to your business at its release date. ${o.kept.link}`
-      : `The kept booking's release is due and hasn't landed yet. Avow's settlement service sends it, and anyone can, so check it again shortly. ${o.kept.link}`
+    o.kept === null
+      ? []
+      : [
+          o.kept.state === 'released'
+            ? `The lock gave the kept booking's whole reserve back to your business at its release date. ${o.kept.link}`
+            : `The kept booking's release is due and hasn't landed yet. Avow's settlement service sends it, and anyone can, so check it again shortly. ${o.kept.link}`,
+        ]
   const c = o.cancelled.charge
+  const { reserve } = o.cancelled
+  // What the lock was read to hold says what came back, and a run that read nothing says less.
+  const whileConfirmed =
+    c.held === null
+      ? 'the rest of the reserve went back to your business'
+      : c.held >= reserve
+        ? `the lock holds the whole ${formatUsd(reserve)} reserve until the charge pays`
+        : `the lock gave ${formatUsd(reserve - c.held)} of the ${formatUsd(reserve)} reserve back to your business and holds ${formatUsd(c.held)} for the charge`
+  const afterPaid =
+    c.held === null
+      ? 'the rest of the reserve went back to your business'
+      : c.held === 0n
+        ? `the lock holds nothing more for the booking, so the other ${formatUsd(reserve - c.amount)} of the ${formatUsd(reserve)} reserve is back with your business`
+        : `the lock still holds ${formatUsd(c.held)} for the booking`
   const charge = (() => {
     switch (c.outcome) {
       case 'confirmed':
-        return `Avow confirmed the ${formatUsd(c.amount)} late-cancellation charge from its own record of the cancellation, and the rest of the reserve went back to your business.${c.paysAt ? ` The charge pays the supplier at ${at(c.paysAt)}, once the contest window closes, unless your business contests it first.` : ''}`
+        return `Avow confirmed the ${formatUsd(c.amount)} late-cancellation charge from its own record of the cancellation, and ${whileConfirmed}.${c.paysAt ? ` The charge pays the supplier at ${at(c.paysAt)}, once the contest window closes, unless your business contests it first.` : ''}`
       case 'charged':
-        return `The ${formatUsd(c.amount)} late-cancellation charge has paid the supplier, and the rest of the reserve went back to your business.`
+        return `The ${formatUsd(c.amount)} late-cancellation charge has paid the supplier, and ${afterPaid}.`
+      case 'payment_overdue':
+        return `Avow confirmed the ${formatUsd(c.amount)} late-cancellation charge, and its payment to the supplier was due${c.paysAt ? ` at ${at(c.paysAt)}, when the contest window closed,` : ''} and hadn't landed on the lock when the run stopped waiting. Avow's settlement service sends it, and anyone can, so check it again shortly.`
       case 'ruling':
         return `Avow referred the ${formatUsd(c.amount)} late-cancellation charge to a ruling, so the lock holds it until someone rules.`
       case 'awaiting_avow':
@@ -83,7 +118,7 @@ export function outcomeLines(o: LoopOutcome): string[] {
         return `The late-cancellation report stands as ${c.outcome} on the lock.`
     }
   })()
-  return [kept, `${charge} ${o.cancelled.link}`]
+  return [...kept, `${charge} ${o.cancelled.link}`]
 }
 
 /**

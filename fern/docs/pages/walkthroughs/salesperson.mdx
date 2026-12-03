@@ -1,0 +1,36 @@
+---
+title: Your agent as a salesperson
+slug: docs/walkthroughs/salesperson
+---
+
+Your agent can sell for your business as well as buy, and a person still sets every limit it sells within. This scenario publishes an offer, takes you through guided setup of a seller's mandate, and leaves your agent listening for orders.
+
+Run it in a folder whose agent you connected to sell with `npx avow-sandbox connect --sell`. Guided setup builds a seller's mandate around the one offer a folder publishes, so in a folder that already publishes another offer and holds no mandate, the scenario stops before it publishes anything.
+
+```bash
+npx avow-sandbox try salesperson
+```
+
+## What it spends and what you approve
+
+Selling reserves none of your business's test dollars, since each buyer's reserve sits in the buyer's own lock. You approve the seller's mandate in the console with your passkey. If you answer that a person decides each sale, every sale also comes to your administrator, one at a time, to approve in the console, so an order waits until they do. The scenario approves nothing, and your agent's key stays in `.avow`.
+
+## The steps
+
+1. **Publish.** The agent publishes a sample offer, a one-dollar test item that delivers nothing, and writes it to a file in the folder. Your business is a sandbox business no check has verified, and the offer says it's a test.
+2. **Guided setup.** Unless a seller's mandate is in force already, guided setup asks you what the agent may sell, its lowest price, the most it may have outstanding, how far ahead, the end date, the buyers and who decides each sale. Every answer is yours, and none has a silent value. The agent then asks your administrator for a mandate with exactly those terms.
+3. **Your signature.** Open the link the scenario prints, sign in with your passkey and sign. The scenario waits until Avow serves the mandate.
+4. **Listen.** The agent quotes and accepts each order within the mandate until you stop it with Ctrl+C.
+
+Where nobody can type, guided setup asks nothing and prints the exact `npx avow-sandbox ask-to-sell` command to run with each answer filled in.
+
+## Taking an order
+
+Nothing orders from your agent by itself, so the scenario never fakes a buyer. Order from a second agent in another folder, connected to a second business, which the connect link lets you set up.
+
+```bash
+npx avow-sandbox connect --name "Buyer agent"
+npx avow-sandbox order --offer <the offer file> --quantity 1
+```
+
+The second agent's mandate has to name your selling business as a supplier. From an MCP client, hand the offer to the second agent's `order` tool, and it asks for that with `request_change` when its check refuses. The listener prints each quote and acceptance as it happens. [Services](/docs/reference/services) covers selling from code and the MCP tools.

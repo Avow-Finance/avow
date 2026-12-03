@@ -4,6 +4,7 @@ import {
   type Mandate,
   type RailState,
   type ReasonCode,
+  type SandboxDeployment,
   TEST_BUSINESS_SUFFIX,
   type Terms,
 } from '@avow-finance/spec'
@@ -51,6 +52,19 @@ export const LOOP_RESERVE = 10
 /** Which of the two bookings a step is about. */
 export type LoopRole = 'kept' | 'cancelled'
 
+/**
+ * What a run books and how long it follows the late cancellation. `loop` books both and stops once
+ * Avow confirms the charge. A run that keeps nothing books only the booking it cancels, and one
+ * that waits until paid follows a confirmed charge past its contest window until the lock pays it.
+ */
+export interface LoopShape {
+  keep: boolean
+  untilPaid: boolean
+}
+
+/** The shape `avow-sandbox loop` runs. */
+export const WHOLE_LOOP: LoopShape = { keep: true, untilPaid: false }
+
 export type LoopStep =
   | { type: 'booking'; role: LoopRole }
   | {
@@ -64,7 +78,15 @@ export type LoopStep =
       releaseDate: bigint
     }
   | { type: 'accepted'; role: LoopRole }
-  | { type: 'waiting'; until: bigint; for: 'free_cancellation' | 'confirmation' | 'release' }
+  | {
+      type: 'waiting'
+      until: bigint
+      /**
+       * What the run waits for. A run that keeps a booking waits for its release beside the
+       * charge's confirmation, and one that follows until paid then waits for the payment.
+       */
+      for: 'free_cancellation' | 'confirmation' | 'confirmation_and_release' | 'payment'
+    }
   | { type: 'cancelled'; cancelledAt: bigint }
   | { type: 'reported'; amount: bigint; transaction: Hex }
 
@@ -73,16 +95,28 @@ export interface LoopCharge {
   /** In base units of the lock's token. */
   amount: bigint
   transaction: Hex
-  outcome: LateChargeOutcome
+  /**
+   * Where the report stood at the last read. `payment_overdue` is a confirmed charge that a run
+   * following it until paid waited for past its payment time, and the lock hadn't paid.
+   */
+  outcome: LateChargeOutcome | 'payment_overdue'
   /** When the confirmed charge pays the supplier, unless the business contests it first. */
   paysAt: bigint | null
+  /**
+   * What the lock still held for the booking at the last read, in base units of its token, or
+   * null when no read succeeded.
+   */
+  held: bigint | null
 }
 
 export interface LoopOutcome {
-  kept: { link: string; reference: CommitmentReference; state: RailState | 'unread' }
+  /** The booking the run kept, or null for a run that keeps none. */
+  kept: { link: string; reference: CommitmentReference; state: RailState | 'unread' } | null
   cancelled: {
     link: string
     reference: CommitmentReference
+    /** In micros. */
+    reserve: bigint
     cancelledAt: bigint
     charge: LoopCharge
   }
@@ -146,6 +180,8 @@ export interface LoopDeps {
   supplier: { id: string; name: string }
   /** The reserve of each booking, in dollars. */
   reserve: number
+  /** What the run books and how long it follows, `WHOLE_LOOP` when left out. */
+  shape?: LoopShape
   agent: Pick<
     SandboxAgent,
     'bookable' | 'mandate' | 'mandateHash' | 'check' | 'left' | 'dailyLeft' | 'book'
@@ -189,11 +225,16 @@ const SLACK = 10n
 const CONFIRM_WITHIN = 360n
 /** Seconds past the release date the run waits for the release before it reports where it stands. */
 const RELEASE_WITHIN = 300n
+/** Seconds past the contest window's close the run waits for the lock to pay a confirmed charge. */
+const PAYMENT_WITHIN = 300n
 
 /** Runs the loop, as the module's comment sets out. */
 export async function runLoop(d: LoopDeps): Promise<LoopOutcome> {
   const { agent, supplier } = d
+  const shape = d.shape ?? WHOLE_LOOP
   const reserve = micros(d.reserve, 'reserve')
+  const count = shape.keep ? 2n : 1n
+  const reserves = shape.keep ? `two reserves of $${d.reserve}` : `a reserve of $${d.reserve}`
   const booking: SandboxBooking = {
     supplier: supplier.id,
     resource: LOOP_RESOURCE,
@@ -230,23 +271,30 @@ export async function runLoop(d: LoopDeps): Promise<LoopOutcome> {
       checked.code,
     )
   }
-  const [left, dailyLeft] = await Promise.all([agent.left(), agent.dailyLeft()])
-  if (fromDollars(left) < 2n * reserve) {
+  // The run approves nothing and asks nobody, so a booking the mandate hands to a person stops it.
+  if (checked.needsAdministrator) {
     throw new LoopStopped(
-      `The run books two reserves of $${d.reserve} at once, and your agent has $${left} of authority left. Run it with a smaller --reserve.`,
+      `Your agent's mandate asks your administrator before a $${d.reserve} booking, and this run asks nobody, so it books nothing. Run it with a smaller --reserve, or once your administrator signs a mandate that doesn't ask before a booking this size.`,
+      'approval.human_required',
+    )
+  }
+  const [left, dailyLeft] = await Promise.all([agent.left(), agent.dailyLeft()])
+  if (fromDollars(left) < count * reserve) {
+    throw new LoopStopped(
+      `The run books ${reserves}${shape.keep ? ' at once' : ''}, and your agent has $${left} of authority left. Run it with a smaller --reserve.`,
       'mandate.over_open_reserves_cap',
     )
   }
-  if (dailyLeft !== null && fromDollars(dailyLeft) < 2n * reserve) {
+  if (dailyLeft !== null && fromDollars(dailyLeft) < count * reserve) {
     throw new LoopStopped(
-      `The run moves two reserves of $${d.reserve}, and your agent's key can move $${dailyLeft} more today. Run it with a smaller --reserve, or tomorrow.`,
+      `The run moves ${reserves}, and your agent's key can move $${dailyLeft} more today. Run it with a smaller --reserve, or tomorrow.`,
       'keychain.over_daily_limit',
     )
   }
 
   const held: LoopHeld[] = []
   try {
-    return await bookAndFollow(d, booking, held)
+    return await bookAndFollow(d, shape, booking, held)
   } catch (error) {
     throw stopWith(error, held)
   }
@@ -255,20 +303,21 @@ export async function runLoop(d: LoopDeps): Promise<LoopOutcome> {
 /** Everything the run does once its checks pass, adding each booking to `held` as it's made. */
 async function bookAndFollow(
   d: LoopDeps,
+  shape: LoopShape,
   booking: SandboxBooking,
   held: LoopHeld[],
 ): Promise<LoopOutcome> {
   const { supplier } = d
   // The booking to cancel goes first, so its free cancellation ends first.
   const late = await book(d, 'cancelled', booking, held)
-  const kept = await book(d, 'kept', booking, held)
+  const kept = shape.keep ? await book(d, 'kept', booking, held) : null
   const [lateAccepted, keptAccepted] = await Promise.all([
     late.commitment.accepted(),
-    kept.commitment.accepted(),
+    kept?.commitment.accepted() ?? null,
   ])
   for (const [role, accepted] of [
     ['cancelled', lateAccepted],
-    ['kept', keptAccepted],
+    ...(keptAccepted === null ? [] : [['kept', keptAccepted] as const]),
   ] as const) {
     if (!accepted) {
       throw new LoopStopped(
@@ -321,14 +370,25 @@ async function bookAndFollow(
   d.onStep({ type: 'reported', amount: report.amount, transaction: report.transaction })
 
   const confirmBy = d.now() + CONFIRM_WITHIN
-  d.onStep({ type: 'waiting', until: confirmBy, for: 'confirmation' })
-  const releaseBy = kept.releaseDate + RELEASE_WITHIN
-  const [charge, keptState] = await Promise.all([
+  d.onStep({
+    type: 'waiting',
+    until: confirmBy,
+    for: kept ? 'confirmation_and_release' : 'confirmation',
+  })
+  const [confirmed, keptState] = await Promise.all([
     followCharge(d, id, report, confirmBy, late.contestWindow),
-    follow(d, kept.commitment.reference.commitmentId, releaseBy, (b) => b?.state === 'released'),
+    kept
+      ? follow(
+          d,
+          kept.commitment.reference.commitmentId,
+          kept.releaseDate + RELEASE_WITHIN,
+          (b) => b?.state === 'released',
+        )
+      : null,
   ])
+  const charge = shape.untilPaid ? await followPayment(d, id, confirmed) : confirmed
   return {
-    kept: {
+    kept: kept && {
       link: kept.commitment.link,
       reference: kept.commitment.reference,
       state: keptState === undefined ? 'unread' : (keptState?.state ?? 'none'),
@@ -336,9 +396,30 @@ async function bookAndFollow(
     cancelled: {
       link: late.commitment.link,
       reference: late.commitment.reference,
+      reserve: late.reserve,
       cancelledAt,
       charge,
     },
+  }
+}
+
+/**
+ * Follows a confirmed charge past its contest window until the lock pays it, or the wait runs
+ * out. A charge that wasn't confirmed has no time to pay, so it stands as it was read.
+ */
+async function followPayment(d: LoopDeps, id: Hex, charge: LoopCharge): Promise<LoopCharge> {
+  if (charge.outcome !== 'confirmed' || charge.paysAt === null) return charge
+  const due = charge.paysAt + SLACK
+  d.onStep({ type: 'waiting', until: due, for: 'payment' })
+  await waitUntil(d, due)
+  const paid = await follow(d, id, charge.paysAt + PAYMENT_WITHIN, (b) => b?.state === 'charged')
+  // A charge still confirmed, or never read again, is past the time it was due to pay.
+  if (paid === undefined) return { ...charge, outcome: 'payment_overdue' }
+  const outcome = chargeOutcome(paid, 'confirmed')
+  return {
+    ...charge,
+    outcome: outcome === 'confirmed' ? 'payment_overdue' : outcome,
+    held: paid?.held ?? 0n,
   }
 }
 
@@ -391,6 +472,7 @@ async function book(d: LoopDeps, role: LoopRole, booking: SandboxBooking, held: 
   }
   return {
     commitment,
+    reserve: terms.backing.amount,
     mandate: mandate.message,
     freeCancelBy,
     noShowFrom,
@@ -469,6 +551,7 @@ async function followCharge(
       outcome === 'confirmed' && held && held.chargeStart > 0n
         ? held.chargeStart + contestWindow
         : null,
+    held: held === undefined ? null : (held?.held ?? 0n),
   }
 }
 
@@ -497,7 +580,17 @@ export interface SandboxLoopOptions
   extends Pick<SandboxAgentOptions, 'fetch' | 'store' | 'screenUrl' | 'deployment' | 'log'> {
   /** The reserve of each booking, in dollars, `LOOP_RESERVE` by default. */
   reserve?: number
+  /** What the run books and how long it follows, `WHOLE_LOOP` by default. */
+  shape?: LoopShape
   onStep?: (step: LoopStep) => void
+}
+
+/** The business id of Avow's demo GPU supplier, from the profile it serves where the deployment says. */
+export async function demoSupplierId(
+  deployment: Pick<SandboxDeployment, 'supplierUrl'>,
+  send: typeof fetch,
+): Promise<string> {
+  return (await httpSupplier(deployment.supplierUrl, send)).profile.businessId
 }
 
 /**
@@ -507,8 +600,7 @@ export interface SandboxLoopOptions
 export async function sandboxLoop(options: SandboxLoopOptions = {}): Promise<LoopOutcome> {
   // The deployment is read once here and handed on, so the run fetches config.json once.
   const { send, deployment, agentKey, domain, store, screenUrl } = await agentContext(options)
-  const profile = await httpSupplier(deployment.supplierUrl, send)
-  const supplierId = profile.profile.businessId
+  const supplierId = await demoSupplierId(deployment, send)
   const agent = await sandboxAgent({
     store,
     screenUrl,
@@ -528,6 +620,7 @@ export async function sandboxLoop(options: SandboxLoopOptions = {}): Promise<Loo
   return runLoop({
     supplier: { id: supplierId, name: DEMO_SUPPLIER_NAME },
     reserve: options.reserve ?? LOOP_RESERVE,
+    ...(options.shape ? { shape: options.shape } : {}),
     clockMargin: deployment.clockMargin ?? DEFAULT_CLOCK_MARGIN,
     agent,
     cancel: (commitmentId) => records.cancel({ commitmentId }),

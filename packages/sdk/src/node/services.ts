@@ -392,7 +392,7 @@ export function readSharedOffer(shared: unknown): ServiceOfferVersion | null {
  * expiry is left alone, since a new order is what's wanted then.
  */
 export async function unfinishedFor(
-  services: SandboxServices,
+  services: Pick<SandboxServices, 'unfinished'>,
   offer: ServiceOfferVersion,
   quantity: number,
 ): Promise<ServiceOrderRequest | null> {

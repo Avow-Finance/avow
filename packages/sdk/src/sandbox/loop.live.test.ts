@@ -53,7 +53,7 @@ describe.skipIf(!live)('the loop on Moderato', () => {
       expect(outcome.cancelled.charge.amount).toBe(5_000_000n)
       expect(outcome.cancelled.charge.outcome).toBe('confirmed')
       expect(outcome.cancelled.charge.paysAt).not.toBeNull()
-      expect(outcome.kept.state).toBe('released')
+      expect(outcome.kept?.state).toBe('released')
     },
     20 * 60_000,
   )
