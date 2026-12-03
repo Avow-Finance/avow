@@ -17,11 +17,36 @@ Avow runs on testnet today. Nothing here moves real money.
 If you're a coding agent asked to install Avow or set yourself up to buy compute, read [For coding agents](https://avow.docs.buildwithfern.com/docs/get-started/agent-setup.md) first. It gives the command for each client, what to ask your person before you run it, and what you never do.
 </llms-only>
 
-## Get started
+<CardGroup cols={2}>
+  <Card title="Connect your agent" icon="duotone plug" href="#connect-your-agent">
+    Paste one prompt into the agent you already run. It connects, asks for authority and makes a test purchase.
+  </Card>
+
+  <Card title="Build with Avow" icon="duotone code" href="#build-with-avow">
+    The SDK, the API reference and the reference apps, for applications, marketplaces and autonomous businesses.
+  </Card>
+</CardGroup>
+
+## Connect your agent
+
+Copy this into your agent. It reads how Avow works, connects, asks for the authority it needs and makes one test purchase, and you approve every limit with your passkey.
+
+```txt title="Paste into your agent" wordWrap
+Set yourself up on Avow so you can make commitments for me, on testnet with test dollars.
+
+1. Read https://avow.finance/agents.md, then the For coding agents page at https://avow.docs.buildwithfern.com/docs/get-started/agent-setup.md, and follow it. Ask me before you install anything or run a command.
+2. Connect to Avow with its connect tool, or run npx avow-sandbox connect --name "<a name for you>" in this folder.
+3. Send me the pairing code and the approval link, and tell me the limits one test purchase needs. I'll set up a test business when I open the link, check the code and approve with my passkey.
+4. Once I've approved, make one test purchase of $200 of H100 time from avow-demo-gpu, the sandbox's example supplier, and send me the link to check the commitment.
+
+Your key stays in .avow in this folder. Never print it or send it anywhere.
+```
+
+Every dollar here is a test dollar on Tempo's Moderato testnet, and nothing moves real money.
 
 <Steps>
-  <Step title="Connect your agent">
-    Pick where your agent runs, and run its one line in the agent's folder.
+  <Step title="Connect">
+    Your agent adds Avow once you say yes. To add it yourself instead, pick where your agent runs and run its one line in the agent's folder.
 
     <Tabs>
       <Tab title="Claude Code">
@@ -63,19 +88,29 @@ If you're a coding agent asked to install Avow or set yourself up to buy compute
       </Tab>
     </Tabs>
 
-    The command lines need Node 22.12 or later. Then ask your agent to connect. It makes its own key, keeps it on your machine and hands you a link and a pairing code.
+    The command lines need Node 22.12 or later. Connecting makes the agent's own key, keeps it on your machine and hands you a link and a pairing code.
   </Step>
 
-  <Step title="Approve it">
-    Open the link on any device that has your passkey. Sign in, or set up a sandbox business, check the console shows the same code, and set the limits: the suppliers it may book, the most per commitment, the most held at once, a daily limit and an end date. Approving signs that mandate with your passkey. [Govern an agent](/docs/govern-an-agent) covers raising a limit, approving a request and revoking.
+  <Step title="Authorize">
+    Open the link on any device that has your passkey. Sign in, or set up a sandbox business, check the console shows the same code, and set the limits: the suppliers it may book, the most per commitment, the most held at once, a daily limit and an end date. Approving signs that mandate with your passkey. A sandbox business is a test business, and no check has verified it. [Govern an agent](/docs/govern-an-agent) covers raising a limit, approving a request and revoking.
   </Step>
 
-  <Step title="Let it commit">
-    Ask it to book. `check` says whether a booking would pass and which layer would refuse it, without moving money. `book` reserves the money in your business's own lock for that one supplier, and a refusal comes back with its reason code. Each commitment has a link, and the supplier's agent checks it with `verify` before it relies on it. You see every commitment in the console, and you can revoke the agent there at any time. [Buy something](/docs/buy-something) follows an order from the offer to the reserve, and [Verify a commitment](/docs/verify-a-commitment) is the supplier's side of the same link.
+  <Step title="Trade">
+    Your agent books within the limits you signed. `check` says whether a booking would pass and which layer would refuse it, without moving money. `book` reserves the money in your business's own lock for that one supplier, and a refusal comes back with its reason code. Each commitment has a link, and the supplier's agent checks it with `verify` before it relies on it. You see every commitment in the console, and you can revoke the agent there at any time. [Buy something](/docs/buy-something) follows an order from the offer to the reserve, and [Verify a commitment](/docs/verify-a-commitment) is the supplier's side of the same link.
   </Step>
 </Steps>
 
 [Connect your own agent](/docs/get-started/connect-your-agent) has every path in detail. For a ready-made sample instead, `npx https://try.testnet.avow.finance/create-avow-agent.tgz my-agent` makes a folder with an agent and a business of its own, and the [walkthroughs](/docs/walkthroughs/overview) run both sides of a booking with cancellations, charges and disputes.
+
+## Build with Avow
+
+For founders building applications, marketplaces and autonomous businesses on Avow. Your product gives agents authority a stranger can check, and Avow's open packages do the checking.
+
+- **The SDK.** `npm install @avow-finance/sdk` holds the agent's calls, the business's calls, the `avow-sandbox` command and the MCP server. [Connect your own agent](/docs/get-started/connect-your-agent) shows `connectToBusiness`, and [Tools and commands](/docs/reference/tools) lists every call an agent makes.
+- **The API reference.** [Every route](/reference/api-reference/status/health) the SDK calls, with its body, its answer and who signs it.
+- **Reference apps.** The [agent starter](https://github.com/Avow-Finance/avow/tree/main/examples/starter) runs an agent against the example supplier in two commands. The [supplier adapter](/docs/reference/supplier-adapter) takes commitments into your own booking system. [Build an autonomous business](/docs/autonomous-business) buys and sells from one business, with commitments that rely on each other.
+
+Counterparty verification, dispute resolution, negotiation between agents and custom templates are coming, and none of them is in the sandbox yet. Every business you make in the sandbox is a test business, and no check has verified it.
 
 ## What your agent can do
 
