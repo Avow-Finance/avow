@@ -1,0 +1,394 @@
+import {
+  dollars,
+  encodeApiBody,
+  pairingCode,
+  SANDBOX_PATHS,
+  sandboxBusinessId,
+  setupAskJson,
+  setupSigningKeyDigest,
+  verifyApiRequest,
+} from '@avow-finance/spec'
+import { isAddressEqual, recoverAddress } from 'viem'
+import { generatePrivateKey } from 'viem/accounts'
+import { Account } from 'viem/tempo'
+import { describe, expect, it, vi } from 'vitest'
+import { accountSigner, signMandate } from '../sign.js'
+import { deployment, domain, LOCK, supplier, TOKEN } from '../test/sandbox-business.js'
+import { sandboxMandate } from './mandate.js'
+import { loadAgentItem, memoryStore } from './store.js'
+
+vi.mock('../moderato.js', async (original) => ({
+  ...(await original<typeof import('../moderato.js')>()),
+  moderatoClient: () => ({
+    // A balance read finds the signing key funded, and every other read finds the business's lock.
+    readContract: async ({ functionName }: { functionName: string }) =>
+      functionName === 'balanceOf' ? 10n ** 18n : LOCK,
+    getCode: async () => '0x6080',
+  }),
+}))
+
+const { setUpAvow, readSetupStanding, cancelSetup, savedSetup, setupLink } = await import(
+  './setup-request.js'
+)
+
+const root = Account.fromSecp256k1(generatePrivateKey())
+const BUSINESS = sandboxBusinessId(root.address)
+const NOW = BigInt(Math.floor(Date.now() / 1000))
+const wire = (value: unknown) => JSON.parse(new TextDecoder().decode(encodeApiBody(value)))
+const json = (body: unknown, status = 200) =>
+  new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } })
+
+const proposal = {
+  business: { legalName: 'Acme Robotics', country: 'JP' },
+  label: 'Research agent',
+  buyer: {
+    suppliers: [supplier.id],
+    capPerCommitment: dollars(50),
+    capOpenReserves: dollars(200),
+    pricePeriodLimit: null,
+    expiry: NOW + 30n * 86_400n,
+  },
+  seller: null,
+  reasons: {
+    buyer: {
+      suppliers: 'The task books GPUs from the demo supplier',
+      capPerCommitment: 'One run costs about $40',
+      capOpenReserves: 'Four runs at once at most',
+      expiry: 'The project ends this month',
+    },
+    seller: null,
+  },
+}
+
+/**
+ * Avow as an agent starting a setup sees it. A setup waits for `activeAfter` reads, then reads as
+ * active for the business, and the business then answers the agent's ask with its approval.
+ */
+function avow(
+  o: { activeAfter?: number; end?: 'expired' | 'cancelled' | 'failed'; reworded?: boolean } = {},
+) {
+  const asks: { body: unknown; signer: string; lock: string }[] = []
+  const reads: string[] = []
+  const signed = (path: string, init: RequestInit) => {
+    const checked = verifyApiRequest({
+      audience: deployment.apiUrl,
+      chainId: deployment.chainId,
+      method: 'POST',
+      path,
+      body: init.body as Uint8Array,
+      authorization: new Headers(init.headers).get('authorization'),
+    })
+    if (!checked.ok) throw new Error(checked.reason)
+    return checked.value.credentials
+  }
+  let request: Record<string, unknown> | null = null
+  let state: Record<string, unknown> = { state: 'waiting' }
+  const fetch = (async (input: string | URL | Request, init?: RequestInit) => {
+    const url = new URL(String(input))
+    const path = url.pathname
+    if (path === '/config.json') return json(wire(deployment))
+    if (path === SANDBOX_PATHS.supplier(BUSINESS)) {
+      const held = asks.at(-1)?.body as { terms: { seller: { signingKey: string } | null } }
+      return json({
+        businessId: BUSINESS,
+        account: root.address.toLowerCase(),
+        payee: root.address.toLowerCase(),
+        signingKey: held.terms.seller?.signingKey ?? root.address.toLowerCase(),
+      })
+    }
+    if (!init?.body) return json({ error: { reason: 'request.invalid' } }, 404)
+    const body = JSON.parse(new TextDecoder().decode(init.body as Uint8Array))
+    if (path === SANDBOX_PATHS.setupRequests) {
+      const { signer, lock } = signed(path, init)
+      asks.push({ body, signer, lock })
+      if (!setupAskJson.safeParse(body).success) {
+        return json({ error: { reason: 'message.invalid' } }, 400)
+      }
+      // A new key's ask is a new setup, which waits afresh.
+      if (request && request.agentKey !== signer.toLowerCase()) {
+        request = null
+        state = { state: 'waiting' }
+        reads.length = 0
+      }
+      request ??= {
+        id: 'ab'.repeat(16),
+        kind: 'setup',
+        businessId: null,
+        agentKey: signer.toLowerCase(),
+        terms: o.reworded ? { ...body.terms, label: 'Another agent' } : body.terms,
+        reason: 'new_business',
+        basis: { mandate: null },
+        requestedAt: String(NOW),
+        expiresAt: String(NOW + 1800n),
+      }
+      return json({ ...request, status: state })
+    }
+    if (request && path === SANDBOX_PATHS.setupRequest(request.id as string)) {
+      signed(path, init)
+      reads.push(path)
+      if (reads.length >= (o.activeAfter ?? 1)) {
+        state = o.end
+          ? o.end === 'failed'
+            ? { state: 'failed', at: String(NOW), reason: 'setup.business_exists' }
+            : {
+                state: o.end,
+                ...(o.end === 'expired' ? { approvedAt: null } : { at: String(NOW) }),
+              }
+          : { state: 'active', at: String(NOW), transaction: `0x${'ab'.repeat(32)}` }
+      }
+      const businessId = state.state === 'active' ? BUSINESS : null
+      return json({ ...request, businessId, status: state })
+    }
+    if (request && path === SANDBOX_PATHS.setupCancel(request.id as string)) {
+      signed(path, init)
+      state = { state: 'cancelled', at: String(NOW) }
+      return json({ ...request, status: state })
+    }
+    if (path === SANDBOX_PATHS.agentRequests) {
+      const agentKey = signed(path, init).signer
+      const message = sandboxMandate({
+        businessId: BUSINESS,
+        agentId: 'agt_research',
+        account: root.address,
+        agentKey,
+        suppliers: [supplier.id],
+        token: TOKEN,
+        capPerCommitment: dollars(50),
+        capOpenReserves: dollars(200),
+        dailyLimit: dollars(1000),
+        expiry: NOW + 86_400n,
+      })
+      const mandate = await signMandate(message, domain, accountSigner(root.address, root))
+      return json({
+        businessId: BUSINESS,
+        agentKey: agentKey.toLowerCase(),
+        lock: LOCK.toLowerCase(),
+        label: 'Research agent',
+        pairingCode: pairingCode(agentKey),
+        requestedAt: String(NOW),
+        expiresAt: String(NOW + 3600n),
+        signingKey: (body as { signingKey?: string }).signingKey ?? null,
+        state: 'approved',
+        approval: wire({ mandate, keyAuthorizedIn: `0x${'ab'.repeat(32)}` }),
+        supplierRegistration: null,
+      })
+    }
+    if (path === '/v1/enrollments') {
+      const m = body.mandate.message
+      return json({
+        businessId: m.businessId,
+        agentId: m.agentId,
+        agentKey: m.agentKey,
+        mandateHash: `0x${'cd'.repeat(32)}`,
+      })
+    }
+    return json({ error: { reason: 'request.invalid' } }, 404)
+  }) as typeof globalThis.fetch
+  return { fetch, asks, reads }
+}
+
+describe('setting a business up from the agent', () => {
+  it('asks under the factory with its own key, gives one link and code, and connects once the setup is active', async () => {
+    const store = memoryStore()
+    const world = avow({ activeAfter: 2 })
+    const events: string[] = []
+    let link = ''
+    let code = ''
+    const item = await setUpAvow({
+      proposal,
+      store,
+      fetch: world.fetch,
+      pollEvery: 1,
+      onEvent: (e) => {
+        events.push(e.type)
+        if (e.type === 'asked') {
+          link = e.link
+          code = e.pairingCode
+        }
+      },
+    })
+    expect(events).toEqual(['asked', 'waiting', 'waiting', 'active', 'approved', 'enrolled'])
+    const ask = world.asks[0]
+    expect(ask?.lock.toLowerCase()).toBe(deployment.factory.toLowerCase())
+    expect(link).toBe(setupLink('ab'.repeat(16)))
+    expect(link).toMatch(/#setup-[0-9a-f]{32}$/)
+    expect(code).toBe(pairingCode(ask?.signer as `0x${string}`))
+    // The agent signed with the key it kept, and it enrolled for the business the setup made.
+    expect(item.business.businessId).toBe(BUSINESS)
+    expect(item.mandate.message.agentKey.toLowerCase()).toBe(ask?.signer.toLowerCase())
+    // The ask names the network, and its reasons stay apart from its limits.
+    const terms = (world.asks[0]?.body as { terms: Record<string, unknown> } | undefined)?.terms
+    expect(terms?.chainId).toBe(deployment.chainId)
+    expect(terms?.reasons).toEqual(proposal.reasons)
+  })
+
+  it("never puts the agent's key in what it sends, returns or tells", async () => {
+    const store = memoryStore()
+    const world = avow()
+    const told: unknown[] = []
+    await setUpAvow({
+      proposal,
+      store,
+      fetch: world.fetch,
+      pollEvery: 1,
+      onEvent: (e) => told.push(e),
+    })
+    const kept = JSON.parse((await store.read('setup')) ?? '{}') as { agentKey: string }
+    const secret = kept.agentKey.slice(2).toLowerCase()
+    expect(JSON.stringify(world.asks).toLowerCase()).not.toContain(secret)
+    expect(
+      JSON.stringify(told, (_, v) => (typeof v === 'bigint' ? String(v) : v)).toLowerCase(),
+    ).not.toContain(secret)
+    expect(JSON.stringify(await savedSetup(store)).toLowerCase()).not.toContain(secret)
+  })
+
+  it('makes a signing key for a seller, proves it holds it, and keeps the registration Avow made', async () => {
+    const store = memoryStore()
+    const world = avow()
+    const sellerTerms = {
+      currency: 'USD',
+      limits: [
+        {
+          category: 'service',
+          item: null,
+          minUnitPrice: 40_000_000n,
+          maxUnitsPerOrder: 4,
+          maxUnitsPerDay: 10,
+        },
+      ],
+      maxOrderValue: 500_000_000n,
+      maxOutstanding: 2_000_000_000n,
+      maxDeliveryHorizon: 604_800n,
+      minLateCancellationBps: 2000,
+      minNoShowBps: 5000,
+      maxFreeCancelWindow: 5_400n,
+      buyers: [],
+      excludedBuyers: [],
+      excludedCountries: [],
+      requiresBusinessCheck: false,
+      negotiable: [],
+      approvalRule: { kind: 'never' },
+      expiry: NOW + 30n * 86_400n,
+    } as const
+    const events: string[] = []
+    await setUpAvow({
+      proposal: {
+        ...proposal,
+        seller: {
+          ...sellerTerms,
+          limits: [...sellerTerms.limits],
+          negotiable: [],
+          buyers: [],
+          excludedBuyers: [],
+          excludedCountries: [],
+        },
+        reasons: { ...proposal.reasons, seller: { terms: 'It sells evaluation runs' } },
+      },
+      store,
+      fetch: world.fetch,
+      pollEvery: 1,
+      onEvent: (e) => events.push(e.type),
+    })
+    expect(events).toContain('supplier')
+    const body = world.asks[0]?.body as {
+      terms: { seller: { signingKey: `0x${string}` } }
+      signingKeyProof: `0x${string}`
+    }
+    const signingKey = body.terms.seller.signingKey
+    const agentKey = world.asks[0]?.signer as `0x${string}`
+    const digest = setupSigningKeyDigest(
+      { agentKey, signingKey },
+      { chainId: deployment.chainId, verifyingContract: deployment.factory },
+    )
+    const signer = await recoverAddress({ hash: digest, signature: body.signingKeyProof })
+    expect(isAddressEqual(signer, signingKey)).toBe(true)
+    expect(isAddressEqual(signingKey, agentKey)).toBe(false)
+  })
+
+  it('resumes after a restart with the same key and request, and reads and cancels it', async () => {
+    const store = memoryStore()
+    const world = avow({ activeAfter: 99 })
+    const stop = new AbortController()
+    const codes: string[] = []
+    await expect(
+      setUpAvow({
+        proposal,
+        store,
+        fetch: world.fetch,
+        pollEvery: 1,
+        signal: stop.signal,
+        onEvent: (e) => {
+          if (e.type === 'asked') codes.push(e.pairingCode)
+          if (e.type === 'waiting') stop.abort(new Error('Stopped waiting'))
+        },
+      }),
+    ).rejects.toThrow('Stopped waiting')
+    const again = new AbortController()
+    await expect(
+      setUpAvow({
+        store,
+        fetch: world.fetch,
+        pollEvery: 1,
+        signal: again.signal,
+        onEvent: (e) => {
+          if (e.type === 'asked') codes.push(e.pairingCode)
+          if (e.type === 'waiting') again.abort(new Error('Stopped again'))
+        },
+      }),
+    ).rejects.toThrow('Stopped again')
+    expect(codes).toHaveLength(2)
+    expect(codes[0]).toBe(codes[1])
+    // Resuming asked nothing new: it read the request the folder started.
+    expect(world.asks).toHaveLength(1)
+    const read = await readSetupStanding({ store, fetch: world.fetch })
+    expect(read?.request.status.state).toBe('waiting')
+    expect(read?.link).toBe(setupLink('ab'.repeat(16)))
+    const cancelled = await cancelSetup({ store, fetch: world.fetch })
+    expect(cancelled.request.status.state).toBe('cancelled')
+    await expect(setUpAvow({ store, fetch: world.fetch, pollEvery: 1 })).rejects.toThrow(
+      'cancelled',
+    )
+    expect(await loadAgentItem(store)).toBeNull()
+  })
+
+  it('holds no authority when a setup ends without being carried out', async () => {
+    for (const end of ['expired', 'failed'] as const) {
+      const store = memoryStore()
+      const world = avow({ end })
+      await expect(
+        setUpAvow({ proposal, store, fetch: world.fetch, pollEvery: 1 }),
+      ).rejects.toThrow('nothing was set up')
+      expect(await loadAgentItem(store)).toBeNull()
+    }
+  })
+
+  it('makes fresh keys after a setup that failed once approved', async () => {
+    const store = memoryStore()
+    const world = avow({ end: 'failed' })
+    await expect(setUpAvow({ proposal, store, fetch: world.fetch, pollEvery: 1 })).rejects.toThrow(
+      'Avow made no business',
+    )
+    await expect(setUpAvow({ proposal, store, fetch: world.fetch, pollEvery: 1 })).rejects.toThrow()
+    expect(world.asks).toHaveLength(2)
+    expect(world.asks[1]?.signer).not.toBe(world.asks[0]?.signer)
+  })
+
+  it("won't wait on a setup Avow answers with other terms than the ones asked for", async () => {
+    const world = avow({ reworded: true })
+    await expect(
+      setUpAvow({ proposal, store: memoryStore(), fetch: world.fetch, pollEvery: 1 }),
+    ).rejects.toThrow('another setup')
+  })
+
+  it('refuses to start in a folder that already has an agent, or to resume one it never started', async () => {
+    const world = avow()
+    await expect(setUpAvow({ store: memoryStore(), fetch: world.fetch })).rejects.toThrow(
+      'no setup to resume',
+    )
+    const store = memoryStore()
+    await setUpAvow({ proposal, store, fetch: world.fetch, pollEvery: 1 })
+    await expect(setUpAvow({ proposal, store, fetch: world.fetch })).rejects.toThrow(
+      'already has an agent',
+    )
+  })
+})

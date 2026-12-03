@@ -55,6 +55,7 @@ import {
   withdrawCommand,
 } from './services.js'
 import { terminalInput } from './session-input.js'
+import { setUpCommand } from './set-up.js'
 import { acceptCommand, counterCommand } from './thread-tools.js'
 import { topUpCommand } from './top-up.js'
 import { tryCommand } from './try.js'
@@ -104,6 +105,8 @@ function openInBrowser(url: string): boolean {
 async function main(args: readonly string[]): Promise<void> {
   // An agent connecting to a business it doesn't hold the key of, from any folder.
   if (args[0] === 'connect') return connectCommand(args.slice(1))
+  // An agent setting up a new business for its person, who approves from one link.
+  if (args[0] === 'set-up') return setUpCommand(args.slice(1))
   // Its agent ordering from another business, or listening for orders to its own.
   if (args[0] === 'offer') return offerCommand(args.slice(1))
   if (args[0] === 'order' && args.includes('--offer')) return orderServiceCommand(args.slice(1))

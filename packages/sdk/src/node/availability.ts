@@ -33,6 +33,9 @@ const SALE_ASK = "asking the administrator about a sale the seller's mandate han
 export const TOOL_AVAILABILITY = {
   connect: TESTNET,
   status: TESTNET,
+  set_up_avow: NEXT_RELEASE,
+  setup_status: NEXT_RELEASE,
+  cancel_setup: NEXT_RELEASE,
   authority: TESTNET,
   check: TESTNET,
   book: TESTNET,
@@ -79,6 +82,7 @@ export const COMMAND_AVAILABILITY = {
   start: { status: 'testnet', nextRelease: PLAIN_LIMITS },
   job: { status: 'testnet', nextRelease: PLAIN_LIMITS },
   connect: TESTNET,
+  'set-up': NEXT_RELEASE,
   offer: {
     status: 'testnet',
     nextRelease: '`--bargain`, `--lead-hours-min` and `--lead-hours-max` on `offer publish`',

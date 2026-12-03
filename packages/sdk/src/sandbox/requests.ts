@@ -23,6 +23,7 @@ import { agentRequestKey, avowRequests } from '../http.js'
 import { approvalRequestLink } from './connect.js'
 import { saleWords } from './sale-words.js'
 import { sellerMandateWords } from './seller-mandate-words.js'
+import { setupWords } from './setup-words.js'
 
 /** Where the agent's requests go, and the key it signs them with. */
 export interface RequestContext {
@@ -199,6 +200,12 @@ export function changeWords(request: ApprovalRequest): ChangeWords {
             now: request.requestedAt,
           }),
         ],
+      }
+    case 'setup':
+      // A setup sets no limit that stood before, so each row states a fact once.
+      return {
+        title: `Set up ${quotedText(request.terms.business.legalName)}`,
+        rows: setupWords(request.terms),
       }
     case 'seller_mandate': {
       const first = request.basis.sellerMandate === null

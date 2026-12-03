@@ -25,6 +25,7 @@ import {
   sellerMandateTermsProblem,
 } from './seller-mandate.js'
 import { reasonCodeJson } from './session-fields.js'
+import { SETUP_LIFETIME, setupTermsJson } from './setup-request.js'
 import type { Mandate, ReplacementMandate } from './types.js'
 import { APPROVAL_DECISION_BOOKING_VERSION, MESSAGE_VERSIONS } from './version.js'
 import { humanApprovalJson, type Parsed } from './wire.js'
@@ -62,6 +63,7 @@ export const APPROVAL_KINDS = [
   'seller_mandate',
   'sale',
   'booking',
+  'setup',
 ] as const
 export type ApprovalKind = (typeof APPROVAL_KINDS)[number]
 
@@ -103,6 +105,7 @@ export const APPROVAL_LIFETIMES: { readonly [K in ApprovalKind]: bigint } = {
   seller_mandate: DAY,
   sale: DAY,
   booking: HOUR,
+  setup: SETUP_LIFETIME,
 }
 
 /** The window an agent's asks are counted over, in seconds. */
@@ -129,6 +132,7 @@ export const APPROVAL_EXECUTION_WINDOWS: { readonly [K in ApprovalKind]: bigint 
   seller_mandate: 60n * 60n,
   sale: SALE_APPROVAL_LASTS,
   booking: BOOKING_APPROVAL_LASTS,
+  setup: 60n * 60n,
 }
 
 /**
@@ -182,6 +186,10 @@ export const APPROVAL_REASONS = {
   booking_needs_person: {
     kind: 'booking',
     text: 'The mandate asks you before a booking with this reserve',
+  },
+  new_business: {
+    kind: 'setup',
+    text: 'The agent is setting up a new business with Avow and holds no authority yet',
   },
 } as const satisfies Record<string, { kind: ApprovalKind; text: string }>
 export type ApprovalReason = keyof typeof APPROVAL_REASONS
@@ -272,6 +280,16 @@ const KIND_FIELDS = {
      */
     basis: z.strictObject({ sellerMandate: mandateHashJson.nullable() }),
   },
+  setup: {
+    /**
+     * The business the agent drafted, its name, the network, the mandates it proposes and its
+     * reasons for each limit. What lands is what the person approves, which a `SetupApproval`
+     * names apart from these.
+     */
+    terms: setupTermsJson,
+    /** The agent holds no authority, which is what a setup would change. */
+    basis: z.strictObject({ mandate: z.null() }),
+  },
   booking: {
     terms: bookingTermsJson,
     /**
@@ -343,6 +361,7 @@ export const APPROVAL_STATES = [
   'declined',
   'expired',
   'stale',
+  'cancelled',
 ] as const
 export type ApprovalState = (typeof APPROVAL_STATES)[number]
 
@@ -350,10 +369,11 @@ export type ApprovalState = (typeof APPROVAL_STATES)[number]
  * The moves a request can make, from each state. Approved moves to active directly where the
  * change lands with the approval itself, such as a mandate Avow holds, and through executing where
  * a transaction has to land. A request found stale when it would execute never executes, and an
- * approved request whose change never started within its kind's `APPROVAL_EXECUTION_WINDOWS` lapses. The last five states are final.
+ * approved request whose change never started within its kind's `APPROVAL_EXECUTION_WINDOWS` lapses. Only a setup is
+ * ever cancelled, by the agent that asked, while it waits. The last six states are final.
  */
 export const APPROVAL_MOVES: { readonly [S in ApprovalState]: readonly ApprovalState[] } = {
-  waiting: ['approved', 'declined', 'expired', 'stale'],
+  waiting: ['approved', 'declined', 'expired', 'stale', 'cancelled'],
   approved: ['executing', 'active', 'failed', 'expired', 'stale'],
   executing: ['active', 'failed'],
   active: [],
@@ -361,6 +381,7 @@ export const APPROVAL_MOVES: { readonly [S in ApprovalState]: readonly ApprovalS
   declined: [],
   expired: [],
   stale: [],
+  cancelled: [],
 }
 
 export const canApprovalMove = (from: ApprovalState, to: ApprovalState): boolean =>
@@ -381,6 +402,8 @@ export const approvalStatusJson = z.discriminatedUnion('state', [
   z.strictObject({ state: z.literal('failed'), at, reason: reasonCodeJson }),
   z.strictObject({ state: z.literal('declined'), at }),
   z.strictObject({ state: z.literal('stale'), at }),
+  /** The agent that asked took it back while it waited. Only a setup is taken back. */
+  z.strictObject({ state: z.literal('cancelled'), at }),
 ])
 export type ApprovalStatus = z.infer<typeof approvalStatusJson>
 
@@ -436,6 +459,7 @@ function bookingApprovalFits(s: ApprovalStatus, carries: boolean): boolean {
       return carries
     case 'waiting':
     case 'declined':
+    case 'cancelled':
       return !carries
     case 'expired':
       return s.approvedAt !== null || !carries
@@ -459,112 +483,131 @@ const recordBase = {
 /**
  * A request as Avow holds it and answers it. Each kind carries its own terms, reasons and basis,
  * so a request can't name a basis or reason that doesn't fit what it asks. Only agent authority
- * asked before the agent knew its business names none, until an approval binds it.
+ * asked before the agent knew its business names none, until an approval binds it, and a setup,
+ * which names the business it made once it's active. Only a setup is ever cancelled.
  */
-export const approvalRequestJson = z.discriminatedUnion('kind', [
-  z.strictObject({
-    ...recordBase,
-    kind: z.literal('agent_authority'),
-    businessId: z.string().min(1).max(200).nullable(),
-    terms: KIND_FIELDS.agent_authority.terms,
-    reason: z.enum(reasonsFor('agent_authority')),
-    basis: KIND_FIELDS.agent_authority.basis,
-  }),
-  z.strictObject({
-    ...recordBase,
-    kind: z.literal('raise_limit'),
-    businessId: z.string().min(1).max(200),
-    terms: KIND_FIELDS.raise_limit.terms,
-    reason: z.enum(reasonsFor('raise_limit')),
-    basis: KIND_FIELDS.raise_limit.basis,
-  }),
-  z.strictObject({
-    ...recordBase,
-    kind: z.literal('name_supplier'),
-    businessId: z.string().min(1).max(200),
-    terms: KIND_FIELDS.name_supplier.terms,
-    reason: z.enum(reasonsFor('name_supplier')),
-    basis: KIND_FIELDS.name_supplier.basis,
-  }),
-  z
-    .strictObject({
+export const approvalRequestJson = z
+  .discriminatedUnion('kind', [
+    z.strictObject({
       ...recordBase,
-      kind: z.literal('open_mode'),
-      businessId: z.string().min(1).max(200),
-      terms: KIND_FIELDS.open_mode.terms,
-      reason: z.enum(reasonsFor('open_mode')),
-      basis: KIND_FIELDS.open_mode.basis,
-    })
-    .refine((r) => r.terms.cap !== r.basis.openCap, 'open mode changes the cap the lock holds'),
-  z
-    .strictObject({
+      kind: z.literal('agent_authority'),
+      businessId: z.string().min(1).max(200).nullable(),
+      terms: KIND_FIELDS.agent_authority.terms,
+      reason: z.enum(reasonsFor('agent_authority')),
+      basis: KIND_FIELDS.agent_authority.basis,
+    }),
+    z.strictObject({
       ...recordBase,
-      kind: z.literal('seller_mandate'),
+      kind: z.literal('raise_limit'),
       businessId: z.string().min(1).max(200),
-      terms: KIND_FIELDS.seller_mandate.terms,
-      reason: z.enum(reasonsFor('seller_mandate')),
-      basis: KIND_FIELDS.seller_mandate.basis,
-    })
-    .refine(
-      (r) => (r.reason === 'new_seller') === (r.basis.sellerMandate === null),
-      "a first seller's mandate replaces none, and a change of limits replaces one",
-    ),
-  z
-    .strictObject({
+      terms: KIND_FIELDS.raise_limit.terms,
+      reason: z.enum(reasonsFor('raise_limit')),
+      basis: KIND_FIELDS.raise_limit.basis,
+    }),
+    z.strictObject({
       ...recordBase,
-      kind: z.literal('sale'),
+      kind: z.literal('name_supplier'),
       businessId: z.string().min(1).max(200),
-      terms: KIND_FIELDS.sale.terms,
-      reason: z.enum(reasonsFor('sale')),
-      basis: KIND_FIELDS.sale.basis,
-    })
-    .refine(
-      (r) => r.terms.offer.supplier === r.businessId,
-      'a business is asked to approve a sale of its own offer',
-    )
-    // An approved sale is made by the buyer's order. It has no change of its own to land, so it's
-    // never on its way, never fails to land, and no transaction carried it.
-    .refine(
-      ({ status: s }) =>
-        s.state !== 'executing' &&
-        s.state !== 'failed' &&
-        (s.state !== 'active' || s.transaction === null),
-      'a sale has no change to land',
-    ),
-  z
-    .strictObject({
-      ...recordBase,
-      kind: z.literal('booking'),
-      businessId: z.string().min(1).max(200),
-      terms: KIND_FIELDS.booking.terms,
-      reason: z.enum(reasonsFor('booking')),
-      basis: KIND_FIELDS.booking.basis,
-      /**
-       * The administrator's approval of the booking, signed by the business account, once they
-       * approved it, and null until then. The agent sends it with the reserve request.
-       */
-      humanApproval: signedHumanApprovalJson.nullable(),
-    })
-    // An approved booking is funded by the agent's reserve. It has no change of its own to land.
-    .refine(
-      ({ status: s }) =>
-        s.state !== 'executing' &&
-        s.state !== 'failed' &&
-        (s.state !== 'active' || s.transaction === null),
-      'a booking has no change to land',
-    )
-    .refine(
-      ({ status: s, humanApproval: h }) => bookingApprovalFits(s, h !== null),
-      'a booking carries its approval once a person approved it, and none before',
-    )
-    // Once approved, the approval lasts no more than `BOOKING_APPROVAL_LASTS` from its approval.
-    .refine(
-      (r) =>
-        r.humanApproval === null ||
-        keptBookingApproval(r, r.humanApproval.message, approvalTimeOf(r.status)),
-      'the approval is the one for this booking',
-    ),
-])
+      terms: KIND_FIELDS.name_supplier.terms,
+      reason: z.enum(reasonsFor('name_supplier')),
+      basis: KIND_FIELDS.name_supplier.basis,
+    }),
+    z
+      .strictObject({
+        ...recordBase,
+        kind: z.literal('open_mode'),
+        businessId: z.string().min(1).max(200),
+        terms: KIND_FIELDS.open_mode.terms,
+        reason: z.enum(reasonsFor('open_mode')),
+        basis: KIND_FIELDS.open_mode.basis,
+      })
+      .refine((r) => r.terms.cap !== r.basis.openCap, 'open mode changes the cap the lock holds'),
+    z
+      .strictObject({
+        ...recordBase,
+        kind: z.literal('seller_mandate'),
+        businessId: z.string().min(1).max(200),
+        terms: KIND_FIELDS.seller_mandate.terms,
+        reason: z.enum(reasonsFor('seller_mandate')),
+        basis: KIND_FIELDS.seller_mandate.basis,
+      })
+      .refine(
+        (r) => (r.reason === 'new_seller') === (r.basis.sellerMandate === null),
+        "a first seller's mandate replaces none, and a change of limits replaces one",
+      ),
+    z
+      .strictObject({
+        ...recordBase,
+        kind: z.literal('sale'),
+        businessId: z.string().min(1).max(200),
+        terms: KIND_FIELDS.sale.terms,
+        reason: z.enum(reasonsFor('sale')),
+        basis: KIND_FIELDS.sale.basis,
+      })
+      .refine(
+        (r) => r.terms.offer.supplier === r.businessId,
+        'a business is asked to approve a sale of its own offer',
+      )
+      // An approved sale is made by the buyer's order. It has no change of its own to land, so it's
+      // never on its way, never fails to land, and no transaction carried it.
+      .refine(
+        ({ status: s }) =>
+          s.state !== 'executing' &&
+          s.state !== 'failed' &&
+          (s.state !== 'active' || s.transaction === null),
+        'a sale has no change to land',
+      ),
+    z
+      .strictObject({
+        ...recordBase,
+        kind: z.literal('booking'),
+        businessId: z.string().min(1).max(200),
+        terms: KIND_FIELDS.booking.terms,
+        reason: z.enum(reasonsFor('booking')),
+        basis: KIND_FIELDS.booking.basis,
+        /**
+         * The administrator's approval of the booking, signed by the business account, once they
+         * approved it, and null until then. The agent sends it with the reserve request.
+         */
+        humanApproval: signedHumanApprovalJson.nullable(),
+      })
+      // An approved booking is funded by the agent's reserve. It has no change of its own to land.
+      .refine(
+        ({ status: s }) =>
+          s.state !== 'executing' &&
+          s.state !== 'failed' &&
+          (s.state !== 'active' || s.transaction === null),
+        'a booking has no change to land',
+      )
+      .refine(
+        ({ status: s, humanApproval: h }) => bookingApprovalFits(s, h !== null),
+        'a booking carries its approval once a person approved it, and none before',
+      )
+      // Once approved, the approval lasts no more than `BOOKING_APPROVAL_LASTS` from its approval.
+      .refine(
+        (r) =>
+          r.humanApproval === null ||
+          keptBookingApproval(r, r.humanApproval.message, approvalTimeOf(r.status)),
+        'the approval is the one for this booking',
+      ),
+    z
+      .strictObject({
+        ...recordBase,
+        kind: z.literal('setup'),
+        businessId: z.string().min(1).max(200).nullable(),
+        terms: KIND_FIELDS.setup.terms,
+        reason: z.enum(reasonsFor('setup')),
+        basis: KIND_FIELDS.setup.basis,
+      })
+      // A setup makes its business, so it names one exactly once it's active, and never before.
+      .refine(
+        (r) => (r.status.state === 'active') === (r.businessId !== null),
+        'a setup names the business it made once it is active',
+      )
+      // No business exists to decline a setup, so its person leaves it to lapse.
+      .refine((r) => r.status.state !== 'declined', 'a setup lapses or is cancelled'),
+  ])
+  .refine((r) => r.kind === 'setup' || r.status.state !== 'cancelled', 'only a setup is cancelled')
 export type ApprovalRequest = z.infer<typeof approvalRequestJson>
 
 export function parseApprovalRequest(json: unknown): Parsed<ApprovalRequest> {
@@ -661,6 +704,9 @@ export function approvalDecisionTypedData(
   }
   if (r.kind === 'booking' && decided.decision === 'approve') {
     throw new RangeError('A booking is approved with its HumanApproval, never with a decision')
+  }
+  if (r.kind === 'setup') {
+    throw new RangeError('A setup is approved with its SetupApproval, and no business declines one')
   }
   return {
     domain: domain(d, approvalDecisionVersion(r.kind)),

@@ -145,7 +145,14 @@ describe("a request's states", () => {
       'declined',
       'expired',
       'stale',
+      'cancelled',
     ])
+  })
+
+  it('is cancelled only while it waits', () => {
+    expect(canApprovalMove('waiting', 'cancelled')).toBe(true)
+    expect(canApprovalMove('approved', 'cancelled')).toBe(false)
+    expect(canApprovalMove('executing', 'cancelled')).toBe(false)
   })
 
   it('becomes stale only before it executes, so a change once landing is never undone by a check', () => {

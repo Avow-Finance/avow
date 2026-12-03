@@ -1,0 +1,179 @@
+import { encodeApiBody, SANDBOX_PATHS, verifyApiRequest } from '@avow-finance/spec'
+import { describe, expect, it, vi } from 'vitest'
+import { memoryStore } from '../sandbox/store.js'
+import { deployment, LOCK } from '../test/sandbox-business.js'
+import { readSetUpArgs } from './set-up.js'
+import { readSetupInput } from './setup-input.js'
+
+vi.mock('../moderato.js', async (original) => ({
+  ...(await original<typeof import('../moderato.js')>()),
+  moderatoClient: () => ({ readContract: async () => LOCK, getCode: async () => '0x6080' }),
+}))
+
+const { setupTools, SETUP_TOOL_DEFS } = await import('./mcp-setup.js')
+
+const NOW = Math.floor(Date.now() / 1000)
+const json = (body: unknown, status = 200) =>
+  new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } })
+
+const input = {
+  businessName: 'Acme Robotics',
+  country: 'JP',
+  name: 'Research agent',
+  buyer: {
+    suppliers: ['sandbox-gpu'],
+    perCommitment: 40.5,
+    atOnce: 200,
+    ends: '2099-12-31',
+    reasons: {
+      suppliers: 'The task books GPUs from this supplier',
+      perCommitment: 'One run costs about $40',
+      atOnce: 'Four runs at once at most',
+      ends: 'The project ends this year',
+    },
+  },
+}
+
+/** Avow holding one setup that waits, as long as the test runs. */
+function waitingAvow() {
+  const asks: unknown[] = []
+  let request: Record<string, unknown> | null = null
+  const fetch = (async (input: string | URL | Request, init?: RequestInit) => {
+    const path = new URL(String(input)).pathname
+    if (path === '/config.json') {
+      return json(JSON.parse(new TextDecoder().decode(encodeApiBody(deployment))))
+    }
+    const checked = verifyApiRequest({
+      audience: deployment.apiUrl,
+      chainId: deployment.chainId,
+      method: 'POST',
+      path,
+      body: init?.body as Uint8Array,
+      authorization: new Headers(init?.headers).get('authorization'),
+    })
+    if (!checked.ok) return json({ error: { reason: checked.reason } }, 401)
+    const body = JSON.parse(new TextDecoder().decode(init?.body as Uint8Array))
+    if (path === SANDBOX_PATHS.setupRequests) {
+      asks.push(body)
+      request ??= {
+        id: 'ab'.repeat(16),
+        kind: 'setup',
+        businessId: null,
+        agentKey: checked.value.credentials.signer.toLowerCase(),
+        terms: body.terms,
+        reason: 'new_business',
+        basis: { mandate: null },
+        requestedAt: String(NOW),
+        expiresAt: String(NOW + 1800),
+        status: { state: 'waiting' },
+      }
+      return json(request)
+    }
+    if (request && path === SANDBOX_PATHS.setupRequest('ab'.repeat(16))) return json(request)
+    if (request && path === SANDBOX_PATHS.setupCancel('ab'.repeat(16))) {
+      request = { ...request, status: { state: 'cancelled', at: String(NOW) } }
+      return json(request)
+    }
+    return json({ error: { reason: 'request.invalid' } }, 404)
+  }) as typeof globalThis.fetch
+  return { fetch, asks }
+}
+
+describe("a setup's input", () => {
+  it('reads dollars and days into the limits, and each reason beside its limit', () => {
+    const p = readSetupInput(input)
+    expect(p.buyer?.capPerCommitment).toBe(40_500_000n)
+    expect(p.buyer?.capOpenReserves).toBe(200_000_000n)
+    expect(p.buyer?.expiry).toBe(BigInt(Date.parse('2099-12-31T23:59:59Z') / 1000))
+    expect(p.buyer?.pricePeriodLimit).toBeNull()
+    expect(p.reasons.buyer?.capPerCommitment).toBe('One run costs about $40')
+    expect(p.seller).toBeNull()
+  })
+
+  it('names what is missing and chooses nothing, a limit or a reason alike', () => {
+    expect(() =>
+      readSetupInput({ ...input, buyer: { ...input.buyer, atOnce: undefined } }),
+    ).toThrow('buyer.atOnce')
+    const reasons = { ...input.buyer.reasons, ends: '' }
+    expect(() => readSetupInput({ ...input, buyer: { ...input.buyer, reasons } })).toThrow(
+      'buyer.reasons.ends',
+    )
+    const period = { ...input.buyer, inPeriod: 500, periodDays: 7 }
+    expect(() => readSetupInput({ ...input, buyer: period })).toThrow('buyer.reasons.inPeriod')
+    expect(() => readSetupInput({ ...input, buyer: undefined })).toThrow(
+      "A buyer's mandate is required for now",
+    )
+    expect(() => readSetupInput({ ...input, country: 'Japan' })).toThrow('country')
+  })
+
+  it("refuses a seller's mandate alone, since a buyer's is required for now", () => {
+    const seller = { terms: {}, reason: 'It sells evaluation runs' }
+    expect(() => readSetupInput({ ...input, buyer: undefined, seller })).toThrow(
+      "Avow doesn't take a setup without a buyer's mandate yet",
+    )
+  })
+
+  it('refuses a signing key in seller terms, since the agent makes its own', () => {
+    expect(() =>
+      readSetupInput({ ...input, seller: { terms: { signingKey: '0x00' }, reason: 'x' } }),
+    ).toThrow('signingKey')
+  })
+})
+
+describe('the setup tools', () => {
+  it('are three, one to start or resume, one to read and one to cancel', () => {
+    expect(SETUP_TOOL_DEFS.map((t) => t.name)).toEqual([
+      'set_up_avow',
+      'setup_status',
+      'cancel_setup',
+    ])
+  })
+
+  it('answer with one link and the pairing code, keep waiting, and never hand out the key', async () => {
+    const store = memoryStore()
+    const avow = waitingAvow()
+    const tools = setupTools({ store, fetch: avow.fetch })
+    const started = await tools.call('set_up_avow', input)
+    expect(started.isError).toBe(false)
+    expect(started.structured).toMatchObject({ at: 'waiting', businessName: 'Acme Robotics' })
+    expect(started.text).toContain(`#setup-${'ab'.repeat(16)}`)
+    expect(started.text).toContain('pairing code')
+    const kept = JSON.parse((await store.read('setup')) ?? '{}') as { agentKey: string }
+    const secret = kept.agentKey.slice(2).toLowerCase()
+    expect(JSON.stringify(started).toLowerCase()).not.toContain(secret)
+    // Calling again while it runs answers the same setup and asks nothing new.
+    const again = await tools.call('set_up_avow', {})
+    expect(again.structured).toMatchObject({ at: 'waiting', requestId: 'ab'.repeat(16) })
+    // A different proposal while one runs is refused until the agent cancels.
+    await expect(tools.call('set_up_avow', { ...input, name: 'Other agent' })).rejects.toThrow(
+      'cancel_setup',
+    )
+    const read = await tools.call('setup_status', {})
+    expect(read.structured).toMatchObject({ at: 'waiting' })
+    const cancelled = await tools.call('cancel_setup', {})
+    expect(cancelled.structured).toMatchObject({ at: 'ended' })
+    expect(cancelled.text).toContain('cancelled')
+  })
+
+  it('reads a setup started before a restart from the folder alone', async () => {
+    const store = memoryStore()
+    const avow = waitingAvow()
+    await setupTools({ store, fetch: avow.fetch }).call('set_up_avow', input)
+    const fresh = setupTools({ store, fetch: avow.fetch })
+    expect((await fresh.call('setup_status', {})).structured).toMatchObject({ at: 'waiting' })
+    expect(avow.asks).toHaveLength(1)
+  })
+})
+
+describe('the set-up command', () => {
+  it('starts from a proposal file, resumes with nothing, and reads or cancels', () => {
+    const file = () => JSON.stringify(input)
+    expect(readSetUpArgs(['--proposal', 'p.json'], file)).toMatchObject({ action: 'start' })
+    expect(readSetUpArgs([])).toEqual({ action: 'start', proposal: null })
+    expect(readSetUpArgs(['status'])).toEqual({ action: 'status' })
+    expect(readSetUpArgs(['cancel'])).toEqual({ action: 'cancel' })
+    expect(readSetUpArgs(['--proposal'])).toHaveProperty('error')
+    expect(readSetUpArgs(['--proposal', 'p.json'], () => '[1]')).toHaveProperty('error')
+    expect(readSetUpArgs(['--proposal', 'p.json'], () => '{}')).toHaveProperty('error')
+  })
+})

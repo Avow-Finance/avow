@@ -1,0 +1,267 @@
+import { quotedText } from '@avow-finance/spec'
+import {
+  cancelSetup,
+  readSetupStanding,
+  type SetupProposal,
+  type SetupStanding,
+  savedSetup,
+  setUpAvow,
+  setupEndedSentence,
+} from '../sandbox/setup-request.js'
+import { loadAgentItem, type SandboxStore } from '../sandbox/store.js'
+import { readSetupInput, SETUP_INPUT_SHAPE } from './setup-input.js'
+import type { ToolAnswer } from './tool-answer.js'
+
+/**
+ * The tools that set a business up from the agent's side. `set_up_avow` starts or resumes a setup
+ * and keeps waiting in the background, `setup_status` reads it and `cancel_setup` takes it back
+ * while it waits. They propose and read: only the new business account's root key approves, whoever
+ * holds it, and what lands is what it approved.
+ */
+export const SETUP_TOOLS = ['set_up_avow', 'setup_status', 'cancel_setup'] as const
+export type SetupTool = (typeof SETUP_TOOLS)[number]
+
+const KEY_STAYS =
+  'Your key stays in .avow on this machine. Never print it or send it to anyone, your person included.'
+
+export const SETUP_TOOL_DEFS = [
+  {
+    name: 'set_up_avow',
+    title: 'Set up Avow for a new business',
+    annotations: {
+      readOnlyHint: false,
+      destructiveHint: false,
+      idempotentHint: true,
+      openWorldHint: true,
+    },
+    description:
+      "Sets up a new business on Avow's testnet for your person, when they ask you to set up Avow and have no business yet. It makes this agent's key and keeps it on this machine, drafts the business from what your person told you, and proposes the mandate your task needs: a buyer's mandate is required for now, with a seller's beside it when the task sells. Give one line of your own for each limit saying why, and take every limit from your person or the task, never a guess. It answers with one link and a pairing code for your person, who creates the business's passkey there, checks the code, reviews the card, changes what they want and approves with that passkey, the business account's root key. Nothing is granted until that key approves, and the limits that land are the ones it approved. It keeps waiting in the background, and setup_status says where it stands. Call it with no arguments to resume this folder's setup. To change a proposal that waits, call cancel_setup first. For a business that already exists, call connect instead.",
+    inputSchema: SETUP_INPUT_SHAPE,
+  },
+  {
+    name: 'setup_status',
+    title: 'Where the setup stands',
+    annotations: {
+      readOnlyHint: true,
+      destructiveHint: false,
+      idempotentHint: true,
+      openWorldHint: true,
+    },
+    description:
+      "Where this folder's setup stands: waiting for your person with its link and pairing code, approved and being carried out, active and connected, or ended as lapsed, cancelled or failed with the reason, in which case nothing was set up and the agent holds no authority.",
+    inputSchema: { type: 'object', properties: {}, additionalProperties: false },
+  },
+  {
+    name: 'cancel_setup',
+    title: 'Cancel the setup',
+    annotations: {
+      readOnlyHint: false,
+      destructiveHint: true,
+      idempotentHint: true,
+      openWorldHint: true,
+    },
+    description:
+      "Cancels this folder's setup while it waits, so its link approves nothing. A setup already approved can't be cancelled. Call set_up_avow again afterwards to propose afresh, with the same key.",
+    inputSchema: { type: 'object', properties: {}, additionalProperties: false },
+  },
+] as const
+
+/** Where the folder's setup stands, as the tools tell it. */
+export type SetupState =
+  | { at: 'none' }
+  | { at: 'saved'; requestId: string | null; label: string }
+  | {
+      at: 'waiting'
+      requestId: string
+      label: string
+      businessName: string
+      pairingCode: string
+      link: string
+      expiresAt: number
+    }
+  | { at: 'executing'; requestId: string }
+  | { at: 'connected'; businessId: string; agentId: string; expiry: number }
+  | { at: 'ended'; requestId: string; reason: string }
+  | { at: 'failed'; reason: string }
+
+const when = (seconds: number) => new Date(seconds * 1000).toISOString()
+
+function stateOf(s: SetupStanding): SetupState {
+  const r = s.request
+  const ended = setupEndedSentence(r)
+  if (ended) return { at: 'ended', requestId: r.id, reason: ended }
+  if (r.status.state === 'waiting') {
+    return {
+      at: 'waiting',
+      requestId: r.id,
+      label: r.terms.label,
+      businessName: r.terms.business.legalName,
+      pairingCode: s.pairingCode,
+      link: s.link,
+      expiresAt: Number(r.expiresAt),
+    }
+  }
+  return { at: 'executing', requestId: r.id }
+}
+
+/** What the model hears about the folder's setup. */
+export function setupAnswer(s: SetupState): ToolAnswer {
+  const answer = (text: string | string[], isError = false): ToolAnswer => ({
+    text: Array.isArray(text) ? text.join(' ') : text,
+    structured: { ...s },
+    isError,
+  })
+  switch (s.at) {
+    case 'none':
+      return answer(
+        'This folder has no setup. Call set_up_avow with what your person told you about the business and what the task needs.',
+      )
+    case 'saved':
+      return answer(
+        'This folder started a setup earlier, and nothing is waiting on it in this server now. Call set_up_avow with no arguments to resume it, with the same key and pairing code.',
+      )
+    case 'waiting':
+      return answer([
+        `Proposed setting up ${quotedText(s.businessName)}, with this agent as ${quotedText(s.label)} and pairing code ${s.pairingCode}.`,
+        `Send your person this link, on their phone or anywhere else. They create the business's passkey there, check the code, review the card and approve: ${s.link}`,
+        "The link grants nothing by itself. Only the business account's root key approves, as a passkey on Avow's site, and they may change any limit before it does.",
+        `It waits until ${when(s.expiresAt)}. This server keeps waiting in the background, and setup_status says once it's done.`,
+        KEY_STAYS,
+      ])
+    case 'executing':
+      return answer(
+        "The business account's root key approved the setup, and Avow is carrying it out. This agent holds no authority until every step has landed, and setup_status says once it's connected.",
+      )
+    case 'connected':
+      return answer(
+        `Set up and connected to ${s.businessId} as ${s.agentId}, under a mandate that runs until ${when(s.expiry)} unless the business revokes it first. Call authority to see what it can commit now.`,
+      )
+    case 'ended':
+      return answer(s.reason, true)
+    case 'failed':
+      return answer(`The setup didn't go through. ${s.reason}`, true)
+  }
+}
+
+/**
+ * The folder's setup for an MCP server that stays running while the person approves. `start`
+ * answers as soon as Avow holds the request, with its link and pairing code, and keeps waiting in
+ * the background until the agent is connected. The agent's key stays in the store the whole time,
+ * and nothing here returns it.
+ */
+export function mcpSetup(o: { store: SandboxStore; fetch?: typeof fetch; pollEvery?: number }) {
+  let running: Promise<SetupState> | null = null
+  let latest: SetupState | null = null
+  const calls = { store: o.store, ...(o.fetch ? { fetch: o.fetch } : {}) }
+
+  function begin(proposal: SetupProposal | null): Promise<SetupState> {
+    return new Promise((resolve, reject) => {
+      let answered = false
+      const tell = (s: SetupState) => {
+        latest = s
+        if (!answered) {
+          answered = true
+          resolve(s)
+        }
+      }
+      setUpAvow({
+        ...calls,
+        ...(proposal ? { proposal } : {}),
+        ...(o.pollEvery ? { pollEvery: o.pollEvery } : {}),
+        onEvent: (e) => {
+          if (e.type === 'asked') {
+            tell({
+              at: 'waiting',
+              requestId: e.requestId,
+              label: e.label,
+              businessName: proposal?.business.legalName ?? '',
+              pairingCode: e.pairingCode,
+              link: e.link,
+              expiresAt: Number(e.expiresAt),
+            })
+          } else if (e.type === 'executing' && latest?.at === 'waiting') {
+            latest = { at: 'executing', requestId: latest.requestId }
+          }
+        },
+      })
+        .then((item) => {
+          const m = item.mandate.message
+          tell({
+            at: 'connected',
+            businessId: m.businessId,
+            agentId: m.agentId,
+            expiry: Number(m.expiry),
+          })
+        })
+        .catch((error: unknown) => {
+          const reason = error instanceof Error ? error.message : String(error)
+          latest = { at: 'failed', reason }
+          running = null
+          if (!answered) {
+            answered = true
+            reject(new Error(reason))
+          }
+        })
+    })
+  }
+
+  return {
+    /** Starts a setup, resumes the folder's, or answers with the one already running. */
+    async start(proposal: SetupProposal | null): Promise<SetupState> {
+      if (running && latest?.at !== 'failed') {
+        if (proposal && latest?.at !== 'connected') {
+          throw new Error(
+            'This agent already has a setup running. Call cancel_setup first to propose afresh.',
+          )
+        }
+        return latest ?? running
+      }
+      latest = null
+      running = begin(proposal)
+      return running
+    },
+    /** Where the setup stands, read from Avow when nothing in this server is waiting on it. */
+    async status(): Promise<SetupState> {
+      if (latest?.at === 'connected') return latest
+      const item = await loadAgentItem(o.store)
+      if (item) {
+        const m = item.mandate.message
+        return {
+          at: 'connected',
+          businessId: m.businessId,
+          agentId: m.agentId,
+          expiry: Number(m.expiry),
+        }
+      }
+      const read = await readSetupStanding(calls).catch(() => null)
+      if (read) return stateOf(read)
+      if (latest) return latest
+      const saved = await savedSetup(o.store)
+      return saved
+        ? { at: 'saved', requestId: saved.requestId, label: saved.label }
+        : { at: 'none' }
+    },
+    /** Cancels the folder's setup while it waits. */
+    async cancel(): Promise<SetupState> {
+      const read = await cancelSetup(calls)
+      latest = stateOf(read)
+      return latest
+    },
+    /** Whether a setup is running in this server, so a connect at the same time can be refused. */
+    running: () => running !== null && latest?.at !== 'failed' && latest?.at !== 'ended',
+  }
+}
+
+/** The tools' handler, for the MCP server of one folder. */
+export function setupTools(o: { store: SandboxStore; fetch?: typeof fetch }) {
+  const setup = mcpSetup(o)
+  return {
+    setup,
+    async call(name: SetupTool, args: Record<string, unknown>): Promise<ToolAnswer> {
+      if (name === 'setup_status') return setupAnswer(await setup.status())
+      if (name === 'cancel_setup') return setupAnswer(await setup.cancel())
+      const proposal = Object.keys(args).length === 0 ? null : readSetupInput(args)
+      return setupAnswer(await setup.start(proposal))
+    },
+  }
+}

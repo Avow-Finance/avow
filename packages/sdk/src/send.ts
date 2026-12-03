@@ -2,6 +2,7 @@ import { SPONSORED_RESERVE_GAS_CAP } from '@avow-finance/spec'
 import { TxEnvelopeTempo } from 'ox/tempo'
 import {
   type Account,
+  type Address,
   type Chain,
   type Client,
   type Hex,
@@ -491,4 +492,57 @@ async function send(
       )
     }
   }
+}
+
+/**
+ * Signs, without sending, a transaction the account pays its own fee for, on an expiring nonce and
+ * in the fee token named, as `sendOwn` would sign it. A setup page signs this way so it can post
+ * the signed bytes to Avow as the root key's proof before it sends them, and the fee token is named
+ * since the proof's digest call has to be on it. It returns the signed transaction, serialized.
+ */
+export async function signOwn(args: {
+  client: Client<Transport, Chain>
+  account: Account
+  calls: readonly Call[]
+  feeToken: Address
+  limits?: SendLimits
+}): Promise<Hex> {
+  const limits = checked(args.limits ?? SEND_LIMITS)
+  const sent: Sent = { hashes: [], signings: 0 }
+  const fields = { nonceKey: 'expiring', feeToken: args.feeToken }
+  const request = await prepare(args.client, args.account, args.calls, fields, limits, sent)
+  return signTransaction(args.client, { ...request, account: args.account } as never)
+}
+
+/**
+ * Sends a transaction already signed, as `signOwn` gives it, and tracks it by its hash from the
+ * start, since the public RPC can answer with an error after a transaction has landed. It never
+ * signs again, so a transaction that expires in no block, lands reverted or that the node never
+ * takes throws a `SendError`, and the caller signs afresh.
+ */
+export async function sendSigned(args: {
+  client: Client<Transport, Chain>
+  transaction: Hex
+  limits?: SendLimits
+}): Promise<TransactionReceipt> {
+  const limits = checked(args.limits ?? SEND_LIMITS)
+  const sent: Sent = { hashes: [], signings: 1 }
+  const validBefore = TxEnvelopeTempo.deserialize(
+    args.transaction as TxEnvelopeTempo.Serialized,
+  ).validBefore
+  const from = await latestBlock(args.client, limits, sent)
+  const hash = keccak256(args.transaction)
+  sent.hashes.push(hash)
+  const refused = await submit(args.client, args.transaction, hash, limits, sent)
+  const outcome = await outcomeOf(args.client, hash, from, validBefore, limits, sent)
+  if (outcome === 'expired') {
+    const why = refused === null ? 'expired in no block' : `was never taken: ${reason(refused)}`
+    throw new SendError(`The transaction ${hash} ${why}`, 'failed', sent, {
+      stage: refused === null ? 'expired' : 'submit',
+    })
+  }
+  if (outcome.status !== 'success') {
+    throw new SendError(`The transaction ${hash} reverted`, 'failed', sent, { stage: 'landed' })
+  }
+  return outcome
 }

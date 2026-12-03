@@ -96,6 +96,7 @@ import {
 } from './guided-setup.js'
 import { addToClient, isMcpClient, MCP_CLIENTS, mcpServersJson } from './mcp-clients.js'
 import { type Connection, mcpConnection } from './mcp-connection.js'
+import { SETUP_TOOL_DEFS, SETUP_TOOLS, type SetupTool, setupTools } from './mcp-setup.js'
 import { SLICE_TOOL_DEFS, SLICE_TOOLS, type SliceTool, sliceTools } from './mcp-slices.js'
 import { readSearchInput, searchSentences } from './offer-search.js'
 import { fileStore, SANDBOX_DIR, takeRun } from './platform.js'
@@ -1114,10 +1115,12 @@ export const MCP_TOOLS = [
   },
   ...THREAD_MOVE_TOOLS,
   ...SLICE_TOOL_DEFS,
+  ...SETUP_TOOL_DEFS,
 ] as const satisfies readonly {
   name:
     | SandboxTool
     | FreeTool
+    | SetupTool
     | ServiceTool
     | FundsTool
     | RequestTool
@@ -1266,6 +1269,9 @@ export function mcpAgent(
     store,
     ...(options.fetch ? { fetch: options.fetch } : {}),
   })
+  const setup = setupTools({ store, ...(options.fetch ? { fetch: options.fetch } : {}) })
+  const isSetupTool = (name: string): name is SetupTool =>
+    (SETUP_TOOLS as readonly string[]).includes(name)
 
   async function connect(args: Record<string, unknown>): Promise<ToolAnswer> {
     // Left out, the agent asks whoever opens its link. Given, it has to be an ID.
@@ -1281,6 +1287,12 @@ export function mcpAgent(
     if (named !== null && label === null) {
       throw new RangeError(
         `The name can't be used, since ${agentLabelProblem(named) ?? "it isn't plain text"}. ${AGENT_LABEL_RULE}.`,
+      )
+    }
+    // One folder holds one agent, so it connects or sets up, never both at once.
+    if (setup.setup.running()) {
+      throw new Error(
+        'This agent is setting up a new business. Call setup_status, or cancel_setup before connecting.',
       )
     }
     const c = await connection.start({ businessId: business, label, sell: args.sell === true })
@@ -1680,6 +1692,8 @@ export function mcpAgent(
         return "Your agent's limits changed since it asked, so it can never apply. Check authority and ask again if you still need to."
       case 'failed':
         return `The change didn't land, so nothing changed. ${describeReason(s.reason)}.`
+      case 'cancelled':
+        return 'It was taken back before anyone decided it, so nothing changed.'
     }
   }
 
@@ -1701,6 +1715,8 @@ export function mcpAgent(
       case 'executing':
       case 'failed':
         throw new RangeError('a request for one sale has no change to land')
+      case 'cancelled':
+        throw new RangeError('only a setup is ever cancelled')
     }
   }
 
@@ -1729,6 +1745,8 @@ export function mcpAgent(
       case 'executing':
       case 'failed':
         throw new RangeError('a request for one booking has no change to land')
+      case 'cancelled':
+        throw new RangeError('only a setup is ever cancelled')
     }
   }
 
@@ -2631,6 +2649,15 @@ export function mcpAgent(
     async call(name: string, args: Record<string, unknown>): Promise<ToolAnswer> {
       try {
         if (name === 'connect') return await connect(args)
+        if (isSetupTool(name)) {
+          const c = await connection.state()
+          if (name === 'set_up_avow' && (c.at === 'waiting' || c.at === 'enrolling')) {
+            throw new Error(
+              'This agent is connecting to a business already. Call status, and set up from a fresh folder.',
+            )
+          }
+          return await setup.call(name, args)
+        }
         if (name === 'status') return connectionAnswer(await connection.status())
         if (name === 'verify') return await verify(args)
         if (name === 'test_sellers') return await testSellers()

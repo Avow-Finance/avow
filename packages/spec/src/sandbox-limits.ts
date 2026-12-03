@@ -2,7 +2,7 @@ import { z } from 'zod'
 import { u64 } from './json-fields.js'
 
 /**
- * Each limit a sandbox registration or top-up can reach, which a `sandbox.limit_reached` refusal
+ * Each limit a sandbox registration, top-up or setup can reach, which a `sandbox.limit_reached` refusal
  * names in `limit`, with the sentence a person reads for it in the console, the SDK and the CLI.
  * A deployment sets most of the sizes, so a sentence says what the limit counts and never a number
  * a setting can change. Avow's API names its limits by this table, so it can't name one that has no
@@ -30,6 +30,14 @@ export const SANDBOX_LIMITS = {
     "One network address can register a limited number of suppliers a day, and the one you're on has reached it.",
   supplier_registrations:
     "The sandbox registers a limited number of suppliers a day across everyone, and today's are taken.",
+  client_waiting_setups:
+    "One network address can have a limited number of setups waiting for approval at once, and the one you're on has reached it.",
+  network_waiting_setups:
+    "The addresses of one network share a limited number of setups waiting for approval at once, and the network you're on has reached it.",
+  waiting_setups:
+    'The sandbox holds a limited number of setups waiting for approval at once across everyone, and every place is taken.',
+  client_setup_reads:
+    "One network address can open a limited number of setup links each minute, and the one you're on has reached it.",
 } as const satisfies Record<string, string>
 
 export type SandboxLimit = keyof typeof SANDBOX_LIMITS

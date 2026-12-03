@@ -66,6 +66,8 @@ navigation:
     contents:
       - page: Approval requests
         path: ./docs/pages/approval-requests.mdx
+      - page: Business activation
+        path: ./docs/pages/business-activation.mdx
       - page: Price limits
         path: ./docs/pages/price-limits.mdx
       - page: Slices for workers

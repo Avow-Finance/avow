@@ -1,0 +1,170 @@
+import {
+  describeReason,
+  type SellerMandateTerms,
+  type SetupBuyer,
+  setupBusinessJson,
+  setupSellerJson,
+} from '@avow-finance/spec'
+import { zeroAddress } from 'viem'
+import type { SetupProposal } from '../sandbox/setup-request.js'
+
+/**
+ * A setup's proposal as a model or a person writes it, for the MCP server's `set_up_avow` and the
+ * command's `set-up --proposal`. A buyer's mandate is required for now, and a seller's may come
+ * beside it. Amounts are dollars and the end date is a day, and every reason is
+ * the agent's own line for the limit beside it. Nothing here chooses a limit: each one left out is
+ * named, and nothing is asked.
+ */
+export const SETUP_INPUT_SHAPE = {
+  type: 'object',
+  properties: {
+    businessName: {
+      type: 'string',
+      description: "The business's legal name, as your person gave it, held to plain text",
+    },
+    country: {
+      type: 'string',
+      description: "The business's country, as two capital letters such as JP or US",
+    },
+    name: { type: 'string', description: 'The name your person sees for this agent' },
+    buyer: {
+      type: 'object',
+      description:
+        "The buyer's mandate to propose, which a setup needs for now: suppliers (business ids), perCommitment and atOnce in dollars, an optional inPeriod in dollars over periodDays, ends as YYYY-MM-DD, and reasons with one line of your own for each of suppliers, perCommitment, atOnce, inPeriod when you give it, and ends",
+    },
+    seller: {
+      type: 'object',
+      description:
+        "The seller's mandate to propose beside the buyer's, when the task sells: terms exactly as a seller's mandate's terms without signingKey, which this agent makes, with amounts as decimal strings of micros and times as decimal strings of seconds, and reason, one line of your own for the whole of it",
+    },
+  },
+  additionalProperties: false,
+} as const
+
+const DAY = 86_400
+
+/** Dollars as micros, refusing anything but a positive amount of at most six decimal places. */
+function micros(value: unknown, what: string): bigint {
+  if (typeof value !== 'number' || !Number.isFinite(value) || value <= 0) {
+    throw new RangeError(`${what} has to be a number of dollars above zero`)
+  }
+  const scaled = Math.round(value * 1_000_000)
+  if (Math.abs(scaled - value * 1_000_000) > 1e-6 || !Number.isSafeInteger(scaled)) {
+    throw new RangeError(`${what} has at most six decimal places`)
+  }
+  return BigInt(scaled)
+}
+
+/** The last second of a day given as YYYY-MM-DD, in UTC. */
+function endOf(value: unknown): bigint {
+  if (typeof value !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(value)) {
+    throw new RangeError('ends has to be a day as YYYY-MM-DD')
+  }
+  const at = Date.parse(`${value}T23:59:59Z`)
+  if (Number.isNaN(at)) throw new RangeError('ends has to be a day that exists')
+  return BigInt(Math.floor(at / 1000))
+}
+
+const text = (value: unknown, what: string): string => {
+  if (typeof value !== 'string' || value.trim() === '') {
+    throw new RangeError(`${what} has to be a line of your own`)
+  }
+  return value
+}
+
+const record = (value: unknown, what: string): Record<string, unknown> => {
+  if (typeof value !== 'object' || value === null || Array.isArray(value)) {
+    throw new RangeError(`${what} has to be an object`)
+  }
+  return value as Record<string, unknown>
+}
+
+function buyerOf(raw: Record<string, unknown>) {
+  const reasons = record(raw.reasons, 'buyer.reasons')
+  if (!Array.isArray(raw.suppliers) || raw.suppliers.some((s) => typeof s !== 'string')) {
+    throw new RangeError('buyer.suppliers has to be a list of business ids')
+  }
+  const period =
+    raw.inPeriod === undefined
+      ? null
+      : {
+          amount: micros(raw.inPeriod, 'buyer.inPeriod'),
+          period: (() => {
+            const days = raw.periodDays
+            if (typeof days !== 'number' || !Number.isInteger(days) || days <= 0) {
+              throw new RangeError('buyer.periodDays has to be a whole number of days')
+            }
+            return BigInt(days * DAY)
+          })(),
+        }
+  const buyer: SetupBuyer = {
+    suppliers: raw.suppliers as string[],
+    capPerCommitment: micros(raw.perCommitment, 'buyer.perCommitment'),
+    capOpenReserves: micros(raw.atOnce, 'buyer.atOnce'),
+    pricePeriodLimit: period,
+    expiry: endOf(raw.ends),
+  }
+  return {
+    buyer,
+    reasons: {
+      suppliers: text(reasons.suppliers, 'buyer.reasons.suppliers'),
+      capPerCommitment: text(reasons.perCommitment, 'buyer.reasons.perCommitment'),
+      capOpenReserves: text(reasons.atOnce, 'buyer.reasons.atOnce'),
+      ...(period ? { pricePeriodLimit: text(reasons.inPeriod, 'buyer.reasons.inPeriod') } : {}),
+      expiry: text(reasons.ends, 'buyer.reasons.ends'),
+    },
+  }
+}
+
+function sellerOf(raw: Record<string, unknown>) {
+  const terms = record(raw.terms, 'seller.terms')
+  if ('signingKey' in terms) {
+    throw new RangeError('Leave signingKey out of seller.terms: this agent makes its own')
+  }
+  // The terms are read with a stand-in key, which the SDK replaces with the key it makes.
+  const read = setupSellerJson.safeParse({ ...terms, signingKey: zeroAddress })
+  if (!read.success) {
+    throw new RangeError(
+      "seller.terms aren't a seller's mandate's terms the spec reads, with amounts as decimal strings of micros",
+    )
+  }
+  const { signingKey: _stand, ...seller } = read.data as SellerMandateTerms
+  return { seller, reason: text(raw.reason, 'seller.reason') }
+}
+
+/**
+ * The proposal a tool call or a proposal file gives, or a `RangeError` naming the first thing that
+ * can't be read. Avow checks the proposal again in full when it takes it.
+ */
+export function readSetupInput(args: Record<string, unknown>): SetupProposal {
+  const business = setupBusinessJson.safeParse({
+    legalName: args.businessName,
+    country: args.country,
+  })
+  if (!business.success) {
+    throw new RangeError(
+      'businessName has to be the business name on one line of plain text, and country two capital letters such as JP',
+    )
+  }
+  if (typeof args.name !== 'string' || args.name.trim() === '') {
+    throw new RangeError('name has to be the name your person sees for this agent')
+  }
+  // Avow takes a setup only with a buyer's mandate for now, so one without is refused here first.
+  if (args.buyer === undefined) {
+    throw new RangeError(
+      `${describeReason('setup.buyer_required')}. A buyer's mandate is required for now, with a seller's beside it when the task sells.`,
+    )
+  }
+  const buyer = buyerOf(record(args.buyer, 'buyer'))
+  const seller = args.seller === undefined ? null : sellerOf(record(args.seller, 'seller'))
+  return {
+    business: business.data,
+    label: args.name,
+    buyer: buyer.buyer,
+    seller: seller?.seller ?? null,
+    reasons: {
+      buyer: buyer.reasons,
+      seller: seller ? { terms: seller.reason } : null,
+    },
+  }
+}

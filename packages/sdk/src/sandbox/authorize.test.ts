@@ -12,7 +12,7 @@ vi.mock('../send.js', () => ({
   },
 }))
 
-const { authorizeSandboxKey, sandboxMandate } = await import('./mandate.js')
+const { authorizeSandboxKey, sandboxKeyCalls, sandboxMandate } = await import('./mandate.js')
 
 const root = Account.fromSecp256k1(generatePrivateKey())
 const agent = Account.fromP256(generatePrivateKey(), { access: root })
@@ -104,6 +104,30 @@ describe('authorizeSandboxKey', () => {
       lock: LOCK,
       authorizedIn: `0x${'ab'.repeat(32)}`,
     })
+  })
+
+  it('builds the same calls unsent, with the mandate whose transaction is still to come', async () => {
+    const suppliers = [
+      {
+        account: '0x00000000000000000000000000000000000000c1' as const,
+        businessId: 'avow-demo-gpu',
+      },
+    ]
+    const authorized = await authorize(suppliers)
+    const mandate = authorized.mandate.message as Parameters<typeof sandboxKeyCalls>[0]['mandate']
+    const built = sandboxKeyCalls({
+      deployment: { chainId: 42431 },
+      agent,
+      lock: LOCK,
+      mandate,
+      suppliers: suppliers as never,
+    })
+    expect(built.calls).toEqual(sent[0]?.calls)
+    expect(built.mandateHash).toBe(authorized.mandateHash)
+    expect(built.mandate).not.toHaveProperty('authorizedIn')
+    expect({ ...built.mandate, authorizedIn: authorized.keyAuthorizedIn }).toEqual(
+      authorized.mandate,
+    )
   })
 
   it('refuses a mandate for another account than the root key', async () => {

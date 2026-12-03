@@ -44,6 +44,7 @@ import {
   sandboxRegistrationAnswerJson,
   supplierRegistrationBody,
 } from './sandbox-registration.js'
+import { setupAskJson } from './setup-request.js'
 import { supplierProfileJson } from './supplier-adapter.js'
 import { jobRequirementJson, quoteRequestJson } from './test-customer.js'
 import { topUpJson } from './top-up.js'
@@ -219,6 +220,56 @@ export const API_OPERATIONS: readonly ApiOperation[] = [
       description: 'Where the request stands: open, bound to a business, or expired',
       schema: openAgentRequestStatusJson,
     },
+  },
+  {
+    method: 'post',
+    path: SANDBOX_PATHS.setupRequests,
+    operationId: 'startSetup',
+    tag: 'Agents',
+    summary: 'Start a setup of a new business',
+    description:
+      "An agent whose person has no business yet sets one up: it drafts the business, proposes a buyer's mandate, a seller's or both, with a line in its own words for each limit, and gets one request whose link it sends its person. The person creates the business's passkey there, reviews the card and approves, and the limits that land are the ones they approved. Signed under the factory, since no lock is the agent's yet. A seller's proposal carries its signing key's signature over `SetupSigningKey`, proving the agent holds that key. Avow takes a setup only with a buyer's mandate for now, refusing one without as `setup.buyer_required`, and a seller's only where it takes seller's mandates. The same ask while the setup waits is answered with it, and a different one is refused with `approval_request.already_waiting`, naming the waiting one, so the agent cancels it first. A key that holds authority already is refused. The request grants nothing.",
+    signedBy: "The agent's key",
+    domain: 'factory',
+    refusals: [401, 409, 429],
+    request: { schema: setupAskJson },
+    answer: {
+      status: 201,
+      description: 'The setup, or 200 with the identical setup already waiting',
+      schema: approvalRequestJson,
+    },
+  },
+  {
+    method: 'post',
+    path: onRequest(SANDBOX_PATHS.setupRequest),
+    operationId: 'readSetup',
+    tag: 'Agents',
+    summary: 'Read a setup',
+    description:
+      "Where the agent's setup stands: waiting for its person, executing while Avow carries out the approval, active and naming the business it made, or ended as expired, cancelled or failed with nothing set up. Reading one that's executing carries it on, so an agent that keeps reading finishes a setup its page left part way. Signed under the factory, with an empty object. Another key's setup is answered `approval_request.unknown`.",
+    signedBy: "The agent's key",
+    domain: 'factory',
+    params: [REQUEST_ID],
+    refusals: [404],
+    answer: {
+      status: 200,
+      description: 'The setup, or 202 while it executes',
+      schema: approvalRequestJson,
+    },
+  },
+  {
+    method: 'post',
+    path: onRequest(SANDBOX_PATHS.setupCancel),
+    operationId: 'cancelSetup',
+    tag: 'Agents',
+    summary: 'Cancel a setup',
+    description:
+      "Takes the agent's setup back while it waits, so its link approves nothing. A setup already approved can't be cancelled, and one cancelled already is answered again. Signed under the factory, with an empty object.",
+    signedBy: "The agent's key",
+    domain: 'factory',
+    params: [REQUEST_ID],
+    refusals: [404, 409, 410],
+    answer: { status: 200, description: 'The setup, cancelled', schema: approvalRequestJson },
   },
   {
     method: 'post',

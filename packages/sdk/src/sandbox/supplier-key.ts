@@ -21,6 +21,7 @@ import {
 } from '../http.js'
 import { fundFees, type SandboxClient } from './fees.js'
 import { readBusiness, readJson, type SandboxStore, type StoredBusiness, write } from './store.js'
+import { sandboxSupplierProfile } from './supplier-profile.js'
 
 /**
  * The business as a supplier of jobs. Its signing key is made on this machine and kept beside the
@@ -188,6 +189,39 @@ export async function completeSupplierRegistration(m: {
         : { ok: false, reason: 'message.invalid' }
     },
   })
+  const item: SupplierItem = { signingKey: m.signingKey, profile, business: m.business }
+  await saveSupplierItem(m.store, item)
+  await fundFees(m.client, signer.address)
+  return item
+}
+
+/**
+ * Keeps the supplier registration Avow made for this agent's signing key when a setup it started
+ * was approved. The account approved the key in its setup approval and the key proved it holds
+ * itself when the agent asked, so Avow registered it, and the agent reads the profile back from
+ * Avow. It keeps the item only when the profile names the business's account and this signing key,
+ * since anything else isn't the registration the setup made.
+ */
+export async function adoptSupplierRegistration(m: {
+  store: SandboxStore
+  deployment: Pick<SandboxDeployment, 'apiUrl'>
+  business: StoredBusiness
+  client: SandboxClient
+  signingKey: Hex
+  fetch?: typeof fetch
+}): Promise<SupplierItem> {
+  const signer = privateKeyToAccount(m.signingKey)
+  const send = m.fetch ?? ((input, init) => fetch(input, init))
+  const profile = await sandboxSupplierProfile(m.deployment.apiUrl, m.business.businessId, send)
+  if (
+    !profile ||
+    !isAddressEqual(profile.account, m.business.account) ||
+    !isAddressEqual(profile.signingKey, signer.address)
+  ) {
+    throw new Error(
+      "Avow doesn't hold this agent's signing key as the business's supplier key, so it won't sell with it. Start the setup again.",
+    )
+  }
   const item: SupplierItem = { signingKey: m.signingKey, profile, business: m.business }
   await saveSupplierItem(m.store, item)
   await fundFees(m.client, signer.address)
