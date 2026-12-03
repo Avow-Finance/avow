@@ -25,7 +25,7 @@ Use the `avow-sandbox` MCP server's tools, or the `avow-sandbox` command from a 
 2. Send your person the link and the pairing code. They sign in with their passkey, check the console shows the same code, set your limits and approve. The link grants nothing by itself.
 3. Call `status` to see once you're connected. Until then, the tools that commit refuse.
 
-When your person asks you to set up Avow and has no business yet, set one up instead of connecting:
+When your person asks you to set up Avow and has no business yet, connect as above for now, and they set up the business from your link. A person can't approve a setup until Avow's console ships its setup page, so a setup you start now can't finish. Once that page ships, these steps set one up instead of connecting:
 
 1. Call `set_up_avow`, or run `npx avow-sandbox set-up --proposal <file>`, with the business's name and country as your person gave them, and the mandate your task needs. A buyer's mandate is required for now, with a seller's beside it when the task sells. Take every limit from your person or the task, never a guess, and give one line of your own for each saying why.
 2. Send your person the one link and the pairing code. They create the business's passkey there, check the code, review the card, change any limit they want and approve with that passkey, the business account's root key. The limits that land are the ones that key approved.

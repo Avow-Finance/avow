@@ -18,7 +18,6 @@ export type Availability =
 export type McpToolName = (typeof MCP_TOOLS)[number]['name']
 
 const TESTNET = { status: 'testnet' } as const
-const NEXT_RELEASE = { status: 'next-release' } as const
 
 /** Why an agent's own moves in a thread order aren't live, said once for the tools and commands. */
 const NO_THREAD_ORDER = {
@@ -26,16 +25,19 @@ const NO_THREAD_ORDER = {
   why: 'No SDK call opens a thread order yet, so an agent has no thread to move in',
 } as const
 
-const PLAIN_LIMITS = 'plain words for a refusal over a sandbox limit, with when the limit frees up'
-const SALE_ASK = "asking the administrator about a sale the seller's mandate hands to a person"
+/** Why a setup can't finish yet, said once for the tools and the command. */
+const NO_SETUP_PAGE = {
+  status: 'coming',
+  why: "A person can't approve a setup until the console's setup page ships, so one can be started, read and cancelled but not finished",
+} as const
 
 /** Every tool the MCP server lists. A tool missing here is a compile error. */
 export const TOOL_AVAILABILITY = {
   connect: TESTNET,
   status: TESTNET,
-  set_up_avow: NEXT_RELEASE,
-  setup_status: NEXT_RELEASE,
-  cancel_setup: NEXT_RELEASE,
+  set_up_avow: NO_SETUP_PAGE,
+  setup_status: NO_SETUP_PAGE,
+  cancel_setup: NO_SETUP_PAGE,
   authority: TESTNET,
   check: TESTNET,
   book: TESTNET,
@@ -43,33 +45,23 @@ export const TOOL_AVAILABILITY = {
   verify: TESTNET,
   commitments: TESTNET,
   commitment_events: TESTNET,
-  top_up: { status: 'testnet', nextRelease: PLAIN_LIMITS },
+  top_up: TESTNET,
   delegate: TESTNET,
   slices: TESTNET,
   end_slice: TESTNET,
   request_change: TESTNET,
-  request_seller_mandate: {
-    status: 'testnet',
-    nextRelease:
-      '`may_bargain` alone under a mandate in force, which asks for one that replaces it',
-  },
-  request_sale_approval: NEXT_RELEASE,
+  request_seller_mandate: TESTNET,
+  request_sale_approval: TESTNET,
   request_status: TESTNET,
-  publish_offer: {
-    status: 'testnet',
-    nextRelease: '`bargain`, `lead_hours_min` and `lead_hours_max`',
-  },
+  publish_offer: TESTNET,
   offers: TESTNET,
   list_offer: TESTNET,
   withdraw_listing: TESTNET,
   search_offers: TESTNET,
   test_sellers: TESTNET,
-  order: {
-    status: 'testnet',
-    nextRelease: "`again_for`, which sends an order the supplier didn't answer again",
-  },
+  order: TESTNET,
   orders: TESTNET,
-  sell: { status: 'testnet', nextRelease: SALE_ASK },
+  sell: TESTNET,
   decline: TESTNET,
   withdraw_order: TESTNET,
   thread: TESTNET,
@@ -79,43 +71,27 @@ export const TOOL_AVAILABILITY = {
 
 /** Every command `avow-sandbox help --all` describes, by its first word. */
 export const COMMAND_AVAILABILITY = {
-  start: { status: 'testnet', nextRelease: PLAIN_LIMITS },
-  job: { status: 'testnet', nextRelease: PLAIN_LIMITS },
+  start: TESTNET,
+  job: TESTNET,
   connect: TESTNET,
-  'set-up': NEXT_RELEASE,
-  offer: {
-    status: 'testnet',
-    nextRelease: '`--bargain`, `--lead-hours-min` and `--lead-hours-max` on `offer publish`',
-  },
-  order: {
-    status: 'testnet',
-    nextRelease: "sending an order the supplier didn't answer again, for up to an hour",
-  },
-  listen: { status: 'testnet', nextRelease: SALE_ASK },
-  sell: {
-    status: 'testnet',
-    nextRelease: '`--bargain`, `--lead-hours-min` and `--lead-hours-max` on `sell setup`',
-  },
+  'set-up': NO_SETUP_PAGE,
+  offer: TESTNET,
+  order: TESTNET,
+  listen: TESTNET,
+  sell: TESTNET,
   decline: TESTNET,
   withdraw: TESTNET,
   thread: TESTNET,
   counter: NO_THREAD_ORDER,
   accept: NO_THREAD_ORDER,
-  'ask-to-sell': {
-    status: 'testnet',
-    nextRelease:
-      '`--may-bargain` alone under a mandate in force, which asks for one that replaces it',
-  },
-  'ask-to-approve-sale': NEXT_RELEASE,
+  'ask-to-sell': TESTNET,
+  'ask-to-approve-sale': TESTNET,
   verify: TESTNET,
-  loop: {
-    status: 'testnet',
-    nextRelease: 'stopping before a booking the mandate hands to a person',
-  },
-  try: NEXT_RELEASE,
-  'top-up': { status: 'testnet', nextRelease: PLAIN_LIMITS },
+  loop: TESTNET,
+  try: TESTNET,
+  'top-up': TESTNET,
   mcp: TESTNET,
-  fresh: { status: 'testnet', nextRelease: PLAIN_LIMITS },
+  fresh: TESTNET,
 } as const satisfies Record<string, Availability>
 
 /** What the tools reference's Available column says for one tool or command. */
