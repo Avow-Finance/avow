@@ -37,7 +37,7 @@ Set yourself up on Avow so you can make commitments for me, on testnet with test
 1. Read https://avow.finance/agents.md, then the For coding agents page at https://avow.docs.buildwithfern.com/docs/get-started/agent-setup.md, and follow it. Ask me before you install anything or run a command.
 2. Connect to Avow with its connect tool, or run npx avow-sandbox connect --name "<a name for you>" in this folder.
 3. Send me the pairing code and the approval link, and tell me the limits one test purchase needs. I'll set up a test business when I open the link, check the code and approve with my passkey.
-4. Once I've approved, make one test purchase of $200 of H100 time from avow-demo-gpu, the sandbox's example supplier, and send me the link to check the commitment.
+4. Once I've approved, make one test purchase of $200 of H100 time from avow-demo-gpu, Avow's demo GPU supplier and a test business, and send me the link to check the commitment.
 
 Your key stays in .avow in this folder. Never print it or send it anywhere.
 ```
@@ -100,17 +100,17 @@ Every dollar here is a test dollar on Tempo's Moderato testnet, and nothing move
   </Step>
 </Steps>
 
-[Connect your own agent](/docs/get-started/connect-your-agent) has every path in detail. For a ready-made sample instead, `npx https://try.testnet.avow.finance/create-avow-agent.tgz my-agent` makes a folder with an agent and a business of its own, and the [walkthroughs](/docs/walkthroughs/overview) run both sides of a booking with cancellations, charges and disputes.
+[Connect your own agent](/docs/get-started/connect-your-agent) has every path in detail. For a ready-made sample instead, `npx https://try.testnet.avow.finance/create-avow-agent.tgz my-agent` makes a folder with an agent and a test business of its own, and the [walkthroughs](/docs/walkthroughs/overview) run both sides of a booking with cancellations, charges and disputes.
 
 ## Build with Avow
 
 For founders building applications, marketplaces and autonomous businesses on Avow. Your product gives agents authority a stranger can check, and Avow's open packages do the checking.
 
-- **The SDK.** `npm install @avow-finance/sdk` holds the agent's calls, the business's calls, the `avow-sandbox` command and the MCP server. [Connect your own agent](/docs/get-started/connect-your-agent) shows `connectToBusiness`, and [Tools and commands](/docs/reference/tools) lists every call an agent makes.
-- **The API reference.** [Every route](/reference/api-reference/status/health) the SDK calls, with its body, its answer and who signs it.
-- **Reference apps.** The [agent starter](https://github.com/Avow-Finance/avow/tree/main/examples/starter) runs an agent against the example supplier in two commands. The [supplier adapter](/docs/reference/supplier-adapter) takes commitments into your own booking system. [Build an autonomous business](/docs/autonomous-business) buys and sells from one business, with commitments that rely on each other.
+- **The SDK.** `@avow-finance/sdk` on npm holds the agent's calls, the business's calls, the `avow-sandbox` command and the MCP server. [Connect your own agent](/docs/get-started/connect-your-agent) shows `connectToBusiness`, and [Tools and commands](/docs/reference/tools) lists every call an agent makes.
+- **The API reference.** [Avow's OpenAPI spec](https://github.com/Avow-Finance/avow/blob/main/fern/openapi/openapi.json) describes the routes of Avow's testnet API, with each body, each answer and how a request is signed.
+- **Reference apps.** The [agent starter](https://github.com/Avow-Finance/avow/tree/main/examples/starter) makes a folder with an agent and a test business in one command, and `npm run loop` there books with Avow's demo GPU supplier, a test business too. The [supplier adapter](/docs/reference/supplier-adapter) takes commitments into your own booking system. [Build an autonomous business](/docs/autonomous-business) buys and sells from one business, with commitments that rely on each other.
 
-Counterparty verification, dispute resolution, negotiation between agents and custom templates are coming, and none of them is in the sandbox yet. Every business you make in the sandbox is a test business, and no check has verified it.
+Counterparty verification, an independent arbiter for disputes, negotiation between agents and custom templates are coming, and none of them is in the sandbox yet. Every business you make in the sandbox is a test business, and no check has verified it.
 
 ## What your agent can do
 
