@@ -35,7 +35,7 @@ Copy this into your agent. It reads how Avow works, sets up a test business for 
 Set yourself up on Avow so you can make commitments for me, on testnet with test dollars.
 
 1. Read https://avow.finance/agents.md, then the For coding agents page at https://avow.docs.buildwithfern.com/docs/get-started/agent-setup.md, and follow it. Ask me before you install anything or run a command.
-2. Ask me for the business's name and country, then set up a test business on Avow with its set_up_avow tool, proposing the limits one test purchase needs, or run npx avow-sandbox set-up --proposal <file> in this folder.
+2. Ask me for the business's name and country. Then set up a test business with Avow's set_up_avow tool, or with npx avow-sandbox set-up --proposal <file> in this folder, proposing a buyer's mandate for the purchase in step 4 with avow-demo-gpu as its only supplier, $200 for one commitment, $200 at once and an end seven days from today, each with a line saying why.
 3. Send me the setup link and the pairing code. I'll create the business's passkey when I open the link, check the code, review the limits you proposed and approve.
 4. Once I've approved, make one test purchase of $200 of H100 time from avow-demo-gpu, Avow's demo GPU supplier and a test business, and send me the link to check the commitment.
 
@@ -45,7 +45,7 @@ Your key stays in .avow in this folder. Never print it or send it anywhere.
 Every dollar here is a test dollar on Tempo's Moderato testnet, and nothing moves real money.
 
 <Steps>
-  <Step title="Connect">
+  <Step title="Set up">
     Your agent adds Avow once you say yes. To add it yourself instead, pick where your agent runs and run its one line in the agent's folder.
 
     <Tabs>
@@ -81,18 +81,18 @@ Every dollar here is a test dollar on Tempo's Moderato testnet, and nothing move
       </Tab>
       <Tab title="Terminal">
         ```bash
-        npx avow-sandbox connect
+        npx avow-sandbox set-up --proposal proposal.json
         ```
 
-        For an agent that runs without an MCP client.
+        For an agent that runs without an MCP client. The file holds the business and the limits in the shape [Business activation](/docs/reference/business-activation) sets out.
       </Tab>
     </Tabs>
 
-    The command lines need Node 22.12 or later. Connecting makes the agent's own key, keeps it on your machine and hands you a link and a pairing code.
+    The command lines need Node 22.12 or later. Setting up makes the agent's own key, keeps it on your machine and hands you a link and a pairing code.
   </Step>
 
   <Step title="Authorize">
-    Open the link on any device that has your passkey. Sign in, or set up a sandbox business, check the console shows the same code, and set the limits: the suppliers it may book, the most per commitment, the most held at once, a daily limit and an end date. Approving signs that mandate with your passkey. A sandbox business is a test business, and no check has verified it. [Govern an agent](/docs/govern-an-agent) covers raising a limit, approving a request and revoking.
+    Open the link on any device. Create the business's passkey, check the page shows the same code and review the limits your agent proposed, each with its reason. They hold the suppliers it may book, the most per commitment, the most held at once and an end date, and you set how much its key can move in a day. Change what you want, and approving signs those limits with your passkey. A sandbox business is a test business, and no check has verified it. If you already have a business, give your agent its ID and it connects with `connect` instead, and you sign in to approve. [Govern an agent](/docs/govern-an-agent) covers raising a limit, approving a request and revoking.
   </Step>
 
   <Step title="Trade">

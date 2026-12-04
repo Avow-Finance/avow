@@ -15,11 +15,11 @@ A commitment is the wrong tool for paying as you go. When you pay for what you'v
 
 ## Installing Avow
 
-When Avow's tools haven't reached you yet, follow https://avow.docs.buildwithfern.com/docs/get-started/agent-setup.md, Avow's own steps for an agent. Ask your person before you run any `npx avow-sandbox` line, add the server to a client or edit an MCP client's settings, and name the exact command and what it changes. `npx avow-sandbox mcp add claude-code` adds the server to Claude Code, and the page has the line for Claude Desktop, Cursor, VS Code, Codex and any other MCP client. Run it in the agent's folder, since that's where your key will live. Your client loads the server when it next starts, and until then `npx avow-sandbox connect` in the same folder starts setup from the terminal.
+When Avow's tools haven't reached you yet, follow https://avow.docs.buildwithfern.com/docs/get-started/agent-setup.md, Avow's own steps for an agent. Ask your person before you run any `npx avow-sandbox` line, add the server to a client or edit an MCP client's settings, and name the exact command and what it changes. `npx avow-sandbox mcp add claude-code` adds the server to Claude Code, and the page has the line for Claude Desktop, Cursor, VS Code, Codex and any other MCP client. Run it in the agent's folder, since that's where your key will live. Your client loads the server when it next starts, and until then `npx avow-sandbox set-up --proposal <file>` in the same folder sets up a business from the terminal, or `npx avow-sandbox connect` connects to one your person already has.
 
 ## Connecting
 
-Use the `avow-sandbox` MCP server's tools, or the `avow-sandbox` command from a terminal. Both do the same thing.
+Use the `avow-sandbox` MCP server's tools, or the `avow-sandbox` command from a terminal. Both do the same thing. Connect when your person already has a business.
 
 1. Call `connect`, or run `npx avow-sandbox connect` in your project folder. Give the business ID only if your person gave you one. This makes your key, keeps it in `.avow` and asks for authority.
 2. Send your person the link and the pairing code. They sign in with their passkey, check the console shows the same code, set your limits and approve. The link grants nothing by itself.

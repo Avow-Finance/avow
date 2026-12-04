@@ -73,6 +73,10 @@ describe('avow-sandbox-mcp', () => {
     // An agent can ask without knowing its business.
     expect(tools.find((t) => t.name === 'verify')?.inputSchema.required).toEqual(['link'])
     expect(tools.find((t) => t.name === 'connect')?.inputSchema.required).toEqual([])
+    // A person with no business is set up rather than connected, so connect points there.
+    expect(tools.find((t) => t.name === 'connect')?.description).toContain(
+      'call set_up_avow instead',
+    )
     // A booking takes a reserve, or the constraints a person confirms, so neither is required.
     expect(tools.find((t) => t.name === 'book')?.inputSchema.required).toEqual([])
     // A Confirm names a card's pending id, or an approved request's id in its place.
@@ -217,6 +221,7 @@ describe('avow-sandbox-mcp', () => {
       const answer = await c.callTool({ name, arguments: {} })
       expect(answer.isError).toBe(true)
       expect(JSON.stringify(answer.content)).toMatch(/isn't connected to a business yet/)
+      expect(JSON.stringify(answer.content)).toContain('call set_up_avow to set one up')
     }
     const unknown = await c.callTool({ name: 'pay', arguments: {} })
     expect(unknown.isError).toBe(true)

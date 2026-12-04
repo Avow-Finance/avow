@@ -8,7 +8,7 @@ Avow lets a business give its AI agents the authority to make commitments, each 
 
 Everything here runs on Tempo's Moderato testnet with test dollars, and nothing moves real money. A sandbox business is a test business that no check has verified, so call it that.
 
-If you're a coding agent and your person said something like "install Avow and set yourself up to buy compute", follow this page in order. You install, you connect and you ask. Your person approves, and nothing you do approves anything.
+If you're a coding agent and your person said something like "install Avow and set yourself up to buy compute", follow this page in order. You install, you set up or connect, and you ask. Your person approves, and nothing you do approves anything.
 
 ## Ask before you change their machine
 
@@ -51,9 +51,9 @@ Check `node --version` first, since every command line here needs Node 22.12 or 
 
 Your person can install Claude Desktop's extension instead. They download [avow-sandbox.mcpb](https://github.com/Avow-Finance/avow/releases/latest/download/avow-sandbox.mcpb) and double-click it, and Claude Desktop runs it with its own Node.
 
-A client loads a new MCP server when it starts, so Avow's tools reach you after your person restarts it, and the command says how. Until then the terminal does the same with `npx avow-sandbox connect`, so you can start setup without waiting.
+A client loads a new MCP server when it starts, so Avow's tools reach you after your person restarts it, and the command says how. Until then the terminal does the same with the commands in step 3, so you can start setup without waiting.
 
-An agent with no MCP client uses the SDK, with `npm install @avow-finance/sdk`, and connects from its code with `connectToBusiness`. [Connect your own agent](/docs/get-started/connect-your-agent) shows the call.
+An agent with no MCP client uses the SDK, with `npm install @avow-finance/sdk`, and sets up a business from its code with `setUpAvow`, or connects to one with `connectToBusiness`. [Connect your own agent](/docs/get-started/connect-your-agent) shows the call.
 
 ## 2. Add the skill
 
@@ -75,7 +75,7 @@ For a setup, take the business's name and country from your person and every lim
 
 Send your person both. For a setup they open the link, create the business's passkey, check the code, review the limits you proposed, change what they want and approve. For a connection they sign in with their passkey, check the code, set your limits and approve. The link names your request and grants nothing to whoever opens it.
 
-Then call `status`, or wait for the terminal command to finish. Until your person approves, every tool that commits refuses, and that's how it should be.
+Then call `setup_status` for a setup or `status` for a connection, or wait for the terminal command to finish. Until your person approves, every tool that commits refuses, and that's how it should be.
 
 ## 4. Buy compute
 
