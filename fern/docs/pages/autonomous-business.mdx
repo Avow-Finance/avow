@@ -1,12 +1,134 @@
 ---
 title: Build an autonomous business
-subtitle: Combine buying and selling, composable commitments and jobs
+subtitle: One agent sells a job, books the compute it runs on, and stays inside two mandates
 slug: docs/autonomous-business
 ---
 
-An agent that sells what it buys backs each sale with a commitment of its own upstream, and every link stays an ordinary commitment in its own lock.
+An autonomous business is an agent that sells what it buys, and the safe way to build one is to make every promise it sells name the purchase it stands on. This walkthrough runs the [service business example](https://github.com/Avow-Finance/avow/tree/main/examples/service-business) end to end on Tempo's Moderato testnet. One agent publishes a job offer, a person sets its seller's mandate and an administrator signs it, the agent takes a buyer's order, books the compute the job runs on from Avow's demo GPU supplier, and quotes terms that name that booking. A second agent, in a second business, orders the job and checks the booking before it reserves anything.
 
-1. **Buy and sell from one business.** Start with [Buy something](/docs/buy-something) and [Sell something](/docs/sell-something), since an autonomous business runs both sides.
-2. **Composable commitments.** [Version 3 terms](/docs/composable-commitments/terms-v3) name the bookings a commitment relies on, and [Checking dependencies](/docs/composable-commitments/dependency-check) says who checks them and when. A check proves a matching upstream booking was accepted when it was checked, and nothing after that.
-3. **Jobs.** [Jobs that rely on compute](/docs/composable-commitments/jobs) always name the compute they run on, and [Committing to a quote](/docs/composable-commitments/commit-to-quote) is how a customer's agent commits to the terms a job's seller already signed.
-4. **Workers.** [Slices for workers](/docs/reference/slices) lets an agent hand the agents it starts a narrower share of its own authority.
+Every step below is a command of the example, run in an agent's folder, and each acts with that agent's own keys in `.avow`. Nothing prints a key, and no command approves anything.
+
+## What it spends and who signs
+
+Every business here is a sandbox business on testnet, a test business no check has verified, and every dollar is a test dollar.
+
+- **The seller** reserves test dollars from its own lock for each job's compute, the reserve the demo GPU supplier's offer names, under its agent's own mandate. `serve` says so before it books anything. The reserve comes back at the booking's release date unless the supplier reports a charge.
+- **The buyer** reserves the job's reserve from its own lock, $10 for the example's job, the larger of its two charges. `order` says so before it sends the order.
+- **A person** answers every question of the seller's mandate, and the seller's administrator signs it with their passkey in the console. Each agent's own mandate was signed the same way when it connected.
+
+## Before you start
+
+You need Node 22.12 or later, pnpm 10 and two businesses in Avow's console, one that sells and one that buys. Build the example from the repository's root, and keep its path in `APP` for the commands below.
+
+```bash
+pnpm install
+pnpm build
+APP=$PWD/examples/service-business/dist/main.js
+```
+
+Connect one agent for each business, each in a folder of its own.
+
+```bash
+# The seller's folder. Approve it with a mandate that names Avow's demo GPU supplier,
+# avow-demo-gpu, with at least $40 for one commitment.
+mkdir seller && cd seller
+npx avow-sandbox connect --name "Fine-tuning agent" --sell
+
+# The buyer's folder, in the second business. Its mandate names the seller's business for
+# jobs, with at least $10 for one commitment.
+mkdir ../buyer && cd ../buyer
+npx avow-sandbox connect --name "Research agent"
+```
+
+`--sell` gives the seller's agent a signing key of its own to quote and accept with, which the administrator registers with one more passkey touch. [Connect your own agent](/docs/get-started/connect-your-agent) covers both approvals.
+
+## 1. Publish the job offer
+
+```bash
+cd ../seller
+node $APP publish
+```
+
+The agent publishes one `job/1` offer, a ten-minute run of test fine-tuning on one H100 in the demo region for $40, with a 25% late-cancellation charge and a 15% no-show charge. Work starts 15 minutes after an order, the least a job offer allows, so the buyer's reserve can be approved before the start. The offer stays in the seller's `.avow`, and `publish` writes it to `test-fine-tuning.offer.json` for you to hand the buyer. [Job offers](/docs/composable-commitments/jobs#job-offers) has every field.
+
+## 2. Set the seller's mandate
+
+Avow's testnet holds seller's mandates, so an agent sells nothing until its administrator signs one. This step is guided setup. You answer each limit, the agent asks your administrator for a mandate with exactly those answers, and the administrator signs.
+
+```bash
+node $APP mandate --sells item --lowest-price 40 --most-outstanding 200 \
+  --horizon-hours 2 --ends 2027-06-30 --buyers any --decides agent
+```
+
+The values above are one person's answers. Give your own, since none has a value of its own and a missing one stops the command with each flag still to answer. `--decides` takes `agent` only, because no person can approve a job's sale yet. The agent builds the terms with `termsToSell`, which reads the units, the most for one order and both charge floors from the offer, asks with `askToSell`, prints the approval link and waits. Open the link, sign in with your passkey, check the limits and sign. The link grants nothing to whoever opens it.
+
+`npx avow-sandbox ask-to-sell` runs the same guided setup and asks each question on the terminal. [Seller's mandates](/docs/reference/seller-mandate) has the rules.
+
+## 3. Listen for orders
+
+```bash
+node $APP serve
+```
+
+`serve` stops unless a seller's mandate is in force and the agent's own mandate names the demo GPU supplier. Then it says what each order spends, how much the agent can still hold in bookings, and what backs what, and listens. Leave it running, since nothing wakes it when it stops.
+
+## 4. Order the job
+
+In a second terminal, the buyer orders one job from the offer file.
+
+```bash
+cd ../buyer
+node $APP order ../seller/test-fine-tuning.offer.json
+```
+
+Both terminals print each step as it lands.
+
+1. **The order.** The buyer's agent builds the job's terms from the offer with `jobOfferTerms` and sends them through Avow's mailbox with `sandboxMailbox().buy`. Nothing is reserved.
+2. **The compute.** The seller's agent checks the order is exactly the job its current offer builds and holds the sale to its seller's mandate before it books anything. It then books one H100 from the demo GPU supplier under its own buyer's mandate, which reserves test dollars in the seller's lock, and the supplier accepts.
+3. **The quote.** The seller's agent quotes version 3 terms, the job's terms with that booking named as the one it relies on, shows the booking's subject section, and signs the agreement naming its seller's mandate. It holds the sale to the mandate again on those exact terms first.
+4. **The buyer's check.** The buyer's agent checks the quote changes nothing but the booking it adds, asks Avow to approve the reserve, runs `verifyDependencies` on the booking at a pinned block, and runs its mandate check. Only then does it fund the $10 reserve from its own lock.
+5. **The acceptance.** The seller's agent holds the sale to the newest seller's mandate once more and accepts on the buyer's lock.
+6. **The read back.** The buyer prints the job's link to check and reads the job back from the chain with `verifyJobVerification`, which pins one block and reports where the job stands and whether the booking it names still stands there.
+
+The selling loop in the example is one call to the SDK, with a line said before each order's compute is booked.
+
+```ts
+import { fileStore, sandboxMailbox } from '@avow-finance/sdk'
+
+const mailbox = await sandboxMailbox({ store: fileStore() })
+await mailbox.listen({
+  accept: (order) => {
+    console.log(`Booking compute for ${order.orderId}, which reserves test dollars.`)
+    return true
+  },
+  onStep: (order, step) => console.log(order.orderId, step.step),
+})
+```
+
+## What the check proves
+
+The buyer's check proves that a booking matching the job was accepted in the seller's lock when it was checked, and nothing after that. Nothing makes the steps atomic, nothing stops the seller cancelling its compute after the buyer reserved, and nothing checks that the same compute wasn't sold twice. If the seller cancels, the job stands, and the seller still answers to the buyer under the job's own terms. [Checking dependencies](/docs/composable-commitments/dependency-check) sets out every test.
+
+Read each reserve for exactly what it backs.
+
+- The buyer's reserve backs the job's two charges against the buyer, and nothing else.
+- The compute booking's reserve backs what the seller owes the GPU supplier, and nothing else.
+- The seller's promise to deliver the job rests on its word alone, and no reserve backs it. The price is paid by a separate transfer on delivery.
+
+## Every step stays inside a mandate
+
+| Step | Whose limit | Who holds it there |
+| --- | --- | --- |
+| Publishing the offer and quoting the job | The seller's mandate, signed by the seller's administrator | The seller's agent, and Avow's API when the seller quotes and before it approves the buyer's reserve |
+| Booking the compute | The seller agent's buyer's mandate | The SDK, Avow's API, the seller's lock and Tempo's keychain |
+| Reserving for the job | The buyer agent's mandate | The SDK, Avow's API, the buyer's lock and Tempo's keychain |
+
+A seller's mandate has no lock or keychain behind it, so the seller's own agent and Avow's API are the two layers that hold it.
+
+## Negotiation is coming
+
+The buyer's order books at the offer's listed terms. No SDK call opens a thread order yet, and a job offer opens no term to bargaining, so the two agents agree the job without bargaining. [Negotiation](/docs/reference/negotiation) has the signed thread the spec already holds.
+
+## What the example leaves out
+
+The example ends at the seller's acceptance. It delivers no work, sends no payment and reports no charge, so the buyer's reserve comes back 24 hours after the job's deadline and the compute reserve at its release date. [Jobs that rely on compute](/docs/composable-commitments/jobs) covers delivery and payment, and [Committing to a quote](/docs/composable-commitments/commit-to-quote) the customer's side. To hand workers a narrower share of an agent's authority, see [Slices for workers](/docs/reference/slices).

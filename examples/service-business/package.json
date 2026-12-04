@@ -1,0 +1,22 @@
+{
+  "name": "@avow-examples/service-business",
+  "version": "0.0.0",
+  "private": true,
+  "description": "One agent runs a small service business on testnet: it publishes a job offer, sells it under its seller's mandate and books the compute the job runs on as a commitment the job names",
+  "license": "Apache-2.0",
+  "type": "module",
+  "bin": {
+    "avow-service-business": "./dist/main.js"
+  },
+  "scripts": {
+    "build": "tsc -p tsconfig.build.json",
+    "test": "vitest run",
+    "typecheck": "tsc -p tsconfig.json --noEmit"
+  },
+  "dependencies": {
+    "@avow-finance/sdk": "workspace:*",
+    "@avow-finance/spec": "workspace:*",
+    "@avow-finance/verifier": "workspace:*",
+    "viem": "2.57.11"
+  }
+}
