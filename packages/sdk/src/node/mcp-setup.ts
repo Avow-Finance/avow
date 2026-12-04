@@ -9,6 +9,7 @@ import {
   setupEndedSentence,
 } from '../sandbox/setup-request.js'
 import { loadAgentItem, type SandboxStore } from '../sandbox/store.js'
+import { CARRY_ON, readWait, WAIT_INPUT, waitFor, waitSentence } from './carry-on.js'
 import { readSetupInput, SETUP_INPUT_SHAPE } from './setup-input.js'
 import type { ToolAnswer } from './tool-answer.js'
 
@@ -48,8 +49,8 @@ export const SETUP_TOOL_DEFS = [
       openWorldHint: true,
     },
     description:
-      "Where this folder's setup stands: waiting for your person with its link and pairing code, approved and being carried out, active and connected, or ended as lapsed, cancelled or failed with the reason, in which case nothing was set up and the agent holds no authority.",
-    inputSchema: { type: 'object', properties: {}, additionalProperties: false },
+      "Where this folder's setup stands: waiting for your person with its link and pairing code, approved and being carried out, active and connected, or ended as lapsed, cancelled or failed with the reason, in which case nothing was set up and the agent holds no authority. Give wait_seconds to wait for your person's approval and hear the moment this agent holds its authority, then carry on with your task.",
+    inputSchema: WAIT_INPUT,
   },
   {
     name: 'cancel_setup',
@@ -125,16 +126,17 @@ export function setupAnswer(s: SetupState): ToolAnswer {
         `Proposed setting up ${quotedText(s.businessName)}, with this agent as ${quotedText(s.label)} and pairing code ${s.pairingCode}.`,
         `Send your person this link, on their phone or anywhere else. They create the business's passkey there, check the code, review the card and approve: ${s.link}`,
         "The link grants nothing by itself. Only the business account's root key approves, as a passkey on Avow's site, and they may change any limit before it does.",
-        `It waits until ${when(s.expiresAt)}. This server keeps waiting in the background, and setup_status says once it's done.`,
+        `It waits until ${when(s.expiresAt)}.`,
+        waitSentence('setup_status'),
         KEY_STAYS,
       ])
     case 'executing':
       return answer(
-        "The business account's root key approved the setup, and Avow is carrying it out. This agent holds no authority until every step has landed, and setup_status says once it's connected.",
+        `The business account's root key approved the setup, and Avow is carrying it out. This agent holds no authority until every step has landed. Call setup_status with wait_seconds to hear the moment it's connected.`,
       )
     case 'connected':
       return answer(
-        `Set up and connected to ${s.businessId} as ${s.agentId}, under a mandate that runs until ${when(s.expiry)} unless the business revokes it first. Call authority to see what it can commit now.`,
+        `Set up and connected to ${s.businessId} as ${s.agentId}, under a mandate that runs until ${when(s.expiry)} unless the business revokes it first. ${CARRY_ON}`,
       )
     case 'ended':
       return answer(s.reason, true)
@@ -151,6 +153,8 @@ export function setupAnswer(s: SetupState): ToolAnswer {
  */
 export function mcpSetup(o: { store: SandboxStore; fetch?: typeof fetch; pollEvery?: number }) {
   let running: Promise<SetupState> | null = null
+  /** Settles once the setup running in this server ends, connected or failed. */
+  let finished: Promise<void> | null = null
   let latest: SetupState | null = null
   const calls = { store: o.store, ...(o.fetch ? { fetch: o.fetch } : {}) }
 
@@ -164,7 +168,8 @@ export function mcpSetup(o: { store: SandboxStore; fetch?: typeof fetch; pollEve
           resolve(s)
         }
       }
-      setUpAvow({
+      // Assigned before `begin` returns, since a promise's executor runs at once.
+      finished = setUpAvow({
         ...calls,
         ...(proposal ? { proposal } : {}),
         ...(o.pollEvery ? { pollEvery: o.pollEvery } : {}),
@@ -205,6 +210,28 @@ export function mcpSetup(o: { store: SandboxStore; fetch?: typeof fetch; pollEve
     })
   }
 
+  /** Where the setup stands now, read from Avow when nothing in this server is waiting on it. */
+  async function read(): Promise<SetupState> {
+    if (latest?.at === 'connected') return latest
+    const item = await loadAgentItem(o.store)
+    if (item) {
+      const m = item.mandate.message
+      return {
+        at: 'connected',
+        businessId: m.businessId,
+        agentId: m.agentId,
+        expiry: Number(m.expiry),
+      }
+    }
+    const standing = await readSetupStanding(calls).catch(() => null)
+    if (standing) return stateOf(standing)
+    if (latest) return latest
+    const saved = await savedSetup(o.store)
+    return saved ? { at: 'saved', requestId: saved.requestId, label: saved.label } : { at: 'none' }
+  }
+
+  const live = () => running !== null && latest?.at !== 'failed' && latest?.at !== 'ended'
+
   return {
     /** Starts a setup, resumes the folder's, or answers with the one already running. */
     async start(proposal: SetupProposal | null): Promise<SetupState> {
@@ -220,26 +247,25 @@ export function mcpSetup(o: { store: SandboxStore; fetch?: typeof fetch; pollEve
       running = begin(proposal)
       return running
     },
-    /** Where the setup stands, read from Avow when nothing in this server is waiting on it. */
-    async status(): Promise<SetupState> {
-      if (latest?.at === 'connected') return latest
-      const item = await loadAgentItem(o.store)
-      if (item) {
-        const m = item.mandate.message
-        return {
-          at: 'connected',
-          businessId: m.businessId,
-          agentId: m.agentId,
-          expiry: Number(m.expiry),
-        }
+    /**
+     * Where the setup stands. A setup that waits or is being carried out, with nothing in this
+     * server following it, such as one started before a restart, is resumed with the same key and
+     * the proposal Avow already holds, so its approval reaches this agent. Given `waitMs`, it waits
+     * that long at most for the setup to end, and answers the moment the agent is connected.
+     */
+    async status(waitMs = 0): Promise<SetupState> {
+      const until = Date.now() + waitMs
+      let now = await read()
+      if ((now.at === 'waiting' || now.at === 'executing') && !live()) {
+        latest = null
+        running = begin(null)
+        // What Avow answered is kept, since a resume hears the request without its business's name.
+        const resumed = await running.catch(() => null)
+        if (resumed?.at === 'connected') now = resumed
       }
-      const read = await readSetupStanding(calls).catch(() => null)
-      if (read) return stateOf(read)
-      if (latest) return latest
-      const saved = await savedSetup(o.store)
-      return saved
-        ? { at: 'saved', requestId: saved.requestId, label: saved.label }
-        : { at: 'none' }
+      if (waitMs <= 0 || !finished || (now.at !== 'waiting' && now.at !== 'executing')) return now
+      await waitFor(finished, until)
+      return read()
     },
     /** Cancels the folder's setup while it waits. */
     async cancel(): Promise<SetupState> {
@@ -248,7 +274,7 @@ export function mcpSetup(o: { store: SandboxStore; fetch?: typeof fetch; pollEve
       return latest
     },
     /** Whether a setup is running in this server, so a connect at the same time can be refused. */
-    running: () => running !== null && latest?.at !== 'failed' && latest?.at !== 'ended',
+    running: live,
   }
 }
 
@@ -258,7 +284,7 @@ export function setupTools(o: { store: SandboxStore; fetch?: typeof fetch }) {
   return {
     setup,
     async call(name: SetupTool, args: Record<string, unknown>): Promise<ToolAnswer> {
-      if (name === 'setup_status') return setupAnswer(await setup.status())
+      if (name === 'setup_status') return setupAnswer(await setup.status(readWait(args)))
       if (name === 'cancel_setup') return setupAnswer(await setup.cancel())
       const proposal = Object.keys(args).length === 0 ? null : readSetupInput(args)
       return setupAnswer(await setup.start(proposal))

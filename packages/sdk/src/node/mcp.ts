@@ -82,6 +82,7 @@ import { APPROVAL_CARD_MIME, APPROVAL_CARD_URI, approvalCardHtml } from './appro
 import { BOOKING_CARD_URI, bookingCardHtml } from './booking-card.js'
 import { type CONSTRAINT_INPUTS, namesConstraints, orderNamesConstraints } from './booking-input.js'
 import { bookingTools } from './booking-tools.js'
+import { CARRY_ON, readWait, WAIT_INPUT, waitSentence } from './carry-on.js'
 import { bargainAsk, bargainWayOut, ignoredWords, openedByAll } from './guided-bargain.js'
 import {
   askLines,
@@ -433,8 +434,8 @@ export const MCP_TOOLS = [
       openWorldHint: true,
     },
     description:
-      'Where this agent stands with its business. It is not connected yet, waiting for approval with its pairing code and link, connected under a mandate with the date it ends, or failed with the reason.',
-    inputSchema: noInput,
+      "Where this agent stands with its business. It is not connected yet, waiting for approval with its pairing code and link, connected under a mandate with the date it ends, or failed with the reason. Give wait_seconds to wait for your person's approval and hear the moment this agent holds its authority, with what it can commit now, then carry on with your task.",
+    inputSchema: WAIT_INPUT,
   },
   {
     name: 'authority',
@@ -1225,18 +1226,19 @@ function connectionAnswer(c: Connection, asked?: string): ToolAnswer {
           ? `Send your person this link to review the request, on their phone or anywhere else: ${c.link}`
           : `Send your person this link, on their phone or anywhere else. They sign in, or set up their business, and approve there: ${c.link}`,
         'The console shows the same code, so they can check the request came from you. The link grants nothing by itself, and only their passkey approves.',
-        `Avow holds the request until ${when(c.expiresAt)}. This server keeps waiting in the background, and status says once it's approved.`,
+        `Avow holds the request until ${when(c.expiresAt)}.`,
+        waitSentence('status'),
         'Your key stays in .avow on this machine. Never print it or send it to anyone, your person included.',
       ])
     case 'enrolling':
       return answer(
-        `${c.businessId} approved this agent as ${c.agentId}. It's picking up its authority from Avow, and status says once it has.`,
+        `${c.businessId} approved this agent as ${c.agentId}. It's picking up its authority from Avow. Call status with wait_seconds to hear the moment it has.`,
       )
     case 'connected':
       return answer(
         asked !== undefined && asked !== c.businessId
           ? `This folder's agent is already connected to ${c.businessId} as ${c.agentId}. Connect an agent for ${asked} from a fresh folder.`
-          : `Connected to ${c.businessId} as ${c.agentId}, under a mandate that runs until ${when(c.expiry)} unless the business revokes it first. Call authority to see what it can commit now.`,
+          : `Connected to ${c.businessId} as ${c.agentId}, under a mandate that runs until ${when(c.expiry)} unless the business revokes it first. ${CARRY_ON}`,
       )
     case 'failed':
       return answer(
@@ -1333,7 +1335,11 @@ export function mcpAgent(
   }
 
   async function authority(): Promise<ToolAnswer> {
-    const agent = await open('authority')
+    return authorityAnswer(await open('authority'))
+  }
+
+  /** What the agent can commit now, under the newest mandate it holds. */
+  async function authorityAnswer(agent: SandboxAgent): Promise<ToolAnswer> {
     const rule = agent.mandate.message.approvalRule
     const left = await agent.left()
     const dailyLeft = await agent.dailyLeft()
@@ -2626,6 +2632,26 @@ export function mcpAgent(
     }
   }
 
+  /**
+   * The answer to a status call that waited, once it says the agent is connected, with what it can
+   * commit now added, so the model carries on with its task without another call. It reads the
+   * mandate the person signed and changes nothing. When the read fails, the answer stands as it
+   * was, and it still names authority.
+   */
+  async function withAuthority(told: ToolAnswer): Promise<ToolAnswer> {
+    if (told.isError || told.structured.at !== 'connected') return told
+    try {
+      const now = await authorityAnswer(await open(null))
+      return {
+        text: `${told.text} ${now.text}`,
+        structured: { ...told.structured, authority: now.structured },
+        isError: false,
+      }
+    } catch {
+      return told
+    }
+  }
+
   const isEventTool = (name: string): name is EventTool =>
     (EVENT_TOOLS as readonly string[]).includes(name)
   const isFundsTool = (name: string): name is FundsTool =>
@@ -2656,9 +2682,14 @@ export function mcpAgent(
               'This agent is connecting to a business already. Call status, and set up from a fresh folder.',
             )
           }
-          return await setup.call(name, args)
+          const told = await setup.call(name, args)
+          return name === 'setup_status' && readWait(args) > 0 ? await withAuthority(told) : told
         }
-        if (name === 'status') return connectionAnswer(await connection.status())
+        if (name === 'status') {
+          const wait = readWait(args)
+          const told = connectionAnswer(await connection.status(wait))
+          return wait > 0 ? await withAuthority(told) : told
+        }
         if (name === 'verify') return await verify(args)
         if (name === 'test_sellers') return await testSellers()
         if (
@@ -2752,7 +2783,7 @@ export function serve(dir: string, io = { input: process.stdin, output: process.
             capabilities: { tools: { listChanged: false }, resources: { listChanged: false } },
             serverInfo: SERVER,
             instructions:
-              "These tools act as one business's agent on Avow's sandbox, on Tempo's testnet, with test dollars. Until the agent is connected, connect asks the business for authority and gives a pairing code and a link for the business's administrator to approve on their phone. Only the administrator approves, and the agent's key never leaves this machine. Once connected, the agent commits the business only within the mandate the business signed. A refusal comes from the SDK checking the mandate on this machine, from Avow, from Avow's relay, from the lock or from the account's keychain. It names which, gives the reason code and the amounts, and says when the same booking could pass. A reserve that never landed with no reason given comes back as a failure, and the same booking might pass on another try.",
+              "These tools act as one business's agent on Avow's sandbox, on Tempo's testnet, with test dollars. Until the agent is connected, connect asks the business for authority, or set_up_avow sets a new business up, and either gives a link for the person to approve on their phone. Only they approve, and the agent's key never leaves this machine. Call status or setup_status with wait_seconds to hear the moment the approval lands, then carry on with the task you were given, within the mandate, without waiting to be asked again. Once connected, the agent commits the business only within the mandate the business signed. A refusal comes from the SDK checking the mandate on this machine, from Avow, from Avow's relay, from the lock or from the account's keychain. It names which, gives the reason code and the amounts, and says when the same booking could pass. A reserve that never landed with no reason given comes back as a failure, and the same booking might pass on another try.",
           },
         })
         return

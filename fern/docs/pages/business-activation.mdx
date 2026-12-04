@@ -75,6 +75,12 @@ Carrying it out is resumable and idempotent. Until the chain shows the agent's k
 
 A setup that fails made no business and gave Avow nothing to approve under, but its transaction can still land on the chain later and put the agent's key on that account, where it sits with nothing at Avow behind it until the key's end date or until the account revokes it. The SDK makes fresh keys for the next setup after one fails. Once the setup is active the agent picks up its approval and enrolls as any connected agent does, from then on acting within the limits the root key approved.
 
+## Carrying on
+
+An agent should go back to the job it was started for the moment its person approves, with nobody telling it to. `setup_status` and `status` take `wait_seconds`, up to 50, and answer as soon as the agent holds its authority or the request ends, so a model waits in one call and hears the approval when it lands. A status call that finds a setup waiting or executing with nothing in the server following it, such as after a restart, resumes it with the same key, so the approval still reaches the agent. A waited answer that finds the agent connected carries what it can commit now and tells the model to carry on within those limits, or to ask its person what to do when it was given no task beyond connecting. From a terminal, `set-up --then <command>` and `connect --then <command>` run `try`, `loop`, `order` or `listen` once the agent is connected. Each of those checks its arguments before the person is asked, says what it spends in test dollars before it starts, and checks the mandate before it spends, as it does when run alone. None of this approves anything or widens a limit.
+
+MCP clients don't generally put a server's notifications in front of the model, so the server answers through the tool call, which every client does. A client that drops a long call can call again, since the server keeps waiting either way.
+
 ## States
 
 | State | What it means |

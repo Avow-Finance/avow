@@ -1,5 +1,6 @@
 import { approvalLink, connectToBusiness, savedRequest } from '../sandbox/connect.js'
 import { type AgentItem, loadAgentItem, type SandboxStore } from '../sandbox/store.js'
+import { waitFor } from './carry-on.js'
 
 /** The name an agent asks under when the model gives none, the same as the terminal's. */
 export const DEFAULT_LABEL = 'My agent'
@@ -56,7 +57,12 @@ export function mcpConnection(o: {
   pollEvery?: number
 }) {
   const connect = o.connect ?? connectToBusiness
-  let run: { businessId: string | null; started: Promise<Connection> } | null = null
+  let run: {
+    businessId: string | null
+    started: Promise<Connection>
+    /** Settles once the ask ends, connected or failed. */
+    finished: Promise<void>
+  } | null = null
   let latest: Connection | null = null
 
   async function state(): Promise<Connection> {
@@ -70,8 +76,9 @@ export function mcpConnection(o: {
       : { at: 'none' }
   }
 
-  function begin(ask: ConnectAsk): Promise<Connection> {
-    return new Promise((resolve, reject) => {
+  function begin(ask: ConnectAsk): { started: Promise<Connection>; finished: Promise<void> } {
+    let finished: Promise<void> = Promise.resolve()
+    const started = new Promise<Connection>((resolve, reject) => {
       let answered = false
       let asked: { pairingCode: string; link: string; label: string } | null = null
       const tell = (c: Connection) => {
@@ -116,7 +123,7 @@ export function mcpConnection(o: {
         })
         tell(connected(done))
       }
-      go().catch((error: unknown) => {
+      finished = go().catch((error: unknown) => {
         const reason = error instanceof Error ? error.message : String(error)
         latest = { at: 'failed', businessId: ask.businessId, reason }
         if (!answered) {
@@ -125,6 +132,7 @@ export function mcpConnection(o: {
         }
       })
     })
+    return { started, finished }
   }
 
   return {
@@ -133,18 +141,24 @@ export function mcpConnection(o: {
      * Where the agent stands, picking up a request saved in the folder that nothing in this server
      * is waiting on, such as one made before a restart or by another copy of the server. It asks
      * Avow again with the same key, which answers with the same request, so an approval made in the
-     * meantime shows here too.
+     * meantime shows here too. Given `waitMs`, it waits that long at most for a request that waits
+     * to end, and answers the moment the agent holds its authority.
      */
-    async status(): Promise<Connection> {
-      const now = await state()
-      if (now.at !== 'saved') return now
-      const saved = await savedRequest(o.store)
-      if (!saved) return now
-      return this.start({
-        businessId: saved.businessId,
-        label: saved.label,
-        sell: saved.sell,
-      }).catch(() => state())
+    async status(waitMs = 0): Promise<Connection> {
+      const until = Date.now() + waitMs
+      let now = await state()
+      if (now.at === 'saved') {
+        const saved = await savedRequest(o.store)
+        if (!saved) return now
+        now = await this.start({
+          businessId: saved.businessId,
+          label: saved.label,
+          sell: saved.sell,
+        }).catch(() => state())
+      }
+      if (waitMs <= 0 || !run || (now.at !== 'waiting' && now.at !== 'enrolling')) return now
+      await waitFor(run.finished, until)
+      return state()
     },
     /**
      * Asks the business, or answers with the request already running. It rejects when the ask
@@ -163,7 +177,7 @@ export function mcpConnection(o: {
         )
       }
       latest = null
-      run = { businessId: ask.businessId, started: begin(ask) }
+      run = { businessId: ask.businessId, ...begin(ask) }
       return run.started
     },
   }

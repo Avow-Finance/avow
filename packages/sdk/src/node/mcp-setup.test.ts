@@ -10,7 +10,7 @@ vi.mock('../moderato.js', async (original) => ({
   moderatoClient: () => ({ readContract: async () => LOCK, getCode: async () => '0x6080' }),
 }))
 
-const { setupTools, SETUP_TOOL_DEFS } = await import('./mcp-setup.js')
+const { mcpSetup, setupAnswer, setupTools, SETUP_TOOL_DEFS } = await import('./mcp-setup.js')
 
 const NOW = Math.floor(Date.now() / 1000)
 const json = (body: unknown, status = 200) =>
@@ -160,8 +160,61 @@ describe('the setup tools', () => {
     const avow = waitingAvow()
     await setupTools({ store, fetch: avow.fetch }).call('set_up_avow', input)
     const fresh = setupTools({ store, fetch: avow.fetch })
-    expect((await fresh.call('setup_status', {})).structured).toMatchObject({ at: 'waiting' })
+    const read = await fresh.call('setup_status', {})
+    expect(read.structured).toMatchObject({ at: 'waiting', businessName: 'Acme Robotics' })
     expect(avow.asks).toHaveLength(1)
+    // Reading it resumes it with the same key, so the approval reaches this agent.
+    expect(fresh.setup.running()).toBe(true)
+  })
+
+  it('picks up a setup another server in the folder started, with its key and no new ask', async () => {
+    const store = memoryStore()
+    const avow = waitingAvow()
+    const first = mcpSetup({ store, fetch: avow.fetch, pollEvery: 20 })
+    await first.start(readSetupInput(input))
+    const keyBefore = (JSON.parse((await store.read('setup')) ?? '{}') as { agentKey: string })
+      .agentKey
+    const second = mcpSetup({ store, fetch: avow.fetch, pollEvery: 20 })
+    const read = await second.status()
+    expect(read).toMatchObject({ at: 'waiting', businessName: 'Acme Robotics' })
+    expect(second.running()).toBe(true)
+    expect(avow.asks).toHaveLength(1)
+    const keyAfter = (JSON.parse((await store.read('setup')) ?? '{}') as { agentKey: string })
+      .agentKey
+    expect(keyAfter).toBe(keyBefore)
+    expect(JSON.stringify(read).toLowerCase()).not.toContain(keyBefore.slice(2).toLowerCase())
+    // The first server cancels while the second waits, and the wait ends with the cancellation.
+    const at = Date.now()
+    const waited = second.status(10_000)
+    await first.cancel()
+    expect(await waited).toMatchObject({ at: 'ended' })
+    expect(Date.now() - at).toBeLessThan(2000)
+    expect(avow.asks).toHaveLength(1)
+  })
+
+  it('waits for the approval in one status call, answering when the time runs out', async () => {
+    const store = memoryStore()
+    const avow = waitingAvow()
+    const tools = setupTools({ store, fetch: avow.fetch })
+    const started = await tools.call('set_up_avow', input)
+    expect(started.text).toContain('call setup_status with wait_seconds 50')
+    const at = Date.now()
+    const read = await tools.call('setup_status', { wait_seconds: 1 })
+    expect(read.structured).toMatchObject({ at: 'waiting' })
+    expect(Date.now() - at).toBeGreaterThanOrEqual(1000)
+    await expect(tools.call('setup_status', { wait_seconds: 51 })).rejects.toThrow('wait_seconds')
+  })
+
+  it('tells the model to carry on once connected, within the limits its person signed', () => {
+    const told = setupAnswer({
+      at: 'connected',
+      businessId: 'sandbox-acme',
+      agentId: 'agt_research',
+      expiry: 4_102_444_799,
+    })
+    expect(told.isError).toBe(false)
+    expect(told.text).toContain('carry on with the task they gave you now')
+    expect(told.text).toContain('only within the limits they signed')
   })
 })
 

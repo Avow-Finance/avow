@@ -75,7 +75,7 @@ For a setup, take the business's name and country from your person and every lim
 
 Send your person both. For a setup they open the link, create the business's passkey, check the code, review the limits you proposed, change what they want and approve. For a connection they sign in with their passkey, check the code, set your limits and approve. The link names your request and grants nothing to whoever opens it.
 
-Then call `setup_status` for a setup or `status` for a connection, or wait for the terminal command to finish. Until your person approves, every tool that commits refuses, and that's how it should be.
+Then call `setup_status` for a setup or `status` for a connection with `wait_seconds` 50, and call it again while it still waits. It answers the moment your person approves, with what you can commit now, and you carry on with the task they gave you without waiting to be asked again. From a terminal, add `--then <command>` to `set-up` or `connect`, such as `--then try first-deal`, and the command carries on into it once you hold your authority. Until your person approves, every tool that commits refuses, and that's how it should be.
 
 ## 4. Buy compute
 
