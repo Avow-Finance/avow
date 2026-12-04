@@ -182,7 +182,10 @@ const BY: Record<ThreadMoveRefusal['by'], string> = {
     "The offer has no place left today, so don't counter or accept now. Tell your person, and answer once a place frees, or let the buyer's proposal lapse.",
 }
 
-/** A refusal before anything was signed, in words the model can pass on. */
+/**
+ * A refusal in words the model can pass on: a move refused before anything was signed, or Avow's
+ * copy of a thread refused after the agent's own moves went out.
+ */
 export function refused(error: unknown): ToolAnswer | null {
   if (error instanceof ThreadCopyRefusal) {
     return {

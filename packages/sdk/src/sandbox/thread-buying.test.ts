@@ -462,6 +462,24 @@ describe("a buyer's agent opening a thread order", () => {
     expect(lapsed.reports).toEqual([])
   })
 
+  it('funds nothing once it was asked to stop while it read an agreed thread', async () => {
+    const m = mailbox()
+    const opened = await m.buying.openThread({ offer: base, quantity: 2 })
+    const stop = new AbortController()
+    // The seller accepts and the run is asked to stop while its read is on the way back.
+    m.onRead(async () => {
+      await m.seller.acceptProposal(opened.orderId)
+      stop.abort(new Error('Stopped seeing the thread through'))
+    })
+    await expect(
+      m.buying.seeThread(opened.orderId, { ...quick, signal: stop.signal }),
+    ).rejects.toThrow(/Stopped seeing/)
+    expect(m.commits).toEqual([])
+    expect(m.reports).toEqual([])
+    // The thread is still kept, so a later run or a withdrawal carries it on.
+    expect(await m.buying.threads()).toHaveLength(1)
+  })
+
   it('carries on no thread this agent never opened', async () => {
     await expect(mailbox().buying.negotiate({ resume: 'f'.repeat(32), ...quick })).rejects.toThrow(
       /opened no thread order/,

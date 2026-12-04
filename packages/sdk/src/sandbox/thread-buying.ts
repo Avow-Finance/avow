@@ -395,6 +395,9 @@ export function threadBuying(deps: ThreadBuyingDeps) {
       if (!agreed) return ended({ ok: false, turn: null, reason: 'order.out_of_step', order })
       if (!agreedSaid) p.onStep?.({ step: 'agreed', order })
       agreedSaid = true
+      // A run asked to stop while it read the thread funds nothing, so a withdrawal that waits on
+      // it finds no reserve this run started. One already sent to the lock finishes.
+      p.signal?.throwIfAborted()
       const funded = await fund(mine, order, agreed, p.signal)
       if ('reason' in funded) {
         return ended({ ok: false, turn: null, reason: funded.reason, order })
