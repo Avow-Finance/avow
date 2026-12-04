@@ -25,8 +25,10 @@ describe('a status call that waits', () => {
     await waitFor(Promise.resolve(), started + 10_000)
     await waitFor(Promise.reject(new Error('lapsed')), started + 10_000)
     expect(Date.now() - started).toBeLessThan(1000)
-    await waitFor(new Promise(() => {}), Date.now() + 50)
-    expect(Date.now() - started).toBeGreaterThanOrEqual(50)
+    // Timers can fire a millisecond or two early, so the wait is held to its deadline with that slack.
+    const deadline = Date.now() + 50
+    await waitFor(new Promise(() => {}), deadline)
+    expect(Date.now()).toBeGreaterThanOrEqual(deadline - 5)
   })
 
   it('waits only until the time the call fixed when it started, so its reads count against it', async () => {
