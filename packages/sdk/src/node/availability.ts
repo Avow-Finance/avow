@@ -25,12 +25,15 @@ const NO_THREAD_ORDER = {
   why: 'No SDK call opens a thread order yet, so an agent has no thread to move in',
 } as const
 
+const WAITING = '`wait_seconds`, which waits up to 50 seconds for the person to approve'
+const CHAINING = '`--then`, which carries on into `try`, `loop`, `order` or `listen` once approved'
+
 /** Every tool the MCP server lists. A tool missing here is a compile error. */
 export const TOOL_AVAILABILITY = {
   connect: TESTNET,
-  status: TESTNET,
+  status: { status: 'testnet', nextRelease: WAITING },
   set_up_avow: TESTNET,
-  setup_status: TESTNET,
+  setup_status: { status: 'testnet', nextRelease: WAITING },
   cancel_setup: TESTNET,
   authority: TESTNET,
   check: TESTNET,
@@ -67,8 +70,8 @@ export const TOOL_AVAILABILITY = {
 export const COMMAND_AVAILABILITY = {
   start: TESTNET,
   job: TESTNET,
-  connect: TESTNET,
-  'set-up': TESTNET,
+  connect: { status: 'testnet', nextRelease: CHAINING },
+  'set-up': { status: 'testnet', nextRelease: CHAINING },
   offer: TESTNET,
   order: TESTNET,
   listen: TESTNET,
