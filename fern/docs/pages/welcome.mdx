@@ -19,7 +19,7 @@ If you're a coding agent asked to install Avow or set yourself up to buy compute
 
 <CardGroup cols={2}>
   <Card title="Connect your agent" icon="duotone plug" href="#connect-your-agent">
-    Paste one prompt into the agent you already run. It connects, asks for authority and makes a test purchase.
+    Paste one prompt into the agent you already run. It sets up a test business, asks for authority and makes a test purchase.
   </Card>
 
   <Card title="Build with Avow" icon="duotone code" href="#build-with-avow">
@@ -29,14 +29,14 @@ If you're a coding agent asked to install Avow or set yourself up to buy compute
 
 ## Connect your agent
 
-Copy this into your agent. It reads how Avow works, connects, asks for the authority it needs and makes one test purchase, and you approve every limit with your passkey.
+Copy this into your agent. It reads how Avow works, sets up a test business for you, proposes the authority it needs and makes one test purchase, and you approve every limit with your passkey.
 
 ```txt title="Paste into your agent" wordWrap
 Set yourself up on Avow so you can make commitments for me, on testnet with test dollars.
 
 1. Read https://avow.finance/agents.md, then the For coding agents page at https://avow.docs.buildwithfern.com/docs/get-started/agent-setup.md, and follow it. Ask me before you install anything or run a command.
-2. Connect to Avow with its connect tool, or run npx avow-sandbox connect --name "<a name for you>" in this folder.
-3. Send me the pairing code and the approval link, and tell me the limits one test purchase needs. I'll set up a test business when I open the link, check the code and approve with my passkey.
+2. Ask me for the business's name and country, then set up a test business on Avow with its set_up_avow tool, proposing the limits one test purchase needs, or run npx avow-sandbox set-up --proposal <file> in this folder.
+3. Send me the setup link and the pairing code. I'll create the business's passkey when I open the link, check the code, review the limits you proposed and approve.
 4. Once I've approved, make one test purchase of $200 of H100 time from avow-demo-gpu, Avow's demo GPU supplier and a test business, and send me the link to check the commitment.
 
 Your key stays in .avow in this folder. Never print it or send it anywhere.
