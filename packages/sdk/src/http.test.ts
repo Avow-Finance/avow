@@ -109,6 +109,16 @@ describe('httpAvowApi', () => {
     expect(verified(s, '/v1/reserve-approvals').ok).toBe(false)
   })
 
+  it("refuses headers that name one of the SDK's own, in any case", () => {
+    const { fetcher } = fakeApi([ok])
+    for (const name of ['Authorization', 'CONTENT-TYPE', 'Avow-Client']) {
+      expect(() => client(fetcher, { headers: { [name]: 'x' } })).toThrow(RangeError)
+    }
+    expect(() =>
+      client(fetcher, { headers: { 'avow-setup-cancellation': 'reason' } }),
+    ).not.toThrow()
+  })
+
   it('says which client the agent runs in once this process names one, and nothing before', async () => {
     const { seen, fetcher } = fakeApi([ok, ok, ok])
     const api = client(fetcher)

@@ -269,6 +269,9 @@ function audienceOf(baseUrl: string): string {
  * with a JSON body, a 2xx answer `read` refuses, or no definite answer in time, throws an
  * `AvowApiError` with the reason.
  */
+/** Headers the SDK sets itself on every request, which `headers` may not name in any case. */
+const OWN_HEADERS = new Set(['authorization', 'content-type', CLIENT_HEADER.toLowerCase()])
+
 export function avowRequests(config: AvowRequestConfig) {
   const audience = audienceOf(config.baseUrl)
   const { key } = config
@@ -281,6 +284,11 @@ export function avowRequests(config: AvowRequestConfig) {
   const attemptTimeout = config.attemptTimeout ?? 30_000
   const now = config.now ?? systemClock
   const fetchOnce = config.fetch ?? fetch
+  for (const name of Object.keys(config.headers ?? {})) {
+    if (OWN_HEADERS.has(name.toLowerCase())) {
+      throw new RangeError(`The ${name} header is the SDK's own, so it can't be set in headers`)
+    }
+  }
 
   return async function send<T>({ domain, path, body: value, read }: AvowRequest<T>): Promise<T> {
     // Read when each request goes, since an MCP server learns its client after it has started.
