@@ -402,6 +402,22 @@ export const REASON_CODES = {
     "Avow doesn't take a setup without a buyer's mandate yet, so nothing was asked",
   'setup.approval_used':
     'That approval was already taken for its setup, which has ended, so it approves nothing again',
+  'setup.proof_lapsing':
+    "The approval's transaction stops being good within seconds, too soon to reach Tempo, so Avow took none of it. Sign it again",
+  'setup.proof_pending':
+    "The setup's transaction may still land, since the chain hasn't passed the time it stays good until, so it isn't replaced yet. Try again once it has",
+  'setup.proof_endless':
+    "The approval's transaction isn't bound to stop being good within a minute on Tempo's expiring nonces, so it could land long after its setup ended, and Avow takes none of it. Sign it again",
+  'setup.key_held':
+    "The agent's key is already on the account, though Avow saw no receipt for the setup's transaction, so that transaction isn't replaced or cancelled",
+  'setup.proof_landed':
+    "The setup's transaction landed, or the agent's key is already on the account, so it isn't replaced",
+  'setup.proof_reverted':
+    "The setup's transaction landed and failed on the chain, so the agent's key isn't on the account and the setup stops there. Start it again",
+  'setup.cancelled_by_person':
+    'The person cancelled the setup from its page while Avow was carrying it out, once its transaction could never land, so nothing was set up. Start it again',
+  'setup.proof_replaced':
+    "The setup's transaction isn't the one named any more, since another replaced it first, so this changes nothing",
   'passkey.required':
     "A setup is approved only with a passkey assertion made for Avow's site, so a bare key's signature approves nothing",
   'passkey.type_invalid': "The passkey's answer isn't a signature it made when asked to sign in",

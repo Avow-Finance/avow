@@ -370,12 +370,13 @@ export type ApprovalState = (typeof APPROVAL_STATES)[number]
  * change lands with the approval itself, such as a mandate Avow holds, and through executing where
  * a transaction has to land. A request found stale when it would execute never executes, and an
  * approved request whose change never started within its kind's `APPROVAL_EXECUTION_WINDOWS` lapses. Only a setup is
- * ever cancelled, by the agent that asked, while it waits. The last six states are final.
+ * ever cancelled: by the agent that asked, while it waits, or by its person while it's being carried
+ * out, once the transaction Avow kept can never land. The last six states are final.
  */
 export const APPROVAL_MOVES: { readonly [S in ApprovalState]: readonly ApprovalState[] } = {
   waiting: ['approved', 'declined', 'expired', 'stale', 'cancelled'],
   approved: ['executing', 'active', 'failed', 'expired', 'stale'],
-  executing: ['active', 'failed'],
+  executing: ['active', 'failed', 'cancelled'],
   active: [],
   failed: [],
   declined: [],
@@ -390,6 +391,14 @@ export const canApprovalMove = (from: ApprovalState, to: ApprovalState): boolean
 export const isApprovalFinal = (state: ApprovalState): boolean => APPROVAL_MOVES[state].length === 0
 
 const at = u64
+/**
+ * The header an agent's request carries, with `SETUP_CANCELLATION_READ` as its value, to hear why
+ * its setup was cancelled. An SDK from before `setup.cancelled_by_person` never sends it, so Avow
+ * leaves the reason out of what it answers that SDK, whose schema has no place for one.
+ */
+export const SETUP_CANCELLATION_HEADER = 'avow-setup-cancellation'
+export const SETUP_CANCELLATION_READ = 'reason'
+
 export const approvalStatusJson = z.discriminatedUnion('state', [
   z.strictObject({ state: z.literal('waiting') }),
   /** When it was approved, for one that lapsed before its change started, or null. */
@@ -402,8 +411,19 @@ export const approvalStatusJson = z.discriminatedUnion('state', [
   z.strictObject({ state: z.literal('failed'), at, reason: reasonCodeJson }),
   z.strictObject({ state: z.literal('declined'), at }),
   z.strictObject({ state: z.literal('stale'), at }),
-  /** The agent that asked took it back while it waited. Only a setup is taken back. */
-  z.strictObject({ state: z.literal('cancelled'), at }),
+  /**
+   * The setup was taken back, and nothing was set up. With no reason, the agent that asked took it
+   * back while it waited. With `setup.cancelled_by_person`, its person cancelled it from the setup
+   * page while it was being carried out, once the transaction Avow kept could never land. Avow
+   * answers an agent this reason only when its request carries `SETUP_CANCELLATION_HEADER`, since
+   * an SDK from before it reads a cancelled status as `{ state, at }` alone. Only a setup is taken
+   * back.
+   */
+  z.strictObject({
+    state: z.literal('cancelled'),
+    at,
+    reason: z.literal('setup.cancelled_by_person').optional(),
+  }),
 ])
 export type ApprovalStatus = z.infer<typeof approvalStatusJson>
 

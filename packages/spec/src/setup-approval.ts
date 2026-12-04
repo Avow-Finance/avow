@@ -1,4 +1,4 @@
-import { type Address, type Hex, hashTypedData, isAddressEqual, zeroHash } from 'viem'
+import { type Address, type Hex, hashTypedData, isAddressEqual, keccak256, zeroHash } from 'viem'
 import { z } from 'zod'
 import {
   type ApprovalRequest,
@@ -188,6 +188,20 @@ export const setupCompletionJson = z.strictObject({
   seller: setupSellerMandateJson.nullable(),
 })
 export type SetupCompletion = z.infer<typeof setupCompletionJson>
+
+/**
+ * The buyer's mandate a completion carries once `transaction` put the agent's key on: the mandate
+ * authorized in that transaction, and the transaction the key went on in, both by its hash. A setup
+ * page builds it when it posts an approval, and Avow when a fresh transaction replaces a lapsed one,
+ * and the two compare as canonical JSON, so both build it here.
+ */
+export function setupBuyerIn(
+  mandate: Omit<AuthorizedMandate, 'authorizedIn'>,
+  transaction: Hex,
+): NonNullable<SetupCompletion['buyer']> {
+  const hash = keccak256(transaction)
+  return { mandate: { ...mandate, authorizedIn: hash }, keyAuthorizedIn: hash }
+}
 
 export function parseSetupCompletion(json: unknown): Parsed<SetupCompletion> {
   const parsed = setupCompletionJson.safeParse(json)

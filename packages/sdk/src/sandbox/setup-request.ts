@@ -6,6 +6,8 @@ import {
   parseApprovalRequest,
   SANDBOX_PATHS,
   type SandboxDeployment,
+  SETUP_CANCELLATION_HEADER,
+  SETUP_CANCELLATION_READ,
   type SellerMandateTerms,
   type SetupBusiness,
   type SetupBuyer,
@@ -160,7 +162,14 @@ const readSetup = (agentKey: Address) => (json: unknown) => {
 
 function setupClient(deployment: SandboxDeployment, keyHex: Hex, send: typeof fetch) {
   const key = openRequestKey(keyHex)
-  const ask = avowRequests({ baseUrl: deployment.apiUrl, key, retryFor: 60n, fetch: send })
+  // It reads why a setup was cancelled, so it asks Avow to say.
+  const ask = avowRequests({
+    baseUrl: deployment.apiUrl,
+    key,
+    retryFor: 60n,
+    fetch: send,
+    headers: { [SETUP_CANCELLATION_HEADER]: SETUP_CANCELLATION_READ },
+  })
   const domain = { chainId: deployment.chainId, verifyingContract: deployment.factory }
   const read = readSetup(key.address)
   return {
@@ -211,7 +220,9 @@ export function setupEndedSentence(request: ApprovalRequest): string | null {
     case 'expired':
       return 'The setup lapsed before anyone approved it, so nothing was set up. Start it again for a new link.'
     case 'cancelled':
-      return 'The setup was cancelled, so nothing was set up. Start it again to ask afresh.'
+      return s.reason === 'setup.cancelled_by_person'
+        ? "Your person cancelled the setup from its page before it finished, which the page offers when the limits Avow had taken weren't the ones they last approved, so nothing was set up. Start it again to ask afresh."
+        : 'The setup was cancelled, so nothing was set up. Start it again to ask afresh.'
     case 'stale':
       return "This agent's key took on authority some other way since it asked, so the setup can never apply."
     case 'failed':

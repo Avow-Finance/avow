@@ -11,6 +11,7 @@ import {
   approvalBasisHash,
   approvalDecisionDigest,
   approvalDecisionTypedData,
+  approvalStatusJson,
   approvalTermsHash,
   canApprovalMove,
   carriesOutSellerRequest,
@@ -149,10 +150,17 @@ describe("a request's states", () => {
     ])
   })
 
-  it('is cancelled only while it waits', () => {
+  it('is cancelled while it waits, or while a setup is carried out, and never once approved alone', () => {
     expect(canApprovalMove('waiting', 'cancelled')).toBe(true)
     expect(canApprovalMove('approved', 'cancelled')).toBe(false)
-    expect(canApprovalMove('executing', 'cancelled')).toBe(false)
+    expect(canApprovalMove('executing', 'cancelled')).toBe(true)
+  })
+
+  it('reads a cancellation with no reason, or by the person, and no other reason', () => {
+    const read = (status: unknown) => approvalStatusJson.safeParse(status).success
+    expect(read({ state: 'cancelled', at: '1' })).toBe(true)
+    expect(read({ state: 'cancelled', at: '1', reason: 'setup.cancelled_by_person' })).toBe(true)
+    expect(read({ state: 'cancelled', at: '1', reason: 'setup.business_exists' })).toBe(false)
   })
 
   it('becomes stale only before it executes, so a change once landing is never undone by a check', () => {

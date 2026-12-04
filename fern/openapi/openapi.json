@@ -7976,6 +7976,14 @@
                           "setup.business_exists",
                           "setup.buyer_required",
                           "setup.approval_used",
+                          "setup.proof_lapsing",
+                          "setup.proof_pending",
+                          "setup.proof_endless",
+                          "setup.key_held",
+                          "setup.proof_landed",
+                          "setup.proof_reverted",
+                          "setup.cancelled_by_person",
+                          "setup.proof_replaced",
                           "passkey.required",
                           "passkey.type_invalid",
                           "passkey.challenge_mismatch",
@@ -8054,6 +8062,10 @@
                       "at": {
                         "type": "string",
                         "pattern": "^(0|[1-9][0-9]*)$"
+                      },
+                      "reason": {
+                        "type": "string",
+                        "const": "setup.cancelled_by_person"
                       }
                     },
                     "required": [
@@ -8532,6 +8544,14 @@
                           "setup.business_exists",
                           "setup.buyer_required",
                           "setup.approval_used",
+                          "setup.proof_lapsing",
+                          "setup.proof_pending",
+                          "setup.proof_endless",
+                          "setup.key_held",
+                          "setup.proof_landed",
+                          "setup.proof_reverted",
+                          "setup.cancelled_by_person",
+                          "setup.proof_replaced",
                           "passkey.required",
                           "passkey.type_invalid",
                           "passkey.challenge_mismatch",
@@ -8610,6 +8630,10 @@
                       "at": {
                         "type": "string",
                         "pattern": "^(0|[1-9][0-9]*)$"
+                      },
+                      "reason": {
+                        "type": "string",
+                        "const": "setup.cancelled_by_person"
                       }
                     },
                     "required": [
@@ -9082,6 +9106,14 @@
                           "setup.business_exists",
                           "setup.buyer_required",
                           "setup.approval_used",
+                          "setup.proof_lapsing",
+                          "setup.proof_pending",
+                          "setup.proof_endless",
+                          "setup.key_held",
+                          "setup.proof_landed",
+                          "setup.proof_reverted",
+                          "setup.cancelled_by_person",
+                          "setup.proof_replaced",
                           "passkey.required",
                           "passkey.type_invalid",
                           "passkey.challenge_mismatch",
@@ -9160,6 +9192,10 @@
                       "at": {
                         "type": "string",
                         "pattern": "^(0|[1-9][0-9]*)$"
+                      },
+                      "reason": {
+                        "type": "string",
+                        "const": "setup.cancelled_by_person"
                       }
                     },
                     "required": [
@@ -9628,6 +9664,14 @@
                           "setup.business_exists",
                           "setup.buyer_required",
                           "setup.approval_used",
+                          "setup.proof_lapsing",
+                          "setup.proof_pending",
+                          "setup.proof_endless",
+                          "setup.key_held",
+                          "setup.proof_landed",
+                          "setup.proof_reverted",
+                          "setup.cancelled_by_person",
+                          "setup.proof_replaced",
                           "passkey.required",
                           "passkey.type_invalid",
                           "passkey.challenge_mismatch",
@@ -9706,6 +9750,10 @@
                       "at": {
                         "type": "string",
                         "pattern": "^(0|[1-9][0-9]*)$"
+                      },
+                      "reason": {
+                        "type": "string",
+                        "const": "setup.cancelled_by_person"
                       }
                     },
                     "required": [
@@ -10169,6 +10217,14 @@
                           "setup.business_exists",
                           "setup.buyer_required",
                           "setup.approval_used",
+                          "setup.proof_lapsing",
+                          "setup.proof_pending",
+                          "setup.proof_endless",
+                          "setup.key_held",
+                          "setup.proof_landed",
+                          "setup.proof_reverted",
+                          "setup.cancelled_by_person",
+                          "setup.proof_replaced",
                           "passkey.required",
                           "passkey.type_invalid",
                           "passkey.challenge_mismatch",
@@ -10247,6 +10303,10 @@
                       "at": {
                         "type": "string",
                         "pattern": "^(0|[1-9][0-9]*)$"
+                      },
+                      "reason": {
+                        "type": "string",
+                        "const": "setup.cancelled_by_person"
                       }
                     },
                     "required": [
@@ -10883,6 +10943,14 @@
                           "setup.business_exists",
                           "setup.buyer_required",
                           "setup.approval_used",
+                          "setup.proof_lapsing",
+                          "setup.proof_pending",
+                          "setup.proof_endless",
+                          "setup.key_held",
+                          "setup.proof_landed",
+                          "setup.proof_reverted",
+                          "setup.cancelled_by_person",
+                          "setup.proof_replaced",
                           "passkey.required",
                           "passkey.type_invalid",
                           "passkey.challenge_mismatch",
@@ -10961,6 +11029,10 @@
                       "at": {
                         "type": "string",
                         "pattern": "^(0|[1-9][0-9]*)$"
+                      },
+                      "reason": {
+                        "type": "string",
+                        "const": "setup.cancelled_by_person"
                       }
                     },
                     "required": [
@@ -11593,6 +11665,14 @@
                           "setup.business_exists",
                           "setup.buyer_required",
                           "setup.approval_used",
+                          "setup.proof_lapsing",
+                          "setup.proof_pending",
+                          "setup.proof_endless",
+                          "setup.key_held",
+                          "setup.proof_landed",
+                          "setup.proof_reverted",
+                          "setup.cancelled_by_person",
+                          "setup.proof_replaced",
                           "passkey.required",
                           "passkey.type_invalid",
                           "passkey.challenge_mismatch",
@@ -11671,6 +11751,10 @@
                       "at": {
                         "type": "string",
                         "pattern": "^(0|[1-9][0-9]*)$"
+                      },
+                      "reason": {
+                        "type": "string",
+                        "const": "setup.cancelled_by_person"
                       }
                     },
                     "required": [
@@ -12210,6 +12294,14 @@
                           "setup.business_exists",
                           "setup.buyer_required",
                           "setup.approval_used",
+                          "setup.proof_lapsing",
+                          "setup.proof_pending",
+                          "setup.proof_endless",
+                          "setup.key_held",
+                          "setup.proof_landed",
+                          "setup.proof_reverted",
+                          "setup.cancelled_by_person",
+                          "setup.proof_replaced",
                           "passkey.required",
                           "passkey.type_invalid",
                           "passkey.challenge_mismatch",
@@ -12288,6 +12380,10 @@
                       "at": {
                         "type": "string",
                         "pattern": "^(0|[1-9][0-9]*)$"
+                      },
+                      "reason": {
+                        "type": "string",
+                        "const": "setup.cancelled_by_person"
                       }
                     },
                     "required": [
@@ -13119,6 +13215,14 @@
                   "setup.business_exists",
                   "setup.buyer_required",
                   "setup.approval_used",
+                  "setup.proof_lapsing",
+                  "setup.proof_pending",
+                  "setup.proof_endless",
+                  "setup.key_held",
+                  "setup.proof_landed",
+                  "setup.proof_reverted",
+                  "setup.cancelled_by_person",
+                  "setup.proof_replaced",
                   "passkey.required",
                   "passkey.type_invalid",
                   "passkey.challenge_mismatch",
@@ -13447,6 +13551,14 @@
                   "setup.business_exists",
                   "setup.buyer_required",
                   "setup.approval_used",
+                  "setup.proof_lapsing",
+                  "setup.proof_pending",
+                  "setup.proof_endless",
+                  "setup.key_held",
+                  "setup.proof_landed",
+                  "setup.proof_reverted",
+                  "setup.cancelled_by_person",
+                  "setup.proof_replaced",
                   "passkey.required",
                   "passkey.type_invalid",
                   "passkey.challenge_mismatch",
@@ -13844,6 +13956,14 @@
                   "setup.business_exists",
                   "setup.buyer_required",
                   "setup.approval_used",
+                  "setup.proof_lapsing",
+                  "setup.proof_pending",
+                  "setup.proof_endless",
+                  "setup.key_held",
+                  "setup.proof_landed",
+                  "setup.proof_reverted",
+                  "setup.cancelled_by_person",
+                  "setup.proof_replaced",
                   "passkey.required",
                   "passkey.type_invalid",
                   "passkey.challenge_mismatch",
@@ -15505,6 +15625,14 @@
                   "setup.business_exists",
                   "setup.buyer_required",
                   "setup.approval_used",
+                  "setup.proof_lapsing",
+                  "setup.proof_pending",
+                  "setup.proof_endless",
+                  "setup.key_held",
+                  "setup.proof_landed",
+                  "setup.proof_reverted",
+                  "setup.cancelled_by_person",
+                  "setup.proof_replaced",
                   "passkey.required",
                   "passkey.type_invalid",
                   "passkey.challenge_mismatch",
