@@ -1,9 +1,8 @@
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
-import { ANSWER_FLAGS } from './answers.js'
 import { COMMANDS } from './commands.js'
-import { OFFER_FILE } from './offer.js'
+import { GUIDED_SETUP, OFFER_FILE } from './offer.js'
 
 /**
  * Holds the walkthrough to the app, so every step it shows runs against a command this example
@@ -15,10 +14,33 @@ const PAGE_PATH = 'fern/docs/pages/autonomous-business.mdx'
 const page = readFileSync(join(ROOT, PAGE_PATH), 'utf8')
 const docs = readFileSync(join(ROOT, 'fern/docs.yml'), 'utf8')
 
-/** Every `node $APP ...` line on the page, a trailing backslash carried on. */
-const steps = [...page.replace(/\\\n\s*/g, ' ').matchAll(/node \$APP ([^\n`]*)/g)].map((m) =>
+/** The page with each trailing backslash carried on, so a command reads as one line. */
+const joined = page.replace(/\\\n\s*/g, ' ')
+
+/** Every `node $APP ...` line on the page. */
+const steps = [...joined.matchAll(/node \$APP ([^\n`]*)/g)].map((m) =>
   (m[1] as string).trim().split(/\s+/),
 )
+
+/** Every line that runs guided setup. */
+const guided = [...joined.matchAll(new RegExp(`${GUIDED_SETUP} ([^\n\`]*)`, 'g'))].map((m) =>
+  (m[1] as string).trim().split(/\s+/),
+)
+
+/**
+ * The questions guided setup asks for a folder that publishes one job offer, by flag: the units,
+ * the most for one order and the charge floors come from the offer, and a job opens nothing to
+ * bargain over, so these seven are every answer and a missing one stops it.
+ */
+const GUIDED_JOB_FLAGS = [
+  '--sells',
+  '--lowest-price',
+  '--most-outstanding',
+  '--horizon-hours',
+  '--ends',
+  '--buyers',
+  '--decides',
+]
 
 describe('the walkthrough', () => {
   it('is the page the docs list for building an autonomous business', () => {
@@ -31,12 +53,18 @@ describe('the walkthrough', () => {
     expect(steps.map((s) => s[0]).sort()).toEqual([...COMMANDS].sort())
     for (const [command, ...rest] of steps) {
       expect(COMMANDS).toContain(command)
-      if (command === 'mandate') {
-        const flags = rest.filter((w) => w.startsWith('--'))
-        expect(flags.sort()).toEqual(Object.keys(ANSWER_FLAGS).sort())
-      }
       if (command === 'order') expect(rest).toEqual([`../seller/${OFFER_FILE}`])
     }
+  })
+
+  it("sets the seller's mandate with the SDK's guided setup, answering every question", () => {
+    const answered = guided.filter((words) => words[0]?.startsWith('--'))
+    expect(answered).toHaveLength(1)
+    const [words] = answered as [string[]]
+    expect(words.filter((w) => w.startsWith('--')).sort()).toEqual([...GUIDED_JOB_FLAGS].sort())
+    expect(words[words.indexOf('--decides') + 1]).toBe('agent')
+    expect(joined.indexOf(`node $APP publish`)).toBeLessThan(joined.indexOf(GUIDED_SETUP))
+    expect(joined.indexOf(GUIDED_SETUP)).toBeLessThan(joined.indexOf('node $APP serve'))
   })
 
   it('names the offer file publish writes', () => {

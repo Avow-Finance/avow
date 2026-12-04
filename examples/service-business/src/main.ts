@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 import { order } from './buyer.js'
 import { COMMANDS, type Command, HELP } from './commands.js'
-import { mandate, publish, serve } from './seller.js'
+import { publish, serve } from './seller.js'
 
 /**
  * `avow-service-business <command>`, run in an agent's folder. Each command acts with that agent's
@@ -11,12 +11,11 @@ import { mandate, publish, serve } from './seller.js'
 const log = (line: string) => console.log(line)
 
 async function run(command: Command, rest: readonly string[], signal: AbortSignal) {
+  if (command !== 'order' && rest.length > 0) throw new Error(`${command} takes nothing more.`)
   switch (command) {
     case 'publish':
       await publish(log)
       return true
-    case 'mandate':
-      return mandate(rest, log, signal)
     case 'serve':
       return serve(log, signal)
     case 'order': {

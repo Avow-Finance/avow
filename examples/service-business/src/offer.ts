@@ -1,5 +1,5 @@
 import type { JobOfferDraft } from '@avow-finance/sdk'
-import { DEMO_JOB_TIMING, dollars, JOB, JOB_OFFER_START_MIN } from '@avow-finance/spec'
+import { dollars, JOB, JOB_OFFER_START_MIN } from '@avow-finance/spec'
 
 /**
  * The one job this business sells, as a `job/1` offer. It runs on one H100 in the demo region,
@@ -39,11 +39,11 @@ export const jobOffer = (): JobOfferDraft => ({
   },
 })
 
-/**
- * How long the seller has to book the compute and quote before the order lapses, in seconds. The
- * buyer's order lapses `DEMO_JOB_TIMING.accept` before work starts, so the seller can still accept.
- */
-export const QUOTE_WITHIN = START_AFTER - DEMO_JOB_TIMING.accept
-
 /** The file `publish` writes the offer to, which the seller hands the buyer. */
 export const OFFER_FILE = 'test-fine-tuning.offer.json'
+
+/**
+ * The SDK's guided setup, which asks the administrator for the seller's mandate with a person's
+ * answers and waits for the signature. The example sells under the mandate it leaves in force.
+ */
+export const GUIDED_SETUP = 'npx avow-sandbox ask-to-sell'

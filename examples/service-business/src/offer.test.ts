@@ -1,4 +1,9 @@
-import { jobQuoteTerms, sellerTermsFor } from '@avow-finance/sdk'
+import {
+  jobQuoteTerms,
+  NOT_NEGOTIABLE,
+  type SellerTermsAnswers,
+  sellerTermsFor,
+} from '@avow-finance/sdk'
 import {
   DEMO_GPU_SUPPLIER,
   demoComputeOffers,
@@ -17,8 +22,7 @@ import {
   TEMPO_MODERATO,
 } from '@avow-finance/spec'
 import { describe, expect, it } from 'vitest'
-import { readAnswers } from './answers.js'
-import { JOB_KIND, jobOffer, QUOTE_WITHIN, START_AFTER } from './offer.js'
+import { JOB_KIND, jobOffer, START_AFTER } from './offer.js'
 
 const NOW = 1_900_000_000n
 const SELLER = 'test-seller'
@@ -30,35 +34,27 @@ const settlement = { arbiter: ARBITER, day90SupplierShareBps: 5000 }
 
 const version: JobOfferVersion = { ...jobOffer(), supplier: SELLER }
 
-const ANSWERS = [
-  '--sells',
-  'item',
-  '--lowest-price',
-  '40',
-  '--most-outstanding',
-  '200',
-  '--horizon-hours',
-  '2',
-  '--ends',
-  '2030-12-31',
-  '--buyers',
-  'any',
-  '--decides',
-  'agent',
-]
-
-const answered = (args: readonly string[]) => {
-  const read = readAnswers(args, NOW, JOB_KIND)
-  if (!read.ok) throw new Error(JSON.stringify(read))
-  return read.answers
+/**
+ * One person's answers to guided setup, as the walkthrough gives them: this kind of work alone, at
+ * $40 or more, $200 outstanding, two hours ahead, to any buyer, with the agent deciding each sale.
+ */
+const ANSWERS: SellerTermsAnswers = {
+  item: JOB_KIND,
+  minUnitPrice: dollars(40),
+  maxOutstanding: dollars(200),
+  maxDeliveryHorizon: 2n * 3600n,
+  expiry: NOW + 180n * 86_400n,
+  buyers: [],
+  approvalRule: { kind: 'never' },
+  negotiable: NOT_NEGOTIABLE,
 }
 
-const termsFor = (args: readonly string[]) =>
+const termsFor = (answers: SellerTermsAnswers) =>
   sellerTermsFor({
     selling: { category: JOB_CATEGORY, offer: version, currency: 'USD' },
     signingKey: SIGNING_KEY,
     business: { businessId: SELLER, account: ACCOUNT },
-    answers: answered(args),
+    answers,
     now: NOW,
   })
 
@@ -77,7 +73,6 @@ describe('the job offer', () => {
     const job = jobOfferTerms(version, NOW, settlement)
     expect(job.subject.startsAt - NOW).toBe(START_AFTER)
     expect(START_AFTER).toBe(15n * 60n)
-    expect(QUOTE_WITHIN).toBeGreaterThan(0n)
     expect(jobTermsMatchOffer(job, version)).toBe(true)
   })
 
@@ -132,13 +127,20 @@ describe("the seller's mandate a person's answers build", () => {
   })
 
   it("refuses a lowest price above the job's price, so the agent never asks for one that stops it", () => {
-    const higher = ANSWERS.map((a, i) => (ANSWERS[i - 1] === '--lowest-price' ? '50' : a))
-    expect(termsFor(higher).ok).toBe(false)
+    expect(termsFor({ ...ANSWERS, minUnitPrice: dollars(50) }).ok).toBe(false)
+  })
+
+  it("refuses a person deciding each job's sale, since no person can approve one yet", () => {
+    const built = termsFor({ ...ANSWERS, approvalRule: { kind: 'always' } })
+    expect(built).toMatchObject({
+      ok: false,
+      problem: 'offer_refused',
+      reason: 'seller_mandate.job_approval_unavailable',
+    })
   })
 
   it('covers every job when the person answers every', () => {
-    const every = ANSWERS.map((a, i) => (ANSWERS[i - 1] === '--sells' ? 'every' : a))
-    const built = termsFor(every)
+    const built = termsFor({ ...ANSWERS, item: null })
     expect(built.ok && built.terms.limits[0]?.item).toBeNull()
   })
 })

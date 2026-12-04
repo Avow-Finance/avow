@@ -28,5 +28,11 @@ describe('the built command', () => {
     const order = run('order')
     expect(order.status).toBe(1)
     expect(order.stderr).toMatch(/order takes the offer file/)
-  })
+  }, 60_000)
+
+  it('refuses words a command does not read, before it reads any folder', () => {
+    const extra = run('serve', '--now')
+    expect(extra.status).toBe(1)
+    expect(extra.stderr).toMatch(/serve takes nothing more/)
+  }, 30_000)
 })

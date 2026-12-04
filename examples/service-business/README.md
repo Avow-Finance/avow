@@ -6,12 +6,11 @@ One agent runs a small service business on Tempo's Moderato testnet with test do
 
 ## Commands
 
-Build it from the repository's root with `pnpm install` and `pnpm build`, then run each command in an agent's folder, the one `npx avow-sandbox connect` made.
+Build it from the repository's root with `pnpm install` and `pnpm build`, then run each command in an agent's folder, the one `npx avow-sandbox connect` made. Between `publish` and `serve`, the seller runs the SDK's guided setup with `npx avow-sandbox ask-to-sell`, where a person answers each limit of the seller's mandate and the administrator signs it with their passkey.
 
 | Command | Folder | What it does |
 | --- | --- | --- |
 | `publish` | The seller's | Publishes the job offer, keeps it in `.avow` and writes `test-fine-tuning.offer.json` for the buyer |
-| `mandate --sells … --decides agent` | The seller's | Asks the administrator for a seller's mandate with the person's answers, every one required, and waits for the signature |
 | `serve` | The seller's | Says what each order spends, then books each order's compute, quotes and accepts within both of its mandates |
 | `order <offer file>` | The buyer's | Says what the order reserves, orders one job, checks the compute it names, reserves, and reads the job back from the chain |
 
@@ -31,4 +30,4 @@ No agent approves anything, every business is a test business, and keys stay in 
 pnpm --filter @avow-examples/service-business test
 ```
 
-The tests run offline. They check the offer is a sound job whose compute fits what the demo supplier lists, that a person's answers build a seller's mandate the offer sells under and refuse anything missing, that every sentence the app says keeps to the rules above, that the built command runs, and that every step of the walkthrough names a command and flags this example takes. A run on testnet needs the administrator's passkey for each approval, so no automated live test runs it.
+The tests run offline. They check the offer is a sound job whose compute fits what the demo supplier lists, that a person's answers to guided setup build a seller's mandate the offer sells under, that every sentence the app says keeps to the rules above, that the built command runs, and that every step of the walkthrough names a command this example takes, with guided setup answered in full between `publish` and `serve`. A run on testnet needs the administrator's passkey for each approval, so no automated live test runs it.

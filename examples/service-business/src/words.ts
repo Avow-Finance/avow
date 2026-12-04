@@ -45,7 +45,7 @@ export const SELLER_SPENDS = [
 
 /** Said for each new order before the agent books compute for it. */
 export const bookingNext = (order: MailboxOrder) =>
-  `Order ${order.orderId} from ${otherBusiness(order.buyer.businessId)}. Booking its compute next, which reserves test dollars from your lock.`
+  `Order ${order.orderId} from ${otherBusiness(order.buyer.businessId)}. If your seller's mandate allows the sale, its compute is booked next, which reserves test dollars from your lock.`
 
 /** What the job's terms prove about the compute, and what they don't. */
 export const DEPENDENCY_CLAIM =
@@ -119,7 +119,7 @@ export function jobCheckLines(check: JobVerificationCheck): string[] {
     lines.push(
       booking.standing
         ? `The compute booking it names stood in the seller's lock at that block. This read doesn't test fit, which your agent checked before it reserved.`
-        : `The compute booking it names didn't stand at that block, with ${booking.reason}. The job stands on its own terms either way.`,
+        : `The compute booking it names didn't stand at that block, with ${booking.reason}. A booking that fell away changes nothing in the job's own terms.`,
     )
   }
   return lines

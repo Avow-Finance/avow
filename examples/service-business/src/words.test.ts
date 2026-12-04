@@ -29,9 +29,14 @@ const said = [
   words.buyStepLine({ step: 'reserved', fundedIn: hash }, url),
   HELP,
 ]
-const files = ['README.md', 'src/seller.ts', 'src/buyer.ts', 'src/words.ts', 'src/answers.ts'].map(
-  (f) => readFileSync(join(EXAMPLE, f), 'utf8'),
-)
+const files = [
+  'README.md',
+  'src/seller.ts',
+  'src/buyer.ts',
+  'src/words.ts',
+  'src/offer.ts',
+  'src/commands.ts',
+].map((f) => readFileSync(join(EXAMPLE, f), 'utf8'))
 
 describe('what the app says', () => {
   it('uses none of the words product text never uses, and no em dash', () => {

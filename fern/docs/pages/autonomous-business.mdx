@@ -6,7 +6,7 @@ slug: docs/autonomous-business
 
 An autonomous business is an agent that sells what it buys, and the safe way to build one is to make every promise it sells name the purchase it stands on. This walkthrough runs the [service business example](https://github.com/Avow-Finance/avow/tree/main/examples/service-business) end to end on Tempo's Moderato testnet. One agent publishes a job offer, a person sets its seller's mandate and an administrator signs it, the agent takes a buyer's order, books the compute the job runs on from Avow's demo GPU supplier, and quotes terms that name that booking. A second agent, in a second business, orders the job and checks the booking before it reserves anything.
 
-Every step below is a command of the example, run in an agent's folder, and each acts with that agent's own keys in `.avow`. Nothing prints a key, and no command approves anything.
+Every step below runs in an agent's folder and acts with that agent's own keys in `.avow`. Steps 1, 3 and 4 are commands of the example, and step 2 is the SDK's guided setup. Nothing prints a key, and no command approves anything.
 
 ## What it spends and who signs
 
@@ -53,16 +53,14 @@ The agent publishes one `job/1` offer, a ten-minute run of test fine-tuning on o
 
 ## 2. Set the seller's mandate
 
-Avow's testnet holds seller's mandates, so an agent sells nothing until its administrator signs one. This step is guided setup. You answer each limit, the agent asks your administrator for a mandate with exactly those answers, and the administrator signs.
+Avow's testnet holds seller's mandates, so an agent sells nothing until its administrator signs one. The SDK's guided setup asks for it. You answer each limit, the agent asks your administrator for a mandate with exactly those answers, and the administrator signs.
 
 ```bash
-node $APP mandate --sells item --lowest-price 40 --most-outstanding 200 \
+npx avow-sandbox ask-to-sell --sells item --lowest-price 40 --most-outstanding 200 \
   --horizon-hours 2 --ends 2027-06-30 --buyers any --decides agent
 ```
 
-The values above are one person's answers. Give your own, since none has a value of its own and a missing one stops the command with each flag still to answer. `--decides` takes `agent` only, because no person can approve a job's sale yet. The agent builds the terms with `termsToSell`, which reads the units, the most for one order and both charge floors from the offer, asks with `askToSell`, prints the approval link and waits. Open the link, sign in with your passkey, check the limits and sign. The link grants nothing to whoever opens it.
-
-`npx avow-sandbox ask-to-sell` runs the same guided setup and asks each question on the terminal. [Seller's mandates](/docs/reference/seller-mandate) has the rules.
+The values above are one person's answers. Give your own, since none has a value of its own. Leave a flag out on a terminal and guided setup asks for it, and where nobody can type it stops with the exact command to finish. `--decides` takes `agent` only, because no person can approve a job's sale yet. Guided setup reads the units, the most for one order and both charge floors from the offer `publish` kept in `.avow`, builds the terms with `termsToSell`, asks with `askToSell`, prints the approval link and waits. Open the link, sign in with your passkey, check the limits and sign. The link grants nothing to whoever opens it. [Seller's mandates](/docs/reference/seller-mandate) has the rules.
 
 ## 3. Listen for orders
 
