@@ -27,6 +27,11 @@ const TESTNET = { status: 'testnet' } as const
 const NEXT_RELEASE = { status: 'next-release' } as const
 
 const WITHDRAW_THREAD = 'withdrawing a thread order the business opened'
+const SELL_THREAD =
+  "answering a thread order by the bargaining rule and accepting a funded one on the buyer's lock"
+const LISTEN_THREAD =
+  "the thread inbox, answered by the bargaining rule, and funded threads accepted on the buyer's lock"
+const ORDERS_THREAD = 'the thread orders waiting on the seller'
 
 const WAITING = '`wait_seconds`, which waits up to 50 seconds for the person to approve'
 const CHAINING = '`--then`, which carries on into `try`, `loop`, `order` or `listen` once approved'
@@ -60,8 +65,8 @@ export const TOOL_AVAILABILITY = {
   search_offers: TESTNET,
   test_sellers: TESTNET,
   order: TESTNET,
-  orders: TESTNET,
-  sell: TESTNET,
+  orders: { status: 'testnet', nextRelease: ORDERS_THREAD },
+  sell: { status: 'testnet', nextRelease: SELL_THREAD },
   decline: TESTNET,
   withdraw_order: { status: 'testnet', nextRelease: WITHDRAW_THREAD },
   thread: TESTNET,
@@ -78,7 +83,7 @@ export const COMMAND_AVAILABILITY = {
   'set-up': { status: 'testnet', nextRelease: CHAINING },
   offer: TESTNET,
   order: TESTNET,
-  listen: TESTNET,
+  listen: { status: 'testnet', nextRelease: LISTEN_THREAD },
   sell: TESTNET,
   decline: TESTNET,
   withdraw: { status: 'testnet', nextRelease: WITHDRAW_THREAD },

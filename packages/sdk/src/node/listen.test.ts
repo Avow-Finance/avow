@@ -257,6 +257,7 @@ function world(o: {
     },
     quotes: async () => [],
     sellerStanding: async () => ({ state: 'off' as const, notice: 'No mandate.' }),
+    listenThreads: async () => {},
     listen: (p: Parameters<typeof listenFor>[0]) =>
       listenFor({
         ...p,
@@ -378,6 +379,7 @@ describe('a listener', () => {
       inbox: async () => [{ orderId: 'o1', status: 'requested' as const }],
       quotes: async () => [],
       sellerStanding: async () => ({ state: 'off' as const, notice: 'No mandate.' }),
+      listenThreads: async () => {},
       listen: (p: Parameters<typeof listenFor>[0]) =>
         listenFor({
           ...p,
@@ -425,6 +427,7 @@ describe('a listener', () => {
       inbox: async () => [{ orderId: 'o1', status: 'requested' as const }],
       quotes: async () => [],
       sellerStanding: async () => ({ state: 'off' as const, notice: 'No mandate.' }),
+      listenThreads: async () => {},
       listen: (p: Parameters<typeof listenFor>[0]) =>
         listenFor({
           ...p,
