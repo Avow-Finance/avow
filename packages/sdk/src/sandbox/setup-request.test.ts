@@ -1,10 +1,12 @@
 import {
   dollars,
   encodeApiBody,
+  NO_SETUP_CEILINGS,
   pairingCode,
   SANDBOX_PATHS,
   SETUP_CANCELLATION_HEADER,
   SETUP_CANCELLATION_READ,
+  type SetupCeilings,
   sandboxBusinessId,
   setupAskJson,
   setupSigningKeyDigest,
@@ -29,9 +31,15 @@ vi.mock('../moderato.js', async (original) => ({
   }),
 }))
 
-const { setUpAvow, readSetupStanding, cancelSetup, savedSetup, setupLink } = await import(
-  './setup-request.js'
-)
+const {
+  setUpAvow,
+  readSetupStanding,
+  cancelSetup,
+  savedSetup,
+  setupLink,
+  readSetupCeilings,
+  SetupProposalRefused,
+} = await import('./setup-request.js')
 
 const root = Account.fromSecp256k1(generatePrivateKey())
 const BUSINESS = sandboxBusinessId(root.address)
@@ -67,7 +75,13 @@ const proposal = {
  * active for the business, and the business then answers the agent's ask with its approval.
  */
 function avow(
-  o: { activeAfter?: number; end?: 'expired' | 'cancelled' | 'failed'; reworded?: boolean } = {},
+  o: {
+    activeAfter?: number
+    end?: 'expired' | 'cancelled' | 'failed'
+    reworded?: boolean
+    /** The ceilings Avow publishes, or none, as a deployment from before them answers. */
+    ceilings?: SetupCeilings
+  } = {},
 ) {
   const asks: { body: unknown; signer: string; lock: string }[] = []
   const reads: string[] = []
@@ -91,6 +105,7 @@ function avow(
     const url = new URL(String(input))
     const path = url.pathname
     if (path === '/config.json') return json(wire(deployment))
+    if (path === SANDBOX_PATHS.setupCeilings && o.ceilings) return json(wire(o.ceilings))
     if (path === SANDBOX_PATHS.supplier(BUSINESS)) {
       const held = asks.at(-1)?.body as { terms: { seller: { signingKey: string } | null } }
       return json({
@@ -191,6 +206,40 @@ function avow(
   }) as typeof globalThis.fetch
   return { fetch, asks, reads, heard }
 }
+
+describe("the deployment's ceilings", () => {
+  const ceilings: SetupCeilings = {
+    capPerCommitment: dollars(100),
+    capOpenReserves: dollars(1000),
+    lifetime: 90n * 86_400n,
+    dailyLimit: dollars(1000),
+    maxOrderValue: dollars(100),
+    maxOutstanding: dollars(1000),
+    sellerLifetime: 90n * 86_400n,
+  }
+
+  it('reads them from Avow, and reads none from a deployment that publishes none', async () => {
+    expect(await readSetupCeilings(deployment, avow({ ceilings }).fetch)).toEqual(ceilings)
+    expect(await readSetupCeilings(deployment, avow().fetch)).toEqual(NO_SETUP_CEILINGS)
+  })
+
+  it('refuses a proposal over them before it makes a key or sends anything, naming the ceiling', async () => {
+    const store = memoryStore()
+    const world = avow({ ceilings })
+    const broad = { ...proposal, buyer: { ...proposal.buyer, capPerCommitment: dollars(150) } }
+    const refused = setUpAvow({ proposal: broad, store, fetch: world.fetch, pollEvery: 1 })
+    await expect(refused).rejects.toBeInstanceOf(SetupProposalRefused)
+    await expect(refused).rejects.toThrow(/the \$100 a setup may allow here/)
+    expect(world.asks).toHaveLength(0)
+    expect(await savedSetup(store)).toBeNull()
+  })
+
+  it('sends a proposal within them as before', async () => {
+    const world = avow({ ceilings })
+    await setUpAvow({ proposal, store: memoryStore(), fetch: world.fetch, pollEvery: 1 })
+    expect(world.asks).toHaveLength(1)
+  })
+})
 
 describe('setting a business up from the agent', () => {
   it('asks under the factory with its own key, gives one link and code, and connects once the setup is active', async () => {

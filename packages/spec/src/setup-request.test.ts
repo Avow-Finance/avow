@@ -21,12 +21,16 @@ import {
 } from './setup-approval.js'
 import {
   NO_SETUP_CEILINGS,
+  parseSetupCeilings,
   SETUP_LIFETIME,
   type SetupApproved,
+  type SetupCeilings,
   type SetupTerms,
   setupApprovedHash,
   setupApprovedProblem,
   setupAskJson,
+  setupCeilingProblem,
+  setupKeyLimitProblem,
   setupTermsProblem,
 } from './setup-request.js'
 import { demoSellerMandate, id, NOW, newKey } from './test-helpers.js'
@@ -218,6 +222,57 @@ describe("a setup's mandates", () => {
     expect(setupTermsProblem({ buyer: null, seller }, { ...checks, ceilings: small })?.code).toBe(
       'setup.over_ceiling',
     )
+  })
+
+  it('name the ceiling each refusal passed, for every limit a setup carries', () => {
+    const detail = (ceilings: Partial<SetupCeilings>, t = { buyer, seller }) =>
+      setupCeilingProblem(t, { now: NOW, ceilings: { ...NO_SETUP_CEILINGS, ...ceilings } })?.detail
+    expect(detail({ capPerCommitment: buyer.capPerCommitment - 1n })).toMatch(/one commitment/)
+    expect(detail({ capPerCommitment: 1_000_000n })).toContain('$1')
+    expect(detail({ capOpenReserves: 100_000_000n })).toContain('$100 a setup')
+    expect(detail({ lifetime: DAY })).toContain('1 day')
+    expect(detail({ maxOrderValue: 1n })).toMatch(/one order/)
+    expect(detail({ maxOutstanding: 1n })).toMatch(/promised at once/)
+    expect(detail({ sellerLifetime: 2n * DAY })).toContain(
+      "seller's mandate runs longer than the 2 days",
+    )
+    // At the ceiling itself, every limit stands.
+    const exact: SetupCeilings = {
+      capPerCommitment: buyer.capPerCommitment,
+      capOpenReserves: buyer.capOpenReserves,
+      lifetime: buyer.expiry - NOW,
+      dailyLimit: 1n,
+      maxOrderValue: seller.maxOrderValue,
+      maxOutstanding: seller.maxOutstanding,
+      sellerLifetime: seller.expiry - NOW,
+    }
+    expect(setupCeilingProblem({ buyer, seller }, { now: NOW, ceilings: exact })).toBeNull()
+  })
+
+  it('come after the checks of whether a mandate can stand at all', () => {
+    const ceilings = { ...NO_SETUP_CEILINGS, capOpenReserves: 1n }
+    const broken = { buyer: { ...buyer, capPerCommitment: 0n }, seller: null }
+    expect(setupTermsProblem(broken, { ...checks, ceilings })?.code).toBe('setup.terms_invalid')
+  })
+
+  it("hold the key's payment limits to the daily ceiling over a day or more", () => {
+    const ceilings = { ...NO_SETUP_CEILINGS, dailyLimit: 1_000_000_000n }
+    expect(setupKeyLimitProblem([{ amount: 1_000_000_000n, period: DAY }], ceilings)).toBeNull()
+    expect(setupKeyLimitProblem([{ amount: 1_000_000_001n, period: DAY }], ceilings)?.code).toBe(
+      'setup.over_ceiling',
+    )
+    expect(setupKeyLimitProblem([{ amount: 1n, period: DAY - 1n }], ceilings)?.code).toBe(
+      'setup.over_ceiling',
+    )
+    expect(setupKeyLimitProblem([{ amount: 10n ** 18n, period: 1n }], NO_SETUP_CEILINGS)).toBeNull()
+  })
+
+  it('read back from the form a deployment publishes them in, every field named', () => {
+    const ceilings: SetupCeilings = { ...NO_SETUP_CEILINGS, capPerCommitment: 5n, lifetime: DAY }
+    expect(parseSetupCeilings(toWire(ceilings))).toEqual({ ok: true, value: ceilings })
+    const { lifetime: _gone, ...missing } = toWire(ceilings) as Record<string, unknown>
+    expect(parseSetupCeilings(missing).ok).toBe(false)
+    expect(parseSetupCeilings({ ...(toWire(ceilings) as object), extra: null }).ok).toBe(false)
   })
 })
 
