@@ -19,11 +19,10 @@ const toolLikeNames = (text: string) => new Set([...text.matchAll(/`([a-z_]+)`/g
 const npxLines = (text: string) =>
   [...text.matchAll(/`npx ([^`]+)`/g)].map((m) => (m[1] as string).split(/\s+/))
 
-// TODO: once a person can approve a setup on the console's setup page, switch this sentence on the
-// agent page to name `set_up_avow` and `avow-sandbox set-up`, and this constant with it. It's the one place the page says how
-// an agent starts setup, so the switch lands here and nowhere else in the page.
+// The one place the agent page says how an agent starts setup, so a change to it lands here and
+// nowhere else in the page.
 const START_SETUP =
-  "Start setup by calling the `connect` tool, or by running `npx avow-sandbox connect --name \"<your name>\"` in the agent's folder when Avow's tools haven't reached you yet."
+  'Start setup with the `set_up_avow` tool when your person has no Avow business yet, or with the `connect` tool and the business ID they gave you when they have one.'
 
 describe('the agent skill', () => {
   it('names every tool the MCP server has, and none it lacks', () => {

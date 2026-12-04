@@ -396,7 +396,7 @@ export const MCP_TOOLS = [
       openWorldHint: true,
     },
     description:
-      "Asks for the authority to commit for a business, with a key this agent makes and keeps on this machine. Leave business out unless your person gave you its ID: the link then lets them sign in, or set up their business, and approve in one place. It answers with a pairing code and a link for your person to open on their phone, and keeps waiting in the background. Only the business's administrator can approve, with their passkey, and the approval sets this agent's limits. Calling it again answers with the same request.",
+      "Asks for the authority to commit for a business, with a key this agent makes and keeps on this machine. Leave business out unless your person gave you its ID, and the link then lets them sign in, or set up their business, and approve in one place. When your person asks you to set up Avow and has no business yet, call set_up_avow instead. It answers with a pairing code and a link for your person to open on their phone, and keeps waiting in the background. Only the business's administrator can approve, with their passkey, and the approval sets this agent's limits. Calling it again answers with the same request.",
     inputSchema: {
       type: 'object',
       properties: {
@@ -1208,7 +1208,7 @@ function connectionAnswer(c: Connection, asked?: string): ToolAnswer {
   switch (c.at) {
     case 'none':
       return answer(
-        "This agent isn't connected to a business yet. To connect it, call connect with no business unless your person gave you its ID, and send your person the link it gives.",
+        "This agent isn't connected to a business yet. When your person has no Avow business, call set_up_avow to set one up. Otherwise call connect, with no business unless your person gave you its ID, and send your person the link it gives.",
       )
     case 'saved':
       return answer(
