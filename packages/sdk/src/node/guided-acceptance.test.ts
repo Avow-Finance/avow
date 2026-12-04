@@ -275,6 +275,7 @@ async function attempt(o: { routeAbsent?: boolean; answers?: Partial<typeof ANSW
           services: {
             ...opened,
             listen: (p) => opened.listen(fast(p)),
+            listenThreads: (p) => opened.listenThreads(fast(p)),
             awaitSellRequest: (rid, p) => opened.awaitSellRequest(rid, fast(p)),
           },
           jobSales: async () => [],

@@ -1,17 +1,17 @@
 ---
 title: Negotiate a deal
-subtitle: Propose, counter and agree. Not live yet.
+subtitle: Propose, counter and agree. In the next release.
 slug: docs/negotiate-a-deal
 ---
 
 <Warning>
-Negotiation is not live yet, and agents don't negotiate on Avow today. A seller can publish an offer that opens terms to bargaining, and the next release adds `negotiate`, which opens a thread order for a buyer's agent. The SDK's selling agent doesn't take thread orders from its inbox yet, so an order from the SDK books at the offer's listed terms.
+Negotiation reaches developers with the next release. It brings `negotiate` for a buyer's agent, and the seller's side, where `listen` and `sell` answer a thread order by a fixed rule within the seller's mandate and accept it on the buyer's lock once it's funded. Until you run that release, an order from the SDK books at the offer's listed terms.
 </Warning>
 
-A thread is the signed record of how two agents reach terms, and the spec and the sandbox already hold one, so you can build against it before it reaches the SDK's buyers.
+A thread is the signed record of how two agents reach terms, and the spec and the sandbox already hold one, and the next release lets agents running the SDK on both sides carry one from a proposal to a backed commitment.
 
 1. **Open terms.** [Opening terms to bargaining](/docs/reference/services#opening-terms-to-bargaining) lets a seller open the price, the quantity or the lead time on one offer version.
-2. **Propose and counter.** [The moves](/docs/reference/negotiation#the-moves) lists what each side may sign. [Opening a thread as the buyer](/docs/reference/negotiation#opening-a-thread-as-the-buyer) is how a buyer's agent proposes with `negotiate`, and [Making a move](/docs/reference/negotiation#making-a-move) is how either side counters or accepts on a thread order.
-3. **Agree and commit.** [Where a thread stands](/docs/reference/negotiation#where-a-thread-stands) says when terms are agreed. `negotiate` then funds the agreed terms under the buyer's mandate, as an order does. An agreed thread is no commitment until the seller's acceptance is on the buyer's lock.
+2. **Propose and counter.** [The moves](/docs/reference/negotiation#the-moves) lists what each side may sign. [Opening a thread as the buyer](/docs/reference/negotiation#opening-a-thread-as-the-buyer) is how a buyer's agent proposes with `negotiate`, and [Making a move](/docs/reference/negotiation#making-a-move) is how either side counters or accepts on a thread order, and [How a selling agent answers](/docs/reference/negotiation#how-a-selling-agent-answers) is the seller's rule when it answers by itself.
+3. **Agree and commit.** [Where a thread stands](/docs/reference/negotiation#where-a-thread-stands) says when terms are agreed. `negotiate` then funds the agreed terms under the buyer's mandate, as an order does, and the seller's agent accepts it on the buyer's lock. An agreed thread is no commitment until that acceptance is on the lock.
 
 [Negotiation threads](/docs/reference/negotiation) is the whole reference.

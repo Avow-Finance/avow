@@ -8,15 +8,19 @@ import { SellerMandateRefusal } from '../sandbox/seller-mandate.js'
 import { type KeptJobSale, keptJobSales } from '../sandbox/seller-sales.js'
 import type { Quoted } from '../sandbox/service-quoted.js'
 import { SERVICE_ORDERS_UNSERVED, sandboxServices } from '../sandbox/services.js'
+import type { ThreadSellStep } from '../sandbox/thread-selling.js'
 import { askLines, GUIDED_COMMAND, guidedSetup, soldCategory } from './guided-setup.js'
 import { type ListenLock, takeListenLock } from './listen-lock.js'
 import { fileStore, SANDBOX_DIR } from './platform.js'
 import { declineSentence } from './services.js'
+import { threadSellSentence } from './thread-selling-words.js'
 
 /**
  * `avow-sandbox listen`, the seller that quotes and accepts by rule. It reads the business's
  * inboxes every few seconds and takes each order's next step, within each offer's price and daily
- * capacity and, when one is in force, the seller's mandate its own agent holds it to. It keeps one
+ * capacity and, when one is in force, the seller's mandate its own agent holds it to. A thread
+ * order is answered by the bargaining rule in `seller-bargain.ts` and accepted on the buyer's lock
+ * once it's funded. It keeps one
  * line saying where it stands, and when it stops it says why, what still waits and how to resume.
  *
  * It's safe to restart. Every quote is kept in `.avow` before it's sent and every acceptance is
@@ -86,7 +90,8 @@ export const newTally = (since: Date): ListenTally => ({
 
 /** Counts one step a listener took. A step it doesn't know, such as a compute booking, isn't counted. */
 export function countStep(tally: ListenTally, step: { step: string }): void {
-  if (step.step === 'quoted') tally.quoted += 1
+  // A seller's acceptance of a thread's proposal signs its agreement to the terms, as a quote does.
+  if (step.step === 'quoted' || step.step === 'agreed') tally.quoted += 1
   else if (step.step === 'accepted') tally.accepted += 1
   else if (step.step === 'declined') tally.declined += 1
 }
@@ -347,6 +352,7 @@ type Services = Pick<
   Awaited<ReturnType<typeof sandboxServices>>,
   | 'sells'
   | 'listen'
+  | 'listenThreads'
   | 'inbox'
   | 'quotes'
   | 'published'
@@ -628,9 +634,18 @@ export async function runListener(deps: ListenDeps): Promise<ListenStop> {
       }
       await reportWaited()
     }
+    // A thread order's steps say what the agent bargained, in their own words.
+    const toldThreads = {
+      ...told,
+      onStep: (order: { orderId: string }, step: ThreadSellStep) => {
+        countStep(tally, step)
+        out.log(threadSellSentence(order.orderId, step))
+        out.status(statusLine(tally))
+      },
+    }
     const loops = [
       mailbox.listen(told),
-      ...(unserved ? [] : [services.listen(told)]),
+      ...(unserved ? [] : [services.listen(told), services.listenThreads(toldThreads)]),
       ...(open ? [awaitMandate(open)] : []),
     ]
     try {
