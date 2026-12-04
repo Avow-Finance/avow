@@ -15,6 +15,9 @@ const TOOLS = MCP_TOOLS.map((t) => t.name) as readonly string[]
 /** Words in backticks that look like an MCP tool's name. */
 const toolLikeNames = (text: string) => new Set([...text.matchAll(/`([a-z_]+)`/g)].map((m) => m[1]))
 
+/** Words in backticks that look like a tool's name and are the names of a tool's arguments. */
+const ARGUMENTS = new Set(['payee', 'wait_seconds'])
+
 /** Each command line the text runs through npx, as the words after `npx`. */
 const npxLines = (text: string) =>
   [...text.matchAll(/`npx ([^`]+)`/g)].map((m) => (m[1] as string).split(/\s+/))
@@ -28,10 +31,9 @@ describe('the agent skill', () => {
   it('names every tool the MCP server has, and none it lacks', () => {
     const named = toolLikeNames(SKILL)
     for (const tool of TOOLS) expect(named, `the skill should mention ${tool}`).toContain(tool)
-    // Words in backticks that look like tools have to be tools, or one of the few other names.
-    const others = new Set(['payee'])
+    // Words in backticks that look like tools have to be tools, or one of the few arguments.
     for (const name of named) {
-      if (name && !others.has(name)) expect(TOOLS).toContain(name)
+      if (name && !ARGUMENTS.has(name)) expect(TOOLS).toContain(name)
     }
   })
 
@@ -95,6 +97,7 @@ describe('the page for coding agents', () => {
 
   it('names only tools the MCP server has', () => {
     for (const name of toolLikeNames(AGENT_PAGE)) {
+      if (name && ARGUMENTS.has(name)) continue
       expect(TOOLS, `the page names ${name}, which the MCP server lacks`).toContain(name)
     }
   })

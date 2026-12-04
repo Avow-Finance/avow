@@ -10,7 +10,7 @@ vi.mock('../moderato.js', async (original) => ({
   moderatoClient: () => ({ readContract: async () => LOCK, getCode: async () => '0x6080' }),
 }))
 
-const { setupTools, SETUP_TOOL_DEFS } = await import('./mcp-setup.js')
+const { setupAnswer, setupTools, SETUP_TOOL_DEFS } = await import('./mcp-setup.js')
 
 const NOW = Math.floor(Date.now() / 1000)
 const json = (body: unknown, status = 200) =>
@@ -160,8 +160,36 @@ describe('the setup tools', () => {
     const avow = waitingAvow()
     await setupTools({ store, fetch: avow.fetch }).call('set_up_avow', input)
     const fresh = setupTools({ store, fetch: avow.fetch })
-    expect((await fresh.call('setup_status', {})).structured).toMatchObject({ at: 'waiting' })
+    const read = await fresh.call('setup_status', {})
+    expect(read.structured).toMatchObject({ at: 'waiting', businessName: 'Acme Robotics' })
     expect(avow.asks).toHaveLength(1)
+    // Reading it resumes it with the same key, so the approval reaches this agent.
+    expect(fresh.setup.running()).toBe(true)
+  })
+
+  it('waits for the approval in one status call, answering when the time runs out', async () => {
+    const store = memoryStore()
+    const avow = waitingAvow()
+    const tools = setupTools({ store, fetch: avow.fetch })
+    const started = await tools.call('set_up_avow', input)
+    expect(started.text).toContain('call setup_status with wait_seconds 50')
+    const at = Date.now()
+    const read = await tools.call('setup_status', { wait_seconds: 1 })
+    expect(read.structured).toMatchObject({ at: 'waiting' })
+    expect(Date.now() - at).toBeGreaterThanOrEqual(1000)
+    await expect(tools.call('setup_status', { wait_seconds: 51 })).rejects.toThrow('wait_seconds')
+  })
+
+  it('tells the model to carry on once connected, within the limits its person signed', () => {
+    const told = setupAnswer({
+      at: 'connected',
+      businessId: 'sandbox-acme',
+      agentId: 'agt_research',
+      expiry: 4_102_444_799,
+    })
+    expect(told.isError).toBe(false)
+    expect(told.text).toContain('carry on with the task they gave you now')
+    expect(told.text).toContain('only within the limits they signed')
   })
 })
 

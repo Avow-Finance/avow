@@ -37,14 +37,16 @@ export const HELP_ALL = `avow-sandbox [start | job | fresh] [--provider local|an
   connect  connects the agent in this folder to a business, through a link where you sign in
            or set up the business and approve, with --business <id> to name one up front,
            --name for what the console calls it, and --sell when it also quotes and accepts
-           jobs and service orders for the business
+           jobs and service orders for the business. --then <command> carries on into try,
+           loop, order or listen once the agent holds its authority, within its mandate
   set-up   sets up a new business from this folder's agent. --proposal <file> holds the business
            drafted and the mandates proposed, a buyer's mandate required for now and a seller's
            beside it, each limit with a reason in the agent's words, in the shape the MCP
            server's set_up_avow takes. It prints one link and a pairing code, where the person
            creates the business's passkey, reviews the card, changes what they want and approves
            with the account's root key, and waits until the agent is connected. With nothing it
-           resumes this folder's setup, status reads it, and cancel takes it back while it waits
+           resumes this folder's setup, status reads it, and cancel takes it back while it waits.
+           --then <command> carries on as it does for connect
   offer    publish makes an offer of a service this business sells, from --name, --summary,
            --price, --evidence, --late-cancellation and --no-show, and writes the file a buyer's
            agent orders from. --bargain price,quantity,lead-time opens those terms to bargaining,

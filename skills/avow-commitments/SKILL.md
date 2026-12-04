@@ -23,13 +23,13 @@ Use the `avow-sandbox` MCP server's tools, or the `avow-sandbox` command from a 
 
 1. Call `connect`, or run `npx avow-sandbox connect` in your project folder. Give the business ID only if your person gave you one. This makes your key, keeps it in `.avow` and asks for authority.
 2. Send your person the link and the pairing code. They sign in with their passkey, check the console shows the same code, set your limits and approve. The link grants nothing by itself.
-3. Call `status` to see once you're connected. Until then, the tools that commit refuse.
+3. Call `status` with `wait_seconds` 50, again while it still waits, and it answers the moment you're connected, with what you can commit now. Then carry on with the task your person gave you, without waiting to be asked again. Until then, the tools that commit refuse. From a terminal, `npx avow-sandbox connect --then try first-deal` goes straight on into a first commitment with a test seller once you're connected.
 
 When your person asks you to set up Avow and has no business yet, set one up instead of connecting:
 
 1. Call `set_up_avow`, or run `npx avow-sandbox set-up --proposal <file>`, with the business's name and country as your person gave them, and the mandate your task needs. A buyer's mandate is required for now, with a seller's beside it when the task sells. Take every limit from your person or the task, never a guess, and give one line of your own for each saying why.
 2. Send your person the one link and the pairing code. They create the business's passkey there, check the code, review the card, change any limit they want and approve with that passkey, the business account's root key. The limits that land are the ones that key approved.
-3. Call `setup_status` to see once it's done and you're connected. To change a proposal that waits, call `cancel_setup` and propose again.
+3. Call `setup_status` with `wait_seconds` 50, again while it still waits, and carry on with your task the moment it says you're connected. To change a proposal that waits, call `cancel_setup` and propose again.
 
 Your key stays in `.avow` on the machine that made it. Never print it, return it or send it to anyone, your person included.
 
