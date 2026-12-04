@@ -2,8 +2,10 @@ import {
   type ApprovalRequest,
   approvalTermsHash,
   describeReason,
+  NO_SETUP_CEILINGS,
   pairingCode,
   parseApprovalRequest,
+  parseSetupCeilings,
   SANDBOX_PATHS,
   type SandboxDeployment,
   SETUP_CANCELLATION_HEADER,
@@ -11,14 +13,17 @@ import {
   type SellerMandateTerms,
   type SetupBusiness,
   type SetupBuyer,
+  type SetupCeilings,
+  type SetupProblem,
   type SetupRequest,
   type SetupTerms,
   setupAskJson,
+  setupCeilingProblem,
   setupHash,
   setupSigningKeyDigest,
   toWire,
 } from '@avow-finance/spec'
-import { type Address, type Hex, isAddressEqual } from 'viem'
+import { type Address, type Hex, isAddressEqual, zeroAddress } from 'viem'
 import { generatePrivateKey, privateKeyToAccount } from 'viem/accounts'
 import { avowRequests } from '../http.js'
 import { platformStore } from './agent.js'
@@ -213,6 +218,41 @@ async function askOf(
   }
 }
 
+/**
+ * The most a setup may propose or approve on the deployment, as Avow publishes them, or
+ * `NO_SETUP_CEILINGS` when it publishes none, as a deployment from before ceilings does, or the
+ * answer can't be read. Reading them is a courtesy to the agent, so a proposal over them stops
+ * here with the ceiling named. Avow checks the ceilings again when it takes the setup, and its
+ * refusal names the same ceiling, so a missing answer here costs only the early refusal.
+ */
+export async function readSetupCeilings(
+  deployment: Pick<SandboxDeployment, 'apiUrl'>,
+  send: typeof fetch = (input, init) => fetch(input, init),
+): Promise<SetupCeilings> {
+  try {
+    const response = await send(`${deployment.apiUrl}${SANDBOX_PATHS.setupCeilings}`, {
+      signal: AbortSignal.timeout(15_000),
+    })
+    if (!response.ok) return NO_SETUP_CEILINGS
+    const read = parseSetupCeilings(await response.json())
+    return read.ok ? read.value : NO_SETUP_CEILINGS
+  } catch {
+    return NO_SETUP_CEILINGS
+  }
+}
+
+/** A proposal the SDK refused before sending, since Avow would refuse it for the same reason. */
+export class SetupProposalRefused extends Error {
+  readonly reason: SetupProblem['code']
+  constructor(problem: SetupProblem) {
+    super(
+      `Avow would refuse this setup, so it wasn't sent. ${problem.detail}. Propose a limit within it, from what your person or the task needs. Once the business exists, its administrator can change the agent's limits from the console.`,
+    )
+    this.name = 'SetupProposalRefused'
+    this.reason = problem.code
+  }
+}
+
 /** Why a setup that ended without being carried out ended, in words the agent passes on. */
 export function setupEndedSentence(request: ApprovalRequest): string | null {
   const s = request.status
@@ -264,6 +304,16 @@ export async function setUpAvow(o: SetUpOptions): Promise<AgentItem> {
   const held = await loadSetupItem(store)
   if (!held && !o.proposal) {
     throw new Error('This folder has no setup to resume. Start one with what the business needs.')
+  }
+  // A proposal over the deployment's ceilings stops before any key is made or anything is sent.
+  if (o.proposal) {
+    const ceilings = await readSetupCeilings(deployment, send)
+    const now = BigInt(Math.floor(Date.now() / 1000))
+    const { buyer, seller } = o.proposal
+    // The seller's signing key isn't made yet, and no ceiling reads it.
+    const terms = { buyer, seller: seller ? { ...seller, signingKey: zeroAddress } : null }
+    const problem = setupCeilingProblem(terms, { now, ceilings })
+    if (problem) throw new SetupProposalRefused(problem)
   }
   const sells = o.proposal ? o.proposal.seller !== null : held?.signingKey !== undefined
   // A key kept from an earlier setup is reused, so the pairing code and the folder stay the same,

@@ -5,6 +5,7 @@ import {
   AGENT_SESSION_EVENT_TYPES,
   type AgentSessionEvent,
 } from './agent-session.js'
+import { formatPeriod, formatUsd } from './amount-words.js'
 import { isApiAudience } from './api-request.js'
 import { isApprovalRequestId } from './approval-request.js'
 import { BUSINESS_ID } from './fields.js'
@@ -25,6 +26,8 @@ import {
   runJson,
 } from './session-fields.js'
 import type { Parsed } from './wire.js'
+
+export { formatPeriod, formatUsd }
 
 /**
  * Avow's sandbox on testnet. A developer's machine registers a sandbox business, which Avow pays
@@ -175,6 +178,13 @@ export const SANDBOX_PATHS = {
    * `APPROVAL_ASKS_PER_DAY` setups in `APPROVAL_ASK_WINDOW`.
    */
   setupRequests: '/v1/sandbox/setup-requests',
+  /**
+   * Where anyone reads the most a setup may propose or approve on this deployment, with a plain
+   * GET and no signature, as `SetupCeilings` in the form `setupCeilingsJson` reads. Reading it
+   * grants nothing, and an agent's SDK reads it to refuse a proposal over them before sending it.
+   * A deployment from before ceilings answers that it has no such route.
+   */
+  setupCeilings: '/v1/sandbox/setup-ceilings',
   /**
    * Where the same key reads its setup, signed the same way with an empty object, as an
    * `ApprovalRequest`. Reading a setup whose approval waits on its transaction carries it on, so
@@ -742,31 +752,6 @@ export function parseSessionEventAnswer(json: unknown): Parsed<SessionEventAnswe
   return parsed.success
     ? { ok: true, value: parsed.data }
     : { ok: false, reason: 'message.invalid' }
-}
-
-/**
- * A rolling window in words, as a limit over a period names it after "any": "day", "7 days",
- * "12 hours", or whole seconds for a window that isn't whole hours.
- */
-export function formatPeriod(seconds: bigint): string {
-  const DAY = 86_400n
-  const HOUR = 3_600n
-  if (seconds === DAY) return 'day'
-  if (seconds % DAY === 0n) return `${seconds / DAY} days`
-  if (seconds === HOUR) return 'hour'
-  if (seconds % HOUR === 0n) return `${seconds / HOUR} hours`
-  return `${seconds} seconds`
-}
-
-/** An amount in micros as dollars, such as `$1,500` or `$12.50`. */
-export function formatUsd(micros: bigint): string {
-  const sign = micros < 0n ? '-' : ''
-  const abs = micros < 0n ? -micros : micros
-  const whole = (abs / 1_000_000n).toLocaleString('en-US')
-  const fraction = abs % 1_000_000n
-  if (fraction === 0n) return `${sign}$${whole}`
-  const digits = fraction.toString().padStart(6, '0').replace(/0+$/, '').padEnd(2, '0')
-  return `${sign}$${whole}.${digits}`
 }
 
 /** Who refused, as a sentence names each layer. */

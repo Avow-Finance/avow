@@ -26,13 +26,15 @@ const NO_THREAD_ORDER = {
 } as const
 
 const WAITING = '`wait_seconds`, which waits up to 50 seconds for the person to approve'
+const CEILINGS =
+  "a check of the deployment's ceilings on a setup, which refuses a proposal over them before it's sent"
 const CHAINING = '`--then`, which carries on into `try`, `loop`, `order` or `listen` once approved'
 
 /** Every tool the MCP server lists. A tool missing here is a compile error. */
 export const TOOL_AVAILABILITY = {
   connect: TESTNET,
   status: { status: 'testnet', nextRelease: WAITING },
-  set_up_avow: TESTNET,
+  set_up_avow: { status: 'testnet', nextRelease: CEILINGS },
   setup_status: { status: 'testnet', nextRelease: WAITING },
   cancel_setup: TESTNET,
   authority: TESTNET,
@@ -71,7 +73,7 @@ export const COMMAND_AVAILABILITY = {
   start: TESTNET,
   job: TESTNET,
   connect: { status: 'testnet', nextRelease: CHAINING },
-  'set-up': { status: 'testnet', nextRelease: CHAINING },
+  'set-up': { status: 'testnet', nextRelease: `${CHAINING}, and ${CEILINGS}` },
   offer: TESTNET,
   order: TESTNET,
   listen: TESTNET,

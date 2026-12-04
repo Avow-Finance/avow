@@ -20,7 +20,36 @@ A setup is an approval request of the kind `setup`, so it has the same record, t
 
 The spec lets an agent propose a buyer's mandate, a seller's or both, and the person approves each on its own terms, so they may approve the buyer's and leave the seller's out. Avow takes a setup only with a buyer's mandate for now, with a seller's beside it when the task sells. Every reason is one line of plain text, and a card shows each in quotes beside its limit, so a reason never reads as a limit or as the card's own words. Amounts are in the reserve token's base units, so $40 is `40000000`.
 
-`setupTermsProblem` in `@avow-finance/spec` is the one check of what a setup may propose or approve. A buyer's mandate allows something above zero for one commitment, no more for one than at once, ends after now, and holds any period limit to one that can stand. A seller's mandate binds a signing key other than the agent's own. Each is then held to the deployment's ceilings, which `SetupCeilings` carries and `NO_SETUP_CEILINGS` leaves empty until the ceilings are set.
+`setupTermsProblem` in `@avow-finance/spec` is the one check of what a setup may propose or approve. A buyer's mandate allows something above zero for one commitment, no more for one than at once, ends after now, and holds any period limit to one that can stand. A seller's mandate binds a signing key other than the agent's own. Each is then held to the deployment's ceilings by `setupCeilingProblem`.
+
+## Ceilings
+
+Every deployment that takes setups sets the most a setup may ask for, so an agent asked to buy $200 of compute can't casually propose $50,000 of authority. `SetupCeilings` carries them, and a setup over any one is refused as `setup.over_ceiling`, with a detail that names the ceiling it passed.
+
+| Ceiling | What it holds |
+| --- | --- |
+| `capPerCommitment` | The most a buyer's mandate allows for one commitment |
+| `capOpenReserves` | The most a buyer's mandate holds at once |
+| `lifetime` | The longest a buyer's mandate runs, counted from when it's checked |
+| `dailyLimit` | The most the agent's key moves in a day, which the buyer's mandate's payment limits carry and the keychain holds |
+| `maxOrderValue` | The most one order comes to under a seller's mandate |
+| `maxOutstanding` | The most a seller's mandate promises across its open sales |
+| `sellerLifetime` | The longest a seller's mandate runs, counted from when it's checked |
+
+A limit over a period has no ceiling. Leaving it out is always allowed and one that's there only narrows the mandate, so a ceiling on it would refuse the tighter mandate and pass the looser one. The key's daily limit is what holds what an agent moves over time.
+
+The setup page sets the key's daily limit, so the agent never proposes it, and `setupKeyLimitProblem` holds each of the buyer's mandate's payment limits to `dailyLimit` over a window of at least a day. Avow checks the ceilings when the agent asks and again when the approval arrives, so a person can't approve past one either. The page checks them before the passkey signs, from the ceilings Avow sends with the setup.
+
+Anyone reads a deployment's ceilings at `GET /v1/sandbox/setup-ceilings`, with no signature, in the form `setupCeilingsJson` reads, every field named and an amount or a number of seconds as a decimal string. `readSetupCeilings` in the SDK reads them, and `setUpAvow`, `set_up_avow` and `avow-sandbox set-up` refuse a proposal over them with `SetupProposalRefused` before they make a key or send anything. A deployment from before ceilings answers that it has no such route, and the SDK then leaves the check to Avow, whose refusal names the same ceiling. A ceiling bounds only what a setup asks for. Once the business exists, its administrator can change the agent's limits from the console.
+
+### Warnings on the card
+
+The card also flags a limit that looks large for the agent's stated task, beside that limit and in plain words. A warning is advice, never blocks the approval and changes no limit, and Avow's checks stay the boundary. It reads two things.
+
+- **Large for the task.** A limit the agent proposed that is more than 10 times the largest dollar amount its own reasons mention. An agent whose reasons say a run costs $40 and that proposes $5,000 for one commitment gets a warning there. Reasons that mention no amount give this rule nothing to read.
+- **Near the ceiling.** Any limit on the card, the key's daily limit among them, at four fifths of its ceiling or more.
+
+The reasons are the agent's own words, so an agent can mention a large amount to quiet the first rule. That's why a warning is only advice and the ceilings are what refuse.
 
 Avow refuses a setup without a buyer's mandate as `setup.buyer_required`, and the SDK, the MCP server and the command refuse one before they send it. Avow takes a seller's mandate in a setup only where it takes seller's mandates, as testnet does.
 
