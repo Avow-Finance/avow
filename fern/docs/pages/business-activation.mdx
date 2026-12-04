@@ -5,8 +5,6 @@ slug: docs/reference/business-activation
 
 A developer tells their agent to set up Avow, and the agent does the setting up. It makes its own key, drafts the business, proposes the authority its task needs and sends its person one link. The person creates the business's passkey, reviews one card, changes what they want and approves. Agents operate and people govern, so nothing is granted until the new business account's root key approves with a passkey on Avow's site, and the limits that land are the ones that key approved.
 
-On testnet today an agent can start, read and cancel a setup, and nobody can approve one yet, since the console's page that a setup's link opens hasn't shipped. Until it does, an agent whose person has no business connects with `connect`, and its person sets up a sandbox business from that link. [Tools and commands](/docs/reference/tools) marks the setup tools and `set-up` the same way.
-
 A setup is an approval request of the kind `setup`, so it has the same record, the same states and the same reason list as every other request. It names no business while it waits, since none exists yet, and it names the business it made once it's active.
 
 ## What an agent proposes
@@ -107,6 +105,12 @@ A setup page can post an approval whose answer is lost, and then the person chan
 To cancel, the page posts to `POST /v1/sandbox/console/setup-requests/{requestId}/cancel-executing`, signed by the session key the kept approval starts, under its lock, with the session and the hash of the transaction Avow keeps. Avow reads the chain as it does for a replacement, and cancels only once every endpoint shows the kept transaction can never land, with no agent's key on the account at the finalized block, that block past its `validBefore`, and no receipt for it but one that it failed which is final as above. While the kept transaction could still land the cancellation is refused as `setup.proof_pending` with a `retryAt`, and the page says it's checking and waits out the seconds left. A receipt that it succeeded, or a key on the account, refuses it for good, with the same reason a replacement gets. Avow then holds the agent's key, checks the setup still executes on the same transaction, and marks it `cancelled` with the reason `setup.cancelled_by_person`, so of a cancellation and a replacement or a carry-on at once exactly one takes effect. The reason says no more than that the setup page cancelled it, from the session the kept approval started. The agent reads the cancellation and its reason, and starts again.
 
 Avow tells an agent the reason only when its request carries the header `avow-setup-cancellation: reason`, which the SDK sends from the version that knows the reason. An earlier SDK reads a cancelled setup's status as its state and time alone, so Avow leaves the reason out of what it answers one that doesn't send the header.
+
+## Carrying on
+
+An agent should go back to the job it was started for the moment its person approves, with nobody telling it to. `setup_status` and `status` take `wait_seconds`, up to 50, and answer as soon as the agent holds its authority or the request ends, so a model waits in one call and hears the approval when it lands. A status call that finds a setup waiting or executing with nothing in the server following it, such as after a restart, resumes it with the same key, so the approval still reaches the agent. A waited answer that finds the agent connected carries what it can commit now and tells the model to carry on within those limits, or to ask its person what to do when it was given no task beyond connecting. From a terminal, `set-up --then <command>` and `connect --then <command>` run `try`, `loop`, `order` or `listen` once the agent is connected. Each of those checks its arguments before the person is asked, says what it spends in test dollars before it starts, and checks the mandate before it spends, as it does when run alone. None of this approves anything or widens a limit.
+
+MCP clients don't generally put a server's notifications in front of the model, so the server answers through the tool call, which every client does. A client that drops a long call can call again, since the server keeps waiting either way.
 
 ## States
 

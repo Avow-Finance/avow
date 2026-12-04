@@ -1,20 +1,20 @@
 import { describe, expect, it } from 'vitest'
 import {
   COMMITMENT_STATES,
-  CONSENT_OUTCOMES,
   type Commitment,
   type CommitmentFields,
   type CommitmentIn,
   type CommitmentState,
   type ContestRecord,
+  canHoldContest,
   commitmentFitsState,
   ENDINGS,
-  isConsentOutcome,
-  isContested,
   isEnding,
+  isReleaseAfterContest,
   OUTCOME_ENDINGS,
   type Outcome,
   type OutcomeKind,
+  RELEASES_AFTER_CONTEST,
   type UncheckedCommitment,
 } from './commitment.js'
 import { CONTEST_REASON_NAMES } from './contest.js'
@@ -430,14 +430,14 @@ describe('parseCommitment', () => {
   it('refuses a draft with an outcome, and every other contest or outcome a state cannot hold', () => {
     const impossible: UncheckedCommitment[] = [
       anyRecord('draft', null, outcomeOf('kept')),
-      // A contest outside the contested states, or none inside them.
-      ...COMMITMENT_STATES.filter((s) => s !== 'released').map((s) =>
-        anyRecord(s, isContested(s) ? null : contest, records[s].outcome),
+      // A contest in a state no contest reaches.
+      ...COMMITMENT_STATES.filter((s) => !canHoldContest(s)).map((s) =>
+        anyRecord(s, contest, records[s].outcome),
       ),
-      // A contest on a release the supplier didn't consent to.
-      ...OUTCOME_KINDS.filter((k) => OUTCOME_ENDINGS[k] === 'released' && !isConsentOutcome(k)).map(
-        (kind) => anyRecord('released', contest, outcomeOf(kind)),
-      ),
+      // A contest on a release that can't follow one.
+      ...OUTCOME_KINDS.filter(
+        (k) => OUTCOME_ENDINGS[k] === 'released' && !isReleaseAfterContest(k),
+      ).map((kind) => anyRecord('released', contest, outcomeOf(kind))),
       // An outcome before an ending, or none in one.
       ...COMMITMENT_STATES.map((s) =>
         anyRecord(s, records[s].contest, isEnding(s) ? null : outcomeOf('expired')),
@@ -488,8 +488,8 @@ describe('parseCommitment', () => {
     }
   })
 
-  it("reads a release by the supplier's consent that keeps the contest it came after", () => {
-    for (const kind of CONSENT_OUTCOMES) {
+  it('reads a release that keeps the contest it came after', () => {
+    for (const kind of RELEASES_AFTER_CONTEST) {
       const record: Commitment = {
         ...fields,
         state: 'released',
@@ -504,27 +504,45 @@ describe('parseCommitment', () => {
     }
   })
 
+  it('reads a pause or a ruling with no contest, and an accepted commitment that keeps one', () => {
+    const readable: Commitment[] = [
+      // Avow referred the report, paused the charge or let the report go unanswered.
+      { ...records.paused, contest: null },
+      { ...records.resolved, contest: null },
+      // The supplier withdrew a report the business contested before Avow acted.
+      { ...records.accepted, contest },
+    ]
+    for (const record of readable) {
+      const label = `${record.state} ${record.contest ? 'contested' : ''}`
+      expect(commitmentFitsState(record), label).toBe(true)
+      expect(parseCommitment(roundTrip(record)), label).toEqual({
+        ok: true,
+        value: lowerHex(record),
+      })
+    }
+  })
+
   it('types a record so that its state decides its contest and outcome', () => {
     // @ts-expect-error A draft holds no outcome.
     const withOutcome: Commitment = { ...records.draft, outcome: records.released.outcome }
-    // @ts-expect-error A paused commitment holds the contest that paused it.
-    const uncontested: Commitment = { ...records.paused, contest: null }
+    // @ts-expect-error A commitment with a contest never reaches a pending charge.
+    const contestedCharge: Commitment = { ...records.charge_pending, contest }
     // @ts-expect-error A released commitment can't end as a no-show, which ends in a charge.
     const noShow: Commitment = { ...records.released, outcome: records.charged.outcome }
-    // @ts-expect-error Only a release by the supplier's consent keeps a contest.
+    // @ts-expect-error A reserve nobody accepted was never contested.
     const contestedLapse: Commitment = {
       ...records.released,
       contest,
       outcome: { kind: 'not_accepted', charged: 0n, released: reserve },
     }
     expect(
-      [withOutcome, uncontested, noShow, contestedLapse].map((r) => commitmentFitsState(r)),
+      [withOutcome, contestedCharge, noShow, contestedLapse].map((r) => commitmentFitsState(r)),
     ).toEqual([false, false, false, false])
   })
 
   it('refuses an outcome whose amounts do not fit its ending', () => {
     const ended = (state: CommitmentState, kind: OutcomeKind, charged: bigint, released: bigint) =>
-      anyRecord(state, isContested(state) ? contest : null, { kind, charged, released })
+      anyRecord(state, null, { kind, charged, released })
     // The amounts each ending can hold.
     for (const record of [
       ended('expired', 'expired', 0n, 0n),

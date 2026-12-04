@@ -5,16 +5,18 @@ import {
   COMMITMENT_STATES,
   CONSENT_OUTCOMES,
   CONSENT_STATES,
-  CONTESTED_STATES,
+  CONTEST_STATES,
   type CommitmentState,
+  canHoldContest,
   canMove,
   ENDINGS,
   type Ending,
-  isContested,
+  isConsentOutcome,
   isEnding,
   isOffChain,
   OFF_CHAIN_STATES,
   OUTCOME_ENDINGS,
+  RELEASES_AFTER_CONTEST,
   TRANSITIONS,
   takesConsent,
 } from './commitment.js'
@@ -57,11 +59,13 @@ describe('commitment states', () => {
     expect(canMove('reserved', 'released')).toBe(true)
     expect(canMove('accepted', 'released')).toBe(true)
     expect(canMove('accepted', 'charge_pending')).toBe(true)
+    expect(canMove('accepted', 'paused')).toBe(true)
     expect(canMove('charge_pending', 'charged')).toBe(true)
     expect(canMove('charge_pending', 'paused')).toBe(true)
     expect(canMove('charge_pending', 'released')).toBe(true)
     expect(canMove('paused', 'resolved')).toBe(true)
     expect(canMove('paused', 'released')).toBe(true)
+    expect(canMove('paused', 'accepted')).toBe(true)
   })
 
   it('refuses shortcuts the diagram leaves out', () => {
@@ -70,6 +74,8 @@ describe('commitment states', () => {
     expect(canMove('reserved', 'charge_pending')).toBe(false)
     expect(canMove('accepted', 'charged')).toBe(false)
     expect(canMove('paused', 'charged')).toBe(false)
+    expect(canMove('paused', 'charge_pending')).toBe(false)
+    expect(canMove('charge_pending', 'accepted')).toBe(false)
     expect(canMove('released', 'reserved')).toBe(false)
   })
 
@@ -85,18 +91,33 @@ describe('commitment states', () => {
     expect([...endings].sort()).toEqual([...ENDINGS].sort())
   })
 
-  it('carries a contest in exactly the states a commitment reaches only through one', () => {
-    // A contest moves a pending charge to paused, and every state after paused keeps it.
-    expect(TRANSITIONS.charge_pending).toContain('paused')
-    const throughContest = reachable('paused')
-    const withoutContest = reachable('draft', 'paused')
-    const onlyThrough = [...throughContest].filter((s) => !withoutContest.has(s))
-    expect(onlyThrough.sort()).toEqual([...CONTESTED_STATES].sort())
+  it('holds a contest only in the states a contest can reach', () => {
+    // A contest pauses a reported charge, from accepted or from a pending charge.
+    expect(COMMITMENT_STATES.filter((s) => TRANSITIONS[s].includes('paused')).sort()).toEqual([
+      'accepted',
+      'charge_pending',
+    ])
+    // It stays on record from then on, and the lock pauses the next report on the commitment at
+    // once, so a commitment with a contest never reaches a pending charge again.
+    expect([...reachable('paused', 'charge_pending')].sort()).toEqual([...CONTEST_STATES].sort())
     for (const state of COMMITMENT_STATES) {
-      expect(isContested(state), state).toBe(onlyThrough.includes(state))
+      expect(canHoldContest(state), state).toBe(CONTEST_STATES.includes(state as never))
     }
-    // A release comes either way, after a contest only through the supplier's consent.
-    expect([...throughContest].filter((s) => withoutContest.has(s))).toEqual(['released'])
+    // The lock moves a paused commitment back to accepted only when the supplier withdraws a
+    // contested report, so an accepted commitment can hold a contest.
+    expect(canMove('paused', 'accepted')).toBe(true)
+    expect(canHoldContest('accepted')).toBe(true)
+  })
+
+  it('ends a commitment with a contest in a release only by consent or the release date', () => {
+    for (const kind of RELEASES_AFTER_CONTEST) expect(OUTCOME_ENDINGS[kind], kind).toBe('released')
+    for (const kind of CONSENT_OUTCOMES) expect(RELEASES_AFTER_CONTEST, kind).toContain(kind)
+    // A paused commitment releases only by consent, and the release date passes only for an
+    // accepted reserve with nothing reported, which is how it is once a contested report is
+    // withdrawn.
+    expect(RELEASES_AFTER_CONTEST.filter((k) => !isConsentOutcome(k))).toEqual([
+      'reached_release_date',
+    ])
   })
 
   it("moves each state the lock takes the supplier's consent in to a release", () => {
@@ -139,11 +160,6 @@ describe('the lifecycle page', () => {
   // A counter-offer moves a draft to itself, which the page marks as coming, since no SDK call
   // opens a thread order yet.
   const COMING = ['draft draft']
-  // Moves the lock takes that TRANSITIONS doesn't list yet. The lock pauses a report Avow
-  // referred, left unanswered or saw contested straight from accepted, and takes a paused
-  // commitment back to accepted when the supplier withdraws a report contested before Avow acted.
-  const LOCK_ONLY = ['accepted paused', 'paused accepted']
-
   it('has diagrams to read', () => {
     expect(diagrams.length).toBeGreaterThan(0)
   })
@@ -161,10 +177,7 @@ describe('the lifecycle page', () => {
     const listed = Object.entries(TRANSITIONS).flatMap(([from, targets]) =>
       targets.map((to) => `${from} ${to}`),
     )
-    expect(edges.sort()).toEqual(
-      [...listed.filter((e) => !COMING.includes(e)), ...LOCK_ONLY].sort(),
-    )
-    for (const e of LOCK_ONLY) expect(listed).not.toContain(e)
+    expect(edges.sort()).toEqual(listed.filter((e) => !COMING.includes(e)).sort())
     expect(lines.some((line) => /^note (left|right) of draft: .*\bcoming\b/i.test(line))).toBe(true)
     for (const line of arrows) expect(line).toMatch(/: \S/)
   })

@@ -15,24 +15,25 @@ const TOOLS = MCP_TOOLS.map((t) => t.name) as readonly string[]
 /** Words in backticks that look like an MCP tool's name. */
 const toolLikeNames = (text: string) => new Set([...text.matchAll(/`([a-z_]+)`/g)].map((m) => m[1]))
 
+/** Words in backticks that look like a tool's name and are the names of a tool's arguments. */
+const ARGUMENTS = new Set(['payee', 'wait_seconds'])
+
 /** Each command line the text runs through npx, as the words after `npx`. */
 const npxLines = (text: string) =>
   [...text.matchAll(/`npx ([^`]+)`/g)].map((m) => (m[1] as string).split(/\s+/))
 
-// TODO: once a person can approve a setup on the console's setup page, switch this sentence on the
-// agent page to name `set_up_avow` and `avow-sandbox set-up`, and this constant with it. It's the one place the page says how
-// an agent starts setup, so the switch lands here and nowhere else in the page.
+// The one place the agent page says how an agent starts setup, so a change to it lands here and
+// nowhere else in the page.
 const START_SETUP =
-  "Start setup by calling the `connect` tool, or by running `npx avow-sandbox connect --name \"<your name>\"` in the agent's folder when Avow's tools haven't reached you yet."
+  'Start setup with the `set_up_avow` tool when your person has no Avow business yet, or with the `connect` tool and the business ID they gave you when they have one.'
 
 describe('the agent skill', () => {
   it('names every tool the MCP server has, and none it lacks', () => {
     const named = toolLikeNames(SKILL)
     for (const tool of TOOLS) expect(named, `the skill should mention ${tool}`).toContain(tool)
-    // Words in backticks that look like tools have to be tools, or one of the few other names.
-    const others = new Set(['payee'])
+    // Words in backticks that look like tools have to be tools, or one of the few arguments.
     for (const name of named) {
-      if (name && !others.has(name)) expect(TOOLS).toContain(name)
+      if (name && !ARGUMENTS.has(name)) expect(TOOLS).toContain(name)
     }
   })
 
@@ -96,6 +97,7 @@ describe('the page for coding agents', () => {
 
   it('names only tools the MCP server has', () => {
     for (const name of toolLikeNames(AGENT_PAGE)) {
+      if (name && ARGUMENTS.has(name)) continue
       expect(TOOLS, `the page names ${name}, which the MCP server lacks`).toContain(name)
     }
   })

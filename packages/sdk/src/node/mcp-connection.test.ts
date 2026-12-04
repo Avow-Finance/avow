@@ -142,6 +142,26 @@ describe('the MCP connection', () => {
       })
   })
 
+  it('waits in one status call and answers the moment the approval lands', async () => {
+    const fake = fakeConnect()
+    const connection = mcpConnection({ store: memoryStore(), connect: fake.connect })
+    await connection.start({ businessId: BUSINESS, label: 'Research agent', sell: false })
+    // Nobody approves within the wait, so it answers that the request still waits.
+    expect(await connection.status(30)).toMatchObject({ at: 'waiting' })
+    const started = Date.now()
+    const answered = connection.status(10_000)
+    setTimeout(fake.approve, 20)
+    expect(await answered).toMatchObject({ at: 'connected', businessId: BUSINESS })
+    expect(Date.now() - started).toBeLessThan(5000)
+  })
+
+  it('answers a status wait at once when there is nothing to wait for', async () => {
+    const connection = mcpConnection({ store: memoryStore(), connect: fakeConnect().connect })
+    const started = Date.now()
+    expect(await connection.status(10_000)).toEqual({ at: 'none' })
+    expect(Date.now() - started).toBeLessThan(1000)
+  })
+
   it('asks with two calls at once only once, so the agent never makes two keys', async () => {
     const fake = fakeConnect()
     const connection = mcpConnection({ store: memoryStore(), connect: fake.connect })

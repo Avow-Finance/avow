@@ -84,3 +84,25 @@ describe('what authority says about asking before a booking', () => {
     expect(answer.structured.askBefore).toMatchObject({ kind: 'always', words: 'Every booking' })
   })
 })
+
+describe('a status call that waited, once the agent is connected', () => {
+  it('says to carry on and adds what the agent can commit now, so the model needs no other call', async () => {
+    const agent = await agentWith()
+    const waited = await agent.call('status', { wait_seconds: 5 })
+    expect(waited.isError).toBe(false)
+    expect(waited.structured).toMatchObject({ at: 'connected', businessId: 'sandbox-buyer' })
+    expect(waited.text).toContain('carry on with the task they gave you now')
+    expect(waited.text).toContain('more right now')
+    expect(waited.structured.authority).toMatchObject({ askBefore: { kind: 'never' } })
+    // A plain status call stays as it was, with no reads of the lock behind it.
+    const plain = await agent.call('status', {})
+    expect(plain.structured.authority).toBeUndefined()
+    expect(plain.text).toContain('carry on with the task they gave you now')
+  })
+
+  it('refuses a wait longer than a client gives one call', async () => {
+    const answer = await (await agentWith()).call('status', { wait_seconds: 600 })
+    expect(answer.isError).toBe(true)
+    expect(answer.text).toContain('wait_seconds')
+  })
+})

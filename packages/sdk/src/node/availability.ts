@@ -25,19 +25,16 @@ const NO_THREAD_ORDER = {
   why: 'No SDK call opens a thread order yet, so an agent has no thread to move in',
 } as const
 
-/** Why a setup can't finish yet, said once for the tools and the command. */
-const NO_SETUP_PAGE = {
-  status: 'coming',
-  why: "A person can't approve a setup until the console's setup page ships, so one can be started, read and cancelled but not finished",
-} as const
+const WAITING = '`wait_seconds`, which waits up to 50 seconds for the person to approve'
+const CHAINING = '`--then`, which carries on into `try`, `loop`, `order` or `listen` once approved'
 
 /** Every tool the MCP server lists. A tool missing here is a compile error. */
 export const TOOL_AVAILABILITY = {
   connect: TESTNET,
-  status: TESTNET,
-  set_up_avow: NO_SETUP_PAGE,
-  setup_status: NO_SETUP_PAGE,
-  cancel_setup: NO_SETUP_PAGE,
+  status: { status: 'testnet', nextRelease: WAITING },
+  set_up_avow: TESTNET,
+  setup_status: { status: 'testnet', nextRelease: WAITING },
+  cancel_setup: TESTNET,
   authority: TESTNET,
   check: TESTNET,
   book: TESTNET,
@@ -73,8 +70,8 @@ export const TOOL_AVAILABILITY = {
 export const COMMAND_AVAILABILITY = {
   start: TESTNET,
   job: TESTNET,
-  connect: TESTNET,
-  'set-up': NO_SETUP_PAGE,
+  connect: { status: 'testnet', nextRelease: CHAINING },
+  'set-up': { status: 'testnet', nextRelease: CHAINING },
   offer: TESTNET,
   order: TESTNET,
   listen: TESTNET,

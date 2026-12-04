@@ -57,15 +57,20 @@ export const TRANSITIONS: { readonly [S in CommitmentState]: readonly Commitment
   awaiting_approval: ['reserved', 'expired'],
   // The supplier's key records acceptance, or nobody accepts in time, or the agent is revoked.
   reserved: ['accepted', 'released'],
-  // Kept, cancelled in time, supplier failed or past the release date, or a late cancellation or
-  // no-show reported by the charge deadline.
-  accepted: ['released', 'charge_pending'],
-  // The contest window closes, the business contests within it, or the supplier consents to give
-  // the reserve back.
+  // Released when the agent cancels in time, the supplier consents, or the release date passes
+  // with nothing reported. Charge pending when Avow confirms a late cancellation or no-show
+  // reported by the charge deadline. Paused when Avow refers the report, when the report goes
+  // unanswered past its deadline and anyone sends the trigger, when the business contests a report
+  // Avow hasn't confirmed or referred, or at once when a new report follows a contested one the
+  // supplier withdrew.
+  accepted: ['released', 'charge_pending', 'paused'],
+  // The contest window closes, the business contests within it or Avow pauses it, or the supplier
+  // consents to give the reserve back.
   charge_pending: ['charged', 'paused', 'released'],
-  // A ruling 24 hours after it's posted, the day-90 default, or the supplier's consent before a
-  // ruling is posted.
-  paused: ['resolved', 'released'],
+  // Resolved by a ruling 24 hours after it's posted or by the day-90 default. Released by the
+  // supplier's consent before a ruling is posted. Accepted again when the supplier withdraws a
+  // report the business contested before Avow confirmed or referred it, with the contest kept.
+  paused: ['resolved', 'released', 'accepted'],
   expired: [],
   released: [],
   charged: [],
@@ -94,15 +99,23 @@ export function takesConsent(state: CommitmentState | RailState): state is Conse
 }
 
 /**
- * The states a commitment reaches only through the business contesting a pending charge. A record
- * in one of them carries that contest. A release by the supplier's consent carries it when the
- * consent came after the contest, and a record in any other state has none.
+ * The states a record can hold the business's contest in. A contest pauses a reported charge, and
+ * it stays on record when the supplier withdraws a report contested before Avow acted, which takes
+ * the commitment back to accepted. The lock pauses the next report on it at once, so a commitment
+ * with a contest never reaches a pending charge again. It ends in a ruling, the day-90 default or
+ * one of `RELEASES_AFTER_CONTEST`. No state needs a contest, since Avow pauses, refers and lets a
+ * report go unanswered without one.
  */
-export const CONTESTED_STATES = ['paused', 'resolved'] as const satisfies readonly CommitmentState[]
-export type ContestedState = (typeof CONTESTED_STATES)[number]
+export const CONTEST_STATES = [
+  'accepted',
+  'paused',
+  'released',
+  'resolved',
+] as const satisfies readonly CommitmentState[]
+export type ContestState = (typeof CONTEST_STATES)[number]
 
-export function isContested(state: CommitmentState): state is ContestedState {
-  return (CONTESTED_STATES as readonly string[]).includes(state)
+export function canHoldContest(state: CommitmentState): state is ContestState {
+  return (CONTEST_STATES as readonly string[]).includes(state)
 }
 
 /**
@@ -135,6 +148,22 @@ export type ConsentOutcome = (typeof CONSENT_OUTCOMES)[number]
 
 export function isConsentOutcome(kind: OutcomeKind): kind is ConsentOutcome {
   return (CONSENT_OUTCOMES as readonly string[]).includes(kind)
+}
+
+/**
+ * The releases a commitment with a contest on record can end in. The supplier's consent comes
+ * from paused or from accepted, and the release date passes with nothing reported once the
+ * supplier withdrew the contested report. The lock takes no report before free cancellation ends,
+ * so a cancellation in time never follows a contest, and a reserve nobody accepted never had one.
+ */
+export const RELEASES_AFTER_CONTEST = [
+  ...CONSENT_OUTCOMES,
+  'reached_release_date',
+] as const satisfies readonly OutcomeKindIn<'released'>[]
+export type ReleaseAfterContest = (typeof RELEASES_AFTER_CONTEST)[number]
+
+export function isReleaseAfterContest(kind: OutcomeKind): kind is ReleaseAfterContest {
+  return (RELEASES_AFTER_CONTEST as readonly string[]).includes(kind)
 }
 
 /** The kinds of outcome that end a commitment in `E`. */
@@ -214,24 +243,24 @@ export type CommitmentIn<S extends CommitmentState> = CommitmentFields & {
 } & ContestAndOutcome<S>
 
 /**
- * The contest and outcome a record in `S` holds. The business's contest is in every state reached
- * through one and null in every other, except that a release by the supplier's consent may carry
- * it, since the lock takes that consent after a contest. The outcome is how the commitment ended,
- * of a kind that belongs to its ending, and null before one.
+ * The contest and outcome a record in `S` holds. The business's contest, once made, is in a record
+ * in any of `CONTEST_STATES` and null in every other, and a release holds one only when it's one of
+ * `RELEASES_AFTER_CONTEST`. The outcome is how the commitment ended, of a kind that belongs to its
+ * ending, and null before one.
  */
 type ContestAndOutcome<S extends CommitmentState> = S extends 'released'
   ?
       | { contest: null; outcome: Outcome<OutcomeKindIn<S>> }
-      | { contest: ContestRecord; outcome: Outcome<ConsentOutcome> }
+      | { contest: ContestRecord; outcome: Outcome<ReleaseAfterContest> }
   : {
-      contest: S extends ContestedState ? ContestRecord : null
+      contest: S extends ContestState ? ContestRecord | null : null
       outcome: S extends Ending ? Outcome<OutcomeKindIn<S>> : null
     }
 
 /**
  * One promise between a buyer and a supplier, as the API stores it and the SDK reads it. Its state
- * decides what else it holds, so a draft with an outcome or a paused commitment without a contest
- * can't be written as one.
+ * decides what else it holds, so a draft with an outcome or a pending charge with a contest can't
+ * be written as one.
  */
 export type Commitment = { [S in CommitmentState]: CommitmentIn<S> }[CommitmentState]
 
@@ -248,17 +277,16 @@ export type UncheckedCommitment = CommitmentFields & {
 /**
  * Whether a record holds the contest and outcome its state calls for. An outcome belongs to the
  * endings and to no other state, with a kind that belongs to the record's own ending and amounts
- * that fit it. A contest belongs to the contested states, and to a release by the supplier's
- * consent that came after one, and to no other.
+ * that fit it. A contest belongs only to the states that can hold one, and to a release only when
+ * it's one that can follow a contest.
  */
 export function commitmentFitsState(record: UncheckedCommitment): record is Commitment {
   const { state, contest, outcome } = record
-  if (!isEnding(state)) return outcome === null && (contest !== null) === isContested(state)
+  if (contest !== null && !canHoldContest(state)) return false
+  if (!isEnding(state)) return outcome === null
   if (outcome === null || OUTCOME_ENDINGS[outcome.kind] !== state) return false
-  const contestFits = isContested(state)
-    ? contest !== null
-    : contest === null || isConsentOutcome(outcome.kind)
-  return contestFits && amountsFit(state, outcome, enforceableTerms(record.terms).reserve)
+  if (contest !== null && state === 'released' && !isReleaseAfterContest(outcome.kind)) return false
+  return amountsFit(state, outcome, enforceableTerms(record.terms).reserve)
 }
 
 /**
