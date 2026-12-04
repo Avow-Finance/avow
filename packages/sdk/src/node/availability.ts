@@ -19,11 +19,14 @@ export type McpToolName = (typeof MCP_TOOLS)[number]['name']
 
 const TESTNET = { status: 'testnet' } as const
 
-/** Why an agent's own moves in a thread order aren't live, said once for the tools and commands. */
-const NO_THREAD_ORDER = {
-  status: 'coming',
-  why: 'No SDK call opens a thread order yet, so an agent has no thread to move in',
-} as const
+/**
+ * A buyer's agent opening a thread order, and either side's moves in one, which the next release
+ * brings together, since a move needs a thread an SDK buyer opened. Avow's mailbox on testnet
+ * already carries thread orders and their moves.
+ */
+const NEXT_RELEASE = { status: 'next-release' } as const
+
+const WITHDRAW_THREAD = 'withdrawing a thread order the business opened'
 
 const WAITING = '`wait_seconds`, which waits up to 50 seconds for the person to approve'
 const CHAINING = '`--then`, which carries on into `try`, `loop`, `order` or `listen` once approved'
@@ -60,10 +63,11 @@ export const TOOL_AVAILABILITY = {
   orders: TESTNET,
   sell: TESTNET,
   decline: TESTNET,
-  withdraw_order: TESTNET,
+  withdraw_order: { status: 'testnet', nextRelease: WITHDRAW_THREAD },
   thread: TESTNET,
-  counter_offer: NO_THREAD_ORDER,
-  accept_proposal: NO_THREAD_ORDER,
+  negotiate: NEXT_RELEASE,
+  counter_offer: NEXT_RELEASE,
+  accept_proposal: NEXT_RELEASE,
 } as const satisfies Record<McpToolName, Availability>
 
 /** Every command `avow-sandbox help --all` describes, by its first word. */
@@ -77,10 +81,11 @@ export const COMMAND_AVAILABILITY = {
   listen: TESTNET,
   sell: TESTNET,
   decline: TESTNET,
-  withdraw: TESTNET,
+  withdraw: { status: 'testnet', nextRelease: WITHDRAW_THREAD },
   thread: TESTNET,
-  counter: NO_THREAD_ORDER,
-  accept: NO_THREAD_ORDER,
+  negotiate: NEXT_RELEASE,
+  counter: NEXT_RELEASE,
+  accept: NEXT_RELEASE,
   'ask-to-sell': TESTNET,
   'ask-to-approve-sale': TESTNET,
   verify: TESTNET,

@@ -72,8 +72,8 @@ export function openTermsSentence(v: ServiceOfferVersion): string | null {
 }
 
 /**
- * What stands between an offer that opens terms and a bargained booking from an agent running the
- * SDK. It's said wherever such an offer is, so nobody reads an open term as a price an order gets.
+ * How a buyer's agent reaches an open term, said wherever an offer that opens one is, so nobody
+ * reads an open term as a price an order gets.
  */
-export const NO_THREAD_YET =
-  "A term opens only where the seller's newest mandate also lets its agent move it. No SDK call opens a thread order yet, so an order an SDK buyer sends books at the listed terms."
+export const HOW_TO_BARGAIN =
+  "A term opens only where the seller's newest mandate also lets its agent move it. An order books at the listed terms, and a buyer's agent bargains only by opening a thread order with negotiate."

@@ -176,8 +176,8 @@ describe('an offer in words', () => {
     expect(words).toContain(
       'It opens the price, the quantity and the lead time to bargaining. A bargained price is never above the listed $50, a bargained quantity stays from 1 to 10 units and a bargained lead time stays from 12 hours to 3 days.',
     )
-    expect(words).toContain('No SDK call opens a thread order yet')
-    expect(words).toContain('an order an SDK buyer sends books at the listed terms')
+    expect(words).toContain('An order books at the listed terms')
+    expect(words).toContain('opening a thread order with negotiate')
     expect(words).not.toMatch(/bond|coverage|premium|guarantee|escrow|\bclaim|—/i)
     expect(
       offerSentences({ ...offer, negotiation: { open: ['unitPrice'], leadTime: null } }).join(' '),
