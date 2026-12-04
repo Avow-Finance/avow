@@ -51,6 +51,7 @@ import {
   declineCommand,
   offerCommand,
   orderServiceCommand,
+  ordersService,
   threadCommand,
   withdrawCommand,
 } from './services.js'
@@ -114,13 +115,12 @@ async function main(args: readonly string[]): Promise<void> {
       process.exit(1)
     }
     await (args[0] === 'connect' ? connectCommand : setUpCommand)(read.own)
-    const picksUp = args[0] === 'connect' || (read.own[0] !== 'status' && read.own[0] !== 'cancel')
-    if (picksUp) console.log(carryOnLine(read.next))
+    if (read.picksUp) console.log(carryOnLine(read.next))
     return read.next ? main(read.next) : undefined
   }
   // Its agent ordering from another business, or listening for orders to its own.
   if (args[0] === 'offer') return offerCommand(args.slice(1))
-  if (args[0] === 'order' && args.includes('--offer')) return orderServiceCommand(args.slice(1))
+  if (args[0] === 'order' && ordersService(args)) return orderServiceCommand(args.slice(1))
   if (args[0] === 'order') return orderCommand(args.slice(1))
   if (args[0] === 'listen') return listenCommand()
   if (args[0] === 'decline') return declineCommand(args.slice(1))

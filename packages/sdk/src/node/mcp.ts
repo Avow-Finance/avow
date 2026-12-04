@@ -434,7 +434,7 @@ export const MCP_TOOLS = [
       openWorldHint: true,
     },
     description:
-      "Where this agent stands with its business. It is not connected yet, waiting for approval with its pairing code and link, connected under a mandate with the date it ends and what it can commit now, or failed with the reason. Give wait_seconds to wait for your person's approval and hear the moment this agent holds its authority, then carry on with your task.",
+      "Where this agent stands with its business. It is not connected yet, waiting for approval with its pairing code and link, connected under a mandate with the date it ends, or failed with the reason. Give wait_seconds to wait for your person's approval and hear the moment this agent holds its authority, with what it can commit now, then carry on with your task.",
     inputSchema: WAIT_INPUT,
   },
   {

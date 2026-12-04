@@ -10,7 +10,7 @@ vi.mock('../moderato.js', async (original) => ({
   moderatoClient: () => ({ readContract: async () => LOCK, getCode: async () => '0x6080' }),
 }))
 
-const { setupAnswer, setupTools, SETUP_TOOL_DEFS } = await import('./mcp-setup.js')
+const { mcpSetup, setupAnswer, setupTools, SETUP_TOOL_DEFS } = await import('./mcp-setup.js')
 
 const NOW = Math.floor(Date.now() / 1000)
 const json = (body: unknown, status = 200) =>
@@ -165,6 +165,31 @@ describe('the setup tools', () => {
     expect(avow.asks).toHaveLength(1)
     // Reading it resumes it with the same key, so the approval reaches this agent.
     expect(fresh.setup.running()).toBe(true)
+  })
+
+  it('picks up a setup another server in the folder started, with its key and no new ask', async () => {
+    const store = memoryStore()
+    const avow = waitingAvow()
+    const first = mcpSetup({ store, fetch: avow.fetch, pollEvery: 20 })
+    await first.start(readSetupInput(input))
+    const keyBefore = (JSON.parse((await store.read('setup')) ?? '{}') as { agentKey: string })
+      .agentKey
+    const second = mcpSetup({ store, fetch: avow.fetch, pollEvery: 20 })
+    const read = await second.status()
+    expect(read).toMatchObject({ at: 'waiting', businessName: 'Acme Robotics' })
+    expect(second.running()).toBe(true)
+    expect(avow.asks).toHaveLength(1)
+    const keyAfter = (JSON.parse((await store.read('setup')) ?? '{}') as { agentKey: string })
+      .agentKey
+    expect(keyAfter).toBe(keyBefore)
+    expect(JSON.stringify(read).toLowerCase()).not.toContain(keyBefore.slice(2).toLowerCase())
+    // The first server cancels while the second waits, and the wait ends with the cancellation.
+    const at = Date.now()
+    const waited = second.status(10_000)
+    await first.cancel()
+    expect(await waited).toMatchObject({ at: 'ended' })
+    expect(Date.now() - at).toBeLessThan(2000)
+    expect(avow.asks).toHaveLength(1)
   })
 
   it('waits for the approval in one status call, answering when the time runs out', async () => {

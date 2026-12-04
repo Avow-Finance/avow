@@ -254,6 +254,7 @@ export function mcpSetup(o: { store: SandboxStore; fetch?: typeof fetch; pollEve
      * that long at most for the setup to end, and answers the moment the agent is connected.
      */
     async status(waitMs = 0): Promise<SetupState> {
+      const until = Date.now() + waitMs
       let now = await read()
       if ((now.at === 'waiting' || now.at === 'executing') && !live()) {
         latest = null
@@ -263,7 +264,7 @@ export function mcpSetup(o: { store: SandboxStore; fetch?: typeof fetch; pollEve
         if (resumed?.at === 'connected') now = resumed
       }
       if (waitMs <= 0 || !finished || (now.at !== 'waiting' && now.at !== 'executing')) return now
-      await waitFor(finished, waitMs)
+      await waitFor(finished, until)
       return read()
     },
     /** Cancels the folder's setup while it waits. */

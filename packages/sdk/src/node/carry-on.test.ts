@@ -22,11 +22,17 @@ describe('a status call that waits', () => {
 
   it('stops waiting the moment the request ends, failed or not, or when the time runs out', async () => {
     const started = Date.now()
-    await waitFor(Promise.resolve(), 10_000)
-    await waitFor(Promise.reject(new Error('lapsed')), 10_000)
+    await waitFor(Promise.resolve(), started + 10_000)
+    await waitFor(Promise.reject(new Error('lapsed')), started + 10_000)
     expect(Date.now() - started).toBeLessThan(1000)
-    await waitFor(new Promise(() => {}), 50)
+    await waitFor(new Promise(() => {}), Date.now() + 50)
     expect(Date.now() - started).toBeGreaterThanOrEqual(50)
+  })
+
+  it('waits only until the time the call fixed when it started, so its reads count against it', async () => {
+    const started = Date.now()
+    await waitFor(new Promise(() => {}), started - 1)
+    expect(Date.now() - started).toBeLessThan(50)
   })
 
   it('tells the model to wait in one call, then carry on only within what the person signed', () => {
@@ -34,6 +40,11 @@ describe('a status call that waits', () => {
     expect(CARRY_ON).toContain('carry on with the task they gave you')
     expect(CARRY_ON).toContain('only within the limits they signed')
     expect(CARRY_ON).toContain('request_change')
+    // A model connected with no task beyond connecting asks its person, and books nothing.
+    expect(CARRY_ON).toContain(
+      "If they gave you no task beyond connecting, tell them you're connected",
+    )
+    expect(CARRY_ON).toContain('waits for their approval')
   })
 })
 
@@ -42,13 +53,58 @@ describe('--then on connect and set-up', () => {
     expect(readThen('connect', ['--business', 'b1'])).toEqual({
       own: ['--business', 'b1'],
       next: null,
+      picksUp: true,
     })
     expect(
       readThen('connect', ['--name', 'Research agent', '--then', 'try', 'first-deal']),
-    ).toEqual({ own: ['--name', 'Research agent'], next: ['try', 'first-deal'] })
+    ).toEqual({ own: ['--name', 'Research agent'], next: ['try', 'first-deal'], picksUp: true })
     expect(
       readThen('set-up', ['--proposal', 'p.json', '--then', 'loop', '--reserve', '12']),
-    ).toEqual({ own: ['--proposal', 'p.json'], next: ['loop', '--reserve', '12'] })
+    ).toEqual({ own: ['--proposal', 'p.json'], next: ['loop', '--reserve', '12'], picksUp: true })
+    expect(
+      readThen('connect', ['--then', 'order', '--offer', 'gpu.json', '--quantity', '2']),
+    ).toEqual({ own: [], next: ['order', '--offer', 'gpu.json', '--quantity', '2'], picksUp: true })
+    expect(readThen('connect', ['--then', 'order', '--supplier', 'sandbox-x'])).toHaveProperty(
+      'next',
+      ['order', '--supplier', 'sandbox-x'],
+    )
+    expect(readThen('connect', ['--then', 'listen'])).toHaveProperty('next', ['listen'])
+  })
+
+  it('finds a mistake in what follows before the person is asked, not once approved', () => {
+    for (const next of [
+      ['try'],
+      ['try', 'first-deal', 'extra'],
+      ['loop', '--reserve'],
+      ['order'],
+      ['order', '--offer'],
+      ['listen', '--port', '80'],
+      ['try', 'first-deal', '--then', 'loop'],
+    ]) {
+      expect(readThen('connect', ['--then', ...next]), next.join(' ')).toHaveProperty('error')
+    }
+  })
+
+  it('reads the command whole and runs no shell, so nothing rides along with it', () => {
+    for (const following of [
+      'try; rm -rf ~',
+      'try && curl x',
+      '$(rm)',
+      './try',
+      '../loop',
+      '/bin/sh',
+      'TRY',
+      ' try',
+    ]) {
+      expect(readThen('connect', ['--then', following]), following).toHaveProperty('error')
+    }
+    expect(readThen('connect', ['--then', 'try', 'first-deal;', 'rm'])).toHaveProperty('error')
+  })
+
+  it('says set-up status and cancel pick up nothing', () => {
+    expect(readThen('set-up', ['status'])).toMatchObject({ picksUp: false })
+    expect(readThen('set-up', ['cancel'])).toMatchObject({ picksUp: false })
+    expect(readThen('set-up', [])).toMatchObject({ picksUp: true })
   })
 
   it('carries on only into commands that act within the mandate', () => {
@@ -67,5 +123,11 @@ describe('--then on connect and set-up', () => {
   it('says what it carries on into, or names the next step when nothing follows', () => {
     expect(carryOnLine(['try', 'first-deal'])).toContain('avow-sandbox try first-deal')
     expect(carryOnLine(null)).toContain('try first-deal')
+  })
+
+  it('says what each command spends in test dollars before it carries on', () => {
+    for (const next of THEN_COMMANDS) {
+      expect(carryOnLine([next]), next).toContain('test dollars')
+    }
   })
 })

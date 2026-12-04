@@ -145,6 +145,7 @@ export function mcpConnection(o: {
      * to end, and answers the moment the agent holds its authority.
      */
     async status(waitMs = 0): Promise<Connection> {
+      const until = Date.now() + waitMs
       let now = await state()
       if (now.at === 'saved') {
         const saved = await savedRequest(o.store)
@@ -156,7 +157,7 @@ export function mcpConnection(o: {
         }).catch(() => state())
       }
       if (waitMs <= 0 || !run || (now.at !== 'waiting' && now.at !== 'enrolling')) return now
-      await waitFor(run.finished, waitMs)
+      await waitFor(run.finished, until)
       return state()
     },
     /**
