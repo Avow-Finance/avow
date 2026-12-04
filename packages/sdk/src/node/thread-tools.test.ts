@@ -1,17 +1,14 @@
 import type { ThreadOrder } from '@avow-finance/spec'
 import { describe, expect, it } from 'vitest'
-import { AvowApiError } from '../http.js'
 import type { SandboxServices } from '../sandbox/services.js'
 import type { ThreadBuyOutcome } from '../sandbox/thread-buying.js'
 import { ThreadMoveRefusal } from '../sandbox/thread-moves.js'
+import { readCounterFlags, readNegotiateFlags } from './thread-commands.js'
 import {
   readCounterArgs,
-  readCounterFlags,
-  readNegotiateFlags,
   readProposalArgs,
   threadMoveTools,
   threadOutcomeSentence,
-  withdrawThread,
 } from './thread-tools.js'
 
 describe("a counter-offer's inputs", () => {
@@ -187,52 +184,36 @@ describe('the negotiate tool', () => {
     const tools = threadMoveTools(services)
     const answer = await tools.accept({ order: ORDER })
     expect(answer.text).toContain('funds the thread under your mandate once it')
-    expect(resumed).toEqual([{ resume: ORDER }])
+    expect(resumed).toEqual([{ resume: ORDER, signal: expect.any(AbortSignal) }])
     expect(tools.seeing(ORDER)).toBe(true)
   })
 })
 
-describe('withdrawing a thread order', () => {
-  it("declines a thread the business opened as the buyer, and leaves a service order's id alone", async () => {
-    const declined: string[] = []
-    const base = {
-      businessId: 'b1',
-      threads: async () => [],
-      declineThread: async (id: string) => {
-        declined.push(id)
-        return thread([{ side: 'buyer', kind: 'decline' }])
-      },
-    }
-    const opened = {
-      ...base,
-      readThread: async () => ({
-        order: thread([{ side: 'buyer', kind: 'propose' }]),
-        problem: null,
-      }),
-    } as unknown as SandboxServices
-    expect(await withdrawThread(opened, ORDER)).not.toBeNull()
-    expect(declined).toEqual([ORDER])
-    const unknown = {
-      ...base,
-      readThread: async () => {
-        throw new AvowApiError('No such thread', {
-          status: 404,
-          reason: 'order.unknown',
-          requestId: `0x${'01'.repeat(32)}`,
-          definite: true,
-        })
-      },
-    } as unknown as SandboxServices
-    expect(await withdrawThread(unknown, ORDER)).toBeNull()
-    // A thread to the business as seller is no order of its own to withdraw.
-    const selling = {
-      ...base,
-      readThread: async () => ({
-        order: thread([{ side: 'buyer', kind: 'propose' }], 'other'),
-        problem: null,
-      }),
-    } as unknown as SandboxServices
-    expect(await withdrawThread(selling, ORDER)).toBeNull()
-    expect(declined).toEqual([ORDER])
+describe("stopping the server's run on a thread", () => {
+  it('stops seeing the thread through and waits for the run to settle', async () => {
+    let signal: AbortSignal | undefined
+    const services = async () =>
+      ({
+        businessId: 'b1',
+        acceptProposal: async () =>
+          thread([
+            { side: 'buyer', kind: 'propose' },
+            { side: 'supplier', kind: 'counter' },
+            { side: 'buyer', kind: 'accept' },
+          ]),
+        threads: async () => [{ orderId: ORDER }],
+        negotiate: (o: { signal: AbortSignal }) => {
+          signal = o.signal
+          return new Promise((_done, fail) => {
+            o.signal.addEventListener('abort', () => fail(o.signal.reason))
+          })
+        },
+      }) as unknown as SandboxServices
+    const tools = threadMoveTools(services)
+    await tools.accept({ order: ORDER })
+    expect(tools.seeing(ORDER)).toBe(true)
+    await tools.stop(ORDER)
+    expect(signal?.aborted).toBe(true)
+    expect(tools.seeing(ORDER)).toBe(false)
   })
 })

@@ -249,6 +249,27 @@ describe('a thread order between two agents', () => {
     expect(await two.buying.threads()).toEqual([])
   })
 
+  it('withdraws only a thread order its own business opened', async () => {
+    const two = await twoAgents()
+    const { version } = await two.selling.publish(draft)
+    // An id Avow holds no thread order for is left for the caller to withdraw as a service order.
+    expect(await two.buying.withdrawThread('f'.repeat(32))).toBeNull()
+    const opened = await two.buying.openThread({
+      offer: version as ServiceOfferVersion,
+      quantity: 1,
+    })
+    // To the seller, the thread is no order of its own business to withdraw.
+    expect(await two.selling.withdrawThread(opened.orderId)).toBeNull()
+    expect(two.order()?.thread.moves).toHaveLength(1)
+    const withdrawn = await two.buying.withdrawThread(opened.orderId)
+    expect(withdrawn?.thread.moves.at(-1)?.move).toMatchObject({
+      side: 'buyer',
+      kind: 'decline',
+      reason: 'order.withdrawn',
+    })
+    expect(await two.buying.threads()).toEqual([])
+  })
+
   it("reserves nothing when the buyer's own limits refuse the agreed terms", async () => {
     const two = await twoAgents()
     const { version } = await two.selling.publish(draft)

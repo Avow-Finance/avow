@@ -3,13 +3,18 @@ import {
   type NegotiationMove,
   SERVICE_QUANTITY_MAX,
   type ServiceOfferVersion,
+  THREAD_PROPOSALS_MAX,
+  THREAD_SECONDS,
   type ThreadOrder,
   threadStateAt,
 } from '@avow-finance/spec'
-import { AvowApiError } from '../http.js'
 import type { SandboxServices } from '../sandbox/services.js'
 import { micros } from '../sandbox/terms.js'
-import type { ProposedTerms, ThreadBuyOutcome, ThreadBuyStep } from '../sandbox/thread-buying.js'
+import {
+  type ProposedTerms,
+  type ThreadBuyOutcome,
+  ThreadCopyRefusal,
+} from '../sandbox/thread-buying.js'
 import { type CounterChange, ThreadMoveRefusal } from '../sandbox/thread-moves.js'
 import type { ToolAnswer } from './tool-answer.js'
 
@@ -17,7 +22,8 @@ import type { ToolAnswer } from './tool-answer.js'
  * The MCP server's tools for thread orders: a buyer opening one with its first proposal and seeing
  * it through, and either side's own moves in one, a counter-offer and an acceptance of the open
  * proposal. Each move is checked against the thread and against the agent's own side's mandate
- * before it's signed, and a refusal says which refused and why, with nothing sent.
+ * before it's signed, and a refusal says which refused and why, with nothing sent. `thread-commands.ts`
+ * runs the same tools from a terminal.
  */
 
 const ORDER = { type: 'string', description: 'The id of the thread order' } as const
@@ -32,8 +38,7 @@ export const THREAD_MOVE_TOOLS = [
       idempotentHint: false,
       openWorldHint: true,
     },
-    description:
-      "Opens a thread order on the offer a supplier's agent gave you, with your first proposal, and sees it through. Propose only terms your person asked for: the quantity, and a unit_price or lead_hours where the offer opens that term to bargaining, never above the listed price and with a lead time in the offer's band. Left out, each is the offer's own. The proposal is checked against the offer and your mandate before it's signed, and nothing is sent when either refuses it. It then waits on the seller's agent. When the seller counters, it answers with the seller's terms and the move is yours: counter_offer, accept_proposal, or withdraw_order to walk away, each only as your person agreed. Once the thread is agreed, it funds the commitment under your mandate as order does, after checking the seller's agreement carries exactly the agreed terms, and waits for the seller to accept on your lock. An agreed thread is no commitment until that acceptance is on the lock. Each step waits on the other agent, so the tool answers after a while, and this server keeps seeing the thread through while it runs. Call it again with the order's id to read where it got to, which never funds a second commitment. A thread runs 30 minutes at most and takes six proposals and counter-offers between both sides.",
+    description: `Opens a thread order on the offer a supplier's agent gave you, with your first proposal, and sees it through. Propose only terms your person asked for: the quantity, and a unit_price or lead_hours where the offer opens that term to bargaining, never above the listed price and with a lead time in the offer's band. Left out, each is the offer's own. The proposal is checked against the offer and your mandate before it's signed, and nothing is sent when either refuses it. It then waits on the seller's agent. When the seller counters, it answers with the seller's terms and the move is yours: counter_offer, accept_proposal, or withdraw_order to walk away, each only as your person agreed. Once the thread is agreed, it funds the commitment under your mandate as order does, after checking the seller's agreement carries exactly the agreed terms, and waits for the seller to accept on your lock. An agreed thread is no commitment until that acceptance is on the lock. Each step waits on the other agent, so the tool answers after a while, and this server keeps seeing the thread through while it runs. Call it again with the order's id to read where it got to, which never funds a second commitment. A thread runs ${Number(THREAD_SECONDS / 60n)} minutes at most and takes ${THREAD_PROPOSALS_MAX} proposals and counter-offers between both sides. A seller's agent running this SDK doesn't take thread orders from its inbox or accept a funded one on your lock yet, so a thread reaches a commitment only with a seller that runs those steps through Avow's API. With any other seller it lapses unanswered, or once funded the reserve goes back at the lock's deadline. Use order when your person wants the listed terms.`,
     inputSchema: {
       type: 'object',
       properties: {
@@ -111,6 +116,32 @@ export const THREAD_MOVE_TOOLS = [
   },
 ] as const
 
+/** The terms a move's inputs name, each read where it enters, or the reason one doesn't read. */
+function readTermArgs(args: Record<string, unknown>): CounterChange {
+  const terms: CounterChange = {}
+  if (args.unit_price !== undefined) {
+    if (typeof args.unit_price !== 'number') {
+      throw new RangeError('unit_price is dollars, such as 42.50')
+    }
+    terms.unitPrice = micros(args.unit_price, 'unit price')
+  }
+  if (args.quantity !== undefined) {
+    const q = args.quantity
+    if (!Number.isSafeInteger(q) || (q as number) < 1 || (q as number) > SERVICE_QUANTITY_MAX) {
+      throw new RangeError(`quantity is a whole number of units, from 1 to ${SERVICE_QUANTITY_MAX}`)
+    }
+    terms.quantity = q as number
+  }
+  if (args.lead_hours !== undefined) {
+    const h = args.lead_hours
+    if (typeof h !== 'number' || !Number.isFinite(h) || h <= 0) {
+      throw new RangeError('lead_hours is a number of hours above zero')
+    }
+    terms.leadTime = BigInt(Math.round(h * 3600))
+  }
+  return terms
+}
+
 /** A counter-offer's inputs, read where they enter, or the reason they don't read. */
 export function readCounterArgs(args: Record<string, unknown>): {
   orderId: string
@@ -118,35 +149,24 @@ export function readCounterArgs(args: Record<string, unknown>): {
 } {
   const orderId = typeof args.order === 'string' ? args.order.trim() : ''
   if (orderId === '') throw new RangeError('Give the id of the thread order')
-  const change: CounterChange = {}
-  if (args.unit_price !== undefined) {
-    if (typeof args.unit_price !== 'number') {
-      throw new RangeError('unit_price is dollars, such as 42.50')
-    }
-    change.unitPrice = micros(args.unit_price, 'unit price')
-  }
-  if (args.quantity !== undefined) {
-    const q = args.quantity
-    if (!Number.isSafeInteger(q) || (q as number) < 1 || (q as number) > SERVICE_QUANTITY_MAX) {
-      throw new RangeError(`quantity is a whole number of units, from 1 to ${SERVICE_QUANTITY_MAX}`)
-    }
-    change.quantity = q as number
-  }
-  if (args.lead_hours !== undefined) {
-    const h = args.lead_hours
-    if (typeof h !== 'number' || !Number.isFinite(h) || h <= 0) {
-      throw new RangeError('lead_hours is a number of hours above zero')
-    }
-    change.leadTime = BigInt(Math.round(h * 3600))
-  }
+  const change = readTermArgs(args)
   if (Object.keys(change).length === 0) {
     throw new RangeError('Give the unit_price, quantity or lead_hours you counter with')
   }
   return { orderId, change }
 }
 
+/** A buyer's first proposal, read where it enters, or the reason it doesn't read. */
+export function readProposalArgs(args: Record<string, unknown>): {
+  quantity: number
+  terms: ProposedTerms
+} {
+  const { quantity = 1, ...terms } = readTermArgs(args)
+  return { quantity, terms }
+}
+
 /** Where a thread stands after a move, in the words a tool answers with. */
-function stands(order: ThreadOrder): string {
+export function stands(order: ThreadOrder): string {
   const head = order.thread.moves.at(-1)?.move
   const state = threadStateAt(order.thread, BigInt(Math.floor(Date.now() / 1000))).status
   const terms = head ? `${head.quantity} at ${formatUsd(head.unitPrice)} a unit` : ''
@@ -163,7 +183,14 @@ const BY: Record<ThreadMoveRefusal['by'], string> = {
 }
 
 /** A refusal before anything was signed, in words the model can pass on. */
-function refused(error: unknown): ToolAnswer | null {
+export function refused(error: unknown): ToolAnswer | null {
+  if (error instanceof ThreadCopyRefusal) {
+    return {
+      text: `${error.message} Tell your person before any further move on it.`,
+      structured: { step: null, reason: error.reason, by: 'copy' },
+      isError: true,
+    }
+  }
   if (!(error instanceof ThreadMoveRefusal)) return null
   return {
     text: `${error.message} ${BY[error.by]}`,
@@ -178,14 +205,30 @@ function termsWords(move: Pick<NegotiationMove, 'quantity' | 'unitPrice' | 'lead
   return `${move.quantity} at ${formatUsd(move.unitPrice)} a unit, delivered within ${hours} hour${hours === 1 ? '' : 's'}`
 }
 
+/** What the buyer's next moves are called, as tools by default. */
+export interface MoveNames {
+  counter: string
+  accept: string
+  withdraw: string
+}
+
+const TOOL_MOVES: MoveNames = {
+  counter: 'counter_offer',
+  accept: 'accept_proposal',
+  withdraw: 'withdraw_order',
+}
+
 /** How seeing a thread through ended, for now or for good, in the words a tool answers with. */
-export function threadOutcomeSentence(outcome: ThreadBuyOutcome): string {
+export function threadOutcomeSentence(
+  outcome: ThreadBuyOutcome,
+  names: MoveNames = TOOL_MOVES,
+): string {
   if (outcome.ok) {
     return `The seller accepted on your lock, so commitment ${outcome.order.thread.moves[0]?.move.commitmentId} exists on the agreed terms.`
   }
   if (outcome.turn === 'buyer') {
     const head = outcome.order.thread.moves.findLast((m) => m.move.kind === 'counter')?.move
-    return `The seller countered with ${head ? termsWords(head) : 'other terms'}. The next move is yours: counter_offer, accept_proposal, or withdraw_order to walk away. Make only the move your person agreed to.`
+    return `The seller countered with ${head ? termsWords(head) : 'other terms'}. The next move is yours: ${names.counter}, ${names.accept}, or ${names.withdraw} to walk away. Make only the move your person agreed to.`
   }
   if (outcome.reason === 'acceptance.missed') {
     return "The seller didn't accept on your lock in time, so the reserve goes back to your business."
@@ -198,61 +241,13 @@ export function threadOutcomeSentence(outcome: ThreadBuyOutcome): string {
     : `The thread ended with reason code ${outcome.reason}, and nothing was reserved.`
 }
 
-/** A buyer's first proposal, read where it enters, or the reason it doesn't read. */
-export function readProposalArgs(args: Record<string, unknown>): {
-  quantity: number
-  terms: ProposedTerms
-} {
-  const quantity = args.quantity === undefined ? 1 : args.quantity
-  if (
-    !Number.isSafeInteger(quantity) ||
-    (quantity as number) < 1 ||
-    (quantity as number) > SERVICE_QUANTITY_MAX
-  ) {
-    throw new RangeError(`quantity is a whole number of units, from 1 to ${SERVICE_QUANTITY_MAX}`)
-  }
-  const terms: ProposedTerms = {}
-  if (args.unit_price !== undefined) {
-    if (typeof args.unit_price !== 'number') {
-      throw new RangeError('unit_price is dollars, such as 42.50')
-    }
-    terms.unitPrice = micros(args.unit_price, 'unit price')
-  }
-  if (args.lead_hours !== undefined) {
-    const h = args.lead_hours
-    if (typeof h !== 'number' || !Number.isFinite(h) || h <= 0) {
-      throw new RangeError('lead_hours is a number of hours above zero')
-    }
-    terms.leadTime = BigInt(Math.round(h * 3600))
-  }
-  return { quantity: quantity as number, terms }
-}
-
-/**
- * Withdraws a thread order the agent's business opened, with the buyer's decline, and answers with
- * the thread as Avow then holds it, or null when the id names no thread order of the business, so
- * the caller withdraws it as a service order. Any active agent of the business can withdraw one.
- */
-export async function withdrawThread(
-  mine: SandboxServices,
-  orderId: string,
-): Promise<ThreadOrder | null> {
-  const kept = (await mine.threads()).some((r) => r.orderId === orderId)
-  if (!kept) {
-    let read: Awaited<ReturnType<SandboxServices['readThread']>>
-    try {
-      read = await mine.readThread(orderId)
-    } catch (error) {
-      if (error instanceof AvowApiError && error.status === 404) return null
-      throw error
-    }
-    if (read.order.buyer.businessId !== mine.businessId) return null
-  }
-  return mine.declineThread(orderId, null)
-}
-
 /** The buyer's thread orders this server is seeing through, and how each ended. */
-type Run = { ended: ThreadBuyOutcome | null; failed: { error: unknown } | null }
+type Run = {
+  ended: ThreadBuyOutcome | null
+  failed: { error: unknown } | null
+  stop: AbortController
+  done: Promise<void>
+}
 
 export function threadMoveTools(
   services: () => Promise<SandboxServices>,
@@ -277,10 +272,10 @@ export function threadMoveTools(
     // A run that ended, for good or at the buyer's turn, is started again on the thread as it stands.
     const running = runs.get(orderId)
     if (running && !running.failed && !running.ended) return running
-    const run: Run = { ended: null, failed: null }
-    runs.set(orderId, run)
+    const stop = new AbortController()
     const every = options.pollEvery ? { pollEvery: options.pollEvery } : {}
-    mine.negotiate({ resume: orderId, ...every }).then(
+    const run: Run = { ended: null, failed: null, stop, done: Promise.resolve() }
+    run.done = mine.negotiate({ resume: orderId, ...every, signal: stop.signal }).then(
       (outcome) => {
         run.ended = outcome
       },
@@ -288,6 +283,7 @@ export function threadMoveTools(
         run.failed = { error }
       },
     )
+    runs.set(orderId, run)
     return run
   }
 
@@ -432,139 +428,16 @@ export function threadMoveTools(
     },
     /** Whether this server is seeing a buyer's thread through now. */
     seeing: (orderId: string) => runs.has(orderId),
+    /**
+     * Stops seeing a thread through and waits for the run to settle, so a withdrawal never races
+     * this server's own funding of the same thread. A run in the middle of funding finishes it.
+     */
+    async stop(orderId: string): Promise<void> {
+      const run = runs.get(orderId)
+      if (!run) return
+      run.stop.abort(new Error('Stopped seeing the thread through'))
+      await run.done
+      runs.delete(orderId)
+    },
   }
-}
-
-/** A thread command's flags as the counter-offer tool's inputs, or the reason they don't read. */
-export function readCounterFlags(args: readonly string[]): Record<string, unknown> {
-  const [order, ...flags] = args
-  if (!order || order.startsWith('--')) throw new RangeError('counter takes <order> and a flag')
-  const read: Record<string, unknown> = { order }
-  const names: Record<string, string> = {
-    '--price': 'unit_price',
-    '--quantity': 'quantity',
-    '--lead-hours': 'lead_hours',
-  }
-  for (let i = 0; i < flags.length; i += 2) {
-    const flag = flags[i] as string
-    const name = names[flag]
-    const value = flags[i + 1]
-    if (!name) throw new RangeError(`counter doesn't take ${flag}`)
-    if (value === undefined || !/^[0-9]+(\.[0-9]+)?$/.test(value)) {
-      throw new RangeError(`${flag} takes a number`)
-    }
-    read[name] = Number(value)
-  }
-  return read
-}
-
-/** Answers a tool would give, printed for a terminal, exiting 1 on a refusal. */
-function print(answer: ToolAnswer): void {
-  if (answer.isError) {
-    console.error(answer.text)
-    process.exit(1)
-  }
-  console.log(answer.text)
-}
-
-/** `avow-sandbox counter <order> [--price <dollars>] [--quantity <n>] [--lead-hours <h>]`. */
-export async function counterCommand(
-  args: readonly string[],
-  services: () => Promise<SandboxServices>,
-): Promise<void> {
-  print(await threadMoveTools(services, { carryOn: false }).counter(readCounterFlags(args)))
-}
-
-/** `avow-sandbox accept <order>`, which accepts the open proposal in a thread order. */
-export async function acceptCommand(
-  args: readonly string[],
-  services: () => Promise<SandboxServices>,
-): Promise<void> {
-  const [order, ...rest] = args
-  if (!order || rest.length > 0) throw new RangeError('accept takes <order>')
-  print(await threadMoveTools(services, { carryOn: false }).accept({ order }))
-}
-
-/** What `negotiate` takes: a thread order to carry on, or an offer file and the first proposal. */
-export function readNegotiateFlags(
-  args: readonly string[],
-): { order: string } | { offer: string; proposal: Record<string, unknown> } {
-  const [first, ...rest] = args
-  if (first && !first.startsWith('--')) {
-    if (rest.length > 0) throw new RangeError('negotiate <order> takes nothing more')
-    return { order: first }
-  }
-  const names: Record<string, string> = {
-    '--quantity': 'quantity',
-    '--price': 'unit_price',
-    '--lead-hours': 'lead_hours',
-  }
-  let offer: string | null = null
-  const proposal: Record<string, unknown> = {}
-  for (let i = 0; i < args.length; i += 2) {
-    const flag = args[i] as string
-    const value = args[i + 1]
-    if (value === undefined || value.startsWith('--')) throw new RangeError(`${flag} needs a value`)
-    if (flag === '--offer') {
-      offer = value
-      continue
-    }
-    const name = names[flag]
-    if (!name) throw new RangeError(`negotiate doesn't take ${flag}`)
-    if (!/^[0-9]+(\.[0-9]+)?$/.test(value)) throw new RangeError(`${flag} takes a number`)
-    proposal[name] = Number(value)
-  }
-  if (!offer) throw new RangeError('negotiate needs --offer, the file the supplier gave you')
-  return { offer, proposal }
-}
-
-/**
- * `avow-sandbox negotiate --offer <file> [--quantity n] [--price <dollars>] [--lead-hours <h>]`,
- * or `negotiate <order>` to carry on a thread this agent opened. It prints each step, and exits 1
- * when the proposal is refused or the thread ends with nothing committed.
- */
-export async function negotiateCommand(
-  args: readonly string[],
-  o: {
-    services: () => Promise<SandboxServices>
-    readOffer: (file: string) => ServiceOfferVersion
-    signal?: AbortSignal
-  },
-): Promise<void> {
-  const read = readNegotiateFlags(args)
-  const mine = await o.services()
-  const onStep = (step: ThreadBuyStep) => {
-    if (step.step === 'opened')
-      console.log(`Opened thread order ${step.order.orderId}. ${stands(step.order)}`)
-    else if (step.step === 'agreed') console.log('Agreed. Checking the terms and funding them.')
-    else if (step.step === 'reserved') console.log('Funded. Waiting for the seller to accept.')
-    else console.log('Accepted.')
-  }
-  let outcome: ThreadBuyOutcome
-  try {
-    outcome = await mine.negotiate({
-      ...('order' in read
-        ? { resume: read.order }
-        : { offer: o.readOffer(read.offer), ...readProposalArgs(read.proposal) }),
-      onStep,
-      ...(o.signal ? { signal: o.signal } : {}),
-    })
-  } catch (error) {
-    const answer = refused(error)
-    if (!answer) throw error
-    return print(answer)
-  }
-  const said = threadOutcomeSentence(outcome)
-  if (!outcome.ok && outcome.turn === 'buyer') {
-    console.log(
-      said
-        .replace(
-          'counter_offer, accept_proposal, or withdraw_order',
-          'counter, accept, or withdraw',
-        )
-        .concat(` Then run negotiate ${outcome.order.orderId} to carry it on.`),
-    )
-    return
-  }
-  print({ text: said, structured: {}, isError: !outcome.ok })
 }

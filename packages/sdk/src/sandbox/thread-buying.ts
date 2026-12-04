@@ -3,6 +3,7 @@ import {
   agreedQuote,
   canonicalJson,
   type DeclineReason,
+  isKeySignature,
   isOrderId,
   moveDigest,
   moveProblem,
@@ -27,6 +28,7 @@ import type { AgentKey } from '../agent.js'
 import { AvowApiError } from '../http.js'
 import type { ServicePreflight } from './agent.js'
 import { pause } from './connect.js'
+import { awaitAccepted } from './mailbox-context.js'
 import type { ReadThread } from './services.js'
 import { inTurn, isRecord, readJson, type SandboxStore, write } from './store.js'
 import { ThreadMoveRefusal } from './thread-moves.js'
@@ -44,10 +46,24 @@ import { ThreadMoveRefusal } from './thread-moves.js'
  * and the commitment exists only once the supplier's acceptance is on that lock.
  *
  * The folder keeps the request of every thread its agent opened, under `threads`, so the opening
- * is sent again unchanged after a failure and a thread is carried on after a restart. A thread
- * read from Avow is trusted only once it replays with `threadProblem` and opens with the very
- * proposal this agent signed.
+ * is sent again unchanged when Avow holds no thread for it and a thread is carried on after a
+ * restart. A thread read from Avow is trusted only once it replays with `threadProblem`, opens
+ * with the very proposal this agent kept, and every buyer's move in it but a decline carries this
+ * agent's own signature, so no agreement the agent never signed reaches the reserve.
  */
+
+/**
+ * Avow's copy of a thread this agent opened that it can't trust. Seeing the thread through stops
+ * there with no further move, whatever the agent signed or reserved before it.
+ */
+export class ThreadCopyRefusal extends Error {
+  readonly reason: ReasonCode
+  constructor(reason: ReasonCode, detail: string) {
+    super(`${detail} (${reason}). This agent stopped and made no further move on the thread.`)
+    this.name = 'ThreadCopyRefusal'
+    this.reason = reason
+  }
+}
 
 /** What a buyer proposes beside the quantity. Anything left out is the offer's own. */
 export interface ProposedTerms {
@@ -86,7 +102,7 @@ export interface ThreadBuyingDeps {
   /** The chain and the agent's own lock, which every move in its threads signs under. */
   domain: AvowDomain
   settlement: ServiceSettlement
-  agentKey: Pick<AgentKey, 'sign'>
+  agentKey: Pick<AgentKey, 'sign' | 'accessKeyAddress'>
   /** Sends the opening request with the agent's key, and answers with Avow's thread order. */
   open(request: ThreadOrderRequest): Promise<ThreadOrder>
   readThread(orderId: string): Promise<ReadThread>
@@ -99,15 +115,14 @@ export interface ThreadBuyingDeps {
   /** Whether the agent's lock already holds a reserve for the commitment. */
   held(commitmentId: Hex): Promise<boolean>
   /**
-   * Commits to the supplier's quote under the agent's mandate and funds the reserve, as a service
-   * order's quote is funded, and answers with the funding transaction or the refusal.
+   * Funds a checked quote as a service order's quote is funded, under the agent's mandate, unless
+   * the lock already holds its reserve, and adds the commitment to the ones the agent made.
    */
-  commit(
-    quote: ServiceQuote,
-    supplier: string,
-  ): Promise<{ ok: true; fundedIn: Hex | null } | { ok: false; reason: ReasonCode }>
-  /** Adds the commitment to the ones this agent made, once. */
-  record(commitmentId: Hex, supplier: string, quote: ServiceQuote): Promise<void>
+  reserve(o: {
+    commitmentId: Hex
+    supplier: string
+    quote: ServiceQuote
+  }): Promise<{ ok: true; fundedIn: Hex | null } | { ok: false; reason: ReasonCode }>
   /** Tells the mailbox the reserve landed, and answers with the thread order Avow then holds. */
   reportReserved(orderId: string, fundedIn: Hex | null, signal?: AbortSignal): Promise<ThreadOrder>
   now(): bigint
@@ -115,6 +130,23 @@ export interface ThreadBuyingDeps {
 
 const random = (bytes: number): Hex => toHex(crypto.getRandomValues(new Uint8Array(bytes)))
 const same = (a: unknown, b: unknown) => canonicalJson(toWire(a)) === canonicalJson(toWire(b))
+
+/**
+ * The proposal a thread agreed to and the supplier's quote for it, at `now`, or once the agreement
+ * lapsed, as it stood just before the acceptance stopped standing. Null for a thread that ended
+ * any other way. The lapsed reading serves only a reserve the lock already holds.
+ */
+function agreement(
+  thread: ThreadOrder['thread'],
+  now: bigint,
+): { proposal: NegotiationMove; quote: ServiceQuote } | null {
+  const last = thread.moves.at(-1)?.move
+  if (last?.kind !== 'accept') return null
+  const at = now < last.expiry ? now : last.expiry - 1n
+  const state = threadStateAt(thread, at)
+  const quote = agreedQuote(thread, at)
+  return state.status === 'agreed' && quote ? { proposal: state.proposal, quote } : null
+}
 
 /** The thread orders this folder's agent opened, as the folder keeps them. */
 async function keptThreads(store: SandboxStore): Promise<ThreadOrderRequest[]> {
@@ -201,6 +233,14 @@ export function threadBuying(deps: ThreadBuyingDeps) {
     }
     // Kept before it's sent, so a send that ends with no answer is sent again unchanged.
     await keep(request)
+    return send(request)
+  }
+
+  /**
+   * Sends an opening the folder keeps. Avow answers an identical repeat with the thread it holds,
+   * so sending one again is safe.
+   */
+  async function send(request: ThreadOrderRequest): Promise<ThreadOrder> {
     try {
       return await deps.open(request)
     } catch (error) {
@@ -218,9 +258,9 @@ export function threadBuying(deps: ThreadBuyingDeps) {
    * or the refusal that says why it can't be trusted.
    */
   async function trusted(mine: ThreadOrderRequest): Promise<ThreadOrder> {
-    const { order, problem } = await deps.readThread(mine.orderId)
+    const { order, problem } = await readOrSend(mine)
     if (problem) {
-      throw new ThreadMoveRefusal(problem, 'thread', "Avow's copy of the thread doesn't replay")
+      throw new ThreadCopyRefusal(problem, "Avow's copy of the thread doesn't replay")
     }
     const first = order.thread.moves[0]
     const ours =
@@ -229,13 +269,40 @@ export function threadBuying(deps: ThreadBuyingDeps) {
       same(first, mine.proposal) &&
       offerVersionId(order.thread.base) === offerVersionId(mine.base)
     if (!ours) {
-      throw new ThreadMoveRefusal(
+      throw new ThreadCopyRefusal(
         'message.invalid',
-        'thread',
         "Avow's copy of the thread doesn't open with the proposal this agent signed",
       )
     }
+    // Only the opener makes the buyer's proposals and acceptances, so each carries its signature.
+    // A decline may come from any agent of the business, and it ends the thread unfunded.
+    const unsigned = order.thread.moves.some(
+      ({ move, signature }) =>
+        move.side === 'buyer' &&
+        move.kind !== 'decline' &&
+        !isKeySignature(moveDigest(move, deps.domain), signature, deps.agentKey.accessKeyAddress),
+    )
+    if (unsigned) {
+      throw new ThreadCopyRefusal(
+        'message.signature_invalid',
+        "Avow's copy of the thread holds a buyer's move this agent didn't sign",
+      )
+    }
     return order
+  }
+
+  /**
+   * Reads the thread. When Avow holds no thread for the opening this agent kept, since the send
+   * ended with no answer before Avow took it, it sends the opening again unchanged first.
+   */
+  async function readOrSend(mine: ThreadOrderRequest): Promise<ReadThread> {
+    try {
+      return await deps.readThread(mine.orderId)
+    } catch (error) {
+      if (!(error instanceof AvowApiError) || error.status !== 404) throw error
+      await send(mine)
+      return deps.readThread(mine.orderId)
+    }
   }
 
   /**
@@ -249,13 +316,10 @@ export function threadBuying(deps: ThreadBuyingDeps) {
   async function fund(
     mine: ThreadOrderRequest,
     order: ThreadOrder,
+    agreed: { proposal: NegotiationMove; quote: ServiceQuote },
     signal?: AbortSignal,
   ): Promise<{ order: ThreadOrder; fundedIn: Hex | null } | { reason: ReasonCode }> {
-    const now = deps.now()
-    const state = threadStateAt(order.thread, now)
-    const quote = agreedQuote(order.thread, now)
-    if (state.status !== 'agreed' || !quote) return { reason: 'order.out_of_step' }
-    const { proposal } = state
+    const { proposal, quote } = agreed
     const commitmentId = mine.proposal.move.commitmentId
     const changed = serviceQuoteProblem(
       {
@@ -269,14 +333,9 @@ export function threadBuying(deps: ThreadBuyingDeps) {
       deps.settlement,
     )
     if (changed) return { reason: changed }
-    let fundedIn: Hex | null = null
-    if (!(await deps.held(commitmentId))) {
-      const result = await deps.commit(quote, mine.base.supplier)
-      if (result.ok) fundedIn = result.fundedIn
-      // Refused with the reserve on the lock means another run of this agent funded it meanwhile.
-      else if (!(await deps.held(commitmentId))) return { reason: result.reason }
-    }
-    await deps.record(commitmentId, mine.base.supplier, quote)
+    const reserved = await deps.reserve({ commitmentId, supplier: mine.base.supplier, quote })
+    if (!reserved.ok) return { reason: reserved.reason }
+    const { fundedIn } = reserved
     return { order: await deps.reportReserved(mine.orderId, fundedIn, signal), fundedIn }
   }
 
@@ -304,34 +363,39 @@ export function threadBuying(deps: ThreadBuyingDeps) {
     let order = await trusted(mine)
     let agreedSaid = false
     for (;;) {
-      if (order.status === 'accepted') {
-        p.onStep?.({ step: 'accepted', acceptedIn: order.acceptedIn })
-        return ended({ ok: true, order })
-      }
-      if (order.status === 'reserved') {
-        // Past the lock's deadline for the supplier, the reserve goes back.
-        if (deps.now() > order.reserve.acceptBy) {
-          return ended({ ok: false, turn: null, reason: 'acceptance.missed', order })
+      if (order.status === 'reserved' || order.status === 'accepted') {
+        // From the reserve on, the lock's deadlines govern, as for any order.
+        const waited = await awaitAccepted(order, () => trusted(mine), every, p.signal)
+        if (!waited.ok) {
+          return ended({ ok: false, turn: null, reason: waited.reason, order: waited.order })
         }
-        await pause(every, p.signal)
-        order = await trusted(mine)
-        continue
+        p.onStep?.({ step: 'accepted', acceptedIn: waited.acceptedIn })
+        return ended({ ok: true, order: waited.order })
       }
-      const state = threadStateAt(order.thread, deps.now())
-      if (state.status === 'closed') {
-        const reason: ReasonCode | 'order.expired' =
-          state.why === 'declined' ? (state.reason satisfies DeclineReason) : 'order.expired'
-        return ended({ ok: false, turn: null, reason, order })
-      }
+      const now = deps.now()
+      const state = threadStateAt(order.thread, now)
       if (state.status === 'open') {
         if (state.turn === 'buyer') return { ok: false, turn: 'buyer', order }
         await pause(every, p.signal)
         order = await trusted(mine)
         continue
       }
+      const agreed = agreement(order.thread, now)
+      if (state.status === 'closed') {
+        // A run that stopped after its reserve landed and before it told Avow leaves the reserve on
+        // the lock, where the supplier can still accept it, so it's reported once the agreement
+        // has lapsed too.
+        const landed = agreed !== null && (await deps.held(mine.proposal.move.commitmentId))
+        if (!landed) {
+          const reason: ReasonCode | 'order.expired' =
+            state.why === 'declined' ? (state.reason satisfies DeclineReason) : 'order.expired'
+          return ended({ ok: false, turn: null, reason, order })
+        }
+      }
+      if (!agreed) return ended({ ok: false, turn: null, reason: 'order.out_of_step', order })
       if (!agreedSaid) p.onStep?.({ step: 'agreed', order })
       agreedSaid = true
-      const funded = await fund(mine, order, p.signal)
+      const funded = await fund(mine, order, agreed, p.signal)
       if ('reason' in funded) {
         return ended({ ok: false, turn: null, reason: funded.reason, order })
       }

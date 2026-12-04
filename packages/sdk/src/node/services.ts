@@ -46,7 +46,6 @@ import { HOW_TO_BARGAIN, openTermsSentence, readOpenTerms } from './bargain.js'
 import { bargainWayOut } from './guided-bargain.js'
 import { readSearchArgs, searchSentences } from './offer-search.js'
 import { fileStore } from './platform.js'
-import { withdrawThread } from './thread-tools.js'
 
 /**
  * Services from a terminal, and the words the command line and the MCP server both say about an
@@ -960,7 +959,7 @@ export async function withdrawCommand(args: readonly string[]): Promise<void> {
   const [order, ...rest] = args
   if (!order || rest.length > 0) return fail('withdraw takes <order>')
   const services = await sandboxServices({ store: fileStore() })
-  if (await withdrawThread(services, order)) {
+  if (await services.withdrawThread(order)) {
     console.log(`Withdrew thread order ${order}. Nothing is reserved.`)
     return
   }

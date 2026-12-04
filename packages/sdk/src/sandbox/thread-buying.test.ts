@@ -5,6 +5,7 @@ import {
   type ServiceQuote,
   type SignedMove,
   signedMoveProblem,
+  THREAD_MOVE_SECONDS,
   type ThreadOrder,
   type ThreadOrderRequest,
   termsHash,
@@ -35,6 +36,15 @@ const settlement = {
 }
 const buyerLock = '0x00000000000000000000000000000000000000b2' as const
 const domain = { chainId: 42431, verifyingContract: buyerLock }
+
+/** An agent's key that signs a move's digest as the SDK's own key does, outside any keychain. */
+function agentKeyOf() {
+  const account = privateKeyToAccount(generatePrivateKey())
+  return {
+    accessKeyAddress: account.address,
+    sign: ({ hash }: { hash: Hex }) => account.sign({ hash }),
+  } as never as ThreadBuyingDeps['agentKey']
+}
 
 /** Transcription at $50 a unit a day after it's ordered, whose price and lead time can move. */
 const base: ServiceOfferVersion = {
@@ -77,6 +87,8 @@ function mailbox(o: { buyerCheck?: ServicePreflight; onLock?: boolean } = {}) {
   const buyerChecks: { offer: ServiceOfferVersion; quantity: number }[] = []
   let onLock = o.onLock ?? false
   let refuseOpen: Error | null = null
+  let clock = NOW + 10n
+  const buyerKey = agentKeyOf()
   let tamper: ((order: ThreadOrder) => ThreadOrder) | null = null
   const reads: (() => Promise<void>)[] = []
 
@@ -95,7 +107,14 @@ function mailbox(o: { buyerCheck?: ServicePreflight; onLock?: boolean } = {}) {
   const read = async () => {
     const step = reads.shift()
     if (step) await step()
-    if (!order) throw new Error('No thread')
+    if (!order) {
+      throw new AvowApiError('No such thread', {
+        status: 404,
+        reason: 'order.unknown',
+        requestId: `0x${'01'.repeat(32)}`,
+        definite: true,
+      })
+    }
     const shown = tamper ? tamper(order) : order
     return { order: shown, problem: threadProblem(shown.thread, domain) }
   }
@@ -106,10 +125,12 @@ function mailbox(o: { buyerCheck?: ServicePreflight; onLock?: boolean } = {}) {
     store,
     domain,
     settlement,
-    agentKey: { sign: async () => '0x02' } as never,
+    agentKey: buyerKey,
     open: async (request) => {
       if (refuseOpen) throw refuseOpen
       opened.push(request)
+      // An identical repeat is answered with the thread Avow already holds.
+      if (order?.orderId === request.orderId) return order
       order = {
         orderId: request.orderId,
         thread: {
@@ -136,13 +157,15 @@ function mailbox(o: { buyerCheck?: ServicePreflight; onLock?: boolean } = {}) {
       return o.buyerCheck ?? passes
     },
     held: async () => onLock,
-    commit: async (quote) => {
-      commits.push(quote)
-      onLock = true
-      return { ok: true, fundedIn: FUNDED }
-    },
-    record: async (commitmentId) => {
+    reserve: async ({ commitmentId, quote }) => {
+      let fundedIn: Hex | null = null
+      if (!onLock) {
+        commits.push(quote)
+        onLock = true
+        fundedIn = FUNDED
+      }
       recorded.push(commitmentId)
+      return { ok: true, fundedIn }
     },
     reportReserved: async (_id, fundedIn) => {
       reports.push(fundedIn)
@@ -156,16 +179,19 @@ function mailbox(o: { buyerCheck?: ServicePreflight; onLock?: boolean } = {}) {
       order = { ...reserved, status: 'accepted', acceptedIn: ACCEPTED } as ThreadOrder
       return reserved
     },
-    now: () => NOW + 10n,
+    now: () => clock,
   }
 
   const signing = privateKeyToAccount(generatePrivateKey())
-  const moveDeps = (as: 'buyer' | 'supplier'): ThreadMoveDeps => ({
+  const moveDeps = (
+    as: 'buyer' | 'supplier',
+    agentKey: ThreadMoveDeps['agentKey'] = buyerKey,
+  ): ThreadMoveDeps => ({
     businessId: as === 'buyer' ? BUYER : SELLER,
     readThread: read,
     sendAsBuyer: async (_id, move) => take(move),
     sendAsSupplier: async (_id, move) => take(move),
-    agentKey: { sign: async () => '0x03' } as never,
+    agentKey,
     supplier: () => ({
       signing,
       profile: { businessId: SELLER, signingKey: signing.address } as never,
@@ -185,6 +211,8 @@ function mailbox(o: { buyerCheck?: ServicePreflight; onLock?: boolean } = {}) {
     buying: threadBuying(buyerDeps),
     seller: threadMoves(moveDeps('supplier')),
     buyer: threadMoves(moveDeps('buyer')),
+    /** The buyer's side of the thread signed by a key that isn't the agent's. */
+    otherBuyer: threadMoves(moveDeps('buyer', agentKeyOf())),
     order: () => order,
     opened,
     commits,
@@ -198,6 +226,12 @@ function mailbox(o: { buyerCheck?: ServicePreflight; onLock?: boolean } = {}) {
     },
     showAs: (change: (order: ThreadOrder) => ThreadOrder) => {
       tamper = change
+    },
+    answerOpen: () => {
+      refuseOpen = null
+    },
+    later: (seconds: bigint) => {
+      clock += seconds
     },
   }
 }
@@ -367,6 +401,65 @@ describe("a buyer's agent opening a thread order", () => {
     refused.refuseOpenWith(answer(true))
     await expect(refused.buying.openThread({ offer: base, quantity: 2 })).rejects.toThrow()
     expect(await refused.buying.threads()).toEqual([])
+  })
+
+  it('sends a kept opening again when Avow holds no thread for it, and carries it on', async () => {
+    const m = mailbox()
+    m.refuseOpenWith(
+      new AvowApiError('No answer', {
+        status: 0,
+        reason: null,
+        requestId: `0x${'01'.repeat(32)}`,
+        definite: false,
+      }),
+    )
+    await expect(m.buying.openThread({ offer: base, quantity: 2 })).rejects.toThrow()
+    const [kept] = await m.buying.threads()
+    if (!kept) throw new Error('nothing kept')
+    m.answerOpen()
+    // The first read finds no thread, and the seller accepts once the opening went again.
+    m.onRead(async () => {})
+    m.onRead(() => m.seller.acceptProposal(kept.orderId))
+    const done = await m.buying.seeThread(kept.orderId, quick)
+    // The opening that went again is the one the folder kept, byte for byte.
+    expect(m.opened).toEqual([kept])
+    expect(done.ok).toBe(true)
+    expect(m.commits).toHaveLength(1)
+  })
+
+  it("funds no agreement whose buyer's acceptance this agent didn't sign", async () => {
+    const m = mailbox()
+    const opened = await m.buying.openThread({ offer: base, quantity: 2 })
+    await m.seller.counterOffer(opened.orderId, { unitPrice: 49_000_000n })
+    // Avow's copy holds an acceptance of the counter-offer signed by another key.
+    await m.otherBuyer.acceptProposal(opened.orderId)
+    await expect(m.buying.seeThread(opened.orderId, quick)).rejects.toMatchObject({
+      name: 'ThreadCopyRefusal',
+      reason: 'message.signature_invalid',
+    })
+    expect(m.commits).toEqual([])
+    expect(m.reports).toEqual([])
+  })
+
+  it('reports a reserve on the lock once its agreement lapsed, and lets a bare lapse end', async () => {
+    const landed = mailbox({ onLock: true })
+    const opened = await landed.buying.openThread({ offer: base, quantity: 2 })
+    await landed.seller.acceptProposal(opened.orderId)
+    landed.later(THREAD_MOVE_SECONDS * 10n)
+    const done = await landed.buying.seeThread(opened.orderId, quick)
+    expect(done.ok).toBe(true)
+    expect(landed.commits).toEqual([])
+    expect(landed.recorded).toEqual([opened.thread.moves[0]?.move.commitmentId])
+    expect(landed.reports).toEqual([null])
+
+    const lapsed = mailbox()
+    const unfunded = await lapsed.buying.openThread({ offer: base, quantity: 2 })
+    await lapsed.seller.acceptProposal(unfunded.orderId)
+    lapsed.later(THREAD_MOVE_SECONDS * 10n)
+    const ended = await lapsed.buying.seeThread(unfunded.orderId, quick)
+    expect(ended).toMatchObject({ ok: false, reason: 'order.expired' })
+    expect(lapsed.commits).toEqual([])
+    expect(lapsed.reports).toEqual([])
   })
 
   it('carries on no thread this agent never opened', async () => {

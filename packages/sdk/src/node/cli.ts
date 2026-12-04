@@ -59,7 +59,7 @@ import {
 import { terminalInput } from './session-input.js'
 import { setUpCommand } from './set-up.js'
 import { carryOnLine, readThen } from './then.js'
-import { acceptCommand, counterCommand, negotiateCommand } from './thread-tools.js'
+import { acceptCommand, counterCommand, negotiateCommand } from './thread-commands.js'
 import { topUpCommand } from './top-up.js'
 import { tryCommand } from './try.js'
 import { verifyCommand } from './verify.js'

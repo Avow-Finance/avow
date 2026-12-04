@@ -114,7 +114,7 @@ import {
   SELLER_DECLINE_REASONS,
   unfinishedFor,
 } from './services.js'
-import { THREAD_MOVE_TOOLS, threadMoveTools, withdrawThread } from './thread-tools.js'
+import { THREAD_MOVE_TOOLS, threadMoveTools } from './thread-tools.js'
 import { type ToolAnswer, usd } from './tool-answer.js'
 
 /**
@@ -259,9 +259,9 @@ type FreeTool = 'connect' | 'status' | 'verify' | 'test_sellers'
  * buyer's, and `order` and `negotiate` fund under the agent's mandate like any other commitment.
  * `search_offers` is a buyer's too, and only reads Avow's directory under the agent's mandate. The
  * first four, `sell` and `decline` are a supplier's, `thread` reads a thread order for either side,
- * and `counter_offer` and `accept_proposal` make that side's next move in one. A supplier's agent is held by its signing key, the offers in its folder and,
- * once Avow serves one, the seller's mandate its own SDK holds it to, and the tools say which
- * stand. `list_offer` and `withdraw_listing` reach Avow, which lists an offer only where it holds
+ * and `counter_offer` and `accept_proposal` make that side's next move in one. A supplier's agent
+ * is held by its signing key, the offers in its folder and, once Avow serves one, the seller's
+ * mandate its own SDK holds it to, and the tools say which stand. `list_offer` and `withdraw_listing` reach Avow, which lists an offer only where it holds
  * seller's mandates and only after checking the offer against the agent's newest one. None reports
  * to the runner's screen.
  */
@@ -2597,7 +2597,9 @@ export function mcpAgent(
     const orderId = typeof args.order === 'string' ? args.order.trim() : ''
     if (orderId === '') throw new RangeError('Give the id of an order your business sent')
     const mine = await services()
-    const thread = await withdrawThread(mine, orderId)
+    // This server stops seeing the thread through first, so it never funds what it withdraws.
+    await threadTools.stop(orderId)
+    const thread = await mine.withdrawThread(orderId)
     if (thread) {
       return {
         text: `Withdrew thread order ${orderId}. Nothing is reserved, and the seller can no longer agree to it.`,
