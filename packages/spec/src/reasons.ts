@@ -407,11 +407,15 @@ export const REASON_CODES = {
   'setup.proof_pending':
     "The setup's transaction may still land, since the chain hasn't passed the time it stays good until, so it isn't replaced yet. Try again once it has",
   'setup.proof_endless':
-    "The approval's transaction names no time it stops being good, so it could land at any time and Avow takes none of it. Sign one that ends",
+    "The approval's transaction isn't bound to stop being good within a minute on Tempo's expiring nonces, so it could land long after its setup ended, and Avow takes none of it. Sign it again",
+  'setup.key_held':
+    "The agent's key is already on the account, though Avow saw no receipt for the setup's transaction, so that transaction isn't replaced or cancelled",
   'setup.proof_landed':
     "The setup's transaction landed, or the agent's key is already on the account, so it isn't replaced",
   'setup.proof_reverted':
     "The setup's transaction landed and failed on the chain, so the agent's key isn't on the account and the setup can't finish",
+  'setup.superseded':
+    'The person cancelled the setup after Avow had taken an earlier approval of it, since a later change of theirs superseded that approval, so nothing was set up. Start it again',
   'setup.proof_replaced':
     "The setup's transaction isn't the one named any more, since another replaced it first, so this changes nothing",
   'passkey.required':

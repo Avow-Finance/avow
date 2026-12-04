@@ -5,10 +5,13 @@ import { Account, P256 } from 'viem/tempo'
 import { describe, expect, it } from 'vitest'
 import { digestCall } from './root-proof.js'
 import {
+  EXPIRING_NONCE_KEY,
+  SETUP_PROOF_LONGEST,
   SETUP_PROOF_MARGIN,
   setupProofCheck,
-  setupProofLapsing,
   setupProofReplacementCheck,
+  setupProofWindowProblem,
+  transactionValidBefore,
 } from './setup-proof.js'
 import { id, newKey } from './test-helpers.js'
 
@@ -52,7 +55,9 @@ async function transactionBy(
     maxFeePerGas: 1n,
     maxPriorityFeePerGas: 1n,
     feeToken: TOKEN,
-    // A setup page signs on an expiring nonce, good for 25 seconds, unless a test says otherwise.
+    // A setup page signs on Tempo's expiring nonce lane, good for 25 seconds, unless a test says
+    // otherwise.
+    nonceKey: EXPIRING_NONCE_KEY,
     ...(o.validBefore === null ? {} : { validBefore: o.validBefore ?? 1_800_000_025 }),
     ...o.extra,
   } as never)
@@ -98,12 +103,32 @@ describe("a setup approval's passkey", () => {
     })
   })
 
-  it('counts a transaction as lapsing once it has the margin or less left, and one with no end never', () => {
+  it('records a transaction only with more than the margin and at most a minute left', () => {
     const end = 1_800_000_025n
-    expect(setupProofLapsing(end, end - SETUP_PROOF_MARGIN - 1n)).toBe(false)
-    expect(setupProofLapsing(end, end - SETUP_PROOF_MARGIN)).toBe(true)
-    expect(setupProofLapsing(end, end + 1n)).toBe(true)
-    expect(setupProofLapsing(null, end + 1_000n)).toBe(false)
+    expect(setupProofWindowProblem(end, end - SETUP_PROOF_MARGIN - 1n)).toBeNull()
+    expect(setupProofWindowProblem(end, end - SETUP_PROOF_MARGIN)).toBe('setup.proof_lapsing')
+    expect(setupProofWindowProblem(end, end + 1n)).toBe('setup.proof_lapsing')
+    expect(setupProofWindowProblem(end, end - SETUP_PROOF_LONGEST)).toBeNull()
+    expect(setupProofWindowProblem(end, end - SETUP_PROOF_LONGEST - 1n)).toBe('setup.proof_endless')
+    // A signature's proof has no end, and nothing here holds it to one.
+    expect(setupProofWindowProblem(null, end)).toBeNull()
+  })
+
+  it("refuses a transaction on any nonce lane but Tempo's expiring one, however soon it ends", async () => {
+    for (const nonceKey of [0n, 7n, EXPIRING_NONCE_KEY - 1n]) {
+      const transaction = await transactionBy(passkey({}, root), digest, { extra: { nonceKey } })
+      expect(reasonOf(setupProofCheck({ kind: 'transaction', transaction }, c))).toBe(
+        'setup.proof_endless',
+      )
+    }
+  })
+
+  it('reads when a transaction stops being good from its bytes', async () => {
+    const transaction = await transactionBy(passkey({}, root), digest, {
+      validBefore: 1_800_000_040,
+    })
+    expect(transactionValidBefore(transaction, CHAIN_ID)).toBe(1_800_000_040n)
+    expect(() => transactionValidBefore(transaction, CHAIN_ID + 1)).toThrow()
   })
 
   it('refuses a bare secp256k1 or P-256 key, even one that is the account', async () => {
@@ -252,11 +277,10 @@ describe('a fresh transaction for a setup whose transaction lapsed', () => {
 
   it('refuses a fresh transaction on another nonce lane, or carrying what the kept one left out', async () => {
     const signer = passkey({}, root)
-    const EXPIRING = 2n ** 256n - 1n
     const kept = await keptBy(signer)
     const keptExpiring = await transactionBy(signer, digest, {
       before: calls,
-      extra: { nonceKey: EXPIRING },
+      extra: { nonceKey: EXPIRING_NONCE_KEY },
     })
     const pk = Secp256k1.randomPrivateKey()
     const auth = AuthorizationTempo.from({

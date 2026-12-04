@@ -211,7 +211,9 @@ export function setupEndedSentence(request: ApprovalRequest): string | null {
     case 'expired':
       return 'The setup lapsed before anyone approved it, so nothing was set up. Start it again for a new link.'
     case 'cancelled':
-      return 'The setup was cancelled, so nothing was set up. Start it again to ask afresh.'
+      return s.reason === 'setup.superseded'
+        ? 'Your person cancelled the setup after changing the limits they had approved, so the earlier approval never took effect and nothing was set up. Start it again to ask afresh.'
+        : 'The setup was cancelled, so nothing was set up. Start it again to ask afresh.'
     case 'stale':
       return "This agent's key took on authority some other way since it asked, so the setup can never apply."
     case 'failed':

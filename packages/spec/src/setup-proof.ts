@@ -30,11 +30,41 @@ export interface PasskeySite {
 export const SETUP_PROOF_MARGIN = 5n
 
 /**
- * Whether a transaction proof that stays good until `validBefore` has `SETUP_PROOF_MARGIN` or less
- * left at `now`, so Avow records none of it. A proof with no end never lapses.
+ * The most time, in seconds, a setup's transaction proof may have left before its `validBefore`
+ * when Avow records it. Tempo bounds an expiring nonce's window itself, and this holds Avow to a
+ * window of its own, so a recorded transaction that hasn't landed is shown unable to land within
+ * about a minute.
  */
-export const setupProofLapsing = (validBefore: bigint | null, now: bigint): boolean =>
-  validBefore !== null && validBefore <= now + SETUP_PROOF_MARGIN
+export const SETUP_PROOF_LONGEST = 60n
+
+/**
+ * Why a transaction proof that stays good until `validBefore` can't be recorded at `now`, or null
+ * when it can. One with `SETUP_PROOF_MARGIN` or less left is lapsing, since it couldn't reach Tempo
+ * in time, and one with more than `SETUP_PROOF_LONGEST` left stays good too long. A signature's
+ * proof has no end, and `validBefore` is null for it.
+ */
+export function setupProofWindowProblem(
+  validBefore: bigint | null,
+  now: bigint,
+): 'setup.proof_lapsing' | 'setup.proof_endless' | null {
+  if (validBefore === null) return null
+  if (validBefore <= now + SETUP_PROOF_MARGIN) return 'setup.proof_lapsing'
+  if (validBefore > now + SETUP_PROOF_LONGEST) return 'setup.proof_endless'
+  return null
+}
+
+/**
+ * Tempo's expiring nonce lane, the nonce key a transaction names to be taken only inside the
+ * short window before its `validBefore`, once, with no nonce of its own to use up.
+ */
+export const EXPIRING_NONCE_KEY = 2n ** 256n - 1n
+
+/** When a serialized transaction for `chainId` stops being good, or null for one with no end. */
+export function transactionValidBefore(transaction: Hex, chainId: number): bigint | null {
+  const tx = transactionOf(transaction, chainId)
+  if (!tx) throw new RangeError("The transaction can't be read for this chain")
+  return tx.validBefore === undefined ? null : BigInt(tx.validBefore)
+}
 
 /** How a setup's approval was said: a passkey's signature over its digest, or the transaction. */
 export const SETUP_PROOF_KINDS = ['webauthn_signature', 'webauthn_transaction'] as const
@@ -160,11 +190,15 @@ export function setupProofCheck(
   if (signed.transaction === null) {
     return { ok: true, transaction: null, kind: 'webauthn_signature', validBefore: null }
   }
-  // A transaction with no end could land at any time, even after its setup failed, and nothing
-  // could ever show it can't land, so it's never taken as a setup's proof.
+  // A transaction with no end, or on a nonce lane that lets it wait, could land long after its
+  // setup failed, and nothing could show it can't land in the meantime. Only Tempo's expiring lane,
+  // which takes a transaction once inside a short window before its end, is taken.
   const validBefore = signed.transaction.validBefore
   if (validBefore === undefined) {
     return no('setup.proof_endless', 'The transaction names no time it stops being good')
+  }
+  if (signed.transaction.nonceKey !== EXPIRING_NONCE_KEY) {
+    return no('setup.proof_endless', "The transaction isn't on Tempo's expiring nonce lane")
   }
   return {
     ok: true,

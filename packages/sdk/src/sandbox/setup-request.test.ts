@@ -392,3 +392,19 @@ describe('setting a business up from the agent', () => {
     )
   })
 })
+
+describe('the words for a setup that ended without being carried out', () => {
+  const ended = async (status: Record<string, unknown>) => {
+    const { setupEndedSentence } = await import('./setup-request.js')
+    return setupEndedSentence({ status } as never)
+  }
+
+  it('says plainly when the person cancelled it after a later change superseded the approval Avow took', async () => {
+    const words = await ended({ state: 'cancelled', at: NOW, reason: 'setup.superseded' })
+    expect(words).toContain('Your person cancelled the setup after changing the limits')
+    expect(words).toContain('nothing was set up')
+    expect(await ended({ state: 'cancelled', at: NOW })).toBe(
+      'The setup was cancelled, so nothing was set up. Start it again to ask afresh.',
+    )
+  })
+})

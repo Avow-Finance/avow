@@ -7979,8 +7979,10 @@
                           "setup.proof_lapsing",
                           "setup.proof_pending",
                           "setup.proof_endless",
+                          "setup.key_held",
                           "setup.proof_landed",
                           "setup.proof_reverted",
+                          "setup.superseded",
                           "setup.proof_replaced",
                           "passkey.required",
                           "passkey.type_invalid",
@@ -8060,6 +8062,10 @@
                       "at": {
                         "type": "string",
                         "pattern": "^(0|[1-9][0-9]*)$"
+                      },
+                      "reason": {
+                        "type": "string",
+                        "const": "setup.superseded"
                       }
                     },
                     "required": [
@@ -8541,8 +8547,10 @@
                           "setup.proof_lapsing",
                           "setup.proof_pending",
                           "setup.proof_endless",
+                          "setup.key_held",
                           "setup.proof_landed",
                           "setup.proof_reverted",
+                          "setup.superseded",
                           "setup.proof_replaced",
                           "passkey.required",
                           "passkey.type_invalid",
@@ -8622,6 +8630,10 @@
                       "at": {
                         "type": "string",
                         "pattern": "^(0|[1-9][0-9]*)$"
+                      },
+                      "reason": {
+                        "type": "string",
+                        "const": "setup.superseded"
                       }
                     },
                     "required": [
@@ -9097,8 +9109,10 @@
                           "setup.proof_lapsing",
                           "setup.proof_pending",
                           "setup.proof_endless",
+                          "setup.key_held",
                           "setup.proof_landed",
                           "setup.proof_reverted",
+                          "setup.superseded",
                           "setup.proof_replaced",
                           "passkey.required",
                           "passkey.type_invalid",
@@ -9178,6 +9192,10 @@
                       "at": {
                         "type": "string",
                         "pattern": "^(0|[1-9][0-9]*)$"
+                      },
+                      "reason": {
+                        "type": "string",
+                        "const": "setup.superseded"
                       }
                     },
                     "required": [
@@ -9649,8 +9667,10 @@
                           "setup.proof_lapsing",
                           "setup.proof_pending",
                           "setup.proof_endless",
+                          "setup.key_held",
                           "setup.proof_landed",
                           "setup.proof_reverted",
+                          "setup.superseded",
                           "setup.proof_replaced",
                           "passkey.required",
                           "passkey.type_invalid",
@@ -9730,6 +9750,10 @@
                       "at": {
                         "type": "string",
                         "pattern": "^(0|[1-9][0-9]*)$"
+                      },
+                      "reason": {
+                        "type": "string",
+                        "const": "setup.superseded"
                       }
                     },
                     "required": [
@@ -10196,8 +10220,10 @@
                           "setup.proof_lapsing",
                           "setup.proof_pending",
                           "setup.proof_endless",
+                          "setup.key_held",
                           "setup.proof_landed",
                           "setup.proof_reverted",
+                          "setup.superseded",
                           "setup.proof_replaced",
                           "passkey.required",
                           "passkey.type_invalid",
@@ -10277,6 +10303,10 @@
                       "at": {
                         "type": "string",
                         "pattern": "^(0|[1-9][0-9]*)$"
+                      },
+                      "reason": {
+                        "type": "string",
+                        "const": "setup.superseded"
                       }
                     },
                     "required": [
@@ -10916,8 +10946,10 @@
                           "setup.proof_lapsing",
                           "setup.proof_pending",
                           "setup.proof_endless",
+                          "setup.key_held",
                           "setup.proof_landed",
                           "setup.proof_reverted",
+                          "setup.superseded",
                           "setup.proof_replaced",
                           "passkey.required",
                           "passkey.type_invalid",
@@ -10997,6 +11029,10 @@
                       "at": {
                         "type": "string",
                         "pattern": "^(0|[1-9][0-9]*)$"
+                      },
+                      "reason": {
+                        "type": "string",
+                        "const": "setup.superseded"
                       }
                     },
                     "required": [
@@ -11632,8 +11668,10 @@
                           "setup.proof_lapsing",
                           "setup.proof_pending",
                           "setup.proof_endless",
+                          "setup.key_held",
                           "setup.proof_landed",
                           "setup.proof_reverted",
+                          "setup.superseded",
                           "setup.proof_replaced",
                           "passkey.required",
                           "passkey.type_invalid",
@@ -11713,6 +11751,10 @@
                       "at": {
                         "type": "string",
                         "pattern": "^(0|[1-9][0-9]*)$"
+                      },
+                      "reason": {
+                        "type": "string",
+                        "const": "setup.superseded"
                       }
                     },
                     "required": [
@@ -12255,8 +12297,10 @@
                           "setup.proof_lapsing",
                           "setup.proof_pending",
                           "setup.proof_endless",
+                          "setup.key_held",
                           "setup.proof_landed",
                           "setup.proof_reverted",
+                          "setup.superseded",
                           "setup.proof_replaced",
                           "passkey.required",
                           "passkey.type_invalid",
@@ -12336,6 +12380,10 @@
                       "at": {
                         "type": "string",
                         "pattern": "^(0|[1-9][0-9]*)$"
+                      },
+                      "reason": {
+                        "type": "string",
+                        "const": "setup.superseded"
                       }
                     },
                     "required": [
@@ -13170,8 +13218,10 @@
                   "setup.proof_lapsing",
                   "setup.proof_pending",
                   "setup.proof_endless",
+                  "setup.key_held",
                   "setup.proof_landed",
                   "setup.proof_reverted",
+                  "setup.superseded",
                   "setup.proof_replaced",
                   "passkey.required",
                   "passkey.type_invalid",
@@ -13504,8 +13554,10 @@
                   "setup.proof_lapsing",
                   "setup.proof_pending",
                   "setup.proof_endless",
+                  "setup.key_held",
                   "setup.proof_landed",
                   "setup.proof_reverted",
+                  "setup.superseded",
                   "setup.proof_replaced",
                   "passkey.required",
                   "passkey.type_invalid",
@@ -13907,8 +13959,10 @@
                   "setup.proof_lapsing",
                   "setup.proof_pending",
                   "setup.proof_endless",
+                  "setup.key_held",
                   "setup.proof_landed",
                   "setup.proof_reverted",
+                  "setup.superseded",
                   "setup.proof_replaced",
                   "passkey.required",
                   "passkey.type_invalid",
@@ -15574,8 +15628,10 @@
                   "setup.proof_lapsing",
                   "setup.proof_pending",
                   "setup.proof_endless",
+                  "setup.key_held",
                   "setup.proof_landed",
                   "setup.proof_reverted",
+                  "setup.superseded",
                   "setup.proof_replaced",
                   "passkey.required",
                   "passkey.type_invalid",
