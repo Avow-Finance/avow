@@ -413,9 +413,9 @@ export const REASON_CODES = {
   'setup.proof_landed':
     "The setup's transaction landed, or the agent's key is already on the account, so it isn't replaced",
   'setup.proof_reverted':
-    "The setup's transaction landed and failed on the chain, so the agent's key isn't on the account and the setup can't finish",
-  'setup.superseded':
-    'The person cancelled the setup after Avow had taken an earlier approval of it, since a later change of theirs superseded that approval, so nothing was set up. Start it again',
+    "The setup's transaction landed and failed on the chain, so the agent's key isn't on the account and the setup stops there. Start it again",
+  'setup.cancelled_by_person':
+    'The person cancelled the setup from its page while Avow was carrying it out, once its transaction could never land, so nothing was set up. Start it again',
   'setup.proof_replaced':
     "The setup's transaction isn't the one named any more, since another replaced it first, so this changes nothing",
   'passkey.required':

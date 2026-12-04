@@ -3,6 +3,8 @@ import {
   encodeApiBody,
   pairingCode,
   SANDBOX_PATHS,
+  SETUP_CANCELLATION_HEADER,
+  SETUP_CANCELLATION_READ,
   sandboxBusinessId,
   setupAskJson,
   setupSigningKeyDigest,
@@ -83,6 +85,8 @@ function avow(
   }
   let request: Record<string, unknown> | null = null
   let state: Record<string, unknown> = { state: 'waiting' }
+  // What each signed request said in the header asking why a setup was cancelled.
+  const heard: (string | undefined)[] = []
   const fetch = (async (input: string | URL | Request, init?: RequestInit) => {
     const url = new URL(String(input))
     const path = url.pathname
@@ -97,6 +101,7 @@ function avow(
       })
     }
     if (!init?.body) return json({ error: { reason: 'request.invalid' } }, 404)
+    heard.push((init.headers as Record<string, string>)[SETUP_CANCELLATION_HEADER])
     const body = JSON.parse(new TextDecoder().decode(init.body as Uint8Array))
     if (path === SANDBOX_PATHS.setupRequests) {
       const { signer, lock } = signed(path, init)
@@ -184,7 +189,7 @@ function avow(
     }
     return json({ error: { reason: 'request.invalid' } }, 404)
   }) as typeof globalThis.fetch
-  return { fetch, asks, reads }
+  return { fetch, asks, reads, heard }
 }
 
 describe('setting a business up from the agent', () => {
@@ -345,6 +350,10 @@ describe('setting a business up from the agent', () => {
     expect(read?.link).toBe(setupLink('ab'.repeat(16)))
     const cancelled = await cancelSetup({ store, fetch: world.fetch })
     expect(cancelled.request.status.state).toBe('cancelled')
+    // Every ask, read and cancellation asks Avow to say why a setup was cancelled, which Avow
+    // leaves out for an SDK that doesn't ask.
+    expect(world.heard.length).toBeGreaterThan(0)
+    expect(world.heard.every((h) => h === SETUP_CANCELLATION_READ)).toBe(true)
     await expect(setUpAvow({ store, fetch: world.fetch, pollEvery: 1 })).rejects.toThrow(
       'cancelled',
     )
@@ -399,9 +408,9 @@ describe('the words for a setup that ended without being carried out', () => {
     return setupEndedSentence({ status } as never)
   }
 
-  it('says plainly when the person cancelled it after a later change superseded the approval Avow took', async () => {
-    const words = await ended({ state: 'cancelled', at: NOW, reason: 'setup.superseded' })
-    expect(words).toContain('Your person cancelled the setup after changing the limits')
+  it('says plainly when the person cancelled it from its page while it was carried out', async () => {
+    const words = await ended({ state: 'cancelled', at: NOW, reason: 'setup.cancelled_by_person' })
+    expect(words).toContain('Your person cancelled the setup from its page before it finished')
     expect(words).toContain('nothing was set up')
     expect(await ended({ state: 'cancelled', at: NOW })).toBe(
       'The setup was cancelled, so nothing was set up. Start it again to ask afresh.',

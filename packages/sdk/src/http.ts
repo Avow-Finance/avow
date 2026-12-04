@@ -173,6 +173,11 @@ export interface AvowRequestConfig {
   /** The clock, in unix seconds. The system clock by default. */
   now?: () => bigint
   fetch?: typeof fetch
+  /**
+   * Headers sent with every request beside the signed ones, such as one saying which parts of an
+   * answer this client reads. They're outside the signature, so they never decide what Avow does.
+   */
+  headers?: Readonly<Record<string, string>>
   /** Receives each signed request, so the signer can keep the record of what it asked Avow. */
   onSigned?: (request: Signed<ApiRequest>) => void
   /** Hears about each resend before it waits, so a long run of them never goes unseen. */
@@ -303,7 +308,12 @@ export function avowRequests(config: AvowRequestConfig) {
       try {
         const response = await fetchOnce(`${audience}${path}`, {
           method: 'POST',
-          headers: { authorization, 'content-type': 'application/json', ...clientHeader },
+          headers: {
+            ...config.headers,
+            authorization,
+            'content-type': 'application/json',
+            ...clientHeader,
+          },
           body,
           redirect: 'error',
           signal: AbortSignal.timeout(attemptTimeout),

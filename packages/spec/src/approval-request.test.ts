@@ -156,10 +156,10 @@ describe("a request's states", () => {
     expect(canApprovalMove('executing', 'cancelled')).toBe(true)
   })
 
-  it('reads a cancellation with no reason, or superseded by a later change, and no other reason', () => {
+  it('reads a cancellation with no reason, or by the person, and no other reason', () => {
     const read = (status: unknown) => approvalStatusJson.safeParse(status).success
     expect(read({ state: 'cancelled', at: '1' })).toBe(true)
-    expect(read({ state: 'cancelled', at: '1', reason: 'setup.superseded' })).toBe(true)
+    expect(read({ state: 'cancelled', at: '1', reason: 'setup.cancelled_by_person' })).toBe(true)
     expect(read({ state: 'cancelled', at: '1', reason: 'setup.business_exists' })).toBe(false)
   })
 

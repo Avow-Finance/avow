@@ -7982,7 +7982,7 @@
                           "setup.key_held",
                           "setup.proof_landed",
                           "setup.proof_reverted",
-                          "setup.superseded",
+                          "setup.cancelled_by_person",
                           "setup.proof_replaced",
                           "passkey.required",
                           "passkey.type_invalid",
@@ -8065,7 +8065,7 @@
                       },
                       "reason": {
                         "type": "string",
-                        "const": "setup.superseded"
+                        "const": "setup.cancelled_by_person"
                       }
                     },
                     "required": [
@@ -8550,7 +8550,7 @@
                           "setup.key_held",
                           "setup.proof_landed",
                           "setup.proof_reverted",
-                          "setup.superseded",
+                          "setup.cancelled_by_person",
                           "setup.proof_replaced",
                           "passkey.required",
                           "passkey.type_invalid",
@@ -8633,7 +8633,7 @@
                       },
                       "reason": {
                         "type": "string",
-                        "const": "setup.superseded"
+                        "const": "setup.cancelled_by_person"
                       }
                     },
                     "required": [
@@ -9112,7 +9112,7 @@
                           "setup.key_held",
                           "setup.proof_landed",
                           "setup.proof_reverted",
-                          "setup.superseded",
+                          "setup.cancelled_by_person",
                           "setup.proof_replaced",
                           "passkey.required",
                           "passkey.type_invalid",
@@ -9195,7 +9195,7 @@
                       },
                       "reason": {
                         "type": "string",
-                        "const": "setup.superseded"
+                        "const": "setup.cancelled_by_person"
                       }
                     },
                     "required": [
@@ -9670,7 +9670,7 @@
                           "setup.key_held",
                           "setup.proof_landed",
                           "setup.proof_reverted",
-                          "setup.superseded",
+                          "setup.cancelled_by_person",
                           "setup.proof_replaced",
                           "passkey.required",
                           "passkey.type_invalid",
@@ -9753,7 +9753,7 @@
                       },
                       "reason": {
                         "type": "string",
-                        "const": "setup.superseded"
+                        "const": "setup.cancelled_by_person"
                       }
                     },
                     "required": [
@@ -10223,7 +10223,7 @@
                           "setup.key_held",
                           "setup.proof_landed",
                           "setup.proof_reverted",
-                          "setup.superseded",
+                          "setup.cancelled_by_person",
                           "setup.proof_replaced",
                           "passkey.required",
                           "passkey.type_invalid",
@@ -10306,7 +10306,7 @@
                       },
                       "reason": {
                         "type": "string",
-                        "const": "setup.superseded"
+                        "const": "setup.cancelled_by_person"
                       }
                     },
                     "required": [
@@ -10949,7 +10949,7 @@
                           "setup.key_held",
                           "setup.proof_landed",
                           "setup.proof_reverted",
-                          "setup.superseded",
+                          "setup.cancelled_by_person",
                           "setup.proof_replaced",
                           "passkey.required",
                           "passkey.type_invalid",
@@ -11032,7 +11032,7 @@
                       },
                       "reason": {
                         "type": "string",
-                        "const": "setup.superseded"
+                        "const": "setup.cancelled_by_person"
                       }
                     },
                     "required": [
@@ -11671,7 +11671,7 @@
                           "setup.key_held",
                           "setup.proof_landed",
                           "setup.proof_reverted",
-                          "setup.superseded",
+                          "setup.cancelled_by_person",
                           "setup.proof_replaced",
                           "passkey.required",
                           "passkey.type_invalid",
@@ -11754,7 +11754,7 @@
                       },
                       "reason": {
                         "type": "string",
-                        "const": "setup.superseded"
+                        "const": "setup.cancelled_by_person"
                       }
                     },
                     "required": [
@@ -12300,7 +12300,7 @@
                           "setup.key_held",
                           "setup.proof_landed",
                           "setup.proof_reverted",
-                          "setup.superseded",
+                          "setup.cancelled_by_person",
                           "setup.proof_replaced",
                           "passkey.required",
                           "passkey.type_invalid",
@@ -12383,7 +12383,7 @@
                       },
                       "reason": {
                         "type": "string",
-                        "const": "setup.superseded"
+                        "const": "setup.cancelled_by_person"
                       }
                     },
                     "required": [
@@ -13221,7 +13221,7 @@
                   "setup.key_held",
                   "setup.proof_landed",
                   "setup.proof_reverted",
-                  "setup.superseded",
+                  "setup.cancelled_by_person",
                   "setup.proof_replaced",
                   "passkey.required",
                   "passkey.type_invalid",
@@ -13557,7 +13557,7 @@
                   "setup.key_held",
                   "setup.proof_landed",
                   "setup.proof_reverted",
-                  "setup.superseded",
+                  "setup.cancelled_by_person",
                   "setup.proof_replaced",
                   "passkey.required",
                   "passkey.type_invalid",
@@ -13962,7 +13962,7 @@
                   "setup.key_held",
                   "setup.proof_landed",
                   "setup.proof_reverted",
-                  "setup.superseded",
+                  "setup.cancelled_by_person",
                   "setup.proof_replaced",
                   "passkey.required",
                   "passkey.type_invalid",
@@ -15631,7 +15631,7 @@
                   "setup.key_held",
                   "setup.proof_landed",
                   "setup.proof_reverted",
-                  "setup.superseded",
+                  "setup.cancelled_by_person",
                   "setup.proof_replaced",
                   "passkey.required",
                   "passkey.type_invalid",
