@@ -114,7 +114,7 @@ import {
   SELLER_DECLINE_REASONS,
   unfinishedFor,
 } from './services.js'
-import { THREAD_MOVE_TOOLS, threadMoveTools } from './thread-tools.js'
+import { THREAD_MOVE_TOOLS, threadMoveTools, withdrawThread } from './thread-tools.js'
 import { type ToolAnswer, usd } from './tool-answer.js'
 
 /**
@@ -255,12 +255,11 @@ const CONSTRAINT_PROPERTIES = {
 type FreeTool = 'connect' | 'status' | 'verify' | 'test_sellers'
 
 /**
- * The tools for services between two agents. `order` and `withdraw_order` are a buyer's, and
- * `order` funds under the agent's mandate like any other commitment. `search_offers` is a buyer's
- * too, and only reads Avow's directory under the agent's mandate. The first four, `sell` and
- * `decline` are a supplier's, `thread` reads a thread order for either side, and `counter_offer` and
- * `accept_proposal` make that side's next move in one, for an agent
- * connected to sell. A supplier's agent is held by its signing key, the offers in its folder and,
+ * The tools for services between two agents. `order`, `negotiate` and `withdraw_order` are a
+ * buyer's, and `order` and `negotiate` fund under the agent's mandate like any other commitment.
+ * `search_offers` is a buyer's too, and only reads Avow's directory under the agent's mandate. The
+ * first four, `sell` and `decline` are a supplier's, `thread` reads a thread order for either side,
+ * and `counter_offer` and `accept_proposal` make that side's next move in one. A supplier's agent is held by its signing key, the offers in its folder and,
  * once Avow serves one, the seller's mandate its own SDK holds it to, and the tools say which
  * stand. `list_offer` and `withdraw_listing` reach Avow, which lists an offer only where it holds
  * seller's mandates and only after checking the offer against the agent's newest one. None reports
@@ -278,6 +277,7 @@ const SERVICE_TOOLS = [
   'decline',
   'withdraw_order',
   'thread',
+  'negotiate',
   'counter_offer',
   'accept_proposal',
 ] as const
@@ -768,7 +768,7 @@ export const MCP_TOOLS = [
       openWorldHint: false,
     },
     description:
-      "Publishes an offer of a service your business sells by the unit at a fixed price, such as a transcript or a design review, for an agent connected to sell. It keeps the offer in this folder and answers with the offer to hand a buyer's agent, which orders from it. Nothing is sent to Avow until list_offer lists it. Take the price and both charges from your person and never choose them yourself. Where Avow holds a seller's mandate for your signing key, your agent holds the offer, and everything sell signs, to the newest one and refuses what it doesn't allow, with the reason. Where the deployment holds none, the offer and your signing key are the only bounds on what sell will sign. A booking reserves the larger of the two charges from the buyer, and the supplier can charge nothing else. Publishing an item of the same name again replaces its offer, and orders for the old one are no longer quoted. Give bargain only when your person wants terms open to bargaining, with the lead time's band when lead-time is open, and never open one yourself. An offer that opens nothing stays exactly as before. A term opens only where your seller's mandate also lets your agent move it, and publishing is refused when the mandate keeps one fixed, with the call that asks for a mandate replacing it. No SDK call opens a thread order yet, so an order an SDK buyer sends books at the listed terms, and a buyer that opens a thread order through Avow's API bargains with your agent over the terms both open.",
+      "Publishes an offer of a service your business sells by the unit at a fixed price, such as a transcript or a design review, for an agent connected to sell. It keeps the offer in this folder and answers with the offer to hand a buyer's agent, which orders from it. Nothing is sent to Avow until list_offer lists it. Take the price and both charges from your person and never choose them yourself. Where Avow holds a seller's mandate for your signing key, your agent holds the offer, and everything sell signs, to the newest one and refuses what it doesn't allow, with the reason. Where the deployment holds none, the offer and your signing key are the only bounds on what sell will sign. A booking reserves the larger of the two charges from the buyer, and the supplier can charge nothing else. Publishing an item of the same name again replaces its offer, and orders for the old one are no longer quoted. Give bargain only when your person wants terms open to bargaining, with the lead time's band when lead-time is open, and never open one yourself. An offer that opens nothing stays exactly as before. A term opens only where your seller's mandate also lets your agent move it, and publishing is refused when the mandate keeps one fixed, with the call that asks for a mandate replacing it. An order books at the listed terms, and a buyer's agent that opens a thread order with negotiate bargains with your agent over the terms both open.",
     inputSchema: {
       type: 'object',
       properties: {
@@ -1016,7 +1016,7 @@ export const MCP_TOOLS = [
       openWorldHint: true,
     },
     description:
-      "Lists the service orders waiting on your agent. As a supplier, those are new orders to quote and funded ones to accept. As a buyer, those are the orders you sent and haven't seen through, each with where it stands.",
+      "Lists the service orders waiting on your agent. As a supplier, those are new orders to quote and funded ones to accept. As a buyer, those are the orders you sent and haven't seen through, each with where it stands, and the thread orders you opened with negotiate.",
     inputSchema: noInput,
   },
   {
@@ -1104,7 +1104,7 @@ export const MCP_TOOLS = [
       openWorldHint: true,
     },
     description:
-      "Reads a thread order, a service order carried as a signed record of moves, as either side. It replays every move with the open spec's threadProblem before saying where the thread stands, and says so when the record doesn't replay. Avow's mailbox opens a term only where the offer opens it and the seller's newest mandate lets its agent move it, so on an offer that opens none a thread is a proposal the supplier accepts or declines. No SDK call opens a thread order yet, so one comes from a buyer using Avow's API. An agreed thread is no commitment until the supplier's acceptance is on the buyer's lock.",
+      "Reads a thread order, a service order carried as a signed record of moves, as either side. It replays every move with the open spec's threadProblem before saying where the thread stands, and says so when the record doesn't replay. Avow's mailbox opens a term only where the offer opens it and the seller's newest mandate lets its agent move it, so on an offer that opens none a thread is a proposal the supplier accepts or declines. A buyer's agent opens one with negotiate. An agreed thread is no commitment until the supplier's acceptance is on the buyer's lock.",
     inputSchema: {
       type: 'object',
       properties: {
@@ -2406,6 +2406,8 @@ export function mcpAgent(
     const read = await Promise.allSettled(kept.map((r) => mine.read(r.orderId)))
     const sent = read.flatMap((r) => (r.status === 'fulfilled' ? [r.value] : []))
     const unread = kept.filter((_, i) => read[i]?.status === 'rejected').map((r) => r.orderId)
+    // The thread orders this agent opened and hasn't seen end, which negotiate carries on.
+    const threads = (await mine.threads()).map((r) => r.orderId)
     const next = (o: ServiceOrder) =>
       o.status === 'requested'
         ? publishedOffer(o, offered)
@@ -2424,6 +2426,9 @@ export function mcpAgent(
       ...unread.map(
         (id) => `From you. Order ${id} couldn't be read. Call order with order ${id} to hear why.`,
       ),
+      ...threads.map(
+        (id) => `From you. Thread order ${id}. Call negotiate with order ${id} to carry it on.`,
+      ),
     ]
     return {
       text:
@@ -2435,6 +2440,7 @@ export function mcpAgent(
       structured: {
         selling: selling === null ? null : selling.map(orderFacts),
         buying: sent.map(orderFacts),
+        threads,
         unread,
       },
       isError: false,
@@ -2590,7 +2596,16 @@ export function mcpAgent(
   async function withdrawTool(args: Record<string, unknown>): Promise<ToolAnswer> {
     const orderId = typeof args.order === 'string' ? args.order.trim() : ''
     if (orderId === '') throw new RangeError('Give the id of an order your business sent')
-    const order = await (await services()).withdrawOrder(orderId)
+    const mine = await services()
+    const thread = await withdrawThread(mine, orderId)
+    if (thread) {
+      return {
+        text: `Withdrew thread order ${orderId}. Nothing is reserved, and the seller can no longer agree to it.`,
+        structured: { order: orderId, status: thread.status, step: 'withdrawn' },
+        isError: false,
+      }
+    }
+    const order = await mine.withdrawOrder(orderId)
     return {
       text: `Withdrew order ${orderId}. Nothing is reserved, and the supplier can no longer be funded for it.`,
       structured: orderFacts(order),
@@ -2598,7 +2613,11 @@ export function mcpAgent(
     }
   }
 
-  const threadTools = threadMoveTools(services)
+  const threadTools = threadMoveTools(services, {
+    readOffer: readSharedOffer,
+    wait: options.orderWait ?? ORDER_WAIT_MS,
+    ...(options.pollEvery ? { pollEvery: options.pollEvery } : {}),
+  })
 
   async function threadTool(args: Record<string, unknown>): Promise<ToolAnswer> {
     const orderId = typeof args.order === 'string' ? args.order.trim() : ''
@@ -2723,6 +2742,7 @@ export function mcpAgent(
         if (name === 'decline') return await declineTool(args)
         if (name === 'withdraw_order') return await withdrawTool(args)
         if (name === 'thread') return await threadTool(args)
+        if (name === 'negotiate') return await threadTools.negotiate(args)
         if (name === 'counter_offer') return await threadTools.counter(args)
         if (name === 'accept_proposal') return await threadTools.accept(args)
         if (name === 'authority') return await authority()

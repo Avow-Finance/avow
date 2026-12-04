@@ -42,10 +42,11 @@ import {
   type ServiceOfferDraft,
   sandboxServices,
 } from '../sandbox/services.js'
-import { NO_THREAD_YET, openTermsSentence, readOpenTerms } from './bargain.js'
+import { HOW_TO_BARGAIN, openTermsSentence, readOpenTerms } from './bargain.js'
 import { bargainWayOut } from './guided-bargain.js'
 import { readSearchArgs, searchSentences } from './offer-search.js'
 import { fileStore } from './platform.js'
+import { withdrawThread } from './thread-tools.js'
 
 /**
  * Services from a terminal, and the words the command line and the MCP server both say about an
@@ -262,7 +263,7 @@ export function offerSentences(v: OfferVersion): string[] {
 /** What an offer opens to bargaining and what stands between that and a bargained booking. */
 function bargainSentences(v: ServiceOfferVersion): string[] {
   const open = openTermsSentence(v)
-  return open ? [open, NO_THREAD_YET] : []
+  return open ? [open, HOW_TO_BARGAIN] : []
 }
 
 /** A job offer in sentences, with every rule that sets what a job costs and reserves. */
@@ -385,6 +386,19 @@ export function readSharedOffer(shared: unknown): ServiceOfferVersion | null {
   }
   const offer = parseServiceOfferVersion(json)
   return offer.ok ? offer.value : null
+}
+
+/** An offer read from the file a supplier's agent wrote, or the reason it can't be read. */
+export function readOfferFile(file: string): ServiceOfferVersion {
+  let text: string
+  try {
+    text = readFileSync(resolve(file), 'utf8')
+  } catch {
+    throw new RangeError(`There's no file ${file} to read the offer from.`)
+  }
+  const offer = readSharedOffer(text)
+  if (!offer) throw new RangeError(`${file} doesn't hold an offer the service template takes.`)
+  return offer
 }
 
 /**
@@ -941,11 +955,15 @@ export async function declineCommand(args: readonly string[]): Promise<void> {
   console.log(orderSentence(declined.order))
 }
 
-/** Withdraws a service order this folder's agent sent, from a terminal. */
+/** Withdraws a service order or a thread order this folder's agent sent, from a terminal. */
 export async function withdrawCommand(args: readonly string[]): Promise<void> {
   const [order, ...rest] = args
   if (!order || rest.length > 0) return fail('withdraw takes <order>')
   const services = await sandboxServices({ store: fileStore() })
+  if (await withdrawThread(services, order)) {
+    console.log(`Withdrew thread order ${order}. Nothing is reserved.`)
+    return
+  }
   console.log(orderSentence(await services.withdrawOrder(order)))
 }
 

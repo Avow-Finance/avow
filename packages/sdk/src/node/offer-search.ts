@@ -11,7 +11,7 @@ import {
   type SellerCategory,
 } from '@avow-finance/spec'
 import type { OfferSearchInput, OfferSearchOutcome } from '../sandbox/offer-search.js'
-import { NO_THREAD_YET, openTermsSentence } from './bargain.js'
+import { HOW_TO_BARGAIN, openTermsSentence } from './bargain.js'
 
 /**
  * A search of Avow's directory in the units a person or a model gives it, dollars and a date, and
@@ -185,7 +185,7 @@ export function searchSentences(outcome: OfferSearchOutcome): string[] {
     ...([...eligible.offers, ...needingApproval.offers].some(
       (m) => !isJobOfferVersion(m.version) && openTermsSentence(m.version) !== null,
     )
-      ? [NO_THREAD_YET]
+      ? [HOW_TO_BARGAIN]
       : []),
     'A result grants nothing. Booking an offer checks your mandate and funds again, and Avow refuses a version replaced or withdrawn since.',
   ]
