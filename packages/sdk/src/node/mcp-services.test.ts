@@ -163,7 +163,7 @@ describe("the MCP server's tools for services", () => {
     expect(open.text).toContain(
       'It opens the price and the lead time to bargaining. A bargained price is never above the listed $50 and a bargained lead time stays from 12 hours to 2 days.',
     )
-    expect(open.text).toContain('an order an SDK buyer sends books at the listed terms')
+    expect(open.text).toContain('An order books at the listed terms')
     expect(readSharedOffer(open.structured.offer)?.negotiation).toEqual({
       open: ['unitPrice', 'leadTime'],
       leadTime: { min: 43_200n, max: 172_800n },

@@ -23,8 +23,8 @@ Start here
   top-up    asks the faucet for more test dollars for this agent's business, once a day
   start     sets up and runs the sample agent in a folder create-avow-agent made
 
-Also here: offer, order, listen, sell, ask-to-sell, ask-to-approve-sale, decline, withdraw,
-thread, counter, accept, job and fresh. avow-sandbox help --all describes every command and option.
+Also here: offer, order, negotiate, listen, sell, ask-to-sell, ask-to-approve-sale, decline,
+withdraw, thread, counter, accept, job and fresh. avow-sandbox help --all describes them all.
 
 It runs on Tempo's Moderato testnet with test dollars. Nothing here moves real money.`
 
@@ -50,9 +50,9 @@ export const HELP_ALL = `avow-sandbox [start | job | fresh] [--provider local|an
   offer    publish makes an offer of a service this business sells, from --name, --summary,
            --price, --evidence, --late-cancellation and --no-show, and writes the file a buyer's
            agent orders from. --bargain price,quantity,lead-time opens those terms to bargaining,
-           with --lead-hours-min and --lead-hours-max for the lead time's band. No SDK call opens
-           a thread order yet, so an SDK buyer's order books at the listed terms. list shows
-           what's published, and withdraw <id> takes one back.
+           with --lead-hours-min and --lead-hours-max for the lead time's band. An order books at
+           the listed terms, and only negotiate bargains. list shows what's published, and
+           withdraw <id> takes one back.
            list-with-avow <id> lists a published offer in Avow's directory, checked against the
            seller's mandate, withdraw-from-avow <id> takes it away, and listed-with-avow shows
            what Avow lists. search --budget <dollars> finds listed offers your agent's mandate
@@ -60,6 +60,10 @@ export const HELP_ALL = `avow-sandbox [start | job | fresh] [--provider local|an
   order    orders units of a supplier's offer with --offer <file> and --quantity, or the demo
            job from another business with --supplier <id>. Either way it checks the quote, funds
            it and waits for the acceptance
+  negotiate  opens a thread order on a supplier's offer with --offer <file>, --quantity, and
+           --price <dollars> or --lead-hours <h> where the offer opens them, checked against the
+           offer and this agent's mandate before it's signed. It waits on the seller, stops when
+           the seller counters, and funds the thread once it's agreed. <order> carries one on
   listen   reads the business's inbox and quotes and accepts each order, until you stop it. A
            service order it won't quote it declines with a reason the buyer hears. It keeps a status
            line, keeps a second listener off the folder, and when it stops says why, what still
@@ -70,7 +74,8 @@ export const HELP_ALL = `avow-sandbox [start | job | fresh] [--provider local|an
            needs to keep listen running unattended on macOS or Linux
   decline  declines a service order to this business with <order> --reason <code>, and
            --retry-minutes <n> or --available <n> where the reason takes them
-  withdraw takes back a service order this agent sent, with <order>, before it's funded
+  withdraw takes back a service order or a thread order this business sent, with <order>,
+           before it's funded
   thread   reads a thread order with <order> and replays its moves before saying where it stands
   counter  answers the open proposal in a thread order with <order> and --price <dollars>,
            --quantity <n> or --lead-hours <h>, on this agent's turn, checked against the thread

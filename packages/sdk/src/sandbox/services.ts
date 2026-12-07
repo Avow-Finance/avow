@@ -44,6 +44,7 @@ import {
   serviceQuoteProblem,
   supplierDeclineReason,
   type ThreadOrder,
+  type ThreadOrderRequest,
   termsPrice,
   threadProblem,
   toWire,
@@ -94,6 +95,12 @@ import {
 } from './seller-terms.js'
 import { type Quoted, readQuoted, takePlace } from './service-quoted.js'
 import { addCommitment, inTurn, loadCommitments, readJson, whileSending, write } from './store.js'
+import {
+  type ProposedTerms,
+  type ThreadBuyOutcome,
+  type ThreadBuyStep,
+  threadBuying,
+} from './thread-buying.js'
 import { type CounterChange, threadMoves } from './thread-moves.js'
 
 /**
@@ -472,8 +479,9 @@ export interface SandboxServices {
    * either side. It changes only the terms given, and only those the offer opens to bargaining,
    * within its lead time band and never above its listed price. The move is checked against the
    * thread and against this side's own mandate before it's signed, and refused with the reason
-   * as a `ThreadMoveRefusal` when either refuses it. Avow's mailbox holds no offer that opens a
-   * term yet, so it refuses a counter-offer and says why.
+   * as a `ThreadMoveRefusal` when either refuses it. Avow's mailbox opens a term only where the
+   * offer opens it and the seller's newest mandate lets its agent move it, and refuses a
+   * counter-offer on any other term with `terms.not_negotiable`.
    */
   counterOffer(orderId: string, change: CounterChange): Promise<ThreadOrder>
   /**
@@ -490,6 +498,47 @@ export interface SandboxServices {
     orderId: string,
     decline: { reason: DeclineReason; retryAt?: bigint; available?: number } | null,
   ): Promise<ThreadOrder>
+  /**
+   * Opens a thread order on an offer with this agent's first proposal, the quantity and a unit
+   * price and lead time that default to the offer's own, and sees it through. The proposal moves
+   * only terms the offer opens, keeps a moved lead time in its band and asks no more than the
+   * listed price, and it's checked against the thread's rules and the agent's mandate before it's
+   * signed, or refused with a `ThreadMoveRefusal` and nothing sent. It then waits while the
+   * supplier moves, and answers with `turn: 'buyer'` when the supplier counters, so the agent
+   * counters, accepts or withdraws and calls this again with `resume`. Once the thread is agreed
+   * it funds the commitment as `buy` funds a quote: it builds the agreed terms itself, checks the
+   * supplier's agreement against them, commits under the agent's mandate, tells the mailbox and
+   * waits for the supplier to accept on the lock. An agreed thread is no commitment until then.
+   * With `resume`, it carries on a thread this agent opened, and never funds a second commitment.
+   */
+  negotiate(
+    o: (
+      | { offer: ServiceOfferVersion; quantity: number; terms?: ProposedTerms }
+      | { resume: string }
+    ) & {
+      onStep?: (step: ThreadBuyStep) => void
+      pollEvery?: number
+      signal?: AbortSignal
+    },
+  ): Promise<ThreadBuyOutcome>
+  /**
+   * Opens a thread order with this agent's first proposal, after the same checks as `negotiate`,
+   * and answers with the thread as Avow holds it, without waiting on the supplier.
+   */
+  openThread(o: {
+    offer: ServiceOfferVersion
+    quantity: number
+    terms?: ProposedTerms
+  }): Promise<ThreadOrder>
+  /** The thread orders this agent opened and hasn't seen end, oldest first, as the folder keeps them. */
+  threads(): Promise<ThreadOrderRequest[]>
+  /**
+   * Withdraws a thread order this business opened, before it's funded, with the buyer's decline,
+   * which any active agent of the business can make. It answers with the thread as Avow then holds
+   * it, or null when the id names no thread order this business opened, so the caller can withdraw
+   * it as a service order.
+   */
+  withdrawThread(orderId: string): Promise<ThreadOrder | null>
   /** The orders waiting on this business as supplier: new ones to quote, funded ones to accept. */
   inbox(): Promise<ServiceOrder[]>
   /**
@@ -1146,24 +1195,13 @@ export async function sandboxServices(o: MailboxOptions = {}): Promise<SandboxSe
     const changed = serviceQuoteProblem({ ...mine, buyer }, quote, settlement)
     if (changed) return { ok: false, reason: changed, order: current }
 
-    // A reserve already on the lock, from a run that stopped after funding, is reported as it is.
-    let fundedIn: Hex | null = null
-    if (!(await context.held(mine.commitmentId))) {
-      const result = await context.commit({
-        supplier: await context.supplierProfile(mine.offer.supplier),
-        terms: quote.terms,
-        salt: quote.salt,
-        agreement: quote.agreement,
-        supplierSignature: quote.supplierSignature,
-      })
-      if (result.ok) {
-        fundedIn = result.commitment.reservedIn ?? null
-      } else if (!(await context.held(mine.commitmentId))) {
-        return { ok: false, reason: result.reason, order: current }
-      }
-      // Refused with the reserve on the lock means another run of this agent funded it meanwhile.
-    }
-    await record(mine, quote)
+    const reserved = await reserve({
+      commitmentId: mine.commitmentId,
+      supplier: mine.offer.supplier,
+      quote,
+    })
+    if (!reserved.ok) return { ok: false, reason: reserved.reason, order: current }
+    const { fundedIn } = reserved
     const reported = await context.reportReserved(
       SANDBOX_PATHS.serviceReserved(mine.orderId),
       fundedIn,
@@ -1174,14 +1212,45 @@ export async function sandboxServices(o: MailboxOptions = {}): Promise<SandboxSe
     return { order: reported }
   }
 
+  /**
+   * Funds a quote the buyer checked, under the agent's mandate, and adds the commitment to the ones
+   * this agent made. A reserve already on the lock, from a run that stopped after funding, is taken
+   * as it is and never funded twice. A service order's quote and an agreed thread both fund here.
+   */
+  async function reserve(o: {
+    commitmentId: Hex
+    supplier: string
+    quote: ServiceQuote
+  }): Promise<{ ok: true; fundedIn: Hex | null } | { ok: false; reason: ReasonCode }> {
+    const { commitmentId, supplier, quote } = o
+    let fundedIn: Hex | null = null
+    if (!(await context.held(commitmentId))) {
+      const result = await context.commit({
+        supplier: await context.supplierProfile(supplier),
+        terms: quote.terms,
+        salt: quote.salt,
+        agreement: quote.agreement,
+        supplierSignature: quote.supplierSignature,
+      })
+      if (result.ok) {
+        fundedIn = result.commitment.reservedIn ?? null
+      } else if (!(await context.held(commitmentId))) {
+        return { ok: false, reason: result.reason }
+      }
+      // Refused with the reserve on the lock means another run of this agent funded it meanwhile.
+    }
+    await record(commitmentId, supplier, quote)
+    return { ok: true, fundedIn }
+  }
+
   /** Adds the commitment to the ones this agent made, once, so it's listed with the others. */
-  const record = (mine: ServiceOrderRequest, quote: ServiceQuote) =>
+  const record = (commitmentId: Hex, supplier: string, quote: ServiceQuote) =>
     inTurn(store, async () => {
       const reference: CommitmentReference = {
         kind: 'commitment',
         chainId: deployment.chainId,
         lock: business.lock,
-        commitmentId: mine.commitmentId,
+        commitmentId,
         side: 'buyer',
         termsHash: quote.agreement.termsHash,
       }
@@ -1190,7 +1259,7 @@ export async function sandboxServices(o: MailboxOptions = {}): Promise<SandboxSe
       await addCommitment(store, {
         reference,
         amount: quote.terms.backing.amount,
-        supplier: mine.offer.supplier,
+        supplier,
         mandateHash: quote.agreement.mandateHash,
         madeAt: systemClock(),
         price: termsPrice(quote.terms),
@@ -1539,6 +1608,10 @@ export async function sandboxServices(o: MailboxOptions = {}): Promise<SandboxSe
       ? { ok: true as const, value: order }
       : { ok: false as const, reason: 'message.invalid' as const }
   }
+  const checkBuyer = async (o: Parameters<SandboxAgent['checkOrder']>[0]) => {
+    buyerChecks ??= sandboxAgent({ store, deployment, session: null, fetch: context.send })
+    return (await buyerChecks).checkOrder(o)
+  }
   const moves = threadMoves({
     businessId: business.businessId,
     readThread,
@@ -1563,10 +1636,7 @@ export async function sandboxServices(o: MailboxOptions = {}): Promise<SandboxSe
     },
     settlement,
     published: publishedServices,
-    checkBuyer: async (o) => {
-      buyerChecks ??= sandboxAgent({ store, deployment, session: null, fetch: context.send })
-      return (await buyerChecks).checkOrder(o)
-    },
+    checkBuyer,
     sellerStanding,
     // A supplier's counter-offer or acceptance signs an agreement, so like a quote it's held to
     // the seller's mandate and takes a place in the item's capacity for the day, in one change.
@@ -1628,6 +1698,51 @@ export async function sandboxServices(o: MailboxOptions = {}): Promise<SandboxSe
     now: systemClock,
   })
 
+  // The buyer's side of a thread order: opening it, and funding it once it's agreed.
+  const buyingThreads = threadBuying({
+    businessId: business.businessId,
+    store,
+    domain,
+    settlement,
+    agentKey: context.agentKey,
+    open: (request) =>
+      asAgent({ domain, path: SANDBOX_PATHS.threadOrders, body: request, read: threadMoveReader }),
+    readThread,
+    checkBuyer,
+    held: async (commitmentId) => (await context.held(commitmentId)) !== null,
+    reserve,
+    reportReserved: (orderId, fundedIn, signal) =>
+      context.reportReserved(
+        SANDBOX_PATHS.threadReserved(orderId),
+        fundedIn,
+        threadMoveReader,
+        signal,
+      ),
+    now: systemClock,
+  })
+
+  /** A decline ends the thread, so a buyer's withdrawal also forgets the thread it kept. */
+  const declineThread: SandboxServices['declineThread'] = async (orderId, decline) => {
+    const declined = await moves.declineThread(orderId, decline)
+    if (declined.buyer.businessId === business.businessId) await buyingThreads.forget(orderId)
+    return declined
+  }
+
+  async function withdrawThread(orderId: string): Promise<ThreadOrder | null> {
+    const kept = (await buyingThreads.threads()).some((r) => r.orderId === orderId)
+    if (!kept) {
+      let read: ReadThread
+      try {
+        read = await readThread(orderId)
+      } catch (error) {
+        if (error instanceof AvowApiError && error.status === 404) return null
+        throw error
+      }
+      if (read.order.buyer.businessId !== business.businessId) return null
+    }
+    return declineThread(orderId, null)
+  }
+
   return {
     businessId: business.businessId,
     sells,
@@ -1653,7 +1768,13 @@ export async function sandboxServices(o: MailboxOptions = {}): Promise<SandboxSe
     buy,
     withdrawOrder,
     readThread,
-    ...moves,
+    counterOffer: moves.counterOffer,
+    acceptProposal: moves.acceptProposal,
+    declineThread,
+    negotiate: buyingThreads.negotiate,
+    openThread: buyingThreads.openThread,
+    threads: buyingThreads.threads,
+    withdrawThread,
     inbox,
     decline,
     quotes,

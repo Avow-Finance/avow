@@ -52,13 +52,14 @@ import {
   offerCommand,
   orderServiceCommand,
   ordersService,
+  readOfferFile,
   threadCommand,
   withdrawCommand,
 } from './services.js'
 import { terminalInput } from './session-input.js'
 import { setUpCommand } from './set-up.js'
 import { carryOnLine, readThen } from './then.js'
-import { acceptCommand, counterCommand } from './thread-tools.js'
+import { acceptCommand, counterCommand, negotiateCommand } from './thread-commands.js'
 import { topUpCommand } from './top-up.js'
 import { tryCommand } from './try.js'
 import { verifyCommand } from './verify.js'
@@ -126,6 +127,15 @@ async function main(args: readonly string[]): Promise<void> {
   if (args[0] === 'decline') return declineCommand(args.slice(1))
   if (args[0] === 'withdraw') return withdrawCommand(args.slice(1))
   if (args[0] === 'thread') return threadCommand(args.slice(1))
+  if (args[0] === 'negotiate') {
+    const stop = new AbortController()
+    process.once('SIGINT', () => stop.abort(new Error('Stopped waiting')))
+    return negotiateCommand(args.slice(1), {
+      services: () => sandboxServices({ store: fileStore() }),
+      readOffer: readOfferFile,
+      signal: stop.signal,
+    })
+  }
   if (args[0] === 'counter' || args[0] === 'accept') {
     const services = () => sandboxServices({ store: fileStore() })
     return (args[0] === 'counter' ? counterCommand : acceptCommand)(args.slice(1), services)
