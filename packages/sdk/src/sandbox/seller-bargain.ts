@@ -3,11 +3,11 @@ import {
   type NegotiationMove,
   type NegotiationRules,
   type OpenTerm,
+  proposalLimit,
   SERVICE_CATEGORY,
   type SellerMandate,
   type ServiceOfferVersion,
   sellingLimitFor,
-  THREAD_PROPOSALS_MAX,
 } from '@avow-finance/spec'
 import type { CounterChange } from './thread-moves.js'
 
@@ -86,13 +86,6 @@ export function acceptAtOf(
   const floor = floorOf(base, mandate)
   const asked = policy.acceptAt ?? halfwayUp(floor, base.unitPrice)
   return atMost(atLeast(asked, floor), base.unitPrice)
-}
-
-/** The most proposals the thread takes, as `moveProblem` reads them. */
-function proposalLimit(rules: SellerBargainInput['rules']): number {
-  const { proposalsMax } = rules
-  if (!Number.isSafeInteger(proposalsMax)) return 1
-  return Math.max(1, Math.min(proposalsMax, THREAD_PROPOSALS_MAX))
 }
 
 /** Whether the mandate lets the agent move a term. */

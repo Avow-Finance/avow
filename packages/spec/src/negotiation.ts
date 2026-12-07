@@ -280,7 +280,7 @@ export function termsMovedFrom(
  * The most proposals and counters a thread under these rules takes, from 1 to
  * `THREAD_PROPOSALS_MAX`. A limit that isn't a whole number allows the opening proposal only.
  */
-function proposalLimit(rules: NegotiationRules): number {
+export function proposalLimit(rules: Pick<NegotiationRules, 'proposalsMax'>): number {
   const { proposalsMax } = rules
   if (!Number.isSafeInteger(proposalsMax)) return 1
   return Math.max(1, Math.min(proposalsMax, THREAD_PROPOSALS_MAX))

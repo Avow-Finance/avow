@@ -556,8 +556,9 @@ export interface SandboxServices {
    * that price on the last counter the thread allows, and when it may counter no more it accepts at
    * or above its floor and declines anything lower. The floor is the lowest price its seller's
    * mandate in force holds the item to, and only the terms that mandate names as negotiable move.
-   * Each move is checked against the thread and the mandate before it's signed, and a refusal
-   * declines the thread with a reason its buyer may hear. A funded thread is accepted on the
+   * Each move is checked against the thread and the mandate before it's signed. A refusal by the
+   * mandate, the day's capacity or an offer the folder no longer publishes declines the thread with
+   * a reason its buyer may hear, and any other refusal is thrown with nothing sent. A funded thread is accepted on the
    * buyer's lock as `sell` accepts a funded order, after the mandate passes it again. Where Avow
    * holds seller's mandates and none for the agent's key, it throws a `SellerMandateRefusal`
    * before it signs or sends anything.

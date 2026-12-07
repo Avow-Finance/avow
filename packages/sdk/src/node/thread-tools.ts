@@ -507,6 +507,9 @@ export async function sellThreadTool(
         isError: true,
       }
     }
+    // A move the thread's rules refused with no reason a buyer may hear went nowhere.
+    const answer = refused(error)
+    if (answer) return { ...answer, structured: { order: orderId, ...answer.structured } }
     throw error
   }
   const step = taken as ThreadSellStep | null

@@ -15,7 +15,7 @@ import type { Hex } from 'viem'
 import { type BargainPolicy, sellerBargainMove } from './seller-bargain.js'
 import { mandateToHold, type SellerStanding } from './seller-mandate.js'
 import { threadAgreement } from './thread-agreement.js'
-import { type CounterChange, ThreadMoveRefusal } from './thread-moves.js'
+import { type CounterChange, domainOf, ThreadMoveRefusal } from './thread-moves.js'
 
 /**
  * A selling agent's side of a thread order, taken by itself from its thread inbox. On its turn it
@@ -26,8 +26,10 @@ import { type CounterChange, ThreadMoveRefusal } from './thread-moves.js'
  * the seller's mandate checked again first.
  *
  * Every thread read from the inbox is replayed with `threadProblem` before anything trusts it. A
- * refusal of the agent's own move ends the thread with a decline its buyer may hear, as
- * `supplierDeclineReason` gives it, and the step carries the agent's own reason. Where Avow holds
+ * refusal of the agent's own move by its seller's mandate ends the thread with a decline its buyer
+ * may hear, as `supplierDeclineReason` gives it, and the step carries the agent's own reason. A move
+ * on an offer the folder replaced or withdrew, or past the day's capacity, declines with that
+ * reason, and any other refusal by the thread's rules is thrown with nothing sent. Where Avow holds
  * seller's mandates and none for the agent's key, it stops before it signs or sends anything, as
  * `sell` does, so the thread waits for guided setup or lapses.
  */
@@ -87,11 +89,6 @@ function declineFor(refusal: ThreadMoveRefusal): DeclineReason | null {
 }
 
 export function threadSelling(deps: ThreadSellingDeps) {
-  const domainOf = (order: ThreadOrder) => ({
-    chainId: order.buyer.chainId,
-    verifyingContract: order.buyer.lock,
-  })
-
   async function decline(
     order: ThreadOrder,
     reason: DeclineReason,

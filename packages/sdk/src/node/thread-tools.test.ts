@@ -259,6 +259,29 @@ describe("the seller's thread step as sell takes it", () => {
     expect(answer?.text).toContain('seller_mandate.over_outstanding')
   })
 
+  it('says which check refused a move that ended nothing, as the move tools do', async () => {
+    const mine = {
+      sells: true,
+      threadInbox: async () => [waiting],
+      sellThread: async () => {
+        throw new ThreadMoveRefusal(
+          'terms.not_negotiable',
+          'thread',
+          "The thread doesn't take this move",
+        )
+      },
+    } as unknown as SandboxServices
+    const answer = await sellThreadTool(mine, ORDER)
+    expect(answer?.isError).toBe(true)
+    expect(answer?.structured).toMatchObject({
+      order: ORDER,
+      step: null,
+      reason: 'terms.not_negotiable',
+      by: 'thread',
+    })
+    expect(answer?.text).toContain('Nothing was signed or sent')
+  })
+
   it('takes nothing for an agent connected only to buy', async () => {
     const mine = { sells: false } as unknown as SandboxServices
     expect(await sellThreadTool(mine, ORDER)).toBeNull()

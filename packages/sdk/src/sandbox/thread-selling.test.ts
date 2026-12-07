@@ -63,7 +63,7 @@ vi.mock('./agent.js', async (original) => ({
 }))
 
 const { sandboxServices } = await import('./services.js')
-const { SellerMandateRefusal } = await import('./seller-mandate.js')
+const { NAMED_MANDATE_CHANGED, SellerMandateRefusal } = await import('./seller-mandate.js')
 
 const BUYER = 'sandbox-buyer'
 const SELLER = 'sandbox-seller'
@@ -148,29 +148,23 @@ async function twoAgents(o: { mandate?: Partial<SellerMandate> | null } = {}) {
   const kept = JSON.parse((await seller.store.read('supplier')) ?? '{}') as {
     profile: { signingKey: Address }
   }
-  const served =
-    o.mandate === null
-      ? null
-      : await (async () => {
-          const message = sellerMandate(
-            seller.root.address,
-            kept.profile.signingKey,
-            o.mandate ?? {},
-          )
-          const hash = digestOf(sellerMandateTypedData(message, domain))
-          return toWire({
-            current: {
-              type: 'SellerMandate',
-              schemaVersion: sellerMandateVersion(message),
-              chainId: deployment.chainId,
-              lock: LOCK.toLowerCase(),
-              message,
-              signature: await seller.root.sign({ hash }),
-            } as Signed<SellerMandate>,
-            earlier: [],
-            revocation: null,
-          })
-        })()
+  const signedMandate = async (change: Partial<SellerMandate>) => {
+    const message = sellerMandate(seller.root.address, kept.profile.signingKey, change)
+    const hash = digestOf(sellerMandateTypedData(message, domain))
+    return toWire({
+      current: {
+        type: 'SellerMandate',
+        schemaVersion: sellerMandateVersion(message),
+        chainId: deployment.chainId,
+        lock: LOCK.toLowerCase(),
+        message,
+        signature: await seller.root.sign({ hash }),
+      } as Signed<SellerMandate>,
+      earlier: [],
+      revocation: null,
+    })
+  }
+  let served = o.mandate === null ? null : await signedMandate(o.mandate ?? {})
   let order: ThreadOrder | null = null
   const paths: string[] = []
   const restate = (thread: NegotiationThread): ThreadOrder => {
@@ -254,6 +248,10 @@ async function twoAgents(o: { mandate?: Partial<SellerMandate> | null } = {}) {
     selling: await sandboxServices({ store: seller.store, fetch }),
     order: () => order,
     paths,
+    /** Avow serves a different mandate for the key from now on, as a fresh one in force. */
+    reissue: async (change: Partial<SellerMandate>) => {
+      served = await signedMandate(change)
+    },
   }
 }
 
@@ -346,7 +344,7 @@ describe('a negotiation between two SDK agents', () => {
     expect(step).toMatchObject({ step: 'declined' })
     const last = two.order()?.thread.moves.at(-1)?.move
     expect(last).toMatchObject({ side: 'supplier', kind: 'decline' })
-    expect(['counterparty.not_eligible', 'supplier.not_authorized']).toContain(last?.reason)
+    expect(last?.reason).toBe('counterparty.not_eligible')
     expect(accepts).not.toHaveBeenCalled()
   })
 
@@ -362,6 +360,25 @@ describe('a negotiation between two SDK agents', () => {
     if (!waiting) throw new Error('The thread waits on the seller')
     await expect(two.selling.sellThread(waiting)).rejects.toBeInstanceOf(SellerMandateRefusal)
     expect(two.order()?.thread.moves).toHaveLength(1)
+  })
+
+  it('accepts nothing on the lock once the mandate in force is no longer the one it agreed under', async () => {
+    const two = await twoAgents()
+    const { version } = await two.selling.publish(draft)
+    const opened = await two.buying.openThread({
+      offer: version as ServiceOfferVersion,
+      quantity: 1,
+    })
+    expect(await sellerStep(two)).toMatchObject({ step: 'agreed' })
+    await two.reissue({ nonce: 2n })
+    const reserved = {
+      ...(two.order() as ThreadOrder),
+      status: 'reserved',
+      reserve: { fundedIn: FUNDED, amount: 1n, acceptBy: now() + 600n },
+    } as ThreadOrder
+    await expect(two.selling.sellThread(reserved)).rejects.toThrow(NAMED_MANDATE_CHANGED)
+    expect(accepts).not.toHaveBeenCalled()
+    expect(two.paths).not.toContain(SANDBOX_PATHS.threadAccepted(opened.orderId))
   })
 
   it('accepts nothing on the lock for an agreement it never signed', async () => {
