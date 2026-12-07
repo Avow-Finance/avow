@@ -30,17 +30,19 @@ Every deployment that takes setups sets the most a setup may ask for, so an agen
 | --- | --- |
 | `capPerCommitment` | The most a buyer's mandate allows for one commitment |
 | `capOpenReserves` | The most a buyer's mandate holds at once |
-| `lifetime` | The longest a buyer's mandate runs, counted from when it's checked |
+| `lifetime` | The longest a buyer's mandate runs, counted from when it's checked to the end of that UTC day |
 | `dailyLimit` | The most the agent's key moves in a day, which the buyer's mandate's payment limits carry and the keychain holds |
 | `maxOrderValue` | The most one order comes to under a seller's mandate |
 | `maxOutstanding` | The most a seller's mandate promises across its open sales |
-| `sellerLifetime` | The longest a seller's mandate runs, counted from when it's checked |
+| `sellerLifetime` | The longest a seller's mandate runs, counted from when it's checked to the end of that UTC day |
 
 A limit over a period has no ceiling. Leaving it out is always allowed and one that's there only narrows the mandate, so a ceiling on it would refuse the tighter mandate and pass the looser one. The key's daily limit is what holds what an agent moves over time.
 
-The setup page sets the key's daily limit, so the agent never proposes it, and `setupKeyLimitProblem` holds each of the buyer's mandate's payment limits to `dailyLimit` over a window of at least a day. Avow checks the ceilings when the agent asks and again when the approval arrives, so a person can't approve past one either. The page checks them before the passkey signs, from the ceilings Avow sends with the setup.
+The setup page sets the key's daily limit, so the agent never proposes it, and `setupKeyLimitProblem` holds each of the buyer's mandate's payment limits to `dailyLimit` over a window of at least a day. Avow checks the ceilings when the agent asks and again when the approval arrives, so a person can't approve past one either. The page reads them from Avow and checks the card against them before the passkey signs.
 
-Anyone reads a deployment's ceilings at `GET /v1/sandbox/setup-ceilings`, with no signature, in the form `setupCeilingsJson` reads, every field named and an amount or a number of seconds as a decimal string. `readSetupCeilings` in the SDK reads them, and `setUpAvow`, `set_up_avow` and `avow-sandbox set-up` refuse a proposal over them with `SetupProposalRefused` before they make a key or send anything. A deployment from before ceilings answers that it has no such route, and the SDK then leaves the check to Avow, whose refusal names the same ceiling. A ceiling bounds only what a setup asks for. Once the business exists, its administrator can change the agent's limits from the console.
+Anyone reads a deployment's ceilings at `GET /v1/sandbox/setup-ceilings`, with no signature, in the form `setupCeilingsJson` reads, every field named and an amount or a number of seconds as a decimal string. `readSetupCeilings` in the SDK reads them, and `setUpAvow`, `set_up_avow` and `avow-sandbox set-up` refuse a proposal over them with `SetupProposalRefused` before they make a key or send anything. A deployment from before ceilings answers that it has no such route, and the SDK then leaves the check to Avow, whose refusal names the same ceiling. A setup names the day its mandate ends, so a lifetime ceiling runs to the end of the UTC day it falls on, and a mandate that ends on its last day stands.
+
+The ceilings hold a setup and nothing after it. Once the business exists, an agent's `raise_limit` request, an agent that connects to the business, a mandate the administrator signs in the console and a seller's mandate that replaces one are held to no ceiling, and the administrator who approves each one is the check there.
 
 ### Warnings on the card
 

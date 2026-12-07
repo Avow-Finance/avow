@@ -30,6 +30,7 @@ import {
   setupApprovedProblem,
   setupAskJson,
   setupCeilingProblem,
+  setupDailyLimitProblem,
   setupKeyLimitProblem,
   setupTermsProblem,
 } from './setup-request.js'
@@ -247,6 +248,33 @@ describe("a setup's mandates", () => {
       sellerLifetime: seller.expiry - NOW,
     }
     expect(setupCeilingProblem({ buyer, seller }, { now: NOW, ceilings: exact })).toBeNull()
+  })
+
+  it('count a lifetime to the end of the UTC day it falls on, as a setup names its end', () => {
+    const ceilings = { ...NO_SETUP_CEILINGS, lifetime: 90n * DAY, sellerLifetime: 90n * DAY }
+    // Ten in the morning, UTC, and an end on the ninetieth day after, at its last second.
+    const now = (NOW / DAY) * DAY + 10n * 3600n
+    const lastDay = (now / DAY + 91n) * DAY - 1n
+    const at = (expiry: bigint) =>
+      setupCeilingProblem(
+        { buyer: { ...buyer, expiry }, seller: { ...seller, expiry } },
+        { now, ceilings },
+      )
+    expect(at(lastDay)).toBeNull()
+    expect(at(lastDay + 1n)?.detail).toContain('longer than the 90 days')
+    const hours = { ...NO_SETUP_CEILINGS, lifetime: 36n * 3600n }
+    expect(
+      setupCeilingProblem({ buyer, seller: null }, { now: NOW, ceilings: hours })?.detail,
+    ).toContain('the 36 hours a setup')
+  })
+
+  it('hold a daily limit the page sets to the daily ceiling, on its own', () => {
+    const ceilings = { ...NO_SETUP_CEILINGS, dailyLimit: 1_000_000_000n }
+    expect(setupDailyLimitProblem(1_000_000_000n, ceilings)).toBeNull()
+    expect(setupDailyLimitProblem(1_000_000_001n, ceilings)?.detail).toBe(
+      "The agent's key moves more in a day than the $1,000 a setup may allow here",
+    )
+    expect(setupDailyLimitProblem(10n ** 18n, NO_SETUP_CEILINGS)).toBeNull()
   })
 
   it('come after the checks of whether a mandate can stand at all', () => {

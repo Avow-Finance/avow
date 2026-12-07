@@ -1,7 +1,7 @@
 import { type Address, type Hex, hashTypedData, isAddressEqual, keccak256, stringToHex } from 'viem'
 import { z } from 'zod'
 import { agentLabelJson, heldAgentLabelJson } from './agent-connect.js'
-import { formatUsd } from './amount-words.js'
+import { formatPeriod, formatUsd } from './amount-words.js'
 import { BUSINESS_NAME_RULE, businessNameFits, HELD_BUSINESS_NAME_MAX } from './business-name.js'
 import { canonicalJson } from './canonical.js'
 import { type AvowDomain, domain } from './eip712.js'
@@ -263,8 +263,18 @@ const over = (value: bigint, ceiling: bigint | null): ceiling is bigint =>
 
 const DAY = 86_400n
 
-/** A length of time in whole days, rounded down, as a ceiling names it. */
-const days = (seconds: bigint) => (seconds === DAY ? '1 day' : `${seconds / DAY} days`)
+/** A ceiling on how long a mandate runs, in the words a refusal names it with. */
+const days = (seconds: bigint) =>
+  seconds === DAY ? '1 day' : seconds % DAY === 0n ? `${seconds / DAY} days` : formatPeriod(seconds)
+
+/**
+ * Whether a mandate ending at `expiry` runs past a ceiling of `lifetime` counted from `now`. A
+ * setup names the day a mandate ends and ends it at that day's last second in UTC, so the ceiling
+ * runs to the end of the UTC day it falls on, and a mandate that ends on the ceiling's last day
+ * stands whatever the time of day it's checked.
+ */
+const runsPast = (expiry: bigint, now: bigint, lifetime: bigint | null): lifetime is bigint =>
+  lifetime !== null && expiry > ((now + lifetime) / DAY + 1n) * DAY - 1n
 
 /**
  * Why the mandates a setup proposes or approves ask for more than the ceilings allow at `now`, or
@@ -290,7 +300,7 @@ export function setupCeilingProblem(
         `The most held at once is above the ${formatUsd(k.capOpenReserves)} a setup may allow here`,
       )
     }
-    if (over(b.expiry - c.now, k.lifetime)) {
+    if (runsPast(b.expiry, c.now, k.lifetime)) {
       return ceiling(
         `The buyer's mandate runs longer than the ${days(k.lifetime)} a setup may allow here`,
       )
@@ -308,13 +318,30 @@ export function setupCeilingProblem(
         `The most promised at once is above the ${formatUsd(k.maxOutstanding)} a setup may allow here`,
       )
     }
-    if (over(s.expiry - c.now, k.sellerLifetime)) {
+    if (runsPast(s.expiry, c.now, k.sellerLifetime)) {
       return ceiling(
         `The seller's mandate runs longer than the ${days(k.sellerLifetime)} a setup may allow here`,
       )
     }
   }
   return null
+}
+
+/**
+ * Why a daily limit on the agent's key asks for more than the ceilings allow, or null when it
+ * doesn't. The setup page sets it, so the page checks what the person typed with this, and Avow
+ * checks the mandate that carries it with `setupKeyLimitProblem`.
+ */
+export function setupDailyLimitProblem(
+  amount: bigint,
+  ceilings: SetupCeilings,
+): SetupProblem | null {
+  const most = ceilings.dailyLimit
+  if (most === null || amount <= most) return null
+  return {
+    code: 'setup.over_ceiling',
+    detail: `The agent's key moves more in a day than the ${formatUsd(most)} a setup may allow here`,
+  }
 }
 
 /**
@@ -328,15 +355,10 @@ export function setupKeyLimitProblem(
   limits: readonly { amount: bigint; period: bigint }[],
   ceilings: SetupCeilings,
 ): SetupProblem | null {
-  const most = ceilings.dailyLimit
-  if (most === null) return null
+  if (ceilings.dailyLimit === null) return null
   for (const l of limits) {
-    if (l.amount > most) {
-      return {
-        code: 'setup.over_ceiling',
-        detail: `The agent's key moves more in a day than the ${formatUsd(most)} a setup may allow here`,
-      }
-    }
+    const over = setupDailyLimitProblem(l.amount, ceilings)
+    if (over) return over
     if (l.period < DAY) {
       return {
         code: 'setup.over_ceiling',
