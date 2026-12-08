@@ -501,6 +501,7 @@ export function demoTender(agentKey: Address): TenderNotice {
     deliverBy: times.horizon + 86_400n,
     suppliers: ['biz_supplier', 'biz_supplier_b'],
     ceiling: dollars(400),
+    specHash: null,
     ...times,
   }
 }

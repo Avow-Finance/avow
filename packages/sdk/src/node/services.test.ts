@@ -186,6 +186,16 @@ describe('an offer in words', () => {
     )
   })
 
+  it('states a spec, each value in quotes, and says nothing of one for an offer without it', () => {
+    expect(offerSentences(offer).join(' ')).not.toMatch(/spec/)
+    const words = offerSentences({
+      ...offer,
+      spec: { region: 'us-east', gpu: 'H100-80GB' },
+    }).join(' ')
+    expect(words).toContain('Its spec is gpu "H100-80GB", region "us-east"')
+    expect(words).not.toMatch(/—/)
+  })
+
   it('says every rule that sets what a job costs and reserves, for a job offer', () => {
     const words = offerSentences({
       template: 'job/1',

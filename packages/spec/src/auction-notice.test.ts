@@ -17,14 +17,17 @@ import {
   noticeDigest,
   noticePostProblem,
   parseAuctionNotice,
+  parsePostedTender,
   parseTenderNotice,
   postedNoticeProblem,
   type TenderNotice,
   tenderNoticeProblem,
   tenderNoticeTypedData,
+  tenderSpecProblem,
 } from './auction-notice.js'
 import { dollars } from './demo.js'
 import { digestOf, isSignedBy, type Signed } from './eip712.js'
+import { type OfferSpec, offerSpecHash } from './offer-spec.js'
 import { offerVersionId, SERVICE_ACCEPT_WITHIN } from './service.js'
 import {
   CHAIN_ID,
@@ -116,7 +119,7 @@ describe("a notice's times", () => {
 describe('a tender', () => {
   it('passes as the demo writes it', () => {
     expect(tenderNoticeProblem(tender)).toBeNull()
-    expect(postedNoticeProblem({ kind: 'tender', notice: tender })).toBeNull()
+    expect(postedNoticeProblem({ kind: 'tender', notice: tender, spec: null })).toBeNull()
   })
 
   it('takes no ceiling, and refuses a ceiling of zero, which is how no ceiling signs', () => {
@@ -232,7 +235,7 @@ describe('an auction', () => {
 describe('the signed form of a notice', () => {
   it("hashes one way, pinned so a change to the signed fields can't pass unseen", () => {
     expect(digestOf(tenderNoticeTypedData(tender, DOMAIN))).toBe(
-      '0x3ff84f6a2842686781a3cacf6554526a02213f3cbf2cd4c559c32b604109d6b4',
+      '0x5e4b811389b0fe6fadb9f7aad2c2db10bc2c794fb0bd37536ebbc5afa3077f22',
     )
     expect(digestOf(auctionNoticeTypedData(auction, DOMAIN))).toBe(
       '0x74018c1ffb2859213d080a23c1fb470e144306e863aaa0d6477d202db7e06706',
@@ -240,7 +243,7 @@ describe('the signed form of a notice', () => {
   })
 
   it('names its notice by a digest that changes with any field, the lock or the chain', () => {
-    const posted = { kind: 'tender' as const, notice: tender }
+    const posted = { kind: 'tender' as const, notice: tender, spec: null }
     const digest = noticeDigest(posted, DOMAIN)
     expect(noticeDigest(posted, { ...DOMAIN, verifyingContract: OTHER_LOCK })).not.toBe(digest)
     expect(noticeDigest(posted, { ...DOMAIN, chainId: CHAIN_ID + 1 })).not.toBe(digest)
@@ -250,9 +253,12 @@ describe('the signed form of a notice', () => {
       { suppliers: ['biz_supplier'] },
       { item: 'H100 GPU hours' },
       { deliverBy: tender.deliverBy + 1n },
+      { specHash: offerSpecHash({ gpu: 'H100-80GB' }) },
     ]
     for (const change of changes) {
-      expect(noticeDigest({ kind: 'tender', notice: withTender(change) }, DOMAIN)).not.toBe(digest)
+      expect(
+        noticeDigest({ kind: 'tender', notice: withTender(change), spec: null }, DOMAIN),
+      ).not.toBe(digest)
     }
     const asAuction = noticeDigest({ kind: 'auction', notice: auction, base }, DOMAIN)
     expect(
@@ -358,6 +364,83 @@ describe('reading a notice', () => {
       ok: false,
       reason: 'message.invalid',
     })
+  })
+})
+
+describe('a tender that asks for a spec', () => {
+  const spec: OfferSpec = { gpu: 'H100-80GB', region: 'us-east' }
+  const specified = withTender({ specHash: offerSpecHash(spec) })
+  const envelope = (message: unknown, change: Record<string, unknown> = {}) =>
+    toWire({
+      type: 'TenderNotice',
+      schemaVersion: '1',
+      chainId: CHAIN_ID,
+      lock: LOCK,
+      message,
+      signature: '0x01',
+      ...change,
+    })
+  const expected = { chainId: CHAIN_ID, lock: LOCK }
+
+  it('signs the hash of the spec, and refuses a zero hash, which is how no spec signs', () => {
+    expect(tenderNoticeProblem(specified)).toBeNull()
+    expect(tenderNoticeTypedData(tender, DOMAIN).message.specHash).toBe(`0x${'00'.repeat(32)}`)
+    expect(tenderNoticeTypedData(specified, DOMAIN).message.specHash).toBe(offerSpecHash(spec))
+    const bad = [`0x${'00'.repeat(32)}`, `0x${'AB'.repeat(32)}`, '0x12', 7]
+    for (const specHash of bad) {
+      expect(tenderNoticeProblem(withTender({ specHash } as never)), String(specHash)).toBe(
+        'message.invalid',
+      )
+    }
+  })
+
+  it('travels with exactly the spec it signs, and none when it asks for none', () => {
+    expect(tenderSpecProblem(specified, spec)).toBeNull()
+    expect(tenderSpecProblem(specified, { region: 'us-east', gpu: 'H100-80GB' })).toBeNull()
+    expect(tenderSpecProblem(tender, null)).toBeNull()
+    expect(tenderSpecProblem(specified, null)).toBe('message.invalid')
+    expect(tenderSpecProblem(tender, spec)).toBe('message.invalid')
+    expect(tenderSpecProblem(specified, { ...spec, region: 'us-west' })).toBe('message.invalid')
+    expect(tenderSpecProblem(specified, { GPU: 'x' })).toBe('message.invalid')
+    expect(postedNoticeProblem({ kind: 'tender', notice: specified, spec })).toBeNull()
+    expect(postedNoticeProblem({ kind: 'tender', notice: specified, spec: null })).toBe(
+      'message.invalid',
+    )
+  })
+
+  it('reads back with its spec, and refuses a spec that does not match its hash', () => {
+    const read = parsePostedTender({ notice: envelope(specified), spec }, expected)
+    expect(read.ok && read.value.notice.message).toEqual(specified)
+    expect(read.ok && read.value.spec).toEqual(spec)
+    const none = parsePostedTender({ notice: envelope(tender), spec: null }, expected)
+    expect(none.ok && none.value.spec).toBeNull()
+    for (const posting of [
+      { notice: envelope(specified), spec: { ...spec, region: 'us-west' } },
+      { notice: envelope(specified), spec: null },
+      { notice: envelope(tender), spec },
+    ]) {
+      expect(parsePostedTender(posting, expected)).toEqual({ ok: false, reason: 'message.invalid' })
+    }
+  })
+
+  it('refuses a field it does not know beside the notice, or a spec out of bounds', () => {
+    const refused = { ok: false, reason: 'message.invalid' }
+    expect(parsePostedTender({ notice: envelope(specified), spec, note: 'x' }, expected)).toEqual(
+      refused,
+    )
+    expect(parsePostedTender({ notice: envelope(specified) }, expected)).toEqual(refused)
+    expect(
+      parsePostedTender(
+        { notice: envelope({ ...(toWire(specified) as object), spec }), spec },
+        expected,
+      ),
+    ).toEqual(refused)
+    expect(parsePostedTender({ notice: envelope(specified), spec: { gpu: 80 } }, expected)).toEqual(
+      refused,
+    )
+    expect(
+      parsePostedTender({ notice: envelope(tender, { chainId: 1 }), spec: null }, expected),
+    ).toEqual({ ok: false, reason: 'message.wrong_chain' })
   })
 })
 

@@ -46,6 +46,7 @@ import { HOW_TO_BARGAIN, openTermsSentence, readOpenTerms } from './bargain.js'
 import { bargainWayOut } from './guided-bargain.js'
 import { readSearchArgs, searchSentences } from './offer-search.js'
 import { fileStore } from './platform.js'
+import { specSentence } from './spec-sentence.js'
 
 /**
  * Services from a terminal, and the words the command line and the MCP server both say about an
@@ -255,6 +256,7 @@ export function offerSentences(v: OfferVersion): string[] {
     r.freeCancelWindow === 0n
       ? 'No booking is free to cancel.'
       : `Cancelling is free for ${span(r.freeCancelWindow)} after booking.`,
+    ...(v.spec === undefined ? [] : [specSentence(v.spec)]),
     ...bargainSentences(v),
   ]
 }

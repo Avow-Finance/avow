@@ -3792,6 +3792,20 @@
                               "leadTime"
                             ],
                             "additionalProperties": false
+                          },
+                          "spec": {
+                            "type": "object",
+                            "propertyNames": {
+                              "type": "string",
+                              "pattern": "^[a-z][a-z0-9._-]{0,63}$"
+                            },
+                            "additionalProperties": {
+                              "type": "string",
+                              "minLength": 1,
+                              "maxLength": 128
+                            },
+                            "minProperties": 1,
+                            "maxProperties": 32
                           }
                         },
                         "required": [
@@ -11342,6 +11356,20 @@
                           "leadTime"
                         ],
                         "additionalProperties": false
+                      },
+                      "spec": {
+                        "type": "object",
+                        "propertyNames": {
+                          "type": "string",
+                          "pattern": "^[a-z][a-z0-9._-]{0,63}$"
+                        },
+                        "additionalProperties": {
+                          "type": "string",
+                          "minLength": 1,
+                          "maxLength": 128
+                        },
+                        "minProperties": 1,
+                        "maxProperties": 32
                       }
                     },
                     "required": [
@@ -15122,6 +15150,20 @@
                           "leadTime"
                         ],
                         "additionalProperties": false
+                      },
+                      "spec": {
+                        "type": "object",
+                        "propertyNames": {
+                          "type": "string",
+                          "pattern": "^[a-z][a-z0-9._-]{0,63}$"
+                        },
+                        "additionalProperties": {
+                          "type": "string",
+                          "minLength": 1,
+                          "maxLength": 128
+                        },
+                        "minProperties": 1,
+                        "maxProperties": 32
                       }
                     },
                     "required": [
@@ -15558,6 +15600,20 @@
                       "leadTime"
                     ],
                     "additionalProperties": false
+                  },
+                  "spec": {
+                    "type": "object",
+                    "propertyNames": {
+                      "type": "string",
+                      "pattern": "^[a-z][a-z0-9._-]{0,63}$"
+                    },
+                    "additionalProperties": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 128
+                    },
+                    "minProperties": 1,
+                    "maxProperties": 32
                   }
                 },
                 "required": [

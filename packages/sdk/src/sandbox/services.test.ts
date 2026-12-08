@@ -11,6 +11,7 @@ import {
   offerVersionId,
   openingProposal,
   parseServiceQuote,
+  publishedOffer,
   SANDBOX_PATHS,
   SERVICE_CATEGORY,
   type ServiceOfferVersion,
@@ -157,6 +158,27 @@ describe("a supplier's offers", () => {
     const early = { ...jobDraft, rules: { ...jobDraft.rules, startAfter: 60n } }
     await expect(services.publish(early)).rejects.toThrow(RangeError)
     expect(await services.published()).toEqual([])
+  })
+
+  it('keep a spec, under the id of a version that carries one, and read it back from the folder', async () => {
+    const { store } = await folder(SELLER, true)
+    const { fetch } = avow(() => null)
+    const services = await sandboxServices({ store, fetch })
+    const spec = { region: 'us-east', gpu: 'H100-80GB' }
+    const plain = await services.publish(draft)
+    const specified = await services.publish({ ...draft, spec })
+    expect(specified.id).toBe(offerVersionId({ ...offer, spec }))
+    expect(specified.id).not.toBe(plain.id)
+    const again = await sandboxServices({ store, fetch })
+    const [kept] = await again.published()
+    expect(kept).toEqual({ ...offer, spec })
+    expect(kept && offerIdOf(kept)).toBe(specified.id)
+    expect(publishedOffer({ offer: { ...offer, spec } }, [{ ...offer, spec }])).toEqual({
+      ...offer,
+      spec,
+    })
+    expect(publishedOffer({ offer }, [{ ...offer, spec }])).toBeNull()
+    await expect(services.publish({ ...draft, spec: { GPU: 'H100' } })).rejects.toThrow(RangeError)
   })
 
   it("aren't published when the template's rules refuse them", async () => {

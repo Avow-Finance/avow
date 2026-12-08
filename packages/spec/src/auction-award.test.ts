@@ -44,7 +44,7 @@ const notice: TenderNotice = {
   suppliers: ['biz_a', 'biz_b', 'biz_c', 'biz_d'],
   ceiling: null,
 }
-const tender: PostedNotice = { kind: 'tender', notice }
+const tender: PostedNotice = { kind: 'tender', notice, spec: null }
 const { closesAt, postedAt, horizon } = notice
 
 /** A tender bid from `bidder` at `price` an hour, received at `receivedAt`. */
