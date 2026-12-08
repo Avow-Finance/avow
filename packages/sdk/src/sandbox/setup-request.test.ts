@@ -5,7 +5,7 @@ import {
   pairingCode,
   SANDBOX_PATHS,
   SETUP_CANCELLATION_HEADER,
-  SETUP_CANCELLATION_READ,
+  SETUP_MOVE_READ,
   type SetupCeilings,
   sandboxBusinessId,
   setupAskJson,
@@ -77,13 +77,16 @@ const proposal = {
 function avow(
   o: {
     activeAfter?: number
-    end?: 'expired' | 'cancelled' | 'failed'
+    /** How the setup ends, where `moved` is its person signing in to a business they have. */
+    end?: 'expired' | 'cancelled' | 'failed' | 'moved'
     reworded?: boolean
     /** The ceilings Avow publishes, or none, as a deployment from before them answers. */
     ceilings?: SetupCeilings
   } = {},
 ) {
   const asks: { body: unknown; signer: string; lock: string }[] = []
+  // The asks of the request a moved setup left, which an approval binds on the second.
+  const openAsks: { body: Record<string, unknown>; signer: string; lock: string }[] = []
   const reads: string[] = []
   const signed = (path: string, init: RequestInit) => {
     const checked = verifyApiRequest({
@@ -150,10 +153,12 @@ function avow(
         state = o.end
           ? o.end === 'failed'
             ? { state: 'failed', at: String(NOW), reason: 'setup.business_exists' }
-            : {
-                state: o.end,
-                ...(o.end === 'expired' ? { approvedAt: null } : { at: String(NOW) }),
-              }
+            : o.end === 'moved'
+              ? { state: 'cancelled', at: String(NOW), reason: 'setup.moved_to_connect' }
+              : {
+                  state: o.end,
+                  ...(o.end === 'expired' ? { approvedAt: null } : { at: String(NOW) }),
+                }
           : { state: 'active', at: String(NOW), transaction: `0x${'ab'.repeat(32)}` }
       }
       const businessId = state.state === 'active' ? BUSINESS : null
@@ -163,6 +168,19 @@ function avow(
       signed(path, init)
       state = { state: 'cancelled', at: String(NOW) }
       return json({ ...request, status: state })
+    }
+    if (path === SANDBOX_PATHS.openAgentRequests) {
+      const { signer, lock } = signed(path, init)
+      openAsks.push({ body, signer, lock })
+      return json({
+        agentKey: signer.toLowerCase(),
+        label: body.label,
+        pairingCode: pairingCode(signer),
+        requestedAt: String(NOW),
+        expiresAt: String(NOW + 3600n),
+        signingKey: body.signingKey ?? null,
+        ...(openAsks.length < 2 ? { state: 'open' } : { state: 'bound', businessId: BUSINESS }),
+      })
     }
     if (path === SANDBOX_PATHS.agentRequests) {
       const agentKey = signed(path, init).signer
@@ -204,7 +222,7 @@ function avow(
     }
     return json({ error: { reason: 'request.invalid' } }, 404)
   }) as typeof globalThis.fetch
-  return { fetch, asks, reads, heard }
+  return { fetch, asks, reads, heard, openAsks }
 }
 
 describe("the deployment's ceilings", () => {
@@ -402,11 +420,71 @@ describe('setting a business up from the agent', () => {
     // Every ask, read and cancellation asks Avow to say why a setup was cancelled, which Avow
     // leaves out for an SDK that doesn't ask.
     expect(world.heard.length).toBeGreaterThan(0)
-    expect(world.heard.every((h) => h === SETUP_CANCELLATION_READ)).toBe(true)
+    expect(world.heard.every((h) => h === SETUP_MOVE_READ)).toBe(true)
     await expect(setUpAvow({ store, fetch: world.fetch, pollEvery: 1 })).rejects.toThrow(
       'cancelled',
     )
     expect(await loadAgentItem(store)).toBeNull()
+  })
+
+  it('asks with the same key for whichever business approves it, once its person moved the setup to one they have', async () => {
+    const store = memoryStore()
+    const world = avow({ end: 'moved' })
+    const events: { type: string; link?: string; pairingCode?: string }[] = []
+    const item = await setUpAvow({
+      proposal,
+      store,
+      fetch: world.fetch,
+      pollEvery: 1,
+      onEvent: (e) => events.push(e),
+    })
+    const agentKey = world.asks[0]?.signer as `0x${string}`
+    const moved = events.find((e) => e.type === 'moved')
+    expect(moved?.pairingCode).toBe(pairingCode(agentKey))
+    expect(moved?.link).toContain(agentKey.toLowerCase())
+    expect(events.map((e) => e.type)).toEqual(
+      expect.arrayContaining(['asked', 'moved', 'bound', 'approved', 'enrolled']),
+    )
+    // Its open asks came from the setup's own key, under the factory, with the setup's name.
+    expect(world.openAsks.length).toBe(2)
+    for (const ask of world.openAsks) {
+      expect(isAddressEqual(ask.signer as `0x${string}`, agentKey)).toBe(true)
+      expect(isAddressEqual(ask.lock as `0x${string}`, deployment.factory)).toBe(true)
+      expect(ask.body.label).toBe(proposal.label)
+    }
+    expect(item.mandate.message.businessId).toBe(BUSINESS)
+    expect(isAddressEqual(item.mandate.message.agentKey, agentKey)).toBe(true)
+    // Nothing asked for a second setup.
+    expect(world.asks).toHaveLength(1)
+  })
+
+  it('carries a moved setup on when the folder resumes it', async () => {
+    const store = memoryStore()
+    const world = avow({ end: 'moved' })
+    const first = new AbortController()
+    await expect(
+      setUpAvow({
+        proposal,
+        store,
+        fetch: world.fetch,
+        pollEvery: 1,
+        signal: first.signal,
+        onEvent: (e) => {
+          if (e.type === 'waiting') first.abort(new Error('Stopped'))
+        },
+      }),
+    ).rejects.toThrow('Stopped')
+    const events: string[] = []
+    const item = await setUpAvow({
+      store,
+      fetch: world.fetch,
+      pollEvery: 1,
+      onEvent: (e) => events.push(e.type),
+    })
+    expect(events).not.toContain('asked')
+    expect(events[0]).toBe('moved')
+    expect(item.mandate.message.businessId).toBe(BUSINESS)
+    expect(world.asks).toHaveLength(1)
   })
 
   it('holds no authority when a setup ends without being carried out', async () => {
@@ -464,5 +542,11 @@ describe('the words for a setup that ended without being carried out', () => {
     expect(await ended({ state: 'cancelled', at: NOW })).toBe(
       'The setup was cancelled, so nothing was set up. Start it again to ask afresh.',
     )
+  })
+
+  it('says nothing ended once its person moved it to a business they have, since it can still lead to authority', async () => {
+    expect(
+      await ended({ state: 'cancelled', at: NOW, reason: 'setup.moved_to_connect' }),
+    ).toBeNull()
   })
 })

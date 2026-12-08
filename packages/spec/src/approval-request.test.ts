@@ -22,7 +22,10 @@ import {
   parseApprovalDecision,
   parseApprovalPolicy,
   parseApprovalRequest,
+  SETUP_CANCELLATION_READ,
+  SETUP_MOVE_READ,
   saleRequestCovers,
+  setupCancellationsHeard,
   signingHash,
   signingIdOf,
 } from './approval-request.js'
@@ -160,7 +163,18 @@ describe("a request's states", () => {
     const read = (status: unknown) => approvalStatusJson.safeParse(status).success
     expect(read({ state: 'cancelled', at: '1' })).toBe(true)
     expect(read({ state: 'cancelled', at: '1', reason: 'setup.cancelled_by_person' })).toBe(true)
+    expect(read({ state: 'cancelled', at: '1', reason: 'setup.moved_to_connect' })).toBe(true)
     expect(read({ state: 'cancelled', at: '1', reason: 'setup.business_exists' })).toBe(false)
+  })
+
+  it('names a reason to an agent only once its request asks to hear it', () => {
+    expect(setupCancellationsHeard(undefined)).toEqual([])
+    expect(setupCancellationsHeard('anything')).toEqual([])
+    expect(setupCancellationsHeard(SETUP_CANCELLATION_READ)).toEqual(['setup.cancelled_by_person'])
+    expect(setupCancellationsHeard(SETUP_MOVE_READ)).toEqual([
+      'setup.cancelled_by_person',
+      'setup.moved_to_connect',
+    ])
   })
 
   it('becomes stale only before it executes, so a change once landing is never undone by a check', () => {

@@ -9,7 +9,7 @@ import {
   SANDBOX_PATHS,
   type SandboxDeployment,
   SETUP_CANCELLATION_HEADER,
-  SETUP_CANCELLATION_READ,
+  SETUP_MOVE_READ,
   type SellerMandateTerms,
   type SetupBusiness,
   type SetupBuyer,
@@ -28,11 +28,13 @@ import { generatePrivateKey, privateKeyToAccount } from 'viem/accounts'
 import { avowRequests } from '../http.js'
 import { platformStore } from './agent.js'
 import {
+  approvalLink,
   type ConnectEvent,
   openRequestKey,
   pause,
   pickUpAuthority,
   SANDBOX_CONSOLE_URL,
+  waitToBeBound,
 } from './connect.js'
 import { loadSandboxDeployment } from './deployment.js'
 import { SANDBOX_SCREEN_URL } from './session.js'
@@ -45,6 +47,11 @@ import { type AgentItem, loadAgentItem, readJson, type SandboxStore, write } fro
  * business's passkey, review the card, adjust what they want and approve. Nothing is granted until
  * their root key signs, and what lands is what they approved. Once the setup is active the agent
  * picks up its authority the way any connected agent does.
+ *
+ * A person whose business has Avow already signs in to it from the page instead. Avow then moves
+ * the setup to a request from the same key that names no business, as `connect` asks without one,
+ * and the agent waits for that business's administrator to approve it, so nothing makes a second
+ * business.
  *
  * The agent's key, and the signing key of an agent that sells, stay in the store, which in Node is
  * the working directory's `.avow`. Nothing here prints them, returns them or sends them anywhere.
@@ -88,7 +95,12 @@ export type SetupEvent =
   /** The account's root key approved, and Avow is carrying the setup out. */
   | { type: 'executing' }
   | { type: 'active'; businessId: string }
-  | Extract<ConnectEvent, { type: 'approved' | 'enrolled' | 'supplier' }>
+  /**
+   * The person signed in to a business they already have from the setup page, so the agent asks
+   * for authority from whichever business approves its key, with the link that opens its request.
+   */
+  | { type: 'moved'; requestId: string; link: string; pairingCode: string }
+  | Extract<ConnectEvent, { type: 'bound' | 'approved' | 'enrolled' | 'supplier' }>
 
 export interface SetUpOptions {
   /** What to ask for. Leave it out to resume the setup this folder started. */
@@ -173,7 +185,7 @@ function setupClient(deployment: SandboxDeployment, keyHex: Hex, send: typeof fe
     key,
     retryFor: 60n,
     fetch: send,
-    headers: { [SETUP_CANCELLATION_HEADER]: SETUP_CANCELLATION_READ },
+    headers: { [SETUP_CANCELLATION_HEADER]: SETUP_MOVE_READ },
   })
   const domain = { chainId: deployment.chainId, verifyingContract: deployment.factory }
   const read = readSetup(key.address)
@@ -253,8 +265,19 @@ export class SetupProposalRefused extends Error {
   }
 }
 
-/** Why a setup that ended without being carried out ended, in words the agent passes on. */
+/**
+ * Whether the person moved the setup to a business they already have, so the agent's key asks for
+ * authority there instead and nothing is set up.
+ */
+export const setupMoved = (request: ApprovalRequest): boolean =>
+  request.status.state === 'cancelled' && request.status.reason === 'setup.moved_to_connect'
+
+/**
+ * Why a setup that ended without being carried out ended, in words the agent passes on, or null
+ * while it can still lead to authority, which a moved setup still can.
+ */
 export function setupEndedSentence(request: ApprovalRequest): string | null {
+  if (setupMoved(request)) return null
   const s = request.status
   switch (s.state) {
     case 'expired':
@@ -291,7 +314,8 @@ const standing = (request: SetupRequest, consoleUrl: string | undefined): SetupS
  * the same again while it waits answers the same request, and Avow refuses a different ask while
  * one waits, so a person never approves a proposal the agent has since changed: cancel the waiting
  * one first. Without a proposal it resumes the setup the folder started. It refuses when the
- * folder already holds an agent.
+ * folder already holds an agent. A setup its person moved to a business they already have carries
+ * on as `connect` does with no business named, with the same keys.
  */
 export async function setUpAvow(o: SetUpOptions): Promise<AgentItem> {
   const send = o.fetch ?? ((input, init) => fetch(input, init))
@@ -359,6 +383,9 @@ export async function setUpAvow(o: SetUpOptions): Promise<AgentItem> {
     if (ended) throw new Error(ended)
   }
   await write(store, 'setup', { ...item, requestId: request.id } satisfies SetupItem)
+  if (setupMoved(request)) {
+    return connectInstead({ o, store, deployment, item, request, send })
+  }
   const asked = standing(request, o.consoleUrl)
   o.onEvent?.({
     type: 'asked',
@@ -372,6 +399,9 @@ export async function setUpAvow(o: SetUpOptions): Promise<AgentItem> {
 
   let told = false
   while (request.status.state !== 'active') {
+    if (setupMoved(request)) {
+      return connectInstead({ o, store, deployment, item, request, send })
+    }
     const ended = setupEndedSentence(request)
     if (ended) throw new Error(ended)
     if (request.status.state === 'waiting') {
@@ -396,6 +426,60 @@ export async function setUpAvow(o: SetUpOptions): Promise<AgentItem> {
     label: request.terms.label,
     supplier: 'avow_registered',
     send,
+    onEvent: (e) => {
+      if (e.type === 'approved' || e.type === 'enrolled' || e.type === 'supplier') o.onEvent?.(e)
+    },
+    pollEvery: o.pollEvery,
+    signal: o.signal,
+  })
+}
+
+/**
+ * Carries a setup its person moved to a business they already have on as `connect` does with no
+ * business named: the same key, and the signing key of an agent that sells, wait for an approval to
+ * bind the request Avow holds for them, then pick up the authority that business approved. That
+ * business's administrator registered any signing key in the approval, so the agent completes it.
+ */
+async function connectInstead(m: {
+  o: SetUpOptions
+  store: SandboxStore
+  deployment: SandboxDeployment
+  item: SetupItem
+  request: SetupRequest
+  send: typeof fetch
+}): Promise<AgentItem> {
+  const { o, item } = m
+  const label = m.request.terms.label
+  const agentKey = privateKeyToAccount(item.agentKey).address
+  const signingKey = item.signingKey ? privateKeyToAccount(item.signingKey).address : undefined
+  o.onEvent?.({
+    type: 'moved',
+    requestId: m.request.id,
+    link: approvalLink(agentKey, o.consoleUrl),
+    pairingCode: pairingCode(agentKey),
+  })
+  const businessId = await waitToBeBound({
+    deployment: m.deployment,
+    keyHex: item.agentKey,
+    label,
+    signingKey,
+    send: m.send,
+    onEvent: (e) => {
+      if (e.type === 'waiting') o.onEvent?.(e)
+    },
+    pollEvery: o.pollEvery,
+    signal: o.signal,
+  })
+  o.onEvent?.({ type: 'bound', businessId })
+  return pickUpAuthority({
+    store: m.store,
+    deployment: m.deployment,
+    keyHex: item.agentKey,
+    signingHex: item.signingKey,
+    businessId,
+    label,
+    supplier: 'agent_completes',
+    send: m.send,
     onEvent: (e) => {
       if (e.type === 'approved' || e.type === 'enrolled' || e.type === 'supplier') o.onEvent?.(e)
     },
