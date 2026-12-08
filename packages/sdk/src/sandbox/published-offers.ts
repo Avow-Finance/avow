@@ -4,11 +4,16 @@ import {
   type JobTerms,
   jobTermsMatchOffer,
   type OfferVersion,
+  offerIdOf,
+  offerItemKey,
   offerItemOf,
   parseOfferVersion,
   SERVICE_ORDER_CLOCK_SKEW,
 } from '@avow-finance/spec'
-import { readJson, type SandboxStore } from './store.js'
+import type { Hex } from 'viem'
+import { DAY } from './seller-mandate.js'
+import { isSeconds } from './service-quoted.js'
+import { isRecord, readJson, type SandboxStore } from './store.js'
 
 /**
  * The offers a supplier published from its folder, a service's or a job's, as the `services` item
@@ -28,6 +33,86 @@ export function readPublished(json: Record<string, unknown>): OfferVersion[] {
     return version.value
   })
 }
+
+/**
+ * A version this folder replaced with a newer one of the same item, and when. It's never current
+ * again, so no new order is quoted on it, but an order quoted on it before it was replaced can
+ * still be funded, and the seller accepts that order on it.
+ */
+export interface Replaced {
+  version: OfferVersion
+  replacedAt: bigint
+}
+
+/**
+ * How long a replaced version is kept. A quote that isn't accepted is dropped a day after it was
+ * made, so no quote on a version replaced longer ago than that can still be accepted.
+ */
+export const REPLACED_KEPT_FOR = DAY
+
+/**
+ * The replaced versions in a services file already read as JSON, oldest first, without those
+ * replaced more than `REPLACED_KEPT_FOR` before `now`.
+ */
+export function readReplaced(json: Record<string, unknown>, now: bigint): Replaced[] {
+  return (Array.isArray(json.replaced) ? json.replaced : []).flatMap((r: unknown): Replaced[] => {
+    if (!isRecord(r) || !isSeconds(r.replacedAt)) throw unreadableServices()
+    const version = parseOfferVersion(r.version)
+    if (!version.ok) throw unreadableServices()
+    const replacedAt = BigInt(r.replacedAt)
+    return replacedAt > now - REPLACED_KEPT_FOR ? [{ version: version.value, replacedAt }] : []
+  })
+}
+
+/** What a services file keeps of a supplier's offers. */
+export interface KeptOffers {
+  published: OfferVersion[]
+  replaced: Replaced[]
+}
+
+/**
+ * The offers kept once `version` is published at `now`. It becomes its item's one current version,
+ * and the version it takes the place of is kept as replaced. A version published again is current
+ * and no longer counts as replaced.
+ */
+export function publishedAfter(k: KeptOffers, version: OfferVersion, now: bigint): KeptOffers {
+  const item = offerItemKey(version)
+  const id = offerIdOf(version)
+  const was = k.published.find((v) => offerItemKey(v) === item && offerIdOf(v) !== id)
+  return {
+    published: [...k.published.filter((v) => offerItemKey(v) !== item), version],
+    replaced: [...k.replaced, ...(was ? [{ version: was, replacedAt: now }] : [])].filter(
+      (r) => offerIdOf(r.version) !== id,
+    ),
+  }
+}
+
+/**
+ * The offers kept once the version with this id is withdrawn. Withdrawing an item's current
+ * version withdraws the versions it replaced too, so no order on any version of the item is
+ * accepted after it. A replaced version can be withdrawn by itself.
+ */
+export function withdrawnAfter(k: KeptOffers, id: Hex): KeptOffers {
+  const named = id.toLowerCase()
+  const current = k.published.find((v) => offerIdOf(v) === named)
+  const item = current ? offerItemKey(current) : null
+  return {
+    published: k.published.filter((v) => v !== current),
+    replaced: k.replaced.filter(
+      (r) => offerIdOf(r.version) !== named && offerItemKey(r.version) !== item,
+    ),
+  }
+}
+
+/**
+ * The versions a funded order can be accepted on: the ones published here, and the ones replaced
+ * here within `REPLACED_KEPT_FOR`, which a quote made before the replacement may name. A version
+ * this folder withdrew, or never published, is in neither.
+ */
+export const acceptableOffers = (k: KeptOffers): OfferVersion[] => [
+  ...k.published,
+  ...k.replaced.map((r) => r.version),
+]
 
 /** The versions this folder published and hasn't withdrawn, oldest first. */
 export async function publishedOffers(store: SandboxStore): Promise<OfferVersion[]> {

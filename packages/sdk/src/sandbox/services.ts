@@ -10,7 +10,6 @@ import {
   type OfferWithdrawal,
   type OrderDeclineRequest,
   offerIdOf,
-  offerItemKey,
   offerListingRequestOf,
   offerVersionId,
   offerVersionProblem,
@@ -64,7 +63,15 @@ import {
   mailboxContext,
   systemClock,
 } from './mailbox-context.js'
-import { readPublished, unreadableServices } from './published-offers.js'
+import {
+  acceptableOffers,
+  publishedAfter,
+  type Replaced,
+  readPublished,
+  readReplaced,
+  unreadableServices,
+  withdrawnAfter,
+} from './published-offers.js'
 import { orderAgainBefore, PURCHASE_WINDOW, type Purchase, purchases } from './purchases.js'
 import {
   type AskedChange,
@@ -301,8 +308,9 @@ export interface SandboxServices {
    * Publishes an offer under this business, a service's or a job's, and answers with the version,
    * its id and where the agent stands as a seller. A version of the same item it had published is
    * replaced, since an item has one current version, and a service and a job that share a name are
-   * two items. Publishing keeps the offer in this folder and tells nobody, so
-   * hand the version to whoever should order. An agent that sells under a seller's mandate lists
+   * two items. The folder keeps a replaced version for a day, so an order quoted on it before it
+   * was replaced is still accepted once funded, and no new order is quoted on it. Publishing keeps
+   * the offer in this folder and tells nobody, so hand the version to whoever should order. An agent that sells under a seller's mandate lists
    * only an offer the mandate allows, and throws a `SellerMandateRefusal` for any other. Where
    * Avow holds seller's mandates and none for the agent's key, the offer is still kept here, and
    * the standing says the agent can't sell it until an administrator signs one.
@@ -384,7 +392,9 @@ export interface SandboxServices {
   /** The offers of either kind this business has published and not withdrawn, oldest first. */
   published(): Promise<OfferVersion[]>
   /**
-   * Withdraws a published version by its id, and says whether there was one. It changes only this
+   * Withdraws a version by its id, a published one or one replaced within the day, and says
+   * whether there was one. Withdrawing an item's current version withdraws the versions it
+   * replaced too, so the agent accepts no funded order on any of them. It changes only this
    * folder, so a version listed with Avow stays listed until `withdrawFromAvow` takes it away.
    */
   withdraw(id: Hex): Promise<boolean>
@@ -603,7 +613,8 @@ export interface SandboxServices {
    * still be accepted, and an accepted order holds it for the day. Under a seller's mandate it
    * checks the sale against the newest mandate before it quotes and again before it accepts. A
    * sale the mandate or Avow refuses at the quote is declined as `supplier.not_authorized`, and
-   * the step carries the agent's own reason. It accepts only an order whose quote it signed, and
+   * the step carries the agent's own reason. It accepts only an order whose quote it signed, on a
+   * version it publishes or replaced since the quote and never one it withdrew, and
    * throws a `SellerMandateRefusal` for an acceptance the mandate no longer allows. Where Avow
    * holds seller's mandates and none for the agent's key, it throws that refusal before it signs
    * or sends anything, a decline among it, so the order is quoted once an administrator signs a
@@ -641,6 +652,7 @@ export interface SandboxServices {
 /** What the store keeps for services: a supplier's offers and quotes, and a buyer's unfinished orders. */
 interface Kept {
   published: OfferVersion[]
+  replaced: Replaced[]
   buying: ServiceOrderRequest[]
   quoted: Quoted[]
 }
@@ -665,13 +677,14 @@ export async function sandboxServices(o: MailboxOptions = {}): Promise<SandboxSe
     const text = await store.read('services')
     const json = text ? readJson(text, 'services') : {}
     const published = readPublished(json)
+    const replaced = readReplaced(json, systemClock())
     const buying = (Array.isArray(json.buying) ? json.buying : []).map((r: unknown) => {
       const request = parseServiceOrderRequest(r)
       if (!request) throw unreadableServices()
       return request
     })
     const quoted = readQuoted(json, systemClock())
-    return { published, buying, quoted }
+    return { published, replaced, buying, quoted }
   }
 
   /**
@@ -852,10 +865,7 @@ export async function sandboxServices(o: MailboxOptions = {}): Promise<SandboxSe
       throw new RangeError('The offer holds a number too large to keep.')
     }
     const id = offerIdOf(version)
-    const item = offerItemKey(version)
-    await keep((k) => ({
-      published: [...k.published.filter((v) => offerItemKey(v) !== item), version],
-    }))
+    await keep((k) => publishedAfter(k, version, systemClock()))
     return { version, id, standing }
   }
 
@@ -865,12 +875,20 @@ export async function sandboxServices(o: MailboxOptions = {}): Promise<SandboxSe
   const publishedServices = async () =>
     (await published()).filter((v): v is ServiceOfferVersion => !isJobOfferVersion(v))
 
+  /**
+   * The services a funded order can be accepted on, which take in a version replaced since its
+   * quote and leave out one withdrawn. A new order is quoted from `publishedServices` alone.
+   */
+  const acceptableServices = async () =>
+    acceptableOffers(await kept()).filter((v): v is ServiceOfferVersion => !isJobOfferVersion(v))
+
   async function withdraw(id: Hex): Promise<boolean> {
     let gone = false
     await keep((k) => {
-      const left = k.published.filter((v) => offerIdOf(v) !== id.toLowerCase())
-      gone = left.length !== k.published.length
-      return { published: left }
+      const left = withdrawnAfter(k, id)
+      gone =
+        left.published.length !== k.published.length || left.replaced.length !== k.replaced.length
+      return left
     })
     return gone
   }
@@ -1524,7 +1542,8 @@ export async function sandboxServices(o: MailboxOptions = {}): Promise<SandboxSe
         orderId: sale.orderId,
         buyer: sale.buyer,
         quote: sale.quote,
-        offer: publishedOffer(sale, await publishedServices()),
+        // The version quoted may have been replaced since, which doesn't stop its acceptance.
+        offer: publishedOffer(sale, await acceptableServices()),
         report: (acceptedIn) =>
           asSupplier({
             domain,
@@ -1542,8 +1561,8 @@ export async function sandboxServices(o: MailboxOptions = {}): Promise<SandboxSe
    * Avow. The quote comes from the mailbox, so it has to be one this agent signed. The mandate may
    * have changed, ended or been revoked since the quote, so the sale is held to the newest one again
    * before the acceptance binds the seller, and only when it's the one the agreement names. `offer`
-   * is the version the sale books when this folder publishes it, or null when it doesn't, and
-   * `move` the thread move it was agreed by.
+   * is the version the sale books when this folder publishes it or replaced it within the day, or
+   * null when it withdrew it or never published it, and `move` the thread move it was agreed by.
    */
   async function acceptFunded(o: {
     orderId: string
@@ -1560,7 +1579,11 @@ export async function sandboxServices(o: MailboxOptions = {}): Promise<SandboxSe
     const standing = await sellerStanding()
     holdToNamedMandate(standing, o.quote.agreement.sellerMandate)
     if (standing.state === 'in_force') {
-      if (!o.offer) throw new Error("The order is for an offer this business hasn't published.")
+      if (!o.offer) {
+        throw new Error(
+          "The order is for an offer this business withdrew or hasn't published, so it isn't accepted.",
+        )
+      }
       // A sale a person approved passes again on the approval its quote used, and on no other.
       const approvedSale = await sales.usedBy(o.orderId)
       const held: HeldSale = {
@@ -1824,10 +1847,11 @@ export async function sandboxServices(o: MailboxOptions = {}): Promise<SandboxSe
     declineThread: (orderId, decline) => moves.declineThread(orderId, decline),
     sellerStanding,
     // A funded thread is accepted as a funded service order is, on the version its agreement
-    // books, which counts only when the thread's base is an offer this folder publishes.
+    // books, which counts only when the thread's base is an offer this folder publishes, or
+    // replaced after the thread was agreed.
     acceptFunded: async (order, agreed) => {
       const base = order.thread.base
-      const publishes = publishedOffer({ offer: base }, await publishedServices())
+      const publishes = publishedOffer({ offer: base }, await acceptableServices())
       return acceptFunded({
         orderId: order.orderId,
         buyer: order.buyer,

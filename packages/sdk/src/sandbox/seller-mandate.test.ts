@@ -5,6 +5,7 @@ import {
   encodeApiBody,
   jobOfferTerms,
   type NegotiationMove,
+  offerIdOf,
   openingProposal,
   parseApprovalAsk,
   parseServiceQuote,
@@ -701,6 +702,148 @@ describe('a selling agent under a seller’s mandate', () => {
     })
     // The buyer's proposal at the listed price moves nothing, so accepting it passes.
     await expect(hold(opening)).resolves.toBeUndefined()
+  })
+})
+
+describe('a selling agent that replaced an offer after quoting it, under a seller’s mandate', () => {
+  /** The order as the mailbox holds it once the buyer has funded the seller's quote. */
+  const funded = (order: ReturnType<typeof orderFor>, quote: ServiceQuote) =>
+    ({
+      ...order,
+      status: 'reserved',
+      quote,
+      reserve: { fundedIn: null, amount: dollars(50), acceptBy: order.builtAt + 900n },
+    }) as const
+
+  /** A seller under a mandate that quoted an order of two units on the first version it published. */
+  async function quotedThenReplaced(change: Partial<SellerMandate> = {}) {
+    const s = await under(change)
+    const { version: first } = await s.services.publish(draft)
+    const order = orderFor(first, 2)
+    // Avow's answer to the quote isn't one the test serves, so the step ends after it's sent.
+    await s.services.sell(order).catch(() => {})
+    const quote = quoted(s.posted, order.orderId)
+    if (!quote) throw new Error('the seller quoted the order')
+    // The seller replaces the item's price, as a test seller does each day at midnight.
+    const { version: next, id: nextId } = await s.services.publish({
+      ...draft,
+      unitPrice: dollars(60),
+    })
+    return { ...s, first, next, nextId, order, quote }
+  }
+  const acceptedOn = (posted: { path: string }[], orderId: string) =>
+    posted.some((p) => p.path === SANDBOX_PATHS.serviceAccepted(orderId))
+
+  it('accepts a funded order quoted on the version it replaced since', async () => {
+    const { services, posted, order, quote, first } = await quotedThenReplaced()
+    expect(await services.published()).not.toContainEqual(first)
+    const before = accepted.calls
+    // Avow's answer to the report isn't one the test serves, so the step ends after it's sent.
+    await services.sell(funded(order, quote)).catch(() => {})
+    expect(accepted.calls).toBe(before + 1)
+    expect(acceptedOn(posted, order.orderId)).toBe(true)
+  })
+
+  it('declines a new order for the replaced version as superseded, naming the current one', async () => {
+    const { services, posted, first, next } = await quotedThenReplaced()
+    const again = { ...orderFor(first, 3), orderId: id('after-replacing').slice(2, 34) }
+    expect(await lastStep(services, again)).toMatchObject({ step: 'declined' })
+    expect(declinedWith(posted, again.orderId)).toBe('offer.superseded')
+    const decline = posted.find((p) => p.path === SANDBOX_PATHS.serviceDecline(again.orderId))
+    expect(decline?.body.current).toEqual(JSON.parse(JSON.stringify(toWire(next))))
+    expect(quoted(posted, again.orderId)).toBeNull()
+  })
+
+  it('refuses a funded order once the item is withdrawn, the replaced version with it', async () => {
+    const { services, posted, order, quote, nextId } = await quotedThenReplaced()
+    expect(await services.withdraw(nextId)).toBe(true)
+    const before = accepted.calls
+    await expect(services.sell(funded(order, quote))).rejects.toThrow(
+      /withdrew or hasn't published/,
+    )
+    expect(accepted.calls).toBe(before)
+    expect(acceptedOn(posted, order.orderId)).toBe(false)
+  })
+
+  it('refuses a funded order on a replaced version withdrawn by itself', async () => {
+    const { services, posted, order, quote, first } = await quotedThenReplaced()
+    expect(await services.withdraw(offerIdOf(first))).toBe(true)
+    await expect(services.sell(funded(order, quote))).rejects.toThrow(
+      /withdrew or hasn't published/,
+    )
+    expect(acceptedOn(posted, order.orderId)).toBe(false)
+  })
+
+  it('refuses a funded order on a withdrawn version, even one published again since', async () => {
+    const { services, posted } = await under()
+    const { version, id: first } = await services.publish(draft)
+    const order = orderFor(version, 2)
+    await services.sell(order).catch(() => {})
+    const quote = quoted(posted, order.orderId)
+    if (!quote) throw new Error('the seller quoted the order')
+    expect(await services.withdraw(first)).toBe(true)
+    // A new version of the item is published after the withdrawal, which replaces nothing.
+    await services.publish({ ...draft, unitPrice: dollars(60) })
+    await expect(services.sell(funded(order, quote))).rejects.toThrow(
+      /withdrew or hasn't published/,
+    )
+    expect(acceptedOn(posted, order.orderId)).toBe(false)
+  })
+
+  it('refuses a funded order whose offer is a version it never published', async () => {
+    const { services, posted, order, quote } = await quotedThenReplaced()
+    // The mailbox's copy of the order names a version of the item nobody published, under the
+    // quote the seller signed for the order.
+    const never: ServiceOfferVersion = { ...order.offer, unitPrice: dollars(45) }
+    const before = accepted.calls
+    await expect(services.sell(funded({ ...order, offer: never }, quote))).rejects.toThrow(
+      /withdrew or hasn't published/,
+    )
+    expect(accepted.calls).toBe(before)
+    expect(acceptedOn(posted, order.orderId)).toBe(false)
+  })
+
+  it('still holds the acceptance on the replaced version to the mandate in force', async () => {
+    const { services, posted, store, order, quote } = await quotedThenReplaced({
+      maxOutstanding: dollars(500),
+    })
+    const now = BigInt(Math.floor(Date.now() / 1000))
+    // A job of $450 accepted since the quote and due tomorrow, which the same mandate counts.
+    await store.write(
+      'job-sales',
+      JSON.stringify({
+        sales: {
+          ['bb'.repeat(16)]: {
+            category: 'compute-job',
+            item: 'fine-tuning',
+            units: 1,
+            price: String(dollars(450)),
+            at: String(now - 60n),
+            until: String(now),
+            deliverBy: String(now + 86_400n),
+            accepted: true,
+          },
+        },
+      }),
+    )
+    const before = accepted.calls
+    await expect(services.sell(funded(order, quote))).rejects.toMatchObject({
+      reason: 'seller_mandate.over_outstanding',
+    })
+    expect(accepted.calls).toBe(before)
+    expect(acceptedOn(posted, order.orderId)).toBe(false)
+  })
+
+  it('accepts no funded order on the replaced version once its quote is a day old', async () => {
+    const { services, posted, store, order, quote } = await quotedThenReplaced()
+    const kept = JSON.parse((await store.read('services')) ?? '{}')
+    const dayAgo = String(BigInt(Math.floor(Date.now() / 1000)) - 86_400n - 1n)
+    kept.replaced = kept.replaced.map((r: object) => ({ ...r, replacedAt: dayAgo }))
+    await store.write('services', JSON.stringify(kept))
+    await expect(services.sell(funded(order, quote))).rejects.toThrow(
+      /withdrew or hasn't published/,
+    )
+    expect(acceptedOn(posted, order.orderId)).toBe(false)
   })
 })
 
