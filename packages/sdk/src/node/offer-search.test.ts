@@ -141,6 +141,31 @@ describe('what a search found, in words', () => {
     expect(words).toContain(STRANGERS_WORDS)
   })
 
+  it("states an offer's spec, each value marked as the supplier's words, and nothing for one without", () => {
+    const words = (m: typeof match) =>
+      searchSentences({
+        ok: true,
+        result: offerSearchResult({
+          search,
+          checkedAt,
+          mandate: `0x${'cd'.repeat(32)}`,
+          eligible: [m],
+          needingApproval: [],
+        }),
+      }).join(' ')
+    expect(words(match)).not.toMatch(/spec is/)
+    const specified = offerMatch(
+      search,
+      { ...listedTranscript(), spec: { language: 'en', format: 'txt' } },
+      'Test Transcripts',
+      checkedAt,
+    )
+    const said = words(specified)
+    expect(said).toContain('Its spec is format "txt", language "en", matched exactly, key by key.')
+    expect(said).toContain(STRANGERS_WORDS)
+    expect(STRANGERS_WORDS).toContain('spec value in quotes')
+  })
+
   it('says which terms an offer opens to bargaining, and that orders book at the listed terms', () => {
     const plain = searchSentences({
       ok: true,

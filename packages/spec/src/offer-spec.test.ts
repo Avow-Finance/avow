@@ -10,6 +10,7 @@ import {
   type OfferSpec,
   offerSpecHash,
   offerSpecJson,
+  offerSpecMatches,
   offerSpecProblem,
 } from './offer-spec.js'
 import {
@@ -120,6 +121,39 @@ describe("a spec's bounds", () => {
     for (const value of values) {
       expect(offerSpecProblem({ gpu: value }), JSON.stringify(value)).toMatch(/value/)
     }
+  })
+
+  it('takes a value in composed form only, so text that reads the same has one spelling', () => {
+    const composed = 'caf\u00e9'
+    const decomposed = 'cafe\u0301'
+    expect(offerSpecProblem({ venue: composed })).toBeNull()
+    expect(offerSpecProblem({ venue: decomposed })).toMatch(/composed form/)
+    expect(offerSpecJson.safeParse({ venue: decomposed }).success).toBe(false)
+    expect(() => offerSpecHash({ venue: decomposed })).toThrow(RangeError)
+  })
+
+  it('holds only entries a reader of its JSON sees, so none is left out of its hash', () => {
+    const hidden = { gpu: 'H100' }
+    Object.defineProperty(hidden, 'region', { value: 'us-east', enumerable: false })
+    const getter = Object.defineProperty({ gpu: 'H100' }, 'region', {
+      get: () => 'us-east',
+      enumerable: true,
+    })
+    const symbol = { gpu: 'H100', [Symbol('region')]: 'us-east' }
+    for (const value of [hidden, getter, symbol]) {
+      expect(offerSpecProblem(value)).toBe('A spec is a set of keys and values.')
+    }
+    expect(offerSpecProblem(Object.assign(Object.create(null), { gpu: 'H100' }))).toBeNull()
+  })
+
+  it('matches a hash only for a sound spec that hashes to it, and never throws', () => {
+    const hash = offerSpecHash(spec)
+    expect(offerSpecMatches(shuffled, hash)).toBe(true)
+    expect(offerSpecMatches({ ...spec, sla: '99.90%' }, hash)).toBe(false)
+    expect(offerSpecMatches(undefined, hash)).toBe(false)
+    expect(offerSpecMatches(null, hash)).toBe(false)
+    expect(offerSpecMatches({} as OfferSpec, hash)).toBe(false)
+    expect(offerSpecMatches({ gpu: 1 } as unknown as OfferSpec, hash)).toBe(false)
   })
 
   it('is a plain object, and never throws', () => {

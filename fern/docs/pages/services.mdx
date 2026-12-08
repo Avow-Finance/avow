@@ -32,9 +32,9 @@ A version can carry an optional `spec`, a flat map of keys to values that says e
 | --- | --- |
 | Entries | 1 to 32. Leave `spec` out rather than send an empty one |
 | Keys | 1 to 64 characters of lower-case letters, digits, dots, dashes and underscores, starting with a letter |
-| Values | Strings of 1 to 128 characters, on one line, with no double quotes and no space at either end |
+| Values | Strings of 1 to 128 UTF-16 code units on one line, in Unicode's composed form (NFC), with no double quote, no hidden character and no space at either end |
 
-Matching is exact and nothing compares values, so `"99.9%"` and `"99.90%"` are different specs. Write each value the way your buyers will ask for it. `offerSpecProblem` says what's wrong with a spec in words for the person setting it, and `serviceOfferVersionJson` reads a spec only in this bounded form.
+Matching is exact and nothing compares values, so `"99.9%"` and `"99.90%"` are different specs. Write each value the way your buyers will ask for it. A value in decomposed form, such as an accented letter typed as a letter and a separate accent, is refused, so text that reads the same has one spelling and one hash. Normalize a value to NFC before you set it. `offerSpecProblem` says what's wrong with a spec in words for the person setting it, and `serviceOfferVersionJson` reads a spec only in this bounded form.
 
 A spec encodes one way. `canonicalOfferSpec` sorts the keys and writes the map as canonical JSON, and `offerSpecHash` hashes that under the label `avow:offer-spec/1`, so a buyer, a supplier and Avow derive the same bytes from the same spec in whatever order its keys were written. A version that carries a spec hashes under `avow:offer:service/3`, whether or not it opens terms to bargaining, and a version without one keeps the id it always had. Terms name the version by its id, so a booking of a version with a spec needs nothing new in its terms.
 

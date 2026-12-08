@@ -10,18 +10,15 @@ import {
   type JobOfferVersion,
   type OfferListing,
   type OfferNegotiation,
-  type OfferSpec,
   type OfferVersion,
   ORDER_DECLINES,
   type OrderDeclineRequest,
   offerIdOf,
   offerNegotiationProblem,
-  offerSpecFields,
   offerVersionId,
   PAYMENT_ROUTES,
   type PaymentRoute,
   parseServiceOfferVersion,
-  quotedText,
   SERVICE_QUANTITY_MAX,
   type SellerMandateTerms,
   type ServiceOfferVersion,
@@ -49,6 +46,7 @@ import { HOW_TO_BARGAIN, openTermsSentence, readOpenTerms } from './bargain.js'
 import { bargainWayOut } from './guided-bargain.js'
 import { readSearchArgs, searchSentences } from './offer-search.js'
 import { fileStore } from './platform.js'
+import { specSentence } from './spec-sentence.js'
 
 /**
  * Services from a terminal, and the words the command line and the MCP server both say about an
@@ -261,15 +259,6 @@ export function offerSentences(v: OfferVersion): string[] {
     ...(v.spec === undefined ? [] : [specSentence(v.spec)]),
     ...bargainSentences(v),
   ]
-}
-
-/**
- * An offer's spec in a sentence, each value in quotes, since the values are the supplier's words.
- * A tender that asks for a spec takes only an offer whose spec matches it exactly.
- */
-export function specSentence(spec: OfferSpec): string {
-  const entries = Object.entries(offerSpecFields(spec)).map(([k, v]) => `${k} ${quotedText(v)}`)
-  return `Its spec is ${entries.join(', ')}, and a tender that asks for a spec takes it only when every key and value matches exactly.`
 }
 
 /** What an offer opens to bargaining and what stands between that and a bargained booking. */

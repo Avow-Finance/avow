@@ -12,7 +12,7 @@ import {
   LOWER_BYTES32,
 } from './fields.js'
 import { address, bytes32, u64, u256 } from './json-fields.js'
-import { type OfferSpec, offerSpecHash, offerSpecJson, offerSpecProblem } from './offer-spec.js'
+import { type OfferSpec, offerSpecJson, offerSpecMatches } from './offer-spec.js'
 import type { ReasonCode } from './reasons.js'
 import {
   agreedVersion,
@@ -356,9 +356,8 @@ export function auctionBaseProblem(n: AuctionNotice, base: ServiceOfferVersion):
  */
 export function tenderSpecProblem(n: TenderNotice, spec: OfferSpec | null): ReasonCode | null {
   try {
-    if (spec === null) return n.specHash === null ? null : 'message.invalid'
-    if (n.specHash === null || offerSpecProblem(spec) !== null) return 'message.invalid'
-    return offerSpecHash(spec) === n.specHash ? null : 'message.invalid'
+    if (n.specHash === null) return spec === null ? null : 'message.invalid'
+    return offerSpecMatches(spec, n.specHash) ? null : 'message.invalid'
   } catch {
     return 'message.invalid'
   }

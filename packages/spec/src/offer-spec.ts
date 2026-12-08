@@ -38,10 +38,12 @@ export const OFFER_SPEC_KEY = new RegExp(`^[a-z][a-z0-9._-]{0,${OFFER_SPEC_KEY_M
 
 /**
  * What's wrong with a spec, in words for the person setting it, or null when nothing is. It's a
- * plain object of 1 to `OFFER_SPEC_ENTRIES_MAX` entries. Each key matches `OFFER_SPEC_KEY`, and
- * each value is plain text on one line of 1 to `OFFER_SPEC_VALUE_MAX` characters, by
- * `isPlainText`, since a card shows a value in quotes beside its key. An empty spec is refused,
- * since an offer that asks nothing carries no spec at all. It never throws.
+ * plain object of 1 to `OFFER_SPEC_ENTRIES_MAX` entries, each an own, enumerable data property
+ * named by a string, so nothing a spec holds is left out of its hash or read twice to different
+ * values. Each key matches `OFFER_SPEC_KEY`, and each value is plain text on one line of 1 to
+ * `OFFER_SPEC_VALUE_MAX` UTF-16 code units, by `isPlainText`, since a card shows a value in quotes
+ * beside its key. A value is also in Unicode's composed form (NFC), so text that reads the same
+ * has one spelling, whichever way a keyboard composed an accented letter. An empty spec is refused, since an offer that asks nothing carries no spec at all. It never throws.
  */
 export function offerSpecProblem(spec: unknown): string | null {
   try {
@@ -50,19 +52,24 @@ export function offerSpecProblem(spec: unknown): string | null {
     if (prototype !== null && Object.getPrototypeOf(prototype) !== null) {
       return 'A spec is a set of keys and values.'
     }
-    const entries = Object.entries(spec)
-    if (entries.length === 0 || Object.getOwnPropertySymbols(spec).length > 0) {
-      return 'Give a spec at least one key, or leave the spec out.'
-    }
-    if (entries.length > OFFER_SPEC_ENTRIES_MAX) {
+    const descriptors = Object.getOwnPropertyDescriptors(spec)
+    const keys = Reflect.ownKeys(descriptors)
+    if (keys.length === 0) return 'Give a spec at least one key, or leave the spec out.'
+    if (keys.length > OFFER_SPEC_ENTRIES_MAX) {
       return `A spec holds at most ${OFFER_SPEC_ENTRIES_MAX} keys.`
     }
-    for (const [key, value] of entries) {
+    for (const key of keys) {
+      // A symbol, a hidden entry or a getter is no key and value a reader of its JSON would see.
+      const d = (descriptors as Record<PropertyKey, PropertyDescriptor>)[key]
+      if (typeof key !== 'string' || !d?.enumerable || !('value' in d)) {
+        return 'A spec is a set of keys and values.'
+      }
       if (!OFFER_SPEC_KEY.test(key)) {
         return `A spec's key is 1 to ${OFFER_SPEC_KEY_MAX} lower-case letters, digits, dots, dashes or underscores, starting with a letter.`
       }
-      if (!isPlainText(value, OFFER_SPEC_VALUE_MAX)) {
-        return `A spec's value is 1 to ${OFFER_SPEC_VALUE_MAX} characters on one line, with no double quotes or space at either end.`
+      const value: unknown = d.value
+      if (!isPlainText(value, OFFER_SPEC_VALUE_MAX) || value.normalize('NFC') !== value) {
+        return `A spec's value is 1 to ${OFFER_SPEC_VALUE_MAX} characters on one line, in composed form, with no double quote, no hidden character and no space at either end.`
       }
     }
     return null
@@ -122,4 +129,13 @@ export function offerSpecHash(spec: OfferSpec): Hex {
       [OFFER_SPEC_LABEL, canonicalOfferSpec(spec)],
     ),
   )
+}
+
+/**
+ * Whether a spec, or the lack of one, is the one a signed spec hash names: there is a spec, it
+ * passes `offerSpecProblem`, and its `offerSpecHash` is the hash. A tender's spec beside it and a
+ * bid's offer are each held to the tender's hash by this one rule. It never throws.
+ */
+export function offerSpecMatches(spec: OfferSpec | null | undefined, hash: Hex): boolean {
+  return spec !== null && spec !== undefined && isOfferSpec(spec) && offerSpecHash(spec) === hash
 }

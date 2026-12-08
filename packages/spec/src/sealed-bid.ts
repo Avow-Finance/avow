@@ -11,7 +11,7 @@ import {
 import { type AvowDomain, domain, type Signed } from './eip712.js'
 import { BUSINESS_ID, holdsOnly, isObject, isUint, LOWER_ADDRESS, LOWER_BYTES32 } from './fields.js'
 import { address, bytes32, u64, u256 } from './json-fields.js'
-import { offerSpecHash } from './offer-spec.js'
+import { offerSpecMatches } from './offer-spec.js'
 import type { ReasonCode } from './reasons.js'
 import {
   offerVersionId,
@@ -188,10 +188,7 @@ function tenderFitProblem(
   if (offer.item.name !== n.item || offer.currency !== n.currency) return 'auction.bid_mismatch'
   if (offer.unitPrice !== bid.unitPrice) return 'auction.bid_mismatch'
   if (n.horizon + offer.rules.leadTime > n.deliverBy) return 'auction.bid_mismatch'
-  if (
-    n.specHash !== null &&
-    (offer.spec === undefined || offerSpecHash(offer.spec) !== n.specHash)
-  ) {
+  if (n.specHash !== null && !offerSpecMatches(offer.spec, n.specHash)) {
     return 'auction.bid_mismatch'
   }
   return n.ceiling !== null && total > n.ceiling ? 'auction.above_ceiling' : null
