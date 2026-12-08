@@ -1,5 +1,4 @@
 import { quotedText } from '@avow-finance/spec'
-import { approvalLink } from '../sandbox/connect.js'
 import {
   cancelSetup,
   readSetupStanding,
@@ -98,7 +97,7 @@ function stateOf(s: SetupStanding): SetupState {
       at: 'moved',
       requestId: r.id,
       pairingCode: s.pairingCode,
-      link: approvalLink(r.agentKey),
+      link: s.link,
     }
   }
   const ended = setupEndedSentence(r)

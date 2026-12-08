@@ -18,6 +18,7 @@ import { Account } from 'viem/tempo'
 import { describe, expect, it, vi } from 'vitest'
 import { accountSigner, signMandate } from '../sign.js'
 import { deployment, domain, LOCK, supplier, TOKEN } from '../test/sandbox-business.js'
+import { approvalLink } from './connect.js'
 import { sandboxMandate } from './mandate.js'
 import { loadAgentItem, memoryStore } from './store.js'
 
@@ -441,7 +442,8 @@ describe('setting a business up from the agent', () => {
     const agentKey = world.asks[0]?.signer as `0x${string}`
     const moved = events.find((e) => e.type === 'moved')
     expect(moved?.pairingCode).toBe(pairingCode(agentKey))
-    expect(moved?.link).toContain(agentKey.toLowerCase())
+    // The link opens the agent's request in the business's console, the one `connect` gives.
+    expect(moved?.link).toBe(approvalLink(agentKey))
     expect(events.map((e) => e.type)).toEqual(
       expect.arrayContaining(['asked', 'moved', 'bound', 'approved', 'enrolled']),
     )

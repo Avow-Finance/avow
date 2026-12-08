@@ -160,7 +160,7 @@ export async function savedSetup(
     : null
 }
 
-/** Where a setup stands, with its link and pairing code, as the SDK reads it from Avow. */
+/** Where a setup stands, with the link its person opens next and its pairing code, as the SDK reads it from Avow. */
 export interface SetupStanding {
   request: SetupRequest
   link: string
@@ -297,9 +297,15 @@ export function setupEndedSentence(request: ApprovalRequest): string | null {
   }
 }
 
+/**
+ * A setup with the link its person opens next: the setup's own page, or once they moved it to a
+ * business they already have, the agent's request in that business's console.
+ */
 const standing = (request: SetupRequest, consoleUrl: string | undefined): SetupStanding => ({
   request,
-  link: setupLink(request.id, consoleUrl),
+  link: setupMoved(request)
+    ? approvalLink(request.agentKey, consoleUrl)
+    : setupLink(request.id, consoleUrl),
   pairingCode: pairingCode(request.agentKey),
 })
 
@@ -450,13 +456,13 @@ async function connectInstead(m: {
 }): Promise<AgentItem> {
   const { o, item } = m
   const label = m.request.terms.label
-  const agentKey = privateKeyToAccount(item.agentKey).address
   const signingKey = item.signingKey ? privateKeyToAccount(item.signingKey).address : undefined
+  const moved = standing(m.request, o.consoleUrl)
   o.onEvent?.({
     type: 'moved',
     requestId: m.request.id,
-    link: approvalLink(agentKey, o.consoleUrl),
-    pairingCode: pairingCode(agentKey),
+    link: moved.link,
+    pairingCode: moved.pairingCode,
   })
   const businessId = await waitToBeBound({
     deployment: m.deployment,
