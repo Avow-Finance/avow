@@ -1,0 +1,166 @@
+import { type Address, type Hex, zeroHash } from 'viem'
+import { awardedVersion, type ReceivedBid } from './auction-award.js'
+import type { PostedNotice } from './auction-notice.js'
+import type { MandateCheck } from './mandate.js'
+import type { ReasonCode } from './reasons.js'
+import { checkSellerMandate, type SellerMandateCheckInput } from './seller-mandate-check.js'
+import { type ServiceOfferVersion, type ServiceTerms, serviceOfferTerms } from './service.js'
+import type { ServiceSettlement } from './service-order.js'
+import { type BuyerMoveInput, buyerMoveCheck } from './thread-authority.js'
+
+/**
+ * Each side's authority over a bid and over an award. An auction adds no limit to either side's
+ * mandate, so it reads the checks a fixed-price order already passes: `buyerMoveCheck` for the
+ * buyer, on the terms the awarded version builds, and `checkSellerMandate` for the seller, on the
+ * same sale.
+ *
+ * At a bid only the bidder's own mandate is read: a tender's bidder is its supplier, and an
+ * auction's bidder its buyer. That check is the bidder's courtesy to itself, since a bid locks
+ * nothing. At the award both sides are read again, with the reserves and the sales each holds then,
+ * and a bid either side refuses is passed over. The reserve is checked once more by Avow's approval,
+ * the lock and the keychain, as for any order.
+ *
+ * A bid counts against no limit before it wins. A check reads the reserves, period counts and the
+ * seller's ledger as they stand, and no open bid is in them, since counting bids that lose would
+ * leave an agent unable to bid at all. An agent that wins several auctions at once meets its limits
+ * at each award and at each reserve, and an award it can't stand behind passes on. What bounds the
+ * bids an agent holds at once is `openBidsProblem`.
+ *
+ * Each check reads only its own side's limits, and a refusal goes back only to that side. A bidder
+ * the award passes over hears `auction.outbid` whichever side refused it.
+ */
+
+/** The most bids one agent holds open at once. */
+export const AUCTION_OPEN_BIDS_MAX = 5
+
+/** One of an agent's bids, as its open bids are counted: its notice, and when that notice closes. */
+export interface OpenBid {
+  noticeHash: Hex
+  closesAt: bigint
+}
+
+/**
+ * Why an agent can't place a bid on `noticeHash`, given its own bids, or null when it can. A bid is
+ * open until its notice closes. An agent holds at most `AUCTION_OPEN_BIDS_MAX` open at once, as
+ * `auction.bids_max`, and one on a notice it already bid on is `auction.bid_duplicate`, whether or
+ * not that one is still open. It reads only what it's handed, so whoever keeps bids hands it every
+ * bid the agent placed on a notice that's still open, and every one on this notice.
+ */
+export function openBidsProblem(
+  bids: readonly OpenBid[],
+  noticeHash: Hex,
+  now: bigint,
+): ReasonCode | null {
+  const same = noticeHash.toLowerCase()
+  if (bids.some((b) => b.noticeHash.toLowerCase() === same)) return 'auction.bid_duplicate'
+  const open = bids.filter((b) => b.closesAt > now).length
+  return open >= AUCTION_OPEN_BIDS_MAX ? 'auction.bids_max' : null
+}
+
+/** The buyer's side of a check: its mandate and everything `buyerMoveCheck` reads beside it. */
+export type AuctionBuyerInput = Omit<BuyerMoveInput, 'thread' | 'proposal' | 'agentKey'>
+
+/** The seller's side of a check: its mandate and everything `checkSellerMandate` reads beside it. */
+export type AuctionSellerInput = Omit<SellerMandateCheckInput, 'terms' | 'offer' | 'signingKey'>
+
+/** What every check of a bid reads: the notice, the bid, and what the terms settle by. */
+export interface AuctionCheckBase {
+  posted: PostedNotice
+  bid: ReceivedBid
+  settlement: ServiceSettlement
+}
+
+/** The keys that act on each side: the buyer's agent key and the seller's signing key. */
+function keysOf(c: AuctionCheckBase): { buyerKey: Address; signingKey: Address } {
+  const signer = c.bid.bid.message.signer
+  return c.posted.kind === 'tender'
+    ? { buyerKey: c.posted.notice.agentKey, signingKey: signer }
+    : { buyerKey: signer, signingKey: c.posted.notice.signingKey }
+}
+
+const unitsOf = (posted: PostedNotice): number =>
+  posted.kind === 'tender' ? posted.notice.quantity : posted.notice.units
+
+/**
+ * The buyer's mandate on a bid: whether the buyer's agent may order the awarded version's terms,
+ * built at `now`, as `buyerMoveCheck` reads a proposal. No commitment exists yet, so the check
+ * names none. It never throws.
+ */
+export function auctionBuyerCheck(c: AuctionCheckBase, buyer: AuctionBuyerInput): MandateCheck {
+  let version: ServiceOfferVersion
+  try {
+    version = awardedVersion(c.posted, c.bid)
+  } catch {
+    return { result: 'denied', reason: 'terms.template_invalid' }
+  }
+  return buyerMoveCheck({
+    ...buyer,
+    thread: { base: version, settlement: c.settlement },
+    proposal: {
+      unitPrice: version.unitPrice,
+      leadTime: version.rules.leadTime,
+      quantity: unitsOf(c.posted),
+      builtAt: buyer.now,
+      commitmentId: zeroHash,
+    },
+    agentKey: keysOf(c).buyerKey,
+  })
+}
+
+/**
+ * The seller's mandate on a bid: whether the seller's agent may sell the awarded version's terms,
+ * built at `now`, as `checkSellerMandate` reads a sale on an offer's own terms. It never throws.
+ */
+export function auctionSellerCheck(c: AuctionCheckBase, seller: AuctionSellerInput): MandateCheck {
+  let version: ServiceOfferVersion
+  let terms: ServiceTerms
+  try {
+    version = awardedVersion(c.posted, c.bid)
+    terms = serviceOfferTerms(version, unitsOf(c.posted), seller.now, c.settlement)
+  } catch {
+    return { result: 'denied', reason: 'terms.template_invalid' }
+  }
+  return checkSellerMandate({ ...seller, terms, offer: version, signingKey: keysOf(c).signingKey })
+}
+
+/** The bidder's own side, which is all a bid's check reads. */
+export type BidderSide =
+  | { side: 'supplier'; seller: AuctionSellerInput }
+  | { side: 'buyer'; buyer: AuctionBuyerInput }
+
+/**
+ * The bidder's own mandate on its bid: a tender's bidder as the seller, and an auction's as the
+ * buyer. A side that doesn't match the notice's bidder is `message.invalid`. It never throws.
+ */
+export function bidMandateCheck(c: AuctionCheckBase, bidder: BidderSide): MandateCheck {
+  const expected = c.posted.kind === 'tender' ? 'supplier' : 'buyer'
+  if (bidder.side !== expected) return { result: 'denied', reason: 'message.invalid' }
+  return bidder.side === 'supplier'
+    ? auctionSellerCheck(c, bidder.seller)
+    : auctionBuyerCheck(c, bidder.buyer)
+}
+
+/** Both sides' checks of a bid at its award. */
+export interface AwardMandateChecks {
+  buyer: MandateCheck
+  seller: MandateCheck
+}
+
+/**
+ * Both sides' mandates on a bid at its award, with the reserves, period counts and the seller's
+ * ledger as they stand then.
+ */
+export function awardMandateChecks(
+  c: AuctionCheckBase,
+  sides: { buyer: AuctionBuyerInput; seller: AuctionSellerInput },
+): AwardMandateChecks {
+  return { buyer: auctionBuyerCheck(c, sides.buyer), seller: auctionSellerCheck(c, sides.seller) }
+}
+
+/**
+ * Whether an award passes over a bid for what the checks at the award found. It does when either
+ * side's check refuses. A check that hands the order to a person passes here, since the award
+ * approves nothing, and the person decides at the reserve as for any order.
+ */
+export const passesOver = (checks: AwardMandateChecks): boolean =>
+  checks.buyer.result === 'denied' || checks.seller.result === 'denied'
