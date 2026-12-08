@@ -59,8 +59,10 @@ test("every live file that sets a business up takes the run's, unless it says wh
   )
   assert.ok(setsUp.length > 0)
   for (const file of setsUp) {
-    const takes = /await useSharedBusiness\(/.test(readFileSync(join(ROOT, file), 'utf8'))
-    assert.equal(takes, !(file in OWN_BUSINESS), file)
+    // A file with a business of its own may take the run's for another party, and every other
+    // file has to take it.
+    if (file in OWN_BUSINESS) continue
+    assert.ok(/await useSharedBusiness\(/.test(readFileSync(join(ROOT, file), 'utf8')), file)
   }
   for (const [file, why] of Object.entries(OWN_BUSINESS)) {
     assert.ok(setsUp.includes(file), `${file} sets no business up`)
