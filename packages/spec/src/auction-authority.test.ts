@@ -199,6 +199,31 @@ describe("the bidder's mandate at a bid", () => {
     )
   })
 
+  it("refuses a bid within the mandate's limits that the bidder's live headroom can't take", () => {
+    // Four hours at $45 come to $180, within a $1,000 limit over a day when $820 is committed.
+    const daily = { ...buyerMandate, pricePeriodLimit: { amount: dollars(1000), period: 86_400n } }
+    const quiet = buyer({ mandate: daily, committedInPeriod: 0n })
+    expect(bidMandateCheck(onAuction(dollars(45)), { side: 'buyer', buyer: quiet })).toEqual(
+      approved,
+    )
+    const room = buyer({ mandate: daily, committedInPeriod: dollars(820) })
+    expect(bidMandateCheck(onAuction(dollars(45)), { side: 'buyer', buyer: room })).toEqual(
+      approved,
+    )
+    const spent = buyer({ mandate: daily, committedInPeriod: dollars(821) })
+    expect(bidMandateCheck(onAuction(dollars(45)), { side: 'buyer', buyer: spent })).toEqual({
+      result: 'denied',
+      reason: 'mandate.over_price_period_limit',
+    })
+    // The same reserves refuse the same bid at the award, where the check runs again.
+    const atAward = awardMandateChecks(onAuction(dollars(45)), {
+      buyer: buyer({ openReserves: dollars(1911) }),
+      seller: seller(),
+    })
+    expect(atAward.buyer.reason).toBe('mandate.over_open_reserves_cap')
+    expect(passesOver(atAward)).toBe(true)
+  })
+
   it("refuses a tender's bid with no offer beside it, and never throws", () => {
     const bare = onTender(null)
     const missing = { ...bare, bid: { ...bare.bid, offer: null } }

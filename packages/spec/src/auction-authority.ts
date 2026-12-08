@@ -16,8 +16,10 @@ import { type BuyerMoveInput, buyerMoveCheck } from './thread-authority.js'
  * same sale.
  *
  * At a bid only the bidder's own mandate is read: a tender's bidder is its supplier, and an
- * auction's bidder its buyer. That check is the bidder's courtesy to itself, since a bid locks
- * nothing. At the award both sides are read again, with the reserves and the sales each holds then,
+ * auction's bidder its buyer. It reads the bidder's live headroom, the reserves it holds open, what
+ * it committed in the mandate's period and the seller's ledger as they stand, so an agent already
+ * at a limit can't place a bid that would certainly be passed over at the award. That check is the
+ * bidder's courtesy to itself, since a bid locks nothing. At the award both sides are read again, with the reserves and the sales each holds then,
  * and a bid either side refuses or hands to a person is passed over, as `passesOver` says. The
  * reserve is checked once more by Avow's approval, the lock and the keychain, as for any order.
  *
@@ -129,7 +131,11 @@ export type BidderSide =
 
 /**
  * The bidder's own mandate on its bid: a tender's bidder as the seller, and an auction's as the
- * buyer. A side that doesn't match the notice's bidder is `message.invalid`. It never throws.
+ * buyer. The side carries the bidder's live headroom in the same fields a fixed-price order's check
+ * reads, `openReserves` and `committedInPeriod` for a buyer and `ledger` for a seller, so a bid the
+ * static limits allow is refused with the mandate's own reason when what the bidder holds now
+ * leaves no room for it. A side that doesn't match the notice's bidder is `message.invalid`. It
+ * never throws.
  */
 export function bidMandateCheck(c: AuctionCheckBase, bidder: BidderSide): MandateCheck {
   const expected = c.posted.kind === 'tender' ? 'supplier' : 'buyer'
