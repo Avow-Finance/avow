@@ -16,8 +16,9 @@ import { type ThreadOrderRequest, threadOrderProblem } from './thread-order.js'
  * `SERVICE_ORDER_CLOCK_SKEW` behind Avow's and never past `expiresAt`, since its delivery is due
  * the lead time after it was built and a tender's bids deliver in time only when ordered by the
  * horizon. Anything else is `auction.award_mismatch`. `orderSigner` is the key the caller
- * found signed the proposal. That an award is used once is the caller's to hold, by its digest. It
- * never throws.
+ * found signed the proposal. That an award is used once is the caller's to hold, by its digest, and
+ * so is that it's the auction's newest, since a fallback can be made while the award before it is
+ * still inside its window, after its winner declined or its reserve was refused. It never throws.
  */
 export function awardedOrderProblem(
   award: AuctionAward,
