@@ -2,6 +2,7 @@ import {
   digestOf,
   dollars,
   type NegotiationThread,
+  parseApiAuthorization,
   parseSignedMove,
   parseThreadOrderRequest,
   SANDBOX_PATHS,
@@ -165,6 +166,13 @@ async function twoAgents(o: { mandate?: Partial<SellerMandate> | null } = {}) {
     })
   }
   let served = o.mandate === null ? null : await signedMandate(o.mandate ?? {})
+  // Avow reads a thread under the seller's lock only for its registered signing key, and answers
+  // the seller's agent key as a signer it doesn't know.
+  const sellerAgentKey = (
+    JSON.parse((await seller.store.read('agent')) ?? '{}') as {
+      mandate: { message: { agentKey: Address } }
+    }
+  ).mandate.message.agentKey.toLowerCase()
   let order: ThreadOrder | null = null
   const paths: string[] = []
   const restate = (thread: NegotiationThread): ThreadOrder => {
@@ -240,7 +248,13 @@ async function twoAgents(o: { mandate?: Partial<SellerMandate> | null } = {}) {
       order = { ...order, status: 'accepted', acceptedIn: body.acceptedIn } as ThreadOrder
       return json(wire(order))
     }
-    if (path === SANDBOX_PATHS.threadOrder(order.orderId)) return json(wire(order))
+    if (path === SANDBOX_PATHS.threadOrder(order.orderId)) {
+      const signer = parseApiAuthorization(new Headers(init?.headers).get('authorization'))?.signer
+      if (signer === sellerAgentKey) {
+        return json({ error: { reason: 'request.signer_unknown', message: 'Unknown' } }, 401)
+      }
+      return json(wire(order))
+    }
     return json({ error: { reason: 'request.invalid', message: `No route ${path}` } }, 404)
   }) as typeof globalThis.fetch
   return {

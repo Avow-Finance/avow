@@ -1147,10 +1147,14 @@ export async function sandboxServices(o: MailboxOptions = {}): Promise<SandboxSe
         : { ok: false as const, reason: 'message.invalid' as const }
     }
     const path = SANDBOX_PATHS.threadOrder(orderId)
-    // The buyer's agent reads with its own key, and a seller with its signing key.
+    // The buyer's agent reads with its own key, and a seller with its signing key. Avow answers an
+    // agent key that isn't the thread's buyer as an order it doesn't know, or, under the seller's
+    // own lock, as a signer it doesn't know, since there it reads only the seller's signing key.
     const order = await asAgent({ domain, path, body: {}, read }).catch((error: unknown) => {
-      const unknown = error instanceof AvowApiError && error.status === 404
-      if (!unknown || !sells) throw error
+      const notBuyer =
+        error instanceof AvowApiError &&
+        (error.status === 404 || error.reason === 'request.signer_unknown')
+      if (!notBuyer || !sells) throw error
       return context.needSupplier().asSupplier({ domain, path, body: {}, read })
     })
     const threadDomain = { chainId: order.buyer.chainId, verifyingContract: order.buyer.lock }
