@@ -11,11 +11,12 @@ import {
   openBidsProblem,
   passesOver,
 } from './auction-authority.js'
-import type { ReceivedBid } from './auction-award.js'
+import { awardDigest, awardProblem, makeAward, type ReceivedBid } from './auction-award.js'
 import { noticeDigest, type PostedNotice } from './auction-notice.js'
+import { type BidderView, bidderOutcome, bidderViewProblem } from './auction-outcome.js'
 import { dollars } from './demo.js'
 import { TESTNET_DEMO_PROFILE } from './profiles.js'
-import type { SealedBid } from './sealed-bid.js'
+import { bidDigest, type SealedBid } from './sealed-bid.js'
 import { offerVersionId, type ServiceOfferVersion } from './service.js'
 import {
   ARBITER,
@@ -250,10 +251,125 @@ describe('both mandates at the award', () => {
     })
   })
 
-  it('leaves a sale a mandate hands to a person for the reserve, and passes over nothing for it', () => {
+  it('passes over a bid either side hands to a person', () => {
     // Four hours at $80 come to $320, above the $300 the demo seller's mandate decides alone.
     const checks = awardMandateChecks(onAuction(dollars(80)), { buyer: buyer(), seller: seller() })
-    expect(checks.seller.result).toBe('needs_human')
-    expect(passesOver(checks)).toBe(false)
+    expect(checks.buyer).toEqual(approved)
+    expect(checks.seller).toEqual({ result: 'needs_human', reason: 'approval.human_required' })
+    expect(passesOver(checks)).toBe(true)
+    const person = { result: 'needs_human', reason: 'approval.human_required' } as const
+    expect(passesOver({ buyer: person, seller: approved as never })).toBe(true)
+    expect(passesOver({ buyer: approved as never, seller: person })).toBe(true)
+  })
+})
+
+describe('an award made from the checks at the award', () => {
+  /** An auction bid from `bidder` at `price` an hour, signed by the demo buyer's agent key. */
+  function bidFrom(bidder: string, price: bigint, receivedAt: bigint): ReceivedBid {
+    return {
+      bid: signed({
+        noticeHash: noticeDigest(auction, DOMAIN),
+        bidder,
+        signer: AGENT,
+        offer: null,
+        unitPrice: price,
+        salt: id(bidder),
+        expiry: auction.notice.horizon,
+      }),
+      offer: null,
+      receivedAt,
+    }
+  }
+  const seen = (bidder: string) => ({
+    businessId: bidder,
+    country: 'JP',
+    passedBusinessCheck: true,
+  })
+  /** The demo seller's mandate, which won't sell to the businesses in `excluded`. */
+  const sellingTo = (bidder: string, excluded: string[]) =>
+    seller({ buyer: seen(bidder), mandate: { ...sellerMandate, excludedBuyers: excluded } })
+
+  /** The bids the award passes over, each read with both mandates as they stand at the award. */
+  function passOverFor(bids: readonly ReceivedBid[], excluded: string[] = []): Set<Hex> {
+    const passed = new Set<Hex>()
+    for (const bid of bids) {
+      const c: AuctionCheckBase = { posted: auction, bid, settlement }
+      const bidder = bid.bid.message.bidder
+      const checks = awardMandateChecks(c, { buyer: buyer(), seller: sellingTo(bidder, excluded) })
+      if (passesOver(checks)) passed.add(bidDigest(bid.bid.message, DOMAIN))
+    }
+    return passed
+  }
+  const award = (bids: readonly ReceivedBid[], passOver: Set<Hex>) =>
+    makeAward(auction, DOMAIN, bids, passOver, 0, auction.notice.closesAt)
+  const hashOf = (b: ReceivedBid) => bidDigest(b.bid.message, DOMAIN)
+
+  const { postedAt } = auction.notice
+  // $80 an hour hands the sale to a person, and $70 and $60 are within what the seller decides.
+  const person = bidFrom('biz_person', dollars(80), postedAt + 1n)
+  const next = bidFrom('biz_next', dollars(70), postedAt + 2n)
+  const last = bidFrom('biz_last', dollars(60), postedAt + 3n)
+  const bids = [person, next, last]
+
+  it('passes over the bid handed to a person, and the next bid wins', () => {
+    const passOver = passOverFor(bids)
+    expect([...passOver]).toEqual([hashOf(person)])
+    const made = award(bids, passOver)
+    if (!made.ok) throw new Error(made.reason)
+    expect(made.value.bidHash).toBe(hashOf(next))
+    expect(made.value.unitPrice).toBe(dollars(70))
+    expect(made.value.passedOver).toEqual([hashOf(person)])
+  })
+
+  it('replays the same award, byte for byte, for the poster and for every bidder', () => {
+    const made = award(bids, passOverFor(bids))
+    if (!made.ok) throw new Error(made.reason)
+    expect(awardProblem(auction, DOMAIN, bids, made.value, null)).toBeNull()
+    const remade = makeAward(
+      auction,
+      DOMAIN,
+      bids,
+      new Set(made.value.passedOver),
+      0,
+      made.value.awardedAt,
+    )
+    expect(remade.ok && awardDigest(remade.value, DOMAIN)).toBe(awardDigest(made.value, DOMAIN))
+
+    const view: BidderView = {
+      receipts: bids.map((b) => ({ bidHash: hashOf(b), receivedAt: b.receivedAt })),
+      award: {
+        type: 'AuctionAward',
+        schemaVersion: '1',
+        chainId: DOMAIN.chainId,
+        lock: LOCK,
+        message: made.value,
+        signature: '0x01',
+      },
+      winning: next,
+    }
+    for (const own of bids) expect(bidderViewProblem(auction, DOMAIN, view, own)).toBeNull()
+    expect(bidderOutcome(auction, view, hashOf(person))).toEqual({
+      won: false,
+      reason: 'auction.outbid',
+      unitPrice: dollars(70),
+      total: dollars(280),
+    })
+    expect(bidderOutcome(auction, view, hashOf(next))).toEqual({ won: true })
+  })
+
+  it('still passes over a bid either side refuses', () => {
+    const passOver = passOverFor(bids, ['biz_next'])
+    expect(passOver).toEqual(new Set([hashOf(person), hashOf(next)]))
+    const made = award(bids, passOver)
+    if (!made.ok) throw new Error(made.reason)
+    expect(made.value.bidHash).toBe(hashOf(last))
+    expect(made.value.passedOver).toEqual([hashOf(person), hashOf(next)])
+    expect(awardProblem(auction, DOMAIN, bids, made.value, null)).toBeNull()
+  })
+
+  it('awards nothing when the one bid no side refuses is handed to a person', () => {
+    const passOver = passOverFor(bids, ['biz_next', 'biz_last'])
+    expect(passOver.size).toBe(3)
+    expect(award(bids, passOver)).toEqual({ ok: false, reason: 'auction.no_valid_bids' })
   })
 })

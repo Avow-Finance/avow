@@ -18,8 +18,8 @@ import { type BuyerMoveInput, buyerMoveCheck } from './thread-authority.js'
  * At a bid only the bidder's own mandate is read: a tender's bidder is its supplier, and an
  * auction's bidder its buyer. That check is the bidder's courtesy to itself, since a bid locks
  * nothing. At the award both sides are read again, with the reserves and the sales each holds then,
- * and a bid either side refuses is passed over. The reserve is checked once more by Avow's approval,
- * the lock and the keychain, as for any order.
+ * and a bid either side refuses or hands to a person is passed over, as `passesOver` says. The
+ * reserve is checked once more by Avow's approval, the lock and the keychain, as for any order.
  *
  * A bid counts against no limit before it wins. A check reads the reserves, period counts and the
  * seller's ledger as they stand, and no open bid is in them, since counting bids that lose would
@@ -27,8 +27,9 @@ import { type BuyerMoveInput, buyerMoveCheck } from './thread-authority.js'
  * at each award and at each reserve, and an award it can't stand behind passes on. What bounds the
  * bids an agent holds at once is `openBidsProblem`.
  *
- * Each check reads only its own side's limits, and a refusal goes back only to that side. A bidder
- * the award passes over hears `auction.outbid` whichever side refused it.
+ * Each check reads only its own side's limits, and what it found goes back only to that side. A
+ * bidder the award passes over hears `auction.outbid` whichever side passed it over and whatever
+ * that side's check found.
  */
 
 /** The most bids one agent holds open at once. */
@@ -157,10 +158,17 @@ export function awardMandateChecks(
 
 /**
  * Whether an award passes over a bid for what the checks at the award found. It does when either
- * side's check refuses. A check that hands the order to a person passes here, since the award
- * approves nothing. The person decides at the reserve where the deployment takes a person's
- * approval for that order, and where it doesn't, the reserve is refused and the auction passes to
- * the next bid then.
+ * side's check refuses the bid, and when either side's check hands the order to a person.
+ *
+ * A bid handed to a person is passed over while a deployment takes no person's approval for an
+ * order of a service. Its reserve could only be refused, so awarding it would spend one of the
+ * auction's rounds on a win that can't go ahead. Once a deployment takes that approval, this rule
+ * is to be revisited.
+ *
+ * The checks keep `needs_human` and `denied` as distinct results, so whoever makes the award can
+ * record which one passed a bid over. The award lists only which bids it passed over and never
+ * why, and `awardProblem` and a bidder's view replay it from that list alone, so both sides reach
+ * the same winner whatever the reason.
  */
 export const passesOver = (checks: AwardMandateChecks): boolean =>
-  checks.buyer.result === 'denied' || checks.seller.result === 'denied'
+  checks.buyer.result !== 'approved' || checks.seller.result !== 'approved'

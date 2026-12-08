@@ -30,8 +30,8 @@ import type { Parsed } from './wire.js'
  * `awardProblem`.
  *
  * A bid that didn't win hears `auction.outbid` and the winning price, and nothing about why the
- * award went past it, since a bid passed over may have failed its poster's mandate, whose limits
- * are the poster's own.
+ * award went past it, since a bid passed over may have been refused or handed to a person by its
+ * poster's mandate, whose limits are the poster's own.
  */
 
 /** One receipted bid as every bidder sees it: its digest and when Avow received it. */
