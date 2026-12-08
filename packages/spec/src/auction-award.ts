@@ -27,7 +27,8 @@ import { type Parsed, parseSigned } from './wire.js'
 
 /**
  * The award ends an auction's bidding with one winner. Avow opens the sealed bids at the notice's
- * close, ranks them first-price, passes over any that fail a mandate as it stands then, and signs
+ * close, ranks them first-price, passes over any that `passesOver` finds against a mandate as it
+ * stands then, a refusal or a hand-off to a person, and signs
  * an `AuctionAward` under the notice's domain. No agent or person picks the winner, and the award
  * approves nothing. The winner's order still goes through the thread order path, and its reserve
  * still needs Avow's approval, the lock and the keychain.
@@ -215,8 +216,9 @@ export function awardedBid(posted: PostedNotice, domain: AvowDomain, won: Receiv
 
 /**
  * The award Avow makes at `awardedAt` in round `round`: to the best-ranked bid not in `passOver`,
- * listing every bid ranked above it. `passOver` holds the bids that failed a mandate check at the
- * award and, in a fallback, the earlier awards' winners and what they passed over. Refuses with
+ * listing every bid ranked above it. `passOver` holds the bids `passesOver` passes over for the
+ * mandate checks at the award and, in a fallback, the earlier awards' winners and what they passed
+ * over. Refuses with
  * `auction.no_valid_bids` when every bid is passed over, as `rankBids` refuses the bids, and with
  * `message.invalid` for a round past the last fallback or a time outside the award's span from the
  * notice's close to its horizon. It never throws.
@@ -306,7 +308,8 @@ export function auctionAwardProblem(a: AuctionAward): ReasonCode | null {
  * follows `previous`, the award before it, by one round, at or after it, and passes over that
  * award's winner and everything it passed over. A list that fails `rankBids` gives that reason, and
  * an award that doesn't match gives `auction.award_mismatch`. It checks no signature, and it can't
- * say why a bid was passed over, since the mandates it failed are its bidder's and its poster's.
+ * say why a bid was passed over, since the mandates read at the award are its bidder's and its
+ * poster's.
  * It never throws.
  */
 export function awardProblem(
