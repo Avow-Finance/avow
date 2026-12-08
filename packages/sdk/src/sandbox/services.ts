@@ -21,6 +21,7 @@ import {
   parseServiceInbox,
   parseServiceOrder,
   parseServiceOrderRequest,
+  parseThreadInbox,
   parseThreadOrder,
   proposalTerms,
   proposedVersion,
@@ -77,6 +78,7 @@ import {
 } from './requests.js'
 import { saleAsks } from './sale-asks.js'
 import { dropSellAsk, keepSellAsk, loadSellAsk } from './seller-ask.js'
+import type { BargainPolicy } from './seller-bargain.js'
 import {
   holdOffer,
   holdToNamedMandate,
@@ -102,6 +104,7 @@ import {
   threadBuying,
 } from './thread-buying.js'
 import { type CounterChange, threadMoves } from './thread-moves.js'
+import { type ThreadSellStep, threadSelling } from './thread-selling.js'
 
 /**
  * Services through the sandbox mailbox, from an agent's side. A supplier's agent publishes offers
@@ -541,6 +544,42 @@ export interface SandboxServices {
   withdrawThread(orderId: string): Promise<ThreadOrder | null>
   /** The orders waiting on this business as supplier: new ones to quote, funded ones to accept. */
   inbox(): Promise<ServiceOrder[]>
+  /**
+   * The thread orders waiting on this business as supplier: open ones on its turn, and funded
+   * ones to accept on the buyer's lock.
+   */
+  threadInbox(): Promise<ThreadOrder[]>
+  /**
+   * Takes the next step on one thread order from the thread inbox. On the agent's turn it answers
+   * the buyer's open proposal by itself: it accepts at or above the accept-at price, counters
+   * halfway between the buyer's price and its own last ask, never under the accept-at price and at
+   * that price on the last counter the thread allows, and when it may counter no more it accepts at
+   * or above its floor and declines anything lower. The floor is the lowest price its seller's
+   * mandate in force holds the item to, and only the terms that mandate names as negotiable move.
+   * Each move is checked against the thread and the mandate before it's signed. A refusal by the
+   * mandate, the day's capacity or an offer the folder no longer publishes declines the thread with
+   * a reason its buyer may hear, and any other refusal is thrown with nothing sent. A funded thread is accepted on the
+   * buyer's lock as `sell` accepts a funded order, after the mandate passes it again. Where Avow
+   * holds seller's mandates and none for the agent's key, it throws a `SellerMandateRefusal`
+   * before it signs or sends anything.
+   */
+  sellThread(
+    order: ThreadOrder,
+    onStep?: (step: ThreadSellStep) => void,
+    policy?: BargainPolicy,
+  ): Promise<void>
+  /**
+   * Reads the thread inbox every few seconds and takes each thread's next step with `sellThread`,
+   * until the signal stops it. Nothing wakes this when it isn't running.
+   */
+  listenThreads(o?: {
+    policy?: BargainPolicy
+    onStep?: (order: ThreadOrder, step: ThreadSellStep) => void
+    onError?: (order: ThreadOrder, error: unknown) => void
+    onRead?: (read: InboxRead) => void
+    every?: number
+    signal?: AbortSignal
+  }): Promise<void>
   /**
    * Declines an order to this business before the buyer funds it, with a reason code and only the
    * fields that reason allows, and answers with the order as it now stands. A reason the seller's
@@ -1468,38 +1507,65 @@ export async function sandboxServices(o: MailboxOptions = {}): Promise<SandboxSe
       return
     }
     if (sale.status === 'reserved') {
-      // The order comes from the mailbox, so its quote has to be one this agent signed.
-      const signed = (await kept()).quoted.find((q) => q.orderId === sale.orderId)
-      if (!signed?.hashes.includes(sale.quote.agreement.termsHash.toLowerCase() as Hex)) {
-        throw new Error("The order's quote isn't one this agent signed, so it isn't accepted.")
-      }
-      // The mandate may have changed, ended or been revoked since the quote, so the sale is held to
-      // the newest one again before the acceptance binds the seller, and only when it's the one the
-      // agreement names.
-      const standing = await sellerStanding()
-      holdToNamedMandate(standing, sale.quote.agreement.sellerMandate)
-      const version = publishedOffer(sale, await publishedServices())
-      if (standing.state === 'in_force') {
-        if (!version) {
-          throw new Error("The order is for an offer this business hasn't published.")
-        }
-        // A sale a person approved passes again on the approval its quote used, and on no other.
-        const now = systemClock()
-        const approvedSale = await sales.usedBy(sale.orderId)
-        const held = { ...heldSale(sale, sale.quote.terms, version), approvedSale }
-        await holdInTurn(store, standing, held, now)
-      }
-      // Null when an earlier run's acceptance was already on the lock, which Avow reads either way.
-      const acceptedIn = await context.accept(sale.buyer, sale.quote)
-      await change(sale.orderId, (q) => ({ ...q, accepted: true }))
-      await asSupplier({
-        domain,
-        path: SANDBOX_PATHS.serviceAccepted(sale.orderId),
-        body: { acceptedIn },
-        read: orderReader,
+      const { acceptedIn, standing } = await acceptFunded({
+        orderId: sale.orderId,
+        buyer: sale.buyer,
+        quote: sale.quote,
+        offer: publishedOffer(sale, await publishedServices()),
+        report: (acceptedIn) =>
+          asSupplier({
+            domain,
+            path: SANDBOX_PATHS.serviceAccepted(sale.orderId),
+            body: { acceptedIn },
+            read: orderReader,
+          }),
       })
       onStep?.({ step: 'accepted', acceptedIn, standing })
     }
+  }
+
+  /**
+   * Accepts a funded sale on the buyer's lock, a service order's or a thread order's, and tells
+   * Avow. The quote comes from the mailbox, so it has to be one this agent signed. The mandate may
+   * have changed, ended or been revoked since the quote, so the sale is held to the newest one again
+   * before the acceptance binds the seller, and only when it's the one the agreement names. `offer`
+   * is the version the sale books when this folder publishes it, or null when it doesn't, and
+   * `move` the thread move it was agreed by.
+   */
+  async function acceptFunded(o: {
+    orderId: string
+    buyer: ServiceOrder['buyer']
+    quote: ServiceQuote
+    offer: ServiceOfferVersion | null
+    move?: HeldSale['move']
+    report: (acceptedIn: Hex | null) => Promise<unknown>
+  }): Promise<{ acceptedIn: Hex | null; standing: SellerStanding }> {
+    const signed = (await kept()).quoted.find((q) => q.orderId === o.orderId)
+    if (!signed?.hashes.includes(o.quote.agreement.termsHash.toLowerCase() as Hex)) {
+      throw new Error("The order's quote isn't one this agent signed, so it isn't accepted.")
+    }
+    const standing = await sellerStanding()
+    holdToNamedMandate(standing, o.quote.agreement.sellerMandate)
+    if (standing.state === 'in_force') {
+      if (!o.offer) throw new Error("The order is for an offer this business hasn't published.")
+      // A sale a person approved passes again on the approval its quote used, and on no other.
+      const approvedSale = await sales.usedBy(o.orderId)
+      const held: HeldSale = {
+        orderId: o.orderId,
+        terms: o.quote.terms,
+        offer: o.offer,
+        buyer: o.buyer.businessId,
+        signingKey: context.needSupplier().signing.address,
+        ...(o.move ? { move: o.move } : {}),
+        approvedSale,
+      }
+      await holdInTurn(store, standing, held, systemClock())
+    }
+    // Null when an earlier run's acceptance was already on the lock, which Avow reads either way.
+    const acceptedIn = await context.accept(o.buyer, o.quote)
+    await change(o.orderId, (q) => ({ ...q, accepted: true }))
+    await o.report(acceptedIn)
+    return { acceptedIn, standing }
   }
 
   /**
@@ -1721,6 +1787,61 @@ export async function sandboxServices(o: MailboxOptions = {}): Promise<SandboxSe
     now: systemClock,
   })
 
+  // The seller's side of a thread order: answering the buyer, and accepting once it's funded.
+  /** The thread inbox, which a sandbox that carries no thread orders holds nothing in. */
+  async function threadInbox(): Promise<ThreadOrder[]> {
+    const { asSupplier } = context.needSupplier()
+    return asSupplier({
+      domain,
+      path: SANDBOX_PATHS.threadInbox,
+      body: {},
+      read: (json) => {
+        const read = parseThreadInbox(json)
+        return read ? { ok: true, value: read.orders } : { ok: false, reason: 'message.invalid' }
+      },
+    }).catch((error: unknown) => {
+      if (routeAbsent(error)) return []
+      throw error
+    })
+  }
+
+  const sellingThreads = threadSelling({
+    counterOffer: moves.counterOffer,
+    acceptProposal: moves.acceptProposal,
+    declineThread: (orderId, decline) => moves.declineThread(orderId, decline),
+    sellerStanding,
+    // A funded thread is accepted as a funded service order is, on the version its agreement
+    // books, which counts only when the thread's base is an offer this folder publishes.
+    acceptFunded: async (order, agreed) => {
+      const base = order.thread.base
+      const publishes = publishedOffer({ offer: base }, await publishedServices())
+      return acceptFunded({
+        orderId: order.orderId,
+        buyer: order.buyer,
+        quote: agreed.quote,
+        offer: publishes ? proposedVersion(base, agreed.proposal) : null,
+        move: { thread: order.thread, proposal: agreed.proposal },
+        report: (acceptedIn) =>
+          context.needSupplier().asSupplier({
+            domain,
+            path: SANDBOX_PATHS.threadAccepted(order.orderId),
+            body: { acceptedIn },
+            read: threadMoveReader,
+          }),
+      })
+    },
+    now: systemClock,
+  })
+
+  const listenThreads = (p: Parameters<SandboxServices['listenThreads']>[0] = {}) => {
+    const { policy, ...rest } = p
+    return listenFor<ThreadOrder, ThreadSellStep>({
+      ...rest,
+      inbox: threadInbox,
+      sell: (order, onStep) => sellingThreads.sellThread(order, onStep, policy),
+    })
+  }
+
   /** A decline ends the thread, so a buyer's withdrawal also forgets the thread it kept. */
   const declineThread: SandboxServices['declineThread'] = async (orderId, decline) => {
     const declined = await moves.declineThread(orderId, decline)
@@ -1780,5 +1901,8 @@ export async function sandboxServices(o: MailboxOptions = {}): Promise<SandboxSe
     quotes,
     sell,
     listen,
+    threadInbox,
+    sellThread: sellingThreads.sellThread,
+    listenThreads,
   }
 }

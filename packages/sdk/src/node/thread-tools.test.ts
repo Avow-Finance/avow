@@ -7,6 +7,8 @@ import { readCounterFlags, readNegotiateFlags } from './thread-commands.js'
 import {
   readCounterArgs,
   readProposalArgs,
+  sellerThreadLines,
+  sellThreadTool,
   threadMoveTools,
   threadOutcomeSentence,
 } from './thread-tools.js'
@@ -215,5 +217,74 @@ describe("stopping the server's run on a thread", () => {
     await tools.stop(ORDER)
     expect(signal?.aborted).toBe(true)
     expect(tools.seeing(ORDER)).toBe(false)
+  })
+})
+
+describe("the seller's thread step as sell takes it", () => {
+  const waiting = { orderId: ORDER, status: 'reserved' } as unknown as ThreadOrder
+  const standing = { state: 'in_force', notice: 'A seller’s mandate is in force.' }
+
+  it('answers with what the agent did, and reads a service order when no thread waits', async () => {
+    const mine = {
+      sells: true,
+      threadInbox: async () => [waiting],
+      sellThread: async (_: ThreadOrder, onStep: (step: unknown) => void) =>
+        onStep({ step: 'accepted', acceptedIn: null, standing }),
+    } as unknown as SandboxServices
+    const answer = await sellThreadTool(mine, ORDER)
+    expect(answer?.structured).toMatchObject({ order: ORDER, step: 'accepted' })
+    expect(answer?.text).toContain("accepted on the buyer's lock")
+    expect(await sellThreadTool(mine, 'b'.repeat(32))).toBeNull()
+    expect((await sellerThreadLines(mine)).lines[0]).toContain('is funded')
+  })
+
+  it('says a decline as the buyer hears it, and the agent’s own reason apart', async () => {
+    const mine = {
+      sells: true,
+      threadInbox: async () => [waiting],
+      sellThread: async (_: ThreadOrder, onStep: (step: unknown) => void) =>
+        onStep({
+          step: 'declined',
+          reason: 'supplier.not_authorized',
+          refusal: 'seller_mandate.over_outstanding',
+          standing,
+        }),
+    } as unknown as SandboxServices
+    const answer = await sellThreadTool(mine, ORDER)
+    expect(answer?.structured).toMatchObject({
+      step: 'declined',
+      reason: 'supplier.not_authorized',
+    })
+    expect(answer?.text).toContain('Reason code supplier.not_authorized')
+    expect(answer?.text).toContain('seller_mandate.over_outstanding')
+  })
+
+  it('says which check refused a move that ended nothing, as the move tools do', async () => {
+    const mine = {
+      sells: true,
+      threadInbox: async () => [waiting],
+      sellThread: async () => {
+        throw new ThreadMoveRefusal(
+          'terms.not_negotiable',
+          'thread',
+          "The thread doesn't take this move",
+        )
+      },
+    } as unknown as SandboxServices
+    const answer = await sellThreadTool(mine, ORDER)
+    expect(answer?.isError).toBe(true)
+    expect(answer?.structured).toMatchObject({
+      order: ORDER,
+      step: null,
+      reason: 'terms.not_negotiable',
+      by: 'thread',
+    })
+    expect(answer?.text).toContain('Nothing was signed or sent')
+  })
+
+  it('takes nothing for an agent connected only to buy', async () => {
+    const mine = { sells: false } as unknown as SandboxServices
+    expect(await sellThreadTool(mine, ORDER)).toBeNull()
+    expect(await sellerThreadLines(mine)).toEqual({ lines: [], ids: [] })
   })
 })

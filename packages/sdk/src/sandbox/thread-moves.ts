@@ -125,7 +125,7 @@ const ZERO = zeroHash
 const quiet = { termsHash: ZERO, reason: '', retryAt: 0n, available: 0, currentOffer: ZERO }
 
 /** The domain every move in a thread signs under: the chain and the buyer's lock. */
-const domainOf = (order: ThreadOrder): AvowDomain => ({
+export const domainOf = (order: Pick<ThreadOrder, 'buyer'>): AvowDomain => ({
   chainId: order.buyer.chainId,
   verifyingContract: order.buyer.lock,
 })

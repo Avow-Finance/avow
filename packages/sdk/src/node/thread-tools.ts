@@ -8,6 +8,7 @@ import {
   type ThreadOrder,
   threadStateAt,
 } from '@avow-finance/spec'
+import { SellerMandateRefusal } from '../sandbox/seller-mandate.js'
 import type { SandboxServices } from '../sandbox/services.js'
 import { micros } from '../sandbox/terms.js'
 import {
@@ -16,12 +17,14 @@ import {
   ThreadCopyRefusal,
 } from '../sandbox/thread-buying.js'
 import { type CounterChange, ThreadMoveRefusal } from '../sandbox/thread-moves.js'
+import { ThreadSellRefusal, type ThreadSellStep } from '../sandbox/thread-selling.js'
+import { threadSellSentence } from './thread-selling-words.js'
 import type { ToolAnswer } from './tool-answer.js'
 
 /**
  * The MCP server's tools for thread orders: a buyer opening one with its first proposal and seeing
- * it through, and either side's own moves in one, a counter-offer and an acceptance of the open
- * proposal. Each move is checked against the thread and against the agent's own side's mandate
+ * it through, either side's own moves in one, a counter-offer and an acceptance of the open
+ * proposal, and the seller's step by its bargaining rule that `sell` takes. Each move is checked against the thread and against the agent's own side's mandate
  * before it's signed, and a refusal says which refused and why, with nothing sent. `thread-commands.ts`
  * runs the same tools from a terminal.
  */
@@ -38,7 +41,7 @@ export const THREAD_MOVE_TOOLS = [
       idempotentHint: false,
       openWorldHint: true,
     },
-    description: `Opens a thread order on the offer a supplier's agent gave you, with your first proposal, and sees it through. Propose only terms your person asked for: the quantity, and a unit_price or lead_hours where the offer opens that term to bargaining, never above the listed price and with a lead time in the offer's band. Left out, each is the offer's own. The proposal is checked against the offer and your mandate before it's signed, and nothing is sent when either refuses it. It then waits on the seller's agent. When the seller counters, it answers with the seller's terms and the move is yours: counter_offer, accept_proposal, or withdraw_order to walk away, each only as your person agreed. Once the thread is agreed, it funds the commitment under your mandate as order does, after checking the seller's agreement carries exactly the agreed terms, and waits for the seller to accept on your lock. An agreed thread is no commitment until that acceptance is on the lock. Each step waits on the other agent, so the tool answers after a while, and this server keeps seeing the thread through while it runs. Call it again with the order's id to read where it got to, which never funds a second commitment. A thread runs ${Number(THREAD_SECONDS / 60n)} minutes at most and takes ${THREAD_PROPOSALS_MAX} proposals and counter-offers between both sides. A seller's agent running this SDK doesn't take thread orders from its inbox or accept a funded one on your lock yet, so a thread reaches a commitment only with a seller that runs those steps through Avow's API. With any other seller it lapses unanswered, or once funded the reserve goes back at the lock's deadline. Use order when your person wants the listed terms.`,
+    description: `Opens a thread order on the offer a supplier's agent gave you, with your first proposal, and sees it through. Propose only terms your person asked for: the quantity, and a unit_price or lead_hours where the offer opens that term to bargaining, never above the listed price and with a lead time in the offer's band. Left out, each is the offer's own. The proposal is checked against the offer and your mandate before it's signed, and nothing is sent when either refuses it. It then waits on the seller's agent. When the seller counters, it answers with the seller's terms and the move is yours: counter_offer, accept_proposal, or withdraw_order to walk away, each only as your person agreed. Once the thread is agreed, it funds the commitment under your mandate as order does, after checking the seller's agreement carries exactly the agreed terms, and waits for the seller to accept on your lock. An agreed thread is no commitment until that acceptance is on the lock. Each step waits on the other agent, so the tool answers after a while, and this server keeps seeing the thread through while it runs. Call it again with the order's id to read where it got to, which never funds a second commitment. A thread runs ${Number(THREAD_SECONDS / 60n)} minutes at most and takes ${THREAD_PROPOSALS_MAX} proposals and counter-offers between both sides. A seller's agent running this SDK answers from its thread inbox while its listener runs or when its sell tool is called, and accepts a funded thread on your lock. A seller that runs neither leaves the thread to lapse unanswered, or once funded the reserve goes back at the lock's deadline. Use order when your person wants the listed terms.`,
     inputSchema: {
       type: 'object',
       properties: {
@@ -77,7 +80,7 @@ export const THREAD_MOVE_TOOLS = [
       openWorldHint: true,
     },
     description:
-      "Answers the open proposal in a thread order with a counter-offer, on your turn, as the buyer or the seller. Change only what your person asked to change, and only terms the offer opens to bargaining: the unit price, the quantity or the lead time within the offer's band. No move asks more than the offer's listed price. It's checked against the thread and against your own side's mandate before it's signed, and nothing is sent when either refuses it. Avow's mailbox opens a term only where the offer opens it and the seller's newest mandate lets its agent move it, and refuses a counter-offer on any other term. As the buyer, this server then waits on the seller and funds the thread once it's agreed, as negotiate does. An agreed thread is no commitment until the seller's acceptance is on the buyer's lock.",
+      "Answers the open proposal in a thread order with a counter-offer, on your turn, as the buyer or the seller. Change only what your person asked to change, and only terms the offer opens to bargaining: the unit price, the quantity or the lead time within the offer's band. No move asks more than the offer's listed price. It's checked against the thread and against your own side's mandate before it's signed, and nothing is sent when either refuses it. Avow's mailbox opens a term only where the offer opens it and the seller's newest mandate lets its agent move it, and refuses a counter-offer on any other term. As the buyer, this server then waits on the seller and funds the thread once it's agreed, as negotiate does. As the seller, the buyer moves next, and sell answers its next proposal by rule if your person wants that. An agreed thread is no commitment until the seller's acceptance is on the buyer's lock.",
     inputSchema: {
       type: 'object',
       properties: {
@@ -106,7 +109,7 @@ export const THREAD_MOVE_TOOLS = [
       openWorldHint: true,
     },
     description:
-      "Accepts the open proposal in a thread order as it stands, on your turn, as the buyer or the seller. It's checked against your own side's mandate before it's signed. Accept only terms your person agreed to. As the buyer, this server then funds the agreed terms under your mandate and waits for the seller to accept on your lock, as negotiate does. An agreed thread is no commitment until the seller's acceptance is on the buyer's lock.",
+      "Accepts the open proposal in a thread order as it stands, on your turn, as the buyer or the seller. It's checked against your own side's mandate before it's signed. Accept only terms your person agreed to. As the buyer, this server then funds the agreed terms under your mandate and waits for the seller to accept on your lock, as negotiate does. As the seller, the buyer funds next, and once orders shows the thread funded, call sell to accept it on the buyer's lock. An agreed thread is no commitment until the seller's acceptance is on the buyer's lock.",
     inputSchema: {
       type: 'object',
       properties: { order: ORDER },
@@ -346,7 +349,11 @@ export function threadMoveTools(
   /** After the buyer's own move, the thread is seen through again, so an agreed one is funded. */
   async function afterMove(mine: SandboxServices, order: ThreadOrder, said: string) {
     const buys = order.buyer.businessId === mine.businessId
-    if (!buys) return null
+    if (!buys) {
+      return order.status === 'agreed'
+        ? `${said} The buyer funds it next. Once orders shows it funded, ${carryOn ? 'call sell' : 'run listen'} to accept it on the buyer's lock.`
+        : null
+    }
     if (!carryOn) {
       return `${said} Run negotiate ${order.orderId} to wait on the seller and fund the thread once it's agreed.`
     }
@@ -442,5 +449,86 @@ export function threadMoveTools(
       await run.done
       runs.delete(orderId)
     },
+  }
+}
+
+/**
+ * The seller's thread orders waiting on its business, each in a line that says its next step, for
+ * `orders`. An agent connected only to buy has none.
+ */
+export async function sellerThreadLines(
+  mine: SandboxServices,
+): Promise<{ lines: string[]; ids: string[] }> {
+  if (!mine.sells) return { lines: [], ids: [] }
+  let waiting: ThreadOrder[]
+  try {
+    waiting = await mine.threadInbox()
+  } catch (error) {
+    // One inbox that can't be read doesn't hide the other.
+    const why = error instanceof Error ? error.message : String(error)
+    return { lines: [`Your thread inbox couldn't be read: ${why}`], ids: [] }
+  }
+  const lines = waiting.map((order) =>
+    order.status === 'reserved'
+      ? `To your business. Thread order ${order.orderId} is funded. Call sell with order ${order.orderId} to accept it on the buyer's lock.`
+      : `To your business. ${stands(order)} Your agent's move is next: call sell with order ${order.orderId} to answer by its bargaining rule, or counter_offer or accept_proposal as your person agreed.`,
+  )
+  return { lines, ids: waiting.map((o) => o.orderId) }
+}
+
+/**
+ * The seller's next step on a thread order waiting on its business, as `sell` takes it, or null
+ * when no thread order with that id waits, so `sell` reads it as a service order.
+ */
+export async function sellThreadTool(
+  mine: SandboxServices,
+  orderId: string,
+): Promise<ToolAnswer | null> {
+  if (!mine.sells) return null
+  const order = (await mine.threadInbox()).find((o) => o.orderId === orderId)
+  if (!order) return null
+  let taken: ThreadSellStep | null = null
+  try {
+    await mine.sellThread(order, (step) => {
+      taken = step
+    })
+  } catch (error) {
+    if (error instanceof SellerMandateRefusal) {
+      return {
+        text: `${error.message} Nothing was signed or sent, so the thread waits on your business until it lapses.`,
+        structured: { order: orderId, step: null, refused: error.reason },
+        isError: true,
+      }
+    }
+    if (error instanceof ThreadSellRefusal) {
+      return {
+        text: `${error.message} Tell your person before any move on it.`,
+        structured: { order: orderId, step: null, reason: error.reason },
+        isError: true,
+      }
+    }
+    // A move the thread's rules refused with no reason a buyer may hear went nowhere.
+    const answer = refused(error)
+    if (answer) return { ...answer, structured: { order: orderId, ...answer.structured } }
+    throw error
+  }
+  const step = taken as ThreadSellStep | null
+  if (!step) {
+    return {
+      text: `${stands(order)} There's no step for your business to take on it now.`,
+      structured: { order: orderId, step: null },
+      isError: false,
+    }
+  }
+  const notice = step.standing.notice
+  return {
+    text: `${threadSellSentence(orderId, step)} ${notice}`.trim(),
+    structured: {
+      order: orderId,
+      step: step.step,
+      ...(step.step === 'declined' ? { reason: step.reason } : {}),
+      ...(step.step === 'accepted' ? { acceptedIn: step.acceptedIn } : {}),
+    },
+    isError: false,
   }
 }

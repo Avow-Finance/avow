@@ -114,7 +114,12 @@ import {
   SELLER_DECLINE_REASONS,
   unfinishedFor,
 } from './services.js'
-import { THREAD_MOVE_TOOLS, threadMoveTools } from './thread-tools.js'
+import {
+  sellerThreadLines,
+  sellThreadTool,
+  THREAD_MOVE_TOOLS,
+  threadMoveTools,
+} from './thread-tools.js'
 import { type ToolAnswer, usd } from './tool-answer.js'
 
 /**
@@ -1016,7 +1021,7 @@ export const MCP_TOOLS = [
       openWorldHint: true,
     },
     description:
-      "Lists the service orders waiting on your agent. As a supplier, those are new orders to quote and funded ones to accept. As a buyer, those are the orders you sent and haven't seen through, each with where it stands, and the thread orders you opened with negotiate.",
+      "Lists the service orders waiting on your agent. As a supplier, those are new orders to quote and funded ones to accept, and the thread orders waiting on your move or funded to accept. As a buyer, those are the orders you sent and haven't seen through, each with where it stands, and the thread orders you opened with negotiate.",
     inputSchema: noInput,
   },
   {
@@ -1029,7 +1034,7 @@ export const MCP_TOOLS = [
       openWorldHint: true,
     },
     description:
-      "Takes the next step on a service order to your business, for an agent connected to sell. A new order is quoted, which signs your business's agreement to the terms the offer builds, so the buyer can fund it. A funded order is accepted on the buyer's lock, after the open verifier's checks pass, and only when its quote is one this agent signed. It quotes only an offer your business published from this folder, since the offer in an order is the buyer's copy, and it refuses an order past the offer's bookings for the day. When Avow serves a seller's mandate for your signing key, it also refuses a quote or an acceptance the mandate doesn't allow, with the reason. Where Avow holds seller's mandates and none for your signing key, it quotes and accepts nothing until your administrator signs one, sends nothing, and says how to ask. Where the deployment holds no seller's mandates, your signing key is your only limit. The answer says which applies. An order it won't quote it declines with a reason the buyer hears: a version you replaced, an item you don't publish, a day already full, or a sale your seller's mandate or Avow refuses, which the buyer hears only as supplier.not_authorized. When your seller's mandate hands a sale to a person, it asks your administrator to approve that one sale, once for each buyer and item, and answers with the link for your person. The order stays open and its buyer hears nothing new. Call sell again once request_status says the sale is approved, and it's quoted once. If the sale is declined or lapses, sell declines the order. Call decline to turn an order away for another reason.",
+      "Takes the next step on a service order to your business, for an agent connected to sell. A new order is quoted, which signs your business's agreement to the terms the offer builds, so the buyer can fund it. A funded order is accepted on the buyer's lock, after the open verifier's checks pass, and only when its quote is one this agent signed. It quotes only an offer your business published from this folder, since the offer in an order is the buyer's copy, and it refuses an order past the offer's bookings for the day. When Avow serves a seller's mandate for your signing key, it also refuses a quote or an acceptance the mandate doesn't allow, with the reason. Where Avow holds seller's mandates and none for your signing key, it quotes and accepts nothing until your administrator signs one, sends nothing, and says how to ask. Where the deployment holds no seller's mandates, your signing key is your only limit. The answer says which applies. An order it won't quote it declines with a reason the buyer hears: a version you replaced, an item you don't publish, a day already full, or a sale your seller's mandate or Avow refuses, which the buyer hears only as supplier.not_authorized. When your seller's mandate hands a sale to a person, it asks your administrator to approve that one sale, once for each buyer and item, and answers with the link for your person. The order stays open and its buyer hears nothing new. Call sell again once request_status says the sale is approved, and it's quoted once. If the sale is declined or lapses, sell declines the order. Call decline to turn an order away for another reason. It takes a thread order too. On your turn it answers the buyer's proposal by a fixed rule: it accepts at or above its accept-at price, halfway between your seller's mandate's lowest price for the item and the listed price, counters halfway between the buyer's price and its own last ask but never under the accept-at price, makes its last counter-offer at the accept-at price, and when the thread allows no more counter-offers accepts at or above the lowest price and declines anything lower. Only the terms your seller's mandate lets the agent move are moved, and every move is checked against the thread and the mandate before it's signed. Once the buyer funds the agreed terms, sell accepts the thread on the buyer's lock, after the mandate passes it again. Use counter_offer or accept_proposal instead when your person names the move.",
     inputSchema: {
       type: 'object',
       properties: {
@@ -2408,6 +2413,8 @@ export function mcpAgent(
     const unread = kept.filter((_, i) => read[i]?.status === 'rejected').map((r) => r.orderId)
     // The thread orders this agent opened and hasn't seen end, which negotiate carries on.
     const threads = (await mine.threads()).map((r) => r.orderId)
+    // The thread orders waiting on this business as seller, which sell answers.
+    const toSell = await sellerThreadLines(mine)
     const next = (o: ServiceOrder) =>
       o.status === 'requested'
         ? publishedOffer(o, offered)
@@ -2418,6 +2425,7 @@ export function mcpAgent(
           : ''
     const lines = [
       ...(selling ?? []).map((o) => `To your business. ${orderSentence(o)} ${next(o)}`.trim()),
+      ...toSell.lines,
       ...sent.map((o) =>
         buying.has(o.orderId)
           ? `From you. ${orderSentence(o)}`
@@ -2441,6 +2449,7 @@ export function mcpAgent(
         selling: selling === null ? null : selling.map(orderFacts),
         buying: sent.map(orderFacts),
         threads,
+        sellingThreads: toSell.ids,
         unread,
       },
       isError: false,
@@ -2453,6 +2462,9 @@ export function mcpAgent(
     const mine = await services()
     const waiting = (await mine.inbox()).find((o) => o.orderId === orderId)
     if (!waiting) {
+      // An id no service order holds may be a thread order waiting on the business.
+      const thread = await sellThreadTool(mine, orderId)
+      if (thread) return thread
       return {
         text: `No order ${orderId} is waiting on your business. It may have lapsed, or its next step is the buyer's.`,
         structured: { order: orderId, step: null },

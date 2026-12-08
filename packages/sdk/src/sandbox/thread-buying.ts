@@ -1,6 +1,5 @@
 import {
   type AvowDomain,
-  agreedQuote,
   canonicalJson,
   type DeclineReason,
   isKeySignature,
@@ -31,6 +30,7 @@ import { pause } from './connect.js'
 import { awaitAccepted } from './mailbox-context.js'
 import type { ReadThread } from './services.js'
 import { inTurn, isRecord, readJson, type SandboxStore, write } from './store.js'
+import { threadAgreement } from './thread-agreement.js'
 import { ThreadMoveRefusal } from './thread-moves.js'
 
 /**
@@ -130,23 +130,6 @@ export interface ThreadBuyingDeps {
 
 const random = (bytes: number): Hex => toHex(crypto.getRandomValues(new Uint8Array(bytes)))
 const same = (a: unknown, b: unknown) => canonicalJson(toWire(a)) === canonicalJson(toWire(b))
-
-/**
- * The proposal a thread agreed to and the supplier's quote for it, at `now`, or once the agreement
- * lapsed, as it stood just before the acceptance stopped standing. Null for a thread that ended
- * any other way. The lapsed reading serves only a reserve the lock already holds.
- */
-function agreement(
-  thread: ThreadOrder['thread'],
-  now: bigint,
-): { proposal: NegotiationMove; quote: ServiceQuote } | null {
-  const last = thread.moves.at(-1)?.move
-  if (last?.kind !== 'accept') return null
-  const at = now < last.expiry ? now : last.expiry - 1n
-  const state = threadStateAt(thread, at)
-  const quote = agreedQuote(thread, at)
-  return state.status === 'agreed' && quote ? { proposal: state.proposal, quote } : null
-}
 
 /** The thread orders this folder's agent opened, as the folder keeps them. */
 async function keptThreads(store: SandboxStore): Promise<ThreadOrderRequest[]> {
@@ -380,7 +363,7 @@ export function threadBuying(deps: ThreadBuyingDeps) {
         order = await trusted(mine)
         continue
       }
-      const agreed = agreement(order.thread, now)
+      const agreed = threadAgreement(order.thread, now)
       if (state.status === 'closed') {
         // A run that stopped after its reserve landed and before it told Avow leaves the reserve on
         // the lock, where the supplier can still accept it, so it's reported once the agreement

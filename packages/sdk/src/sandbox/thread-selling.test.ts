@@ -1,0 +1,403 @@
+import {
+  digestOf,
+  dollars,
+  type NegotiationThread,
+  parseSignedMove,
+  parseThreadOrderRequest,
+  SANDBOX_PATHS,
+  SERVICE_CATEGORY,
+  type SellerMandate,
+  type ServiceOfferVersion,
+  type Signed,
+  type SignedMove,
+  sellerMandateTypedData,
+  sellerMandateVersion,
+  signedMoveProblem,
+  type ThreadOrder,
+  termsPrice,
+  threadStateAt,
+  toWire,
+} from '@avow-finance/spec'
+import { type Address, type Hex, keccak256, recoverAddress, stringToHex } from 'viem'
+import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { folderWithAgent, json, wire } from '../test/agent-folder.js'
+import { deployment, domain, LOCK } from '../test/sandbox-business.js'
+import type { ThreadSellStep } from './thread-selling.js'
+
+const commits = vi.fn()
+const checks = vi.fn()
+const accepts = vi.fn()
+let onLock: { state: string } | null = null
+
+// Tempo's verifier is asked whether the business account signed a digest, which for a secp256k1
+// root key is whether the signature recovers to the account.
+vi.mock('@avow-finance/spec', async (original) => ({
+  ...(await original<typeof import('@avow-finance/spec')>()),
+  tempoKeychainCheck:
+    () =>
+    async ({ signer, digest, signature }: { signer: Address; digest: Hex; signature: Hex }) =>
+      (await recoverAddress({ hash: digest, signature })).toLowerCase() === signer.toLowerCase(),
+}))
+vi.mock('../moderato.js', async (original) => ({
+  ...(await original<typeof import('../moderato.js')>()),
+  moderatoClient: () => ({ readContract: async () => LOCK }),
+}))
+// Funding and accepting go to Avow and the chain, so the tests stand in for the calls that do.
+vi.mock('./mailbox-context.js', async (original) => {
+  const real = await original<typeof import('./mailbox-context.js')>()
+  return {
+    ...real,
+    mailboxContext: async (o: Parameters<typeof real.mailboxContext>[0]) => ({
+      ...(await real.mailboxContext(o)),
+      held: async () => onLock,
+      commit: commits,
+      accept: accepts,
+      supplierProfile: async (businessId: string) => ({ businessId }),
+    }),
+  }
+})
+// The buyer's mandate check of a move reads Avow and the chain, so the tests say what it answers.
+vi.mock('./agent.js', async (original) => ({
+  ...(await original<typeof import('./agent.js')>()),
+  sandboxAgent: async () => ({ checkOrder: checks }),
+}))
+
+const { sandboxServices } = await import('./services.js')
+const { NAMED_MANDATE_CHANGED, SellerMandateRefusal } = await import('./seller-mandate.js')
+
+const BUYER = 'sandbox-buyer'
+const SELLER = 'sandbox-seller'
+const HOUR = 3600n
+const FUNDED = `0x${'aa'.repeat(32)}` as Hex
+const ACCEPTED = `0x${'bb'.repeat(32)}` as Hex
+const MANDATE = `0x${'cd'.repeat(32)}` as Hex
+
+const draft = {
+  item: { name: 'Transcript', summary: 'One hour of audio transcribed into English text' },
+  currency: 'USD',
+  unitPrice: dollars(50),
+  rules: {
+    evidence: 'The transcript is delivered to the buyer as a text file',
+    leadTime: 24n * HOUR,
+    maxPerBooking: 10,
+    dailyCapacity: 20,
+    freeCancelWindow: 2n * HOUR,
+    lateCancellationBps: 2_000,
+    noShowBps: 5_000,
+    payment: { route: 'transfer', dueAfterDelivery: 7n * 24n * HOUR },
+  },
+  negotiation: { open: ['unitPrice'], leadTime: null },
+} as const
+
+/** A seller's mandate that lets the agent sell transcripts at $40 or more and bargain the price. */
+const sellerMandate = (
+  account: Address,
+  signingKey: Address,
+  change: Partial<SellerMandate> = {},
+): SellerMandate => ({
+  mandateId: keccak256(stringToHex('seller-mandate-threads')),
+  businessId: SELLER,
+  account: account.toLowerCase() as Address,
+  signingKey: signingKey.toLowerCase() as Address,
+  currency: 'USD',
+  limits: [
+    {
+      category: SERVICE_CATEGORY,
+      item: 'Transcript',
+      minUnitPrice: dollars(40),
+      maxUnitsPerOrder: 10,
+      maxUnitsPerDay: 50,
+    },
+  ],
+  maxOrderValue: dollars(500),
+  maxOutstanding: dollars(5_000),
+  maxDeliveryHorizon: 30n * 24n * HOUR,
+  minLateCancellationBps: 0,
+  minNoShowBps: 0,
+  maxFreeCancelWindow: 24n * HOUR,
+  buyers: [],
+  excludedBuyers: [],
+  excludedCountries: [],
+  requiresBusinessCheck: false,
+  negotiable: ['unitPrice'],
+  approvalRule: { kind: 'never' },
+  expiry: 1_900_000_000n,
+  nonce: 1n,
+  replaces: null,
+  ...change,
+})
+
+const now = () => BigInt(Math.floor(Date.now() / 1000))
+
+/**
+ * Avow's mailbox for one thread order between a buyer and a seller in two folders. It keeps a move
+ * only when the thread takes it, serves the seller's inbox only on its turn or once the thread is
+ * funded, and serves the seller's mandate, or none for `{ mandate: null }`, as one Avow holds and
+ * none for the key.
+ */
+async function twoAgents(o: { mandate?: Partial<SellerMandate> | null } = {}) {
+  const buyer = await folderWithAgent(BUYER, {
+    suppliers: [SELLER],
+    categories: [SERVICE_CATEGORY],
+  })
+  const seller = await folderWithAgent(SELLER, {
+    sells: true,
+    suppliers: [SELLER],
+    categories: [SERVICE_CATEGORY],
+  })
+  const kept = JSON.parse((await seller.store.read('supplier')) ?? '{}') as {
+    profile: { signingKey: Address }
+  }
+  const signedMandate = async (change: Partial<SellerMandate>) => {
+    const message = sellerMandate(seller.root.address, kept.profile.signingKey, change)
+    const hash = digestOf(sellerMandateTypedData(message, domain))
+    return toWire({
+      current: {
+        type: 'SellerMandate',
+        schemaVersion: sellerMandateVersion(message),
+        chainId: deployment.chainId,
+        lock: LOCK.toLowerCase(),
+        message,
+        signature: await seller.root.sign({ hash }),
+      } as Signed<SellerMandate>,
+      earlier: [],
+      revocation: null,
+    })
+  }
+  let served = o.mandate === null ? null : await signedMandate(o.mandate ?? {})
+  let order: ThreadOrder | null = null
+  const paths: string[] = []
+  const restate = (thread: NegotiationThread): ThreadOrder => {
+    if (!order) throw new Error('No thread')
+    return { ...order, thread, status: threadStateAt(thread, now()).status } as ThreadOrder
+  }
+  const take = (move: SignedMove) => {
+    if (!order) throw new Error('No thread')
+    const problem = signedMoveProblem(order.thread, move, domain, now())
+    if (problem) return json({ error: { reason: problem, message: 'Refused' } }, 400)
+    order = restate({ ...order.thread, moves: [...order.thread.moves, move] })
+    return json(wire(order))
+  }
+  const sellersTurn = (o: ThreadOrder) =>
+    o.status === 'reserved' ||
+    (o.status === 'open' &&
+      threadStateAt(o.thread, now()).status === 'open' &&
+      o.thread.moves.at(-1)?.move.side === 'buyer')
+  const fetch = (async (input: string | URL | Request, init?: RequestInit) => {
+    const path = new URL(String(input)).pathname
+    if (path === '/config.json') return json(wire(deployment))
+    if (path === SANDBOX_PATHS.sellerMandates) {
+      return served
+        ? json(JSON.parse(JSON.stringify(served)))
+        : json({ error: { reason: 'seller_mandate.missing', message: 'No mandate' } }, 404)
+    }
+    paths.push(path)
+    const body = init?.body ? JSON.parse(new TextDecoder().decode(init.body as Uint8Array)) : {}
+    if (path === SANDBOX_PATHS.threadOrders) {
+      const request = parseThreadOrderRequest(body)
+      if (!request) return json({ error: { reason: 'message.invalid', message: 'Bad' } }, 400)
+      order = {
+        orderId: request.orderId,
+        thread: {
+          base: request.base,
+          buyer: { businessId: BUYER, mandateHash: MANDATE },
+          settlement: {
+            arbiter: deployment.arbiter,
+            day90SupplierShareBps: deployment.day90SupplierShareBps,
+          },
+          moves: [],
+        },
+        buyer: {
+          businessId: BUYER,
+          account: LOCK,
+          lock: LOCK,
+          chainId: deployment.chainId,
+          mandateHash: MANDATE,
+        },
+        requestedAt: now(),
+        status: 'open',
+      }
+      return take(request.proposal)
+    }
+    if (path === SANDBOX_PATHS.threadInbox) {
+      return json({ orders: order && sellersTurn(order) ? [wire(order)] : [] })
+    }
+    if (!order) return json({ error: { reason: 'order.unknown', message: 'No order' } }, 404)
+    if (path === SANDBOX_PATHS.threadMove(order.orderId)) {
+      const move = parseSignedMove(body)
+      if (!move) return json({ error: { reason: 'message.invalid', message: 'Bad' } }, 400)
+      return take(move)
+    }
+    if (path === SANDBOX_PATHS.threadReserved(order.orderId)) {
+      const reserve = { fundedIn: body.fundedIn, amount: 1n, acceptBy: now() + 600n }
+      order = { ...order, status: 'reserved', reserve } as ThreadOrder
+      return json(wire(order))
+    }
+    if (path === SANDBOX_PATHS.threadAccepted(order.orderId)) {
+      if (order.status !== 'reserved') {
+        return json({ error: { reason: 'order.out_of_step', message: 'Not funded' } }, 409)
+      }
+      order = { ...order, status: 'accepted', acceptedIn: body.acceptedIn } as ThreadOrder
+      return json(wire(order))
+    }
+    if (path === SANDBOX_PATHS.threadOrder(order.orderId)) return json(wire(order))
+    return json({ error: { reason: 'request.invalid', message: `No route ${path}` } }, 404)
+  }) as typeof globalThis.fetch
+  return {
+    buying: await sandboxServices({ store: buyer.store, fetch }),
+    selling: await sandboxServices({ store: seller.store, fetch }),
+    order: () => order,
+    paths,
+    /** Avow serves a different mandate for the key from now on, as a fresh one in force. */
+    reissue: async (change: Partial<SellerMandate>) => {
+      served = await signedMandate(change)
+    },
+  }
+}
+
+type Two = Awaited<ReturnType<typeof twoAgents>>
+
+/** The seller's next step on whatever waits in its thread inbox, or null when nothing waits. */
+async function sellerStep(two: Two): Promise<ThreadSellStep | null> {
+  const [waiting] = await two.selling.threadInbox()
+  if (!waiting) return null
+  let taken: ThreadSellStep | null = null
+  await two.selling.sellThread(waiting, (step) => {
+    taken = step
+  })
+  return taken
+}
+
+const passes = { passes: true, price: 0n, amounts: {}, terms: {} }
+
+beforeEach(() => {
+  commits.mockReset()
+  checks.mockReset()
+  accepts.mockReset()
+  checks.mockResolvedValue(passes)
+  commits.mockResolvedValue({ ok: true, commitment: { reservedIn: FUNDED }, dependencies: [] })
+  accepts.mockResolvedValue(ACCEPTED)
+  onLock = null
+})
+
+describe('a negotiation between two SDK agents', () => {
+  it('bargains from the buyer’s proposal to a backed commitment the seller accepts on the lock', async () => {
+    const two = await twoAgents()
+    const { version } = await two.selling.publish(draft)
+    const opened = await two.buying.openThread({
+      offer: version as ServiceOfferVersion,
+      quantity: 2,
+      terms: { unitPrice: dollars(44) },
+    })
+
+    // Under the $45 accept-at price, halfway between its $40 floor and the $50 listing, the seller
+    // counters halfway between the buyer's $44 and its own $50.
+    expect(await sellerStep(two)).toMatchObject({
+      step: 'countered',
+      change: { unitPrice: dollars(47) },
+    })
+    // The buyer's turn takes nothing from the seller's inbox.
+    expect(await sellerStep(two)).toBeNull()
+    const paused = await two.buying.negotiate({ resume: opened.orderId, pollEvery: 1 })
+    expect(paused).toMatchObject({ ok: false, turn: 'buyer' })
+
+    await two.buying.counterOffer(opened.orderId, { unitPrice: 45_500_000n })
+    expect(await sellerStep(two)).toMatchObject({ step: 'agreed' })
+
+    // The buyer funds the agreed terms while the seller waits for the reserve, then accepts.
+    const steps: string[] = []
+    const buying = two.buying.negotiate({
+      resume: opened.orderId,
+      pollEvery: 1,
+      onStep: (s) => steps.push(s.step),
+    })
+    let accepted: ThreadSellStep | null = null
+    while (!accepted) {
+      await new Promise((done) => setTimeout(done, 2))
+      const step = await sellerStep(two)
+      if (step?.step === 'accepted') accepted = step
+    }
+    const outcome = await buying
+    expect(outcome.ok).toBe(true)
+    expect(steps).toEqual(['agreed', 'reserved', 'accepted'])
+    expect(accepted).toMatchObject({ acceptedIn: ACCEPTED, standing: { state: 'in_force' } })
+
+    // One commitment, funded at the bargained price, and accepted on the lock with the same quote.
+    expect(commits).toHaveBeenCalledTimes(1)
+    const funded = commits.mock.calls[0]?.[0]
+    expect(termsPrice(funded.terms)).toBe(dollars(91))
+    expect(accepts).toHaveBeenCalledTimes(1)
+    const [buyer, quote] = accepts.mock.calls[0] ?? []
+    expect(buyer).toMatchObject({ businessId: BUYER })
+    expect(buyer.lock.toLowerCase()).toBe(LOCK.toLowerCase())
+    expect(quote.agreement.termsHash).toBe(funded.agreement.termsHash)
+    expect(quote.agreement.sellerMandate).toBeDefined()
+    expect(two.order()?.status).toBe('accepted')
+    expect(two.paths).toContain(SANDBOX_PATHS.threadAccepted(opened.orderId))
+  })
+
+  it("declines a buyer its mandate won't sell to, with the reason the buyer may hear", async () => {
+    const two = await twoAgents({ mandate: { buyers: ['sandbox-someone-else'] } })
+    const { version } = await two.selling.publish(draft)
+    await two.buying.openThread({ offer: version as ServiceOfferVersion, quantity: 1 })
+    const step = await sellerStep(two)
+    expect(step).toMatchObject({ step: 'declined' })
+    const last = two.order()?.thread.moves.at(-1)?.move
+    expect(last).toMatchObject({ side: 'supplier', kind: 'decline' })
+    expect(last?.reason).toBe('counterparty.not_eligible')
+    expect(accepts).not.toHaveBeenCalled()
+  })
+
+  it('signs and sends nothing where Avow holds no seller’s mandate for its key', async () => {
+    const two = await twoAgents({ mandate: null })
+    const { version } = await two.selling.publish(draft)
+    await two.buying.openThread({
+      offer: version as ServiceOfferVersion,
+      quantity: 1,
+      terms: { unitPrice: dollars(44) },
+    })
+    const [waiting] = await two.selling.threadInbox()
+    if (!waiting) throw new Error('The thread waits on the seller')
+    await expect(two.selling.sellThread(waiting)).rejects.toBeInstanceOf(SellerMandateRefusal)
+    expect(two.order()?.thread.moves).toHaveLength(1)
+  })
+
+  it('accepts nothing on the lock once the mandate in force is no longer the one it agreed under', async () => {
+    const two = await twoAgents()
+    const { version } = await two.selling.publish(draft)
+    const opened = await two.buying.openThread({
+      offer: version as ServiceOfferVersion,
+      quantity: 1,
+    })
+    expect(await sellerStep(two)).toMatchObject({ step: 'agreed' })
+    await two.reissue({ nonce: 2n })
+    const reserved = {
+      ...(two.order() as ThreadOrder),
+      status: 'reserved',
+      reserve: { fundedIn: FUNDED, amount: 1n, acceptBy: now() + 600n },
+    } as ThreadOrder
+    await expect(two.selling.sellThread(reserved)).rejects.toThrow(NAMED_MANDATE_CHANGED)
+    expect(accepts).not.toHaveBeenCalled()
+    expect(two.paths).not.toContain(SANDBOX_PATHS.threadAccepted(opened.orderId))
+  })
+
+  it('accepts nothing on the lock for an agreement it never signed', async () => {
+    const two = await twoAgents()
+    const { version } = await two.selling.publish(draft)
+    const opened = await two.buying.openThread({
+      offer: version as ServiceOfferVersion,
+      quantity: 1,
+    })
+    await two.selling.acceptProposal(opened.orderId)
+    const reserved = { ...(two.order() as ThreadOrder), status: 'reserved' } as ThreadOrder
+    const stranger = await twoAgents()
+    await stranger.selling.publish(draft)
+    await expect(
+      stranger.selling.sellThread({
+        ...reserved,
+        reserve: { fundedIn: FUNDED, amount: 1n, acceptBy: now() + 600n },
+      } as ThreadOrder),
+    ).rejects.toThrow("isn't one this agent signed")
+    expect(accepts).not.toHaveBeenCalled()
+  })
+})
