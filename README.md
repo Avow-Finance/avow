@@ -14,7 +14,7 @@ This repository holds the open parts of Avow that developers and suppliers run t
 | --- | --- | --- |
 | `avow-sandbox` | The command that connects an agent to the sandbox, run as `npx avow-sandbox connect` | First release, testnet only |
 | `@avow-finance/sdk` | TypeScript SDK for agents: book with a supplier, check Avow's approval against the terms, fund the reserve with the agent's own key while Avow pays the fee, then cancel, start or read a commitment | In progress, with limits and a list of commitments next |
-| `@avow-finance/mcp-server` | MCP server that gives an agent in Claude, Cursor or any other MCP client the same calls | Planned |
+| MCP server, in `avow-sandbox` | Gives an agent in Claude Code, Claude Desktop, Cursor, VS Code, Codex or any other MCP client the same calls, added with `npx avow-sandbox mcp add <client>` | First release, testnet only |
 | `@avow-finance/verifier` | Lets a supplier check a commitment's authorization, terms and on-chain reserve without calling Avow | In progress |
 | `@avow-finance/supplier` | The adapter a supplier runs beside its own booking system. It signs agreements for agents, checks and accepts each reserve with the verifier, calls the supplier's webhook as a reserve is held and accepted, and answers one local call that checks a commitment | In progress |
 | `@avow-finance/spec` | The commitment schema the others share: records, terms and their templates, references, signed messages, reason codes and the mandate check | In progress |
@@ -23,7 +23,7 @@ The supplier's quickstart is the [supplier package](packages/supplier), and a le
 
 ## Set up Avow with your coding agent
 
-Tell your coding agent "install Avow and set yourself up to buy compute". The steps it follows are [For coding agents](https://avow.docs.buildwithfern.com/docs/get-started/agent-setup) on the docs site, and an agent reads the same page as Markdown at [agent-setup.md](https://avow.docs.buildwithfern.com/docs/get-started/agent-setup.md). It asks you before it runs an install or changes an MCP client's settings, adds Avow's MCP server, sets up a test business for you or connects to yours, and hands you a pairing code and a link. You approve its limits with your passkey, and nothing the agent does approves anything. The [`avow-commitments`](skills/avow-commitments) Agent Skill then tells it when a commitment is the right tool.
+Tell your coding agent "Set up Avow from https://avow.finance/agents.md and buy a test service". Always give it that address, since web search doesn't find Avow yet. The steps it follows are [For coding agents](https://avow.docs.buildwithfern.com/docs/get-started/agent-setup) on the docs site, and an agent reads the same page as Markdown at [agent-setup.md](https://avow.docs.buildwithfern.com/docs/get-started/agent-setup.md). It asks you before it runs an install or changes an MCP client's settings, adds Avow's MCP server, sets up a test business for you or connects to yours, and hands you a pairing code and a link. You approve its limits with your passkey, and nothing the agent does approves anything. The [`avow-commitments`](skills/avow-commitments) Agent Skill then tells it when a commitment is the right tool.
 
 ## How a commitment works
 

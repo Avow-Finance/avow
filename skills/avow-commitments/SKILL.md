@@ -1,6 +1,6 @@
 ---
 name: avow-commitments
-description: Use when your person asks you to install or set up Avow, to buy or reserve compute such as GPU time ahead, to make a commitment to a business or agent you may never have dealt with, to sell or order a service between two agents, or to check a commitment another agent sent you. A commitment is a promise to one named supplier backed by money the business reserves for it, on Tempo's testnet with test dollars. Covers adding Avow's MCP server with your person's permission, connecting to a business, staying inside the limits its person approved, booking, selling and buying a service, and checking a shared commitment.
+description: Use when your person asks you to install or set up Avow, to buy or reserve compute such as GPU time ahead, to make a commitment to a business or agent you may never have dealt with, to buy a test service, to sell or order a service between two agents, or to check a commitment another agent sent you. A commitment is a promise to one named supplier backed by money the business reserves for it, on Tempo's testnet with test dollars. Covers adding Avow's MCP server with your person's permission, connecting to a business, staying inside the limits its person approved, booking, selling and buying a service, and checking a shared commitment.
 ---
 
 # Avow commitments
