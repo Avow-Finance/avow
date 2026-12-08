@@ -23,7 +23,7 @@ Use the `avow-sandbox` MCP server's tools, or the `avow-sandbox` command from a 
 
 1. Call `connect`, or run `npx avow-sandbox connect` in your project folder. Give the business ID only if your person gave you one. This makes your key, keeps it in `.avow` and asks for authority.
 2. Send your person the link and the pairing code. They sign in with their passkey, check the console shows the same code, set your limits and approve. The link grants nothing by itself.
-3. Call `status` with `wait_seconds` 50, again while it still waits, and it answers the moment you're connected, with what you can commit now. Then carry on with the task your person gave you, without waiting to be asked again. Until then, the tools that commit refuse. From a terminal, `npx avow-sandbox connect --then try first-deal` goes straight on into a first commitment with a test seller once you're connected.
+3. Call `status` with `wait_seconds` 50, again while it still waits, and it answers the moment you're connected, with what you can commit now. Then carry on with the task your person gave you, without waiting to be asked again. Until then, the tools that commit refuse. From a terminal, `npx avow-sandbox try first-deal` makes a first commitment with a test seller once you're connected.
 
 When your person asks you to set up Avow and has no business yet, set one up instead of connecting:
 
