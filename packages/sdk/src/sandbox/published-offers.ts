@@ -8,10 +8,10 @@ import {
   offerItemKey,
   offerItemOf,
   parseOfferVersion,
+  SERVICE_ACCEPT_WITHIN,
   SERVICE_ORDER_CLOCK_SKEW,
 } from '@avow-finance/spec'
 import type { Hex } from 'viem'
-import { DAY } from './seller-mandate.js'
 import { isSeconds } from './service-quoted.js'
 import { isRecord, readJson, type SandboxStore } from './store.js'
 
@@ -35,9 +35,9 @@ export function readPublished(json: Record<string, unknown>): OfferVersion[] {
 }
 
 /**
- * A version this folder replaced with a newer one of the same item, and when. It's never current
- * again, so no new order is quoted on it, but an order quoted on it before it was replaced can
- * still be funded, and the seller accepts that order on it.
+ * A version this folder replaced with a newer one of the same item, and when. No new order is
+ * quoted on it while it's replaced, but an order quoted on it before it was replaced can still be
+ * funded, and the seller accepts that order on it.
  */
 export interface Replaced {
   version: OfferVersion
@@ -45,10 +45,13 @@ export interface Replaced {
 }
 
 /**
- * How long a replaced version is kept. A quote that isn't accepted is dropped a day after it was
- * made, so no quote on a version replaced longer ago than that can still be accepted.
+ * How long a replaced version is kept, which is as long as a quote made before the replacement can
+ * still be accepted. A version is quoted only while it's published, on terms built no more than
+ * `SERVICE_ORDER_CLOCK_SKEW` after the seller read the order, and the seller can accept those
+ * terms for `SERVICE_ACCEPT_WITHIN` from their build moment and no longer. The second skew covers
+ * an order read just before the version was replaced and signed just after.
  */
-export const REPLACED_KEPT_FOR = DAY
+export const REPLACED_KEPT_FOR = SERVICE_ACCEPT_WITHIN + 2n * SERVICE_ORDER_CLOCK_SKEW
 
 /**
  * The replaced versions in a services file already read as JSON, oldest first, without those
@@ -105,8 +108,8 @@ export function withdrawnAfter(k: KeptOffers, id: Hex): KeptOffers {
 }
 
 /**
- * The versions a funded order can be accepted on: the ones published here, and the ones replaced
- * here within `REPLACED_KEPT_FOR`, which a quote made before the replacement may name. A version
+ * The versions a funded order can be accepted on, which are the ones published here and the ones
+ * replaced here within `REPLACED_KEPT_FOR`, since a quote made before the replacement may name one. A version
  * this folder withdrew, or never published, is in neither.
  */
 export const acceptableOffers = (k: KeptOffers): OfferVersion[] => [

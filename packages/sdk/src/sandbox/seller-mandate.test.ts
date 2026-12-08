@@ -9,22 +9,28 @@ import {
   openingProposal,
   parseApprovalAsk,
   parseServiceQuote,
+  parseThreadOrder,
   proposalTerms,
   proposedVersion,
   SALE_APPROVAL_LASTS,
   SANDBOX_PATHS,
+  SERVICE_ACCEPT_WITHIN,
   SERVICE_CATEGORY,
+  SERVICE_ORDER_CLOCK_SKEW,
   type SellerMandate,
   type ServiceOfferVersion,
   type ServiceQuote,
   type Signed,
+  type SignedMove,
   saleContentOf,
   sellerKeyRevocationTypedData,
   sellerMandateHash,
   sellerMandateTermsOf,
   sellerMandateTypedData,
+  sellerMandateVersion,
   serviceOfferTerms,
   supplierDeclineReason,
+  type ThreadOrder,
   termsAgreementTypedData,
   termsAgreementVersion,
   toWire,
@@ -77,6 +83,7 @@ const { SALE_ASKS_UNTAKEN, SELLER_MANDATE_ASKS_UNTAKEN, SellAskWaiting } = await
 )
 const { holdInTurn } = await import('./seller-sales.js')
 const { write } = await import('./store.js')
+const { readReplaced, REPLACED_KEPT_FOR } = await import('./published-offers.js')
 
 /** A 32-byte id made from a word. */
 const id = (word: string): Hex => keccak256(stringToHex(word))
@@ -151,17 +158,27 @@ const mandateFor = (account: Address, signingKey: Address, change: Partial<Selle
   }) as SellerMandate
 
 type Root = Awaited<ReturnType<typeof seller>>['root']
-const envelope = <T>(type: Signed<T>['type'], message: T, signature: Hex): Signed<T> =>
+const envelope = <T>(
+  type: Signed<T>['type'],
+  message: T,
+  signature: Hex,
+  schemaVersion = '1',
+): Signed<T> =>
   ({
     type,
-    schemaVersion: '1',
+    schemaVersion,
     chainId: deployment.chainId,
     lock: LOCK.toLowerCase(),
     message,
     signature,
   }) as Signed<T>
 const signed = async (m: SellerMandate, by: Root) =>
-  envelope('SellerMandate', m, await by.sign({ hash: digestOf(sellerMandateTypedData(m, domain)) }))
+  envelope(
+    'SellerMandate',
+    m,
+    await by.sign({ hash: digestOf(sellerMandateTypedData(m, domain)) }),
+    sellerMandateVersion(m),
+  )
 
 /**
  * Avow's API as far as a test needs it: the deployment, the seller's mandates it serves, and an
@@ -834,16 +851,161 @@ describe('a selling agent that replaced an offer after quoting it, under a selle
     expect(acceptedOn(posted, order.orderId)).toBe(false)
   })
 
-  it('accepts no funded order on the replaced version once its quote is a day old', async () => {
+  it('keeps a replaced version for as long as a quote made before the replacement can be accepted', () => {
+    // A quote is signed on terms built at most a skew after the seller read the order, and can be
+    // accepted for SERVICE_ACCEPT_WITHIN from then, so the replaced version has to outlast both.
+    expect(REPLACED_KEPT_FOR).toBeGreaterThanOrEqual(
+      SERVICE_ACCEPT_WITHIN + SERVICE_ORDER_CLOCK_SKEW,
+    )
+    // It's kept no longer than that, so the folder holds only versions an acceptance can use.
+    expect(REPLACED_KEPT_FOR).toBeLessThan(SERVICE_ACCEPT_WITHIN + 5n * SERVICE_ORDER_CLOCK_SKEW)
+    const version = { ...draft, supplier: SELLER }
+    const at = (replacedAt: bigint) => ({
+      replaced: [{ version: toWire(version), replacedAt: String(replacedAt) }],
+    })
+    const now = 1_800_000_000n
+    expect(readReplaced(at(now - REPLACED_KEPT_FOR + 1n), now)).toHaveLength(1)
+    expect(readReplaced(at(now - REPLACED_KEPT_FOR), now)).toHaveLength(0)
+  })
+
+  it('refuses a funded order on the replaced version once the administrator raised the floor', async () => {
+    const { services, posted, order, quote, changeTo } = await quotedThenReplaced()
+    // The quote was at $50 a unit, and the new mandate's floor is $55.
+    changeTo({
+      mandateId: id('seller-mandate-2'),
+      limits: [
+        {
+          category: 'service',
+          item: null,
+          minUnitPrice: dollars(55),
+          maxUnitsPerOrder: 4,
+          maxUnitsPerDay: 10,
+        },
+      ],
+    })
+    const before = accepted.calls
+    // The agreement names the mandate replaced since, so the acceptance is refused before the
+    // offer is read, and a mandate naming the higher floor would refuse the $50 price besides.
+    await expect(services.sell(funded(order, quote))).rejects.toThrow(/names another/)
+    expect(accepted.calls).toBe(before)
+    expect(acceptedOn(posted, order.orderId)).toBe(false)
+  })
+
+  it('accepts no funded order on the replaced version once it has been kept its time', async () => {
     const { services, posted, store, order, quote } = await quotedThenReplaced()
     const kept = JSON.parse((await store.read('services')) ?? '{}')
-    const dayAgo = String(BigInt(Math.floor(Date.now() / 1000)) - 86_400n - 1n)
-    kept.replaced = kept.replaced.map((r: object) => ({ ...r, replacedAt: dayAgo }))
+    const past = String(BigInt(Math.floor(Date.now() / 1000)) - REPLACED_KEPT_FOR - 1n)
+    kept.replaced = kept.replaced.map((r: object) => ({ ...r, replacedAt: past }))
     await store.write('services', JSON.stringify(kept))
     await expect(services.sell(funded(order, quote))).rejects.toThrow(
       /withdrew or hasn't published/,
     )
     expect(acceptedOn(posted, order.orderId)).toBe(false)
+  })
+})
+
+describe('a selling agent that replaced an offer after agreeing a thread on it, under a seller’s mandate', () => {
+  const ORDER = 'e'.repeat(32)
+  /** An offer that opens its price to bargaining, which the mandate lets the agent move. */
+  const bargained = { ...draft, negotiation: { open: ['unitPrice'], leadTime: null } } as const
+
+  /**
+   * A seller that agreed a buyer's thread at the listed price on the first version it published,
+   * then replaced that version, with the thread as the mailbox holds it once the buyer funded it.
+   */
+  async function agreedThenReplaced() {
+    let order: ThreadOrder | null = null
+    const s = await under({ negotiable: ['unitPrice'] }, (path, body) => {
+      if (!order) return null
+      const wired = JSON.parse(JSON.stringify(toWire(order)))
+      // The agent reads the thread before it moves, as the mailbox holds it.
+      if (path === SANDBOX_PATHS.threadOrder(ORDER)) return json(wired)
+      if (path !== SANDBOX_PATHS.threadMove(ORDER)) return null
+      const next = parseThreadOrder({
+        ...wired,
+        status: 'agreed',
+        thread: { ...wired.thread, moves: [...wired.thread.moves, body] },
+      })
+      if (!next) return json({ error: { reason: 'message.invalid', message: 'Bad move' } }, 400)
+      order = next
+      return json(JSON.parse(JSON.stringify(toWire(next))))
+    })
+    const { version: first, id: firstId } = await s.services.publish(bargained)
+    const now = BigInt(Math.floor(Date.now() / 1000))
+    const opening: SignedMove = {
+      move: openingProposal({
+        thread: id('thread-replaced'),
+        commitmentId: id('commitment-thread-replaced'),
+        base: first,
+        quantity: 2,
+        builtAt: now,
+        expiry: now + 240n,
+      }),
+      signature: '0x01',
+      quote: null,
+      current: null,
+    }
+    order = {
+      orderId: ORDER,
+      thread: {
+        base: first,
+        buyer: { businessId: BUYER, mandateHash: id('buyer-mandate') },
+        settlement: {
+          arbiter: deployment.arbiter,
+          day90SupplierShareBps: deployment.day90SupplierShareBps,
+        },
+        moves: [opening],
+      },
+      buyer: {
+        businessId: BUYER,
+        account: LOCK,
+        lock: LOCK,
+        chainId: deployment.chainId,
+        mandateHash: id('buyer-mandate'),
+      },
+      requestedAt: now,
+      status: 'open',
+    }
+    const steps: string[] = []
+    await s.services.sellThread(order, (step) => steps.push(step.step))
+    expect(steps).toEqual(['agreed'])
+    const agreed = order as ThreadOrder
+    // The seller replaces the item's price after the thread was agreed.
+    const { id: nextId } = await s.services.publish({ ...bargained, unitPrice: dollars(60) })
+    const funded: ThreadOrder = {
+      ...agreed,
+      status: 'reserved',
+      reserve: { fundedIn: null, amount: dollars(50), acceptBy: now + 900n },
+    }
+    return { ...s, firstId, nextId, funded }
+  }
+  const acceptedOn = (posted: { path: string }[]) =>
+    posted.some((p) => p.path === SANDBOX_PATHS.threadAccepted(ORDER))
+
+  it('accepts a funded thread agreed on the version it replaced since', async () => {
+    const { services, posted, funded, firstId } = await agreedThenReplaced()
+    expect((await services.published()).map(offerIdOf)).not.toContain(firstId)
+    const before = accepted.calls
+    // Avow's answer to the report isn't one the test serves, so the step ends after it's sent.
+    await services.sellThread(funded).catch(() => {})
+    expect(accepted.calls).toBe(before + 1)
+    expect(acceptedOn(posted)).toBe(true)
+  })
+
+  it('refuses a funded thread once the item is withdrawn, the replaced version with it', async () => {
+    const { services, posted, funded, nextId } = await agreedThenReplaced()
+    expect(await services.withdraw(nextId)).toBe(true)
+    const before = accepted.calls
+    await expect(services.sellThread(funded)).rejects.toThrow(/withdrew or hasn't published/)
+    expect(accepted.calls).toBe(before)
+    expect(acceptedOn(posted)).toBe(false)
+  })
+
+  it('refuses a funded thread on a replaced version withdrawn by itself', async () => {
+    const { services, posted, funded, firstId } = await agreedThenReplaced()
+    expect(await services.withdraw(firstId)).toBe(true)
+    await expect(services.sellThread(funded)).rejects.toThrow(/withdrew or hasn't published/)
+    expect(acceptedOn(posted)).toBe(false)
   })
 })
 

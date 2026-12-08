@@ -308,12 +308,14 @@ export interface SandboxServices {
    * Publishes an offer under this business, a service's or a job's, and answers with the version,
    * its id and where the agent stands as a seller. A version of the same item it had published is
    * replaced, since an item has one current version, and a service and a job that share a name are
-   * two items. The folder keeps a replaced version for a day, so an order quoted on it before it
-   * was replaced is still accepted once funded, and no new order is quoted on it. Publishing keeps
-   * the offer in this folder and tells nobody, so hand the version to whoever should order. An agent that sells under a seller's mandate lists
-   * only an offer the mandate allows, and throws a `SellerMandateRefusal` for any other. Where
-   * Avow holds seller's mandates and none for the agent's key, the offer is still kept here, and
-   * the standing says the agent can't sell it until an administrator signs one.
+   * two items. The folder keeps a replaced version for as long as a quote made before the
+   * replacement can still be accepted, `REPLACED_KEPT_FOR`, so an order quoted on it is still
+   * accepted once funded, and no new order is quoted on it. Publishing keeps the offer in this
+   * folder and tells nobody, so hand the version to whoever should order. An agent that sells
+   * under a seller's mandate lists only an offer the mandate allows, and throws a
+   * `SellerMandateRefusal` for any other. Where Avow holds seller's mandates and none for the
+   * agent's key, the offer is still kept here, and the standing says the agent can't sell it until
+   * an administrator signs one.
    */
   publish(draft: JobOfferDraft): Promise<Published<JobOfferVersion>>
   // A service's comes last, so a type read from `publish` alone keeps reading a service's answer.
@@ -392,8 +394,8 @@ export interface SandboxServices {
   /** The offers of either kind this business has published and not withdrawn, oldest first. */
   published(): Promise<OfferVersion[]>
   /**
-   * Withdraws a version by its id, a published one or one replaced within the day, and says
-   * whether there was one. Withdrawing an item's current version withdraws the versions it
+   * Withdraws a version by its id, a published one or one the folder still keeps as replaced, and
+   * says whether there was one. Withdrawing an item's current version withdraws the versions it
    * replaced too, so the agent accepts no funded order on any of them. It changes only this
    * folder, so a version listed with Avow stays listed until `withdrawFromAvow` takes it away.
    */
@@ -1561,7 +1563,7 @@ export async function sandboxServices(o: MailboxOptions = {}): Promise<SandboxSe
    * Avow. The quote comes from the mailbox, so it has to be one this agent signed. The mandate may
    * have changed, ended or been revoked since the quote, so the sale is held to the newest one again
    * before the acceptance binds the seller, and only when it's the one the agreement names. `offer`
-   * is the version the sale books when this folder publishes it or replaced it within the day, or
+   * is the version the sale books when this folder publishes it or still keeps it as replaced, or
    * null when it withdrew it or never published it, and `move` the thread move it was agreed by.
    */
   async function acceptFunded(o: {
