@@ -15,6 +15,7 @@ import { dollars } from './demo.js'
 import type { Signed } from './eip712.js'
 import { bidDigest, type SealedBid } from './sealed-bid.js'
 import { offerVersionId, type ServiceOfferVersion } from './service.js'
+import { SERVICE_ORDER_CLOCK_SKEW } from './service-order.js'
 import { CHAIN_ID, DOMAIN, demoGpuHours, demoTender, id, LOCK } from './test-helpers.js'
 import { openingProposal, type ThreadOrderRequest } from './thread-order.js'
 import { toWire } from './wire.js'
@@ -121,6 +122,25 @@ describe("a bidder's view", () => {
     )
   })
 
+  it('refuses receipts out of the order they came in, or received outside bidding', () => {
+    const shuffled = { ...view, receipts: [receipts[1], receipts[0], receipts[2]] as never }
+    expect(bidderViewProblem(tender, DOMAIN, shuffled, c)).toBe('auction.award_mismatch')
+    const late = { bidHash: id('late'), receivedAt: closesAt }
+    expect(bidderViewProblem(tender, DOMAIN, { ...view, receipts: [...receipts, late] }, c)).toBe(
+      'auction.award_mismatch',
+    )
+    const early = { bidHash: id('early'), receivedAt: postedAt - 1n }
+    expect(bidderViewProblem(tender, DOMAIN, { ...view, receipts: [early, ...receipts] }, c)).toBe(
+      'auction.award_mismatch',
+    )
+  })
+
+  it('refuses an award that lists a bid as passed over when the bid ranked below its winner', () => {
+    // biz_c bid $45 and biz_b won at $40, so biz_c's bid was never above the winner.
+    const below = withAward({ passedOver: [hash(c)] })
+    expect(bidderViewProblem(tender, DOMAIN, below, c)).toBe('auction.award_mismatch')
+  })
+
   it('reads back from JSON, and refuses a field it does not know', () => {
     const expected = { chainId: CHAIN_ID, lock: LOCK }
     const read = parseBidderView(toWire(view), expected)
@@ -207,5 +227,16 @@ describe('an order under an award', () => {
     expect(
       awardedOrderProblem(award, order(winner, { seq: 1, previous: zeroHash }), AGENT, at),
     ).toBe('auction.award_mismatch')
+  })
+  it("is built inside the award's window, so a tender's delivery stays within its latest", () => {
+    const built = (builtAt: bigint) => order(winner, { builtAt, expiry: builtAt + 300n })
+    const now = award.expiresAt - 1n
+    expect(awardedOrderProblem(award, built(award.expiresAt), AGENT, now)).toBeNull()
+    expect(awardedOrderProblem(award, built(award.expiresAt + 1n), AGENT, now)).toBe(
+      'auction.award_mismatch',
+    )
+    const early = award.awardedAt - SERVICE_ORDER_CLOCK_SKEW
+    expect(awardedOrderProblem(award, built(early), AGENT, at)).toBeNull()
+    expect(awardedOrderProblem(award, built(early - 1n), AGENT, at)).toBe('auction.award_mismatch')
   })
 })

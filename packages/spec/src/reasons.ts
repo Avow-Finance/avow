@@ -91,7 +91,7 @@ export const REASON_CODES = {
   'auction.above_ceiling': "The bid's total is above the ceiling the tender shows its bidders",
   'auction.below_floor': "The bid's unit price is below the floor the auction shows its bidders",
   'auction.bid_duplicate':
-    'The business already bid on this notice, and a bid holds until the notice closes',
+    'The business already bid on this notice, and a notice takes one bid from each business',
   'auction.full': 'The notice has taken as many bids as one notice takes',
   'auction.bids_max': 'The agent already holds as many open bids as an agent may',
   'auction.outbid': 'Another bid won the award',
