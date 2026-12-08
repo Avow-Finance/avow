@@ -96,6 +96,7 @@ import {
   sellingOf,
 } from './seller-terms.js'
 import { type Quoted, readQuoted, takePlace } from './service-quoted.js'
+import { reportOnOrder, type ServiceReport, type ServiceReportRequest } from './service-report.js'
 import { addCommitment, inTurn, loadCommitments, readJson, whileSending, write } from './store.js'
 import {
   type ProposedTerms,
@@ -609,6 +610,18 @@ export interface SandboxServices {
    * mandate, or lapses.
    */
   sell(order: ServiceOrder, onStep?: (step: ServiceSellStep) => void): Promise<void>
+  /**
+   * Reports a late-cancellation or no-show charge on a service order this agent's business
+   * accepted, signed here with the agent's signing key, which never leaves the folder. A report
+   * asks the lock to charge the buyer's reserve, never more than it holds, and starts a charge that
+   * Avow confirms or refers to a ruling. It refuses before signing with a `ReportRefusal` carrying
+   * the spec's reason: an order that isn't accepted or isn't this business's sale, a commitment the
+   * lock holds for another signing key, a kind the agreed terms carry no charge of, an amount over
+   * what they allow, or a report too early or past the charge deadline. It answers once the lock
+   * holds the report. The folder keeps every report it sends, so the same report is never sent
+   * twice, and calling again answers with the one that landed.
+   */
+  report(request: ServiceReportRequest): Promise<ServiceReport>
   /**
    * Reads the inbox every few seconds and takes each order's next step, until the signal stops it.
    * An order the handler turns away is left to lapse, and `sell` declines the ones it won't quote.
@@ -1900,6 +1913,16 @@ export async function sandboxServices(o: MailboxOptions = {}): Promise<SandboxSe
     decline,
     quotes,
     sell,
+    report: (request) =>
+      reportOnOrder(
+        {
+          store,
+          businessId: business.businessId,
+          read,
+          reporting: context.reporting,
+        },
+        request,
+      ),
     listen,
     threadInbox,
     sellThread: sellingThreads.sellThread,

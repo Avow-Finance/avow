@@ -28,6 +28,7 @@ export * from './job/customer.js'
 export * from './job/quote.js'
 export * from './lock.js'
 export * from './moderato.js'
+export * from './report.js'
 export {
   type AccountLock,
   accountLocks,
@@ -133,6 +134,7 @@ export {
   type UnlistedLimits,
 } from './sandbox/seller-terms.js'
 export type { Quoted } from './sandbox/service-quoted.js'
+export type { ServiceReport, ServiceReportRequest } from './sandbox/service-report.js'
 export {
   canOrderAgain,
   type JobOfferDraft,

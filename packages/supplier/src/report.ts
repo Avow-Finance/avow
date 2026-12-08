@@ -1,57 +1,30 @@
-import { type Call, type OnSent, SendError } from '@avow-finance/sdk'
 import {
-  type ChargeKind,
-  describeReason,
-  type HashSigner,
-  readCommitmentId,
-} from '@avow-finance/spec'
+  evidenceNote,
+  fileReport,
+  type ReportChain,
+  type ReportOutcome,
+  reportOutcome,
+} from '@avow-finance/sdk'
+import { type ChargeKind, readCommitmentId } from '@avow-finance/spec'
 import {
-  CHARGE_NAMES,
-  type ChainReader,
   formatDuration,
   formatLockAmount,
-  formatTime,
   type LockedBacking,
   listedToken,
-  prepareReport,
   type ReportConfig,
-  reportCall,
-  signReport,
 } from '@avow-finance/verifier'
-import { type Hex, keccak256, stringToHex } from 'viem'
+import type { Hex } from 'viem'
 import { showDisclosure } from './disclosure.js'
-import type { Booking, FiledReport, SupplierStore } from './store.js'
+import type { Booking, SupplierStore } from './store.js'
 
-export interface ReportChargeDeps {
+export { evidenceNote, type ReportOutcome, reportOutcome }
+
+export interface ReportChargeDeps extends ReportChain {
   store: SupplierStore
-  /** The verifier's settings for a report, with the supplier's signing key. */
-  config: ReportConfig
-  chain: ChainReader
-  signingKey: HashSigner
-  /** Sends a call the signing key pays the fee for, and resolves with its receipt once it lands. */
-  send: (call: Call, onSent: OnSent) => Promise<{ status: 'success' | 'reverted' }>
-  /** The latest block's time, which the lock judges a report's timing by. */
-  chainTime: () => Promise<bigint>
-  /** The latest finalized block's time. */
-  finalizedTime: () => Promise<bigint>
   /** Waits between reads of the lock while Avow decides. */
   wait: () => Promise<void>
   log: (line: string) => void
 }
-
-/**
- * What the lock shows became of a report. `confirmed` while the confirmed charge waits for its
- * contest window to close, `charged` once it has paid, `ruling` once it's paused for a ruling,
- * `unanswered` when Avow let the report's deadline pass, `withdrawn` when the supplier account took
- * it back, and `ended` when the commitment ended another way.
- */
-export type ReportOutcome =
-  | 'confirmed'
-  | 'charged'
-  | 'ruling'
-  | 'unanswered'
-  | 'withdrawn'
-  | 'ended'
 
 /**
  * What `report` takes, the booking or none for the latest accepted one, and whether it reports a
@@ -72,42 +45,6 @@ export function reportArgs(args: readonly string[]): {
     throw new Error(`${id} isn't a commitment id, 32 bytes of hex`)
   }
   return { commitmentId, kind: flags.includes('--no-show') ? 'noShow' : 'lateCancellation' }
-}
-
-/**
- * The note a report's evidence hash covers, which says what booking and kind it reports and when.
- */
-export function evidenceNote(booking: Booking, kind: ChargeKind, at: bigint): string {
-  return `${CHARGE_NAMES[kind]} on booking ${booking.commitmentId}, lock ${booking.lock} on chain ${booking.chainId}, reported at ${formatTime(at)}.`
-}
-
-/**
- * What report `reportNumber` has come to on the lock, or null while the read doesn't show it yet or
- * Avow hasn't answered it before its deadline. A node behind the report's block shows fewer reports
- * than its number, and a later report shows the supplier account withdrew it, since the lock takes
- * one at a time. A confirmed charge waits in `charge_pending`, and a referred or contested one in
- * `paused`.
- */
-export function reportOutcome(
-  held: LockedBacking | null,
-  reportNumber: number,
-  pastDeadline: boolean,
-): ReportOutcome | null {
-  if (!held || held.reportCount < reportNumber) return null
-  if (held.reportCount > reportNumber) return 'withdrawn'
-  switch (held.state) {
-    case 'accepted':
-      if (!held.hasReport) return 'withdrawn'
-      return pastDeadline ? 'unanswered' : null
-    case 'charge_pending':
-      return 'confirmed'
-    case 'charged':
-      return 'charged'
-    case 'paused':
-      return 'ruling'
-    default:
-      return 'ended'
-  }
 }
 
 /**
@@ -142,68 +79,20 @@ export async function reportCharge(
     )
   }
 
-  const filed = store.report(id)
-  if (filed?.sent) {
-    // Read before the lock, since a report lands only before its validBefore. Once the finalized
-    // time has passed that, a lock read afterwards shows whether it ever landed.
-    const finalized = await deps.finalizedTime()
-    const held = await chain.backing(booking.lock, id, 'buyer')
-    if (held && held.reportCount >= filed.reportNumber) {
-      log(`the report sent in ${filed.sent.hash} landed on the lock, so no other is sent`)
-      return follow(deps, booking, filed.reportNumber)
-    }
-    const { validBefore } = filed.sent
-    if (validBefore === null || finalized <= validBefore) {
-      throw new Error(
-        `The report sent in ${filed.sent.hash} may still land. Run report again in a minute.`,
-      )
-    }
-    log(`the report sent in ${filed.sent.hash} never landed, so a new one goes`)
-  }
-
-  const now = await deps.chainTime()
-  const note = evidenceNote(booking, args.kind, now)
-  const evidenceHash = keccak256(stringToHex(note))
-  const prepared = await prepareReport(
-    { lock: booking.lock, commitmentId: id, kind: args.kind, evidenceHash, now },
-    { config: deps.config, chain },
+  const { report } = await fileReport(
+    {
+      ...deps,
+      ledger: store,
+      disclose: (disclosure) => showDisclosure(disclosure, log),
+    },
+    {
+      lock: booking.lock,
+      commitmentId: id,
+      kind: args.kind,
+      note: (now) => evidenceNote(booking, args.kind, now),
+    },
   )
-  if (!prepared.ok) {
-    throw new Error(
-      `The verifier built no report for ${id}: ${describeReason(prepared.reason)} (${prepared.reason})`,
-    )
-  }
-  showDisclosure(prepared.disclosure, log)
-  const signed = await signReport(prepared, deps.signingKey, {
-    disclosureId: prepared.disclosure.id,
-  })
-  const report: FiledReport = {
-    commitmentId: id,
-    reportNumber: prepared.reportNumber,
-    kind: args.kind,
-    amount: prepared.report.amount,
-    note,
-    evidenceHash,
-  }
-  store.putReport(report)
-  let receipt: { status: 'success' | 'reverted' }
-  try {
-    receipt = await deps.send(reportCall(signed), (hash, validBefore) => {
-      store.putReport({ ...report, sent: { hash, validBefore } })
-    })
-  } catch (e) {
-    if (e instanceof SendError && e.outcome === 'failed') {
-      throw new Error(`Sending the report for ${id} failed, so the lock took none: ${e.message}`, {
-        cause: e,
-      })
-    }
-    throw e
-  }
-  if (receipt.status !== 'success') {
-    throw new Error(`The report for ${id} reverted, so the lock didn't take it`)
-  }
-  log(`the lock took the report of ${CHARGE_NAMES[args.kind].toLowerCase()} on ${id}`)
-  return follow(deps, booking, prepared.reportNumber)
+  return follow(deps, booking, report.reportNumber)
 }
 
 /**

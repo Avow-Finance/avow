@@ -92,6 +92,7 @@ npx avow-sandbox order --offer transcript.offer.json --quantity 2
 | Answer a thread order by rule, then accept it once funded | `listen` | `sell` | `sellThread(order)` or `listenThreads()` |
 | Set up a seller that accepts by rule | `sell setup` | | |
 | See the quotes the seller keeps | | | `quotes()` |
+| Report a late cancellation or a no-show | | | `report({ orderId, kind })` |
 
 `sandboxServices()` in `@avow-finance/sdk` gives the calls in the last column, and `sandboxAgent()` gives `checkOrder` and `searchOffers`. A search finds offers sellers [listed with Avow](/docs/reference/offer-listings#search-the-directory), and finds nothing until Avow holds seller's mandates.
 
@@ -224,6 +225,40 @@ A stop takes effect between orders. The listener finishes the step it's taking a
 Exit code 2 is a stop a restart can't fix, so the pm2 and systemd setups don't restart after it. A read of the inbox that fails is no stop. The listener says so on its status line and keeps trying.
 
 `listen` prints each [decline](#declines-and-withdrawals) it sends with the reason code its buyer hears, and counts it on the status line.
+
+## Report a charge
+
+When a buyer cancels after free cancellation ends, or isn't there to take delivery, the seller's agent reports the charge the terms allow with `report` on `sandboxServices()`. A report asks the buyer's lock to charge its reserve, and starts a charge that Avow confirms or refers to a ruling. It never takes more than the reserve holds. `report` arrives with the next release of `@avow-finance/sdk`, and the MCP server has no tool for it, so a model can't file one.
+
+```ts
+import { sandboxServices } from '@avow-finance/sdk'
+
+const services = await sandboxServices()
+const filed = await services.report({ orderId, kind: 'lateCancellation' })
+```
+
+`kind` is `lateCancellation` or `noShow`, the two charges a service's terms carry. `amount`, in base units of the lock's token, is the most the terms allow for that kind when you leave it out. The agent signs the report with its own signing key inside the SDK, and the key never leaves `.avow`. The answer names the commitment, the lock, the kind, the amount, which of the commitment's reports it is and the transaction that filed it.
+
+`report` refuses before it signs anything, with a `ReportRefusal` that carries the reason code.
+
+| Reason code | Why |
+| --- | --- |
+| `order.out_of_step` | The order isn't accepted yet |
+| `order.supplier_mismatch` | Another business sold it |
+| `order.commitment_mismatch` | Its agreement names another commitment |
+| `reference.commitment_mismatch` | The buyer's lock holds the commitment under other terms than the order agreed |
+| `chain.supplier_mismatch` | The buyer's lock holds the commitment for another signing key |
+| `report.kind_not_allowed` | The agreed terms carry no charge of this kind |
+| `report.amount_invalid` | The amount is zero or more than the terms allow for this kind |
+| `report.too_early` | The terms don't let this kind be reported yet, before free cancellation ends or before the delivery deadline |
+| `commitment.ended` | The charge deadline, a day after the delivery deadline, has passed |
+| `report.open` or `report.limit_reached` | A report is still open, or the commitment already has two |
+
+The verifier's other refusals from its read of the lock, such as `chain.lock_unknown` for a lock Avow's factory didn't make, come the same way.
+
+The lock checks the same rules and the signature again when the report lands. `report` answers once the lock holds it, and doesn't wait for Avow. Avow confirms a late cancellation when it recorded the buyer cancelling after free cancellation ended, and refers anything else to a ruling. The buyer's business can contest a confirmed charge before its contest window closes, which pauses it for a ruling too. A referral or a contest is a dispute about what happened, and says nothing about either business's conduct. Read where it stands with `commitment_events` or the SDK's commitment events.
+
+`.avow/reports.json` keeps every report before its transaction goes out, so a report is never sent twice. Calling `report` again on the same order answers with the report that landed, whatever kind or amount the second call names, so read the kind and amount from the answer. While one it sent may still land, it says so and sends nothing, and once that one can no longer land it sends a new one.
 
 ## Order from a test seller
 

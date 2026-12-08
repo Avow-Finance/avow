@@ -26,7 +26,8 @@ import { type Address, type Hex, isAddress } from 'viem'
  * `threads` holds the request of each thread order a buying agent opened and hasn't seen end, with
  * the proposal it signed, so the opening is sent again unchanged and the thread carried on.
  * `setup` holds the keys of an agent that started a setup and the request Avow took, so resuming it
- * after a restart keeps the same keys and pairing code.
+ * after a restart keeps the same keys and pairing code. `reports` holds each report of a charge a
+ * selling agent filed, with the transaction that sent it, so a report is never sent twice.
  */
 export type SandboxStoreItem =
   | 'business'
@@ -44,6 +45,7 @@ export type SandboxStoreItem =
   | 'threads'
   | 'worker'
   | 'setup'
+  | 'reports'
 
 /**
  * Where a sandbox keeps its items, as text. In Node it's the `.avow` folder of the working
@@ -345,6 +347,14 @@ export const whileSending = <T>(store: SandboxStore, send: () => Promise<T>): Pr
       release?.()
     }
   })
+
+/**
+ * One report of a charge at a time from a place, in this process. Reports take their own line, so a
+ * report that waits on the chain never holds back a quote or an order. Another process on the same
+ * folder isn't held back, and the lock takes one report at a time on a commitment either way.
+ */
+export const whileReporting = <T>(store: SandboxStore, report: () => Promise<T>): Promise<T> =>
+  inLine('reports', store, report)
 
 const placeTurns = new Map<string, Promise<unknown>>()
 const storeTurns = new WeakMap<SandboxStore, Map<string, Promise<unknown>>>()

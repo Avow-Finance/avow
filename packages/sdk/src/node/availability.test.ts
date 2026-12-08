@@ -55,6 +55,10 @@ describe('availability', () => {
     expect(Object.keys(TOOL_AVAILABILITY).sort()).toEqual(MCP_TOOLS.map((t) => t.name).sort())
   })
 
+  it('lists no tool that reports a charge, which a selling agent files only through the SDK', () => {
+    expect(MCP_TOOLS.map((t) => t.name).filter((name) => /report|charge/.test(name))).toEqual([])
+  })
+
   it('has an entry for every command the full help describes, and none it lacks', () => {
     expect(COMMANDS.length).toBeGreaterThanOrEqual(18)
     expect(Object.keys(COMMAND_AVAILABILITY).sort()).toEqual([...COMMANDS].sort())

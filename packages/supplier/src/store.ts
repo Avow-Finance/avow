@@ -1,17 +1,14 @@
 import { existsSync, mkdirSync, readdirSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { keepOutOfGit } from '@avow-finance/sdk'
+import { type FiledReport, keepOutOfGit, readFiledReport } from '@avow-finance/sdk'
 import {
-  CHARGE_KINDS,
-  type ChargeKind,
   parseTerms,
   type Terms,
   type TermsAgreement,
   termsAgreementJson,
   toWire,
 } from '@avow-finance/spec'
-import { MAX_REPORTS } from '@avow-finance/verifier'
-import { type Address, type Hex, keccak256, stringToHex } from 'viem'
+import type { Address, Hex } from 'viem'
 import { generatePrivateKey } from 'viem/accounts'
 import { z } from 'zod'
 import { writeAtomically } from './files.js'
@@ -47,26 +44,8 @@ export interface SentTransaction {
   validBefore: bigint | null
 }
 
-/**
- * The report of a charge the supplier filed on a booking. The note says which booking and kind it
- * reports and when, and the report names the note's keccak256 as its evidence, so the supplier
- * keeps the note to show a ruling.
- */
-export interface FiledReport {
-  commitmentId: Hex
-  /**
-   * Which of the commitment's reports it is, 1 or 2. The lock's report count reaches it once the
-   * report lands, which tells a landed report from one that never did, even after a withdrawal.
-   */
-  reportNumber: number
-  kind: ChargeKind
-  /** Base units of the lock's token. */
-  amount: bigint
-  note: string
-  evidenceHash: Hex
-  /** The report transaction last sent, once one has been. */
-  sent?: SentTransaction
-}
+/** The report of a charge the supplier filed on a booking, kept one file to each. */
+export type { FiledReport }
 
 /** What a booking holds whatever its status. */
 interface BookingRecord {
@@ -102,15 +81,6 @@ const decimal = z
   .regex(/^(0|[1-9][0-9]*)$/)
   .transform((s) => BigInt(s))
 const sentJson = z.strictObject({ hash: bytes32, validBefore: decimal.nullable() })
-const reportJson = z.strictObject({
-  commitmentId: bytes32,
-  reportNumber: z.number().int().min(1).max(MAX_REPORTS),
-  kind: z.enum(Object.keys(CHARGE_KINDS) as [ChargeKind, ...ChargeKind[]]),
-  amount: decimal,
-  note: z.string().min(1).max(1000),
-  evidenceHash: bytes32,
-  sent: sentJson.optional(),
-})
 const bookingJson = z.strictObject({
   commitmentId: bytes32,
   chainId: z.number().int().positive(),
@@ -348,14 +318,10 @@ function parseReport(
   commitmentId: Hex,
   refuse: (what: string) => Error,
 ): FiledReport {
-  const parsed = reportJson.safeParse(json)
-  if (!parsed.success) throw refuse("doesn't hold a report")
-  const { sent, ...report } = parsed.data
-  if (report.commitmentId !== commitmentId.toLowerCase()) {
-    throw refuse(`holds the report on ${report.commitmentId}`)
+  const read = readFiledReport(json)
+  if ('problem' in read) throw refuse(read.problem)
+  if (read.report.commitmentId !== commitmentId.toLowerCase()) {
+    throw refuse(`holds the report on ${read.report.commitmentId}`)
   }
-  if (report.evidenceHash !== keccak256(stringToHex(report.note))) {
-    throw refuse("holds an evidence hash its note doesn't give")
-  }
-  return sent ? { ...report, sent } : report
+  return read.report
 }
