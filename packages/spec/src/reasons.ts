@@ -90,6 +90,16 @@ export const REASON_CODES = {
     "The bid doesn't fit its notice: another notice, another hold, or an offer that isn't the bidder's own fixed-price version of the item, quantity and delivery the notice asks for",
   'auction.above_ceiling': "The bid's total is above the ceiling the tender shows its bidders",
   'auction.below_floor': "The bid's unit price is below the floor the auction shows its bidders",
+  'auction.bid_duplicate':
+    'The business already bid on this notice, and a bid holds until the notice closes',
+  'auction.full': 'The notice has taken as many bids as one notice takes',
+  'auction.bids_max': 'The agent already holds as many open bids as an agent may',
+  'auction.outbid': 'Another bid won the award',
+  'auction.no_valid_bids': 'No bid on the notice could be awarded',
+  'auction.award_lapsed': "The award's window has ended, so it lets no order through",
+  'auction.award_mismatch':
+    "The award or the order doesn't match what the notice and the winning bid make",
+  'auction.bid_omitted': "The bid isn't listed among the bids the award was made from",
   'negotiation.rounds_exhausted':
     'The thread has taken as many proposals and counter-offers as a thread can',
   'mandate.currency_not_allowed': "The terms' currency isn't the mandate's",
