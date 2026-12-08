@@ -19,6 +19,7 @@ import {
 } from '../http.js'
 import { type AcceptableQuote, acceptJob } from '../job/accept.js'
 import { moderatoClient, moderatoUsdToken } from '../moderato.js'
+import type { FileReportDeps } from '../report.js'
 import { sendOwn, sendSponsored } from '../send.js'
 import { platformStore } from './agent.js'
 import { pause } from './connect.js'
@@ -83,6 +84,12 @@ export interface MailboxContext {
    * transaction, or null when an earlier run's acceptance was already on the lock. A refusal throws.
    */
   accept(customer: JobBuyer, quote: AcceptableQuote): Promise<Hex | null>
+  /**
+   * What filing a report of a charge needs from the chain, with the supplier's own signing key:
+   * the verifier's settings, the trusted reader, the chain's times, and a send the signing key pays
+   * the fee for. It throws when the agent was connected without `--sell`.
+   */
+  reporting(): Omit<FileReportDeps, 'ledger' | 'disclose' | 'log'>
 }
 
 export async function mailboxContext(o: MailboxOptions = {}): Promise<MailboxContext> {
@@ -228,6 +235,27 @@ export async function mailboxContext(o: MailboxOptions = {}): Promise<MailboxCon
     return accepted.sent?.landed.transactionHash ?? null
   }
 
+  function reporting(): Omit<FileReportDeps, 'ledger' | 'disclose' | 'log'> {
+    const { signing, supplier } = needSupplier()
+    const sender = Account.fromSecp256k1(supplier.signingKey)
+    return {
+      config: {
+        chainId: deployment.chainId,
+        signingKey: signing.address,
+        acceptedTokens: [moderatoUsdToken(deployment.token)],
+      },
+      chain: trustedChain,
+      signingKey: signing,
+      send: async (call, onSent) => {
+        await fundFees(client, signing.address)
+        const receipt = await sendOwn({ client, account: sender, calls: [call], onSent })
+        return { status: receipt.status }
+      },
+      chainTime: async () => (await client.getBlock({ blockTag: 'latest' })).timestamp,
+      finalizedTime: async () => (await client.getBlock({ blockTag: 'finalized' })).timestamp,
+    }
+  }
+
   return {
     send,
     agentKey,
@@ -242,6 +270,7 @@ export async function mailboxContext(o: MailboxOptions = {}): Promise<MailboxCon
     reportReserved,
     needSupplier,
     accept,
+    reporting,
   }
 }
 
