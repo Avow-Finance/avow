@@ -1,6 +1,7 @@
 import { type Address, type Hex, hashTypedData, isAddressEqual, keccak256, stringToHex } from 'viem'
 import { z } from 'zod'
 import { agentLabelJson, heldAgentLabelJson } from './agent-connect.js'
+import { formatPeriod, formatUsd } from './amount-words.js'
 import { BUSINESS_NAME_RULE, businessNameFits, HELD_BUSINESS_NAME_MAX } from './business-name.js'
 import { canonicalJson } from './canonical.js'
 import { type AvowDomain, domain } from './eip712.js'
@@ -15,6 +16,7 @@ import {
 } from './seller-mandate.js'
 import { isPlainText } from './text.js'
 import { MESSAGE_VERSIONS } from './version.js'
+import type { Parsed } from './wire.js'
 
 /**
  * A setup an agent starts. A developer tells their agent to set up Avow, and the agent makes its
@@ -190,9 +192,14 @@ export const setupApprovedHash = (approved: SetupApproved): Hex =>
   keccak256(stringToHex(canonicalJson(approved)))
 
 /**
- * The most a setup may propose or approve, which the deployment sets. Null for a field means no
- * ceiling. The ceilings themselves are a decision still to be made, so `NO_SETUP_CEILINGS` is what
- * every caller passes until one is, and `setupTermsProblem` is the one place that reads them.
+ * The most a setup may propose or approve, which the deployment sets and publishes. Null for a
+ * field means no ceiling, which only `NO_SETUP_CEILINGS` and tests use, since a deployment that
+ * takes setups sets every one. `setupCeilingProblem` reads them for the mandates' terms, and
+ * `setupKeyLimitProblem` for the key's limits, which a setup's terms don't carry.
+ *
+ * A limit over a period has no ceiling of its own. Leaving it out is always allowed, and one that's
+ * there only narrows what the mandate allows, so a ceiling on it would refuse a tighter mandate and
+ * pass a looser one. The key's daily limit is what holds what an agent moves over time.
  */
 export interface SetupCeilings {
   /** The most a buyer's mandate may allow for one commitment, in base units. */
@@ -201,35 +208,180 @@ export interface SetupCeilings {
   readonly capOpenReserves: bigint | null
   /** The longest a buyer's mandate may run from the moment it's checked, in seconds. */
   readonly lifetime: bigint | null
+  /**
+   * The most the agent's key may move in a day, in base units. The buyer's mandate carries it as
+   * its payment limits, Avow holds every approval to them, and the keychain holds the key to them.
+   */
+  readonly dailyLimit: bigint | null
+  /** The most a seller's mandate may let one order come to, in base units. */
+  readonly maxOrderValue: bigint | null
   /** The most a seller's mandate may promise across its open sales, in base units. */
   readonly maxOutstanding: bigint | null
+  /** The longest a seller's mandate may run from the moment it's checked, in seconds. */
+  readonly sellerLifetime: bigint | null
 }
 
 export const NO_SETUP_CEILINGS: SetupCeilings = {
   capPerCommitment: null,
   capOpenReserves: null,
   lifetime: null,
+  dailyLimit: null,
+  maxOrderValue: null,
   maxOutstanding: null,
+  sellerLifetime: null,
+}
+
+const ceilingJson = u256.nullable()
+
+/**
+ * The ceilings as a deployment publishes them, amounts and seconds as decimal strings and null for
+ * none. Every field is named, so a reader never takes a missing field for no ceiling.
+ */
+export const setupCeilingsJson = z.strictObject({
+  capPerCommitment: ceilingJson,
+  capOpenReserves: ceilingJson,
+  lifetime: u64.nullable(),
+  dailyLimit: ceilingJson,
+  maxOrderValue: ceilingJson,
+  maxOutstanding: ceilingJson,
+  sellerLifetime: u64.nullable(),
+})
+
+/** Reads a deployment's published ceilings. */
+export function parseSetupCeilings(json: unknown): Parsed<SetupCeilings> {
+  const parsed = setupCeilingsJson.safeParse(json)
+  return parsed.success
+    ? { ok: true, value: parsed.data }
+    : { ok: false, reason: 'message.invalid' }
 }
 
 /** Why a setup's mandates can't stand, with the words for it, or null when they can. */
 export type SetupProblem = { code: ReasonCode; detail: string }
 
-const over = (value: bigint, ceiling: bigint | null) => ceiling !== null && value > ceiling
+const over = (value: bigint, ceiling: bigint | null): ceiling is bigint =>
+  ceiling !== null && value > ceiling
+
+const DAY = 86_400n
+
+/** A ceiling on how long a mandate runs, in the words a refusal names it with. */
+const days = (seconds: bigint) =>
+  seconds === DAY ? '1 day' : seconds % DAY === 0n ? `${seconds / DAY} days` : formatPeriod(seconds)
+
+/**
+ * Whether a mandate ending at `expiry` runs past a ceiling of `lifetime` counted from `now`. A
+ * setup names the day a mandate ends and ends it at that day's last second in UTC, so the ceiling
+ * runs to the end of the UTC day it falls on, and a mandate that ends on the ceiling's last day
+ * stands whatever the time of day it's checked.
+ */
+const runsPast = (expiry: bigint, now: bigint, lifetime: bigint | null): lifetime is bigint =>
+  lifetime !== null && expiry > ((now + lifetime) / DAY + 1n) * DAY - 1n
+
+/**
+ * Why the mandates a setup proposes or approves ask for more than the ceilings allow at `now`, or
+ * null when they don't. Each refusal names the ceiling it passed, so an agent can say what a setup
+ * may ask for here. An agent's SDK runs it before it sends a proposal, and `setupTermsProblem`
+ * runs it last.
+ */
+export function setupCeilingProblem(
+  t: { buyer: SetupBuyer | null; seller: SellerMandateTerms | null },
+  c: { now: bigint; ceilings: SetupCeilings },
+): SetupProblem | null {
+  const ceiling = (detail: string): SetupProblem => ({ code: 'setup.over_ceiling', detail })
+  const k = c.ceilings
+  const b = t.buyer
+  if (b) {
+    if (over(b.capPerCommitment, k.capPerCommitment)) {
+      return ceiling(
+        `The most for one commitment is above the ${formatUsd(k.capPerCommitment)} a setup may allow here`,
+      )
+    }
+    if (over(b.capOpenReserves, k.capOpenReserves)) {
+      return ceiling(
+        `The most held at once is above the ${formatUsd(k.capOpenReserves)} a setup may allow here`,
+      )
+    }
+    if (runsPast(b.expiry, c.now, k.lifetime)) {
+      return ceiling(
+        `The buyer's mandate runs longer than the ${days(k.lifetime)} a setup may allow here`,
+      )
+    }
+  }
+  const s = t.seller
+  if (s) {
+    if (over(s.maxOrderValue, k.maxOrderValue)) {
+      return ceiling(
+        `The most for one order is above the ${formatUsd(k.maxOrderValue)} a setup may allow here`,
+      )
+    }
+    if (over(s.maxOutstanding, k.maxOutstanding)) {
+      return ceiling(
+        `The most promised at once is above the ${formatUsd(k.maxOutstanding)} a setup may allow here`,
+      )
+    }
+    if (runsPast(s.expiry, c.now, k.sellerLifetime)) {
+      return ceiling(
+        `The seller's mandate runs longer than the ${days(k.sellerLifetime)} a setup may allow here`,
+      )
+    }
+  }
+  return null
+}
+
+/**
+ * Why a daily limit on the agent's key asks for more than the ceilings allow, or null when it
+ * doesn't. The setup page sets it, so the page checks what the person typed with this, and Avow
+ * checks the mandate that carries it with `setupKeyLimitProblem`.
+ */
+export function setupDailyLimitProblem(
+  amount: bigint,
+  ceilings: SetupCeilings,
+): SetupProblem | null {
+  const most = ceilings.dailyLimit
+  if (most === null || amount <= most) return null
+  return {
+    code: 'setup.over_ceiling',
+    detail: `The agent's key moves more in a day than the ${formatUsd(most)} a setup may allow here`,
+  }
+}
+
+/**
+ * Why the payment limits a setup's buyer's mandate gives the agent's key ask for more than the
+ * ceilings allow, or null when they don't. The setup page sets them, not the agent, so they're
+ * outside a setup's terms and are read from the mandate that carries them out. Each limit holds no
+ * more than the daily ceiling over a window of at least a day, so no shorter window lets the key
+ * move more in a day.
+ */
+export function setupKeyLimitProblem(
+  limits: readonly { amount: bigint; period: bigint }[],
+  ceilings: SetupCeilings,
+): SetupProblem | null {
+  if (ceilings.dailyLimit === null) return null
+  for (const l of limits) {
+    const over = setupDailyLimitProblem(l.amount, ceilings)
+    if (over) return over
+    if (l.period < DAY) {
+      return {
+        code: 'setup.over_ceiling',
+        detail:
+          "The agent's key has a limit over less than a day, which a setup can't hold to its daily ceiling",
+      }
+    }
+  }
+  return null
+}
 
 /**
  * Why the mandates a setup proposes or approves can't stand at `now`, or null when they can. A
  * buyer's mandate allows something above zero for one commitment, no more for one than at once,
  * ends after `now`, and holds any limit over a period to one that can stand. A seller's mandate
- * binds a signing key other than the agent's own key. Then each is held to the ceilings, which is
- * where the deployment's ceilings plug in. It reads only what's in front of it.
+ * binds a signing key other than the agent's own key. Then each is held to the ceilings by
+ * `setupCeilingProblem`. It reads only what's in front of it.
  */
 export function setupTermsProblem(
   t: { buyer: SetupBuyer | null; seller: SellerMandateTerms | null },
   c: { agentKey: Address; now: bigint; ceilings: SetupCeilings },
 ): SetupProblem | null {
   const no = (detail: string): SetupProblem => ({ code: 'setup.terms_invalid', detail })
-  const ceiling = (detail: string): SetupProblem => ({ code: 'setup.over_ceiling', detail })
   if (t.buyer === null && t.seller === null) return no('A setup proposes a mandate')
   const b = t.buyer
   if (b) {
@@ -241,15 +393,6 @@ export function setupTermsProblem(
     if (b.pricePeriodLimit !== null && !isPricePeriodLimit(b.pricePeriodLimit)) {
       return no('The limit over a period is an amount above zero over a window that can stand')
     }
-    if (over(b.capPerCommitment, c.ceilings.capPerCommitment)) {
-      return ceiling('The most for one commitment is above what a setup may allow')
-    }
-    if (over(b.capOpenReserves, c.ceilings.capOpenReserves)) {
-      return ceiling('The most held at once is above what a setup may allow')
-    }
-    if (over(b.expiry - c.now, c.ceilings.lifetime)) {
-      return ceiling("The buyer's mandate runs longer than a setup may allow")
-    }
   }
   const s = t.seller
   if (s) {
@@ -258,11 +401,8 @@ export function setupTermsProblem(
       return no("The seller's signing key is a key of its own, apart from the agent's key")
     }
     if (s.expiry <= c.now) return no("The seller's mandate ends after now")
-    if (over(s.maxOutstanding, c.ceilings.maxOutstanding)) {
-      return ceiling("The seller's mandate promises more than a setup may allow")
-    }
   }
-  return null
+  return setupCeilingProblem(t, c)
 }
 
 /**

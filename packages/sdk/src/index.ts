@@ -161,11 +161,13 @@ export {
 } from './sandbox/setup.js'
 export {
   cancelSetup,
+  readSetupCeilings,
   readSetupStanding,
   type SetUpOptions,
   type SetupCallOptions,
   type SetupEvent,
   type SetupProposal,
+  SetupProposalRefused,
   type SetupStanding,
   savedSetup,
   setUpAvow,
