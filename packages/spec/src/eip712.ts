@@ -7,7 +7,16 @@ import {
   type TypedDataDomain,
 } from 'viem'
 import type { APPROVAL_DECISION_TYPES, approvalDecisionTypedData } from './approval-request.js'
+import type {
+  AUCTION_NOTICE_TYPES,
+  AuctionNotice,
+  auctionNoticeTypedData,
+  TENDER_NOTICE_TYPES,
+  TenderNotice,
+  tenderNoticeTypedData,
+} from './auction-notice.js'
 import type { ReasonCode } from './reasons.js'
+import type { SEALED_BID_TYPES, SealedBid, sealedBidTypedData } from './sealed-bid.js'
 import type {
   SELLER_KEY_REVOCATION_TYPES,
   SellerKeyRevocation,
@@ -1135,6 +1144,9 @@ export type AvowTypedData =
   | ReturnType<typeof sliceRevocationTypedData>
   | ReturnType<typeof setupApprovalTypedData>
   | ReturnType<typeof setupSigningKeyTypedData>
+  | ReturnType<typeof tenderNoticeTypedData>
+  | ReturnType<typeof auctionNoticeTypedData>
+  | ReturnType<typeof sealedBidTypedData>
 
 export type MessageType = AvowTypedData['primaryType']
 
@@ -1168,6 +1180,12 @@ type SameFields<Keys extends PropertyKey, Names extends PropertyKey> = [
  * and the amount of an `above` rule as `approvalAbove`.
  */
 interface InterfacesMatchTables {
+  TenderNotice: SameFields<keyof TenderNotice, FieldNames<typeof TENDER_NOTICE_TYPES.TenderNotice>>
+  AuctionNotice: SameFields<
+    keyof AuctionNotice,
+    FieldNames<typeof AUCTION_NOTICE_TYPES.AuctionNotice>
+  >
+  SealedBid: SameFields<keyof SealedBid, FieldNames<typeof SEALED_BID_TYPES.SealedBid>>
   SetupApproval: SameFields<
     keyof SetupApproval,
     FieldNames<typeof SETUP_APPROVAL_TYPES.SetupApproval>
@@ -1259,6 +1277,9 @@ interface InterfacesMatchTables {
   >
 }
 const _interfacesMatchTables: InterfacesMatchTables = {
+  TenderNotice: true,
+  AuctionNotice: true,
+  SealedBid: true,
   SetupApproval: true,
   SetupSigningKey: true,
   ApprovalDecision: true,
@@ -1344,6 +1365,12 @@ export function digestOf(td: AvowTypedData): Hex {
     case 'SetupApproval':
       return hashTypedData(td)
     case 'SetupSigningKey':
+      return hashTypedData(td)
+    case 'TenderNotice':
+      return hashTypedData(td)
+    case 'AuctionNotice':
+      return hashTypedData(td)
+    case 'SealedBid':
       return hashTypedData(td)
   }
 }

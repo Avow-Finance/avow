@@ -3,10 +3,12 @@ import { z } from 'zod'
 import { canonicalJson } from './canonical.js'
 import { APPROVAL_RULE_CODES, type AvowDomain, domain, type Signed } from './eip712.js'
 import {
+  ascendingList,
   BUSINESS_ID,
   COUNTRY_CODE,
   holdsOnly,
   isCount,
+  isObject,
   isShare,
   isUint,
   LOWER_ADDRESS,
@@ -252,17 +254,6 @@ export function sellerMandateHash(m: SellerMandate, d: AvowDomain): Hex {
 
 const isCategory = (v: unknown): v is SellerCategory =>
   (SELLER_CATEGORIES as readonly unknown[]).includes(v)
-const isObject = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null
-
-/**
- * Whether a value is a list of at most `max` strings that each pass, in strictly ascending order
- * by code unit. A set written in one order has one hash, and nothing in it repeats.
- */
-const ascendingList = (list: unknown, max: number, each: (v: unknown) => boolean): boolean =>
-  Array.isArray(list) &&
-  list.length <= max &&
-  // `Array.from` turns a hole into undefined, which no rule passes.
-  Array.from(list).every((v, i) => each(v) && (i === 0 || (list[i - 1] as string) < (v as string)))
 
 const LIMIT_KEYS = SELLER_MANDATE_TYPES.SellingLimit.map((f) => f.name)
 // The approval rule signs as two fields and travels as one.

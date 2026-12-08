@@ -10,6 +10,7 @@ import {
 } from 'viem'
 import { generatePrivateKey, privateKeyToAccount } from 'viem/accounts'
 import type { AgentSessionEvent } from './agent-session.js'
+import { type AuctionNotice, auctionTimes, type TenderNotice } from './auction-notice.js'
 import { demoComputeOffers, dollars, testnetDemoJobTerms, testnetDemoTerms } from './demo.js'
 import type { BuyerSideReference, PinnedBlock } from './dependencies.js'
 import type { AvowDomain } from './eip712.js'
@@ -20,6 +21,7 @@ import { jobVerificationOf } from './job-verification.js'
 import { type LockLogName, lockLogSignature, type ReceiptLog } from './lock-log.js'
 import type { RailToken } from './rail.js'
 import type { SellerMandate } from './seller-mandate.js'
+import { offerVersionId, type ServiceOfferVersion } from './service.js'
 import type { Slice } from './slice.js'
 import { termsHash } from './terms.js'
 import { SIMULATED_RESULT_LABEL, TEST_CUSTOMER_LABEL } from './test-customer.js'
@@ -457,5 +459,61 @@ export function lockReceiptLog(
       data,
       data.map((input) => args[input.name ?? '']),
     ),
+  }
+}
+
+/**
+ * A fixed-price offer of GPU hours from `supplier` at `unitPrice` an hour, delivered two hours after
+ * booking, up to 16 hours a booking.
+ */
+export function demoGpuHours(supplier: string, unitPrice: bigint): ServiceOfferVersion {
+  return {
+    supplier,
+    item: { name: 'H100 GPU hour', summary: 'One hour on one H100 in the supplier region' },
+    currency: 'USD',
+    unitPrice,
+    rules: {
+      evidence: 'The GPU was reachable for the whole hour',
+      leadTime: 2n * 3600n,
+      maxPerBooking: 16,
+      dailyCapacity: 20,
+      freeCancelWindow: 0n,
+      lateCancellationBps: 2_000,
+      noShowBps: 5_000,
+      payment: { route: 'transfer', dueAfterDelivery: 7n * 86_400n },
+    },
+  }
+}
+
+/**
+ * A buyer's tender for 8 GPU hours from two invited suppliers, posted at `NOW` for the default
+ * half hour, wanting delivery a day after its horizon, with a $400 ceiling.
+ */
+export function demoTender(agentKey: Address): TenderNotice {
+  const times = auctionTimes(NOW)
+  return {
+    notice: id('tender-1'),
+    buyer: 'biz_buyer',
+    agentKey: agentKey.toLowerCase() as Address,
+    item: 'H100 GPU hour',
+    quantity: 8,
+    currency: 'USD',
+    deliverBy: times.horizon + 86_400n,
+    suppliers: ['biz_supplier', 'biz_supplier_b'],
+    ceiling: dollars(400),
+    ...times,
+  }
+}
+
+/** A seller's auction of 4 units of `base`, posted at `NOW` for the default half hour, from $30. */
+export function demoAuction(signingKey: Address, base: ServiceOfferVersion): AuctionNotice {
+  return {
+    notice: id('auction-1'),
+    seller: base.supplier,
+    signingKey: signingKey.toLowerCase() as Address,
+    base: offerVersionId(base),
+    units: 4,
+    floor: dollars(30),
+    ...auctionTimes(NOW),
   }
 }

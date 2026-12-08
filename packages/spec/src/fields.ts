@@ -36,3 +36,17 @@ export const BUSINESS_ID = /^[A-Za-z0-9_-]{1,100}$/
 /** Whether an object holds exactly these keys, so nothing unsigned rides along with a message. */
 export const holdsOnly = (value: object, keys: readonly string[]): boolean =>
   Object.keys(value).length === keys.length && keys.every((k) => Object.hasOwn(value, k))
+
+/** Whether a value is an object a check can read fields from. */
+export const isObject = (v: unknown): v is Record<string, unknown> =>
+  typeof v === 'object' && v !== null
+
+/**
+ * Whether a value is a list of at most `max` strings that each pass, in strictly ascending order
+ * by code unit. A set written in one order has one hash, and nothing in it repeats.
+ */
+export const ascendingList = (list: unknown, max: number, each: (v: unknown) => boolean): boolean =>
+  Array.isArray(list) &&
+  list.length <= max &&
+  // `Array.from` turns a hole into undefined, which no rule passes.
+  Array.from(list).every((v, i) => each(v) && (i === 0 || (list[i - 1] as string) < (v as string)))

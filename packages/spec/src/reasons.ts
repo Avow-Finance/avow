@@ -80,6 +80,16 @@ export const REASON_CODES = {
     "The seller's mandate doesn't let the agent move this term from its offer when it bargains",
   'seller_mandate.job_approval_unavailable':
     "The seller's mandate asks a person to decide a sale at this job offer's price, and a person can't approve a job's sale yet",
+  'auction.window_out_of_range':
+    'A notice takes bids for at least five minutes and at most 24 hours from when it was posted',
+  'auction.own_notice': "A business can't bid on its own notice or invite itself to bid",
+  'auction.not_invited': "The tender doesn't invite this business to bid",
+  'auction.not_open': "The notice doesn't take bids before the moment it was posted",
+  'auction.closed': 'Bidding on the notice has closed',
+  'auction.bid_mismatch':
+    "The bid doesn't fit its notice: another notice, another hold, or an offer that isn't the bidder's own fixed-price version of the item, quantity and delivery the notice asks for",
+  'auction.above_ceiling': "The bid's total is above the ceiling the tender shows its bidders",
+  'auction.below_floor': "The bid's unit price is below the floor the auction shows its bidders",
   'negotiation.rounds_exhausted':
     'The thread has taken as many proposals and counter-offers as a thread can',
   'mandate.currency_not_allowed': "The terms' currency isn't the mandate's",
