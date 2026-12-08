@@ -228,12 +228,26 @@ describe('both mandates at the award', () => {
     const byBuyer = awardMandateChecks(onTender(null), { buyer: poster, seller: seller() })
     expect(byBuyer.buyer.result).toBe('denied')
     expect(passesOver(byBuyer)).toBe(true)
-    const blocked = seller({
-      buyer: { businessId: 'biz_blocked', country: null, passedBusinessCheck: false },
-    })
+    const blocked = seller({ mandate: { ...sellerMandate, excludedBuyers: ['biz_buyer'] } })
     const bySeller = awardMandateChecks(onAuction(dollars(45)), { buyer: buyer(), seller: blocked })
     expect(bySeller.seller).toEqual({ result: 'denied', reason: 'counterparty.not_eligible' })
     expect(passesOver(bySeller)).toBe(true)
+  })
+
+  it("reads the seller's rules on whom it sells to only against the buyer the notice and bid name", () => {
+    const other = seller({
+      buyer: { businessId: 'biz_friend', country: 'JP', passedBusinessCheck: true },
+    })
+    for (const c of [onTender(null), onAuction(dollars(45))]) {
+      expect(awardMandateChecks(c, { buyer: buyer(), seller: other }).seller).toEqual({
+        result: 'denied',
+        reason: 'message.invalid',
+      })
+    }
+    expect(bidMandateCheck(onTender(null), { side: 'supplier', seller: other })).toEqual({
+      result: 'denied',
+      reason: 'message.invalid',
+    })
   })
 
   it('leaves a sale a mandate hands to a person for the reserve, and passes over nothing for it', () => {

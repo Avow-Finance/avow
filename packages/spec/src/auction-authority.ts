@@ -1,8 +1,9 @@
-import { type Address, type Hex, zeroHash } from 'viem'
+import { type Hex, zeroHash } from 'viem'
 import { awardedVersion, type ReceivedBid } from './auction-award.js'
-import type { PostedNotice } from './auction-notice.js'
+import { noticeUnits, type PostedNotice } from './auction-notice.js'
 import type { MandateCheck } from './mandate.js'
 import type { ReasonCode } from './reasons.js'
+import { bidParties } from './sealed-bid.js'
 import { checkSellerMandate, type SellerMandateCheckInput } from './seller-mandate-check.js'
 import { type ServiceOfferVersion, type ServiceTerms, serviceOfferTerms } from './service.js'
 import type { ServiceSettlement } from './service-order.js'
@@ -70,17 +71,6 @@ export interface AuctionCheckBase {
   settlement: ServiceSettlement
 }
 
-/** The keys that act on each side: the buyer's agent key and the seller's signing key. */
-function keysOf(c: AuctionCheckBase): { buyerKey: Address; signingKey: Address } {
-  const signer = c.bid.bid.message.signer
-  return c.posted.kind === 'tender'
-    ? { buyerKey: c.posted.notice.agentKey, signingKey: signer }
-    : { buyerKey: signer, signingKey: c.posted.notice.signingKey }
-}
-
-const unitsOf = (posted: PostedNotice): number =>
-  posted.kind === 'tender' ? posted.notice.quantity : posted.notice.units
-
 /**
  * The buyer's mandate on a bid: whether the buyer's agent may order the awarded version's terms,
  * built at `now`, as `buyerMoveCheck` reads a proposal. No commitment exists yet, so the check
@@ -99,28 +89,36 @@ export function auctionBuyerCheck(c: AuctionCheckBase, buyer: AuctionBuyerInput)
     proposal: {
       unitPrice: version.unitPrice,
       leadTime: version.rules.leadTime,
-      quantity: unitsOf(c.posted),
+      quantity: noticeUnits(c.posted),
       builtAt: buyer.now,
       commitmentId: zeroHash,
     },
-    agentKey: keysOf(c).buyerKey,
+    agentKey: bidParties(c.posted, c.bid.bid.message).buyerKey,
   })
 }
 
 /**
  * The seller's mandate on a bid: whether the seller's agent may sell the awarded version's terms,
- * built at `now`, as `checkSellerMandate` reads a sale on an offer's own terms. It never throws.
+ * built at `now`, as `checkSellerMandate` reads a sale on an offer's own terms. The buyer it's
+ * handed is the one the notice and the bid name, the tender's poster or the auction's bidder, or
+ * the check is `message.invalid`, so the seller's rules on whom it sells to are never read against
+ * another business. It never throws.
  */
 export function auctionSellerCheck(c: AuctionCheckBase, seller: AuctionSellerInput): MandateCheck {
   let version: ServiceOfferVersion
   let terms: ServiceTerms
+  let parties: ReturnType<typeof bidParties>
   try {
+    parties = bidParties(c.posted, c.bid.bid.message)
+    if (seller.buyer.businessId !== parties.buyer) {
+      return { result: 'denied', reason: 'message.invalid' }
+    }
     version = awardedVersion(c.posted, c.bid)
-    terms = serviceOfferTerms(version, unitsOf(c.posted), seller.now, c.settlement)
+    terms = serviceOfferTerms(version, noticeUnits(c.posted), seller.now, c.settlement)
   } catch {
     return { result: 'denied', reason: 'terms.template_invalid' }
   }
-  return checkSellerMandate({ ...seller, terms, offer: version, signingKey: keysOf(c).signingKey })
+  return checkSellerMandate({ ...seller, terms, offer: version, signingKey: parties.signingKey })
 }
 
 /** The bidder's own side, which is all a bid's check reads. */
@@ -160,7 +158,9 @@ export function awardMandateChecks(
 /**
  * Whether an award passes over a bid for what the checks at the award found. It does when either
  * side's check refuses. A check that hands the order to a person passes here, since the award
- * approves nothing, and the person decides at the reserve as for any order.
+ * approves nothing. The person decides at the reserve where the deployment takes a person's
+ * approval for that order, and where it doesn't, the reserve is refused and the auction passes to
+ * the next bid then.
  */
 export const passesOver = (checks: AwardMandateChecks): boolean =>
   checks.buyer.result === 'denied' || checks.seller.result === 'denied'
