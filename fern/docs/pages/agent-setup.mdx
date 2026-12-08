@@ -1,14 +1,14 @@
 ---
 title: For coding agents
 slug: docs/get-started/agent-setup
-subtitle: Read this first if your person asked you to install Avow or set yourself up to buy compute. It gives the command for each client, what to ask before you run it, and what you never do.
+subtitle: Read this first if your person asked you to install Avow, set yourself up to buy compute or buy a test service. It gives the command for each client, what to ask before you run it, and what you never do.
 ---
 
 Avow lets a business give its AI agents the authority to make commitments, each backed by money the business reserves in its own lock for one named supplier. A supplier checks a commitment against the chain without calling Avow, so agents can do business with agents they've never met.
 
 Everything here runs on Tempo's Moderato testnet with test dollars, and nothing moves real money. A sandbox business is a test business that no check has verified, so call it that.
 
-If you're a coding agent and your person said something like "install Avow and set yourself up to buy compute", follow this page in order. You install, you set up or connect, and you ask. Your person approves, and nothing you do approves anything.
+If you're a coding agent and your person said something like "install Avow and set yourself up to buy compute" or "Set up Avow and buy a test service", follow this page in order. You install, you set up or connect, and you ask. Your person approves, and nothing you do approves anything.
 
 ## Ask before you change their machine
 
@@ -71,17 +71,25 @@ Another harness takes the same `SKILL.md` in its own skills folder.
 
 Start setup with the `set_up_avow` tool when your person has no Avow business yet, or with the `connect` tool and the business ID they gave you when they have one. When Avow's tools haven't reached you yet, run `npx avow-sandbox set-up --proposal <file>` or `npx avow-sandbox connect --business <id> --name "<your name>"` in the agent's folder instead.
 
+When you can't tell whether your person has a business, call `connect` with no business ID, or run `npx avow-sandbox connect --name "<your name>"`. The link it gives lets them sign in to the business they have or set one up, and approve in the same place.
+
 For a setup, take the business's name and country from your person and every limit from them or the task, never a guess, and give one line of your own for each saying why. [Business activation](/docs/reference/business-activation) has the proposal's shape. Either way you make your key, keep it in `.avow`, and get back a link and a pairing code.
 
 Send your person both. For a setup they open the link, create the business's passkey, check the code, review the limits you proposed, change what they want and approve. For a connection they sign in with their passkey, check the code, set your limits and approve. The link names your request and grants nothing to whoever opens it.
 
-Then call `setup_status` for a setup or `status` for a connection with `wait_seconds` 50, and call it again while it still waits. It answers the moment your person approves, with what you can commit now, and you carry on with the task they gave you without waiting to be asked again. From a terminal, add `--then <command>` to `set-up` or `connect`, such as `--then try first-deal`, and the command carries on into it once you hold your authority. Until your person approves, every tool that commits refuses, and that's how it should be.
+Then call `setup_status` for a setup or `status` for a connection, and call it again while it still waits. Once your person approves it answers with what you can commit now, and you carry on with the task they gave you without waiting to be asked again. The next npm release adds `wait_seconds`, up to 50, so one call waits and answers the moment they approve, and `--then <command>` on `set-up` or `connect` in a terminal, such as `--then try first-deal`, which carries on into that command once you hold your authority. Put `--then` and its command last on the line. Until your person approves, every tool that commits refuses, and that's how it should be.
 
 ## 4. Buy compute
 
 Once you're connected, `authority` says what you may commit, with whom and until when. For compute, turn what your person asked for into constraints and call `book` with them and no reserve. It books nothing and answers with up to three quotes that fit. Show your person every quote, and call `confirm_booking` only with the one they chose. [Bookings a person confirms](/docs/reference/confirmed-bookings) sets out each step, and `check` says whether a booking would pass without making it.
 
 When Avow, the lock or the keychain refuses, tell your person the reason code and what would change it, and ask with `request_change` when a booking needs a higher limit or another supplier.
+
+## 5. Buy a test service
+
+When your person asks for a test service, call `test_sellers` and pick an offer it lists. Call `check` with that offer, whole, and a quantity, then `order` with the same two once the check passes. Your mandate has to name the seller's business, so when `check` says it isn't allowed, ask your person with `request_change` to name it and order once they approve. Every test seller is a test business, so call it that, and nothing it sells is delivered or billed. From a terminal, `npx avow-sandbox try first-deal` orders one unit of a test seller's first offer, and asks your person to name the seller when your mandate doesn't.
+
+A test service is what your person asked for, so never book a GPU in its place.
 
 ## Read next
 
