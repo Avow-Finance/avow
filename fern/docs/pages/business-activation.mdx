@@ -77,6 +77,18 @@ The approval is one `SetupApproval`, signed under the new lock. It names the req
 
 Its proof is a `RootProof` in one of two forms. It's either the root key's signature over the approval's digest, or a Tempo transaction the root key signed that carries the approval's digest in a zero `transferWithMemo` from the account to itself on the transaction's fee token. A transaction proof has to be for this chain, name its fee token, have no fee payer and carry exactly one digest call, and Avow takes one only when it's also the transaction that put the agent's key on the account with the mandate's hash as its witness. The same transaction approves the mandate's suppliers on the lock, and Avow reads the chain for the key, its witness and each supplier before the setup becomes active. A signature or a transaction inside a keychain envelope, which is how an agent's access key signs for the account, is refused.
 
+## A business that has Avow already
+
+An agent can't know whether its person's business has Avow, and Avow never tells an agent or anyone else which businesses hold accounts. So the setup page asks the person. Under the pairing code it offers to sign in instead, for a business that has Avow already, so a person who takes it never ends up with a second business.
+
+1. The person signs in with the business's passkey, as they would in the console. A passkey that opens no business stops here, and the setup still waits.
+2. The page then posts to `POST /v1/sandbox/console/setup-requests/{requestId}/move`, with no body, signed as a read of that path by the session the person just signed in with, and held to the same 60 reads a minute as the page's read. A session whose account holds no sandbox business moves nothing and hears `business.unknown` before Avow reads anything about the setup. Avow holds the agent's key, takes only a setup that waits, and in one transaction cancels it with the reason `setup.moved_to_connect` and records a request from the same key that names no business, with the setup's agent name and a selling agent's signing key. That's the request `connect` makes when it's given no business ID. The move answers the setup as the page reads it, and says nothing about any business.
+3. The console opens the business with the agent's request in front, at `#approve-<agent key>`, where the administrator checks the pairing code, sets the agent's limits and approves with one passkey approval. That approval binds the request to the business whose root key signed the agent's mandate, as it does for any agent that connects without a business ID.
+
+The move grants nothing. Only a root key signing the agent's mandate approves the request it leaves, so whoever opens the link and moves the setup still needs a business's passkey to give the agent anything. The limits the agent proposed and its reasons stay with the setup, and the administrator sets the agent's limits on the connect card as for any agent that connects.
+
+The agent hears the move when it next reads its setup. `setUpAvow`, `set_up_avow` and `avow-sandbox set-up` then carry on as `connect` does with no business named, with the same key and pairing code, and give the person the approval link again in case they closed the page before approving. Avow names the reason only to an SDK whose requests carry `avow-setup-cancellation: moved`, so an SDK from before the move reads a plain cancellation. Such an SDK couldn't pick up the approval either, so Avow moves only a setup whose ask carried that header. The page offers to sign in instead only for those, and Avow refuses a move of any other as `setup.move_unavailable`. A moved setup is final, and a setup page opened later says the agent's request waits in the business's console.
+
 ## The passkey
 
 A setup is approved only with a passkey on Avow's site. `setupProofCheck` in `@avow-finance/spec` reads the proof, and Avow's API runs it with the console's origin and relying party from its own settings, never from the request. The root key's signature, in either form, has to be a WebAuthn assertion, and each of these refuses with its own reason.
@@ -151,7 +163,7 @@ MCP clients don't generally put a server's notifications in front of the model, 
 | `executing` | The root key approved it and Avow is carrying it out. The agent holds nothing yet |
 | `active` | Every step landed. The request names the business |
 | `expired` | Nobody approved it within 30 minutes |
-| `cancelled` | The agent took it back while it waited, or, with the reason `setup.cancelled_by_person`, its person cancelled it from the setup page while Avow was carrying it out. Avow made no business |
+| `cancelled` | The agent took it back while it waited. With the reason `setup.moved_to_connect`, its person signed in to a business they already have instead, and the agent asks that business for authority with the same key. With the reason `setup.cancelled_by_person`, its person cancelled it from the setup page while Avow was carrying it out. Avow made no business |
 | `failed` | It was approved and couldn't be carried out, with the reason. Avow made no business |
 
 No business exists to decline a setup, so a person who won't approve leaves it to lapse.

@@ -7991,6 +7991,8 @@
                           "setup.proof_landed",
                           "setup.proof_reverted",
                           "setup.cancelled_by_person",
+                          "setup.moved_to_connect",
+                          "setup.move_unavailable",
                           "setup.proof_replaced",
                           "passkey.required",
                           "passkey.type_invalid",
@@ -8073,7 +8075,10 @@
                       },
                       "reason": {
                         "type": "string",
-                        "const": "setup.cancelled_by_person"
+                        "enum": [
+                          "setup.cancelled_by_person",
+                          "setup.moved_to_connect"
+                        ]
                       }
                     },
                     "required": [
@@ -8567,6 +8572,8 @@
                           "setup.proof_landed",
                           "setup.proof_reverted",
                           "setup.cancelled_by_person",
+                          "setup.moved_to_connect",
+                          "setup.move_unavailable",
                           "setup.proof_replaced",
                           "passkey.required",
                           "passkey.type_invalid",
@@ -8649,7 +8656,10 @@
                       },
                       "reason": {
                         "type": "string",
-                        "const": "setup.cancelled_by_person"
+                        "enum": [
+                          "setup.cancelled_by_person",
+                          "setup.moved_to_connect"
+                        ]
                       }
                     },
                     "required": [
@@ -9137,6 +9147,8 @@
                           "setup.proof_landed",
                           "setup.proof_reverted",
                           "setup.cancelled_by_person",
+                          "setup.moved_to_connect",
+                          "setup.move_unavailable",
                           "setup.proof_replaced",
                           "passkey.required",
                           "passkey.type_invalid",
@@ -9219,7 +9231,10 @@
                       },
                       "reason": {
                         "type": "string",
-                        "const": "setup.cancelled_by_person"
+                        "enum": [
+                          "setup.cancelled_by_person",
+                          "setup.moved_to_connect"
+                        ]
                       }
                     },
                     "required": [
@@ -9703,6 +9718,8 @@
                           "setup.proof_landed",
                           "setup.proof_reverted",
                           "setup.cancelled_by_person",
+                          "setup.moved_to_connect",
+                          "setup.move_unavailable",
                           "setup.proof_replaced",
                           "passkey.required",
                           "passkey.type_invalid",
@@ -9785,7 +9802,10 @@
                       },
                       "reason": {
                         "type": "string",
-                        "const": "setup.cancelled_by_person"
+                        "enum": [
+                          "setup.cancelled_by_person",
+                          "setup.moved_to_connect"
+                        ]
                       }
                     },
                     "required": [
@@ -10264,6 +10284,8 @@
                           "setup.proof_landed",
                           "setup.proof_reverted",
                           "setup.cancelled_by_person",
+                          "setup.moved_to_connect",
+                          "setup.move_unavailable",
                           "setup.proof_replaced",
                           "passkey.required",
                           "passkey.type_invalid",
@@ -10346,7 +10368,10 @@
                       },
                       "reason": {
                         "type": "string",
-                        "const": "setup.cancelled_by_person"
+                        "enum": [
+                          "setup.cancelled_by_person",
+                          "setup.moved_to_connect"
+                        ]
                       }
                     },
                     "required": [
@@ -10998,6 +11023,8 @@
                           "setup.proof_landed",
                           "setup.proof_reverted",
                           "setup.cancelled_by_person",
+                          "setup.moved_to_connect",
+                          "setup.move_unavailable",
                           "setup.proof_replaced",
                           "passkey.required",
                           "passkey.type_invalid",
@@ -11080,7 +11107,10 @@
                       },
                       "reason": {
                         "type": "string",
-                        "const": "setup.cancelled_by_person"
+                        "enum": [
+                          "setup.cancelled_by_person",
+                          "setup.moved_to_connect"
+                        ]
                       }
                     },
                     "required": [
@@ -11728,6 +11758,8 @@
                           "setup.proof_landed",
                           "setup.proof_reverted",
                           "setup.cancelled_by_person",
+                          "setup.moved_to_connect",
+                          "setup.move_unavailable",
                           "setup.proof_replaced",
                           "passkey.required",
                           "passkey.type_invalid",
@@ -11810,7 +11842,10 @@
                       },
                       "reason": {
                         "type": "string",
-                        "const": "setup.cancelled_by_person"
+                        "enum": [
+                          "setup.cancelled_by_person",
+                          "setup.moved_to_connect"
+                        ]
                       }
                     },
                     "required": [
@@ -12365,6 +12400,8 @@
                           "setup.proof_landed",
                           "setup.proof_reverted",
                           "setup.cancelled_by_person",
+                          "setup.moved_to_connect",
+                          "setup.move_unavailable",
                           "setup.proof_replaced",
                           "passkey.required",
                           "passkey.type_invalid",
@@ -12447,7 +12484,10 @@
                       },
                       "reason": {
                         "type": "string",
-                        "const": "setup.cancelled_by_person"
+                        "enum": [
+                          "setup.cancelled_by_person",
+                          "setup.moved_to_connect"
+                        ]
                       }
                     },
                     "required": [
@@ -13294,6 +13334,8 @@
                   "setup.proof_landed",
                   "setup.proof_reverted",
                   "setup.cancelled_by_person",
+                  "setup.moved_to_connect",
+                  "setup.move_unavailable",
                   "setup.proof_replaced",
                   "passkey.required",
                   "passkey.type_invalid",
@@ -13638,6 +13680,8 @@
                   "setup.proof_landed",
                   "setup.proof_reverted",
                   "setup.cancelled_by_person",
+                  "setup.moved_to_connect",
+                  "setup.move_unavailable",
                   "setup.proof_replaced",
                   "passkey.required",
                   "passkey.type_invalid",
@@ -14051,6 +14095,8 @@
                   "setup.proof_landed",
                   "setup.proof_reverted",
                   "setup.cancelled_by_person",
+                  "setup.moved_to_connect",
+                  "setup.move_unavailable",
                   "setup.proof_replaced",
                   "passkey.required",
                   "passkey.type_invalid",
@@ -15728,6 +15774,8 @@
                   "setup.proof_landed",
                   "setup.proof_reverted",
                   "setup.cancelled_by_person",
+                  "setup.moved_to_connect",
+                  "setup.move_unavailable",
                   "setup.proof_replaced",
                   "passkey.required",
                   "passkey.type_invalid",

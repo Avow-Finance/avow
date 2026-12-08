@@ -8,6 +8,7 @@ import {
   type SetupStanding,
   setUpAvow,
   setupEndedSentence,
+  setupMoved,
 } from '../sandbox/setup-request.js'
 import { fileStore } from './platform.js'
 import { readSetupInput } from './setup-input.js'
@@ -46,11 +47,15 @@ export function readSetUpArgs(
   }
 }
 
+const MOVED =
+  "Your person added this agent to a business they already have, so nothing is set up and this agent's key asks that business for authority instead."
+
 /** Where a setup stands, in the lines the terminal prints. */
 export function standingLines(s: SetupStanding): string[] {
   const r = s.request
   const ended = setupEndedSentence(r)
   if (ended) return [ended]
+  if (setupMoved(r)) return [`${MOVED} Run set-up to wait for its administrator's approval.`]
   if (r.status.state === 'waiting') {
     return [
       `The setup of ${quotedText(r.terms.business.legalName)} waits for your person until ${new Date(Number(r.expiresAt) * 1000).toISOString()}.`,
@@ -133,6 +138,20 @@ export async function setUpCommand(args: readonly string[]): Promise<void> {
         )
       } else if (event.type === 'active') {
         console.log(`Set up ${event.businessId}. Picking up the agent's authority.`)
+      } else if (event.type === 'moved') {
+        console.log(
+          [
+            MOVED,
+            '',
+            `  Pairing code  ${event.pairingCode}`,
+            '',
+            "If your person closed the page before approving, this link opens the agent's request in their business's console. It grants nothing by itself.",
+            '',
+            `  ${event.link}`,
+          ].join('\n'),
+        )
+      } else if (event.type === 'bound') {
+        console.log(`${event.businessId} approved this agent. Picking up its authority.`)
       } else if (event.type === 'supplier') {
         console.log(`Holding signing key ${event.signingKey} to sell for the business.`)
       }

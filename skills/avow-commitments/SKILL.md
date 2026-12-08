@@ -31,6 +31,8 @@ When your person asks you to set up Avow and has no business yet, set one up ins
 2. Send your person the one link and the pairing code. They create the business's passkey there, check the code, review the card, change any limit they want and approve with that passkey, the business account's root key. The limits that land are the ones that key approved.
 3. Call `setup_status` with `wait_seconds` 50, again while it still waits, and carry on with your task the moment it says you're connected. To change a proposal that waits, call `cancel_setup` and propose again.
 
+If your person's business has Avow already, the page lets them sign in to it instead, and nothing makes a second business. `setup_status` then says the setup moved, and you keep waiting the same way while that business's administrator approves you.
+
 Your key stays in `.avow` on the machine that made it. Never print it, return it or send it to anyone, your person included.
 
 ## Committing

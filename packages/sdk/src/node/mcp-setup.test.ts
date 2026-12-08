@@ -216,6 +216,21 @@ describe('the setup tools', () => {
     expect(told.text).toContain('carry on with the task they gave you now')
     expect(told.text).toContain('only within the limits they signed')
   })
+
+  it('tells the model a moved setup waits for the business its person has, with the link again', () => {
+    const link = `https://testnet.avow.finance/#approve-0x${'ab'.repeat(20)}`
+    const told = setupAnswer({
+      at: 'moved',
+      requestId: 'ab'.repeat(16),
+      pairingCode: 'ABCD1234',
+      link,
+    })
+    expect(told.isError).toBe(false)
+    expect(told.text).toContain('nothing is set up')
+    expect(told.text).toContain('ABCD1234')
+    expect(told.text).toContain(link)
+    expect(told.text).toContain('setup_status')
+  })
 })
 
 describe('the set-up command', () => {

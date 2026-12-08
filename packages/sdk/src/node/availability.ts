@@ -36,14 +36,16 @@ const ORDERS_THREAD = 'the thread orders waiting on the seller'
 const WAITING = '`wait_seconds`, which waits up to 50 seconds for the person to approve'
 const CEILINGS =
   "a check of the deployment's ceilings on a setup, which refuses a proposal over them before it's sent"
+const MOVED =
+  'carrying on as `connect` does when the person signs in to a business they already have from the setup page'
 const CHAINING = '`--then`, which carries on into `try`, `loop`, `order` or `listen` once approved'
 
 /** Every tool the MCP server lists. A tool missing here is a compile error. */
 export const TOOL_AVAILABILITY = {
   connect: TESTNET,
   status: { status: 'testnet', nextRelease: WAITING },
-  set_up_avow: { status: 'testnet', nextRelease: CEILINGS },
-  setup_status: { status: 'testnet', nextRelease: WAITING },
+  set_up_avow: { status: 'testnet', nextRelease: `${CEILINGS}, and ${MOVED}` },
+  setup_status: { status: 'testnet', nextRelease: `${WAITING}, and ${MOVED}` },
   cancel_setup: TESTNET,
   authority: TESTNET,
   check: TESTNET,
@@ -82,7 +84,7 @@ export const COMMAND_AVAILABILITY = {
   start: TESTNET,
   job: TESTNET,
   connect: { status: 'testnet', nextRelease: CHAINING },
-  'set-up': { status: 'testnet', nextRelease: `${CHAINING}, and ${CEILINGS}` },
+  'set-up': { status: 'testnet', nextRelease: `${CHAINING}, ${CEILINGS}, and ${MOVED}` },
   offer: TESTNET,
   order: TESTNET,
   listen: { status: 'testnet', nextRelease: LISTEN_THREAD },

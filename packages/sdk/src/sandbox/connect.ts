@@ -170,7 +170,7 @@ export function openRequestKey(keyHex: Hex): RequestKey {
  * again until an approval binds the request to one. It answers with that business's id. Avow starts
  * the request afresh when an ask comes after it lapsed, so waiting longer needs nothing more.
  */
-async function waitToBeBound(o: {
+export async function waitToBeBound(o: {
   deployment: Awaited<ReturnType<typeof loadSandboxDeployment>>
   keyHex: Hex
   label: string
