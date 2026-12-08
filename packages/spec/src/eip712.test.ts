@@ -1,6 +1,7 @@
 import { type Hex, hashTypedData } from 'viem'
 import { describe, expect, it } from 'vitest'
 import { type ApprovalRequest, approvalDecisionTypedData } from './approval-request.js'
+import { type AuctionAward, auctionAwardTypedData } from './auction-award.js'
 import { auctionNoticeTypedData, tenderNoticeTypedData } from './auction-notice.js'
 import { testnetDemoTerms } from './demo.js'
 import {
@@ -325,8 +326,23 @@ const bid: SealedBid = {
   salt: id('salt'),
   expiry: tender.horizon,
 }
+const auctionAward: AuctionAward = {
+  noticeHash: id('notice'),
+  round: 0,
+  bidHash: id('bid'),
+  buyer: 'biz_buyer',
+  buyerKey: tender.agentKey,
+  supplier: 'biz_supplier',
+  clearingOffer: id('offer'),
+  quantity: 8,
+  unitPrice: 40_000_000n,
+  passedOver: [id('better bid')],
+  awardedAt: tender.closesAt,
+  expiresAt: tender.closesAt + 600n,
+}
 
 const builders = {
+  award: (d = DOMAIN) => auctionAwardTypedData(auctionAward, d),
   tender: (d = DOMAIN) => tenderNoticeTypedData(tender, d),
   auction: (d = DOMAIN) => auctionNoticeTypedData(auction, d),
   bid: (d = DOMAIN) => sealedBidTypedData(bid, d),
@@ -400,6 +416,7 @@ describe('signed messages', () => {
       TenderNotice: { typedData: builders.tender(), from: tender },
       AuctionNotice: { typedData: builders.auction(), from: auction },
       SealedBid: { typedData: builders.bid(), from: bid },
+      AuctionAward: { typedData: builders.award(), from: auctionAward },
       SetupSigningKey: { typedData: builders.setupSigningKey(), from: setupKeys },
       Mandate: { typedData: builders.mandate(), from: mandate },
       SellerMandate: { typedData: builders.sellerMandate(), from: sellerMandate },

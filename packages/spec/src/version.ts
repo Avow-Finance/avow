@@ -38,6 +38,7 @@ export const MESSAGE_VERSIONS = {
   TenderNotice: '1',
   AuctionNotice: '1',
   SealedBid: '1',
+  AuctionAward: '1',
 } as const
 
 /**
@@ -118,6 +119,7 @@ export const SUPPORTED_MESSAGE_VERSIONS: { readonly [T in VersionedType]: readon
   TenderNotice: [MESSAGE_VERSIONS.TenderNotice],
   AuctionNotice: [MESSAGE_VERSIONS.AuctionNotice],
   SealedBid: [MESSAGE_VERSIONS.SealedBid],
+  AuctionAward: [MESSAGE_VERSIONS.AuctionAward],
 }
 
 /**

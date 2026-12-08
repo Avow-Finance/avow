@@ -7,6 +7,7 @@ import {
   type TypedDataDomain,
 } from 'viem'
 import type { APPROVAL_DECISION_TYPES, approvalDecisionTypedData } from './approval-request.js'
+import type { AUCTION_AWARD_TYPES, AuctionAward, auctionAwardTypedData } from './auction-award.js'
 import type {
   AUCTION_NOTICE_TYPES,
   AuctionNotice,
@@ -1147,6 +1148,7 @@ export type AvowTypedData =
   | ReturnType<typeof tenderNoticeTypedData>
   | ReturnType<typeof auctionNoticeTypedData>
   | ReturnType<typeof sealedBidTypedData>
+  | ReturnType<typeof auctionAwardTypedData>
 
 export type MessageType = AvowTypedData['primaryType']
 
@@ -1186,6 +1188,7 @@ interface InterfacesMatchTables {
     FieldNames<typeof AUCTION_NOTICE_TYPES.AuctionNotice>
   >
   SealedBid: SameFields<keyof SealedBid, FieldNames<typeof SEALED_BID_TYPES.SealedBid>>
+  AuctionAward: SameFields<keyof AuctionAward, FieldNames<typeof AUCTION_AWARD_TYPES.AuctionAward>>
   SetupApproval: SameFields<
     keyof SetupApproval,
     FieldNames<typeof SETUP_APPROVAL_TYPES.SetupApproval>
@@ -1280,6 +1283,7 @@ const _interfacesMatchTables: InterfacesMatchTables = {
   TenderNotice: true,
   AuctionNotice: true,
   SealedBid: true,
+  AuctionAward: true,
   SetupApproval: true,
   SetupSigningKey: true,
   ApprovalDecision: true,
@@ -1371,6 +1375,8 @@ export function digestOf(td: AvowTypedData): Hex {
     case 'AuctionNotice':
       return hashTypedData(td)
     case 'SealedBid':
+      return hashTypedData(td)
+    case 'AuctionAward':
       return hashTypedData(td)
   }
 }
