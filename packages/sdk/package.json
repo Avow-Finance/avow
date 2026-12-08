@@ -2,6 +2,19 @@
   "name": "@avow-finance/sdk",
   "version": "0.15.0",
   "description": "TypeScript SDK for agents making commitments backed by Avow reserves",
+  "keywords": [
+    "avow",
+    "ai-agent",
+    "agents",
+    "mcp",
+    "mcp-server",
+    "claude-code",
+    "commitments",
+    "agent-commerce",
+    "tempo",
+    "testnet"
+  ],
+  "homepage": "https://avow.docs.buildwithfern.com/docs/get-started/agent-setup",
   "license": "Apache-2.0",
   "type": "module",
   "engines": {
