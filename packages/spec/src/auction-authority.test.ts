@@ -78,7 +78,11 @@ const signed = (message: SealedBid) => ({
 })
 
 /** A tender for 4 GPU hours, which the demo seller's mandate sells from $40 an hour. */
-const tender: PostedNotice = { kind: 'tender', notice: { ...demoTender(AGENT), quantity: 4 } }
+const tender: PostedNotice = {
+  kind: 'tender',
+  notice: { ...demoTender(AGENT), quantity: 4 },
+  spec: null,
+}
 function onTender(offer: ServiceOfferVersion | null): AuctionCheckBase {
   const version = offer ?? demoGpuHours('biz_supplier', dollars(45))
   const bid: ReceivedBid = {

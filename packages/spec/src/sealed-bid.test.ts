@@ -8,6 +8,7 @@ import {
 } from './auction-notice.js'
 import { dollars } from './demo.js'
 import { digestOf, isSignedBy } from './eip712.js'
+import { type OfferSpec, offerSpecHash } from './offer-spec.js'
 import {
   bidDigest,
   bidParties,
@@ -36,7 +37,7 @@ const AGENT: Address = '0x0000000000000000000000000000000000000a91'
 const SUPPLIER_KEY: Address = '0x0000000000000000000000000000000000005e11'
 const BUYER_KEY: Address = '0x0000000000000000000000000000000000000b02'
 
-const tender: PostedNotice = { kind: 'tender', notice: demoTender(AGENT) }
+const tender: PostedNotice = { kind: 'tender', notice: demoTender(AGENT), spec: null }
 const notice = tender.notice as TenderNotice
 /** $40 an hour, so 8 hours come to $320, under the $400 ceiling. */
 const offer = demoGpuHours('biz_supplier', dollars(40))
@@ -116,7 +117,10 @@ describe('a bid on a tender', () => {
 
   it('names the exact notice, under its lock and chain, and holds until its horizon exactly', () => {
     const otherLock = noticeDigest(tender, { ...DOMAIN, verifyingContract: OTHER_LOCK })
-    const otherNotice = noticeDigest({ kind: 'tender', notice: { ...notice, quantity: 9 } }, DOMAIN)
+    const otherNotice = noticeDigest(
+      { kind: 'tender', notice: { ...notice, quantity: 9 }, spec: null },
+      DOMAIN,
+    )
     const changes: Partial<SealedBid>[] = [
       { noticeHash: otherLock },
       { noticeHash: otherNotice },
@@ -168,9 +172,56 @@ describe('a bid on a tender', () => {
     expect(onTender(bidOn(atCeiling), atCeiling)).toBeNull()
     const over = demoGpuHours('biz_supplier', dollars(50) + 1n)
     expect(onTender(bidOn(over), over)).toBe('auction.above_ceiling')
-    const open: PostedNotice = { kind: 'tender', notice: { ...notice, ceiling: null } }
+    const open: PostedNotice = { kind: 'tender', notice: { ...notice, ceiling: null }, spec: null }
     const bid = bidOn(over, { noticeHash: noticeDigest(open, DOMAIN) })
     expect(bidProblem(open, DOMAIN, bid, over)).toBeNull()
+  })
+})
+
+describe('a bid on a tender that asks for a spec', () => {
+  const spec: OfferSpec = { gpu: 'H100-80GB', region: 'us-east', tier: 'dedicated', sla: '99.9%' }
+  const asking: PostedNotice = {
+    kind: 'tender',
+    notice: { ...notice, specHash: offerSpecHash(spec) },
+    spec,
+  }
+  const onAsking = (version: ServiceOfferVersion) =>
+    bidProblem(
+      asking,
+      DOMAIN,
+      bidOn(version, { noticeHash: noticeDigest(asking, DOMAIN) }),
+      version,
+    )
+
+  it('fits with an offer that carries exactly that spec, in any key order', () => {
+    expect(onAsking({ ...offer, spec })).toBeNull()
+    expect(
+      onAsking({
+        ...offer,
+        spec: { sla: '99.9%', tier: 'dedicated', region: 'us-east', gpu: 'H100-80GB' },
+      }),
+    ).toBeNull()
+  })
+
+  it('refuses an offer without the spec, or with any key or value different', () => {
+    const others: (OfferSpec | undefined)[] = [
+      undefined,
+      { ...spec, sla: '99.90%' },
+      { ...spec, region: 'us-west' },
+      { ...spec, zone: 'a' },
+      { gpu: 'H100-80GB', region: 'us-east', tier: 'dedicated' },
+    ]
+    for (const other of others) {
+      expect(onAsking({ ...offer, spec: other }), JSON.stringify(other)).toBe(
+        'auction.bid_mismatch',
+      )
+    }
+  })
+
+  it('leaves a tender without a spec as it was, taking an offer with or without one', () => {
+    expect(onTender(tenderBid)).toBeNull()
+    const specified = { ...offer, spec }
+    expect(onTender(bidOn(specified), specified)).toBeNull()
   })
 })
 

@@ -1,4 +1,4 @@
-import { type Address, type Hex, hashTypedData } from 'viem'
+import { type Address, type Hex, hashTypedData, zeroHash } from 'viem'
 import { z } from 'zod'
 import { type AvowDomain, domain, type Signed } from './eip712.js'
 import {
@@ -12,6 +12,7 @@ import {
   LOWER_BYTES32,
 } from './fields.js'
 import { address, bytes32, u64, u256 } from './json-fields.js'
+import { type OfferSpec, offerSpecHash, offerSpecJson, offerSpecProblem } from './offer-spec.js'
 import type { ReasonCode } from './reasons.js'
 import {
   agreedVersion,
@@ -123,6 +124,12 @@ export interface TenderNotice extends AuctionTimes {
   suppliers: readonly string[]
   /** The most the buyer will pay for the whole quantity, in micros, shown to every bidder, or null. */
   ceiling: bigint | null
+  /**
+   * The hash of the spec every bid's offer version carries exactly, as `offerSpecHash` gives it,
+   * or null for a tender that asks for none. The spec itself travels beside the notice, and
+   * `tenderSpecProblem` holds it to this hash.
+   */
+  specHash: Hex | null
 }
 
 /** A seller's call for bids on units of one of its offer versions, signed by its signing key. */
@@ -141,9 +148,12 @@ export interface AuctionNotice extends AuctionTimes {
   floor: bigint
 }
 
-/** A notice as a bid reads it: a tender, or an auction with its base offer version whole. */
+/**
+ * A notice as a bid reads it: a tender with the spec it asks for, or null for one that asks for
+ * none, or an auction with its base offer version whole.
+ */
 export type PostedNotice =
-  | { kind: 'tender'; notice: TenderNotice }
+  | { kind: 'tender'; notice: TenderNotice; spec: OfferSpec | null }
   | { kind: 'auction'; notice: AuctionNotice; base: ServiceOfferVersion }
 
 const TIMES = [
@@ -164,6 +174,7 @@ export const TENDER_NOTICE_TYPES = {
     { name: 'deliverBy', type: 'uint64' },
     { name: 'suppliers', type: 'string[]' },
     { name: 'ceiling', type: 'uint256' },
+    { name: 'specHash', type: 'bytes32' },
     ...TIMES,
   ],
 } as const
@@ -182,14 +193,20 @@ export const AUCTION_NOTICE_TYPES = {
 
 /**
  * A tender's EIP-712 typed data, under the buyer's lock. A tender with no ceiling signs a ceiling
- * of zero, which `tenderNoticeProblem` refuses as a value of its own.
+ * of zero, and one that asks for no spec signs a zero spec hash, each of which
+ * `tenderNoticeProblem` refuses as a value of its own.
  */
 export function tenderNoticeTypedData(n: TenderNotice, d: AvowDomain) {
   return {
     domain: domain(d, MESSAGE_VERSIONS.TenderNotice),
     types: TENDER_NOTICE_TYPES,
     primaryType: 'TenderNotice' as const,
-    message: { ...n, suppliers: [...n.suppliers], ceiling: n.ceiling ?? 0n },
+    message: {
+      ...n,
+      suppliers: [...n.suppliers],
+      ceiling: n.ceiling ?? 0n,
+      specHash: n.specHash ?? zeroHash,
+    },
   }
 }
 
@@ -260,7 +277,8 @@ function timesProblem(v: Record<string, unknown>): ReasonCode | null {
  * currency is one Avow settles in. Delivery is due late enough that an offer with the shortest lead
  * time a service takes, ordered at the horizon, delivers in time. It invites 1 to
  * `AUCTION_INVITES_MAX` suppliers in ascending order, never the buyer itself. A ceiling is at least
- * one micro, or null. Its times hold together as `timesProblem` reads them.
+ * one micro, or null, and a spec hash is a lower-case 32-byte hash other than zero, or null. Its
+ * times hold together as `timesProblem` reads them. `tenderSpecProblem` reads the spec beside it.
  */
 export function tenderNoticeProblem(n: TenderNotice): ReasonCode | null {
   try {
@@ -277,6 +295,10 @@ export function tenderNoticeProblem(n: TenderNotice): ReasonCode | null {
     if ((suppliers as string[]).length === 0) return 'message.invalid'
     if ((suppliers as string[]).includes(v.buyer)) return 'auction.own_notice'
     if (ceiling !== null && !isUint(ceiling, 256, 1n)) return 'message.invalid'
+    const { specHash } = v
+    if (specHash !== null && (!isLower(LOWER_BYTES32, specHash) || specHash === zeroHash)) {
+      return 'message.invalid'
+    }
     const times = timesProblem(v)
     if (times) return times
     const { deliverBy } = v
@@ -328,11 +350,29 @@ export function auctionBaseProblem(n: AuctionNotice, base: ServiceOfferVersion):
 }
 
 /**
+ * Why the spec beside a tender isn't the one it signs, or null when it is. A tender that asks for
+ * no spec has none beside it. One that asks for a spec has one beside it that `offerSpecProblem`
+ * passes and whose `offerSpecHash` is the tender's spec hash. It never throws.
+ */
+export function tenderSpecProblem(n: TenderNotice, spec: OfferSpec | null): ReasonCode | null {
+  try {
+    if (spec === null) return n.specHash === null ? null : 'message.invalid'
+    if (n.specHash === null || offerSpecProblem(spec) !== null) return 'message.invalid'
+    return offerSpecHash(spec) === n.specHash ? null : 'message.invalid'
+  } catch {
+    return 'message.invalid'
+  }
+}
+
+/**
  * Why a notice, of either kind, isn't well formed with what travels beside it, or null when it is.
- * It runs `tenderNoticeProblem`, or `auctionNoticeProblem` and `auctionBaseProblem`.
+ * It runs `tenderNoticeProblem` and `tenderSpecProblem`, or `auctionNoticeProblem` and
+ * `auctionBaseProblem`.
  */
 export function postedNoticeProblem(posted: PostedNotice): ReasonCode | null {
-  if (posted.kind === 'tender') return tenderNoticeProblem(posted.notice)
+  if (posted.kind === 'tender') {
+    return tenderNoticeProblem(posted.notice) ?? tenderSpecProblem(posted.notice, posted.spec)
+  }
   return auctionNoticeProblem(posted.notice) ?? auctionBaseProblem(posted.notice, posted.base)
 }
 
@@ -380,6 +420,7 @@ export const tenderNoticeJson = z.strictObject({
   deliverBy: u64,
   suppliers: z.array(z.string()).max(AUCTION_INVITES_MAX).readonly(),
   ceiling: u256.nullable(),
+  specHash: bytes32.nullable(),
   ...times,
 })
 
@@ -397,7 +438,8 @@ export const auctionNoticeJson = z.strictObject({
 /**
  * Reads a signed tender from JSON, checking its envelope against the chain and, when given, the
  * buyer's lock, and the tender against `tenderNoticeProblem`. The signature is the caller's to
- * check, against the agent key the tender names.
+ * check, against the agent key the tender names. A tender's spec travels beside it, and
+ * `parsePostedTender` reads the two together.
  */
 export function parseTenderNotice(
   json: unknown,
@@ -407,6 +449,35 @@ export function parseTenderNotice(
   if (!signed.ok) return signed
   const problem = tenderNoticeProblem(signed.value.message as TenderNotice)
   return problem ? { ok: false, reason: problem } : (signed as Parsed<Signed<TenderNotice>>)
+}
+
+/** A signed tender with the readable spec it asks for, or null for one that asks for none. */
+export interface PostedTender {
+  notice: Signed<TenderNotice>
+  spec: OfferSpec | null
+}
+
+/**
+ * Reads a signed tender with the spec that travels beside it, as `{ notice, spec }` and nothing
+ * else. The notice is read as `parseTenderNotice` reads it, and the spec has to be the one the
+ * notice signs, by `tenderSpecProblem`, so a spec that doesn't match the hash is refused as
+ * `message.invalid`. The signature is the caller's to check.
+ */
+export function parsePostedTender(
+  json: unknown,
+  expected: { chainId: number; lock?: Address },
+): Parsed<PostedTender> {
+  const shape = z
+    .strictObject({ notice: z.unknown(), spec: offerSpecJson.nullable() })
+    .safeParse(json)
+  if (!shape.success) return { ok: false, reason: 'message.invalid' }
+  const notice = parseTenderNotice(shape.data.notice, expected)
+  if (!notice.ok) return notice
+  const spec = shape.data.spec
+  const problem = tenderSpecProblem(notice.value.message, spec)
+  return problem
+    ? { ok: false, reason: problem }
+    : { ok: true, value: { notice: notice.value, spec } }
 }
 
 /**

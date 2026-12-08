@@ -24,7 +24,7 @@ const AGENT: Address = '0x0000000000000000000000000000000000000a91'
 const keyOf = (n: number) => `0x${n.toString(16).padStart(40, '0')}` as Address
 
 const notice: TenderNotice = { ...demoTender(AGENT), suppliers: ['biz_a', 'biz_b', 'biz_c'] }
-const tender: PostedNotice = { kind: 'tender', notice }
+const tender: PostedNotice = { kind: 'tender', notice, spec: null }
 const { postedAt, closesAt, horizon } = notice
 
 const envelope = <T>(type: Signed<T>['type'], message: T): Signed<T> => ({

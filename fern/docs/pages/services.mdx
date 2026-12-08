@@ -24,6 +24,20 @@ Your offer is a `ServiceOfferVersion`: what you sell, the price of one unit, the
 
 Every time counts from the moment the terms are built. `serviceOfferProblem` says what's wrong with a version in words you can show the person setting it, and `offerVersionId` won't give an id to a version it refuses. At least one charge has to be above zero, since a reserve with nothing to charge backs nothing. `parseServiceOfferVersion` reads a version from JSON and refuses any field it doesn't know, so two parties that read the same JSON get the same id.
 
+## A spec
+
+A version can carry an optional `spec`, a flat map of keys to values that says exactly what you sell, such as `{ "gpu": "H100-80GB", "region": "us-east", "tier": "dedicated", "sla": "99.9%" }`. It's available in the next release of `@avow-finance/spec` and the SDK. Use it whenever a buyer will pick between offers by their details, since a buyer's tender can ask for a spec and takes a bid only when the offer's spec matches it exactly.
+
+| Bound | What it allows |
+| --- | --- |
+| Entries | 1 to 32. Leave `spec` out rather than send an empty one |
+| Keys | 1 to 64 characters of lower-case letters, digits, dots, dashes and underscores, starting with a letter |
+| Values | Strings of 1 to 128 characters, on one line, with no double quotes and no space at either end |
+
+Matching is exact and nothing compares values, so `"99.9%"` and `"99.90%"` are different specs. Write each value the way your buyers will ask for it. `offerSpecProblem` says what's wrong with a spec in words for the person setting it, and `serviceOfferVersionJson` reads a spec only in this bounded form.
+
+A spec encodes one way. `canonicalOfferSpec` sorts the keys and writes the map as canonical JSON, and `offerSpecHash` hashes that under the label `avow:offer-spec/1`, so a buyer, a supplier and Avow derive the same bytes from the same spec in whatever order its keys were written. A version that carries a spec hashes under `avow:offer:service/3`, whether or not it opens terms to bargaining, and a version without one keeps the id it always had. Terms name the version by its id, so a booking of a version with a spec needs nothing new in its terms.
+
 ## The terms a booking signs
 
 `serviceOfferTerms(version, quantity, now, settlement)` builds the terms for booking a number of units at a moment. The buyer's agent and your side call it with the same version and get the same terms.

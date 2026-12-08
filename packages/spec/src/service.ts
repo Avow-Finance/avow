@@ -3,6 +3,7 @@ import { z } from 'zod'
 import { canonicalJson } from './canonical.js'
 import { BPS, isCount, isShare, LOWER_BYTES32 } from './fields.js'
 import { u64, u256 } from './json-fields.js'
+import { type OfferSpec, offerSpecFields, offerSpecJson, offerSpecProblem } from './offer-spec.js'
 import type { ReasonCode } from './reasons.js'
 import { isFilled, isSoundText } from './text.js'
 import {
@@ -312,6 +313,12 @@ export interface ServiceOfferVersion {
    * and the id it always had, and is booked only on its own terms.
    */
   negotiation?: OfferNegotiation | undefined
+  /**
+   * What exactly the version sells, as keys and values a buyer's tender can ask for, such as the
+   * GPU and the region. A version without it keeps the format and the id it always had.
+   * `offerSpecProblem` holds its rules.
+   */
+  spec?: OfferSpec | undefined
 }
 
 /**
@@ -395,6 +402,10 @@ export function serviceOfferProblem(v: ServiceOfferVersion): string | null {
   if (typeof r.payment.dueAfterDelivery !== 'bigint' || r.payment.dueAfterDelivery < 0n) {
     return 'Payment is due at or after delivery.'
   }
+  if (v.spec !== undefined) {
+    const problem = offerSpecProblem(v.spec)
+    if (problem) return problem
+  }
   return v.negotiation === undefined ? null : offerNegotiationProblem(v.negotiation, r)
 }
 
@@ -422,6 +433,7 @@ export const serviceOfferVersionJson = z.strictObject({
       leadTime: z.strictObject({ min: u64, max: u64 }).nullable(),
     })
     .optional(),
+  spec: offerSpecJson.optional(),
 })
 
 /**
@@ -453,17 +465,31 @@ const OFFER_VERSION_LABEL = 'avow:offer:service/1'
 const NEGOTIABLE_OFFER_VERSION_LABEL = 'avow:offer:service/2'
 
 /**
+ * The label of a version that carries a spec, whether or not it opens terms to bargaining, since
+ * its canonical JSON tells those apart. A version with no spec keeps `avow:offer:service/1` or
+ * `avow:offer:service/2` and hashes byte for byte as it always did.
+ */
+const SPEC_OFFER_VERSION_LABEL = 'avow:offer:service/3'
+
+/** The label a version's id is hashed under, by which optional fields it carries. */
+const offerVersionLabel = (v: ServiceOfferVersion): string =>
+  v.spec !== undefined
+    ? SPEC_OFFER_VERSION_LABEL
+    : v.negotiation !== undefined
+      ? NEGOTIABLE_OFFER_VERSION_LABEL
+      : OFFER_VERSION_LABEL
+
+/**
  * An offer version's id: keccak256 of the ABI encoding of its label and the version's canonical
- * JSON as a string. The label is `avow:offer:service/1`, or `avow:offer:service/2` for a version
- * that opens terms to bargaining. It hashes exactly the fields a version has, so the same version
- * always has the same id, and it throws for a version `serviceOfferProblem` refuses rather than
- * give one an id.
+ * JSON as a string. The label is `avow:offer:service/1`, `avow:offer:service/2` for a version
+ * that opens terms to bargaining, or `avow:offer:service/3` for a version that carries a spec. It
+ * hashes exactly the fields a version has, so the same version always has the same id, and it
+ * throws for a version `serviceOfferProblem` refuses rather than give one an id.
  */
 export function offerVersionId(version: ServiceOfferVersion): Hex {
   const problem = serviceOfferProblem(version)
   if (problem) throw new RangeError(problem)
-  const label =
-    version.negotiation === undefined ? OFFER_VERSION_LABEL : NEGOTIABLE_OFFER_VERSION_LABEL
+  const label = offerVersionLabel(version)
   return keccak256(
     encodeAbiParameters(
       [{ type: 'string' }, { type: 'string' }],
@@ -477,7 +503,7 @@ export function offerVersionId(version: ServiceOfferVersion): Hex {
  * these and nothing else, so anything else a value carries is no part of the version.
  */
 export function offerVersionFields(version: ServiceOfferVersion): ServiceOfferVersion {
-  const { supplier, item, currency, unitPrice, rules: r, negotiation: n } = version
+  const { supplier, item, currency, unitPrice, rules: r, negotiation: n, spec } = version
   const fields: ServiceOfferVersion = {
     supplier,
     item: { name: item.name, summary: item.summary },
@@ -501,12 +527,15 @@ export function offerVersionFields(version: ServiceOfferVersion): ServiceOfferVe
       leadTime: n.leadTime === null ? null : { min: n.leadTime.min, max: n.leadTime.max },
     }
   }
+  // Nor has a version with no spec, so neither does its canonical form.
+  if (spec !== undefined) fields.spec = offerSpecFields(spec)
   return fields
 }
 
 /**
  * The version a negotiated booking is made on: the base with the agreed unit price and lead time
- * in place, and nothing open to bargaining, since what was agreed is fixed. Its terms are built
+ * in place, and nothing open to bargaining, since what was agreed is fixed. The base's spec stays,
+ * since the agreed version sells the same thing. Its terms are built
  * by `serviceOfferTerms` like any version's, and name this version's id. Only the thread that
  * reached it says which base it came from.
  */

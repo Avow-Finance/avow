@@ -181,6 +181,21 @@ describe("Avow's answers", () => {
     expect(parseOfferListing(wire(listing))).toEqual({ ok: true, value: listing })
   })
 
+  it('read a listing of a version that carries a spec, under its service/3 id', () => {
+    const specified: ServiceOfferVersion = {
+      ...transcript,
+      spec: { language: 'en', format: 'txt' },
+    }
+    const listing = listingOf(specified)
+    expect(listing.id).not.toBe(offerVersionId(transcript))
+    expect(parseOfferListing(wire(listing))).toEqual({ ok: true, value: listing })
+    expect(parseOfferListingRequest(wire({ version: specified }))).toEqual({
+      ok: true,
+      value: { version: specified },
+    })
+    expect(parseOfferListing(wire({ ...listing, id: offerVersionId(transcript) })).ok).toBe(false)
+  })
+
   it("refuse a listing whose id isn't its version's, or that replaced itself", () => {
     const wrong = { ...listingOf(transcript), id: offerVersionId(named('Captions')) }
     expect(parseOfferListing(wire(wrong)).ok).toBe(false)

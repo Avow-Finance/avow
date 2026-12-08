@@ -11,6 +11,7 @@ import {
 import { type AvowDomain, domain, type Signed } from './eip712.js'
 import { BUSINESS_ID, holdsOnly, isObject, isUint, LOWER_ADDRESS, LOWER_BYTES32 } from './fields.js'
 import { address, bytes32, u64, u256 } from './json-fields.js'
+import { offerSpecHash } from './offer-spec.js'
 import type { ReasonCode } from './reasons.js'
 import {
   offerVersionId,
@@ -163,8 +164,10 @@ export function sealedBidProblem(b: SealedBid): ReasonCode | null {
  * Why a tender's bid doesn't fit it, or null when it does. The bidder is invited, and the version
  * travels whole under the id the bid names. It's the bidder's own, fixed-price, for the tender's
  * exact item and currency, at the bid's unit price, and takes the tender's quantity in one order.
- * Ordered at the horizon it delivers by the tender's latest delivery. Its total is within the
- * ceiling, when the tender has one.
+ * Ordered at the horizon it delivers by the tender's latest delivery. When the tender asks for a
+ * spec, the version carries one whose hash is the tender's, so it holds exactly the same keys with
+ * exactly the same values, and a tender that asks for none takes a version with or without one.
+ * Its total is within the ceiling, when the tender has one.
  */
 function tenderFitProblem(
   n: TenderNotice,
@@ -185,6 +188,12 @@ function tenderFitProblem(
   if (offer.item.name !== n.item || offer.currency !== n.currency) return 'auction.bid_mismatch'
   if (offer.unitPrice !== bid.unitPrice) return 'auction.bid_mismatch'
   if (n.horizon + offer.rules.leadTime > n.deliverBy) return 'auction.bid_mismatch'
+  if (
+    n.specHash !== null &&
+    (offer.spec === undefined || offerSpecHash(offer.spec) !== n.specHash)
+  ) {
+    return 'auction.bid_mismatch'
+  }
   return n.ceiling !== null && total > n.ceiling ? 'auction.above_ceiling' : null
 }
 
