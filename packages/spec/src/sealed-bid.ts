@@ -97,6 +97,42 @@ export function bidDigest(b: SealedBid, d: AvowDomain): Hex {
   return hashTypedData(sealedBidTypedData(b, d))
 }
 
+/** Who buys and who supplies if a bid wins, each with the key that acts for it. */
+export interface BidParties {
+  /** The buyer's business: the tender's poster, or the auction's bidder. */
+  buyer: string
+  /** The buyer's agent key, which orders the winning version. */
+  buyerKey: Address
+  /** The supplier's business: the tender's bidder, or the auction's poster. */
+  supplier: string
+  /** The supplier's signing key, which accepts the order. */
+  signingKey: Address
+}
+
+/**
+ * Who buys and who supplies if a bid on this notice wins. A tender's poster buys from its bidder,
+ * and an auction's bidder buys from its poster. The award and both sides' mandate checks read the
+ * parties here, so none of them works out which side is which on its own.
+ */
+export function bidParties(
+  posted: PostedNotice,
+  bid: Pick<SealedBid, 'bidder' | 'signer'>,
+): BidParties {
+  return posted.kind === 'tender'
+    ? {
+        buyer: posted.notice.buyer,
+        buyerKey: posted.notice.agentKey,
+        supplier: bid.bidder,
+        signingKey: bid.signer,
+      }
+    : {
+        buyer: bid.bidder,
+        buyerKey: bid.signer,
+        supplier: posted.notice.seller,
+        signingKey: posted.notice.signingKey,
+      }
+}
+
 const BID_KEYS = SEALED_BID_TYPES.SealedBid.map((f) => f.name)
 
 const isLowerBytes32 = (v: unknown) =>

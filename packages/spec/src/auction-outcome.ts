@@ -11,7 +11,7 @@ import {
   type ReceivedBid,
   ranksAbove,
 } from './auction-award.js'
-import { noticeDigest, type PostedNotice } from './auction-notice.js'
+import { biddingProblem, noticeDigest, type PostedNotice } from './auction-notice.js'
 import type { AvowDomain, Signed } from './eip712.js'
 import { bytes32, objectJson, u64 } from './json-fields.js'
 import type { ReasonCode } from './reasons.js'
@@ -87,12 +87,13 @@ export function bidderOutcome(posted: PostedNotice, view: BidderView, own: Hex):
  * Why a bidder can't take a view as the outcome its bid met, or null when it can. `own` is the
  * bidder's own bid as it sent it, with the time its receipt states.
  *
- * The receipts list at most `AUCTION_BIDS_MAX` bids, none twice, and the bidder's own at its
- * receipt's time, or the view is `auction.bid_omitted`. The award is well formed and for the
- * notice. The winning bid fits the notice, is listed at the time the view gives it, is the one the
- * award names, and gives every term the award states. Every bid the award passed over is listed.
- * The bidder's own bid won, ranks below the winner, or is one the award passed over. Anything else
- * is `auction.award_mismatch`. It checks no signature: the caller checks Avow's on the award and the
+ * The receipts list at most `AUCTION_BIDS_MAX` bids, none twice, in the order they were received
+ * and each while the notice took bids, and the bidder's own at its receipt's time, or the view is
+ * `auction.bid_omitted`. The award is well formed and for the notice. The winning bid fits the
+ * notice, is listed at the time the view gives it, is the one the award names, and gives every term
+ * the award states. Every bid the award passed over is listed. The bidder's own bid won, ranks below
+ * the winner, or ranks above it and is one the award passed over. Anything else is
+ * `auction.award_mismatch`. It checks no signature: the caller checks Avow's on the award and the
  * winner's on its bid. It never throws.
  */
 export function bidderViewProblem(
@@ -107,6 +108,12 @@ export function bidderViewProblem(
     if (receipts.length > AUCTION_BIDS_MAX) return 'auction.award_mismatch'
     const listed = new Map(receipts.map((r) => [r.bidHash, r.receivedAt]))
     if (listed.size !== receipts.length) return 'auction.award_mismatch'
+    const inOrder = receipts.every(
+      (r, i) =>
+        biddingProblem(posted.notice, r.receivedAt) === null &&
+        (i === 0 || (receipts[i - 1] as BidReceiptLine).receivedAt <= r.receivedAt),
+    )
+    if (!inOrder) return 'auction.award_mismatch'
     const ownHash = bidDigest(own.bid.message, domain)
     if (listed.get(ownHash) !== own.receivedAt) return 'auction.bid_omitted'
 
@@ -121,8 +128,10 @@ export function bidderViewProblem(
     if (!keys.every((key) => award[key] === won[key])) return 'auction.award_mismatch'
     if (!award.passedOver.every((d) => listed.has(d))) return 'auction.award_mismatch'
 
-    if (ownHash === won.bidHash || award.passedOver.includes(ownHash)) return null
-    return ranksAbove(posted, domain, winning, own) ? null : 'auction.award_mismatch'
+    if (ownHash === won.bidHash) return null
+    // A bid passed over ranked above the winner, and any other ranks below it.
+    const passed = award.passedOver.includes(ownHash)
+    return ranksAbove(posted, domain, own, winning) === passed ? null : 'auction.award_mismatch'
   } catch {
     return 'auction.award_mismatch'
   }

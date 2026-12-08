@@ -87,11 +87,11 @@ export const REASON_CODES = {
   'auction.not_open': "The notice doesn't take bids before the moment it was posted",
   'auction.closed': 'Bidding on the notice has closed',
   'auction.bid_mismatch':
-    "The bid doesn't fit its notice: another notice, another hold, or an offer that isn't the bidder's own fixed-price version of the item, quantity and delivery the notice asks for",
+    "The bid doesn't fit its notice, since it names another notice or another hold, or an offer that isn't the bidder's own fixed-price version of the item, quantity and delivery the notice asks for",
   'auction.above_ceiling': "The bid's total is above the ceiling the tender shows its bidders",
   'auction.below_floor': "The bid's unit price is below the floor the auction shows its bidders",
   'auction.bid_duplicate':
-    'The business already bid on this notice, and a bid holds until the notice closes',
+    'The business already bid on this notice, and a notice takes one bid from each business',
   'auction.full': 'The notice has taken as many bids as one notice takes',
   'auction.bids_max': 'The agent already holds as many open bids as an agent may',
   'auction.outbid': 'Another bid won the award',

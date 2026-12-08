@@ -5,6 +5,7 @@ import {
   biddingProblem,
   clearingVersion,
   noticeDigest,
+  noticeUnits,
   type PostedNotice,
 } from './auction-notice.js'
 import { type AvowDomain, domain, type Signed } from './eip712.js'
@@ -19,7 +20,7 @@ import {
 } from './fields.js'
 import { address, bytes32, u64, u256 } from './json-fields.js'
 import type { ReasonCode } from './reasons.js'
-import { bidDigest, bidProblem, type SealedBid } from './sealed-bid.js'
+import { bidDigest, bidParties, bidProblem, type SealedBid } from './sealed-bid.js'
 import { offerVersionId, SERVICE_QUANTITY_MAX, type ServiceOfferVersion } from './service.js'
 import { MESSAGE_VERSIONS } from './version.js'
 import { type Parsed, parseSigned } from './wire.js'
@@ -116,13 +117,9 @@ export interface ReceivedBid {
   receivedAt: bigint
 }
 
-/** The units a notice sells in its one order. */
-const unitsOf = (posted: PostedNotice): number =>
-  posted.kind === 'tender' ? posted.notice.quantity : posted.notice.units
-
 /** A bid's whole price: its unit price times the notice's units. */
 export const bidTotal = (posted: PostedNotice, bid: Pick<SealedBid, 'unitPrice'>): bigint =>
-  bid.unitPrice * BigInt(unitsOf(posted))
+  bid.unitPrice * BigInt(noticeUnits(posted))
 
 /**
  * Whether bid `a` ranks above bid `b` on a notice: the lower total on a tender and the higher on an
@@ -204,15 +201,14 @@ export type AwardedBid = Pick<
  */
 export function awardedBid(posted: PostedNotice, domain: AvowDomain, won: ReceivedBid): AwardedBid {
   const { message } = won.bid
-  const parties =
-    posted.kind === 'tender'
-      ? { buyer: posted.notice.buyer, buyerKey: posted.notice.agentKey, supplier: message.bidder }
-      : { buyer: message.bidder, buyerKey: message.signer, supplier: posted.notice.seller }
+  const { buyer, buyerKey, supplier } = bidParties(posted, message)
   return {
     bidHash: bidDigest(message, domain),
-    ...parties,
+    buyer,
+    buyerKey,
+    supplier,
     clearingOffer: offerVersionId(awardedVersion(posted, won)),
-    quantity: unitsOf(posted),
+    quantity: noticeUnits(posted),
     unitPrice: message.unitPrice,
   }
 }
