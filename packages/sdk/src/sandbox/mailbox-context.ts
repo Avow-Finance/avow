@@ -19,7 +19,7 @@ import {
 } from '../http.js'
 import { type AcceptableQuote, acceptJob } from '../job/accept.js'
 import { moderatoClient, moderatoUsdToken } from '../moderato.js'
-import type { FileReportDeps } from '../report.js'
+import type { ReportChain } from '../report.js'
 import { sendOwn, sendSponsored } from '../send.js'
 import { platformStore } from './agent.js'
 import { pause } from './connect.js'
@@ -89,7 +89,7 @@ export interface MailboxContext {
    * the verifier's settings, the trusted reader, the chain's times, and a send the signing key pays
    * the fee for. It throws when the agent was connected without `--sell`.
    */
-  reporting(): Omit<FileReportDeps, 'ledger' | 'disclose' | 'log'>
+  reporting(): ReportChain
 }
 
 export async function mailboxContext(o: MailboxOptions = {}): Promise<MailboxContext> {
@@ -235,7 +235,7 @@ export async function mailboxContext(o: MailboxOptions = {}): Promise<MailboxCon
     return accepted.sent?.landed.transactionHash ?? null
   }
 
-  function reporting(): Omit<FileReportDeps, 'ledger' | 'disclose' | 'log'> {
+  function reporting(): ReportChain {
     const { signing, supplier } = needSupplier()
     const sender = Account.fromSecp256k1(supplier.signingKey)
     return {

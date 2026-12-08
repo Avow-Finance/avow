@@ -3,13 +3,15 @@ import type { Address, Hex } from 'viem'
 import {
   evidenceNote,
   type FiledReport,
-  type FileReportDeps,
   fileReport,
+  type ReportChain,
   type ReportLedger,
   ReportRefusal,
   readFiledReport,
 } from '../report.js'
 import { readJson, type SandboxStore, whileReporting, write } from './store.js'
+
+const sameHex = (a: string, b: string) => a.toLowerCase() === b.toLowerCase()
 
 /**
  * A selling agent's report of a charge on a service it sold, from its own folder. The report is
@@ -55,7 +57,8 @@ export function folderLedger(store: SandboxStore): ReportLedger {
     report: async (commitmentId) =>
       (await all()).find((r) => r.commitmentId === commitmentId.toLowerCase()) ?? null,
     putReport: async (report) => {
-      const others = (await all()).filter((r) => r.commitmentId !== report.commitmentId)
+      const id = report.commitmentId.toLowerCase()
+      const others = (await all()).filter((r) => r.commitmentId !== id)
       await write(store, 'reports', { reports: toWire([...others, report]) as object })
     },
   }
@@ -68,7 +71,7 @@ export interface ServiceReportDeps {
   /** Reads an order from Avow's mailbox. */
   read: (orderId: string) => Promise<ServiceOrder>
   /** The chain side of a report, with the agent's signing key. */
-  reporting: () => Omit<FileReportDeps, 'ledger' | 'disclose' | 'log'>
+  reporting: () => ReportChain
 }
 
 /**
@@ -106,16 +109,29 @@ export async function reportOnOrder(
       `The order ${order.orderId} was sold by another business, so this agent can't report on it (order.supplier_mismatch)`,
     )
   }
-  if (agreement.commitmentId.toLowerCase() !== order.commitmentId.toLowerCase()) {
+  if (!sameHex(agreement.commitmentId, order.commitmentId)) {
     throw new ReportRefusal(
       'order.commitment_mismatch',
       `The order ${order.orderId} names another commitment than its agreement (order.commitment_mismatch)`,
     )
   }
+  // The chain the report is signed for and read on, which the note names whatever the order says.
   const commitment = {
     commitmentId: order.commitmentId,
     lock: order.buyer.lock,
-    chainId: order.buyer.chainId,
+    chainId: chainSide.config.chainId,
+  }
+  // The mailbox pairs the order with its commitment, so the lock has to hold that commitment under
+  // the terms this order agreed, or the charge would fall on another sale. A lock the factory didn't
+  // make, or one holding no such commitment, is left to the verifier to refuse.
+  if ((await chainSide.chain.lock(commitment.lock))?.fromFactory) {
+    const held = await chainSide.chain.backing(commitment.lock, commitment.commitmentId, 'buyer')
+    if (held && held.state !== 'none' && !sameHex(held.termsHash, agreement.termsHash)) {
+      throw new ReportRefusal(
+        'reference.commitment_mismatch',
+        `The lock holds ${order.commitmentId} under other terms than the order ${order.orderId} agreed (reference.commitment_mismatch)`,
+      )
+    }
   }
   return whileReporting(deps.store, async () => {
     const { report, transaction } = await fileReport(

@@ -1,14 +1,12 @@
 import {
-  type Call,
   evidenceNote,
   fileReport,
-  type OnSent,
+  type ReportChain,
   type ReportOutcome,
   reportOutcome,
 } from '@avow-finance/sdk'
-import { type ChargeKind, type HashSigner, readCommitmentId } from '@avow-finance/spec'
+import { type ChargeKind, readCommitmentId } from '@avow-finance/spec'
 import {
-  type ChainReader,
   formatDuration,
   formatLockAmount,
   type LockedBacking,
@@ -21,18 +19,8 @@ import type { Booking, SupplierStore } from './store.js'
 
 export { evidenceNote, type ReportOutcome, reportOutcome }
 
-export interface ReportChargeDeps {
+export interface ReportChargeDeps extends ReportChain {
   store: SupplierStore
-  /** The verifier's settings for a report, with the supplier's signing key. */
-  config: ReportConfig
-  chain: ChainReader
-  signingKey: HashSigner
-  /** Sends a call the signing key pays the fee for, and resolves with its receipt once it lands. */
-  send: (call: Call, onSent: OnSent) => Promise<{ status: 'success' | 'reverted' }>
-  /** The latest block's time, which the lock judges a report's timing by. */
-  chainTime: () => Promise<bigint>
-  /** The latest finalized block's time. */
-  finalizedTime: () => Promise<bigint>
   /** Waits between reads of the lock while Avow decides. */
   wait: () => Promise<void>
   log: (line: string) => void
@@ -93,15 +81,9 @@ export async function reportCharge(
 
   const { report } = await fileReport(
     {
+      ...deps,
       ledger: store,
-      config: deps.config,
-      chain,
-      signingKey: deps.signingKey,
-      send: deps.send,
-      chainTime: deps.chainTime,
-      finalizedTime: deps.finalizedTime,
       disclose: (disclosure) => showDisclosure(disclosure, log),
-      log,
     },
     {
       lock: booking.lock,

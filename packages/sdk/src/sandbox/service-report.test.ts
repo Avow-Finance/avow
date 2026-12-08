@@ -93,6 +93,7 @@ vi.mock('./mailbox-context.js', async (original) => {
 })
 
 const { sandboxServices } = await import('./services.js')
+const { folderLedger } = await import('./service-report.js')
 
 const SELLER = 'sandbox-seller'
 const BUYER = 'sandbox-buyer'
@@ -206,6 +207,8 @@ async function seller(change?: (o: Record<string, unknown>) => void) {
     categories: [SERVICE_CATEGORY],
   })
   const order = await orderOf(store, change)
+  // The lock holds the commitment under the terms the order agreed.
+  setLock({ termsHash: (order.quote as { agreement: { termsHash: Hex } }).agreement.termsHash })
   const fetch = (async (input: string | URL | Request) => {
     const path = new URL(String(input)).pathname
     if (path === '/config.json') return json(wire(deployment))
@@ -299,6 +302,23 @@ describe("a selling agent's report of a charge", () => {
     expect(sent).toHaveLength(2)
   })
 
+  it('keeps one report to a commitment whatever case its id is written in', async () => {
+    const { store } = await seller()
+    const ledger = folderLedger(store)
+    const filed = {
+      commitmentId: COMMITMENT.toUpperCase().replace('0X', '0x') as Hex,
+      reportNumber: 1,
+      kind: 'lateCancellation' as const,
+      amount: LATE_MOST,
+      note: 'a note',
+      evidenceHash: keccak256(stringToHex('a note')),
+    }
+    await ledger.putReport(filed)
+    await ledger.putReport({ ...filed, sent: { hash: HASH, validBefore: NOW } })
+    expect((await kept(store)).reports).toHaveLength(1)
+    expect((await ledger.report(COMMITMENT))?.sent?.hash).toBe(HASH)
+  })
+
   it('needs the signing key a seller connects with', async () => {
     const { store } = await folderWithAgent(BUYER, {
       suppliers: [SELLER],
@@ -349,6 +369,28 @@ describe('a report refused before anything is signed', () => {
     await refused(
       services.report({ orderId: ORDER, kind: 'lateCancellation' }),
       'order.supplier_mismatch',
+      store,
+    )
+  })
+
+  it('for an order whose agreement names another commitment', async () => {
+    const { services, store } = await seller((o) => {
+      ;(o.quote as { agreement: Record<string, unknown> }).agreement.commitmentId =
+        `0x${'ef'.repeat(32)}`
+    })
+    await refused(
+      services.report({ orderId: ORDER, kind: 'lateCancellation' }),
+      'order.commitment_mismatch',
+      store,
+    )
+  })
+
+  it('for a commitment the lock holds under other terms than the order agreed', async () => {
+    const { services, store } = await seller()
+    setLock({ termsHash: `0x${'33'.repeat(32)}` })
+    await refused(
+      services.report({ orderId: ORDER, kind: 'lateCancellation' }),
+      'reference.commitment_mismatch',
       store,
     )
   })

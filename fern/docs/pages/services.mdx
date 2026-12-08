@@ -246,6 +246,7 @@ const filed = await services.report({ orderId, kind: 'lateCancellation' })
 | `order.out_of_step` | The order isn't accepted yet |
 | `order.supplier_mismatch` | Another business sold it |
 | `order.commitment_mismatch` | Its agreement names another commitment |
+| `reference.commitment_mismatch` | The buyer's lock holds the commitment under other terms than the order agreed |
 | `chain.supplier_mismatch` | The buyer's lock holds the commitment for another signing key |
 | `report.kind_not_allowed` | The agreed terms carry no charge of this kind |
 | `report.amount_invalid` | The amount is zero or more than the terms allow for this kind |
@@ -253,9 +254,11 @@ const filed = await services.report({ orderId, kind: 'lateCancellation' })
 | `commitment.ended` | The charge deadline, a day after the delivery deadline, has passed |
 | `report.open` or `report.limit_reached` | A report is still open, or the commitment already has two |
 
+The verifier's other refusals from its read of the lock, such as `chain.lock_unknown` for a lock Avow's factory didn't make, come the same way.
+
 The lock checks the same rules and the signature again when the report lands. `report` answers once the lock holds it, and doesn't wait for Avow. Avow confirms a late cancellation when it recorded the buyer cancelling after free cancellation ended, and refers anything else to a ruling. The buyer's business can contest a confirmed charge before its contest window closes, which pauses it for a ruling too. A referral or a contest is a dispute about what happened, and says nothing about either business's conduct. Read where it stands with `commitment_events` or the SDK's commitment events.
 
-`.avow/reports.json` keeps every report before its transaction goes out, so a report is never sent twice. Calling `report` again on the same order answers with the report that landed. While one it sent may still land, it says so and sends nothing, and once that one can no longer land it sends a new one.
+`.avow/reports.json` keeps every report before its transaction goes out, so a report is never sent twice. Calling `report` again on the same order answers with the report that landed, whatever kind or amount the second call names, so read the kind and amount from the answer. While one it sent may still land, it says so and sends nothing, and once that one can no longer land it sends a new one.
 
 ## Order from a test seller
 

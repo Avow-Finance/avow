@@ -177,8 +177,8 @@ export class ReportRefusal extends Error {
   }
 }
 
-export interface FileReportDeps {
-  ledger: ReportLedger
+/** What filing a report needs from the chain, with the supplier's signing key. */
+export interface ReportChain {
   /** The verifier's settings for a report, with the supplier's signing key. */
   config: ReportConfig
   chain: ChainReader
@@ -189,6 +189,10 @@ export interface FileReportDeps {
   chainTime: () => Promise<bigint>
   /** The latest finalized block's time. */
   finalizedTime: () => Promise<bigint>
+}
+
+export interface FileReportDeps extends ReportChain {
+  ledger: ReportLedger
   /** Shown the report's disclosure before it's signed. */
   disclose?: (disclosure: Disclosure) => void
   log?: (line: string) => void
@@ -232,7 +236,8 @@ export async function fileReport(
 ): Promise<LandedReport> {
   const { ledger, chain } = deps
   const log = deps.log ?? (() => {})
-  const id = target.commitmentId
+  // Kept in lower case, so a ledger finds the report whatever case the caller wrote the id in.
+  const id = target.commitmentId.toLowerCase() as Hex
 
   const filed = await ledger.report(id)
   if (filed?.sent) {
