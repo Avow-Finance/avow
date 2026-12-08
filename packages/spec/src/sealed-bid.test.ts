@@ -1,10 +1,16 @@
 import type { Address } from 'viem'
 import { describe, expect, it } from 'vitest'
-import { noticeDigest, type PostedNotice, type TenderNotice } from './auction-notice.js'
+import {
+  noticeDigest,
+  noticeUnits,
+  type PostedNotice,
+  type TenderNotice,
+} from './auction-notice.js'
 import { dollars } from './demo.js'
 import { digestOf, isSignedBy } from './eip712.js'
 import {
   bidDigest,
+  bidParties,
   bidProblem,
   parseBidSubmission,
   parseSealedBid,
@@ -191,6 +197,28 @@ describe('a bid on an auction', () => {
 
   it('refuses a malformed bid before anything about its notice', () => {
     expect(onAuction({ ...auctionBid, unitPrice: 0n })).toBe('message.invalid')
+  })
+})
+
+describe('who buys and who supplies if a bid wins', () => {
+  it("reads a tender's poster as the buyer and its bidder as the supplier", () => {
+    expect(bidParties(tender, tenderBid)).toEqual({
+      buyer: 'biz_buyer',
+      buyerKey: notice.agentKey,
+      supplier: 'biz_supplier',
+      signingKey: SUPPLIER_KEY,
+    })
+    expect(noticeUnits(tender)).toBe(notice.quantity)
+  })
+
+  it("reads an auction's bidder as the buyer and its poster as the supplier", () => {
+    expect(bidParties(auction, auctionBid)).toEqual({
+      buyer: 'biz_buyer',
+      buyerKey: BUYER_KEY,
+      supplier: 'biz_supplier',
+      signingKey: SUPPLIER_KEY.toLowerCase(),
+    })
+    expect(noticeUnits(auction)).toBe(4)
   })
 })
 

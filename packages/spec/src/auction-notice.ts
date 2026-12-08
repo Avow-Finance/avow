@@ -214,6 +214,10 @@ export function noticeDigest(posted: PostedNotice, d: AvowDomain): Hex {
 export const noticePoster = (posted: PostedNotice): string =>
   posted.kind === 'tender' ? posted.notice.buyer : posted.notice.seller
 
+/** The units a notice sells in its one order: a tender's quantity, or every unit of an auction. */
+export const noticeUnits = (posted: PostedNotice): number =>
+  posted.kind === 'tender' ? posted.notice.quantity : posted.notice.units
+
 /**
  * The offer version an auction's winner orders: the base at the winning unit price, fixed, with
  * the base's own lead time and every rule the seller set. The seller's agent and the winner each
