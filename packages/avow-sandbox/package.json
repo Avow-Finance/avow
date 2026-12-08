@@ -2,7 +2,20 @@
   "name": "avow-sandbox",
   "version": "0.15.0",
   "mcpName": "io.github.Avow-Finance/avow-sandbox",
-  "description": "Connects an agent to Avow's testnet sandbox, so npx avow-sandbox works without naming a scope",
+  "description": "Connects an AI agent to Avow's testnet sandbox, where it buys and sells test services and makes commitments backed by reserved test dollars",
+  "keywords": [
+    "avow",
+    "ai-agent",
+    "agents",
+    "mcp",
+    "mcp-server",
+    "claude-code",
+    "commitments",
+    "agent-commerce",
+    "tempo",
+    "testnet"
+  ],
+  "homepage": "https://avow.docs.buildwithfern.com/docs/get-started/agent-setup",
   "license": "Apache-2.0",
   "type": "module",
   "engines": {
