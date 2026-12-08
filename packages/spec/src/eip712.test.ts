@@ -1,6 +1,7 @@
 import { type Hex, hashTypedData } from 'viem'
 import { describe, expect, it } from 'vitest'
 import { type ApprovalRequest, approvalDecisionTypedData } from './approval-request.js'
+import { auctionNoticeTypedData, tenderNoticeTypedData } from './auction-notice.js'
 import { testnetDemoTerms } from './demo.js'
 import {
   type Acceptance,
@@ -45,6 +46,7 @@ import {
   termsAgreementVersion,
   timestampTypedData,
 } from './eip712.js'
+import { type SealedBid, sealedBidTypedData } from './sealed-bid.js'
 import { type SellerKeyRevocation, sellerKeyRevocationTypedData } from './seller-key-revocation.js'
 import { sellerMandateTypedData } from './seller-mandate.js'
 import { type SetupApproval, setupApprovalTypedData } from './setup-approval.js'
@@ -60,9 +62,12 @@ import {
   ARBITER,
   CHAIN_ID,
   DOMAIN,
+  demoAuction,
+  demoGpuHours,
   demoMandate,
   demoSellerMandate,
   demoSlice,
+  demoTender,
   id,
   LOCK,
   NOW,
@@ -309,7 +314,22 @@ const setupApproval: SetupApproval = {
 }
 const setupKeys = { agentKey: agent.address, signingKey: admin.address }
 
+const tender = demoTender(agent.address)
+const auction = demoAuction(admin.address, demoGpuHours('biz_supplier', 40_000_000n))
+const bid: SealedBid = {
+  noticeHash: id('notice'),
+  bidder: 'biz_supplier',
+  signer: admin.address.toLowerCase() as SealedBid['signer'],
+  offer: id('offer'),
+  unitPrice: 40_000_000n,
+  salt: id('salt'),
+  expiry: tender.horizon,
+}
+
 const builders = {
+  tender: (d = DOMAIN) => tenderNoticeTypedData(tender, d),
+  auction: (d = DOMAIN) => auctionNoticeTypedData(auction, d),
+  bid: (d = DOMAIN) => sealedBidTypedData(bid, d),
   setupApproval: (d = DOMAIN) => setupApprovalTypedData(setupApproval, d),
   setupSigningKey: (d = DOMAIN) => setupSigningKeyTypedData(setupKeys, d),
   decision: (d = DOMAIN) =>
@@ -377,6 +397,9 @@ describe('signed messages', () => {
     const samples: { [T in MessageType]: { typedData: AvowTypedData; from: object } } = {
       ApprovalDecision: { typedData: builders.decision(), from: builders.decision().message },
       SetupApproval: { typedData: builders.setupApproval(), from: setupApproval },
+      TenderNotice: { typedData: builders.tender(), from: tender },
+      AuctionNotice: { typedData: builders.auction(), from: auction },
+      SealedBid: { typedData: builders.bid(), from: bid },
       SetupSigningKey: { typedData: builders.setupSigningKey(), from: setupKeys },
       Mandate: { typedData: builders.mandate(), from: mandate },
       SellerMandate: { typedData: builders.sellerMandate(), from: sellerMandate },

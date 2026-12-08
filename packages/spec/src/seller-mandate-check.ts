@@ -1,6 +1,6 @@
 import { type Address, isAddress, isAddressEqual, zeroAddress } from 'viem'
 import { isChainedTerms } from './dependencies.js'
-import { BPS, COUNTRY_CODE } from './fields.js'
+import { BPS, COUNTRY_CODE, isObject } from './fields.js'
 import { JOB, JOB_CATEGORY } from './job.js'
 import { type JobOfferVersion, jobOfferTerms } from './job-offer.js'
 import { handsToPerson, type MandateCheck } from './mandate.js'
@@ -151,8 +151,6 @@ const chargeOf = (charges: readonly RemedyCharge[], kind: RemedyCharge['kind']):
 
 /** Whether a charge is at least `bps` of a price, with nothing lost to rounding. */
 const atLeast = (charge: bigint, bps: number, price: bigint) => charge * BPS >= BigInt(bps) * price
-
-const isObject = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null
 
 /** Who is acting under a mandate and when, as either check is told it. */
 interface Standing {

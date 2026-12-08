@@ -9,7 +9,7 @@ import {
   RELEASE_REASONS,
   type ReleaseReason,
 } from './eip712.js'
-import { holdsOnly, isCount, isUint, LOWER_ADDRESS, LOWER_BYTES32 } from './fields.js'
+import { holdsOnly, isCount, isObject, isUint, LOWER_ADDRESS, LOWER_BYTES32 } from './fields.js'
 import { address, bytes32, u64, u256 } from './json-fields.js'
 import {
   chargeKindOf,
@@ -56,7 +56,7 @@ const field = <S extends z.ZodType>(json: S, holds: (v: unknown) => boolean): Fi
   json,
   holds,
 })
-const isObject = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null
+
 /** Whether a value is a whole number from 0 to `max`, with zero written one way. */
 const isIndex = (v: unknown, max: number): v is number =>
   Number.isSafeInteger(v) && (v as number) >= 0 && (v as number) <= max && !Object.is(v, -0)

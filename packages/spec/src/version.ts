@@ -35,6 +35,9 @@ export const MESSAGE_VERSIONS = {
   ApprovalDecision: '1',
   SetupApproval: '1',
   SetupSigningKey: '1',
+  TenderNotice: '1',
+  AuctionNotice: '1',
+  SealedBid: '1',
 } as const
 
 /**
@@ -112,6 +115,9 @@ export const SUPPORTED_MESSAGE_VERSIONS: { readonly [T in VersionedType]: readon
   ApprovalDecision: [MESSAGE_VERSIONS.ApprovalDecision, APPROVAL_DECISION_BOOKING_VERSION],
   SetupApproval: [MESSAGE_VERSIONS.SetupApproval],
   SetupSigningKey: [MESSAGE_VERSIONS.SetupSigningKey],
+  TenderNotice: [MESSAGE_VERSIONS.TenderNotice],
+  AuctionNotice: [MESSAGE_VERSIONS.AuctionNotice],
+  SealedBid: [MESSAGE_VERSIONS.SealedBid],
 }
 
 /**
