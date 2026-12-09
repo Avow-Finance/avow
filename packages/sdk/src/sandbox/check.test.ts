@@ -477,7 +477,7 @@ describe("checking a bid on an offer auction before it's signed", () => {
     })
   })
 
-  it("refuses a bid on an auction whose seller the mandate doesn't name, before it reads anything", async () => {
+  it("refuses a bid on an auction whose seller the mandate doesn't name, by the spec's bid check, and sends nothing", async () => {
     const agent = await buyer({ suppliers: [STRANGER] })
     expect(await agent.checkBid(bidOn(agent, dollars(40)))).toEqual({
       passes: false,
