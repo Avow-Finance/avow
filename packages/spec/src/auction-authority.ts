@@ -10,18 +10,23 @@ import type { ServiceSettlement } from './service-order.js'
 import { type BuyerMoveInput, buyerMoveCheck } from './thread-authority.js'
 
 /**
- * Each side's authority over a bid and over an award. An auction adds no limit to either side's
- * mandate, so it reads the checks a fixed-price order already passes: `buyerMoveCheck` for the
+ * Each side's authority over a bid and over an award. An auction adds no field to either side's
+ * mandate, so these read the checks a fixed-price order already passes: `buyerMoveCheck` for the
  * buyer, on the terms the awarded version builds, and `checkSellerMandate` for the seller, on the
  * same sale.
  *
  * At a bid only the bidder's own mandate is read: a tender's bidder is its supplier, and an
  * auction's bidder its buyer. It reads the bidder's live headroom, the reserves it holds open, what
  * it committed in the mandate's period and the seller's ledger as they stand, so an agent already
- * at a limit can't place a bid that would certainly be passed over at the award. That check is the
- * bidder's courtesy to itself, since a bid locks nothing. At the award both sides are read again, with the reserves and the sales each holds then,
- * and a bid either side refuses or hands to a person is passed over, as `passesOver` says. The
- * reserve is checked once more by Avow's approval, the lock and the keychain, as for any order.
+ * at a limit can't place a bid that would certainly be passed over at the award. Avow's API runs
+ * this check on every bid on an offer auction and refuses one it denies, or hands to a person,
+ * with the mandate's own reason. It also asks, beyond this check, that the buyer's mandate name
+ * the auction's seller among its suppliers. A mandate that lists no suppliers lets its agent order
+ * from any seller in its categories, but it can't bid on an offer auction, and Avow refuses that
+ * bid as `mandate.supplier_not_allowed`. At the award both sides are read again, with the
+ * reserves and the sales each holds then, and a bid either side refuses or hands to a person is
+ * passed over, as `passesOver` says. The reserve is checked once more by Avow's approval, the lock
+ * and the keychain, as for any order.
  *
  * A bid counts against no limit before it wins. A check reads the reserves, period counts and the
  * seller's ledger as they stand, and no open bid is in them, since counting bids that lose would
