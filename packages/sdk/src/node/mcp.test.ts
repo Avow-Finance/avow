@@ -90,8 +90,8 @@ describe('avow-sandbox-mcp', () => {
     expect(tools.find((t) => t.name === 'confirm_booking')?.inputSchema.required).toEqual([])
     // Every tool has a title and says how it acts. Booking, ordering and selling change
     // something beyond the agent's own request, publishing changes its own folder, and nothing
-    // destroys. A supplier's offers stay in its folder, so the two tools for them reach nowhere,
-    // and so does `auctions`, which lists what the folder posted and bid on from the folder alone.
+    // destroys. A supplier's offers stay in its folder, so the two tools for them reach nowhere.
+    // `auctions` lists what the folder keeps but reads the sandbox's test sellers to mark them.
     // Withdrawing a listing, declining an order and withdrawing one are the changes that can't be
     // undone, since Avow never lists a withdrawn version again and an ended order takes no step,
     // and so is ending a slice, since a revoked worker key never holds a slice again, and
@@ -107,7 +107,6 @@ describe('avow-sandbox-mcp', () => {
     expect(tools.filter((t) => !t.annotations?.openWorldHint).map((t) => t.name)).toEqual([
       'publish_offer',
       'offers',
-      'auctions',
     ])
     expect(tools.filter((t) => !t.annotations?.readOnlyHint).map((t) => t.name)).toEqual([
       'connect',

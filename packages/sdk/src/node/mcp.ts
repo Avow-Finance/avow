@@ -1191,8 +1191,7 @@ export const MCP_TOOLS = [
    * commitment and move money into a reserve, so they're neither read-only nor idempotent.
    * Withdrawing a listing, declining an order and withdrawing one can't be undone, so those are
    * destructive, and nothing else is. Every tool reaches Avow or the chain, so each is open-world,
-   * but the two that only read and keep a supplier's offers in its folder, and `auctions`, which
-   * lists the notices and bids the folder keeps.
+   * but the two that only read and keep a supplier's offers in its folder.
    */
   annotations: {
     readOnlyHint: boolean

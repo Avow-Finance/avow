@@ -187,8 +187,8 @@ function optionalText(v: unknown, key: string, rule: string): string | null {
   return v.trim()
 }
 
-/** A limit in dollars from a tool call, in micros, or undefined when the call gave none. */
-function dollarsOf(args: Record<string, unknown>, key: string): bigint | undefined {
+/** An amount in dollars from a tool call, in micros, or undefined when the call gave none. */
+export function dollarsOf(args: Record<string, unknown>, key: string): bigint | undefined {
   const v = args[key]
   if (v === undefined) return undefined
   if (typeof v !== 'number') throw new RangeError(`${key} has to be dollars, such as 3`)
