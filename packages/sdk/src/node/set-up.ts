@@ -8,6 +8,7 @@ import {
   type SetupStanding,
   setUpAvow,
   setupEndedSentence,
+  setupLinkWaitsSentence,
   setupMoved,
 } from '../sandbox/setup-request.js'
 import { fileStore } from './platform.js'
@@ -123,7 +124,7 @@ export async function setUpCommand(args: readonly string[]): Promise<void> {
             `  ${event.link}`,
             '',
             ...(process.stdout.isTTY ? [renderUnicodeCompact(event.link), ''] : []),
-            `It waits until ${new Date(Number(event.expiresAt) * 1000).toISOString()}. The link grants nothing by itself.`,
+            `${setupLinkWaitsSentence(event.earlierLink, event.expiresAt)} The link grants nothing by itself.`,
             "This agent's key stays in .avow in this folder. Avow and the console never see it.",
           ].join('\n'),
         )

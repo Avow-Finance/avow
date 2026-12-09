@@ -80,6 +80,27 @@ export interface SetupProposal {
   reasons: SetupTerms['reasons']
 }
 
+/**
+ * What became of the link the folder's person was given before, when the agent picks a setup up
+ * again: `none` when it gave none, `unchanged` when the same request still waits on it, and
+ * `expired` when Avow now holds the setup under a new request, so only the new link approves.
+ */
+export type EarlierLink = 'none' | 'unchanged' | 'expired'
+
+const isoTime = (seconds: bigint) => new Date(Number(seconds) * 1000).toISOString()
+
+/** When a setup's link stops waiting, told against the link its person was given before. */
+export function setupLinkWaitsSentence(earlier: EarlierLink, expiresAt: bigint): string {
+  switch (earlier) {
+    case 'expired':
+      return `This setup's earlier link has expired. Use this one, which waits until ${isoTime(expiresAt)}.`
+    case 'unchanged':
+      return `Your earlier link still works. It waits until ${isoTime(expiresAt)}.`
+    case 'none':
+      return `It waits until ${isoTime(expiresAt)}.`
+  }
+}
+
 /** What happens while a setup waits, and once it's approved, as the agent picks up its authority. */
 export type SetupEvent =
   | {
@@ -90,6 +111,7 @@ export type SetupEvent =
       label: string
       link: string
       expiresAt: bigint
+      earlierLink: EarlierLink
     }
   | { type: 'waiting'; expiresAt: bigint }
   /** The account's root key approved, and Avow is carrying the setup out. */
@@ -401,6 +423,8 @@ export async function setUpAvow(o: SetUpOptions): Promise<AgentItem> {
     label: request.terms.label,
     link: asked.link,
     expiresAt: request.expiresAt,
+    earlierLink:
+      held?.requestId == null ? 'none' : held.requestId === request.id ? 'unchanged' : 'expired',
   })
 
   let told = false

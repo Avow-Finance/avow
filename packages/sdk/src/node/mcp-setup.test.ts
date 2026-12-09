@@ -55,8 +55,11 @@ function waitingAvow() {
     const body = JSON.parse(new TextDecoder().decode(init?.body as Uint8Array))
     if (path === SANDBOX_PATHS.setupRequests) {
       asks.push(body)
+      // An ask after a cancelled setup is a new one, under a request of its own.
+      const ended = (request?.status as { state: string } | undefined)?.state === 'cancelled'
+      if (ended) request = null
       request ??= {
-        id: 'ab'.repeat(16),
+        id: (ended ? 'cd' : 'ab').repeat(16),
         kind: 'setup',
         businessId: null,
         agentKey: checked.value.credentials.signer.toLowerCase(),
@@ -69,8 +72,8 @@ function waitingAvow() {
       }
       return json(request)
     }
-    if (request && path === SANDBOX_PATHS.setupRequest('ab'.repeat(16))) return json(request)
-    if (request && path === SANDBOX_PATHS.setupCancel('ab'.repeat(16))) {
+    if (request && path === SANDBOX_PATHS.setupRequest(request.id as string)) return json(request)
+    if (request && path === SANDBOX_PATHS.setupCancel(request.id as string)) {
       request = { ...request, status: { state: 'cancelled', at: String(NOW) } }
       return json(request)
     }
@@ -198,6 +201,28 @@ describe('the setup tools', () => {
     expect(await waited).toMatchObject({ at: 'ended' })
     expect(Date.now() - at).toBeLessThan(2000)
     expect(avow.asks).toHaveLength(1)
+  })
+
+  it('tells the model whether the link its person was given before still works', async () => {
+    const store = memoryStore()
+    const avow = waitingAvow()
+    const first = await setupTools({ store, fetch: avow.fetch }).call('set_up_avow', input)
+    expect(first.text).not.toContain('earlier link')
+    expect(first.structured).toMatchObject({ earlierLink: 'none' })
+    // A server started afresh resumes the same request, so the link it gave still works.
+    const resumed = await setupTools({ store, fetch: avow.fetch }).call('set_up_avow', {})
+    expect(resumed.text).toContain('Your earlier link still works.')
+    expect(resumed.text).toContain(`#setup-${'ab'.repeat(16)}`)
+    expect(resumed.structured).toMatchObject({ earlierLink: 'unchanged' })
+    // Once that request ends, a new proposal waits under a new link, and the old one is spent.
+    const cancelling = setupTools({ store, fetch: avow.fetch })
+    await cancelling.call('cancel_setup', {})
+    const renewed = await setupTools({ store, fetch: avow.fetch }).call('set_up_avow', input)
+    expect(renewed.text).toContain(`#setup-${'cd'.repeat(16)}`)
+    expect(renewed.text).toContain(
+      "This setup's earlier link has expired. Use this one, which waits until",
+    )
+    expect(renewed.structured).toMatchObject({ earlierLink: 'expired' })
   })
 
   it('waits for the approval in one status call, answering when the time runs out', async () => {

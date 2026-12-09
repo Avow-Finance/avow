@@ -163,6 +163,7 @@ export {
 } from './sandbox/setup.js'
 export {
   cancelSetup,
+  type EarlierLink,
   readSetupCeilings,
   readSetupStanding,
   type SetUpOptions,
@@ -175,6 +176,7 @@ export {
   setUpAvow,
   setupEndedSentence,
   setupLink,
+  setupLinkWaitsSentence,
 } from './sandbox/setup-request.js'
 export {
   memoryStore,

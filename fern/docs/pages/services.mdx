@@ -1,6 +1,7 @@
 ---
 title: Services sold by quantity
 slug: docs/reference/services
+description: 'The service/1 template for work delivered by a deadline at a fixed price per unit, and the check a supplier runs on a booking before it accepts.'
 ---
 
 A service is something your business delivers by a deadline at a fixed price per unit, such as an hour of audio transcribed or a report written. The `service/1` template in `@avow-finance/spec` describes one, and a booking names the exact version of your offer it books. `serviceTermsMatchOffer` checks that terms carry that version's price and rules unchanged, so run it before you accept.
