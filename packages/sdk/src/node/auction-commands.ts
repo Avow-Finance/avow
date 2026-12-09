@@ -9,8 +9,10 @@ import { auctionRefusalSentence, keptSentence, outcomeSentence } from './auction
  * award once bidding has closed. None of them awards, declines or orders anything.
  */
 
-const NOTICE_HASH = /^0x[0-9a-fA-F]{64}$/
-const OFFER_ID = /^0x[0-9a-fA-F]{64}$/
+/** A notice's digest, as a tool or a command takes it. */
+export const NOTICE_HASH = /^0x[0-9a-fA-F]{64}$/
+/** An offer version's id, as `offer list` and the `offers` tool show it. */
+export const OFFER_ID = /^0x[0-9a-fA-F]{64}$/
 
 /** The flags a command was given, each with its value, or the reason they don't read. */
 function flagsOf(args: readonly string[], command: string, known: readonly string[]) {

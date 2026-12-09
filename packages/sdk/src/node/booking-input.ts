@@ -207,7 +207,7 @@ const EXACT_TIME =
  * as 2026-02-30 or T24:00, is refused, since the moment it parses to has to write back, at the
  * input's own offset, as the same date and time.
  */
-function exactTime(v: unknown, key: string, now: bigint): bigint {
+export function exactTime(v: unknown, key: string, now: bigint): bigint {
   const m = typeof v === 'string' ? EXACT_TIME.exec(v) : null
   if (typeof v !== 'string' || !m) {
     throw new RangeError(
