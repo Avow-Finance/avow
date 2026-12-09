@@ -4,7 +4,7 @@ slug: docs/reference/want
 description: 'How an agent turns one sentence from its person into a commitment, booking inside its mandate without asking and reporting the reserve it holds.'
 ---
 
-A person tells their agent what they want in one sentence, such as "I want 4 test GPU hours by tomorrow at 5pm, no more than \$20". The agent reads it into four fields, finds the standing offers that carry it out, checks the best against its mandate and books the first that passes. It asks its person nothing when the booking is inside the mandate, since the administrator already approved those limits. It reports what it booked with the reserve first, and comes back to its person only when an approval is needed.
+A person tells their agent what they want in one sentence, such as "I want 4 test GPU hours by tomorrow at 5pm, no more than \$20". The agent reads it into four fields, finds the standing offers that carry it out, checks the best against its mandate and books the first that passes. It asks its person nothing when the booking is inside the mandate, since the administrator already approved those limits. It reports what it booked with the reserve first, and comes back to its person only when an approval is needed. An agent whose person has no Avow business yet gets there in the same flow, with one link its person approves with a passkey.
 
 `want` arrives with the next release of `@avow-finance/sdk` and `avow-sandbox`. It runs on Tempo's Moderato testnet with test dollars, like everything else here.
 
@@ -28,6 +28,36 @@ The model calls `want` with the fields it read.
 ```
 
 On testnet that books 4 units of "Test GPU hour" from Tinderbrook Compute (test business) at \$4 a unit, \$16 in all, as long as the agent's mandate names Tinderbrook's business. The offer charges 20% of the price for a late cancellation and 50% for a no-show, so the reserve is \$8. A test seller delivers nothing and bills nothing, and no test business is verified.
+
+## When the person has no business yet
+
+A person with no Avow business says one sentence to their agent.
+
+> I want 8 H100s for 24 hours by Friday, no more than \$400.
+
+The agent reads it as 192 units of `H100 hour`, delivered by Friday at the time the person means in their zone, for at most \$400. It has no authority yet, so `want` proposes a setup built from the want and books once the person approves it. This arrives with the next release of `@avow-finance/sdk`, `avow-sandbox` and Avow's API.
+
+```json
+{
+  "what": "H100 hour",
+  "quantity": 192,
+  "deliver_by": "2026-12-11T17:00:00+09:00",
+  "max_total": 400,
+  "business_name": "Zushi Labs",
+  "country": "JP"
+}
+```
+
+1. **Discover.** Only an enrolled key signs a search of Avow's directory, so a want with no business reads the test sellers the sandbox lists, which need no authority. It ranks the fits with the same `offerFits` and `rankOffers` as any want.
+2. **Propose.** From the best fit the setup ceilings allow, it proposes a buyer's mandate naming that seller alone and services alone, with that booking's reserve rounded up to two significant figures of whole dollars, and at least \$1, for one commitment and for what's held at once, held at a ceiling the rounding alone would pass and never more for one commitment than at once, ending on the UTC day the reserve would come back if the booking delivered at the deadline. The SDK writes one plain reason beside each limit from the want, such as "Booking 192 units from Tinderbrook Compute (test business) reserves \$192, rounded up to \$200". No reason holds a word the seller wrote. A fit the ceilings refuse is passed over, and when every fit is over them the SDK refuses before sending, naming the ceiling. The business's name and country come from the person, and the agent's name defaults to "My agent".
+3. **Send one link.** It sends the setup request and answers waiting for approval with four short sentences the agent sends its person as they are. They say what one approval with the business's new passkey grants, which is authority to commit with that seller, for services, up to those limits until that date, then what the agent books once it's approved, the link with its pairing code, and that the link grants nothing by itself. The approval moves no money and approves no single booking, and the person can change any limit before approving.
+4. **Book once approved.** When the setup is active, `want` called again, with no arguments or the same want, books through the same path as a want with authority. The mandate check runs again at that moment against the mandate the person approved, since the offer can change while it waits and the person may have changed a limit. `status` with `wait_seconds` waits for the approval and says when to call `want`, and books nothing itself.
+
+On testnet that books 192 units of "Test H100 hour" from Tinderbrook Compute (test business) at \$2 a unit, \$384 in all. The offer charges 20% of the price for a late cancellation and 50% for a no-show, so \$192 is reserved, and the proposal asks for \$200 for one commitment and at once. A test seller delivers nothing and bills nothing, and no test business is verified.
+
+From a terminal, the same flags with `--business`, `--country` and optionally `--name` do this from a folder with no agent, printing the link and waiting in the foreground. From code, `proposeForWant` builds the proposal and sends nothing, `setUpAvow` sends it and waits, and `sandboxServices().want` books as usual.
+
+An agent that already has a business but lacks authority for the best fit gets the needs approval answer below.
 
 ## From a terminal
 
@@ -94,4 +124,4 @@ The agent tells its person, who takes it to the administrator. The first two kin
 
 ## What comes next
 
-Three pieces build on a want and aren't in this release. The agent will ask for the change a needs approval answer names itself, and book once the administrator approves it. An agent whose person has no business yet will start setup from a proposal built from its first want. A want that nothing fits will open a tender for sellers to answer with an offer.
+Two pieces build on a want and aren't in this release. An agent that already has a business will ask for the change a needs approval answer names itself, with one `mandate_change` request, and book once the administrator approves it. A want that nothing fits will open a tender for sellers to answer with an offer.

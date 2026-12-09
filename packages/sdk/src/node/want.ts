@@ -5,8 +5,7 @@ import {
   refusalSentence,
   type ServiceOrder,
 } from '@avow-finance/spec'
-import type { ServiceBuyOutcome, ServiceBuyStep, WantOutcome } from '../sandbox/services.js'
-import { sandboxServices } from '../sandbox/services.js'
+import type { ServiceBuyOutcome, WantOutcome } from '../sandbox/services.js'
 import { fromDollars } from '../sandbox/terms.js'
 import {
   type PassedOver,
@@ -19,7 +18,6 @@ import {
   wantReceipt,
 } from '../sandbox/want.js'
 import { iso, readSearchInput, STRANGERS_WORDS } from './offer-search.js'
-import { fileStore } from './platform.js'
 import { orderLink, orderSentence, outcomeSentence, span } from './services.js'
 import { changeSaid } from './try-ask.js'
 
@@ -135,7 +133,7 @@ export function sellerWords(c: WantCandidate): string {
 }
 
 /** One fitting offer as a sentence, with its price, its reserve and when it delivers. */
-function candidateWords(c: WantCandidate, quantity: number): string {
+export function candidateWords(c: WantCandidate, quantity: number): string {
   return `${units(quantity)} of ${quotedText(c.version.item.name)} from ${sellerWords(c)} costs ${formatUsd(c.quote.total)} and reserves ${formatUsd(c.quote.reserve)}, with delivery due by ${iso(c.deliverBy)} if booked when it was found.`
 }
 
@@ -298,21 +296,6 @@ export function wantFacts(choice: WantChoice, order: ServiceOrder | null): Recor
   }
 }
 
-const fail = (message: string): never => {
-  console.error(message)
-  process.exit(1)
-}
-
-/** What `avow-sandbox want` prints at each step of its order. */
-const stepLine = (step: ServiceBuyStep): string =>
-  step.step === 'ordered' || step.step === 'ordered_again'
-    ? orderSentence(step.order)
-    : step.step === 'quoted'
-      ? 'Quoted. Checking the terms against the order.'
-      : step.step === 'reserved'
-        ? 'Funded. Waiting for the seller to accept.'
-        : 'Accepted.'
-
 /** What a want came to, as `avow-sandbox want` prints it at the end. */
 export function wantOutcomeLines(outcome: WantOutcome, want: Want): string[] {
   if (outcome.kind !== 'booked') return unsentLines(outcome, want)
@@ -320,29 +303,4 @@ export function wantOutcomeLines(outcome: WantOutcome, want: Want): string[] {
   return outcome.outcome.ok || wantReceipt(outcome.outcome.order)
     ? bookedLines(choice, outcome.outcome.order)
     : unfundedLines(choice, outcome.outcome)
-}
-
-/**
- * `avow-sandbox want --what <words> --quantity <n> --by <time> --max-total <dollars>`. Finds the
- * standing offers that fit, checks them against the agent's mandate and books the best that
- * passes, or says what needs approval. It approves nothing and asks for nothing.
- */
-export async function wantCommand(args: readonly string[]): Promise<void> {
-  const want = readWantArgs(args, BigInt(Math.floor(Date.now() / 1000)))
-  if ('error' in want) return fail(want.error)
-  const stop = new AbortController()
-  process.once('SIGINT', () => stop.abort(new Error('Stopped waiting')))
-  const services = await sandboxServices({ store: fileStore() })
-  const outcome = await services.want(want, {
-    signal: stop.signal,
-    onChoice: (choice) =>
-      console.log(`Booking. ${candidateWords(choice.candidate, want.quantity)}`),
-    onStep: (step) => console.log(stepLine(step)),
-  })
-  const lines = wantOutcomeLines(outcome, want)
-  if (outcome.kind === 'booked' && wantReceipt(outcome.outcome.order)) {
-    console.log(lines.join('\n'))
-    return
-  }
-  fail(lines.join('\n'))
 }

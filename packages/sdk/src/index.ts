@@ -215,6 +215,17 @@ export {
   type WantRefusal,
   wantReceipt,
 } from './sandbox/want.js'
+export {
+  chooseForSetup,
+  proposeForWant,
+  roundedUpLimit,
+  WANT_DIRECTORY_NEEDS_AUTHORITY,
+  type WantSetupChoice,
+  type WantSetupDeps,
+  type WantSetupDraft,
+  wantSetupBuyer,
+  wantSetupReasons,
+} from './sandbox/want-setup.js'
 export * from './send.js'
 export * from './service/quote.js'
 export * from './sign.js'
