@@ -85,6 +85,12 @@ export const SELLER_MANDATE_NEGOTIABLE_VERSION = '2'
  */
 export const APPROVAL_DECISION_BOOKING_VERSION = '2'
 
+/**
+ * The version a decision on a change to a buyer's mandate signs at. The kind is newer than every
+ * reader of version 1 or 2, so a decision on one signs where none of them takes it.
+ */
+export const APPROVAL_DECISION_MANDATE_CHANGE_VERSION = '3'
+
 type VersionedType = keyof typeof MESSAGE_VERSIONS
 
 /** The domain versions this package reads for each message type. */
@@ -113,7 +119,11 @@ export const SUPPORTED_MESSAGE_VERSIONS: { readonly [T in VersionedType]: readon
   NegotiationMove: [MESSAGE_VERSIONS.NegotiationMove],
   ApiRequest: [MESSAGE_VERSIONS.ApiRequest],
   Timestamp: [MESSAGE_VERSIONS.Timestamp],
-  ApprovalDecision: [MESSAGE_VERSIONS.ApprovalDecision, APPROVAL_DECISION_BOOKING_VERSION],
+  ApprovalDecision: [
+    MESSAGE_VERSIONS.ApprovalDecision,
+    APPROVAL_DECISION_BOOKING_VERSION,
+    APPROVAL_DECISION_MANDATE_CHANGE_VERSION,
+  ],
   SetupApproval: [MESSAGE_VERSIONS.SetupApproval],
   SetupSigningKey: [MESSAGE_VERSIONS.SetupSigningKey],
   TenderNotice: [MESSAGE_VERSIONS.TenderNotice],

@@ -85,6 +85,9 @@ import {
   type AskedChange,
   askForChange,
   bookingAsk,
+  type MandateChangeInput,
+  mandateChangeAsk,
+  namedChange,
   openModeAsk,
   raiseAsk,
   readOwnRequest,
@@ -102,6 +105,7 @@ import {
 import { sandboxSupplierProfile } from './supplier-profile.js'
 import { connectSupplier } from './suppliers.js'
 import { micros, type SandboxResource, sandboxTerms, toDollars } from './terms.js'
+import { sandboxTestSellers } from './test-sellers.js'
 import { sandboxTopUp } from './top-up.js'
 import { trustedChainReader } from './trusted-readers.js'
 import { dropWaitingBooking, keepWaitingBooking, waitingBooking } from './waiting-bookings.js'
@@ -500,6 +504,15 @@ export interface SandboxAgent {
    * registry, up to `cap` dollars held with them at once, for every agent whose limits allow one.
    */
   askToOpen(cap: number): Promise<AskedChange>
+  /**
+   * Asks the business's administrator for every change in `change` at once, in one request, each
+   * with the agent's own line saying why: suppliers added and removed, the categories its mandate
+   * commits to, and its limits. `test_sellers` in place of the suppliers to add names every test
+   * seller the sandbox lists. Each value it replaces is read from the mandate the agent holds now.
+   * It only asks: the administrator decides with their passkey on the page the link opens, and the
+   * agent acts on the change once the request is active, as `agentRequest` says.
+   */
+  askToChange(change: MandateChangeInput): Promise<AskedChange>
   /**
    * Funds a booking the administrator approved, by the id of the request `bookTerms` or `book`
    * filed for it when it threw `AwaitingAdministrator`. It funds only the booking the agent kept for
@@ -999,6 +1012,21 @@ function booker(m: {
     },
     askToNameSupplier: (supplier) => askForChange(asking, supplierAsk(supplier)),
     askToOpen: (cap) => askForChange(asking, openModeAsk(micros(cap, 'cap'))),
+    async askToChange(change) {
+      const sellers =
+        change.suppliers?.add === 'test_sellers'
+          ? await sandboxTestSellers({ screenUrl: m.screenUrl, fetch: m.send })
+          : null
+      const named = namedChange(change, sellers)
+      // Read afresh, since Avow takes an ask only from the mandate the agent holds now.
+      const now = await current(true)
+      const ask = mandateChangeAsk(
+        now.mandate.message,
+        named,
+        BigInt(Math.floor(Date.now() / 1000)),
+      )
+      return askForChange(asking, ask)
+    },
     dailyLeft: async () => {
       const left = await dailyLeftUnder(await current())
       return left === null ? null : toDollars(left)

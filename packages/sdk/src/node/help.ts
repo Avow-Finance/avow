@@ -24,7 +24,7 @@ Start here
   start     sets up and runs the sample agent in a folder create-avow-agent made
 
 Also here: want, test-sellers, offer, order, negotiate, listen, sell, ask-to-sell,
-ask-to-approve-sale, decline, withdraw, thread, counter, accept, job and fresh.
+ask-to-approve-sale, ask-to-change, decline, withdraw, thread, counter, accept, job and fresh.
 avow-sandbox help --all describes each.
 
 It runs on Tempo's Moderato testnet with test dollars. Nothing here moves real money.`
@@ -99,6 +99,11 @@ export const HELP_ALL = `avow-sandbox [start | job | fresh] [--provider local|an
            holds none takes no such request, and says so. Under a mandate in force,
            --may-bargain price,lead-time asks for one that replaces it with those terms open to
            bargaining and every other limit as it stands
+  ask-to-change  asks the business's administrator, in one request, for every change to this
+           agent's mandate that --change <file> holds, suppliers added and removed, the
+           categories it commits to and its limits, each with a reason in the agent's words,
+           in the shape the MCP server's request_change takes with kind change, and prints
+           the link to decide it. It only asks, from the next release
   ask-to-approve-sale  asks the business's administrator to approve the one sale a new order
            would make, with <order>, where the seller's mandate hands that sale to a person, and
            prints the link to decide it. It only asks. listen asks the same way by itself, keeps

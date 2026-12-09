@@ -13,6 +13,7 @@ When an agent needs authority it doesn't hold, it asks, and a person decides. Av
 | `agent_authority` | Puts the agent's key on the business's account under a mandate the administrator sets | `new_agent` |
 | `raise_limit` | Replaces the agent's mandate with one at the higher limit per commitment or on open reserves | `over_commitment_limit`, `reserves_limit_full` |
 | `name_supplier` | Names a supplier on the lock and adds it to the agent's mandate | `new_supplier` |
+| `mandate_change` | Replaces the agent's mandate with one carrying every change asked for at once, suppliers added and removed, categories and limits, and names each added supplier on the lock. From the next release | `other_limits` |
 | `open_mode` | Sets the lock's cap on reserves held with suppliers listed in the testnet's supplier registry | `listed_suppliers` |
 | `seller_mandate` | Signs a seller's mandate for the signing key asked for, with exactly the limits asked for. Taken where a deployment has seller's mandates on | `new_seller`, `seller_limits` |
 | `sale` | Lets a selling agent make one sale its mandate hands to a person, once within a day, and widens no limit. Taken where a deployment has seller's mandates on | `sale_needs_person` |
@@ -27,7 +28,7 @@ An agent at its limit asks with `askToRaise` on its `SandboxAgent`, or the MCP s
 
 The administrator approves on the signing page, and the same page signs the mandate that replaces the agent's current one with only that limit raised. The console sends it to `POST /v1/sandbox/approval-requests/{requestId}/execution`. Avow records it and marks the request `active` in one step, under a lock on the agent, once the mandate names the agent's current mandate as the one it replaces and changes nothing but the limit asked for. Anything else is refused with `approval_request.change_mismatch`. The agent picks up the new mandate the next time it reads its mandates, within half a minute, and `agentRequest` or `request_status` says when the request is active.
 
-The reason is a code from the list above, and Avow shows its own words for it. An agent writes no text into these requests, so a request can't carry instructions to whoever reads it.
+The reason is a code from the list above, and Avow shows its own words for it. An agent writes no text into a raise, so it can't carry instructions to whoever reads it. A change to a mandate carries the agent's reasons, held to a rule of their own, as its section says.
 
 ## Naming a supplier and opening the lock
 
@@ -41,6 +42,34 @@ An agent asks for a supplier with `askToNameSupplier`, or for open mode with `as
 Avow judges a lock change by where the lock stands. The request becomes active once the lock holds what was asked, through the transaction that carried out exactly the approved change, or because the lock already names the supplier or holds the approved cap, whoever changed it. A supplier the lock already names needs only the mandate. The request becomes stale once the lock's count moved and it holds something else, since its guarded change can then never land. So a change that landed is found active whoever reports it, the console or anyone else, while the lock still holds it. Running out of gas, a dropped transaction or a network error leaves the request approved, so the administrator can send it again within the hour. The lock refuses the change once the hour is over. For ten minutes after, Avow still marks the request active if the lock holds what was asked, by whatever route it got there.
 
 Avow reads what a business's lock can do from the lock itself. A lock made before these guarded changes takes no open mode request, which Avow refuses with `approval_request.lock_unsupported`. Its supplier requests are carried out through the lock's signed supplier change, which names the same count. Opening the lock directly from the console's settings works on every lock.
+
+
+## Changing a mandate in one request
+
+From the next release an agent asks for every change its task needs in one `mandate_change` request, and its person decides them together. One request can add and remove any set of suppliers, set the categories the mandate commits to, from `compute`, `compute-job` and `service`, and change the most for one commitment, the most held at once, the limit over a period and the end date. An end date can only come earlier, since Tempo's keychain holds the agent's key to the end its first mandate set and a mandate that replaces it can't move that. Each change names the value it replaces beside the value asked for, so the card shows both, and carries one line in the agent's own words saying why. The reason code is `other_limits`.
+
+An agent asks with `askToChange` on its `SandboxAgent`, the MCP server's `request_change` tool with kind `change`, or `npx avow-sandbox ask-to-change --change <file>`, where the file holds the same JSON the tool takes. The SDK reads each value it replaces from the mandate the agent holds now, leaves out a value that already stands, and refuses before sending a change the spec won't read or that can't apply to that mandate, as `mandateChangeProblem` says. `all_test_sellers` in place of the suppliers to add is one word the SDK expands to every test seller the sandbox lists. Each of them is a test business nobody has verified.
+
+```json
+{
+  "add_suppliers": "all_test_sellers",
+  "categories": ["compute", "service"],
+  "per_commitment": 20,
+  "at_once": 50,
+  "reasons": {
+    "suppliers": "<why these suppliers, in your words>",
+    "categories": "<why these categories>",
+    "per_commitment": "<why this much for one commitment>",
+    "at_once": "<why this much held at once>"
+  }
+}
+```
+
+It's only a request. No tool or SDK call an agent can reach decides it, and nothing changes until the business account's root key signs an `ApprovalDecision` over these exact terms. A decision on one signs at version 3 of the decision's domain, so no reader that knows only the earlier kinds takes one, and decisions on every other kind sign as before. The one mandate that carries an approval out is `changedMandate`'s, the agent's current mandate with exactly the changes asked for and nothing else. The basis is the hash of that mandate and, for each supplier added, its account and how many times its place on the lock has changed, as for `name_supplier`.
+
+The agent's reasons are its own words. Each is held to the rule a setup's reasons keep, one plain line with nothing that reads as a double quote and no hidden mark, and a card shows each in quotes as the agent's, so none reads as a line the card wrote. A reason is never a limit, and nothing reads one from it.
+
+Avow's API takes `mandate_change` once its side lands, and until then refuses the kind. `raise_limit` and `name_supplier` stay as they are for an SDK that asks for one change.
 
 ## Asking for authority to sell
 

@@ -13,6 +13,11 @@ import { type AvowDomain, domain, mandateHash } from './eip712.js'
 import { BUSINESS_ID } from './fields.js'
 import { address, bytes32, hexBytes, objectJson, u64, u256 } from './json-fields.js'
 import {
+  applyMandateChange,
+  mandateChangeBasisJson,
+  mandateChangeTermsJson,
+} from './mandate-change.js'
+import {
   coversSale,
   SALE_APPROVAL_LASTS,
   type SaleContent,
@@ -27,7 +32,11 @@ import {
 import { reasonCodeJson } from './session-fields.js'
 import { SETUP_LIFETIME, setupTermsJson } from './setup-request.js'
 import type { Mandate, ReplacementMandate } from './types.js'
-import { APPROVAL_DECISION_BOOKING_VERSION, MESSAGE_VERSIONS } from './version.js'
+import {
+  APPROVAL_DECISION_BOOKING_VERSION,
+  APPROVAL_DECISION_MANDATE_CHANGE_VERSION,
+  MESSAGE_VERSIONS,
+} from './version.js'
 import { humanApprovalJson, type Parsed } from './wire.js'
 
 /**
@@ -59,6 +68,7 @@ export const APPROVAL_KINDS = [
   'agent_authority',
   'raise_limit',
   'name_supplier',
+  'mandate_change',
   'open_mode',
   'seller_mandate',
   'sale',
@@ -75,6 +85,7 @@ export type ApprovalKind = (typeof APPROVAL_KINDS)[number]
 export const APPROVAL_CHANGE_KINDS = [
   'raise_limit',
   'name_supplier',
+  'mandate_change',
   'open_mode',
   'seller_mandate',
 ] as const
@@ -101,6 +112,7 @@ export const APPROVAL_LIFETIMES: { readonly [K in ApprovalKind]: bigint } = {
   agent_authority: AGENT_REQUEST_LIFETIME,
   raise_limit: DAY,
   name_supplier: DAY,
+  mandate_change: DAY,
   open_mode: DAY,
   seller_mandate: DAY,
   sale: DAY,
@@ -127,6 +139,7 @@ export const APPROVAL_ASKS_PER_DAY = 10
 export const APPROVAL_EXECUTION_WINDOWS: { readonly [K in ApprovalKind]: bigint } = {
   agent_authority: 60n * 60n,
   raise_limit: 60n * 60n,
+  mandate_change: 60n * 60n,
   name_supplier: 60n * 60n,
   open_mode: 60n * 60n,
   seller_mandate: 60n * 60n,
@@ -143,10 +156,10 @@ export const APPROVAL_EXECUTION_WINDOWS: { readonly [K in ApprovalKind]: bigint 
 export const APPROVAL_DECLINE_COOLDOWN = DAY
 
 /**
- * Why an agent asked, from a fixed list, each with the words Avow shows for it. An agent gives no
- * text of its own, so a request can't carry instructions to whoever reads it. The one thing an
- * agent writes is what it would sell: its names in an ask for a seller's mandate, and its name, its
- * summary and what counts as delivery in an ask for one sale. Each reads on one line with no hidden
+ * Why an agent asked, from a fixed list, each with the words Avow shows for it. Beside the code an
+ * agent writes only what it would sell, its names in an ask for a seller's mandate, and its name,
+ * its summary and what counts as delivery in an ask for one sale, and in a change to its mandate
+ * one line for each change saying why, as a setup does. Each reads on one line with no hidden
  * mark in it, and a card shows each in quotes under a label of its own. They are still an agent's
  * words, and the quotes are what tell a person so.
  */
@@ -166,6 +179,10 @@ export const APPROVAL_REASONS = {
   new_supplier: {
     kind: 'name_supplier',
     text: "The agent needs a supplier its limits don't name",
+  },
+  other_limits: {
+    kind: 'mandate_change',
+    text: 'The agent needs other suppliers, categories or limits than its mandate holds',
   },
   listed_suppliers: {
     kind: 'open_mode',
@@ -236,6 +253,14 @@ const KIND_FIELDS = {
      * only while that count stands, so a removal after the approval is never undone by it.
      */
     basis: z.strictObject({ mandate: bytes32, supplier: address, supplierChanges: u256 }),
+  },
+  mandate_change: {
+    /**
+     * Every change the agent asks for at once, each value it replaces beside the value asked for,
+     * with one line of the agent's own for each.
+     */
+    terms: mandateChangeTermsJson,
+    basis: mandateChangeBasisJson,
   },
   open_mode: {
     /** The cap on what the lock holds with listed suppliers at once. */
@@ -314,6 +339,11 @@ export const approvalAskJson = z.discriminatedUnion('kind', [
     kind: z.literal('name_supplier'),
     terms: KIND_FIELDS.name_supplier.terms,
     reason: z.enum(reasonsFor('name_supplier')),
+  }),
+  z.strictObject({
+    kind: z.literal('mandate_change'),
+    terms: KIND_FIELDS.mandate_change.terms,
+    reason: z.enum(reasonsFor('mandate_change')),
   }),
   z.strictObject({
     kind: z.literal('open_mode'),
@@ -552,6 +582,19 @@ export const approvalRequestJson = z
     z
       .strictObject({
         ...recordBase,
+        kind: z.literal('mandate_change'),
+        businessId: z.string().min(1).max(200),
+        terms: KIND_FIELDS.mandate_change.terms,
+        reason: z.enum(reasonsFor('mandate_change')),
+        basis: KIND_FIELDS.mandate_change.basis,
+      })
+      .refine(
+        (r) => r.basis.added.length === (r.terms.suppliers?.add.length ?? 0),
+        'the lock state of each supplier it adds, in order',
+      ),
+    z
+      .strictObject({
+        ...recordBase,
         kind: z.literal('open_mode'),
         businessId: z.string().min(1).max(200),
         terms: KIND_FIELDS.open_mode.terms,
@@ -717,11 +760,16 @@ export const APPROVAL_DECISION_TYPES = {
 
 /**
  * The domain version a decision on a request of this kind signs at. A decision on a booking signs
- * at `APPROVAL_DECISION_BOOKING_VERSION`, so no reader that knows only the earlier kinds takes one,
- * and a decision on any other kind keeps version 1 byte for byte.
+ * at `APPROVAL_DECISION_BOOKING_VERSION` and one on a change to a buyer's mandate at
+ * `APPROVAL_DECISION_MANDATE_CHANGE_VERSION`, so no reader that knows only the earlier kinds takes
+ * one, and a decision on any other kind keeps version 1 byte for byte.
  */
 export const approvalDecisionVersion = (kind: ApprovalKind): string =>
-  kind === 'booking' ? APPROVAL_DECISION_BOOKING_VERSION : MESSAGE_VERSIONS.ApprovalDecision
+  kind === 'booking'
+    ? APPROVAL_DECISION_BOOKING_VERSION
+    : kind === 'mandate_change'
+      ? APPROVAL_DECISION_MANDATE_CHANGE_VERSION
+      : MESSAGE_VERSIONS.ApprovalDecision
 
 /**
  * The typed data the account's root key signs to decide a request, under the business's lock. It
@@ -799,28 +847,33 @@ const DAY_SECONDS = 86_400n
 /**
  * The one mandate that carries out an approved change to an agent's mandate: its current mandate
  * with only what was asked for changed, the next nonce, and the mandate the request was asked
- * against named as the one it replaces. A raise raises the one limit asked for, and naming a
- * supplier adds it to the mandate's suppliers. The console signs it, and Avow takes nothing else
+ * against named as the one it replaces. A raise raises the one limit asked for, naming a
+ * supplier adds it to the mandate's suppliers, and a change to the mandate makes exactly the
+ * changes it asked for. The console signs it, and Avow takes nothing else
  * for the request, since anything else changes more than the administrator approved. It refuses
  * a current mandate other than the one the request was asked against, since that change no longer
  * applies and signing it would sign something nobody approved.
  */
 export function changedMandate(
   current: Mandate,
-  request: ApprovalRequest & { kind: 'raise_limit' | 'name_supplier' },
+  request: ApprovalRequest & { kind: 'raise_limit' | 'name_supplier' | 'mandate_change' },
   domain: AvowDomain,
 ): ReplacementMandate {
   if (mandateHash(current, domain).toLowerCase() !== request.basis.mandate.toLowerCase()) {
     throw new RangeError("The agent's mandate changed since it asked, so this change can't apply")
   }
+  const base =
+    request.kind === 'mandate_change' ? applyMandateChange(current, request.terms) : current
   const changed =
     request.kind === 'raise_limit'
       ? request.terms.limit === 'per_commitment'
         ? { capPerCommitment: request.terms.to }
         : { capOpenReserves: request.terms.to }
-      : { suppliers: [...current.suppliers, request.terms.supplier] }
+      : request.kind === 'name_supplier'
+        ? { suppliers: [...current.suppliers, request.terms.supplier] }
+        : {}
   return {
-    ...current,
+    ...base,
     ...changed,
     nonce: current.nonce + 1n,
     replaces: request.basis.mandate,

@@ -4,15 +4,24 @@ import {
   type AvowDomain,
   BOOKING_APPROVAL_WORDS,
   enforceableTerms,
+  formatPeriod,
   formatUsd,
   isApprovalFinal,
+  MANDATE_CHANGE_FIELDS,
   type Mandate,
+  type MandateChangeField,
+  type MandateChangeReasons,
+  type MandateChangeTerms,
+  mandateChangeProblem,
+  mandateChangeTermsJson,
+  type PricePeriodLimit,
   parseApprovalRequest,
   quotedText,
   type RaisableLimit,
   SANDBOX_PATHS,
   type SaleContent,
   type SellerMandateTerms,
+  type SetupCategory,
   saleContentProblem,
   sellerMandateTermsProblem,
   termsRows,
@@ -24,6 +33,7 @@ import { approvalRequestLink } from './connect.js'
 import { saleWords } from './sale-words.js'
 import { sellerMandateWords } from './seller-mandate-words.js'
 import { setupWords } from './setup-words.js'
+import type { SandboxTestSellers } from './test-sellers.js'
 
 /** Where the agent's requests go, and the key it signs them with. */
 export interface RequestContext {
@@ -126,6 +136,160 @@ export function saleAsk(sale: SaleContent): ApprovalAsk {
 }
 
 /**
+ * A change to the agent's mandate as the SDK asks for it, each value as the agent wants it after
+ * the change, with one line of the agent's own for each. `test_sellers` in place of a list of
+ * suppliers to add is expanded by the SDK to every test seller the sandbox lists.
+ */
+export interface MandateChangeInput {
+  suppliers?: { add: readonly string[] | 'test_sellers'; remove: readonly string[] }
+  categories?: readonly SetupCategory[]
+  capPerCommitment?: bigint
+  capOpenReserves?: bigint
+  /** Null asks that the mandate hold no limit over a period. */
+  pricePeriodLimit?: PricePeriodLimit | null
+  expiry?: bigint
+  reasons: MandateChangeReasons
+}
+
+/** A change with the suppliers it adds named, as the ask carries it. */
+export type NamedMandateChange = Omit<MandateChangeInput, 'suppliers'> & {
+  suppliers?: { add: readonly string[]; remove: readonly string[] }
+}
+
+/**
+ * A change with `test_sellers` in place of the suppliers to add expanded to every test seller the
+ * sandbox lists, which `sellers` holds as `sandboxTestSellers` read it. It refuses `test_sellers`
+ * where the sandbox lists none, and leaves a change that names its suppliers as it is.
+ */
+export function namedChange(
+  change: MandateChangeInput,
+  sellers: SandboxTestSellers | null,
+): NamedMandateChange {
+  const { suppliers, ...rest } = change
+  if (!suppliers) return rest
+  if (suppliers.add !== 'test_sellers')
+    return { ...rest, suppliers: { ...suppliers, add: suppliers.add } }
+  if (!sellers?.listed)
+    throw new RangeError('The sandbox lists no test sellers, so there are none to add')
+  return {
+    ...rest,
+    suppliers: { add: sellers.sellers.map((s) => s.businessId), remove: suppliers.remove },
+  }
+}
+
+/**
+ * The ask for one change to the agent's mandate, from the mandate it holds now. Each value the
+ * change replaces is read from that mandate, since Avow takes an ask only when it matches where the
+ * agent stands, and a value asked for that's the one the mandate holds already is left out. It
+ * refuses a change the spec won't read or that can't apply, before anything is sent.
+ */
+export function mandateChangeAsk(
+  current: Mandate,
+  c: NamedMandateChange,
+  now: bigint,
+): ApprovalAsk {
+  const period = current.pricePeriodLimit ?? null
+  const add = c.suppliers ? c.suppliers.add.filter((s) => !current.suppliers.includes(s)) : []
+  const remove = c.suppliers?.remove ?? []
+  const changed = <T>(from: T, to: T | undefined, same: (a: T, b: T) => boolean) =>
+    to === undefined || same(from, to) ? undefined : { from, to }
+  const terms = {
+    ...(add.length + remove.length > 0 ? { suppliers: { add, remove } } : {}),
+    ...wrap('categories', changed<readonly string[]>(current.categories, c.categories, sameList)),
+    ...wrap('capPerCommitment', changed(current.capPerCommitment, c.capPerCommitment, Object.is)),
+    ...wrap('capOpenReserves', changed(current.capOpenReserves, c.capOpenReserves, Object.is)),
+    ...wrap('pricePeriodLimit', changed(period, c.pricePeriodLimit, samePeriod)),
+    ...wrap('expiry', changed(current.expiry, c.expiry, Object.is)),
+  }
+  const reasons = Object.fromEntries(
+    MANDATE_CHANGE_FIELDS.filter((f) => f in terms).map((f) => [f, c.reasons[f]]),
+  )
+  const read = mandateChangeTermsJson.safeParse(toWire({ ...terms, reasons }))
+  if (!read.success) {
+    throw new RangeError(
+      `The change can't be asked for, since ${read.error.issues[0]?.message ?? 'the spec refuses it'}`,
+    )
+  }
+  const problem = mandateChangeProblem(current, read.data, now)
+  if (problem) throw new RangeError(`The change can't be asked for. ${problem}`)
+  return { kind: 'mandate_change', terms: read.data, reason: 'other_limits' }
+}
+
+const sameList = (a: readonly string[], b: readonly string[]) =>
+  a.length === b.length && a.every((x) => b.includes(x))
+
+const samePeriod = (a: PricePeriodLimit | null, b: PricePeriodLimit | null) =>
+  a === null || b === null ? a === b : a.amount === b.amount && a.period === b.period
+
+/** A field of the change under its name, or nothing when it isn't changed. */
+const wrap = <K extends string, V>(key: K, value: V | undefined) =>
+  (value === undefined ? {} : { [key]: value }) as { [P in K]?: V }
+
+const CHANGE_LABELS: Record<MandateChangeField, string> = {
+  suppliers: 'Suppliers',
+  categories: 'Commits to',
+  capPerCommitment: 'Most per commitment',
+  capOpenReserves: 'Most reserved at once',
+  pricePeriodLimit: 'Most over a period',
+  expiry: 'Ends',
+}
+
+const periodWords = (p: PricePeriodLimit | null) =>
+  p === null ? 'No limit' : `${formatUsd(p.amount)} over ${formatPeriod(p.period)}`
+
+const day = (at: bigint) => new Date(Number(at) * 1000).toISOString().slice(0, 10)
+
+/**
+ * The rows a change to a mandate shows: each change with the value it replaces beside the value
+ * asked for, then the agent's reason for it in quotes, as the agent's own words.
+ */
+export function mandateChangeRows(t: MandateChangeTerms): ChangeRow[] {
+  const rows: ChangeRow[] = []
+  const why = (f: MandateChangeField) => {
+    const reason = t.reasons[f]
+    if (reason !== undefined) rows.push({ label: "The agent's reason", value: quotedText(reason) })
+  }
+  for (const f of MANDATE_CHANGE_FIELDS) {
+    const label = CHANGE_LABELS[f]
+    if (f === 'suppliers' && t.suppliers) {
+      if (t.suppliers.add.length > 0)
+        rows.push({ label: 'Suppliers added', value: t.suppliers.add.join(', ') })
+      if (t.suppliers.remove.length > 0) {
+        rows.push({ label: 'Suppliers removed', value: t.suppliers.remove.join(', ') })
+      }
+    } else if (f === 'categories' && t.categories) {
+      rows.push({
+        label,
+        before: t.categories.from.join(', ') || 'Any',
+        after: t.categories.to.join(', '),
+      })
+    } else if (f === 'capPerCommitment' && t.capPerCommitment) {
+      rows.push({
+        label,
+        before: formatUsd(t.capPerCommitment.from),
+        after: formatUsd(t.capPerCommitment.to),
+      })
+    } else if (f === 'capOpenReserves' && t.capOpenReserves) {
+      rows.push({
+        label,
+        before: formatUsd(t.capOpenReserves.from),
+        after: formatUsd(t.capOpenReserves.to),
+      })
+    } else if (f === 'pricePeriodLimit' && t.pricePeriodLimit) {
+      rows.push({
+        label,
+        before: periodWords(t.pricePeriodLimit.from),
+        after: periodWords(t.pricePeriodLimit.to),
+      })
+    } else if (f === 'expiry' && t.expiry) {
+      rows.push({ label, before: day(t.expiry.from), after: day(t.expiry.to) })
+    } else continue
+    why(f)
+  }
+  return rows
+}
+
+/**
  * One row a request's card shows. A change sets a value that stands now beside the one asked for.
  * A request that changes nothing that stood before, such as one sale, states each fact once.
  */
@@ -171,6 +335,8 @@ export function changeWords(request: ApprovalRequest): ChangeWords {
         title: 'Name a supplier',
         rows: [{ label: 'Supplier', before: 'Not named', after: request.terms.supplier }],
       }
+    case 'mandate_change':
+      return { title: "Change the agent's mandate", rows: mandateChangeRows(request.terms) }
     case 'open_mode':
       return {
         title: 'Open the lock to listed suppliers',

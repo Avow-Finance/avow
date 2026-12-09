@@ -393,12 +393,14 @@ describe('a request to approve one booking', () => {
     expect(approvalDecisionDigest(raise, decided, DOMAIN)).toBe(RAISE_DECISION_DIGEST)
   })
 
-  it('reads a decision at versions 1 and 2, and none at version 3', () => {
+  it('reads a decision at versions 1, 2 and 3, and none at version 4', () => {
     expect(isSupportedMessageVersion('ApprovalDecision', '1')).toBe(true)
     expect(isSupportedMessageVersion('ApprovalDecision', APPROVAL_DECISION_BOOKING_VERSION)).toBe(
       true,
     )
-    expect(isSupportedMessageVersion('ApprovalDecision', '3')).toBe(false)
+    // Version 3 is a decision on a change to a buyer's mandate.
+    expect(isSupportedMessageVersion('ApprovalDecision', '3')).toBe(true)
+    expect(isSupportedMessageVersion('ApprovalDecision', '4')).toBe(false)
   })
 
   it('is declined by a decision at its own version, and approved only by its HumanApproval', () => {

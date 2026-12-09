@@ -1,0 +1,148 @@
+import { SETUP_CATEGORIES, type SetupCategory, setupCategoriesJson } from '@avow-finance/spec'
+import type { MandateChangeInput } from '../sandbox/requests.js'
+import { endOf, micros } from './setup-input.js'
+
+/**
+ * One change to the agent's mandate as a model or a person writes it, for the MCP server's
+ * `request_change` with kind `change` and the command's `ask-to-change --change <file>`. Amounts
+ * are dollars and the end is a day. Every change comes with one line of the agent's own saying
+ * why, and nothing here chooses a value: each change is asked for only when it's given.
+ */
+export const CHANGE_INPUT_PROPERTIES = {
+  add_suppliers: {
+    description:
+      'For change: business ids of suppliers to add, or the one word all_test_sellers for every test seller the sandbox lists, which the SDK expands',
+  },
+  remove_suppliers: {
+    type: 'array',
+    items: { type: 'string' },
+    description:
+      'For change: business ids of suppliers your mandate names that it should stop naming',
+  },
+  categories: {
+    type: 'array',
+    items: { type: 'string', enum: [...SETUP_CATEGORIES] },
+    description: `For change: every category your mandate should commit to, each once in the order ${SETUP_CATEGORIES.join(', ')}. compute books GPUs, compute-job runs jobs, service orders services`,
+  },
+  per_commitment: {
+    type: 'number',
+    description: 'For change: the most in dollars for one commitment',
+  },
+  at_once: { type: 'number', description: 'For change: the most in dollars held at once' },
+  in_period: {
+    type: 'number',
+    description: 'For change: the most in dollars committed over period_days, a rolling window',
+  },
+  period_days: {
+    type: 'number',
+    description: 'For change: the whole number of days in_period counts over',
+  },
+  drop_period: {
+    type: 'boolean',
+    description: 'For change: true to ask that your mandate hold no limit over a period',
+  },
+  ends: {
+    type: 'string',
+    description: 'For change: the day your mandate should end, as YYYY-MM-DD',
+  },
+  reasons: {
+    type: 'object',
+    description:
+      'For change: one line of your own for each change you ask for, under suppliers, categories, per_commitment, at_once, in_period (also for drop_period) and ends',
+  },
+} as const
+
+const DAY = 86_400
+
+const ids = (value: unknown, what: string): string[] => {
+  if (!Array.isArray(value) || value.some((s) => typeof s !== 'string' || s.trim() === '')) {
+    throw new RangeError(`${what} has to be a list of business ids`)
+  }
+  return value.map((s: string) => s.trim())
+}
+
+const line = (value: unknown, what: string): string => {
+  if (typeof value !== 'string' || value.trim() === '') {
+    throw new RangeError(`${what} has to be a line of your own saying why`)
+  }
+  return value
+}
+
+/** The change a tool call or a change file gives, or a `RangeError` naming the first thing wrong. */
+export function readChangeInput(args: Record<string, unknown>): MandateChangeInput {
+  const raw = args.reasons ?? {}
+  if (typeof raw !== 'object' || raw === null || Array.isArray(raw)) {
+    throw new RangeError('reasons has to be an object')
+  }
+  const reasons = raw as Record<string, unknown>
+  const why = (key: string) => line(reasons[key], `reasons.${key}`)
+  const change: MandateChangeInput = { reasons: {} }
+  const add =
+    args.add_suppliers === undefined
+      ? undefined
+      : args.add_suppliers === 'all_test_sellers'
+        ? ('test_sellers' as const)
+        : ids(args.add_suppliers, 'add_suppliers')
+  const remove =
+    args.remove_suppliers === undefined ? undefined : ids(args.remove_suppliers, 'remove_suppliers')
+  if (add !== undefined || remove !== undefined) {
+    change.suppliers = { add: add ?? [], remove: remove ?? [] }
+    change.reasons.suppliers = why('suppliers')
+  }
+  if (args.categories !== undefined) {
+    const read = setupCategoriesJson.safeParse(args.categories)
+    if (!read.success) {
+      throw new RangeError(
+        `categories has to list some of ${SETUP_CATEGORIES.join(', ')}, each once and in that order`,
+      )
+    }
+    change.categories = read.data as SetupCategory[]
+    change.reasons.categories = why('categories')
+  }
+  if (args.per_commitment !== undefined) {
+    change.capPerCommitment = micros(args.per_commitment, 'per_commitment')
+    change.reasons.capPerCommitment = why('per_commitment')
+  }
+  if (args.at_once !== undefined) {
+    change.capOpenReserves = micros(args.at_once, 'at_once')
+    change.reasons.capOpenReserves = why('at_once')
+  }
+  if (args.drop_period === true && args.in_period !== undefined) {
+    throw new RangeError('Give in_period or drop_period, never both')
+  }
+  if (args.drop_period === true) {
+    change.pricePeriodLimit = null
+    change.reasons.pricePeriodLimit = why('in_period')
+  } else if (args.in_period !== undefined) {
+    const days = args.period_days
+    if (typeof days !== 'number' || !Number.isInteger(days) || days <= 0) {
+      throw new RangeError('period_days has to be a whole number of days')
+    }
+    change.pricePeriodLimit = {
+      amount: micros(args.in_period, 'in_period'),
+      period: BigInt(days * DAY),
+    }
+    change.reasons.pricePeriodLimit = why('in_period')
+  }
+  if (args.ends !== undefined) {
+    change.expiry = endOf(args.ends)
+    change.reasons.expiry = why('ends')
+  }
+  const known = new Set([
+    'suppliers',
+    'categories',
+    'per_commitment',
+    'at_once',
+    'in_period',
+    'ends',
+  ])
+  for (const key of Object.keys(reasons)) {
+    if (!known.has(key)) throw new RangeError(`reasons.${key} isn't a change this takes`)
+  }
+  const given = Object.keys(change.reasons).length
+  if (given === 0) throw new RangeError('Ask for at least one change, each with its reason')
+  if (Object.keys(reasons).length !== given) {
+    throw new RangeError('Give a reason only for a change you ask for')
+  }
+  return change
+}
