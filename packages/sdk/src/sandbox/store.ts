@@ -28,6 +28,8 @@ import { type Address, type Hex, isAddress } from 'viem'
  * `setup` holds the keys of an agent that started a setup and the request Avow took, so resuming it
  * after a restart keeps the same keys and pairing code. `reports` holds each report of a charge a
  * selling agent filed, with the transaction that sent it, so a report is never sent twice.
+ * `want` holds the want an agent with no business started a setup for, with the offer it chose,
+ * so the agent books it once the setup is active, after a restart too.
  */
 export type SandboxStoreItem =
   | 'business'
@@ -46,6 +48,7 @@ export type SandboxStoreItem =
   | 'worker'
   | 'setup'
   | 'reports'
+  | 'want'
 
 /**
  * Where a sandbox keeps its items, as text. In Node it's the `.avow` folder of the working

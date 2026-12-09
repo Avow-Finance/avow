@@ -1,0 +1,242 @@
+import {
+  dollars,
+  NO_SETUP_CEILINGS,
+  type ServiceOfferVersion,
+  type SetupCeilings,
+  setupReasonJson,
+} from '@avow-finance/spec'
+import { describe, expect, it } from 'vitest'
+import { memoryStore } from './store.js'
+import type { SandboxTestSellers } from './test-sellers.js'
+import type { Want } from './want.js'
+import {
+  chooseForSetup,
+  loadPendingWant,
+  roundedUpLimit,
+  savePendingWant,
+  type WantSetupDeps,
+} from './want-setup.js'
+
+/** Dollars with cents, as micros. */
+const usd = (d: number) => BigInt(Math.round(d * 1_000_000))
+const HOUR = 3600n
+const DAY = 86_400n
+// 2027-01-15T08:00:00Z, a Friday in a test's eyes.
+const NOW = 1_800_000_000n
+const TINDERBROOK = `sandbox-${'7a'.repeat(20)}`
+const OTHER = `sandbox-${'7b'.repeat(20)}`
+
+/** A test H100 hour at `price` dollars a unit, taking `most` units a booking. */
+function h100(supplier: string, price: number, o: { most?: number; lead?: bigint } = {}) {
+  return {
+    supplier,
+    item: {
+      name: 'Test H100 hour',
+      summary:
+        'A test hour of H100 time from a test business. Nothing is delivered and nothing is billed.',
+    },
+    currency: 'USD',
+    unitPrice: usd(price),
+    rules: {
+      evidence: 'None. This is a test item and nothing is delivered.',
+      leadTime: o.lead ?? HOUR,
+      maxPerBooking: o.most ?? 200,
+      dailyCapacity: 3,
+      freeCancelWindow: 900n,
+      lateCancellationBps: 2_000,
+      noShowBps: 5_000,
+      payment: { route: 'invoice', dueAfterDelivery: 7n * DAY },
+    },
+  } satisfies ServiceOfferVersion
+}
+
+/** "8 H100s for 24 hours by Friday, no more than $400", read into a want. */
+const want: Want = {
+  what: 'H100 hour',
+  quantity: 192,
+  deliverBy: NOW + 2n * DAY,
+  maxTotal: dollars(400),
+}
+
+const TESTNET: SetupCeilings = {
+  capPerCommitment: dollars(3000),
+  capOpenReserves: dollars(10_000),
+  lifetime: 90n * DAY,
+  dailyLimit: dollars(5000),
+  maxOrderValue: dollars(3000),
+  maxOutstanding: dollars(10_000),
+  sellerLifetime: 90n * DAY,
+}
+
+const draft = { business: { legalName: 'Zushi Labs', country: 'JP' }, label: 'Research agent' }
+
+function deps(
+  sellers: { id: string; name: string; offers: ServiceOfferVersion[] }[],
+  ceilings = TESTNET,
+): WantSetupDeps {
+  const listed: SandboxTestSellers =
+    sellers.length === 0
+      ? { listed: false }
+      : {
+          listed: true,
+          sellers: sellers.map((s) => ({ businessId: s.id, name: s.name, offers: s.offers })),
+        }
+  return { clock: () => NOW, testSellers: async () => listed, ceilings: async () => ceilings }
+}
+
+const tinderbrook = (offers: ServiceOfferVersion[]) => ({
+  id: TINDERBROOK,
+  name: 'Tinderbrook Compute (test business)',
+  offers,
+})
+
+describe('a limit rounded up from a reserve', () => {
+  it('keeps whole dollars to two significant figures, never below the reserve', () => {
+    expect(roundedUpLimit(dollars(8))).toBe(dollars(8))
+    expect(roundedUpLimit(usd(76.8))).toBe(dollars(77))
+    expect(roundedUpLimit(usd(99.01))).toBe(dollars(100))
+    expect(roundedUpLimit(dollars(192))).toBe(dollars(200))
+    expect(roundedUpLimit(dollars(384))).toBe(dollars(390))
+    expect(roundedUpLimit(dollars(1234))).toBe(dollars(1300))
+    expect(roundedUpLimit(dollars(200))).toBe(dollars(200))
+  })
+})
+
+describe('a want with no business', () => {
+  it("proposes the demo's setup from the best test seller's fit, with a reason for each limit", async () => {
+    const choice = await chooseForSetup(deps([tinderbrook([h100(TINDERBROOK, 2)])]), want, draft)
+    if (choice.kind !== 'propose') throw new Error(`expected a proposal, got ${choice.kind}`)
+    expect(choice.candidate.quote.total).toBe(dollars(384))
+    expect(choice.candidate.quote.reserve).toBe(dollars(192))
+    expect(choice.candidate.testBusiness).toBe(true)
+    const { buyer, reasons, business, label, seller } = choice.proposal
+    expect({ business, label, seller }).toEqual({ ...draft, seller: null })
+    expect(buyer).toEqual({
+      suppliers: [TINDERBROOK],
+      categories: ['service'],
+      capPerCommitment: dollars(200),
+      capOpenReserves: dollars(200),
+      pricePeriodLimit: null,
+      // Delivery by the 17th, the reserve back a day later, so the mandate ends on the 18th.
+      expiry: BigInt(Date.parse('2027-01-18T23:59:59Z') / 1000),
+    })
+    expect(reasons).toEqual({
+      buyer: {
+        suppliers:
+          'Tinderbrook Compute (test business) sells the best fit for this want, 192 units of Test H100 hour for $384',
+        categories:
+          'The booking is an order of a service, so the mandate commits to services alone',
+        capPerCommitment:
+          'Booking 192 units of Test H100 hour from Tinderbrook Compute (test business) reserves $192, rounded up to $200',
+        capOpenReserves:
+          'This one booking is all the mandate holds at once, its $192 reserve, rounded up to $200',
+        expiry:
+          'Delivery is due by 2027-01-17 and the reserve comes back a day after, so the mandate ends on 2027-01-18',
+      },
+      seller: null,
+    })
+    for (const line of Object.values(reasons.buyer ?? {})) {
+      expect(setupReasonJson.safeParse(line).success, line).toBe(true)
+    }
+  })
+
+  it('ranks by the same rule as any want and leaves out what does not fit', async () => {
+    const choice = await chooseForSetup(
+      deps([
+        tinderbrook([h100(TINDERBROOK, 2), h100(TINDERBROOK, 1.5, { most: 100 })]),
+        { id: OTHER, name: 'Other Compute (test business)', offers: [h100(OTHER, 1.9)] },
+      ]),
+      want,
+      draft,
+    )
+    if (choice.kind !== 'propose') throw new Error(`expected a proposal, got ${choice.kind}`)
+    // The $1.50 offer takes 100 units a booking, so the cheapest that fits is $1.90.
+    expect(choice.candidate.version.supplier).toBe(OTHER)
+    expect(choice.proposal.buyer.suppliers).toEqual([OTHER])
+  })
+
+  it('holds a cap to the ceiling when only the rounding passes it', async () => {
+    const tight = { ...TESTNET, capPerCommitment: dollars(195), capOpenReserves: dollars(195) }
+    const choice = await chooseForSetup(
+      deps([tinderbrook([h100(TINDERBROOK, 2)])], tight),
+      want,
+      draft,
+    )
+    if (choice.kind !== 'propose') throw new Error(`expected a proposal, got ${choice.kind}`)
+    expect(choice.proposal.buyer.capPerCommitment).toBe(dollars(195))
+    expect(choice.proposal.reasons.buyer?.capPerCommitment).toMatch(/rounded up to \$195$/)
+  })
+
+  it('passes over a fit the ceilings refuse, and refuses before sending when none fits them', async () => {
+    const low = { ...TESTNET, capPerCommitment: dollars(150) }
+    const cheapButHeavy = {
+      ...h100(OTHER, 1.8),
+      rules: { ...h100(OTHER, 1.8).rules, noShowBps: 10_000 },
+    }
+    const offers = [
+      tinderbrook([
+        { ...h100(TINDERBROOK, 2), rules: { ...h100(TINDERBROOK, 2).rules, noShowBps: 3_000 } },
+      ]),
+      { id: OTHER, name: 'Other Compute (test business)', offers: [cheapButHeavy] },
+    ]
+    const passed = await chooseForSetup(deps(offers, low), want, draft)
+    if (passed.kind !== 'propose') throw new Error(`expected a proposal, got ${passed.kind}`)
+    expect(passed.candidate.version.supplier).toBe(TINDERBROOK)
+    expect(passed.overCeiling.map((c) => c.version.supplier)).toEqual([OTHER])
+
+    const none = await chooseForSetup(
+      deps([tinderbrook([h100(TINDERBROOK, 2)])], { ...TESTNET, capPerCommitment: dollars(100) }),
+      want,
+      draft,
+    )
+    expect(none).toMatchObject({
+      kind: 'over_ceiling',
+      problem: { code: 'setup.over_ceiling' },
+    })
+    if (none.kind === 'over_ceiling') expect(none.problem.detail).toContain('$100')
+
+    const short = await chooseForSetup(
+      deps([tinderbrook([h100(TINDERBROOK, 2)])], { ...TESTNET, lifetime: DAY }),
+      want,
+      draft,
+    )
+    expect(short).toMatchObject({ kind: 'over_ceiling' })
+  })
+
+  it('finds no fit when nothing fits or the sandbox lists no test sellers', async () => {
+    expect(await chooseForSetup(deps([]), want, draft)).toEqual({
+      kind: 'no_fit',
+      testSellers: false,
+    })
+    const dear = await chooseForSetup(deps([tinderbrook([h100(TINDERBROOK, 3)])]), want, draft)
+    expect(dear).toEqual({ kind: 'no_fit', testSellers: true })
+  })
+
+  it("names another seller by its business ID, since its words aren't the SDK's", async () => {
+    const choice = await chooseForSetup(
+      deps([tinderbrook([h100(TINDERBROOK, 2)])], NO_SETUP_CEILINGS),
+      want,
+      draft,
+    )
+    if (choice.kind !== 'propose') throw new Error('expected a proposal')
+    const named = { ...choice.candidate, testBusiness: false }
+    const { wantSetupReasons } = await import('./want-setup.js')
+    const reasons = wantSetupReasons(want, named, choice.proposal.buyer)
+    expect(reasons.suppliers).toBe(
+      `business ${TINDERBROOK} sells the best fit for this want, 192 units of its offer for $384`,
+    )
+    expect(JSON.stringify(reasons)).not.toContain('Test H100 hour')
+  })
+})
+
+describe('the want a setup was started for', () => {
+  it('is kept in the folder and forgotten once booked', async () => {
+    const store = memoryStore()
+    expect(await loadPendingWant(store)).toBeNull()
+    const offer = `0x${'ab'.repeat(32)}` as const
+    await savePendingWant(store, { want, offer, supplier: TINDERBROOK })
+    expect(await loadPendingWant(store)).toEqual({ want, offer, supplier: TINDERBROOK })
+    await savePendingWant(store, null)
+    expect(await loadPendingWant(store)).toBeNull()
+  })
+})

@@ -63,7 +63,10 @@ export const HELP_ALL = `avow-sandbox [start | job | fresh] [--provider local|an
            offset> and --max-total <dollars>. It finds the standing offers that fit, checks the
            best against this agent's mandate, books the first that passes and prints the reserve,
            what was bought from whom and how to cancel or dispute. When the mandate refuses every
-           fit it books nothing, asks nothing and says what would have to change
+           fit it books nothing, asks nothing and says what would have to change. From a folder
+           with no agent, give --business <legal name> and --country <two letters>, and --name if
+           you like: it proposes a setup built from the best test seller's fit, prints one link
+           for your person's passkey, and books once the setup is active
   order    orders units of a supplier's offer with --offer <file> and --quantity, or the demo
            job from another business with --supplier <id>. Either way it checks the quote, funds
            it and waits for the acceptance

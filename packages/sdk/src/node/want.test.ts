@@ -122,9 +122,13 @@ describe("a want's fields", () => {
         /^Ask your person for the latest delivery they accept and the most they pay in total, then call want again with deliver_by, max_total\./,
       ),
     })
-    // The tool needs the same four, and nothing else.
+    // The tool takes the same four, none required by the schema since a call with none carries
+    // on the want a setup was started for, and the three a setup drafts from.
     const tool = MCP_TOOLS.find((t) => t.name === 'want')
-    expect(tool?.inputSchema.required).toEqual([...WANT_FIELDS])
+    expect('required' in (tool?.inputSchema ?? {})).toBe(false)
+    expect(Object.keys(tool?.inputSchema.properties ?? {}).sort()).toEqual(
+      [...WANT_FIELDS, 'business_name', 'country', 'name'].sort(),
+    )
   })
 
   it('refuse a delivery with no offset, one already past, and a total or quantity out of range', () => {
