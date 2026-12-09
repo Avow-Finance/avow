@@ -30,6 +30,8 @@ An agent in any MCP client can ask for its own authority through Avow's MCP serv
 
 A client whose own command isn't on your path gets the exact line to run instead. A settings file that isn't valid JSON is left as it is, and the command prints what to add.
 
+In Claude Code, you can instead install Avow as one plugin from the next release on. Run `/plugin marketplace add Avow-Finance/avow`, then `/plugin install avow@avow`, and Claude Code gets the `avow-commitments` skill and the MCP server together. The plugin starts the server with `npx avow-sandbox` at the exact version Avow released, against the folder you start Claude Code in, so the agent's key lives in `.avow` there, just as `mcp add claude-code` keeps it. Installing makes no key. Start Claude Code in the agent's own folder, and give a second agent a folder of its own.
+
 In Claude Desktop, install the extension. Download [avow-sandbox.mcpb](https://github.com/Avow-Finance/avow/releases/latest/download/avow-sandbox.mcpb) and double-click it, or drag it onto the Claude Desktop window. It then shows as a Desktop connector under Customize > Connectors. The agent keeps its key in an `avow-agent` folder in your home folder, which Claude Desktop sets for you. Change it in the connector's settings only to run a second agent, which needs a folder of its own. Nothing else needs installing, because Claude Desktop runs the extension with its own Node.
 
 Then ask the agent to connect:

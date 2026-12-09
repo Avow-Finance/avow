@@ -1,0 +1,14 @@
+{
+  "name": "avow",
+  "description": "Avow's Claude Code plugin, from Avow's open repository.",
+  "owner": {
+    "name": "Avow",
+    "url": "https://avow.finance"
+  },
+  "plugins": [
+    {
+      "name": "avow",
+      "source": "./"
+    }
+  ]
+}
