@@ -40,6 +40,15 @@ const TRIAL_TOOL = "`try`, which carries Avow's trial proposal on the request"
 const TRIAL_COMMAND = "`--try`, which carries Avow's trial proposal on the request"
 const CATEGORIES = "categories in the buyer's mandate a setup proposes"
 
+/**
+ * The auction commands post, bid and read an outcome. Avow's testnet makes and serves no award
+ * yet, so an outcome after the close reads as unserved until it does.
+ */
+const AUCTIONS = {
+  status: 'coming',
+  why: "Avow's testnet doesn't make or serve an auction's award yet.",
+} as const
+
 /** Every tool the MCP server lists. A tool missing here is a compile error. */
 export const TOOL_AVAILABILITY = {
   connect: { status: 'testnet', nextRelease: TRIAL_TOOL },
@@ -103,6 +112,9 @@ export const COMMAND_AVAILABILITY = {
   negotiate: NEXT_RELEASE,
   counter: NEXT_RELEASE,
   accept: NEXT_RELEASE,
+  tender: AUCTIONS,
+  auction: AUCTIONS,
+  bid: AUCTIONS,
   'ask-to-sell': TESTNET,
   'ask-to-approve-sale': TESTNET,
   'ask-to-change': NEXT_RELEASE,

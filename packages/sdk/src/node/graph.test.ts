@@ -53,6 +53,16 @@ describe("the agent's side of the SDK", () => {
     }
   })
 
+  it('keeps the auction calls and the commands that run them free of the business key', () => {
+    for (const entry of ['sandbox/auctions.js', 'node/auction-commands.js']) {
+      expect(
+        BUSINESS_SIDE.filter((m) => graph(entry).has(m)),
+        entry,
+      ).toEqual([])
+    }
+    expect(graph('sandbox/auctions.js').has('sandbox/agent.js')).toBe(true)
+  })
+
   it('keeps the slices entry, the signer an agent runs for its workers, free of the business key', () => {
     for (const entry of ['slices-entry.js', 'node-slices.js']) {
       const loaded = graph(entry)

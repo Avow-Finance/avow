@@ -1,0 +1,626 @@
+import {
+  type AuctionCheckBase,
+  type AuctionNotice,
+  type AuctionRead,
+  type AvowDomain,
+  auctionTimes,
+  type BidReceipt,
+  type BidSubmission,
+  bidDigest,
+  biddingProblem,
+  bidMandateCheck,
+  bidProblem,
+  clearingVersion,
+  isJobOfferVersion,
+  MESSAGE_VERSIONS,
+  noticeDomain,
+  noticePoster,
+  noticeUnits,
+  type OfferSpec,
+  offerSpecHash,
+  offerVersionId,
+  openBidsProblem,
+  type Parsed,
+  parseAuctionRead,
+  parseBidReceipt,
+  parsePostedNoticeAnswer,
+  postedNoticeProblem,
+  postedOf,
+  type ReasonCode,
+  SANDBOX_PATHS,
+  type SealedBid,
+  type ServiceOfferVersion,
+  type ServiceSettlement,
+  type Signed,
+  type SignedNotice,
+  type SupplierProfile,
+  serviceOfferTerms,
+  signedByPoster,
+  signedNoticeDigest,
+  type TenderNotice,
+} from '@avow-finance/spec'
+import { type Address, type Hex, isAddressEqual, toHex } from 'viem'
+import type { AgentKey } from '../agent.js'
+import { AvowApiError, routeAbsent } from '../http.js'
+import { type BidPreflight, type SandboxAgent, sandboxAgent } from './agent.js'
+import {
+  forgetAuction,
+  type KeptAuction,
+  type KeptBid,
+  keepFirst,
+  keepReceipt,
+  keptAuction,
+  keptAuctions,
+} from './auction-kept.js'
+import { type AuctionOutcome, readOutcome } from './auction-reading.js'
+import { type MailboxOptions, mailboxContext, systemClock } from './mailbox-context.js'
+import { publishedOffers } from './published-offers.js'
+import { holdOffer, mandateToHold, type SellerStanding, saleCheckBeside } from './seller-mandate.js'
+import { sellerStandingOf } from './seller-mandate-read.js'
+import { ledgerOfSale } from './seller-sales.js'
+import type { SandboxStore } from './store.js'
+import { sandboxSupplierProfile } from './supplier-profile.js'
+
+/**
+ * Sealed auctions through Avow's sandbox, from an agent's side. A buyer's agent posts a tender for
+ * a quantity of one item and invites suppliers by business id, and a selling agent posts an
+ * auction of units of an offer version it publishes. Each bidder signs one sealed bid with its own
+ * key: a supplier's signing key on a tender, and a buyer's agent key on an auction.
+ *
+ * Every bid is held to the bidder's own mandate with the spec's `bidMandateCheck` before it's
+ * signed, and a bid either check refuses is never signed or sent. Every notice and bid is kept in
+ * `.avow` before it's sent, and everything read back from Avow is checked before it's trusted, as
+ * `auction-reading.ts` says.
+ *
+ * Avow opens the bids at the close, ranks them and checks both sides' mandates as they stand then,
+ * and the first bid that passes wins. No call here awards, declines or decides anything for a
+ * person, and none approves a request or widens a limit. An award approves nothing either, and the
+ * order it lets through is checked again by Avow, the lock and the keychain. Ordering and funding
+ * an award comes in a later release, so `outcome` reports what the award asks of this agent and
+ * stops there.
+ */
+
+/** What a sandbox with no auction routes is told, whichever call found out. */
+export const AUCTIONS_UNSERVED = "This Avow sandbox doesn't carry auctions yet."
+
+/** Which of the folder's keys signs a request: the agent's enrolled key or its signing key. */
+export type AuctionSide = 'agent' | 'supplier'
+
+/** Why the agent's own side signed and sent nothing, and the code that names it. */
+export class AuctionRefusal extends Error {
+  readonly reason: ReasonCode
+  /** Which check refused: the notice's rules, the agent's own mandate, or the bids it holds. */
+  readonly by: 'notice' | 'mandate' | 'bids'
+  constructor(reason: ReasonCode, by: AuctionRefusal['by'], detail: string) {
+    super(`${detail} (${reason}). Nothing was signed or sent.`)
+    this.name = 'AuctionRefusal'
+    this.reason = reason
+    this.by = by
+  }
+}
+
+/**
+ * Avow takes no new bid from this agent's key until `retryAt`, since two awards its bids won first
+ * lapsed within a day of each other. Nothing was taken, and the bid stays unsent.
+ */
+export class BidderCooldown extends Error {
+  readonly retryAt: bigint
+  constructor(retryAt: bigint) {
+    super(
+      `Avow takes no new bid from this key until ${new Date(Number(retryAt) * 1000).toISOString()}, since two first awards its bids won lapsed within a day of each other. Nothing was bid.`,
+    )
+    this.name = 'BidderCooldown'
+    this.retryAt = retryAt
+  }
+}
+
+/** A tender as its buyer's agent writes it, before its business, key and times are named. */
+export interface TenderDraft {
+  /** The item, in the buyer's words, which a winning offer version names exactly. */
+  item: string
+  quantity: number
+  /** The latest delivery, in unix seconds. */
+  deliverBy: bigint
+  /** The suppliers invited to bid, by business id. */
+  suppliers: readonly string[]
+  /** The most the buyer will pay for the whole quantity, in micros, shown to every bidder. */
+  ceiling?: bigint | null
+  /** The spec every bid's offer version carries exactly, or none. */
+  spec?: OfferSpec | null
+  /** How long the tender takes bids for, in seconds, 30 minutes when left out. */
+  openFor?: bigint
+}
+
+/** An auction as its selling agent writes it, of an offer version this folder publishes. */
+export interface AuctionDraft {
+  /** The id of the service offer version auctioned. */
+  offer: Hex
+  units: number
+  /** The lowest unit price a bid may name, in micros. */
+  floor: bigint
+  openFor?: bigint
+}
+
+/** A bid as an agent places it: a unit price on an auction, or an offer version on a tender. */
+export type BidInput =
+  | { noticeHash: Hex; unitPrice: bigint }
+  | {
+      noticeHash: Hex
+      /** The id of the service offer version this folder publishes that the bid names. */
+      offer: Hex
+    }
+
+/** What every auction call uses, which `sandboxAuctions` hands in and a test replaces. */
+export interface AuctionDeps {
+  businessId: string
+  store: SandboxStore
+  chainId: number
+  /** The chain and the business's own lock, which every request to Avow signs under. */
+  domain: AvowDomain
+  settlement: ServiceSettlement
+  agentKey: Pick<AgentKey, 'sign' | 'accessKeyAddress'>
+  /** The folder's signing key, which throws when the agent was connected without `--sell`. */
+  signing(): { address: Address; sign(p: { hash: Hex }): Promise<Hex> }
+  /** Sends a request signed by one of the folder's keys under the business's lock. */
+  request<T>(
+    side: AuctionSide,
+    path: string,
+    body: unknown,
+    read: (json: unknown) => Parsed<T>,
+  ): Promise<T>
+  /** The service offer versions this folder publishes. */
+  published(): Promise<readonly ServiceOfferVersion[]>
+  sellerStanding(): Promise<SellerStanding>
+  /** The buyer's mandate on a bid, as `SandboxAgent.checkBid` answers it. */
+  checkBuyerBid(base: AuctionCheckBase): Promise<BidPreflight>
+  /** A sandbox supplier as Avow registered it, or null for none. */
+  supplierProfile(businessId: string): Promise<SupplierProfile | null>
+  now(): bigint
+}
+
+const random = (bytes: number): Hex => toHex(crypto.getRandomValues(new Uint8Array(bytes)))
+const lower = <T extends string>(v: T) => v.toLowerCase() as T
+
+/** Who reads a notice for its role: the key that posted it, or the key that bids on it. */
+const sideFor = (kind: SignedNotice['kind'], role: KeptAuction['role']): AuctionSide =>
+  (kind === 'tender') === (role === 'poster') ? 'agent' : 'supplier'
+
+export function auctionCalls(deps: AuctionDeps) {
+  const { store, chainId } = deps
+
+  /** A request, with a sandbox that carries no auctions said plainly. */
+  async function ask<T>(
+    side: AuctionSide,
+    path: string,
+    body: unknown,
+    read: (json: unknown) => Parsed<T>,
+  ): Promise<T> {
+    try {
+      return await deps.request(side, path, body, read)
+    } catch (error) {
+      if (routeAbsent(error)) throw new Error(AUCTIONS_UNSERVED)
+      if (error instanceof AvowApiError && error.cooldownEndsAt !== null) {
+        throw new BidderCooldown(error.cooldownEndsAt)
+      }
+      throw error
+    }
+  }
+
+  /** Sends a notice the folder keeps. Avow answers an identical repeat with the one it holds. */
+  async function sendNotice(kept: KeptAuction): Promise<KeptAuction> {
+    const side = sideFor(kept.notice.kind, 'poster')
+    try {
+      await ask(side, SANDBOX_PATHS.auctionNotices, kept.notice, (json) =>
+        parsePostedNoticeAnswer(json, kept.notice),
+      )
+      return kept
+    } catch (error) {
+      if (!(error instanceof AvowApiError) || error.definite) {
+        await forgetAuction(store, chainId, kept)
+      }
+      throw error
+    }
+  }
+
+  /** Signs a notice under the business's lock, keeps it, and sends it. */
+  async function post(signed: SignedNotice): Promise<KeptAuction> {
+    const problem = postedNoticeProblem(postedOf(signed))
+    if (problem) throw new AuctionRefusal(problem, 'notice', "The notice isn't one Avow takes")
+    const kept: KeptAuction = {
+      role: 'poster',
+      noticeHash: signedNoticeDigest(signed),
+      notice: signed,
+    }
+    // Kept before it's sent, so a send that ends with no answer goes again unchanged.
+    await keepFirst(store, chainId, kept)
+    return sendNotice(kept)
+  }
+
+  const envelope = <T>(type: Signed<T>['type'], domain: AvowDomain, message: T, signature: Hex) =>
+    ({
+      type,
+      schemaVersion: MESSAGE_VERSIONS[type],
+      chainId: domain.chainId,
+      lock: domain.verifyingContract,
+      message,
+      signature: lower(signature),
+    }) satisfies Signed<T>
+
+  /**
+   * Posts a tender from the agent's enrolled key, inviting the suppliers named to bid a whole
+   * fixed-price offer version each. Posting checks no mandate, since a tender commits the buyer to
+   * nothing until the award, which checks the buyer's mandate on each bid as it stands then.
+   */
+  async function postTender(t: TenderDraft): Promise<KeptAuction> {
+    const now = deps.now()
+    const notice: TenderNotice = {
+      notice: random(32),
+      buyer: deps.businessId,
+      agentKey: lower(deps.agentKey.accessKeyAddress),
+      item: t.item,
+      quantity: t.quantity,
+      currency: 'USD',
+      deliverBy: t.deliverBy,
+      suppliers: [...new Set(t.suppliers)].sort(),
+      ceiling: t.ceiling ?? null,
+      specHash: t.spec ? offerSpecHash(t.spec) : null,
+      ...auctionTimes(now, t.openFor),
+    }
+    const posted = { kind: 'tender', notice, spec: t.spec ?? null } as const
+    const problem = postedNoticeProblem(posted)
+    if (problem) throw new AuctionRefusal(problem, 'notice', "The tender isn't one Avow takes")
+    const signature = await deps.agentKey.sign({
+      hash: signedNoticeDigest({
+        kind: 'tender',
+        notice: envelope('TenderNotice', deps.domain, notice, '0x'),
+        spec: posted.spec,
+      }),
+      raw: true,
+    })
+    return post({
+      kind: 'tender',
+      notice: envelope('TenderNotice', deps.domain, notice, signature),
+      spec: posted.spec,
+    })
+  }
+
+  /**
+   * Posts an auction of units of a service offer version this folder publishes, from its signing
+   * key. The version at the floor is held to the seller's mandate in force first, since every
+   * award is a sale at the floor or above, and where Avow holds seller's mandates and none for the
+   * key, nothing is signed.
+   */
+  async function postAuction(a: AuctionDraft): Promise<KeptAuction> {
+    const signing = deps.signing()
+    const base = (await deps.published()).find((v) => offerVersionId(v) === lower(a.offer))
+    if (!base) {
+      throw new RangeError(
+        `This folder publishes no service offer version ${a.offer}, so nothing was signed or sent.`,
+      )
+    }
+    const now = deps.now()
+    const notice: AuctionNotice = {
+      notice: random(32),
+      seller: deps.businessId,
+      signingKey: lower(signing.address),
+      base: offerVersionId(base),
+      units: a.units,
+      floor: a.floor,
+      ...auctionTimes(now, a.openFor),
+    }
+    const unsigned: SignedNotice = {
+      kind: 'auction',
+      notice: envelope('AuctionNotice', deps.domain, notice, '0x'),
+      base,
+    }
+    const problem = postedNoticeProblem(postedOf(unsigned))
+    if (problem) throw new AuctionRefusal(problem, 'notice', "The auction isn't one Avow takes")
+    // Every award is a sale of the base at the floor or above, so the version at the floor is held
+    // to the mandate in force as a listing would be.
+    holdOffer(await deps.sellerStanding(), clearingVersion(base, a.floor), signing.address, now)
+    const signature = await signing.sign({ hash: signedNoticeDigest(unsigned) })
+    return post({ ...unsigned, notice: { ...unsigned.notice, signature: lower(signature) } })
+  }
+
+  /**
+   * Holds the sale a bid on a tender would make to the seller's mandate in force, by the spec's
+   * `bidMandateCheck`, and throws its refusal. Where the deployment holds no seller's mandates,
+   * the signing key is the agent's only limit. Where Avow holds them and none for the key,
+   * `mandateToHold` throws before anything is signed.
+   */
+  async function holdTenderBid(base: AuctionCheckBase, buyer: string, apart: string) {
+    const held = mandateToHold(await deps.sellerStanding())
+    if (!held) return
+    const now = deps.now()
+    const version = base.bid.offer as ServiceOfferVersion
+    const terms = serviceOfferTerms(version, noticeUnits(base.posted), now, deps.settlement)
+    const ledger = await ledgerOfSale(store, held, { orderId: apart, terms }, now)
+    const checked = bidMandateCheck(base, {
+      side: 'supplier',
+      seller: saleCheckBeside(held, { buyer, ledger }, now),
+    })
+    if (checked.result !== 'approved') {
+      throw new AuctionRefusal(
+        checked.reason,
+        'mandate',
+        "The seller's mandate doesn't let this agent stand behind this bid",
+      )
+    }
+  }
+
+  /**
+   * Reads a notice by its digest with one of the folder's keys, and holds it to its poster's
+   * signature.
+   */
+  async function readNotice(side: AuctionSide, noticeHash: Hex): Promise<AuctionRead> {
+    const hash = lower(noticeHash)
+    const read = await ask(side, SANDBOX_PATHS.auctionNotice(hash), {}, (json) =>
+      parseAuctionRead(json, { chainId, noticeHash: hash }),
+    )
+    if (!signedByPoster(read.notice)) {
+      throw new AuctionRefusal(
+        'message.signature_invalid',
+        'notice',
+        "The notice isn't signed by the key it names",
+      )
+    }
+    return read
+  }
+
+  /** Holds an auction to the signing key Avow registered for its seller, before a bid on it. */
+  async function holdToRegisteredSeller(notice: SignedNotice): Promise<void> {
+    if (notice.kind !== 'auction') return
+    const n = notice.notice.message
+    const seller = await deps.supplierProfile(n.seller)
+    if (!seller || !isAddressEqual(seller.signingKey, n.signingKey)) {
+      throw new AuctionRefusal(
+        'supplier.unknown',
+        'notice',
+        "The auction isn't signed by the signing key Avow registered for its seller",
+      )
+    }
+  }
+
+  /** Sends a bid the folder keeps, and keeps Avow's receipt for it. */
+  async function sendBid(
+    kept: Extract<KeptAuction, { role: 'bidder' }>,
+  ): Promise<Extract<KeptAuction, { role: 'bidder' }>> {
+    const side = sideFor(kept.notice.kind, 'bidder')
+    const domain = noticeDomain(kept.notice)
+    let receipt: BidReceipt
+    try {
+      receipt = await ask(side, SANDBOX_PATHS.auctionBids, kept.bid.submission, (json) =>
+        parseBidReceipt(json, { domain, bidHash: kept.bid.bidHash }),
+      )
+    } catch (error) {
+      // A bid Avow refused outright, a cooldown among them, was never held, so it's forgotten.
+      if (!(error instanceof AvowApiError) || error.definite) {
+        await forgetAuction(store, chainId, kept)
+      }
+      throw error
+    }
+    const done = { ...kept, bid: { ...kept.bid, receipt: receipt.receipt } }
+    await keepReceipt(store, chainId, done)
+    return done
+  }
+
+  /**
+   * Places one sealed bid on a notice, by its digest: a unit price on an auction, signed with the
+   * agent's enrolled key, or an offer version this folder publishes on a tender, signed with its
+   * signing key. The notice is read from Avow and held to its poster's signature, the bid is built
+   * and held to the notice by the spec's `bidProblem`, to the open bids the folder holds by
+   * `openBidsProblem`, and to the bidder's own mandate by `bidMandateCheck`, and only then signed.
+   * It's kept before it's sent. A bid can't be taken back once it's sent, and it locks nothing and
+   * counts against no limit until it wins.
+   *
+   * Placing the same bid again, after a send that ended with no answer, sends the kept bid
+   * unchanged. Avow takes one bid from each business on a notice.
+   */
+  async function bid(input: BidInput): Promise<Extract<KeptAuction, { role: 'bidder' }>> {
+    const hash = lower(input.noticeHash)
+    const earlier = await keptAuction(store, chainId, hash)
+    if (earlier?.role === 'poster') {
+      throw new AuctionRefusal('auction.own_notice', 'notice', 'This agent posted the notice')
+    }
+    if (earlier?.role === 'bidder') {
+      if (earlier.bid.receipt) return earlier
+      return sendBid(earlier)
+    }
+    const side: AuctionSide = 'offer' in input ? 'supplier' : 'agent'
+    const read = await readNotice(side, hash)
+    const notice = read.notice
+    await holdToRegisteredSeller(notice)
+    const posted = postedOf(notice)
+    const domain = noticeDomain(notice)
+    if ('offer' in input !== (notice.kind === 'tender')) {
+      throw new AuctionRefusal(
+        'auction.bid_mismatch',
+        'notice',
+        notice.kind === 'tender'
+          ? 'A tender takes a bid of an offer version this folder publishes'
+          : 'An auction takes a bid of a unit price',
+      )
+    }
+    if (read.ownBid) {
+      throw new AuctionRefusal(
+        'auction.bid_duplicate',
+        'bids',
+        'Your business already bid on this notice',
+      )
+    }
+    const now = deps.now()
+    const shut = biddingProblem(posted.notice, now)
+    if (shut) throw new AuctionRefusal(shut, 'notice', 'The notice takes no bid now')
+
+    let offer: ServiceOfferVersion | null = null
+    if ('offer' in input) {
+      offer = (await deps.published()).find((v) => offerVersionId(v) === lower(input.offer)) ?? null
+      if (!offer) {
+        throw new RangeError(
+          `This folder publishes no service offer version ${input.offer}, so nothing was signed or sent.`,
+        )
+      }
+    }
+    const signer = side === 'agent' ? deps.agentKey.accessKeyAddress : deps.signing().address
+    const message: SealedBid = {
+      noticeHash: hash,
+      bidder: deps.businessId,
+      signer: lower(signer),
+      offer: offer ? offerVersionId(offer) : null,
+      unitPrice: offer ? offer.unitPrice : (input as { unitPrice: bigint }).unitPrice,
+      salt: random(32),
+      expiry: posted.notice.horizon,
+    }
+    const unfit = bidProblem(posted, domain, message, offer)
+    if (unfit) throw new AuctionRefusal(unfit, 'notice', "The bid doesn't fit the notice")
+    const open = (await keptAuctions(store, chainId)).flatMap((k) =>
+      k.role === 'bidder'
+        ? [{ noticeHash: k.noticeHash, closesAt: k.notice.notice.message.closesAt }]
+        : [],
+    )
+    const many = openBidsProblem(open, hash, now)
+    if (many) throw new AuctionRefusal(many, 'bids', 'This agent holds too many open bids')
+
+    // The checks read only the bid's terms, so it's checked before anything is signed.
+    const base: AuctionCheckBase = {
+      posted,
+      bid: { bid: envelope('SealedBid', domain, message, '0x'), offer, receivedAt: now },
+      settlement: deps.settlement,
+    }
+    if (side === 'agent') {
+      const checked = await deps.checkBuyerBid(base)
+      if (!checked.passes) {
+        throw new AuctionRefusal(
+          checked.code,
+          'mandate',
+          "The buyer's mandate doesn't let this agent stand behind this bid",
+        )
+      }
+    } else {
+      await holdTenderBid(base, noticePoster(posted), `bid:${hash}`)
+    }
+
+    const bidHash = bidDigest(message, domain)
+    const signature =
+      side === 'agent'
+        ? await deps.agentKey.sign({ hash: bidHash, raw: true })
+        : await deps.signing().sign({ hash: bidHash })
+    const submission: BidSubmission = {
+      bid: envelope('SealedBid', domain, message, signature),
+      offer,
+    }
+    const kept: Extract<KeptAuction, { role: 'bidder' }> = {
+      role: 'bidder',
+      noticeHash: hash,
+      notice,
+      bid: { submission, bidHash: lower(bidHash), receipt: null } satisfies KeptBid,
+    }
+    // Kept before it's sent, so a send that ends with no answer goes again unchanged. A bid this
+    // folder kept meanwhile goes in its place, unchanged, so it never sends two.
+    const first = await keepFirst(store, chainId, kept)
+    if (first.role === 'poster') {
+      throw new AuctionRefusal('auction.own_notice', 'notice', 'This agent posted the notice')
+    }
+    return first.bid.receipt ? first : sendBid(first)
+  }
+
+  /** The notices this agent posted and the bids it placed, oldest first, from the folder alone. */
+  const auctions = () => keptAuctions(store, chainId)
+
+  /**
+   * Where a notice this agent posted or bid on stands, read from Avow and checked as
+   * `auction-reading.ts` says before anything in it is reported. A bid whose send ended with no
+   * answer is sent again unchanged first. The first read after the close makes the award, and the
+   * first read after an award's window ends makes the fallback, so reading is all it takes.
+   */
+  async function outcome(noticeHash: Hex): Promise<AuctionOutcome> {
+    let kept = await keptAuction(store, chainId, noticeHash)
+    if (!kept) {
+      throw new RangeError(
+        `This folder posted no notice and placed no bid on ${noticeHash}, so there's no outcome to read here.`,
+      )
+    }
+    if (kept.role === 'bidder' && !kept.bid.receipt) kept = await sendBid(kept)
+    const read = await readNotice(sideFor(kept.notice.kind, kept.role), kept.noticeHash)
+    return readOutcome({ kept, read, agentKey: deps.agentKey.accessKeyAddress })
+  }
+
+  return { postTender, postAuction, bid, auctions, outcome }
+}
+
+export type AuctionCalls = ReturnType<typeof auctionCalls>
+
+/** Sealed auctions as an agent in a folder reaches them. */
+export interface SandboxAuctions {
+  readonly businessId: string
+  /**
+   * Posts a tender from the agent's enrolled key, inviting suppliers by business id to bid a whole
+   * fixed-price offer version each, and answers with the notice as the folder keeps it. Hand its
+   * `noticeHash` to each supplier invited, since Avow lists no tenders.
+   */
+  postTender(t: TenderDraft): Promise<KeptAuction>
+  /**
+   * Posts an auction of units of a service offer version this folder publishes, from its signing
+   * key, after holding the version at the floor to its seller's mandate. It throws for an agent
+   * connected without `--sell`.
+   */
+  postAuction(a: AuctionDraft): Promise<KeptAuction>
+  /**
+   * Places one sealed bid, checked against the bidder's own mandate before it's signed. A key Avow
+   * cools down after two lapsed awards throws a `BidderCooldown` with when it takes bids again.
+   */
+  bid(input: BidInput): Promise<Extract<KeptAuction, { role: 'bidder' }>>
+  /** The notices this agent posted and the bids it placed, oldest first, from the folder alone. */
+  auctions(): Promise<KeptAuction[]>
+  /**
+   * Where a notice this agent posted or bid on stands, checked before anything is reported. When
+   * an award stands for this agent's key, `forYou` says what it lets the agent order and by when.
+   */
+  outcome(noticeHash: Hex): Promise<AuctionOutcome>
+}
+
+/**
+ * The auction calls for the agent in a folder, with its enrolled key and, when it sells, its
+ * signing key. They load no module that holds the business's key.
+ */
+export async function sandboxAuctions(o: MailboxOptions = {}): Promise<SandboxAuctions> {
+  const context = await mailboxContext(o)
+  const { store, deployment, domain } = context
+  const { business } = context.item
+  let buyer: Promise<SandboxAgent> | undefined
+  const buyerAgent = () =>
+    (buyer ??= sandboxAgent({ store, deployment, session: null, fetch: context.send }))
+  const sellerStanding = sellerStandingOf({
+    deployment,
+    send: context.send,
+    business,
+    signing: () => context.needSupplier().signing,
+  })
+  const calls = auctionCalls({
+    businessId: business.businessId,
+    store,
+    chainId: deployment.chainId,
+    domain,
+    settlement: {
+      arbiter: deployment.arbiter,
+      day90SupplierShareBps: deployment.day90SupplierShareBps,
+    },
+    agentKey: context.agentKey,
+    signing: () => context.needSupplier().signing,
+    request: (side, path, body, read) =>
+      (side === 'agent' ? context.asAgent : context.needSupplier().asSupplier)({
+        domain,
+        path,
+        body,
+        read,
+      }),
+    published: async () =>
+      (await publishedOffers(store)).filter((v): v is ServiceOfferVersion => !isJobOfferVersion(v)),
+    sellerStanding,
+    checkBuyerBid: async (base) => (await buyerAgent()).checkBid(base),
+    supplierProfile: (businessId) =>
+      sandboxSupplierProfile(deployment.apiUrl, businessId, context.send),
+    now: systemClock,
+  })
+  return { businessId: business.businessId, ...calls }
+}

@@ -100,6 +100,14 @@ export const REASON_CODES = {
   'auction.award_mismatch':
     "The award or the order doesn't match what the notice and the winning bid make",
   'auction.bid_omitted': "The bid isn't listed among the bids the award was made from",
+  'auction.unknown':
+    'Avow holds no notice with that digest that this key may know of, so post the notice or check its digest',
+  'auction.registered_after_notice':
+    'Avow holds no sandbox registration of your business from before the auction was posted, so it may bid only on auctions posted after it registered',
+  'auction.bidder_cooldown':
+    "Two awards this key's bids won first lapsed within 24 hours of each other, so it takes no new bid until `retryAt`",
+  'auction.notice_taken':
+    'Another notice already has those 32 random bytes as its id, so post the notice with an id of its own',
   'negotiation.rounds_exhausted':
     'The thread has taken as many proposals and counter-offers as a thread can',
   'mandate.currency_not_allowed': "The terms' currency isn't the mandate's",

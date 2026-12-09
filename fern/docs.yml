@@ -65,6 +65,8 @@ navigation:
     contents:
       - page: Negotiation threads
         path: ./docs/pages/negotiation.mdx
+      - page: Sealed auctions
+        path: ./docs/pages/auctions.mdx
   - section: Govern an agent
     path: ./docs/pages/govern-an-agent.mdx
     contents:

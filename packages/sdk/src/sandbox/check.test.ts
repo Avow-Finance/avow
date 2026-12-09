@@ -1,7 +1,9 @@
 import {
+  auctionTimes,
   dollars,
   JOB_CATEGORY,
   mandateHash,
+  offerVersionId,
   SANDBOX_PATHS,
   SERVICE_CATEGORY,
   type ServiceOfferVersion,
@@ -405,6 +407,98 @@ describe("checking a service order before it's sent", () => {
       passes: false,
       code: 'mandate.ends_before_window',
       layer: 'sdk',
+    })
+  })
+})
+
+describe("checking a bid on an offer auction before it's signed", () => {
+  /** An auction of four transcripts from the seller, with a bid at `unitPrice` signed by `agent`. */
+  const bidOn = (
+    agent: { mandate: { message: { agentKey: string } } },
+    unitPrice: bigint,
+    from = SELLER,
+  ) => {
+    const base = transcripts(from)
+    const now = BigInt(Math.floor(Date.now() / 1000))
+    const notice = {
+      notice: `0x${'01'.repeat(32)}` as const,
+      seller: from,
+      signingKey: '0x00000000000000000000000000000000000000c3' as const,
+      base: offerVersionId(base),
+      units: 4,
+      floor: dollars(30),
+      ...auctionTimes(now),
+    }
+    const posted = { kind: 'auction' as const, notice, base }
+    const bid = {
+      type: 'SealedBid' as const,
+      schemaVersion: '1',
+      chainId: deployment.chainId,
+      lock: LOCK,
+      message: {
+        noticeHash: `0x${'02'.repeat(32)}` as const,
+        bidder: 'sandbox-business',
+        signer: agent.mandate.message.agentKey.toLowerCase() as `0x${string}`,
+        offer: null,
+        unitPrice,
+        salt: `0x${'03'.repeat(32)}` as const,
+        expiry: notice.horizon,
+      },
+      signature: '0x' as const,
+    }
+    return {
+      posted,
+      bid: { bid, offer: null, receivedAt: now },
+      settlement: {
+        arbiter: deployment.arbiter,
+        day90SupplierShareBps: deployment.day90SupplierShareBps,
+      },
+    }
+  }
+
+  it("passes a bid inside every limit by the spec's bid check, and sends nothing", async () => {
+    const agent = await buyer()
+    expect(await agent.checkBid(bidOn(agent, dollars(40)))).toEqual({ passes: true })
+    expect(chain.sent).toBe(0)
+  })
+
+  it("refuses a bid whose total is over the mandate's price limit, or whose seller Avow doesn't know", async () => {
+    const agent = await buyer({ priceCap: dollars(150) })
+    expect(await agent.checkBid(bidOn(agent, dollars(40)))).toEqual({
+      passes: false,
+      code: 'mandate.over_price_limit',
+      layer: 'sdk',
+    })
+    expect(await agent.checkBid(bidOn(agent, dollars(35)))).toEqual({ passes: true })
+    expect(await agent.checkBid(bidOn(agent, dollars(35), STRANGER))).toEqual({
+      passes: false,
+      code: 'supplier.unknown',
+      layer: 'avow',
+    })
+  })
+
+  it("refuses a bid on an auction whose seller the mandate doesn't name, by the spec's bid check, and sends nothing", async () => {
+    const agent = await buyer({ suppliers: [STRANGER] })
+    expect(await agent.checkBid(bidOn(agent, dollars(40)))).toEqual({
+      passes: false,
+      code: 'mandate.supplier_not_allowed',
+      layer: 'sdk',
+    })
+    const anyone = await buyer({ suppliers: [], categories: [SERVICE_CATEGORY] })
+    expect(await anyone.checkBid(bidOn(anyone, dollars(40)))).toMatchObject({
+      passes: false,
+      code: 'mandate.supplier_not_allowed',
+    })
+    expect(chain.sent).toBe(0)
+  })
+
+  it('refuses a bid while the lock already holds the most the mandate lets it hold at once', async () => {
+    chain.open = dollars(950)
+    const agent = await buyer()
+    expect(await agent.checkBid(bidOn(agent, dollars(40)))).toEqual({
+      passes: false,
+      code: 'mandate.over_open_reserves_cap',
+      layer: 'avow',
     })
   })
 })

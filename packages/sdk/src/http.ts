@@ -14,6 +14,7 @@ import {
   newRequestId,
   type Parsed,
   parseApiError,
+  parseBidderCooldown,
   parseCancellationAnswer,
   parseContestStatementAnswer,
   parseEnrollment,
@@ -72,6 +73,11 @@ export class AvowApiError extends Error {
    * waits on the same subject, or null for any other answer.
    */
   readonly waitingRequest: string | null
+  /**
+   * When a bidder's key takes bids again, in unix seconds by Avow's clock, for a refusal with
+   * `auction.bidder_cooldown`, or null for any other answer.
+   */
+  readonly cooldownEndsAt: bigint | null
 
   constructor(
     message: string,
@@ -83,6 +89,7 @@ export class AvowApiError extends Error {
       sponsorship?: SponsorshipRefusal | null
       sandboxLimit?: SandboxLimitRefusal | null
       waitingRequest?: string | null
+      cooldownEndsAt?: bigint | null
     },
     options?: { cause?: unknown },
   ) {
@@ -95,6 +102,7 @@ export class AvowApiError extends Error {
     this.sponsorship = details.sponsorship ?? null
     this.sandboxLimit = details.sandboxLimit ?? null
     this.waitingRequest = details.waitingRequest ?? null
+    this.cooldownEndsAt = details.cooldownEndsAt ?? null
   }
 }
 
@@ -360,6 +368,7 @@ export function avowRequests(config: AvowRequestConfig) {
                 sponsorship: parseSponsorshipRefusal(json),
                 sandboxLimit,
                 waitingRequest: parseWaitingRequest(json),
+                cooldownEndsAt: parseBidderCooldown(json),
               },
             )
           }
