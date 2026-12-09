@@ -2,6 +2,7 @@ import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { formatUsd, offerVersionId } from '@avow-finance/spec'
 import { describe, expect, it, vi } from 'vitest'
+import { sandboxTestSellers } from '../sandbox/test-sellers.js'
 import { SELLER, testPing } from '../test/test-sellers.js'
 import { readSetupInput, SETUP_INPUT_SHAPE } from './setup-input.js'
 import { testSellersCommand, testSellersLines } from './test-sellers.js'
@@ -35,6 +36,21 @@ describe('avow-sandbox test-sellers', () => {
     try {
       await testSellersCommand(async () => one)
       expect(log).toHaveBeenCalledWith(testSellersLines(one).join('\n'))
+    } finally {
+      log.mockRestore()
+    }
+  })
+
+  it("says the sandbox didn't answer when Avow is unreachable, and prints no list", async () => {
+    const log = vi.spyOn(console, 'log').mockImplementation(() => {})
+    const down = (async () => {
+      throw new TypeError('fetch failed')
+    }) as unknown as typeof fetch
+    try {
+      await expect(testSellersCommand(() => sandboxTestSellers({ fetch: down }))).rejects.toThrow(
+        "didn't answer: fetch failed",
+      )
+      expect(log).not.toHaveBeenCalled()
     } finally {
       log.mockRestore()
     }
