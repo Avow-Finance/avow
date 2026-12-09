@@ -70,10 +70,12 @@ const endOfDay = (at: bigint): bigint => (at / DAY + 1n) * DAY - 1n
 
 /**
  * A reserve rounded up to whole dollars with two significant figures, such as $192 to $200 or
- * $76.80 to $77, so the limit a person reads is a round figure and never below the reserve.
+ * $76.80 to $77, so the limit a person reads is a round figure and never below the reserve. It's
+ * at least $1, since a mandate allows something above zero for one commitment.
  */
 export function roundedUpLimit(reserve: bigint): bigint {
   let dollars = (reserve + MICROS - 1n) / MICROS
+  if (dollars < 1n) dollars = 1n
   let scale = 1n
   while (dollars >= 100n) {
     dollars = (dollars + 9n) / 10n
@@ -84,10 +86,11 @@ export function roundedUpLimit(reserve: bigint): bigint {
 
 /**
  * The buyer's mandate a want needs from `candidate`. Each cap is the booking's reserve rounded up
- * by `roundedUpLimit` and held under the ceiling when only the rounding passes it. The mandate ends
- * at the end of the UTC day the reserve would come back if the booking delivered at the want's
- * deadline, since a booking made later than now still has to deliver by then, and a service's
- * reserve comes back `SERVICE_CHARGE_AFTER` after its delivery deadline.
+ * by `roundedUpLimit` and held at the ceiling when only the rounding passes it, and the cap for one
+ * commitment is never above the cap held at once, as a mandate requires. The mandate ends at the
+ * end of the UTC day the reserve would come back if the booking delivered at the want's deadline,
+ * since a booking made later than now still has to deliver by then, and a service's reserve comes
+ * back `SERVICE_CHARGE_AFTER` after its delivery deadline.
  */
 export function wantSetupBuyer(
   want: Want,
@@ -98,11 +101,13 @@ export function wantSetupBuyer(
   const rounded = roundedUpLimit(reserve)
   const under = (ceiling: bigint | null) =>
     ceiling !== null && rounded > ceiling && reserve <= ceiling ? ceiling : rounded
+  const atOnce = under(ceilings.capOpenReserves)
+  const one = under(ceilings.capPerCommitment)
   return {
     suppliers: [candidate.version.supplier],
     categories: [SERVICE_CATEGORY],
-    capPerCommitment: under(ceilings.capPerCommitment),
-    capOpenReserves: under(ceilings.capOpenReserves),
+    capPerCommitment: one < atOnce ? one : atOnce,
+    capOpenReserves: atOnce,
     pricePeriodLimit: null,
     expiry: endOfDay(want.deliverBy + SERVICE_CHARGE_AFTER),
   }
@@ -110,13 +115,16 @@ export function wantSetupBuyer(
 
 const day = (seconds: bigint) => new Date(Number(seconds) * 1000).toISOString().slice(0, 10)
 const units = (n: number) => `${n} unit${n === 1 ? '' : 's'}`
+const days = (seconds: bigint) => {
+  const n = seconds / DAY
+  return n === 1n ? 'a day' : `${n} days`
+}
 
 /**
- * One reason for each limit of `buyer`, in the SDK's words, from the want and the offer. A test
- * seller is named by the name the sandbox lists, which carries its test business label, with its
- * item. Any other seller is named by its business ID alone, since its name and items are its own
- * words. A line a reason can't hold, such as an item name with a quote mark, falls back to one that
- * names neither.
+ * One reason for each limit of `buyer`, in the SDK's words, from the want and the offer's figures.
+ * No reason holds a word the seller wrote, so an offer's text can't pose as the agent's reason on
+ * the setup page. A test seller is named by the name the sandbox lists, which carries its test
+ * business label, and any other seller by its business ID alone.
  */
 export function wantSetupReasons(
   want: Want,
@@ -125,25 +133,31 @@ export function wantSetupReasons(
 ): SetupBuyerReasons {
   const { quote, version } = candidate
   const reserve = formatUsd(quote.reserve)
-  const named = candidate.testBusiness
-    ? {
-        seller: candidate.supplier.name,
-        booking: `${units(want.quantity)} of ${version.item.name}`,
-      }
-    : { seller: `business ${version.supplier}`, booking: `${units(want.quantity)} of its offer` }
-  const plain = { seller: `business ${version.supplier}`, booking: units(want.quantity) }
-  const rounded = (cap: bigint) => (cap > quote.reserve ? `, rounded up to ${formatUsd(cap)}` : '')
-  const lines = (n: typeof named): SetupBuyerReasons => ({
-    suppliers: `${n.seller} sells the best fit for this want, ${n.booking} for ${formatUsd(quote.total)}`,
+  const booking = units(want.quantity)
+  const rounded = (cap: bigint) =>
+    cap === roundedUpLimit(quote.reserve)
+      ? cap > quote.reserve
+        ? `, rounded up to ${formatUsd(cap)}`
+        : ''
+      : `, held at the ${formatUsd(cap)} setup ceiling`
+  const lines = (seller: string, from: string): SetupBuyerReasons => ({
+    suppliers: `${seller} sells the best fit for this want, ${booking} for ${formatUsd(quote.total)}`,
     categories: 'The booking is an order of a service, so the mandate commits to services alone',
-    capPerCommitment: `Booking ${n.booking} from ${n.seller} reserves ${reserve}${rounded(buyer.capPerCommitment)}`,
+    capPerCommitment: `Booking ${booking}${from} reserves ${reserve}${rounded(buyer.capPerCommitment)}`,
     capOpenReserves: `This one booking is all the mandate holds at once, its ${reserve} reserve${rounded(buyer.capOpenReserves)}`,
-    expiry: `Delivery is due by ${day(want.deliverBy)} and the reserve comes back a day after, so the mandate ends on ${day(buyer.expiry)}`,
+    expiry: `Delivery is due by ${day(want.deliverBy)} and the reserve comes back ${days(SERVICE_CHARGE_AFTER)} after, so the mandate ends on ${day(buyer.expiry)}`,
   })
   const fits = (r: SetupBuyerReasons) =>
     Object.values(r).every((line) => setupReasonJson.safeParse(line).success)
-  const first = lines(named)
-  return fits(first) ? first : lines(plain)
+  const byId = `business ${version.supplier}`
+  const tries = [
+    ...(candidate.testBusiness
+      ? [lines(candidate.supplier.name, ` from ${candidate.supplier.name}`)]
+      : []),
+    lines(byId, ` from ${byId}`),
+    lines('This seller', ''),
+  ]
+  return tries.find(fits) ?? (tries[tries.length - 1] as SetupBuyerReasons)
 }
 
 /**

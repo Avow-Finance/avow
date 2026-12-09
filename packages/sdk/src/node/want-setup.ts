@@ -4,11 +4,12 @@ import {
   agentLabelProblem,
   formatUsd,
   quotedText,
+  type SetupBuyer,
   setupBusinessJson,
 } from '@avow-finance/spec'
 import { setupLinkWaitsSentence } from '../sandbox/setup-request.js'
 import type { SandboxStore } from '../sandbox/store.js'
-import type { Want } from '../sandbox/want.js'
+import type { Want, WantCandidate } from '../sandbox/want.js'
 import {
   loadPendingWant,
   type PendingWant,
@@ -90,12 +91,40 @@ export function readWantDraft(args: Record<string, unknown>): WantSetupDraft | {
   return { business: business.data, label }
 }
 
-/** What one approval with the business's passkey grants, in the words the person reads. */
-export function approvesWords(choice: Extract<WantSetupChoice, { kind: 'propose' }>): string {
+const day = (seconds: bigint) => new Date(Number(seconds) * 1000).toISOString().slice(0, 10)
+const units = (n: number) => `${n} unit${n === 1 ? '' : 's'}`
+
+/** The seller as a person hears it said aloud, a test seller by the name the sandbox lists. */
+const sellerAloud = (c: WantCandidate) => (c.testBusiness ? c.supplier.name : sellerWords(c))
+
+/** The caps a buyer's mandate holds, in as few words as say them exactly. */
+const capsWords = (b: SetupBuyer) =>
+  b.capPerCommitment === b.capOpenReserves
+    ? `up to ${formatUsd(b.capOpenReserves)} reserved at once`
+    : `up to ${formatUsd(b.capPerCommitment)} for one commitment and ${formatUsd(b.capOpenReserves)} reserved at once`
+
+/**
+ * What one approval with the business's new passkey grants and what the agent then books, short
+ * and plain enough to read aloud, with the link, the pairing code and that the link grants nothing.
+ */
+export function relayLines(
+  choice: Extract<WantSetupChoice, { kind: 'propose' }>,
+  want: Want,
+  s: { link: string; pairingCode: string },
+): string[] {
   const { proposal, candidate } = choice
   const b = proposal.buyer
-  return `Approving once with that passkey sets up ${quotedText(proposal.business.legalName)} and gives this agent, ${quotedText(proposal.label)}, authority to commit only with ${sellerWords(candidate)}, only for services, up to ${formatUsd(b.capPerCommitment)} for one commitment and ${formatUsd(b.capOpenReserves)} reserved at once, until ${iso(b.expiry)}. The page also sets how much this agent's key can move in a day. The approval moves no money by itself, and your person can change any limit before approving.`
+  return [
+    `One approval with a new passkey sets up ${quotedText(proposal.business.legalName)} and lets ${quotedText(proposal.label)} commit only with ${sellerAloud(candidate)}, only for services, ${capsWords(b)}, until the end of ${day(b.expiry)} UTC.`,
+    `Then it books ${units(want.quantity)} for ${formatUsd(candidate.quote.total)}, which reserves ${formatUsd(candidate.quote.reserve)}.`,
+    `Open ${s.link} and check it shows pairing code ${s.pairingCode}.`,
+    'The link grants nothing by itself.',
+  ]
 }
+
+/** What the model knows about a setup page that the person doesn't need read to them. */
+const PAGE_WORDS =
+  "On that page your person creates the business's passkey and can change any limit before approving. The page also sets how much this agent's key can move in a day. The approval moves no money by itself."
 
 /** What a want says once its setup waits for the person, the first time it's asked. */
 export function proposedLines(
@@ -104,19 +133,21 @@ export function proposedLines(
   s: Extract<SetupState, { at: 'waiting' }>,
 ): string[] {
   return [
-    'Waiting for your approval. Your person has no Avow business yet, so this agent proposed setting one up for this want, and nothing was booked.',
-    `The best fit is this. ${candidateWords(choice.candidate, want.quantity)}`,
-    ...(choice.overCeiling.length > 0
-      ? [
-          `${choice.overCeiling.length === 1 ? 'A cheaper or sooner fit needs' : `${choice.overCeiling.length} cheaper or sooner fits need`} more than a setup may ask for here, so this is the best a setup can reach.`,
-        ]
-      : []),
-    `Send your person this link, on their phone or anywhere else, with pairing code ${s.pairingCode}: ${s.link}`,
-    `On that page they create the business's passkey and check the page shows the same code. ${approvesWords(choice)}`,
-    bookAfterWords(),
-    `${setupLinkWaitsSentence(s.earlierLink, BigInt(s.expiresAt))} The link grants nothing by itself.`,
-    SELLER_WORDS,
-    KEY_STAYS,
+    "Waiting for your person's approval to set up a business for this want, and nothing was booked. Send your person the next four sentences as they are.",
+    relayLines(choice, want, s).join(' '),
+    [
+      `The rest is for you. The best fit is this. ${candidateWords(choice.candidate, want.quantity)}`,
+      ...(choice.overCeiling.length > 0
+        ? [
+            `${choice.overCeiling.length === 1 ? 'A cheaper or sooner fit needs' : `${choice.overCeiling.length} cheaper or sooner fits need`} more than a setup may ask for here, so this is the best a setup can reach.`,
+          ]
+        : []),
+      PAGE_WORDS,
+      bookAfterWords(),
+      setupLinkWaitsSentence(s.earlierLink, BigInt(s.expiresAt)),
+      SELLER_WORDS,
+      KEY_STAYS,
+    ].join(' '),
   ]
 }
 
@@ -176,18 +207,16 @@ function proposedFacts(
   }
 }
 
-/** The answer for where a want's setup stands when it's read again. */
+/** The answer for where a want's setup stands when it's read again, which books nothing. */
 function standingAnswer(s: SetupState, pending: PendingWant): ToolAnswer {
   const facts = { status: 'waiting_for_approval', offer: pending.offer, setup: s }
   if (s.at === 'waiting') {
     return {
       text: [
-        `Still waiting for your person to approve the setup for this want, ${pending.want.quantity === 1 ? '1 unit' : `${pending.want.quantity} units`} of ${quotedText(pending.want.what)}. Nothing was booked.`,
-        `Send them this link if they don't have it, with pairing code ${s.pairingCode}: ${s.link}`,
-        "One approval with the business's passkey there sets the business up and gives this agent the limits the page shows, and moves no money by itself.",
-        bookAfterWords(),
-        KEY_STAYS,
-      ].join(' '),
+        `Still waiting for your person to approve the setup for this want, ${units(pending.want.quantity)} of ${quotedText(pending.want.what)}, and nothing was booked. If they don't have the link, send them the next two sentences as they are.`,
+        `Open ${s.link} and check it shows pairing code ${s.pairingCode}. The link grants nothing by itself.`,
+        `The rest is for you. ${PAGE_WORDS} ${bookAfterWords()} ${KEY_STAYS}`,
+      ].join('\n\n'),
       structured: facts,
       isError: false,
     }
@@ -196,6 +225,22 @@ function standingAnswer(s: SetupState, pending: PendingWant): ToolAnswer {
     return {
       text: `Your person approved the setup, and Avow is carrying it out. This agent holds no authority and booked nothing until every step has landed. ${bookAfterWords()}`,
       structured: facts,
+      isError: false,
+    }
+  }
+  if (s.at === 'ended' || s.at === 'failed' || s.at === 'none' || s.at === 'saved') {
+    const why =
+      s.at === 'ended' || s.at === 'failed' ? s.reason : 'The setup for this want is gone.'
+    return {
+      text: `${why} Nothing was booked. Call want again with the four fields to propose afresh.`,
+      structured: { status: 'setup_ended', setup: s },
+      isError: true,
+    }
+  }
+  if (s.at === 'connected') {
+    return {
+      text: `Your person approved the setup, and this agent is connected to ${s.businessId}. ${BOOK_PENDING_WANT}`,
+      structured: { status: 'approved', setup: s, offer: pending.offer },
       isError: false,
     }
   }
@@ -225,7 +270,10 @@ export function wantSetupTool(o: {
 }) {
   const { store, setup } = o
 
-  /** Carries a kept want on: books it once the setup is active, or says where the setup stands. */
+  /**
+   * Carries a kept want on: books it once the setup is active, forgets it once the setup ended, or
+   * says where the setup stands. Only `want` calls this, since it's the one place a kept want books.
+   */
   async function carryOn(pending: PendingWant): Promise<ToolAnswer> {
     const s = await setup.status(0)
     if (s.at === 'connected') {
@@ -233,22 +281,15 @@ export function wantSetupTool(o: {
       // with the four fields books afresh.
       await savePendingWant(store, null)
       const told = await o.book(pending.want)
+      // The answer leads with what the booking says, the reserve first when it booked.
       return {
         ...told,
-        text: `Your person approved the setup, and this agent is connected to ${s.businessId}. ${told.text}`,
+        text: `${told.text} This agent is connected to ${s.businessId} by the setup your person approved.`,
       }
     }
-    if (s.at === 'ended' || s.at === 'failed' || s.at === 'none' || s.at === 'saved') {
-      await savePendingWant(store, null)
-      const why =
-        s.at === 'ended' || s.at === 'failed' ? s.reason : 'The setup for this want is gone.'
-      return {
-        text: `${why} Nothing was booked. Call want again with the four fields to propose afresh.`,
-        structured: { status: 'setup_ended', setup: s },
-        isError: true,
-      }
-    }
-    return standingAnswer(s, pending)
+    const told = standingAnswer(s, pending)
+    if (told.structured.status === 'setup_ended') await savePendingWant(store, null)
+    return told
   }
 
   return {
@@ -320,29 +361,20 @@ export function wantSetupTool(o: {
       }
       if (started.at !== 'waiting') return standingAnswer(started, await keptOrThrow())
       return {
-        text: proposedLines(choice, want, started).join(' '),
+        text: proposedLines(choice, want, started).join('\n\n'),
         structured: proposedFacts(choice, started),
         isError: false,
       }
     },
     /**
      * Where a want's setup stands for `status`, waiting up to `waitMs` for the approval, or null
-     * when the folder keeps no want. It books nothing, and once the setup is active it says to call
-     * want.
+     * when the folder keeps no want. It books nothing and writes nothing, and once the setup is
+     * active it says to call want.
      */
     async status(waitMs: number): Promise<ToolAnswer | null> {
       const pending = await loadPendingWant(store)
       if (!pending) return null
-      const s = await setup.status(waitMs)
-      if (s.at === 'connected') {
-        return {
-          text: `Your person approved the setup, and this agent is connected to ${s.businessId}. ${BOOK_PENDING_WANT}`,
-          structured: { status: 'approved', setup: s, offer: pending.offer },
-          isError: false,
-        }
-      }
-      if (s.at === 'ended' || s.at === 'failed') return carryOn(pending)
-      return standingAnswer(s, pending)
+      return standingAnswer(await setup.status(waitMs), pending)
     },
     /** Whether the folder keeps a want its setup was started for. */
     async pending(): Promise<boolean> {

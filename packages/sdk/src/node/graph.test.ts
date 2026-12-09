@@ -42,6 +42,7 @@ describe("the agent's side of the SDK", () => {
       'node/loop.js',
       'node/try.js',
       'node/want.js',
+      'node/want-command.js',
     ]) {
       const loaded = graph(entry)
       expect(loaded.has('sandbox/agent.js'), entry).toBe(true)

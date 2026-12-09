@@ -224,7 +224,7 @@ describe('a want from an agent whose person has no business', () => {
     })
     expect(terms.reasons?.buyer).toMatchObject({
       capPerCommitment:
-        'Booking 192 units of Test H100 hour from Tinderbrook Compute (test business) reserves $192, rounded up to $200',
+        'Booking 192 units from Tinderbrook Compute (test business) reserves $192, rounded up to $200',
     })
     expect(asked.structured).toMatchObject({
       status: 'waiting_for_approval',
@@ -232,15 +232,16 @@ describe('a want from an agent whose person has no business', () => {
       proposed: { perCommitment: 200, atOnce: 200, categories: ['service'] },
       setup: { at: 'waiting' },
     })
-    expect(asked.text).toMatch(/^Waiting for your approval\. Your person has no Avow business yet/)
+    expect(asked.text).toMatch(/^Waiting for your person's approval to set up a business/)
+    // What the agent reads aloud is four short sentences: what one approval grants, what it then
+    // books, the link and code, and that the link grants nothing.
+    const relay = asked.text.split('\n\n')[1] ?? ''
+    expect(relay).toMatch(
+      /^One approval with a new passkey sets up "Zushi Labs" and lets "My agent" commit only with Tinderbrook Compute \(test business\), only for services, up to \$200 reserved at once, until the end of \d{4}-\d{2}-\d{2} UTC\. Then it books 192 units for \$384, which reserves \$192\. Open https:\/\/testnet\.avow\.finance\/#setup-\S+ and check it shows pairing code [A-Z0-9-]+\. The link grants nothing by itself\.$/,
+    )
+    expect(relay.length).toBeLessThan(420)
     expect(asked.text).toContain(
       `192 units of "Test H100 hour" from Tinderbrook Compute (test business) (${TINDERBROOK}) costs $384 and reserves $192`,
-    )
-    expect(asked.text).toMatch(
-      /with pairing code [A-Z0-9-]+: https:\/\/testnet\.avow\.finance\/#setup-/,
-    )
-    expect(asked.text).toContain(
-      `Approving once with that passkey sets up "Zushi Labs" and gives this agent, "My agent", authority to commit only with Tinderbrook Compute (test business) (${TINDERBROOK}), only for services, up to $200 for one commitment and $200 reserved at once, until `,
     )
     expect(asked.text).toContain('The approval moves no money by itself')
     expect(asked.text).toMatch(/call want with no arguments to book it/)
@@ -255,6 +256,11 @@ describe('a want from an agent whose person has no business', () => {
       /^Still waiting for your person to approve the setup for this want/,
     )
     expect(fake.orders).toEqual([])
+    // Waiting on status books nothing either, and keeps the want for want to book.
+    const waited = await agent.call('status', { wait_seconds: 1 })
+    expect(waited.text).toMatch(/^Still waiting/)
+    expect(fake.orders).toEqual([])
+    expect(await loadPendingWant(store)).not.toBeNull()
 
     // A different want while one waits is refused.
     const other = await agent.call('want', { ...sentence, quantity: 100 })
@@ -278,9 +284,10 @@ describe('a want from an agent whose person has no business', () => {
 
     const booked = await agent.call('want', {})
     expect(booked.isError).toBe(false)
-    expect(booked.text).toMatch(
-      new RegExp(`^Your person approved the setup, and this agent is connected to ${BUYER}\\. `),
-    )
+    // The booking's own report comes first, which leads with the reserve whenever one is held.
+    // This fake lets the order lapse, so it reads as the order's outcome.
+    expect(booked.text).toMatch(/^Ordered 192 units of "Test H100 hour"/)
+    expect(booked.text).toContain(`connected to ${BUYER} by the setup your person approved`)
     // The want is checked again and sent through the one order path, once.
     expect(fake.searches).toHaveLength(1)
     expect(fake.orders).toHaveLength(1)

@@ -65,7 +65,7 @@ import { acceptCommand, counterCommand, negotiateCommand } from './thread-comman
 import { topUpCommand } from './top-up.js'
 import { tryCommand } from './try.js'
 import { verifyCommand } from './verify.js'
-import { wantCommand } from './want.js'
+import { wantCommand } from './want-command.js'
 
 /**
  * `avow-sandbox` runs a sandbox agent the way a developer works on one, with the business and the
