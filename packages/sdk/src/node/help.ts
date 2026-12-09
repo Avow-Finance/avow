@@ -23,8 +23,8 @@ Start here
   top-up    asks the faucet for more test dollars for this agent's business, once a day
   start     sets up and runs the sample agent in a folder create-avow-agent made
 
-Also here: offer, order, negotiate, listen, sell, ask-to-sell, ask-to-approve-sale, decline,
-withdraw, thread, counter, accept, job and fresh. avow-sandbox help --all describes them all.
+Also here: test-sellers, offer, order, negotiate, listen, sell, ask-to-sell, ask-to-approve-sale,
+decline, withdraw, thread, counter, accept, job and fresh. avow-sandbox help --all describes each.
 
 It runs on Tempo's Moderato testnet with test dollars. Nothing here moves real money.`
 
@@ -110,6 +110,9 @@ export const HELP_ALL = `avow-sandbox [start | job | fresh] [--provider local|an
            late and follows the charge until the lock pays it, with --reserve as loop takes it.
            salesperson publishes a sample offer, runs guided setup for a seller's mandate and
            listens for orders. None of them approves anything
+  test-sellers  lists Avow's test sellers, each a test business with its business ID and what it
+           sells at what price, for a proposal's buyer.suppliers. Nothing a test seller sells is
+           delivered or billed. It needs no agent or business
   top-up   asks the sandbox faucet for more test dollars for the business of the agent in this
            folder, sent to its account and never its lock, once a day
   mcp      add claude-code, claude-desktop, cursor, vscode or codex gives a model there this

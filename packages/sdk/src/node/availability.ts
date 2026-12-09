@@ -20,9 +20,9 @@ export type McpToolName = (typeof MCP_TOOLS)[number]['name']
 const TESTNET = { status: 'testnet' } as const
 
 /**
- * A buyer's agent opening a thread order, and either side's moves in one, which the next release
- * brings together, since a move needs a thread an SDK buyer opened. Avow's mailbox on testnet
- * already carries thread orders and their moves.
+ * Merged and waiting for the next npm release. A buyer's agent opening a thread order and either
+ * side's moves in one arrive together, since a move needs a thread an SDK buyer opened, and Avow's
+ * mailbox on testnet already carries thread orders and their moves.
  */
 const NEXT_RELEASE = { status: 'next-release' } as const
 
@@ -33,19 +33,15 @@ const LISTEN_THREAD =
   "the thread inbox, answered by the bargaining rule, and funded threads accepted on the buyer's lock"
 const ORDERS_THREAD = 'the thread orders waiting on the seller'
 
-const WAITING = '`wait_seconds`, which waits up to 50 seconds for the person to approve'
-const CEILINGS =
-  "a check of the deployment's ceilings on a setup, which refuses a proposal over them before it's sent"
 const MOVED =
   'carrying on as `connect` does when the person signs in to a business they already have from the setup page'
-const CHAINING = '`--then`, which carries on into `try`, `loop`, `order` or `listen` once approved'
 
 /** Every tool the MCP server lists. A tool missing here is a compile error. */
 export const TOOL_AVAILABILITY = {
   connect: TESTNET,
-  status: { status: 'testnet', nextRelease: WAITING },
-  set_up_avow: { status: 'testnet', nextRelease: `${CEILINGS}, and ${MOVED}` },
-  setup_status: { status: 'testnet', nextRelease: `${WAITING}, and ${MOVED}` },
+  status: TESTNET,
+  set_up_avow: { status: 'testnet', nextRelease: MOVED },
+  setup_status: { status: 'testnet', nextRelease: MOVED },
   cancel_setup: TESTNET,
   authority: TESTNET,
   check: TESTNET,
@@ -83,8 +79,8 @@ export const TOOL_AVAILABILITY = {
 export const COMMAND_AVAILABILITY = {
   start: TESTNET,
   job: TESTNET,
-  connect: { status: 'testnet', nextRelease: CHAINING },
-  'set-up': { status: 'testnet', nextRelease: `${CHAINING}, ${CEILINGS}, and ${MOVED}` },
+  connect: TESTNET,
+  'set-up': { status: 'testnet', nextRelease: MOVED },
   offer: TESTNET,
   order: TESTNET,
   listen: { status: 'testnet', nextRelease: LISTEN_THREAD },
@@ -100,6 +96,7 @@ export const COMMAND_AVAILABILITY = {
   verify: TESTNET,
   loop: TESTNET,
   try: TESTNET,
+  'test-sellers': NEXT_RELEASE,
   'top-up': TESTNET,
   mcp: TESTNET,
   fresh: TESTNET,

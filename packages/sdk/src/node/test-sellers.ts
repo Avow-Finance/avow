@@ -1,0 +1,34 @@
+import { formatUsd, offerVersionId, TEST_BUSINESS_LABEL } from '@avow-finance/spec'
+import { type SandboxTestSellers, sandboxTestSellers } from '../sandbox/test-sellers.js'
+
+/**
+ * What `avow-sandbox test-sellers` prints, the sandbox's test sellers with each one's business ID
+ * and what it sells at what price, so an agent working from a terminal can name one in a proposal's
+ * `buyer.suppliers` before it sets up, as the MCP server's `test_sellers` lets a model do. Each is
+ * labelled a test business, and nothing it sells is delivered or billed.
+ */
+export function testSellersLines(found: SandboxTestSellers): string[] {
+  if (!found.listed) {
+    return [
+      'The sandbox lists no test sellers, so there is none to order from here. Order from an offer another business gave you instead.',
+    ]
+  }
+  return [
+    ...found.sellers.flatMap((s) => [
+      `${s.name}, the ${TEST_BUSINESS_LABEL} ${s.businessId}`,
+      ...s.offers.map(
+        (v) => `  ${v.item.name}, ${formatUsd(v.unitPrice)} a unit, offer ${offerVersionId(v)}`,
+      ),
+      '',
+    ]),
+    'Nothing a test seller sells is delivered or billed, and no test business is verified.',
+    "To buy from one, your mandate has to name its business ID, so put it in your proposal's buyer.suppliers before you set up, or ask your person to add it. Then npx avow-sandbox try first-deal orders one unit of a test seller's first offer.",
+  ]
+}
+
+/** `avow-sandbox test-sellers`, which needs no agent or business. */
+export async function testSellersCommand(
+  sellers: () => Promise<SandboxTestSellers> = () => sandboxTestSellers(),
+): Promise<void> {
+  console.log(testSellersLines(await sellers()).join('\n'))
+}

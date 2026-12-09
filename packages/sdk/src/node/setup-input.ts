@@ -30,7 +30,7 @@ export const SETUP_INPUT_SHAPE = {
     buyer: {
       type: 'object',
       description:
-        "The buyer's mandate to propose, which a setup needs for now: suppliers (business ids), perCommitment and atOnce in dollars, an optional inPeriod in dollars over periodDays, ends as YYYY-MM-DD, and reasons with one line of your own for each of suppliers, perCommitment, atOnce, inPeriod when you give it, and ends",
+        "The buyer's mandate to propose, which a setup needs for now: suppliers (a list of at least one business id; for a test service, a test seller's businessId from test_sellers or npx avow-sandbox test-sellers), perCommitment and atOnce in dollars, an optional inPeriod in dollars over periodDays, ends as YYYY-MM-DD, and reasons with one line of your own for each of suppliers, perCommitment, atOnce, inPeriod when you give it, and ends",
     },
     seller: {
       type: 'object',
@@ -42,6 +42,10 @@ export const SETUP_INPUT_SHAPE = {
 } as const
 
 const DAY = 86_400
+
+/** Why a proposal that names no supplier is refused, and where an agent finds one. */
+const NO_SUPPLIERS =
+  "buyer.suppliers has to list at least one business id. For a test service, use a test seller's businessId from test_sellers, or from npx avow-sandbox test-sellers in a terminal"
 
 /** Dollars as micros, refusing anything but a positive amount of at most six decimal places. */
 function micros(value: unknown, what: string): bigint {
@@ -84,6 +88,8 @@ function buyerOf(raw: Record<string, unknown>) {
   if (!Array.isArray(raw.suppliers) || raw.suppliers.some((s) => typeof s !== 'string')) {
     throw new RangeError('buyer.suppliers has to be a list of business ids')
   }
+  // Avow refuses a buyer's mandate that names no supplier, so it's refused here first, by name.
+  if (raw.suppliers.length === 0) throw new RangeError(NO_SUPPLIERS)
   const period =
     raw.inPeriod === undefined
       ? null

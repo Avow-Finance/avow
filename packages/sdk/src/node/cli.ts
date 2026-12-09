@@ -58,6 +58,7 @@ import {
 } from './services.js'
 import { terminalInput } from './session-input.js'
 import { setUpCommand } from './set-up.js'
+import { testSellersCommand } from './test-sellers.js'
 import { carryOnLine, readThen } from './then.js'
 import { acceptCommand, counterCommand, negotiateCommand } from './thread-commands.js'
 import { topUpCommand } from './top-up.js'
@@ -153,6 +154,8 @@ async function main(args: readonly string[]): Promise<void> {
   if (args[0] === 'verify') return verifyCommand(args.slice(1))
   // More test dollars for the agent's business, which widen nothing it may commit.
   if (args[0] === 'top-up') return topUpCommand()
+  // Avow's test sellers with their business IDs, which needs no agent or business.
+  if (args[0] === 'test-sellers') return testSellersCommand()
   // A kept booking and a late cancellation, within the mandate the agent already holds.
   if (args[0] === 'loop') return loopCommand(args.slice(1))
   // Four scenarios a developer runs to see their agent do something new, each approving nothing.
