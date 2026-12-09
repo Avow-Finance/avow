@@ -8,6 +8,7 @@ import {
   type SellerCategory,
   type SellerLedger,
   type SellerMandateChain,
+  type SellerMandateCheckInput,
   type SellerMoveInput,
   type ServiceOfferVersion,
   sellerMoveCheck,
@@ -225,6 +226,33 @@ export function holdToNamedMandate(standing: SellerStanding, named: Hex | undefi
 }
 
 /**
+ * What every check of a sale this agent makes reads beside the sale's terms, offer and key: the
+ * mandate in force, the buyer, the ledger, any sale a person approved, and Avow's testnet profile.
+ * Avow's records of the buyer aren't open to a selling agent yet, so the buyer's country is unknown
+ * and it counts as not having passed a business check.
+ */
+export function saleCheckBeside(
+  held: MandateInForce,
+  sale: { buyer: string; ledger: SellerLedger; approvedSale?: SaleContent | null },
+  now: bigint,
+): Omit<SellerMandateCheckInput, 'terms' | 'offer' | 'signingKey'> {
+  const buyer: SaleCounterparty = {
+    businessId: sale.buyer,
+    country: null,
+    passedBusinessCheck: false,
+  }
+  return {
+    mandate: held.chain.current.signed.message,
+    buyer,
+    ledger: sale.ledger,
+    approvedSale: sale.approvedSale ?? null,
+    profile: TESTNET_DEMO_PROFILE,
+    revoked: false,
+    now,
+  }
+}
+
+/**
  * Throws a refusal when the mandate in force doesn't let the agent agree to these terms, or when
  * Avow holds seller's mandates and none for the key. Avow's records of the buyer aren't open to a
  * selling agent yet, so the buyer's country is unknown and it counts as not having passed a
@@ -258,21 +286,7 @@ export function holdSale(
 ): void {
   const held = mandateToHold(standing)
   if (!held) return
-  const buyer: SaleCounterparty = {
-    businessId: sale.buyer,
-    country: null,
-    passedBusinessCheck: false,
-  }
-  const input = {
-    mandate: held.chain.current.signed.message,
-    buyer,
-    ledger: sale.ledger,
-    approvedSale: sale.approvedSale ?? null,
-    profile: TESTNET_DEMO_PROFILE,
-    signingKey: sale.signingKey,
-    revoked: false,
-    now,
-  }
+  const input = { ...saleCheckBeside(held, sale, now), signingKey: sale.signingKey }
   const verdict = sale.move
     ? sellerMoveCheck({ ...input, ...sale.move })
     : checkSellerMandate({ ...input, terms: sale.terms, offer: sale.offer })

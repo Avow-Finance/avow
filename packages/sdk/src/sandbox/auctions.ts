@@ -14,6 +14,7 @@ import {
   isJobOfferVersion,
   MESSAGE_VERSIONS,
   noticeDomain,
+  noticePoster,
   noticeUnits,
   type OfferSpec,
   offerSpecHash,
@@ -36,7 +37,6 @@ import {
   serviceOfferTerms,
   signedByPoster,
   signedNoticeDigest,
-  TESTNET_DEMO_PROFILE,
   type TenderNotice,
 } from '@avow-finance/spec'
 import { type Address, type Hex, isAddressEqual, toHex } from 'viem'
@@ -47,14 +47,15 @@ import {
   forgetAuction,
   type KeptAuction,
   type KeptBid,
-  keepAuction,
+  keepFirst,
+  keepReceipt,
   keptAuction,
   keptAuctions,
 } from './auction-kept.js'
 import { type AuctionOutcome, readOutcome } from './auction-reading.js'
 import { type MailboxOptions, mailboxContext, systemClock } from './mailbox-context.js'
 import { publishedOffers } from './published-offers.js'
-import { mandateToHold, type SellerStanding } from './seller-mandate.js'
+import { holdOffer, mandateToHold, type SellerStanding, saleCheckBeside } from './seller-mandate.js'
 import { sellerStandingOf } from './seller-mandate-read.js'
 import { ledgerOfSale } from './seller-sales.js'
 import type { SandboxStore } from './store.js'
@@ -100,13 +101,13 @@ export class AuctionRefusal extends Error {
 
 /**
  * Avow takes no new bid from this agent's key until `retryAt`, since two awards its bids won first
- * ended without an order within a day of each other. Nothing was taken, and the bid stays unsent.
+ * lapsed within a day of each other. Nothing was taken, and the bid stays unsent.
  */
 export class BidderCooldown extends Error {
   readonly retryAt: bigint
   constructor(retryAt: bigint) {
     super(
-      `Avow takes no new bid from this key until ${new Date(Number(retryAt) * 1000).toISOString()}, since two awards its bids won first ended without an order within a day of each other. Nothing was bid.`,
+      `Avow takes no new bid from this key until ${new Date(Number(retryAt) * 1000).toISOString()}, since two first awards its bids won lapsed within a day of each other. Nothing was bid.`,
     )
     this.name = 'BidderCooldown'
     this.retryAt = retryAt
@@ -215,7 +216,7 @@ export function auctionCalls(deps: AuctionDeps) {
       return kept
     } catch (error) {
       if (!(error instanceof AvowApiError) || error.definite) {
-        await forgetAuction(store, chainId, kept.noticeHash)
+        await forgetAuction(store, chainId, kept)
       }
       throw error
     }
@@ -231,7 +232,7 @@ export function auctionCalls(deps: AuctionDeps) {
       notice: signed,
     }
     // Kept before it's sent, so a send that ends with no answer goes again unchanged.
-    await keepAuction(store, chainId, kept)
+    await keepFirst(store, chainId, kept)
     return sendNotice(kept)
   }
 
@@ -314,38 +315,29 @@ export function auctionCalls(deps: AuctionDeps) {
     }
     const problem = postedNoticeProblem(postedOf(unsigned))
     if (problem) throw new AuctionRefusal(problem, 'notice', "The auction isn't one Avow takes")
-    await holdSellerSale(clearingVersion(base, a.floor), a.units, null, `auction:${notice.notice}`)
+    // Every award is a sale of the base at the floor or above, so the version at the floor is held
+    // to the mandate in force as a listing would be.
+    holdOffer(await deps.sellerStanding(), clearingVersion(base, a.floor), signing.address, now)
     const signature = await signing.sign({ hash: signedNoticeDigest(unsigned) })
     return post({ ...unsigned, notice: { ...unsigned.notice, signature: lower(signature) } })
   }
 
   /**
-   * Holds a sale the agent would make as the seller to its seller's mandate in force, by the
-   * spec's `bidMandateCheck` when a bid is given, and throws its refusal. Where the deployment
-   * holds no seller's mandates, the signing key is the agent's only limit. Where Avow holds them
-   * and none for the key, `mandateToHold` throws.
+   * Holds the sale a bid on a tender would make to the seller's mandate in force, by the spec's
+   * `bidMandateCheck`, and throws its refusal. Where the deployment holds no seller's mandates,
+   * the signing key is the agent's only limit. Where Avow holds them and none for the key,
+   * `mandateToHold` throws before anything is signed.
    */
-  async function holdSellerSale(
-    version: ServiceOfferVersion,
-    units: number,
-    check: { base: AuctionCheckBase; buyer: string } | null,
-    apart: string,
-  ): Promise<void> {
+  async function holdTenderBid(base: AuctionCheckBase, buyer: string, apart: string) {
     const held = mandateToHold(await deps.sellerStanding())
-    if (!held || !check) return
+    if (!held) return
     const now = deps.now()
-    const terms = serviceOfferTerms(version, units, now, deps.settlement)
-    const checked = bidMandateCheck(check.base, {
+    const version = base.bid.offer as ServiceOfferVersion
+    const terms = serviceOfferTerms(version, noticeUnits(base.posted), now, deps.settlement)
+    const ledger = await ledgerOfSale(store, held, { orderId: apart, terms }, now)
+    const checked = bidMandateCheck(base, {
       side: 'supplier',
-      seller: {
-        mandate: held.chain.current.signed.message,
-        buyer: { businessId: check.buyer, country: null, passedBusinessCheck: false },
-        ledger: await ledgerOfSale(store, held, { orderId: apart, terms }, now),
-        approvedSale: null,
-        profile: TESTNET_DEMO_PROFILE,
-        revoked: false,
-        now,
-      },
+      seller: saleCheckBeside(held, { buyer, ledger }, now),
     })
     if (checked.result !== 'approved') {
       throw new AuctionRefusal(
@@ -403,12 +395,12 @@ export function auctionCalls(deps: AuctionDeps) {
     } catch (error) {
       // A bid Avow refused outright, a cooldown among them, was never held, so it's forgotten.
       if (!(error instanceof AvowApiError) || error.definite) {
-        await forgetAuction(store, chainId, kept.noticeHash)
+        await forgetAuction(store, chainId, kept)
       }
       throw error
     }
     const done = { ...kept, bid: { ...kept.bid, receipt: receipt.receipt } }
-    await keepAuction(store, chainId, done)
+    await keepReceipt(store, chainId, done)
     return done
   }
 
@@ -505,15 +497,7 @@ export function auctionCalls(deps: AuctionDeps) {
         )
       }
     } else {
-      await holdSellerSale(
-        offer as ServiceOfferVersion,
-        noticeUnits(posted),
-        {
-          base,
-          buyer: (notice.notice.message as TenderNotice).buyer,
-        },
-        `bid:${hash}`,
-      )
+      await holdTenderBid(base, noticePoster(posted), `bid:${hash}`)
     }
 
     const bidHash = bidDigest(message, domain)
@@ -531,9 +515,13 @@ export function auctionCalls(deps: AuctionDeps) {
       notice,
       bid: { submission, bidHash: lower(bidHash), receipt: null } satisfies KeptBid,
     }
-    // Kept before it's sent, so a send that ends with no answer goes again unchanged.
-    await keepAuction(store, chainId, kept)
-    return sendBid(kept)
+    // Kept before it's sent, so a send that ends with no answer goes again unchanged. A bid this
+    // folder kept meanwhile goes in its place, unchanged, so it never sends two.
+    const first = await keepFirst(store, chainId, kept)
+    if (first.role === 'poster') {
+      throw new AuctionRefusal('auction.own_notice', 'notice', 'This agent posted the notice')
+    }
+    return first.bid.receipt ? first : sendBid(first)
   }
 
   /** The notices this agent posted and the bids it placed, oldest first, from the folder alone. */

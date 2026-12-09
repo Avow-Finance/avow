@@ -5,6 +5,7 @@ import {
   type AuctionBuyerInput,
   type AuctionCheckBase,
   type AuctionSellerInput,
+  auctionSupplierProblem,
   awardMandateChecks,
   bidMandateCheck,
   namesAuctionSeller,
@@ -145,6 +146,18 @@ describe("an agent's open bids", () => {
     expect(openBidsProblem(closed, id('notice-0'), now)).toBe('auction.bid_duplicate')
     const upper = `0x${id('notice-0').slice(2).toUpperCase()}` as Hex
     expect(openBidsProblem(closed, upper, now)).toBe('auction.bid_duplicate')
+  })
+})
+
+describe("a buyer's mandate naming an auction's seller", () => {
+  it('asks an offer auction for its seller among the suppliers, and nothing of a tender', () => {
+    const seller = auction.notice.seller
+    expect(auctionSupplierProblem(auction, { suppliers: [seller] })).toBeNull()
+    expect(auctionSupplierProblem(auction, { suppliers: [] })).toBe('mandate.supplier_not_allowed')
+    expect(auctionSupplierProblem(auction, { suppliers: ['biz_other'] })).toBe(
+      'mandate.supplier_not_allowed',
+    )
+    expect(auctionSupplierProblem(tender, { suppliers: [] })).toBeNull()
   })
 })
 

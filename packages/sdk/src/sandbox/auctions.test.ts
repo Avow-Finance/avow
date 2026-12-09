@@ -26,6 +26,7 @@ import { generatePrivateKey, privateKeyToAccount } from 'viem/accounts'
 import { describe, expect, it } from 'vitest'
 import { AvowApiError } from '../http.js'
 import type { BidPreflight } from './agent.js'
+import { forgetAuction, keptAuction } from './auction-kept.js'
 import { AuctionCopyRefusal } from './auction-reading.js'
 import {
   AUCTIONS_UNSERVED,
@@ -289,6 +290,46 @@ function folder(
   return { deps, calls: auctionCalls(deps), agent, signing, store, sent, buyerChecks }
 }
 
+/** A seller's mandate in force for a business's signing key, with one service line at `minUnitPrice`. */
+function sellerMandateOf(businessId: string, key: Address, minUnitPrice: bigint): SellerStanding {
+  const message: SellerMandate = {
+    mandateId: `0x${'11'.repeat(32)}`,
+    businessId,
+    account: lockOf(77),
+    signingKey: key.toLowerCase() as Address,
+    currency: 'USD',
+    limits: [
+      {
+        category: 'service',
+        item: null,
+        minUnitPrice,
+        maxUnitsPerOrder: 10,
+        maxUnitsPerDay: 20,
+      },
+    ],
+    maxOrderValue: 1_000_000_000n,
+    maxOutstanding: 2_000_000_000n,
+    maxDeliveryHorizon: 7n * 24n * HOUR,
+    minLateCancellationBps: 2_000,
+    minNoShowBps: 5_000,
+    maxFreeCancelWindow: 24n * HOUR,
+    buyers: [],
+    excludedBuyers: [],
+    excludedCountries: [],
+    requiresBusinessCheck: false,
+    negotiable: [],
+    approvalRule: { kind: 'never' },
+    expiry: NOW + 30n * 24n * HOUR,
+    nonce: 1n,
+    replaces: null,
+  }
+  const chain = {
+    current: { signed: { message } as Signed<SellerMandate>, hash: `0x${'22'.repeat(32)}` },
+    earlier: [],
+  }
+  return { state: 'in_force', chain, notice: 'in force' } as never
+}
+
 /** A buyer's tender of 4 transcripts, inviting two suppliers, each bidding an offer it publishes. */
 async function tenderWithBids(avow: Avow) {
   const offerA = offerOf('sup-a', 48_000_000n)
@@ -457,44 +498,8 @@ describe('bidding on a tender', () => {
     const buyer = folder(avow, 'buyer', 1)
     const offer = offerOf('sup-a', 45_000_000n)
     const signingKey = privateKeyToAccount(generatePrivateKey())
-    const mandate = (minUnitPrice: bigint): SellerStanding => {
-      const message: SellerMandate = {
-        mandateId: `0x${'11'.repeat(32)}`,
-        businessId: 'sup-a',
-        account: lockOf(77),
-        signingKey: signingKey.address.toLowerCase() as Address,
-        currency: 'USD',
-        limits: [
-          {
-            category: 'service',
-            item: null,
-            minUnitPrice,
-            maxUnitsPerOrder: 10,
-            maxUnitsPerDay: 20,
-          },
-        ],
-        maxOrderValue: 1_000_000_000n,
-        maxOutstanding: 2_000_000_000n,
-        maxDeliveryHorizon: 7n * 24n * HOUR,
-        minLateCancellationBps: 2_000,
-        minNoShowBps: 5_000,
-        maxFreeCancelWindow: 24n * HOUR,
-        buyers: [],
-        excludedBuyers: [],
-        excludedCountries: [],
-        requiresBusinessCheck: false,
-        negotiable: [],
-        approvalRule: { kind: 'never' },
-        expiry: NOW + 30n * 24n * HOUR,
-        nonce: 1n,
-        replaces: null,
-      }
-      const chain = {
-        current: { signed: { message } as Signed<SellerMandate>, hash: `0x${'22'.repeat(32)}` },
-        earlier: [],
-      }
-      return { state: 'in_force', chain, notice: 'in force' } as never
-    }
+    const mandate = (minUnitPrice: bigint) =>
+      sellerMandateOf('sup-a', signingKey.address, minUnitPrice)
     const posted = await buyer.calls.postTender({
       item: 'Transcript',
       quantity: 4,
@@ -585,6 +590,28 @@ describe('bidding on an auction', () => {
     expect(seller.sent).toEqual([])
   })
 
+  it("holds the version at the floor to the seller's mandate in force before signing", async () => {
+    const avow = fakeAvow()
+    const base = offerOf('seller', 40_000_000n)
+    const seller = folder(avow, 'seller', 1, { published: [base] })
+    seller.deps.sellerStanding = async () =>
+      sellerMandateOf('seller', seller.signing.address, 35_000_000n)
+    const calls = auctionCalls(seller.deps)
+    const refused = await calls
+      .postAuction({ offer: offerVersionId(base), units: 3, floor: 30_000_000n })
+      .catch((e: unknown) => e)
+    expect(refused).toBeInstanceOf(SellerMandateRefusal)
+    expect(refused).toMatchObject({ reason: 'seller_mandate.under_price_floor' })
+    expect(seller.sent).toEqual([])
+    expect(await calls.auctions()).toEqual([])
+    const posted = await calls.postAuction({
+      offer: offerVersionId(base),
+      units: 3,
+      floor: 35_000_000n,
+    })
+    expect(posted.role).toBe('poster')
+  })
+
   it("checks the buyer's mandate on the bid's terms before signing with the agent key", async () => {
     const avow = fakeAvow()
     const { x, posted, base } = await auction(avow)
@@ -662,6 +689,56 @@ describe('bidding on an auction', () => {
     expect(again.bid.bidHash).toBe(kept.bid.bidHash)
     expect(again.bid.receipt).not.toBeNull()
     expect(x.buyerChecks).toHaveLength(1)
+  })
+})
+
+describe('the bids a folder keeps', () => {
+  it('sends one bid when two calls bid on the same notice at once', async () => {
+    const avow = fakeAvow()
+    const base = offerOf('seller', 40_000_000n)
+    const seller = folder(avow, 'seller', 1, { published: [base] })
+    const posted = await seller.calls.postAuction({
+      offer: offerVersionId(base),
+      units: 3,
+      floor: 30_000_000n,
+    })
+    const x = folder(avow, 'buyer-x', 2, { profiles: { seller: seller.signing.address } })
+    const [one, two] = await Promise.all([
+      x.calls.bid({ noticeHash: posted.noticeHash, unitPrice: 35_000_000n }),
+      x.calls.bid({ noticeHash: posted.noticeHash, unitPrice: 36_000_000n }),
+    ])
+    expect(one.bid.bidHash).toBe(two.bid.bidHash)
+    expect(avow.state.bidsSent).toBe(1)
+    const kept = await x.calls.auctions()
+    expect(kept).toHaveLength(1)
+    expect(kept[0]).toMatchObject({ bid: { bidHash: one.bid.bidHash } })
+    expect(kept[0]?.role === 'bidder' && kept[0].bid.receipt).not.toBeNull()
+  })
+
+  it('forgets only the bid Avow refused, never another kept under the same notice', async () => {
+    const avow = fakeAvow()
+    const { a, posted } = await tenderWithBids(avow)
+    const [held] = await a.calls.auctions()
+    if (held?.role !== 'bidder') throw new Error('a kept bid')
+    const other = { ...held, bid: { ...held.bid, bidHash: `0x${'ee'.repeat(32)}` as Hex } }
+    await forgetAuction(a.store, CHAIN, other)
+    expect(await keptAuction(a.store, CHAIN, posted.noticeHash)).toMatchObject({
+      bid: { bidHash: held.bid.bidHash },
+    })
+    await forgetAuction(a.store, CHAIN, held)
+    expect(await keptAuction(a.store, CHAIN, posted.noticeHash)).toBeNull()
+  })
+
+  it("refuses a kept bid whose digest isn't its own message's", async () => {
+    const avow = fakeAvow()
+    const { a } = await tenderWithBids(avow)
+    const text = (await a.store.read('auctions')) as string
+    const json = JSON.parse(text) as { auctions: { bid: { bidHash: string } }[] }
+    const first = json.auctions[0]
+    if (!first) throw new Error('a kept bid')
+    first.bid.bidHash = `0x${'ee'.repeat(32)}`
+    await a.store.write('auctions', JSON.stringify(json))
+    await expect(a.calls.auctions()).rejects.toThrow("auctions file isn't readable")
   })
 })
 
