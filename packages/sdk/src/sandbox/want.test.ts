@@ -1,0 +1,420 @@
+import {
+  dollars,
+  offerFits,
+  offerMatch,
+  offerSearchResult,
+  type RefusalAmounts,
+  type ServiceOfferVersion,
+  serviceOfferTerms,
+} from '@avow-finance/spec'
+import { describe, expect, it } from 'vitest'
+import { listedArchiveJob, listedTranscript } from '../test/offer-search.js'
+import { deployment } from '../test/sandbox-business.js'
+import { SELLER, testPing } from '../test/test-sellers.js'
+import type { ServicePreflight } from './agent.js'
+import type { OfferSearchOutcome } from './offer-search.js'
+import type { SandboxTestSellers } from './test-sellers.js'
+import {
+  chooseForWant,
+  discoverForWant,
+  WANT_CHECKS_MAX,
+  type Want,
+  type WantDeps,
+  wantChange,
+  wantSearch,
+} from './want.js'
+
+const HOUR = 3600n
+const NOW = 1_800_000_000n
+const settlement = {
+  arbiter: deployment.arbiter,
+  day90SupplierShareBps: deployment.day90SupplierShareBps,
+}
+
+/** A test GPU hour at `price` dollars a unit, delivered `lead` hours after booking. */
+function gpuHour(supplier: string, price: number, lead = 1n): ServiceOfferVersion {
+  return {
+    supplier,
+    item: {
+      name: 'Test GPU hour',
+      summary:
+        'A test hour of GPU time from a test business. Nothing is delivered and nothing is billed.',
+    },
+    currency: 'USD',
+    unitPrice: dollars(price),
+    rules: {
+      evidence: 'None. This is a test item and nothing is delivered.',
+      leadTime: lead * HOUR,
+      maxPerBooking: 4,
+      dailyCapacity: 30,
+      freeCancelWindow: 900n,
+      lateCancellationBps: 2_000,
+      noShowBps: 5_000,
+      payment: { route: 'invoice', dueAfterDelivery: 7n * 24n * HOUR },
+    },
+  }
+}
+
+const sellerId = (n: number) => `sandbox-${n.toString(16).padStart(2, '0').repeat(20)}`
+
+/** Four GPU hours by tomorrow, for at most $20. */
+const want: Want = {
+  what: 'gpu hour',
+  quantity: 4,
+  deliverBy: NOW + 24n * HOUR,
+  maxTotal: dollars(20),
+}
+
+const AMOUNTS: RefusalAmounts = {
+  needed: dollars(8),
+  left: dollars(5),
+  authority: dollars(50),
+  capPerCommitment: dollars(5),
+  price: dollars(16),
+  priceCapPerCommitment: null,
+  pricePeriodLimit: null,
+  dailyLimit: null,
+  dailyLeft: null,
+}
+
+const sellers = (...list: { id: string; name: string; offers: ServiceOfferVersion[] }[]) =>
+  ({
+    listed: true,
+    sellers: list.map((s) => ({ businessId: s.id, name: s.name, offers: s.offers })),
+  }) satisfies SandboxTestSellers
+
+/**
+ * A want's dependencies with Avow listing `listed` and the test sellers `tested`, and the mandate
+ * check answering each offer by its supplier as `refuse` says, passing it when `refuse` gives null.
+ */
+function deps(o: {
+  listed?: ServiceOfferVersion[] | null
+  tested?: SandboxTestSellers
+  refuse?: (offer: ServiceOfferVersion) => Partial<ServicePreflight> | null
+  clock?: () => bigint
+}) {
+  const checked: ServiceOfferVersion[] = []
+  const searched: unknown[] = []
+  const d: WantDeps = {
+    clock: o.clock ?? (() => NOW),
+    search: async (input) => {
+      searched.push(input)
+      if (o.listed === null) {
+        return { ok: false, reason: 'offer.listing_unavailable', notice: 'none' }
+      }
+      const search = wantSearch(want)
+      return {
+        ok: true,
+        result: offerSearchResult({
+          search,
+          checkedAt: NOW,
+          mandate: `0x${'cd'.repeat(32)}`,
+          eligible: (o.listed ?? [])
+            .filter((v) => offerFits(search, v, NOW))
+            .map((v) => offerMatch(search, v, 'Listed Compute', NOW)),
+          needingApproval: [],
+        }),
+      } satisfies OfferSearchOutcome
+    },
+    testSellers: async () => o.tested ?? { listed: false },
+    check: async ({ offer, quantity, builtAt }) => {
+      checked.push(offer)
+      const terms = serviceOfferTerms(offer, quantity, builtAt, settlement)
+      const refused = o.refuse?.(offer) ?? null
+      if (!refused) return { passes: true, price: dollars(16), amounts: AMOUNTS, terms }
+      return {
+        passes: false,
+        code: 'mandate.supplier_not_allowed',
+        layer: 'sdk',
+        price: dollars(16),
+        amounts: AMOUNTS,
+        terms,
+        ...refused,
+      } as ServicePreflight
+    },
+  }
+  return { deps: d, checked, searched }
+}
+
+describe('what a want finds', () => {
+  it('ranks fits by lowest total price, then earliest delivery, then the offer id', async () => {
+    const cheapSlow = gpuHour(sellerId(1), 3, 6n)
+    const cheapFast = gpuHour(sellerId(2), 3, 1n)
+    const dear = gpuHour(sellerId(3), 4, 1n)
+    const { deps: d } = deps({ listed: [dear, cheapSlow, cheapFast] })
+    const { candidates } = await discoverForWant(d, want, NOW)
+    expect(candidates.map((c) => c.version)).toEqual([cheapFast, cheapSlow, dear])
+  })
+
+  it('keeps only services that fit the words, the units, the delivery and the total', async () => {
+    const fits = gpuHour(sellerId(1), 4)
+    const dear = gpuHour(sellerId(2), 6)
+    const slow = gpuHour(sellerId(3), 4, 48n)
+    const small = { ...gpuHour(sellerId(4), 4), rules: { ...fits.rules, maxPerBooking: 2 } }
+    // Each test seller's offer is published under its own business.
+    const { deps: d } = deps({
+      tested: sellers(
+        ...[fits, dear, slow, small, listedTranscript(sellerId(6))].map((v, i) => ({
+          id: v.supplier,
+          name: `Seller ${i} (test business)`,
+          offers: [v],
+        })),
+      ),
+    })
+    const { candidates } = await discoverForWant(d, want, NOW)
+    expect(candidates.map((c) => c.version)).toEqual([fits])
+    expect(candidates[0]?.quote.total).toBe(dollars(16))
+  })
+
+  it('searches services in the directory, with the offers the mandate refuses too', async () => {
+    const { deps: d, searched } = deps({ listed: [] })
+    await discoverForWant(d, want, NOW)
+    expect(searched).toEqual([
+      {
+        query: 'gpu hour',
+        budget: dollars(20),
+        category: 'service',
+        quantity: 4,
+        deliverBy: want.deliverBy,
+        needingApproval: true,
+      },
+    ])
+  })
+
+  it('lists an offer both Avow and the test sellers give once, as a test business', async () => {
+    const offer = gpuHour(SELLER, 4)
+    const { deps: d } = deps({
+      listed: [offer],
+      tested: sellers({ id: SELLER, name: 'Tinderbrook Compute (test business)', offers: [offer] }),
+    })
+    const { candidates } = await discoverForWant(d, want, NOW)
+    expect(candidates).toHaveLength(1)
+    expect(candidates[0]).toMatchObject({
+      testBusiness: true,
+      supplier: { name: 'Tinderbrook Compute (test business)' },
+    })
+  })
+
+  it("names a test seller's listing by the sandbox's list, with its test business label", async () => {
+    // The directory lists a version the test seller no longer publishes, under another name.
+    const listed = gpuHour(SELLER, 4)
+    const { deps: d } = deps({
+      listed: [listed],
+      tested: sellers({
+        id: SELLER,
+        name: 'Tinderbrook Compute (test business)',
+        offers: [gpuHour(SELLER, 9)],
+      }),
+    })
+    const { candidates } = await discoverForWant(d, want, NOW)
+    expect(candidates.map((c) => c.version)).toEqual([listed])
+    expect(candidates[0]).toMatchObject({
+      testBusiness: true,
+      supplier: { name: 'Tinderbrook Compute (test business)' },
+    })
+  })
+
+  it("holds each listing to the want again by the agent's clock", async () => {
+    // It delivered in time when Avow searched, and no longer does two hours later.
+    const late = gpuHour(sellerId(1), 4, 23n)
+    const { deps: d } = deps({ listed: [late] })
+    expect((await discoverForWant(d, want, NOW)).candidates).toHaveLength(1)
+    expect((await discoverForWant(d, want, NOW + 2n * HOUR)).candidates).toEqual([])
+  })
+
+  it('leaves out a job the directory lists, since a want orders services', async () => {
+    const { deps: d } = deps({ listed: [] })
+    const search = wantSearch({ ...want, quantity: 1 })
+    const job = listedArchiveJob()
+    const withJob: WantDeps = {
+      ...d,
+      search: async () => ({
+        ok: true,
+        result: offerSearchResult({
+          search: { ...search, category: null },
+          checkedAt: NOW,
+          mandate: `0x${'cd'.repeat(32)}`,
+          eligible: [
+            offerMatch(
+              { ...search, category: null, query: null, budget: dollars(1000) },
+              job,
+              'Jobs',
+              NOW,
+            ),
+          ],
+          needingApproval: [],
+        }),
+      }),
+    }
+    const { candidates } = await discoverForWant(withJob, { ...want, quantity: 1 }, NOW)
+    expect(candidates).toEqual([])
+  })
+})
+
+describe('what a want chooses', () => {
+  it('books the best fit the mandate check passes, built at the moment it was checked', async () => {
+    const offer = gpuHour(sellerId(1), 4)
+    const { deps: d, checked } = deps({ listed: [offer] })
+    const choice = await chooseForWant(d, want)
+    expect(choice).toMatchObject({ kind: 'book', builtAt: NOW, passedOver: [] })
+    if (choice.kind !== 'book') throw new Error('it books')
+    expect(choice.candidate.version).toEqual(offer)
+    expect(choice.terms.subject.quantity).toBe(4)
+    expect(checked).toEqual([offer])
+  })
+
+  it('passes over a better fit the mandate refuses and books the next that passes', async () => {
+    const refused = gpuHour(sellerId(1), 3)
+    const passes = gpuHour(sellerId(2), 4)
+    const { deps: d, checked } = deps({
+      listed: [passes, refused],
+      refuse: (v) => (v.supplier === refused.supplier ? {} : null),
+    })
+    const choice = await chooseForWant(d, want)
+    if (choice.kind !== 'book') throw new Error('it books')
+    expect(choice.candidate.version).toEqual(passes)
+    expect(checked).toEqual([refused, passes])
+    expect(choice.passedOver).toMatchObject([
+      {
+        candidate: { version: refused },
+        refusal: { code: 'mandate.supplier_not_allowed', layer: 'sdk' },
+        change: { kind: 'name_supplier', supplier: refused.supplier },
+      },
+    ])
+  })
+
+  it('needs approval when every fit is refused, with the best fit, the refusal and the change', async () => {
+    const best = gpuHour(sellerId(1), 3)
+    const next = gpuHour(sellerId(2), 4)
+    const { deps: d } = deps({
+      listed: [next, best],
+      refuse: () => ({ code: 'mandate.over_commitment_cap' }),
+    })
+    const choice = await chooseForWant(d, want)
+    expect(choice).toMatchObject({
+      kind: 'needs_approval',
+      best: {
+        candidate: { version: best },
+        refusal: { code: 'mandate.over_commitment_cap', layer: 'sdk', amounts: AMOUNTS },
+        change: { kind: 'raise_limit', limit: 'per_commitment', to: 8 },
+      },
+    })
+    if (choice.kind !== 'needs_approval') throw new Error('it needs approval')
+    expect(choice.passedOver).toHaveLength(2)
+  })
+
+  it('says the best fit a change would lift, over a better one no change lifts', async () => {
+    const daily = gpuHour(sellerId(1), 3)
+    const named = gpuHour(sellerId(2), 4)
+    const { deps: d } = deps({
+      listed: [daily, named],
+      refuse: (v) => (v.supplier === daily.supplier ? { code: 'keychain.over_daily_limit' } : {}),
+    })
+    const choice = await chooseForWant(d, want)
+    expect(choice).toMatchObject({
+      kind: 'needs_approval',
+      best: { candidate: { version: named }, change: { kind: 'name_supplier' } },
+    })
+  })
+
+  it('is refused when no change an administrator approves lifts any refusal', async () => {
+    const offer = gpuHour(sellerId(1), 4)
+    const { deps: d } = deps({
+      listed: [offer],
+      refuse: () => ({ code: 'keychain.over_daily_limit' }),
+    })
+    const choice = await chooseForWant(d, want)
+    expect(choice).toMatchObject({
+      kind: 'refused',
+      best: { refusal: { code: 'keychain.over_daily_limit' }, change: null },
+    })
+  })
+
+  it("holds the terms to the want when it checks, so a delivery that slipped isn't booked", async () => {
+    // Fits when found, an hour before the deadline, and delivers past it by the time it's checked.
+    const offer = gpuHour(sellerId(1), 4, 24n)
+    let t = NOW
+    const { deps: d } = deps({ listed: [offer], clock: () => t })
+    const slipping: WantDeps = {
+      ...d,
+      check: async (o) => {
+        t = NOW + 10n
+        return d.check({ ...o, builtAt: t })
+      },
+    }
+    const choice = await chooseForWant(slipping, want)
+    expect(choice).toMatchObject({
+      kind: 'refused',
+      best: { refusal: { code: 'booking.delivery_late', layer: 'sdk' }, change: null },
+    })
+  })
+
+  it(`checks at most ${WANT_CHECKS_MAX} fits`, async () => {
+    const offers = Array.from({ length: WANT_CHECKS_MAX + 3 }, (_, i) =>
+      gpuHour(sellerId(i + 1), 4),
+    )
+    const { deps: d, checked } = deps({ listed: offers, refuse: () => ({}) })
+    const choice = await chooseForWant(d, want)
+    expect(checked).toHaveLength(WANT_CHECKS_MAX)
+    expect(choice.kind).toBe('needs_approval')
+  })
+
+  it('finds no fit, and says whether the directory and the test sellers answered', async () => {
+    const { deps: d } = deps({ listed: null, tested: sellers() })
+    expect(await chooseForWant(d, want)).toEqual({
+      kind: 'no_fit',
+      listed: false,
+      testSellers: true,
+    })
+    const { deps: none } = deps({ listed: [testPing] })
+    expect(await chooseForWant(none, want)).toEqual({
+      kind: 'no_fit',
+      listed: true,
+      testSellers: false,
+    })
+  })
+})
+
+describe('what would have to change', () => {
+  const refusal = (code: string, amounts: RefusalAmounts | null = AMOUNTS) =>
+    ({ code, layer: 'sdk', amounts }) as Parameters<typeof wantChange>[0]
+  const terms = serviceOfferTerms(gpuHour(SELLER, 4), 4, NOW, settlement)
+
+  it('names the supplier, the category or the limit, with the least that lets this through', () => {
+    expect(wantChange(refusal('mandate.supplier_not_allowed'), SELLER, terms)).toEqual({
+      kind: 'name_supplier',
+      supplier: SELLER,
+    })
+    expect(wantChange(refusal('mandate.category_not_allowed'), SELLER, terms)).toEqual({
+      kind: 'allow_category',
+      category: 'service',
+    })
+    expect(wantChange(refusal('mandate.over_open_reserves_cap'), SELLER, terms)).toEqual({
+      kind: 'raise_limit',
+      limit: 'open_reserves',
+      to: 53,
+    })
+    expect(wantChange(refusal('mandate.over_price_limit'), SELLER, terms)).toEqual({
+      kind: 'raise_price_limit',
+      to: 16,
+    })
+    const period = {
+      ...AMOUNTS,
+      pricePeriodLimit: { limit: dollars(20), period: 7n * 24n * HOUR, committed: dollars(10) },
+    }
+    expect(wantChange(refusal('mandate.over_price_period_limit', period), SELLER, terms)).toEqual({
+      kind: 'raise_price_period_limit',
+      to: 26,
+    })
+    expect(wantChange(refusal('mandate.ends_before_window', null), SELLER, terms)).toEqual({
+      kind: 'extend_mandate',
+      until: terms.backing.releaseDate,
+    })
+  })
+
+  it('names none for a refusal no change an administrator approves lifts', () => {
+    for (const code of ['keychain.over_daily_limit', 'mandate.expired', 'supplier.unknown']) {
+      expect(wantChange(refusal(code), SELLER, terms)).toBeNull()
+    }
+  })
+})

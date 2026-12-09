@@ -87,6 +87,7 @@ export {
   revokeKeyCalls,
   revokeOtherKeys,
 } from './sandbox/keys.js'
+export type { LiftingChange } from './sandbox/lifting-change.js'
 export {
   type BuyOutcome,
   type BuyStep,
@@ -151,6 +152,7 @@ export {
   type ServiceSellStep,
   sandboxServices,
   type UnansweredLapse,
+  type WantOutcome,
 } from './sandbox/services.js'
 export * from './sandbox/session.js'
 export {
@@ -194,6 +196,17 @@ export {
   sandboxWaitingRequests,
   type WaitingRequestsConfig,
 } from './sandbox/waiting-requests.js'
+export {
+  type PassedOver,
+  WANT_CHECKS_MAX,
+  type Want,
+  type WantCandidate,
+  type WantChange,
+  type WantChoice,
+  type WantReceipt,
+  type WantRefusal,
+  wantReceipt,
+} from './sandbox/want.js'
 export * from './send.js'
 export * from './service/quote.js'
 export * from './sign.js'

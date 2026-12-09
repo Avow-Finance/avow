@@ -1,6 +1,6 @@
 ---
 name: avow-commitments
-description: Use when your person asks you to install or set up Avow, to buy or reserve compute such as GPU time ahead, to make a commitment to a business or agent you may never have dealt with, to buy a test service, to sell or order a service between two agents, or to check a commitment another agent sent you. A commitment is a promise to one named supplier backed by money the business reserves for it, on Tempo's testnet with test dollars. Covers adding Avow's MCP server with your person's permission, connecting to a business, staying inside the limits its person approved, booking, selling and buying a service, and checking a shared commitment.
+description: Use when your person asks you to install or set up Avow, to buy or reserve compute such as GPU time ahead, to make a commitment to a business or agent you may never have dealt with, to get a service they want by a time for a price, to buy a test service, to sell or order a service between two agents, or to check a commitment another agent sent you. A commitment is a promise to one named supplier backed by money the business reserves for it, on Tempo's testnet with test dollars. Covers adding Avow's MCP server with your person's permission, connecting to a business, staying inside the limits its person approved, booking, selling and buying a service, and checking a shared commitment.
 ---
 
 # Avow commitments
@@ -58,9 +58,19 @@ A slice's limits are held by the SDK and Avow only. Your mandate still holds you
 
 Send the link to the business on the other side, so it can check the reserve itself.
 
+## When your person wants something by a time for a price
+
+`want` arrives with the next release. When your server has no `want` tool, find the offer with `search_offers` or `test_sellers`, then use `check` and `order` as below.
+
+When your person tells you to get them a service, such as "I want 4 test GPU hours by tomorrow at 5pm, no more than $20", call `want`. Read their sentence into what they want, the quantity, the latest delivery as an exact time with its offset in their zone, and the most they pay in total in dollars, and ask them only for a field the sentence leaves out. Never fill one in with a guess.
+
+`want` finds the standing services that fit, from Avow's directory and the test sellers, ranks them by total price and then delivery, and runs your mandate check from the best down. It books the first that passes without asking your person, since their administrator already approved those limits. Then tell your person what it booked, leading with the reserve held for the seller, then what was bought from whom, the price, the link and how to cancel or dispute. Name a test seller as a test business and any other seller as a sandbox business no check has verified.
+
+When your mandate refuses every fit, `want` books nothing and asks for nothing, and answers needs_approval with the best fit, the reason code and what your administrator would have to change. Tell your person exactly that. If the change is one `request_change` asks for and your person wants it, ask once and send them the link. Never loosen what they asked for to find something that passes. When their sentence asks to see the options first, use `order` with constraints and a card instead.
+
 ## Booking what your person asked for in words
 
-When your person says what they want, such as "4 H100-class GPUs, 80GB, under $3 an hour or $500 total, tomorrow at 6pm JST, us-east", turn it into constraints and let them confirm before anything is booked. Never book from words with a reserve you chose yourself.
+When your person says what they want, such as "4 H100-class GPUs, 80GB, under $3 an hour or $500 total, tomorrow at 6pm JST, us-east", turn it into constraints and let them confirm before anything is booked. Never book from words with a reserve you chose yourself. This is the way for compute you book with `book`, and for any sentence where your person asks to see the options first. A service they want by a time for a price goes through `want` above.
 
 Start with compute.
 

@@ -48,6 +48,8 @@ navigation:
     contents:
       - page: Services sold by quantity
         path: ./docs/pages/services.mdx
+      - page: Wants
+        path: ./docs/pages/want.mdx
       - page: Listing offers with Avow
         path: ./docs/pages/offer-listings.mdx
       - page: Seller's mandates
