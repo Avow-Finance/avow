@@ -27,6 +27,12 @@ Tell your coding agent "Set up Avow from https://avow.docs.buildwithfern.com/doc
 
 To add the MCP server yourself, run `npx avow-sandbox mcp add claude-code` in the agent's folder, with `claude-desktop`, `cursor`, `vscode` or `codex` in place of `claude-code` for those clients, or `config` to print the block any other MCP client reads.
 
+## Install Avow as a Claude Code plugin
+
+This repository is also a Claude Code plugin, so one install brings the [`avow-commitments`](skills/avow-commitments) skill and Avow's MCP server together. In Claude Code, run `/plugin marketplace add Avow-Finance/avow`, then `/plugin install avow@avow`. The plugin starts the server with `npx avow-sandbox` at the exact version this repository last released, so Node 22.12 or later has to be on your path.
+
+The server keeps the agent's key in `.avow` in the folder you start Claude Code in, exactly where `npx avow-sandbox mcp add claude-code` keeps it. The key never leaves that machine, and installing the plugin makes no key at all. The agent makes one only when it connects or sets up a business, so start Claude Code in the agent's own folder and give a second agent a folder of its own. Everything runs on Tempo's Moderato testnet with test dollars, and the plugin is licensed under the [Apache License 2.0](LICENSE) like the rest of this repository.
+
 ## How a commitment works
 
 1. A business passes verification and names an administrator.

@@ -1,0 +1,20 @@
+{
+  "name": "avow",
+  "displayName": "Avow",
+  "version": "0.15.1",
+  "description": "Lets an agent make commitments backed by reserved money, with Avow's MCP server and the avow-commitments skill, on Tempo's testnet with test dollars.",
+  "author": {
+    "name": "Avow",
+    "url": "https://avow.finance"
+  },
+  "homepage": "https://avow.docs.buildwithfern.com/docs/get-started/agent-setup",
+  "repository": "https://github.com/Avow-Finance/avow",
+  "license": "Apache-2.0",
+  "keywords": ["avow", "commitments", "agent-commerce", "mcp", "tempo", "testnet"],
+  "mcpServers": {
+    "avow-sandbox": {
+      "command": "npx",
+      "args": ["-y", "avow-sandbox@0.15.1", "mcp", "--dir", "${CLAUDE_PROJECT_DIR}"]
+    }
+  }
+}
