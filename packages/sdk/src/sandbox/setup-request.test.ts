@@ -38,6 +38,7 @@ const {
   cancelSetup,
   savedSetup,
   setupLink,
+  setupLinkWaitsSentence,
   readSetupCeilings,
   SetupProposalRefused,
 } = await import('./setup-request.js')
@@ -128,14 +129,16 @@ function avow(
       if (!setupAskJson.safeParse(body).success) {
         return json({ error: { reason: 'message.invalid' } }, 400)
       }
-      // A new key's ask is a new setup, which waits afresh.
-      if (request && request.agentKey !== signer.toLowerCase()) {
+      // A new key's ask is a new setup, which waits afresh, and so is an ask after the last ended
+      // without being carried out, under a request of its own.
+      const ended = state.state === 'expired' || state.state === 'cancelled'
+      if (request && (request.agentKey !== signer.toLowerCase() || ended)) {
         request = null
         state = { state: 'waiting' }
         reads.length = 0
       }
       request ??= {
-        id: 'ab'.repeat(16),
+        id: (ended ? 'cd' : 'ab').repeat(16),
         kind: 'setup',
         businessId: null,
         agentKey: signer.toLowerCase(),
@@ -426,6 +429,70 @@ describe('setting a business up from the agent', () => {
       'cancelled',
     )
     expect(await loadAgentItem(store)).toBeNull()
+  })
+
+  it('says whether the link its person was given before still works', async () => {
+    const store = memoryStore()
+    const world = avow({ activeAfter: 99 })
+    const heard: { link: string; earlierLink: string }[] = []
+    const until = async (o: { proposal?: typeof proposal }) => {
+      const stop = new AbortController()
+      await expect(
+        setUpAvow({
+          ...o,
+          store,
+          fetch: world.fetch,
+          pollEvery: 1,
+          signal: stop.signal,
+          onEvent: (e) => {
+            if (e.type === 'asked') heard.push({ link: e.link, earlierLink: e.earlierLink })
+            if (e.type === 'waiting') stop.abort(new Error('Stopped'))
+          },
+        }),
+      ).rejects.toThrow('Stopped')
+    }
+    await until({ proposal })
+    await until({})
+    await cancelSetup({ store, fetch: world.fetch })
+    await until({ proposal })
+    expect(heard).toEqual([
+      { link: setupLink('ab'.repeat(16)), earlierLink: 'none' },
+      { link: setupLink('ab'.repeat(16)), earlierLink: 'unchanged' },
+      { link: setupLink('cd'.repeat(16)), earlierLink: 'replaced' },
+    ])
+    expect(world.asks).toHaveLength(2)
+    expect(setupLinkWaitsSentence('replaced', NOW + 1800n)).toBe(
+      `This setup's earlier link no longer works. Use this one, which waits until ${new Date(Number(NOW + 1800n) * 1000).toISOString()}.`,
+    )
+    expect(setupLinkWaitsSentence('unchanged', NOW + 1800n)).toMatch(
+      /^Your earlier link still works\. It waits until /,
+    )
+  })
+
+  it('says the same of a link whose request expired before its person approved it', async () => {
+    const store = memoryStore()
+    const world = avow({ end: 'expired' })
+    const heard: string[] = []
+    const until = async () => {
+      const stop = new AbortController()
+      await expect(
+        setUpAvow({
+          proposal,
+          store,
+          fetch: world.fetch,
+          pollEvery: 1,
+          signal: stop.signal,
+          onEvent: (e) => {
+            if (e.type === 'asked') heard.push(e.earlierLink)
+            if (e.type === 'waiting') stop.abort(new Error('Stopped'))
+          },
+        }),
+      ).rejects.toThrow('Stopped')
+    }
+    await until()
+    await until()
+    expect(heard).toEqual(['none', 'replaced'])
+    expect(world.asks).toHaveLength(2)
   })
 
   it('asks with the same key for whichever business approves it, once its person moved the setup to one they have', async () => {

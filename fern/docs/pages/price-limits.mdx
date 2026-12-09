@@ -1,6 +1,7 @@
 ---
 title: Price limits
 slug: docs/reference/price-limits
+description: 'The mandate limit on the price of one commitment, which caps what the buyer pays the supplier beside the limits that count the reserve.'
 ---
 
 A buyer's mandate can limit the price of one commitment. Every other money limit in a mandate counts the reserve, the money the lock holds against charges. The price is what the buyer pays the supplier for the work, paid outside the lock, and until this limit nothing in a mandate capped it. An administrator who wants an agent to agree to at most \$200 for one booking signs a mandate whose `priceCapPerCommitment` is `200000000`, in micros.

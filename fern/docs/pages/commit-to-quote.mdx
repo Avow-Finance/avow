@@ -1,6 +1,7 @@
 ---
 title: Committing to a quote a supplier signed
 slug: docs/composable-commitments/commit-to-quote
+description: 'How a customer''s agent commits to terms the supplier signed first, with commitToQuote, for suppliers that quote before they book.'
 ---
 
 `book` has the agent propose terms and ask the supplier to sign them. Some suppliers quote first. A business taking a job quotes its customer with terms it already signed, naming the compute booking the job relies on, and the customer's agent commits to that quote. `commitToQuote`, on the agent `createAgent` makes, is that path. It takes version 2 terms, or [version 3](/docs/composable-commitments/terms-v3) terms in full, and refuses version 1.
