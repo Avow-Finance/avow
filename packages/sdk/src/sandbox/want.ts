@@ -70,6 +70,12 @@ export interface WantRefusal {
  * What would have to change for a refused offer to pass, said as what the business's administrator
  * would approve. `name_supplier` and `raise_limit` are changes an agent can ask for today. The rest
  * the administrator makes by signing a new mandate. Nothing in a want asks for any of them.
+ *
+ * Seam for the change request: a `mandate_change` ask, `askToChange` on the agent, can carry
+ * `name_supplier`, both `raise_limit`s, `allow_category` and `raise_price_period_limit` in one
+ * request, held to the setup ceilings where it widens a limit. It can't carry `extend_mandate`,
+ * since a change only moves the end earlier, nor `raise_price_limit` or `raise_payment_limit`,
+ * which it holds no field for. A want doesn't ask yet.
  */
 export type WantChange =
   | LiftingChange

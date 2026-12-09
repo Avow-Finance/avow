@@ -85,6 +85,7 @@ import { BOOKING_CARD_URI, bookingCardHtml } from './booking-card.js'
 import { type CONSTRAINT_INPUTS, namesConstraints, orderNamesConstraints } from './booking-input.js'
 import { bookingTools } from './booking-tools.js'
 import { CARRY_ON, readWait, WAIT_INPUT, waitSentence } from './carry-on.js'
+import { CHANGE_INPUT_PROPERTIES, readChangeInput } from './change-input.js'
 import { bargainAsk, bargainWayOut, ignoredWords, openedByAll } from './guided-bargain.js'
 import {
   askLines,
@@ -668,15 +669,15 @@ export const MCP_TOOLS = [
       openWorldHint: true,
     },
     description:
-      "Asks your business's administrator for a change to what your agent may commit, when a booking needs it: a higher limit, a supplier named on the lock and in your mandate, or the lock opened to suppliers listed in the testnet's registry up to a cap. It only asks. It answers with a link for your person to open, where the administrator approves or declines with their passkey, and nothing changes until then. The request lapses after a day unanswered. Keep within your current authority until request_status says the request is active, and asking again while it waits answers with the same request.",
+      "Asks your business's administrator for a change to what your agent may commit, when a booking needs it: a higher limit, a supplier named on the lock and in your mandate, or the lock opened to suppliers listed in the testnet's registry up to a cap. From the next release, kind change asks for every change your task needs in one request, suppliers added and removed, the categories your mandate commits to and its limits, each with one line of your own saying why, so your person decides them together. A change that raises a limit past the ceilings Avow publishes for a setup is refused before it's sent, and narrowing a limit is always allowed. Ask for what the task needs, never a guess. It only asks. It answers with a link for your person to open, where the administrator approves or declines with their passkey, and nothing changes until then. The request lapses after a day unanswered. Keep within your current authority until request_status says the request is active, and asking again while it waits answers with the same request.",
     inputSchema: {
       type: 'object',
       properties: {
         kind: {
           type: 'string',
-          enum: ['raise_limit', 'name_supplier', 'open_mode'],
+          enum: ['raise_limit', 'name_supplier', 'open_mode', 'change'],
           description:
-            'raise_limit for a higher limit, name_supplier for one supplier, or open_mode for every supplier the testnet registry lists, up to a cap',
+            'raise_limit for a higher limit, name_supplier for one supplier, open_mode for every supplier the testnet registry lists, up to a cap, or change for several changes to your mandate at once, each with a reason',
         },
         limit: {
           type: 'string',
@@ -697,6 +698,7 @@ export const MCP_TOOLS = [
           description:
             'For open_mode: the most in dollars the lock may hold with listed suppliers at once, for every agent of the business',
         },
+        ...CHANGE_INPUT_PROPERTIES,
       },
       required: ['kind'],
       additionalProperties: false,
@@ -1849,8 +1851,10 @@ export function mcpAgent(
       case 'open_mode':
         if (typeof args.cap !== 'number') throw new RangeError('cap is the most in dollars')
         return agent.askToOpen(args.cap)
+      case 'change':
+        return agent.askToChange(readChangeInput(args))
       default:
-        throw new RangeError('kind is raise_limit, name_supplier or open_mode')
+        throw new RangeError('kind is raise_limit, name_supplier, open_mode or change')
     }
   }
 

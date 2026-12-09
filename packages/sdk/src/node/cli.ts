@@ -26,6 +26,7 @@ import {
 } from '../sandbox/setup.js'
 import { loadAgentItem } from '../sandbox/store.js'
 import { MIN_PASSPHRASE } from '../sandbox/vault.js'
+import { askToChangeCommand } from './ask-to-change.js'
 import { connectCommand } from './connect.js'
 import { FIRST_RUN_STEPS } from './first-run.js'
 import { guidedCommand, guidedUntilSigned } from './guided-setup.js'
@@ -148,6 +149,8 @@ async function main(args: readonly string[]): Promise<void> {
   if (args[0] === 'ask-to-sell') {
     return args.includes('--terms') ? askToSellCommand(args.slice(1)) : guidedCommand(args.slice(1))
   }
+  // Several changes to the agent's mandate in one request, asked for and never approved here.
+  if (args[0] === 'ask-to-change') return askToChangeCommand(args.slice(1))
   // One sale the seller's mandate hands to a person, asked about and never approved here.
   if (args[0] === 'ask-to-approve-sale') return askToApproveSaleCommand(args.slice(1))
   // The MCP server, so a model in Claude can connect the folder's agent and commit with it.

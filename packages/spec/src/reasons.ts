@@ -411,6 +411,8 @@ export const REASON_CODES = {
     'What was sent changes something other than what the request asked for, so nothing changed',
   'approval_request.cancelled':
     'The agent took the request back before anyone decided it, so it will never apply',
+  'mandate_change.over_ceiling':
+    'The change asks for more than a change to a mandate on this deployment may allow',
   'setup.terms_invalid':
     "The setup's mandates can't stand as they are, such as a limit of zero or an end date already past, so nothing was asked",
   'setup.over_ceiling': 'The setup asks for more than a setup on this deployment may allow',
