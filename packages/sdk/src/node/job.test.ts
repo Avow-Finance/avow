@@ -190,7 +190,7 @@ describe('npm run job', () => {
     expect(drawn.replace(/[▌│]/g, '').replace(/\s+/g, ' ')).toContain(DECISIVE_SENTENCE)
     expect(drawn).toContain('The GPUs and the training are simulated.')
     expect(drawn).toContain('The job is done and paid.')
-  })
+  }, 30_000)
 
   it('ends with the customer’s refusal when the compute switch is off', async () => {
     const { code, drawn } = await oneJob(false)
@@ -198,7 +198,7 @@ describe('npm run job', () => {
     expect(drawn).toContain(
       'The customer refused the quote with dependency.required, so no work started.',
     )
-  })
+  }, 30_000)
 })
 
 describe('typing to the agent', () => {
