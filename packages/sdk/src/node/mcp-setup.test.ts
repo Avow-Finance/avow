@@ -106,6 +106,14 @@ describe("a setup's input", () => {
     expect(() => readSetupInput({ ...input, country: 'Japan' })).toThrow('country')
   })
 
+  it('refuses a buyer naming no supplier, and says where to find a test seller', () => {
+    const none = { ...input, buyer: { ...input.buyer, suppliers: [] } }
+    expect(() => readSetupInput(none)).toThrow(
+      "buyer.suppliers has to list at least one business id. For a test service, use a test seller's businessId from test_sellers",
+    )
+    expect(() => readSetupInput(none)).toThrow('npx avow-sandbox test-sellers')
+  })
+
   it("refuses a seller's mandate alone, since a buyer's is required for now", () => {
     const seller = { terms: {}, reason: 'It sells evaluation runs' }
     expect(() => readSetupInput({ ...input, buyer: undefined, seller })).toThrow(
