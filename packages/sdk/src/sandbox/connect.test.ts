@@ -1,10 +1,13 @@
 import {
+  agentProposalJson,
   dollars,
   encodeApiBody,
+  isTrialProposal,
   mandateHash,
   pairingCode,
   SANDBOX_PATHS,
   sandboxBusinessId,
+  TRIAL_BUYER_REASONS,
   verifyApiRequest,
 } from '@avow-finance/spec'
 import { generatePrivateKey, privateKeyToAccount } from 'viem/accounts'
@@ -153,6 +156,160 @@ function sandbox(store: ReturnType<typeof memoryStore>, approveAfter = 1, bindAf
   }) as typeof globalThis.fetch
   return { fetch, root, asks, openAsks, enrollments }
 }
+
+describe('the proposal a connect request carries', () => {
+  const own = {
+    buyer: {
+      suppliers: [supplier.id],
+      categories: ['service' as const],
+      capPerCommitment: dollars(10),
+      capOpenReserves: dollars(30),
+      pricePeriodLimit: null,
+      expiry: 1_900_000_000n,
+    },
+    seller: null,
+    reasons: {
+      buyer: {
+        suppliers: 'The task orders evals from this supplier',
+        categories: 'It orders services only',
+        capPerCommitment: 'One eval costs about $8',
+        capOpenReserves: 'Three evals at most run at once',
+        expiry: 'The project ends in a few months',
+      },
+      seller: null,
+    },
+  }
+
+  it("carries the agent's own proposal in every ask, open and named, as the spec reads it", async () => {
+    const store = memoryStore()
+    const world = sandbox(store, 1, 1)
+    await connectToBusiness({
+      label: 'Research agent',
+      store,
+      fetch: world.fetch,
+      pollEvery: 1,
+      proposal: own,
+    })
+    const sent = wire(agentProposalJson.parse(wire(own)))
+    for (const ask of world.openAsks)
+      expect(ask.body).toEqual({ label: 'Research agent', proposal: sent })
+    for (const ask of world.asks) {
+      expect(ask.body).toEqual({ businessId: BUSINESS, label: 'Research agent', proposal: sent })
+    }
+  })
+
+  it("carries Avow's trial proposal with try, naming the test businesses, and keeps it after a restart", async () => {
+    const store = memoryStore()
+    const world = sandbox(store, 1, 99)
+    const stop = new AbortController()
+    await expect(
+      connectToBusiness({
+        label: 'Research agent',
+        store,
+        fetch: world.fetch,
+        pollEvery: 1,
+        proposal: 'try',
+        signal: stop.signal,
+        onEvent: (e) => {
+          if (e.type === 'waiting') stop.abort(new Error('Stopped waiting'))
+        },
+      }),
+    ).rejects.toThrow('Stopped waiting')
+    const first = world.openAsks[0]?.body as { proposal: unknown }
+    const read = agentProposalJson.parse(first.proposal)
+    // This sandbox lists no test sellers, so the trial names the demo GPU supplier alone.
+    expect(read.buyer?.suppliers).toEqual([supplier.id])
+    expect(read.reasons.buyer).toEqual(TRIAL_BUYER_REASONS)
+    const now = BigInt(Math.floor(Date.now() / 1000))
+    expect(isTrialProposal(read, { now, testBusinesses: [supplier.id] })).toBe(true)
+    // Asked again with no proposal, the waiting request keeps the trial it asked with.
+    const again = new AbortController()
+    await expect(
+      connectToBusiness({
+        label: 'Research agent',
+        store,
+        fetch: world.fetch,
+        pollEvery: 1,
+        signal: again.signal,
+        onEvent: (e) => {
+          if (e.type === 'waiting') again.abort(new Error('Stopped again'))
+        },
+      }),
+    ).rejects.toThrow('Stopped again')
+    expect(world.openAsks.at(-1)?.body).toEqual(world.openAsks[0]?.body)
+  })
+
+  it('asks again after a restart with the proposal it first asked with, and refuses a different one before sending', async () => {
+    const store = memoryStore()
+    const world = sandbox(store, 1, 99)
+    const waitOnce = async (proposal?: typeof own | 'try') => {
+      const stop = new AbortController()
+      await expect(
+        connectToBusiness({
+          label: 'Research agent',
+          store,
+          fetch: world.fetch,
+          pollEvery: 1,
+          ...(proposal ? { proposal } : {}),
+          signal: stop.signal,
+          onEvent: (e) => {
+            if (e.type === 'waiting') stop.abort(new Error('Stopped waiting'))
+          },
+        }),
+      ).rejects.toThrow('Stopped waiting')
+    }
+    await waitOnce(own)
+    const first = world.openAsks[0]?.body
+    // Asked again with no proposal, the kept one goes out byte for byte.
+    await waitOnce()
+    expect(world.openAsks.at(-1)?.body).toEqual(first)
+    // Asked again with the same proposal, nothing changes either.
+    await waitOnce(own)
+    expect(world.openAsks.at(-1)?.body).toEqual(first)
+    const sent = world.openAsks.length
+    const bigger = { ...own, buyer: { ...own.buyer, capOpenReserves: dollars(300) } }
+    for (const other of [bigger, 'try' as const]) {
+      await expect(
+        connectToBusiness({
+          label: 'Research agent',
+          store,
+          fetch: world.fetch,
+          pollEvery: 1,
+          proposal: other,
+        }),
+      ).rejects.toThrow(/already asked with another proposal/)
+    }
+    expect(world.openAsks).toHaveLength(sent)
+  })
+
+  it("refuses before sending a seller's mandate from an agent that doesn't sell, or a proposal the spec won't read", async () => {
+    const seller = {
+      ...own,
+      reasons: { ...own.reasons, seller: { terms: 'It sells evals' } },
+      seller: {} as never,
+    }
+    for (const proposal of [
+      seller,
+      {
+        ...own,
+        reasons: { ...own.reasons, buyer: { ...own.reasons.buyer, categories: undefined } },
+      },
+    ]) {
+      const store = memoryStore()
+      const world = sandbox(store)
+      await expect(
+        connectToBusiness({
+          label: 'Research agent',
+          store,
+          fetch: world.fetch,
+          pollEvery: 1,
+          proposal,
+        }),
+      ).rejects.toThrow(RangeError)
+      expect(world.openAsks).toHaveLength(0)
+    }
+  })
+})
 
 describe('connecting an agent to a business', () => {
   it('asks under the factory without a business, and once an approval binds it, connects there with the same key', async () => {

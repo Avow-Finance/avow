@@ -191,6 +191,12 @@ export * from './sandbox/terms.js'
 export { type SandboxTestSellers, sandboxTestSellers } from './sandbox/test-sellers.js'
 export { type CounterChange, ThreadMoveRefusal } from './sandbox/thread-moves.js'
 export * from './sandbox/top-up.js'
+export {
+  type ConnectProposal,
+  TRIAL_SENTENCE,
+  trialConnectProposal,
+  trialSuppliers,
+} from './sandbox/trial.js'
 export { lockReadersFor } from './sandbox/trusted-readers.js'
 export {
   sandboxWaitingRequests,

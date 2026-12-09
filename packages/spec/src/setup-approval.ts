@@ -18,9 +18,9 @@ import {
   sellerMandateProblem,
   sellerMandateVersion,
 } from './seller-mandate.js'
+import type { SetupBuyer } from './setup-proposal.js'
 import {
   type SetupApproved,
-  type SetupBuyer,
   type SetupCeilings,
   type SetupProblem,
   setupApprovedHash,
@@ -266,8 +266,9 @@ const sameSet = (a: readonly string[], b: readonly string[]) =>
 /**
  * Whether a buyer's mandate carries out the buyer's limits a person approved in a setup: a first
  * mandate, replacing none, with exactly the approved suppliers, the most per commitment and held
- * at once, the limit over a period or none, and the end date. Its other fields are the page's, and
- * its card shows each, since the approval names the mandate's own hash beside these limits.
+ * at once, the limit over a period or none, and the end date, and exactly the approved categories
+ * when the person approved any. Its other fields are the page's, and its card shows each, since the
+ * approval names the mandate's own hash beside these limits.
  */
 export function mandateCarriesSetupBuyer(m: Mandate, b: SetupBuyer): boolean {
   if ('replaces' in m && m.replaces !== undefined) return false
@@ -283,7 +284,8 @@ export function mandateCarriesSetupBuyer(m: Mandate, b: SetupBuyer): boolean {
     m.capPerCommitment === b.capPerCommitment &&
     m.capOpenReserves === b.capOpenReserves &&
     m.expiry === b.expiry &&
-    periodFits
+    periodFits &&
+    (b.categories === undefined || sameSet(m.categories, b.categories))
   )
 }
 

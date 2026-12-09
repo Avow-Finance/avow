@@ -15,8 +15,19 @@ const TOOLS = MCP_TOOLS.map((t) => t.name) as readonly string[]
 /** Words in backticks that look like an MCP tool's name. */
 const toolLikeNames = (text: string) => new Set([...text.matchAll(/`([a-z_]+)`/g)].map((m) => m[1]))
 
-/** Words in backticks that look like a tool's name and are the names of a tool's arguments. */
-const ARGUMENTS = new Set(['payee', 'wait_seconds'])
+/**
+ * Words in backticks that look like a tool's name and are the names of a tool's arguments, or the
+ * values one takes, such as the categories a buyer's mandate commits to.
+ */
+const ARGUMENTS = new Set([
+  'payee',
+  'wait_seconds',
+  'try',
+  'proposal',
+  'buyer',
+  'compute',
+  'service',
+])
 
 /** Each command line the text runs through npx, as the words after `npx`. */
 const npxLines = (text: string) =>

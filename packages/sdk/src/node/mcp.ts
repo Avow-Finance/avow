@@ -78,6 +78,7 @@ import { sessionUrl } from '../sandbox/session.js'
 import { checkShared, isPayee, sharedJson, sharedSentences } from '../sandbox/shared.js'
 import { toDollars } from '../sandbox/terms.js'
 import { sandboxTestSellers } from '../sandbox/test-sellers.js'
+import { TRIAL_SENTENCE } from '../sandbox/trial.js'
 import { wantReceipt } from '../sandbox/want.js'
 import { APPROVAL_CARD_MIME, APPROVAL_CARD_URI, approvalCardHtml } from './approval-card.js'
 import { BOOKING_CARD_URI, bookingCardHtml } from './booking-card.js'
@@ -431,6 +432,10 @@ export const MCP_TOOLS = [
           type: 'boolean',
           description:
             "Also ask to quote and accept jobs and service orders for the business, with a signing key of its own. Where Avow holds seller's mandates, as testnet does, it sells nothing until the administrator signs one for that key and is held to it from then on. Where Avow holds none, its signing key is its only limit. Leave it out to only buy.",
+        },
+        try: {
+          type: 'boolean',
+          description: `From the next release, set it when your person only wants to try Avow and gave you no limits, and Avow running today's release refuses it. The request then carries Avow's trial proposal, which the SDK builds and words itself, asking for ${TRIAL_SENTENCE}. It's labelled as Avow's trial proposal, never as your words, and your person sets the limits that land when they approve. Leave it out to propose nothing.`,
         },
       },
       required: [],
@@ -1348,7 +1353,12 @@ export function mcpAgent(
         'This agent is setting up a new business. Call setup_status, or cancel_setup before connecting.',
       )
     }
-    const c = await connection.start({ businessId: business, label, sell: args.sell === true })
+    const c = await connection.start({
+      businessId: business,
+      label,
+      sell: args.sell === true,
+      trial: args.try === true,
+    })
     return connectionAnswer(c, business ?? undefined)
   }
 

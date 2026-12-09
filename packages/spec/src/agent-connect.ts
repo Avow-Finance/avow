@@ -1,7 +1,8 @@
 import type { Address, Hex } from 'viem'
-import { keccak256, stringToHex } from 'viem'
+import { isAddressEqual, keccak256, stringToHex } from 'viem'
 import { z } from 'zod'
 import { address, bytes32, hexBytes, u64 } from './json-fields.js'
+import { type AgentProposal, agentProposalJson } from './setup-proposal.js'
 import { codePointName, isPlainText, quotedText, unplainMarks } from './text.js'
 
 /**
@@ -29,13 +30,26 @@ import { codePointName, isPlainText, quotedText, unplainMarks } from './text.js'
 export const AGENT_REQUEST_LIFETIME = 60n * 60n
 
 /**
- * What an agent sends when it asks: the business it works for, a name its developer chose, and for
- * an agent that sells, the signing key it made to quote and accept jobs for the business.
+ * What an agent sends when it asks: the business it works for, a name its developer chose, for
+ * an agent that sells, the signing key it made to quote and accept jobs for the business, and
+ * optionally the authority it proposes for itself.
+ *
+ * A proposal has the shape a setup proposes, a buyer's mandate, a seller's or both, each limit with
+ * a reason. It rides in the body the agent's key already signs, so the request's signing domain
+ * keeps its version, and an agent that sends none still asks as before. A seller's mandate it
+ * proposes binds the signing key the request names. It grants nothing, and the administrator still
+ * sets and signs the limits that land.
+ *
+ * A request's proposal is the one its first ask carried. An ask while the request waits is
+ * answered with the request as it stands and changes nothing a card shows, so a proposal can't
+ * change under a person who already compared the pairing code. The SDK sends the same proposal
+ * each time it asks and refuses a different one before it sends anything.
  */
 export interface AgentRequest {
   businessId: string
   label: string
   signingKey?: Address
+  proposal?: AgentProposal
 }
 
 /**
@@ -143,29 +157,56 @@ export const heldAgentLabelJson = z
   .max(AGENT_LABEL_MAX)
   .regex(/^[^\p{Cc}]+$/u, 'printable characters only')
 
-export const agentRequestJson = z.strictObject({
+const agentRequestShape = {
   businessId: z.string().min(1).max(200),
   label: agentLabelJson,
   signingKey: address.optional(),
-})
+  proposal: agentProposalJson.optional(),
+}
+
+/** Whether a proposed seller's mandate binds exactly the signing key the request names. */
+const proposalBindsSigningKey = (r: {
+  signingKey?: Address | undefined
+  proposal?: AgentProposal | undefined
+}) =>
+  !r.proposal?.seller ||
+  (r.signingKey !== undefined && isAddressEqual(r.proposal.seller.signingKey, r.signingKey))
+
+const SIGNING_KEY_RULE = "a proposed seller's mandate binds the signing key the request names"
+
+export const agentRequestJson = z
+  .strictObject(agentRequestShape)
+  .refine(proposalBindsSigningKey, SIGNING_KEY_RULE)
+
+/** A request as the agent sent it, leaving out each optional field it didn't send. */
+function requestOf<
+  T extends { signingKey?: Address | undefined; proposal?: AgentProposal | undefined },
+>(data: T) {
+  const { signingKey, proposal, ...rest } = data
+  return {
+    ...rest,
+    ...(signingKey ? { signingKey } : {}),
+    ...(proposal ? { proposal } : {}),
+  }
+}
 
 export function parseAgentRequest(json: unknown): AgentRequest | null {
   const parsed = agentRequestJson.safeParse(json)
-  if (!parsed.success) return null
-  const { signingKey, ...rest } = parsed.data
-  return signingKey ? { ...rest, signingKey } : rest
+  return parsed.success ? requestOf(parsed.data) : null
 }
 
-/** What an agent sends when it asks before it knows its business: its name, and any signing key. */
+/** What an agent sends when it asks before it knows its business: its name, any signing key and any proposal. */
 export type OpenAgentRequest = Omit<AgentRequest, 'businessId'>
 
-export const openAgentRequestJson = agentRequestJson.omit({ businessId: true })
+const { businessId: _asked, ...openAgentRequestShape } = agentRequestShape
+
+export const openAgentRequestJson = z
+  .strictObject(openAgentRequestShape)
+  .refine(proposalBindsSigningKey, SIGNING_KEY_RULE)
 
 export function parseOpenAgentRequest(json: unknown): OpenAgentRequest | null {
   const parsed = openAgentRequestJson.safeParse(json)
-  if (!parsed.success) return null
-  const { signingKey, ...rest } = parsed.data
-  return signingKey ? { ...rest, signingKey } : rest
+  return parsed.success ? requestOf(parsed.data) : null
 }
 
 /** Where a request stands. Approved carries the signed approval for the agent to enroll with. */
