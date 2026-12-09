@@ -2,6 +2,17 @@
   "name": "@avow-finance/verifier",
   "version": "0.15.1",
   "description": "Lets a supplier check an Avow commitment's authorization, terms and on-chain reserve without calling Avow",
+  "keywords": [
+    "avow",
+    "ai-agent",
+    "agents",
+    "commitments",
+    "verifier",
+    "agent-commerce",
+    "tempo",
+    "testnet"
+  ],
+  "homepage": "https://avow.docs.buildwithfern.com/docs/verify-a-commitment",
   "license": "Apache-2.0",
   "type": "module",
   "engines": {

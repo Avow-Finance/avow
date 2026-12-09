@@ -42,6 +42,7 @@ import {
   type ServiceOfferDraft,
   sandboxServices,
 } from '../sandbox/services.js'
+import { verifyUrl } from '../sandbox/session.js'
 import { HOW_TO_BARGAIN, openTermsSentence, readOpenTerms } from './bargain.js'
 import { bargainWayOut } from './guided-bargain.js'
 import { readSearchArgs, searchSentences } from './offer-search.js'
@@ -225,7 +226,7 @@ function readNegotiation(
 const count = (n: number, one: string) => `${n} ${one}${n === 1 ? '' : 's'}`
 
 /** A length of time in the largest unit that reads whole, such as `2 hours` or `90 minutes`. */
-function span(seconds: bigint): string {
+export function span(seconds: bigint): string {
   const s = Number(seconds)
   if (s % DAY === 0) return count(s / DAY, 'day')
   if (s % HOUR === 0) return count(s / HOUR, 'hour')
@@ -293,6 +294,19 @@ export function bookingSentence(v: ServiceOfferVersion, quantity: number): strin
   const quote = serviceOfferQuote(v, quantity)
   return `${count(quantity, 'unit')} of ${v.item.name} from ${v.supplier} costs ${formatUsd(quote.total)} and reserves ${formatUsd(quote.reserve)}.`
 }
+
+/** The link anyone can open to check a funded order's commitment, or null before it's funded. */
+export const orderLink = (order: ServiceOrder): string | null =>
+  order.status === 'reserved' || order.status === 'accepted'
+    ? verifyUrl({
+        kind: 'commitment',
+        chainId: order.buyer.chainId,
+        lock: order.buyer.lock,
+        commitmentId: order.commitmentId,
+        side: 'buyer',
+        termsHash: order.quote.agreement.termsHash,
+      })
+    : null
 
 /** Where an order stands, in a sentence a person or a model can act on. */
 export function orderSentence(order: ServiceOrder): string {

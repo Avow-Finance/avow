@@ -1,0 +1,97 @@
+---
+title: Wants
+slug: docs/reference/want
+description: 'How an agent turns one sentence from its person into a commitment, booking inside its mandate without asking and reporting the reserve it holds.'
+---
+
+A person tells their agent what they want in one sentence, such as "I want 4 test GPU hours by tomorrow at 5pm, no more than \$20". The agent reads it into four fields, finds the standing offers that carry it out, checks the best against its mandate and books the first that passes. It asks its person nothing when the booking is inside the mandate, since the administrator already approved those limits. It reports what it booked with the reserve first, and comes back to its person only when an approval is needed.
+
+`want` arrives with the next release of `@avow-finance/sdk` and `avow-sandbox`. It runs on Tempo's Moderato testnet with test dollars, like everything else here.
+
+## The four fields
+
+| Field | Meaning |
+| --- | --- |
+| `what` | Words every fitting item holds in its name or summary, in any case, such as `test GPU hour`. They match the way a search of Avow's directory matches |
+| `quantity` | How many units |
+| `deliver_by` | The latest delivery the person accepts, as an exact time with its offset, such as `2026-12-11T17:00:00+09:00` |
+| `max_total` | The most the person pays for the whole booking, in dollars. It caps the price, and the reserve is no part of it |
+
+Each field is the person's, and none has a default. The MCP tool tells the model to read the sentence into the fields itself and to ask the person only for a field the sentence leaves out. A want with a field missing books nothing and names what to ask for.
+
+## From an MCP client
+
+The model calls `want` with the fields it read.
+
+```json
+{ "what": "test GPU hour", "quantity": 4, "deliver_by": "2026-12-11T17:00:00+09:00", "max_total": 20 }
+```
+
+On testnet that books 4 units of "Test GPU hour" from Tinderbrook Compute (test business) at \$4 a unit, \$16 in all, as long as the agent's mandate names Tinderbrook's business. The offer charges 20% of the price for a late cancellation and 50% for a no-show, so the reserve is \$8. A test seller delivers nothing and bills nothing, and no test business is verified.
+
+## From a terminal
+
+```bash
+npx avow-sandbox want --what "test GPU hour" --quantity 4 --by 2026-12-11T17:00:00+09:00 --max-total 20
+```
+
+It prints each step of the order and then the report. It exits with 1 when nothing was reserved, which includes a needs approval answer.
+
+## From code
+
+```ts
+import { dollars } from '@avow-finance/spec'
+import { sandboxServices, wantReceipt } from '@avow-finance/sdk'
+
+const services = await sandboxServices()
+const outcome = await services.want({
+  what: 'test GPU hour',
+  quantity: 4,
+  deliverBy: BigInt(Date.parse('2026-12-11T17:00:00+09:00') / 1000),
+  maxTotal: dollars(20),
+})
+if (outcome.kind === 'booked') console.log(wantReceipt(outcome.outcome.order))
+else console.log(outcome.kind)
+```
+
+`findForWant` takes the same want and sends nothing, so an agent can see what `want` would book or why it would stop.
+
+## Which offer it books
+
+A want reads two sources. One is Avow's directory of listed offers, searched under the agent's mandate with the offers the mandate refuses included. The other is the test sellers the sandbox lists. It keeps the services that fit the words, take the quantity in one booking, deliver by `deliver_by` if booked now and cost at most `max_total`, by the same `offerFits` rule Avow holds a listing to. An offer both sources give counts once, as a test seller's. A want books services alone, so a job in the directory is left out.
+
+The fits are ranked by `rankOffers` in `@avow-finance/spec`, the ranking Avow's directory uses too. The lowest total price comes first, then the earliest delivery, then the offer's id so the order never depends on where an offer came from.
+
+From the best fit down, at most ten of them, the agent runs the mandate check `check` runs on an order, under the mandate it holds now and against what its lock holds. It holds the terms each check builds to the want again, since a deadline can slip between the search and the check. The first that passes is booked through the same order path as `order`, built at the moment it was checked, so the seller's quote has to carry exactly the terms that were checked against the want. That order is never sent again, since its deadlines are the person's.
+
+## What it reports
+
+The report leads with the reserve, since that's the money the business has committed.
+
+1. The amount reserved in the business's lock for the seller, named as a test business when it is one, or as a sandbox business no check has verified.
+2. What was bought, the units, the unit price and the price, and when delivery is due. The price is paid outside the lock by the route the offer names.
+3. The link anyone can check the commitment at, against the chain.
+4. How to cancel or dispute. Before free cancellation ends, the person cancels from the business and the whole reserve comes back, since the agent's key can't cancel on the lock. `cancelSandboxCommitment` in the SDK does it with the business's root key. After that the terms say what a late cancellation and a no-show can be charged. If the seller reports a charge the business disputes, the business contests it on its own lock, as [Contesting a charge](/docs/charges-and-disputes/contesting) describes, which pauses the charge for a ruling.
+
+When better fits were refused first, the report says so.
+
+## Needs approval
+
+When the mandate refuses every fit it checked, the want books nothing and asks for nothing. It answers `needs_approval` with the best fit whose refusal a change the administrator approves would lift, the exact reason code and the layer that refused, and what would have to change.
+
+| Refusal | What would have to change |
+| --- | --- |
+| `mandate.supplier_not_allowed` | Name the seller's business among the agent's suppliers |
+| `mandate.category_not_allowed` | Add services to what the agent may commit to |
+| `mandate.over_commitment_cap` | Raise the most one commitment may reserve, to this booking's reserve |
+| `mandate.over_open_reserves_cap` | Raise the most held at once, to what the lock holds plus this reserve |
+| `mandate.over_price_limit` | Raise the price limit for one commitment, which the SDK's check and Avow's API hold the agent to |
+| `mandate.over_price_period_limit` | Raise the limit on prices over the mandate's period, held by the same two layers |
+| `mandate.over_payment_limit` | Raise the mandate's payment limit |
+| `mandate.ends_before_window` | Sign a mandate that lasts until the commitment releases |
+
+The agent tells its person, who takes it to the administrator. The first two kinds of change are ones `request_change` can ask for today, and the rest the administrator makes by signing a new mandate in the console. A refusal no approval lifts, such as the key's daily limit, comes back as `refused` with its reason. When nothing fits at all, the answer is `no_fit` with what the want asked for.
+
+## What comes next
+
+Three pieces build on a want and aren't in this release. The agent will ask for the change a needs approval answer names itself, and book once the administrator approves it. An agent whose person has no business yet will start setup from a proposal built from its first want. A want that nothing fits will open a tender for sellers to answer with an offer.

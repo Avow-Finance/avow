@@ -8,6 +8,7 @@ import {
 } from '@avow-finance/spec'
 import { AvowApiError } from '../http.js'
 import type { SandboxAgent } from '../sandbox/agent.js'
+import { type LiftingChange, liftingChange } from '../sandbox/lifting-change.js'
 import {
   type AskedChange,
   awaitRequest,
@@ -15,7 +16,6 @@ import {
   changeWords,
   isUsable,
 } from '../sandbox/requests.js'
-import { toDollars } from '../sandbox/terms.js'
 
 /**
  * How a try scenario gets past a refusal a person could lift. It names the one change that lifts
@@ -47,32 +47,6 @@ export function refusedWords(r: Extract<Checked, { passes: false }>): string {
   return r.amounts && r.layer
     ? refusalSentence({ code: r.code, layer: r.layer, amounts: r.amounts })
     : `${describeReason(r.code)}.`
-}
-
-/** A change a person can approve that lifts one refusal. */
-export type LiftingChange =
-  | { kind: 'name_supplier'; supplier: string }
-  | { kind: 'raise_limit'; limit: 'per_commitment' | 'open_reserves'; to: number }
-
-/**
- * The one change that lifts a refusal, or null when no request can. The key's daily limit is
- * held on chain by a key the agent can't ask to change, so no request lifts it.
- */
-export function liftingChange(
-  r: Extract<Checked, { passes: false }>,
-  supplier: string,
-): LiftingChange | null {
-  if (r.code === 'mandate.supplier_not_allowed') return { kind: 'name_supplier', supplier }
-  if (!r.amounts) return null
-  const { needed, left, authority } = r.amounts
-  if (r.code === 'mandate.over_commitment_cap') {
-    return { kind: 'raise_limit', limit: 'per_commitment', to: toDollars(needed) }
-  }
-  if (r.code === 'mandate.over_open_reserves_cap') {
-    // What the lock holds now stays held, so the new limit has room for it and this booking.
-    return { kind: 'raise_limit', limit: 'open_reserves', to: toDollars(authority - left + needed) }
-  }
-  return null
 }
 
 /**

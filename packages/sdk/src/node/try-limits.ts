@@ -5,15 +5,10 @@ import {
   type SandboxAgent,
   UnsettledCommitment,
 } from '../sandbox/agent.js'
+import type { LiftingChange } from '../sandbox/lifting-change.js'
 import { LOOP_RESOURCE } from '../sandbox/loop.js'
 import { fromDollars, toDollars } from '../sandbox/terms.js'
-import {
-  changeSaid,
-  type LiftingChange,
-  type TryEnd,
-  untilPasses,
-  type WaitDeps,
-} from './try-ask.js'
+import { changeSaid, type TryEnd, untilPasses, type WaitDeps } from './try-ask.js'
 
 /**
  * `avow-sandbox try limits`. The agent tries a booking a dollar over the most its mandate lets one

@@ -22,6 +22,9 @@ interface Argument {
 }
 interface Listing {
   name: string
+  title: string
+  description: string
+  websiteUrl: string
   version: string
   packages: {
     registryType: string
@@ -65,6 +68,13 @@ describe('the MCP Registry listing', () => {
     expect(sdk.version).toBe(sandbox.version)
     // The registry accepts the listing only from the package that names it.
     expect(sandbox.mcpName).toBe(listing.name)
+  })
+
+  it('fits the fields the registry limits, and sends people where npm does', () => {
+    // The registry's schema caps the title and the description at 100 characters each.
+    expect(listing.title.length).toBeLessThanOrEqual(100)
+    expect(listing.description.length).toBeLessThanOrEqual(100)
+    expect(listing.websiteUrl).toBe(sandbox.homepage)
   })
 
   it("runs the SDK's own command", () => {

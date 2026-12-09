@@ -93,7 +93,7 @@ describe('the page for coding agents', () => {
   })
 
   it('runs only the avow-sandbox command, with commands it has, and installs the SDK by name', () => {
-    const lines = npxLines(AGENT_PAGE)
+    const lines = npxLines(AGENT_PAGE).filter((words) => words[0] !== 'skills')
     expect(lines.length).toBeGreaterThan(0)
     for (const words of lines) {
       expect(words[0]).toBe('avow-sandbox')
@@ -104,6 +104,15 @@ describe('the page for coding agents', () => {
     }
     const sdk = JSON.parse(read('packages/sdk/package.json')).name as string
     expect(AGENT_PAGE).toContain(`\`npm install ${sdk}\``)
+  })
+
+  it('installs the skill with the skills command only from this repository, where it finds it', () => {
+    const lines = npxLines(AGENT_PAGE).filter((words) => words[0] === 'skills')
+    const repository = JSON.parse(read('packages/sdk/package.json')).repository.url as string
+    const slug = /github\.com\/([^/]+\/[^/.]+)/.exec(repository)?.[1]
+    expect(lines.map((words) => words.join(' '))).toEqual([`skills add ${slug}`])
+    // The skills command looks for skills/<name>/SKILL.md, and installs it under its name.
+    expect(SKILL).toMatch(/^---\nname: avow-commitments\n/)
   })
 
   it('names only tools the MCP server has', () => {

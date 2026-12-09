@@ -3,12 +3,14 @@ import { loadSandboxDeployment } from '../sandbox/deployment.js'
 import { SANDBOX_SCREEN_URL } from '../sandbox/session.js'
 import {
   cancelSetup,
+  type EarlierLink,
   readSetupStanding,
   type SetupProposal,
   type SetupStanding,
   savedSetup,
   setUpAvow,
   setupEndedSentence,
+  setupLinkWaitsSentence,
   setupMoved,
 } from '../sandbox/setup-request.js'
 import { loadAgentItem, type SandboxStore } from '../sandbox/store.js'
@@ -83,6 +85,8 @@ export type SetupState =
       pairingCode: string
       link: string
       expiresAt: number
+      /** What became of a link given before, which a setup read from Avow alone can't tell. */
+      earlierLink: EarlierLink
     }
   | { at: 'executing'; requestId: string }
   /** The person signed in to a business they already have, and the agent waits for its approval. */
@@ -114,6 +118,7 @@ function stateOf(s: SetupStanding): SetupState {
       pairingCode: s.pairingCode,
       link: s.link,
       expiresAt: Number(r.expiresAt),
+      earlierLink: 'none',
     }
   }
   return { at: 'executing', requestId: r.id }
@@ -140,7 +145,7 @@ export function setupAnswer(s: SetupState): ToolAnswer {
         `Proposed setting up ${quotedText(s.businessName)}, with this agent as ${quotedText(s.label)} and pairing code ${s.pairingCode}.`,
         `Send your person this link, on their phone or anywhere else. They create the business's passkey there, check the code, review the card and approve: ${s.link}`,
         "The link grants nothing by itself. Only the business account's root key approves, as a passkey on Avow's site, and they may change any limit before it does.",
-        `It waits until ${when(s.expiresAt)}.`,
+        setupLinkWaitsSentence(s.earlierLink, BigInt(s.expiresAt)),
         waitSentence('setup_status'),
         KEY_STAYS,
       ])
@@ -204,6 +209,7 @@ export function mcpSetup(o: { store: SandboxStore; fetch?: typeof fetch; pollEve
               pairingCode: e.pairingCode,
               link: e.link,
               expiresAt: Number(e.expiresAt),
+              earlierLink: e.earlierLink,
             })
           } else if (e.type === 'executing' && latest?.at === 'waiting') {
             latest = { at: 'executing', requestId: latest.requestId }

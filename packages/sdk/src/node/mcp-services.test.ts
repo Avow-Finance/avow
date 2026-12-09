@@ -2,6 +2,7 @@ import { mkdtempSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import {
+  offerFits,
   offerVersionId,
   parseOfferSearch,
   parseServiceQuote,
@@ -1414,5 +1415,97 @@ describe("the MCP server's order, when the supplier hasn't answered", () => {
     } finally {
       vi.useRealTimers()
     }
+  })
+
+  it('carry out a want, ordering the best fit the mandate passes, and say what needs approval', async () => {
+    const dir = await folder(BUYER)
+    const item = await loadAgentItem(fileStore(join(dir, SANDBOX_DIR)))
+    if (!item) throw new Error('the folder holds an agent')
+    const account = '0x00000000000000000000000000000000000000c3'
+    const searches: Record<string, unknown>[] = []
+    const orders: Record<string, unknown>[] = []
+    const fetch = (async (input: string | URL | Request, init?: RequestInit) => {
+      const path = new URL(String(input)).pathname
+      // The sandbox lists one test seller, whose business the buyer's mandate doesn't name.
+      if (path === '/config.json')
+        return json({ ...wire(deployment), testSellers: testSellersList })
+      const body = init?.body ? JSON.parse(new TextDecoder().decode(init.body as Uint8Array)) : {}
+      if (path === SANDBOX_PATHS.offerSearch) {
+        searches.push(body)
+        const search = parseOfferSearch(body)
+        if (!search.ok) throw new Error('the search parses')
+        const now = BigInt(Math.floor(Date.now() / 1000))
+        const fits = [listedTranscript(SELLER)].filter((v) => offerFits(search.value, v, now))
+        return json(searchAnswer(search.value, item.mandateHash, fits, now))
+      }
+      for (const known of [SELLER, testPing.supplier]) {
+        if (path === SANDBOX_PATHS.supplier(known)) {
+          return json({ businessId: known, account, payee: account, signingKey: account })
+        }
+      }
+      if (path === SANDBOX_PATHS.serviceOrders) {
+        if (!orders.some((o) => o.orderId === body.orderId)) orders.push(body)
+        return json(held(body, 'expired', { quote: null }))
+      }
+      const order = orders[0]
+      if (order && path === SANDBOX_PATHS.serviceOrder(String(order.orderId))) {
+        return json(held(order, 'expired', { quote: null }))
+      }
+      return json({ error: { reason: 'request.invalid', message: 'No such route' } }, 404)
+    }) as typeof globalThis.fetch
+    const buyer = mcpAgent(dir, { fetch, pollEvery: 20 })
+    const by = new Date(Date.now() + 48 * 3600_000).toISOString()
+
+    // A field the sentence left out is named, and nothing is searched.
+    const missing = await buyer.call('want', { what: 'transcript', quantity: 2 })
+    expect(missing.isError).toBe(true)
+    expect(missing.text).toMatch(/^Ask your person for the latest delivery they accept/)
+    expect(searches).toEqual([])
+
+    const booked = await buyer.call('want', {
+      what: 'transcript',
+      quantity: 2,
+      deliver_by: by,
+      max_total: 150,
+    })
+    expect(booked.isError).toBe(false)
+    expect(searches[0]).toMatchObject({ category: 'service', needingApproval: true })
+    // The one order goes through the order path, built at the moment the want checked it.
+    expect(orders).toHaveLength(1)
+    expect(readSharedOffer(orders[0]?.offer)).toEqual(listedTranscript(SELLER))
+    expect(orders[0]?.quantity).toBe(2)
+    expect(booked.structured).toMatchObject({
+      status: 'ordered',
+      chosen: { supplier: SELLER, testBusiness: false, price: 100, reserve: 50 },
+      order: orders[0]?.orderId,
+      orderStatus: 'expired',
+    })
+    expect(booked.text).toMatch(
+      /from sandbox business "Test Transcripts" \(sandbox-seller\), which no check has verified/,
+    )
+    expect(booked.text).toMatch(/lapsed with nothing reserved\. It isn't sent again/)
+    expect(booked.text).not.toMatch(/card/)
+
+    // Only the test seller's ping fits, and the mandate doesn't name its business.
+    const asked = await buyer.call('want', {
+      what: 'ping',
+      quantity: 1,
+      deliver_by: by,
+      max_total: 5,
+    })
+    expect(asked.isError).toBe(false)
+    expect(asked.structured).toMatchObject({
+      status: 'needs_approval',
+      best: {
+        supplier: testPing.supplier,
+        testBusiness: true,
+        refusal: { code: 'mandate.supplier_not_allowed' },
+        change: { kind: 'name_supplier', supplier: testPing.supplier },
+      },
+    })
+    expect(asked.text).toMatch(/^Needs approval\./)
+    expect(asked.text).toContain('Test Seller One (test business)')
+    expect(asked.text).toMatch(/Nothing was booked and nothing was asked/)
+    expect(orders).toHaveLength(1)
   })
 })

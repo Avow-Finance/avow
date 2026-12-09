@@ -19,6 +19,7 @@ import {
   type SandboxPreflight,
   UnsettledCommitment,
 } from '../sandbox/agent.js'
+import { liftingChange } from '../sandbox/lifting-change.js'
 import { type LoopOutcome, LoopStopped } from '../sandbox/loop.js'
 import type { AskedChange } from '../sandbox/requests.js'
 import { SellerMandateRefusal } from '../sandbox/seller-mandate.js'
@@ -26,7 +27,7 @@ import { sellerTermsFor, sellingOf } from '../sandbox/seller-terms.js'
 import type { ServiceBuyOutcome, ServiceBuyStep } from '../sandbox/services.js'
 import { SELLER, testPing, testSellersList } from '../test/test-sellers.js'
 import { readTryArgs } from './try.js'
-import { liftingChange, untilPasses, type WaitDeps } from './try-ask.js'
+import { untilPasses, type WaitDeps } from './try-ask.js'
 import { DEAL_GOES_WRONG, runDealGoesWrong } from './try-deal-goes-wrong.js'
 import { runFirstDeal } from './try-first-deal.js'
 import { runLimits } from './try-limits.js'
