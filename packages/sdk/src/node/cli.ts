@@ -15,8 +15,10 @@ import {
 import { setRequestClient } from '../http.js'
 import { moderatoClient } from '../moderato.js'
 import { dailyLimitOf, keyLeftToday } from '../sandbox/agent.js'
+import { sandboxAuctions } from '../sandbox/auctions.js'
 import { loadBusinessItem } from '../sandbox/business-store.js'
 import { loadSandboxDeployment } from '../sandbox/deployment.js'
+import { systemClock } from '../sandbox/mailbox-context.js'
 import { sandboxServices } from '../sandbox/services.js'
 import { sessionUrl } from '../sandbox/session.js'
 import {
@@ -27,6 +29,7 @@ import {
 import { loadAgentItem } from '../sandbox/store.js'
 import { MIN_PASSPHRASE } from '../sandbox/vault.js'
 import { askToChangeCommand } from './ask-to-change.js'
+import { auctionCommand, bidCommand, tenderCommand } from './auction-commands.js'
 import { connectCommand } from './connect.js'
 import { FIRST_RUN_STEPS } from './first-run.js'
 import { guidedCommand, guidedUntilSigned } from './guided-setup.js'
@@ -143,6 +146,20 @@ async function main(args: readonly string[]): Promise<void> {
   if (args[0] === 'counter' || args[0] === 'accept') {
     const services = () => sandboxServices({ store: fileStore() })
     return (args[0] === 'counter' ? counterCommand : acceptCommand)(args.slice(1), services)
+  }
+  // Sealed auctions: posting a tender or an auction, bidding, and reading where one stands. None
+  // of them awards, declines or orders anything.
+  if (args[0] === 'tender' || args[0] === 'auction' || args[0] === 'bid') {
+    const command = { tender: tenderCommand, auction: auctionCommand, bid: bidCommand }[args[0]]
+    return command(args.slice(1), {
+      auctions: () => sandboxAuctions({ store: fileStore() }),
+      now: systemClock,
+      print: (line) => console.log(line),
+      fail: (line) => {
+        console.error(line)
+        process.exit(1)
+      },
+    })
   }
   if (args[0] === 'sell') return sellCommand(args.slice(1))
   // Terms written whole are asked for as they are, and anything else is guided setup.

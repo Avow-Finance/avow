@@ -1,6 +1,7 @@
 import {
   type AgentSource,
   type ApprovalRequest,
+  type AuctionCheckBase,
   type AvowDomain,
   approvalCaps,
   approvalDigest,
@@ -8,6 +9,8 @@ import {
   approvalPartiesProblem,
   approvalTermsProblem,
   approvalTokenProblem,
+  bidMandateCheck,
+  bidParties,
   bookingRequestCovers,
   bookingRequestMismatch,
   COMPUTE_CATEGORY,
@@ -289,6 +292,11 @@ export type ServicePreflight =
       terms: ServiceTerms | null
     }
 
+/** What the buyer's mandate says of a bid, before anything is signed. */
+export type BidPreflight =
+  | { passes: true }
+  | { passes: false; code: ReasonCode; layer: RefusalLayer }
+
 /**
  * What a check of a service order can't know without sending it. The offer in an order is the
  * buyer's copy, so only the seller can say it still publishes that version and has capacity left.
@@ -442,6 +450,14 @@ export interface SandboxAgent {
     /** When the order's terms are built, in unix seconds, now when left out. */
     builtAt?: bigint
   }): Promise<ServicePreflight>
+  /**
+   * Whether the agent's mandate lets it stand behind a bid on an offer auction, as the buyer, by
+   * the spec's `bidMandateCheck`, under the mandate it holds now and with what the lock holds open
+   * under it and every one it replaced and what its key committed in the mandate's period. It reads
+   * the chain and Avow's record of the seller, and signs and sends nothing. A bid the mandate hands
+   * to a person is refused as `approval.human_required`, since the award passes such a bid over.
+   */
+  checkBid(base: AuctionCheckBase): Promise<BidPreflight>
   /**
    * Searches Avow's directory of offers, signed by the agent's key under its business's lock. Avow
    * answers with the listed offers that fit, each priced for the quantity and checked against the
@@ -1118,6 +1134,35 @@ function booker(m: {
       return refused
         ? { passes: false, ...refused, price, amounts, terms }
         : { passes: true, price, amounts, terms }
+    },
+
+    async checkBid(base): Promise<BidPreflight> {
+      const h = await current()
+      if (problem) return { passes: false, code: 'service.unavailable', layer: 'avow' }
+      const { supplier } = bidParties(base.posted, base.bid.bid.message)
+      const profile = await sandboxSupplierProfile(deployment.apiUrl, supplier, send)
+      if (!profile) return { passes: false, code: 'supplier.unknown', layer: 'avow' }
+      const [openReserves, committedInPeriod] = await Promise.all([
+        openAcross(h),
+        committedUnder(h),
+      ])
+      const checked = bidMandateCheck(base, {
+        side: 'buyer',
+        buyer: {
+          mandate: h.mandate.message,
+          payee: profile.payee,
+          token,
+          openReserves,
+          committedInPeriod,
+          revoked: false,
+          now: systemClock(),
+          profile: TESTNET_DEMO_PROFILE,
+        },
+      })
+      if (checked.result === 'approved') return { passes: true }
+      // Only the open reserves come from the lock, which Avow's check reads too.
+      const layer = checked.reason === 'mandate.over_open_reserves_cap' ? 'avow' : 'sdk'
+      return { passes: false, code: checked.reason, layer }
     },
 
     searchOffers: async (input) =>

@@ -1,0 +1,181 @@
+import type { Hex } from 'viem'
+import type { SandboxAuctions } from '../sandbox/auctions.js'
+import { micros } from '../sandbox/terms.js'
+import { auctionRefusalSentence, keptSentence, outcomeSentence } from './auction-words.js'
+
+/**
+ * The auction commands, `tender`, `auction` and `bid`. Each posts or bids once and exits, and each
+ * given only a notice's digest reads where that notice stands, which is also what makes Avow's
+ * award once bidding has closed. None of them awards, declines or orders anything.
+ */
+
+const NOTICE_HASH = /^0x[0-9a-fA-F]{64}$/
+const OFFER_ID = /^0x[0-9a-fA-F]{64}$/
+
+/** The flags a command was given, each with its value, or the reason they don't read. */
+function flagsOf(args: readonly string[], command: string, known: readonly string[]) {
+  const given: Record<string, string> = {}
+  for (let i = 0; i < args.length; i += 2) {
+    const flag = args[i] as string
+    const value = args[i + 1]
+    if (!known.includes(flag)) throw new RangeError(`${command} doesn't take ${flag}`)
+    if (value === undefined || value.startsWith('--')) throw new RangeError(`${flag} needs a value`)
+    given[flag] = value
+  }
+  return given
+}
+
+const need = (given: Record<string, string>, flag: string, command: string): string => {
+  const value = given[flag]
+  if (value === undefined) throw new RangeError(`${command} needs ${flag}`)
+  return value
+}
+
+function count(text: string, flag: string): number {
+  if (!/^[1-9][0-9]*$/.test(text)) throw new RangeError(`${flag} takes a whole number`)
+  return Number(text)
+}
+
+function dollars(text: string, flag: string): bigint {
+  if (!/^[0-9]+(\.[0-9]{1,2})?$/.test(text))
+    throw new RangeError(`${flag} takes dollars, such as 40 or 12.50`)
+  return micros(Number(text), flag.slice(2))
+}
+
+/** How long a notice takes bids for, from `--open-minutes`, or the default when it's left out. */
+const openFor = (given: Record<string, string>): { openFor?: bigint } =>
+  given['--open-minutes'] === undefined
+    ? {}
+    : { openFor: BigInt(count(given['--open-minutes'], '--open-minutes')) * 60n }
+
+/** What `tender` takes: a tender to post, or a notice's digest to read. */
+export function readTenderArgs(args: readonly string[], now: bigint) {
+  const [first, ...rest] = args
+  if (first && NOTICE_HASH.test(first)) {
+    if (rest.length > 0) throw new RangeError('tender <notice> takes nothing more')
+    return { read: first.toLowerCase() as Hex }
+  }
+  const command = 'tender'
+  const given = flagsOf(args, command, [
+    '--item',
+    '--quantity',
+    '--deliver-in-hours',
+    '--invite',
+    '--ceiling',
+    '--open-minutes',
+  ])
+  return {
+    tender: {
+      item: need(given, '--item', command),
+      quantity: count(need(given, '--quantity', command), '--quantity'),
+      deliverBy:
+        now +
+        BigInt(count(need(given, '--deliver-in-hours', command), '--deliver-in-hours')) * 3600n,
+      suppliers: need(given, '--invite', command)
+        .split(',')
+        .map((s) => s.trim())
+        .filter((s) => s.length > 0),
+      ...(given['--ceiling'] === undefined
+        ? {}
+        : { ceiling: dollars(given['--ceiling'], '--ceiling') }),
+      ...openFor(given),
+    },
+  }
+}
+
+/** What `auction` takes: an auction to post, or a notice's digest to read. */
+export function readAuctionArgs(args: readonly string[]) {
+  const [first, ...rest] = args
+  if (first && NOTICE_HASH.test(first)) {
+    if (rest.length > 0) throw new RangeError('auction <notice> takes nothing more')
+    return { read: first.toLowerCase() as Hex }
+  }
+  const command = 'auction'
+  const given = flagsOf(args, command, ['--offer', '--units', '--floor', '--open-minutes'])
+  const offer = need(given, '--offer', command)
+  if (!OFFER_ID.test(offer)) throw new RangeError('--offer takes the id offer list shows')
+  return {
+    auction: {
+      offer: offer.toLowerCase() as Hex,
+      units: count(need(given, '--units', command), '--units'),
+      floor: dollars(need(given, '--floor', command), '--floor'),
+      ...openFor(given),
+    },
+  }
+}
+
+/** What `bid` takes: a notice's digest, then a price on an auction or an offer on a tender. */
+export function readBidArgs(args: readonly string[]) {
+  const [notice, ...rest] = args
+  if (!notice || !NOTICE_HASH.test(notice))
+    throw new RangeError("bid takes a notice's digest first")
+  const noticeHash = notice.toLowerCase() as Hex
+  if (rest.length === 0) return { read: noticeHash }
+  const given = flagsOf(rest, 'bid', ['--price', '--offer'])
+  if ((given['--price'] === undefined) === (given['--offer'] === undefined)) {
+    throw new RangeError('bid takes --price <dollars> on an auction or --offer <id> on a tender')
+  }
+  if (given['--offer'] !== undefined) {
+    if (!OFFER_ID.test(given['--offer']))
+      throw new RangeError('--offer takes the id offer list shows')
+    return { bid: { noticeHash, offer: given['--offer'].toLowerCase() as Hex } }
+  }
+  return { bid: { noticeHash, unitPrice: dollars(given['--price'] as string, '--price') } }
+}
+
+/** How a command prints, which a test replaces. */
+export interface AuctionCommandIo {
+  auctions: () => Promise<SandboxAuctions>
+  now: () => bigint
+  print: (line: string) => void
+  fail: (line: string) => void
+}
+
+async function run(io: AuctionCommandIo, step: (a: SandboxAuctions) => Promise<string>) {
+  try {
+    io.print(await step(await io.auctions()))
+  } catch (error) {
+    const said = auctionRefusalSentence(error, io.now())
+    if (said === null) throw error
+    io.fail(said)
+  }
+}
+
+/**
+ * `avow-sandbox tender --item <name> --quantity <n> --deliver-in-hours <h> --invite <id,...>
+ * [--ceiling <dollars>] [--open-minutes <m>]`, or `tender <notice>` to read where it stands.
+ */
+export function tenderCommand(args: readonly string[], io: AuctionCommandIo): Promise<void> {
+  const read = readTenderArgs(args, io.now())
+  return run(io, async (a) =>
+    'read' in read
+      ? outcomeSentence(await a.outcome(read.read), io.now())
+      : keptSentence(await a.postTender(read.tender), io.now()),
+  )
+}
+
+/**
+ * `avow-sandbox auction --offer <id> --units <n> --floor <dollars> [--open-minutes <m>]`, or
+ * `auction <notice>` to read where it stands.
+ */
+export function auctionCommand(args: readonly string[], io: AuctionCommandIo): Promise<void> {
+  const read = readAuctionArgs(args)
+  return run(io, async (a) =>
+    'read' in read
+      ? outcomeSentence(await a.outcome(read.read), io.now())
+      : keptSentence(await a.postAuction(read.auction), io.now()),
+  )
+}
+
+/**
+ * `avow-sandbox bid <notice> --price <dollars>` on an auction, `bid <notice> --offer <id>` on a
+ * tender, or `bid <notice>` to read where the notice stands for this agent's bid.
+ */
+export function bidCommand(args: readonly string[], io: AuctionCommandIo): Promise<void> {
+  const read = readBidArgs(args)
+  return run(io, async (a) =>
+    'read' in read
+      ? outcomeSentence(await a.outcome(read.read), io.now())
+      : keptSentence(await a.bid(read.bid), io.now()),
+  )
+}

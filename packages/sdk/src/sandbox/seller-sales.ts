@@ -4,6 +4,7 @@ import {
   type SaleContent,
   SERVICE_CATEGORY,
   type SellerCategory,
+  type SellerLedger,
   type ServiceOfferVersion,
   saleFacts,
   type Terms,
@@ -14,6 +15,7 @@ import {
   DAY,
   holdSale,
   ledgerFor,
+  type MandateInForce,
   mandateToHold,
   namedMandateOf,
   type SellerStanding,
@@ -130,6 +132,22 @@ export interface HeldSale {
 }
 
 /**
+ * The ledger a sale is held to under the mandate in force: every other sale the folder quoted, as
+ * `ledgerFor` counts them on the sale's line of limits. It reads the folder only and takes no turn.
+ */
+export async function ledgerOfSale(
+  store: SandboxStore,
+  held: MandateInForce,
+  sale: { orderId: string; terms: Terms | ChainedTerms },
+  now: bigint,
+): Promise<SellerLedger> {
+  const facts = saleFacts(sale.terms)
+  if (!facts) throw new Error("The order's terms aren't a service's or a job's.")
+  const sales = await everySale(store, { category: facts.category, orderId: sale.orderId }, now)
+  return ledgerFor(held, facts.category, facts.item, sales, now)
+}
+
+/**
  * Throws a refusal when the mandate in force doesn't allow this sale, counting every other sale the
  * folder quoted, or when Avow holds seller's mandates and none for the key. It doesn't take the
  * store's turn, so call it from inside one: from a change that also takes the sale's place, or
@@ -143,9 +161,6 @@ export async function holdToMandate(
 ): Promise<void> {
   const held = mandateToHold(standing)
   if (!held) return
-  const facts = saleFacts(sale.terms)
-  if (!facts) throw new Error("The order's terms aren't a service's or a job's.")
-  const sales = await everySale(store, { category: facts.category, orderId: sale.orderId }, now)
   holdSale(
     held,
     {
@@ -153,7 +168,7 @@ export async function holdToMandate(
       offer: sale.offer,
       buyer: sale.buyer,
       signingKey: sale.signingKey,
-      ledger: ledgerFor(held, facts.category, facts.item, sales, now),
+      ledger: await ledgerOfSale(store, held, sale, now),
       ...(sale.move ? { move: sale.move } : {}),
       approvedSale: sale.approvedSale ?? null,
     },

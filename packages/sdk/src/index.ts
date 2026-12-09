@@ -37,6 +37,7 @@ export {
 } from './sandbox/account-lock.js'
 export {
   agentRequest,
+  type BidPreflight,
   dailyLimitOf,
   fundingRefusal,
   keyLeftToday,
@@ -53,6 +54,22 @@ export {
   sandboxAgent,
   setSandboxPlatform,
 } from './sandbox/agent.js'
+export type { KeptAuction, KeptBid } from './sandbox/auction-kept.js'
+export {
+  AuctionCopyRefusal,
+  type AuctionOutcome,
+  type AwardForYou,
+} from './sandbox/auction-reading.js'
+export {
+  AUCTIONS_UNSERVED,
+  type AuctionDraft,
+  AuctionRefusal,
+  BidderCooldown,
+  type BidInput,
+  type SandboxAuctions,
+  sandboxAuctions,
+  type TenderDraft,
+} from './sandbox/auctions.js'
 export * from './sandbox/business.js'
 export * from './sandbox/business-check.js'
 export {

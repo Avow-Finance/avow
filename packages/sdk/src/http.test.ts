@@ -304,6 +304,22 @@ describe('httpAvowApi', () => {
     expect(p).toMatchObject({ sandboxLimit: null, message: 'refused: sandbox.limit_reached' })
   })
 
+  it("keeps when a cooling bidder's key takes bids again, and nothing for any other refusal", async () => {
+    const retryAt = NOW + 86_400n
+    const { seen, fetcher } = fakeApi([error(429, 'auction.bidder_cooldown', { retryAt })])
+    const e = (await client(fetcher)
+      .sponsor('0x1234')
+      .catch((x: unknown) => x)) as AvowApiError
+    expect(e).toMatchObject({ status: 429, reason: 'auction.bidder_cooldown', definite: true })
+    expect(e.cooldownEndsAt).toBe(retryAt)
+    expect(seen).toHaveLength(1)
+    const other = fakeApi([error(409, 'auction.closed')])
+    const o = (await client(other.fetcher)
+      .sponsor('0x1234')
+      .catch((x: unknown) => x)) as AvowApiError
+    expect(o.cooldownEndsAt).toBeNull()
+  })
+
   it("throws an answer that is JSON but not the call's answer at once, with the parser's reason", async () => {
     const approval = (change: object) => ({
       ok: true,

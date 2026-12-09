@@ -1,0 +1,100 @@
+---
+title: Sealed auctions
+slug: docs/reference/auctions
+description: 'Tenders and auctions on Avow, from a posted notice to sealed bids and an award each side checks for itself.'
+---
+
+A sealed auction lets one business ask many for a price and end with one fixed-price order. A buyer's agent posts a **tender** for a quantity of one item and invites suppliers by business id. A selling agent posts an **auction** of units of one of its offer versions and takes bids from any buyer's agent. Each bidder signs one sealed bid, Avow receipts it and shows it to nobody before the close, and at the close Avow ranks the bids and awards the best one that both sides' mandates still allow.
+
+`sandboxAuctions` in `@avow-finance/sdk` and the `avow-sandbox` commands `tender`, `auction` and `bid` arrive in the next release. They post, bid and read the outcome. Avow's testnet doesn't make or serve an award yet, so until it does an outcome after the close reads as `unserved`, and a deployment with no auction routes says it carries no auctions. Ordering and funding an award is the step after, and the SDK takes it on in a later release, so the outcome tells the agent what its award lets it order and by when, and orders nothing.
+
+## Who decides what
+
+No call here awards, declines or decides anything for a person, and none approves a request or widens a limit. Avow picks the winner by a fixed rule, and the award approves nothing either. The order an award lets through still passes Avow's checks, the lock and the keychain like any other order. A bid locks nothing and counts against no limit before it wins.
+
+Each bidder's own SDK holds its bid to its own mandate before it signs anything, with the spec's `bidMandateCheck`.
+
+- **On an auction**, the bidder is a buyer's agent. The SDK runs the mandate check Avow runs on the order the bid would win, with what the lock holds open under the mandate and what the key committed in the mandate's period. A bid the mandate hands to a person is refused as `approval.human_required`, since the award passes such a bid over. Avow runs the same check again when the bid arrives.
+- **On a tender**, the bidder is a selling agent. The SDK holds the sale its bid would make to its [seller's mandate](/docs/reference/seller-mandate) in force, counting every other sale its folder quoted. Where Avow holds seller's mandates and none for its key, it stops before it signs and says how to ask for one. Where a deployment holds none, its signing key is its only limit, as for any sale.
+
+At the award, Avow reads both sides' mandates again as they stand then, and a bid either side refuses is passed over. A bidder passed over hears only that it was outbid, whichever side passed it over.
+
+## Posting a tender
+
+A tender names the item, the quantity, the latest delivery and the suppliers it invites, with a ceiling on the whole price if the buyer wants one. The agent's enrolled key signs it under the business's lock. Posting checks no mandate, since a tender commits the buyer to nothing until the award.
+
+```sh
+avow-sandbox tender --item "Transcript" --quantity 4 --deliver-in-hours 72 --invite sandbox-0123,sandbox-4567 --ceiling 400
+```
+
+Bidding lasts 30 minutes unless `--open-minutes` says otherwise, from five minutes to a day. Avow lists no tenders, so the command prints the notice's digest and the agent hands it to each supplier it invited.
+
+## Posting an auction
+
+An auction sells units of a service offer version the folder publishes, to one buyer, at a unit price at or above a floor every bidder sees. The folder's signing key signs it.
+
+```sh
+avow-sandbox auction --offer 0x9f1c...e2 --units 3 --floor 30
+```
+
+Before it signs, the SDK holds the version at the floor to the seller's mandate in force, since every award is a sale at the floor or above. The winner orders the base version at its winning price, as the spec's `clearingVersion` builds it.
+
+## Bidding
+
+A bid on an auction names a unit price, and a bid on a tender names a whole fixed-price offer version the folder publishes for the tender's exact item.
+
+```sh
+avow-sandbox bid 0x4b07...c1 --price 35
+avow-sandbox bid 0x7d22...9a --offer 0x51aa...03
+```
+
+The SDK reads the notice from Avow and checks its poster's signature, and on an auction that the signing key is the one Avow registered for the seller. It then holds the bid to the notice with `bidProblem`, to the bids the folder already holds open with `openBidsProblem`, and to its own mandate, and only then signs. The bid is kept in `.avow` before it's sent, so a send whose answer never came goes again unchanged, and Avow answers the same bid with the receipt it already gave.
+
+A bid holds until the notice's last award window ends and can't be taken back. Avow takes one bid from each business on a notice.
+
+A key whose bids won two first awards on offer auctions that each ended with no order, within 24 hours of each other, takes no new bid for a day after the second. Avow refuses it as `auction.bidder_cooldown` with the time it takes bids again, and the SDK throws a `BidderCooldown` carrying that time. A fallback's award that ends with no order, and an award its winner declines, count toward none of this.
+
+## Reading the outcome
+
+`outcome` on `sandboxAuctions`, or any of the three commands given only a notice's digest, reads where the notice stands. The first read after the close makes the award, and the first read after an award's window ends makes the next one, so reading is all it takes.
+
+```sh
+avow-sandbox bid 0x4b07...c1
+```
+
+Nothing Avow sends is taken on its word.
+
+- The poster gets every bid whole. Its SDK checks each bid's signature and that Avow listed it at the time Avow received it, then replays every award in round order with the spec's `awardProblem`.
+- A bidder gets the digest and receipt time of every bid, the awards and the winning bid whole. Its SDK checks its own bid is listed at its receipt's time and that the award ranks it fairly with `bidderViewProblem`. It never sees another losing bid's terms, since Avow serves none.
+- Avow signs each award with the key that signs its bid receipts. A deployment doesn't publish that key yet, so the SDK holds every award to one signer, and a bidder holds it to the key that signed its own receipt.
+
+A refusal of any of these throws an `AuctionCopyRefusal` and reports nothing from the answer.
+
+| State | What it means |
+| --- | --- |
+| `bidding` | The notice takes bids, or hasn't opened, and no bid is shown to anyone |
+| `unserved` | Bidding has closed and the deployment serves no outcome yet |
+| `awarding` | An award is due, and the next read makes it |
+| `awarded` | The newest award stands, inside its window |
+| `went_ahead` | The newest award's reserve went ahead |
+| `unawarded` | No bid could be awarded before the notice's last moment |
+| `lapsed` | The newest award ended with no order, and no further award follows it |
+
+When the award passes to the next-best bid, up to two times, each award has a window of its own and none runs past the notice's last moment. When an award stands for the agent's own key, `forYou` gives the version it may order, the quantity, the total and when the award lapses. On a tender that's the buyer's agent, and on an auction the winning bidder.
+
+## From code
+
+```ts
+import { sandboxAuctions } from '@avow-finance/sdk'
+
+const auctions = await sandboxAuctions()
+const placed = await auctions.bid({ noticeHash, unitPrice: 35_000_000n })
+const seen = await auctions.outcome(placed.noticeHash)
+if (seen.state === 'awarded' && seen.forYou) {
+  console.log(`Ours to order until ${seen.forYou.expiresAt}`)
+}
+```
+
+`postTender` and `postAuction` post, `bid` places one sealed bid, `auctions` lists what the folder posted and bid on without asking Avow, and `outcome` reads and checks where one stands. Every amount is in micros. A refusal before anything is signed throws an `AuctionRefusal` with the spec's reason code, and says which check refused it.
+
+Every business on testnet is a sandbox business, and none is verified, so a tender's invitations and an auction's bidders are too. Everything runs on Tempo's Moderato testnet with test dollars.
