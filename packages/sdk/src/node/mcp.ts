@@ -3054,7 +3054,18 @@ export function mcpCommand(argv: readonly string[]): void {
     return
   }
   const at = argv.indexOf('--dir')
-  const dir = resolve(at >= 0 ? (argv[at + 1] ?? '.') : '.')
+  const given = at >= 0 ? (argv[at + 1] ?? '.') : '.'
+  // A client that starts the server with a variable it didn't fill in, such as a Claude Code too
+  // old to expand ${CLAUDE_PROJECT_DIR} in a plugin, would otherwise put the agent's key in a
+  // folder named after the variable, which the next client to fill it in never finds.
+  if (/\$\{[^}]*\}/.test(given)) {
+    console.error(
+      `The MCP client started the server with --dir ${given}, a variable it didn't fill in, so the server didn't start. Update the client, or add the server with avow-sandbox mcp add in the agent's folder.`,
+    )
+    process.exitCode = 1
+    return
+  }
+  const dir = resolve(given)
   // Standard output carries the protocol, so anything the SDK prints goes to standard error.
   console.log = (...items: unknown[]) => console.error(...items)
   serve(dir)

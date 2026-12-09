@@ -73,12 +73,45 @@ describe('the Claude Code plugin', () => {
   it("carries the avow-commitments skill from Claude Code's default skills folder", () => {
     const skill = readFileSync(join(ROOT, 'skills/avow-commitments/SKILL.md'), 'utf8')
     expect(skill).toMatch(/^---\nname: avow-commitments\n/)
-    // At the root, each of these would load into every install as a component of its own.
-    for (const component of ['.mcp.json', 'bin', 'hooks', 'commands', 'agents', 'SKILL.md']) {
-      expect(existsSync(join(ROOT, component)), component).toBe(false)
-    }
     expect(readdirSync(join(ROOT, 'skills'))).toEqual(['avow-commitments'])
   })
+
+  it('loads nothing else from the repository root and installs no packages there', () => {
+    // At the root, each of these would load into every install as a component of its own, and a
+    // monitor would run a command in every session.
+    const components = [
+      '.mcp.json',
+      '.lsp.json',
+      'bin',
+      'hooks',
+      'commands',
+      'agents',
+      'monitors',
+      'output-styles',
+      'workflows',
+      'themes',
+      'SKILL.md',
+    ]
+    // Claude Code installs a plugin's packages when its root holds one of these beside
+    // package.json, so with none the repository's own packages stay out of every install.
+    const lockfiles = ['bun.lock', 'npm-shrinkwrap.json', 'package-lock.json']
+    for (const path of [...components, ...lockfiles]) {
+      expect(existsSync(join(ROOT, path)), path).toBe(false)
+    }
+  })
+
+  it("refuses a folder the client didn't fill in, and makes nothing", () => {
+    const dir = mkdtempSync(join(tmpdir(), 'avow-plugin-'))
+    const run = spawnSync(process.execPath, [MCP_SERVER, '--dir', PROJECT_DIR], {
+      cwd: dir,
+      encoding: 'utf8',
+      input: '',
+    })
+    expect(run.status).toBe(1)
+    expect(run.stdout).toBe('')
+    expect(run.stderr).toContain("a variable it didn't fill in")
+    expect(readdirSync(dir)).toEqual([])
+  }, 30_000)
 
   it('names the server and passes the agent folder the way avow-sandbox mcp add does', () => {
     const dir = realpathSync(mkdtempSync(join(tmpdir(), 'avow-plugin-')))
