@@ -60,7 +60,7 @@ Send the link to the business on the other side, so it can check the reserve its
 
 ## When your person wants something by a time for a price
 
-When your person tells you to get them something, such as "I want 4 test GPU hours by tomorrow at 5pm, no more than $20", call `want`. Read their sentence into `what`, `quantity`, `deliver_by` as an exact time with its offset in their zone, and `max_total` in dollars, and ask them only for a field the sentence leaves out. Never fill one in with a guess.
+When your person tells you to get them something, such as "I want 4 test GPU hours by tomorrow at 5pm, no more than $20", call `want`. Read their sentence into what they want, the quantity, the latest delivery as an exact time with its offset in their zone, and the most they pay in total in dollars, and ask them only for a field the sentence leaves out. Never fill one in with a guess.
 
 `want` finds the standing services that fit, from Avow's directory and the test sellers, ranks them by total price and then delivery, and runs your mandate check from the best down. It books the first that passes without asking your person, since their administrator already approved those limits. Then tell your person what it booked, leading with the reserve held for the seller, then what was bought from whom, the price, the link and how to cancel or dispute. Name a test seller as a test business and any other seller as a sandbox business no check has verified.
 

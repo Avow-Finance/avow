@@ -23,8 +23,9 @@ Start here
   top-up    asks the faucet for more test dollars for this agent's business, once a day
   start     sets up and runs the sample agent in a folder create-avow-agent made
 
-Also here: want, test-sellers, offer, order, negotiate, listen, sell, ask-to-sell, ask-to-approve-sale,
-decline, withdraw, thread, counter, accept, job and fresh. avow-sandbox help --all describes each.
+Also here: want, test-sellers, offer, order, negotiate, listen, sell, ask-to-sell,
+ask-to-approve-sale, decline, withdraw, thread, counter, accept, job and fresh.
+avow-sandbox help --all describes each.
 
 It runs on Tempo's Moderato testnet with test dollars. Nothing here moves real money.`
 
