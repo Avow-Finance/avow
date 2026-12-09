@@ -1,4 +1,4 @@
-import { quotedText, trialProposal } from '@avow-finance/spec'
+import { quotedText } from '@avow-finance/spec'
 import { loadSandboxDeployment } from '../sandbox/deployment.js'
 import { SANDBOX_SCREEN_URL } from '../sandbox/session.js'
 import {
@@ -12,7 +12,7 @@ import {
   setupMoved,
 } from '../sandbox/setup-request.js'
 import { loadAgentItem, type SandboxStore } from '../sandbox/store.js'
-import { trialSuppliers } from '../sandbox/trial.js'
+import { readTrialProposal } from '../sandbox/trial.js'
 import { CARRY_ON, readWait, WAIT_INPUT, waitFor, waitSentence } from './carry-on.js'
 import { readSetupInput, SETUP_INPUT_SHAPE } from './setup-input.js'
 import type { ToolAnswer } from './tool-answer.js'
@@ -314,8 +314,12 @@ export function setupTools(o: { store: SandboxStore; fetch?: typeof fetch; scree
   async function trialOf() {
     const screenUrl = o.screenUrl ?? SANDBOX_SCREEN_URL
     const deployment = await loadSandboxDeployment(screenUrl, send)
-    const suppliers = await trialSuppliers({ deployment, screenUrl, send })
-    return trialProposal(suppliers, BigInt(Math.floor(Date.now() / 1000)))
+    return readTrialProposal({
+      deployment,
+      screenUrl,
+      send,
+      now: BigInt(Math.floor(Date.now() / 1000)),
+    })
   }
   return {
     setup,

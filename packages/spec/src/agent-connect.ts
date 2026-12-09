@@ -39,6 +39,11 @@ export const AGENT_REQUEST_LIFETIME = 60n * 60n
  * keeps its version, and an agent that sends none still asks as before. A seller's mandate it
  * proposes binds the signing key the request names. It grants nothing, and the administrator still
  * sets and signs the limits that land.
+ *
+ * A request's proposal is the one its first ask carried. An ask while the request waits is
+ * answered with the request as it stands and changes nothing a card shows, so a proposal can't
+ * change under a person who already compared the pairing code. The SDK sends the same proposal
+ * each time it asks and refuses a different one before it sends anything.
  */
 export interface AgentRequest {
   businessId: string

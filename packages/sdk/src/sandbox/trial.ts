@@ -3,6 +3,7 @@ import {
   type SandboxDeployment,
   type SellerMandateTerms,
   type SetupBuyer,
+  type SetupBuyerReasons,
   type SetupTerms,
   TRIAL_CAP_OPEN_RESERVES,
   TRIAL_CAP_PER_COMMITMENT,
@@ -40,14 +41,30 @@ export async function trialSuppliers(o: {
 }
 
 /**
- * Avow's trial proposal as a connect request carries it, with no seller's mandate: services and GPU
- * time, $20 a commitment, $50 at once, for a week. The SDK writes its reasons, which a card shows as
- * Avow's trial proposal and never as the agent's words. A selling agent's seller terms are always
- * its person's, so the trial proposes none, and the administrator sets them on the console card.
+ * Avow's trial proposal for a buyer at `now`, naming the deployment's test businesses as
+ * `trialSuppliers` reads them. A setup carries it as it is, and a connect request with
+ * `trialConnectProposal`.
  */
-export function trialConnectProposal(suppliers: readonly string[], now: bigint): ConnectProposal {
-  const { buyer, reasons } = trialProposal(suppliers, now)
-  return { buyer, seller: null, reasons: { buyer: reasons, seller: null } }
+export async function readTrialProposal(o: {
+  deployment: Pick<SandboxDeployment, 'supplierUrl'>
+  screenUrl: string
+  send: typeof fetch
+  now: bigint
+}): Promise<{ buyer: SetupBuyer; reasons: SetupBuyerReasons }> {
+  return trialProposal(await trialSuppliers(o), o.now)
+}
+
+/**
+ * Avow's trial proposal as a connect request carries it, with no seller's mandate. The SDK writes
+ * its reasons, which a card shows as Avow's trial proposal and never as the agent's words. A
+ * selling agent's seller terms are always its person's, so the trial proposes none, and the
+ * administrator sets them on the console card.
+ */
+export function trialConnectProposal(trial: {
+  buyer: SetupBuyer
+  reasons: SetupBuyerReasons
+}): ConnectProposal {
+  return { buyer: trial.buyer, seller: null, reasons: { buyer: trial.reasons, seller: null } }
 }
 
 /** What the trial proposes, in the words a terminal and a tool answer use. */

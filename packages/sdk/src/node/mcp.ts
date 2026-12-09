@@ -78,6 +78,7 @@ import { sessionUrl, verifyUrl } from '../sandbox/session.js'
 import { checkShared, isPayee, sharedJson, sharedSentences } from '../sandbox/shared.js'
 import { toDollars } from '../sandbox/terms.js'
 import { sandboxTestSellers } from '../sandbox/test-sellers.js'
+import { TRIAL_SENTENCE } from '../sandbox/trial.js'
 import { APPROVAL_CARD_MIME, APPROVAL_CARD_URI, approvalCardHtml } from './approval-card.js'
 import { BOOKING_CARD_URI, bookingCardHtml } from './booking-card.js'
 import { type CONSTRAINT_INPUTS, namesConstraints, orderNamesConstraints } from './booking-input.js'
@@ -423,8 +424,7 @@ export const MCP_TOOLS = [
         },
         try: {
           type: 'boolean',
-          description:
-            "Set it when your person only wants to try Avow and gave you no limits. The request then carries Avow's trial proposal, which the SDK builds and words itself: test services and GPU time from Avow's test businesses, $20 a commitment, $50 at once, for a week. It's labelled as Avow's trial proposal, never as your words, and your person sets the limits that land when they approve. Leave it out to propose nothing.",
+          description: `From the next release, set it when your person only wants to try Avow and gave you no limits, and Avow running today's release refuses it. The request then carries Avow's trial proposal, which the SDK builds and words itself, asking for ${TRIAL_SENTENCE}. It's labelled as Avow's trial proposal, never as your words, and your person sets the limits that land when they approve. Leave it out to propose nothing.`,
         },
       },
       required: [],

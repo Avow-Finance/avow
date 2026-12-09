@@ -239,6 +239,49 @@ describe('the proposal a connect request carries', () => {
     expect(world.openAsks.at(-1)?.body).toEqual(world.openAsks[0]?.body)
   })
 
+  it('asks again after a restart with the proposal it first asked with, and refuses a different one before sending', async () => {
+    const store = memoryStore()
+    const world = sandbox(store, 1, 99)
+    const waitOnce = async (proposal?: typeof own | 'try') => {
+      const stop = new AbortController()
+      await expect(
+        connectToBusiness({
+          label: 'Research agent',
+          store,
+          fetch: world.fetch,
+          pollEvery: 1,
+          ...(proposal ? { proposal } : {}),
+          signal: stop.signal,
+          onEvent: (e) => {
+            if (e.type === 'waiting') stop.abort(new Error('Stopped waiting'))
+          },
+        }),
+      ).rejects.toThrow('Stopped waiting')
+    }
+    await waitOnce(own)
+    const first = world.openAsks[0]?.body
+    // Asked again with no proposal, the kept one goes out byte for byte.
+    await waitOnce()
+    expect(world.openAsks.at(-1)?.body).toEqual(first)
+    // Asked again with the same proposal, nothing changes either.
+    await waitOnce(own)
+    expect(world.openAsks.at(-1)?.body).toEqual(first)
+    const sent = world.openAsks.length
+    const bigger = { ...own, buyer: { ...own.buyer, capOpenReserves: dollars(300) } }
+    for (const other of [bigger, 'try' as const]) {
+      await expect(
+        connectToBusiness({
+          label: 'Research agent',
+          store,
+          fetch: world.fetch,
+          pollEvery: 1,
+          proposal: other,
+        }),
+      ).rejects.toThrow(/already asked with another proposal/)
+    }
+    expect(world.openAsks).toHaveLength(sent)
+  })
+
   it("refuses before sending a seller's mandate from an agent that doesn't sell, or a proposal the spec won't read", async () => {
     const seller = {
       ...own,

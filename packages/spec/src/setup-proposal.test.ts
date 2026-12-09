@@ -52,6 +52,7 @@ const PINNED_TERMS =
   '{"business":{"country":"JP","legalName":"Acme Robotics"},"buyer":{"capOpenReserves":"200000000","capPerCommitment":"50000000","expiry":"1782592000","pricePeriodLimit":null,"suppliers":["sandbox-gpu"]},"chainId":42431,"label":"Research agent","reasons":{"buyer":{"capOpenReserves":"At most four runs are open at once","capPerCommitment":"One training run costs about $40","expiry":"The project ends within the month","suppliers":"The task books GPUs from the demo supplier"},"seller":null},"seller":null}'
 const PINNED_PROPOSAL = '0x2fe141333237228d43e9d29dc1a508c469813e19a2a58c7adaf4d00a7f3b442f'
 const PINNED_APPROVED = '0x9de9b22370d44af633198aeb91ae6a22a4f065c59a3d2ddc568f78340fe187a1'
+const PINNED_PERIOD_PROPOSAL = '0xf6d6adab755863b4450c03fc05e22482b1163509b21129e098adf2b26f09b7b9'
 
 describe('a setup proposal without categories', () => {
   it('reads, writes and hashes byte for byte as before categories existed', () => {
@@ -65,6 +66,18 @@ describe('a setup proposal without categories', () => {
       toWire({ business: terms.business, buyer, seller: null }),
     )
     expect(setupApprovedHash(approved)).toBe(PINNED_APPROVED)
+  })
+
+  it('hashes a limit over a period as before categories existed', () => {
+    const withPeriod = {
+      ...terms,
+      buyer: { ...buyer, pricePeriodLimit: { amount: 5n, period: DAY } },
+      reasons: { ...reasons, buyer: { ...reasons.buyer, pricePeriodLimit: 'x' } },
+    }
+    const read = setupAskJson.parse(ask(toWire(withPeriod)))
+    expect(approvalTermsHash({ kind: 'setup', reason: 'new_business', terms: read.terms })).toBe(
+      PINNED_PERIOD_PROPOSAL,
+    )
   })
 
   it('hashes otherwise once it names categories', () => {

@@ -7,6 +7,7 @@ import {
   agentLabelProblem,
   agentProposalJson,
   approvalHash,
+  canonicalJson,
   type Enrollment,
   heldAgentLabelJson,
   pairingCode,
@@ -39,7 +40,7 @@ import {
   write,
 } from './store.js'
 import { adoptSupplierRegistration, completeSupplierRegistration } from './supplier-key.js'
-import { type ConnectProposal, trialConnectProposal, trialSuppliers } from './trial.js'
+import { type ConnectProposal, readTrialProposal, trialConnectProposal } from './trial.js'
 
 /** Where a business's administrator approves an agent on the testnet. */
 export const SANDBOX_CONSOLE_URL = 'https://testnet.avow.finance'
@@ -99,7 +100,9 @@ export interface ConnectOptions {
    * carries for the administrator's card. `'try'` has the SDK build Avow's trial proposal from the
    * deployment's test businesses, with reasons the SDK writes. Left out, the request proposes
    * nothing and the administrator sets every limit, as before, unless this folder's waiting
-   * request asked with the trial, which asking again keeps. A proposal grants nothing.
+   * request asked with a proposal, which asking again keeps. A different proposal while that
+   * request is kept is refused before anything is sent, since Avow keeps the first. A proposal
+   * grants nothing.
    */
   proposal?: ConnectProposal | 'try'
   /** Where the agent's key and mandate are kept. In Node it's the working directory's `.avow`. */
@@ -123,8 +126,13 @@ interface RequestItem {
   label?: string
   /** The signing key an agent that sells made, kept with its request. */
   signingKey?: Hex
-  /** Whether it asked with Avow's trial proposal, so asking again after a restart keeps it. */
+  /** Whether it asked with Avow's trial proposal. */
   trial?: true
+  /**
+   * The proposal it asked with, as it was sent. Avow keeps the proposal a request first asked
+   * with, so asking again sends these same bytes, and a different proposal is refused here.
+   */
+  proposal?: AgentProposal
 }
 
 async function loadRequestItem(store: SandboxStore): Promise<RequestItem | null> {
@@ -142,9 +150,21 @@ async function loadRequestItem(store: SandboxStore): Promise<RequestItem | null>
           ? { signingKey: json.signingKey as Hex }
           : {}),
         ...(json.trial === true ? { trial: true as const } : {}),
+        ...keptProposal(json.proposal),
       }
     : null
 }
+
+/** A kept proposal as the spec reads it, or nothing when there's none or it can't be read. */
+function keptProposal(json: unknown): { proposal?: AgentProposal } {
+  if (json === undefined) return {}
+  const read = agentProposalJson.safeParse(json)
+  return read.success ? { proposal: read.data } : {}
+}
+
+/** Whether two proposals are the same, byte for byte as they're sent. */
+const sameProposal = (a: AgentProposal | undefined, b: AgentProposal | undefined) =>
+  canonicalJson(a ?? null) === canonicalJson(b ?? null)
 
 /**
  * The business this folder's agent last asked for authority, and the name it asked under, while it
@@ -294,17 +314,55 @@ export async function connectToBusiness(o: ConnectOptions): Promise<AgentItem> {
   const keyHex = same?.agentKey ?? generatePrivateKey()
   const signingHex = o.sell ? (same?.signingKey ?? generatePrivateKey()) : undefined
   const signing = signingHex ? privateKeyToAccount(signingHex) : null
-  // Asking again keeps the trial a waiting request asked with, so the card doesn't change under it.
-  const trial = o.proposal === 'try' || (o.proposal === undefined && same?.trial === true)
-  const asProposed = trial
-    ? trialConnectProposal(
-        await trialSuppliers({ deployment, screenUrl: o.screenUrl ?? SANDBOX_SCREEN_URL, send }),
-        BigInt(Math.floor(Date.now() / 1000)),
+  const now = BigInt(Math.floor(Date.now() / 1000))
+  const trialNow = async () =>
+    agentProposalOf(
+      trialConnectProposal(
+        await readTrialProposal({
+          deployment,
+          screenUrl: o.screenUrl ?? SANDBOX_SCREEN_URL,
+          send,
+          now,
+        }),
+      ),
+      signing?.address,
+    )
+  // Avow keeps the proposal a request first asked with, and answers a later ask with that request
+  // as it stands. So asking again sends the kept proposal, and a different one stops here rather
+  // than go unseen while the person's card shows the first.
+  const keepsAsked = o.proposal === undefined || (o.proposal === 'try' && same?.trial === true)
+  const trial = keepsAsked ? same?.trial === true : o.proposal === 'try'
+  let proposal: AgentProposal | undefined
+  if (keepsAsked) {
+    proposal = same?.proposal
+    if (
+      proposal?.seller &&
+      !(signing && isAddressEqual(proposal.seller.signingKey, signing.address))
+    ) {
+      throw new RangeError(
+        "This folder's waiting request proposed a seller's mandate, so ask again with sell.",
       )
-    : o.proposal === undefined || o.proposal === 'try'
-      ? null
-      : o.proposal
-  const proposal = asProposed ? agentProposalOf(asProposed, signing?.address) : undefined
+    }
+    // A trial whose week has run out can't still be waiting, so asking afresh builds it again.
+    if (
+      trial &&
+      (proposal?.buyer === undefined || proposal.buyer === null || proposal.buyer.expiry <= now)
+    ) {
+      proposal = await trialNow()
+    }
+  } else {
+    proposal =
+      o.proposal === 'try'
+        ? await trialNow()
+        : o.proposal
+          ? agentProposalOf(o.proposal, signing?.address)
+          : undefined
+    if (same && !sameProposal(same.proposal, proposal)) {
+      throw new RangeError(
+        "This folder's request already asked with another proposal, and Avow keeps the one a request first asked with, so nothing was sent. Ask again with no proposal to carry on with it, or connect from a fresh folder to ask with this one.",
+      )
+    }
+  }
   const remember = (businessId: string | null) =>
     write(store, 'request', {
       agentKey: keyHex,
@@ -312,6 +370,7 @@ export async function connectToBusiness(o: ConnectOptions): Promise<AgentItem> {
       label,
       ...(signingHex ? { signingKey: signingHex } : {}),
       ...(trial ? { trial: true as const } : {}),
+      ...(proposal ? { proposal } : {}),
     } satisfies RequestItem)
   await remember(asked)
   const keyAddress = privateKeyToAccount(keyHex).address
