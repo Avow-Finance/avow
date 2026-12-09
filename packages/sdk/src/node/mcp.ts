@@ -2379,15 +2379,19 @@ export function mcpAgent(
         isError: false,
       }
     }
-    const carried = await order({ order: sent.orderId })
+    // Carried on as `order` carries on any order, which keeps seeing it through while it runs.
+    await order({ order: sent.orderId })
     const now = await mine.read(sent.orderId)
-    const funded = wantReceipt(now) !== null
+    const open = now.status === 'requested' || now.status === 'quoted'
     return {
-      text: (funded
+      text: (wantReceipt(now)
         ? bookedLines(choice, now)
         : [
-            `Ordered ${read.quantity === 1 ? '1 unit' : `${read.quantity} units`} of ${quotedText(offer.item.name)} from ${sellerWords(choice.candidate)}, and nothing is reserved yet.`,
-            carried.text,
+            `Ordered ${read.quantity === 1 ? '1 unit' : `${read.quantity} units`} of ${quotedText(offer.item.name)} from ${sellerWords(choice.candidate)}.`,
+            orderSentence(now),
+            open
+              ? `This server keeps seeing it through. Call order with order ${sent.orderId} to read where it got to.`
+              : "It isn't sent again, since its deadlines are your person's, so call want again to look afresh.",
           ]
       ).join(' '),
       structured: wantFacts(choice, now),
