@@ -23,7 +23,7 @@ Start here
   top-up    asks the faucet for more test dollars for this agent's business, once a day
   start     sets up and runs the sample agent in a folder create-avow-agent made
 
-Also here: test-sellers, offer, order, negotiate, listen, sell, ask-to-sell, ask-to-approve-sale,
+Also here: want, test-sellers, offer, order, negotiate, listen, sell, ask-to-sell, ask-to-approve-sale,
 decline, withdraw, thread, counter, accept, job and fresh. avow-sandbox help --all describes each.
 
 It runs on Tempo's Moderato testnet with test dollars. Nothing here moves real money.`
@@ -57,6 +57,11 @@ export const HELP_ALL = `avow-sandbox [start | job | fresh] [--provider local|an
            seller's mandate, withdraw-from-avow <id> takes it away, and listed-with-avow shows
            what Avow lists. search --budget <dollars> finds listed offers your agent's mandate
            allows, with --query, --quantity, --deliver-by <date> and --needing-approval
+  want     gets what your person wants from --what <words>, --quantity <n>, --by <time with its
+           offset> and --max-total <dollars>. It finds the standing offers that fit, checks the
+           best against this agent's mandate, books the first that passes and prints the reserve,
+           what was bought from whom and how to cancel or dispute. When the mandate refuses every
+           fit it books nothing, asks nothing and says what would have to change
   order    orders units of a supplier's offer with --offer <file> and --quantity, or the demo
            job from another business with --supplier <id>. Either way it checks the quote, funds
            it and waits for the acceptance

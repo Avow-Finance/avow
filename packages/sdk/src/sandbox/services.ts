@@ -105,6 +105,7 @@ import {
 import { type Quoted, readQuoted, takePlace } from './service-quoted.js'
 import { reportOnOrder, type ServiceReport, type ServiceReportRequest } from './service-report.js'
 import { addCommitment, inTurn, loadCommitments, readJson, whileSending, write } from './store.js'
+import { sandboxTestSellers } from './test-sellers.js'
 import {
   type ProposedTerms,
   type ThreadBuyOutcome,
@@ -113,6 +114,7 @@ import {
 } from './thread-buying.js'
 import { type CounterChange, threadMoves } from './thread-moves.js'
 import { type ThreadSellStep, threadSelling } from './thread-selling.js'
+import { chooseForWant, type Want, type WantChoice } from './want.js'
 
 /**
  * Services through the sandbox mailbox, from an agent's side. A supplier's agent publishes offers
@@ -160,6 +162,11 @@ export type ServiceBuyOutcome =
   | { ok: true; order: ServiceOrder }
   | { ok: false; reason: ReasonCode | 'order.expired' | 'acceptance.missed'; order: ServiceOrder }
   | UnansweredLapse
+
+/** How a want ended: booked through `buy`, or what `findForWant` found when nothing was sent. */
+export type WantOutcome =
+  | { kind: 'booked'; choice: Extract<WantChoice, { kind: 'book' }>; outcome: ServiceBuyOutcome }
+  | Exclude<WantChoice, { kind: 'book' }>
 
 /**
  * How buying ended when the order lapsed with no answer from the supplier, and `buy` didn't send
@@ -635,6 +642,29 @@ export interface SandboxServices {
    * twice, and calling again answers with the one that landed.
    */
   report(request: ServiceReportRequest): Promise<ServiceReport>
+  /**
+   * Finds what a want would book and sends nothing. It reads the standing offers Avow lists and
+   * the test sellers publish, keeps those that fit the want, ranks them by `rankOffers`, and runs
+   * the mandate check `check` runs on each from the best down. It approves nothing and asks for
+   * nothing, so when the mandate refuses every fit the answer only says what would have to change.
+   */
+  findForWant(want: Want): Promise<WantChoice>
+  /**
+   * Carries a want out: finds what it would book as `findForWant` does and, when an offer passes,
+   * orders it and sees it through with `buy`, built at the moment it was checked, so the terms the
+   * seller quotes are the ones checked against the want. The order is never sent again, since its
+   * deadlines are the person's. Anything that didn't pass comes back as `findForWant` gave it, with
+   * nothing sent.
+   */
+  want(
+    want: Want,
+    o?: {
+      onChoice?: (choice: Extract<WantChoice, { kind: 'book' }>) => void
+      onStep?: (step: ServiceBuyStep) => void
+      pollEvery?: number
+      signal?: AbortSignal
+    },
+  ): Promise<WantOutcome>
   /**
    * Reads the inbox every few seconds and takes each order's next step, until the signal stops it.
    * An order the handler turns away is left to lapse, and `sell` declines the ones it won't quote.
@@ -1717,9 +1747,44 @@ export async function sandboxServices(o: MailboxOptions = {}): Promise<SandboxSe
       ? { ok: true as const, value: order }
       : { ok: false as const, reason: 'message.invalid' as const }
   }
-  const checkBuyer = async (o: Parameters<SandboxAgent['checkOrder']>[0]) => {
-    buyerChecks ??= sandboxAgent({ store, deployment, session: null, fetch: context.send })
-    return (await buyerChecks).checkOrder(o)
+  const buyerAgent = () =>
+    (buyerChecks ??= sandboxAgent({ store, deployment, session: null, fetch: context.send }))
+  const checkBuyer = async (o: Parameters<SandboxAgent['checkOrder']>[0]) =>
+    (await buyerAgent()).checkOrder(o)
+
+  // A want, which reads the same offers a search and the test sellers give, checks them with the
+  // buyer's mandate check and books through `buy`, the one order path.
+  const findForWant = (w: Want) =>
+    chooseForWant(
+      {
+        clock: systemClock,
+        search: async (input) => (await buyerAgent()).searchOffers(input),
+        testSellers: () =>
+          sandboxTestSellers({
+            ...(o.screenUrl === undefined ? {} : { screenUrl: o.screenUrl }),
+            fetch: context.send,
+          }),
+        check: checkBuyer,
+      },
+      w,
+    )
+  async function want(
+    w: Want,
+    p: Parameters<SandboxServices['want']>[1] = {},
+  ): Promise<WantOutcome> {
+    const choice = await findForWant(w)
+    if (choice.kind !== 'book') return choice
+    p.onChoice?.(choice)
+    const { onStep, pollEvery, signal } = p
+    const outcome = await buy({
+      offer: choice.candidate.version,
+      quantity: w.quantity,
+      builtAt: choice.builtAt,
+      ...(onStep ? { onStep } : {}),
+      ...(pollEvery === undefined ? {} : { pollEvery }),
+      ...(signal ? { signal } : {}),
+    })
+    return { kind: 'booked', choice, outcome }
   }
   const moves = threadMoves({
     businessId: business.businessId,
@@ -1932,6 +1997,8 @@ export async function sandboxServices(o: MailboxOptions = {}): Promise<SandboxSe
     purchaseOf,
     buy,
     withdrawOrder,
+    findForWant,
+    want,
     readThread,
     counterOffer: moves.counterOffer,
     acceptProposal: moves.acceptProposal,

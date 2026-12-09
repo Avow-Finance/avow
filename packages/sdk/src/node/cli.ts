@@ -64,6 +64,7 @@ import { acceptCommand, counterCommand, negotiateCommand } from './thread-comman
 import { topUpCommand } from './top-up.js'
 import { tryCommand } from './try.js'
 import { verifyCommand } from './verify.js'
+import { wantCommand } from './want.js'
 
 /**
  * `avow-sandbox` runs a sandbox agent the way a developer works on one, with the business and the
@@ -122,6 +123,7 @@ async function main(args: readonly string[]): Promise<void> {
   }
   // Its agent ordering from another business, or listening for orders to its own.
   if (args[0] === 'offer') return offerCommand(args.slice(1))
+  if (args[0] === 'want') return wantCommand(args.slice(1))
   if (args[0] === 'order' && ordersService(args)) return orderServiceCommand(args.slice(1))
   if (args[0] === 'order') return orderCommand(args.slice(1))
   if (args[0] === 'listen') return listenCommand()
