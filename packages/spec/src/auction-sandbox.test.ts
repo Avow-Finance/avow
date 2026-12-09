@@ -7,10 +7,12 @@ import {
   parseBidReceipt,
   parsePostedNoticeAnswer,
   parseSignedNotice,
+  parseTenderInvites,
   postedOf,
   type SignedNotice,
   signedByPoster,
   signedNoticeDigest,
+  TENDER_INVITES_LISTED_MAX,
 } from './auction-sandbox.js'
 import { timestampTypedData } from './eip712.js'
 import { REASON_CODES } from './reasons.js'
@@ -168,5 +170,73 @@ describe('the auction refusals the sandbox answers', () => {
     const hash = id('n')
     expect(SANDBOX_PATHS.auctionNotice(hash)).toBe(`/v1/sandbox/auctions/notices/${hash}`)
     expect(() => SANDBOX_PATHS.auctionNotice(hash.toUpperCase())).toThrow()
+  })
+})
+
+describe('the open tenders that invite a business', () => {
+  const invite = (n: string, over: Record<string, unknown> = {}) => ({
+    noticeHash: id(n),
+    item: 'H100 hour',
+    quantity: 8,
+    deliverBy: '1800259200',
+    closesAt: '1800001800',
+    ...over,
+  })
+
+  it('reads each tender with only what a bidder needs to choose it', () => {
+    const read = parseTenderInvites({ tenders: [invite('a'), invite('b')] })
+    expect(read).toEqual({
+      ok: true,
+      value: [
+        {
+          noticeHash: id('a'),
+          item: 'H100 hour',
+          quantity: 8,
+          deliverBy: 1_800_259_200n,
+          closesAt: 1_800_001_800n,
+        },
+        expect.objectContaining({ noticeHash: id('b') }),
+      ],
+    })
+    expect(parseTenderInvites({ tenders: [] })).toEqual({ ok: true, value: [] })
+  })
+
+  it('refuses another invitee, a bid, the buyer or any field it does not name', () => {
+    for (const extra of [
+      { suppliers: ['sandbox-other'] },
+      { bids: [] },
+      { buyer: 'sandbox-buyer' },
+      { ceiling: '1' },
+    ]) {
+      expect(parseTenderInvites({ tenders: [invite('a', extra)] }).ok).toBe(false)
+    }
+    expect(parseTenderInvites({ tenders: [], more: true }).ok).toBe(false)
+  })
+
+  it("holds the item and quantity to a tender's own rules, and lists a digest once", () => {
+    for (const bad of [
+      { item: 'two\nlines' },
+      { item: 'x'.repeat(500) },
+      { quantity: 0 },
+      { quantity: 1.5 },
+      { noticeHash: '0x12' },
+      { closesAt: -1 },
+    ]) {
+      expect(parseTenderInvites({ tenders: [invite('a', bad)] }), JSON.stringify(bad)).toEqual({
+        ok: false,
+        reason: 'message.invalid',
+      })
+    }
+    expect(parseTenderInvites({ tenders: [invite('a'), invite('a')] }).ok).toBe(false)
+  })
+
+  it('takes no more than the most one read lists', () => {
+    const many = Array.from({ length: TENDER_INVITES_LISTED_MAX + 1 }, (_, i) => invite(`n${i}`))
+    expect(parseTenderInvites({ tenders: many }).ok).toBe(false)
+    expect(parseTenderInvites({ tenders: many.slice(1) }).ok).toBe(true)
+  })
+
+  it('has a path of its own beside the other auction routes', () => {
+    expect(SANDBOX_PATHS.auctionInvites).toBe('/v1/sandbox/auctions/invites')
   })
 })

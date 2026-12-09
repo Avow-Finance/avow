@@ -451,6 +451,18 @@ export const SANDBOX_PATHS = {
    */
   auctionBids: '/v1/sandbox/auctions/bids',
   /**
+   * Where a supplier's agent reads the open tenders that invite its business, with an empty object
+   * signed by its enrolled key under its business's lock, as `{ tenders }`, a list of
+   * `TenderInvite`. Avow lists only the tenders still taking bids at its clock that name the
+   * reader's business among their suppliers, the soonest to close first and at most
+   * `TENDER_INVITES_LISTED_MAX` of them, each with its digest, item, quantity, latest delivery and
+   * close. It shows no other business a tender invites and no bid, records nothing, and grants
+   * nothing, since a bid reads the tender whole and holds it to its buyer's signature and the
+   * bidder's mandate before it's signed. A key that isn't an active agent of a sandbox business is
+   * refused as the other signed sandbox reads refuse it.
+   */
+  auctionInvites: '/v1/sandbox/auctions/invites',
+  /**
    * Where the poster or a business that may bid reads a notice, with an empty object signed as the
    * other auction routes are, as an `AuctionRead`. A notice the reader may not know of answers as
    * one Avow doesn't hold, `auction.unknown`.

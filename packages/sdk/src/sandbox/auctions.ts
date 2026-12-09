@@ -24,6 +24,7 @@ import {
   parseAuctionRead,
   parseBidReceipt,
   parsePostedNoticeAnswer,
+  parseTenderInvites,
   postedNoticeProblem,
   postedOf,
   type ReasonCode,
@@ -37,6 +38,7 @@ import {
   serviceOfferTerms,
   signedByPoster,
   signedNoticeDigest,
+  type TenderInvite,
   type TenderNotice,
 } from '@avow-finance/spec'
 import { type Address, type Hex, isAddressEqual, toHex } from 'viem'
@@ -545,7 +547,16 @@ export function auctionCalls(deps: AuctionDeps) {
     return readOutcome({ kept, read, agentKey: deps.agentKey.accessKeyAddress })
   }
 
-  return { postTender, postAuction, bid, auctions, outcome }
+  /**
+   * The open tenders that invite this agent's business, read from Avow with its enrolled key, the
+   * soonest to close first. Each names only its digest, item, quantity, latest delivery and close.
+   * The list grants nothing and names no buyer as checked: `bid` reads a tender whole by its digest,
+   * holds it to its buyer's signature and holds the bid to the seller's mandate before it signs.
+   */
+  const invitedTenders = (): Promise<TenderInvite[]> =>
+    ask('agent', SANDBOX_PATHS.auctionInvites, {}, parseTenderInvites)
+
+  return { postTender, postAuction, bid, auctions, outcome, invitedTenders }
 }
 
 export type AuctionCalls = ReturnType<typeof auctionCalls>
@@ -555,8 +566,8 @@ export interface SandboxAuctions {
   readonly businessId: string
   /**
    * Posts a tender from the agent's enrolled key, inviting suppliers by business id to bid a whole
-   * fixed-price offer version each, and answers with the notice as the folder keeps it. Hand its
-   * `noticeHash` to each supplier invited, since Avow lists no tenders.
+   * fixed-price offer version each, and answers with the notice as the folder keeps it. Each
+   * supplier invited finds it with `invitedTenders` until bidding closes.
    */
   postTender(t: TenderDraft): Promise<KeptAuction>
   /**
@@ -577,6 +588,13 @@ export interface SandboxAuctions {
    * an award stands for this agent's key, `forYou` says what it lets the agent order and by when.
    */
   outcome(noticeHash: Hex): Promise<AuctionOutcome>
+  /**
+   * The open tenders that invite this agent's business, signed by its enrolled key, the soonest to
+   * close first, with only what a supplier needs to choose one. The list grants nothing, and each
+   * tender's buyer is a sandbox business no check has verified. `bid` reads a tender whole before
+   * it signs anything.
+   */
+  invitedTenders(): Promise<TenderInvite[]>
 }
 
 /**

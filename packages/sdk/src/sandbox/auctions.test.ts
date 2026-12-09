@@ -146,6 +146,17 @@ function fakeAvow() {
   })
 
   async function handle(business: string, path: string, body: unknown): Promise<unknown> {
+    if (path === '/v1/sandbox/auctions/invites') {
+      const tenders = [...notices.entries()].flatMap(([noticeHash, held]) => {
+        if (held.signed.kind !== 'tender') return []
+        const n = held.signed.notice.message
+        const open = state.clock >= n.postedAt && state.clock < n.closesAt
+        if (!open || !n.suppliers.includes(business)) return []
+        const { item, quantity, deliverBy, closesAt } = n
+        return [{ noticeHash, item, quantity, deliverBy, closesAt }]
+      })
+      return { tenders }
+    }
     if (path === '/v1/sandbox/auctions/notices') {
       const read = parseSignedNotice(wire(body), { chainId: CHAIN })
       if (!read.ok) throw refusalOf({ status: 400, reason: read.reason })
@@ -438,6 +449,56 @@ describe('posting a tender', () => {
         suppliers: ['sup-a'],
       }),
     ).rejects.toThrow(AUCTIONS_UNSERVED)
+  })
+})
+
+describe('the tenders that invite a business', () => {
+  it('reads them with the enrolled key, and bids on one by the digest it lists', async () => {
+    const avow = fakeAvow()
+    const offerA = offerOf('sup-a', 48_000_000n)
+    const buyer = folder(avow, 'buyer', 1)
+    const a = folder(avow, 'sup-a', 2, { published: [offerA] })
+    const other = folder(avow, 'sup-c', 4)
+    const posted = await buyer.calls.postTender({
+      item: 'Transcript',
+      quantity: 4,
+      deliverBy: NOW + 3n * 24n * HOUR,
+      suppliers: ['sup-a', 'sup-b'],
+    })
+    const invites = await a.calls.invitedTenders()
+    expect(invites).toEqual([
+      {
+        noticeHash: posted.noticeHash,
+        item: 'Transcript',
+        quantity: 4,
+        deliverBy: NOW + 3n * 24n * HOUR,
+        closesAt: closeOf(posted),
+      },
+    ])
+    expect(a.sent.at(-1)).toEqual({ side: 'agent', path: '/v1/sandbox/auctions/invites' })
+    expect(await other.calls.invitedTenders()).toEqual([])
+    const placed = await a.calls.bid({
+      noticeHash: invites[0]?.noticeHash as Hex,
+      offer: offerVersionId(offerA),
+    })
+    expect(placed.bid.receipt).not.toBeNull()
+  })
+
+  it("refuses a list that isn't one, and says plainly when the sandbox carries no auctions", async () => {
+    const avow = fakeAvow()
+    const a = folder(avow, 'sup-a', 2)
+    avow.state.tamper = () => ({ tenders: [{ noticeHash: '0x12' }] })
+    await expect(a.calls.invitedTenders()).rejects.toBeInstanceOf(AvowApiError)
+    avow.state.tamper = null
+    a.deps.request = async () => {
+      throw new AvowApiError('There is no such route', {
+        status: 404,
+        reason: 'request.invalid',
+        requestId: `0x${'00'.repeat(32)}`,
+        definite: true,
+      })
+    }
+    await expect(auctionCalls(a.deps).invitedTenders()).rejects.toThrow(AUCTIONS_UNSERVED)
   })
 })
 

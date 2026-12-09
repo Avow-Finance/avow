@@ -70,6 +70,7 @@ describe('avow-sandbox-mcp', () => {
       'bid',
       'auctions',
       'auction_outcome',
+      'tender_invites',
       'delegate',
       'slices',
       'end_slice',
