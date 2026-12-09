@@ -24,7 +24,8 @@ Start here
   start     sets up and runs the sample agent in a folder create-avow-agent made
 
 Also here: want, test-sellers, offer, order, negotiate, listen, sell, ask-to-sell,
-ask-to-approve-sale, ask-to-change, decline, withdraw, thread, counter, accept, job and fresh.
+ask-to-approve-sale, ask-to-change, decline, withdraw, thread, counter, accept, tender,
+auction, bid, job and fresh.
 avow-sandbox help --all describes each.
 
 It runs on Tempo's Moderato testnet with test dollars. Nothing here moves real money.`
@@ -92,6 +93,17 @@ export const HELP_ALL = `avow-sandbox [start | job | fresh] [--provider local|an
            and this side's own mandate before it's signed. Avow's mailbox opens a term only
            where the offer and the seller's newest mandate both open it
   accept   accepts the open proposal in a thread order with <order>, on this agent's turn
+  tender   posts a tender from this agent for --quantity <n> of --item <name>, delivered within
+           --deliver-in-hours <h>, inviting --invite <id,...> to bid, with --ceiling <dollars>
+           and --open-minutes <m> if you like. Hand the digest it prints to each supplier.
+           tender <notice> reads where it stands, which also makes the award once bidding closes
+  auction  posts an auction of --units <n> of the offer --offer <id> this folder publishes, at
+           or above --floor <dollars>, after holding it to the seller's mandate.
+           auction <notice> reads where it stands
+  bid      places one sealed bid on <notice>, --price <dollars> a unit on an auction or
+           --offer <id> on a tender, checked against this agent's own mandate before it's
+           signed. A bid holds and can't be taken back. bid <notice> reads the outcome against
+           this agent's bid. Ordering an award comes in a later release
   ask-to-sell  guided setup for a seller's mandate. It asks what only a person can say, what
            the agent may sell, its lowest price, the most outstanding, how far ahead, the end
            date, the buyers, who decides each sale and, when the offer opens terms to

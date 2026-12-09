@@ -436,6 +436,31 @@ export const SANDBOX_PATHS = {
   /** Where the supplier's agent says its acceptance on the lock landed. */
   threadAccepted: (orderId: string) =>
     `/v1/sandbox/mailbox/threads/${mailboxOrderId(orderId)}/accepted`,
+  /**
+   * Where a buyer's agent posts a tender, or a seller's signing key an auction, as a
+   * `SignedNotice`, signed by the same key under its business's lock. Avow answers with the notice
+   * it holds under its digest. Posting checks no mandate, since a notice commits its poster to
+   * nothing until the award, which checks both sides.
+   */
+  auctionNotices: '/v1/sandbox/auctions/notices',
+  /**
+   * Where a bidder sends a sealed bid, as a `BidSubmission` signed by the bid's own key under its
+   * business's lock, the bid itself signed under the notice's. Avow answers with a `BidReceipt`.
+   * Nothing in the answer shows another bid. A key cooling down after two lapsed awards is refused
+   * as `auction.bidder_cooldown`, with status 429 and the time it takes bids again as `retryAt`.
+   */
+  auctionBids: '/v1/sandbox/auctions/bids',
+  /**
+   * Where the poster or a business that may bid reads a notice, with an empty object signed as the
+   * other auction routes are, as an `AuctionRead`. A notice the reader may not know of answers as
+   * one Avow doesn't hold, `auction.unknown`.
+   */
+  auctionNotice: (noticeHash: string) => {
+    if (!/^0x[0-9a-f]{64}$/.test(noticeHash)) {
+      throw new RangeError(`${noticeHash} isn't a notice's digest in lower case`)
+    }
+    return `/v1/sandbox/auctions/notices/${noticeHash}`
+  },
   sessionEvents: (sessionId: string) => {
     if (!isSessionId(sessionId)) throw new RangeError(`${sessionId} isn't a session id`)
     return `/v1/sandbox/sessions/${sessionId}/events`
