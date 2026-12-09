@@ -9,7 +9,6 @@ import {
   approvalPartiesProblem,
   approvalTermsProblem,
   approvalTokenProblem,
-  auctionSupplierProblem,
   bidMandateCheck,
   bidParties,
   bookingRequestCovers,
@@ -1141,9 +1140,6 @@ function booker(m: {
     async checkBid(base): Promise<BidPreflight> {
       const h = await current()
       if (problem) return { passes: false, code: 'service.unavailable', layer: 'avow' }
-      // An offer auction's seller has to be named in the mandate, which Avow asks too.
-      const unnamed = auctionSupplierProblem(base.posted, h.mandate.message)
-      if (unnamed) return { passes: false, code: unnamed, layer: 'sdk' }
       const { supplier } = bidParties(base.posted, base.bid.bid.message)
       const profile = await sandboxSupplierProfile(deployment.apiUrl, supplier, send)
       if (!profile) return { passes: false, code: 'supplier.unknown', layer: 'avow' }

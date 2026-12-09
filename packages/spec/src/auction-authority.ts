@@ -69,22 +69,6 @@ export function openBidsProblem(
   return open >= AUCTION_OPEN_BIDS_MAX ? 'auction.bids_max' : null
 }
 
-/**
- * Why a buyer's mandate doesn't let its agent bid on an offer auction for want of naming the
- * auction's seller, as `mandate.supplier_not_allowed`, or null when it does. A mandate that lists no
- * suppliers lets its agent order from any seller in its categories at a fixed price, and names no
- * seller here, so a business approves each seller its agent bids with. Avow refuses such a bid when
- * it arrives and passes it over at the award, reading the mandate as it stands then. A tender names
- * the suppliers it invites in the notice, so this asks nothing of one.
- */
-export function auctionSupplierProblem(
-  posted: PostedNotice,
-  mandate: Pick<Mandate, 'suppliers'>,
-): ReasonCode | null {
-  if (posted.kind === 'tender') return null
-  return mandate.suppliers.includes(noticePoster(posted)) ? null : 'mandate.supplier_not_allowed'
-}
-
 /** The buyer's side of a check: its mandate and everything `buyerMoveCheck` reads beside it. */
 export type AuctionBuyerInput = Omit<BuyerMoveInput, 'thread' | 'proposal' | 'agentKey'>
 
