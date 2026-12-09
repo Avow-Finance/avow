@@ -1,6 +1,6 @@
 import { type Hex, zeroHash } from 'viem'
 import { awardedVersion, type ReceivedBid } from './auction-award.js'
-import { noticeUnits, type PostedNotice } from './auction-notice.js'
+import { noticePoster, noticeUnits, type PostedNotice } from './auction-notice.js'
 import type { MandateCheck } from './mandate.js'
 import type { ReasonCode } from './reasons.js'
 import { bidParties } from './sealed-bid.js'
@@ -8,6 +8,7 @@ import { checkSellerMandate, type SellerMandateCheckInput } from './seller-manda
 import { type ServiceOfferVersion, type ServiceTerms, serviceOfferTerms } from './service.js'
 import type { ServiceSettlement } from './service-order.js'
 import { type BuyerMoveInput, buyerMoveCheck } from './thread-authority.js'
+import type { Mandate } from './types.js'
 
 /**
  * Each side's authority over a bid and over an award. An auction adds no field to either side's
@@ -20,10 +21,13 @@ import { type BuyerMoveInput, buyerMoveCheck } from './thread-authority.js'
  * it committed in the mandate's period and the seller's ledger as they stand, so an agent already
  * at a limit can't place a bid that would certainly be passed over at the award. Avow's API runs
  * this check on every bid on an offer auction and refuses one it denies, or hands to a person,
- * with the mandate's own reason. It also asks, beyond this check, that the buyer's mandate name
- * the auction's seller among its suppliers. A mandate that lists no suppliers lets its agent order
- * from any seller in its categories, but it can't bid on an offer auction, and Avow refuses that
- * bid as `mandate.supplier_not_allowed`. At the award both sides are read again, with the
+ * with the mandate's own reason. On an offer auction the buyer's mandate has to name the auction's
+ * seller among its suppliers. A mandate that lists no suppliers lets its agent order from any
+ * seller in its categories at a fixed price, but it can't bid on an offer auction or win one, so
+ * the buyer's check refuses it as `mandate.supplier_not_allowed`, at a bid and at the award alike.
+ * A mandate replaced after a bid with one that lists no suppliers is passed over at the award by
+ * the same rule. A tender names its suppliers in the notice, so this rule reads only an offer
+ * auction. At the award both sides are read again, with the
  * reserves and the sales each holds then, and a bid either side refuses or hands to a person is
  * passed over, as `passesOver` says. The reserve is checked once more by Avow's approval, the lock
  * and the keychain, as for any order.
@@ -80,13 +84,27 @@ export interface AuctionCheckBase {
 }
 
 /**
+ * Whether a buyer's mandate names an offer auction's seller among its suppliers, which it has to
+ * before its agent bids on the auction or wins it. A mandate that lists no suppliers names none.
+ * A tender asks nothing of this, so it's true for one.
+ */
+export const namesAuctionSeller = (
+  posted: PostedNotice,
+  mandate: Pick<Mandate, 'suppliers'>,
+): boolean => posted.kind === 'tender' || mandate.suppliers.includes(noticePoster(posted))
+
+/**
  * The buyer's mandate on a bid: whether the buyer's agent may order the awarded version's terms,
- * built at `now`, as `buyerMoveCheck` reads a proposal. No commitment exists yet, so the check
- * names none. It never throws.
+ * built at `now`, as `buyerMoveCheck` reads a proposal. On an offer auction the mandate has to name
+ * the seller by `namesAuctionSeller`, or the check is `mandate.supplier_not_allowed`. No
+ * commitment exists yet, so the check names none. It never throws.
  */
 export function auctionBuyerCheck(c: AuctionCheckBase, buyer: AuctionBuyerInput): MandateCheck {
   let version: ServiceOfferVersion
   try {
+    if (!namesAuctionSeller(c.posted, buyer.mandate)) {
+      return { result: 'denied', reason: 'mandate.supplier_not_allowed' }
+    }
     version = awardedVersion(c.posted, c.bid)
   } catch {
     return { result: 'denied', reason: 'terms.template_invalid' }

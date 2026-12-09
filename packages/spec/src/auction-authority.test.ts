@@ -7,6 +7,7 @@ import {
   type AuctionSellerInput,
   awardMandateChecks,
   bidMandateCheck,
+  namesAuctionSeller,
   type OpenBid,
   openBidsProblem,
   passesOver,
@@ -174,6 +175,20 @@ describe("the bidder's mandate at a bid", () => {
     })
   })
 
+  it("refuses a bid on an offer auction from a mandate that doesn't name the seller", () => {
+    // A mandate that lists no suppliers orders from any seller in its categories at a fixed price,
+    // and still can't bid on an offer auction.
+    const anyone = buyer({ mandate: { ...buyerMandate, suppliers: [] } })
+    expect(bidMandateCheck(onAuction(dollars(45)), { side: 'buyer', buyer: anyone })).toEqual({
+      result: 'denied',
+      reason: 'mandate.supplier_not_allowed',
+    })
+    expect(namesAuctionSeller(auction, { suppliers: [] })).toBe(false)
+    expect(namesAuctionSeller(auction, { suppliers: ['biz_other', 'biz_supplier'] })).toBe(true)
+    // A tender names its suppliers in the notice, so it asks nothing of the buyer's list here.
+    expect(namesAuctionSeller(tender, { suppliers: [] })).toBe(true)
+  })
+
   it("refuses the side that isn't the notice's bidder", () => {
     expect(bidMandateCheck(onTender(null), { side: 'buyer', buyer: buyer() })).toEqual({
       result: 'denied',
@@ -278,6 +293,23 @@ describe('both mandates at the award', () => {
       result: 'denied',
       reason: 'message.invalid',
     })
+  })
+
+  it('passes over a bid whose mandate was replaced after it with one that names no seller', () => {
+    // The bid passed with a mandate naming the seller. At the award the agent's mandate lists no
+    // suppliers, and the award reads the mandate as it stands then.
+    const c = onAuction(dollars(45))
+    expect(bidMandateCheck(c, { side: 'buyer', buyer: buyer() })).toEqual(approved)
+    const swapped = buyer({ mandate: { ...buyerMandate, suppliers: [] } })
+    const checks = awardMandateChecks(c, { buyer: swapped, seller: seller() })
+    expect(checks.buyer).toEqual({ result: 'denied', reason: 'mandate.supplier_not_allowed' })
+    expect(passesOver(checks)).toBe(true)
+    // A tender's poster is read as before, since its notice names the suppliers it invites.
+    const tenderChecks = awardMandateChecks(onTender(null), {
+      buyer: buyer({ mandate: { ...buyerMandate, suppliers: [] } }),
+      seller: seller(),
+    })
+    expect(tenderChecks.buyer).toEqual(approved)
   })
 
   it('passes over a bid either side hands to a person', () => {
