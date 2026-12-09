@@ -1,4 +1,6 @@
-import { quotedText } from '@avow-finance/spec'
+import { quotedText, trialProposal } from '@avow-finance/spec'
+import { loadSandboxDeployment } from '../sandbox/deployment.js'
+import { SANDBOX_SCREEN_URL } from '../sandbox/session.js'
 import {
   cancelSetup,
   readSetupStanding,
@@ -10,6 +12,7 @@ import {
   setupMoved,
 } from '../sandbox/setup-request.js'
 import { loadAgentItem, type SandboxStore } from '../sandbox/store.js'
+import { trialSuppliers } from '../sandbox/trial.js'
 import { CARRY_ON, readWait, WAIT_INPUT, waitFor, waitSentence } from './carry-on.js'
 import { readSetupInput, SETUP_INPUT_SHAPE } from './setup-input.js'
 import type { ToolAnswer } from './tool-answer.js'
@@ -305,14 +308,23 @@ export function mcpSetup(o: { store: SandboxStore; fetch?: typeof fetch; pollEve
 }
 
 /** The tools' handler, for the MCP server of one folder. */
-export function setupTools(o: { store: SandboxStore; fetch?: typeof fetch }) {
+export function setupTools(o: { store: SandboxStore; fetch?: typeof fetch; screenUrl?: string }) {
   const setup = mcpSetup(o)
+  const send: typeof fetch = o.fetch ?? ((input, init) => fetch(input, init))
+  async function trialOf() {
+    const screenUrl = o.screenUrl ?? SANDBOX_SCREEN_URL
+    const deployment = await loadSandboxDeployment(screenUrl, send)
+    const suppliers = await trialSuppliers({ deployment, screenUrl, send })
+    return trialProposal(suppliers, BigInt(Math.floor(Date.now() / 1000)))
+  }
   return {
     setup,
     async call(name: SetupTool, args: Record<string, unknown>): Promise<ToolAnswer> {
       if (name === 'setup_status') return setupAnswer(await setup.status(readWait(args)))
       if (name === 'cancel_setup') return setupAnswer(await setup.cancel())
-      const proposal = Object.keys(args).length === 0 ? null : readSetupInput(args)
+      // The trial names the deployment's test businesses, so it's read before the proposal is.
+      const trial = args.try === true && args.buyer === undefined ? await trialOf() : undefined
+      const proposal = Object.keys(args).length === 0 ? null : readSetupInput(args, trial)
       return setupAnswer(await setup.start(proposal))
     },
   }

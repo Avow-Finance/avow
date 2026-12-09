@@ -421,6 +421,11 @@ export const MCP_TOOLS = [
           description:
             "Also ask to quote and accept jobs and service orders for the business, with a signing key of its own. Where Avow holds seller's mandates, as testnet does, it sells nothing until the administrator signs one for that key and is held to it from then on. Where Avow holds none, its signing key is its only limit. Leave it out to only buy.",
         },
+        try: {
+          type: 'boolean',
+          description:
+            "Set it when your person only wants to try Avow and gave you no limits. The request then carries Avow's trial proposal, which the SDK builds and words itself: test services and GPU time from Avow's test businesses, $20 a commitment, $50 at once, for a week. It's labelled as Avow's trial proposal, never as your words, and your person sets the limits that land when they approve. Leave it out to propose nothing.",
+        },
       },
       required: [],
       additionalProperties: false,
@@ -1302,7 +1307,12 @@ export function mcpAgent(
         'This agent is setting up a new business. Call setup_status, or cancel_setup before connecting.',
       )
     }
-    const c = await connection.start({ businessId: business, label, sell: args.sell === true })
+    const c = await connection.start({
+      businessId: business,
+      label,
+      sell: args.sell === true,
+      trial: args.try === true,
+    })
     return connectionAnswer(c, business ?? undefined)
   }
 

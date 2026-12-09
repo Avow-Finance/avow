@@ -5,16 +5,19 @@ import { formatPeriod, formatUsd } from './amount-words.js'
 import { BUSINESS_NAME_RULE, businessNameFits, HELD_BUSINESS_NAME_MAX } from './business-name.js'
 import { canonicalJson } from './canonical.js'
 import { type AvowDomain, domain } from './eip712.js'
-import { BUSINESS_ID, COUNTRY_CODE } from './fields.js'
+import { COUNTRY_CODE } from './fields.js'
 import { hexBytes, u64, u256 } from './json-fields.js'
 import { isPricePeriodLimit } from './mandate.js'
 import type { ReasonCode } from './reasons.js'
+import { type SellerMandateTerms, sellerMandateTermsProblem } from './seller-mandate.js'
 import {
-  type SellerMandateTerms,
-  sellerMandateTermsJson,
-  sellerMandateTermsProblem,
-} from './seller-mandate.js'
-import { isPlainText } from './text.js'
+  proposalShape,
+  proposes,
+  reasonsFit,
+  type SetupBuyer,
+  setupBuyerJson,
+  setupSellerJson,
+} from './setup-proposal.js'
 import { MESSAGE_VERSIONS } from './version.js'
 import type { Parsed } from './wire.js'
 
@@ -40,21 +43,6 @@ import type { Parsed } from './wire.js'
  */
 export const SETUP_LIFETIME = 30n * 60n
 
-/** The most characters one reason holds, on one line. */
-export const SETUP_REASON_MAX = 160
-
-/** What a reason may hold, in the words an agent hears when one can't be used. */
-export const SETUP_REASON_RULE = `A reason is 1 to ${SETUP_REASON_MAX} characters on one line, with no space at either end, nothing that reads as a double quote, and no character that hides or changes how the text around it reads`
-
-/**
- * One reason, in the agent's own words. It is held to `isPlainText`, so it can't pose as a line a
- * card wrote or reorder what follows it, and a card still shows it in quotes as the agent's.
- */
-export const setupReasonJson = z
-  .string()
-  .refine((v) => isPlainText(v, SETUP_REASON_MAX), SETUP_REASON_RULE)
-  .describe(SETUP_REASON_RULE)
-
 /** The business the agent drafts: its name and its country, as ISO 3166-1 alpha-2. */
 export const setupBusinessJson = z.strictObject({
   legalName: z.string().refine(businessNameFits, BUSINESS_NAME_RULE),
@@ -68,78 +56,11 @@ const heldSetupBusinessJson = z.strictObject({
   country: z.string().regex(COUNTRY_CODE),
 })
 
-/** The most suppliers a proposed buyer's mandate names. */
-export const SETUP_SUPPLIERS_MAX = 20
-
-/**
- * The buyer's mandate an agent proposes: the suppliers it may commit with, the most for one
- * commitment and the most held at once, both in the reserve token's base units, an optional limit
- * on what it commits over a rolling window, and when the mandate ends, in unix seconds. Every
- * other field of the mandate is the console's, and the card shows each.
- */
-export const setupBuyerJson = z.strictObject({
-  suppliers: z
-    .array(z.string().regex(BUSINESS_ID))
-    .min(1)
-    .max(SETUP_SUPPLIERS_MAX)
-    .refine((s) => new Set(s).size === s.length, 'each supplier once'),
-  capPerCommitment: u256,
-  capOpenReserves: u256,
-  pricePeriodLimit: z.strictObject({ amount: u256, period: u64 }).nullable(),
-  expiry: u64,
-})
-export type SetupBuyer = z.infer<typeof setupBuyerJson>
-
-/** The seller's mandate an agent proposes, as a seller's mandate's terms, its signing key among them. */
-export const setupSellerJson = sellerMandateTermsJson.refine(
-  (t) => sellerMandateTermsProblem(t) === null,
-  "well-formed terms of a seller's mandate",
-)
-
-/** Why the agent proposes each limit of a buyer's mandate, one line for each. */
-export const setupBuyerReasonsJson = z.strictObject({
-  suppliers: setupReasonJson,
-  capPerCommitment: setupReasonJson,
-  capOpenReserves: setupReasonJson,
-  /** Present exactly when the proposal holds a limit over a period. */
-  pricePeriodLimit: setupReasonJson.optional(),
-  expiry: setupReasonJson,
-})
-
-/** Why the agent proposes a seller's mandate, one line for the whole of it. */
-export const setupSellerReasonsJson = z.strictObject({ terms: setupReasonJson })
-
 const proposalFields = {
   /** The network the setup is for, as its chain id. Avow takes a setup only for its own chain. */
   chainId: z.number().int().positive(),
-  buyer: setupBuyerJson.nullable(),
-  seller: setupSellerJson.nullable(),
-  /**
-   * The agent's own words for why it proposes what it does, kept apart from the limits. A card
-   * shows each beside its limit as the agent's, and nothing reads a limit from it.
-   */
-  reasons: z.strictObject({
-    buyer: setupBuyerReasonsJson.nullable(),
-    seller: setupSellerReasonsJson.nullable(),
-  }),
+  ...proposalShape,
 }
-
-/** Whether the reasons line up with the limits, one for each limit proposed and none for another. */
-function reasonsFit(t: {
-  buyer: SetupBuyer | null
-  seller: SellerMandateTerms | null
-  reasons: { buyer: z.infer<typeof setupBuyerReasonsJson> | null; seller: unknown }
-}): boolean {
-  if ((t.buyer === null) !== (t.reasons.buyer === null)) return false
-  if ((t.seller === null) !== (t.reasons.seller === null)) return false
-  if (t.buyer && t.reasons.buyer) {
-    const period = t.buyer.pricePeriodLimit !== null
-    if (period !== (t.reasons.buyer.pricePeriodLimit !== undefined)) return false
-  }
-  return true
-}
-
-const proposes = (t: { buyer: unknown; seller: unknown }) => t.buyer !== null || t.seller !== null
 
 /**
  * The terms of a setup as Avow holds them: the business drafted, the agent's name, the network,

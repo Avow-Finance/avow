@@ -36,11 +36,18 @@ const ORDERS_THREAD = 'the thread orders waiting on the seller'
 const MOVED =
   'carrying on as `connect` does when the person signs in to a business they already have from the setup page'
 
+const TRIAL_TOOL = "`try`, which carries Avow's trial proposal on the request"
+const TRIAL_COMMAND = "`--try`, which carries Avow's trial proposal on the request"
+const CATEGORIES = "categories in the buyer's mandate a setup proposes"
+
 /** Every tool the MCP server lists. A tool missing here is a compile error. */
 export const TOOL_AVAILABILITY = {
-  connect: TESTNET,
+  connect: { status: 'testnet', nextRelease: TRIAL_TOOL },
   status: TESTNET,
-  set_up_avow: { status: 'testnet', nextRelease: MOVED },
+  set_up_avow: {
+    status: 'testnet',
+    nextRelease: `${MOVED}, ${CATEGORIES}, and \`try\` for Avow's trial proposal`,
+  },
   setup_status: { status: 'testnet', nextRelease: MOVED },
   cancel_setup: TESTNET,
   authority: TESTNET,
@@ -79,8 +86,8 @@ export const TOOL_AVAILABILITY = {
 export const COMMAND_AVAILABILITY = {
   start: TESTNET,
   job: TESTNET,
-  connect: TESTNET,
-  'set-up': { status: 'testnet', nextRelease: MOVED },
+  connect: { status: 'testnet', nextRelease: TRIAL_COMMAND },
+  'set-up': { status: 'testnet', nextRelease: `${MOVED}, and ${CATEGORIES}` },
   offer: TESTNET,
   order: TESTNET,
   listen: { status: 'testnet', nextRelease: LISTEN_THREAD },

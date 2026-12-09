@@ -6765,6 +6765,358 @@
           "signingKey": {
             "type": "string",
             "pattern": "^0x[0-9a-fA-F]{40}$"
+          },
+          "proposal": {
+            "type": "object",
+            "properties": {
+              "buyer": {
+                "anyOf": [
+                  {
+                    "type": "object",
+                    "properties": {
+                      "suppliers": {
+                        "minItems": 1,
+                        "maxItems": 20,
+                        "type": "array",
+                        "items": {
+                          "type": "string",
+                          "pattern": "^[A-Za-z0-9_-]{1,100}$"
+                        }
+                      },
+                      "categories": {
+                        "minItems": 1,
+                        "type": "array",
+                        "items": {
+                          "type": "string",
+                          "enum": [
+                            "compute",
+                            "compute-job",
+                            "service"
+                          ]
+                        }
+                      },
+                      "capPerCommitment": {
+                        "type": "string",
+                        "pattern": "^(0|[1-9][0-9]*)$"
+                      },
+                      "capOpenReserves": {
+                        "type": "string",
+                        "pattern": "^(0|[1-9][0-9]*)$"
+                      },
+                      "pricePeriodLimit": {
+                        "anyOf": [
+                          {
+                            "type": "object",
+                            "properties": {
+                              "amount": {
+                                "type": "string",
+                                "pattern": "^(0|[1-9][0-9]*)$"
+                              },
+                              "period": {
+                                "type": "string",
+                                "pattern": "^(0|[1-9][0-9]*)$"
+                              }
+                            },
+                            "required": [
+                              "amount",
+                              "period"
+                            ],
+                            "additionalProperties": false
+                          },
+                          {
+                            "type": "null"
+                          }
+                        ]
+                      },
+                      "expiry": {
+                        "type": "string",
+                        "pattern": "^(0|[1-9][0-9]*)$"
+                      }
+                    },
+                    "required": [
+                      "suppliers",
+                      "capPerCommitment",
+                      "capOpenReserves",
+                      "pricePeriodLimit",
+                      "expiry"
+                    ],
+                    "additionalProperties": false
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "seller": {
+                "anyOf": [
+                  {
+                    "type": "object",
+                    "properties": {
+                      "signingKey": {
+                        "type": "string",
+                        "pattern": "^0x[0-9a-fA-F]{40}$"
+                      },
+                      "currency": {
+                        "type": "string",
+                        "enum": [
+                          "USD"
+                        ]
+                      },
+                      "limits": {
+                        "maxItems": 50,
+                        "type": "array",
+                        "items": {
+                          "type": "object",
+                          "properties": {
+                            "category": {
+                              "type": "string",
+                              "enum": [
+                                "service",
+                                "compute-job"
+                              ]
+                            },
+                            "item": {
+                              "type": [
+                                "string",
+                                "null"
+                              ]
+                            },
+                            "minUnitPrice": {
+                              "type": "string",
+                              "pattern": "^(0|[1-9][0-9]*)$"
+                            },
+                            "maxUnitsPerOrder": {
+                              "type": "number"
+                            },
+                            "maxUnitsPerDay": {
+                              "type": "number"
+                            }
+                          },
+                          "required": [
+                            "category",
+                            "item",
+                            "minUnitPrice",
+                            "maxUnitsPerOrder",
+                            "maxUnitsPerDay"
+                          ],
+                          "additionalProperties": false
+                        }
+                      },
+                      "maxOrderValue": {
+                        "type": "string",
+                        "pattern": "^(0|[1-9][0-9]*)$"
+                      },
+                      "maxOutstanding": {
+                        "type": "string",
+                        "pattern": "^(0|[1-9][0-9]*)$"
+                      },
+                      "maxDeliveryHorizon": {
+                        "type": "string",
+                        "pattern": "^(0|[1-9][0-9]*)$"
+                      },
+                      "minLateCancellationBps": {
+                        "type": "number"
+                      },
+                      "minNoShowBps": {
+                        "type": "number"
+                      },
+                      "maxFreeCancelWindow": {
+                        "type": "string",
+                        "pattern": "^(0|[1-9][0-9]*)$"
+                      },
+                      "buyers": {
+                        "maxItems": 200,
+                        "type": "array",
+                        "items": {
+                          "type": "string"
+                        }
+                      },
+                      "excludedBuyers": {
+                        "maxItems": 200,
+                        "type": "array",
+                        "items": {
+                          "type": "string"
+                        }
+                      },
+                      "excludedCountries": {
+                        "maxItems": 200,
+                        "type": "array",
+                        "items": {
+                          "type": "string"
+                        }
+                      },
+                      "requiresBusinessCheck": {
+                        "type": "boolean"
+                      },
+                      "negotiable": {
+                        "type": "array",
+                        "items": {
+                          "type": "string",
+                          "enum": [
+                            "unitPrice",
+                            "quantity",
+                            "leadTime"
+                          ]
+                        }
+                      },
+                      "approvalRule": {
+                        "oneOf": [
+                          {
+                            "type": "object",
+                            "properties": {
+                              "kind": {
+                                "type": "string",
+                                "const": "never"
+                              }
+                            },
+                            "required": [
+                              "kind"
+                            ],
+                            "additionalProperties": false
+                          },
+                          {
+                            "type": "object",
+                            "properties": {
+                              "kind": {
+                                "type": "string",
+                                "const": "always"
+                              }
+                            },
+                            "required": [
+                              "kind"
+                            ],
+                            "additionalProperties": false
+                          },
+                          {
+                            "type": "object",
+                            "properties": {
+                              "kind": {
+                                "type": "string",
+                                "const": "above"
+                              },
+                              "amount": {
+                                "type": "string",
+                                "pattern": "^(0|[1-9][0-9]*)$"
+                              }
+                            },
+                            "required": [
+                              "kind",
+                              "amount"
+                            ],
+                            "additionalProperties": false
+                          }
+                        ]
+                      },
+                      "expiry": {
+                        "type": "string",
+                        "pattern": "^(0|[1-9][0-9]*)$"
+                      }
+                    },
+                    "required": [
+                      "signingKey",
+                      "currency",
+                      "limits",
+                      "maxOrderValue",
+                      "maxOutstanding",
+                      "maxDeliveryHorizon",
+                      "minLateCancellationBps",
+                      "minNoShowBps",
+                      "maxFreeCancelWindow",
+                      "buyers",
+                      "excludedBuyers",
+                      "excludedCountries",
+                      "requiresBusinessCheck",
+                      "negotiable",
+                      "approvalRule",
+                      "expiry"
+                    ],
+                    "additionalProperties": false
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "reasons": {
+                "type": "object",
+                "properties": {
+                  "buyer": {
+                    "anyOf": [
+                      {
+                        "type": "object",
+                        "properties": {
+                          "suppliers": {
+                            "type": "string",
+                            "description": "A reason is 1 to 160 characters on one line, with no space at either end, nothing that reads as a double quote, and no character that hides or changes how the text around it reads"
+                          },
+                          "categories": {
+                            "type": "string",
+                            "description": "A reason is 1 to 160 characters on one line, with no space at either end, nothing that reads as a double quote, and no character that hides or changes how the text around it reads"
+                          },
+                          "capPerCommitment": {
+                            "type": "string",
+                            "description": "A reason is 1 to 160 characters on one line, with no space at either end, nothing that reads as a double quote, and no character that hides or changes how the text around it reads"
+                          },
+                          "capOpenReserves": {
+                            "type": "string",
+                            "description": "A reason is 1 to 160 characters on one line, with no space at either end, nothing that reads as a double quote, and no character that hides or changes how the text around it reads"
+                          },
+                          "pricePeriodLimit": {
+                            "type": "string",
+                            "description": "A reason is 1 to 160 characters on one line, with no space at either end, nothing that reads as a double quote, and no character that hides or changes how the text around it reads"
+                          },
+                          "expiry": {
+                            "type": "string",
+                            "description": "A reason is 1 to 160 characters on one line, with no space at either end, nothing that reads as a double quote, and no character that hides or changes how the text around it reads"
+                          }
+                        },
+                        "required": [
+                          "suppliers",
+                          "capPerCommitment",
+                          "capOpenReserves",
+                          "expiry"
+                        ],
+                        "additionalProperties": false
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
+                  "seller": {
+                    "anyOf": [
+                      {
+                        "type": "object",
+                        "properties": {
+                          "terms": {
+                            "type": "string",
+                            "description": "A reason is 1 to 160 characters on one line, with no space at either end, nothing that reads as a double quote, and no character that hides or changes how the text around it reads"
+                          }
+                        },
+                        "required": [
+                          "terms"
+                        ],
+                        "additionalProperties": false
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  }
+                },
+                "required": [
+                  "buyer",
+                  "seller"
+                ],
+                "additionalProperties": false
+              }
+            },
+            "required": [
+              "buyer",
+              "seller",
+              "reasons"
+            ],
+            "additionalProperties": false
           }
         },
         "required": [
@@ -7028,214 +7380,10 @@
           "signingKey": {
             "type": "string",
             "pattern": "^0x[0-9a-fA-F]{40}$"
-          }
-        },
-        "required": [
-          "label"
-        ],
-        "additionalProperties": false
-      },
-      "AskAnyBusinessAnswer": {
-        "$id": "#/components/schemas/AskAnyBusinessAnswer",
-        "oneOf": [
-          {
-            "type": "object",
-            "properties": {
-              "agentKey": {
-                "type": "string",
-                "pattern": "^0x[0-9a-fA-F]{40}$"
-              },
-              "label": {
-                "type": "string",
-                "minLength": 1,
-                "maxLength": 60,
-                "pattern": "^[^\\p{Cc}]+$"
-              },
-              "pairingCode": {
-                "type": "string",
-                "pattern": "^[0-9A-Z]{4}-[0-9A-Z]{4}$"
-              },
-              "requestedAt": {
-                "type": "string",
-                "pattern": "^(0|[1-9][0-9]*)$"
-              },
-              "expiresAt": {
-                "type": "string",
-                "pattern": "^(0|[1-9][0-9]*)$"
-              },
-              "signingKey": {
-                "anyOf": [
-                  {
-                    "type": "string",
-                    "pattern": "^0x[0-9a-fA-F]{40}$"
-                  },
-                  {
-                    "type": "null"
-                  }
-                ]
-              },
-              "state": {
-                "type": "string",
-                "const": "open"
-              }
-            },
-            "required": [
-              "agentKey",
-              "label",
-              "pairingCode",
-              "requestedAt",
-              "expiresAt",
-              "signingKey",
-              "state"
-            ],
-            "additionalProperties": false
           },
-          {
+          "proposal": {
             "type": "object",
             "properties": {
-              "agentKey": {
-                "type": "string",
-                "pattern": "^0x[0-9a-fA-F]{40}$"
-              },
-              "label": {
-                "type": "string",
-                "minLength": 1,
-                "maxLength": 60,
-                "pattern": "^[^\\p{Cc}]+$"
-              },
-              "pairingCode": {
-                "type": "string",
-                "pattern": "^[0-9A-Z]{4}-[0-9A-Z]{4}$"
-              },
-              "requestedAt": {
-                "type": "string",
-                "pattern": "^(0|[1-9][0-9]*)$"
-              },
-              "expiresAt": {
-                "type": "string",
-                "pattern": "^(0|[1-9][0-9]*)$"
-              },
-              "signingKey": {
-                "anyOf": [
-                  {
-                    "type": "string",
-                    "pattern": "^0x[0-9a-fA-F]{40}$"
-                  },
-                  {
-                    "type": "null"
-                  }
-                ]
-              },
-              "state": {
-                "type": "string",
-                "const": "expired"
-              }
-            },
-            "required": [
-              "agentKey",
-              "label",
-              "pairingCode",
-              "requestedAt",
-              "expiresAt",
-              "signingKey",
-              "state"
-            ],
-            "additionalProperties": false
-          },
-          {
-            "type": "object",
-            "properties": {
-              "agentKey": {
-                "type": "string",
-                "pattern": "^0x[0-9a-fA-F]{40}$"
-              },
-              "label": {
-                "type": "string",
-                "minLength": 1,
-                "maxLength": 60,
-                "pattern": "^[^\\p{Cc}]+$"
-              },
-              "pairingCode": {
-                "type": "string",
-                "pattern": "^[0-9A-Z]{4}-[0-9A-Z]{4}$"
-              },
-              "requestedAt": {
-                "type": "string",
-                "pattern": "^(0|[1-9][0-9]*)$"
-              },
-              "expiresAt": {
-                "type": "string",
-                "pattern": "^(0|[1-9][0-9]*)$"
-              },
-              "signingKey": {
-                "anyOf": [
-                  {
-                    "type": "string",
-                    "pattern": "^0x[0-9a-fA-F]{40}$"
-                  },
-                  {
-                    "type": "null"
-                  }
-                ]
-              },
-              "state": {
-                "type": "string",
-                "const": "bound"
-              },
-              "businessId": {
-                "type": "string",
-                "minLength": 1
-              }
-            },
-            "required": [
-              "agentKey",
-              "label",
-              "pairingCode",
-              "requestedAt",
-              "expiresAt",
-              "signingKey",
-              "state",
-              "businessId"
-            ],
-            "additionalProperties": false
-          }
-        ]
-      },
-      "StartSetupRequest": {
-        "$id": "#/components/schemas/StartSetupRequest",
-        "type": "object",
-        "properties": {
-          "terms": {
-            "type": "object",
-            "properties": {
-              "business": {
-                "type": "object",
-                "properties": {
-                  "legalName": {
-                    "type": "string"
-                  },
-                  "country": {
-                    "type": "string",
-                    "pattern": "^[A-Z]{2}$"
-                  }
-                },
-                "required": [
-                  "legalName",
-                  "country"
-                ],
-                "additionalProperties": false
-              },
-              "label": {
-                "type": "string",
-                "minLength": 1,
-                "maxLength": 60,
-                "description": "A name holds 1 to 60 UTF-16 code units on one line, so most emoji count as two, with no double quote, no two apostrophes or two backticks side by side, no emoji joined by a zero-width joiner, and no hidden character or mark that changes which way text reads"
-              },
-              "chainId": {
-                "type": "integer",
-                "exclusiveMinimum": 0,
-                "maximum": 9007199254740991
-              },
               "buyer": {
                 "anyOf": [
                   {
@@ -7248,6 +7396,18 @@
                         "items": {
                           "type": "string",
                           "pattern": "^[A-Za-z0-9_-]{1,100}$"
+                        }
+                      },
+                      "categories": {
+                        "minItems": 1,
+                        "type": "array",
+                        "items": {
+                          "type": "string",
+                          "enum": [
+                            "compute",
+                            "compute-job",
+                            "service"
+                          ]
                         }
                       },
                       "capPerCommitment": {
@@ -7501,6 +7661,566 @@
                         "type": "object",
                         "properties": {
                           "suppliers": {
+                            "type": "string",
+                            "description": "A reason is 1 to 160 characters on one line, with no space at either end, nothing that reads as a double quote, and no character that hides or changes how the text around it reads"
+                          },
+                          "categories": {
+                            "type": "string",
+                            "description": "A reason is 1 to 160 characters on one line, with no space at either end, nothing that reads as a double quote, and no character that hides or changes how the text around it reads"
+                          },
+                          "capPerCommitment": {
+                            "type": "string",
+                            "description": "A reason is 1 to 160 characters on one line, with no space at either end, nothing that reads as a double quote, and no character that hides or changes how the text around it reads"
+                          },
+                          "capOpenReserves": {
+                            "type": "string",
+                            "description": "A reason is 1 to 160 characters on one line, with no space at either end, nothing that reads as a double quote, and no character that hides or changes how the text around it reads"
+                          },
+                          "pricePeriodLimit": {
+                            "type": "string",
+                            "description": "A reason is 1 to 160 characters on one line, with no space at either end, nothing that reads as a double quote, and no character that hides or changes how the text around it reads"
+                          },
+                          "expiry": {
+                            "type": "string",
+                            "description": "A reason is 1 to 160 characters on one line, with no space at either end, nothing that reads as a double quote, and no character that hides or changes how the text around it reads"
+                          }
+                        },
+                        "required": [
+                          "suppliers",
+                          "capPerCommitment",
+                          "capOpenReserves",
+                          "expiry"
+                        ],
+                        "additionalProperties": false
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
+                  "seller": {
+                    "anyOf": [
+                      {
+                        "type": "object",
+                        "properties": {
+                          "terms": {
+                            "type": "string",
+                            "description": "A reason is 1 to 160 characters on one line, with no space at either end, nothing that reads as a double quote, and no character that hides or changes how the text around it reads"
+                          }
+                        },
+                        "required": [
+                          "terms"
+                        ],
+                        "additionalProperties": false
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  }
+                },
+                "required": [
+                  "buyer",
+                  "seller"
+                ],
+                "additionalProperties": false
+              }
+            },
+            "required": [
+              "buyer",
+              "seller",
+              "reasons"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "required": [
+          "label"
+        ],
+        "additionalProperties": false
+      },
+      "AskAnyBusinessAnswer": {
+        "$id": "#/components/schemas/AskAnyBusinessAnswer",
+        "oneOf": [
+          {
+            "type": "object",
+            "properties": {
+              "agentKey": {
+                "type": "string",
+                "pattern": "^0x[0-9a-fA-F]{40}$"
+              },
+              "label": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 60,
+                "pattern": "^[^\\p{Cc}]+$"
+              },
+              "pairingCode": {
+                "type": "string",
+                "pattern": "^[0-9A-Z]{4}-[0-9A-Z]{4}$"
+              },
+              "requestedAt": {
+                "type": "string",
+                "pattern": "^(0|[1-9][0-9]*)$"
+              },
+              "expiresAt": {
+                "type": "string",
+                "pattern": "^(0|[1-9][0-9]*)$"
+              },
+              "signingKey": {
+                "anyOf": [
+                  {
+                    "type": "string",
+                    "pattern": "^0x[0-9a-fA-F]{40}$"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "state": {
+                "type": "string",
+                "const": "open"
+              }
+            },
+            "required": [
+              "agentKey",
+              "label",
+              "pairingCode",
+              "requestedAt",
+              "expiresAt",
+              "signingKey",
+              "state"
+            ],
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "properties": {
+              "agentKey": {
+                "type": "string",
+                "pattern": "^0x[0-9a-fA-F]{40}$"
+              },
+              "label": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 60,
+                "pattern": "^[^\\p{Cc}]+$"
+              },
+              "pairingCode": {
+                "type": "string",
+                "pattern": "^[0-9A-Z]{4}-[0-9A-Z]{4}$"
+              },
+              "requestedAt": {
+                "type": "string",
+                "pattern": "^(0|[1-9][0-9]*)$"
+              },
+              "expiresAt": {
+                "type": "string",
+                "pattern": "^(0|[1-9][0-9]*)$"
+              },
+              "signingKey": {
+                "anyOf": [
+                  {
+                    "type": "string",
+                    "pattern": "^0x[0-9a-fA-F]{40}$"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "state": {
+                "type": "string",
+                "const": "expired"
+              }
+            },
+            "required": [
+              "agentKey",
+              "label",
+              "pairingCode",
+              "requestedAt",
+              "expiresAt",
+              "signingKey",
+              "state"
+            ],
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "properties": {
+              "agentKey": {
+                "type": "string",
+                "pattern": "^0x[0-9a-fA-F]{40}$"
+              },
+              "label": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 60,
+                "pattern": "^[^\\p{Cc}]+$"
+              },
+              "pairingCode": {
+                "type": "string",
+                "pattern": "^[0-9A-Z]{4}-[0-9A-Z]{4}$"
+              },
+              "requestedAt": {
+                "type": "string",
+                "pattern": "^(0|[1-9][0-9]*)$"
+              },
+              "expiresAt": {
+                "type": "string",
+                "pattern": "^(0|[1-9][0-9]*)$"
+              },
+              "signingKey": {
+                "anyOf": [
+                  {
+                    "type": "string",
+                    "pattern": "^0x[0-9a-fA-F]{40}$"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "state": {
+                "type": "string",
+                "const": "bound"
+              },
+              "businessId": {
+                "type": "string",
+                "minLength": 1
+              }
+            },
+            "required": [
+              "agentKey",
+              "label",
+              "pairingCode",
+              "requestedAt",
+              "expiresAt",
+              "signingKey",
+              "state",
+              "businessId"
+            ],
+            "additionalProperties": false
+          }
+        ]
+      },
+      "StartSetupRequest": {
+        "$id": "#/components/schemas/StartSetupRequest",
+        "type": "object",
+        "properties": {
+          "terms": {
+            "type": "object",
+            "properties": {
+              "business": {
+                "type": "object",
+                "properties": {
+                  "legalName": {
+                    "type": "string"
+                  },
+                  "country": {
+                    "type": "string",
+                    "pattern": "^[A-Z]{2}$"
+                  }
+                },
+                "required": [
+                  "legalName",
+                  "country"
+                ],
+                "additionalProperties": false
+              },
+              "label": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 60,
+                "description": "A name holds 1 to 60 UTF-16 code units on one line, so most emoji count as two, with no double quote, no two apostrophes or two backticks side by side, no emoji joined by a zero-width joiner, and no hidden character or mark that changes which way text reads"
+              },
+              "chainId": {
+                "type": "integer",
+                "exclusiveMinimum": 0,
+                "maximum": 9007199254740991
+              },
+              "buyer": {
+                "anyOf": [
+                  {
+                    "type": "object",
+                    "properties": {
+                      "suppliers": {
+                        "minItems": 1,
+                        "maxItems": 20,
+                        "type": "array",
+                        "items": {
+                          "type": "string",
+                          "pattern": "^[A-Za-z0-9_-]{1,100}$"
+                        }
+                      },
+                      "categories": {
+                        "minItems": 1,
+                        "type": "array",
+                        "items": {
+                          "type": "string",
+                          "enum": [
+                            "compute",
+                            "compute-job",
+                            "service"
+                          ]
+                        }
+                      },
+                      "capPerCommitment": {
+                        "type": "string",
+                        "pattern": "^(0|[1-9][0-9]*)$"
+                      },
+                      "capOpenReserves": {
+                        "type": "string",
+                        "pattern": "^(0|[1-9][0-9]*)$"
+                      },
+                      "pricePeriodLimit": {
+                        "anyOf": [
+                          {
+                            "type": "object",
+                            "properties": {
+                              "amount": {
+                                "type": "string",
+                                "pattern": "^(0|[1-9][0-9]*)$"
+                              },
+                              "period": {
+                                "type": "string",
+                                "pattern": "^(0|[1-9][0-9]*)$"
+                              }
+                            },
+                            "required": [
+                              "amount",
+                              "period"
+                            ],
+                            "additionalProperties": false
+                          },
+                          {
+                            "type": "null"
+                          }
+                        ]
+                      },
+                      "expiry": {
+                        "type": "string",
+                        "pattern": "^(0|[1-9][0-9]*)$"
+                      }
+                    },
+                    "required": [
+                      "suppliers",
+                      "capPerCommitment",
+                      "capOpenReserves",
+                      "pricePeriodLimit",
+                      "expiry"
+                    ],
+                    "additionalProperties": false
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "seller": {
+                "anyOf": [
+                  {
+                    "type": "object",
+                    "properties": {
+                      "signingKey": {
+                        "type": "string",
+                        "pattern": "^0x[0-9a-fA-F]{40}$"
+                      },
+                      "currency": {
+                        "type": "string",
+                        "enum": [
+                          "USD"
+                        ]
+                      },
+                      "limits": {
+                        "maxItems": 50,
+                        "type": "array",
+                        "items": {
+                          "type": "object",
+                          "properties": {
+                            "category": {
+                              "type": "string",
+                              "enum": [
+                                "service",
+                                "compute-job"
+                              ]
+                            },
+                            "item": {
+                              "type": [
+                                "string",
+                                "null"
+                              ]
+                            },
+                            "minUnitPrice": {
+                              "type": "string",
+                              "pattern": "^(0|[1-9][0-9]*)$"
+                            },
+                            "maxUnitsPerOrder": {
+                              "type": "number"
+                            },
+                            "maxUnitsPerDay": {
+                              "type": "number"
+                            }
+                          },
+                          "required": [
+                            "category",
+                            "item",
+                            "minUnitPrice",
+                            "maxUnitsPerOrder",
+                            "maxUnitsPerDay"
+                          ],
+                          "additionalProperties": false
+                        }
+                      },
+                      "maxOrderValue": {
+                        "type": "string",
+                        "pattern": "^(0|[1-9][0-9]*)$"
+                      },
+                      "maxOutstanding": {
+                        "type": "string",
+                        "pattern": "^(0|[1-9][0-9]*)$"
+                      },
+                      "maxDeliveryHorizon": {
+                        "type": "string",
+                        "pattern": "^(0|[1-9][0-9]*)$"
+                      },
+                      "minLateCancellationBps": {
+                        "type": "number"
+                      },
+                      "minNoShowBps": {
+                        "type": "number"
+                      },
+                      "maxFreeCancelWindow": {
+                        "type": "string",
+                        "pattern": "^(0|[1-9][0-9]*)$"
+                      },
+                      "buyers": {
+                        "maxItems": 200,
+                        "type": "array",
+                        "items": {
+                          "type": "string"
+                        }
+                      },
+                      "excludedBuyers": {
+                        "maxItems": 200,
+                        "type": "array",
+                        "items": {
+                          "type": "string"
+                        }
+                      },
+                      "excludedCountries": {
+                        "maxItems": 200,
+                        "type": "array",
+                        "items": {
+                          "type": "string"
+                        }
+                      },
+                      "requiresBusinessCheck": {
+                        "type": "boolean"
+                      },
+                      "negotiable": {
+                        "type": "array",
+                        "items": {
+                          "type": "string",
+                          "enum": [
+                            "unitPrice",
+                            "quantity",
+                            "leadTime"
+                          ]
+                        }
+                      },
+                      "approvalRule": {
+                        "oneOf": [
+                          {
+                            "type": "object",
+                            "properties": {
+                              "kind": {
+                                "type": "string",
+                                "const": "never"
+                              }
+                            },
+                            "required": [
+                              "kind"
+                            ],
+                            "additionalProperties": false
+                          },
+                          {
+                            "type": "object",
+                            "properties": {
+                              "kind": {
+                                "type": "string",
+                                "const": "always"
+                              }
+                            },
+                            "required": [
+                              "kind"
+                            ],
+                            "additionalProperties": false
+                          },
+                          {
+                            "type": "object",
+                            "properties": {
+                              "kind": {
+                                "type": "string",
+                                "const": "above"
+                              },
+                              "amount": {
+                                "type": "string",
+                                "pattern": "^(0|[1-9][0-9]*)$"
+                              }
+                            },
+                            "required": [
+                              "kind",
+                              "amount"
+                            ],
+                            "additionalProperties": false
+                          }
+                        ]
+                      },
+                      "expiry": {
+                        "type": "string",
+                        "pattern": "^(0|[1-9][0-9]*)$"
+                      }
+                    },
+                    "required": [
+                      "signingKey",
+                      "currency",
+                      "limits",
+                      "maxOrderValue",
+                      "maxOutstanding",
+                      "maxDeliveryHorizon",
+                      "minLateCancellationBps",
+                      "minNoShowBps",
+                      "maxFreeCancelWindow",
+                      "buyers",
+                      "excludedBuyers",
+                      "excludedCountries",
+                      "requiresBusinessCheck",
+                      "negotiable",
+                      "approvalRule",
+                      "expiry"
+                    ],
+                    "additionalProperties": false
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "reasons": {
+                "type": "object",
+                "properties": {
+                  "buyer": {
+                    "anyOf": [
+                      {
+                        "type": "object",
+                        "properties": {
+                          "suppliers": {
+                            "type": "string",
+                            "description": "A reason is 1 to 160 characters on one line, with no space at either end, nothing that reads as a double quote, and no character that hides or changes how the text around it reads"
+                          },
+                          "categories": {
                             "type": "string",
                             "description": "A reason is 1 to 160 characters on one line, with no space at either end, nothing that reads as a double quote, and no character that hides or changes how the text around it reads"
                           },
@@ -12653,6 +13373,18 @@
                               "pattern": "^[A-Za-z0-9_-]{1,100}$"
                             }
                           },
+                          "categories": {
+                            "minItems": 1,
+                            "type": "array",
+                            "items": {
+                              "type": "string",
+                              "enum": [
+                                "compute",
+                                "compute-job",
+                                "service"
+                              ]
+                            }
+                          },
                           "capPerCommitment": {
                             "type": "string",
                             "pattern": "^(0|[1-9][0-9]*)$"
@@ -12904,6 +13636,10 @@
                             "type": "object",
                             "properties": {
                               "suppliers": {
+                                "type": "string",
+                                "description": "A reason is 1 to 160 characters on one line, with no space at either end, nothing that reads as a double quote, and no character that hides or changes how the text around it reads"
+                              },
+                              "categories": {
                                 "type": "string",
                                 "description": "A reason is 1 to 160 characters on one line, with no space at either end, nothing that reads as a double quote, and no character that hides or changes how the text around it reads"
                               },

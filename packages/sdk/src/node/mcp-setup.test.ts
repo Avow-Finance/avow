@@ -1,7 +1,14 @@
-import { encodeApiBody, SANDBOX_PATHS, verifyApiRequest } from '@avow-finance/spec'
+import {
+  encodeApiBody,
+  SANDBOX_PATHS,
+  TRIAL_BUYER_REASONS,
+  trialProposal,
+  verifyApiRequest,
+} from '@avow-finance/spec'
+import { generatePrivateKey, privateKeyToAccount } from 'viem/accounts'
 import { describe, expect, it, vi } from 'vitest'
 import { memoryStore } from '../sandbox/store.js'
-import { deployment, LOCK } from '../test/sandbox-business.js'
+import { deployment, LOCK, supplier } from '../test/sandbox-business.js'
 import { readSetUpArgs } from './set-up.js'
 import { readSetupInput } from './setup-input.js'
 
@@ -42,6 +49,15 @@ function waitingAvow() {
     const path = new URL(String(input)).pathname
     if (path === '/config.json') {
       return json(JSON.parse(new TextDecoder().decode(encodeApiBody(deployment))))
+    }
+    if (new URL(String(input)).origin === new URL(supplier.url).origin && path === '/profile') {
+      const someone = () => privateKeyToAccount(generatePrivateKey()).address
+      return json({
+        businessId: supplier.id,
+        account: someone(),
+        payee: someone(),
+        signingKey: someone(),
+      })
     }
     const checked = verifyApiRequest({
       audience: deployment.apiUrl,
@@ -125,6 +141,71 @@ describe("a setup's input", () => {
     expect(() =>
       readSetupInput({ ...input, seller: { terms: { signingKey: '0x00' }, reason: 'x' } }),
     ).toThrow('signingKey')
+  })
+})
+
+describe("a setup's categories and trial", () => {
+  it('reads the categories a buyer commits to, each with its reason', () => {
+    const p = readSetupInput({
+      ...input,
+      buyer: {
+        ...input.buyer,
+        categories: ['compute', 'service'],
+        reasons: { ...input.buyer.reasons, categories: 'GPUs and test services' },
+      },
+    })
+    expect(p.buyer.categories).toEqual(['compute', 'service'])
+    expect(p.reasons.buyer?.categories).toBe('GPUs and test services')
+    // Left out, the proposal names none and carries no reason for them.
+    const plain = readSetupInput(input)
+    expect('categories' in plain.buyer).toBe(false)
+    expect(plain.reasons.buyer && 'categories' in plain.reasons.buyer).toBe(false)
+  })
+
+  it('refuses categories it does not know, out of order or without a reason', () => {
+    for (const categories of [['gpu'], ['service', 'compute'], [], 'service']) {
+      expect(() =>
+        readSetupInput({
+          ...input,
+          buyer: {
+            ...input.buyer,
+            categories,
+            reasons: { ...input.buyer.reasons, categories: 'x' },
+          },
+        }),
+      ).toThrow('buyer.categories')
+    }
+    expect(() =>
+      readSetupInput({ ...input, buyer: { ...input.buyer, categories: ['service'] } }),
+    ).toThrow('buyer.reasons.categories')
+  })
+
+  it("proposes Avow's trial in place of a buyer only when the tool built it", () => {
+    const trial = trialProposal(['sandbox-gpu'], BigInt(NOW))
+    const { buyer: _buyer, ...rest } = input
+    const p = readSetupInput({ ...rest, try: true }, trial)
+    expect(p.buyer).toEqual(trial.buyer)
+    expect(p.reasons.buyer).toEqual(TRIAL_BUYER_REASONS)
+    expect(() => readSetupInput({ ...rest, try: true })).toThrow('set_up_avow')
+    expect(() => readSetupInput({ ...input, try: true }, trial)).toThrow('not both')
+    expect(() => readSetupInput({ ...rest, try: 'yes' }, trial)).toThrow('true or false')
+  })
+
+  it("sends Avow's trial from set_up_avow with try, naming the deployment's test businesses", async () => {
+    const store = memoryStore()
+    const avow = waitingAvow()
+    const { buyer: _buyer, ...rest } = input
+    const started = await setupTools({ store, fetch: avow.fetch }).call('set_up_avow', {
+      ...rest,
+      try: true,
+    })
+    expect(started.isError).toBe(false)
+    const sent = avow.asks[0] as {
+      terms: { buyer: { suppliers: string[]; categories: string[] }; reasons: { buyer: unknown } }
+    }
+    expect(sent.terms.buyer.suppliers).toEqual([supplier.id])
+    expect(sent.terms.buyer.categories).toEqual(['compute', 'service'])
+    expect(sent.terms.reasons.buyer).toEqual(TRIAL_BUYER_REASONS)
   })
 })
 

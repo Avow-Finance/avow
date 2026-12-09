@@ -33,6 +33,8 @@ export interface ConnectAsk {
   businessId: string | null
   label: string | null
   sell: boolean
+  /** Whether the request carries Avow's trial proposal, which the SDK builds. */
+  trial?: boolean
 }
 
 const connected = (item: AgentItem): Extract<Connection, { at: 'connected' }> => {
@@ -101,6 +103,7 @@ export function mcpConnection(o: {
           ...(ask.businessId ? { businessId: ask.businessId } : {}),
           label,
           sell: ask.sell,
+          ...(ask.trial ? { proposal: 'try' as const } : {}),
           ...(o.fetch ? { fetch: o.fetch } : {}),
           ...(o.pollEvery ? { pollEvery: o.pollEvery } : {}),
           onEvent: (e) => {
@@ -154,6 +157,7 @@ export function mcpConnection(o: {
           businessId: saved.businessId,
           label: saved.label,
           sell: saved.sell,
+          trial: saved.trial,
         }).catch(() => state())
       }
       if (waitMs <= 0 || !run || (now.at !== 'waiting' && now.at !== 'enrolling')) return now

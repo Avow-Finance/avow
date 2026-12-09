@@ -1,20 +1,26 @@
 import { quotedText } from '@avow-finance/spec'
 import { renderUnicodeCompact } from 'uqr'
 import { approvalLink, connectToBusiness } from '../sandbox/connect.js'
+import { TRIAL_SENTENCE } from '../sandbox/trial.js'
 import { fileStore } from './platform.js'
 
 /** What `avow-sandbox connect` takes, read from its arguments, or why it can't run. */
 export function readConnectArgs(
   args: readonly string[],
-): { businessId: string | null; label: string; sell: boolean } | { error: string } {
+): { businessId: string | null; label: string; sell: boolean; trial: boolean } | { error: string } {
   let businessId: string | null = null
   let label = 'My agent'
   let sell = false
+  let trial = false
   for (let i = 0; i < args.length; i++) {
     const flag = args[i]
     const value = args[i + 1]
     if (flag === '--sell') {
       sell = true
+      continue
+    }
+    if (flag === '--try') {
+      trial = true
       continue
     }
     if (
@@ -29,14 +35,16 @@ export function readConnectArgs(
     i++
   }
   // With no --business, whoever opens the link signs in, or sets up their business, and approves.
-  return { businessId, label, sell }
+  return { businessId, label, sell, trial }
 }
 
 /**
- * `avow-sandbox connect [--business <id>] [--sell]`. Connects the agent in this folder to a business,
- * with its own key kept in .avow here, and waits while the administrator approves it in the console.
- * Without `--business`, the person who opens the link signs in, or sets up their business, there.
- * With `--sell` it also makes a signing key to quote and accept jobs for the business with.
+ * `avow-sandbox connect [--business <id>] [--sell] [--try]`. Connects the agent in this folder to a
+ * business, with its own key kept in .avow here, and waits while the administrator approves it in
+ * the console. Without `--business`, the person who opens the link signs in, or sets up their
+ * business, there. With `--sell` it also makes a signing key to quote and accept jobs for the
+ * business with. With `--try` the request carries Avow's trial proposal, which the SDK builds from
+ * the test businesses: services and GPU time, $20 a commitment, $50 at once, for a week.
  */
 export async function connectCommand(args: readonly string[]): Promise<void> {
   const read = readConnectArgs(args)
@@ -52,6 +60,7 @@ export async function connectCommand(args: readonly string[]): Promise<void> {
     ...(read.businessId ? { businessId: read.businessId } : {}),
     label: read.label,
     sell: read.sell,
+    ...(read.trial ? { proposal: 'try' as const } : {}),
     signal: stop.signal,
     onEvent: (event) => {
       if (event.type === 'asked') {
@@ -73,6 +82,12 @@ export async function connectCommand(args: readonly string[]): Promise<void> {
             // A phone can scan the link from a terminal a person is watching. An agent reading the
             // output relays the link instead, so it gets no block art.
             ...(process.stdout.isTTY ? [renderUnicodeCompact(link), ''] : []),
+            ...(read.trial
+              ? [
+                  `It proposes ${TRIAL_SENTENCE}, as Avow's trial proposal. Your person sets the limits that land when they approve.`,
+                  '',
+                ]
+              : []),
             "This agent's key stays in .avow in this folder. Avow and the console never see it.",
           ].join('\n'),
         )

@@ -71,6 +71,36 @@ describe('the MCP connection', () => {
     expect(fake.asks).toHaveLength(1)
   })
 
+  it("asks with Avow's trial proposal when the model sets try, and only then", async () => {
+    const fake = fakeConnect()
+    const connection = mcpConnection({ store: memoryStore(), connect: fake.connect })
+    await connection.start({ businessId: null, label: 'Research agent', sell: false, trial: true })
+    expect(fake.asks[0]?.proposal).toBe('try')
+    const plain = fakeConnect()
+    await mcpConnection({ store: memoryStore(), connect: plain.connect }).start({
+      businessId: null,
+      label: 'Research agent',
+      sell: false,
+    })
+    expect(plain.asks[0] && 'proposal' in plain.asks[0]).toBe(false)
+  })
+
+  it('keeps the trial when it resumes a request saved with one', async () => {
+    const fake = fakeConnect()
+    const store = memoryStore()
+    await store.write(
+      'request',
+      JSON.stringify({
+        agentKey: generatePrivateKey(),
+        businessId: null,
+        label: 'Trial',
+        trial: true,
+      }),
+    )
+    await mcpConnection({ store, connect: fake.connect }).status()
+    expect(fake.asks[0]).toMatchObject({ label: 'Trial', proposal: 'try' })
+  })
+
   it('asks without a business, waits for whoever approves, and connects to their business', async () => {
     const fake = fakeConnect()
     const connection = mcpConnection({ store: memoryStore(), connect: fake.connect })

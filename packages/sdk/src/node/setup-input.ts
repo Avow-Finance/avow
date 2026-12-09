@@ -1,8 +1,11 @@
 import {
   describeReason,
+  SETUP_CATEGORIES,
   type SellerMandateTerms,
   type SetupBuyer,
+  type SetupBuyerReasons,
   setupBusinessJson,
+  setupCategoriesJson,
   setupSellerJson,
 } from '@avow-finance/spec'
 import { zeroAddress } from 'viem'
@@ -13,7 +16,8 @@ import type { SetupProposal } from '../sandbox/setup-request.js'
  * command's `set-up --proposal`. A buyer's mandate is required for now, and a seller's may come
  * beside it. Amounts are dollars and the end date is a day, and every reason is
  * the agent's own line for the limit beside it. Nothing here chooses a limit: each one left out is
- * named, and nothing is asked.
+ * named, and nothing is asked. The one exception is `try`, which the MCP server answers with Avow's
+ * trial proposal in place of a buyer's mandate, with reasons the SDK writes and labels as Avow's.
  */
 export const SETUP_INPUT_SHAPE = {
   type: 'object',
@@ -29,13 +33,17 @@ export const SETUP_INPUT_SHAPE = {
     name: { type: 'string', description: 'The name your person sees for this agent' },
     buyer: {
       type: 'object',
-      description:
-        "The buyer's mandate to propose, which a setup needs for now: suppliers (a list of at least one business id; for a test service, a test seller's businessId from test_sellers or npx avow-sandbox test-sellers), perCommitment and atOnce in dollars, an optional inPeriod in dollars over periodDays, ends as YYYY-MM-DD, and reasons with one line of your own for each of suppliers, perCommitment, atOnce, inPeriod when you give it, and ends",
+      description: `The buyer's mandate to propose, which a setup needs for now: suppliers (a list of at least one business id; for a test service, a test seller's businessId from test_sellers or npx avow-sandbox test-sellers), optional categories it commits to (any of ${SETUP_CATEGORIES.join(', ')}, each once in that order; compute books GPUs, compute-job runs jobs, service orders services), perCommitment and atOnce in dollars, an optional inPeriod in dollars over periodDays, ends as YYYY-MM-DD, and reasons with one line of your own for each of suppliers, categories when you give them, perCommitment, atOnce, inPeriod when you give it, and ends. Leave it out when you set try`,
     },
     seller: {
       type: 'object',
       description:
         "The seller's mandate to propose beside the buyer's, when the task sells: terms exactly as a seller's mandate's terms without signingKey, which this agent makes, with amounts as decimal strings of micros and times as decimal strings of seconds, and reason, one line of your own for the whole of it",
+    },
+    try: {
+      type: 'boolean',
+      description:
+        "Set it in place of buyer when your person only wants to try Avow and gave you no limits. The setup then proposes Avow's trial proposal, which the SDK builds and words itself: test services and GPU time from Avow's test businesses, $20 a commitment, $50 at once, for a week. It's labelled as Avow's trial proposal, never as your words, and your person sets the limits that land when they approve",
     },
   },
   additionalProperties: false,
@@ -83,6 +91,18 @@ const record = (value: unknown, what: string): Record<string, unknown> => {
   return value as Record<string, unknown>
 }
 
+/** The categories a buyer's mandate names, each once in the spec's order, or none when left out. */
+function categoriesOf(value: unknown): SetupBuyer['categories'] {
+  if (value === undefined) return undefined
+  const read = setupCategoriesJson.safeParse(value)
+  if (!read.success) {
+    throw new RangeError(
+      `buyer.categories has to list some of ${SETUP_CATEGORIES.join(', ')}, each once and in that order`,
+    )
+  }
+  return read.data
+}
+
 function buyerOf(raw: Record<string, unknown>) {
   const reasons = record(raw.reasons, 'buyer.reasons')
   if (!Array.isArray(raw.suppliers) || raw.suppliers.some((s) => typeof s !== 'string')) {
@@ -103,8 +123,10 @@ function buyerOf(raw: Record<string, unknown>) {
             return BigInt(days * DAY)
           })(),
         }
+  const categories = categoriesOf(raw.categories)
   const buyer: SetupBuyer = {
     suppliers: raw.suppliers as string[],
+    ...(categories ? { categories } : {}),
     capPerCommitment: micros(raw.perCommitment, 'buyer.perCommitment'),
     capOpenReserves: micros(raw.atOnce, 'buyer.atOnce'),
     pricePeriodLimit: period,
@@ -114,6 +136,7 @@ function buyerOf(raw: Record<string, unknown>) {
     buyer,
     reasons: {
       suppliers: text(reasons.suppliers, 'buyer.reasons.suppliers'),
+      ...(categories ? { categories: text(reasons.categories, 'buyer.reasons.categories') } : {}),
       capPerCommitment: text(reasons.perCommitment, 'buyer.reasons.perCommitment'),
       capOpenReserves: text(reasons.atOnce, 'buyer.reasons.atOnce'),
       ...(period ? { pricePeriodLimit: text(reasons.inPeriod, 'buyer.reasons.inPeriod') } : {}),
@@ -140,9 +163,13 @@ function sellerOf(raw: Record<string, unknown>) {
 
 /**
  * The proposal a tool call or a proposal file gives, or a `RangeError` naming the first thing that
- * can't be read. Avow checks the proposal again in full when it takes it.
+ * can't be read. Avow checks the proposal again in full when it takes it. Given `trial`, the
+ * buyer's part of Avow's trial proposal, a call that sets `try` proposes it in place of a buyer.
  */
-export function readSetupInput(args: Record<string, unknown>): SetupProposal {
+export function readSetupInput(
+  args: Record<string, unknown>,
+  trial?: { buyer: SetupBuyer; reasons: SetupBuyerReasons },
+): SetupProposal {
   const business = setupBusinessJson.safeParse({
     legalName: args.businessName,
     country: args.country,
@@ -155,13 +182,24 @@ export function readSetupInput(args: Record<string, unknown>): SetupProposal {
   if (typeof args.name !== 'string' || args.name.trim() === '') {
     throw new RangeError('name has to be the name your person sees for this agent')
   }
+  if (args.try !== undefined && typeof args.try !== 'boolean') {
+    throw new RangeError('try has to be true or false')
+  }
+  if (args.try === true) {
+    if (args.buyer !== undefined) {
+      throw new RangeError(
+        "Give buyer or set try, not both. try proposes Avow's trial in place of a buyer",
+      )
+    }
+    if (!trial) throw new RangeError('try is for the set_up_avow tool, which builds the trial')
+  }
   // Avow takes a setup only with a buyer's mandate for now, so one without is refused here first.
-  if (args.buyer === undefined) {
+  if (args.buyer === undefined && !(args.try === true && trial)) {
     throw new RangeError(
       `${describeReason('setup.buyer_required')}. A buyer's mandate is required for now, with a seller's beside it when the task sells.`,
     )
   }
-  const buyer = buyerOf(record(args.buyer, 'buyer'))
+  const buyer = args.try === true && trial ? trial : buyerOf(record(args.buyer, 'buyer'))
   const seller = args.seller === undefined ? null : sellerOf(record(args.seller, 'seller'))
   return {
     business: business.data,
