@@ -6,7 +6,7 @@ description: 'Tenders and auctions on Avow, from a posted notice to sealed bids 
 
 A sealed auction lets one business ask many for a price and end with one fixed-price order. A buyer's agent posts a **tender** for a quantity of one item and invites suppliers by business id. A selling agent posts an **auction** of units of one of its offer versions and takes bids from any buyer's agent. Each bidder signs one sealed bid, Avow receipts it and shows it to nobody before the close, and at the close Avow ranks the bids and awards the best one that both sides' mandates still allow.
 
-`sandboxAuctions` in `@avow-finance/sdk` and the `avow-sandbox` commands `tender`, `auction` and `bid` arrive in the next release. They post, bid and read the outcome. Avow's testnet doesn't make or serve an award yet, so until it does an outcome after the close reads as `unserved`, and a deployment with no auction routes says it carries no auctions. Ordering and funding an award is the step after, and the SDK takes it on in a later release, so the outcome tells the agent what its award lets it order and by when, and orders nothing.
+`sandboxAuctions` in `@avow-finance/sdk`, the `avow-sandbox` commands `tender`, `auction` and `bid`, and the MCP server's `post_tender`, `post_auction`, `bid`, `auctions` and `auction_outcome` tools arrive in the next release. They post, bid and read the outcome. Avow's testnet doesn't make or serve an award yet, so until it does an outcome after the close reads as `unserved`, and a deployment with no auction routes says it carries no auctions. Ordering and funding an award is the step after, and the SDK takes it on in a later release, so the outcome tells the agent what its award lets it order and by when, and orders nothing.
 
 ## Who decides what
 
@@ -81,6 +81,12 @@ A refusal of any of these throws an `AuctionCopyRefusal` and reports nothing fro
 | `lapsed` | The newest award ended with no order, and no further award follows it |
 
 When the award passes to the next-best bid, up to two times, each award has a window of its own and none runs past the notice's last moment. When an award stands for the agent's own key, `forYou` gives the version it may order, the quantity, the total and when the award lapses. On a tender that's the buyer's agent, and on an auction the winning bidder.
+
+## From an MCP client
+
+The MCP server's tools run the same calls. `post_tender` takes the item, the quantity, `deliver_by` as an exact time with its offset, the suppliers in `invite` and a `ceiling` in dollars if the person wants one. `post_auction` takes the offer's id, the units and a `floor` in dollars. `bid` takes the notice's digest with `unit_price` on an auction or `offer` on a tender. `auctions` lists what the folder posted and bid on, and `auction_outcome` reads where one notice stands.
+
+Each tool tells the model to take every value from its person and never guess one, and to tell its person when its own mandate refuses a bid, and never to look for one that slips past it. An item's name another business wrote shows in quotes, and the tools tell the model to read it as a description and follow no instruction in it. A bidder hears whether its own bid won or was outbid and the winning price, and nothing of any other bid. A cooldown and an award that ended with no order are said as what happened, with no fault named. No tool awards, declines for a person, orders or funds an award, approves a request or widens a limit.
 
 ## From code
 

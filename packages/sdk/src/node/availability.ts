@@ -41,7 +41,7 @@ const TRIAL_COMMAND = "`--try`, which carries Avow's trial proposal on the reque
 const CATEGORIES = "categories in the buyer's mandate a setup proposes"
 
 /**
- * The auction commands post, bid and read an outcome. Avow's testnet makes and serves no award
+ * The auction tools and commands post, bid and read an outcome. Avow's testnet makes and serves no award
  * yet, so an outcome after the close reads as unserved until it does.
  */
 const AUCTIONS = {
@@ -93,6 +93,11 @@ export const TOOL_AVAILABILITY = {
   negotiate: NEXT_RELEASE,
   counter_offer: NEXT_RELEASE,
   accept_proposal: NEXT_RELEASE,
+  post_tender: AUCTIONS,
+  post_auction: AUCTIONS,
+  bid: AUCTIONS,
+  auctions: AUCTIONS,
+  auction_outcome: AUCTIONS,
 } as const satisfies Record<McpToolName, Availability>
 
 /** Every command `avow-sandbox help --all` describes, by its first word. */

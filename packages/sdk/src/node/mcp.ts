@@ -56,6 +56,7 @@ import {
   SERVICE_PREFLIGHT_UNCHECKED,
   sandboxAgent,
 } from '../sandbox/agent.js'
+import { sandboxAuctions } from '../sandbox/auctions.js'
 import { sandboxCommitmentEvents } from '../sandbox/commitment-events.js'
 import {
   type AskedChange,
@@ -98,6 +99,7 @@ import {
   termsLines,
   waitingAskLines,
 } from './guided-setup.js'
+import { AUCTION_TOOL_DEFS, AUCTION_TOOLS, type AuctionTool, auctionTools } from './mcp-auctions.js'
 import { addToClient, isMcpClient, MCP_CLIENTS, mcpServersJson } from './mcp-clients.js'
 import { type Connection, mcpConnection } from './mcp-connection.js'
 import { SETUP_TOOL_DEFS, SETUP_TOOLS, type SetupTool, setupTools } from './mcp-setup.js'
@@ -1167,6 +1169,7 @@ export const MCP_TOOLS = [
     },
   },
   ...THREAD_MOVE_TOOLS,
+  ...AUCTION_TOOL_DEFS,
   ...SLICE_TOOL_DEFS,
   ...SETUP_TOOL_DEFS,
 ] as const satisfies readonly {
@@ -1180,6 +1183,7 @@ export const MCP_TOOLS = [
     | EventTool
     | ConfirmTool
     | SliceTool
+    | AuctionTool
   /** What a client shows for the tool. */
   title: string
   /**
@@ -1187,7 +1191,8 @@ export const MCP_TOOLS = [
    * commitment and move money into a reserve, so they're neither read-only nor idempotent.
    * Withdrawing a listing, declining an order and withdrawing one can't be undone, so those are
    * destructive, and nothing else is. Every tool reaches Avow or the chain, so each is open-world,
-   * but the two that only read and keep a supplier's offers in its folder.
+   * but the two that only read and keep a supplier's offers in its folder, and `auctions`, which
+   * lists the notices and bids the folder keeps.
    */
   annotations: {
     readOnlyHint: boolean
@@ -2811,6 +2816,16 @@ export function mcpAgent(
   const isSliceTool = (name: string): name is SliceTool =>
     (SLICE_TOOLS as readonly string[]).includes(name)
   const workers = sliceTools(dir, options.fetch ? { fetch: options.fetch } : {})
+  const isAuctionTool = (name: string): name is AuctionTool =>
+    (AUCTION_TOOLS as readonly string[]).includes(name)
+  const auctions = auctionTools({
+    auctions: () => sandboxAuctions({ store, ...(options.fetch ? { fetch: options.fetch } : {}) }),
+    testBusinesses: async () => {
+      const found = await sandboxTestSellers(options.fetch ? { fetch: options.fetch } : {})
+      return new Set(found.listed ? found.sellers.map((s) => s.businessId) : [])
+    },
+    now: clock,
+  })
 
   return {
     /**
@@ -2865,13 +2880,15 @@ export function mcpAgent(
           !isFundsTool(name) &&
           !isRequestTool(name) &&
           !isEventTool(name) &&
-          !isSliceTool(name)
+          !isSliceTool(name) &&
+          !isAuctionTool(name)
         ) {
           return { text: `There's no tool named ${name}.`, structured: {}, isError: true }
         }
         const waiting = await unready()
         if (waiting) return waiting
         if (isSliceTool(name)) return await workers.call(name, args)
+        if (isAuctionTool(name)) return await auctions.call(name, args)
         if (name === 'top_up') return await topUp()
         if (name === 'commitment_events') return await commitmentEvents(args)
         if (name === 'request_change') return await requestChange(args)
