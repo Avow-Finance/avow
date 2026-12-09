@@ -1,7 +1,7 @@
 import { z } from 'zod'
 import { BUSINESS_ID } from './fields.js'
 import { address, bytes32, u64, u256 } from './json-fields.js'
-import { isPricePeriodLimit } from './mandate.js'
+import { isPricePeriodLimit, validateMandate } from './mandate.js'
 import {
   SETUP_SUPPLIERS_MAX,
   type SetupCategory,
@@ -60,10 +60,12 @@ export const MANDATE_CHANGE_FIELDS = [
 ] as const
 export type MandateChangeField = (typeof MANDATE_CHANGE_FIELDS)[number]
 
-const samePeriod = (a: PricePeriodLimit | null, b: PricePeriodLimit | null) =>
+/** Whether two limits over a period are the same, where null is no limit. */
+export const samePeriodLimit = (a: PricePeriodLimit | null, b: PricePeriodLimit | null) =>
   a === null || b === null ? a === b : a.amount === b.amount && a.period === b.period
 
-const sameList = (a: readonly string[], b: readonly string[]) =>
+/** Whether two lists hold the same entries, in any order. */
+export const sameEntries = (a: readonly string[], b: readonly string[]) =>
   a.length === b.length && a.every((x) => b.includes(x))
 
 /**
@@ -83,7 +85,7 @@ export const mandateChangeTermsJson = z
       .optional(),
     categories: z
       .strictObject({ from: heldCategoriesJson, to: setupCategoriesJson })
-      .refine((c) => !sameList(c.from, c.to), 'other categories than the mandate holds')
+      .refine((c) => !sameEntries(c.from, c.to), 'other categories than the mandate holds')
       .optional(),
     capPerCommitment: step(u256)
       .refine((s) => s.to > 0n && s.to !== s.from, 'a new limit above zero')
@@ -92,7 +94,7 @@ export const mandateChangeTermsJson = z
       .refine((s) => s.to > 0n && s.to !== s.from, 'a new limit above zero')
       .optional(),
     pricePeriodLimit: step(periodJson.nullable())
-      .refine((s) => !samePeriod(s.from, s.to), 'another limit over a period')
+      .refine((s) => !samePeriodLimit(s.from, s.to), 'another limit over a period')
       .refine(
         (s) => s.to === null || isPricePeriodLimit(s.to),
         'a limit over a period that can stand',
@@ -132,9 +134,9 @@ export const mandateChangeBasisJson = z.strictObject({
 
 /**
  * Why a change can't apply to `current`, or null when it can: each value it replaces is the one the
- * mandate holds now, every supplier it removes is named and every one it adds isn't, and the
- * mandate it leaves names a supplier or a category, holds no more for one commitment than at once,
- * and ends after `now`.
+ * mandate holds now, every supplier it removes is named and every one it adds isn't, it leaves at
+ * least one supplier where the mandate names some, and the mandate it leaves names a supplier or a
+ * category, holds no more for one commitment than at once, ends after `now` and is well formed.
  */
 export function mandateChangeProblem(
   current: Mandate,
@@ -149,7 +151,7 @@ export function mandateChangeProblem(
       return 'It adds a supplier the mandate already names'
     }
   }
-  if (t.categories && !sameList(t.categories.from, current.categories)) {
+  if (t.categories && !sameEntries(t.categories.from, current.categories)) {
     return 'The categories it replaces are not the ones the mandate holds'
   }
   if (t.capPerCommitment && t.capPerCommitment.from !== current.capPerCommitment) {
@@ -160,7 +162,7 @@ export function mandateChangeProblem(
   }
   if (
     t.pricePeriodLimit &&
-    !samePeriod(t.pricePeriodLimit.from, current.pricePeriodLimit ?? null)
+    !samePeriodLimit(t.pricePeriodLimit.from, current.pricePeriodLimit ?? null)
   ) {
     return 'The limit over a period it replaces is not the one the mandate holds'
   }
@@ -168,6 +170,11 @@ export function mandateChangeProblem(
     return 'The end it replaces is not the one the mandate holds'
   }
   const after = applyMandateChange(current, t)
+  // A mandate that names no supplier commits with any supplier its categories allow, so removing
+  // the last one would widen it while the card reads as a removal.
+  if (current.suppliers.length > 0 && after.suppliers.length === 0) {
+    return 'It removes every supplier, which would let the mandate commit with any supplier'
+  }
   if (after.suppliers.length === 0 && after.categories.length === 0) {
     return 'The mandate it leaves names no supplier and no category'
   }
@@ -175,26 +182,38 @@ export function mandateChangeProblem(
     return 'The mandate it leaves allows more for one commitment than at once'
   }
   if (after.expiry <= now) return 'The mandate it leaves has ended'
+  if (validateMandate(after)) {
+    return "The mandate it leaves can't stand, such as a limit over a period below its price limit for one commitment"
+  }
   return null
 }
 
 /**
- * Why a change asks for more than the deployment's ceilings allow at `now`, or null when it
- * doesn't. A change is held to the same ceilings as a setup's buyer's mandate: each limit it asks
- * for, and an end it asks for, counted from `now` to the end of the UTC day the ceiling falls on.
- * A value the change leaves as it is isn't checked, since the change doesn't ask for it. Each
- * refusal is `mandate_change.over_ceiling` and names the ceiling it passed. The agent's SDK runs it
- * before it sends an ask.
+ * Why a change to `current` asks for more than the deployment's ceilings allow at `now`, or null
+ * when it doesn't. A change is held to the same ceilings as a setup's buyer's mandate, for each
+ * value that widens what `current` allows: a higher limit, or a later end counted from `now` to the
+ * end of the UTC day the ceiling falls on. A value that narrows the mandate is never refused, so an
+ * agent can always bring a limit the console signed above a ceiling down, and a value the change
+ * leaves as it is isn't checked. An end only ever moves earlier, so today it never reaches the
+ * ceiling, and it's read the same way so the rule stays one rule. Each refusal is
+ * `mandate_change.over_ceiling` and names the ceiling it passed. The agent's SDK runs it before it
+ * sends an ask.
  */
 export function mandateChangeCeilingProblem(
+  current: Mandate,
   t: MandateChangeTerms,
   c: { now: bigint; ceilings: SetupCeilings },
 ): SetupProblem | null {
+  const widens = (step: { to: bigint } | undefined, held: bigint) =>
+    step !== undefined && step.to > held ? step.to : undefined
+  const perOne = widens(t.capPerCommitment, current.capPerCommitment)
+  const atOnce = widens(t.capOpenReserves, current.capOpenReserves)
+  const ends = widens(t.expiry, current.expiry)
   return buyerCeilingProblem(
     {
-      ...(t.capPerCommitment ? { capPerCommitment: t.capPerCommitment.to } : {}),
-      ...(t.capOpenReserves ? { capOpenReserves: t.capOpenReserves.to } : {}),
-      ...(t.expiry ? { expiry: t.expiry.to } : {}),
+      ...(perOne === undefined ? {} : { capPerCommitment: perOne }),
+      ...(atOnce === undefined ? {} : { capOpenReserves: atOnce }),
+      ...(ends === undefined ? {} : { expiry: ends }),
     },
     c,
     { code: 'mandate_change.over_ceiling', noun: 'a change' },

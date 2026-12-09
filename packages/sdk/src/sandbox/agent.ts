@@ -1019,7 +1019,7 @@ function booker(m: {
           ? await sandboxTestSellers({ screenUrl: m.screenUrl, fetch: m.send })
           : null
       const named = namedChange(change, sellers)
-      // A change is held to the setup ceilings Avow publishes, so one over them stops here.
+      // A change that widens a limit past the setup ceilings Avow publishes stops here.
       const ceilings = await readSetupCeilings(deployment, send)
       // Read afresh, since Avow takes an ask only from the mandate the agent holds now.
       const now = await current(true)

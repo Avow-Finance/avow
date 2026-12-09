@@ -1,6 +1,6 @@
 import { readFileSync } from 'node:fs'
 import { sandboxAgent } from '../sandbox/agent.js'
-import { changeWords, type MandateChangeInput } from '../sandbox/requests.js'
+import { changeRowText, changeWords, type MandateChangeInput } from '../sandbox/requests.js'
 import { readChangeInput } from './change-input.js'
 import { fileStore } from './platform.js'
 
@@ -49,9 +49,7 @@ export async function askToChangeCommand(args: readonly string[]): Promise<void>
   console.log(
     [
       `Asked your business to change this agent's mandate, request ${asked.request.id}.`,
-      ...words.rows.map((r) =>
-        'value' in r ? `  ${r.label}  ${r.value}` : `  ${r.label}  ${r.before} to ${r.after}`,
-      ),
+      ...words.rows.map((r) => `  ${changeRowText(r)}`),
       '',
       'Send your person this link to decide it with their passkey. Nothing changes until they approve.',
       `  ${asked.link}`,

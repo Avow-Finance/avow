@@ -26,6 +26,8 @@ import {
   type SetupCeilings,
   type SetupProblem,
   saleContentProblem,
+  sameEntries,
+  samePeriodLimit,
   sellerMandateTermsProblem,
   termsRows,
   toWire,
@@ -197,8 +199,8 @@ export class MandateChangeRefused extends Error {
  * change replaces is read from that mandate, since Avow takes an ask only when it matches where the
  * agent stands, and a value asked for that's the one the mandate holds already is left out. It
  * refuses a change the spec won't read or that can't apply, and throws `MandateChangeRefused` for
- * one over the deployment's ceilings, which a change is held to as a setup is, before anything is
- * sent.
+ * one that widens a limit past the deployment's ceilings, which a change is held to as a setup is,
+ * before anything is sent. A change that narrows a limit is never held to a ceiling.
  */
 export function mandateChangeAsk(
   current: Mandate,
@@ -213,10 +215,13 @@ export function mandateChangeAsk(
     to === undefined || same(from, to) ? undefined : { from, to }
   const terms = {
     ...(add.length + remove.length > 0 ? { suppliers: { add, remove } } : {}),
-    ...wrap('categories', changed<readonly string[]>(current.categories, c.categories, sameList)),
+    ...wrap(
+      'categories',
+      changed<readonly string[]>(current.categories, c.categories, sameEntries),
+    ),
     ...wrap('capPerCommitment', changed(current.capPerCommitment, c.capPerCommitment, Object.is)),
     ...wrap('capOpenReserves', changed(current.capOpenReserves, c.capOpenReserves, Object.is)),
-    ...wrap('pricePeriodLimit', changed(period, c.pricePeriodLimit, samePeriod)),
+    ...wrap('pricePeriodLimit', changed(period, c.pricePeriodLimit, samePeriodLimit)),
     ...wrap('expiry', changed(current.expiry, c.expiry, Object.is)),
   }
   const reasons = Object.fromEntries(
@@ -230,16 +235,10 @@ export function mandateChangeAsk(
   }
   const problem = mandateChangeProblem(current, read.data, now)
   if (problem) throw new RangeError(`The change can't be asked for. ${problem}`)
-  const over = mandateChangeCeilingProblem(read.data, at)
+  const over = mandateChangeCeilingProblem(current, read.data, at)
   if (over) throw new MandateChangeRefused(over)
   return { kind: 'mandate_change', terms: read.data, reason: 'other_limits' }
 }
-
-const sameList = (a: readonly string[], b: readonly string[]) =>
-  a.length === b.length && a.every((x) => b.includes(x))
-
-const samePeriod = (a: PricePeriodLimit | null, b: PricePeriodLimit | null) =>
-  a === null || b === null ? a === b : a.amount === b.amount && a.period === b.period
 
 /** A field of the change under its name, or nothing when it isn't changed. */
 const wrap = <K extends string, V>(key: K, value: V | undefined) =>

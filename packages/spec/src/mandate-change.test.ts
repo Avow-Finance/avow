@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest'
 import {
   approvalDecisionTypedData,
   approvalDecisionVersion,
+  approvalTermsHash,
   changedMandate,
   parseApprovalAsk,
   parseApprovalRequest,
@@ -72,7 +73,7 @@ describe('a change to a buyer’s mandate', () => {
     }
   })
 
-  it('is held to the same ceilings as a setup, for what it asks for', () => {
+  it('is held to the same ceilings as a setup, for each value that widens the mandate', () => {
     const ceilings = {
       ...NO_SETUP_CEILINGS,
       capPerCommitment: 3_000_000_000n,
@@ -81,17 +82,18 @@ describe('a change to a buyer’s mandate', () => {
     }
     const c = { now: NOW, ceilings }
     const ask = (t: object) => mandateChangeTermsJson.parse(toWire(t))
+    const small = { ...current, capPerCommitment: 1n, capOpenReserves: 1n }
     const atCeilings = ask({
       capPerCommitment: { from: 1n, to: 3_000_000_000n },
       capOpenReserves: { from: 1n, to: 10_000_000_000n },
       reasons: { capPerCommitment: 'Bigger orders', capOpenReserves: 'More at once' },
     })
-    expect(mandateChangeCeilingProblem(atCeilings, c)).toBeNull()
+    expect(mandateChangeCeilingProblem(small, atCeilings, c)).toBeNull()
     const perOne = ask({
       capPerCommitment: { from: 1n, to: 3_000_000_001n },
       reasons: { capPerCommitment: 'Bigger orders' },
     })
-    expect(mandateChangeCeilingProblem(perOne, c)).toEqual({
+    expect(mandateChangeCeilingProblem(small, perOne, c)).toEqual({
       code: 'mandate_change.over_ceiling',
       detail: 'The most for one commitment is above the $3,000 a change may allow here',
     })
@@ -99,18 +101,36 @@ describe('a change to a buyer’s mandate', () => {
       capOpenReserves: { from: 1n, to: 10_000_000_001n },
       reasons: { capOpenReserves: 'More at once' },
     })
-    expect(mandateChangeCeilingProblem(atOnce, c)?.detail).toMatch(/held at once/)
-    const ends = (to: bigint) =>
-      ask({ expiry: { from: NOW + 400n * DAY, to }, reasons: { expiry: 'Ends sooner' } })
-    expect(mandateChangeCeilingProblem(ends(NOW + 90n * DAY), c)).toBeNull()
-    expect(mandateChangeCeilingProblem(ends(NOW + 92n * DAY), c)?.detail).toMatch(/90 days/)
+    expect(mandateChangeCeilingProblem(small, atOnce, c)?.detail).toMatch(/held at once/)
+    // A limit the console signed above a ceiling can always come down, even to a value still
+    // above it, and a raise from there is refused.
+    const signedAbove = {
+      ...current,
+      capPerCommitment: 20_000_000_000n,
+      capOpenReserves: 40_000_000_000n,
+      expiry: NOW + 400n * DAY,
+    }
+    const narrows = ask({
+      capPerCommitment: { from: 20_000_000_000n, to: 15_000_000_000n },
+      capOpenReserves: { from: 40_000_000_000n, to: 30_000_000_000n },
+      expiry: { from: NOW + 400n * DAY, to: NOW + 100n * DAY },
+      reasons: { capPerCommitment: 'Less', capOpenReserves: 'Less', expiry: 'Ends sooner' },
+    })
+    expect(mandateChangeCeilingProblem(signedAbove, narrows, c)).toBeNull()
+    const widensFromAbove = ask({
+      capPerCommitment: { from: 20_000_000_000n, to: 25_000_000_000n },
+      reasons: { capPerCommitment: 'More' },
+    })
+    expect(mandateChangeCeilingProblem(signedAbove, widensFromAbove, c)?.code).toBe(
+      'mandate_change.over_ceiling',
+    )
     // A value the change leaves alone isn't asked for, so a mandate signed in the console above a
     // ceiling can still change something else.
     const suppliersOnly = ask({
       suppliers: { add: ['sandbox-aa'], remove: [] },
       reasons: { suppliers: 'A new seller' },
     })
-    expect(mandateChangeCeilingProblem(suppliersOnly, c)).toBeNull()
+    expect(mandateChangeCeilingProblem(signedAbove, suppliersOnly, c)).toBeNull()
   })
 
   it('applies only to the mandate it names the values of', () => {
@@ -122,6 +142,21 @@ describe('a change to a buyer’s mandate', () => {
       toWire({ ...change, suppliers: { add: [], remove: ['sandbox-zz'] } }),
     )
     expect(mandateChangeProblem(current, removesUnknown, NOW)).toMatch(/does not name/)
+    // A mandate that names no supplier commits with any, so removing the last one is refused.
+    const removesAll = mandateChangeTermsJson.parse(
+      toWire({ suppliers: { add: [], remove: [held] }, reasons: { suppliers: 'Done with it' } }),
+    )
+    expect(mandateChangeProblem(current, removesAll, NOW)).toMatch(/every supplier/)
+    // A limit over a period below the price limit for one commitment leaves a mandate that
+    // can't stand.
+    const priced = { ...current, priceCapPerCommitment: 500_000_000n }
+    const tooTight = mandateChangeTermsJson.parse(
+      toWire({
+        pricePeriodLimit: { from: null, to: { amount: 100_000_000n, period: DAY } },
+        reasons: { pricePeriodLimit: 'A week of orders' },
+      }),
+    )
+    expect(mandateChangeProblem(priced, tooTight, NOW)).toMatch(/can't stand/)
   })
 
   it('is carried out by exactly its changes and nothing else', () => {
@@ -150,13 +185,15 @@ describe('a change to a buyer’s mandate', () => {
     expect(read.ok).toBe(true)
     if (!read.ok || read.value.kind !== 'mandate_change') return
     const next = changedMandate(current, read.value, DOMAIN)
-    expect(next.suppliers).toEqual(['sandbox-aa', 'sandbox-bb'])
-    expect(next.categories).toEqual(['compute', 'service'])
-    expect(next.capPerCommitment).toBe(current.capPerCommitment + 1n)
-    expect(next.capOpenReserves).toBe(current.capOpenReserves)
-    expect(next.expiry).toBe(current.expiry)
-    expect(next.replaces).toBe(basis.mandate)
-    expect(next.nonce).toBe(current.nonce + 1n)
+    // Every field but the ones asked for, the nonce and what it replaces stays as it was.
+    expect(next).toEqual({
+      ...current,
+      suppliers: ['sandbox-aa', 'sandbox-bb'],
+      categories: ['compute', 'service'],
+      capPerCommitment: current.capPerCommitment + 1n,
+      nonce: current.nonce + 1n,
+      replaces: basis.mandate,
+    })
     // A basis that misses a supplier it adds is refused.
     const short = parseApprovalRequest(
       toWire({ ...read.value, basis: { ...basis, added: basis.added.slice(1) } }),
@@ -168,6 +205,42 @@ describe('a change to a buyer’s mandate', () => {
     expect(approvalDecisionVersion('mandate_change')).toBe('3')
     expect(approvalDecisionVersion('raise_limit')).toBe(MESSAGE_VERSIONS.ApprovalDecision)
     expect(approvalDecisionVersion('booking')).toBe('2')
-    expect(typeof approvalDecisionTypedData).toBe('function')
+  })
+
+  it('binds the decision to the exact terms, its reasons among them', () => {
+    const terms = mandateChangeTermsJson.parse(toWire(change))
+    const request = parseApprovalRequest(
+      toWire({
+        id: 'cd'.repeat(16),
+        kind: 'mandate_change',
+        businessId: current.businessId,
+        agentKey: agent.address.toLowerCase(),
+        terms,
+        reason: 'other_limits',
+        basis: {
+          mandate: mandateHash(current, DOMAIN),
+          added: [
+            { supplier: newKey().address.toLowerCase(), supplierChanges: 0n },
+            { supplier: newKey().address.toLowerCase(), supplierChanges: 0n },
+          ],
+        },
+        requestedAt: NOW,
+        expiresAt: NOW + DAY,
+        status: { state: 'waiting' },
+      }),
+    )
+    expect(request.ok).toBe(true)
+    if (!request.ok || request.value.kind !== 'mandate_change') return
+    const decided = { businessId: current.businessId, decision: 'approve' as const }
+    const typed = approvalDecisionTypedData(request.value, decided, DOMAIN)
+    expect(typed.domain.version).toBe('3')
+    expect(typed.message.termsHash).toBe(approvalTermsHash(request.value))
+    const reworded = {
+      ...request.value,
+      terms: { ...terms, reasons: { ...terms.reasons, suppliers: 'Another reason' } },
+    }
+    expect(approvalDecisionTypedData(reworded, decided, DOMAIN).message.termsHash).not.toBe(
+      typed.message.termsHash,
+    )
   })
 })

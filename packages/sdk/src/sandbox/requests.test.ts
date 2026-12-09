@@ -388,6 +388,11 @@ describe('asking for several changes to a mandate at once', () => {
     capPerCommitment: 10_000_000n,
     capOpenReserves: 30_000_000n,
     expiry: 1_900_000_000n,
+    actions: ['reserve'],
+    approvalRule: { kind: 'never' },
+    paymentLimits: [
+      { token: '0x20c0000000000000000000000000000000000001', amount: 1n, period: 1n },
+    ],
   } as unknown as Mandate
   const at = { now: 1_800_000_000n, ceilings: NO_SETUP_CEILINGS }
   const reasons = {
@@ -443,7 +448,7 @@ describe('asking for several changes to a mandate at once', () => {
     ).toThrow('changes something')
   })
 
-  it('refuses before sending a change over the setup ceilings, naming the ceiling', () => {
+  it('refuses before sending a change that widens a limit past the setup ceilings, naming the ceiling', () => {
     const ceilings = {
       ...NO_SETUP_CEILINGS,
       capPerCommitment: 3_000_000_000n,
@@ -459,15 +464,24 @@ describe('asking for several changes to a mandate at once', () => {
     expect(
       asked({ capPerCommitment: 3_000_000_001n, reasons: { capPerCommitment: 'Bigger orders' } }),
     ).toThrow(MandateChangeRefused)
-    expect(
-      asked({ capOpenReserves: 10_000_000_001n, reasons: { capOpenReserves: 'More at once' } }),
+    expect(() =>
+      mandateChangeAsk(
+        held,
+        { capOpenReserves: 10_000_000_001n, reasons: { capOpenReserves: 'More at once' } },
+        { now: at.now, ceilings },
+      ),
     ).toThrow('above the $10,000 a change may allow here')
+    // Narrowing a limit the console signed above a ceiling is always allowed, as is moving a long
+    // end earlier while it's still past the ceiling.
     expect(
       asked({ capOpenReserves: 15_000_000_000n, reasons: { capOpenReserves: 'Less at once' } }),
+    ).not.toThrow()
+    expect(
+      asked({ expiry: at.now + 100n * 86_400n, reasons: { expiry: 'Ends sooner' } }),
+    ).not.toThrow()
+    expect(
+      asked({ capOpenReserves: 25_000_000_000n, reasons: { capOpenReserves: 'More at once' } }),
     ).toThrow(MandateChangeRefused)
-    expect(asked({ expiry: at.now + 100n * 86_400n, reasons: { expiry: 'Ends sooner' } })).toThrow(
-      'longer than the 90 days a change may allow here',
-    )
     const refusal = (() => {
       try {
         asked({ capPerCommitment: 3_000_000_001n, reasons: { capPerCommitment: 'x' } })()

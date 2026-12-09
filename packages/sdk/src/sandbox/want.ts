@@ -73,9 +73,9 @@ export interface WantRefusal {
  *
  * Seam for the change request: a `mandate_change` ask, `askToChange` on the agent, can carry
  * `name_supplier`, both `raise_limit`s, `allow_category` and `raise_price_period_limit` in one
- * request, held to the setup ceilings. It can't carry `extend_mandate`, since a change only moves
- * the end earlier, nor `raise_price_limit` or `raise_payment_limit`, which it holds no field for.
- * A want doesn't ask yet.
+ * request, held to the setup ceilings where it widens a limit. It can't carry `extend_mandate`,
+ * since a change only moves the end earlier, nor `raise_price_limit` or `raise_payment_limit`,
+ * which it holds no field for. A want doesn't ask yet.
  */
 export type WantChange =
   | LiftingChange

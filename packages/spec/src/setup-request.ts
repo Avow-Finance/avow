@@ -117,7 +117,8 @@ export const setupApprovedHash = (approved: SetupApproved): Hex =>
  * field means no ceiling, which only `NO_SETUP_CEILINGS` and tests use, since a deployment that
  * takes setups sets every one. `setupCeilingProblem` reads them for the mandates' terms, and
  * `setupKeyLimitProblem` for the key's limits, which a setup's terms don't carry. A change to a
- * buyer's mandate is held to the buyer's ceilings too, by `mandateChangeCeilingProblem`.
+ * buyer's mandate is held to the buyer's ceilings too, by `mandateChangeCeilingProblem`, for each
+ * value that widens the mandate in force.
  *
  * A limit over a period has no ceiling of its own. Leaving it out is always allowed, and one that's
  * there only narrows what the mandate allows, so a ceiling on it would refuse a tighter mandate and
