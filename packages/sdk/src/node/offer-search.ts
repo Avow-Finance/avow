@@ -129,7 +129,8 @@ export function readSearchArgs(args: readonly string[]): OfferSearchInput | { er
   return readSearchInput(input)
 }
 
-const iso = (seconds: bigint) => new Date(Number(seconds) * 1000).toISOString()
+/** A unix time as an ISO 8601 instant in UTC. */
+export const iso = (seconds: bigint) => new Date(Number(seconds) * 1000).toISOString()
 
 /** What a search says of a job it found, since the tools that order take services alone. */
 export const JOB_FOUND = "A job found here can't be booked yet."

@@ -182,19 +182,25 @@ export async function discoverForWant(
     deps.search(wantSearchInput(want)),
     deps.testSellers(),
   ])
-  const testIds = new Set(sellers.listed ? sellers.sellers.map((s) => s.businessId) : [])
+  // A test seller's name comes from the sandbox's list, which holds each to its test business label.
+  const testNames = new Map(
+    sellers.listed ? sellers.sellers.map((s) => [s.businessId, s.name] as const) : [],
+  )
   const byId = new Map<string, WantCandidate>()
   if (found.ok) {
     for (const m of [...found.result.eligible.offers, ...found.result.needingApproval.offers]) {
       if (isJobOfferVersion(m.version)) continue
+      // Avow searched by its own clock, so each listing is held to the want again by this one.
+      if (!offerFits(search, m.version, now)) continue
       const { id, version, supplier, quote, deliverBy } = m
+      const testName = testNames.get(version.supplier)
       byId.set(id, {
         id,
         version,
-        supplier,
+        supplier: testName === undefined ? supplier : { ...supplier, name: testName },
         quote,
         deliverBy,
-        testBusiness: testIds.has(version.supplier),
+        testBusiness: testName !== undefined,
       })
     }
   }

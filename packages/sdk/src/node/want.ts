@@ -7,6 +7,7 @@ import {
 } from '@avow-finance/spec'
 import type { ServiceBuyOutcome, ServiceBuyStep, WantOutcome } from '../sandbox/services.js'
 import { sandboxServices } from '../sandbox/services.js'
+import { fromDollars } from '../sandbox/terms.js'
 import {
   type PassedOver,
   type Want,
@@ -17,7 +18,7 @@ import {
   type WantRefusal,
   wantReceipt,
 } from '../sandbox/want.js'
-import { readSearchInput, STRANGERS_WORDS } from './offer-search.js'
+import { iso, readSearchInput, STRANGERS_WORDS } from './offer-search.js'
 import { fileStore } from './platform.js'
 import { orderLink, orderSentence, outcomeSentence, span } from './services.js'
 import { changeSaid } from './try-ask.js'
@@ -121,7 +122,6 @@ export function readWantArgs(args: readonly string[], now: bigint): Want | { err
   return read
 }
 
-const iso = (seconds: bigint) => new Date(Number(seconds) * 1000).toISOString()
 const units = (n: number) => `${n} unit${n === 1 ? '' : 's'}`
 
 /**
@@ -155,17 +155,15 @@ export function wantChangeSaid(c: WantChange): string {
     case 'allow_category':
       return 'add services to what your agent may commit to'
     case 'raise_price_limit':
-      return `raise the price limit for one commitment to ${formatUsd(dollarsToMicros(c.to))}, a limit the SDK's check and Avow's API hold your agent to`
+      return `raise the price limit for one commitment to ${formatUsd(fromDollars(c.to))}, a limit the SDK's check and Avow's API hold your agent to`
     case 'raise_price_period_limit':
-      return `raise the limit on prices committed over the mandate's period to ${formatUsd(dollarsToMicros(c.to))}, a limit the SDK's check and Avow's API hold your agent to`
+      return `raise the limit on prices committed over the mandate's period to ${formatUsd(fromDollars(c.to))}, a limit the SDK's check and Avow's API hold your agent to`
     case 'raise_payment_limit':
-      return `raise the mandate's payment limit to ${formatUsd(dollarsToMicros(c.to))}`
+      return `raise the mandate's payment limit to ${formatUsd(fromDollars(c.to))}`
     case 'extend_mandate':
       return `sign a mandate that lasts until at least ${iso(c.until)}`
   }
 }
-
-const dollarsToMicros = (dollars: number) => BigInt(Math.round(dollars * 1_000_000))
 
 /** How many better fits the mandate refused before the one booked, when any were. */
 function passedOverWords(passed: readonly PassedOver[]): string[] {
@@ -210,6 +208,7 @@ export function bookedLines(
     ...(link ? [`Anyone can check the commitment at ${link}`] : []),
     ...cancelAndDisputeWords(r),
     ...passedOverWords(choice.passedOver),
+    STRANGERS_WORDS,
   ]
 }
 

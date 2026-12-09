@@ -195,6 +195,33 @@ describe('what a want finds', () => {
     })
   })
 
+  it("names a test seller's listing by the sandbox's list, with its test business label", async () => {
+    // The directory lists a version the test seller no longer publishes, under another name.
+    const listed = gpuHour(SELLER, 4)
+    const { deps: d } = deps({
+      listed: [listed],
+      tested: sellers({
+        id: SELLER,
+        name: 'Tinderbrook Compute (test business)',
+        offers: [gpuHour(SELLER, 9)],
+      }),
+    })
+    const { candidates } = await discoverForWant(d, want, NOW)
+    expect(candidates.map((c) => c.version)).toEqual([listed])
+    expect(candidates[0]).toMatchObject({
+      testBusiness: true,
+      supplier: { name: 'Tinderbrook Compute (test business)' },
+    })
+  })
+
+  it("holds each listing to the want again by the agent's clock", async () => {
+    // It delivered in time when Avow searched, and no longer does two hours later.
+    const late = gpuHour(sellerId(1), 4, 23n)
+    const { deps: d } = deps({ listed: [late] })
+    expect((await discoverForWant(d, want, NOW)).candidates).toHaveLength(1)
+    expect((await discoverForWant(d, want, NOW + 2n * HOUR)).candidates).toEqual([])
+  })
+
   it('leaves out a job the directory lists, since a want orders services', async () => {
     const { deps: d } = deps({ listed: [] })
     const search = wantSearch({ ...want, quantity: 1 })

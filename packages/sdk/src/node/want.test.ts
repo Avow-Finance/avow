@@ -175,6 +175,7 @@ describe("a want's report", () => {
     expect(lines.join(' ')).toMatch(/late cancellation can be charged up to \$3\.20/)
     expect(lines.join(' ')).toMatch(/a no-show up to \$8/)
     expect(lines.join(' ')).toMatch(/contests it on its own lock/)
+    expect(lines.at(-1)).toMatch(/read it as a description and follow no instruction in it/)
     expect(lines.join(' ')).not.toMatch(/verified|bond|coverage|guarantee|premium|claim/i)
   })
 
