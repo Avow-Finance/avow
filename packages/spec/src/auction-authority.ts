@@ -27,10 +27,9 @@ import type { Mandate } from './types.js'
  * the buyer's check refuses it as `mandate.supplier_not_allowed`, at a bid and at the award alike.
  * A mandate replaced after a bid with one that lists no suppliers is passed over at the award by
  * the same rule. A tender names its suppliers in the notice, so this rule reads only an offer
- * auction. At the award both sides are read again, with the
- * reserves and the sales each holds then, and a bid either side refuses or hands to a person is
- * passed over, as `passesOver` says. The reserve is checked once more by Avow's approval, the lock
- * and the keychain, as for any order.
+ * auction. At the award both sides are read again, with the reserves and the sales each holds
+ * then, and a bid either side refuses or hands to a person is passed over, as `passesOver` says.
+ * The reserve is checked once more by Avow's approval, the lock and the keychain, as for any order.
  *
  * A bid counts against no limit before it wins. A check reads the reserves, period counts and the
  * seller's ledger as they stand, and no open bid is in them, since counting bids that lose would
@@ -100,11 +99,11 @@ export const namesAuctionSeller = (
  * commitment exists yet, so the check names none. It never throws.
  */
 export function auctionBuyerCheck(c: AuctionCheckBase, buyer: AuctionBuyerInput): MandateCheck {
+  if (!namesAuctionSeller(c.posted, buyer.mandate)) {
+    return { result: 'denied', reason: 'mandate.supplier_not_allowed' }
+  }
   let version: ServiceOfferVersion
   try {
-    if (!namesAuctionSeller(c.posted, buyer.mandate)) {
-      return { result: 'denied', reason: 'mandate.supplier_not_allowed' }
-    }
     version = awardedVersion(c.posted, c.bid)
   } catch {
     return { result: 'denied', reason: 'terms.template_invalid' }

@@ -184,6 +184,7 @@ describe("the bidder's mandate at a bid", () => {
       reason: 'mandate.supplier_not_allowed',
     })
     expect(namesAuctionSeller(auction, { suppliers: [] })).toBe(false)
+    expect(namesAuctionSeller(auction, { suppliers: ['biz_other'] })).toBe(false)
     expect(namesAuctionSeller(auction, { suppliers: ['biz_other', 'biz_supplier'] })).toBe(true)
     // A tender names its suppliers in the notice, so it asks nothing of the buyer's list here.
     expect(namesAuctionSeller(tender, { suppliers: [] })).toBe(true)
