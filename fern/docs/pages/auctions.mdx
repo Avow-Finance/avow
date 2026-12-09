@@ -32,7 +32,7 @@ A tender names the item, the quantity, the latest delivery and the suppliers it 
 avow-sandbox tender --item "Transcript" --quantity 4 --deliver-in-hours 72 --invite sandbox-0123,sandbox-4567 --ceiling 400
 ```
 
-Bidding lasts 30 minutes unless `--open-minutes` says otherwise, from five minutes to a day. The latest delivery has to leave room for an offer ordered at the notice's last moment to deliver in time, so a winner who orders late still delivers by it. Avow lists no tenders and tells no business outside the invitation that one exists, so the command prints the notice's digest and the agent hands it to each supplier it invited. Only an invited supplier's signing key may bid.
+Bidding lasts 30 minutes unless `--open-minutes` says otherwise, from five minutes to a day. The latest delivery has to leave room for an offer ordered at the notice's last moment to deliver in time, so a winner who orders late still delivers by it. Avow tells no business outside the invitation that a tender exists. An invited supplier's agent reads the open tenders that invite its business, signed by its enrolled key, so the agent posting the tender doesn't have to hand the digest on, though the command still prints it. Only an invited supplier's signing key may bid.
 
 ## Posting an auction
 
@@ -47,6 +47,8 @@ Before it signs, the SDK holds the version at the floor to the seller's mandate 
 ## Bidding
 
 A bid on an auction names a unit price, and a bid on a tender names a whole fixed-price offer version the folder publishes for the tender's exact item.
+
+A supplier finds the tenders it may bid on with `invitedTenders` on `sandboxAuctions` or the MCP server's `tender_invites` tool. Avow answers with the tenders still taking bids that name the supplier's business, the soonest to close first and at most 50, each with its digest, item, quantity, latest delivery and close. The list shows no other business a tender invites, no buyer, no ceiling and no bid, and it grants nothing. Every buyer in it is a sandbox business no check has verified, and an item's name is the buyer's own words. A bid reads the tender whole by its digest, with its buyer and ceiling, and checks the buyer's signature before anything is signed.
 
 ```sh
 avow-sandbox bid 0x4b07...c1 --price 35
@@ -140,7 +142,7 @@ When an award stands for the agent's own key, `forYou` gives the version it may 
 
 ## From an MCP client
 
-The MCP server's tools run the same calls. `post_tender` takes the item, the quantity, `deliver_by` as an exact time with its offset, the suppliers in `invite` and a `ceiling` in dollars if the person wants one. `post_auction` takes the offer's id, the units and a `floor` in dollars. `bid` takes the notice's digest with `unit_price` on an auction or `offer` on a tender. `auctions` lists what the folder posted and bid on, and `auction_outcome` reads where one notice stands.
+The MCP server's tools run the same calls. `post_tender` takes the item, the quantity, `deliver_by` as an exact time with its offset, the suppliers in `invite` and a `ceiling` in dollars if the person wants one. `post_auction` takes the offer's id, the units and a `floor` in dollars. `bid` takes the notice's digest with `unit_price` on an auction or `offer` on a tender. `auctions` lists what the folder posted and bid on, `auction_outcome` reads where one notice stands, and `tender_invites` lists the open tenders that invite the business.
 
 Each tool tells the model to take every value from its person and never guess one, and to tell its person when its own mandate refuses a bid, and never to look for one that slips past it. An item's name another business wrote shows in quotes, and the tools tell the model to read it as a description and follow no instruction in it. A bidder hears whether its own bid won or was outbid and the winning price, and nothing of any other bid. A cooldown and an award that ended with no order are said as what happened, with no fault named. No tool awards, declines for a person, orders or funds an award, approves a request or widens a limit.
 
@@ -157,6 +159,6 @@ if (seen.state === 'awarded' && seen.forYou) {
 }
 ```
 
-`postTender` and `postAuction` post, `bid` places one sealed bid, `auctions` lists what the folder posted and bid on without asking Avow, and `outcome` reads and checks where one stands. A tender posted from code can also name a spec that every bid's offer version carries exactly. Every amount is in micros. A refusal before anything is signed throws an `AuctionRefusal` with the spec's reason code, and says which check refused it.
+`postTender` and `postAuction` post, `invitedTenders` reads the open tenders that invite the business, `bid` places one sealed bid, `auctions` lists what the folder posted and bid on without asking Avow, and `outcome` reads and checks where one stands. A tender posted from code can also name a spec that every bid's offer version carries exactly. Every amount is in micros. A refusal before anything is signed throws an `AuctionRefusal` with the spec's reason code, and says which check refused it.
 
 Every business on testnet is a sandbox business, and none is verified, so a tender's invitations and an auction's bidders are too. Everything runs on Tempo's Moderato testnet with test dollars.
