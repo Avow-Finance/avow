@@ -8,6 +8,7 @@ import {
   setupCategoriesJson,
   setupReasonJson,
 } from './setup-proposal.js'
+import { buyerCeilingProblem, type SetupCeilings, type SetupProblem } from './setup-request.js'
 import type { Mandate, PricePeriodLimit } from './types.js'
 
 /**
@@ -175,6 +176,29 @@ export function mandateChangeProblem(
   }
   if (after.expiry <= now) return 'The mandate it leaves has ended'
   return null
+}
+
+/**
+ * Why a change asks for more than the deployment's ceilings allow at `now`, or null when it
+ * doesn't. A change is held to the same ceilings as a setup's buyer's mandate: each limit it asks
+ * for, and an end it asks for, counted from `now` to the end of the UTC day the ceiling falls on.
+ * A value the change leaves as it is isn't checked, since the change doesn't ask for it. Each
+ * refusal is `mandate_change.over_ceiling` and names the ceiling it passed. The agent's SDK runs it
+ * before it sends an ask.
+ */
+export function mandateChangeCeilingProblem(
+  t: MandateChangeTerms,
+  c: { now: bigint; ceilings: SetupCeilings },
+): SetupProblem | null {
+  return buyerCeilingProblem(
+    {
+      ...(t.capPerCommitment ? { capPerCommitment: t.capPerCommitment.to } : {}),
+      ...(t.capOpenReserves ? { capOpenReserves: t.capOpenReserves.to } : {}),
+      ...(t.expiry ? { expiry: t.expiry.to } : {}),
+    },
+    c,
+    { code: 'mandate_change.over_ceiling', noun: 'a change' },
+  )
 }
 
 /** The mandate's fields with exactly a change's values in place, and nothing else moved. */

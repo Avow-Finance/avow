@@ -94,6 +94,7 @@ import {
   supplierAsk,
 } from './requests.js'
 import { SANDBOX_SCREEN_URL, sessionRelay, verifyUrl } from './session.js'
+import { readSetupCeilings } from './setup-request.js'
 import {
   addCommitment,
   committedWithin,
@@ -1018,13 +1019,14 @@ function booker(m: {
           ? await sandboxTestSellers({ screenUrl: m.screenUrl, fetch: m.send })
           : null
       const named = namedChange(change, sellers)
+      // A change is held to the setup ceilings Avow publishes, so one over them stops here.
+      const ceilings = await readSetupCeilings(deployment, send)
       // Read afresh, since Avow takes an ask only from the mandate the agent holds now.
       const now = await current(true)
-      const ask = mandateChangeAsk(
-        now.mandate.message,
-        named,
-        BigInt(Math.floor(Date.now() / 1000)),
-      )
+      const ask = mandateChangeAsk(now.mandate.message, named, {
+        now: BigInt(Math.floor(Date.now() / 1000)),
+        ceilings,
+      })
       return askForChange(asking, ask)
     },
     dailyLeft: async () => {

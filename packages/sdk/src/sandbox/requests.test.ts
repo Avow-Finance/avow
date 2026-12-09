@@ -2,6 +2,7 @@ import {
   API_AUTH_SCHEME,
   BOOKING_APPROVAL_WORDS,
   type Mandate,
+  NO_SETUP_CEILINGS,
   SANDBOX_PATHS,
   termsHash,
   termsRows,
@@ -17,6 +18,7 @@ import {
   changeWords,
   hasSettled,
   isUsable,
+  MandateChangeRefused,
   mandateChangeAsk,
   namedChange,
   openModeAsk,
@@ -387,6 +389,7 @@ describe('asking for several changes to a mandate at once', () => {
     capOpenReserves: 30_000_000n,
     expiry: 1_900_000_000n,
   } as unknown as Mandate
+  const at = { now: 1_800_000_000n, ceilings: NO_SETUP_CEILINGS }
   const reasons = {
     suppliers: 'The task moves to the test sellers',
     categories: 'It orders test services as well',
@@ -403,7 +406,7 @@ describe('asking for several changes to a mandate at once', () => {
         capOpenReserves: 30_000_000n,
         reasons: { ...reasons, capOpenReserves: 'Unchanged, so left out' },
       },
-      1_800_000_000n,
+      at,
     )
     expect(ask.kind).toBe('mandate_change')
     expect(ask.reason).toBe('other_limits')
@@ -417,7 +420,7 @@ describe('asking for several changes to a mandate at once', () => {
   })
 
   it('refuses before sending a change that can not apply or misses a reason', () => {
-    const now = 1_800_000_000n
+    const now = at
     expect(() =>
       mandateChangeAsk(
         held,
@@ -438,6 +441,42 @@ describe('asking for several changes to a mandate at once', () => {
     expect(() =>
       mandateChangeAsk(held, { capOpenReserves: 30_000_000n, reasons: {} }, now),
     ).toThrow('changes something')
+  })
+
+  it('refuses before sending a change over the setup ceilings, naming the ceiling', () => {
+    const ceilings = {
+      ...NO_SETUP_CEILINGS,
+      capPerCommitment: 3_000_000_000n,
+      capOpenReserves: 10_000_000_000n,
+      lifetime: 90n * 86_400n,
+    }
+    const big = { ...held, capOpenReserves: 20_000_000_000n } as Mandate
+    const asked = (c: Parameters<typeof mandateChangeAsk>[1]) => () =>
+      mandateChangeAsk(big, c, { now: at.now, ceilings })
+    expect(
+      asked({ capPerCommitment: 3_000_000_000n, reasons: { capPerCommitment: 'Bigger orders' } }),
+    ).not.toThrow()
+    expect(
+      asked({ capPerCommitment: 3_000_000_001n, reasons: { capPerCommitment: 'Bigger orders' } }),
+    ).toThrow(MandateChangeRefused)
+    expect(
+      asked({ capOpenReserves: 10_000_000_001n, reasons: { capOpenReserves: 'More at once' } }),
+    ).toThrow('above the $10,000 a change may allow here')
+    expect(
+      asked({ capOpenReserves: 15_000_000_000n, reasons: { capOpenReserves: 'Less at once' } }),
+    ).toThrow(MandateChangeRefused)
+    expect(asked({ expiry: at.now + 100n * 86_400n, reasons: { expiry: 'Ends sooner' } })).toThrow(
+      'longer than the 90 days a change may allow here',
+    )
+    const refusal = (() => {
+      try {
+        asked({ capPerCommitment: 3_000_000_001n, reasons: { capPerCommitment: 'x' } })()
+        return null
+      } catch (e) {
+        return e
+      }
+    })()
+    expect(refusal).toMatchObject({ reason: 'mandate_change.over_ceiling' })
   })
 
   it('expands all test sellers from the sandbox list, and refuses where it lists none', () => {
@@ -465,7 +504,7 @@ describe('asking for several changes to a mandate at once', () => {
         capPerCommitment: 20_000_000n,
         reasons: { categories: 'Services too', capPerCommitment: 'Bigger orders' },
       },
-      1_800_000_000n,
+      at,
     )
     const words = changeWords({ kind: 'mandate_change', terms: ask.terms } as never)
     expect(words.title).toBe("Change the agent's mandate")

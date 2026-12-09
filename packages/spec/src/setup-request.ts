@@ -116,7 +116,8 @@ export const setupApprovedHash = (approved: SetupApproved): Hex =>
  * The most a setup may propose or approve, which the deployment sets and publishes. Null for a
  * field means no ceiling, which only `NO_SETUP_CEILINGS` and tests use, since a deployment that
  * takes setups sets every one. `setupCeilingProblem` reads them for the mandates' terms, and
- * `setupKeyLimitProblem` for the key's limits, which a setup's terms don't carry.
+ * `setupKeyLimitProblem` for the key's limits, which a setup's terms don't carry. A change to a
+ * buyer's mandate is held to the buyer's ceilings too, by `mandateChangeCeilingProblem`.
  *
  * A limit over a period has no ceiling of its own. Leaving it out is always allowed, and one that's
  * there only narrows what the mandate allows, so a ceiling on it would refuse a tighter mandate and
@@ -198,6 +199,36 @@ const runsPast = (expiry: bigint, now: bigint, lifetime: bigint | null): lifetim
   lifetime !== null && expiry > ((now + lifetime) / DAY + 1n) * DAY - 1n
 
 /**
+ * Why values for a buyer's mandate ask for more than the ceilings allow at `now`, or null when they
+ * don't. A value left out isn't checked. `asker` names who asks, a setup or a change to a mandate,
+ * with the reason it refuses as and the words each refusal names the ceiling with.
+ */
+export function buyerCeilingProblem(
+  b: { capPerCommitment?: bigint; capOpenReserves?: bigint; expiry?: bigint },
+  c: { now: bigint; ceilings: SetupCeilings },
+  asker: { code: ReasonCode; noun: string },
+): SetupProblem | null {
+  const ceiling = (detail: string): SetupProblem => ({ code: asker.code, detail })
+  const k = c.ceilings
+  if (b.capPerCommitment !== undefined && over(b.capPerCommitment, k.capPerCommitment)) {
+    return ceiling(
+      `The most for one commitment is above the ${formatUsd(k.capPerCommitment)} ${asker.noun} may allow here`,
+    )
+  }
+  if (b.capOpenReserves !== undefined && over(b.capOpenReserves, k.capOpenReserves)) {
+    return ceiling(
+      `The most held at once is above the ${formatUsd(k.capOpenReserves)} ${asker.noun} may allow here`,
+    )
+  }
+  if (b.expiry !== undefined && runsPast(b.expiry, c.now, k.lifetime)) {
+    return ceiling(
+      `The buyer's mandate runs longer than the ${days(k.lifetime)} ${asker.noun} may allow here`,
+    )
+  }
+  return null
+}
+
+/**
  * Why the mandates a setup proposes or approves ask for more than the ceilings allow at `now`, or
  * null when they don't. Each refusal names the ceiling it passed, so an agent can say what a setup
  * may ask for here. An agent's SDK runs it before it sends a proposal, and `setupTermsProblem`
@@ -209,23 +240,9 @@ export function setupCeilingProblem(
 ): SetupProblem | null {
   const ceiling = (detail: string): SetupProblem => ({ code: 'setup.over_ceiling', detail })
   const k = c.ceilings
-  const b = t.buyer
-  if (b) {
-    if (over(b.capPerCommitment, k.capPerCommitment)) {
-      return ceiling(
-        `The most for one commitment is above the ${formatUsd(k.capPerCommitment)} a setup may allow here`,
-      )
-    }
-    if (over(b.capOpenReserves, k.capOpenReserves)) {
-      return ceiling(
-        `The most held at once is above the ${formatUsd(k.capOpenReserves)} a setup may allow here`,
-      )
-    }
-    if (runsPast(b.expiry, c.now, k.lifetime)) {
-      return ceiling(
-        `The buyer's mandate runs longer than the ${days(k.lifetime)} a setup may allow here`,
-      )
-    }
+  if (t.buyer) {
+    const problem = buyerCeilingProblem(t.buyer, c, { code: 'setup.over_ceiling', noun: 'a setup' })
+    if (problem) return problem
   }
   const s = t.seller
   if (s) {

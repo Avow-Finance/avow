@@ -113,6 +113,8 @@ export {
   changeWords,
   hasSettled,
   isUsable,
+  type MandateChangeInput,
+  MandateChangeRefused,
   openModeAsk,
   raiseAsk,
   sellerMandateAsk,

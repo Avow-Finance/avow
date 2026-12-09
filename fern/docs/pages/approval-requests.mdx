@@ -67,9 +67,15 @@ An agent asks with `askToChange` on its `SandboxAgent`, the MCP server's `reques
 
 It's only a request. No tool or SDK call an agent can reach decides it, and nothing changes until the business account's root key signs an `ApprovalDecision` over these exact terms. A decision on one signs at version 3 of the decision's domain, so no reader that knows only the earlier kinds takes one, and decisions on every other kind sign as before. The one mandate that carries an approval out is `changedMandate`'s, the agent's current mandate with exactly the changes asked for and nothing else. The basis is the hash of that mandate and, for each supplier added, its account and how many times its place on the lock has changed, as for `name_supplier`.
 
-The agent's reasons are its own words. Each is held to the rule a setup's reasons keep, one plain line with nothing that reads as a double quote and no hidden mark, and a card shows each in quotes as the agent's, so none reads as a line the card wrote. A reason is never a limit, and nothing reads one from it.
+The agent's reasons are its own words, one for each change. Each is held to the rule a setup's reasons keep, one plain line of 1 to 160 characters with nothing that reads as a double quote and no hidden mark, and a card shows each in quotes under the label "The agent's reason", so none reads as a line the card wrote. A reason is never a limit, and nothing reads one from it.
 
-Avow's API takes `mandate_change` once its side lands, and until then refuses the kind. `raise_limit` and `name_supplier` stay as they are for an SDK that asks for one change.
+Avow's API takes `mandate_change` once its side lands, holding it to the same ceilings, and until then refuses the kind. `raise_limit` and `name_supplier` stay as they are for an SDK that asks for one change.
+
+### Ceilings on a change
+
+A change is held to the same ceilings as a setup's buyer's mandate, the ones Avow publishes at `GET /v1/sandbox/setup-ceilings`. On testnet that's $3,000 for one commitment, $10,000 held at once and an end no more than 90 days away, counted to the end of the UTC day the ceiling falls on. Each value the change asks for is held to its ceiling, a lower limit among them, and a value the change leaves alone isn't, so a mandate the administrator signed above a ceiling in the console can still have its suppliers changed. `mandateChangeCeilingProblem` in `@avow-finance/spec` is the check, and it refuses as `mandate_change.over_ceiling` with a detail that names the ceiling passed.
+
+`askToChange`, `request_change` and `ask-to-change` read the ceilings with `readSetupCeilings` and refuse a change over one with `MandateChangeRefused` before anything is sent, as a setup proposal is refused with `SetupProposalRefused`. A deployment that publishes no ceilings leaves the check to Avow. Above a ceiling, the administrator signs a new mandate in the console, which no ceiling holds.
 
 ## Asking for authority to sell
 

@@ -12,6 +12,7 @@ import {
   type MandateChangeField,
   type MandateChangeReasons,
   type MandateChangeTerms,
+  mandateChangeCeilingProblem,
   mandateChangeProblem,
   mandateChangeTermsJson,
   type PricePeriodLimit,
@@ -22,6 +23,8 @@ import {
   type SaleContent,
   type SellerMandateTerms,
   type SetupCategory,
+  type SetupCeilings,
+  type SetupProblem,
   saleContentProblem,
   sellerMandateTermsProblem,
   termsRows,
@@ -177,17 +180,32 @@ export function namedChange(
   }
 }
 
+/** A change the SDK refused before sending, since Avow would refuse it for the same reason. */
+export class MandateChangeRefused extends Error {
+  readonly reason: SetupProblem['code']
+  constructor(problem: SetupProblem) {
+    super(
+      `Avow would refuse this change, so it wasn't asked for. ${problem.detail}. Ask for a limit within it, from what your person or the task needs. Above it, your business's administrator signs a new mandate in the console.`,
+    )
+    this.name = 'MandateChangeRefused'
+    this.reason = problem.code
+  }
+}
+
 /**
  * The ask for one change to the agent's mandate, from the mandate it holds now. Each value the
  * change replaces is read from that mandate, since Avow takes an ask only when it matches where the
  * agent stands, and a value asked for that's the one the mandate holds already is left out. It
- * refuses a change the spec won't read or that can't apply, before anything is sent.
+ * refuses a change the spec won't read or that can't apply, and throws `MandateChangeRefused` for
+ * one over the deployment's ceilings, which a change is held to as a setup is, before anything is
+ * sent.
  */
 export function mandateChangeAsk(
   current: Mandate,
   c: NamedMandateChange,
-  now: bigint,
+  at: { now: bigint; ceilings: SetupCeilings },
 ): ApprovalAsk {
+  const { now } = at
   const period = current.pricePeriodLimit ?? null
   const add = c.suppliers ? c.suppliers.add.filter((s) => !current.suppliers.includes(s)) : []
   const remove = c.suppliers?.remove ?? []
@@ -212,6 +230,8 @@ export function mandateChangeAsk(
   }
   const problem = mandateChangeProblem(current, read.data, now)
   if (problem) throw new RangeError(`The change can't be asked for. ${problem}`)
+  const over = mandateChangeCeilingProblem(read.data, at)
+  if (over) throw new MandateChangeRefused(over)
   return { kind: 'mandate_change', terms: read.data, reason: 'other_limits' }
 }
 

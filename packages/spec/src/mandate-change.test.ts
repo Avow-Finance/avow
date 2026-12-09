@@ -7,7 +7,12 @@ import {
   parseApprovalRequest,
 } from './approval-request.js'
 import { mandateHash } from './eip712.js'
-import { mandateChangeProblem, mandateChangeTermsJson } from './mandate-change.js'
+import {
+  mandateChangeCeilingProblem,
+  mandateChangeProblem,
+  mandateChangeTermsJson,
+} from './mandate-change.js'
+import { NO_SETUP_CEILINGS } from './setup-request.js'
 import { DOMAIN, demoMandate, NOW, newKey } from './test-helpers.js'
 import { MESSAGE_VERSIONS } from './version.js'
 import { toWire } from './wire.js'
@@ -53,6 +58,10 @@ describe('a change to a buyer’s mandate', () => {
         expiry: { from: NOW, to: NOW + DAY },
         reasons: { ...change.reasons, expiry: 'Longer' },
       },
+      'a reason too long for one line': {
+        ...change,
+        reasons: { ...change.reasons, suppliers: 'x'.repeat(161) },
+      },
       'a reason that reads as a quote': {
         ...change,
         reasons: { ...change.reasons, suppliers: 'Say "yes"' },
@@ -61,6 +70,47 @@ describe('a change to a buyer’s mandate', () => {
     for (const [what, terms] of Object.entries(bad)) {
       expect(mandateChangeTermsJson.safeParse(toWire(terms)).success, what).toBe(false)
     }
+  })
+
+  it('is held to the same ceilings as a setup, for what it asks for', () => {
+    const ceilings = {
+      ...NO_SETUP_CEILINGS,
+      capPerCommitment: 3_000_000_000n,
+      capOpenReserves: 10_000_000_000n,
+      lifetime: 90n * DAY,
+    }
+    const c = { now: NOW, ceilings }
+    const ask = (t: object) => mandateChangeTermsJson.parse(toWire(t))
+    const atCeilings = ask({
+      capPerCommitment: { from: 1n, to: 3_000_000_000n },
+      capOpenReserves: { from: 1n, to: 10_000_000_000n },
+      reasons: { capPerCommitment: 'Bigger orders', capOpenReserves: 'More at once' },
+    })
+    expect(mandateChangeCeilingProblem(atCeilings, c)).toBeNull()
+    const perOne = ask({
+      capPerCommitment: { from: 1n, to: 3_000_000_001n },
+      reasons: { capPerCommitment: 'Bigger orders' },
+    })
+    expect(mandateChangeCeilingProblem(perOne, c)).toEqual({
+      code: 'mandate_change.over_ceiling',
+      detail: 'The most for one commitment is above the $3,000 a change may allow here',
+    })
+    const atOnce = ask({
+      capOpenReserves: { from: 1n, to: 10_000_000_001n },
+      reasons: { capOpenReserves: 'More at once' },
+    })
+    expect(mandateChangeCeilingProblem(atOnce, c)?.detail).toMatch(/held at once/)
+    const ends = (to: bigint) =>
+      ask({ expiry: { from: NOW + 400n * DAY, to }, reasons: { expiry: 'Ends sooner' } })
+    expect(mandateChangeCeilingProblem(ends(NOW + 90n * DAY), c)).toBeNull()
+    expect(mandateChangeCeilingProblem(ends(NOW + 92n * DAY), c)?.detail).toMatch(/90 days/)
+    // A value the change leaves alone isn't asked for, so a mandate signed in the console above a
+    // ceiling can still change something else.
+    const suppliersOnly = ask({
+      suppliers: { add: ['sandbox-aa'], remove: [] },
+      reasons: { suppliers: 'A new seller' },
+    })
+    expect(mandateChangeCeilingProblem(suppliersOnly, c)).toBeNull()
   })
 
   it('applies only to the mandate it names the values of', () => {
