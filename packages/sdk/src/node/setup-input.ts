@@ -56,7 +56,7 @@ const NO_SUPPLIERS =
   "buyer.suppliers has to list at least one business id. For a test service, use a test seller's businessId from test_sellers, or from npx avow-sandbox test-sellers in a terminal"
 
 /** Dollars as micros, refusing anything but a positive amount of at most six decimal places. */
-function micros(value: unknown, what: string): bigint {
+export function micros(value: unknown, what: string): bigint {
   if (typeof value !== 'number' || !Number.isFinite(value) || value <= 0) {
     throw new RangeError(`${what} has to be a number of dollars above zero`)
   }
@@ -68,7 +68,7 @@ function micros(value: unknown, what: string): bigint {
 }
 
 /** The last second of a day given as YYYY-MM-DD, in UTC. */
-function endOf(value: unknown): bigint {
+export function endOf(value: unknown): bigint {
   if (typeof value !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(value)) {
     throw new RangeError('ends has to be a day as YYYY-MM-DD')
   }

@@ -17,6 +17,8 @@ import {
   changeWords,
   hasSettled,
   isUsable,
+  mandateChangeAsk,
+  namedChange,
   openModeAsk,
   raiseAsk,
   readOwnRequest,
@@ -374,5 +376,104 @@ describe("a request's words", () => {
     expect(other.Ends).toBe('9999-12-31T23:59:59.000Z')
     expect(after({ approvalRule: { kind: 'always' } })['A person decides']).toBe('Every sale')
     expect(after({ approvalRule: { kind: 'never' } })['A person decides']).toBe('No sale')
+  })
+})
+
+describe('asking for several changes to a mandate at once', () => {
+  const held = {
+    suppliers: ['sandbox-gpu'],
+    categories: ['compute'],
+    capPerCommitment: 10_000_000n,
+    capOpenReserves: 30_000_000n,
+    expiry: 1_900_000_000n,
+  } as unknown as Mandate
+  const reasons = {
+    suppliers: 'The task moves to the test sellers',
+    categories: 'It orders test services as well',
+    capPerCommitment: 'One order costs about $20',
+  }
+
+  it('reads each value it replaces from the mandate held now, with a reason for each change', () => {
+    const ask = mandateChangeAsk(
+      held,
+      {
+        suppliers: { add: ['sandbox-aa', 'sandbox-gpu'], remove: [] },
+        categories: ['compute', 'service'],
+        capPerCommitment: 20_000_000n,
+        capOpenReserves: 30_000_000n,
+        reasons: { ...reasons, capOpenReserves: 'Unchanged, so left out' },
+      },
+      1_800_000_000n,
+    )
+    expect(ask.kind).toBe('mandate_change')
+    expect(ask.reason).toBe('other_limits')
+    // A supplier already named and a limit that already stands are left out, with their reasons.
+    expect(ask.terms).toEqual({
+      suppliers: { add: ['sandbox-aa'], remove: [] },
+      categories: { from: ['compute'], to: ['compute', 'service'] },
+      capPerCommitment: { from: 10_000_000n, to: 20_000_000n },
+      reasons,
+    })
+  })
+
+  it('refuses before sending a change that can not apply or misses a reason', () => {
+    const now = 1_800_000_000n
+    expect(() =>
+      mandateChangeAsk(
+        held,
+        { capPerCommitment: 40_000_000n, reasons: { capPerCommitment: 'x' } },
+        now,
+      ),
+    ).toThrow('more for one commitment than at once')
+    expect(() =>
+      mandateChangeAsk(
+        held,
+        { suppliers: { add: [], remove: ['sandbox-zz'] }, reasons: { suppliers: 'x' } },
+        now,
+      ),
+    ).toThrow('does not name')
+    expect(() =>
+      mandateChangeAsk(held, { capOpenReserves: 50_000_000n, reasons: {} }, now),
+    ).toThrow(RangeError)
+    expect(() =>
+      mandateChangeAsk(held, { capOpenReserves: 30_000_000n, reasons: {} }, now),
+    ).toThrow('changes something')
+  })
+
+  it('expands all test sellers from the sandbox list, and refuses where it lists none', () => {
+    const sellers = {
+      listed: true as const,
+      sellers: [{ businessId: 'sandbox-aa' }, { businessId: 'sandbox-bb' }] as never[],
+    }
+    const change = {
+      suppliers: { add: 'test_sellers' as const, remove: [] },
+      reasons: { suppliers: 'x' },
+    }
+    expect(namedChange(change, sellers).suppliers?.add).toEqual(['sandbox-aa', 'sandbox-bb'])
+    expect(() => namedChange(change, { listed: false })).toThrow('no test sellers')
+    expect(namedChange({ capOpenReserves: 1n, reasons: {} }, null)).toEqual({
+      capOpenReserves: 1n,
+      reasons: {},
+    })
+  })
+
+  it('shows each change beside the value it replaces, and the agent’s reason in quotes', () => {
+    const ask = mandateChangeAsk(
+      held,
+      {
+        categories: ['compute', 'service'],
+        capPerCommitment: 20_000_000n,
+        reasons: { categories: 'Services too', capPerCommitment: 'Bigger orders' },
+      },
+      1_800_000_000n,
+    )
+    const words = changeWords({ kind: 'mandate_change', terms: ask.terms } as never)
+    expect(words.title).toBe("Change the agent's mandate")
+    expect(words.rows).toEqual([
+      { label: 'Commits to', before: 'compute', after: 'compute, service' },
+      { label: "The agent's reason", value: '"Services too"' },
+      { label: 'Most per commitment', before: '$10', after: '$20' },
+      { label: "The agent's reason", value: '"Bigger orders"' },
+    ])
   })
 })
