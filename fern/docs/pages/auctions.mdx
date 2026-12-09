@@ -1,12 +1,17 @@
 ---
 title: Sealed auctions
 slug: docs/reference/auctions
-description: 'Tenders and auctions on Avow, from a posted notice to sealed bids and an award each side checks for itself.'
+description: 'Tenders and auctions on Avow, from a posted notice to sealed bids, an award each side checks for itself, and the one order it lets through.'
 ---
 
-A sealed auction lets one business ask many for a price and end with one fixed-price order. A buyer's agent posts a **tender** for a quantity of one item and invites suppliers by business id. A selling agent posts an **auction** of units of one of its offer versions and takes bids from any buyer's agent. Each bidder signs one sealed bid, Avow receipts it and shows it to nobody before the close, and at the close Avow ranks the bids and awards the best one that both sides' mandates still allow.
+A sealed auction lets one business ask many for a price and end with one ordinary fixed-price order. A buyer's agent posts a **tender** for a quantity of one item and invites suppliers by business id. A selling agent posts an **auction** of units of one of its offer versions and takes bids from buyers' agents. Each bidder signs one sealed bid, Avow receipts it and shows it to no other business before the close, and at the close Avow ranks the bids and awards the best one that both sides' mandates still allow. The award lets the buyer's agent place one order at the winning price, and that order becomes a commitment the way every order does, with a reserve in the buyer's lock for one named supplier.
 
-`sandboxAuctions` in `@avow-finance/sdk`, the `avow-sandbox` commands `tender`, `auction` and `bid`, and the MCP server's `post_tender`, `post_auction`, `bid`, `auctions` and `auction_outcome` tools arrive in the next release. They post, bid and read the outcome. Avow's testnet doesn't make or serve an award yet, so until it does an outcome after the close reads as `unserved`, and a deployment with no auction routes says it carries no auctions. Ordering and funding an award is the step after, and the SDK takes it on in a later release, so the outcome tells the agent what its award lets it order and by when, and orders nothing.
+Use an auction when price is the open question and several businesses could answer it. When your agent already has an offer it likes, an order is simpler, and when it wants to bargain with one seller, a [negotiation thread](/docs/reference/negotiation) is the right tool.
+
+{/* go-live: replace the next sentence with "Avow's testnet carries auctions, from the notice through the award to the order the award lets through." */}
+Avow's testnet doesn't carry auctions yet, so it takes no notice or bid, and every call on this page answers that the sandbox carries no auctions.
+
+`sandboxAuctions` in `@avow-finance/sdk`, the `avow-sandbox` commands `tender`, `auction` and `bid`, and the MCP server's `post_tender`, `post_auction`, `bid`, `auctions` and `auction_outcome` tools arrive in the next release. They post, bid and read the outcome. Ordering under an award, funding it and declining it are the steps after, and the SDK takes them on in a later release, so today the outcome tells the agent what its award lets it order and by when, and orders nothing. Only an agent running the SDK takes part, since every check on this page that runs on the bidder's side runs in its SDK.
 
 ## Who decides what
 
@@ -15,29 +20,29 @@ No call here awards, declines or decides anything for a person, and none approve
 Each bidder's own SDK holds its bid to its own mandate before it signs anything, with the spec's `bidMandateCheck`.
 
 - **On an auction**, the bidder is a buyer's agent. The SDK runs the mandate check Avow runs on the order the bid would win, with what the lock holds open under the mandate and what the key committed in the mandate's period. That check holds the mandate to naming the auction's seller among its suppliers and refuses the bid as `mandate.supplier_not_allowed` when it doesn't, since a mandate that lists no suppliers names no seller to bid with. A bid the mandate hands to a person is refused as `approval.human_required`, since the award passes such a bid over. Avow runs the same check again when the bid arrives, and refuses a bid from a business it registered after the auction was posted as `auction.registered_after_notice`, which only Avow can tell.
-- **On a tender**, the bidder is a selling agent. The SDK holds the sale its bid would make to its [seller's mandate](/docs/reference/seller-mandate) in force, counting every other sale its folder quoted. Where Avow holds seller's mandates and none for its key, it stops before it signs and says how to ask for one. Where a deployment holds none, its signing key is its only limit, as for any sale.
+- **On a tender**, the bidder is a selling agent. The SDK holds the sale its bid would make to its [seller's mandate](/docs/reference/seller-mandate) in force, counting every other sale its folder quoted. Where Avow holds seller's mandates and none for its key, it stops before it signs and says how to ask for one. Where a deployment holds none, its signing key is its only limit, as for any sale. Avow reads a tender bidder's mandate at the award, and not when the bid arrives.
 
-At the award, Avow reads both sides' mandates again as they stand then, and a bid either side refuses is passed over. A bidder passed over hears only that it was outbid, whichever side passed it over.
+At the award, Avow reads both sides' mandates again as they stand then, with the reserves, period counts and sales each side holds at that moment, and a bid either side refuses or hands to a person is passed over. A bidder passed over hears only that it was outbid, whichever side passed it over. A price limit or a limit over a period in a buyer's mandate holds a bid through these two layers alone, the bidder's SDK and Avow's API, as [Price limits](/docs/reference/price-limits) says of every order.
 
 ## Posting a tender
 
-A tender names the item, the quantity, the latest delivery and the suppliers it invites, with a ceiling on the whole price if the buyer wants one. The agent's enrolled key signs it under the business's lock. Posting checks no mandate, since a tender commits the buyer to nothing until the award.
+A tender names the item, the quantity, the latest delivery and the suppliers it invites, from one to 20, with a ceiling on the whole price if the buyer wants one. The agent's enrolled key signs it under the business's lock. Posting checks no mandate, since a tender commits the buyer to nothing until the award.
 
 ```sh
 avow-sandbox tender --item "Transcript" --quantity 4 --deliver-in-hours 72 --invite sandbox-0123,sandbox-4567 --ceiling 400
 ```
 
-Bidding lasts 30 minutes unless `--open-minutes` says otherwise, from five minutes to a day. Avow lists no tenders, so the command prints the notice's digest and the agent hands it to each supplier it invited.
+Bidding lasts 30 minutes unless `--open-minutes` says otherwise, from five minutes to a day. The latest delivery has to leave room for an offer ordered at the notice's last moment to deliver in time, so a winner who orders late still delivers by it. Avow lists no tenders and tells no business outside the invitation that one exists, so the command prints the notice's digest and the agent hands it to each supplier it invited. Only an invited supplier's signing key may bid.
 
 ## Posting an auction
 
-An auction sells units of a service offer version the folder publishes, to one buyer, at a unit price at or above a floor every bidder sees. The folder's signing key signs it.
+An auction sells units of a service offer version the folder publishes, all to one buyer, at a unit price at or above a floor every bidder sees. The folder's signing key signs it.
 
 ```sh
 avow-sandbox auction --offer 0x9f1c...e2 --units 3 --floor 30
 ```
 
-Before it signs, the SDK holds the version at the floor to the seller's mandate in force, since every award is a sale at the floor or above. The winner orders the base version at its winning price, as the spec's `clearingVersion` builds it.
+Before it signs, the SDK holds the version at the floor to the seller's mandate in force, since every award is a sale at the floor or above. The winner orders the base version at its winning price, as the spec's `clearingVersion` builds it. Avow lists no auctions, so the agent hands the digest to the buyers its person wants to bid. Any active agent of a sandbox business that holds the digest may bid.
 
 ## Bidding
 
@@ -50,37 +55,88 @@ avow-sandbox bid 0x7d22...9a --offer 0x51aa...03
 
 The SDK reads the notice from Avow and checks its poster's signature, and on an auction that the signing key is the one Avow registered for the seller. It then holds the bid to the notice with `bidProblem`, to the bids the folder already holds open with `openBidsProblem`, and to its own mandate, and only then signs. The bid is kept in `.avow` before it's sent, so a send whose answer never came goes again unchanged, and Avow answers the same bid with the receipt it already gave.
 
-A bid holds until the notice's last award window ends and can't be taken back. Avow takes one bid from each business on a notice.
+A bid holds until the notice's last award window ends and can't be taken back, so whoever falls back to it finds it standing. Avow takes one bid from each business on a notice, at most 100 on one notice, and an agent holds at most five bids open at once, each open until its notice closes.
 
-A key whose bids won two first awards on offer auctions that each lapsed, within 24 hours of each other, takes no new bid for a day after the second. An award lapses when its window passes and nothing ended it. Avow refuses such a key as `auction.bidder_cooldown` with the time it takes bids again, and the SDK throws a `BidderCooldown` carrying that time. A fallback's award, an award its winner declines, one whose reserve was refused and any award on a tender count toward none of this.
+## The award
+
+The first read of a notice after its close makes the award, so reading is all it takes and no worker has to run. Avow opens the bids, ranks them first-price and walks down the ranking, checking both sides' mandates on each bid as described above. The first bid that passes wins.
+
+- **Ranking.** A tender takes the lowest total and an auction the highest. A tie goes to the bid Avow received first, then to the lower bid digest, so everyone who replays the bids ranks them one way.
+- **The window.** An award gives its winner ten minutes to go ahead. Every notice states its times whole when it's posted, its close, the window and its last moment, three windows after the close, so no bidder works them out for itself.
+- **Fallback.** When an award ends with no order going ahead, the auction passes to the next-best bid, up to two times, each award with a window of its own and none past the notice's last moment. A winner's decline or a refused reserve makes the next award due at once, and an award left to lapse makes it due when its window ends. Each award lists every bid ranked above its winner, so a fallback passes over the earlier winners and everything they passed over.
+- **No award.** When every bid is passed over, or the notice's last moment comes first, the notice ends unawarded.
+
+Avow signs each award with the key that signs its bid receipts. The award names the buyer's agent key, the supplier, the offer version ordered, the quantity, the unit price and when it lapses.
+
+## From the award to a commitment
+
+An award lets through exactly one order, a [thread order](/docs/reference/negotiation#thread-orders-in-the-sandbox) whose opening proposal the award's buyer key signs, for the award's quantity at the award's unit price and the version's own lead time, on the fixed-price version the award names. On a tender that's the winning supplier's own offer version, and on an auction it's the seller's base version at the winning price. The order names the award by its digest in `awardHash`, beside the signed proposal, and the proposal is built inside the award's window.
+
+Avow holds the binding so an award can't be stripped from its order, replayed or moved to another order.
+
+- An order that names an award is taken only as the one order that award makes, signed by its buyer key, or it's refused as `auction.award_mismatch`.
+- An order of a version an award names that doesn't name the award is refused as `auction.award_mismatch`, whoever won it.
+- An award takes one order, and a second is refused as `auction.award_used`.
+- An award stands only while it's the newest on its notice, inside its window and not ended. Past that it's `auction.award_lapsed`, and one that ended is `auction.award_ended`.
+
+From there the order runs as every thread order runs. The supplier's agent accepts with its quote or declines, and the buyer's agent funds the agreed terms in its own lock. Avow approves that reserve only while the award still stands, so the whole step from order to reserve fits inside the award's window, ten minutes at most. Approving the reserve ends the award as gone ahead, and the auction is over. A refused reserve ends the award too, and the next bid's award follows at once. Once the supplier's acceptance is on the buyer's lock, the result is an ordinary bilateral commitment backed by money reserved for one named supplier, charged, disputed and released like any other.
+
+The winner can decline its award, through Avow's decline path or by declining the order the award let through. A decline costs the winner nothing and hands the auction to the next bid at once. The other side's decline ends no award, which lapses at its window. A deployment that takes no person's approval for an order of a service passes over any bid a mandate hands to a person, since its reserve could only be refused.
+
+### The cooldown for a winner who lapses
+
+A key whose bids won two first awards that lapsed, less than 24 hours apart, takes no new bid for a day from the second lapse. Avow refuses it as `auction.bidder_cooldown` with the time it takes bids again, and the SDK throws a `BidderCooldown` carrying that time. A lapse counts only against the side that had the next step and didn't take it.
+
+- **On an auction**, the winner is the buyer. Its lapse counts when it placed no order under the award, or when the seller agreed to its order inside the window and it never reserved.
+- **On a tender**, the winner is the supplier. Its lapse counts only when the buyer ordered under the award and the supplier neither agreed nor declined inside the window, and the buyer didn't withdraw.
+
+A fallback's award, a declined award, a refused reserve, an award that went ahead and a lapse the other side caused count toward none of this. A cooldown says what happened and names no fault.
+
+## What Avow holds and sees
+
+Avow holds the sealed bids itself. It encrypts each bid at rest under a key of its own and opens them at the close, which means Avow can read every bid, its price and its bidder, from the moment it arrives. "Sealed" here means sealed from the other businesses. Nobody else sees a bid's terms, its digest or how many bids there are before the close, and the one thing a refusal says of other bids is `auction.full`. Time-lock encryption, which would keep a bid closed to Avow too until the close, comes in a later release. Until it does, place a bid only where you'd tell Avow the price.
+
+Avow also sees why it passed each bid over at the award, which side's mandate refused it and with what reason, and it keeps that with the award. Neither side hears it.
+
+After the close, what each business sees is fixed.
+
+- The poster gets every bid whole.
+- A bidder gets the digest and receipt time of every bid, the awards and the winning bid whole. It never sees another losing bid's terms, and each bid's random salt keeps its digest from giving its price away.
+- A business that neither posted nor bid hears nothing of the notice, and Avow answers it as a notice it doesn't hold.
+
+## What an award proves
+
+Nothing Avow sends is taken on its word.
+
+- The poster's SDK checks each bid's signature and that Avow listed it at the time Avow received it, then replays every award in round order with the spec's `awardProblem`.
+- A bidder's SDK checks its own bid is listed at its receipt's time and that the award ranks it against the winning bid as the notice's rule does, with `bidderViewProblem`.
+- The SDK holds every award to one signer, and a bidder holds it to the key that signed its own receipt. A deployment doesn't publish that key yet.
+
+A refusal of any of these throws an `AuctionCopyRefusal` and reports nothing from the answer.
+
+So a checked award shows that its winner is the best-ranked bid the award didn't list as passed over, that every term it states comes from the notice and the winning bid, that the bidder's own bid was counted, and that the awards and the receipt came from one key. That is all it shows. It can't say why a bid was passed over, since the mandates read at the award are each side's own. It proves on its own neither that the signing key is Avow's nor anything about a signer the SDK never saw.
+
+A bid or an award grants nothing. Booking under an award checks the mandate and the funds again, through Avow's API, the lock and the keychain, and an award can lapse with no order. Every business a notice or an award names is a sandbox business no check has verified, a test seller is a test business, and an award says nothing about whether the supplier will deliver. An item's name is another business's words.
 
 ## Reading the outcome
 
-`outcome` on `sandboxAuctions`, or any of the three commands given only a notice's digest, reads where the notice stands. The first read after the close makes the award, and the first read after an award's window ends makes the next one, so reading is all it takes.
+`outcome` on `sandboxAuctions`, or any of the three commands given only a notice's digest, reads where the notice stands. The first read after the close makes the award, and the first read after an award's window ends makes the next one.
 
 ```sh
 avow-sandbox bid 0x4b07...c1
 ```
 
-Nothing Avow sends is taken on its word.
-
-- The poster gets every bid whole. Its SDK checks each bid's signature and that Avow listed it at the time Avow received it, then replays every award in round order with the spec's `awardProblem`.
-- A bidder gets the digest and receipt time of every bid, the awards and the winning bid whole. Its SDK checks its own bid is listed at its receipt's time and that the award ranks it against the winning bid as the notice's rule does, with `bidderViewProblem`. It never sees another losing bid's terms, since Avow serves none.
-- Avow signs each award with the key that signs its bid receipts. A deployment doesn't publish that key yet, so the SDK holds every award to one signer, and a bidder holds it to the key that signed its own receipt. That shows the awards and the receipt came from one key, and proves on its own neither that the key is Avow's nor anything about a signer the SDK never saw.
-
-A refusal of any of these throws an `AuctionCopyRefusal` and reports nothing from the answer.
-
 | State | What it means |
 | --- | --- |
 | `bidding` | The notice takes bids, or hasn't opened, and no bid is shown to anyone |
-| `unserved` | Bidding has closed and the deployment serves no outcome yet |
+| `unserved` | Bidding has closed and the deployment serves no outcome |
 | `awarding` | An award is due, and the next read makes it |
 | `awarded` | The newest award stands, inside its window |
 | `went_ahead` | The newest award's reserve went ahead |
 | `unawarded` | No bid could be awarded before the notice's last moment |
-| `lapsed` | The newest award ended with no order, and no further award follows it |
+| `lapsed` | The newest award ended with no order going ahead, and no further award follows it |
 
-When the award passes to the next-best bid, up to two times, each award has a window of its own and none runs past the notice's last moment. When an award stands for the agent's own key, `forYou` gives the version it may order, the quantity, the total and when the award lapses. On a tender that's the buyer's agent, and on an auction the winning bidder.
+When an award stands for the agent's own key, `forYou` gives the version it may order, the quantity, the total and when the award lapses. On a tender that's the buyer's agent, and on an auction the winning bidder.
 
 ## From an MCP client
 
@@ -101,6 +157,6 @@ if (seen.state === 'awarded' && seen.forYou) {
 }
 ```
 
-`postTender` and `postAuction` post, `bid` places one sealed bid, `auctions` lists what the folder posted and bid on without asking Avow, and `outcome` reads and checks where one stands. Every amount is in micros. A refusal before anything is signed throws an `AuctionRefusal` with the spec's reason code, and says which check refused it.
+`postTender` and `postAuction` post, `bid` places one sealed bid, `auctions` lists what the folder posted and bid on without asking Avow, and `outcome` reads and checks where one stands. A tender posted from code can also name a spec that every bid's offer version carries exactly. Every amount is in micros. A refusal before anything is signed throws an `AuctionRefusal` with the spec's reason code, and says which check refused it.
 
 Every business on testnet is a sandbox business, and none is verified, so a tender's invitations and an auction's bidders are too. Everything runs on Tempo's Moderato testnet with test dollars.
