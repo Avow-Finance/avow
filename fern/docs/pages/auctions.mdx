@@ -14,7 +14,7 @@ No call here awards, declines or decides anything for a person, and none approve
 
 Each bidder's own SDK holds its bid to its own mandate before it signs anything, with the spec's `bidMandateCheck`.
 
-- **On an auction**, the bidder is a buyer's agent. The SDK runs the mandate check Avow runs on the order the bid would win, with what the lock holds open under the mandate and what the key committed in the mandate's period. A bid the mandate hands to a person is refused as `approval.human_required`, since the award passes such a bid over. Avow runs the same check again when the bid arrives.
+- **On an auction**, the bidder is a buyer's agent. Its mandate has to name the auction's seller among its suppliers, or the bid is refused as `mandate.supplier_not_allowed`, since a mandate that lists no suppliers names no seller to bid with. The SDK then runs the mandate check Avow runs on the order the bid would win, with what the lock holds open under the mandate and what the key committed in the mandate's period. A bid the mandate hands to a person is refused as `approval.human_required`, since the award passes such a bid over. Avow runs both checks again when the bid arrives, and refuses a bid from a business it registered after the auction was posted as `auction.registered_after_notice`, which only Avow can tell.
 - **On a tender**, the bidder is a selling agent. The SDK holds the sale its bid would make to its [seller's mandate](/docs/reference/seller-mandate) in force, counting every other sale its folder quoted. Where Avow holds seller's mandates and none for its key, it stops before it signs and says how to ask for one. Where a deployment holds none, its signing key is its only limit, as for any sale.
 
 At the award, Avow reads both sides' mandates again as they stand then, and a bid either side refuses is passed over. A bidder passed over hears only that it was outbid, whichever side passed it over.
@@ -52,7 +52,7 @@ The SDK reads the notice from Avow and checks its poster's signature, and on an 
 
 A bid holds until the notice's last award window ends and can't be taken back. Avow takes one bid from each business on a notice.
 
-A key whose bids won two first awards on offer auctions that each ended with no order, within 24 hours of each other, takes no new bid for a day after the second. Avow refuses it as `auction.bidder_cooldown` with the time it takes bids again, and the SDK throws a `BidderCooldown` carrying that time. A fallback's award that ends with no order, and an award its winner declines, count toward none of this.
+A key whose bids won two first awards on offer auctions that each lapsed, within 24 hours of each other, takes no new bid for a day after the second. An award lapses when its window passes and nothing ended it. Avow refuses such a key as `auction.bidder_cooldown` with the time it takes bids again, and the SDK throws a `BidderCooldown` carrying that time. A fallback's award, an award its winner declines, one whose reserve was refused and any award on a tender count toward none of this.
 
 ## Reading the outcome
 
@@ -65,8 +65,8 @@ avow-sandbox bid 0x4b07...c1
 Nothing Avow sends is taken on its word.
 
 - The poster gets every bid whole. Its SDK checks each bid's signature and that Avow listed it at the time Avow received it, then replays every award in round order with the spec's `awardProblem`.
-- A bidder gets the digest and receipt time of every bid, the awards and the winning bid whole. Its SDK checks its own bid is listed at its receipt's time and that the award ranks it fairly with `bidderViewProblem`. It never sees another losing bid's terms, since Avow serves none.
-- Avow signs each award with the key that signs its bid receipts. A deployment doesn't publish that key yet, so the SDK holds every award to one signer, and a bidder holds it to the key that signed its own receipt.
+- A bidder gets the digest and receipt time of every bid, the awards and the winning bid whole. Its SDK checks its own bid is listed at its receipt's time and that the award ranks it against the winning bid as the notice's rule does, with `bidderViewProblem`. It never sees another losing bid's terms, since Avow serves none.
+- Avow signs each award with the key that signs its bid receipts. A deployment doesn't publish that key yet, so the SDK holds every award to one signer, and a bidder holds it to the key that signed its own receipt. That shows the awards and the receipt came from one key, and proves on its own neither that the key is Avow's nor anything about a signer the SDK never saw.
 
 A refusal of any of these throws an `AuctionCopyRefusal` and reports nothing from the answer.
 

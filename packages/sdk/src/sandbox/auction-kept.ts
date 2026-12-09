@@ -1,5 +1,6 @@
 import {
   type BidSubmission,
+  bidDigest,
   noticeDomain,
   parseBidSubmission,
   parseSigned,
@@ -48,7 +49,11 @@ function readKept(v: unknown, chainId: number): KeptAuction {
   const domain = noticeDomain(notice.value)
   const expected = { chainId: domain.chainId, lock: domain.verifyingContract }
   const submission = parseBidSubmission(v.bid.submission, expected)
-  if (!submission.ok || typeof v.bid.bidHash !== 'string') throw unreadable()
+  if (!submission.ok) throw unreadable()
+  const { message } = submission.value.bid
+  const bidHash = bidDigest(message, domain)
+  if (bidHash.toLowerCase() !== String(v.bid.bidHash).toLowerCase()) throw unreadable()
+  if (message.noticeHash.toLowerCase() !== noticeHash.toLowerCase()) throw unreadable()
   let receipt: Signed<Timestamp> | null = null
   if (v.bid.receipt !== null) {
     const read = parseSigned(v.bid.receipt, 'Timestamp', timestampJson, expected)
@@ -59,7 +64,7 @@ function readKept(v: unknown, chainId: number): KeptAuction {
     role: 'bidder',
     noticeHash,
     notice: notice.value,
-    bid: { submission: submission.value, bidHash: v.bid.bidHash as Hex, receipt },
+    bid: { submission: submission.value, bidHash: bidHash.toLowerCase() as Hex, receipt },
   }
 }
 
@@ -87,22 +92,53 @@ export async function keptAuction(
 const save = (store: SandboxStore, kept: readonly KeptAuction[]) =>
   write(store, 'auctions', { auctions: kept.map((k) => toWire(k)) })
 
-/** Keeps a notice, in place of whatever the folder kept under the same digest. */
-export const keepAuction = (store: SandboxStore, chainId: number, entry: KeptAuction) =>
+/** Whether two kept entries are the same notice in the same role, with the same bid if any. */
+const sameEntry = (a: KeptAuction, b: KeptAuction): boolean =>
+  a.noticeHash.toLowerCase() === b.noticeHash.toLowerCase() &&
+  (a.role === 'poster'
+    ? b.role === 'poster'
+    : b.role === 'bidder' && a.bid.bidHash.toLowerCase() === b.bid.bidHash.toLowerCase())
+
+/**
+ * Keeps a notice or bid unless the folder already keeps one under the same digest, and answers with
+ * whichever it keeps, so two calls at once send one bid between them and never two.
+ */
+export const keepFirst = (
+  store: SandboxStore,
+  chainId: number,
+  entry: KeptAuction,
+): Promise<KeptAuction> =>
   inTurn(store, async () => {
+    const all = await keptAuctions(store, chainId)
     const hash = entry.noticeHash.toLowerCase()
-    const others = (await keptAuctions(store, chainId)).filter(
-      (k) => k.noticeHash.toLowerCase() !== hash,
-    )
-    await save(store, [...others, entry])
+    const there = all.find((k) => k.noticeHash.toLowerCase() === hash)
+    if (there) return there
+    await save(store, [...all, entry])
+    return entry
   })
 
-/** Forgets a notice, for a send Avow refused outright, which it never held. */
-export const forgetAuction = (store: SandboxStore, chainId: number, noticeHash: Hex) =>
+/**
+ * Keeps a bid with Avow's receipt in place of the same bid kept without it. Anything else kept
+ * under the digest stays as it is.
+ */
+export const keepReceipt = (store: SandboxStore, chainId: number, entry: KeptAuction) =>
   inTurn(store, async () => {
-    const hash = noticeHash.toLowerCase()
+    const all = await keptAuctions(store, chainId)
     await save(
       store,
-      (await keptAuctions(store, chainId)).filter((k) => k.noticeHash.toLowerCase() !== hash),
+      all.map((k) => (sameEntry(k, entry) ? entry : k)),
+    )
+  })
+
+/**
+ * Forgets a notice or bid Avow refused outright, which it never held. Only that same entry is
+ * forgotten, so a refusal of one bid never takes away another the folder keeps.
+ */
+export const forgetAuction = (store: SandboxStore, chainId: number, entry: KeptAuction) =>
+  inTurn(store, async () => {
+    const all = await keptAuctions(store, chainId)
+    await save(
+      store,
+      all.filter((k) => !sameEntry(k, entry)),
     )
   })

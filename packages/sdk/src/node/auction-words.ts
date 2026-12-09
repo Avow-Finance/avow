@@ -84,7 +84,7 @@ export function outcomeSentence(outcome: AuctionOutcome, now: bigint): string {
 /** What a person reads when a call refused, or null for an error that isn't one of these. */
 export function auctionRefusalSentence(error: unknown, now: bigint): string | null {
   if (error instanceof BidderCooldown) {
-    return `Avow takes bids from this key again ${retryWhen(error.retryAt, now)}, since two awards its bids won first ended without an order within a day of each other. Nothing was bid.`
+    return `Avow takes bids from this key again ${retryWhen(error.retryAt, now)}, since two first awards its bids won lapsed within a day of each other. Nothing was bid.`
   }
   if (error instanceof AuctionRefusal || error instanceof SellerMandateRefusal) {
     return `${error.message} ${describeReason(error.reason)}.`

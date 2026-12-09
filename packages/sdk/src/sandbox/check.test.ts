@@ -477,6 +477,21 @@ describe("checking a bid on an offer auction before it's signed", () => {
     })
   })
 
+  it("refuses a bid on an auction whose seller the mandate doesn't name, before it reads anything", async () => {
+    const agent = await buyer({ suppliers: [STRANGER] })
+    expect(await agent.checkBid(bidOn(agent, dollars(40)))).toEqual({
+      passes: false,
+      code: 'mandate.supplier_not_allowed',
+      layer: 'sdk',
+    })
+    const anyone = await buyer({ suppliers: [], categories: [SERVICE_CATEGORY] })
+    expect(await anyone.checkBid(bidOn(anyone, dollars(40)))).toMatchObject({
+      passes: false,
+      code: 'mandate.supplier_not_allowed',
+    })
+    expect(chain.sent).toBe(0)
+  })
+
   it('refuses a bid while the lock already holds the most the mandate lets it hold at once', async () => {
     chain.open = dollars(950)
     const agent = await buyer()

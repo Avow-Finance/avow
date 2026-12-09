@@ -9,6 +9,7 @@ import {
   approvalPartiesProblem,
   approvalTermsProblem,
   approvalTokenProblem,
+  auctionSupplierProblem,
   bidMandateCheck,
   bidParties,
   bookingRequestCovers,
@@ -455,7 +456,8 @@ export interface SandboxAgent {
    * the spec's `bidMandateCheck`, under the mandate it holds now and with what the lock holds open
    * under it and every one it replaced and what its key committed in the mandate's period. It reads
    * the chain and Avow's record of the seller, and signs and sends nothing. A bid the mandate hands
-   * to a person is refused as `approval.human_required`, since the award passes such a bid over.
+   * to a person is refused as `approval.human_required`, since the award passes such a bid over,
+   * and one whose mandate doesn't name the auction's seller as `mandate.supplier_not_allowed`.
    */
   checkBid(base: AuctionCheckBase): Promise<BidPreflight>
   /**
@@ -1139,6 +1141,9 @@ function booker(m: {
     async checkBid(base): Promise<BidPreflight> {
       const h = await current()
       if (problem) return { passes: false, code: 'service.unavailable', layer: 'avow' }
+      // An offer auction's seller has to be named in the mandate, which Avow asks too.
+      const unnamed = auctionSupplierProblem(base.posted, h.mandate.message)
+      if (unnamed) return { passes: false, code: unnamed, layer: 'sdk' }
       const { supplier } = bidParties(base.posted, base.bid.bid.message)
       const profile = await sandboxSupplierProfile(deployment.apiUrl, supplier, send)
       if (!profile) return { passes: false, code: 'supplier.unknown', layer: 'avow' }
