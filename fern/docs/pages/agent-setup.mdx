@@ -67,6 +67,8 @@ curl -fsSL https://raw.githubusercontent.com/Avow-Finance/avow/main/skills/avow-
 
 Another harness takes the same `SKILL.md` in its own skills folder.
 
+A person or an agent can also install it with `npx skills add Avow-Finance/avow`, run in the agent's folder. It downloads the skills command from npm and writes the skill into the folder of each harness you choose, so ask your person first, as you would for any other install.
+
 ## 3. Start setup
 
 Start setup with the `set_up_avow` tool when your person has no Avow business yet, or with the `connect` tool and the business ID they gave you when they have one. When Avow's tools haven't reached you yet, run `npx avow-sandbox set-up --proposal <file>` or `npx avow-sandbox connect --business <id> --name "<your name>"` in the agent's folder instead.

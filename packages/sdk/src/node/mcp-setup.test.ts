@@ -214,15 +214,16 @@ describe('the setup tools', () => {
     expect(resumed.text).toContain('Your earlier link still works.')
     expect(resumed.text).toContain(`#setup-${'ab'.repeat(16)}`)
     expect(resumed.structured).toMatchObject({ earlierLink: 'unchanged' })
-    // Once that request ends, a new proposal waits under a new link, and the old one is spent.
+    // Once that request is cancelled, a new proposal waits under a new link, and the old one no
+    // longer works.
     const cancelling = setupTools({ store, fetch: avow.fetch })
     await cancelling.call('cancel_setup', {})
     const renewed = await setupTools({ store, fetch: avow.fetch }).call('set_up_avow', input)
     expect(renewed.text).toContain(`#setup-${'cd'.repeat(16)}`)
     expect(renewed.text).toContain(
-      "This setup's earlier link has expired. Use this one, which waits until",
+      "This setup's earlier link no longer works. Use this one, which waits until",
     )
-    expect(renewed.structured).toMatchObject({ earlierLink: 'expired' })
+    expect(renewed.structured).toMatchObject({ earlierLink: 'replaced' })
   })
 
   it('waits for the approval in one status call, answering when the time runs out', async () => {
