@@ -22,7 +22,7 @@ node examples/service-business/dist/main.js help
 
 The buyer's check proves a matching compute booking was accepted when it was checked, and nothing after that. The buyer's reserve backs the job's two charges against the buyer. The compute booking's reserve backs what the seller owes the GPU supplier. No reserve backs the seller's promise to deliver the job, and the example says so wherever it shows a sale.
 
-No agent approves anything, every business is a test business, and keys stay in each agent's `.avow`. The example ends at the seller's acceptance and delivers no work, so nothing is paid and both reserves come back by their release dates. The buyer's order books at the listed terms, since no SDK call opens a negotiation thread yet.
+No agent approves anything, every business is a test business, and keys stay in each agent's `.avow`. The example ends at the seller's acceptance and delivers no work, so nothing is paid and both reserves come back by their release dates. The buyer's order books at the listed terms. A job's terms aren't opened to bargaining, and a buyer's agent bargains only over a service, by opening a thread order with `negotiate`.
 
 ## Test
 

@@ -28,9 +28,13 @@ export const LIVE_SUPPLIER = { id: 'avow-demo-gpu', url: 'https://supplier.testn
 
 /**
  * Live files that genuinely need a business of their own, each with why, so each one is a second
- * registration a run makes. None does today.
+ * registration a run makes. A file here may still take the run's business for another of its
+ * parties.
  */
-export const OWN_BUSINESS = Object.freeze({})
+export const OWN_BUSINESS = Object.freeze({
+  'packages/sdk/src/sandbox/negotiate.live.test.ts':
+    "A negotiation needs a buyer and a seller in two businesses, since a business doesn't buy from itself. The seller takes the run's business and the buyer registers its own.",
+})
 
 /**
  * Live files that have to run on the shared business before any other file touches its lock, each
