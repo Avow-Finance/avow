@@ -11,13 +11,13 @@ import type { Hex } from 'viem'
 import type { KeptAuction } from '../sandbox/auction-kept.js'
 import { AuctionCopyRefusal, type AuctionOutcome } from '../sandbox/auction-reading.js'
 import {
-  type AuctionRefusal,
+  AuctionRefusal,
   BidderCooldown,
   type BidInput,
   type SandboxAuctions,
 } from '../sandbox/auctions.js'
 import { SellerMandateRefusal } from '../sandbox/seller-mandate.js'
-import { micros, toDollars } from '../sandbox/terms.js'
+import { toDollars } from '../sandbox/terms.js'
 import { NOTICE_HASH, OFFER_ID } from './auction-commands.js'
 import {
   AWARD_ORDER_LATER,
@@ -25,8 +25,9 @@ import {
   type BusinessNamer,
   keptSentence,
   outcomeSentence,
+  sandboxBusiness,
 } from './auction-words.js'
-import { exactTime } from './booking-input.js'
+import { dollarsOf, exactTime } from './booking-input.js'
 import type { ToolAnswer } from './tool-answer.js'
 
 /**
@@ -68,10 +69,13 @@ const NOTICE = {
     "The notice's digest, as post_tender, post_auction or the agent that posted it gave it",
 } as const
 
+const OPEN_MINUTES_MIN = Number(AUCTION_OPEN_MIN / 60n)
+const OPEN_MINUTES_MAX = Number(AUCTION_OPEN_MAX / 60n)
+
 const OPEN_MINUTES = {
   type: 'integer',
-  minimum: Number(AUCTION_OPEN_MIN / 60n),
-  maximum: Number(AUCTION_OPEN_MAX / 60n),
+  minimum: OPEN_MINUTES_MIN,
+  maximum: OPEN_MINUTES_MAX,
   description: 'How many minutes the notice takes bids for, 30 when left out',
 } as const
 
@@ -184,9 +188,9 @@ export const AUCTION_TOOL_DEFS = [
       readOnlyHint: true,
       destructiveHint: false,
       idempotentHint: true,
-      openWorldHint: false,
+      openWorldHint: true,
     },
-    description: `Lists the tenders and auctions this folder posted and the bids it placed, oldest first, each with its digest, from the folder alone without asking Avow. Read where one stands with auction_outcome. ${AUCTION_BUSINESSES} ${AUCTION_WORDS}`,
+    description: `Lists the tenders and auctions this folder posted and the bids it placed, oldest first, each with its digest, from the folder without asking Avow where any stands. It reads only the sandbox's list of test sellers, to mark each test business. Read where one stands with auction_outcome. ${AUCTION_BUSINESSES} ${AUCTION_WORDS}`,
     inputSchema: { type: 'object', properties: {}, additionalProperties: false },
   },
   {
@@ -229,13 +233,23 @@ function wholeOf(v: unknown, key: string): number {
   return v as number
 }
 
-function dollarsOf(v: unknown, key: string): bigint {
-  if (typeof v !== 'number') throw new RangeError(`${key} is dollars, such as 40 or 12.50`)
-  return micros(v, key.replace('_', ' '))
+/** An amount in dollars the tool needs, in micros, or the reason it doesn't read. */
+function neededDollars(args: Record<string, unknown>, key: string): bigint {
+  const amount = dollarsOf(args, key)
+  if (amount === undefined) throw new RangeError(`${key} has to be dollars, such as 40 or 12.50`)
+  return amount
 }
 
+/** How long a notice takes bids for, held to the spec's bounds where it enters. */
 function openForOf(v: unknown): { openFor?: bigint } {
-  return v === undefined ? {} : { openFor: BigInt(wholeOf(v, 'open_minutes')) * 60n }
+  if (v === undefined) return {}
+  const minutes = wholeOf(v, 'open_minutes')
+  if (minutes < OPEN_MINUTES_MIN || minutes > OPEN_MINUTES_MAX) {
+    throw new RangeError(
+      `open_minutes is from ${OPEN_MINUTES_MIN} to ${OPEN_MINUTES_MAX} minutes, and ${minutes} isn't`,
+    )
+  }
+  return { openFor: BigInt(minutes) * 60n }
 }
 
 /** A tender's inputs, each read where it enters, or the reason one doesn't read. */
@@ -258,7 +272,7 @@ export function readTenderInput(args: Record<string, unknown>, now: bigint) {
     quantity: wholeOf(args.quantity, 'quantity'),
     deliverBy: exactTime(args.deliver_by, 'deliver_by', now),
     suppliers,
-    ...(args.ceiling === undefined ? {} : { ceiling: dollarsOf(args.ceiling, 'ceiling') }),
+    ...(args.ceiling === undefined ? {} : { ceiling: neededDollars(args, 'ceiling') }),
     ...openForOf(args.open_minutes),
   }
 }
@@ -268,7 +282,7 @@ export function readAuctionInput(args: Record<string, unknown>) {
   return {
     offer: offerOf(args.offer),
     units: wholeOf(args.units, 'units'),
-    floor: dollarsOf(args.floor, 'floor'),
+    floor: neededDollars(args, 'floor'),
     ...openForOf(args.open_minutes),
   }
 }
@@ -281,7 +295,7 @@ export function readBidInput(args: Record<string, unknown>): BidInput {
   }
   return args.offer !== undefined
     ? { noticeHash, offer: offerOf(args.offer) }
-    : { noticeHash, unitPrice: dollarsOf(args.unit_price, 'unit_price') }
+    : { noticeHash, unitPrice: neededDollars(args, 'unit_price') }
 }
 
 const iso = (s: bigint) => new Date(Number(s) * 1000).toISOString()
@@ -290,7 +304,11 @@ const iso = (s: bigint) => new Date(Number(s) * 1000).toISOString()
 const namerOf =
   (tests: ReadonlySet<string>): BusinessNamer =>
   (id) =>
-    tests.has(id) ? `the ${TEST_BUSINESS_LABEL} ${id}` : `sandbox business ${id}`
+    tests.has(id) ? `the ${TEST_BUSINESS_LABEL} ${id}` : sandboxBusiness(id)
+
+/** What an answer adds when the sandbox's list of test sellers couldn't be read. */
+export const TEST_SELLERS_UNREAD =
+  "The sandbox's list of test sellers couldn't be read, so no business here is marked as a test business, and any of them may be one."
 
 /** What a notice asks for, with another business's words in quotes. */
 export function noticeSentence(notice: SignedNotice, hash: Hex, named: BusinessNamer): string {
@@ -411,14 +429,14 @@ function refused(error: unknown, now: bigint): ToolAnswer | null {
   if (error instanceof SellerMandateRefusal) {
     return { text: said, structured: { reason: error.reason, by: 'mandate' }, isError: true }
   }
-  const by = (error as AuctionRefusal).by
+  if (!(error instanceof AuctionRefusal)) return null
   const tell =
-    by === 'mandate'
+    error.by === 'mandate'
       ? " Your own mandate refused it, so tell your person and don't try to work around it."
       : ''
   return {
     text: `${said}${tell}`,
-    structured: { reason: (error as AuctionRefusal).reason, by },
+    structured: { reason: error.reason, by: error.by },
     isError: true,
   }
 }
@@ -432,24 +450,29 @@ export interface AuctionToolDeps {
 }
 
 export function auctionTools(deps: AuctionToolDeps) {
-  /** The test sellers, read once a call needs them, with none when the list can't be read. */
-  const named = async () => {
+  /**
+   * How the businesses in an answer are named, from the test sellers read once a call needs them,
+   * and the sentence that says no business could be marked when the list can't be read.
+   */
+  const named = async (): Promise<{ name: BusinessNamer; unread: string[] }> => {
     try {
-      return namerOf(await deps.testBusinesses())
+      return { name: namerOf(await deps.testBusinesses()), unread: [] }
     } catch {
-      return namerOf(new Set())
+      return { name: namerOf(new Set()), unread: [TEST_SELLERS_UNREAD] }
     }
   }
 
   async function postTender(args: Record<string, unknown>): Promise<ToolAnswer> {
     const tender = readTenderInput(args, deps.now())
     const kept = await (await deps.auctions()).postTender(tender)
+    const { name, unread } = await named()
     return {
       text: [
-        noticeSentence(kept.notice, kept.noticeHash, await named()),
+        noticeSentence(kept.notice, kept.noticeHash, name),
         keptSentence(kept, deps.now()),
         'Nothing is reserved, and nobody sees a bid before the close.',
         AUCTION_BUSINESSES,
+        ...unread,
       ].join(' '),
       structured: noticeFacts(kept),
       isError: false,
@@ -459,12 +482,14 @@ export function auctionTools(deps: AuctionToolDeps) {
   async function postAuction(args: Record<string, unknown>): Promise<ToolAnswer> {
     const auction = readAuctionInput(args)
     const kept = await (await deps.auctions()).postAuction(auction)
+    const { name, unread } = await named()
     return {
       text: [
-        noticeSentence(kept.notice, kept.noticeHash, await named()),
+        noticeSentence(kept.notice, kept.noticeHash, name),
         keptSentence(kept, deps.now()),
         'Nobody sees a bid before the close.',
         AUCTION_BUSINESSES,
+        ...unread,
       ].join(' '),
       structured: noticeFacts(kept),
       isError: false,
@@ -477,6 +502,7 @@ export function auctionTools(deps: AuctionToolDeps) {
     const m = kept.bid.submission.bid.message
     // A business bids once on a notice, so a second call answers with the bid the folder holds.
     const asked = 'offer' in input ? m.offer === input.offer : m.unitPrice === input.unitPrice
+    const { name, unread } = await named()
     return {
       text: [
         ...(asked
@@ -484,10 +510,11 @@ export function auctionTools(deps: AuctionToolDeps) {
           : [
               "This folder already holds a bid on this notice, and a bid can't be changed or taken back, so this is that bid and nothing new was sent.",
             ]),
-        noticeSentence(kept.notice, kept.noticeHash, await named()),
+        noticeSentence(kept.notice, kept.noticeHash, name),
         keptSentence(kept, deps.now()),
         'It reserves nothing and counts against no limit unless it wins.',
         AUCTION_BUSINESSES,
+        ...unread,
       ].join(' '),
       structured: { ...noticeFacts(kept), sentNow: asked },
       isError: false,
@@ -503,7 +530,7 @@ export function auctionTools(deps: AuctionToolDeps) {
         isError: false,
       }
     }
-    const name = await named()
+    const { name, unread } = await named()
     return {
       text: [
         ...kept.map((k) => {
@@ -513,6 +540,7 @@ export function auctionTools(deps: AuctionToolDeps) {
           return `${said} This agent bid ${formatUsd(m.unitPrice)} a unit${k.bid.receipt ? '' : ", and Avow's answer didn't come back, so auction_outcome sends the same bid again"}.`
         }),
         AUCTION_BUSINESSES,
+        ...unread,
       ].join(' '),
       structured: { auctions: kept.map(noticeFacts) },
       isError: false,
@@ -522,8 +550,9 @@ export function auctionTools(deps: AuctionToolDeps) {
   async function outcome(args: Record<string, unknown>): Promise<ToolAnswer> {
     const notice = noticeOf(args)
     const seen = await (await deps.auctions()).outcome(notice)
+    const { name, unread } = await named()
     return {
-      text: [outcomeSentence(seen, deps.now(), await named()), AUCTION_BUSINESSES].join(' '),
+      text: [outcomeSentence(seen, deps.now(), name), AUCTION_BUSINESSES, ...unread].join(' '),
       structured: { notice, ...outcomeFacts(seen) },
       isError: false,
     }
