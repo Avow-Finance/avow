@@ -16,6 +16,7 @@ import { loadPendingWant } from '../sandbox/want-setup.js'
 import { folderWithAgent, json, wire } from '../test/agent-folder.js'
 import { searchAnswer } from '../test/offer-search.js'
 import { deployment, LOCK } from '../test/sandbox-business.js'
+import { approvalOpener } from './open-approval.js'
 import { fileStore, SANDBOX_DIR } from './platform.js'
 import { readSharedOffer } from './services.js'
 
@@ -276,7 +277,9 @@ describe('a want from an agent whose person has no business', () => {
       `192 units of "Test H100 hour" from Tinderbrook Compute (test business) (${TINDERBROOK}) costs $384 and reserves $192`,
     )
     expect(asked.text).toContain('The approval moves no money by itself')
-    expect(asked.text).toMatch(/call want with no arguments to book it/)
+    expect(asked.text).toMatch(/Call want with wait_seconds 50 and no other arguments/)
+    // No opener was given, so the page isn't opened and the link goes to the person.
+    expect(asked.structured).toMatchObject({ opened: false })
     expect(asked.text).not.toMatch(/verified/)
     // Nothing is ordered before the setup is active.
     expect(fake.orders).toEqual([])
@@ -334,6 +337,8 @@ describe('a want from an agent whose person has no business', () => {
     fake.end()
 
     const approved = await agent.call('status', {})
+    // The first answer after the approval lands leads with it, once.
+    expect(approved.text).toMatch(/^Mandate approved\. Tell your person "Mandate approved\." first/)
     expect(approved.text).toContain('Call want with no arguments now to book the want')
     expect(fake.orders).toEqual([])
 
@@ -356,6 +361,71 @@ describe('a want from an agent whose person has no business', () => {
       order: fake.orders[0]?.orderId,
     })
     expect(await loadPendingWant(store)).toBeNull()
+  })
+
+  it('opens the page it just asked for on this computer, and books the moment the approval lands', {
+    timeout: 20_000,
+  }, async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'avow-mcp-want-setup-'))
+    const store = fileStore(join(dir, SANDBOX_DIR))
+    const fake = avow()
+    const launched: { command: string; args: readonly string[] }[] = []
+    const opener = approvalOpener({
+      place: () => ({ platform: 'darwin', env: {}, client: 'claude-code' }),
+      launch: async (command, args) => {
+        launched.push({ command, args })
+        return true
+      },
+    })
+    const agent = mcpAgent(dir, { fetch: fake.fetch, pollEvery: 20, opener })
+    const sentence = { what: 'H100 hour', quantity: 192, deliver_by: by(), max_total: 400 }
+    const asked = await agent.call('want', {
+      ...sentence,
+      business_name: 'Zushi Labs',
+      country: 'JP',
+    })
+    // Avow's own console, at this setup's page, opened once with the link as its one argument.
+    expect(launched).toEqual([
+      {
+        command: '/usr/bin/open',
+        args: [`https://testnet.avow.finance/#setup-${'ab'.repeat(16)}`],
+      },
+    ])
+    expect(asked.structured).toMatchObject({ status: 'waiting_for_approval', opened: true })
+    expect(asked.text).toContain(
+      'The approval page is open in the default browser on this computer',
+    )
+    expect(asked.text).toMatch(
+      /The page is open in your browser, so check it shows pairing code [A-Z0-9-]+, then approve with your passkey/,
+    )
+    // The link stays in case the window opened where the person can't see it.
+    expect(asked.text).toContain(`#setup-${'ab'.repeat(16)}`)
+
+    // Reading the setup again never opens the page again.
+    await agent.call('status', {})
+    await agent.call('setup_status', {})
+    expect(launched).toHaveLength(1)
+
+    // The person approves while want waits, and it books with nothing more typed.
+    const made = await folderWithAgent(BUYER, {
+      suppliers: [TINDERBROOK],
+      categories: [SERVICE_CATEGORY],
+    })
+    const item = await loadAgentItem(made.store)
+    if (!item) throw new Error('the folder holds an agent')
+    fake.useMandate(item.mandateHash)
+    const agentJson = (await made.store.read('agent')) as string
+    setTimeout(() => {
+      void store.write('agent', agentJson).then(() => fake.end())
+    }, 50)
+    const booked = await agent.call('want', { wait_seconds: 3 })
+    expect(booked.text).toMatch(/^Mandate approved\. Tell your person "Mandate approved\." first/)
+    expect(booked.text).toContain('Ordered 192 units of "Test H100 hour"')
+    expect(fake.orders).toHaveLength(1)
+    expect(await loadPendingWant(store)).toBeNull()
+    // Said once, so the next answer leads with what it says.
+    const after = await agent.call('status', {})
+    expect(after.text).not.toMatch(/^Mandate approved/)
   })
 
   it("names the chosen item where the person's words can't say the quantity, and an ended setup is no error", async () => {

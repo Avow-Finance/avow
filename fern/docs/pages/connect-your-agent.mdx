@@ -40,6 +40,14 @@ Connect to Avow as "Research agent".
 
 It calls the `connect` tool, which makes the agent's key, keeps it in `.avow` in that folder and asks for authority. The agent hands you a pairing code and a link. Clients that show MCP Apps, Claude Desktop among them, also show a card with the code and a button that opens the link, and the card changes to approved once you approve. Every client gets the code and link as text, so nothing depends on the card. Open the link on your phone, sign in with your business's passkey or set up a business, check the console shows the same code, set the limits and approve. Your approval binds the request to your business. The link names the request and nothing more, so whoever opens it still needs a business's passkey to approve anything.
 
+### Same computer
+
+When the agent runs on the computer you're at, it opens the approval page in your default browser itself, so you check the code and approve with the computer's passkey, such as Touch ID, without copying a link. The `connect`, `set_up_avow` and `want` tools do this for a request the call just made, once. The server opens only Avow's own console, at the page for that request, with a link it builds from the request's id or the agent's key and runs the system's own opener with no shell. Opening grants nothing, since the page still asks for your business's passkey and shows the pairing code.
+
+It opens a browser only on a desktop, macOS, Windows or Linux with a display, from a client a person works in, such as Claude Code, Claude Desktop, Cursor, VS Code or Codex. It never opens one over SSH, in CI or when `AVOW_NO_BROWSER` is set to anything. Whenever it doesn't open, or opening fails, the agent sends you the link and the code as text, exactly as before, and the answer says which happened. A request picked up again after a restart sends the link.
+
+Once you approve, the agent goes on by itself. Its next answer leads with "Mandate approved." and it carries on with the task.
+
 If you'd rather the agent asks one business only, give it the business ID from the console's settings, which open from your business's name, such as `Connect to my Avow business sandbox-9df2eec2a472a1819d20fba1f8a6f70a232f6447 as "Research agent"`.
 
 The server waits in the background while you approve, and the agent's `status` tool says when it's connected. The console shows which client the agent says it runs in, such as the MCP client that started it or the terminal. The agent reports that itself, so treat it as a label. From then on `authority`, `check`, `book` and `commitments` act within the limits you signed, and `verify` checks a commitment another agent shared, before or after connecting. `check` says whether a booking would pass right now, and which layer would refuse it if not, without booking anything or moving money. If Claude restarts before you approve, asking the agent to connect again picks up the same request with the same code.

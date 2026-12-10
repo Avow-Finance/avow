@@ -57,8 +57,20 @@ export async function waitFor(done: Promise<unknown>, until: number): Promise<vo
 }
 
 /** What a waiting answer tells the model to do once it has sent the link. */
-export const waitSentence = (tool: 'status' | 'setup_status') =>
-  `This server keeps waiting in the background. Once you've sent the link, call ${tool} with wait_seconds ${STATUS_WAIT_MAX}, again while it still waits, and carry on with your task as soon as it says this agent is connected.`
+export const waitSentence = (tool: 'status' | 'setup_status', opened = false) =>
+  `This server keeps waiting in the background. ${opened ? 'Now' : "Once you've sent the link"}, call ${tool} with wait_seconds ${STATUS_WAIT_MAX}, again while it still waits, and carry on with your task as soon as it says this agent is connected.`
+
+/** What the first answer after the approval landed leads with, so the model says it first. */
+export const MANDATE_APPROVED = 'Mandate approved.'
+
+/**
+ * An answer led by `MANDATE_APPROVED` and a line telling the model to say it to its person first,
+ * for the first answer after the approval landed.
+ */
+export const approvedFirst = <T extends { text: string }>(answer: T): T => ({
+  ...answer,
+  text: `${MANDATE_APPROVED} Tell your person "${MANDATE_APPROVED}" first, then carry on. ${answer.text}`,
+})
 
 /** What the model hears once the agent holds its authority. */
 export const CARRY_ON =

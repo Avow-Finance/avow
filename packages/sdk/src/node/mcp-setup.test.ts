@@ -9,6 +9,7 @@ import { generatePrivateKey, privateKeyToAccount } from 'viem/accounts'
 import { describe, expect, it, vi } from 'vitest'
 import { memoryStore } from '../sandbox/store.js'
 import { deployment, LOCK, supplier } from '../test/sandbox-business.js'
+import { approvalOpener } from './open-approval.js'
 import { cancelledLine, readSetUpArgs } from './set-up.js'
 import { readSetupInput } from './setup-input.js'
 
@@ -326,6 +327,54 @@ describe('the setup tools', () => {
       "This setup's earlier link no longer works. Use this one, which waits until",
     )
     expect(renewed.structured).toMatchObject({ earlierLink: 'replaced' })
+  })
+
+  it('opens the page on this computer only for a setup the call just made, and only once', async () => {
+    const store = memoryStore()
+    const avow = waitingAvow()
+    const launched: (readonly string[])[] = []
+    const opener = approvalOpener({
+      place: () => ({ platform: 'darwin', env: {}, client: 'claude-ai' }),
+      launch: async (_command, args) => {
+        launched.push(args)
+        return true
+      },
+    })
+    const first = await setupTools({ store, fetch: avow.fetch, opener }).call('set_up_avow', input)
+    expect(launched).toEqual([[`https://testnet.avow.finance/#setup-${'ab'.repeat(16)}`]])
+    expect(first.structured).toMatchObject({ at: 'waiting', opened: true })
+    expect(first.text).toContain('Opened the approval page in the default browser on this computer')
+    expect(first.text).toContain('pairing code')
+    // A server started afresh resumes the same request, which it didn't make, so nothing opens.
+    const resumed = await setupTools({ store, fetch: avow.fetch, opener }).call('set_up_avow', {})
+    expect(resumed.structured).toMatchObject({ opened: false })
+    expect(resumed.text).toContain('Send your person this link')
+    expect(launched).toHaveLength(1)
+    // A new proposal after a cancel is a new request this call made, so its page opens.
+    await setupTools({ store, fetch: avow.fetch }).call('cancel_setup', {})
+    const renewed = await setupTools({ store, fetch: avow.fetch, opener }).call(
+      'set_up_avow',
+      input,
+    )
+    expect(renewed.structured).toMatchObject({ opened: true })
+    expect(launched.at(-1)).toEqual([`https://testnet.avow.finance/#setup-${'cd'.repeat(16)}`])
+  })
+
+  it('sends the link and code as before when the page could not be opened', async () => {
+    const avow = waitingAvow()
+    const opener = approvalOpener({
+      place: () => ({ platform: 'darwin', env: { AVOW_NO_BROWSER: '1' }, client: 'claude-code' }),
+      launch: async () => {
+        throw new Error('never launched')
+      },
+    })
+    const started = await setupTools({ store: memoryStore(), fetch: avow.fetch, opener }).call(
+      'set_up_avow',
+      input,
+    )
+    expect(started.structured).toMatchObject({ opened: false })
+    expect(started.text).toContain('Send your person this link')
+    expect(started.text).toContain(`#setup-${'ab'.repeat(16)}`)
   })
 
   it('waits for the approval in one status call, answering when the time runs out', async () => {

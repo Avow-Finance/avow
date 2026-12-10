@@ -1,3 +1,4 @@
+import type { Address } from 'viem'
 import { approvalLink, connectToBusiness, savedRequest } from '../sandbox/connect.js'
 import { type AgentItem, loadAgentItem, type SandboxStore } from '../sandbox/store.js'
 import { waitFor } from './carry-on.js'
@@ -18,6 +19,8 @@ export type Connection =
       /** The business it asked, or null while it waits for whoever approves it. */
       businessId: string | null
       label: string
+      /** This agent's key, the public address the console shows, which the link names. */
+      agentKey: Address
       pairingCode: string
       link: string
       /** When Avow lets the request lapse, in seconds since 1970. */
@@ -82,7 +85,8 @@ export function mcpConnection(o: {
     let finished: Promise<void> = Promise.resolve()
     const started = new Promise<Connection>((resolve, reject) => {
       let answered = false
-      let asked: { pairingCode: string; link: string; label: string } | null = null
+      let asked: { agentKey: Address; pairingCode: string; link: string; label: string } | null =
+        null
       const tell = (c: Connection) => {
         latest = c
         if (!answered) {
@@ -109,7 +113,12 @@ export function mcpConnection(o: {
           onEvent: (e) => {
             if (e.type === 'asked') {
               // The name as the request carries it, which connect may have trimmed or respaced.
-              asked = { pairingCode: e.pairingCode, link: approvalLink(e.agentKey), label: e.label }
+              asked = {
+                agentKey: e.agentKey,
+                pairingCode: e.pairingCode,
+                link: approvalLink(e.agentKey),
+                label: e.label,
+              }
             } else if (e.type === 'waiting' && asked) {
               tell({
                 at: 'waiting',

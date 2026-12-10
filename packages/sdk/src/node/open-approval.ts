@@ -1,0 +1,171 @@
+import { spawn as nodeSpawn } from 'node:child_process'
+import { join } from 'node:path'
+import type { Address } from 'viem'
+import { approvalLink } from '../sandbox/connect.js'
+import { setupLink } from '../sandbox/setup-request.js'
+
+/**
+ * Opens the approval page in the person's own browser when the agent runs on the same computer,
+ * so they approve with the computer's passkey, such as Touch ID, without copying a link.
+ *
+ * It opens only Avow's own console, at the page for the one request this agent just made, and
+ * only once. The link is built here from that request's id or this agent's key and has to match
+ * the link the request was answered with exactly, so no text from a tool's arguments or from a
+ * server can choose what opens. It runs the system's own opener with the link as one argument and
+ * no shell. Opening grants nothing: the page still asks for the business's passkey and shows the
+ * pairing code. When anything here says no, or opening fails, the agent sends the link and the code
+ * as it always has.
+ */
+
+/** Setting this to anything but an empty value keeps the agent from ever opening a browser. */
+export const NO_BROWSER_ENV = 'AVOW_NO_BROWSER'
+
+/** The one request an agent may open the approval page for. */
+export type ApprovalTarget =
+  | { kind: 'setup'; requestId: string }
+  | { kind: 'connect'; agentKey: Address }
+
+/** The approval page's link for a request, always on Avow's own console. */
+export const approvalTargetLink = (target: ApprovalTarget): string =>
+  target.kind === 'setup' ? setupLink(target.requestId) : approvalLink(target.agentKey)
+
+/** What the opener reads about where it runs. */
+export interface BrowserPlace {
+  platform: NodeJS.Platform
+  env: Readonly<Record<string, string | undefined>>
+  /** The MCP client's name from its `initialize`, or null before it said one. */
+  client: string | null
+}
+
+/**
+ * The MCP clients a person works in directly, by the names they give in `initialize`. A client
+ * not named here, such as a script or a server running agents unattended, never gets a browser.
+ */
+const INTERACTIVE_CLIENTS =
+  /^(claude-code|claude-ai|claude desktop|cursor|cursor-vscode|visual studio code|vscode|codex|codex-mcp-client|windsurf|zed)$/i
+
+/** Why the agent won't open a browser here, or null when it may. */
+export function browserProblem(place: BrowserPlace): string | null {
+  const { env, platform } = place
+  if (env[NO_BROWSER_ENV]) return `${NO_BROWSER_ENV} is set`
+  if (env.CI) return 'it runs in CI'
+  // Over SSH a browser would open on the far computer, or nowhere, and never in front of the person.
+  if (env.SSH_CONNECTION || env.SSH_TTY) return 'it runs over SSH'
+  const desktop =
+    platform === 'darwin' ||
+    platform === 'win32' ||
+    (platform === 'linux' && Boolean(env.DISPLAY || env.WAYLAND_DISPLAY))
+  if (!desktop) return "it doesn't run on a desktop"
+  if (place.client === null || !INTERACTIVE_CLIENTS.test(place.client.trim())) {
+    return "its client isn't one a person works in directly"
+  }
+  return null
+}
+
+/**
+ * Avow's console links hold only these characters, so a link that passes can't carry a quote, a
+ * space or anything an opener reads as another option.
+ */
+const PLAIN_LINK = /^https:\/\/[a-z0-9.-]+\/#(setup-[0-9a-f]{32}|approve-0x[0-9a-f]{40})$/
+
+/** The system's own command that opens a link in the default browser, with the link as one argument. */
+export function openCommand(
+  platform: NodeJS.Platform,
+  env: Readonly<Record<string, string | undefined>>,
+  link: string,
+): { command: string; args: string[] } | null {
+  if (platform === 'darwin') return { command: '/usr/bin/open', args: [link] }
+  if (platform === 'win32') {
+    const root = env.SystemRoot ?? 'C:\\Windows'
+    return {
+      command: join(root, 'System32', 'rundll32.exe'),
+      args: ['url.dll,FileProtocolHandler', link],
+    }
+  }
+  if (platform === 'linux') return { command: 'xdg-open', args: [link] }
+  return null
+}
+
+/** Runs a command apart from the server, telling whether it started. */
+export type Launch = (command: string, args: readonly string[]) => Promise<boolean>
+
+/** How long a launch has to start before the agent sends the link instead, in milliseconds. */
+const LAUNCH_WAIT_MS = 3000
+
+const launchDetached: Launch = (command, args) =>
+  new Promise((resolve) => {
+    let settled = false
+    const settle = (started: boolean) => {
+      if (settled) return
+      settled = true
+      clearTimeout(timer)
+      resolve(started)
+    }
+    const timer = setTimeout(() => settle(false), LAUNCH_WAIT_MS)
+    try {
+      const child = nodeSpawn(command, [...args], {
+        detached: true,
+        stdio: 'ignore',
+        shell: false,
+        windowsHide: true,
+      })
+      child.once('error', () => settle(false))
+      child.once('spawn', () => {
+        child.unref()
+        settle(true)
+      })
+    } catch {
+      settle(false)
+    }
+  })
+
+/** Whether the page opened, or why the agent sends the link instead. */
+export type Opened = { opened: true } | { opened: false; why: string }
+
+/**
+ * The opener for one MCP server. `open` opens the page for a request the agent just made, at most
+ * once for each request, and answers whether it did. It never throws, so a failure leaves the
+ * agent sending the link.
+ */
+export function approvalOpener(o: { place: () => BrowserPlace; launch?: Launch }) {
+  const launch = o.launch ?? launchDetached
+  const tried = new Set<string>()
+  return {
+    async open(target: ApprovalTarget, answeredLink: string): Promise<Opened> {
+      const problem = browserProblem(o.place())
+      if (problem) return { opened: false, why: problem }
+      let link: string
+      try {
+        link = approvalTargetLink(target)
+      } catch {
+        return { opened: false, why: "the request's id isn't one Avow gives" }
+      }
+      if (link !== answeredLink || !PLAIN_LINK.test(link)) {
+        return { opened: false, why: "the link isn't this request's page on Avow's console" }
+      }
+      if (tried.has(link)) return { opened: false, why: 'the page was opened once already' }
+      tried.add(link)
+      const { platform, env } = o.place()
+      const command = openCommand(platform, env, link)
+      if (!command) return { opened: false, why: 'this system has no opener the agent knows' }
+      return (await launch(command.command, command.args))
+        ? { opened: true }
+        : { opened: false, why: "the system's opener didn't start" }
+    },
+  }
+}
+
+export type ApprovalOpener = ReturnType<typeof approvalOpener>
+
+/**
+ * What the model hears once the page opened, in place of the request to send the link. The pairing
+ * code stays, since the page shows it and the person checks it, and so does the link, in case the
+ * window opened somewhere they can't see.
+ */
+export const openedSentence = (pairingCode: string, link: string): string =>
+  `Opened the approval page in the default browser on this computer. Tell your person it's open, to check it shows pairing code ${pairingCode}, and to approve with their passkey, such as Touch ID. If they don't see it, send them this link, which grants nothing by itself: ${link}`
+
+/** An opener that never opens anything, for a server that takes no browser at all. */
+export const NO_OPENER: ApprovalOpener = {
+  open: async () => ({ opened: false, why: 'this server opens no browser' }),
+}
