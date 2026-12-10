@@ -4,7 +4,6 @@ import {
   type OfferQuote,
   offerDeliveryAfter,
   offerQuote,
-  proposedVersion,
   SERVICE_CATEGORY,
   SERVICE_CHARGE_AFTER,
   type SetupBusiness,
@@ -24,7 +23,7 @@ import { readJson, type SandboxStore, write } from './store.js'
 import { type SandboxTestSellers, sandboxTestSellers } from './test-sellers.js'
 import { isUtcOffset, momentWords } from './time-words.js'
 import { discoverForWant, type Want, type WantCandidate } from './want.js'
-import { budgetUnitPrice } from './want-opening.js'
+import { budgetVersion } from './want-opening.js'
 
 /**
  * A want from an agent whose person has no business yet. The agent can't search Avow's directory,
@@ -89,12 +88,7 @@ const endOfDay = (at: bigint): bigint => (at / DAY + 1n) * DAY - 1n
  */
 export function plannedQuote(want: Want, candidate: WantCandidate): OfferQuote {
   if (!candidate.bargain) return candidate.quote
-  const { version } = candidate
-  const atBudget = proposedVersion(version, {
-    unitPrice: budgetUnitPrice(want),
-    leadTime: version.rules.leadTime,
-  })
-  return offerQuote(atBudget, want.quantity)
+  return offerQuote(budgetVersion(candidate.version, want), want.quantity)
 }
 
 /**

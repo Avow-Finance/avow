@@ -1,4 +1,4 @@
-import type { ServiceOfferVersion } from '@avow-finance/spec'
+import { proposedVersion, type ServiceOfferVersion } from '@avow-finance/spec'
 import type { Want } from './want.js'
 
 /**
@@ -25,3 +25,14 @@ export const budgetUnitPrice = (want: Pick<Want, 'maxTotal' | 'quantity'>): bigi
 /** The unit price the agent opens at: `OPENING_BPS` of the listing, never above the budget's. */
 export const openingPrice = (v: ServiceOfferVersion, want: Want): bigint =>
   atMost(downToCent((v.unitPrice * OPENING_BPS) / 10_000n), budgetUnitPrice(want))
+
+/**
+ * The offer at the budget's unit price, the most the agent agrees to when it bargains. A setup is
+ * sized for it and a want's changes are found under it, so neither holds the agent to less than
+ * a price it may agree, nor allows a reserve for the listed price it bargains down from.
+ */
+export const budgetVersion = (
+  v: ServiceOfferVersion,
+  want: Pick<Want, 'maxTotal' | 'quantity'>,
+): ServiceOfferVersion =>
+  proposedVersion(v, { unitPrice: budgetUnitPrice(want), leadTime: v.rules.leadTime })

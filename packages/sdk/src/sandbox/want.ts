@@ -34,7 +34,7 @@ import { MandateChangeRefused, mandateChangeAsk, type NamedMandateChange } from 
 import { roundedUpLimit, roundedUpWithin } from './rounded-limit.js'
 import { fromDollars, toDollars } from './terms.js'
 import type { SandboxTestSellers } from './test-sellers.js'
-import { openingPrice, opensPrice } from './want-opening.js'
+import { budgetVersion, openingPrice, opensPrice } from './want-opening.js'
 
 /**
  * A want: what a person asked their agent for in one sentence, such as "8 H100s for 24 hours by
@@ -482,10 +482,14 @@ const reasonLine = (line: string, fallback: string) =>
  * ceilings or `WANT_CHANGE_STEPS` changes stops it. Each limit asked for is the least this
  * booking needs, and a cap is rounded up by `roundedUpWithin` and held at the ceiling when only the
  * rounding passes it. It asks for nothing and the checks it runs are the ones `check` runs.
+ *
+ * A fit to bargain for was refused at the agent's opening, and a change sized for the opening
+ * could be too small for the price the agents agree. So its changes are found under the offer at
+ * the budget's unit price, the most the agent agrees to, as `plannedQuote` sizes a setup.
  */
 export async function liftFor(
   deps: Pick<WantDeps, 'check' | 'mandate' | 'ceilings' | 'clock'>,
-  want: Pick<Want, 'quantity'>,
+  want: Pick<Want, 'quantity' | 'maxTotal'>,
   passed: PassedOver & { change: WantChange },
   firstTerms: ServiceTerms | null,
 ): Promise<{ ok: true; lift: WantLift } | { ok: false; changes: WantChange[]; stop: WantStop }> {
@@ -496,8 +500,18 @@ export async function liftFor(
   const asked: NamedMandateChange = { reasons: {} }
   const changes: WantChange[] = []
   const stop = (s: WantStop) => ({ ok: false as const, changes, stop: s })
+  const offer = candidate.bargain ? budgetVersion(candidate.version, want) : candidate.version
   let refusal = passed.refusal
   let terms = firstTerms
+  if (candidate.bargain) {
+    const atBudget = await deps.check({ offer, quantity: want.quantity, builtAt: deps.clock() })
+    // A mandate that refuses the opening refuses a higher price too, so this check refuses, and
+    // its refusal and terms replace the opening's.
+    if (!atBudget.passes) {
+      refusal = refusalOf(atBudget, null)
+      terms = atBudget.terms
+    }
+  }
   for (let step = 0; step < WANT_CHANGE_STEPS; step++) {
     const change = wantChange(refusal, supplier, terms)
     if (!change) return stop({ kind: 'refusal', refusal })
@@ -526,7 +540,7 @@ export async function liftFor(
       throw error
     }
     const checked = await deps.check({
-      offer: candidate.version,
+      offer,
       quantity: want.quantity,
       builtAt: deps.clock(),
       assume,
@@ -555,6 +569,8 @@ function addToRequest(
 ): WantChange[] | { unaskable: string } {
   const { mandate, ceilings, refusal, candidate } = at
   const reserve = refusal.amounts?.needed ?? 0n
+  // A fit to bargain for reserves what the agreed price takes, at most the budget's reserve.
+  const most = candidate.bargain ? 'at most ' : ''
   switch (change.kind) {
     case 'name_supplier': {
       const id = change.supplier
@@ -588,7 +604,7 @@ function addToRequest(
       if (change.limit === 'per_commitment') {
         const to = roundedUpWithin(needed, ceilings.capPerCommitment)
         asked.capPerCommitment = to
-        asked.reasons.capPerCommitment = `This booking reserves ${formatUsd(reserve)}${roundedWords(to, needed)}`
+        asked.reasons.capPerCommitment = `This booking reserves ${most}${formatUsd(reserve)}${roundedWords(to, needed)}`
         const raised: WantChange[] = [
           { kind: 'raise_limit', limit: 'per_commitment', to: toDollars(to) },
         ]
@@ -603,7 +619,7 @@ function addToRequest(
       const to = roundedUpWithin(needed, ceilings.capOpenReserves)
       const held = needed - reserve
       asked.capOpenReserves = to
-      asked.reasons.capOpenReserves = `${formatUsd(held)} is already held and this booking holds ${formatUsd(reserve)}, ${formatUsd(needed)} in all${roundedWords(to, needed)}`
+      asked.reasons.capOpenReserves = `${formatUsd(held)} is already held and this booking holds ${most}${formatUsd(reserve)}, ${formatUsd(needed)} in all${roundedWords(to, needed)}`
       return [{ kind: 'raise_limit', limit: 'open_reserves', to: toDollars(to) }]
     }
     case 'raise_price_period_limit': {

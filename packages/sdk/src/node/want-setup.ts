@@ -169,7 +169,7 @@ export function relayLines(
   return [
     `One approval with a new passkey sets up ${quotedText(proposal.business.legalName)} and lets ${agentAloud(proposal.label)} commit only with ${sellerAloud(candidate)}, only for services, ${capsWords(b)}, until ${momentWords(b.expiry, want.offsetMinutes)}, and sets its key to move at most ${formatUsd(SANDBOX_DAILY_LIMIT)} a day.`,
     candidate.bargain
-      ? `${sellerAloud(candidate)} asks ${formatUsd(candidate.quote.total)} for ${bookingWords(want, candidate.version.item.name)}, over your ${formatUsd(want.maxTotal)} budget, and opens its price to bargaining. Then this agent bargains and books only at a price both agents agree within ${formatUsd(want.maxTotal)}, and holds at most ${formatUsd(plannedQuote(want, candidate).reserve)} in your lock once they agree.`
+      ? `${sellerAloud(candidate)} asks ${formatUsd(candidate.quote.total)} for ${bookingWords(want, candidate.version.item.name)}, over your ${formatUsd(want.maxTotal)} budget, and opens its price to bargaining. Then this agent bargains and books only at a price both agents agree within ${formatUsd(want.maxTotal)}, and reserves at most ${formatUsd(plannedQuote(want, candidate).reserve)} in your lock when it books.`
       : `Then it books ${bookingWords(want, candidate.version.item.name)} for ${formatUsd(candidate.quote.total)} in total and holds ${formatUsd(candidate.quote.reserve)} in your lock now.`,
     paymentWords(candidate),
     `Open ${s.link} and check it shows pairing code ${s.pairingCode}.`,

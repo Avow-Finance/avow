@@ -97,14 +97,18 @@ function mandateDeps(o: {
   open: bigint
   ceilings?: SetupCeilings
   dailyLeft?: bigint
+  /** The test sellers' offers, Bramblecote's extract alone unless given. */
+  sellers?: { businessId: string; name: string; offers: ServiceOfferVersion[] }[]
 }) {
   const assumed: (MandateChangeTerms | undefined)[] = []
+  /** The unit price of each offer the check read, in the order it read them. */
+  const prices: bigint[] = []
   const d: WantDeps = {
     clock: () => NOW,
     search: async () => ({ ok: false, reason: 'offer.listing_unavailable', notice: 'none' }),
     testSellers: async () => ({
       listed: true,
-      sellers: [
+      sellers: o.sellers ?? [
         { businessId: BRAMBLECOTE, name: 'Bramblecote Data (test business)', offers: [extract] },
       ],
     }),
@@ -113,6 +117,7 @@ function mandateDeps(o: {
     agentKey: async () => AGENT_KEY,
     check: async ({ offer, quantity, builtAt, assume }): Promise<ServicePreflight> => {
       assumed.push(assume)
+      prices.push(offer.unitPrice)
       const m = assume ? applyMandateChange(o.mandate, assume) : o.mandate
       const terms = serviceOfferTerms(offer, quantity, builtAt, settlement)
       const reserve = terms.backing.amount
@@ -161,7 +166,7 @@ function mandateDeps(o: {
       return { passes: true, price, amounts, terms, authorized: mandateLimitsOf(m) }
     },
   }
-  return { deps: d, assumed }
+  return { deps: d, assumed, prices }
 }
 
 describe('every change a want needs, in one request', () => {
@@ -347,5 +352,66 @@ describe('every change a want needs, in one request', () => {
     const choice = await chooseForWant(stuck, want)
     if (choice.kind !== 'refused') throw new Error(`it is refused, not ${choice.kind}`)
     expect(choice.blocked?.stop).toEqual({ kind: 'steps' })
+  })
+})
+
+describe('the changes for a fit the agent bargains for', () => {
+  /** Tinderbrook's H100 hour at $2.20, 192 for $422.40, over a $400 budget, its price open. */
+  const h100: ServiceOfferVersion = {
+    supplier: TINDERBROOK,
+    item: {
+      name: 'Test H100 hour',
+      summary:
+        'A test hour of H100 time from a test business. Nothing is delivered and nothing is billed.',
+    },
+    currency: 'USD',
+    unitPrice: 2_200_000n,
+    rules: {
+      evidence: 'None. This is a test item and nothing is delivered.',
+      leadTime: HOUR,
+      maxPerBooking: 200,
+      dailyCapacity: 400,
+      freeCancelWindow: 900n,
+      lateCancellationBps: 2_000,
+      noShowBps: 5_000,
+      payment: { route: 'invoice', dueAfterDelivery: 7n * 24n * HOUR },
+    },
+    negotiation: { open: ['unitPrice'], leadTime: null },
+  }
+  const h100Want: Want = {
+    what: 'H100 hour',
+    quantity: 192,
+    deliverBy: NOW + 24n * HOUR,
+    maxTotal: dollars(400),
+  }
+
+  it('sizes the raise for the most the agent agrees within the budget, never for its opening', async () => {
+    const { deps, prices } = mandateDeps({
+      mandate: demoMandate,
+      open: dollars(192),
+      sellers: [
+        { businessId: TINDERBROOK, name: 'Tinderbrook Compute (test business)', offers: [h100] },
+      ],
+    })
+    const choice = await chooseForWant(deps, h100Want)
+    if (choice.kind !== 'needs_approval') throw new Error(`it needs approval, not ${choice.kind}`)
+    expect(choice.best.candidate.bargain).toBe(true)
+    // The opening, $1.76 a unit, is $337.92 for 192 and reserves $168.96. A raise sized for it
+    // would be $192 + $168.96 = $360.96, rounded up to $370, under the $384 an agreed $384 needs.
+    expect(choice.best.refusal.amounts?.needed).toBe(168_960_000n)
+    // The most within $400 is $2.08 a unit, $399.36, which reserves $199.68. With $192 held that's
+    // $391.68, rounded up to $400.
+    expect(choice.lift.changes).toEqual([{ kind: 'raise_limit', limit: 'open_reserves', to: 400 }])
+    expect(choice.lift.request).toEqual({
+      capOpenReserves: dollars(400),
+      reasons: {
+        capOpenReserves:
+          '$192 is already held and this booking holds at most $199.68, $391.68 in all, rounded up to $400',
+      },
+    })
+    // An agreed $384 reserves $192, and $192 already held makes $384, which the raise covers.
+    expect(choice.lift.request?.capOpenReserves).toBeGreaterThanOrEqual(dollars(192) + dollars(192))
+    // The opening first, then the budget's price, alone and under the change.
+    expect(prices).toEqual([1_760_000n, 2_080_000n, 2_080_000n])
   })
 })

@@ -94,7 +94,7 @@ describe('the relay for a want the agent bargains for', () => {
     const listed = { ...h100({}), unitPrice: 2_200_000n }
     const [, booking, payment] = relayFor(listed, true, true)
     expect(booking).toBe(
-      'Tinderbrook Compute (test business) asks $422.40 for 192 H100 hours, over your $400 budget, and opens its price to bargaining. Then this agent bargains and books only at a price both agents agree within $400, and holds at most $199.68 in your lock once they agree.',
+      'Tinderbrook Compute (test business) asks $422.40 for 192 H100 hours, over your $400 budget, and opens its price to bargaining. Then this agent bargains and books only at a price both agents agree within $400, and reserves at most $199.68 in your lock when it books.',
     )
     expect(payment).toBe(
       "The agreed price is due 7 days after the delivery deadline, by the seller's invoice, and what's held comes back unless the seller charges a late cancellation or a no-show, and a test business bills nothing.",
