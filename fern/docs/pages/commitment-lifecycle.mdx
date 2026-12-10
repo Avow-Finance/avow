@@ -35,7 +35,7 @@ stateDiagram-v2
 
 The buyer's agent and the supplier sign the terms. Avow runs the mandate check and approves the reserve over the terms hash, and when the mandate asks for a person, the business's administrator approves first. The buyer's agent then funds the reserve with its own key, within the daily limit the keychain holds it to. Terms nobody approves or funds in time expire with nothing locked.
 
-A buyer's order books at the listed terms, so a draft moves straight to agreed. `negotiate` opens a thread order for a buyer's agent, and the seller's side, which answers it and accepts it on the buyer's lock once it's funded. [Negotiation threads](/docs/reference/negotiation) sets out the signed moves a counter-offer takes.
+A buyer's order books at the listed terms, so a draft moves straight to agreed. A buyer's agent opens a thread order with `negotiate`, and the seller's side answers it and accepts it on the buyer's lock once it's funded. [Negotiation threads](/docs/reference/negotiation) sets out the signed moves a counter-offer takes.
 
 ## The reserve
 

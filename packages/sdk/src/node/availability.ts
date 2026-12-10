@@ -20,12 +20,12 @@ export type McpToolName = (typeof MCP_TOOLS)[number]['name']
 const TESTNET = { status: 'testnet' } as const
 
 /**
- * The auction commands post, bid and read an outcome. Avow's testnet makes and serves no award
- * yet, so an outcome after the close reads as unserved until it does.
+ * The auction commands post, bid and read an outcome. Avow's testnet has auctions switched off, so
+ * there every one of them answers that the deployment carries no auctions.
  */
 const AUCTIONS = {
   status: 'coming',
-  why: "Avow's testnet doesn't make or serve an auction's award yet.",
+  why: "Avow's testnet doesn't carry auctions yet.",
 } as const
 
 /** Every tool the MCP server lists. A tool missing here is a compile error. */
