@@ -251,7 +251,7 @@ function standingAnswer(s: SetupState, pending: PendingWant): ToolAnswer {
       text: `${why} Nothing was booked. Call want again with the four fields to propose afresh.`,
       structured: { status: 'setup_ended', setup: s },
       // A setup that failed is a failure. One cancelled, declined or lapsed is where it stands.
-      isError: s.at === 'failed',
+      isError: s.at === 'failed' || (s.at === 'ended' && s.failed),
     }
   }
   if (s.at === 'connected') {

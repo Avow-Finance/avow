@@ -95,7 +95,11 @@ function waitingAvow() {
     }
     return json({ error: { reason: 'request.invalid' } }, 404)
   }) as typeof globalThis.fetch
-  return { fetch, asks }
+  /** Ends the setup Avow holds as `status` says, as Avow would on its own. */
+  const end = (status: Record<string, unknown>) => {
+    if (request) request = { ...request, status }
+  }
+  return { fetch, asks, end }
 }
 
 describe("a setup's input", () => {
@@ -243,10 +247,25 @@ describe('the setup tools', () => {
     const read = await tools.call('setup_status', {})
     expect(read.structured).toMatchObject({ at: 'waiting' })
     const cancelled = await tools.call('cancel_setup', {})
-    expect(cancelled.structured).toMatchObject({ at: 'ended' })
+    expect(cancelled.structured).toMatchObject({ at: 'ended', failed: false })
     // A cancel that worked is where the setup stands, so it isn't an error.
     expect(cancelled.isError).toBe(false)
     expect(cancelled.text).toContain('cancelled')
+  })
+
+  it('keeps a setup Avow failed, or one that can never apply, an error', async () => {
+    for (const status of [
+      { state: 'failed', at: String(NOW), reason: 'setup.proof_reverted' },
+      { state: 'stale', at: String(NOW) },
+    ]) {
+      const avow = waitingAvow()
+      const tools = setupTools({ store: memoryStore(), fetch: avow.fetch })
+      await tools.call('set_up_avow', input)
+      avow.end(status)
+      const read = await tools.call('setup_status', { wait_seconds: 5 })
+      expect(read.structured).toMatchObject({ at: 'ended', failed: true })
+      expect(read.isError).toBe(true)
+    }
   })
 
   it('reads a setup started before a restart from the folder alone', async () => {

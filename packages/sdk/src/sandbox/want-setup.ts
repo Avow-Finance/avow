@@ -139,7 +139,8 @@ export function wantQuantityWords(want: Want, itemName: string): string | null {
   const words = what.toLowerCase()
   if (name !== words && !name.endsWith(` ${words}`)) return null
   if (want.quantity === 1) return `1 ${what}`
-  return what.endsWith('s') ? null : `${want.quantity} ${what}s`
+  // Only a plain "s" is added, so words that would take "es" or "ies" aren't echoed.
+  return /(s|x|z|ch|sh|[^aeiou]y)$/i.test(what) ? null : `${want.quantity} ${what}s`
 }
 
 /**

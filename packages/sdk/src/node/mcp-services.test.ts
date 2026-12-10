@@ -642,6 +642,36 @@ describe("the MCP server's tools for services", () => {
     expect(again.text).toMatch(/You had sent this order already/)
   })
 
+  it('stop seeing an order through at its next wait when the server stops, keeping it in the folder', async () => {
+    const sellerSide = mcpAgent(await folder(SELLER, true), { fetch: avow(() => null).fetch })
+    const { structured } = await sellerSide.call('publish_offer', asked)
+    const sent: Record<string, unknown>[] = []
+    let reads = 0
+    const { fetch } = avow((path, body) => {
+      if (path === SANDBOX_PATHS.serviceOrders) {
+        if (!sent.some((s) => s.orderId === body.orderId)) sent.push(body)
+        return json(held(body, 'requested'))
+      }
+      const order = sent.find((o) => path === SANDBOX_PATHS.serviceOrder(String(o.orderId)))
+      if (order) reads += 1
+      return order ? json(held(order, 'requested')) : null
+    })
+    const dir = await folder(BUYER)
+    const buyer = mcpAgent(dir, { fetch, pollEvery: 20, orderWait: 50 })
+    const first = await buyer.call('order', { offer: structured.offer, quantity: 2 })
+    expect(first.structured.status).toBe('requested')
+    // The buy still waits on the seller, and stopping ends that wait.
+    await buyer.stop()
+    const readAtStop = reads
+    await new Promise((done) => setTimeout(done, 120))
+    expect(reads).toBe(readAtStop)
+    // The order stays in the folder, so the next server carries it on.
+    const restarted = mcpAgent(dir, { fetch, pollEvery: 20, orderWait: 50 })
+    const again = await restarted.call('order', { offer: structured.offer, quantity: 2 })
+    expect(sent).toHaveLength(1)
+    expect(again.structured.order).toBe(first.structured.order)
+  })
+
   it("refuse a card's Confirm that reaches the send while a plain order of the same offer is on its way", async () => {
     const sellerSide = mcpAgent(await folder(SELLER, true), { fetch: avow(() => null).fetch })
     const { structured } = await sellerSide.call('publish_offer', asked)

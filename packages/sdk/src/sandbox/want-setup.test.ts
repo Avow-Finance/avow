@@ -248,6 +248,9 @@ describe('a want with no business', () => {
     const bare = { ...want, what: 'H100' }
     expect(wantQuantityWords(bare, 'Test H100 hour')).toBeNull()
     expect(wantQuantityWords({ ...want, what: 'GPU hours' }, 'Test GPU hours')).toBeNull()
+    expect(wantQuantityWords({ ...want, what: 'GPU batch' }, 'Test GPU batch')).toBeNull()
+    expect(wantQuantityWords({ ...want, what: 'H100 box' }, 'Test H100 box')).toBeNull()
+    expect(wantQuantityWords({ ...want, what: 'GPU day' }, 'Test GPU day')).toBe('192 GPU days')
     expect(wantQuantityWords({ ...want, what: 'H100 "hour' }, 'Test H100 "hour')).toBeNull()
     const choice = await chooseForSetup(
       deps([tinderbrook([h100(TINDERBROOK, 2)])], NO_SETUP_CEILINGS),

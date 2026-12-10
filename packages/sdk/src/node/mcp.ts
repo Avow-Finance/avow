@@ -2286,6 +2286,13 @@ export function mcpAgent(
     string,
     { ended: ServiceBuyOutcome | null; failed: { error: unknown } | null }
   >()
+  /**
+   * Stops every buy this server sees through, at its next wait. A buy checks the signal only
+   * between steps, so stopping never cuts a reserve short between signing and recording it.
+   */
+  const stopping = new AbortController()
+  /** The buys running now, which `stop` waits for. */
+  const seeing = new Set<Promise<void>>()
 
   /**
    * The orders being sent now, by offer version and quantity, each with the id it got, whether it
@@ -2332,7 +2339,7 @@ export function mcpAgent(
     const run: NonNullable<ReturnType<typeof buying.get>> = { ended: null, failed: null }
     buying.set(orderId, run)
     const every = options.pollEvery ? { pollEvery: options.pollEvery } : {}
-    mine.buy({ resume: orderId, ...every }).then(
+    const seen = mine.buy({ resume: orderId, ...every, signal: stopping.signal }).then(
       (outcome) => {
         run.ended = outcome
       },
@@ -2340,6 +2347,8 @@ export function mcpAgent(
         run.failed = { error }
       },
     )
+    seeing.add(seen)
+    void seen.then(() => seeing.delete(seen))
     return run
   }
 
@@ -2820,6 +2829,15 @@ export function mcpAgent(
     async startWorkers(): Promise<void> {
       if ((await connection.state()).at === 'connected') await workers.start()
     },
+    /**
+     * Lets the server go: each buy it sees through stops at its next wait, and the workers' signer
+     * answers what it's signing and closes. What `.avow` keeps, the next server picks up.
+     */
+    async stop(): Promise<void> {
+      stopping.abort()
+      await Promise.allSettled([...seeing])
+      await workers.stop()
+    },
     async call(name: string, args: Record<string, unknown>): Promise<ToolAnswer> {
       try {
         if (name === 'connect') return await connect(args)
@@ -2914,14 +2932,18 @@ type Message = { jsonrpc?: string; id?: string | number | null; method?: string;
 export interface ServeIo {
   input: NodeJS.ReadableStream
   output: NodeJS.WritableStream
-  /** Called once input has closed and every call in flight has answered, `process.exit(0)` by default. */
+  /**
+   * Called once input has closed, every call in flight has answered and the agent has stopped,
+   * `process.exit(0)` by default.
+   */
   exit?: () => void
 }
 
 /**
  * Serves MCP over stdio, a JSON-RPC message per line, for the agent in `dir`. When the client
- * closes its input, the server lets every call in flight finish, so nothing it writes to `.avow`
- * is cut short, then exits, even while a setup or a request waits in the background. What `.avow`
+ * closes its input, the server lets every call in flight finish, stops each buy it sees through at
+ * its next wait and lets the workers' signer answer what it's signing, so nothing it signs or writes
+ * to `.avow` is cut short, then exits, even while a setup or a request waits in the background. What `.avow`
  * holds stays as it is, so the next server picks the wait up again.
  */
 export function serve(
@@ -2941,7 +2963,10 @@ export function serve(
     io.output.write(`${JSON.stringify({ jsonrpc: '2.0', ...message })}\n`)
   const lines = createInterface({ input: io.input })
   lines.on('close', () => {
-    void Promise.allSettled([...inFlight]).then(() => (io.exit ?? (() => process.exit(0)))())
+    void Promise.allSettled([...inFlight])
+      .then(() => agent.stop())
+      .catch(() => {})
+      .then(() => (io.exit ?? (() => process.exit(0)))())
   })
   lines.on('line', (line) => {
     const handled = handle(line).catch((error: unknown) => {

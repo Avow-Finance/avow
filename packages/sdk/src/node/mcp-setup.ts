@@ -93,7 +93,8 @@ export type SetupState =
   /** The person signed in to a business they already have, and the agent waits for its approval. */
   | { at: 'moved'; requestId: string; pairingCode: string; link: string }
   | { at: 'connected'; businessId: string; agentId: string; expiry: number }
-  | { at: 'ended'; requestId: string; reason: string }
+  /** `failed` when Avow failed the setup or it can never apply, rather than a cancel, decline or lapse. */
+  | { at: 'ended'; requestId: string; reason: string; failed: boolean }
   | { at: 'failed'; reason: string }
 
 const when = (seconds: number) => momentWords(BigInt(seconds))
@@ -109,7 +110,10 @@ function stateOf(s: SetupStanding): SetupState {
     }
   }
   const ended = setupEndedSentence(r)
-  if (ended) return { at: 'ended', requestId: r.id, reason: ended }
+  if (ended) {
+    const failed = r.status.state === 'failed' || r.status.state === 'stale'
+    return { at: 'ended', requestId: r.id, reason: ended, failed }
+  }
   if (r.status.state === 'waiting') {
     return {
       at: 'waiting',
@@ -167,7 +171,8 @@ export function setupAnswer(s: SetupState): ToolAnswer {
       )
     case 'ended':
       // A cancel that worked, a decline or a lapse says where the setup stands, so it's no error.
-      return answer(s.reason)
+      // A setup Avow failed, or one that can never apply, still is.
+      return answer(s.reason, s.failed)
     case 'failed':
       return answer(`The setup didn't go through. ${s.reason}`, true)
   }
