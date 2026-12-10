@@ -118,6 +118,14 @@ function checked(limits: SendLimits): SendLimits {
   return limits
 }
 
+/** The fields of a prepared transaction the sender reads. */
+interface Prepared {
+  gas?: bigint
+  validBefore?: number
+  maxFeePerGas?: bigint
+  maxPriorityFeePerGas?: bigint
+}
+
 async function prepare(
   client: Client<Transport, Chain>,
   account: Account,
@@ -134,7 +142,7 @@ async function prepare(
         account,
         calls,
         ...fields,
-      } as never)) as { gas?: bigint; validBefore?: number }
+      } as never)) as Prepared
     } catch (error) {
       // A node a block behind can see a step as not due yet, so a refusal counts once it holds.
       if (i >= limits.prepareTries) {
@@ -231,6 +239,40 @@ async function submit(
     if (await getTransaction(client, { hash }).catch(() => null)) return null
   }
   return last ?? new Error('The node never took the transaction')
+}
+
+/**
+ * The fees the key signs, from a prepared transaction's fees and the base fee of the block read as
+ * latest, or no change when the transaction or the block carries no fees. The block is read again
+ * while the node answers with an error.
+ */
+async function feesAt(
+  client: Client<Transport, Chain>,
+  request: Prepared,
+  blockNumber: bigint,
+  feesFor: (fees: GasFees, baseFee: bigint) => GasFees,
+  limits: SendLimits,
+  sent: Sent,
+): Promise<Partial<GasFees>> {
+  const { maxFeePerGas, maxPriorityFeePerGas } = request
+  if (maxFeePerGas === undefined || maxPriorityFeePerGas === undefined) return {}
+  for (let i = 1; ; i++) {
+    try {
+      const block = await getBlock(client, { blockNumber })
+      if (block.baseFeePerGas == null) return {}
+      return feesFor({ maxFeePerGas, maxPriorityFeePerGas }, block.baseFeePerGas)
+    } catch (error) {
+      if (i >= limits.prepareTries) {
+        throw new SendError(
+          `The node didn't give the latest block's base fee: ${reason(error)}`,
+          'failed',
+          sent,
+          { cause: error, stage: 'head' },
+        )
+      }
+      await sleep(limits.wait)
+    }
+  }
 }
 
 /** The latest block's number, read again while the node answers with an error. */
@@ -339,6 +381,37 @@ export function withGasHeadroom(gas: bigint, cap: bigint = SPONSORED_RESERVE_GAS
   return padded < cap ? padded : cap
 }
 
+/**
+ * The most priority fee a sponsored transaction offers a gas, in percent of the latest base fee.
+ * Avow's relay pays only while what a transaction pays a gas at the latest base fee, the base fee
+ * and its priority fee, stays within twice that base fee. A node suggests a priority fee from
+ * what recent transactions offered, which can run to several times the base fee, so the sender
+ * holds it to half the base fee and leaves the relay's cap room for a base fee that falls before
+ * the relay reads it.
+ */
+export const SPONSORED_PRIORITY_FEE_PERCENT = 50n
+
+/** The fees a transaction offers a gas, in attodollars. */
+export interface GasFees {
+  maxFeePerGas: bigint
+  maxPriorityFeePerGas: bigint
+}
+
+/**
+ * The fees a sponsored transaction offers, from the fees the node prepared it with and the latest
+ * base fee. Its priority fee is held to `SPONSORED_PRIORITY_FEE_PERCENT` of the base fee, and its
+ * max fee falls by what the priority fee gave up, so the room the node left for a rising base fee
+ * stays as it was. Fees already within the hold stay as they are.
+ */
+export function sponsoredFees(fees: GasFees, baseFee: bigint): GasFees {
+  const most = (baseFee * SPONSORED_PRIORITY_FEE_PERCENT) / 100n
+  if (fees.maxPriorityFeePerGas <= most) return fees
+  return {
+    maxFeePerGas: fees.maxFeePerGas - (fees.maxPriorityFeePerGas - most),
+    maxPriorityFeePerGas: most,
+  }
+}
+
 /** Called with each transaction's hash and `validBefore` before its bytes go to the node. */
 export type OnSent = (hash: Hex, validBefore: bigint | null) => unknown
 
@@ -377,6 +450,7 @@ export function sendSponsored(args: {
     args,
     { feePayer: true },
     (gas) => withGasHeadroom(gas, cap),
+    sponsoredFees,
     async (signed, sent) => {
       let bytes: Hex
       try {
@@ -424,13 +498,15 @@ export function sendOwn(args: {
     args,
     fields,
     (gas) => gas,
+    null,
     async (signed) => signed,
   )
 }
 
 /**
  * The send both senders share. `gasFor` turns the node's gas estimate into the gas limit the key
- * signs, and `finish` turns the bytes the key signed into the bytes that go to the node, and throws
+ * signs, `feesFor`, when there is one, turns the node's fees and the base fee of the latest block
+ * into the fees the key signs, and `finish` turns the bytes the key signed into the bytes that go to the node, and throws
  * a `SendError` when it can't.
  */
 async function send(
@@ -443,6 +519,7 @@ async function send(
   },
   fields: Record<string, unknown>,
   gasFor: (estimate: bigint) => bigint,
+  feesFor: ((fees: GasFees, baseFee: bigint) => GasFees) | null,
   finish: (signed: Hex, sent: Sent) => Promise<Hex>,
 ): Promise<TransactionReceipt> {
   const limits = checked(args.limits ?? SEND_LIMITS)
@@ -451,9 +528,11 @@ async function send(
     const request = await prepare(args.client, args.account, args.calls, fields, limits, sent)
     // Read before the key signs, so no block that could hold the transaction comes before it.
     const from = await latestBlock(args.client, limits, sent)
+    const fees = feesFor ? await feesAt(args.client, request, from, feesFor, limits, sent) : {}
     const signed = await signTransaction(args.client, {
       ...request,
       ...(request.gas === undefined ? {} : { gas: gasFor(request.gas) }),
+      ...fees,
       account: args.account,
     } as never)
     sent.signings++
