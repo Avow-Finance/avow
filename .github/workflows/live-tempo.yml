@@ -5,6 +5,10 @@ name: Live Tempo checks
 # authorize keys, make locks and book with keys made for the run, paid for by the testnet faucet
 # and Avow's own testnet sandbox. None needs a secret or touches real money. It runs daily, so a
 # Tempo upgrade that changes a rule shows up before a business's signature fails.
+#
+# A scheduled run that fails opens an issue assigned to the repository's owners, or comments on the
+# one already open, and the next scheduled run that passes closes it, so a red night reaches a
+# person that day. A manual run never touches issues.
 on:
   schedule:
     - cron: "17 3 * * *"
@@ -18,6 +22,8 @@ jobs:
     name: Every live check against Moderato
     runs-on: ubuntu-24.04
     timeout-minutes: 60
+    outputs:
+      results: ${{ steps.hand-off.outputs.results }}
     steps:
       - name: Check out
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -45,3 +51,41 @@ jobs:
       # run shows everything a Tempo upgrade broke.
       - name: Run every live test file
         run: node scripts/live/run.mjs
+        env:
+          AVOW_LIVE_RESULTS: ${{ runner.temp }}/live-results.json
+
+      # What failed, cut down to fit a job's output, for the alert job below. Writing it needs no
+      # token, so this job keeps a token that only reads.
+      - name: Hand the results to the alert
+        id: hand-off
+        if: ${{ always() }}
+        run: node scripts/live/alert.mjs hand-off "$RUNNER_TEMP/live-results.json"
+
+  # Its own job, so the only token that writes issues is in a job that runs no test code. It runs
+  # for a scheduled run whatever the live job's result, and does nothing for one that was skipped.
+  alert:
+    name: Open, update or close the failing-nightly issue
+    needs: live
+    if: ${{ always() && github.event_name == 'schedule' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      issues: write
+    steps:
+      - name: Check out
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up Node
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version-file: .nvmrc
+
+      - name: Open, comment on or close the issue
+        run: node scripts/live/alert.mjs
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          LIVE_OUTCOME: ${{ needs.live.result }}
+          LIVE_RESULTS: ${{ needs.live.outputs.results }}

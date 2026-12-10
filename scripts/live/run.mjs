@@ -1,9 +1,10 @@
 #!/usr/bin/env node
 import { execFileSync, spawn } from 'node:child_process'
-import { existsSync, mkdtempSync, rmSync } from 'node:fs'
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { constants, tmpdir } from 'node:os'
 import { dirname, join, relative, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { failuresIn } from './failures.mjs'
 import { RUN_FIRST, SHARED_BUSINESS } from './shared-business.mjs'
 
 /**
@@ -22,7 +23,14 @@ import { RUN_FIRST, SHARED_BUSINESS } from './shared-business.mjs'
  * Before the first file, it registers one sandbox business for the whole run, which every file
  * that needs a business takes in place of registering its own, as `shared-business.mjs` says. A run
  * registers that one business, inside the sandbox's daily limits for one client.
+ *
+ * When `AVOW_LIVE_RESULTS` names a file, it writes there what each file did and the first lines of
+ * each failing test's error, which the workflow hands to the job that opens an issue when a
+ * scheduled run fails.
  */
+
+/** The setting that names the file the run's results are written to. */
+export const RESULTS_FILE = 'AVOW_LIVE_RESULTS'
 
 /** The name that makes a test file a live one. */
 export const LIVE_PATTERN = '*.live.test.ts'
@@ -124,15 +132,36 @@ export function runCommand(command, args, { cwd, env, limitSeconds }) {
 
 /**
  * Runs one live file with vitest in its own package, allowed to spend the faucet's test tokens,
- * with the run's business named, or named as missing when it couldn't be made.
+ * with the run's business named, or named as missing when it couldn't be made. Vitest prints as it
+ * always does and also writes a JSON report under `dir`, which gives the file's failures.
  */
-function runFile(root, test, business) {
-  return runCommand('pnpm', ['exec', 'vitest', 'run', relative(test.package, test.file)], {
-    cwd: join(root, test.package),
-    // The tests skip themselves unless this says they may spend the faucet's test tokens.
-    env: { ...process.env, AVOW_LIVE_TEMPO: '1', [SHARED_BUSINESS]: business ?? '' },
-    limitSeconds: FILE_LIMIT_SECONDS,
-  })
+async function runFile(root, test, business, dir, at) {
+  const report = join(dir, `report-${at}.json`)
+  const ran = await runCommand(
+    'pnpm',
+    [
+      'exec',
+      'vitest',
+      'run',
+      relative(test.package, test.file),
+      '--reporter=default',
+      '--reporter=json',
+      `--outputFile=${report}`,
+    ],
+    {
+      cwd: join(root, test.package),
+      // The tests skip themselves unless this says they may spend the faucet's test tokens.
+      env: { ...process.env, AVOW_LIVE_TEMPO: '1', [SHARED_BUSINESS]: business ?? '' },
+      limitSeconds: FILE_LIMIT_SECONDS,
+    },
+  )
+  let failures = []
+  try {
+    failures = failuresIn(JSON.parse(readFileSync(report, 'utf8')), test.file)
+  } catch {
+    // A file stopped at its time limit may leave no report, and its outcome still says so.
+  }
+  return { ...ran, failures }
 }
 
 /**
@@ -161,9 +190,9 @@ async function makeBusiness(dir) {
  * Runs each file with `run`, every one even after a failure, then prints a line for each and
  * answers with the exit code: 0 when every file passed, and 1 when any failed or ran out of time.
  * A file a stop from outside ended is the last to run, and the code is then the one a process that
- * signal stopped exits with.
+ * signal stopped exits with. `record` is handed every file's result, failures among them.
  */
-export async function runAll(tests, run, log = console.log, now = Date.now) {
+export async function runAll(tests, run, log = console.log, now = Date.now, record = () => {}) {
   const results = []
   let stoppedBy = null
   for (const test of tests) {
@@ -180,6 +209,7 @@ export async function runAll(tests, run, log = console.log, now = Date.now) {
             ? 'passed'
             : 'FAILED',
       seconds: Math.round((now() - started) / 1000),
+      failures: ran.failures ?? [],
     })
     if (ran.stoppedBy) {
       stoppedBy = ran.stoppedBy
@@ -191,6 +221,7 @@ export async function runAll(tests, run, log = console.log, now = Date.now) {
   const passed = results.filter((r) => r.outcome === 'passed').length
   const total = results.reduce((sum, r) => sum + r.seconds, 0)
   log(`${passed} of ${results.length} files passed in ${total}s.`)
+  record(results, stoppedBy)
   if (stoppedBy) {
     const left = tests.length - results.length
     log(`${stoppedBy} stopped the run, so ${left} ${left === 1 ? 'file' : 'files'} didn't run.`)
@@ -210,10 +241,24 @@ async function main() {
   // The business's folder holds its sealed key, made for this run, and goes when the run ends.
   const dir = mkdtempSync(join(tmpdir(), 'avow-live-'))
   try {
+    const resultsFile = process.env[RESULTS_FILE]
+    const write = (files, stoppedBy, business) => {
+      if (resultsFile) writeFileSync(resultsFile, JSON.stringify({ business, stoppedBy, files }))
+    }
     const { business, stoppedBy } = await makeBusiness(dir)
     // A run stopped while it registered runs no file.
-    if (stoppedBy) return stoppedExitCode(stoppedBy)
-    const code = await runAll(tests, (test) => runFile(root, test, business))
+    if (stoppedBy) {
+      write([], stoppedBy, false)
+      return stoppedExitCode(stoppedBy)
+    }
+    let at = 0
+    const code = await runAll(
+      tests,
+      (test) => runFile(root, test, business, dir, at++),
+      console.log,
+      Date.now,
+      (files, stopped) => write(files, stopped, business !== null),
+    )
     return code !== 0 ? code : business === null ? 1 : 0
   } finally {
     rmSync(dir, { recursive: true, force: true })
