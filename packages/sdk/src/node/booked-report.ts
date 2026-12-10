@@ -1,13 +1,14 @@
 import { formatUsd } from '@avow-finance/spec'
 import type { SandboxCommitment } from '../sandbox/agent.js'
+import type { MandateLimits } from '../sandbox/mandate-limits.js'
 import { fromDollars } from '../sandbox/terms.js'
-import type { Authorized } from '../sandbox/want.js'
+import { momentWords } from '../sandbox/time-words.js'
 
 /**
  * What the agent says first once a reserve has landed on the lock: one line with the amount, the
  * seller and its label, and whether the seller has accepted, then the receipt link, then the way
- * for the person to stop new commitments, then what the person authorized set apart from what was
- * reserved. It says booked only once the seller's acceptance is on the lock. Every booking path
+ * for the person to stop new commitments, then the limits of the mandate the booking ran under,
+ * as the mandate states them, set apart from what was reserved. It says booked only once the seller's acceptance is on the lock. Every booking path
  * that funds a commitment opens its report with these lines, so a person reads the same thing
  * however the agent booked.
  */
@@ -19,6 +20,8 @@ export interface BookedHead {
   reserved: bigint
   /** The seller as the report names it, labelled a test business where it's one. */
   seller: string
+  /** The seller's business id, as a mandate names its suppliers. */
+  sellerId: string
   /**
    * Where the seller stands: its acceptance is on the lock, it's awaited, or it missed its deadline
    * and the reserve goes back.
@@ -28,7 +31,9 @@ export interface BookedHead {
   receipt: string
   /** The console link where the person revokes the agent, from `stopLink`. */
   stop: string
-  authorized: Authorized
+  authorized: MandateLimits
+  /** The person's offset from UTC in minutes, for the mandate's end, or UTC when unknown. */
+  offsetMinutes?: number
 }
 
 /**
@@ -51,13 +56,36 @@ function leadLine(h: BookedHead): string {
   }
 }
 
+/**
+ * The mandate's limits in one sentence, as the mandate states them: what the agent's commitments
+ * may hold at once, what one may reserve when that's less, whom it may commit with and until when.
+ */
+function limitsLine(h: BookedHead): string {
+  const { perCommitment, atOnce, suppliers, until } = h.authorized
+  const hold =
+    perCommitment < atOnce
+      ? `at most ${formatUsd(perCommitment)} for one commitment and ${formatUsd(atOnce)} at once`
+      : `at most ${formatUsd(atOnce)} at once`
+  const others = suppliers.filter((s) => s !== h.sellerId).length
+  const named = (n: number) => `${n} other supplier${n === 1 ? '' : 's'} its mandate names`
+  const whom =
+    suppliers.length === 0
+      ? 'with any supplier its mandate allows'
+      : !suppliers.includes(h.sellerId)
+        ? `with the ${suppliers.length === 1 ? 'supplier' : `${suppliers.length} suppliers`} its mandate names`
+        : others === 0
+          ? `only with ${h.seller}`
+          : `with ${h.seller} and ${named(others)}`
+  return `This agent can hold ${hold}, ${whom}, until ${momentWords(until, h.offsetMinutes)}.`
+}
+
 /** The lines a funded booking's report opens with, in the order the person reads them. */
 export function bookedHeadLines(h: BookedHead): string[] {
   return [
     leadLine(h),
     `Receipt: ${h.receipt} ${RECEIPT_SHOWS}`,
     `Stop new commitments: ${h.stop} Your person opens it, signs in with the business's passkey and revokes this agent there. Your agent can't do that for you, and what it already committed stays in force.`,
-    `You authorized up to ${formatUsd(h.authorized.atOnce)} in total across your agent's open commitments, and at most ${formatUsd(h.authorized.perCommitment)} for any one. Your agent reserved ${formatUsd(h.reserved)} for this seller.`,
+    limitsLine(h),
   ]
 }
 
@@ -65,13 +93,11 @@ export function bookedHeadLines(h: BookedHead): string[] {
 export const commitmentHead = (c: SandboxCommitment, acceptance: Acceptance): BookedHead => ({
   reserved: fromDollars(c.amount),
   seller: c.seller,
+  sellerId: c.commitment.supplier.businessId,
   acceptance,
   receipt: c.receipt,
   stop: c.stop,
-  authorized: {
-    perCommitment: fromDollars(c.authorized.perCommitment),
-    atOnce: fromDollars(c.authorized.atOnce),
-  },
+  authorized: c.authorized,
 })
 
 /** The same facts for a tool's structured answer, in dollars. */
@@ -86,6 +112,8 @@ export function bookedHeadFacts(h: BookedHead) {
     authorized: {
       perCommitment: dollars(h.authorized.perCommitment),
       atOnce: dollars(h.authorized.atOnce),
+      suppliers: h.authorized.suppliers,
+      until: Number(h.authorized.until),
     },
   }
 }

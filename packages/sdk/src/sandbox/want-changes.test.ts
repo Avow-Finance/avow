@@ -19,6 +19,7 @@ import { changeInputArgs, readChangeInput } from '../node/change-input.js'
 import { unsentLines, wantFacts } from '../node/want.js'
 import { deployment } from '../test/sandbox-business.js'
 import type { ServicePreflight } from './agent.js'
+import { mandateLimitsOf } from './mandate-limits.js'
 import { mandateChangeAsk, namedChange } from './requests.js'
 import { chooseForWant, WANT_CHANGE_STEPS, type Want, type WantDeps } from './want.js'
 
@@ -157,7 +158,7 @@ function mandateDeps(o: {
           terms,
         }
       }
-      return { passes: true, price, amounts, terms }
+      return { passes: true, price, amounts, terms, authorized: mandateLimitsOf(m) }
     },
   }
   return { deps: d, assumed }

@@ -17,10 +17,11 @@ import { discloseSection, termsHash } from './terms.js'
 
 /**
  * The one booking every receipt example, test and page of copy uses: 8 H100s for 24 hours, which
- * is 192 GPU-hours of a test business's $2 H100 hour, so $384, with $192 held in the buyer's lock
- * for the seller. Here the hour is open to bargaining on its price: the buyer's agent proposed
- * $1.75, the seller's agent countered at the listed $2 and the buyer's agent accepted. It is an example: its signatures are
- * placeholders and no chain holds it, so it never stands for a real commitment.
+ * is 192 GPU-hours, bargained on a test business's H100 hour. The buyer's agent opened at $1.76 an
+ * hour ($337.92), against Tinderbrook's listed $2.20 ($422.40), the seller's agent countered at $2
+ * and the buyer's agent accepted, so $384, with $192 held in the buyer's lock for the seller. It is
+ * an example: its signatures are placeholders and no chain holds it, so it never stands for a real
+ * commitment.
  */
 
 const ZERO: Hex = `0x${'00'.repeat(32)}`
@@ -39,7 +40,7 @@ export const EXAMPLE_OFFER: ServiceOfferVersion = {
       'A test hour of one H100 GPU from a test business, where 8 H100s for 24 hours is 192 units.',
   },
   currency: 'USD',
-  unitPrice: 2_000_000n,
+  unitPrice: 2_200_000n,
   rules: {
     evidence: 'None. This is a test item and nothing is delivered.',
     leadTime: HOUR,
@@ -136,7 +137,7 @@ export function receiptExample(o: {
     current: null,
   })
   moves.push(
-    plain(add({ side: 'buyer', kind: 'propose', unitPrice: 1_750_000n, expiry: o.at + 120n })),
+    plain(add({ side: 'buyer', kind: 'propose', unitPrice: 1_760_000n, expiry: o.at + 120n })),
   )
   const counter = quoted(
     add({ side: 'supplier', kind: 'counter', unitPrice: 2_000_000n, expiry: o.at + 240n }),

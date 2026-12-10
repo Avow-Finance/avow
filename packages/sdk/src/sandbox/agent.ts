@@ -82,6 +82,7 @@ import { findGpuQuotes, type GpuQuote, type GpuQuotes } from './booking-quotes.j
 import { stopLink } from './connect.js'
 import { loadSandboxDeployment, madeOn, trustedFactory } from './deployment.js'
 import type { SandboxClient } from './fees.js'
+import { type MandateLimits, mandateLimitsOf } from './mandate-limits.js'
 import { heldMandates } from './mandates.js'
 import {
   type OfferSearchInput,
@@ -286,7 +287,14 @@ export const PREFLIGHT_UNCHECKED = ["Avow's relay budget", "the supplier's own a
  * carries it for the agent to weigh itself.
  */
 export type ServicePreflight =
-  | { passes: true; price: bigint; amounts: RefusalAmounts; terms: ServiceTerms }
+  | {
+      passes: true
+      price: bigint
+      amounts: RefusalAmounts
+      terms: ServiceTerms
+      /** The limits of the mandate the check ran under. */
+      authorized: MandateLimits
+    }
   | {
       passes: false
       code: ReasonCode
@@ -345,8 +353,8 @@ export interface SandboxCommitment {
   readonly amount: number
   /** The authority the agent has left after this booking, in dollars. */
   readonly left: number
-  /** What the administrator authorized under the mandate the booking ran under, in dollars. */
-  readonly authorized: { perCommitment: number; atOnce: number }
+  /** The limits of the mandate the booking ran under. */
+  readonly authorized: MandateLimits
   /** Everything the SDK knows about the commitment, its salt included. Keep the salt private. */
   readonly commitment: Commitment
   /**
@@ -1175,7 +1183,7 @@ function booker(m: {
       if (outright) return { passes: false, code: outright, layer: 'avow', price, amounts, terms }
       return refused
         ? { passes: false, ...refused, price, amounts, terms }
-        : { passes: true, price, amounts, terms }
+        : { passes: true, price, amounts, terms, authorized: mandateLimitsOf(h.mandate.message) }
     },
 
     async checkBid(base): Promise<BidPreflight> {
@@ -1504,10 +1512,7 @@ function booker(m: {
             : `sandbox business ${supplier.id}, which no check has verified`,
         amount: toDollars(reserve),
         left: toDollars(left),
-        authorized: {
-          perCommitment: toDollars(h.mandate.message.capPerCommitment),
-          atOnce: toDollars(capOf(h)),
-        },
+        authorized: mandateLimitsOf(h.mandate.message),
         commitment,
         verify: () =>
           verifyCommitment({

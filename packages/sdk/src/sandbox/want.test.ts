@@ -111,6 +111,13 @@ const sellers = (...list: { id: string; name: string; offers: ServiceOfferVersio
  * or when it checks under a change. `checked` lists the checks under the mandate as it stands.
  */
 const AGENT_KEY = '0x00000000000000000000000000000000000a6e47' as const
+/** The limits the mandate the check ran under states, as a passing check hands them on. */
+const LIMITS = {
+  perCommitment: dollars(200),
+  atOnce: dollars(200),
+  suppliers: [],
+  until: NOW + 86_400n,
+}
 
 function deps(o: {
   listed?: ServiceOfferVersion[] | null
@@ -149,7 +156,8 @@ function deps(o: {
       if (!assume) checked.push(offer)
       const terms = serviceOfferTerms(offer, quantity, builtAt, settlement)
       const refused = assume ? null : (o.refuse?.(offer) ?? null)
-      if (!refused) return { passes: true, price: dollars(16), amounts: AMOUNTS, terms }
+      if (!refused)
+        return { passes: true, price: dollars(16), amounts: AMOUNTS, terms, authorized: LIMITS }
       return {
         passes: false,
         code: 'mandate.supplier_not_allowed',
@@ -289,7 +297,7 @@ describe('what a want chooses', () => {
     // What the administrator authorized, as the check that passed read the mandate, and the key
     // the link to stop new commitments names.
     expect(choice).toMatchObject({
-      authorized: { perCommitment: dollars(5), atOnce: dollars(50) },
+      authorized: LIMITS,
       agentKey: AGENT_KEY,
     })
     if (choice.kind !== 'book') throw new Error('it books')

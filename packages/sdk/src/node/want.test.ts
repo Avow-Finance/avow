@@ -67,7 +67,12 @@ const choice: Extract<WantChoice, { kind: 'book' }> = {
   candidate: candidate(true),
   terms,
   builtAt: NOW,
-  authorized: { perCommitment: dollars(200), atOnce: dollars(1_000) },
+  authorized: {
+    perCommitment: dollars(200),
+    atOnce: dollars(200),
+    suppliers: [TINDERBROOK],
+    until: NOW + 3n * 24n * HOUR,
+  },
   agentKey: AGENT_KEY,
   passedOver: [],
 }
@@ -182,9 +187,9 @@ describe("a want's report", () => {
     expect(lines[2]).toBe(
       `Stop new commitments: https://testnet.avow.finance/#agent-${AGENT_KEY.toLowerCase()} Your person opens it, signs in with the business's passkey and revokes this agent there. Your agent can't do that for you, and what it already committed stays in force.`,
     )
-    // What the person authorized reads apart from what the agent reserved for this seller.
+    // The mandate's limits, as it states them, read apart from what was reserved for this seller.
     expect(lines[3]).toBe(
-      "You authorized up to $1,000 in total across your agent's open commitments, and at most $200 for any one. Your agent reserved $192 for this seller.",
+      `This agent can hold at most $200 at once, only with Tinderbrook Compute (test business), until ${momentWords(NOW + 3n * 24n * HOUR, 540)}.`,
     )
     expect(lines[4]).toMatch(
       new RegExp(
@@ -231,7 +236,7 @@ describe("a want's report", () => {
       receipt: expect.stringContaining('#receipt='),
       stop: `https://testnet.avow.finance/#agent-${AGENT_KEY.toLowerCase()}`,
       seller: 'Tinderbrook Compute (test business)',
-      authorized: { perCommitment: 200, atOnce: 1_000 },
+      authorized: { perCommitment: 200, atOnce: 200, suppliers: [TINDERBROOK] },
     })
   })
 

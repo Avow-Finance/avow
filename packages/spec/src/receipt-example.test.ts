@@ -18,14 +18,21 @@ const example = receiptExample({
 })
 
 describe('the receipt example', () => {
-  it('is 8 H100s for 24 hours, 192 GPU-hours at $2, so $384, with $192 held', () => {
+  it('is 8 H100s for 24 hours, 192 GPU-hours opened at $1.76 against $2.20 and agreed at $2, so $384, with $192 held', () => {
     const subject = example.link.subject?.content as ServiceSubject
     expect(subject.quantity).toBe(EXAMPLE_QUANTITY)
-    const agreed = { ...example.thread.base, unitPrice: 2_000_000n }
-    expect(serviceOfferQuote(agreed, EXAMPLE_QUANTITY)).toMatchObject({
-      total: 384_000_000n,
-      reserve: 192_000_000n,
-    })
+    const at = (unitPrice: bigint) =>
+      serviceOfferQuote({ ...example.thread.base, unitPrice }, EXAMPLE_QUANTITY)
+    // Listed at $2.20, opened at $1.76, agreed at $2.
+    expect(at(example.thread.base.unitPrice).total).toBe(422_400_000n)
+    const moves = example.thread.moves.map((m) => m.move)
+    expect(moves.map((m) => [m.kind, m.unitPrice])).toEqual([
+      ['propose', 1_760_000n],
+      ['counter', 2_000_000n],
+      ['accept', 2_000_000n],
+    ])
+    expect(at(1_760_000n).total).toBe(337_920_000n)
+    expect(at(2_000_000n)).toMatchObject({ total: 384_000_000n, reserve: 192_000_000n })
   })
 
   it('replays as a thread, agrees on the terms hash its link names, and travels in a link', () => {

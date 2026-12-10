@@ -26,6 +26,7 @@ import {
 import type { Address } from 'viem'
 import type { ServicePreflight } from './agent.js'
 import { type LiftingChange, liftingChange } from './lifting-change.js'
+import type { MandateLimits } from './mandate-limits.js'
 import { type OfferSearchInput, type OfferSearchOutcome, offerSearchOf } from './offer-search.js'
 import { MandateChangeRefused, mandateChangeAsk, type NamedMandateChange } from './requests.js'
 import { roundedUpLimit, roundedUpWithin } from './rounded-limit.js'
@@ -139,17 +140,6 @@ export interface WantBlocked {
   stop: WantStop
 }
 
-/**
- * The limits the administrator signed into the agent's mandate, in micros, as the mandate check read
- * them. A report says them apart from what the agent reserved, and a receipt never shows them.
- */
-export interface Authorized {
-  /** The most the mandate allows one commitment to reserve. */
-  perCommitment: bigint
-  /** The most the agent's commitments may hold in reserves at once. */
-  atOnce: bigint
-}
-
 /** What a want found before anything is sent. */
 export type WantChoice =
   /** The best fitting offer the mandate check passed, with the terms it built at `builtAt`. */
@@ -158,8 +148,8 @@ export type WantChoice =
       candidate: WantCandidate
       terms: ServiceTerms
       builtAt: bigint
-      /** What the administrator authorized, as the mandate check that passed read it. */
-      authorized: Authorized
+      /** The limits of the mandate the check that passed ran under. */
+      authorized: MandateLimits
       /** The agent's key, which the console link to stop its new commitments names. */
       agentKey: Address
       /** Better fits the check refused first, best first. */
@@ -362,9 +352,7 @@ export async function chooseForWant(deps: WantDeps, want: Want): Promise<WantCho
     const { terms } = checked
     const missed = terms ? bookingRequestMismatch(request, terms) : null
     if (terms && !missed && checked.passes) {
-      const { capPerCommitment, authority } = checked.amounts
-      // A check that passes reads the mandate it ran under, so it always knows its cap.
-      const authorized = { perCommitment: capPerCommitment ?? authority, atOnce: authority }
+      const authorized = checked.authorized
       const agentKey = await deps.agentKey()
       return { kind: 'book', candidate, terms, builtAt, authorized, agentKey, passedOver }
     }

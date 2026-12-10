@@ -158,6 +158,7 @@ export function sellerName(c: WantCandidate): string {
 export function wantBookedHead(
   choice: Extract<WantChoice, { kind: 'book' }>,
   order: ServiceOrder,
+  offsetMinutes?: number,
 ): BookedHead | null {
   const r = wantReceipt(order)
   const receipt = orderReceipt(order)
@@ -165,10 +166,12 @@ export function wantBookedHead(
   return {
     reserved: r.reserve,
     seller: sellerName(choice.candidate),
+    sellerId: choice.candidate.version.supplier,
     acceptance: order.status === 'accepted' ? 'accepted' : 'awaited',
     receipt,
     stop: stopLink(choice.agentKey),
     authorized: choice.authorized,
+    ...(offsetMinutes === undefined ? {} : { offsetMinutes }),
   }
 }
 
@@ -325,7 +328,7 @@ export function bookedLines(
 ): string[] {
   const at = (unix: bigint) => momentWords(unix, offsetMinutes)
   const r = wantReceipt(order)
-  const head = wantBookedHead(choice, order)
+  const head = wantBookedHead(choice, order, offsetMinutes)
   if (!r || !head) return [orderSentence(order)]
   const link = orderLink(order)
   return [

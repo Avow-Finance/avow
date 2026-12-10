@@ -106,6 +106,7 @@ describe('a want from code', () => {
     checks.mockReset()
     checks.mockImplementation(async (o) => ({
       passes: true,
+      authorized: { perCommitment: dollars(5), atOnce: dollars(50), suppliers: [], until: 0n },
       price: dollars(1),
       amounts: {
         needed: dollars(1),
