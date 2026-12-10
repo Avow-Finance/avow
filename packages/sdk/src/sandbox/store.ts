@@ -32,7 +32,8 @@ import { type Address, type Hex, isAddress } from 'viem'
  * so the agent books it once the setup is active, after a restart too. `auctions` holds each
  * notice the agent posted and each bid it signed, with Avow's receipt once it came back, so a send
  * that ends with no answer is sent again unchanged and the agent can check the outcome against its
- * own bid.
+ * own bid. `tool-sets` holds the MCP server's tool sets the agent or its developer turned on, so a
+ * client that doesn't refresh its list mid-session lists them once it starts again.
  */
 export type SandboxStoreItem =
   | 'business'
@@ -53,6 +54,7 @@ export type SandboxStoreItem =
   | 'reports'
   | 'want'
   | 'auctions'
+  | 'tool-sets'
 
 /**
  * Where a sandbox keeps its items, as text. In Node it's the `.avow` folder of the working

@@ -87,6 +87,7 @@ import { type CONSTRAINT_INPUTS, namesConstraints, orderNamesConstraints } from 
 import { bookingTools } from './booking-tools.js'
 import { CARRY_ON, readWait, WAIT_INPUT, waitSentence } from './carry-on.js'
 import { CHANGE_INPUT_PROPERTIES, readChangeInput } from './change-input.js'
+import { workerFolders } from './delegation.js'
 import { bargainAsk, bargainWayOut, ignoredWords, openedByAll } from './guided-bargain.js'
 import {
   askLines,
@@ -127,6 +128,18 @@ import {
   threadMoveTools,
 } from './thread-tools.js'
 import { type ToolAnswer, usd } from './tool-answer.js'
+import {
+  keepToolSets,
+  keptToolSets,
+  readToolSets,
+  TOOL_SET_TOOL_DEFS,
+  TOOL_SETS_SENTENCE,
+  type ToolSet,
+  type ToolSetTool,
+  toolSetsAnswer,
+  toolSetsInUse,
+  toolsIn,
+} from './tool-sets.js'
 import { bookedLines, sellerWords, unsentLines, wantFacts } from './want.js'
 import { BOOK_PENDING_WANT, WANT_SETUP_PROPERTIES, wantSetupTool } from './want-setup.js'
 
@@ -1172,6 +1185,7 @@ export const MCP_TOOLS = [
   ...AUCTION_TOOL_DEFS,
   ...SLICE_TOOL_DEFS,
   ...SETUP_TOOL_DEFS,
+  ...TOOL_SET_TOOL_DEFS,
 ] as const satisfies readonly {
   name:
     | SandboxTool
@@ -1184,6 +1198,7 @@ export const MCP_TOOLS = [
     | ConfirmTool
     | SliceTool
     | AuctionTool
+    | ToolSetTool
   /** What a client shows for the tool. */
   title: string
   /**
@@ -1318,9 +1333,15 @@ export function mcpAgent(
      * `order` or a card's Confirm. It changes nothing, and lets a test act at that moment.
      */
     onSend?: (e: { from: 'order' | 'card'; at: 'joined' | 'waiting' | 'sending' }) => void
+    /**
+     * The tool sets the developer named when the server started, with `--tools` or
+     * `AVOW_MCP_TOOLS`, listed beside `buying` whatever the folder keeps.
+     */
+    toolSets?: readonly ToolSet[]
   } = {},
 ) {
   const store = fileStore(join(dir, SANDBOX_DIR))
+  const launchSets = options.toolSets ?? []
   const clock = options.now ?? (() => BigInt(Math.floor(Date.now() / 1000)))
   const log = (line: string) => process.stderr.write(`${line}\n`)
   const connection = mcpConnection({
@@ -1366,7 +1387,45 @@ export function mcpAgent(
       sell: args.sell === true,
       trial: args.try === true,
     })
+    // An agent that connects to sell gets the selling tools listed, as if it had asked for them.
+    if (args.sell === true) await keepToolSets(store, ['selling'])
     return connectionAnswer(c, business ?? undefined)
+  }
+
+  /** The tool sets on now, as `toolSets` on the agent describes them. */
+  async function agentSets(): Promise<ToolSet[]> {
+    const avowDir = join(dir, SANDBOX_DIR)
+    const on = new Set<ToolSet>([
+      'buying',
+      ...launchSets,
+      ...(await keptToolSets(store)),
+      ...(await toolSetsInUse(store, () => workerFolders(avowDir).ids())),
+    ])
+    return [...on]
+  }
+
+  /**
+   * Turns tool sets on for this folder, or says which are on when it names none. It needs no
+   * connection and changes nothing an agent may do, only what the server lists.
+   */
+  async function enableTools(args: Record<string, unknown>): Promise<ToolAnswer> {
+    const given = args.sets ?? []
+    if (!Array.isArray(given) || given.some((w) => typeof w !== 'string')) {
+      throw new RangeError(`sets has to be a list of set names. ${TOOL_SETS_SENTENCE}`)
+    }
+    const { sets, unknown } = readToolSets(given as string[])
+    if (unknown.length > 0) {
+      throw new RangeError(
+        `There's no tool set named ${unknown.join(', ')}. ${TOOL_SETS_SENTENCE} Nothing was turned on.`,
+      )
+    }
+    const before = await agentSets()
+    await keepToolSets(store, sets)
+    const after = await agentSets()
+    return toolSetsAnswer(
+      after,
+      after.filter((s) => !before.includes(s)),
+    )
   }
 
   /** Answers for a tool that needs authority, while the agent has none yet. */
@@ -2852,9 +2911,23 @@ export function mcpAgent(
       await Promise.allSettled([...seeing])
       await workers.stop()
     },
+    /**
+     * The tool sets listed now: `buying`, the ones the server started with, the ones the folder
+     * keeps turned on and the ones its records show it already uses.
+     */
+    toolSets: agentSets,
+    /**
+     * The tools the server lists now, from the sets that are on. Every tool answers a call whether
+     * it's listed or not, so this decides what a client shows and nothing an agent may do.
+     */
+    async listed(): Promise<(typeof MCP_TOOLS)[number][]> {
+      const names = new Set<string>(toolsIn(await agentSets()))
+      return MCP_TOOLS.filter((t) => names.has(t.name))
+    },
     async call(name: string, args: Record<string, unknown>): Promise<ToolAnswer> {
       try {
         if (name === 'connect') return await connect(args)
+        if (name === ('enable_tools' satisfies ToolSetTool)) return await enableTools(args)
         if (isSetupTool(name)) {
           const c = await connection.state()
           if (name === 'set_up_avow' && (c.at === 'waiting' || c.at === 'enrolling')) {
@@ -2965,8 +3038,12 @@ export interface ServeIo {
 export function serve(
   dir: string,
   io: ServeIo = { input: process.stdin, output: process.stdout },
+  options: { toolSets?: readonly ToolSet[] } = {},
 ): void {
-  const agent = mcpAgent(dir)
+  const agent = mcpAgent(dir, options.toolSets ? { toolSets: options.toolSets } : {})
+  // The names the client was last given, so a call that changes them sends one notice.
+  let listedNames: string | null = null
+  const namesOf = (tools: readonly { name: string }[]) => tools.map((t) => t.name).join(',')
   const inFlight = new Set<Promise<void>>()
   agent
     .startWorkers()
@@ -3017,10 +3094,10 @@ export function serve(
           result: {
             protocolVersion:
               typeof asked === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(asked) ? asked : PROTOCOL,
-            capabilities: { tools: { listChanged: false }, resources: { listChanged: false } },
+            capabilities: { tools: { listChanged: true }, resources: { listChanged: false } },
             serverInfo: SERVER,
             instructions:
-              "These tools act as one business's agent on Avow's sandbox, on Tempo's testnet, with test dollars. Until the agent is connected, connect asks the business for authority, or set_up_avow sets a new business up, and either gives a link for the person to approve on their phone. Only they approve, and the agent's key never leaves this machine. Call status or setup_status with wait_seconds to hear the moment the approval lands, then carry on with the task you were given, within the mandate, without waiting to be asked again. Once connected, the agent commits the business only within the mandate the business signed. A refusal comes from the SDK checking the mandate on this machine, from Avow, from Avow's relay, from the lock or from the account's keychain. It names which, gives the reason code and the amounts, and says when the same booking could pass. A reserve that never landed with no reason given comes back as a failure, and the same booking might pass on another try.",
+              "These tools act as one business's agent on Avow's sandbox, on Tempo's testnet, with test dollars. Until the agent is connected, connect asks the business for authority, or set_up_avow sets a new business up, and either gives a link for the person to approve on their phone. Only they approve, and the agent's key never leaves this machine. The server lists the buying tools first. When your person asks you to sell, to bargain, to start workers, to run an auction or for the advanced tools, call enable_tools with that set before you look for a tool. Call status or setup_status with wait_seconds to hear the moment the approval lands, then carry on with the task you were given, within the mandate, without waiting to be asked again. Once connected, the agent commits the business only within the mandate the business signed. A refusal comes from the SDK checking the mandate on this machine, from Avow, from Avow's relay, from the lock or from the account's keychain. It names which, gives the reason code and the amounts, and says when the same booking could pass. A reserve that never landed with no reason given comes back as a failure, and the same booking might pass on another try.",
           },
         })
         return
@@ -3028,9 +3105,12 @@ export function serve(
       case 'ping':
         write({ id, result: {} })
         return
-      case 'tools/list':
-        write({ id, result: { tools: MCP_TOOLS } })
+      case 'tools/list': {
+        const tools = await agent.listed()
+        listedNames = namesOf(tools)
+        write({ id, result: { tools } })
         return
+      }
       case 'resources/list':
         write({ id, result: { resources: [APPROVAL_CARD, BOOKING_CARD] } })
         return
@@ -3073,6 +3153,15 @@ export function serve(
             isError: answer.isError,
           },
         })
+        // A client that listed the tools hears once when a call changed what's listed, such as
+        // enable_tools. One that ignores the notice lists them when it next starts.
+        if (listedNames !== null) {
+          const now = namesOf(await agent.listed())
+          if (now !== listedNames) {
+            listedNames = now
+            write({ method: 'notifications/tools/list_changed' })
+          }
+        }
         return
       }
       default:
@@ -3085,9 +3174,10 @@ export function serve(
  * Adds the server to one MCP client, or prints the block any other client reads, against this
  * folder's agent.
  */
-function add(client: string | undefined, dir: string): number {
+function add(client: string | undefined, dir: string, toolSets: readonly ToolSet[] | null): number {
   const server = realpathSync(fileURLToPath(import.meta.url))
-  const launch = { name: SERVER.name, command: process.execPath, args: [server, '--dir', dir] }
+  const args = [server, '--dir', dir, ...(toolSets ? ['--tools', toolSets.join(',')] : [])]
+  const launch = { name: SERVER.name, command: process.execPath, args }
   if (client === 'config') {
     process.stdout.write(mcpServersJson(launch))
     return 0
@@ -3103,7 +3193,16 @@ function add(client: string | undefined, dir: string): number {
     : 'ask it to connect to your Avow business'
   const added = addToClient(client, launch, { dir, next })
   console.log(`\n${added.message}`)
+  if (added.ok) console.log(`\n${toolSetsLine(toolSets)}`)
   return added.ok ? 0 : 1
+}
+
+/** What `mcp add` says about the tools the client will list. */
+export function toolSetsLine(toolSets: readonly ToolSet[] | null): string {
+  const named = (toolSets ?? []).filter((s) => s !== 'buying')
+  return named.length > 0
+    ? `The server lists the buying tools and ${named.join(', ')}, and the agent turns on any other set with enable_tools.`
+    : 'The server lists the buying tools, and the agent turns on selling, negotiation, workers, auctions or advanced with enable_tools when you ask for them. Add --tools all to list every tool from the start.'
 }
 
 /** Runs only as the command, so a test can import the server. */
@@ -3115,19 +3214,35 @@ const isMain = (() => {
   }
 })()
 /**
- * `avow-sandbox-mcp [add <client> | add config | --dir <folder>]`, which `avow-sandbox mcp` runs too, so npx
+ * `avow-sandbox-mcp [add <client> | add config | --dir <folder>] [--tools <sets>]`, which `avow-sandbox mcp` runs too, so npx
  * finds it with nothing installed first.
  */
 export function mcpCommand(argv: readonly string[]): void {
+  const tools = argv.indexOf('--tools')
+  const named = tools >= 0 ? readToolSets(argv[tools + 1] ?? '') : null
   if (argv[0] === 'add') {
-    process.exitCode = add(argv[1], process.cwd())
+    if (named && named.unknown.length > 0) {
+      console.error(`There's no tool set named ${named.unknown.join(', ')}. ${TOOL_SETS_SENTENCE}`)
+      process.exitCode = 1
+      return
+    }
+    process.exitCode = add(argv[1], process.cwd(), named ? named.sets : null)
     return
   }
   const at = argv.indexOf('--dir')
   const dir = resolve(at >= 0 ? (argv[at + 1] ?? '.') : '.')
+  // The flag and the variable each add sets, and a word naming none is said on standard error,
+  // since the client that started the server shows no refusal.
+  const fromEnv = readToolSets(process.env.AVOW_MCP_TOOLS ?? '')
+  const unknown = [...(named?.unknown ?? []), ...fromEnv.unknown]
+  if (unknown.length > 0) {
+    process.stderr.write(
+      `Left out tool sets that don't exist, ${unknown.join(', ')}. ${TOOL_SETS_SENTENCE}\n`,
+    )
+  }
   // Standard output carries the protocol, so anything the SDK prints goes to standard error.
   console.log = (...items: unknown[]) => console.error(...items)
-  serve(dir)
+  serve(dir, undefined, { toolSets: [...(named?.sets ?? []), ...fromEnv.sets] })
 }
 
 if (isMain) mcpCommand(process.argv.slice(2))

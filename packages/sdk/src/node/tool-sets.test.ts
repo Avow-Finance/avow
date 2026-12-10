@@ -1,0 +1,222 @@
+import { spawnSync } from 'node:child_process'
+import { mkdirSync, mkdtempSync, readFileSync, realpathSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { dirname, join } from 'node:path'
+import { fileURLToPath } from 'node:url'
+import { Client } from '@modelcontextprotocol/sdk/client/index.js'
+import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js'
+import { ToolListChangedNotificationSchema } from '@modelcontextprotocol/sdk/types.js'
+import { afterEach, describe, expect, it } from 'vitest'
+import { memoryStore } from '../sandbox/store.js'
+import { MCP_TOOLS, toolSetsLine } from './mcp.js'
+import { fileStore, SANDBOX_DIR } from './platform.js'
+import {
+  keepToolSets,
+  keptToolSets,
+  readToolSets,
+  TOOL_SET_OF,
+  TOOL_SETS,
+  toolSetsInUse,
+  toolsIn,
+} from './tool-sets.js'
+import { WORKERS_DIR } from './worker-socket.js'
+
+const SERVER = join(dirname(fileURLToPath(import.meta.url)), '..', '..', 'dist', 'node', 'mcp.js')
+const PAGE = readFileSync(
+  join(import.meta.dirname, '../../../../fern/docs/pages/tools.mdx'),
+  'utf8',
+)
+
+/** The tools a first buy needs, which every server lists. */
+const BUYING = [
+  'connect',
+  'status',
+  'set_up_avow',
+  'setup_status',
+  'cancel_setup',
+  'authority',
+  'want',
+  'test_sellers',
+  'check',
+  'book',
+  'confirm_booking',
+  'order',
+  'request_change',
+  'request_status',
+  'commitments',
+  'verify',
+  'top_up',
+  'enable_tools',
+]
+
+let client: Client | null = null
+afterEach(async () => {
+  await client?.close()
+  client = null
+})
+
+async function start(dir: string, extra: readonly string[] = [], env: Record<string, string> = {}) {
+  client = new Client({ name: 'avow-test', version: '0.0.0' })
+  await client.connect(
+    new StdioClientTransport({
+      command: process.execPath,
+      args: [SERVER, '--dir', dir, ...extra],
+      env: { ...(process.env as Record<string, string>), ...env },
+      stderr: 'ignore',
+    }),
+  )
+  return client
+}
+const names = async (c: Client) => (await c.listTools()).tools.map((t) => t.name).sort()
+
+describe('the tool sets', () => {
+  it('put every tool the server has in one set, and leave no set empty', () => {
+    expect(Object.keys(TOOL_SET_OF).sort()).toEqual(MCP_TOOLS.map((t) => t.name).sort())
+    for (const set of TOOL_SETS) expect(Object.values(TOOL_SET_OF), set).toContain(set)
+    expect(toolsIn(TOOL_SETS).sort()).toEqual(MCP_TOOLS.map((t) => t.name).sort())
+  })
+
+  it('list the buying tools by default, which take a first buy to a checked commitment', () => {
+    expect([...toolsIn([])].sort()).toEqual([...BUYING].sort())
+    // Buying is always on, so naming another set only adds to it.
+    expect(toolsIn(['workers'])).toEqual(
+      expect.arrayContaining([...BUYING, 'delegate', 'slices', 'end_slice']),
+    )
+  })
+
+  it('read set names from a flag, a variable or a tool, and keep unknown words apart', () => {
+    expect(readToolSets('selling, workers')).toEqual({ sets: ['selling', 'workers'], unknown: [] })
+    expect(readToolSets(['ALL']).sets).toEqual([...TOOL_SETS])
+    expect(readToolSets('')).toEqual({ sets: [], unknown: [] })
+    expect(readToolSets('selling,shopping')).toEqual({ sets: ['selling'], unknown: ['shopping'] })
+  })
+
+  it('keep the sets turned on in the folder, adding to what it kept', async () => {
+    const store = memoryStore()
+    expect(await keptToolSets(store)).toEqual([])
+    expect(await keepToolSets(store, ['selling'])).toEqual(['selling'])
+    expect(await keepToolSets(store, ['buying', 'auctions'])).toEqual(['selling', 'auctions'])
+    expect(await keptToolSets(store)).toEqual(['selling', 'auctions'])
+    // A file that doesn't read keeps nothing, rather than stopping the server.
+    await store.write('tool-sets', 'not json')
+    expect(await keptToolSets(store)).toEqual([])
+  })
+
+  it('turn on what a folder already uses, so an existing setup keeps its tools', async () => {
+    const none = async () => [] as string[]
+    const store = memoryStore()
+    expect(await toolSetsInUse(store, none)).toEqual([])
+    await store.write('seller-ask', '{}')
+    await store.write('threads', '{"threads":[]}')
+    await store.write('auctions', '{"auctions":[]}')
+    expect(await toolSetsInUse(store, none)).toEqual(['selling', 'negotiation', 'auctions'])
+    expect(await toolSetsInUse(memoryStore(), async () => ['0123456789ab'])).toEqual(['workers'])
+    // A record that can't be read counts as one there.
+    const broken = memoryStore()
+    await broken.write('services', 'not json')
+    expect(await toolSetsInUse(broken, none)).toEqual(['selling'])
+  })
+
+  it('are listed in the tools reference, each with every tool in it', () => {
+    const start = PAGE.indexOf('\n### Tool sets\n')
+    expect(start).toBeGreaterThanOrEqual(0)
+    const section = PAGE.slice(start, PAGE.indexOf('\n### ', start + 5))
+    for (const set of TOOL_SETS) {
+      const row = new RegExp(`^\\| \`${set}\` \\|[^|]+\\|(.+)\\|$`, 'm').exec(section)?.[1] ?? ''
+      expect(row, set).not.toBe('')
+      const listed = [...row.matchAll(/`([a-z_]+)`/g)].map((m) => m[1]).sort()
+      const inSet = Object.entries(TOOL_SET_OF)
+        .filter(([, s]) => s === set)
+        .map(([t]) => t)
+        .sort()
+      expect(listed, set).toEqual(inSet)
+    }
+  })
+})
+
+describe('the MCP server with tool sets', () => {
+  it('lists the buying tools in a new folder, and still answers a tool it does not list', async () => {
+    const c = await start(mkdtempSync(join(tmpdir(), 'avow-sets-')))
+    expect(await names(c)).toEqual([...BUYING].sort())
+    expect(c.getServerCapabilities()?.tools?.listChanged).toBe(true)
+    expect(c.getInstructions()).toContain('call enable_tools with that set')
+    // A tool from a set that's off answers as it always did, here refusing until the agent connects.
+    const offers = await c.callTool({ name: 'offers', arguments: {} })
+    const text = (offers.content as { text: string }[])[0]?.text ?? ''
+    expect(text).not.toContain("There's no tool named")
+    expect(offers.isError).toBe(true)
+  }, 30_000)
+
+  it('turns a set on with enable_tools, tells the client, and keeps it for the next start', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'avow-sets-'))
+    const c = await start(dir)
+    await names(c)
+    let told = 0
+    c.setNotificationHandler(ToolListChangedNotificationSchema, () => {
+      told += 1
+    })
+    const asked = await c.callTool({ name: 'enable_tools', arguments: { sets: ['selling'] } })
+    expect(asked.isError).toBe(false)
+    expect(asked.structuredContent).toMatchObject({
+      sets: ['buying', 'selling'],
+      added: ['selling'],
+    })
+    await expect.poll(() => told).toBe(1)
+    expect(await names(c)).toContain('publish_offer')
+    // Asking again changes nothing, so the client hears nothing new.
+    await c.callTool({ name: 'enable_tools', arguments: { sets: ['selling'] } })
+    const refused = await c.callTool({ name: 'enable_tools', arguments: { sets: ['shopping'] } })
+    expect(refused.isError).toBe(true)
+    expect((refused.content as { text: string }[])[0]?.text).toContain('Nothing was turned on')
+    expect(told).toBe(1)
+    await c.close()
+    const again = await start(dir)
+    expect(await names(again)).toEqual(
+      [
+        ...BUYING,
+        ...Object.keys(TOOL_SET_OF).filter(
+          (t) => TOOL_SET_OF[t as keyof typeof TOOL_SET_OF] === 'selling',
+        ),
+      ].sort(),
+    )
+  }, 30_000)
+
+  it('lists the sets --tools and AVOW_MCP_TOOLS name, and what the folder already uses', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'avow-sets-'))
+    mkdirSync(join(dir, SANDBOX_DIR, WORKERS_DIR, '0123456789ab'), { recursive: true })
+    await fileStore(join(dir, SANDBOX_DIR)).write('threads', '{"threads":[]}')
+    const c = await start(dir, ['--tools', 'auctions'], { AVOW_MCP_TOOLS: 'advanced' })
+    const listed = await names(c)
+    for (const tool of ['delegate', 'negotiate', 'post_tender', 'search_offers']) {
+      expect(listed).toContain(tool)
+    }
+    expect(listed).not.toContain('publish_offer')
+  }, 30_000)
+
+  it('adds the server with the sets --tools names, and refuses a set that does not exist', () => {
+    const dir = realpathSync(mkdtempSync(join(tmpdir(), 'avow-sets-add-')))
+    const run = spawnSync(
+      process.execPath,
+      [SERVER, 'add', 'config', '--tools', 'selling,workers'],
+      {
+        cwd: dir,
+        encoding: 'utf8',
+      },
+    )
+    expect(run.status).toBe(0)
+    const servers: Record<string, { args: string[] }> = JSON.parse(run.stdout).mcpServers
+    expect(Object.values(servers)[0]?.args.slice(1)).toEqual([
+      '--dir',
+      dir,
+      '--tools',
+      'selling,workers',
+    ])
+    const wrong = spawnSync(process.execPath, [SERVER, 'add', 'config', '--tools', 'shopping'], {
+      cwd: dir,
+      encoding: 'utf8',
+    })
+    expect(wrong.status).toBe(1)
+    expect(wrong.stderr).toContain("There's no tool set named shopping")
+    expect(toolSetsLine(null)).toContain('--tools all')
+  }, 30_000)
+})

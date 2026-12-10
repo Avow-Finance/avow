@@ -4,6 +4,7 @@ import { describe, expect, it } from 'vitest'
 import { HELP_ALL } from './help.js'
 import { MCP_TOOLS } from './mcp.js'
 import { MCP_CLIENTS } from './mcp-clients.js'
+import { TOOL_SETS } from './tool-sets.js'
 
 const ROOT = join(import.meta.dirname, '../../../..')
 const read = (path: string) => readFileSync(join(ROOT, path), 'utf8')
@@ -19,7 +20,7 @@ const toolLikeNames = (text: string) => new Set([...text.matchAll(/`([a-z_]+)`/g
  * Words in backticks that look like a tool's name and are the names of a tool's arguments, or the
  * values one takes, such as the categories a buyer's mandate commits to.
  */
-const ARGUMENTS = new Set([
+const ARGUMENTS = new Set<string>([
   'payee',
   'wait_seconds',
   'try',
@@ -27,6 +28,8 @@ const ARGUMENTS = new Set([
   'buyer',
   'compute',
   'service',
+  // The tool sets enable_tools takes.
+  ...TOOL_SETS,
 ])
 
 /** Each command line the text runs through npx, as the words after `npx`. */
