@@ -11,3 +11,17 @@ Check every commitment against the chain before you rely on it, since the open v
 3. **A supplier's check.** [The local check](/docs/reference/supplier-adapter#the-local-check) is the call a supplier's booking system makes before it delivers.
 4. **Dependencies.** [Checking dependencies](/docs/composable-commitments/dependency-check) reads the upstream booking a commitment relies on, and proves only that it was accepted when it was checked.
 5. **What happened since.** [Commitment events](/docs/reference/commitment-events) are notices of each change on the lock. Each grants nothing, so verify the commitment before acting on one.
+
+## Share a receipt
+
+A receipt is the same commitment read for a person. From the next release, `want` and `book` report a `#receipt=` link beside the `#verify=` one, and `receiptUrl` in `@avow-finance/sdk` builds one from code. Send it to anyone who should see what your agent committed to.
+
+The link carries the commitment's reference, the terms' subject section with its own salt, and the transaction that funded the reserve when the agent saw it land. `encodeReceiptToken` and `decodeReceiptToken` in `@avow-finance/spec` write and read it. The page it opens reads everything else from the lock on Tempo and asks Avow nothing.
+
+- **What was bought and when.** The subject, checked against the terms hash the lock holds, so a link can't show terms the commitment doesn't have.
+- **The seller.** Named as a test business when it's one of Avow's test sellers or the demo GPU supplier. Any other seller is a sandbox business no check has verified.
+- **The money.** What the lock holds for the seller now.
+- **The transaction.** A link to Tempo's explorer, shown only once the transaction's own log shows the lock reserving this commitment.
+- **Release.** When the reserve comes back, the free cancellation, the late-cancellation and no-show charges and the contest window, all as the lock holds them.
+
+The receipt shows nothing of your mandate. The price sits in another section of the terms, the commitment's salt stays with the parties, and no limit your administrator set appears on it. `avow-sandbox verify` takes a receipt link as it takes a `#verify=` link.

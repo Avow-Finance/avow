@@ -19,6 +19,7 @@ import {
   checkEnvelope,
   checkMandate,
   dailyLimitOf,
+  discloseSection,
   GPU_RESERVATION,
   type GpuBookingRequest,
   type GpuReservationTerms,
@@ -96,7 +97,7 @@ import {
   readOwnRequest,
   supplierAsk,
 } from './requests.js'
-import { SANDBOX_SCREEN_URL, sessionRelay, verifyUrl } from './session.js'
+import { receiptUrl, SANDBOX_SCREEN_URL, sessionRelay, verifyUrl } from './session.js'
 import { readSetupCeilings } from './setup-request.js'
 import {
   addCommitment,
@@ -321,10 +322,17 @@ export interface SandboxCommitment {
   readonly reference: CommitmentReference
   /** A link anyone can open to check the commitment, which carries the reference. */
   readonly link: string
+  /**
+   * A link anyone can open to read the commitment as a receipt, which carries the reference, the
+   * terms' subject and the funding transaction, and nothing of the mandate.
+   */
+  readonly receipt: string
   /** The reserve, in dollars. */
   readonly amount: number
   /** The authority the agent has left after this booking, in dollars. */
   readonly left: number
+  /** What the administrator authorized under the mandate the booking ran under, in dollars. */
+  readonly authorized: { perCommitment: number; atOnce: number }
   /** Everything the SDK knows about the commitment, its salt included. Keep the salt private. */
   readonly commitment: Commitment
   /**
@@ -1447,8 +1455,20 @@ function booker(m: {
       return {
         reference,
         link: verifyUrl(reference, m.screenUrl),
+        receipt: receiptUrl(
+          {
+            reference,
+            subject: discloseSection(commitment.terms, commitment.salt, 'subject'),
+            fundedIn: commitment.reservedIn,
+          },
+          m.screenUrl,
+        ),
         amount: toDollars(reserve),
         left: toDollars(left),
+        authorized: {
+          perCommitment: toDollars(h.mandate.message.capPerCommitment),
+          atOnce: toDollars(capOf(h)),
+        },
         commitment,
         verify: () =>
           verifyCommitment({

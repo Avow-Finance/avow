@@ -16,6 +16,7 @@ import {
   termsRows,
   whenIn,
 } from '@avow-finance/spec'
+import type { Authorized } from '../sandbox/want.js'
 import type { CardQuote, PendingBooking } from './pending-bookings.js'
 
 /**
@@ -203,3 +204,14 @@ export function noFitSentence(found: NoFit): string {
   const missed = found.missedBy ? ` Most missed by this: ${describeReason(found.missedBy)}.` : ''
   return `No offer carries out what your person asked for, so nothing was ${found.what}. The suppliers gave ${found.seen} quote${found.seen === 1 ? '' : 's'} for that window.${missed}${unlisted.join('')} Tell your person what was missed and ask what to loosen.`
 }
+
+/**
+ * What the administrator authorized, said apart from what the agent reserved, since the mandate's
+ * limits are the business's own and the receipt anyone can open leaves them out.
+ */
+export const authorizedSentence = (a: Authorized): string =>
+  `You authorized your agent up to ${formatUsd(a.perCommitment)} for one commitment and ${formatUsd(a.atOnce)} reserved at once. The receipt leaves your limits out.`
+
+/** Where anyone can read the commitment as a receipt, and what it shows. */
+export const receiptSentence = (receipt: string): string =>
+  `Anyone can open the receipt, which reads the commitment from the chain and shows what was bought, the reserve held for the seller, the funding transaction and when the reserve comes back, at ${receipt}`

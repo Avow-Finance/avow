@@ -7,6 +7,7 @@ import {
 import { type LockedBacking, MemoryChain } from '@avow-finance/verifier'
 import type { Address, Hex } from 'viem'
 import { describe, expect, it } from 'vitest'
+import { receiptUrl } from './session.js'
 import { checkShared, sharedJson, sharedSentences, sharedToken } from './shared.js'
 
 const CHAIN_ID = 42431
@@ -78,6 +79,15 @@ describe('checking a commitment someone shared', () => {
     const token = encodeCommitmentReference(reference)
     expect(sharedToken(link)).toBe(token)
     expect(sharedToken(` ${token} `)).toBe(token)
+  })
+
+  it('reads the reference a receipt link carries, so a receipt checks as a #verify= link does', async () => {
+    const receipt = receiptUrl({ reference, subject: null, fundedIn: null })
+    expect(sharedToken(receipt)).toBe(encodeCommitmentReference(reference))
+    const found = await checkShared({ link: receipt }, { chain: chainWith(backing()) })
+    expect(found).toMatchObject({ standing: true, reference })
+    expect(sharedToken('https://try.testnet.avow.finance/#receipt=nonsense')).toBe('')
+    expect(await checkShared({ link: '#receipt=nonsense' })).toMatchObject({ standing: false })
   })
 
   it('says what the lock holds, and whether it pays the address given', async () => {

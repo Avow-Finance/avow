@@ -100,6 +100,17 @@ export interface PassedOver {
 }
 
 /** What a want found before anything is sent. */
+/**
+ * The limits the administrator signed into the agent's mandate, in micros, as the mandate check read
+ * them. A report says them apart from what the agent reserved, and a receipt never shows them.
+ */
+export interface Authorized {
+  /** The most the mandate allows one commitment to reserve. */
+  perCommitment: bigint
+  /** The most the agent's commitments may hold in reserves at once. */
+  atOnce: bigint
+}
+
 export type WantChoice =
   /** The best fitting offer the mandate check passed, with the terms it built at `builtAt`. */
   | {
@@ -107,6 +118,8 @@ export type WantChoice =
       candidate: WantCandidate
       terms: ServiceTerms
       builtAt: bigint
+      /** What the administrator authorized, as the mandate check that passed read it. */
+      authorized: Authorized
       /** Better fits the check refused first, best first. */
       passedOver: PassedOver[]
     }
@@ -290,7 +303,10 @@ export async function chooseForWant(deps: WantDeps, want: Want): Promise<WantCho
     const { terms } = checked
     const missed = terms ? bookingRequestMismatch(request, terms) : null
     if (terms && !missed && checked.passes) {
-      return { kind: 'book', candidate, terms, builtAt, passedOver }
+      const { capPerCommitment, authority } = checked.amounts
+      // A check that passes reads the mandate it ran under, so it always knows its cap.
+      const authorized = { perCommitment: capPerCommitment ?? authority, atOnce: authority }
+      return { kind: 'book', candidate, terms, builtAt, authorized, passedOver }
     }
     const refusal: WantRefusal = missed
       ? { code: missed, layer: 'sdk', amounts: null }

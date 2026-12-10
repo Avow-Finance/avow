@@ -257,6 +257,10 @@ describe('what a want chooses', () => {
     const { deps: d, checked } = deps({ listed: [offer] })
     const choice = await chooseForWant(d, want)
     expect(choice).toMatchObject({ kind: 'book', builtAt: NOW, passedOver: [] })
+    // What the administrator authorized, as the check that passed read the mandate.
+    expect(choice).toMatchObject({
+      authorized: { perCommitment: dollars(5), atOnce: dollars(50) },
+    })
     if (choice.kind !== 'book') throw new Error('it books')
     expect(choice.candidate.version).toEqual(offer)
     expect(choice.terms.subject.quantity).toBe(4)

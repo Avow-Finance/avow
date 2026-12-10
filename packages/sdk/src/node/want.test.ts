@@ -1,9 +1,11 @@
 import {
+  decodeReceiptToken,
   dollars,
   offerMatch,
   type ServiceOfferVersion,
   type ServiceOrder,
   serviceOfferTerms,
+  toWire,
 } from '@avow-finance/spec'
 import { describe, expect, it } from 'vitest'
 import { momentWords } from '../sandbox/time-words.js'
@@ -72,6 +74,7 @@ const choice: Extract<WantChoice, { kind: 'book' }> = {
   candidate: candidate(true),
   terms,
   builtAt: NOW,
+  authorized: { perCommitment: dollars(10), atOnce: dollars(40) },
   passedOver: [],
 }
 
@@ -92,6 +95,8 @@ const accepted = {
   },
   requestedAt: NOW,
   status: 'accepted',
+  reserve: { fundedIn: `0x${'33'.repeat(32)}`, amount: dollars(8), acceptBy: NOW + 300n },
+  acceptedIn: null,
   quote: {
     terms,
     salt: `0x${'11'.repeat(32)}`,
@@ -177,13 +182,19 @@ describe("a want's report", () => {
   it('leads with the reserve, then what was bought, the link and how to cancel or dispute', () => {
     const lines = bookedLines(choice, accepted, 540)
     expect(lines.join(' ')).not.toMatch(/\.000Z/)
-    expect(lines[1]).toContain(`delivery due by ${momentWords(NOW + HOUR, 540)}.`)
+    expect(lines[2]).toContain(`delivery due by ${momentWords(NOW + HOUR, 540)}.`)
     expect(lines[0]).toBe(
-      `Reserved $8 in your business's lock for Tinderbrook Compute (test business) (${TINDERBROOK}).`,
+      `Your agent reserved $8 in your business's lock for Tinderbrook Compute (test business) (${TINDERBROOK}).`,
     )
-    expect(lines[1]).toMatch(/^Bought 4 units of "Test GPU hour" for \$16, \$4 a unit/)
+    expect(lines[1]).toBe(
+      'You authorized your agent up to $10 for one commitment and $40 reserved at once. The receipt leaves your limits out.',
+    )
+    expect(lines[2]).toMatch(/^Bought 4 units of "Test GPU hour" for \$16, \$4 a unit/)
     expect(lines).toContain('The seller accepted on the lock, so the commitment stands.')
     expect(lines.join(' ')).toMatch(/Anyone can check the commitment at \S+#verify=/)
+    expect(lines).toContainEqual(
+      expect.stringMatching(/^Anyone can open the receipt, .* at \S+#receipt=\S+$/),
+    )
     expect(lines.join(' ')).toMatch(/To cancel, your person cancels from your business before/)
     expect(lines.join(' ')).toMatch(/late cancellation can be charged up to \$3\.20/)
     expect(lines.join(' ')).toMatch(/a no-show up to \$8/)
@@ -199,7 +210,20 @@ describe("a want's report", () => {
       reserved: 8,
       price: 16,
       link: expect.stringContaining('#verify='),
+      receipt: expect.stringContaining('#receipt='),
+      authorized: { perCommitment: 10, atOnce: 40 },
     })
+  })
+
+  it('links a receipt that carries the subject, the funding transaction and no mandate', () => {
+    const receipt = wantFacts(choice, accepted).receipt as string
+    const read = decodeReceiptToken(receipt.slice(receipt.indexOf('#receipt=') + 9))
+    expect(read.ok).toBe(true)
+    if (!read.ok) return
+    expect(read.value.reference).toMatchObject({ lock: LOCK.toLowerCase(), side: 'buyer' })
+    expect(read.value.subject?.content).toMatchObject({ item: { name: 'Test GPU hour' } })
+    expect(read.value.fundedIn).toBe(`0x${'33'.repeat(32)}`)
+    expect(JSON.stringify(toWire(read.value))).not.toMatch(/mandate|consideration":\{/)
   })
 
   it('calls a seller that is no test business a sandbox business no check has verified', () => {

@@ -21,8 +21,10 @@ import {
   type SandboxCommitment,
 } from '../sandbox/agent.js'
 import { changeWords } from '../sandbox/requests.js'
+import { fromDollars } from '../sandbox/terms.js'
 import { readConfirm, readGpuRequest, readServiceRequest } from './booking-input.js'
 import {
+  authorizedSentence,
   awaitingSentence,
   cardOf,
   cardOptions,
@@ -31,6 +33,7 @@ import {
   type NoFit,
   noFitSentence,
   optionSentence,
+  receiptSentence,
   refusalWords,
   refuserOf,
 } from './booking-words.js'
@@ -332,8 +335,13 @@ export function bookingTools(deps: {
     const passed = checks.filter((k) => k.passed).length
     return {
       text: [
-        `${lead}: ${resource.count} ${resource.gpu} with ${supplier} from ${startAt.local === `${startAt.utc} (UTC)` ? startAt.utc : `${startAt.local}, which is ${startAt.utc}`}, backed by ${usd(c.amount)} reserved in your business's lock.`,
+        `${lead}: ${resource.count} ${resource.gpu} with ${supplier} from ${startAt.local === `${startAt.utc} (UTC)` ? startAt.utc : `${startAt.local}, which is ${startAt.utc}`}. Your agent reserved ${usd(c.amount)} in your business's lock for this supplier.`,
+        authorizedSentence({
+          perCommitment: fromDollars(c.authorized.perCommitment),
+          atOnce: fromDollars(c.authorized.atOnce),
+        }),
         `On this machine the open verifier passed ${passed} of ${checks.length} checks. The supplier accepts on the lock before the window opens, and the commitments tool shows when it does.`,
+        receiptSentence(c.receipt),
         `Anyone can check the commitment at ${c.link}`,
       ].join(' '),
       structured: {
@@ -345,6 +353,8 @@ export function bookingTools(deps: {
         checks,
         reference: toWire(c.reference),
         link: c.link,
+        receipt: c.receipt,
+        authorized: c.authorized,
         left: c.left,
         screen: screen(),
       },

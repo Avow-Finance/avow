@@ -20,8 +20,9 @@ import {
   type WantRefusal,
   wantReceipt,
 } from '../sandbox/want.js'
+import { authorizedSentence, receiptSentence } from './booking-words.js'
 import { readSearchInput, STRANGERS_WORDS } from './offer-search.js'
-import { orderLink, orderSentence, outcomeSentence, span } from './services.js'
+import { orderLink, orderReceipt, orderSentence, outcomeSentence, span } from './services.js'
 import { changeSaid } from './try-ask.js'
 
 /**
@@ -212,12 +213,15 @@ export function bookedLines(
   const r = wantReceipt(order)
   if (!r) return [orderSentence(order)]
   const link = orderLink(order)
+  const receipt = orderReceipt(order)
   return [
-    `Reserved ${formatUsd(r.reserve)} in your business's lock for ${sellerWords(choice.candidate)}.`,
+    `Your agent reserved ${formatUsd(r.reserve)} in your business's lock for ${sellerWords(choice.candidate)}.`,
+    authorizedSentence(choice.authorized),
     `Bought ${units(r.quantity)} of ${quotedText(r.item)} for ${formatUsd(r.price)}, ${formatUsd(r.unitPrice)} a unit, with delivery due by ${at(r.deliverBy)}. The price is paid outside the lock, by the route the offer names, and the reserve backs only the charges below.`,
     order.status === 'accepted'
       ? 'The seller accepted on the lock, so the commitment stands.'
       : `The seller has until ${at(r.acceptBy)} to accept on the lock, and the reserve comes back if it doesn't.`,
+    ...(receipt ? [receiptSentence(receipt)] : []),
     ...(link ? [`Anyone can check the commitment at ${link}`] : []),
     ...cancelAndDisputeWords(r, offsetMinutes),
     ...passedOverWords(choice.passedOver),
@@ -305,9 +309,14 @@ export function wantFacts(choice: WantChoice, order: ServiceOrder | null): Recor
     order: order?.orderId ?? null,
     orderStatus: order?.status ?? null,
     reserved: r && Number(r.reserve) / 1_000_000,
+    authorized: {
+      perCommitment: Number(choice.authorized.perCommitment) / 1_000_000,
+      atOnce: Number(choice.authorized.atOnce) / 1_000_000,
+    },
     price: r && Number(r.price) / 1_000_000,
     freeCancelBy: r && Number(r.freeCancelBy),
     link: order ? orderLink(order) : null,
+    receipt: order ? orderReceipt(order) : null,
   }
 }
 
