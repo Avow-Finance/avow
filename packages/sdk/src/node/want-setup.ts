@@ -139,7 +139,14 @@ const dueWords = (afterDelivery: bigint) => {
 function paymentWords(c: WantCandidate): string {
   const { route, dueAfterDelivery } = c.version.rules.payment
   const how = route === 'invoice' ? "by the seller's invoice" : 'by transfer to the seller'
-  const paid = `The ${formatUsd(c.quote.total)} is due ${dueWords(dueAfterDelivery)}, ${how}, and the ${formatUsd(c.quote.reserve)} held comes back unless the seller charges a late cancellation or a no-show`
+  // A charge the offer sets to zero is left out of the terms, so only the charges it carries show.
+  const charges = [
+    c.quote.lateCancellation > 0n ? 'a late cancellation' : null,
+    c.quote.noShow > 0n ? 'a no-show' : null,
+  ]
+    .filter((w) => w !== null)
+    .join(' or ')
+  const paid = `The ${formatUsd(c.quote.total)} is due ${dueWords(dueAfterDelivery)}, ${how}, and the ${formatUsd(c.quote.reserve)} held comes back unless the seller charges ${charges}`
   return c.testBusiness ? `${paid}, and a test business bills nothing.` : `${paid}.`
 }
 

@@ -1,0 +1,86 @@
+import { dollars, offerMatch, type ServiceOfferVersion } from '@avow-finance/spec'
+import { describe, expect, it } from 'vitest'
+import { type Want, type WantCandidate, wantSearch } from '../sandbox/want.js'
+import type { WantSetupChoice } from '../sandbox/want-setup.js'
+import { relayLines } from './want-setup.js'
+
+const NOW = 1_800_000_000n
+const DAY = 86_400n
+
+const h100 = (rules: Partial<ServiceOfferVersion['rules']>): ServiceOfferVersion => ({
+  supplier: `sandbox-${'7a'.repeat(20)}`,
+  item: { name: 'Test H100 hour', summary: 'A test hour of one H100 GPU from a test business.' },
+  currency: 'USD',
+  unitPrice: dollars(2),
+  rules: {
+    evidence: 'None. This is a test item and nothing is delivered.',
+    leadTime: 3600n,
+    maxPerBooking: 192,
+    dailyCapacity: 10,
+    freeCancelWindow: 900n,
+    lateCancellationBps: 2_000,
+    noShowBps: 5_000,
+    payment: { route: 'invoice', dueAfterDelivery: 7n * DAY },
+    ...rules,
+  },
+})
+
+const want: Want = {
+  what: 'H100 hour',
+  quantity: 192,
+  deliverBy: NOW + 3n * DAY,
+  maxTotal: dollars(400),
+  offsetMinutes: 540,
+}
+
+/** The sentence on how the price is paid, read from a relay built for this offer version. */
+function paymentSentence(version: ServiceOfferVersion, testBusiness: boolean): string {
+  const candidate = {
+    ...offerMatch(wantSearch(want), version, 'Tinderbrook Compute (test business)', NOW),
+    version,
+    testBusiness,
+  } satisfies WantCandidate
+  const choice = {
+    kind: 'propose',
+    candidate,
+    overCeiling: [],
+    proposal: {
+      business: { legalName: 'Zushi Labs' },
+      label: 'My agent',
+      buyer: {
+        capPerCommitment: dollars(200),
+        capOpenReserves: dollars(200),
+        expiry: NOW + 5n * DAY,
+      },
+    },
+  } as unknown as Extract<WantSetupChoice, { kind: 'propose' }>
+  return (
+    relayLines(choice, want, { link: 'https://example.test/#setup-x', pairingCode: 'AB-12' })[2] ??
+    ''
+  )
+}
+
+describe('the payment sentence a want relays', () => {
+  it('reads the price, the due date, the route and the reserve from the offer and its quote', () => {
+    expect(paymentSentence(h100({}), true)).toBe(
+      "The $384 is due 7 days after the delivery deadline, by the seller's invoice, and the $192 held comes back unless the seller charges a late cancellation or a no-show, and a test business bills nothing.",
+    )
+  })
+
+  it('follows a different route and due date, and names only the charges the offer carries', () => {
+    const version = h100({
+      lateCancellationBps: 0,
+      payment: { route: 'transfer', dueAfterDelivery: DAY },
+    })
+    expect(paymentSentence(version, false)).toBe(
+      'The $384 is due 1 day after the delivery deadline, by transfer to the seller, and the $192 held comes back unless the seller charges a no-show.',
+    )
+  })
+
+  it('says a late cancellation alone when the offer charges no no-show', () => {
+    const version = h100({ noShowBps: 0, payment: { route: 'invoice', dueAfterDelivery: 0n } })
+    expect(paymentSentence(version, false)).toBe(
+      "The $384 is due at the delivery deadline, by the seller's invoice, and the $76.80 held comes back unless the seller charges a late cancellation.",
+    )
+  })
+})
