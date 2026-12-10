@@ -130,6 +130,7 @@ describe('avow-sandbox-mcp', () => {
       'post_tender',
       'post_auction',
       'bid',
+      'auction_outcome',
       'delegate',
       'end_slice',
       'set_up_avow',
