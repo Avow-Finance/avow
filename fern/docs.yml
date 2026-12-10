@@ -2,6 +2,8 @@ instances:
   - url: avow.docs.buildwithfern.com
 title: Avow | Documentation
 navigation:
+  - page: Start here
+    path: ./docs/pages/start-here.mdx
   - page: Welcome
     path: ./docs/pages/welcome.mdx
   - section: Get started
