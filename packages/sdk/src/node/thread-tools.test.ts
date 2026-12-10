@@ -1,4 +1,9 @@
-import { decodeReceiptToken, receiptExample, type ThreadOrder } from '@avow-finance/spec'
+import {
+  decodeLinkToken,
+  decodeReceiptToken,
+  receiptExample,
+  type ThreadOrder,
+} from '@avow-finance/spec'
 import { describe, expect, it } from 'vitest'
 import type { SandboxServices } from '../sandbox/services.js'
 import type { ThreadBuyOutcome } from '../sandbox/thread-buying.js'
@@ -317,20 +322,29 @@ describe("a bargained commitment's receipt", () => {
       acceptedIn: null,
     }) as ThreadOrder
 
-  it('carries every offer and counter-offer, and the agreed subject, once it is funded', () => {
+  it('carries the agreed subject once it is funded, and no thread, terms salt or price', () => {
     const link = threadReceipt(order('accepted'))
     if (!link) throw new Error('no receipt')
-    expect(decodeReceiptToken(link.slice(link.indexOf('#receipt=') + 9))).toEqual({
-      ok: true,
-      value: example.link,
-    })
+    const token = link.slice(link.indexOf('#receipt=') + 9)
+    expect(decodeReceiptToken(token)).toEqual({ ok: true, value: example.link })
+    const json = decodeLinkToken(token, Number.POSITIVE_INFINITY)?.json
+    expect(Object.keys(json as object).sort()).toEqual(['fundedIn', 'reference', 'subject'])
+    const text = JSON.stringify(json)
+    expect(text).not.toContain(example.salt.slice(2))
+    expect(text).not.toMatch(/thread|moves|unitPrice|2000000|1760000/)
     expect(threadReceipt(order('agreed'))).toBeNull()
   })
 
-  it('says booked, with the receipt, only once the seller accepted on the lock', () => {
+  it('says booked only once the seller accepted on the lock, with the moves for the buyer alone', () => {
     const said = threadOutcomeSentence({ ok: true, order: order('accepted') })
     expect(said).toMatch(/^Booked\. The seller accepted on your lock/)
-    expect(said).toContain('Receipt, with every offer and counter-offer: ')
+    expect(said).toContain(
+      'You proposed 192 at $1.76 a unit, delivered within 1 hour, then the seller countered with 192 at $2 a unit, delivered within 1 hour, then you accepted at $384 in all. That history is for you and your person, and the receipt leaves it out.',
+    )
+    expect(said).toContain('Receipt: ')
     expect(said).toContain('#receipt=')
+    expect(said).toContain(
+      'It shows no price, no offers or counter-offers and none of your limits.',
+    )
   })
 })

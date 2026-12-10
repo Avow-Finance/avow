@@ -113,7 +113,7 @@ Then the rest, in this order.
 6. The link anyone can check the commitment at, against the chain.
 7. How to cancel or dispute. Before free cancellation ends, the person cancels from the business and the whole reserve comes back, since the agent's key can't cancel on the lock. `cancelSandboxCommitment` in the SDK does it with the business's root key. After that the terms say what a late cancellation and a no-show can be charged. If the seller reports a charge the business disputes, the business contests it on its own lock, as [Contesting a charge](/docs/charges-and-disputes/contesting) describes, which pauses the charge for a ruling.
 
-The MCP server's `book` and `confirm_booking` open a GPU booking's report with the same three lines, and `negotiate` adds the receipt, with every offer and counter-offer, once the seller accepts on the lock. The structured answer carries them as `reserved`, `seller`, `acceptance`, `receipt`, `stop` and `authorized`, and `receiptUrl` and `stopLink` in `@avow-finance/sdk` build the two links from code.
+The MCP server's `book` and `confirm_booking` open a GPU booking's report with the same three lines, and `negotiate` adds the receipt once the seller accepts on the lock. `negotiate` also tells the agent every offer and counter-offer that reached the terms, for its person alone, since the receipt shows no price and none of the bargaining. The structured answer carries them as `reserved`, `seller`, `acceptance`, `receipt`, `stop` and `authorized`, and `receiptUrl` and `stopLink` in `@avow-finance/sdk` build the two links from code.
 
 When better fits were refused first, the report says so.
 

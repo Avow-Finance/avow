@@ -310,17 +310,16 @@ export const orderReceipt = (order: ServiceOrder): string | null =>
         reference: orderReference(order),
         subject: discloseSection(order.quote.terms, order.quote.salt, 'subject'),
         fundedIn: order.reserve.fundedIn,
-        thread: null,
       })
     : null
 
 /**
- * The receipt for a funded thread order's commitment, or null before it's funded. It carries the
- * thread whole, so the page lists every offer and counter-offer and holds the agreed terms to the
- * terms hash on the lock. The terms' subject opens with the salt of the supplier's quote the agreed
- * terms hash under. The thread names the buyer's mandate by its hash alone, and no move carries a
- * mandate's limit or the seller's lowest price. Each supplier's quote in it carries the terms' salt,
- * so whoever holds the receipt can open every section of the agreed terms.
+ * The receipt for a funded thread order's commitment, or null before it's funded. It carries what
+ * any receipt carries: where the commitment sits, the agreed terms' subject and the funding
+ * transaction. The subject opens with its own salt, derived from the salt of the supplier's quote
+ * the agreed terms hash under, so it opens that section alone. It carries no thread, so no offer,
+ * counter-offer, price or terms' salt leaves the buyer through it, and the bargaining stays in the
+ * agent's report to its own person.
  */
 export function threadReceipt(order: ThreadOrder): string | null {
   if (order.status !== 'reserved' && order.status !== 'accepted') return null
@@ -345,7 +344,6 @@ export function threadReceipt(order: ThreadOrder): string | null {
     },
     subject: discloseSection(terms, quote.salt, 'subject'),
     fundedIn: order.reserve.fundedIn,
-    thread,
   })
 }
 

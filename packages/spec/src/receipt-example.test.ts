@@ -35,7 +35,7 @@ describe('the receipt example', () => {
     expect(at(2_000_000n)).toMatchObject({ total: 384_000_000n, reserve: 192_000_000n })
   })
 
-  it('replays as a thread, agrees on the terms hash its link names, and travels in a link', () => {
+  it('replays as a thread and agrees on the terms hash its link names, and its link travels as a token', () => {
     const domain = { chainId: 42431, verifyingContract: LOCK } as const
     expect(threadProblem(example.thread, domain)).toBeNull()
     expect(threadStateAt(example.thread, AT)).toMatchObject({
@@ -49,5 +49,13 @@ describe('the receipt example', () => {
       ok: true,
       value: example.link,
     })
+  })
+
+  it('leaves the thread and the terms salt out of its link, which the buyer keeps', () => {
+    expect(Object.keys(example.link).sort()).toEqual(['fundedIn', 'reference', 'subject'])
+    expect(example.link.subject?.salt).not.toBe(example.salt)
+    expect(
+      JSON.stringify(example.link, (_, v) => (typeof v === 'bigint' ? `${v}` : v)),
+    ).not.toContain(example.salt.slice(2))
   })
 })

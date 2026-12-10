@@ -3,6 +3,7 @@ import { dollars } from './demo.js'
 import { gpuReservationTerms } from './gpu-reservation.js'
 import { receiptExample } from './receipt-example.js'
 import { decodeReceiptToken, encodeReceiptToken, type ReceiptLink } from './receipt-link.js'
+import { decodeLinkToken, encodeLinkToken } from './reference-link.js'
 import type { CommitmentReference } from './references.js'
 import { checkSectionDisclosure, discloseSection, termsHash } from './terms.js'
 
@@ -38,7 +39,6 @@ const link: ReceiptLink = {
   reference,
   subject: discloseSection(terms, SALT, 'subject'),
   fundedIn: `0x${'ef'.repeat(32)}`,
-  thread: null,
 }
 
 /**
@@ -73,10 +73,10 @@ describe('receipt link tokens', () => {
   })
 
   it('leaves out what the link has none of, and reads it back as null', () => {
-    const bare = encodeReceiptToken({ reference, subject: null, fundedIn: null, thread: null })
+    const bare = encodeReceiptToken({ reference, subject: null, fundedIn: null })
     expect(decodeReceiptToken(bare)).toEqual({
       ok: true,
-      value: { reference, subject: null, fundedIn: null, thread: null },
+      value: { reference, subject: null, fundedIn: null },
     })
   })
 
@@ -92,8 +92,8 @@ describe('receipt link tokens', () => {
     expect(decodeReceiptToken(broken).ok).toBe(true)
   })
 
-  it('carries a negotiation thread whole, and refuses one that is no thread', () => {
-    const { thread } = receiptExample({
+  it('carries no thread, no terms salt and no price for a bargained commitment', () => {
+    const example = receiptExample({
       at: START - 2n * HOUR,
       chainId: reference.chainId,
       lock: reference.lock,
@@ -102,10 +102,26 @@ describe('receipt link tokens', () => {
       mandateHash: `0x${'cd'.repeat(32)}`,
       arbiter: '0x00000000000000000000000000000000000a4b17',
     })
-    const read = decodeReceiptToken(encodeReceiptToken({ ...link, thread }))
-    expect(read).toEqual({ ok: true, value: { ...link, thread } })
-    expect(() => encodeReceiptToken({ ...link, thread: { ...thread, moves: [] } })).toThrow(
-      RangeError,
-    )
+    const token = encodeReceiptToken(example.link)
+    const json = decodeLinkToken(token, Number.POSITIVE_INFINITY)?.json as Record<string, unknown>
+    expect(Object.keys(json).sort()).toEqual(['fundedIn', 'reference', 'subject'])
+    const text = JSON.stringify(json)
+    // The terms' own salt opens every section, and only the subject's own salt may travel.
+    expect(text).not.toContain(example.salt.slice(2))
+    expect(text).not.toMatch(/thread|moves|unitPrice|consideration"\s*:\s*\{/)
+    // Neither the listed, the opening, nor the agreed unit price shows in any form.
+    for (const price of ['2200000', '1760000', '2000000', '384000000']) {
+      expect(text).not.toContain(price)
+    }
+    expect(decodeReceiptToken(token)).toEqual({ ok: true, value: example.link })
+  })
+
+  it('refuses a token that carries a thread, or anything else beside the three fields', () => {
+    const wire = decodeLinkToken(PINNED, Number.POSITIVE_INFINITY)?.json as Record<string, unknown>
+    expect(decodeReceiptToken(encodeLinkToken({ ...wire, thread: { moves: [] } }))).toEqual({
+      ok: false,
+      reason: 'message.invalid',
+    })
+    expect(decodeReceiptToken(encodeLinkToken({ ...wire, salt: SALT })).ok).toBe(false)
   })
 })

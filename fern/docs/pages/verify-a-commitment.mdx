@@ -22,8 +22,8 @@ Nothing restricts who opens a receipt link. Whoever has it sees the same page, s
 
 | Viewer | Where | What they see |
 | --- | --- | --- |
-| Anyone with the receipt link | The receipt page | What the link carries and what the chain shows, listed below. Never a mandate's limits. A bargained receipt can let a reader work out the seller's lowest price, as below |
-| The business that bought | Its agent's report, and its console behind the business's passkey | The receipt, plus the limits of its agent's mandate, which no receipt shows |
+| Anyone with the receipt link | The receipt page | What the link carries and what the chain shows, listed below. Never the price, the bargaining or a mandate's limits |
+| The business that bought | Its agent's report, and its console behind the business's passkey | The receipt, plus the price, every offer and counter-offer where the terms were bargained, and the limits of its agent's mandate, none of which a receipt shows |
 | The seller | Its own agent and its console behind its own passkey | The receipt when the buyer sends it, plus its own seller's mandate. Never the buyer's limits |
 
 ### What the link carries
@@ -33,7 +33,8 @@ Nothing restricts who opens a receipt link. Whoever has it sees the same page, s
 - **The commitment's reference.** The chain, the business's lock, the commitment id, the side and the terms hash, as a `#verify=` link carries them.
 - **The terms' subject section, with its own salt.** What was bought and when: a service's offer id, item name and summary, units, delivery time and evidence, and payment route and due date, a GPU booking's resource and window, or a job's work, compute and times. The section's salt opens that section alone.
 - **The funding transaction.** The hash of the transaction that put the reserve on the lock, when the agent saw it land.
-- **The negotiation thread, where the terms were bargained.** The offer as listed and every signed proposal, counter-offer and acceptance, with each one's units, unit price, lead time and signature, the buyer's business id and its mandate's hash. Each of the seller's proposals and acceptances carries the seller's signed agreement, which names its seller's mandate by hash when it has one, and the terms' salt, so a bargained receipt opens every section of the terms. No move names a mandate's limit or the seller's lowest price. The SDK's selling agent counters no lower than the price it accepts at, which by default sits halfway between its lowest price and the listed one, so a counter-offer that stops at that price lets a reader work out the lowest price. A seller that wants its floor kept to itself asks the buyer not to share a bargained receipt.
+
+A bargained commitment's link carries the same three things and nothing more. It carries no negotiation thread, since the seller's counter-offers can let a reader work out its lowest price, and no terms' salt, since that salt opens every section of the terms. The price sits in a section the link keeps closed, so the page never shows it. Every offer and counter-offer stays with the business that bought, in its agent's report. A token that carries anything else is refused.
 
 ### What the page shows
 
@@ -43,7 +44,9 @@ The page asks Avow nothing. It reads the lock on Tempo, so whoever opens the lin
 - **The seller.** Named as a test business when it's one of Avow's test sellers or the demo GPU supplier. Any other seller is a sandbox business no check has verified.
 - **Where it stands.** Reserved and awaiting the seller's acceptance, booked once the acceptance is on the lock, or, once the seller's deadline has passed with no acceptance, that the reserve goes back to the business.
 - **The money.** What the lock holds for the seller now.
-- **Activity.** An expandable history: each offer and counter-offer when the link carries a thread that replays with `threadProblem` and agrees on the lock's terms hash, then the reserve, the acceptance and any charge or release the lock logged, each with its transaction on Tempo's explorer.
+- **Activity.** An expandable history of the reserve, the acceptance and any charge or release the lock logged, each with its transaction on Tempo's explorer. It holds no offers or counter-offers.
 - **Release.** When the reserve comes back, the free cancellation, the late-cancellation and no-show charges and the contest window, all as the lock holds them.
 
-A thread's signatures aren't checked by the page, so it shows the moves as the link carries them and says so, and only the agreed terms are held to the chain. `avow-sandbox verify` takes a receipt link as it takes a `#verify=` link.
+The page shows no price. The lock's charge limits are public on the chain, though, so where an offer charges a share of the price for a late cancellation or a no-show, a reader who knows that share can work the price out from the limit.
+
+`avow-sandbox verify` takes a receipt link as it takes a `#verify=` link.

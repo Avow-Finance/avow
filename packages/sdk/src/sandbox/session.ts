@@ -41,7 +41,8 @@ export function verifyUrl(
  * The link anyone can open to read a commitment as a receipt: the terms' subject checked against
  * the terms hash, what the lock holds, the funding transaction and when the reserve comes back,
  * all read from the chain. Its fragment carries the link as `encodeReceiptToken` writes it, and
- * never reaches a server. It shows nothing of the mandate the commitment was made under.
+ * never reaches a server. It shows no price, no offers or counter-offers and nothing of the mandate
+ * the commitment was made under.
  */
 export function receiptUrl(link: ReceiptLink, screenUrl: string = SANDBOX_SCREEN_URL): string {
   return `${screenOrigin(screenUrl)}/#receipt=${encodeReceiptToken(link)}`

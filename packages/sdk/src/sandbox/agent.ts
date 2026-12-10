@@ -1501,7 +1501,6 @@ function booker(m: {
             reference,
             subject: discloseSection(commitment.terms, commitment.salt, 'subject'),
             fundedIn: commitment.reservedIn,
-            thread: null,
           },
           m.screenUrl,
         ),

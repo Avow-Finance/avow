@@ -19,9 +19,10 @@ import { discloseSection, termsHash } from './terms.js'
  * The one booking every receipt example, test and page of copy uses: 8 H100s for 24 hours, which
  * is 192 GPU-hours, bargained on a test business's H100 hour. The buyer's agent opened at $1.76 an
  * hour ($337.92), against Tinderbrook's listed $2.20 ($422.40), the seller's agent countered at $2
- * and the buyer's agent accepted, so $384, with $192 held in the buyer's lock for the seller. It is
- * an example: its signatures are placeholders and no chain holds it, so it never stands for a real
- * commitment.
+ * and the buyer's agent accepted, so $384, with $192 held in the buyer's lock for the seller. The
+ * thread is what the buyer's agent reports to its own person, and the receipt link leaves it out,
+ * with the price and the terms' salt. It is an example: its signatures are placeholders and no
+ * chain holds it, so it never stands for a real commitment.
  */
 
 const ZERO: Hex = `0x${'00'.repeat(32)}`
@@ -59,8 +60,12 @@ export const EXAMPLE_QUANTITY = 192
 
 /** Everything a receipt of the example shows, built from the moment its first proposal was built. */
 export interface ReceiptExample {
+  /** How the terms were reached, which stays with the buyer and never goes in the link. */
   thread: NegotiationThread
-  /** The receipt link for the commitment the thread agreed, as the buyer's agent writes it. */
+  /**
+   * The receipt link for the commitment the thread agreed, as the buyer's agent writes it: the
+   * reference, the subject with its own salt and the funding transaction, and nothing more.
+   */
   link: ReceiptLink
   /** The agreed terms, whose hash the link names and a lock would hold. */
   terms: ServiceTerms
@@ -171,7 +176,6 @@ export function receiptExample(o: {
       },
       subject: discloseSection(terms, salt, 'subject'),
       fundedIn: o.fundedIn,
-      thread,
     },
   }
 }
