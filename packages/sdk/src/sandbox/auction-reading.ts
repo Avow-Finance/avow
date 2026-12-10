@@ -82,13 +82,35 @@ export type AuctionOutcome =
       /** What the newest award's winner orders and at what total, or null for no award. */
       winner: { version: ServiceOfferVersion; total: bigint } | null
       /**
-       * For a bidder, whether its bid won the newest award, or was outbid at what price, with no
-       * reason beyond `auction.outbid`. Null for the poster, and before any award.
+       * For a bidder, whether its bid won the newest award, won an earlier one that ended with no
+       * order, or was outbid at what price, with no reason beyond `auction.outbid`. Null for the
+       * poster, and before any award.
        */
-      you: BidderOutcome | null
+      you: YourBid | null
       /** What the standing award asks of this agent's own key, or null when it asks nothing. */
       forYou: AwardForYou | null
     }
+
+/**
+ * Where a bidder's own bid stands. The spec's `bidderOutcome` reads the newest award alone, so a bid
+ * that won an earlier award would hear it was outbid once that award ended and the next went to
+ * another bid. `ended` says what happened instead, naming the round its award was.
+ */
+export type YourBid = BidderOutcome | { won: 'ended'; round: number }
+
+/**
+ * Where a bidder's own bid stands across every award, given what the spec's `bidderOutcome` reads
+ * of the newest one.
+ */
+export function yourBid(
+  newest: BidderOutcome,
+  awards: readonly Signed<AuctionAward>[],
+  own: Hex,
+): YourBid {
+  if (newest.won) return newest
+  const earlier = awards.slice(0, -1).find((a) => a.message.bidHash.toLowerCase() === own)
+  return earlier ? { won: 'ended', round: earlier.message.round } : newest
+}
 
 /** What the reading checks the answer against. */
 export interface OutcomeContext {
@@ -201,7 +223,7 @@ export async function readOutcome(c: OutcomeContext): Promise<AuctionOutcome> {
     refuse('auction.award_mismatch', 'Avow says the notice is unawarded and lists an award')
   }
 
-  let you: BidderOutcome | null = null
+  let you: YourBid | null = null
   if (kept.role === 'poster') {
     const bids = outcome.bids ?? refuse('message.invalid', 'Avow served the poster no bids')
     const listed = new Map(outcome.receipts.map((r) => [r.bidHash.toLowerCase(), r.receivedAt]))
@@ -233,7 +255,8 @@ export async function readOutcome(c: OutcomeContext): Promise<AuctionOutcome> {
     const view = { receipts: outcome.receipts, award, winning }
     const problem = bidderViewProblem(posted, domain, view, own as ReceivedBid)
     if (problem) refuse(problem, "The award doesn't check out against this agent's bid")
-    you = bidderOutcome(posted, view, kept.bid.bidHash.toLowerCase() as Hex)
+    const ownHash = kept.bid.bidHash.toLowerCase() as Hex
+    you = yourBid(bidderOutcome(posted, view, ownHash), awards, ownHash)
   }
 
   let winner: { version: ServiceOfferVersion; total: bigint } | null = null

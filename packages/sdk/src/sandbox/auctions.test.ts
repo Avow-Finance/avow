@@ -27,7 +27,7 @@ import { describe, expect, it } from 'vitest'
 import { AvowApiError } from '../http.js'
 import type { BidPreflight } from './agent.js'
 import { forgetAuction, keptAuction } from './auction-kept.js'
-import { AuctionCopyRefusal } from './auction-reading.js'
+import { AuctionCopyRefusal, yourBid } from './auction-reading.js'
 import {
   AUCTIONS_UNSERVED,
   type AuctionDeps,
@@ -790,6 +790,20 @@ describe('reading an outcome', () => {
       you: { won: false, reason: 'auction.outbid', unitPrice: 45_000_000n, total: 180_000_000n },
       forYou: null,
     })
+  })
+
+  it('says a bid won an earlier award that ended, once the next award went to another bid', () => {
+    const own = `0x${'aa'.repeat(32)}` as Hex
+    const other = `0x${'bb'.repeat(32)}` as Hex
+    const award = (round: number, bidHash: Hex) =>
+      ({ message: { round, bidHash } }) as never as Signed<AuctionAward>
+    const outbid = { won: false, reason: 'auction.outbid', unitPrice: 1n, total: 3n } as const
+    expect(yourBid(outbid, [award(0, own), award(1, other)], own)).toEqual({
+      won: 'ended',
+      round: 0,
+    })
+    expect(yourBid(outbid, [award(0, other)], own)).toEqual(outbid)
+    expect(yourBid({ won: true }, [award(0, own)], own)).toEqual({ won: true })
   })
 
   it('hands an auction award to the winning bidder, at the clearing version', async () => {

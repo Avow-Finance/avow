@@ -148,7 +148,9 @@ describe("the MCP server's auction tools", () => {
     expect(required('auction_outcome')).toEqual(['notice'])
     for (const t of AUCTION_TOOL_DEFS) {
       expect(t.annotations.destructiveHint, t.name).toBe(false)
-      expect(t.annotations.readOnlyHint, t.name).toBe(t.name === 'auctions')
+      expect(t.annotations.readOnlyHint, t.name).toBe(
+        ['auctions', 'auction_outcome'].includes(t.name),
+      )
       // `auctions` reads the sandbox's list of test sellers to mark them, so every tool reaches out.
       expect(t.annotations.openWorldHint, t.name).toBe(true)
     }
@@ -428,6 +430,19 @@ describe('reading an outcome', () => {
       award: { round: 0, total: 105 },
       you: { won: false, winningTotal: 105 },
     })
+  })
+
+  it('tells a bidder whose own award ended that it did, and never that it was outbid', async () => {
+    const answer = await tools({
+      outcome: async () => ({
+        ...decided,
+        state: 'awarded',
+        you: { won: 'ended', round: 0 },
+      }),
+    }).call('auction_outcome', { notice: HASH })
+    expect(answer.text).toContain('Your bid won the first award, which ended with no order')
+    expect(answer.text).not.toContain('Your bid was outbid')
+    expect(answer.structured).toMatchObject({ you: { won: false, ownAwardEnded: true, round: 0 } })
   })
 
   it('hands an award to the agent it names, orders nothing and quotes the item', async () => {

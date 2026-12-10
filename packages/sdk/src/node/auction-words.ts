@@ -8,7 +8,7 @@ import { SellerMandateRefusal } from '../sandbox/seller-mandate.js'
  * What a person reads about an auction, in plain words and neutral ones. An award that ended with
  * no order, a lapse or a cooldown is said as what happened, and never as anyone's fault. A bid that
  * didn't win hears only that it was outbid and the winning price, since that's all Avow serves a
- * bidder of another bid.
+ * bidder of another bid. A bid whose own award ended hears that, and never that it was outbid.
  */
 
 /** Ordering and funding an award comes in a later release, which every sentence about one says. */
@@ -74,6 +74,12 @@ export function outcomeSentence(
   if (outcome.you?.won === true) lines.push('Your bid won.')
   if (outcome.you?.won === false) {
     lines.push(`Your bid was outbid. The winning bid was ${formatUsd(outcome.you.total)} in all.`)
+  }
+  if (outcome.you?.won === 'ended') {
+    const which = outcome.you.round > 0 ? `fallback ${outcome.you.round}` : 'the first award'
+    lines.push(
+      `Your bid won ${which}, which ended with no order, so Avow went on to the next bid. Your bid wasn't outbid.`,
+    )
   }
   if (outcome.state === 'awarded') {
     if (outcome.forYou) {

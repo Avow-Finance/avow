@@ -9,7 +9,11 @@ import {
 } from '@avow-finance/spec'
 import type { Hex } from 'viem'
 import type { KeptAuction } from '../sandbox/auction-kept.js'
-import { AuctionCopyRefusal, type AuctionOutcome } from '../sandbox/auction-reading.js'
+import {
+  AuctionCopyRefusal,
+  type AuctionOutcome,
+  type YourBid,
+} from '../sandbox/auction-reading.js'
 import {
   AuctionRefusal,
   BidderCooldown,
@@ -196,13 +200,15 @@ export const AUCTION_TOOL_DEFS = [
   {
     name: 'auction_outcome',
     title: 'Read where an auction stands',
+    // Read-only, since the one thing it sends is a bid the bid tool already signed and kept, the
+    // same bytes under the same digest, which places no bid the agent hadn't placed.
     annotations: {
-      readOnlyHint: false,
+      readOnlyHint: true,
       destructiveHint: false,
       idempotentHint: true,
       openWorldHint: true,
     },
-    description: `Reads where a notice this folder posted or bid on stands, by its digest, and checks Avow's answer before it reports anything: the poster's signature, every award replayed by the notice's rule, and your own bid listed as Avow receipted it. It reports whether bidding is open, the award and the winning price, and for a bid of yours whether it won or was outbid, and nothing of any other bid. A bid of yours whose send had no answer goes again unchanged first. Avow makes an award by its fixed rule on the first read after the close, and the next award on the first read after one's window ends, so reading decides nothing. When an award stands for your key, it says what the award lets you order and when it lapses. ${AWARD_ORDER_LATER} An award approves nothing, and its order is checked again by Avow, the lock and the keychain. ${AUCTION_BUSINESSES} ${AUCTION_WORDS} ${AUCTION_TESTNET}`,
+    description: `Reads where a notice this folder posted or bid on stands, by its digest, and checks Avow's answer before it reports anything: the poster's signature, every award replayed by the notice's rule, and your own bid listed as Avow receipted it. It reports whether bidding is open, the award and the winning price, and for a bid of yours whether it won, won an award that later ended with no order, or was outbid, and nothing of any other bid. A bid of yours whose send had no answer goes again unchanged first. Avow makes an award by its fixed rule on the first read after the close, and the next award on the first read after one's window ends, so reading decides nothing. When an award stands for your key, it says what the award lets you order and when it lapses. ${AWARD_ORDER_LATER} An award approves nothing, and its order is checked again by Avow, the lock and the keychain. ${AUCTION_BUSINESSES} ${AUCTION_WORDS} ${AUCTION_TESTNET}`,
     inputSchema: {
       type: 'object',
       properties: { notice: NOTICE },
@@ -383,17 +389,7 @@ function outcomeFacts(outcome: AuctionOutcome) {
             expiresAt: Number(m.expiresAt),
           }
         : null,
-    you:
-      outcome.you === null
-        ? null
-        : outcome.you.won
-          ? { won: true }
-          : {
-              won: false,
-              reason: outcome.you.reason,
-              winningUnitPrice: toDollars(outcome.you.unitPrice),
-              winningTotal: toDollars(outcome.you.total),
-            },
+    you: yourBidAnswer(outcome.you),
     forYou: outcome.forYou
       ? {
           item: outcome.forYou.version.item.name,
@@ -405,6 +401,19 @@ function outcomeFacts(outcome: AuctionOutcome) {
           ordered: false,
         }
       : null,
+  }
+}
+
+/** A bidder's own standing as the model reads it, or null for the poster and before any award. */
+function yourBidAnswer(you: YourBid | null) {
+  if (you === null) return null
+  if (you.won === true) return { won: true }
+  if (you.won === 'ended') return { won: false, ownAwardEnded: true, round: you.round }
+  return {
+    won: false,
+    reason: you.reason,
+    winningUnitPrice: toDollars(you.unitPrice),
+    winningTotal: toDollars(you.total),
   }
 }
 
