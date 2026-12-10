@@ -7,8 +7,10 @@ import {
   type SetupBuyer,
   setupBusinessJson,
 } from '@avow-finance/spec'
+import { SANDBOX_DAILY_LIMIT } from '../sandbox/daily-limit.js'
 import { setupLinkWaitsSentence } from '../sandbox/setup-request.js'
 import type { SandboxStore } from '../sandbox/store.js'
+import { momentWords } from '../sandbox/time-words.js'
 import type { Want, WantCandidate } from '../sandbox/want.js'
 import {
   loadPendingWant,
@@ -18,12 +20,12 @@ import {
   savePendingWant,
   type WantSetupChoice,
   type WantSetupDraft,
+  wantQuantityWords,
 } from '../sandbox/want-setup.js'
 import { STATUS_WAIT_MAX } from './carry-on.js'
 import { DEFAULT_LABEL } from './mcp-connection.js'
 import type { mcpSetup, SetupState } from './mcp-setup.js'
 import { setupAnswer } from './mcp-setup.js'
-import { iso } from './offer-search.js'
 import type { ToolAnswer } from './tool-answer.js'
 import { candidateWords, readWantInput, sellerWords, type WantInput } from './want.js'
 
@@ -63,13 +65,19 @@ const SELLER_WORDS =
 const KEY_STAYS =
   'Your key stays in .avow on this machine. Never print it or send it to anyone, your person included.'
 
-/** The business and the agent's name a setup for a want drafts, or what to ask the person for. */
-export function readWantDraft(args: Record<string, unknown>): WantSetupDraft | { error: string } {
+/** What a want with no business asks its person for before it can propose a setup. */
+export const ASK_FOR_BUSINESS =
+  "Your person has no Avow business yet, so this want sets one up first. Ask your person for the business's name and its country, unless you already know them, then call want again with the same fields and business_name and country. Nothing was booked or asked."
+
+/**
+ * The business and the agent's name a setup for a want drafts, a question for the person when the
+ * business isn't named yet, or why what was given can't be used.
+ */
+export function readWantDraft(
+  args: Record<string, unknown>,
+): WantSetupDraft | { ask: string } | { error: string } {
   if (args.business_name === undefined || args.country === undefined) {
-    return {
-      error:
-        "Your person has no Avow business yet, so this want sets one up first. Ask your person for the business's name and its country, unless you already know them, then call want again with the same fields and business_name and country. Nothing was booked or asked.",
-    }
+    return { ask: ASK_FOR_BUSINESS }
   }
   const business = setupBusinessJson.safeParse({
     legalName: args.business_name,
@@ -91,8 +99,17 @@ export function readWantDraft(args: Record<string, unknown>): WantSetupDraft | {
   return { business: business.data, label }
 }
 
-const day = (seconds: bigint) => new Date(Number(seconds) * 1000).toISOString().slice(0, 10)
 const units = (n: number) => `${n} unit${n === 1 ? '' : 's'}`
+
+/**
+ * What the want books, in the person's own words where the want carries them, such as "192 H100
+ * hours", and otherwise as units of the chosen item, by its name in quotes.
+ */
+const bookingWords = (want: Want, item: string) =>
+  wantQuantityWords(want, item) ?? `${units(want.quantity)} of ${quotedText(item)}`
+
+/** The agent as the person hears it named, "this agent" when no one gave it a name. */
+const agentAloud = (label: string) => (label === DEFAULT_LABEL ? 'this agent' : quotedText(label))
 
 /** The seller as a person hears it said aloud, a test seller by the name the sandbox lists. */
 const sellerAloud = (c: WantCandidate) => (c.testBusiness ? c.supplier.name : sellerWords(c))
@@ -115,16 +132,15 @@ export function relayLines(
   const { proposal, candidate } = choice
   const b = proposal.buyer
   return [
-    `One approval with a new passkey sets up ${quotedText(proposal.business.legalName)} and lets ${quotedText(proposal.label)} commit only with ${sellerAloud(candidate)}, only for services, ${capsWords(b)}, until the end of ${day(b.expiry)} UTC.`,
-    `Then it books ${units(want.quantity)} for ${formatUsd(candidate.quote.total)}, which reserves ${formatUsd(candidate.quote.reserve)}.`,
+    `One approval with a new passkey sets up ${quotedText(proposal.business.legalName)} and lets ${agentAloud(proposal.label)} commit only with ${sellerAloud(candidate)}, only for services, ${capsWords(b)}, until ${momentWords(b.expiry, want.offsetMinutes)}.`,
+    `Then it books ${bookingWords(want, candidate.version.item.name)} for ${formatUsd(candidate.quote.total)}, which reserves ${formatUsd(candidate.quote.reserve)}, and the page sets this agent's key to move at most ${formatUsd(SANDBOX_DAILY_LIMIT)} a day.`,
     `Open ${s.link} and check it shows pairing code ${s.pairingCode}.`,
     'The link grants nothing by itself.',
   ]
 }
 
 /** What the model knows about a setup page that the person doesn't need read to them. */
-const PAGE_WORDS =
-  "On that page your person creates the business's passkey and can change any limit before approving. The page also sets how much this agent's key can move in a day. The approval moves no money by itself."
+const PAGE_WORDS = `On that page your person creates the business's passkey and can change any limit before approving, the key's ${formatUsd(SANDBOX_DAILY_LIMIT)} a day among them. The approval moves no money by itself.`
 
 /** What a want says once its setup waits for the person, the first time it's asked. */
 export function proposedLines(
@@ -136,7 +152,7 @@ export function proposedLines(
     "Waiting for your person's approval to set up a business for this want, and nothing was booked. Send your person the next four sentences as they are.",
     relayLines(choice, want, s).join(' '),
     [
-      `The rest is for you. The best fit is this. ${candidateWords(choice.candidate, want.quantity)}`,
+      `The rest is for you. The best fit is this. ${candidateWords(choice.candidate, want)}`,
       ...(choice.overCeiling.length > 0
         ? [
             `${choice.overCeiling.length === 1 ? 'A cheaper or sooner fit needs' : `${choice.overCeiling.length} cheaper or sooner fits need`} more than a setup may ask for here, so this is the best a setup can reach.`,
@@ -144,7 +160,7 @@ export function proposedLines(
         : []),
       PAGE_WORDS,
       bookAfterWords(),
-      setupLinkWaitsSentence(s.earlierLink, BigInt(s.expiresAt)),
+      setupLinkWaitsSentence(s.earlierLink, BigInt(s.expiresAt), want.offsetMinutes),
       SELLER_WORDS,
       KEY_STAYS,
     ].join(' '),
@@ -162,14 +178,14 @@ export function unproposedLines(
 ): string[] {
   if (choice.kind === 'over_ceiling') {
     return [
-      `The best fit is this. ${candidateWords(choice.best, want.quantity)}`,
+      `The best fit is this. ${candidateWords(choice.best, want)}`,
       `A setup can't ask for what it needs, since ${choice.problem.detail.charAt(0).toLowerCase()}${choice.problem.detail.slice(1)}. Nothing was booked and nothing was sent.`,
       'Fewer units or an earlier delivery may fit within a setup. Once your person has a business, its administrator can change the limits from the console.',
       SELLER_WORDS,
     ]
   }
   return [
-    `No test seller's offer fits ${want.quantity === 1 ? '1 unit' : `${want.quantity} units`} of ${quotedText(want.what)} delivered by ${iso(want.deliverBy)} for at most ${formatUsd(want.maxTotal)} in total. Nothing was booked and nothing was sent.`,
+    `No test seller's offer fits ${want.quantity === 1 ? '1 unit' : `${want.quantity} units`} of ${quotedText(want.what)} delivered by ${momentWords(want.deliverBy, want.offsetMinutes)} for at most ${formatUsd(want.maxTotal)} in total. Nothing was booked and nothing was sent.`,
     "Your person has no Avow business yet, and only an agent with authority searches Avow's directory, so a want with no business reads the test sellers alone.",
     ...(choice.testSellers ? [] : ['This sandbox lists no test sellers.']),
     'Fewer units, a later delivery, a higher total or other words may find one.',
@@ -213,7 +229,7 @@ function standingAnswer(s: SetupState, pending: PendingWant): ToolAnswer {
   if (s.at === 'waiting') {
     return {
       text: [
-        `Still waiting for your person to approve the setup for this want, ${units(pending.want.quantity)} of ${quotedText(pending.want.what)}, and nothing was booked. If they don't have the link, send them the next two sentences as they are.`,
+        `Still waiting for your person to approve the setup for this want, ${pending.item === undefined ? units(pending.want.quantity) : bookingWords(pending.want, pending.item)}, and nothing was booked. If they don't have the link, send them the next two sentences as they are.`,
         `Open ${s.link} and check it shows pairing code ${s.pairingCode}. The link grants nothing by itself.`,
         `The rest is for you. ${PAGE_WORDS} ${bookAfterWords()} ${KEY_STAYS}`,
       ].join('\n\n'),
@@ -234,7 +250,8 @@ function standingAnswer(s: SetupState, pending: PendingWant): ToolAnswer {
     return {
       text: `${why} Nothing was booked. Call want again with the four fields to propose afresh.`,
       structured: { status: 'setup_ended', setup: s },
-      isError: true,
+      // A setup that failed is a failure. One cancelled, declined or lapsed is where it stands.
+      isError: s.at === 'failed' || (s.at === 'ended' && s.failed),
     }
   }
   if (s.at === 'connected') {
@@ -330,6 +347,14 @@ export function wantSetupTool(o: {
         )
       }
       const draft = readWantDraft(args)
+      // Asking the person for the business is the want's next step, so it answers without an error.
+      if ('ask' in draft) {
+        return {
+          text: draft.ask,
+          structured: { status: 'needs_business', fields: ['business_name', 'country'] },
+          isError: false,
+        }
+      }
       if ('error' in draft) throw new RangeError(draft.error)
       const choice = await proposeForWant(want, draft, {
         clock: o.clock,
@@ -351,10 +376,11 @@ export function wantSetupTool(o: {
         want,
         offer: choice.candidate.id,
         supplier: choice.candidate.version.supplier,
+        item: choice.candidate.version.item.name,
       })
       let started: SetupState
       try {
-        started = await setup.start(choice.proposal)
+        started = await setup.start(choice.proposal, { forWant: true })
       } catch (error) {
         await savePendingWant(store, null)
         throw error

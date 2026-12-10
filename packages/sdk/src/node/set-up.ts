@@ -6,11 +6,14 @@ import {
   readSetupStanding,
   type SetupProposal,
   type SetupStanding,
+  savedSetup,
   setUpAvow,
   setupEndedSentence,
   setupLinkWaitsSentence,
   setupMoved,
 } from '../sandbox/setup-request.js'
+import type { SandboxStore } from '../sandbox/store.js'
+import { loadPendingWant } from '../sandbox/want-setup.js'
 import { fileStore } from './platform.js'
 import { readSetupInput } from './setup-input.js'
 
@@ -72,6 +75,16 @@ export function standingLines(s: SetupStanding): string[] {
   ]
 }
 
+/** Whether `want` proposed this folder's setup, as the setup or the want it kept says. */
+async function startedByWant(store: SandboxStore): Promise<boolean> {
+  if ((await savedSetup(store))?.forWant) return true
+  return (await loadPendingWant(store)) !== null
+}
+
+/** What a cancel that worked says, pointing back at whichever command proposed the setup. */
+export const cancelledLine = (forWant: boolean): string =>
+  `Cancelled the setup, so its link approves nothing. ${forWant ? 'Run want again to ask afresh.' : 'Run set-up --proposal again to ask afresh.'}`
+
 /**
  * `avow-sandbox set-up [--proposal <file> | status | cancel]`. Starts a setup from a proposal file,
  * in the shape the MCP server's `set_up_avow` takes, or resumes this folder's with nothing. It keeps
@@ -99,7 +112,7 @@ export async function setUpCommand(args: readonly string[]): Promise<void> {
     const s = await cancelSetup({ store }).catch(fail)
     console.log(
       s.request.status.state === 'cancelled'
-        ? 'Cancelled the setup, so its link approves nothing. Run set-up --proposal again to ask afresh.'
+        ? cancelledLine(await startedByWant(store))
         : standingLines(s).join('\n'),
     )
     return

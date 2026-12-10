@@ -19,12 +19,12 @@ import { agentKeyTerms, authorizeKeyCall } from '../agent-key.js'
 import { agentRequestKey, enrollAgent } from '../http.js'
 import { approveSupplierCall, RESERVE_SELECTOR, removeSupplierCall } from '../lock.js'
 import { sendOwn } from '../send.js'
+import { SANDBOX_DAILY_LIMIT } from './daily-limit.js'
 import type { SandboxClient } from './fees.js'
 
 const DAY = 86_400n
 
-/** What the agent's key can move in a day when the business names no daily limit, $1,000. */
-export const SANDBOX_DAILY_LIMIT = 1_000_000_000n
+export { SANDBOX_DAILY_LIMIT } from './daily-limit.js'
 
 /**
  * The mandate a sandbox business's root key signs for its agent. The agent may reserve, cancel and

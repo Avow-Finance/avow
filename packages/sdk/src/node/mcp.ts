@@ -2290,6 +2290,13 @@ export function mcpAgent(
     string,
     { ended: ServiceBuyOutcome | null; failed: { error: unknown } | null }
   >()
+  /**
+   * Stops every buy this server sees through, at its next wait. A buy checks the signal only
+   * between steps, so stopping never cuts a reserve short between signing and recording it.
+   */
+  const stopping = new AbortController()
+  /** The buys running now, which `stop` waits for. */
+  const seeing = new Set<Promise<void>>()
 
   /**
    * The orders being sent now, by offer version and quantity, each with the id it got, whether it
@@ -2336,7 +2343,7 @@ export function mcpAgent(
     const run: NonNullable<ReturnType<typeof buying.get>> = { ended: null, failed: null }
     buying.set(orderId, run)
     const every = options.pollEvery ? { pollEvery: options.pollEvery } : {}
-    mine.buy({ resume: orderId, ...every }).then(
+    const seen = mine.buy({ resume: orderId, ...every, signal: stopping.signal }).then(
       (outcome) => {
         run.ended = outcome
       },
@@ -2344,6 +2351,8 @@ export function mcpAgent(
         run.failed = { error }
       },
     )
+    seeing.add(seen)
+    void seen.then(() => seeing.delete(seen))
     return run
   }
 
@@ -2403,7 +2412,7 @@ export function mcpAgent(
     const open = now.status === 'requested' || now.status === 'quoted'
     return {
       text: (wantReceipt(now)
-        ? bookedLines(choice, now)
+        ? bookedLines(choice, now, read.offsetMinutes)
         : [
             `Ordered ${read.quantity === 1 ? '1 unit' : `${read.quantity} units`} of ${quotedText(offer.item.name)} from ${sellerWords(choice.candidate)}.`,
             orderSentence(now),
@@ -2834,6 +2843,15 @@ export function mcpAgent(
     async startWorkers(): Promise<void> {
       if ((await connection.state()).at === 'connected') await workers.start()
     },
+    /**
+     * Lets the server go: each buy it sees through stops at its next wait, and the workers' signer
+     * answers what it's signing and closes. What `.avow` keeps, the next server picks up.
+     */
+    async stop(): Promise<void> {
+      stopping.abort()
+      await Promise.allSettled([...seeing])
+      await workers.stop()
+    },
     async call(name: string, args: Record<string, unknown>): Promise<ToolAnswer> {
       try {
         if (name === 'connect') return await connect(args)
@@ -2926,9 +2944,30 @@ export function mcpAgent(
 
 type Message = { jsonrpc?: string; id?: string | number | null; method?: string; params?: unknown }
 
-/** Serves MCP over stdio, a JSON-RPC message per line, for the agent in `dir`. */
-export function serve(dir: string, io = { input: process.stdin, output: process.stdout }): void {
+/** Where `serve` reads and writes, and how it leaves once its input closes. */
+export interface ServeIo {
+  input: NodeJS.ReadableStream
+  output: NodeJS.WritableStream
+  /**
+   * Called once input has closed, every call in flight has answered and the agent has stopped,
+   * `process.exit(0)` by default.
+   */
+  exit?: () => void
+}
+
+/**
+ * Serves MCP over stdio, a JSON-RPC message per line, for the agent in `dir`. When the client
+ * closes its input, the server lets every call in flight finish, stops each buy it sees through at
+ * its next wait and lets the workers' signer answer what it's signing, so nothing it signs or writes
+ * to `.avow` is cut short, then exits, even while a setup or a request waits in the background. What `.avow`
+ * holds stays as it is, so the next server picks the wait up again.
+ */
+export function serve(
+  dir: string,
+  io: ServeIo = { input: process.stdin, output: process.stdout },
+): void {
   const agent = mcpAgent(dir)
+  const inFlight = new Set<Promise<void>>()
   agent
     .startWorkers()
     .catch((error: unknown) =>
@@ -2939,7 +2978,22 @@ export function serve(dir: string, io = { input: process.stdin, output: process.
   const write = (message: object) =>
     io.output.write(`${JSON.stringify({ jsonrpc: '2.0', ...message })}\n`)
   const lines = createInterface({ input: io.input })
-  lines.on('line', async (line) => {
+  lines.on('close', () => {
+    void Promise.allSettled([...inFlight])
+      .then(() => agent.stop())
+      .catch(() => {})
+      .then(() => (io.exit ?? (() => process.exit(0)))())
+  })
+  lines.on('line', (line) => {
+    const handled = handle(line).catch((error: unknown) => {
+      process.stderr.write(
+        `A message went unanswered: ${error instanceof Error ? error.message : String(error)}\n`,
+      )
+    })
+    inFlight.add(handled)
+    void handled.then(() => inFlight.delete(handled))
+  })
+  async function handle(line: string): Promise<void> {
     if (line.trim() === '') return
     let message: Message
     try {
@@ -3024,7 +3078,7 @@ export function serve(dir: string, io = { input: process.stdin, output: process.
       default:
         write({ id, error: { code: -32601, message: `Method not found: ${method}` } })
     }
-  })
+  }
 }
 
 /**

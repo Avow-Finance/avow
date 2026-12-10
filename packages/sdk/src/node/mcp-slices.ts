@@ -134,7 +134,7 @@ const shownLimits = (w: DelegatedWorker) => {
  * socket in `.avow` until the server stops.
  */
 export function sliceTools(dir: string, options: { fetch?: typeof fetch } = {}) {
-  let running: Promise<AgentDelegation> | null = null
+  let running: Promise<AgentDelegation & { close(): Promise<void> }> | null = null
   const delegation = () => {
     running ??= delegationOnThisMachine(dir, options).catch((error: unknown) => {
       running = null
@@ -211,6 +211,11 @@ export function sliceTools(dir: string, options: { fetch?: typeof fetch } = {}) 
     async start(): Promise<void> {
       const ids = await workerFolders(join(dir, SANDBOX_DIR)).ids()
       if (ids.length > 0) await delegation()
+    },
+    /** Closes the signer once every worker's request on its socket is answered. */
+    async stop(): Promise<void> {
+      const served = await running?.catch(() => null)
+      await served?.close()
     },
     async call(name: SliceTool, args: Record<string, unknown>): Promise<ToolAnswer> {
       if (name === 'delegate') return delegate(args)

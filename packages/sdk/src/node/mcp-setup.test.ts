@@ -9,7 +9,7 @@ import { generatePrivateKey, privateKeyToAccount } from 'viem/accounts'
 import { describe, expect, it, vi } from 'vitest'
 import { memoryStore } from '../sandbox/store.js'
 import { deployment, LOCK, supplier } from '../test/sandbox-business.js'
-import { readSetUpArgs } from './set-up.js'
+import { cancelledLine, readSetUpArgs } from './set-up.js'
 import { readSetupInput } from './setup-input.js'
 
 vi.mock('../moderato.js', async (original) => ({
@@ -95,7 +95,11 @@ function waitingAvow() {
     }
     return json({ error: { reason: 'request.invalid' } }, 404)
   }) as typeof globalThis.fetch
-  return { fetch, asks }
+  /** Ends the setup Avow holds as `status` says, as Avow would on its own. */
+  const end = (status: Record<string, unknown>) => {
+    if (request) request = { ...request, status }
+  }
+  return { fetch, asks, end }
 }
 
 describe("a setup's input", () => {
@@ -243,8 +247,25 @@ describe('the setup tools', () => {
     const read = await tools.call('setup_status', {})
     expect(read.structured).toMatchObject({ at: 'waiting' })
     const cancelled = await tools.call('cancel_setup', {})
-    expect(cancelled.structured).toMatchObject({ at: 'ended' })
+    expect(cancelled.structured).toMatchObject({ at: 'ended', failed: false })
+    // A cancel that worked is where the setup stands, so it isn't an error.
+    expect(cancelled.isError).toBe(false)
     expect(cancelled.text).toContain('cancelled')
+  })
+
+  it('keeps a setup Avow failed, or one that can never apply, an error', async () => {
+    for (const status of [
+      { state: 'failed', at: String(NOW), reason: 'setup.proof_reverted' },
+      { state: 'stale', at: String(NOW) },
+    ]) {
+      const avow = waitingAvow()
+      const tools = setupTools({ store: memoryStore(), fetch: avow.fetch })
+      await tools.call('set_up_avow', input)
+      avow.end(status)
+      const read = await tools.call('setup_status', { wait_seconds: 5 })
+      expect(read.structured).toMatchObject({ at: 'ended', failed: true })
+      expect(read.isError).toBe(true)
+    }
   })
 
   it('reads a setup started before a restart from the folder alone', async () => {
@@ -358,5 +379,12 @@ describe('the set-up command', () => {
     expect(readSetUpArgs(['--proposal'])).toHaveProperty('error')
     expect(readSetUpArgs(['--proposal', 'p.json'], () => '[1]')).toHaveProperty('error')
     expect(readSetUpArgs(['--proposal', 'p.json'], () => '{}')).toHaveProperty('error')
+  })
+
+  it('says to run want again after cancelling a setup that want started', () => {
+    expect(cancelledLine(true)).toBe(
+      'Cancelled the setup, so its link approves nothing. Run want again to ask afresh.',
+    )
+    expect(cancelledLine(false)).toMatch(/Run set-up --proposal again to ask afresh\.$/)
   })
 })

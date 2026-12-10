@@ -1,5 +1,7 @@
 import {
   formatUsd,
+  lengthOf,
+  offerDeliveryAfter,
   SERVICE_CATEGORY,
   SERVICE_CHARGE_AFTER,
   type SetupBusiness,
@@ -16,6 +18,7 @@ import { SANDBOX_SCREEN_URL } from './session.js'
 import { readSetupCeilings, type SetupProposal } from './setup-request.js'
 import { readJson, type SandboxStore, write } from './store.js'
 import { type SandboxTestSellers, sandboxTestSellers } from './test-sellers.js'
+import { isUtcOffset, momentWords } from './time-words.js'
 import { discoverForWant, type Want, type WantCandidate } from './want.js'
 
 /**
@@ -113,11 +116,31 @@ export function wantSetupBuyer(
   }
 }
 
-const day = (seconds: bigint) => new Date(Number(seconds) * 1000).toISOString().slice(0, 10)
 const units = (n: number) => `${n} unit${n === 1 ? '' : 's'}`
 const days = (seconds: bigint) => {
   const n = seconds / DAY
   return n === 1n ? 'a day' : `${n} days`
+}
+
+/** Words a person's want may hold for the echo, plain letters, digits and single spaces. */
+const ECHOABLE = /^[A-Za-z0-9]+(?: [A-Za-z0-9]+)*$/
+
+/**
+ * The want's quantity in the person's own words, such as "192 H100 hours", or null when the want
+ * doesn't carry enough to say that honestly. It's said only when the person's words are the end of
+ * the chosen item's name, so each unit is one of what they named, and only when a plain "s" makes
+ * them plural. A want for "H100" that books "Test H100 hour" stays null, since 192 of them are
+ * hours and not H100s.
+ */
+export function wantQuantityWords(want: Want, itemName: string): string | null {
+  const what = want.what.trim()
+  if (what.length > 40 || !ECHOABLE.test(what) || !/[a-z]$/.test(what)) return null
+  const name = itemName.trim().toLowerCase()
+  const words = what.toLowerCase()
+  if (name !== words && !name.endsWith(` ${words}`)) return null
+  if (want.quantity === 1) return `1 ${what}`
+  // Only a plain "s" is added, so words that would take "es" or "ies" aren't echoed.
+  return /(s|x|z|ch|sh|[^aeiou]y)$/i.test(what) ? null : `${want.quantity} ${what}s`
 }
 
 /**
@@ -133,7 +156,24 @@ export function wantSetupReasons(
 ): SetupBuyerReasons {
   const { quote, version } = candidate
   const reserve = formatUsd(quote.reserve)
-  const booking = units(want.quantity)
+  const booking = wantQuantityWords(want, version.item.name) ?? units(want.quantity)
+  const at = (unix: bigint) => momentWords(unix, want.offsetMinutes)
+  const after = lengthOf(offerDeliveryAfter(version))
+  const needed = `Needed by ${at(want.deliverBy)}`
+  const until = `so the mandate runs until ${at(buyer.expiry)}`
+  const later = days(SERVICE_CHARGE_AFTER)
+  // When the person needs it and when the offer delivers, said together so they can't disagree,
+  // in the fullest words that fit what a reason holds.
+  const expiry =
+    [
+      ...(after
+        ? [
+            `${needed}. It delivers ${after} after booking and its reserve comes back ${later} later, ${until}`,
+            `${needed}. Delivered ${after} after booking, reserve back ${later} later, ${until}`,
+          ]
+        : []),
+      `${needed}. The reserve comes back ${later} after delivery is due, ${until}`,
+    ].find((line) => setupReasonJson.safeParse(line).success) ?? `${needed}, ${until}`
   const rounded = (cap: bigint) =>
     cap === roundedUpLimit(quote.reserve)
       ? cap > quote.reserve
@@ -145,7 +185,7 @@ export function wantSetupReasons(
     categories: 'The booking is an order of a service, so the mandate commits to services alone',
     capPerCommitment: `Booking ${booking}${from} reserves ${reserve}${rounded(buyer.capPerCommitment)}`,
     capOpenReserves: `This one booking is all the mandate holds at once, its ${reserve} reserve${rounded(buyer.capOpenReserves)}`,
-    expiry: `Delivery is due by ${day(want.deliverBy)} and the reserve comes back ${days(SERVICE_CHARGE_AFTER)} after, so the mandate ends on ${day(buyer.expiry)}`,
+    expiry,
   })
   const fits = (r: SetupBuyerReasons) =>
     Object.values(r).every((line) => setupReasonJson.safeParse(line).success)
@@ -249,6 +289,8 @@ export interface PendingWant {
   /** The offer version chosen when the setup was proposed. Booking reads the offers afresh. */
   offer: Hex
   supplier: string
+  /** The chosen item's name, which answers say. A folder kept by an earlier release has none. */
+  item?: string
 }
 
 const DIGITS = /^[0-9]+$/
@@ -260,7 +302,7 @@ export async function loadPendingWant(store: SandboxStore): Promise<PendingWant 
   const json = readJson(text, 'want')
   const w = json.want
   if (typeof w !== 'object' || w === null) return null
-  const { what, quantity, deliverBy, maxTotal } = w as Record<string, unknown>
+  const { what, quantity, deliverBy, maxTotal, offsetMinutes } = w as Record<string, unknown>
   if (
     typeof what !== 'string' ||
     typeof quantity !== 'number' ||
@@ -276,9 +318,16 @@ export async function loadPendingWant(store: SandboxStore): Promise<PendingWant 
     return null
   }
   return {
-    want: { what, quantity, deliverBy: BigInt(deliverBy), maxTotal: BigInt(maxTotal) },
+    want: {
+      what,
+      quantity,
+      deliverBy: BigInt(deliverBy),
+      maxTotal: BigInt(maxTotal),
+      ...(isUtcOffset(offsetMinutes) ? { offsetMinutes } : {}),
+    },
     offer: json.offer as Hex,
     supplier: json.supplier,
+    ...(typeof json.item === 'string' ? { item: json.item } : {}),
   }
 }
 
@@ -286,7 +335,7 @@ export async function loadPendingWant(store: SandboxStore): Promise<PendingWant 
 export const savePendingWant = (store: SandboxStore, pending: PendingWant | null) =>
   write(store, 'want', pending ? { ...pending } : { want: null })
 
-/** Whether two wants ask for the same thing. */
+/** Whether two wants ask for the same thing. The zone a time was written in doesn't change it. */
 export const sameWant = (a: Want, b: Want): boolean =>
   a.what === b.what &&
   a.quantity === b.quantity &&

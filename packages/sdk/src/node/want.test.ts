@@ -6,11 +6,13 @@ import {
   serviceOfferTerms,
 } from '@avow-finance/spec'
 import { describe, expect, it } from 'vitest'
+import { momentWords } from '../sandbox/time-words.js'
 import { type Want, type WantCandidate, type WantChoice, wantSearch } from '../sandbox/want.js'
 import { deployment, LOCK } from '../test/sandbox-business.js'
 import { MCP_TOOLS } from './mcp.js'
 import {
   bookedLines,
+  candidateWords,
   readWantArgs,
   readWantInput,
   sellerWords,
@@ -112,6 +114,11 @@ describe("a want's fields", () => {
       quantity: 4,
       deliverBy: BigInt(Date.parse(input.deliver_by) / 1000),
       maxTotal: dollars(20),
+      // The offset the person wrote the time in, kept for the words alone.
+      offsetMinutes: 540,
+    })
+    expect(readWantInput({ ...input, deliver_by: '2027-02-15T08:00:00Z' }, NOW)).toMatchObject({
+      offsetMinutes: 0,
     })
   })
 
@@ -168,7 +175,9 @@ describe("a want's fields", () => {
 
 describe("a want's report", () => {
   it('leads with the reserve, then what was bought, the link and how to cancel or dispute', () => {
-    const lines = bookedLines(choice, accepted)
+    const lines = bookedLines(choice, accepted, 540)
+    expect(lines.join(' ')).not.toMatch(/\.000Z/)
+    expect(lines[1]).toContain(`delivery due by ${momentWords(NOW + HOUR, 540)}.`)
     expect(lines[0]).toBe(
       `Reserved $8 in your business's lock for Tinderbrook Compute (test business) (${TINDERBROOK}).`,
     )
@@ -243,7 +252,16 @@ describe('what a want says when nothing was sent', () => {
   it('finds no fit, and says what the want asked for', () => {
     const text = unsentLines({ kind: 'no_fit', listed: true, testSellers: true }, want).join(' ')
     expect(text).toMatch(
-      /^No standing offer fits 4 units of "test GPU hour" delivered by \S+ for at most \$20 in total\. Nothing was booked\./,
+      /^No standing offer fits 4 units of "test GPU hour" delivered by \w{3} \d+ \w{3}, \d+:\d{2} [ap]m \(UTC\) for at most \$20 in total\. Nothing was booked\./,
     )
+  })
+
+  it("says the best fit's delivery beside when the person needs it, in their own time", () => {
+    const tokyo = { ...want, offsetMinutes: 540 }
+    const words = candidateWords(candidate(true), tokyo)
+    expect(words).toContain(
+      `It delivers 1 hour after it's booked, and your person needs it by ${momentWords(tokyo.deliverBy, 540)}.`,
+    )
+    expect(words).not.toMatch(/\.000Z|if booked when it was found/)
   })
 })

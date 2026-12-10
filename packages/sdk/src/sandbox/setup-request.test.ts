@@ -21,6 +21,7 @@ import { deployment, domain, LOCK, supplier, TOKEN } from '../test/sandbox-busin
 import { approvalLink } from './connect.js'
 import { sandboxMandate } from './mandate.js'
 import { loadAgentItem, memoryStore } from './store.js'
+import { momentWords } from './time-words.js'
 
 vi.mock('../moderato.js', async (original) => ({
   ...(await original<typeof import('../moderato.js')>()),
@@ -318,6 +319,16 @@ describe('setting a business up from the agent', () => {
     expect(JSON.stringify(await savedSetup(store)).toLowerCase()).not.toContain(secret)
   })
 
+  it('keeps whether want proposed the setup, through a resume', async () => {
+    const plain = memoryStore()
+    await setUpAvow({ proposal, store: plain, fetch: avow().fetch, pollEvery: 1 })
+    expect(await savedSetup(plain)).toMatchObject({ forWant: false })
+    const store = memoryStore()
+    const world = avow()
+    await setUpAvow({ proposal, forWant: true, store, fetch: world.fetch, pollEvery: 1 })
+    expect(await savedSetup(store)).toMatchObject({ forWant: true })
+  })
+
   it('makes a signing key for a seller, proves it holds it, and keeps the registration Avow made', async () => {
     const store = memoryStore()
     const world = avow()
@@ -462,8 +473,13 @@ describe('setting a business up from the agent', () => {
     ])
     expect(world.asks).toHaveLength(2)
     expect(setupLinkWaitsSentence('replaced', NOW + 1800n)).toBe(
-      `This setup's earlier link no longer works. Use this one, which waits until ${new Date(Number(NOW + 1800n) * 1000).toISOString()}.`,
+      `This setup's earlier link no longer works. Use this one, which waits until ${momentWords(NOW + 1800n)}.`,
     )
+    // Said readably, in the person's own time when the agent knows their offset.
+    expect(setupLinkWaitsSentence('none', NOW + 1800n, 540)).toBe(
+      `It waits until ${momentWords(NOW + 1800n, 540)}.`,
+    )
+    expect(setupLinkWaitsSentence('none', NOW + 1800n)).not.toMatch(/\d{2}:\d{2}:\d{2}|\.000Z/)
     expect(setupLinkWaitsSentence('unchanged', NOW + 1800n)).toMatch(
       /^Your earlier link still works\. It waits until /,
     )

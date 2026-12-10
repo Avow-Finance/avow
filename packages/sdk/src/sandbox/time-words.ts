@@ -1,0 +1,63 @@
+/**
+ * Moments said the way a person reads them, in their own time when the agent knows their UTC
+ * offset, such as "Fri 11 Dec, 5:00 pm (UTC+9)". Only words come from here. Every signed value and
+ * every check keeps the unix seconds it always had.
+ */
+
+const WEEKDAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'] as const
+const MONTHS = [
+  'Jan',
+  'Feb',
+  'Mar',
+  'Apr',
+  'May',
+  'Jun',
+  'Jul',
+  'Aug',
+  'Sep',
+  'Oct',
+  'Nov',
+  'Dec',
+] as const
+
+/** The furthest from UTC an offset can be, in minutes. */
+const OFFSET_MOST = 18 * 60
+
+/** Whether `minutes` is an offset from UTC a clock can show. */
+export const isUtcOffset = (minutes: unknown): minutes is number =>
+  typeof minutes === 'number' && Number.isInteger(minutes) && Math.abs(minutes) <= OFFSET_MOST
+
+/**
+ * The minutes east of UTC an exact time was written in, from its trailing `Z` or `+09:00`, or null
+ * when it carries no offset.
+ */
+export function utcOffsetOf(exact: string): number | null {
+  if (exact.endsWith('Z')) return 0
+  const m = /([+-])(\d{2}):(\d{2})$/.exec(exact)
+  if (!m) return null
+  const minutes = (m[1] === '-' ? -1 : 1) * (Number(m[2]) * 60 + Number(m[3]))
+  return isUtcOffset(minutes) ? minutes : null
+}
+
+/** An offset as a person reads it: UTC, UTC+9 or UTC-3:30. */
+export function zoneWords(offsetMinutes: number): string {
+  if (offsetMinutes === 0) return 'UTC'
+  const abs = Math.abs(offsetMinutes)
+  const minutes = abs % 60
+  return `UTC${offsetMinutes < 0 ? '-' : '+'}${Math.floor(abs / 60)}${minutes ? `:${String(minutes).padStart(2, '0')}` : ''}`
+}
+
+/**
+ * A moment in the person's time, such as "Fri 11 Dec, 5:00 pm (UTC+9)", or "the end of Sat 12 Dec
+ * (UTC)" for the last second of a day there. Seconds are dropped, so it never reads later than the
+ * moment. Without an offset it's said in UTC.
+ */
+export function momentWords(unix: bigint, offsetMinutes = 0): string {
+  const at = new Date((Number(unix) + offsetMinutes * 60) * 1000)
+  const date = `${WEEKDAYS[at.getUTCDay()]} ${at.getUTCDate()} ${MONTHS[at.getUTCMonth()]}`
+  const zone = zoneWords(offsetMinutes)
+  const [h, m, s] = [at.getUTCHours(), at.getUTCMinutes(), at.getUTCSeconds()]
+  if (h === 23 && m === 59 && s === 59) return `the end of ${date} (${zone})`
+  const clock = `${h % 12 === 0 ? 12 : h % 12}:${String(m).padStart(2, '0')} ${h < 12 ? 'am' : 'pm'}`
+  return `${date}, ${clock} (${zone})`
+}

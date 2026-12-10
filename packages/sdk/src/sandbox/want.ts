@@ -41,6 +41,11 @@ export interface Want {
   deliverBy: bigint
   /** The most the person pays for the whole booking, its price, which a reserve is not part of. */
   maxTotal: bigint
+  /**
+   * The minutes east of UTC the person's delivery time was written in, so an answer says times in
+   * their own time. Only words read it, and an answer says UTC without it.
+   */
+  offsetMinutes?: number
 }
 
 /**
