@@ -1545,8 +1545,11 @@ describe("the MCP server's order, when the supplier hasn't answered", () => {
         refusal: { code: 'mandate.supplier_not_allowed' },
         change: { kind: 'name_supplier', supplier: testPing.supplier },
       },
+      changes: [{ kind: 'name_supplier', supplier: testPing.supplier }],
+      request: { kind: 'change', add_suppliers: [testPing.supplier] },
     })
     expect(asked.text).toMatch(/^Needs approval\./)
+    expect(asked.text).toContain('call request_change with these arguments')
     expect(asked.text).toContain('Test Seller One (test business)')
     expect(asked.text).toMatch(/Nothing was booked and nothing was asked/)
     expect(orders).toHaveLength(1)

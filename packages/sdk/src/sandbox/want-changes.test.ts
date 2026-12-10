@@ -1,0 +1,349 @@
+import {
+  applyMandateChange,
+  checkMandate,
+  dollars,
+  type Mandate,
+  type MandateChangeTerms,
+  NO_SETUP_CEILINGS,
+  type RailToken,
+  type RefusalAmounts,
+  SERVICE_CATEGORY,
+  type ServiceOfferVersion,
+  type SetupCeilings,
+  serviceOfferTerms,
+  TESTNET_DEMO_PROFILE,
+} from '@avow-finance/spec'
+import { zeroAddress, zeroHash } from 'viem'
+import { describe, expect, it } from 'vitest'
+import { changeInputArgs, readChangeInput } from '../node/change-input.js'
+import { unsentLines, wantFacts } from '../node/want.js'
+import { deployment } from '../test/sandbox-business.js'
+import type { ServicePreflight } from './agent.js'
+import { mandateChangeAsk, namedChange } from './requests.js'
+import { chooseForWant, WANT_CHANGE_STEPS, type Want, type WantDeps } from './want.js'
+
+const HOUR = 3600n
+const NOW = 1_800_000_000n
+const settlement = {
+  arbiter: deployment.arbiter,
+  day90SupplierShareBps: deployment.day90SupplierShareBps,
+}
+const TOKEN: RailToken = {
+  rail: 'tempo',
+  chainId: deployment.chainId,
+  token: '0x20c0000000000000000000000000000000000001',
+  currency: 'USD',
+  decimals: 6,
+}
+const AGENT_KEY = '0x00000000000000000000000000000000000a6e47'
+const TINDERBROOK = `sandbox-${'b2'.repeat(20)}`
+const BRAMBLECOTE = `sandbox-${'c3'.repeat(20)}`
+
+/** Bramblecote's test dataset extract, whose no-show charge makes a $30 reserve for one unit. */
+const extract: ServiceOfferVersion = {
+  supplier: BRAMBLECOTE,
+  item: {
+    name: 'Test dataset extract',
+    summary: 'A test extract from a test business. Nothing is delivered and nothing is billed.',
+  },
+  currency: 'USD',
+  unitPrice: dollars(60),
+  rules: {
+    evidence: 'None. This is a test item and nothing is delivered.',
+    leadTime: HOUR,
+    maxPerBooking: 4,
+    dailyCapacity: 30,
+    freeCancelWindow: 900n,
+    lateCancellationBps: 2_000,
+    noShowBps: 5_000,
+    payment: { route: 'invoice', dueAfterDelivery: 7n * 24n * HOUR },
+  },
+}
+
+/** The incubator demo's mandate: Tinderbrook alone, services, at most $200 held at once. */
+const demoMandate: Mandate = {
+  mandateId: zeroHash,
+  businessId: `sandbox-${'a1'.repeat(20)}`,
+  agentId: 'agt_demo',
+  account: zeroAddress,
+  agentKey: AGENT_KEY,
+  actions: ['reserve', 'cancel'],
+  currency: 'USD',
+  capPerCommitment: dollars(200),
+  capOpenReserves: dollars(200),
+  suppliers: [TINDERBROOK],
+  categories: [SERVICE_CATEGORY],
+  paymentLimits: [{ token: TOKEN.token, amount: dollars(1000), period: 86_400n }],
+  approvalRule: { kind: 'never' },
+  expiry: NOW + 30n * 24n * HOUR,
+  nonce: 1n,
+}
+
+const want: Want = {
+  what: 'dataset extract',
+  quantity: 1,
+  deliverBy: NOW + 24n * HOUR,
+  maxTotal: dollars(100),
+}
+
+/**
+ * A want's dependencies whose check is the spec's `checkMandate` over `mandate`, with what the
+ * lock holds open, under the mandate as a change would leave it when the check is given one. The
+ * key's daily limit refuses as the keychain does when `dailyLeft` is below the reserve.
+ */
+function mandateDeps(o: {
+  mandate: Mandate
+  open: bigint
+  ceilings?: SetupCeilings
+  dailyLeft?: bigint
+}) {
+  const assumed: (MandateChangeTerms | undefined)[] = []
+  const d: WantDeps = {
+    clock: () => NOW,
+    search: async () => ({ ok: false, reason: 'offer.listing_unavailable', notice: 'none' }),
+    testSellers: async () => ({
+      listed: true,
+      sellers: [
+        { businessId: BRAMBLECOTE, name: 'Bramblecote Data (test business)', offers: [extract] },
+      ],
+    }),
+    mandate: async () => o.mandate,
+    ceilings: async () => o.ceilings ?? NO_SETUP_CEILINGS,
+    check: async ({ offer, quantity, builtAt, assume }): Promise<ServicePreflight> => {
+      assumed.push(assume)
+      const m = assume ? applyMandateChange(o.mandate, assume) : o.mandate
+      const terms = serviceOfferTerms(offer, quantity, builtAt, settlement)
+      const reserve = terms.backing.amount
+      const amounts: RefusalAmounts = {
+        needed: reserve,
+        left: o.open >= m.capOpenReserves ? 0n : m.capOpenReserves - o.open,
+        authority: m.capOpenReserves,
+        capPerCommitment: m.capPerCommitment,
+        price: terms.consideration.amount * BigInt(quantity),
+        priceCapPerCommitment: null,
+        pricePeriodLimit: null,
+        dailyLimit: null,
+        dailyLeft: o.dailyLeft ?? null,
+      }
+      const checked = checkMandate({
+        mandate: m,
+        request: {
+          commitmentId: zeroHash,
+          agentKey: AGENT_KEY,
+          supplier: offer.supplier,
+          payee: zeroAddress,
+          category: SERVICE_CATEGORY,
+          terms,
+        },
+        token: TOKEN,
+        openReserves: o.open,
+        committedInPeriod: 'not_counted',
+        revoked: false,
+        now: builtAt,
+        profile: TESTNET_DEMO_PROFILE,
+      })
+      const price = amounts.price ?? 0n
+      if (checked.result !== 'approved') {
+        return { passes: false, code: checked.reason, layer: 'sdk', price, amounts, terms }
+      }
+      if (o.dailyLeft !== undefined && reserve > o.dailyLeft) {
+        return {
+          passes: false,
+          code: 'keychain.over_daily_limit',
+          layer: 'keychain',
+          price,
+          amounts,
+          terms,
+        }
+      }
+      return { passes: true, price, amounts, terms }
+    },
+  }
+  return { deps: d, assumed }
+}
+
+describe('every change a want needs, in one request', () => {
+  it('names the supplier and raises what is held at once, after $192 is held under a $200 cap', async () => {
+    const { deps, assumed } = mandateDeps({ mandate: demoMandate, open: dollars(192) })
+    const choice = await chooseForWant(deps, want)
+    if (choice.kind !== 'needs_approval') throw new Error(`it needs approval, not ${choice.kind}`)
+    expect(choice.best.candidate.quote.reserve).toBe(dollars(30))
+    expect(choice.best.refusal.code).toBe('mandate.supplier_not_allowed')
+    // $192 held and $30 for this booking is $222, rounded up to $230 as a setup rounds.
+    expect(choice.lift.changes).toEqual([
+      { kind: 'name_supplier', supplier: BRAMBLECOTE },
+      { kind: 'raise_limit', limit: 'open_reserves', to: 230 },
+    ])
+    // No category change, since the mandate already commits to services.
+    expect(choice.lift.request).toEqual({
+      suppliers: { add: [BRAMBLECOTE], remove: [] },
+      capOpenReserves: dollars(230),
+      reasons: {
+        suppliers:
+          "This booking is with Bramblecote Data (test business), which the mandate doesn't name",
+        capOpenReserves:
+          '$192 is already held and this booking holds $30, $222 in all, rounded up to $230',
+      },
+    })
+    // The first check, the one under the supplier named, and the one under both, which passes.
+    expect(assumed).toHaveLength(3)
+    expect(assumed[0]).toBeUndefined()
+
+    // The arguments want gives request_change read back as the same change, and build one
+    // request with both changes, which the booking passes once applied.
+    const request = choice.lift.request
+    if (!request) throw new Error('a request')
+    const read = readChangeInput(changeInputArgs(request))
+    expect(read).toEqual(request)
+    const ask = mandateChangeAsk(demoMandate, namedChange(read, null), {
+      now: NOW,
+      ceilings: NO_SETUP_CEILINGS,
+    })
+    if (ask.kind !== 'mandate_change') throw new Error('a mandate change')
+    expect(ask.terms).toMatchObject({
+      suppliers: { add: [BRAMBLECOTE], remove: [] },
+      capOpenReserves: { from: dollars(200), to: dollars(230) },
+    })
+    expect(ask.terms.categories).toBeUndefined()
+    const after = await deps.check({ offer: extract, quantity: 1, builtAt: NOW, assume: ask.terms })
+    expect(after.passes).toBe(true)
+  })
+
+  it('says every change in plain words with one reason each, and how to ask for both at once', async () => {
+    const { deps } = mandateDeps({ mandate: demoMandate, open: dollars(192) })
+    const choice = await chooseForWant(deps, want)
+    if (choice.kind !== 'needs_approval') throw new Error('it needs approval')
+    const text = unsentLines(choice, want).join(' ')
+    expect(text).toContain(
+      'Add Bramblecote Data (test business) (' +
+        BRAMBLECOTE +
+        ") to your agent's suppliers, which also names it on your business's lock, because this booking is with Bramblecote Data (test business), which the mandate doesn't name.",
+    )
+    expect(text).toContain(
+      'Raise what can be held at once to $230, because $192 is already held and this booking holds $30, $222 in all, rounded up to $230.',
+    )
+    expect(text).toContain('these 2 changes together in one request')
+    expect(text).toContain('call request_change with these arguments')
+    expect(text).not.toMatch(/verified|—/)
+    expect(wantFacts(choice, null)).toMatchObject({
+      status: 'needs_approval',
+      changes: [
+        { kind: 'name_supplier', supplier: BRAMBLECOTE },
+        { kind: 'raise_limit', limit: 'open_reserves', to: 230 },
+      ],
+      request: { kind: 'change', add_suppliers: [BRAMBLECOTE], at_once: 230 },
+    })
+  })
+
+  it('stops at a refusal no change lifts, and asks for nothing', async () => {
+    // Naming the supplier would leave the key's daily limit refusing, which no request lifts.
+    const { deps, assumed } = mandateDeps({
+      mandate: demoMandate,
+      open: 0n,
+      dailyLeft: dollars(10),
+    })
+    const choice = await chooseForWant(deps, want)
+    if (choice.kind !== 'refused') throw new Error(`it is refused, not ${choice.kind}`)
+    expect(choice.blocked).toMatchObject({
+      changes: [{ kind: 'name_supplier', supplier: BRAMBLECOTE }],
+      stop: { kind: 'refusal', refusal: { code: 'keychain.over_daily_limit' } },
+    })
+    expect(assumed).toHaveLength(2)
+    const text = unsentLines(choice, want).join(' ')
+    expect(text).toMatch(/would still refuse it with keychain\.over_daily_limit/)
+    expect(text).not.toMatch(/call request_change/)
+  })
+
+  it('stops at a change past the setup ceilings, and proposes nothing above them', async () => {
+    const { deps } = mandateDeps({
+      mandate: demoMandate,
+      open: dollars(192),
+      ceilings: { ...NO_SETUP_CEILINGS, capOpenReserves: dollars(210) },
+    })
+    const choice = await chooseForWant(deps, want)
+    if (choice.kind !== 'refused') throw new Error(`it is refused, not ${choice.kind}`)
+    expect(choice.blocked?.stop).toMatchObject({
+      kind: 'over_ceiling',
+      detail: expect.stringContaining('$210'),
+    })
+  })
+
+  it('holds a limit at the ceiling when only the rounding would pass it', async () => {
+    const { deps } = mandateDeps({
+      mandate: demoMandate,
+      open: dollars(192),
+      ceilings: { ...NO_SETUP_CEILINGS, capOpenReserves: dollars(225) },
+    })
+    const choice = await chooseForWant(deps, want)
+    if (choice.kind !== 'needs_approval') throw new Error('it needs approval')
+    expect(choice.lift.request?.capOpenReserves).toBe(dollars(225))
+    expect(choice.lift.request?.reasons.capOpenReserves).toMatch(
+      /rounded up to the \$225 setup ceiling$/,
+    )
+  })
+
+  it('raises what is held at once beside the most for one commitment, since one cannot pass the other', async () => {
+    const { deps } = mandateDeps({
+      mandate: {
+        ...demoMandate,
+        suppliers: [BRAMBLECOTE],
+        capPerCommitment: dollars(20),
+        capOpenReserves: dollars(25),
+      },
+      open: 0n,
+    })
+    const choice = await chooseForWant(deps, want)
+    if (choice.kind !== 'needs_approval') throw new Error('it needs approval')
+    expect(choice.lift.changes).toEqual([
+      { kind: 'raise_limit', limit: 'per_commitment', to: 30 },
+      { kind: 'raise_limit', limit: 'open_reserves', to: 30 },
+    ])
+  })
+
+  it('names each limit once, at the figure the request holds, when a later step raises it again', async () => {
+    // Raising the most for one commitment to $30 raises what is held at once to $30, and $15 is
+    // already held, so the next check raises what is held at once to $45.
+    const { deps } = mandateDeps({
+      mandate: {
+        ...demoMandate,
+        suppliers: [BRAMBLECOTE],
+        capPerCommitment: dollars(20),
+        capOpenReserves: dollars(25),
+      },
+      open: dollars(15),
+    })
+    const choice = await chooseForWant(deps, want)
+    if (choice.kind !== 'needs_approval') throw new Error('it needs approval')
+    expect(choice.lift.changes).toEqual([
+      { kind: 'raise_limit', limit: 'per_commitment', to: 30 },
+      { kind: 'raise_limit', limit: 'open_reserves', to: 45 },
+    ])
+    expect(choice.lift.request).toMatchObject({
+      capPerCommitment: dollars(30),
+      capOpenReserves: dollars(45),
+    })
+    const text = unsentLines(choice, want).join(' ')
+    expect(text).toContain('these 2 changes together in one request')
+    expect(wantFacts(choice, null)).toMatchObject({
+      changes: [
+        { kind: 'raise_limit', limit: 'per_commitment', to: 30 },
+        { kind: 'raise_limit', limit: 'open_reserves', to: 45 },
+      ],
+    })
+  })
+
+  it(`looks for at most ${WANT_CHANGE_STEPS} changes`, async () => {
+    // A check that keeps refusing for the same liftable reason never ends the loop by itself.
+    const { deps } = mandateDeps({ mandate: demoMandate, open: dollars(192) })
+    const stuck: WantDeps = {
+      ...deps,
+      check: async ({ assume: _ignored, ...o }) => {
+        const checked = await deps.check(o)
+        return checked.passes ? checked : { ...checked, code: 'mandate.over_open_reserves_cap' }
+      },
+    }
+    const choice = await chooseForWant(stuck, want)
+    if (choice.kind !== 'refused') throw new Error(`it is refused, not ${choice.kind}`)
+    expect(choice.blocked?.stop).toEqual({ kind: 'steps' })
+  })
+})

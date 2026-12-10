@@ -1,5 +1,5 @@
 import { SETUP_CATEGORIES, type SetupCategory, setupCategoriesJson } from '@avow-finance/spec'
-import type { MandateChangeInput } from '../sandbox/requests.js'
+import type { MandateChangeInput, NamedMandateChange } from '../sandbox/requests.js'
 import { endOf, micros } from './setup-input.js'
 
 /**
@@ -145,4 +145,49 @@ export function readChangeInput(args: Record<string, unknown>): MandateChangeInp
     throw new RangeError('Give a reason only for a change you ask for')
   }
   return change
+}
+
+const dollarsOf = (amount: bigint) => Number(amount) / 1_000_000
+
+/**
+ * The arguments `request_change` takes with kind `change` for a change that names its suppliers,
+ * so `readChangeInput` reads them back as the same change, where its limit over a period counts
+ * whole days and its end is the last second of a UTC day, as those arguments write them. A want gives its request this way, and
+ * an agent that passes them asks for every change in one request.
+ */
+export function changeInputArgs(c: NamedMandateChange): Record<string, unknown> {
+  const reasons: Record<string, string> = {}
+  const args: Record<string, unknown> = { kind: 'change' }
+  if (c.suppliers) {
+    if (c.suppliers.add.length > 0) args.add_suppliers = [...c.suppliers.add]
+    if (c.suppliers.remove.length > 0) args.remove_suppliers = [...c.suppliers.remove]
+    if (c.reasons.suppliers !== undefined) reasons.suppliers = c.reasons.suppliers
+  }
+  if (c.categories) {
+    args.categories = [...c.categories]
+    if (c.reasons.categories !== undefined) reasons.categories = c.reasons.categories
+  }
+  if (c.capPerCommitment !== undefined) {
+    args.per_commitment = dollarsOf(c.capPerCommitment)
+    if (c.reasons.capPerCommitment !== undefined)
+      reasons.per_commitment = c.reasons.capPerCommitment
+  }
+  if (c.capOpenReserves !== undefined) {
+    args.at_once = dollarsOf(c.capOpenReserves)
+    if (c.reasons.capOpenReserves !== undefined) reasons.at_once = c.reasons.capOpenReserves
+  }
+  if (c.pricePeriodLimit === null) args.drop_period = true
+  else if (c.pricePeriodLimit !== undefined) {
+    args.in_period = dollarsOf(c.pricePeriodLimit.amount)
+    args.period_days = Number(c.pricePeriodLimit.period) / DAY
+  }
+  if (c.pricePeriodLimit !== undefined && c.reasons.pricePeriodLimit !== undefined) {
+    reasons.in_period = c.reasons.pricePeriodLimit
+  }
+  if (c.expiry !== undefined) {
+    args.ends = new Date(Number(c.expiry) * 1000).toISOString().slice(0, 10)
+    if (c.reasons.expiry !== undefined) reasons.ends = c.reasons.expiry
+  }
+  args.reasons = reasons
+  return args
 }

@@ -1,5 +1,7 @@
 import {
   dollars,
+  type Mandate,
+  NO_SETUP_CEILINGS,
   offerFits,
   offerMatch,
   offerSearchResult,
@@ -7,6 +9,7 @@ import {
   type ServiceOfferVersion,
   serviceOfferTerms,
 } from '@avow-finance/spec'
+import { zeroAddress, zeroHash } from 'viem'
 import { describe, expect, it } from 'vitest'
 import { listedArchiveJob, listedTranscript } from '../test/offer-search.js'
 import { deployment } from '../test/sandbox-business.js'
@@ -77,6 +80,25 @@ const AMOUNTS: RefusalAmounts = {
   dailyLeft: null,
 }
 
+/** The mandate the check reads, with $5 for one commitment and $50 at once, as `AMOUNTS` says. */
+const MANDATE: Mandate = {
+  mandateId: zeroHash,
+  businessId: `sandbox-${'a1'.repeat(20)}`,
+  agentId: 'agt_want',
+  account: zeroAddress,
+  agentKey: zeroAddress,
+  actions: ['reserve'],
+  currency: 'USD',
+  capPerCommitment: dollars(5),
+  capOpenReserves: dollars(50),
+  suppliers: [`sandbox-${'ee'.repeat(20)}`],
+  categories: ['service'],
+  paymentLimits: [{ token: zeroAddress, amount: dollars(100), period: 86_400n }],
+  approvalRule: { kind: 'never' },
+  expiry: NOW + 30n * 24n * HOUR,
+  nonce: 1n,
+}
+
 const sellers = (...list: { id: string; name: string; offers: ServiceOfferVersion[] }[]) =>
   ({
     listed: true,
@@ -85,7 +107,8 @@ const sellers = (...list: { id: string; name: string; offers: ServiceOfferVersio
 
 /**
  * A want's dependencies with Avow listing `listed` and the test sellers `tested`, and the mandate
- * check answering each offer by its supplier as `refuse` says, passing it when `refuse` gives null.
+ * check answering each offer by its supplier as `refuse` says, passing it when `refuse` gives null
+ * or when it checks under a change. `checked` lists the checks under the mandate as it stands.
  */
 function deps(o: {
   listed?: ServiceOfferVersion[] | null
@@ -117,10 +140,13 @@ function deps(o: {
       } satisfies OfferSearchOutcome
     },
     testSellers: async () => o.tested ?? { listed: false },
-    check: async ({ offer, quantity, builtAt }) => {
-      checked.push(offer)
+    mandate: async () => MANDATE,
+    ceilings: async () => NO_SETUP_CEILINGS,
+    // A check under a change passes, as though the change lifted the refusal.
+    check: async ({ offer, quantity, builtAt, assume }) => {
+      if (!assume) checked.push(offer)
       const terms = serviceOfferTerms(offer, quantity, builtAt, settlement)
-      const refused = o.refuse?.(offer) ?? null
+      const refused = assume ? null : (o.refuse?.(offer) ?? null)
       if (!refused) return { passes: true, price: dollars(16), amounts: AMOUNTS, terms }
       return {
         passes: false,

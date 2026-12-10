@@ -137,6 +137,7 @@ export {
   sellerMandateAsk,
   supplierAsk,
 } from './sandbox/requests.js'
+export { roundedUpLimit } from './sandbox/rounded-limit.js'
 export {
   SELLER_MANDATE_MISSING,
   SELLER_MANDATES_OFF,
@@ -235,7 +236,6 @@ export {
 export {
   chooseForSetup,
   proposeForWant,
-  roundedUpLimit,
   WANT_DIRECTORY_NEEDS_AUTHORITY,
   type WantSetupChoice,
   type WantSetupDeps,

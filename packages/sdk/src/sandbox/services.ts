@@ -104,6 +104,7 @@ import {
 } from './seller-terms.js'
 import { type Quoted, readQuoted, takePlace } from './service-quoted.js'
 import { reportOnOrder, type ServiceReport, type ServiceReportRequest } from './service-report.js'
+import { readSetupCeilings } from './setup-request.js'
 import { addCommitment, inTurn, loadCommitments, readJson, whileSending, write } from './store.js'
 import { sandboxTestSellers } from './test-sellers.js'
 import {
@@ -1765,6 +1766,8 @@ export async function sandboxServices(o: MailboxOptions = {}): Promise<SandboxSe
             fetch: context.send,
           }),
         check: checkBuyer,
+        mandate: async () => (await buyerAgent()).mandate.message,
+        ceilings: () => readSetupCeilings(deployment, context.send),
       },
       w,
     )

@@ -1,10 +1,36 @@
-import { dollars, SANDBOX_PATHS, SERVICE_CATEGORY, serviceOfferTerms } from '@avow-finance/spec'
+import {
+  dollars,
+  type Mandate,
+  SANDBOX_PATHS,
+  SERVICE_CATEGORY,
+  serviceOfferTerms,
+} from '@avow-finance/spec'
+import { zeroAddress, zeroHash } from 'viem'
 import { describe, expect, it, vi } from 'vitest'
 import { folderWithAgent, json, wire } from '../test/agent-folder.js'
 import { deployment, LOCK } from '../test/sandbox-business.js'
 import { testPing, testSellersList } from '../test/test-sellers.js'
 
 const checks = vi.fn()
+
+/** The buyer's mandate, which names some other seller, read when a want looks for its changes. */
+const mandate: Mandate = {
+  mandateId: zeroHash,
+  businessId: 'sandbox-buyer',
+  agentId: 'agt_buyer',
+  account: zeroAddress,
+  agentKey: zeroAddress,
+  actions: ['reserve'],
+  currency: 'USD',
+  capPerCommitment: dollars(50),
+  capOpenReserves: dollars(100),
+  suppliers: [`sandbox-${'ee'.repeat(20)}`],
+  categories: [SERVICE_CATEGORY],
+  paymentLimits: [{ token: zeroAddress, amount: dollars(100), period: 86_400n }],
+  approvalRule: { kind: 'never' },
+  expiry: 4_000_000_000n,
+  nonce: 1n,
+}
 
 vi.mock('../moderato.js', async (original) => ({
   ...(await original<typeof import('../moderato.js')>()),
@@ -16,6 +42,7 @@ vi.mock('./agent.js', async (original) => ({
   ...(await original<typeof import('./agent.js')>()),
   sandboxAgent: async () => ({
     checkOrder: checks,
+    mandate: { message: mandate },
     searchOffers: async () => ({ ok: false, reason: 'offer.listing_unavailable', notice: '' }),
   }),
 }))
@@ -101,19 +128,29 @@ describe('a want from code', () => {
 
   it('sends nothing when the mandate refuses every fit, and says what would have to change', async () => {
     checks.mockReset()
-    checks.mockImplementation(async (o) => ({
-      passes: false,
-      code: 'mandate.supplier_not_allowed',
-      layer: 'sdk',
-      price: dollars(1),
-      amounts: null,
-      terms: serviceOfferTerms(o.offer, o.quantity, o.builtAt, settlement),
-    }))
+    // Refused until the seller is named, then passing under that change.
+    checks.mockImplementation(async (o) => {
+      const terms = serviceOfferTerms(o.offer, o.quantity, o.builtAt, settlement)
+      return o.assume?.suppliers?.add.includes(testPing.supplier)
+        ? { passes: true, price: dollars(1), amounts: null, terms }
+        : {
+            passes: false,
+            code: 'mandate.supplier_not_allowed',
+            layer: 'sdk',
+            price: dollars(1),
+            amounts: null,
+            terms,
+          }
+    })
     const { services, sent } = await buyer()
     const outcome = await services.want(want)
     expect(outcome).toMatchObject({
       kind: 'needs_approval',
       best: { change: { kind: 'name_supplier', supplier: testPing.supplier } },
+      lift: {
+        changes: [{ kind: 'name_supplier', supplier: testPing.supplier }],
+        request: { suppliers: { add: [testPing.supplier], remove: [] } },
+      },
     })
     expect(sent).toEqual([])
   })
