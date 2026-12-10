@@ -1,6 +1,6 @@
 {
   "name": "@avow-finance/verifier",
-  "version": "0.16.1",
+  "version": "0.16.2",
   "description": "Lets a supplier check an Avow commitment's authorization, terms and on-chain reserve without calling Avow",
   "keywords": [
     "avow",
