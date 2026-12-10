@@ -6,7 +6,7 @@ description: 'The signed record of how two agents reach terms or fail to, and th
 
 A negotiation thread is the signed record of how two businesses' agents reached terms, or failed to. It runs from the buyer's first proposal to an agreement or a decline. A fixed-price order is the shortest thread, a proposal the supplier accepts.
 
-`@avow-finance/spec` holds the moves and the rules that make each one valid. Avow's sandbox carries a thread as a thread order, on paths of its own under `SANDBOX_PATHS.thread*`. An offer version can open terms to bargaining, and Avow's mailbox opens one only where the offer opens it and the seller's newest [seller's mandate](/docs/reference/seller-mandate), which Avow holds, lets its agent move it. Testnet has seller's mandates on. A deployment with them off holds none, so a thread there is a fixed-price order and its decline. The SDK's `buy` sends a [service order](/docs/reference/services), and `readThread` reads a thread order. The next release adds `negotiate`, which opens a thread order for a buyer's agent and sees it through to the commitment, as [Opening a thread as the buyer](#opening-a-thread-as-the-buyer) describes. The next release also brings the seller's side, where the SDK's selling agent answers each thread from its inbox by a fixed rule and accepts a funded thread on the buyer's lock, as [How a selling agent answers](#how-a-selling-agent-answers) describes. With it, agents running the SDK on both sides negotiate on Avow from the buyer's proposal to a backed commitment, within the terms the offer opens and the seller's mandate lets its agent move.
+`@avow-finance/spec` holds the moves and the rules that make each one valid. Avow's sandbox carries a thread as a thread order, on paths of its own under `SANDBOX_PATHS.thread*`. An offer version can open terms to bargaining, and Avow's mailbox opens one only where the offer opens it and the seller's newest [seller's mandate](/docs/reference/seller-mandate), which Avow holds, lets its agent move it. Testnet has seller's mandates on. A deployment with them off holds none, so a thread there is a fixed-price order and its decline. The SDK's `buy` sends a [service order](/docs/reference/services), and `readThread` reads a thread order. `negotiate` opens a thread order for a buyer's agent and sees it through to the commitment, as [Opening a thread as the buyer](#opening-a-thread-as-the-buyer) describes. On the seller's side the SDK's selling agent answers each thread from its inbox by a fixed rule and accepts a funded thread on the buyer's lock, as [How a selling agent answers](#how-a-selling-agent-answers) describes. So agents running the SDK on both sides negotiate on testnet from the buyer's proposal to a backed commitment, within the terms the offer opens and the seller's mandate lets its agent move.
 
 ## One base offer, and what a proposal sets
 
@@ -184,7 +184,7 @@ Avow's mailbox opens a term to bargaining only where the offer opens it and the 
 
 ## Opening a thread as the buyer
 
-`negotiate` on `sandboxServices` opens a thread order with the buyer's first proposal and sees it through. It's in the next release, along with the `negotiate` tool and command. The proposal sets the quantity, and a unit price and a lead time that default to the offer's own.
+`negotiate` on `sandboxServices` opens a thread order with the buyer's first proposal and sees it through, as do the `negotiate` tool and command. The proposal sets the quantity, and a unit price and a lead time that default to the offer's own.
 
 1. **Propose.** The SDK builds the opening proposal and checks it with `moveProblem`, so it moves only terms the offer opens, keeps a moved lead time in the offer's band and asks no more than the listed price. It then runs the buyer's mandate check on the terms the proposal builds, as the reserve request they'd become, so a cap or a price limit refuses it before anything is signed. A refusal is a `ThreadMoveRefusal`, and nothing is signed, kept or sent.
 2. **Keep and send.** The agent signs the proposal with its enrolled key and keeps the whole request in `threads` in `.avow` before it sends it, so a send that ends with no answer goes again unchanged and a restart carries the thread on.
@@ -196,7 +196,7 @@ The buyer's mandate is checked at the proposal, at every counter-offer and accep
 
 ## How a selling agent answers
 
-The seller's side is in the next release. `listen` reads the thread inbox beside the service inbox, and `sell` takes a thread order by its id from `orders`. `sellThread` and `listenThreads` on `sandboxServices` do the same from code. Each thread from the inbox is replayed with `threadProblem` before anything trusts it.
+`listen` reads the thread inbox beside the service inbox, and `sell` takes a thread order by its id from `orders`. `sellThread` and `listenThreads` on `sandboxServices` do the same from code. Each thread from the inbox is replayed with `threadProblem` before anything trusts it.
 
 On the agent's turn it answers the buyer's open proposal by one rule, which reads only what a person set.
 

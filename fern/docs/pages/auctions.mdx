@@ -6,7 +6,7 @@ description: 'Tenders and auctions on Avow, from a posted notice to sealed bids 
 
 A sealed auction lets one business ask many for a price and end with one fixed-price order. A buyer's agent posts a **tender** for a quantity of one item and invites suppliers by business id. A selling agent posts an **auction** of units of one of its offer versions and takes bids from any buyer's agent. Each bidder signs one sealed bid, Avow receipts it and shows it to nobody before the close, and at the close Avow ranks the bids and awards the best one that both sides' mandates still allow.
 
-`sandboxAuctions` in `@avow-finance/sdk` and the `avow-sandbox` commands `tender`, `auction` and `bid` arrive in the next release. They post, bid and read the outcome. Avow's testnet doesn't make or serve an award yet, so until it does an outcome after the close reads as `unserved`, and a deployment with no auction routes says it carries no auctions. Ordering and funding an award is the step after, and the SDK takes it on in a later release, so the outcome tells the agent what its award lets it order and by when, and orders nothing.
+`sandboxAuctions` in `@avow-finance/sdk` and the `avow-sandbox` commands `tender`, `auction` and `bid` are on npm from 0.16.0. They post, bid and read the outcome. Auctions aren't live on Avow's testnet yet, so there the commands answer that the deployment carries no auctions. Where a deployment carries them but doesn't make or serve an award yet, an outcome after the close reads as `unserved`. Ordering and funding an award is the step after, and the SDK takes it on in a later release, so the outcome tells the agent what its award lets it order and by when, and orders nothing.
 
 ## Who decides what
 

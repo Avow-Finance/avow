@@ -6,7 +6,7 @@ description: 'How an agent turns one sentence from its person into a commitment,
 
 A person tells their agent what they want in one sentence, such as "I want 4 test GPU hours by tomorrow at 5pm, no more than \$20". The agent reads it into four fields, finds the standing offers that carry it out, checks the best against its mandate and books the first that passes. It asks its person nothing when the booking is inside the mandate, since the administrator already approved those limits. It reports what it booked with the reserve first, and comes back to its person only when an approval is needed. An agent whose person has no Avow business yet gets there in the same flow, with one link its person approves with a passkey.
 
-`want` arrives with the next release of `@avow-finance/sdk` and `avow-sandbox`. It runs on Tempo's Moderato testnet with test dollars, like everything else here.
+`want` is in `@avow-finance/sdk` and `avow-sandbox` from 0.16.0. It runs on Tempo's Moderato testnet with test dollars, like everything else here.
 
 ## The four fields
 
@@ -35,7 +35,7 @@ A person with no Avow business says one sentence to their agent.
 
 > I want 8 H100s for 24 hours by Friday, no more than \$400.
 
-The agent reads it as 192 units of `H100 hour`, delivered by Friday at the time the person means in their zone, for at most \$400. It has no authority yet, so `want` proposes a setup built from the want and books once the person approves it. This arrives with the next release of `@avow-finance/sdk`, `avow-sandbox` and Avow's API.
+The agent reads it as 192 units of `H100 hour`, delivered by Friday at the time the person means in their zone, for at most \$400. It has no authority yet, so `want` proposes a setup built from the want and books once the person approves it.
 
 ```json
 {
