@@ -44,6 +44,14 @@ export interface ThreadOrderRequest {
   base: ServiceOfferVersion
   /** The buyer's signed proposal, the thread's first move. */
   proposal: SignedMove
+  /**
+   * The digest of the auction award this order is made under, in lower case, as `awardDigest`
+   * gives it, or absent for an order no award lets through. It rides beside the signed proposal,
+   * and no signed message carries it, so Avow binds it to the order: the proposal's signer has to
+   * be the award's buyer key, the base has to be the award's clearing version, and an award lets
+   * one order through. An order of an awarded version that names no award is refused.
+   */
+  awardHash?: Hex
 }
 
 /**
@@ -216,6 +224,7 @@ export const threadOrderRequestJson = z.strictObject({
   orderId: orderIdJson,
   base: serviceOfferVersionJson,
   proposal: signedMoveJson,
+  awardHash: bytes32.optional(),
 })
 
 const held = {

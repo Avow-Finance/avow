@@ -172,6 +172,15 @@ describe('a request to open a thread', () => {
       offerVersionId(base),
     )
   })
+
+  it('reads the award it names in lower case, and leaves out one it doesn’t name', () => {
+    const named = { ...request(), awardHash: `0x${'C1'.repeat(32)}` as const }
+    const wire = JSON.parse(JSON.stringify(toWire(named))) as Record<string, unknown>
+    expect(parseThreadOrderRequest(wire)?.awardHash).toBe(`0x${'c1'.repeat(32)}`)
+    expect(parseThreadOrderRequest({ ...wire, awardHash: '0x1234' })).toBeNull()
+    const plain = parseThreadOrderRequest(JSON.parse(JSON.stringify(toWire(request()))))
+    expect(plain && 'awardHash' in plain).toBe(false)
+  })
 })
 
 describe('a thread order as the mailbox answers it', () => {
