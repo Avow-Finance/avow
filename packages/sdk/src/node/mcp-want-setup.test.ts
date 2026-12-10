@@ -239,14 +239,16 @@ describe('a want from an agent whose person has no business', () => {
       setup: { at: 'waiting' },
     })
     expect(asked.text).toMatch(/^Waiting for your person's approval to set up a business/)
-    // What the agent reads aloud is four short sentences: what one approval grants and until when
-    // in the person's own time, what it then books in their words and the key's daily limit, the
-    // link and code, and that the link grants nothing.
+    // What the agent reads aloud is five short sentences: what one approval grants and until when
+    // in the person's own time with the key's daily limit, the one booking in their words with its
+    // total and what's held now, when and how the price is paid apart from the reserve, the link
+    // and code, and that the link grants nothing.
     const relay = asked.text.split('\n\n')[1] ?? ''
     expect(relay).toMatch(
-      /^One approval with a new passkey sets up "Zushi Labs" and lets this agent commit only with Tinderbrook Compute \(test business\), only for services, up to \$200 reserved at once, until \w{3} \d+ \w{3}, 8:59 am \(UTC\+9\)\. Then it books 192 H100 hours for \$384, which reserves \$192, and the page sets this agent's key to move at most \$1,000 a day\. Open https:\/\/testnet\.avow\.finance\/#setup-\S+ and check it shows pairing code [A-Z0-9-]+\. The link grants nothing by itself\.$/,
+      /^One approval with a new passkey sets up "Zushi Labs" and lets this agent commit only with Tinderbrook Compute \(test business\), only for services, holding at most \$200 at once, until \w{3} \d+ \w{3}, 8:59 am \(UTC\+9\), and sets its key to move at most \$1,000 a day\. Then it books 192 H100 hours for \$384 in total and holds \$192 in your lock now\. The \$384 is due 7 days after the delivery deadline, by the seller's invoice, and the \$192 held comes back unless the seller charges a late cancellation or a no-show, and a test business bills nothing\. Open https:\/\/testnet\.avow\.finance\/#setup-\S+ and check it shows pairing code [A-Z0-9-]+\. The link grants nothing by itself\.$/,
     )
-    expect(relay.length).toBeLessThan(520)
+    expect(relay).not.toMatch(/in total, up to|spend up to|balance/)
+    expect(relay.length).toBeLessThan(720)
     expect(asked.text).not.toMatch(/\d{2}:\d{2}:\d{2}|\.000Z/)
     // The agent's words and the page's reasons say the same time the person needs it by.
     const needed = /Needed by (.+?)\. /.exec(reasons.expiry ?? '')?.[1] ?? 'missing'
@@ -326,7 +328,7 @@ describe('a want from an agent whose person has no business', () => {
     })
     const relay = asked.text.split('\n\n')[1] ?? ''
     expect(relay).toContain('lets "Ops" commit only with')
-    expect(relay).toContain('Then it books 192 units of "Test H100 hour" for $384')
+    expect(relay).toContain('Then it books 192 units of "Test H100 hour" for $384 in total')
     const waiting = await agent.call('status', {})
     expect(waiting.text).toContain('this want, 192 units of "Test H100 hour", and nothing')
     expect(waiting.text).not.toContain('"H100"')

@@ -30,7 +30,7 @@ import { changeSaid } from './try-ask.js'
 
 /**
  * What `want` says, from the MCP server and from `avow-sandbox want`, and how both read a want. A
- * person says "I want 4 test GPU hours by tomorrow, no more than $20", the model or the developer
+ * person says "I want 8 H100s for 24 hours by Friday, no more than $400", the model or the developer
  * turns it into four fields, and the SDK's `want` finds, checks and books. The words here only read
  * the fields and say what came back.
  */
@@ -71,7 +71,7 @@ export function readWantInput(input: WantInput, now: bigint): Want | { error: st
   }
   const { what, deliver_by: deliverBy } = input
   if (typeof what !== 'string' || what.trim() === '') {
-    return { error: 'what is the words for what your person wants, such as test GPU hour.' }
+    return { error: 'what is the words for what your person wants, such as H100 hour.' }
   }
   if (typeof deliverBy !== 'string' || !EXACT_TIME.test(deliverBy)) {
     return {

@@ -32,8 +32,8 @@ import { fromDollars, toDollars } from './terms.js'
 import type { SandboxTestSellers } from './test-sellers.js'
 
 /**
- * A want: what a person asked their agent for in one sentence, such as "4 test GPU hours by
- * tomorrow, no more than $20", as the agent read it into fields. The agent finds the standing
+ * A want: what a person asked their agent for in one sentence, such as "8 H100s for 24 hours by
+ * Friday, no more than $400", as the agent read it into fields. The agent finds the standing
  * offers that carry it out, checks the best against its mandate, and books the first that passes
  * through the same order path `order` takes. It asks its person only when no fitting offer passes,
  * and then it only says what would have to change, since nothing here asks for a change.
