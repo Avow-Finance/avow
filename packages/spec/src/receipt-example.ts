@@ -7,7 +7,12 @@ import {
   type SignedMove,
 } from './negotiation.js'
 import type { ReceiptLink } from './receipt-link.js'
-import { offerVersionId, SERVICE_CATEGORY, type ServiceOfferVersion } from './service.js'
+import {
+  offerVersionId,
+  SERVICE_CATEGORY,
+  type ServiceOfferVersion,
+  type ServiceTerms,
+} from './service.js'
 import { discloseSection, termsHash } from './terms.js'
 
 /**
@@ -56,6 +61,8 @@ export interface ReceiptExample {
   thread: NegotiationThread
   /** The receipt link for the commitment the thread agreed, as the buyer's agent writes it. */
   link: ReceiptLink
+  /** The agreed terms, whose hash the link names and a lock would hold. */
+  terms: ServiceTerms
   salt: Hex
 }
 
@@ -150,6 +157,7 @@ export function receiptExample(o: {
   const terms = proposalTerms(EXAMPLE_OFFER, counter.move, settlement)
   return {
     thread,
+    terms,
     salt,
     link: {
       reference: {
