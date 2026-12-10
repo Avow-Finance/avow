@@ -3,6 +3,7 @@ import {
   agentLabelOf,
   agentLabelProblem,
   formatUsd,
+  lengthOf,
   quotedText,
   type SetupBuyer,
   setupBusinessJson,
@@ -117,12 +118,35 @@ const sellerAloud = (c: WantCandidate) => (c.testBusiness ? c.supplier.name : se
 /** The caps a buyer's mandate holds, in as few words as say them exactly. */
 const capsWords = (b: SetupBuyer) =>
   b.capPerCommitment === b.capOpenReserves
-    ? `up to ${formatUsd(b.capOpenReserves)} reserved at once`
-    : `up to ${formatUsd(b.capPerCommitment)} for one commitment and ${formatUsd(b.capOpenReserves)} reserved at once`
+    ? `holding at most ${formatUsd(b.capOpenReserves)} at once`
+    : `holding at most ${formatUsd(b.capPerCommitment)} for one commitment and ${formatUsd(b.capOpenReserves)} at once`
+
+const DAY = 86_400n
+
+/** When the price is due, from the delivery deadline, in days when it's whole days. */
+const dueWords = (afterDelivery: bigint) => {
+  if (afterDelivery === 0n) return 'at the delivery deadline'
+  const n = afterDelivery / DAY
+  const wait =
+    afterDelivery % DAY === 0n ? `${n} day${n === 1n ? '' : 's'}` : lengthOf(afterDelivery)
+  return `${wait} after the delivery deadline`
+}
 
 /**
- * What one approval with the business's new passkey grants and what the agent then books, short
- * and plain enough to read aloud, with the link, the pairing code and that the link grants nothing.
+ * When and how the price is paid, which the lock never reads, and that the reserve held now comes
+ * back unless the seller charges, since it's no part of the price. A test business bills nothing.
+ */
+function paymentWords(c: WantCandidate): string {
+  const { route, dueAfterDelivery } = c.version.rules.payment
+  const how = route === 'invoice' ? "by the seller's invoice" : 'by transfer to the seller'
+  const paid = `The ${formatUsd(c.quote.total)} is due ${dueWords(dueAfterDelivery)}, ${how}, and the ${formatUsd(c.quote.reserve)} held comes back unless the seller charges a late cancellation or a no-show`
+  return c.testBusiness ? `${paid}, and a test business bills nothing.` : `${paid}.`
+}
+
+/**
+ * What one approval with the business's new passkey grants, the one booking the agent then makes
+ * with its total price, what's held now and how the price is paid, short and plain enough to read
+ * aloud, with the link, the pairing code and that the link grants nothing.
  */
 export function relayLines(
   choice: Extract<WantSetupChoice, { kind: 'propose' }>,
@@ -132,8 +156,9 @@ export function relayLines(
   const { proposal, candidate } = choice
   const b = proposal.buyer
   return [
-    `One approval with a new passkey sets up ${quotedText(proposal.business.legalName)} and lets ${agentAloud(proposal.label)} commit only with ${sellerAloud(candidate)}, only for services, ${capsWords(b)}, until ${momentWords(b.expiry, want.offsetMinutes)}.`,
-    `Then it books ${bookingWords(want, candidate.version.item.name)} for ${formatUsd(candidate.quote.total)}, which reserves ${formatUsd(candidate.quote.reserve)}, and the page sets this agent's key to move at most ${formatUsd(SANDBOX_DAILY_LIMIT)} a day.`,
+    `One approval with a new passkey sets up ${quotedText(proposal.business.legalName)} and lets ${agentAloud(proposal.label)} commit only with ${sellerAloud(candidate)}, only for services, ${capsWords(b)}, until ${momentWords(b.expiry, want.offsetMinutes)}, and sets its key to move at most ${formatUsd(SANDBOX_DAILY_LIMIT)} a day.`,
+    `Then it books ${bookingWords(want, candidate.version.item.name)} for ${formatUsd(candidate.quote.total)} in total and holds ${formatUsd(candidate.quote.reserve)} in your lock now.`,
+    paymentWords(candidate),
     `Open ${s.link} and check it shows pairing code ${s.pairingCode}.`,
     'The link grants nothing by itself.',
   ]
@@ -149,7 +174,7 @@ export function proposedLines(
   s: Extract<SetupState, { at: 'waiting' }>,
 ): string[] {
   return [
-    "Waiting for your person's approval to set up a business for this want, and nothing was booked. Send your person the next four sentences as they are.",
+    "Waiting for your person's approval to set up a business for this want, and nothing was booked. Send your person the next five sentences as they are.",
     relayLines(choice, want, s).join(' '),
     [
       `The rest is for you. The best fit is this. ${candidateWords(choice.candidate, want)}`,
