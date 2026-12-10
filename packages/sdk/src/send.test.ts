@@ -413,7 +413,7 @@ describe('sending a transaction whose fee Avow pays', () => {
   })
 
   it("holds the priority fee to half the latest base fee, so what it pays stays within the relay's cap", async () => {
-    // Moderato's node suggested a 2 billion priority fee on 9 Dec, over three times its base fee
+    // Moderato's node has suggested a 2 billion priority fee since 7 Dec, over three times its base fee
     // of 600 million, and viem prepared a max fee of 1.2 times the base fee above it.
     node.state.fees = { maxFeePerGas: 2_720_000_000n, maxPriorityFeePerGas: 2_000_000_000n }
     node.state.outcomes = ['success']
@@ -449,6 +449,40 @@ describe('sending a transaction whose fee Avow pays', () => {
         1_000_000_000n,
       ),
     ).toEqual({ maxFeePerGas: 1_700_000_000n, maxPriorityFeePerGas: 500_000_000n })
+  })
+
+  it('holds the priority fee to nothing at a base fee of zero or one, and never raises a fee', () => {
+    const fees = { maxFeePerGas: 2_000_000_000n, maxPriorityFeePerGas: 2_000_000_000n }
+    expect(sponsoredFees(fees, 0n)).toEqual({ maxFeePerGas: 0n, maxPriorityFeePerGas: 0n })
+    expect(sponsoredFees(fees, 1n)).toEqual({ maxFeePerGas: 0n, maxPriorityFeePerGas: 0n })
+    // A max fee under its priority fee never goes below zero, and the priority fee stays within it.
+    expect(sponsoredFees({ maxFeePerGas: 100n, maxPriorityFeePerGas: 1_000n }, 0n)).toEqual({
+      maxFeePerGas: 100n,
+      maxPriorityFeePerGas: 0n,
+    })
+    expect(sponsoredFees({ maxFeePerGas: 100n, maxPriorityFeePerGas: 1_000n }, 1_000n)).toEqual({
+      maxFeePerGas: 100n,
+      maxPriorityFeePerGas: 100n,
+    })
+  })
+
+  it("stays within the relay's cap while the base fee rises, or falls to as low as half what was read", () => {
+    const read = 600_000_000n
+    const tx = sponsoredFees(
+      { maxFeePerGas: 2_720_000_000n, maxPriorityFeePerGas: 2_000_000_000n },
+      read,
+    )
+    const paidAt = (base: bigint) => {
+      const atBase = base + tx.maxPriorityFeePerGas
+      return tx.maxFeePerGas < atBase ? tx.maxFeePerGas : atBase
+    }
+    for (const base of [read / 2n, read - 1n, read, read + 1n, 2n * read, 10n * read]) {
+      expect(paidAt(base)).toBeLessThanOrEqual(2n * base)
+    }
+    // A base fee under half the one read leaves the priority fee over it, and the relay refuses.
+    expect(paidAt(read / 2n - 1n)).toBeGreaterThan(2n * (read / 2n - 1n))
+    // The max fee keeps the node's room above the base fee and priority fee it was prepared with.
+    expect(tx.maxFeePerGas - read - tx.maxPriorityFeePerGas).toBe(120_000_000n)
   })
 
   it("signs the node's fees when its block carries no base fee", async () => {

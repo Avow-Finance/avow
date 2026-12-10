@@ -401,11 +401,16 @@ export interface GasFees {
  * The fees a sponsored transaction offers, from the fees the node prepared it with and the latest
  * base fee. Its priority fee is held to `SPONSORED_PRIORITY_FEE_PERCENT` of the base fee, and its
  * max fee falls by what the priority fee gave up, so the room the node left for a rising base fee
- * stays as it was. Fees already within the hold stay as they are.
+ * stays as it was. Fees already within the hold stay as they are. Neither fee ever rises, and a
+ * max fee already under its priority fee stays as it is, with the priority fee held to it as well.
  */
 export function sponsoredFees(fees: GasFees, baseFee: bigint): GasFees {
   const most = (baseFee * SPONSORED_PRIORITY_FEE_PERCENT) / 100n
   if (fees.maxPriorityFeePerGas <= most) return fees
+  if (fees.maxFeePerGas < fees.maxPriorityFeePerGas) {
+    const held = fees.maxFeePerGas < most ? fees.maxFeePerGas : most
+    return { maxFeePerGas: fees.maxFeePerGas, maxPriorityFeePerGas: held }
+  }
   return {
     maxFeePerGas: fees.maxFeePerGas - (fees.maxPriorityFeePerGas - most),
     maxPriorityFeePerGas: most,
@@ -506,8 +511,8 @@ export function sendOwn(args: {
 /**
  * The send both senders share. `gasFor` turns the node's gas estimate into the gas limit the key
  * signs, `feesFor`, when there is one, turns the node's fees and the base fee of the latest block
- * into the fees the key signs, and `finish` turns the bytes the key signed into the bytes that go to the node, and throws
- * a `SendError` when it can't.
+ * into the fees the key signs, and `finish` turns the bytes the key signed into the bytes that go
+ * to the node, and throws a `SendError` when it can't.
  */
 async function send(
   args: {
