@@ -160,9 +160,7 @@ describe("the MCP server's auction tools", () => {
     expect(required('auction_outcome')).toEqual(['notice'])
     for (const t of AUCTION_TOOL_DEFS) {
       expect(t.annotations.destructiveHint, t.name).toBe(false)
-      expect(t.annotations.readOnlyHint, t.name).toBe(
-        t.name === 'auctions',
-      )
+      expect(t.annotations.readOnlyHint, t.name).toBe(t.name === 'auctions')
       if (t.name === 'auction_outcome') expect(t.annotations.idempotentHint).toBe(true)
       // `auctions` reads the sandbox's list of test sellers to mark them, so every tool reaches out.
       expect(t.annotations.openWorldHint, t.name).toBe(true)
