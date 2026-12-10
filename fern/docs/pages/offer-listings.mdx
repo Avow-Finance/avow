@@ -130,4 +130,4 @@ A search records nothing. Avow refuses a revoked agent as `agent.revoked`, a rev
 
 The SDK answers `offer.listing_unavailable`, and a sandbox that doesn't serve the listing routes yet, with `{ ok: false, notice }`, and the MCP tool and the command say the same in words. Every other refusal throws as it came, with its reason code.
 
-Version 1 lists `service/1` offers and `job/1` offers, the two kinds `OfferVersion` describes. From the next release a service version may carry a [spec](/docs/reference/services#a-spec), and it lists under its own id like any other version. No seller's mandate covers a GPU reservation, so compute doesn't list here, and a GPU supplier lists its `ComputeOffers` from its own adapter instead.
+Version 1 lists `service/1` offers and `job/1` offers, the two kinds `OfferVersion` describes. A service version may carry a [spec](/docs/reference/services#a-spec), and it lists under its own id like any other version. No seller's mandate covers a GPU reservation, so compute doesn't list here, and a GPU supplier lists its `ComputeOffers` from its own adapter instead.

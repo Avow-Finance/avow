@@ -34,7 +34,7 @@ export const SETUP_INPUT_SHAPE = {
     name: { type: 'string', description: 'The name your person sees for this agent' },
     buyer: {
       type: 'object',
-      description: `The buyer's mandate to propose, which a setup needs for now: suppliers (a list of at least one business id; for a test service, a test seller's businessId from test_sellers or npx avow-sandbox test-sellers), optional categories it commits to from the next release, which Avow running today's release refuses (any of ${SETUP_CATEGORIES.join(', ')}, each once in that order; compute books GPUs, compute-job runs jobs, service orders services), perCommitment and atOnce in dollars, an optional inPeriod in dollars over periodDays, ends as YYYY-MM-DD, and reasons with one line of your own for each of suppliers, categories when you give them, perCommitment, atOnce, inPeriod when you give it, and ends. Leave it out when you set try`,
+      description: `The buyer's mandate to propose, which a setup needs for now: suppliers (a list of at least one business id; for a test service, a test seller's businessId from test_sellers or npx avow-sandbox test-sellers), optional categories it commits to (any of ${SETUP_CATEGORIES.join(', ')}, each once in that order; compute books GPUs, compute-job runs jobs, service orders services), perCommitment and atOnce in dollars, an optional inPeriod in dollars over periodDays, ends as YYYY-MM-DD, and reasons with one line of your own for each of suppliers, categories when you give them, perCommitment, atOnce, inPeriod when you give it, and ends. Leave it out when you set try`,
     },
     seller: {
       type: 'object',
@@ -43,7 +43,7 @@ export const SETUP_INPUT_SHAPE = {
     },
     try: {
       type: 'boolean',
-      description: `From the next release, set it in place of buyer when your person only wants to try Avow and gave you no limits, and Avow running today's release refuses it. The setup then proposes Avow's trial proposal, which the SDK builds and words itself, asking for ${TRIAL_SENTENCE}. It's labelled as Avow's trial proposal, never as your words, and your person sets the limits that land when they approve`,
+      description: `Set it in place of buyer when your person only wants to try Avow and gave you no limits. The setup then proposes Avow's trial proposal, which the SDK builds and words itself, asking for ${TRIAL_SENTENCE}. It's labelled as Avow's trial proposal, never as your words, and your person sets the limits that land when they approve`,
     },
   },
   additionalProperties: false,

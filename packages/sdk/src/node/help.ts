@@ -40,8 +40,8 @@ export const HELP_ALL = `avow-sandbox [start | job | fresh] [--provider local|an
            or set up the business and approve, with --business <id> to name one up front,
            --name for what the console calls it, --sell when it also quotes and accepts
            jobs and service orders for the business, and --try to ask with Avow's trial
-           proposal from the next release. --then <command> carries on into try,
-           loop, order or listen once the agent holds its authority, within its mandate
+           proposal. --then <command> carries on into try, loop, order or listen once the
+           agent holds its authority, within its mandate
   set-up   sets up a new business from this folder's agent. --proposal <file> holds the business
            drafted and the mandates proposed, a buyer's mandate required for now and a seller's
            beside it, each limit with a reason in the agent's words, in the shape the MCP
@@ -118,7 +118,7 @@ export const HELP_ALL = `avow-sandbox [start | job | fresh] [--provider local|an
            agent's mandate that --change <file> holds, suppliers added and removed, the
            categories it commits to and its limits, each with a reason in the agent's words,
            in the shape the MCP server's request_change takes with kind change, and prints
-           the link to decide it. It only asks, from the next release
+           the link to decide it. It only asks
   ask-to-approve-sale  asks the business's administrator to approve the one sale a new order
            would make, with <order>, where the seller's mandate hands that sale to a person, and
            prints the link to decide it. It only asks. listen asks the same way by itself, keeps

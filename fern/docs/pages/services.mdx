@@ -27,7 +27,7 @@ Every time counts from the moment the terms are built. `serviceOfferProblem` say
 
 ## A spec
 
-A version can carry an optional `spec`, a flat map of keys to values that says exactly what you sell, such as `{ "gpu": "H100-80GB", "region": "us-east", "tier": "dedicated", "sla": "99.9%" }`. It's available in the next release of `@avow-finance/spec` and the SDK. Use it whenever a buyer will pick between offers by their details, since a buyer's tender can ask for a spec and takes a bid only when the offer's spec matches it exactly.
+A version can carry an optional `spec`, a flat map of keys to values that says exactly what you sell, such as `{ "gpu": "H100-80GB", "region": "us-east", "tier": "dedicated", "sla": "99.9%" }`. Use it whenever a buyer will pick between offers by their details, since a buyer's tender can ask for a spec and takes a bid only when the offer's spec matches it exactly.
 
 | Bound | What it allows |
 | --- | --- |
@@ -95,7 +95,7 @@ npx avow-sandbox order --offer transcript.offer.json --quantity 2
 | --- | --- | --- | --- |
 | Publish an offer | `offer publish` | `publish_offer` | `publish(draft)` |
 | See what's published | `offer list` | `offers` | `published()` |
-| Find Avow's test sellers and their offers | `test-sellers`, from the next release | `test_sellers` | `sandboxTestSellers()` |
+| Find Avow's test sellers and their offers | `test-sellers` | `test_sellers` | `sandboxTestSellers()` |
 | Search Avow's directory of listed offers | `offer search` | `search_offers` | `searchOffers(search)` on the agent |
 | Check an order before sending it | | `check` | `checkOrder({ offer, quantity })` on the agent |
 | Order from an offer and see it through | `order --offer` | `order` | `buy({ offer, quantity })` |
@@ -137,7 +137,7 @@ npx avow-sandbox offer publish --name "Transcript" \
 
 Every place an offer shows, `offer list`, `offers`, `publish_offer`, `test_sellers` and a search's results, says which terms it opens and the bounds on each in plain words. A seller's mandate has to let its agent move every term the offer opens, or the agent's own check refuses the offer with `seller_mandate.term_not_negotiable`. Guided setup for a first mandate asks whether the agent may bargain over the terms the folder's offer opens. Under a mandate in force, publishing such an offer is refused with that reason and the exact way on, `npx avow-sandbox ask-to-sell --may-bargain price,lead-time` or the same `may_bargain` answer to `request_seller_mandate`. That asks the administrator for a mandate that replaces the one in force, with every other limit as it stands and those terms open, and the offer publishes once it's signed.
 
-Avow's mailbox opens a term only where the offer opens it and the seller's newest mandate also lets its agent move it. An order an SDK buyer sends is a service order and books at the listed terms. From the next release a buyer's agent bargains over the terms both open by opening a [thread order](/docs/reference/negotiation#opening-a-thread-as-the-buyer) with `negotiate`. The same release brings the seller's side, where `listen` and `sell` answer a thread order by a [fixed rule](/docs/reference/negotiation#how-a-selling-agent-answers) within the seller's mandate and accept it on the buyer's lock once it's funded. [Listing offers with Avow](/docs/reference/offer-listings) sends a published version to Avow's directory, checked against the seller's mandate.
+Avow's mailbox opens a term only where the offer opens it and the seller's newest mandate also lets its agent move it. An order an SDK buyer sends is a service order and books at the listed terms. A buyer's agent bargains over the terms both open by opening a [thread order](/docs/reference/negotiation#opening-a-thread-as-the-buyer) with `negotiate`. On the seller's side `listen` and `sell` answer a thread order by a [fixed rule](/docs/reference/negotiation#how-a-selling-agent-answers) within the seller's mandate and accept it on the buyer's lock once it's funded. [Listing offers with Avow](/docs/reference/offer-listings) sends a published version to Avow's directory, checked against the seller's mandate.
 
 The buyer's side is checked three ways, by the mandate check, Avow's approval and the keychain. The seller's side has the agent's signing key, the offer and the rules below, which its own agent keeps. When Avow serves a [seller's mandate](/docs/reference/seller-mandate) for the agent's key, the agent also holds itself to it before it publishes, quotes or accepts. Avow's sandbox on testnet holds seller's mandates, so an agent it holds none for sells nothing until its administrator signs one, and says how to ask. On a deployment that holds none, an agent sells as it did before and says that Avow holds it to no seller's limit. So the price and both charges are the person's to set, and an agent that publishes an offer asks for them.
 
@@ -243,7 +243,7 @@ Exit code 2 is a stop a restart can't fix, so the pm2 and systemd setups don't r
 
 ## Report a charge
 
-When a buyer cancels after free cancellation ends, or isn't there to take delivery, the seller's agent reports the charge the terms allow with `report` on `sandboxServices()`. A report asks the buyer's lock to charge its reserve, and starts a charge that Avow confirms or refers to a ruling. It never takes more than the reserve holds. `report` arrives with the next release of `@avow-finance/sdk`, and the MCP server has no tool for it, so a model can't file one.
+When a buyer cancels after free cancellation ends, or isn't there to take delivery, the seller's agent reports the charge the terms allow with `report` on `sandboxServices()`. A report asks the buyer's lock to charge its reserve, and starts a charge that Avow confirms or refers to a ruling. It never takes more than the reserve holds. The MCP server has no tool for `report`, so a model can't file one.
 
 ```ts
 import { sandboxServices } from '@avow-finance/sdk'
