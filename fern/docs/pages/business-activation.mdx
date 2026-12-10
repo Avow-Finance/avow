@@ -78,6 +78,28 @@ The approval is one `SetupApproval`, signed under the new lock. It names the req
 
 Its proof is a `RootProof` in one of two forms. It's either the root key's signature over the approval's digest, or a Tempo transaction the root key signed that carries the approval's digest in a zero `transferWithMemo` from the account to itself on the transaction's fee token. A transaction proof has to be for this chain, name its fee token, have no fee payer and carry exactly one digest call, and Avow takes one only when it's also the transaction that put the agent's key on the account with the mandate's hash as its witness. The same transaction approves the mandate's suppliers on the lock, and Avow reads the chain for the key, its witness and each supplier before the setup becomes active. A signature or a transaction inside a keychain envelope, which is how an agent's access key signs for the account, is refused.
 
+## Approving one booking
+
+A setup can approve one booking beside its buyer's mandate, and a `want` from an agent with no business proposes one. The agent fixes the booking before it asks, its commitment id, its salt and its exact version 2 terms, and puts it in the setup's terms as `booking`, which `setupBookingJson` reads. A setup with no booking hashes byte for byte as before, and the `SetupApproval` covers the booking through the hashes it already signs, so its version is unchanged.
+
+Three layers hold the agent to that booking, each to a different part of it.
+
+| What the setup lands | Value | Who holds it |
+| --- | --- | --- |
+| The buyer's mandate's suppliers | The booking's supplier alone | The SDK, Avow's API and the lock |
+| The most for one commitment and held at once | The booking's reserve | The lock |
+| The approval rule | Every reserve goes to a person | The SDK and Avow's API |
+| The `HumanApproval` the page signs | The booking's commitment, terms hash, supplier, payee and reserve, over the mandate's hash, with the setup's id as its nonce | The SDK and Avow's API |
+| The key's payment limit | Exactly the reserve, once, with a period of 0 | The keychain, and Avow's count of what it approved over the key's whole life |
+
+`setupBookingProblem` refuses a booking whose mandate names more than its supplier, holds more than its reserve, ends before its reserve is released or proposes a seller's mandate, and a booking the supplier could no longer accept. The person approves exactly the booking proposed or declines the setup. `setupKeyLimitProblem` admits a one-time limit on the key only when it's exactly the booking's reserve, and refuses one anywhere else.
+
+The page signs two things with the business's passkey behind one Approve: the setup's approval, then the `HumanApproval` that `setupBookingApprovalOf` builds. It lasts an hour at most and never past the booking's acceptance deadline less five minutes. Avow takes the setup only when `setupBookingMandateProblem` and `setupCompletionBookingProblem` pass and the account signed the booking's approval, and judges the approval again once it holds the agent's key. Once the setup is active, the agent reads that approval from `SANDBOX_PATHS.setupBooking` with `readSetupBooking`, orders exactly the booking under the salt it fixed, and funds it with Avow's relay paying the fee. The SDK never pays that fee from the key, since the one-time limit leaves nothing for one, and stops with the relay's reason when the relay refuses.
+
+A service's terms give the supplier 15 minutes from the moment they're built, so a setup's booking can be approved for about ten minutes from when the agent asks. After that the setup approves nothing useful, and the agent cancels it and proposes fresh terms.
+
+The lock never reads the `HumanApproval`, so the exact terms are held by the SDK and Avow's API. The supplier and the amount are held by the lock and the keychain as well, so even a forged reserve approval moves no more than one reserve of that size, with that supplier. The mandate and the key stay in force until the booking's reserve is released, and they can move nothing more.
+
 ## A business that has Avow already
 
 An agent can't know whether its person's business has Avow, and Avow never tells an agent or anyone else which businesses hold accounts. So the setup page asks the person. Under the pairing code it offers to sign in instead, for a business that has Avow already, so a person who takes it never ends up with a second business.

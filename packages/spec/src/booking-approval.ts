@@ -61,8 +61,8 @@ export function bookingTermsHold(b: {
 
 /**
  * The fields every booking a person approves names besides its terms: the supplier and its payee,
- * the mandate category, the commitment id and salt the agent fixed, the terms hash and the reserve.
- * A booking request and a setup's booking both read them, each with the terms it takes.
+ * the mandate category, and the commitment id and salt the agent fixed. A booking request and a
+ * setup's booking both read them, each with the terms it takes and then `bookingHashShape`.
  */
 export const bookingShape = {
   supplier: z.string().regex(BUSINESS_ID),
@@ -70,6 +70,10 @@ export const bookingShape = {
   category: z.string().min(1).max(200),
   commitmentId: bytes32,
   salt: bytes32,
+}
+
+/** The terms hash and the reserve a booking names, which follow its terms. */
+export const bookingHashShape = {
   termsHash: bytes32,
   reserve: u256.refine((r) => r > 0n, 'a reserve above zero'),
 }
@@ -85,6 +89,7 @@ export const bookingTermsJson = z
     ...bookingShape,
     // Read as the spec's own terms types, whose lists are read-only, so terms built in code fit.
     terms: z.union([termsJson, chainedTermsJson]).transform((t): Terms | ChainedTerms => t),
+    ...bookingHashShape,
     agreementExpiry: u64,
   })
   .refine(bookingTermsHold, 'terms that hash to their terms hash and take the reserve named')

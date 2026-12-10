@@ -3,6 +3,7 @@ import { z } from 'zod'
 import {
   BOOKING_ACCEPT_MARGIN,
   BOOKING_APPROVAL_LASTS,
+  bookingHashShape,
   bookingShape,
   bookingTermsHold,
   humanApprovalFits,
@@ -47,6 +48,7 @@ export const setupBookingJson = z
     ...bookingShape,
     // Read as the spec's own terms type, whose lists are read-only, so terms built in code fit.
     terms: termsJson.transform((t): Terms => t),
+    ...bookingHashShape,
   })
   .refine(bookingTermsHold, 'terms that hash to their terms hash and take the reserve named')
 export type SetupBooking = z.infer<typeof setupBookingJson>
