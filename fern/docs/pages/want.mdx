@@ -4,7 +4,7 @@ slug: docs/reference/want
 description: 'How an agent turns one sentence from its person into a commitment, booking inside its mandate without asking and reporting the reserve it holds.'
 ---
 
-A person tells their agent what they want in one sentence, such as "I want 4 test GPU hours by tomorrow at 5pm, no more than \$20". The agent reads it into four fields, finds the standing offers that carry it out, checks the best against its mandate and books the first that passes. It asks its person nothing when the booking is inside the mandate, since the administrator already approved those limits. It reports what it booked with the reserve first, and comes back to its person only when an approval is needed. An agent whose person has no Avow business yet gets there in the same flow, with one link its person approves with a passkey.
+A person tells their agent what they want in one sentence, such as "I want 8 H100s for 24 hours by Friday, no more than \$400". The agent reads it into four fields, finds the standing offers that carry it out, checks the best against its mandate and books the first that passes. It asks its person nothing when the booking is inside the mandate, since the administrator already approved those limits. It reports what it booked with the reserve first, and comes back to its person only when an approval is needed. An agent whose person has no Avow business yet gets there in the same flow, with one link its person approves with a passkey.
 
 `want` is in `@avow-finance/sdk` and `avow-sandbox` from 0.16.0. It runs on Tempo's Moderato testnet with test dollars, like everything else here.
 
@@ -12,7 +12,7 @@ A person tells their agent what they want in one sentence, such as "I want 4 tes
 
 | Field | Meaning |
 | --- | --- |
-| `what` | Words every fitting item holds in its name or summary, in any case, such as `test GPU hour`. They match the way a search of Avow's directory matches |
+| `what` | Words every fitting item holds in its name or summary, in any case, such as `H100 hour`. They match the way a search of Avow's directory matches |
 | `quantity` | How many units |
 | `deliver_by` | The latest delivery the person accepts, as an exact time with its offset, such as `2026-12-11T17:00:00+09:00` |
 | `max_total` | The most the person pays for the whole booking, in dollars. It caps the price, and the reserve is no part of it |
@@ -24,10 +24,10 @@ Each field is the person's, and none has a default. The MCP tool tells the model
 The model calls `want` with the fields it read.
 
 ```json
-{ "what": "test GPU hour", "quantity": 4, "deliver_by": "2026-12-11T17:00:00+09:00", "max_total": 20 }
+{ "what": "H100 hour", "quantity": 192, "deliver_by": "2026-12-11T17:00:00+09:00", "max_total": 400 }
 ```
 
-On testnet that books 4 units of "Test H100 hour" from Tinderbrook Compute (test business) at \$2 a unit, \$8 in all, as long as the agent's mandate names Tinderbrook's business. Tinderbrook's "Test GPU hour" at \$4 a unit fits the same words, and the want ranks it second because \$16 costs more. The H100 hour charges 20% of the price for a late cancellation and 50% for a no-show, so the reserve is \$4. A test seller delivers nothing and bills nothing, and no test business is verified.
+That's the sentence "I want 8 H100s for 24 hours by Friday, no more than \$400", since 8 GPUs for 24 hours each is 192 H100 hours. On testnet it books 192 units of "Test H100 hour" from Tinderbrook Compute (test business) at \$2 a unit, \$384 in all, as long as the agent's mandate names Tinderbrook's business. The H100 hour charges 20% of the price for a late cancellation and 50% for a no-show, so \$192 is held in the business's lock as the reserve. The reserve is no part of the \$384. It comes back a day after the delivery deadline unless the seller charges, and the price is due by the seller's invoice 7 days after the delivery deadline. A test seller delivers nothing and bills nothing, and no test business is verified.
 
 ## When the person has no business yet
 
@@ -50,10 +50,14 @@ The agent reads it as 192 units of `H100 hour`, delivered by Friday at the time 
 
 1. **Discover.** Only an enrolled key signs a search of Avow's directory, so a want with no business reads the test sellers the sandbox lists, which need no authority. It ranks the fits with the same `offerFits` and `rankOffers` as any want.
 2. **Propose.** From the best fit the setup ceilings allow, it proposes a buyer's mandate naming that seller alone and services alone, with that booking's reserve rounded up to two significant figures of whole dollars, and at least \$1, for one commitment and for what's held at once, held at a ceiling the rounding alone would pass and never more for one commitment than at once, ending on the UTC day the reserve would come back if the booking delivered at the deadline. The SDK writes one plain reason beside each limit from the want, such as "Booking 192 H100 hours from Tinderbrook Compute (test business) reserves \$192, rounded up to \$200". It says the quantity in the person's words only when they end the chosen item's name, so a want for `H100` that books "Test H100 hour" says 192 units, never 192 H100s. The reason for the end date says when the person needs the booking, in the offset `deliver_by` was written in, and how long after booking the offer delivers. No reason holds a word the seller wrote. A fit the ceilings refuse is passed over, and when every fit is over them the SDK refuses before sending, naming the ceiling. The business's name and country come from the person, and the agent's name defaults to "My agent".
-3. **Send one link.** It sends the setup request and answers waiting for approval with four short sentences the agent sends its person as they are. They say what one approval with the business's new passkey grants, which is authority to commit with that seller, for services, up to those limits until that moment in the person's own time, then what the agent books once it's approved and the daily limit the page sets on the agent's key, \$1,000 unless the person changes it, the link with its pairing code, and that the link grants nothing by itself. An agent nobody named is called "this agent". Asking for the business's name and country is the next step of a want, so it comes back as an answer and never as an error. The approval moves no money and approves no single booking, and the person can change any limit before approving.
+3. **Send one link.** It sends the setup request and answers waiting for approval with five short sentences the agent sends its person as they are. They say what one approval with the business's new passkey grants, which is authority to commit with that seller, for services, up to those limits until that moment in the person's own time, with the daily limit the page sets on the agent's key, \$1,000 unless the person changes it. Then they say the one booking the agent makes once it's approved, with its total price and the reserve held now, when and how the price is paid and that the reserve comes back unless the seller charges, the link with its pairing code, and that the link grants nothing by itself. An agent nobody named is called "this agent". Asking for the business's name and country is the next step of a want, so it comes back as an answer and never as an error. The approval moves no money and approves no single booking, and the person can change any limit before approving.
 4. **Book once approved.** When the setup is active, `want` called again, with no arguments or the same want, books through the same path as a want with authority. The mandate check runs again at that moment against the mandate the person approved, since the offer can change while it waits and the person may have changed a limit. `status` with `wait_seconds` waits for the approval and says when to call `want`, and books nothing itself.
 
-On testnet that books 192 units of "Test H100 hour" from Tinderbrook Compute (test business) at \$2 a unit, \$384 in all. The offer charges 20% of the price for a late cancellation and 50% for a no-show, so \$192 is reserved, and the proposal asks for \$200 for one commitment and at once. A test seller delivers nothing and bills nothing, and no test business is verified.
+On testnet that books 192 units of "Test H100 hour" from Tinderbrook Compute (test business) at \$2 a unit, \$384 in all. The offer charges 20% of the price for a late cancellation and 50% for a no-show, so \$192 is held, and the proposal asks for \$200 for one commitment and held at once. The person hears it as one booking, in these words.
+
+> Then it books 192 H100 hours for \$384 in total and holds \$192 in your lock now. The \$384 is due 7 days after the delivery deadline, by the seller's invoice, and the \$192 held comes back unless the seller charges a late cancellation or a no-show, and a test business bills nothing.
+
+A test seller delivers nothing and bills nothing, and no test business is verified.
 
 From a terminal, the same flags with `--business`, `--country` and optionally `--name` do this from a folder with no agent, printing the link and waiting in the foreground. From code, `proposeForWant` builds the proposal and sends nothing, `setUpAvow` sends it and waits, and `sandboxServices().want` books as usual.
 
@@ -62,7 +66,7 @@ An agent that already has a business but lacks authority for the best fit gets t
 ## From a terminal
 
 ```bash
-npx avow-sandbox want --what "test GPU hour" --quantity 4 --by 2026-12-11T17:00:00+09:00 --max-total 20
+npx avow-sandbox want --what "H100 hour" --quantity 192 --by 2026-12-11T17:00:00+09:00 --max-total 400
 ```
 
 It prints each step of the order and then the report. It exits with 1 when nothing was reserved, which includes a needs approval answer.
@@ -75,10 +79,10 @@ import { sandboxServices, wantReceipt } from '@avow-finance/sdk'
 
 const services = await sandboxServices()
 const outcome = await services.want({
-  what: 'test GPU hour',
-  quantity: 4,
+  what: 'H100 hour',
+  quantity: 192,
   deliverBy: BigInt(Date.parse('2026-12-11T17:00:00+09:00') / 1000),
-  maxTotal: dollars(20),
+  maxTotal: dollars(400),
 })
 if (outcome.kind === 'booked') console.log(wantReceipt(outcome.outcome.order))
 else console.log(outcome.kind)
