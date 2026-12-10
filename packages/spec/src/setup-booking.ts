@@ -9,7 +9,7 @@ import {
   humanApprovalFits,
 } from './booking-approval.js'
 import { canonicalJson } from './canonical.js'
-import type { HumanApproval } from './eip712.js'
+import type { HumanApproval, Signed } from './eip712.js'
 import { toTokenUnits } from './rail.js'
 import type { SetupBuyer } from './setup-proposal.js'
 import { enforceableTerms } from './terms.js'
@@ -210,5 +210,61 @@ export function setupBookingApprovalProblem(
   if (!humanApprovalFits(m, built, now)) {
     return no("The booking's approval has expired, or lasts longer than an hour")
   }
+  return null
+}
+
+/** Why a reserve asked with a setup's booking approval isn't that booking, as Avow refuses it. */
+export type SetupBookingReserveProblem =
+  | 'setup.booking_missing'
+  | 'setup.booking_mismatch'
+  | 'setup.booking_lapsed'
+
+/**
+ * Why a reserve asked with a `HumanApproval` whose nonce names a setup isn't the one booking that
+ * setup approved, or null when it is. `kept` is what Avow kept when the setup landed: the booking
+ * the person approved and the approval the page signed for it, both absent for a setup that
+ * approved no booking. The approval asked with has to be exactly the kept one, signature and all,
+ * and the reserve has to be exactly the booking: its commitment, terms hash, supplier, payee and
+ * reserve, under the mandate the approval names. `now` is checked against the approval's expiry,
+ * and a caller that reads its clock again later runs this again then. Whose agent and business
+ * the setup was for are the caller's to compare, since only it holds the setup's record.
+ */
+export function setupBookingReserveProblem(
+  kept: { booking: SetupBooking | undefined; approval: Signed<HumanApproval> | undefined },
+  asked: {
+    approval: Signed<HumanApproval>
+    mandateHash: Hex
+    commitmentId: Hex
+    termsHash: Hex
+    supplier: string
+    payee: Address
+    reserve: bigint
+  },
+  now: bigint,
+): SetupBookingReserveProblem | null {
+  const { booking, approval } = kept
+  if (booking === undefined || approval === undefined) return 'setup.booking_missing'
+  const same = (a: string, b: string) => a.toLowerCase() === b.toLowerCase()
+  const m = asked.approval.message
+  const sameApproval =
+    asked.approval.chainId === approval.chainId &&
+    same(asked.approval.lock, approval.lock) &&
+    same(asked.approval.signature, approval.signature) &&
+    canonicalJson(toWire(m)) === canonicalJson(toWire(approval.message))
+  if (
+    !sameApproval ||
+    !same(m.mandateHash, asked.mandateHash) ||
+    !same(booking.commitmentId, asked.commitmentId) ||
+    !same(booking.termsHash, asked.termsHash) ||
+    booking.supplier !== asked.supplier ||
+    !isAddressEqual(booking.payee, asked.payee) ||
+    booking.reserve !== asked.reserve ||
+    !same(m.commitmentId, booking.commitmentId) ||
+    !same(m.termsHash, booking.termsHash) ||
+    m.amount !== booking.reserve
+  ) {
+    return 'setup.booking_mismatch'
+  }
+  if (m.expiry <= now) return 'setup.booking_lapsed'
   return null
 }

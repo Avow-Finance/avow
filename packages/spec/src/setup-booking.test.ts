@@ -17,6 +17,7 @@ import {
   setupBookingLapse,
   setupBookingMandateProblem,
   setupBookingProblem,
+  setupBookingReserveProblem,
 } from './setup-booking.js'
 import type { SetupBuyer } from './setup-proposal.js'
 import {
@@ -186,9 +187,9 @@ describe('setupKeyLimitProblem with a booking', () => {
   it('admits a one-time limit only when it is exactly the booking reserve', () => {
     const once = [{ amount: booking.reserve, period: 0n }]
     expect(setupKeyLimitProblem(once, ceilings, booking.reserve)).toBeNull()
-    expect(setupKeyLimitProblem(once, ceilings)?.code).toBe('setup.over_ceiling')
+    expect(setupKeyLimitProblem(once, ceilings)?.code).toBe('setup.terms_invalid')
     expect(setupKeyLimitProblem(once, ceilings, booking.reserve + 1n)?.code).toBe(
-      'setup.over_ceiling',
+      'setup.terms_invalid',
     )
     expect(
       setupKeyLimitProblem(
@@ -196,7 +197,19 @@ describe('setupKeyLimitProblem with a booking', () => {
         ceilings,
         booking.reserve,
       )?.code,
-    ).toBe('setup.over_ceiling')
+    ).toBe('setup.terms_invalid')
+  })
+
+  it('refuses a one-time limit with no booking even where the deployment sets no daily ceiling', () => {
+    const once = [{ amount: booking.reserve, period: 0n }]
+    expect(setupKeyLimitProblem(once, NO_SETUP_CEILINGS)?.code).toBe('setup.terms_invalid')
+    expect(setupKeyLimitProblem(once, NO_SETUP_CEILINGS, booking.reserve + 1n)?.code).toBe(
+      'setup.terms_invalid',
+    )
+    expect(setupKeyLimitProblem(once, NO_SETUP_CEILINGS, booking.reserve)).toBeNull()
+    // Nothing else changes where no ceiling is set.
+    expect(setupKeyLimitProblem([{ amount: 1n, period: 60n }], NO_SETUP_CEILINGS)).toBeNull()
+    expect(setupKeyLimitProblem([{ amount: 1n, period: 86_400n }], NO_SETUP_CEILINGS)).toBeNull()
   })
 
   it('still refuses any other limit under a day, and a one-time limit above the daily ceiling', () => {
@@ -356,5 +369,72 @@ describe('a setup that approves a booking', () => {
     ).toBe('setup.approval_mismatch')
     expect(setupCompletionJson.shape.booking.safeParse(undefined).success).toBe(true)
     expect(setupBookingLapse(booking)).toBe(LAPSE)
+  })
+})
+
+describe("a reserve asked with a setup's booking approval", () => {
+  const expiry = setupBookingApprovalExpiry(booking, NOW)
+  const signed = {
+    type: 'HumanApproval' as const,
+    schemaVersion: '1',
+    chainId: DOMAIN.chainId,
+    lock: DOMAIN.verifyingContract,
+    message: setupBookingApprovalOf(source, expiry),
+    signature: '0xabcdef' as const,
+  }
+  const kept = { booking, approval: signed }
+  const asked = {
+    approval: signed,
+    mandateHash: MANDATE_HASH,
+    commitmentId: booking.commitmentId,
+    termsHash: booking.termsHash,
+    supplier: booking.supplier,
+    payee: booking.payee,
+    reserve: booking.reserve,
+  }
+
+  it('passes exactly the booking the setup approved, with exactly the approval kept for it', () => {
+    expect(setupBookingReserveProblem(kept, asked, NOW)).toBeNull()
+    // Hex read in any case is the same hex.
+    expect(
+      setupBookingReserveProblem(
+        kept,
+        { ...asked, approval: { ...signed, signature: '0xABCDEF' as const } },
+        NOW,
+      ),
+    ).toBeNull()
+  })
+
+  it('refuses a setup that approved no booking', () => {
+    expect(
+      setupBookingReserveProblem({ booking: undefined, approval: undefined }, asked, NOW),
+    ).toBe('setup.booking_missing')
+    expect(setupBookingReserveProblem({ booking, approval: undefined }, asked, NOW)).toBe(
+      'setup.booking_missing',
+    )
+  })
+
+  it.each([
+    ['another terms hash', { termsHash: termsHash(request.terms, id('other salt')) }],
+    ['another commitment', { commitmentId: id('other commitment') }],
+    ['another supplier', { supplier: 'biz_other' }],
+    ['another payee', { payee: newKey().address }],
+    ['another reserve', { reserve: booking.reserve - 1n }],
+    ['another mandate', { mandateHash: id('other mandate') }],
+    ['an approval signed apart', { approval: { ...signed, signature: '0x1234' as const } }],
+    ['an approval on another lock', { approval: { ...signed, lock: OTHER_LOCK } }],
+    [
+      'an approval with another expiry',
+      { approval: { ...signed, message: { ...signed.message, expiry: expiry - 1n } } },
+    ],
+  ])('refuses %s', (_, change) => {
+    expect(setupBookingReserveProblem(kept, { ...asked, ...change }, NOW)).toBe(
+      'setup.booking_mismatch',
+    )
+  })
+
+  it('refuses an approval at or past its expiry', () => {
+    expect(setupBookingReserveProblem(kept, asked, expiry - 1n)).toBeNull()
+    expect(setupBookingReserveProblem(kept, asked, expiry)).toBe('setup.booking_lapsed')
   })
 })

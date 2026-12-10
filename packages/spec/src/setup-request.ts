@@ -306,19 +306,32 @@ export function setupDailyLimitProblem(
  * The one exception is a setup that approves one booking, whose key gets a one-time limit, a period
  * of 0, which never refills. `oneTime` is that booking's reserve in the token's base units, and a
  * one-time limit passes only when it's exactly that amount, within the daily ceiling. It moves less
- * over the key's whole life than a daily limit of the same amount moves in a day. With no booking,
- * `oneTime` is null and every limit under a day is refused as before.
+ * over the key's whole life than a daily limit of the same amount moves in a day. Any other
+ * one-time limit is refused as `setup.terms_invalid`, with no booking or with one, whether or not
+ * the deployment sets a daily ceiling. With no booking, `oneTime` is null and every limit under a
+ * day is refused as before where a daily ceiling is set.
  */
 export function setupKeyLimitProblem(
   limits: readonly { amount: bigint; period: bigint }[],
   ceilings: SetupCeilings,
   oneTime: bigint | null = null,
 ): SetupProblem | null {
+  // A one-time limit is refused wherever it isn't exactly a booking's reserve, whatever the
+  // deployment's ceilings, so a deployment that sets no daily ceiling never admits one either.
+  for (const l of limits) {
+    if (l.period === 0n && (oneTime === null || l.amount !== oneTime)) {
+      return {
+        code: 'setup.terms_invalid',
+        detail:
+          "The agent's key has a one-time limit, which a setup gives only for exactly the reserve of the one booking it approves",
+      }
+    }
+  }
   if (ceilings.dailyLimit === null) return null
   for (const l of limits) {
     const over = setupDailyLimitProblem(l.amount, ceilings)
     if (over) return over
-    if (l.period === 0n && oneTime !== null && l.amount === oneTime) continue
+    if (l.period === 0n) continue
     if (l.period < DAY) {
       return {
         code: 'setup.over_ceiling',

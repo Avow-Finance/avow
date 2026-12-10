@@ -432,6 +432,14 @@ export const REASON_CODES = {
     "Avow doesn't take a setup without a buyer's mandate yet, so nothing was asked",
   'setup.approval_used':
     'That approval was already taken for its setup, which has ended, so it approves nothing again',
+  'setup.booking_missing':
+    'The setup that approval names approved no booking, so it approves no reserve',
+  'setup.booking_mismatch':
+    "The reserve isn't the booking the setup approved, by its terms, supplier, payee, reserve, mandate, agent or business, so the setup's approval doesn't cover it",
+  'setup.booking_used':
+    'The booking the setup approved was reserved once already, and its approval covers one reserve',
+  'setup.booking_lapsed':
+    "The setup's approval of its booking has lapsed, so it approves no reserve, and booking again takes more authority from the business's administrator",
   'setup.proof_lapsing':
     "The approval's transaction stops being good within seconds, too soon to reach Tempo, so Avow took none of it. Sign it again",
   'setup.proof_pending':

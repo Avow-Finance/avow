@@ -13,7 +13,7 @@ import { agentRequestKey, httpAvowApi } from '../http.js'
 import { moderatoClient } from '../moderato.js'
 import { fileStore } from '../node/platform.js'
 import { SendError, sendOwn, sendSponsored } from '../send.js'
-import { keyLeftToday, sandboxAgent } from './agent.js'
+import { keyLeftToday, Refusal, sandboxAgent } from './agent.js'
 import { loadSandboxDeployment } from './deployment.js'
 import { LOOP_RESOURCE } from './loop.js'
 import { SANDBOX_SCREEN_URL } from './session.js'
@@ -23,12 +23,18 @@ import { loadAgentItem } from './store.js'
 /**
  * On Moderato, an agent key with a one-time limit of exactly one reserve, the limit a setup that
  * approves one booking gives its key. The reserve lands with Avow's relay paying the fee, which
- * leaves the limit at zero, and then nothing more moves: Avow refuses a second booking, and the
- * keychain refuses the key's next approval to the lock whoever pays its fee. Runs when
- * AVOW_LIVE_TEMPO=1.
+ * leaves the limit at zero, and then nothing more moves: Avow refuses a second booking as over the
+ * key's payment limit, and the keychain refuses the key's next approval to the lock with
+ * `SpendingLimitExceeded` whoever pays its fee. The mandate's caps sit well above the reserve, so
+ * neither refusal is the lock's cap at work. Runs when AVOW_LIVE_TEMPO=1.
+ *
+ * A setup that carries a booking isn't run here, since its approval needs a passkey on Avow's site
+ * and its reserve path runs in Avow's API, which the API's route tests cover against Postgres.
  */
 const live = process.env.AVOW_LIVE_TEMPO === '1'
 const RESERVE = 2
+/** The mandate's caps, above the reserve and above both bookings together. */
+const CAP = 5
 
 describe.skipIf(!live)('a one-time limit of exactly one reserve, on Moderato', () => {
   it(
@@ -40,7 +46,7 @@ describe.skipIf(!live)('a one-time limit of exactly one reserve, on Moderato', (
       await prepareSandboxBusiness({
         config: {
           name: 'One-time Limit Live Test',
-          authority: RESERVE,
+          authority: CAP,
           oneTimeLimit: RESERVE,
           suppliers: [LIVE_SUPPLIER],
         },
@@ -73,9 +79,15 @@ describe.skipIf(!live)('a one-time limit of exactly one reserve, on Moderato', (
       expect(booked.commitment.reservedIn).toMatch(/^0x[0-9a-f]{64}$/)
       expect(await left()).toBe(0n)
 
-      // Avow counts what it approved over the key's whole life, so a second booking is refused
-      // before anything is signed.
-      await expect(agent.book({ ...booking, reserve: 1 })).rejects.toThrow()
+      expect(item.mandate.message.capOpenReserves).toBe(BigInt(CAP) * 1_000_000n)
+
+      // Avow counts what it approved over the key's whole life, so it refuses a second booking as
+      // over the key's payment limit. The lock would hold both reserves within its cap, so the
+      // cap isn't what refuses.
+      const second = await agent.book({ ...booking, reserve: 1 }).catch((e: unknown) => e)
+      expect(second).toBeInstanceOf(Refusal)
+      expect(second).toMatchObject({ code: 'mandate.over_payment_limit', layer: 'avow' })
+      expect(await left()).toBe(0n)
 
       // The chain refuses the key's next approval to the lock, sponsored or self-paid, since the
       // limit never refills.
@@ -101,6 +113,9 @@ describe.skipIf(!live)('a one-time limit of exactly one reserve, on Moderato', (
       expect(sponsored).toBeInstanceOf(SendError)
       const own = await sendOwn({ client, account: key, calls: [approve] }).catch((e: unknown) => e)
       expect(own).toBeInstanceOf(SendError)
+      // Both are the keychain's refusal, read through the error's causes.
+      expect(keychainSaid(sponsored)).toBe(true)
+      expect(keychainSaid(own)).toBe(true)
       console.log(
         'second approval refused:',
         (sponsored as SendError).message,
@@ -112,3 +127,13 @@ describe.skipIf(!live)('a one-time limit of exactly one reserve, on Moderato', (
     10 * 60_000,
   )
 })
+
+/** Whether `SpendingLimitExceeded`, the keychain's refusal, shows anywhere in an error's causes. */
+function keychainSaid(error: unknown): boolean {
+  let e: unknown = error
+  for (let i = 0; i < 8 && e instanceof Error; i++) {
+    if (/SpendingLimitExceeded/.test(e.message)) return true
+    e = e.cause
+  }
+  return false
+}
