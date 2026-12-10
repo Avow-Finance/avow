@@ -206,6 +206,29 @@ describe('a quote for a service order', () => {
   })
 })
 
+describe('a service order whose buyer fixed the salt', () => {
+  it('is answered only by a quote under that salt', () => {
+    const fixed = order({ salt: SALT })
+    expect(serviceQuoteProblem(fixed, quoteFor(fixed), settlement)).toBeNull()
+    const other = `0x${'77'.repeat(32)}` as const
+    const terms = serviceOfferTerms(fixed.offer, fixed.quantity, fixed.builtAt, settlement)
+    const resalted = quoteFor(fixed, { termsHash: termsHash(terms, other) })
+    expect(serviceQuoteProblem(fixed, { ...resalted, salt: other }, settlement)).toBe(
+      'order.terms_changed',
+    )
+    // An order that fixes none takes the supplier's salt, as before.
+    expect(serviceQuoteProblem(order(), { ...resalted, salt: other }, settlement)).toBeNull()
+  })
+
+  it('carries the salt on the wire, and an order without one reads as before', () => {
+    expect(parseServiceOrderRequest(roundTrip(order({ salt: SALT })))).toEqual(
+      order({ salt: SALT }),
+    )
+    expect(roundTrip(order())).not.toHaveProperty('salt')
+    expect(parseServiceOrderRequest({ ...roundTrip(order()), salt: '0x12' })).toBeNull()
+  })
+})
+
 describe('a service order on the wire', () => {
   const held = { ...order(), buyer, requestedAt: NOW }
   const reserve = { fundedIn: null, amount: dollars(50), acceptBy: NOW + SERVICE_ACCEPT_WITHIN }

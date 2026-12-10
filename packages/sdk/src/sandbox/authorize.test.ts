@@ -130,6 +130,43 @@ describe('authorizeSandboxKey', () => {
     )
   })
 
+  it('gives the key a one-time limit in place of a daily one, which the keychain never refills', async () => {
+    const once = sandboxMandate({
+      businessId: 'sandbox-customer',
+      agentId: 'agt_test',
+      account: root.address,
+      agentKey: agent.accessKeyAddress,
+      suppliers: [],
+      token: TOKEN,
+      capPerCommitment: dollars(192),
+      capOpenReserves: dollars(192),
+      oneTimeLimit: dollars(192),
+      approvalRule: { kind: 'always' },
+      expiry: 1_900_000_000n,
+    })
+    expect(once.paymentLimits).toEqual([{ token: TOKEN, amount: dollars(192), period: 0n }])
+    const built = sandboxKeyCalls({
+      deployment: { chainId: 42431 },
+      agent,
+      lock: LOCK,
+      mandate: once,
+      suppliers: [],
+    })
+    const daily = sandboxKeyCalls({
+      deployment: { chainId: 42431 },
+      agent,
+      lock: LOCK,
+      mandate: {
+        ...once,
+        paymentLimits: [{ token: TOKEN, amount: dollars(192), period: 86_400n }],
+      },
+      suppliers: [],
+    })
+    // The key goes on with a limit that names no period, which Tempo reads as one that never refills.
+    expect(built.calls[0]?.data).not.toBe(daily.calls[0]?.data)
+    expect(built.mandateHash).not.toBe(daily.mandateHash)
+  })
+
   it('refuses a mandate for another account than the root key', async () => {
     await expect(
       authorizeSandboxKey({

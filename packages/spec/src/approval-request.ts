@@ -505,7 +505,7 @@ function approvalTimeOf(s: ApprovalStatus): bigint | null {
 }
 
 /** A `HumanApproval` as the business account signed it, with its envelope. */
-const signedHumanApprovalJson = z.strictObject({
+export const signedHumanApprovalJson = z.strictObject({
   type: z.literal('HumanApproval'),
   schemaVersion: z.literal(MESSAGE_VERSIONS.HumanApproval),
   chainId: z.number().int().positive(),

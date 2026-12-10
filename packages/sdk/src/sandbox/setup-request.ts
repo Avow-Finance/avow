@@ -11,6 +11,8 @@ import {
   SETUP_CANCELLATION_HEADER,
   SETUP_MOVE_READ,
   type SellerMandateTerms,
+  type SetupBooking,
+  type SetupBookingAnswer,
   type SetupBusiness,
   type SetupBuyer,
   type SetupCeilings,
@@ -18,6 +20,7 @@ import {
   type SetupRequest,
   type SetupTerms,
   setupAskJson,
+  setupBookingAnswerJson,
   setupCeilingProblem,
   setupHash,
   setupSigningKeyDigest,
@@ -79,6 +82,12 @@ export interface SetupProposal {
   seller: Omit<SellerMandateTerms, 'signingKey'> | null
   /** One line in the agent's own words for each limit it proposes. */
   reasons: SetupTerms['reasons']
+  /**
+   * The one booking the setup approves, with its commitment id, salt and exact terms fixed, or
+   * absent for ongoing authority alone. The page then lands a buyer's mandate held to that booking
+   * and signs its `HumanApproval` too, and the agent funds it once the setup is active.
+   */
+  booking?: SetupBooking
 }
 
 /**
@@ -218,6 +227,13 @@ const readSetup = (agentKey: Address) => (json: unknown) => {
     : { ok: false as const, reason: 'message.invalid' as const }
 }
 
+const readBookingAnswer = (json: unknown) => {
+  const read = setupBookingAnswerJson.safeParse(json)
+  return read.success
+    ? { ok: true as const, value: read.data as SetupBookingAnswer }
+    : { ok: false as const, reason: 'message.invalid' as const }
+}
+
 function setupClient(deployment: SandboxDeployment, keyHex: Hex, send: typeof fetch) {
   const key = openRequestKey(keyHex)
   // It reads why a setup was cancelled, so it asks Avow to say.
@@ -235,6 +251,8 @@ function setupClient(deployment: SandboxDeployment, keyHex: Hex, send: typeof fe
     start: (body: object) => ask({ domain, path: SANDBOX_PATHS.setupRequests, body, read }),
     read: (id: string) => ask({ domain, path: SANDBOX_PATHS.setupRequest(id), body: {}, read }),
     cancel: (id: string) => ask({ domain, path: SANDBOX_PATHS.setupCancel(id), body: {}, read }),
+    booking: (id: string) =>
+      ask({ domain, path: SANDBOX_PATHS.setupBooking(id), body: {}, read: readBookingAnswer }),
   }
 }
 
@@ -265,6 +283,7 @@ async function askOf(
       buyer: proposal.buyer,
       seller,
       reasons: proposal.reasons,
+      ...(proposal.booking ? { booking: proposal.booking } : {}),
     },
     reason: 'new_business',
     signingKeyProof: proof,
@@ -568,4 +587,16 @@ export async function cancelSetup(o: SetupCallOptions = {}): Promise<SetupStandi
   const held = await folderSetup(o)
   if (!held) throw new Error('This folder has no setup to cancel.')
   return standing(await held.client.cancel(held.requestId), o.consoleUrl)
+}
+
+/**
+ * The approval of the one booking the folder's setup approved, as the setup page signed it, or
+ * null when the folder's setup approved none or isn't active yet. It approves that booking alone,
+ * once, and Avow's reserve check reads it again with every limit when the agent funds it.
+ */
+export async function readSetupBooking(
+  o: SetupCallOptions = {},
+): Promise<SetupBookingAnswer['booking']> {
+  const held = await folderSetup(o)
+  return held ? (await held.client.booking(held.requestId)).booking : null
 }

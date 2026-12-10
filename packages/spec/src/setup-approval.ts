@@ -5,9 +5,17 @@ import {
   approvalBasisHash,
   approvalTermsHash,
   isApprovalRequestId,
+  signedHumanApprovalJson,
 } from './approval-request.js'
 import { HELD_BUSINESS_NAME_MAX } from './business-name.js'
-import { type AvowDomain, domain, mandateVersion, type Signed } from './eip712.js'
+import {
+  type AvowDomain,
+  checkEnvelope,
+  domain,
+  type HumanApproval,
+  mandateVersion,
+  type Signed,
+} from './eip712.js'
 import { COUNTRY_CODE } from './fields.js'
 import { address, bytes32, hexBytes, u64 } from './json-fields.js'
 import type { AuthorizedMandate } from './mandate-proof.js'
@@ -18,6 +26,7 @@ import {
   sellerMandateProblem,
   sellerMandateVersion,
 } from './seller-mandate.js'
+import { type SetupBookingProblem, setupBookingApprovalProblem } from './setup-booking.js'
 import type { SetupBuyer } from './setup-proposal.js'
 import {
   type SetupApproved,
@@ -178,7 +187,9 @@ export const setupSellerMandateJson = z
 
 /**
  * What the setup page sends Avow once the person approves: the approval, its proof, the limits
- * the person approved, and the mandates that carry them out, each read here at the boundary.
+ * the person approved, and the mandates that carry them out, each read here at the boundary. A
+ * setup that approves one booking also carries the `HumanApproval` the same passkey signed for it,
+ * which is absent otherwise, so a completion without one reads and hashes as before.
  */
 export const setupCompletionJson = z.strictObject({
   approval: setupApprovalJson,
@@ -186,6 +197,7 @@ export const setupCompletionJson = z.strictObject({
   approved: setupApprovedJson,
   buyer: setupBuyerMandateJson.nullable(),
   seller: setupSellerMandateJson.nullable(),
+  booking: signedHumanApprovalJson.transform((h) => h as Signed<HumanApproval>).optional(),
 })
 export type SetupCompletion = z.infer<typeof setupCompletionJson>
 
@@ -202,6 +214,15 @@ export function setupBuyerIn(
   const hash = keccak256(transaction)
   return { mandate: { ...mandate, authorizedIn: hash }, keyAuthorizedIn: hash }
 }
+
+/**
+ * What Avow answers when a setup's agent reads its booking's approval: the `HumanApproval` the
+ * setup page signed, once the setup is active and approved a booking, or null.
+ */
+export const setupBookingAnswerJson = z.strictObject({
+  booking: signedHumanApprovalJson.transform((h) => h as Signed<HumanApproval>).nullable(),
+})
+export type SetupBookingAnswer = z.infer<typeof setupBookingAnswerJson>
 
 export function parseSetupCompletion(json: unknown): Parsed<SetupCompletion> {
   const parsed = setupCompletionJson.safeParse(json)
@@ -303,4 +324,34 @@ export function setupHash(id: string): string {
 export function setupIdOf(hash: string): string | null {
   const id = hash.startsWith('#setup-') ? hash.slice('#setup-'.length) : ''
   return isApprovalRequestId(id) ? id : null
+}
+
+/**
+ * Why a completion's booking approval doesn't approve the booking its setup approved, at `now`,
+ * under the new business's lock, or null when it does. It's there exactly when the person approved
+ * a booking, it's a `HumanApproval` under this chain and lock, and it's the one
+ * `setupBookingApprovalOf` builds for this setup over the buyer's mandate the approval names, as
+ * `setupBookingApprovalProblem` reads it. The account's signature over it is its reader's to check,
+ * on the chain.
+ */
+export function setupCompletionBookingProblem(
+  c: Pick<SetupCompletion, 'approval' | 'approved' | 'booking'>,
+  at: { requestId: string; domain: AvowDomain; now: bigint },
+): SetupBookingProblem | null {
+  const no = (detail: string): SetupBookingProblem => ({ code: 'setup.approval_mismatch', detail })
+  const booking = c.approved.booking
+  if (booking === undefined || c.booking === undefined) {
+    return booking === c.booking ? null : no("A booking's approval comes exactly with a booking")
+  }
+  const envelope = checkEnvelope(c.booking, {
+    type: 'HumanApproval',
+    chainId: at.domain.chainId,
+    lock: at.domain.verifyingContract,
+  })
+  if (envelope) return no("The booking's approval isn't for this business's lock")
+  return setupBookingApprovalProblem(
+    c.booking.message,
+    { requestId: at.requestId, booking, mandateHash: c.approval.buyerMandate },
+    at.now,
+  )
 }

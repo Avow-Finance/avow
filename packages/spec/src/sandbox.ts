@@ -198,6 +198,13 @@ export const SANDBOX_PATHS = {
    * cancelling one already cancelled answers it again.
    */
   setupCancel: (id: string) => `/v1/sandbox/setup-requests/${approvalRequestId(id)}/cancel`,
+  /**
+   * Where the same key reads the approval of the one booking its setup approved, signed the same
+   * way with an empty object, as a `SetupBookingAnswer`. It names a `HumanApproval` only once the
+   * setup is active and approved a booking, and null otherwise. Holding it grants nothing by
+   * itself: Avow's reserve check takes it once, for exactly that booking, within every limit.
+   */
+  setupBooking: (id: string) => `/v1/sandbox/setup-requests/${approvalRequestId(id)}/booking`,
   /** Where the business's console sends the administrator's approval of one agent's request. */
   agentApproval: (agentKey: Address) =>
     `/v1/sandbox/agent-requests/${agentKey.toLowerCase()}/approval`,

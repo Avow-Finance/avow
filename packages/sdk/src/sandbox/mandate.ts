@@ -61,6 +61,13 @@ export function sandboxMandate(m: {
   pricePeriodLimit?: PricePeriodLimit
   /** The most the agent's key can move in a day, `SANDBOX_DAILY_LIMIT` when left out. */
   dailyLimit?: bigint
+  /**
+   * What the agent's key can move once, ever, in place of a daily limit: a one-time limit, with a
+   * period of 0, which never refills, not even when a reserve comes back. A setup that approves one
+   * booking sets it to exactly that booking's reserve, so the keychain lets the key fund that one
+   * reserve and no other.
+   */
+  oneTimeLimit?: bigint
   /** Unix seconds. */
   expiry: bigint
   /**
@@ -85,7 +92,11 @@ export function sandboxMandate(m: {
     ...(m.pricePeriodLimit === undefined ? {} : { pricePeriodLimit: { ...m.pricePeriodLimit } }),
     suppliers: [...m.suppliers],
     categories: [...(m.categories ?? [COMPUTE_CATEGORY])],
-    paymentLimits: [{ token: m.token, amount: m.dailyLimit ?? SANDBOX_DAILY_LIMIT, period: DAY }],
+    paymentLimits: [
+      m.oneTimeLimit === undefined
+        ? { token: m.token, amount: m.dailyLimit ?? SANDBOX_DAILY_LIMIT, period: DAY }
+        : { token: m.token, amount: m.oneTimeLimit, period: 0n },
+    ],
     approvalRule: m.approvalRule ?? { kind: 'never' },
     expiry: m.expiry,
     nonce: 1n,

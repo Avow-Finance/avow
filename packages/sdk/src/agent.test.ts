@@ -1182,6 +1182,41 @@ describe('a booking the mandate hands to a person', () => {
     expect(s.calls).toEqual(['signAgreement'])
   })
 
+  it("funds a signed quote with the person's approval of exactly it, as a setup's one booking is", async () => {
+    const s = await setup(always)
+    const quote = await quoteFor(s, { terms: gpuReservationTerms(gpuBooking()) })
+    expect(await s.agent.commitToQuote(quote)).toMatchObject({
+      ok: false,
+      reason: 'approval.human_required',
+    })
+    const approved = (change: Partial<HumanApproval> = {}) =>
+      personApproves(
+        s,
+        {
+          agreement: { message: quote.agreement },
+          supplier: quote.supplier,
+          terms: quote.terms,
+        } as unknown as PreparedBooking,
+        change,
+      )
+    // Swapped terms, another reserve or another mandate are refused before Avow is asked.
+    for (const change of [
+      { termsHash: id('swapped terms') },
+      { amount: 1n },
+      { mandateHash: id('a different agent') },
+    ]) {
+      expect(
+        await s.agent.commitToQuote({ ...quote, humanApproval: approved(change) }),
+      ).toMatchObject({ ok: false, reason: 'approval.human_invalid', layer: 'sdk' })
+    }
+    expect(s.calls).toEqual([])
+    const approval = approved()
+    const done = await s.agent.commitToQuote({ ...quote, humanApproval: approval })
+    if (!done.ok) throw new Error(done.reason)
+    expect(s.calls).toEqual(['approveReserve', 'send'])
+    expect(s.requests.at(-1)?.humanApproval).toEqual(approval)
+  })
+
   // Every limit the mandate check reads before the approval rule, each broken by a booking the
   // supplier and the agent signed and a person approved exactly. The SDK refuses each before
   // anything reaches Avow, so an approval never gets a booking past one.

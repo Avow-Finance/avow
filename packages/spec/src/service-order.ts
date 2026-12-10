@@ -74,6 +74,13 @@ export interface ServiceOrderRequest {
   builtAt: bigint
   /** When the order lapses unless it's funded, in unix seconds. */
   expiry: bigint
+  /**
+   * The salt the buyer fixed for the terms, which the supplier quotes under, or absent when the
+   * supplier picks one. A buyer fixes it when a person approved this booking's exact terms hash
+   * before it could order, as a setup that approves one booking does. An order without it reads
+   * and is answered as before.
+   */
+  salt?: Hex
 }
 
 /**
@@ -194,7 +201,8 @@ export function serviceAgreementProblem(
 
 /**
  * Why a quote doesn't answer its order, or null when it does. The quote's terms have to be the
- * ones `serviceOfferTerms` builds from the order, with nothing moved. Its agreement has to be for
+ * ones `serviceOfferTerms` builds from the order, with nothing moved, under the order's salt when
+ * it fixed one. Its agreement has to be for
  * a service, name the order's commitment and the offer's supplier, and carry the hash of those
  * terms under the quote's salt. Given the buyer, it has to name the buyer's business and mandate
  * too.
@@ -204,7 +212,7 @@ export function serviceAgreementProblem(
  * reserve. It never throws, whatever a quote that parsed holds.
  */
 export function serviceQuoteProblem(
-  order: Pick<ServiceOrderRequest, 'offer' | 'quantity' | 'builtAt' | 'commitmentId'> & {
+  order: Pick<ServiceOrderRequest, 'offer' | 'quantity' | 'builtAt' | 'commitmentId' | 'salt'> & {
     buyer?: Pick<JobBuyer, 'businessId' | 'mandateHash'>
   },
   quote: ServiceQuote,
@@ -218,6 +226,8 @@ export function serviceQuoteProblem(
     // isn't for these terms.
     return 'order.terms_changed'
   }
+  // A salt the buyer fixed is part of the terms hash a person may already have approved.
+  if (order.salt !== undefined && !same(order.salt, quote.salt)) return 'order.terms_changed'
   return serviceAgreementProblem(
     {
       commitmentId: order.commitmentId,
@@ -237,6 +247,7 @@ export const serviceOrderRequestJson = z
     quantity: z.number().int().positive().max(SERVICE_QUANTITY_MAX),
     builtAt: u64,
     expiry: u64,
+    salt: bytes32.optional(),
   })
   // An offer the template's rules refuse is refused where the order is read.
   .refine((order) => soundOfferVersion(order.offer) !== null)
