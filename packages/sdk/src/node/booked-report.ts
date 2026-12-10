@@ -38,11 +38,12 @@ export interface BookedHead {
 
 /**
  * What a receipt link shows whoever holds it. Nothing restricts who opens it, so the line says so.
- * The link carries the subject alone, and the page reads the rest from the chain, so it shows no
- * price, no offers or counter-offers and none of the mandate's limits.
+ * The link carries the subject alone, and the page reads the rest from the chain, so it states no
+ * price and shows no offers or counter-offers and none of the mandate's limits. The lock's charge
+ * limits it shows are shares of the price the offer states, so the line says they can reveal it.
  */
 export const RECEIPT_SHOWS =
-  'Anyone you send it to can open it. It shows what was bought and when, the reserve the lock holds for this seller, where it stands, the transactions and when the reserve comes back. It shows no price, no offers or counter-offers and none of your limits.'
+  "Anyone you send it to can open it. It shows what was bought and when, the reserve the lock holds for this seller, where it stands, the transactions, the charge limits and when the reserve comes back. It doesn't state the price, though the charge limits can reveal it, and it shows no offers or counter-offers and none of your limits."
 
 /** The one line that says what was reserved, with whom, and where the seller stands. */
 function leadLine(h: BookedHead): string {

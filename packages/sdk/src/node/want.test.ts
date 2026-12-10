@@ -183,6 +183,9 @@ describe("a want's report", () => {
     expect(lines.join(' ')).not.toMatch(/\.000Z/)
     expect(lines[0]).toBe('Booked with Tinderbrook Compute (test business). $192 reserved.')
     expect(lines[1]).toMatch(/^Receipt: \S+#receipt=\S+ Anyone you send it to can open it\./)
+    expect(lines[1]).toContain(
+      "It doesn't state the price, though the charge limits can reveal it,",
+    )
     expect(lines[1]).toContain('and none of your limits.')
     expect(lines[2]).toBe(
       `Stop new commitments: https://testnet.avow.finance/#agent-${AGENT_KEY.toLowerCase()} Your person opens it, signs in with the business's passkey and revokes this agent there. Your agent can't do that for you, and what it already committed stays in force.`,
