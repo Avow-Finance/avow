@@ -20,7 +20,7 @@ export type McpToolName = (typeof MCP_TOOLS)[number]['name']
 const TESTNET = { status: 'testnet' } as const
 
 /**
- * The auction commands post, bid and read an outcome. Avow's testnet has auctions switched off, so
+ * The auction tools and commands post, bid and read an outcome. Avow's testnet has auctions switched off, so
  * there every one of them answers that the deployment carries no auctions.
  */
 const AUCTIONS = {
@@ -66,6 +66,11 @@ export const TOOL_AVAILABILITY = {
   negotiate: TESTNET,
   counter_offer: TESTNET,
   accept_proposal: TESTNET,
+  post_tender: AUCTIONS,
+  post_auction: AUCTIONS,
+  bid: AUCTIONS,
+  auctions: AUCTIONS,
+  auction_outcome: AUCTIONS,
 } as const satisfies Record<McpToolName, Availability>
 
 /** Every command `avow-sandbox help --all` describes, by its first word. */

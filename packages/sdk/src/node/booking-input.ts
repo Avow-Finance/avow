@@ -187,8 +187,8 @@ function optionalText(v: unknown, key: string, rule: string): string | null {
   return v.trim()
 }
 
-/** A limit in dollars from a tool call, in micros, or undefined when the call gave none. */
-function dollarsOf(args: Record<string, unknown>, key: string): bigint | undefined {
+/** An amount in dollars from a tool call, in micros, or undefined when the call gave none. */
+export function dollarsOf(args: Record<string, unknown>, key: string): bigint | undefined {
   const v = args[key]
   if (v === undefined) return undefined
   if (typeof v !== 'number') throw new RangeError(`${key} has to be dollars, such as 3`)
@@ -207,7 +207,7 @@ const EXACT_TIME =
  * as 2026-02-30 or T24:00, is refused, since the moment it parses to has to write back, at the
  * input's own offset, as the same date and time.
  */
-function exactTime(v: unknown, key: string, now: bigint): bigint {
+export function exactTime(v: unknown, key: string, now: bigint): bigint {
   const m = typeof v === 'string' ? EXACT_TIME.exec(v) : null
   if (typeof v !== 'string' || !m) {
     throw new RangeError(
