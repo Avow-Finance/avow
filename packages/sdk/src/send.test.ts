@@ -73,6 +73,10 @@ const node = vi.hoisted(() => {
     blocks: [] as Block[],
     validBefore: new Map<string, bigint>(),
     lock: null as unknown,
+    /** The fees the node prepares a transaction with. */
+    fees: { maxFeePerGas: 1_000_000_000n, maxPriorityFeePerGas: 0n },
+    /** Every block's base fee, or null for a node whose blocks carry none. */
+    baseFee: 600_000_000n as bigint | null,
   })
   const state = fresh()
   const head = () => state.blocks[state.blocks.length - 1] as Block
@@ -161,8 +165,7 @@ vi.mock('viem/actions', () => ({
       chainId: 42431,
       calls: args.calls,
       gas: 100_000n,
-      maxFeePerGas: 1_000_000_000n,
-      maxPriorityFeePerGas: 0n,
+      ...s.fees,
       nonceKey: 2n ** 256n - 1n,
       nonce: 0,
       validBefore: Number(s.lastValidBefore),
@@ -206,7 +209,11 @@ vi.mock('viem/actions', () => ({
     }
     const found = s.blocks.find((b) => b.number === n)
     if (!found) throw new Error(`Block at number "${n}" could not be found.`)
-    return { ...found, transactions: [...found.transactions] }
+    return {
+      ...found,
+      transactions: [...found.transactions],
+      ...(s.baseFee === null ? {} : { baseFeePerGas: s.baseFee }),
+    }
   },
   getTransaction: async (_client: unknown, { hash }: { hash: string }) => {
     node.tick()
@@ -235,9 +242,16 @@ vi.mock('viem/actions', () => ({
   },
 }))
 
-const { SendError, sendOwn, sendSigned, sendSponsored, signOwn, withGasHeadroom } = await import(
-  './send.js'
-)
+const {
+  SendError,
+  SPONSORED_PRIORITY_FEE_PERCENT,
+  sendOwn,
+  sendSigned,
+  sendSponsored,
+  signOwn,
+  sponsoredFees,
+  withGasHeadroom,
+} = await import('./send.js')
 const { SPONSORED_RESERVE_GAS_CAP } = await import('@avow-finance/spec')
 
 const limits = { prepareTries: 3, sendTries: 3, signings: 3, wait: 1, receiptTimeout: 300 }
@@ -398,6 +412,67 @@ describe('sending a transaction whose fee Avow pays', () => {
     expect(withGasHeadroom(4_470_710n)).toBe(5_141_317n)
   })
 
+  it("holds the priority fee to half the latest base fee, so what it pays stays within the relay's cap", async () => {
+    // Moderato's node suggested a 2 billion priority fee on 9 Dec, over three times its base fee
+    // of 600 million, and viem prepared a max fee of 1.2 times the base fee above it.
+    node.state.fees = { maxFeePerGas: 2_720_000_000n, maxPriorityFeePerGas: 2_000_000_000n }
+    node.state.outcomes = ['success']
+    const signed: Hex[] = []
+    await send(async (t) => {
+      signed.push(t)
+      return cosign(t)
+    })
+    const tx = TxEnvelopeTempo.deserialize(signed[0] as TxEnvelopeTempo.Serialized)
+    expect(SPONSORED_PRIORITY_FEE_PERCENT).toBe(50n)
+    expect(tx.maxPriorityFeePerGas).toBe(300_000_000n)
+    expect(tx.maxFeePerGas).toBe(1_020_000_000n)
+    // What it pays a gas at the base fee, the base fee and its priority fee up to its max fee.
+    const base = 600_000_000n
+    const atBase = base + (tx.maxPriorityFeePerGas ?? 0n)
+    const paid = (tx.maxFeePerGas ?? 0n) < atBase ? (tx.maxFeePerGas ?? 0n) : atBase
+    expect(paid).toBeLessThanOrEqual(2n * base)
+  })
+
+  it('keeps fees already within the hold, and the max fee room the node left for a rising base fee', () => {
+    const fees = { maxFeePerGas: 780_000_000n, maxPriorityFeePerGas: 60_000_001n }
+    expect(sponsoredFees(fees, 600_000_000n)).toBe(fees)
+    expect(
+      sponsoredFees(
+        { maxFeePerGas: 720_000_001n, maxPriorityFeePerGas: 300_000_001n },
+        600_000_000n,
+      ),
+    ).toEqual({ maxFeePerGas: 720_000_000n, maxPriorityFeePerGas: 300_000_000n })
+    // A higher base fee allows a higher priority fee.
+    expect(
+      sponsoredFees(
+        { maxFeePerGas: 3_200_000_000n, maxPriorityFeePerGas: 2_000_000_000n },
+        1_000_000_000n,
+      ),
+    ).toEqual({ maxFeePerGas: 1_700_000_000n, maxPriorityFeePerGas: 500_000_000n })
+  })
+
+  it("signs the node's fees when its block carries no base fee", async () => {
+    node.state.baseFee = null
+    node.state.fees = { maxFeePerGas: 2_720_000_000n, maxPriorityFeePerGas: 2_000_000_000n }
+    node.state.outcomes = ['success']
+    const signed: Hex[] = []
+    await send(async (t) => {
+      signed.push(t)
+      return cosign(t)
+    })
+    const tx = TxEnvelopeTempo.deserialize(signed[0] as TxEnvelopeTempo.Serialized)
+    expect(tx.maxPriorityFeePerGas).toBe(2_000_000_000n)
+    expect(tx.maxFeePerGas).toBe(2_720_000_000n)
+  })
+
+  it("fails before the key signs when the node won't give the latest block's base fee", async () => {
+    node.state.blockErrors = 99
+    const e = await failure(send())
+    expect(e.outcome).toBe('failed')
+    expect(e.stage).toBe('head')
+    expect(node.state.signings).toBe(0)
+  })
+
   it("holds the headroom to the relay's gas cap, and leaves an estimate at or over it as it is", () => {
     const cap = SPONSORED_RESERVE_GAS_CAP
     expect(cap).toBe(6_000_000n)
@@ -478,9 +553,12 @@ describe('sending a transaction whose fee Avow pays', () => {
   it('keeps reading while the node errs on receipts and blocks, and never signs again for it', async () => {
     node.state.outcomes = ['success']
     node.state.receiptErrors = 6
-    node.state.blockErrors = 3
     node.state.blockNumberErrors = 2
-    const receipt = await send()
+    // The block errors start once the key has signed, so they fall on the reads that follow it.
+    const receipt = await send(async (t) => {
+      node.state.blockErrors = 3
+      return cosign(t)
+    })
     expect(node.state.signings).toBe(1)
     expect(receipt.status).toBe('success')
   })
@@ -523,6 +601,15 @@ describe('sending a transaction its account pays for', () => {
     expect(tx.feePayerSignature).toBeUndefined()
     // It pays its own fee, so it signs for the node's estimate as it is.
     expect(tx.gas).toBe(100_000n)
+  })
+
+  it("signs the node's fees as they are, since the relay's cap doesn't hold it", async () => {
+    node.state.fees = { maxFeePerGas: 2_720_000_000n, maxPriorityFeePerGas: 2_000_000_000n }
+    node.state.outcomes = ['success']
+    await sendOwn({ client, account: sender as never, calls: CALLS, limits })
+    const tx = TxEnvelopeTempo.deserialize(node.state.sent[0] as TxEnvelopeTempo.Serialized)
+    expect(tx.maxPriorityFeePerGas).toBe(2_000_000_000n)
+    expect(tx.maxFeePerGas).toBe(2_720_000_000n)
   })
 
   it("carries a key authorization the account's root key signed", async () => {
@@ -692,8 +779,12 @@ describe('deciding a transaction expired', () => {
 
   it("says the outcome is unknown when the scan can't read on in time", async () => {
     node.state.outcomes = [null]
-    node.state.blockErrors = 1_000_000
-    const e = await failure(send())
+    const e = await failure(
+      send(async (t) => {
+        node.state.blockErrors = 1_000_000
+        return cosign(t)
+      }),
+    )
     expect(e.outcome).toBe('unknown')
     expect(node.state.signings).toBe(1)
   })
