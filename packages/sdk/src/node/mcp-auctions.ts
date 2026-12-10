@@ -207,10 +207,10 @@ export const AUCTION_TOOL_DEFS = [
   {
     name: 'auction_outcome',
     title: 'Read where an auction stands',
-    // Read-only, since the one thing it sends is a bid the bid tool already signed and kept, the
-    // same bytes under the same digest, which places no bid the agent hadn't placed.
+    // Not read-only, since it can deliver a kept bid Avow never received and its first read after
+    // the close makes the award. It signs nothing new, so calling it again changes nothing more.
     annotations: {
-      readOnlyHint: true,
+      readOnlyHint: false,
       destructiveHint: false,
       idempotentHint: true,
       openWorldHint: true,

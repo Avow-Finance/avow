@@ -147,7 +147,7 @@ describe("the MCP server's auction tools", () => {
     expect(outcome).toContain('nothing of any other bid')
   })
 
-  it('takes only what a notice or bid needs, and marks only the folder read as read-only', () => {
+  it('takes only what a notice or bid needs, and marks only the folder read as read-only, and the outcome read as safe to repeat', () => {
     const required = (n: string) =>
       (
         AUCTION_TOOL_DEFS.find((t) => t.name === n)?.inputSchema as
@@ -161,8 +161,9 @@ describe("the MCP server's auction tools", () => {
     for (const t of AUCTION_TOOL_DEFS) {
       expect(t.annotations.destructiveHint, t.name).toBe(false)
       expect(t.annotations.readOnlyHint, t.name).toBe(
-        ['auctions', 'auction_outcome'].includes(t.name),
+        t.name === 'auctions',
       )
+      if (t.name === 'auction_outcome') expect(t.annotations.idempotentHint).toBe(true)
       // `auctions` reads the sandbox's list of test sellers to mark them, so every tool reaches out.
       expect(t.annotations.openWorldHint, t.name).toBe(true)
     }
