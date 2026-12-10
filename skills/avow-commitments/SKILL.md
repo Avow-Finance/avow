@@ -17,6 +17,10 @@ A commitment is the wrong tool for paying as you go. When you pay for what you'v
 
 When Avow's tools haven't reached you yet, follow https://avow.docs.buildwithfern.com/docs/get-started/agent-setup.md, Avow's own steps for an agent. Ask your person before you run any `npx avow-sandbox` line, add the server to a client or edit an MCP client's settings, and name the exact command and what it changes. `npx avow-sandbox mcp add claude-code` adds the server to Claude Code, and the page has the line for Claude Desktop, Cursor, VS Code, Codex and any other MCP client. Run it in the agent's folder, since that's where your key will live. Your client loads the server when it next starts, and until then `npx avow-sandbox set-up --proposal <file>` in the same folder sets up a business from the terminal, or `npx avow-sandbox connect` connects to one your person already has.
 
+## The tools your server lists
+
+The server lists the buying tools first, enough to connect, buy within your mandate and check what you made. The rest come in sets you turn on with `enable_tools` when your person asks for them. Turn on `selling` to sell a service or a job, `negotiation` to bargain, `workers` to hand workers a slice, `auctions` for a tender, an auction or a bid, and `advanced` for `search_offers`, `withdraw_order` and `commitment_events`. When a tool this skill names isn't in your list, turn its set on first. Your client may list the new tools at once, or only after your person restarts it, and the folder keeps the choice either way. Turning a set on grants nothing, since every tool checks your mandate as it always does.
+
 ## Connecting
 
 Use the `avow-sandbox` MCP server's tools, or the `avow-sandbox` command from a terminal. Both do the same thing. Connect when your person already has a business.

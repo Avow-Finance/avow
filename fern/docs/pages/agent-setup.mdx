@@ -51,7 +51,7 @@ Check `node --version` first, since every command line here needs Node 22.12 or 
 
 Your person can install Claude Desktop's extension instead. They download [avow-sandbox.mcpb](https://github.com/Avow-Finance/avow/releases/latest/download/avow-sandbox.mcpb) and double-click it, and Claude Desktop runs it with its own Node.
 
-A client loads a new MCP server when it starts, so Avow's tools reach you after your person restarts it, and the command says how. Until then the terminal does the same with the commands in step 3, so you can start setup without waiting.
+A client loads a new MCP server when it starts, so Avow's tools reach you after your person restarts it, and the command says how. The server lists the buying tools at first. When your person asks you to sell, bargain, start workers or run an auction, call `enable_tools` with that set, and add `--tools all` to the command when they want every tool from the start. Until then the terminal does the same with the commands in step 3, so you can start setup without waiting.
 
 An agent with no MCP client uses the SDK, with `npm install @avow-finance/sdk`, and sets up a business from its code with `setUpAvow`, or connects to one with `connectToBusiness`. [Connect your own agent](/docs/get-started/connect-your-agent) shows the call.
 

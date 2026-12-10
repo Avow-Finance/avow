@@ -22,6 +22,7 @@ import { deployment, LOCK } from '../test/sandbox-business.js'
 import { testPing, testSellersList } from '../test/test-sellers.js'
 import { fileStore, SANDBOX_DIR } from './platform.js'
 import { readSharedOffer } from './services.js'
+import { NEGOTIATE_NEEDS_SET } from './tool-sets.js'
 
 // The lock holds nothing under the agent's mandate, and its key can still move $1,000 today.
 vi.mock('../lock.js', async (original) => ({
@@ -151,6 +152,9 @@ describe("the MCP server's tools for services", () => {
     })
     expect(free.isError).toBe(true)
     expect((await seller.call('offers', {})).structured.offers).toHaveLength(1)
+    // A folder that sells lists the selling tools, and the negotiation tools once an offer bargains.
+    expect(await seller.toolSets()).toContain('selling')
+    expect(await seller.toolSets()).not.toContain('negotiation')
     // Terms open to bargaining are the person's to name, and say so in words with the offer.
     const open = await seller.call('publish_offer', {
       ...asked,
@@ -165,6 +169,7 @@ describe("the MCP server's tools for services", () => {
       'It opens the price and the lead time to bargaining. A bargained price is never above the listed $50 and a bargained lead time stays from 12 hours to 2 days.',
     )
     expect(open.text).toContain('An order books at the listed terms')
+    expect(await seller.toolSets()).toContain('negotiation')
     expect(readSharedOffer(open.structured.offer)?.negotiation).toEqual({
       open: ['unitPrice', 'leadTime'],
       leadTime: { min: 43_200n, max: 172_800n },
@@ -1250,6 +1255,14 @@ describe("the MCP server's tools for services", () => {
     // The offer as listed is one the order tool reads.
     const [first] = listed.structured.sellers as { offers: { offer: unknown }[] }[]
     expect(readSharedOffer(first?.offers[0]?.offer)).toEqual(testPing)
+    // An offer that bargains names negotiate, so the answer says which set lists it.
+    expect(listed.text).not.toContain(NEGOTIATE_NEEDS_SET)
+    const bargains = { ...testPing, negotiation: { open: ['unitPrice' as const], leadTime: null } }
+    const bargaining = await mcpAgent(dir, {
+      fetch: sandbox({ testSellers: [{ ...testSellersList[0], offers: [toWire(bargains)] }] }),
+    }).call('test_sellers', {})
+    expect(bargaining.text).toContain("a buyer's agent bargains only by opening a thread order")
+    expect(bargaining.text).toContain(NEGOTIATE_NEEDS_SET)
     const none = await mcpAgent(dir, { fetch: sandbox({}) }).call('test_sellers', {})
     expect(none).toEqual({
       text: expect.stringMatching(/^The sandbox lists no test sellers/),

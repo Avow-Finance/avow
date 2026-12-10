@@ -1,6 +1,6 @@
 // Packs the sandbox MCP server as a Claude Desktop extension. esbuild bundles the SDK's server and
 // everything it imports into one file, so the extension carries no node_modules, and the manifest
-// lists the same tools the server answers with. The bundle holds exactly what the server loads, and
+// lists the tools the server answers with in a new folder. The bundle holds exactly what the server loads, and
 // the SDK's graph test pins that none of it holds the business's key. `mcpb pack` then zips the bundle into
 // dist/avow-sandbox.mcpb, which a person installs with a double-click.
 
@@ -15,6 +15,7 @@ const output = here('dist/avow-sandbox.mcpb')
 const server = here('../sdk/dist/node/mcp.js')
 const { version } = JSON.parse(readFileSync(here('../sdk/package.json'), 'utf8'))
 const { MCP_TOOLS } = await import(server)
+const { TOOL_SET_OF } = await import(here('../sdk/dist/node/tool-sets.js'))
 
 rmSync(here('dist'), { recursive: true, force: true })
 mkdirSync(`${bundle}server`, { recursive: true })
@@ -56,7 +57,12 @@ const manifest = {
       args: ['${__dirname}/server/index.js', '--dir', '${user_config.agent_folder}'],
     },
   },
-  tools: MCP_TOOLS.map(({ name, description }) => ({ name, description })),
+  // The manifest names the tools a new folder lists. The agent turns on more with enable_tools, so
+  // the server's list changes at run time.
+  tools: MCP_TOOLS.filter(({ name }) => TOOL_SET_OF[name] === 'buying').map(
+    ({ name, description }) => ({ name, description }),
+  ),
+  tools_generated: true,
   keywords: ['avow', 'agents', 'commitments', 'tempo', 'testnet'],
   license: 'Apache-2.0',
   compatibility: { platforms: ['darwin', 'win32'], runtimes: { node: '>=22.12.0' } },

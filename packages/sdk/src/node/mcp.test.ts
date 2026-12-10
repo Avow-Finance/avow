@@ -17,12 +17,12 @@ afterEach(async () => {
   client = null
 })
 
-async function connect(dir: string): Promise<Client> {
+async function connect(dir: string, extra: readonly string[] = []): Promise<Client> {
   client = new Client({ name: 'avow-test', version: '0.0.0' })
   await client.connect(
     new StdioClientTransport({
       command: process.execPath,
-      args: [SERVER, '--dir', dir],
+      args: [SERVER, '--dir', dir, ...extra],
       stderr: 'ignore',
     }),
   )
@@ -30,8 +30,8 @@ async function connect(dir: string): Promise<Client> {
 }
 
 describe('avow-sandbox-mcp', () => {
-  it('speaks MCP to the official client, with the tools to connect and commit and no others', async () => {
-    const c = await connect(mkdtempSync(join(tmpdir(), 'avow-mcp-')))
+  it('speaks MCP to the official client, with every tool under --tools all and no others', async () => {
+    const c = await connect(mkdtempSync(join(tmpdir(), 'avow-mcp-')), ['--tools', 'all'])
     expect(c.getServerVersion()?.name).toBe('avow-sandbox')
     const { tools } = await c.listTools()
     expect(tools.map((t) => t.name)).toEqual([
@@ -77,6 +77,7 @@ describe('avow-sandbox-mcp', () => {
       'set_up_avow',
       'setup_status',
       'cancel_setup',
+      'enable_tools',
     ])
     // An agent can ask without knowing its business.
     expect(tools.find((t) => t.name === 'verify')?.inputSchema.required).toEqual(['link'])
@@ -108,6 +109,7 @@ describe('avow-sandbox-mcp', () => {
     expect(tools.filter((t) => !t.annotations?.openWorldHint).map((t) => t.name)).toEqual([
       'publish_offer',
       'offers',
+      'enable_tools',
     ])
     expect(tools.filter((t) => !t.annotations?.readOnlyHint).map((t) => t.name)).toEqual([
       'connect',
@@ -136,6 +138,7 @@ describe('avow-sandbox-mcp', () => {
       'end_slice',
       'set_up_avow',
       'cancel_setup',
+      'enable_tools',
     ])
     // A counter-offer names its thread, and an acceptance names nothing else.
     expect(tools.find((t) => t.name === 'counter_offer')?.inputSchema.required).toEqual(['order'])
@@ -160,7 +163,7 @@ describe('avow-sandbox-mcp', () => {
   }, 30_000)
 
   it('offers the approval card with connect and the three asks, and the booking card with book, confirm_booking and order, for a client that renders MCP Apps, and only then', async () => {
-    const c = await connect(mkdtempSync(join(tmpdir(), 'avow-mcp-')))
+    const c = await connect(mkdtempSync(join(tmpdir(), 'avow-mcp-')), ['--tools', 'all'])
     const { tools } = await c.listTools()
     // Only the tools that ask or book name a card, so no other answer turns into one.
     expect(tools.filter((t) => t._meta?.ui).map((t) => [t.name, t._meta?.ui])).toEqual([

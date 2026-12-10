@@ -7,6 +7,10 @@ import { unpackExtension } from '@anthropic-ai/mcpb'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 // The server the extension bundles, read from the SDK's build in this repo.
 import { MCP_TOOLS } from '../../sdk/dist/node/mcp.js'
+import { TOOL_SET_OF } from '../../sdk/dist/node/tool-sets.js'
+
+/** The tools a new agent folder lists, the buying set. */
+const BUYING = MCP_TOOLS.map((t) => t.name).filter((name) => TOOL_SET_OF[name] === 'buying')
 
 // The build runs before the tests, so the packed extension is there to open.
 const PACKED = fileURLToPath(new URL('../dist/avow-sandbox.mcpb', import.meta.url))
@@ -75,12 +79,11 @@ describe('the Claude Desktop extension', () => {
       required: false,
       default: '${HOME}/avow-agent',
     })
-    expect(manifest.tools.map((t: { name: string }) => t.name)).toEqual(
-      MCP_TOOLS.map((t) => t.name),
-    )
+    expect(manifest.tools.map((t: { name: string }) => t.name)).toEqual(BUYING)
+    expect(manifest.tools_generated).toBe(true)
   })
 
-  it('answers MCP with every tool the manifest lists, using nothing outside the extension', async () => {
+  it('answers MCP with the tools the manifest lists, using nothing outside the extension', async () => {
     const answers = await talk(join(unpacked, 'server', 'index.js'), agentFolder, [
       {
         jsonrpc: '2.0',
@@ -102,7 +105,7 @@ describe('the Claude Desktop extension', () => {
     ])
     expect(answers.get(1)).toMatchObject({ result: { serverInfo: { name: 'avow-sandbox' } } })
     const tools = (answers.get(2) as { result: { tools: { name: string }[] } }).result.tools
-    expect(tools.map((t) => t.name)).toEqual(MCP_TOOLS.map((t) => t.name))
+    expect(tools.map((t) => t.name)).toEqual(BUYING)
     // A new agent folder has asked no business for anything yet.
     expect(answers.get(3)).toMatchObject({ result: { structuredContent: { at: 'none' } } })
   })
