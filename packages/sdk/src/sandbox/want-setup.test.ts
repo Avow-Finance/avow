@@ -7,13 +7,13 @@ import {
   setupTermsProblem,
 } from '@avow-finance/spec'
 import { describe, expect, it } from 'vitest'
+import { roundedUpLimit } from './rounded-limit.js'
 import { memoryStore } from './store.js'
 import type { SandboxTestSellers } from './test-sellers.js'
 import type { Want } from './want.js'
 import {
   chooseForSetup,
   loadPendingWant,
-  roundedUpLimit,
   savePendingWant,
   type WantSetupDeps,
 } from './want-setup.js'

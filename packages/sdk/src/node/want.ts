@@ -2,6 +2,7 @@ import {
   describeReason,
   formatUsd,
   lengthOf,
+  MANDATE_CHANGE_FIELDS,
   offerDeliveryAfter,
   quotedText,
   refusalSentence,
@@ -13,13 +14,16 @@ import { momentWords, utcOffsetOf } from '../sandbox/time-words.js'
 import {
   type PassedOver,
   type Want,
+  type WantBlocked,
   type WantCandidate,
   type WantChange,
   type WantChoice,
+  type WantLift,
   type WantReceipt,
   type WantRefusal,
   wantReceipt,
 } from '../sandbox/want.js'
+import { changeInputArgs } from './change-input.js'
 import { readSearchInput, STRANGERS_WORDS } from './offer-search.js'
 import { orderLink, orderSentence, outcomeSentence, span } from './services.js'
 import { changeSaid } from './try-ask.js'
@@ -172,6 +176,86 @@ export function wantChangeSaid(c: WantChange, offsetMinutes?: number): string {
   }
 }
 
+/** The first letter of a reason in lower case, as it follows "because". */
+const lowerFirst = (line: string) => line.charAt(0).toLowerCase() + line.slice(1)
+
+/** Who a supplier the request adds is, named as every answer names a seller. */
+const addedWords = (id: string, candidate: WantCandidate) =>
+  id === candidate.version.supplier ? sellerWords(candidate) : id
+
+/**
+ * Every change a want found as one sentence each, with the agent's reason for it, from the one
+ * request that asks for all of them, in the order a card shows them.
+ */
+export function liftSentences(lift: WantLift, candidate: WantCandidate): string[] {
+  const r = lift.request
+  if (!r) return []
+  const because = (reason: string | undefined) => (reason ? `, because ${lowerFirst(reason)}` : '')
+  const said: string[] = []
+  for (const f of MANDATE_CHANGE_FIELDS) {
+    if (f === 'suppliers' && r.suppliers && r.suppliers.add.length > 0) {
+      const who = r.suppliers.add.map((id) => addedWords(id, candidate)).join(' and ')
+      said.push(
+        `Add ${who} to your agent's suppliers, which also names it on your business's lock${because(r.reasons.suppliers)}.`,
+      )
+    } else if (f === 'categories' && r.categories) {
+      said.push(`Add services to what your agent may commit to${because(r.reasons.categories)}.`)
+    } else if (f === 'capPerCommitment' && r.capPerCommitment !== undefined) {
+      said.push(
+        `Raise the most one commitment may reserve to ${formatUsd(r.capPerCommitment)}${because(r.reasons.capPerCommitment)}.`,
+      )
+    } else if (f === 'capOpenReserves' && r.capOpenReserves !== undefined) {
+      said.push(
+        `Raise what can be held at once to ${formatUsd(r.capOpenReserves)}${because(r.reasons.capOpenReserves)}.`,
+      )
+    } else if (f === 'pricePeriodLimit' && r.pricePeriodLimit) {
+      said.push(
+        `Raise the limit on prices committed over the mandate's period to ${formatUsd(r.pricePeriodLimit.amount)}, a limit the SDK's check and Avow's API hold your agent to${because(r.reasons.pricePeriodLimit)}.`,
+      )
+    }
+  }
+  return said
+}
+
+/** What the administrator would approve for the best fit, and how the agent asks for it. */
+function liftLines(lift: WantLift, candidate: WantCandidate, offsetMinutes?: number): string[] {
+  if (!lift.request) {
+    const said = lift.changes.map((c) => wantChangeSaid(c, offsetMinutes)).join(', and ')
+    return [
+      `To book it, your business's administrator would have to ${said}. Nothing was booked and nothing was asked, so tell your person.`,
+    ]
+  }
+  const one = lift.changes.length === 1
+  return [
+    `To book it, your business's administrator would approve ${one ? 'this change' : `these ${lift.changes.length} changes together`} in one request.`,
+    ...liftSentences(lift, candidate),
+    `Nothing was booked and nothing was asked. To ask for ${one ? 'it' : 'all of them'} in one request, call request_change with these arguments, or save them to a file for avow-sandbox ask-to-change --change, then tell your person. ${JSON.stringify(changeInputArgs(lift.request))}`,
+  ]
+}
+
+/** Why the changes the best fit needs still leave it refused. */
+function blockedLine(b: WantBlocked, offsetMinutes?: number): string {
+  const said = b.changes.map((c) => wantChangeSaid(c, offsetMinutes)).join(', and ')
+  const even = b.changes.length > 0 ? `Even if your business's administrator were to ${said}, ` : ''
+  const lead = (line: string) => (even ? `${even}${lowerFirst(line)}` : line)
+  switch (b.stop.kind) {
+    case 'refusal':
+      return lead(
+        `Your agent's check would still refuse it with ${b.stop.refusal.code}, which no change your business's administrator approves lifts. ${refusalWords(b.stop.refusal)} Nothing was booked.`,
+      )
+    case 'over_ceiling':
+      return `${b.stop.detail} Nothing was booked.`
+    case 'unaskable':
+      return lead(
+        `No one request can carry the changes it needs, since ${b.stop.detail}. Nothing was booked.`,
+      )
+    case 'steps':
+      return lead(
+        `Your agent's check still refused it after ${b.changes.length} changes, so it stopped looking. Nothing was booked.`,
+      )
+  }
+}
+
 /** How many better fits the mandate refused before the one booked, when any were. */
 function passedOverWords(passed: readonly PassedOver[]): string[] {
   if (passed.length === 0) return []
@@ -233,12 +317,20 @@ export function unsentLines(choice: Exclude<WantChoice, { kind: 'book' }>, want:
       return [
         `Needs approval. The best fit is this. ${candidateWords(best.candidate, want)}`,
         `Your agent's check refuses it with ${best.refusal.code}. ${refusalWords(best.refusal)}`,
-        `To book it, your business's administrator would have to ${wantChangeSaid(best.change, want.offsetMinutes)}. Nothing was booked and nothing was asked, so tell your person.`,
+        ...liftLines(choice.lift, best.candidate, want.offsetMinutes),
         STRANGERS_WORDS,
       ]
     }
     case 'refused': {
-      const { best } = choice
+      const { best, blocked } = choice
+      if (blocked) {
+        return [
+          candidateWords(best.candidate, want),
+          `Your agent's check refuses it with ${best.refusal.code}. ${refusalWords(best.refusal)}`,
+          blockedLine(blocked, want.offsetMinutes),
+          STRANGERS_WORDS,
+        ]
+      }
       return [
         candidateWords(best.candidate, want),
         `Your agent's check refuses it with ${best.refusal.code}. ${refusalWords(best.refusal)}`,
@@ -281,19 +373,39 @@ export function wantFacts(choice: WantChoice, order: ServiceOrder | null): Recor
     reserve: Number(c.quote.reserve) / 1_000_000,
     deliverBy: Number(c.deliverBy),
   })
+  const change = (c: WantChange) => ({ ...c, ...('until' in c ? { until: Number(c.until) } : {}) })
   const passed = (p: PassedOver) => ({
     ...candidate(p.candidate),
     refusal: { code: p.refusal.code, layer: p.refusal.layer },
-    change: p.change && {
-      ...p.change,
-      ...('until' in p.change ? { until: Number(p.change.until) } : {}),
-    },
+    change: p.change && change(p.change),
   })
   if (choice.kind === 'no_fit') return { status: 'no_fit', listed: choice.listed }
-  if (choice.kind !== 'book') {
+  if (choice.kind === 'needs_approval') {
+    const { lift } = choice
     return {
       status: choice.kind,
       best: passed(choice.best),
+      changes: lift.changes.map(change),
+      request: lift.request && changeInputArgs(lift.request),
+      passedOver: choice.passedOver.map(passed),
+    }
+  }
+  if (choice.kind === 'refused') {
+    const { blocked } = choice
+    return {
+      status: choice.kind,
+      best: passed(choice.best),
+      blocked: blocked && {
+        changes: blocked.changes.map(change),
+        stop:
+          blocked.stop.kind === 'refusal'
+            ? {
+                kind: 'refusal',
+                code: blocked.stop.refusal.code,
+                layer: blocked.stop.refusal.layer,
+              }
+            : blocked.stop,
+      },
       passedOver: choice.passedOver.map(passed),
     }
   }

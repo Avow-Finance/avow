@@ -3,6 +3,7 @@ import {
   type ApprovalRequest,
   type AuctionCheckBase,
   type AvowDomain,
+  applyMandateChange,
   approvalCaps,
   approvalDigest,
   approvalMandateProblem,
@@ -27,6 +28,7 @@ import {
   lockTerms,
   type Mandate,
   type MandateChain,
+  type MandateChangeTerms,
   type MandateProof,
   type PricePeriodLimit,
   type RailState,
@@ -449,6 +451,13 @@ export interface SandboxAgent {
     quantity: number
     /** When the order's terms are built, in unix seconds, now when left out. */
     builtAt?: bigint
+    /**
+     * A change to the mandate nobody has approved, which the check reads as though it applied, so
+     * an agent can find every change a booking needs before it asks for them in one request. It
+     * changes no mandate and grants nothing, an answer under it books nothing, and `buy` and
+     * `book` never pass one.
+     */
+    assume?: MandateChangeTerms
   }): Promise<ServicePreflight>
   /**
    * Whether the agent's mandate lets it stand behind a bid on an offer auction, as the buyer, by
@@ -1115,7 +1124,19 @@ function booker(m: {
         day90SupplierShareBps: deployment.day90SupplierShareBps,
       })
       const { supplier } = o.offer
-      const h = await current()
+      const held = await current()
+      // The same check under the mandate as the change would leave it. The lock's open reserves
+      // and the key's daily limit are read as they are, since no change to a mandate moves them.
+      const h = o.assume
+        ? {
+            ...held,
+            // The proof's signature no longer covers this message, which only the check reads.
+            mandate: {
+              ...held.mandate,
+              message: applyMandateChange(held.mandate.message, o.assume),
+            } as MandateProof,
+          }
+        : held
       const { refused, amounts, price } = await limits(h, {
         supplier,
         category: SERVICE_CATEGORY,

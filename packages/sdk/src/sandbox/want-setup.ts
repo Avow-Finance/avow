@@ -14,6 +14,7 @@ import {
 } from '@avow-finance/spec'
 import type { Hex } from 'viem'
 import { loadSandboxDeployment } from './deployment.js'
+import { roundedUpLimit, roundedUpWithin } from './rounded-limit.js'
 import { SANDBOX_SCREEN_URL } from './session.js'
 import { readSetupCeilings, type SetupProposal } from './setup-request.js'
 import { readJson, type SandboxStore, write } from './store.js'
@@ -66,26 +67,9 @@ export interface WantSetupDeps {
 }
 
 const DAY = 86_400n
-const MICROS = 1_000_000n
 
 /** The last second of the UTC day `at` falls on, as a setup ends a mandate. */
 const endOfDay = (at: bigint): bigint => (at / DAY + 1n) * DAY - 1n
-
-/**
- * A reserve rounded up to whole dollars with two significant figures, such as $192 to $200 or
- * $76.80 to $77, so the limit a person reads is a round figure and never below the reserve. It's
- * at least $1, since a mandate allows something above zero for one commitment.
- */
-export function roundedUpLimit(reserve: bigint): bigint {
-  let dollars = (reserve + MICROS - 1n) / MICROS
-  if (dollars < 1n) dollars = 1n
-  let scale = 1n
-  while (dollars >= 100n) {
-    dollars = (dollars + 9n) / 10n
-    scale *= 10n
-  }
-  return dollars * scale * MICROS
-}
 
 /**
  * The buyer's mandate a want needs from `candidate`. Each cap is the booking's reserve rounded up
@@ -101,11 +85,8 @@ export function wantSetupBuyer(
   ceilings: SetupCeilings,
 ): SetupBuyer {
   const reserve = candidate.quote.reserve
-  const rounded = roundedUpLimit(reserve)
-  const under = (ceiling: bigint | null) =>
-    ceiling !== null && rounded > ceiling && reserve <= ceiling ? ceiling : rounded
-  const atOnce = under(ceilings.capOpenReserves)
-  const one = under(ceilings.capPerCommitment)
+  const atOnce = roundedUpWithin(reserve, ceilings.capOpenReserves)
+  const one = roundedUpWithin(reserve, ceilings.capPerCommitment)
   return {
     suppliers: [candidate.version.supplier],
     categories: [SERVICE_CATEGORY],

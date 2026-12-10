@@ -223,7 +223,11 @@ describe('what a want says when nothing was sent', () => {
       },
       change: { kind: 'name_supplier' as const, supplier: TINDERBROOK },
     }
-    const text = unsentLines({ kind: 'needs_approval', best, passedOver: [best] }, want).join(' ')
+    // A lift whose one change only a new mandate makes, so no request is offered.
+    const lift = { changes: [best.change], request: null }
+    const text = unsentLines({ kind: 'needs_approval', best, lift, passedOver: [best] }, want).join(
+      ' ',
+    )
     expect(text).toMatch(/^Needs approval\. The best fit is this\. 4 units of "Test GPU hour"/)
     expect(text).toMatch(/costs \$16 and reserves \$8/)
     expect(text).toMatch(/refuses it with mandate\.supplier_not_allowed\./)
@@ -231,7 +235,9 @@ describe('what a want says when nothing was sent', () => {
       new RegExp(`would have to name ${TINDERBROOK} among your agent's suppliers`),
     )
     expect(text).toMatch(/Nothing was booked and nothing was asked/)
-    expect(wantFacts({ kind: 'needs_approval', best, passedOver: [best] }, null)).toMatchObject({
+    expect(
+      wantFacts({ kind: 'needs_approval', best, lift, passedOver: [best] }, null),
+    ).toMatchObject({
       status: 'needs_approval',
       best: {
         supplier: TINDERBROOK,
