@@ -234,7 +234,7 @@ export const AUCTION_TOOL_DEFS = [
       idempotentHint: true,
       openWorldHint: true,
     },
-    description: `Lists the open tenders that invite your business to bid, read from Avow with your enrolled key, the soonest to close first, each with its digest, the item, the quantity, the latest delivery and when bidding closes. It shows no other business a tender invites and no bid. Use it when your person wants to know what they're asked to bid on, and put each tender to them before you bid. The list grants nothing and commits you to nothing. To bid, call bid with a tender's digest and the id of an offer this folder publishes for its exact item, which reads the tender whole, with its buyer and any ceiling, and holds the bid to your seller's mandate before it signs. ${AUCTION_BUSINESSES} ${AUCTION_WORDS}`,
+    description: `Lists the open tenders that invite your business to bid, read from Avow with your enrolled key, the soonest to close first, each with its digest, the item, the quantity, the latest delivery and when bidding closes. It shows no other business a tender invites and no bid. Use it when your person wants to know what they're asked to bid on, and put each tender to them before you bid. The list grants nothing and commits you to nothing. To bid, call bid with a tender's digest and the id of an offer this folder publishes for its exact item, which reads the tender whole, with its buyer and any ceiling, and holds the bid to your seller's mandate before it signs. ${AUCTION_BUSINESSES} ${AUCTION_WORDS} ${AUCTION_TESTNET}`,
     inputSchema: { type: 'object', properties: {}, additionalProperties: false },
   },
 ] as const
@@ -604,7 +604,7 @@ export function auctionTools(deps: AuctionToolDeps) {
           (t) =>
             `Tender ${t.noticeHash} for ${t.quantity} of ${quotedText(t.item)}, delivered by ${iso(t.deliverBy)}, takes bids until ${iso(t.closesAt)}.`,
         ),
-        'Its buyer is a sandbox business no check has verified, and bid reads each tender whole before it signs anything.',
+        "Each tender's buyer is a sandbox business no check has verified, and bid reads each tender whole before it signs anything.",
         AUCTION_BUSINESSES,
         AUCTION_WORDS,
       ].join(' '),
