@@ -1,10 +1,8 @@
 import type { Address } from 'viem'
 import { approvalLink, connectToBusiness, savedRequest } from '../sandbox/connect.js'
 import { type AgentItem, loadAgentItem, type SandboxStore } from '../sandbox/store.js'
+import { UNNAMED_AGENT } from './agent-name.js'
 import { waitFor } from './carry-on.js'
-
-/** The name an agent asks under when the model gives none, the same as the terminal's. */
-export const DEFAULT_LABEL = 'My agent'
 
 /** Where this folder's agent stands with a business, as the connect and status tools tell it. */
 export type Connection =
@@ -57,6 +55,8 @@ const connected = (item: AgentItem): Extract<Connection, { at: 'connected' }> =>
  */
 export function mcpConnection(o: {
   store: SandboxStore
+  /** The name it asks under when the model gives none, read when it asks. */
+  unnamed?: () => string
   connect?: typeof connectToBusiness
   fetch?: typeof fetch
   pollEvery?: number
@@ -99,7 +99,9 @@ export function mcpConnection(o: {
         if (item) return tell(connected(item))
         const saved = await savedRequest(o.store)
         const label =
-          ask.label ?? (saved?.businessId === ask.businessId ? saved.label : null) ?? DEFAULT_LABEL
+          ask.label ??
+          (saved?.businessId === ask.businessId ? saved.label : null) ??
+          (o.unnamed ?? (() => UNNAMED_AGENT))()
         // The business it asked, or once an approval binds a request that named none, that one.
         let business = ask.businessId
         const done = await connect({

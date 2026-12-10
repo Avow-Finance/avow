@@ -46,7 +46,7 @@ When the agent runs on the computer you're at, it opens the approval page in you
 
 It opens a browser only on a desktop, macOS, Windows or Linux with a display, from a client a person works in, such as Claude Code, Claude Desktop, Cursor, VS Code or Codex. It never opens one over SSH, in CI or when `AVOW_NO_BROWSER` is set to anything. Whenever it doesn't open, or opening fails, the agent sends you the link and the code as text, exactly as before, and the answer says which happened. A request picked up again after a restart sends the link.
 
-Once you approve, the agent goes on by itself. Its next answer leads with "Mandate approved." and it carries on with the task.
+Once you approve, the agent goes on by itself. Its next answer leads with "Approved." and it carries on with the task. An agent you didn't name goes by its client's name, such as Claude Desktop, in the chat and on the page alike.
 
 If you'd rather the agent asks one business only, give it the business ID from the console's settings, which open from your business's name, such as `Connect to my Avow business sandbox-9df2eec2a472a1819d20fba1f8a6f70a232f6447 as "Research agent"`.
 

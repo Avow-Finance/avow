@@ -251,6 +251,6 @@ describe('the MCP connection', () => {
     const fake = fakeConnect()
     const connection = mcpConnection({ store: memoryStore(), connect: fake.connect })
     await connection.start({ businessId: BUSINESS, label: null, sell: false })
-    expect(fake.asks[0]?.label).toBe('My agent')
+    expect(fake.asks[0]?.label).toBe('your agent')
   })
 })

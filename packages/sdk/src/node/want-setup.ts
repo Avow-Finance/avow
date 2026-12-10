@@ -27,8 +27,8 @@ import {
   type WantSetupDraft,
   wantQuantityWords,
 } from '../sandbox/want-setup.js'
+import { UNNAMED_AGENT } from './agent-name.js'
 import { readWait, STATUS_WAIT_MAX } from './carry-on.js'
-import { DEFAULT_LABEL } from './mcp-connection.js'
 import type { mcpSetup, SetupState } from './mcp-setup.js'
 import { openNewSetup, setupAnswer } from './mcp-setup.js'
 import { type ApprovalOpener, NO_OPENER } from './open-approval.js'
@@ -57,7 +57,8 @@ export const WANT_SETUP_PROPERTIES = {
   },
   name: {
     type: 'string',
-    description: `Only when your person has no Avow business yet: the name your person sees for this agent, ${quotedText(DEFAULT_LABEL)} when left out`,
+    description:
+      "Only when your person has no Avow business yet: the name your person sees for this agent, your MCP client's own name, such as Claude Desktop, when left out",
   },
 } as const
 
@@ -81,6 +82,7 @@ export const ASK_FOR_BUSINESS =
  */
 export function readWantDraft(
   args: Record<string, unknown>,
+  unnamed: string = UNNAMED_AGENT,
 ): WantSetupDraft | { ask: string } | { error: string } {
   if (args.business_name === undefined || args.country === undefined) {
     return { ask: ASK_FOR_BUSINESS }
@@ -96,7 +98,7 @@ export function readWantDraft(
     }
   }
   const named = typeof args.name === 'string' && args.name.trim() !== '' ? args.name : null
-  const label = named === null ? DEFAULT_LABEL : agentLabelOf(named)
+  const label = named === null ? unnamed : agentLabelOf(named)
   if (label === null) {
     return {
       error: `The name can't be used, since ${agentLabelProblem(named ?? '') ?? "it isn't plain text"}. ${AGENT_LABEL_RULE}.`,
@@ -114,8 +116,11 @@ const units = (n: number) => `${n} unit${n === 1 ? '' : 's'}`
 const bookingWords = (want: Want, item: string) =>
   wantQuantityWords(want, item) ?? `${units(want.quantity)} of ${quotedText(item)}`
 
-/** The agent as the person hears it named, "this agent" when no one gave it a name. */
-const agentAloud = (label: string) => (label === DEFAULT_LABEL ? 'this agent' : quotedText(label))
+/**
+ * The agent as the person hears it named, the same name the approval page shows, and "your agent"
+ * as it is when no one and no client gave it one.
+ */
+const agentAloud = (label: string) => (label === UNNAMED_AGENT ? UNNAMED_AGENT : quotedText(label))
 
 /** The seller as a person hears it said aloud, a test seller by the name the sandbox lists. */
 const sellerAloud = (c: WantCandidate) => (c.testBusiness ? c.supplier.name : sellerWords(c))
@@ -375,6 +380,8 @@ export function wantSetupTool(o: {
   fetch?: typeof fetch
   screenUrl?: string
   opener?: ApprovalOpener
+  /** The name a setup asks under when the model gives none, read when it proposes. */
+  unnamed?: () => string
 }) {
   const { store, setup } = o
   const opener = o.opener ?? NO_OPENER
@@ -444,7 +451,7 @@ export function wantSetupTool(o: {
             : 'This agent is setting up a business already. Call setup_status, or cancel_setup first to propose a setup for this want.',
         )
       }
-      const draft = readWantDraft(args)
+      const draft = readWantDraft(args, (o.unnamed ?? (() => UNNAMED_AGENT))())
       // Asking the person for the business is the want's next step, so it answers without an error.
       if ('ask' in draft) {
         return {

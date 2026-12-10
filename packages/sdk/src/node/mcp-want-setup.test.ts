@@ -226,7 +226,7 @@ describe('a want from an agent whose person has no business', () => {
     expect(fake.asks).toHaveLength(1)
     const terms = fake.asks[0]?.terms as Record<string, Record<string, unknown>>
     expect(terms.business).toEqual({ legalName: 'Zushi Labs', country: 'JP' })
-    expect(terms.label).toBe('My agent')
+    expect(terms.label).toBe('your agent')
     const reasons = (terms.reasons as Record<string, Record<string, string>>).buyer ?? {}
     expect(reasons.expiry).toMatch(/^Needed by \w{3} \d+ \w{3}, \d+:\d{2} [ap]m \(UTC\+9\)\./)
     expect(terms.seller).toBeNull()
@@ -262,7 +262,7 @@ describe('a want from an agent whose person has no business', () => {
     // grants nothing.
     const relay = asked.text.split('\n\n')[1] ?? ''
     expect(relay).toMatch(
-      /^One approval with a new passkey sets up "Zushi Labs" and lets this agent commit only with Tinderbrook Compute \(test business\), only for services, holding at most \$192 at once, until \w{3} \d+ \w{3}, 8:59 am \(UTC\+9\)\. Then it books 192 H100 hours for \$384 in total and holds \$192 in your lock now, and the page sets this agent's key to move that \$192 once, so it makes this one booking and no other\. The \$384 is due 7 days after the delivery deadline, by the seller's invoice, and the \$192 held comes back unless the seller charges a late cancellation or a no-show, and a test business bills nothing\. Approve it by \w{3} \d+ \w{3}, \d+:\d{2} [ap]m \(UTC\+9\), since the booking lapses after that and this agent has to ask again\. Open https:\/\/testnet\.avow\.finance\/#setup-\S+ and check it shows pairing code [A-Z0-9-]+\. The link grants nothing by itself\.$/,
+      /^One approval with a new passkey sets up "Zushi Labs" and lets your agent commit only with Tinderbrook Compute \(test business\), only for services, holding at most \$192 at once, until \w{3} \d+ \w{3}, 8:59 am \(UTC\+9\)\. Then it books 192 H100 hours for \$384 in total and holds \$192 in your lock now, and the page sets this agent's key to move that \$192 once, so it makes this one booking and no other\. The \$384 is due 7 days after the delivery deadline, by the seller's invoice, and the \$192 held comes back unless the seller charges a late cancellation or a no-show, and a test business bills nothing\. Approve it by \w{3} \d+ \w{3}, \d+:\d{2} [ap]m \(UTC\+9\), since the booking lapses after that and this agent has to ask again\. Open https:\/\/testnet\.avow\.finance\/#setup-\S+ and check it shows pairing code [A-Z0-9-]+\. The link grants nothing by itself\.$/,
     )
     expect(relay).not.toMatch(/in total, up to|spend up to|balance|a day/)
     expect(relay.length).toBeLessThan(900)
@@ -338,7 +338,7 @@ describe('a want from an agent whose person has no business', () => {
 
     const approved = await agent.call('status', {})
     // The first answer after the approval lands leads with it, once.
-    expect(approved.text).toMatch(/^Mandate approved\. Tell your person "Mandate approved\." first/)
+    expect(approved.text).toMatch(/^Approved\. Tell your person "Approved\." first/)
     expect(approved.text).toContain('Call want with no arguments now to book the want')
     expect(fake.orders).toEqual([])
 
@@ -377,13 +377,22 @@ describe('a want from an agent whose person has no business', () => {
         return true
       },
     })
-    const agent = mcpAgent(dir, { fetch: fake.fetch, pollEvery: 20, opener })
+    const agent = mcpAgent(dir, {
+      fetch: fake.fetch,
+      pollEvery: 20,
+      opener,
+      client: () => 'claude-ai',
+    })
     const sentence = { what: 'H100 hour', quantity: 192, deliver_by: by(), max_total: 400 }
     const asked = await agent.call('want', {
       ...sentence,
       business_name: 'Zushi Labs',
       country: 'JP',
     })
+    // Nobody named the agent, so it asks under its client's name, the one the chat says too.
+    expect(fake.asks[0]?.terms).toMatchObject({ label: 'Claude Desktop' })
+    expect(asked.text).toContain('lets "Claude Desktop" commit only with')
+    expect(asked.text).not.toContain('My agent')
     // Avow's own console, at this setup's page, opened once with the link as its one argument.
     expect(launched).toEqual([
       {
@@ -419,13 +428,13 @@ describe('a want from an agent whose person has no business', () => {
       void store.write('agent', agentJson).then(() => fake.end())
     }, 50)
     const booked = await agent.call('want', { wait_seconds: 3 })
-    expect(booked.text).toMatch(/^Mandate approved\. Tell your person "Mandate approved\." first/)
+    expect(booked.text).toMatch(/^Approved\. Tell your person "Approved\." first/)
     expect(booked.text).toContain('Ordered 192 units of "Test H100 hour"')
     expect(fake.orders).toHaveLength(1)
     expect(await loadPendingWant(store)).toBeNull()
     // Said once, so the next answer leads with what it says.
     const after = await agent.call('status', {})
-    expect(after.text).not.toMatch(/^Mandate approved/)
+    expect(after.text).not.toMatch(/^Approved/)
   })
 
   it("names the chosen item where the person's words can't say the quantity, and an ended setup is no error", async () => {

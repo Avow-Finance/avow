@@ -3,6 +3,7 @@ import { join } from 'node:path'
 import type { Address } from 'viem'
 import { approvalLink } from '../sandbox/connect.js'
 import { setupLink } from '../sandbox/setup-request.js'
+import { knownClient } from './agent-name.js'
 
 /**
  * Opens the approval page in the person's own browser when the agent runs on the same computer,
@@ -37,13 +38,6 @@ export interface BrowserPlace {
   client: string | null
 }
 
-/**
- * The MCP clients a person works in directly, by the names they give in `initialize`. A client
- * not named here, such as a script or a server running agents unattended, never gets a browser.
- */
-const INTERACTIVE_CLIENTS =
-  /^(claude-code|claude-ai|claude desktop|cursor|cursor-vscode|visual studio code|vscode|codex|codex-mcp-client|windsurf|zed)$/i
-
 /** Why the agent won't open a browser here, or null when it may. */
 export function browserProblem(place: BrowserPlace): string | null {
   const { env, platform } = place
@@ -56,7 +50,9 @@ export function browserProblem(place: BrowserPlace): string | null {
     platform === 'win32' ||
     (platform === 'linux' && Boolean(env.DISPLAY || env.WAYLAND_DISPLAY))
   if (!desktop) return "it doesn't run on a desktop"
-  if (place.client === null || !INTERACTIVE_CLIENTS.test(place.client.trim())) {
+  // A client not known as one a person works in, such as a script running agents unattended,
+  // never gets a browser.
+  if (knownClient(place.client) === null) {
     return "its client isn't one a person works in directly"
   }
   return null
