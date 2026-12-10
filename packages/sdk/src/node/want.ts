@@ -222,7 +222,7 @@ function liftLines(lift: WantLift, candidate: WantCandidate, offsetMinutes?: num
   if (!lift.request) {
     const said = lift.changes.map((c) => wantChangeSaid(c, offsetMinutes)).join(', and ')
     return [
-      `To book it, your business's administrator would have to ${said}. Nothing was booked and nothing was asked, so tell your person.`,
+      `To book it, your business's administrator would have to ${said}. Your agent's check can't look past a change only a new mandate makes, so the booking could still be refused for another reason once it's made. Nothing was booked and nothing was asked, so tell your person.`,
     ]
   }
   const one = lift.changes.length === 1

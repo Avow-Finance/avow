@@ -430,7 +430,12 @@ export async function liftFor(
     }
     const added = addToRequest(asked, change, { mandate, ceilings, refusal, candidate })
     if ('unaskable' in added) return stop({ kind: 'unaskable', detail: added.unaskable })
-    changes.push(...added)
+    for (const c of added) {
+      // A later figure for the same limit replaces the earlier one, as it does in the request.
+      const at = changes.findIndex((p) => sameField(p, c))
+      if (at === -1) changes.push(c)
+      else changes[at] = c
+    }
     let assume: MandateChangeTerms
     try {
       const ask = mandateChangeAsk(mandate, asked, { now: deps.clock(), ceilings })
@@ -455,6 +460,10 @@ export async function liftFor(
   }
   return stop({ kind: 'steps' })
 }
+
+/** Whether two changes set the same field of a mandate, so the later one stands. */
+const sameField = (a: WantChange, b: WantChange) =>
+  a.kind === b.kind && (a.kind !== 'raise_limit' || b.kind !== 'raise_limit' || a.limit === b.limit)
 
 /**
  * Puts one change into the request being built, with its reason, and gives the changes as the

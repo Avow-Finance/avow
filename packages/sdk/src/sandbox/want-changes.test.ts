@@ -300,6 +300,38 @@ describe('every change a want needs, in one request', () => {
     ])
   })
 
+  it('names each limit once, at the figure the request holds, when a later step raises it again', async () => {
+    // Raising the most for one commitment to $30 raises what is held at once to $30, and $15 is
+    // already held, so the next check raises what is held at once to $45.
+    const { deps } = mandateDeps({
+      mandate: {
+        ...demoMandate,
+        suppliers: [BRAMBLECOTE],
+        capPerCommitment: dollars(20),
+        capOpenReserves: dollars(25),
+      },
+      open: dollars(15),
+    })
+    const choice = await chooseForWant(deps, want)
+    if (choice.kind !== 'needs_approval') throw new Error('it needs approval')
+    expect(choice.lift.changes).toEqual([
+      { kind: 'raise_limit', limit: 'per_commitment', to: 30 },
+      { kind: 'raise_limit', limit: 'open_reserves', to: 45 },
+    ])
+    expect(choice.lift.request).toMatchObject({
+      capPerCommitment: dollars(30),
+      capOpenReserves: dollars(45),
+    })
+    const text = unsentLines(choice, want).join(' ')
+    expect(text).toContain('these 2 changes together in one request')
+    expect(wantFacts(choice, null)).toMatchObject({
+      changes: [
+        { kind: 'raise_limit', limit: 'per_commitment', to: 30 },
+        { kind: 'raise_limit', limit: 'open_reserves', to: 45 },
+      ],
+    })
+  })
+
   it(`looks for at most ${WANT_CHANGE_STEPS} changes`, async () => {
     // A check that keeps refusing for the same liftable reason never ends the loop by itself.
     const { deps } = mandateDeps({ mandate: demoMandate, open: dollars(192) })

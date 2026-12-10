@@ -234,6 +234,7 @@ describe('what a want says when nothing was sent', () => {
     expect(text).toMatch(
       new RegExp(`would have to name ${TINDERBROOK} among your agent's suppliers`),
     )
+    expect(text).toMatch(/can't look past a change only a new mandate makes/)
     expect(text).toMatch(/Nothing was booked and nothing was asked/)
     expect(
       wantFacts({ kind: 'needs_approval', best, lift, passedOver: [best] }, null),
