@@ -114,7 +114,7 @@ describe('the tool sets', () => {
     // A record that can't be read counts as one there.
     const broken = memoryStore()
     await broken.write('services', 'not json')
-    expect(await toolSetsInUse(broken, none)).toEqual(['selling'])
+    expect(await toolSetsInUse(broken, none)).toEqual(['selling', 'negotiation'])
   })
 
   it('are listed in the tools reference, each with every tool in it', () => {

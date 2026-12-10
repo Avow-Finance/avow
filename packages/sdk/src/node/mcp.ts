@@ -131,6 +131,8 @@ import { type ToolAnswer, usd } from './tool-answer.js'
 import {
   keepToolSets,
   keptToolSets,
+  NEGOTIATE_NEEDS_SET,
+  opensTerms,
   readToolSets,
   TOOL_SET_TOOL_DEFS,
   TOOL_SETS_SENTENCE,
@@ -2327,6 +2329,10 @@ export function mcpAgent(
           ].join('\n'),
         ),
         "To order, call check with one of these offers, whole, and a quantity, then order with the same two once it would pass. Your mandate has to name the seller's business. When check says it isn't allowed, ask your person with request_change to name it.",
+        ...(found.sellers.some((s) => s.offers.some(opensTerms)) &&
+        !(await agentSets()).includes('negotiation')
+          ? [NEGOTIATE_NEEDS_SET]
+          : []),
       ].join('\n\n'),
       structured: {
         sellers: found.sellers.map((s) => ({

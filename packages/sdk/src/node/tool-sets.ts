@@ -1,3 +1,4 @@
+import { isJobOfferVersion, type OfferVersion } from '@avow-finance/spec'
 import { publishedOffers } from '../sandbox/published-offers.js'
 import type { SandboxStore } from '../sandbox/store.js'
 import type { McpToolName } from './availability.js'
@@ -129,13 +130,8 @@ export function readToolSets(words: string | readonly string[]): {
 /** The sentence that names the words a person or a model can use, for a refusal. */
 export const TOOL_SETS_SENTENCE = `The sets are ${TOOL_SETS.join(', ')}, or ${ALL_TOOL_SETS} for every one.`
 
-/**
- * The sets the folder keeps turned on, which `enable_tools` and `connect` with `sell` add to, so a
- * client that doesn't refresh its list mid-session lists them once it starts again. A file that
- * doesn't read as one keeps none.
- */
-export async function keptToolSets(store: SandboxStore): Promise<ToolSet[]> {
-  const text = await store.read('tool-sets')
+/** The sets a kept file names. A file that doesn't read as one names none. */
+function setsInFile(text: string | null): ToolSet[] {
   if (text === null) return []
   try {
     const json: unknown = JSON.parse(text)
@@ -149,12 +145,28 @@ export async function keptToolSets(store: SandboxStore): Promise<ToolSet[]> {
   }
 }
 
-/** Adds sets to what the folder keeps turned on, and answers with all it keeps. */
+/**
+ * The sets the folder keeps turned on, which `enable_tools` and `connect` with `sell` add to, so a
+ * client that doesn't refresh its list mid-session lists them once it starts again. A file that
+ * can't be read, or doesn't read as one, keeps none, so the server still lists the buying tools.
+ */
+export async function keptToolSets(store: SandboxStore): Promise<ToolSet[]> {
+  try {
+    return setsInFile(await store.read('tool-sets'))
+  } catch {
+    return []
+  }
+}
+
+/**
+ * Adds sets to what the folder keeps turned on, and answers with all it keeps. A file that can't
+ * be read throws here, so a failed read never writes over the sets kept before it.
+ */
 export async function keepToolSets(
   store: SandboxStore,
   sets: readonly ToolSet[],
 ): Promise<ToolSet[]> {
-  const kept = await keptToolSets(store)
+  const kept = setsInFile(await store.read('tool-sets'))
   const next = TOOL_SETS.filter((s) => s !== 'buying' && (kept.includes(s) || sets.includes(s)))
   if (next.length !== kept.length)
     await store.write('tool-sets', `${JSON.stringify({ sets: next })}\n`)
@@ -193,7 +205,8 @@ export async function toolSetsInUse(
       has('job-sales'),
       has('supplier'),
     ),
-    negotiation: has('threads'),
+    // A buyer keeps its thread orders, and a seller that bargains publishes an offer opening terms.
+    negotiation: anyOf(has('threads'), async () => (await publishedOffers(store)).some(opensTerms)),
     workers: async () => (await workerIds()).length > 0,
     auctions: has('auctions'),
   }
@@ -204,6 +217,17 @@ export async function toolSetsInUse(
   }
   return used
 }
+
+/** Whether an offer opens any of its terms to bargaining, which only a service's can. */
+export const opensTerms = (v: OfferVersion): boolean =>
+  !isJobOfferVersion(v) && (v.negotiation?.open.length ?? 0) > 0
+
+/**
+ * What a buying tool adds where it shows an offer that opens terms while the negotiation set is
+ * off, since the offer's own sentences name `negotiate`, which isn't listed yet.
+ */
+export const NEGOTIATE_NEEDS_SET =
+  'negotiate is in the negotiation tool set, so call enable_tools with ["negotiation"] first, and only when your person asks you to bargain.'
 
 /** One sentence per set, naming what it's for. */
 const TOOL_SET_SENTENCES = TOOL_SETS.filter((s) => s !== 'buying')
