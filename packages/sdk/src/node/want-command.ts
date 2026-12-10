@@ -74,13 +74,15 @@ async function setUpForWant(
     ]
   }
   const draft = readWantDraft(args)
+  if ('ask' in draft) return [draft.ask]
   if ('error' in draft) return [draft.error]
   const choice = await proposeForWant(want, draft)
   if (choice.kind !== 'propose') return unproposedLines(choice, want)
-  console.log(`The best fit is this. ${candidateWords(choice.candidate, want.quantity)}`)
+  console.log(`The best fit is this. ${candidateWords(choice.candidate, want)}`)
   await setUpAvow({
     store,
     proposal: choice.proposal,
+    forWant: true,
     signal,
     onEvent: (event) => {
       if (event.type === 'asked') {
@@ -93,7 +95,7 @@ async function setUpForWant(
             '',
             ...relayLines(choice, want, event).map((line) => `  ${line}`),
             '',
-            `${setupLinkWaitsSentence(event.earlierLink, event.expiresAt)} Once it's approved, this books the want with the mandate check run again first.`,
+            `${setupLinkWaitsSentence(event.earlierLink, event.expiresAt, want.offsetMinutes)} Once it's approved, this books the want with the mandate check run again first.`,
           ].join('\n'),
         )
       } else if (event.type === 'executing') {
@@ -131,8 +133,7 @@ export async function wantCommand(args: readonly string[]): Promise<void> {
   const services = await sandboxServices({ store })
   const outcome = await services.want(want, {
     signal: stop.signal,
-    onChoice: (choice) =>
-      console.log(`Booking. ${candidateWords(choice.candidate, want.quantity)}`),
+    onChoice: (choice) => console.log(`Booking. ${candidateWords(choice.candidate, want)}`),
     onStep: (step) => console.log(stepLine(step)),
   })
   const lines = wantOutcomeLines(outcome, want)

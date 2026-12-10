@@ -14,6 +14,7 @@ import {
   setupMoved,
 } from '../sandbox/setup-request.js'
 import { loadAgentItem, type SandboxStore } from '../sandbox/store.js'
+import { momentWords } from '../sandbox/time-words.js'
 import { readTrialProposal } from '../sandbox/trial.js'
 import { CARRY_ON, readWait, WAIT_INPUT, waitFor, waitSentence } from './carry-on.js'
 import { readSetupInput, SETUP_INPUT_SHAPE } from './setup-input.js'
@@ -95,7 +96,7 @@ export type SetupState =
   | { at: 'ended'; requestId: string; reason: string }
   | { at: 'failed'; reason: string }
 
-const when = (seconds: number) => new Date(seconds * 1000).toISOString()
+const when = (seconds: number) => momentWords(BigInt(seconds))
 
 function stateOf(s: SetupStanding): SetupState {
   const r = s.request
@@ -165,7 +166,8 @@ export function setupAnswer(s: SetupState): ToolAnswer {
         `Set up and connected to ${s.businessId} as ${s.agentId}, under a mandate that runs until ${when(s.expiry)} unless the business revokes it first. ${CARRY_ON}`,
       )
     case 'ended':
-      return answer(s.reason, true)
+      // A cancel that worked, a decline or a lapse says where the setup stands, so it's no error.
+      return answer(s.reason)
     case 'failed':
       return answer(`The setup didn't go through. ${s.reason}`, true)
   }
@@ -184,7 +186,7 @@ export function mcpSetup(o: { store: SandboxStore; fetch?: typeof fetch; pollEve
   let latest: SetupState | null = null
   const calls = { store: o.store, ...(o.fetch ? { fetch: o.fetch } : {}) }
 
-  function begin(proposal: SetupProposal | null): Promise<SetupState> {
+  function begin(proposal: SetupProposal | null, forWant = false): Promise<SetupState> {
     return new Promise((resolve, reject) => {
       let answered = false
       const tell = (s: SetupState) => {
@@ -198,6 +200,7 @@ export function mcpSetup(o: { store: SandboxStore; fetch?: typeof fetch; pollEve
       finished = setUpAvow({
         ...calls,
         ...(proposal ? { proposal } : {}),
+        ...(forWant ? { forWant } : {}),
         ...(o.pollEvery ? { pollEvery: o.pollEvery } : {}),
         onEvent: (e) => {
           if (e.type === 'asked') {
@@ -267,8 +270,14 @@ export function mcpSetup(o: { store: SandboxStore; fetch?: typeof fetch; pollEve
   const live = () => running !== null && latest?.at !== 'failed' && latest?.at !== 'ended'
 
   return {
-    /** Starts a setup, resumes the folder's, or answers with the one already running. */
-    async start(proposal: SetupProposal | null): Promise<SetupState> {
+    /**
+     * Starts a setup, resumes the folder's, or answers with the one already running. `forWant`
+     * marks a setup `want` proposed, so a cancel from the terminal says to run want again.
+     */
+    async start(
+      proposal: SetupProposal | null,
+      given: { forWant?: boolean } = {},
+    ): Promise<SetupState> {
       if (running && latest?.at !== 'failed') {
         if (proposal && latest?.at !== 'connected') {
           throw new Error(
@@ -278,7 +287,7 @@ export function mcpSetup(o: { store: SandboxStore; fetch?: typeof fetch; pollEve
         return latest ?? running
       }
       latest = null
-      running = begin(proposal)
+      running = begin(proposal, given.forWant === true)
       return running
     },
     /**

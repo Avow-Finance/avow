@@ -9,7 +9,7 @@ import { generatePrivateKey, privateKeyToAccount } from 'viem/accounts'
 import { describe, expect, it, vi } from 'vitest'
 import { memoryStore } from '../sandbox/store.js'
 import { deployment, LOCK, supplier } from '../test/sandbox-business.js'
-import { readSetUpArgs } from './set-up.js'
+import { cancelledLine, readSetUpArgs } from './set-up.js'
 import { readSetupInput } from './setup-input.js'
 
 vi.mock('../moderato.js', async (original) => ({
@@ -244,6 +244,8 @@ describe('the setup tools', () => {
     expect(read.structured).toMatchObject({ at: 'waiting' })
     const cancelled = await tools.call('cancel_setup', {})
     expect(cancelled.structured).toMatchObject({ at: 'ended' })
+    // A cancel that worked is where the setup stands, so it isn't an error.
+    expect(cancelled.isError).toBe(false)
     expect(cancelled.text).toContain('cancelled')
   })
 
@@ -358,5 +360,12 @@ describe('the set-up command', () => {
     expect(readSetUpArgs(['--proposal'])).toHaveProperty('error')
     expect(readSetUpArgs(['--proposal', 'p.json'], () => '[1]')).toHaveProperty('error')
     expect(readSetUpArgs(['--proposal', 'p.json'], () => '{}')).toHaveProperty('error')
+  })
+
+  it('says to run want again after cancelling a setup that want started', () => {
+    expect(cancelledLine(true)).toBe(
+      'Cancelled the setup, so its link approves nothing. Run want again to ask afresh.',
+    )
+    expect(cancelledLine(false)).toMatch(/Run set-up --proposal again to ask afresh\.$/)
   })
 })

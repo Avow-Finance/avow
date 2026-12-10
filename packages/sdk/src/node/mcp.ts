@@ -2399,7 +2399,7 @@ export function mcpAgent(
     const open = now.status === 'requested' || now.status === 'quoted'
     return {
       text: (wantReceipt(now)
-        ? bookedLines(choice, now)
+        ? bookedLines(choice, now, read.offsetMinutes)
         : [
             `Ordered ${read.quantity === 1 ? '1 unit' : `${read.quantity} units`} of ${quotedText(offer.item.name)} from ${sellerWords(choice.candidate)}.`,
             orderSentence(now),
@@ -2910,9 +2910,26 @@ export function mcpAgent(
 
 type Message = { jsonrpc?: string; id?: string | number | null; method?: string; params?: unknown }
 
-/** Serves MCP over stdio, a JSON-RPC message per line, for the agent in `dir`. */
-export function serve(dir: string, io = { input: process.stdin, output: process.stdout }): void {
+/** Where `serve` reads and writes, and how it leaves once its input closes. */
+export interface ServeIo {
+  input: NodeJS.ReadableStream
+  output: NodeJS.WritableStream
+  /** Called once input has closed and every call in flight has answered, `process.exit(0)` by default. */
+  exit?: () => void
+}
+
+/**
+ * Serves MCP over stdio, a JSON-RPC message per line, for the agent in `dir`. When the client
+ * closes its input, the server lets every call in flight finish, so nothing it writes to `.avow`
+ * is cut short, then exits, even while a setup or a request waits in the background. What `.avow`
+ * holds stays as it is, so the next server picks the wait up again.
+ */
+export function serve(
+  dir: string,
+  io: ServeIo = { input: process.stdin, output: process.stdout },
+): void {
   const agent = mcpAgent(dir)
+  const inFlight = new Set<Promise<void>>()
   agent
     .startWorkers()
     .catch((error: unknown) =>
@@ -2923,7 +2940,19 @@ export function serve(dir: string, io = { input: process.stdin, output: process.
   const write = (message: object) =>
     io.output.write(`${JSON.stringify({ jsonrpc: '2.0', ...message })}\n`)
   const lines = createInterface({ input: io.input })
-  lines.on('line', async (line) => {
+  lines.on('close', () => {
+    void Promise.allSettled([...inFlight]).then(() => (io.exit ?? (() => process.exit(0)))())
+  })
+  lines.on('line', (line) => {
+    const handled = handle(line).catch((error: unknown) => {
+      process.stderr.write(
+        `A message went unanswered: ${error instanceof Error ? error.message : String(error)}\n`,
+      )
+    })
+    inFlight.add(handled)
+    void handled.then(() => inFlight.delete(handled))
+  })
+  async function handle(line: string): Promise<void> {
     if (line.trim() === '') return
     let message: Message
     try {
@@ -3008,7 +3037,7 @@ export function serve(dir: string, io = { input: process.stdin, output: process.
       default:
         write({ id, error: { code: -32601, message: `Method not found: ${method}` } })
     }
-  })
+  }
 }
 
 /**

@@ -57,6 +57,8 @@ const want: Want = {
   quantity: 192,
   deliverBy: NOW + 2n * DAY,
   maxTotal: dollars(400),
+  // "By Friday" in Japan, so the reasons say times in Japan's offset.
+  offsetMinutes: 540,
 }
 
 const TESTNET: SetupCeilings = {
@@ -129,15 +131,15 @@ describe('a want with no business', () => {
     expect(reasons).toEqual({
       buyer: {
         suppliers:
-          'Tinderbrook Compute (test business) sells the best fit for this want, 192 units for $384',
+          'Tinderbrook Compute (test business) sells the best fit for this want, 192 H100 hours for $384',
         categories:
           'The booking is an order of a service, so the mandate commits to services alone',
         capPerCommitment:
-          'Booking 192 units from Tinderbrook Compute (test business) reserves $192, rounded up to $200',
+          'Booking 192 H100 hours from Tinderbrook Compute (test business) reserves $192, rounded up to $200',
         capOpenReserves:
           'This one booking is all the mandate holds at once, its $192 reserve, rounded up to $200',
         expiry:
-          'Delivery is due by 2027-01-17 and the reserve comes back a day after, so the mandate ends on 2027-01-18',
+          'Needed by Sun 17 Jan, 5:00 pm (UTC+9). Delivered 1 hour after booking, reserve back a day later, so the mandate runs until Tue 19 Jan, 8:59 am (UTC+9)',
       },
       seller: null,
     })
@@ -238,6 +240,26 @@ describe('a want with no business', () => {
     expect(dear).toEqual({ kind: 'no_fit', testSellers: true })
   })
 
+  it("says the person's quantity in their words only when the item's name ends with them", async () => {
+    const { wantQuantityWords, wantSetupReasons } = await import('./want-setup.js')
+    expect(wantQuantityWords(want, 'Test H100 hour')).toBe('192 H100 hours')
+    expect(wantQuantityWords({ ...want, quantity: 1 }, 'Test H100 hour')).toBe('1 H100 hour')
+    // 192 units of an H100 hour are hours, so a want for "H100" can't be said as 192 H100s.
+    const bare = { ...want, what: 'H100' }
+    expect(wantQuantityWords(bare, 'Test H100 hour')).toBeNull()
+    expect(wantQuantityWords({ ...want, what: 'GPU hours' }, 'Test GPU hours')).toBeNull()
+    expect(wantQuantityWords({ ...want, what: 'H100 "hour' }, 'Test H100 "hour')).toBeNull()
+    const choice = await chooseForSetup(
+      deps([tinderbrook([h100(TINDERBROOK, 2)])], NO_SETUP_CEILINGS),
+      bare,
+      draft,
+    )
+    if (choice.kind !== 'propose') throw new Error('expected a proposal')
+    const reasons = wantSetupReasons(bare, choice.candidate, choice.proposal.buyer)
+    expect(reasons.suppliers).toMatch(/192 units for \$384$/)
+    expect(reasons.capPerCommitment).toMatch(/^Booking 192 units from /)
+  })
+
   it("names another seller by its business ID, since its words aren't the SDK's", async () => {
     const choice = await chooseForSetup(
       deps([tinderbrook([h100(TINDERBROOK, 2)])], NO_SETUP_CEILINGS),
@@ -249,7 +271,7 @@ describe('a want with no business', () => {
     const { wantSetupReasons } = await import('./want-setup.js')
     const reasons = wantSetupReasons(want, named, choice.proposal.buyer)
     expect(reasons.suppliers).toBe(
-      `business ${TINDERBROOK} sells the best fit for this want, 192 units for $384`,
+      `business ${TINDERBROOK} sells the best fit for this want, 192 H100 hours for $384`,
     )
     expect(JSON.stringify(reasons)).not.toContain('Test H100 hour')
   })

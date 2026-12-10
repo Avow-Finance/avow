@@ -39,6 +39,7 @@ import {
 import { loadSandboxDeployment } from './deployment.js'
 import { SANDBOX_SCREEN_URL } from './session.js'
 import { type AgentItem, loadAgentItem, readJson, type SandboxStore, write } from './store.js'
+import { momentWords } from './time-words.js'
 
 /**
  * Setting a business up from the agent's side. The agent makes its own key, drafts the business,
@@ -89,10 +90,13 @@ export interface SetupProposal {
  */
 export type EarlierLink = 'none' | 'unchanged' | 'replaced'
 
-const isoTime = (seconds: bigint) => new Date(Number(seconds) * 1000).toISOString()
-
 /** When a setup's link stops waiting, told against the link its person was given before. */
-export function setupLinkWaitsSentence(earlier: EarlierLink, expiresAt: bigint): string {
+export function setupLinkWaitsSentence(
+  earlier: EarlierLink,
+  expiresAt: bigint,
+  offsetMinutes?: number,
+): string {
+  const isoTime = (seconds: bigint) => momentWords(seconds, offsetMinutes)
   switch (earlier) {
     case 'replaced':
       return `This setup's earlier link no longer works. Use this one, which waits until ${isoTime(expiresAt)}.`
@@ -139,6 +143,11 @@ export interface SetUpOptions {
   pollEvery?: number
   /** Stops waiting. The setup stays with Avow until it lapses, and calling again resumes it. */
   signal?: AbortSignal
+  /**
+   * True when `want` proposed the setup for a want, which the folder keeps so a cancel can say to
+   * run want again. A resume keeps what the folder held.
+   */
+  forWant?: boolean
 }
 
 /** The folder's setup: its keys, kept before anything is sent, and the request once Avow holds it. */
@@ -147,6 +156,8 @@ interface SetupItem {
   signingKey?: Hex
   requestId: string | null
   label: string
+  /** Present when `want` proposed the setup. */
+  forWant?: true
 }
 
 const KEY = /^0x[0-9a-fA-F]{64}$/
@@ -168,19 +179,25 @@ async function loadSetupItem(store: SandboxStore): Promise<SetupItem | null> {
       : {}),
     requestId,
     label: json.label,
+    ...(json.forWant === true ? { forWant: true as const } : {}),
   }
 }
 
 /**
  * The setup this folder started, as much as can be said without its keys: the request id, the name
- * it asked under and whether it sells. Null when it started none.
+ * it asked under, whether it sells and whether `want` proposed it. Null when it started none.
  */
 export async function savedSetup(
   store: SandboxStore,
-): Promise<{ requestId: string | null; label: string; sell: boolean } | null> {
+): Promise<{ requestId: string | null; label: string; sell: boolean; forWant: boolean } | null> {
   const item = await loadSetupItem(store)
   return item
-    ? { requestId: item.requestId, label: item.label, sell: item.signingKey !== undefined }
+    ? {
+        requestId: item.requestId,
+        label: item.label,
+        sell: item.signingKey !== undefined,
+        forWant: item.forWant === true,
+      }
     : null
 }
 
@@ -383,6 +400,7 @@ export async function setUpAvow(o: SetUpOptions): Promise<AgentItem> {
     ...(sells ? { signingKey: kept?.signingKey ?? generatePrivateKey() } : {}),
     requestId: kept?.requestId ?? null,
     label: o.proposal?.label ?? held?.label ?? '',
+    ...((o.proposal ? o.forWant : held?.forWant) ? { forWant: true as const } : {}),
   }
   // The keys are kept before anything is sent, so a crash after Avow holds the request loses none.
   await write(store, 'setup', item satisfies SetupItem)

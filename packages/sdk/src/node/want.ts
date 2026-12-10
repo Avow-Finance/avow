@@ -1,12 +1,15 @@
 import {
   describeReason,
   formatUsd,
+  lengthOf,
+  offerDeliveryAfter,
   quotedText,
   refusalSentence,
   type ServiceOrder,
 } from '@avow-finance/spec'
 import type { ServiceBuyOutcome, WantOutcome } from '../sandbox/services.js'
 import { fromDollars } from '../sandbox/terms.js'
+import { momentWords, utcOffsetOf } from '../sandbox/time-words.js'
 import {
   type PassedOver,
   type Want,
@@ -17,7 +20,7 @@ import {
   type WantRefusal,
   wantReceipt,
 } from '../sandbox/want.js'
-import { iso, readSearchInput, STRANGERS_WORDS } from './offer-search.js'
+import { readSearchInput, STRANGERS_WORDS } from './offer-search.js'
 import { orderLink, orderSentence, outcomeSentence, span } from './services.js'
 import { changeSaid } from './try-ask.js'
 
@@ -83,11 +86,13 @@ export function readWantInput(input: WantInput, now: bigint): Want | { error: st
   if (read.deliverBy === null || read.deliverBy === undefined || read.deliverBy <= now) {
     return { error: 'deliver_by has to be later than now.' }
   }
+  const offset = utcOffsetOf(deliverBy)
   return {
     what: what.trim(),
     quantity: read.quantity ?? 1,
     deliverBy: read.deliverBy,
     maxTotal: read.budget,
+    ...(offset === null ? {} : { offsetMinutes: offset }),
   }
 }
 
@@ -132,9 +137,13 @@ export function sellerWords(c: WantCandidate): string {
     : `sandbox business ${quotedText(c.supplier.name)} (${c.version.supplier}), which no check has verified`
 }
 
-/** One fitting offer as a sentence, with its price, its reserve and when it delivers. */
-export function candidateWords(c: WantCandidate, quantity: number): string {
-  return `${units(quantity)} of ${quotedText(c.version.item.name)} from ${sellerWords(c)} costs ${formatUsd(c.quote.total)} and reserves ${formatUsd(c.quote.reserve)}, with delivery due by ${iso(c.deliverBy)} if booked when it was found.`
+/**
+ * One fitting offer as two sentences: its price and reserve, then how long after booking it
+ * delivers beside when the person needs it, so the two times can't read as disagreeing.
+ */
+export function candidateWords(c: WantCandidate, want: Want): string {
+  const after = lengthOf(offerDeliveryAfter(c.version))
+  return `${units(want.quantity)} of ${quotedText(c.version.item.name)} from ${sellerWords(c)} costs ${formatUsd(c.quote.total)} and reserves ${formatUsd(c.quote.reserve)}. It delivers ${after ? `${after} after it's booked` : "as soon as it's booked"}, and your person needs it by ${momentWords(want.deliverBy, want.offsetMinutes)}.`
 }
 
 /** A refusal in plain words, with its amounts when the check had them. */
@@ -145,7 +154,7 @@ function refusalWords(r: WantRefusal): string {
 }
 
 /** What the administrator would do to let a refused offer through, in a few words. */
-export function wantChangeSaid(c: WantChange): string {
+export function wantChangeSaid(c: WantChange, offsetMinutes?: number): string {
   switch (c.kind) {
     case 'name_supplier':
     case 'raise_limit':
@@ -159,7 +168,7 @@ export function wantChangeSaid(c: WantChange): string {
     case 'raise_payment_limit':
       return `raise the mandate's payment limit to ${formatUsd(fromDollars(c.to))}`
     case 'extend_mandate':
-      return `sign a mandate that lasts until at least ${iso(c.until)}`
+      return `sign a mandate that lasts until at least ${momentWords(c.until, offsetMinutes)}`
   }
 }
 
@@ -176,7 +185,8 @@ function passedOverWords(passed: readonly PassedOver[]): string[] {
  * business does, and a charge the business disputes is contested on its own lock, which pauses the
  * charge for a ruling.
  */
-export function cancelAndDisputeWords(r: WantReceipt): string[] {
+export function cancelAndDisputeWords(r: WantReceipt, offsetMinutes?: number): string[] {
+  const at = (unix: bigint) => momentWords(unix, offsetMinutes)
   const charges = [
     r.lateCancellation > 0n
       ? `a late cancellation can be charged up to ${formatUsd(r.lateCancellation)} of the reserve`
@@ -184,27 +194,32 @@ export function cancelAndDisputeWords(r: WantReceipt): string[] {
     r.noShow > 0n ? `a no-show up to ${formatUsd(r.noShow)}` : null,
   ].filter((c): c is string => c !== null)
   return [
-    `To cancel, your person cancels from your business before ${iso(r.freeCancelBy)} and the whole reserve comes back. Your agent's key can't cancel on the lock.${charges.length ? ` After that, ${charges.join(', and ')}.` : ''}`,
-    `If the seller reports a charge your business disputes, the business contests it on its own lock within ${span(r.contestWindow)} of Avow confirming it, which pauses the charge for a ruling. With nothing charged, the reserve comes back at ${iso(r.releaseDate)}.`,
+    `To cancel, your person cancels from your business before ${at(r.freeCancelBy)} and the whole reserve comes back. Your agent's key can't cancel on the lock.${charges.length ? ` After that, ${charges.join(', and ')}.` : ''}`,
+    `If the seller reports a charge your business disputes, the business contests it on its own lock within ${span(r.contestWindow)} of Avow confirming it, which pauses the charge for a ruling. With nothing charged, the reserve comes back at ${at(r.releaseDate)}.`,
   ]
 }
 
-/** What a want booked, with the reserve first, then what, from whom, the proof and the way out. */
+/**
+ * What a want booked, with the reserve first, then what, from whom, the proof and the way out, its
+ * times in the person's own time when `offsetMinutes` is known.
+ */
 export function bookedLines(
   choice: Extract<WantChoice, { kind: 'book' }>,
   order: ServiceOrder,
+  offsetMinutes?: number,
 ): string[] {
+  const at = (unix: bigint) => momentWords(unix, offsetMinutes)
   const r = wantReceipt(order)
   if (!r) return [orderSentence(order)]
   const link = orderLink(order)
   return [
     `Reserved ${formatUsd(r.reserve)} in your business's lock for ${sellerWords(choice.candidate)}.`,
-    `Bought ${units(r.quantity)} of ${quotedText(r.item)} for ${formatUsd(r.price)}, ${formatUsd(r.unitPrice)} a unit, with delivery due by ${iso(r.deliverBy)}. The price is paid outside the lock, by the route the offer names, and the reserve backs only the charges below.`,
+    `Bought ${units(r.quantity)} of ${quotedText(r.item)} for ${formatUsd(r.price)}, ${formatUsd(r.unitPrice)} a unit, with delivery due by ${at(r.deliverBy)}. The price is paid outside the lock, by the route the offer names, and the reserve backs only the charges below.`,
     order.status === 'accepted'
       ? 'The seller accepted on the lock, so the commitment stands.'
-      : `The seller has until ${iso(r.acceptBy)} to accept on the lock, and the reserve comes back if it doesn't.`,
+      : `The seller has until ${at(r.acceptBy)} to accept on the lock, and the reserve comes back if it doesn't.`,
     ...(link ? [`Anyone can check the commitment at ${link}`] : []),
-    ...cancelAndDisputeWords(r),
+    ...cancelAndDisputeWords(r, offsetMinutes),
     ...passedOverWords(choice.passedOver),
     STRANGERS_WORDS,
   ]
@@ -216,16 +231,16 @@ export function unsentLines(choice: Exclude<WantChoice, { kind: 'book' }>, want:
     case 'needs_approval': {
       const { best } = choice
       return [
-        `Needs approval. The best fit is this. ${candidateWords(best.candidate, want.quantity)}`,
+        `Needs approval. The best fit is this. ${candidateWords(best.candidate, want)}`,
         `Your agent's check refuses it with ${best.refusal.code}. ${refusalWords(best.refusal)}`,
-        `To book it, your business's administrator would have to ${wantChangeSaid(best.change)}. Nothing was booked and nothing was asked, so tell your person.`,
+        `To book it, your business's administrator would have to ${wantChangeSaid(best.change, want.offsetMinutes)}. Nothing was booked and nothing was asked, so tell your person.`,
         STRANGERS_WORDS,
       ]
     }
     case 'refused': {
       const { best } = choice
       return [
-        `${candidateWords(best.candidate, want.quantity)}`,
+        candidateWords(best.candidate, want),
         `Your agent's check refuses it with ${best.refusal.code}. ${refusalWords(best.refusal)}`,
         `No change your business's administrator approves lifts that${choice.passedOver.length > 1 ? `, for this or the ${choice.passedOver.length - 1} other fit${choice.passedOver.length === 2 ? '' : 's'} checked` : ''}. Nothing was booked.`,
         STRANGERS_WORDS,
@@ -233,7 +248,7 @@ export function unsentLines(choice: Exclude<WantChoice, { kind: 'book' }>, want:
     }
     case 'no_fit':
       return [
-        `No standing offer fits ${units(want.quantity)} of ${quotedText(want.what)} delivered by ${iso(want.deliverBy)} for at most ${formatUsd(want.maxTotal)} in total. Nothing was booked.`,
+        `No standing offer fits ${units(want.quantity)} of ${quotedText(want.what)} delivered by ${momentWords(want.deliverBy, want.offsetMinutes)} for at most ${formatUsd(want.maxTotal)} in total. Nothing was booked.`,
         ...(choice.listed
           ? []
           : ["This sandbox's directory listed nothing, so only test sellers were read."]),
@@ -301,6 +316,6 @@ export function wantOutcomeLines(outcome: WantOutcome, want: Want): string[] {
   if (outcome.kind !== 'booked') return unsentLines(outcome, want)
   const { choice } = outcome
   return outcome.outcome.ok || wantReceipt(outcome.outcome.order)
-    ? bookedLines(choice, outcome.outcome.order)
+    ? bookedLines(choice, outcome.outcome.order, want.offsetMinutes)
     : unfundedLines(choice, outcome.outcome)
 }
