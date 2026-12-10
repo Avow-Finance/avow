@@ -14,8 +14,9 @@ import { type Parsed, parseSectionDisclosure, toWire } from './wire.js'
  * reader checks it against the terms hash. The funding transaction lets a reader link to it once
  * the lock's own log shows it there. Where the terms were bargained, the thread carries every
  * signed offer and counter-offer, which a reader replays and holds to the same terms hash. Nothing
- * in it names a mandate's limits or a seller's lowest price, and the commitment's own salt never
- * leaves the parties.
+ * in it names a mandate's limits or a seller's lowest price. Without a thread the commitment's own
+ * salt never leaves the parties. A thread carries the seller's quotes, each with the terms' salt
+ * and the seller's signed agreement, so a bargained receipt opens every section of the terms.
  */
 export interface ReceiptLink {
   reference: CommitmentReference

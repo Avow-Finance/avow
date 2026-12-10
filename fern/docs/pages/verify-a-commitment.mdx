@@ -22,7 +22,7 @@ Nothing restricts who opens a receipt link. Whoever has it sees the same page, s
 
 | Viewer | Where | What they see |
 | --- | --- | --- |
-| Anyone with the receipt link | The receipt page | What the link carries and what the chain shows, listed below. Never a mandate's limits or a seller's lowest price |
+| Anyone with the receipt link | The receipt page | What the link carries and what the chain shows, listed below. Never a mandate's limits. A bargained receipt can let a reader work out the seller's lowest price, as below |
 | The business that bought | Its agent's report, and its console behind the business's passkey | The receipt, plus the limits of its agent's mandate, which no receipt shows |
 | The seller | Its own agent and its console behind its own passkey | The receipt when the buyer sends it, plus its own seller's mandate. Never the buyer's limits |
 
@@ -33,7 +33,7 @@ Nothing restricts who opens a receipt link. Whoever has it sees the same page, s
 - **The commitment's reference.** The chain, the business's lock, the commitment id, the side and the terms hash, as a `#verify=` link carries them.
 - **The terms' subject section, with its own salt.** What was bought and when: a service's offer id, item name and summary, units, delivery time and evidence, and payment route and due date, a GPU booking's resource and window, or a job's work, compute and times. The section's salt opens that section alone.
 - **The funding transaction.** The hash of the transaction that put the reserve on the lock, when the agent saw it land.
-- **The negotiation thread, where the terms were bargained.** The offer as listed and every signed proposal, counter-offer and acceptance, with each one's units, unit price and lead time, the buyer's business id and its mandate's hash. No move names a mandate's limit or the seller's lowest price, though a counter-offer the seller's agent made can sit at its lowest price, so a seller that wants its floor kept to itself asks the buyer not to share a bargained receipt.
+- **The negotiation thread, where the terms were bargained.** The offer as listed and every signed proposal, counter-offer and acceptance, with each one's units, unit price, lead time and signature, the buyer's business id and its mandate's hash. Each of the seller's proposals and acceptances carries the seller's signed agreement, which names its seller's mandate by hash when it has one, and the terms' salt, so a bargained receipt opens every section of the terms. No move names a mandate's limit or the seller's lowest price. The SDK's selling agent counters no lower than the price it accepts at, which by default sits halfway between its lowest price and the listed one, so a counter-offer that stops at that price lets a reader work out the lowest price. A seller that wants its floor kept to itself asks the buyer not to share a bargained receipt.
 
 ### What the page shows
 
@@ -41,7 +41,7 @@ The page asks Avow nothing. It reads the lock on Tempo, so whoever opens the lin
 
 - **What was bought and when.** The subject, checked against the terms hash the lock holds, so a link can't show terms the commitment doesn't have.
 - **The seller.** Named as a test business when it's one of Avow's test sellers or the demo GPU supplier. Any other seller is a sandbox business no check has verified.
-- **Where it stands.** Reserved and awaiting the seller's acceptance, or booked once the acceptance is on the lock.
+- **Where it stands.** Reserved and awaiting the seller's acceptance, booked once the acceptance is on the lock, or, once the seller's deadline has passed with no acceptance, that the reserve goes back to the business.
 - **The money.** What the lock holds for the seller now.
 - **Activity.** An expandable history: each offer and counter-offer when the link carries a thread that replays with `threadProblem` and agrees on the lock's terms hash, then the reserve, the acceptance and any charge or release the lock logged, each with its transaction on Tempo's explorer.
 - **Release.** When the reserve comes back, the free cancellation, the late-cancellation and no-show charges and the contest window, all as the lock holds them.

@@ -1,6 +1,7 @@
 import { readFileSync, writeFileSync } from 'node:fs'
 import { resolve } from 'node:path'
 import {
+  type CommitmentReference,
   DECLINE_RETRY_MAX,
   DECLINE_RULES,
   type DeclineNext,
@@ -306,14 +307,7 @@ export function bookingSentence(v: ServiceOfferVersion, quantity: number): strin
 export const orderReceipt = (order: ServiceOrder): string | null =>
   order.status === 'reserved' || order.status === 'accepted'
     ? receiptUrl({
-        reference: {
-          kind: 'commitment',
-          chainId: order.buyer.chainId,
-          lock: order.buyer.lock,
-          commitmentId: order.commitmentId,
-          side: 'buyer',
-          termsHash: order.quote.agreement.termsHash,
-        },
+        reference: orderReference(order),
         subject: discloseSection(order.quote.terms, order.quote.salt, 'subject'),
         fundedIn: order.reserve.fundedIn,
         thread: null,
@@ -325,7 +319,8 @@ export const orderReceipt = (order: ServiceOrder): string | null =>
  * thread whole, so the page lists every offer and counter-offer and holds the agreed terms to the
  * terms hash on the lock. The terms' subject opens with the salt of the supplier's quote the agreed
  * terms hash under. The thread names the buyer's mandate by its hash alone, and no move carries a
- * mandate's limit or the seller's lowest price.
+ * mandate's limit or the seller's lowest price. Each supplier's quote in it carries the terms' salt,
+ * so whoever holds the receipt can open every section of the agreed terms.
  */
 export function threadReceipt(order: ThreadOrder): string | null {
   if (order.status !== 'reserved' && order.status !== 'accepted') return null
@@ -357,15 +352,20 @@ export function threadReceipt(order: ThreadOrder): string | null {
 /** The link anyone can open to check a funded order's commitment, or null before it's funded. */
 export const orderLink = (order: ServiceOrder): string | null =>
   order.status === 'reserved' || order.status === 'accepted'
-    ? verifyUrl({
-        kind: 'commitment',
-        chainId: order.buyer.chainId,
-        lock: order.buyer.lock,
-        commitmentId: order.commitmentId,
-        side: 'buyer',
-        termsHash: order.quote.agreement.termsHash,
-      })
+    ? verifyUrl(orderReference(order))
     : null
+
+/** Where a funded order's commitment sits on the buyer's lock, as a link names it. */
+const orderReference = (
+  order: Extract<ServiceOrder, { status: 'reserved' | 'accepted' }>,
+): CommitmentReference => ({
+  kind: 'commitment',
+  chainId: order.buyer.chainId,
+  lock: order.buyer.lock,
+  commitmentId: order.commitmentId,
+  side: 'buyer',
+  termsHash: order.quote.agreement.termsHash,
+})
 
 /** Where an order stands, in a sentence a person or a model can act on. */
 export function orderSentence(order: ServiceOrder): string {

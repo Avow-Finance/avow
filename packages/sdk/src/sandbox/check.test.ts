@@ -296,6 +296,13 @@ describe("checking a service order before it's sent", () => {
         dailyLimit: dollars(1000),
         dailyLeft: dollars(1000),
       },
+      // The limits of the mandate it checked under, as the mandate states them.
+      authorized: {
+        perCommitment: dollars(500),
+        atOnce: dollars(1000),
+        suppliers: [SELLER, STRANGER, 'sandbox-business'],
+        until: expect.any(BigInt),
+      },
     })
     // It asked Avow whether it knows the seller, and nothing else left the machine.
     expect(chain.toSeller).toBe(1)
