@@ -2,8 +2,10 @@ import {
   type AvowDomain,
   type CommitmentReference,
   encodeCommitmentReference,
+  encodeReceiptToken,
   isSessionId,
   parseSessionEventAnswer,
+  type ReceiptLink,
   type RequestKey,
   SANDBOX_PATHS,
   type SessionEvent,
@@ -33,6 +35,16 @@ export function verifyUrl(
   screenUrl: string = SANDBOX_SCREEN_URL,
 ): string {
   return `${screenOrigin(screenUrl)}/#verify=${encodeCommitmentReference(reference)}`
+}
+
+/**
+ * The link anyone can open to read a commitment as a receipt: the terms' subject checked against
+ * the terms hash, what the lock holds, the funding transaction and when the reserve comes back,
+ * all read from the chain. Its fragment carries the link as `encodeReceiptToken` writes it, and
+ * never reaches a server. It shows nothing of the mandate the commitment was made under.
+ */
+export function receiptUrl(link: ReceiptLink, screenUrl: string = SANDBOX_SCREEN_URL): string {
+  return `${screenOrigin(screenUrl)}/#receipt=${encodeReceiptToken(link)}`
 }
 
 export interface SessionRelayConfig extends Omit<AvowRequestConfig, 'key'> {

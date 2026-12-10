@@ -67,6 +67,10 @@ const funded = {
   amount: 160,
   left: 840,
   link: 'https://sandbox.avow.finance/#verify=test',
+  receipt: 'https://sandbox.avow.finance/#receipt=test',
+  authorized: { perCommitment: 200, atOnce: 1_000 },
+  seller: "Avow's demo GPU supplier (test business)",
+  stop: 'https://testnet.avow.finance/#agent-0x00000000000000000000000000000000000a6e47',
   reference: { kind: 'commitment' },
   verify: async () => [{ name: 'reserve', passed: true }],
 }
@@ -251,6 +255,21 @@ describe('a booking made from what a person typed', () => {
       const card = (await agent.call('book', asked)).structured as Card
       const done = await agent.call('confirm_booking', { pending: card.pending, choice: 2 })
       expect(done.structured).toMatchObject({ status: 'committed', choice: 2, offer: 'h100-firm' })
+      // One line says what was reserved and with whom, then the receipt and the way to stop, and
+      // what the person authorized reads apart from what the agent reserved.
+      expect(done.text).toMatch(
+        /^Your agent reserved \$160 with Avow's demo GPU supplier \(test business\)\. Your private receipt: \S+#receipt=test /,
+      )
+      expect(done.text).toContain(`Stop new commitments: ${funded.stop} Your person opens it`)
+      expect(done.text).toContain(
+        "You authorized up to $1,000 in total across your agent's open commitments, and at most $200 for any one. Your agent reserved $160 for this seller.",
+      )
+      expect(done.structured).toMatchObject({
+        reserved: 160,
+        receipt: funded.receipt,
+        stop: funded.stop,
+        authorized: funded.authorized,
+      })
       expect(booked).toHaveLength(1)
       // The terms booked are the firm offer's, for the count asked, with the request beside them.
       const listing = demoComputeOffers({

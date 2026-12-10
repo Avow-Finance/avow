@@ -100,12 +100,20 @@ From the best fit down, at most ten of them, the agent runs the mandate check `c
 
 ## What it reports
 
-The report leads with the reserve, since that's the money the business has committed.
+The report opens once the reserve has landed on the lock, with the three things a person acts on, from the next release.
 
-1. The amount reserved in the business's lock for the seller, named as a test business when it is one, or as a sandbox business no check has verified.
-2. What was bought, the units, the unit price and the price, and when delivery is due. The price is paid outside the lock by the route the offer names.
-3. The link anyone can check the commitment at, against the chain.
-4. How to cancel or dispute. Before free cancellation ends, the person cancels from the business and the whole reserve comes back, since the agent's key can't cancel on the lock. `cancelSandboxCommitment` in the SDK does it with the business's root key. After that the terms say what a late cancellation and a no-show can be charged. If the seller reports a charge the business disputes, the business contests it on its own lock, as [Contesting a charge](/docs/charges-and-disputes/contesting) describes, which pauses the charge for a ruling.
+1. One line with what the agent reserved and with whom, such as "Your agent reserved $192 with Tinderbrook Compute (test business)." A seller that isn't one of Avow's test businesses is named as a sandbox business no check has verified.
+2. The person's private receipt, a `#receipt=` link that [Verify a commitment](/docs/verify-a-commitment#share-a-receipt) describes, with what it shows whoever has it.
+3. Stop new commitments, a link to the agent's page in the console. The person signs in with the business's passkey and revokes the agent there. The agent only offers the link, since no tool an agent can reach revokes anything, and what it already committed stays in force.
+
+Then the rest, in this order.
+
+4. What the administrator authorized, the most across the agent's open commitments and the most for one, on a line of its own beside what was reserved for this seller, so the limit and the money held never read as one number.
+5. What was bought, the units, the unit price and the price, and when delivery is due. The price is paid outside the lock by the route the offer names.
+6. The link anyone can check the commitment at, against the chain.
+7. How to cancel or dispute. Before free cancellation ends, the person cancels from the business and the whole reserve comes back, since the agent's key can't cancel on the lock. `cancelSandboxCommitment` in the SDK does it with the business's root key. After that the terms say what a late cancellation and a no-show can be charged. If the seller reports a charge the business disputes, the business contests it on its own lock, as [Contesting a charge](/docs/charges-and-disputes/contesting) describes, which pauses the charge for a ruling.
+
+The MCP server's `book` and `confirm_booking` open a GPU booking's report with the same three lines. The structured answer carries them as `reserved`, `seller`, `receipt`, `stop` and `authorized`, and `receiptUrl` and `stopLink` in `@avow-finance/sdk` build the two links from code.
 
 When better fits were refused first, the report says so.
 

@@ -1,6 +1,7 @@
 import { createInterface } from 'node:readline/promises'
+import { DEMO_SUPPLIER_NAME } from '@avow-finance/spec'
 import { agentContext, agentRequest, sandboxAgent } from '../sandbox/agent.js'
-import { DEMO_SUPPLIER_NAME, demoSupplierId } from '../sandbox/loop.js'
+import { demoSupplierId } from '../sandbox/loop.js'
 import { sandboxServices } from '../sandbox/services.js'
 import { sandboxTestSellers } from '../sandbox/test-sellers.js'
 import { listenCommand } from './listen.js'

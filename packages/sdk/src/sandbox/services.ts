@@ -1768,6 +1768,7 @@ export async function sandboxServices(o: MailboxOptions = {}): Promise<SandboxSe
         check: checkBuyer,
         mandate: async () => (await buyerAgent()).mandate.message,
         ceilings: () => readSetupCeilings(deployment, context.send),
+        agentKey: async () => (await buyerAgent()).mandate.message.agentKey,
       },
       w,
     )

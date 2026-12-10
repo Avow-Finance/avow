@@ -4,6 +4,8 @@ import {
   AGENT_LABEL_MAX,
   agentLabelOf,
   agentLabelProblem,
+  agentPageHash,
+  agentPageKeyOf,
   approvalHash,
   approvalKeyOf,
   pairingCode,
@@ -215,6 +217,22 @@ describe('the pairing code', () => {
       ),
     )
     expect(codes.size).toBe(200)
+  })
+})
+
+describe("the link to an agent's page", () => {
+  const key = privateKeyToAccount(generatePrivateKey()).address
+
+  it('names the agent by its key, and reads back to the same key in any letter case', () => {
+    expect(agentPageHash(key)).toBe(`#agent-${key.toLowerCase()}`)
+    expect(agentPageKeyOf(agentPageHash(key))).toBe(key.toLowerCase())
+    expect(agentPageKeyOf(`#agent-${key}`)).toBe(key.toLowerCase())
+  })
+
+  it('reads nothing from a hash that names no agent', () => {
+    expect(agentPageKeyOf('#agents')).toBeNull()
+    expect(agentPageKeyOf(approvalHash(key))).toBeNull()
+    expect(agentPageKeyOf(`#agent-${key.toLowerCase()}&revoke=1`)).toBeNull()
   })
 })
 

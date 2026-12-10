@@ -73,7 +73,15 @@ describe.skipIf(!live)('the MCP agent on Moderato', () => {
           reserve: 200,
           accepted: true,
           left: 300,
+          seller: "Avow's demo GPU supplier (test business)",
+          receipt: expect.stringContaining('#receipt='),
+          stop: expect.stringMatching(/^https:\/\/testnet\.avow\.finance\/#agent-0x[0-9a-f]{40}$/),
+          authorized: { atOnce: 500 },
         })
+        // The report opens with the one line, the receipt and the way to stop, once it's on chain.
+        expect(said(first)).toContain(
+          "Your agent reserved $200 with Avow's demo GPU supplier (test business).",
+        )
         const checks = (first.structuredContent as { checks: { passed: boolean }[] }).checks
         expect(checks.every((c) => c.passed)).toBe(true)
         const second = await client.callTool({ name: 'book', arguments: { reserve: 400 } })

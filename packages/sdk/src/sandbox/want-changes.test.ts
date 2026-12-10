@@ -109,6 +109,7 @@ function mandateDeps(o: {
     }),
     mandate: async () => o.mandate,
     ceilings: async () => o.ceilings ?? NO_SETUP_CEILINGS,
+    agentKey: async () => AGENT_KEY,
     check: async ({ offer, quantity, builtAt, assume }): Promise<ServicePreflight> => {
       assumed.push(assume)
       const m = assume ? applyMandateChange(o.mandate, assume) : o.mandate

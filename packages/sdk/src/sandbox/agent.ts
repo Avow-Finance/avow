@@ -19,7 +19,9 @@ import {
   type CommittedInPeriod,
   checkEnvelope,
   checkMandate,
+  DEMO_SUPPLIER_NAME,
   dailyLimitOf,
+  discloseSection,
   GPU_RESERVATION,
   type GpuBookingRequest,
   type GpuReservationTerms,
@@ -77,6 +79,7 @@ import { moderatoClient, moderatoUsdToken } from '../moderato.js'
 import { landedReverted, sendErrorIn, sendSponsored } from '../send.js'
 import { SupplierDeclined } from '../supplier.js'
 import { findGpuQuotes, type GpuQuote, type GpuQuotes } from './booking-quotes.js'
+import { stopLink } from './connect.js'
 import { loadSandboxDeployment, madeOn, trustedFactory } from './deployment.js'
 import type { SandboxClient } from './fees.js'
 import { heldMandates } from './mandates.js'
@@ -98,7 +101,7 @@ import {
   readOwnRequest,
   supplierAsk,
 } from './requests.js'
-import { SANDBOX_SCREEN_URL, sessionRelay, verifyUrl } from './session.js'
+import { receiptUrl, SANDBOX_SCREEN_URL, sessionRelay, verifyUrl } from './session.js'
 import { readSetupCeilings } from './setup-request.js'
 import {
   addCommitment,
@@ -323,10 +326,27 @@ export interface SandboxCommitment {
   readonly reference: CommitmentReference
   /** A link anyone can open to check the commitment, which carries the reference. */
   readonly link: string
+  /**
+   * A link anyone can open to read the commitment as a receipt, which carries the reference, the
+   * terms' subject and the funding transaction, and nothing of the mandate.
+   */
+  readonly receipt: string
+  /**
+   * The console link where the business's administrator revokes the agent with the passkey, which
+   * stops its new commitments. It grants nothing, and the agent only offers it.
+   */
+  readonly stop: string
+  /**
+   * The supplier as a report names it: Avow's demo GPU supplier, labelled a test business, or a
+   * sandbox business no check has verified.
+   */
+  readonly seller: string
   /** The reserve, in dollars. */
   readonly amount: number
   /** The authority the agent has left after this booking, in dollars. */
   readonly left: number
+  /** What the administrator authorized under the mandate the booking ran under, in dollars. */
+  readonly authorized: { perCommitment: number; atOnce: number }
   /** Everything the SDK knows about the commitment, its salt included. Keep the salt private. */
   readonly commitment: Commitment
   /**
@@ -1468,8 +1488,25 @@ function booker(m: {
       return {
         reference,
         link: verifyUrl(reference, m.screenUrl),
+        receipt: receiptUrl(
+          {
+            reference,
+            subject: discloseSection(commitment.terms, commitment.salt, 'subject'),
+            fundedIn: commitment.reservedIn,
+          },
+          m.screenUrl,
+        ),
+        stop: stopLink(m.agentKey.accessKeyAddress),
+        seller:
+          supplier.url === deployment.supplierUrl
+            ? DEMO_SUPPLIER_NAME
+            : `sandbox business ${supplier.id}, which no check has verified`,
         amount: toDollars(reserve),
         left: toDollars(left),
+        authorized: {
+          perCommitment: toDollars(h.mandate.message.capPerCommitment),
+          atOnce: toDollars(capOf(h)),
+        },
         commitment,
         verify: () =>
           verifyCommitment({

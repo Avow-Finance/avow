@@ -5,6 +5,7 @@ import {
   DECLINE_RULES,
   type DeclineNext,
   type DeclineReason,
+  discloseSection,
   formatUsd,
   isJobOfferVersion,
   type JobOfferVersion,
@@ -42,7 +43,7 @@ import {
   type ServiceOfferDraft,
   sandboxServices,
 } from '../sandbox/services.js'
-import { verifyUrl } from '../sandbox/session.js'
+import { receiptUrl, verifyUrl } from '../sandbox/session.js'
 import { HOW_TO_BARGAIN, openTermsSentence, readOpenTerms } from './bargain.js'
 import { bargainWayOut } from './guided-bargain.js'
 import { readSearchArgs, searchSentences } from './offer-search.js'
@@ -294,6 +295,27 @@ export function bookingSentence(v: ServiceOfferVersion, quantity: number): strin
   const quote = serviceOfferQuote(v, quantity)
   return `${count(quantity, 'unit')} of ${v.item.name} from ${v.supplier} costs ${formatUsd(quote.total)} and reserves ${formatUsd(quote.reserve)}.`
 }
+
+/**
+ * The receipt anyone can open for a funded order's commitment, or null before it's funded. It
+ * shows the terms' subject, which says what was bought and by when, and nothing of the price or the
+ * buyer's mandate.
+ */
+export const orderReceipt = (order: ServiceOrder): string | null =>
+  order.status === 'reserved' || order.status === 'accepted'
+    ? receiptUrl({
+        reference: {
+          kind: 'commitment',
+          chainId: order.buyer.chainId,
+          lock: order.buyer.lock,
+          commitmentId: order.commitmentId,
+          side: 'buyer',
+          termsHash: order.quote.agreement.termsHash,
+        },
+        subject: discloseSection(order.quote.terms, order.quote.salt, 'subject'),
+        fundedIn: order.reserve.fundedIn,
+      })
+    : null
 
 /** The link anyone can open to check a funded order's commitment, or null before it's funded. */
 export const orderLink = (order: ServiceOrder): string | null =>

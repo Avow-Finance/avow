@@ -1,4 +1,4 @@
-import { formatUsd } from '@avow-finance/spec'
+import { formatUsd, DEMO_SUPPLIER_NAME as SUPPLIER } from '@avow-finance/spec'
 import { moderatoTransactionUrl } from '../moderato.js'
 import {
   LOOP_RESERVE,
@@ -6,7 +6,6 @@ import {
   type LoopOutcome,
   type LoopStep,
   LoopStopped,
-  DEMO_SUPPLIER_NAME as SUPPLIER,
   sandboxLoop,
 } from '../sandbox/loop.js'
 import { micros } from '../sandbox/terms.js'

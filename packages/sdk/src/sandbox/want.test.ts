@@ -110,6 +110,8 @@ const sellers = (...list: { id: string; name: string; offers: ServiceOfferVersio
  * check answering each offer by its supplier as `refuse` says, passing it when `refuse` gives null
  * or when it checks under a change. `checked` lists the checks under the mandate as it stands.
  */
+const AGENT_KEY = '0x00000000000000000000000000000000000a6e47' as const
+
 function deps(o: {
   listed?: ServiceOfferVersion[] | null
   tested?: SandboxTestSellers
@@ -158,6 +160,7 @@ function deps(o: {
         ...refused,
       } as ServicePreflight
     },
+    agentKey: async () => AGENT_KEY,
   }
   return { deps: d, checked, searched }
 }
@@ -283,6 +286,12 @@ describe('what a want chooses', () => {
     const { deps: d, checked } = deps({ listed: [offer] })
     const choice = await chooseForWant(d, want)
     expect(choice).toMatchObject({ kind: 'book', builtAt: NOW, passedOver: [] })
+    // What the administrator authorized, as the check that passed read the mandate, and the key
+    // the link to stop new commitments names.
+    expect(choice).toMatchObject({
+      authorized: { perCommitment: dollars(5), atOnce: dollars(50) },
+      agentKey: AGENT_KEY,
+    })
     if (choice.kind !== 'book') throw new Error('it books')
     expect(choice.candidate.version).toEqual(offer)
     expect(choice.terms.subject.quantity).toBe(4)

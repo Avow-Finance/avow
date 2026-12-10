@@ -42,7 +42,7 @@ vi.mock('./agent.js', async (original) => ({
   ...(await original<typeof import('./agent.js')>()),
   sandboxAgent: async () => ({
     checkOrder: checks,
-    mandate: { message: mandate },
+    mandate: { message: { ...mandate, agentKey: '0x00000000000000000000000000000000000a6e47' } },
     searchOffers: async () => ({ ok: false, reason: 'offer.listing_unavailable', notice: '' }),
   }),
 }))
@@ -107,7 +107,17 @@ describe('a want from code', () => {
     checks.mockImplementation(async (o) => ({
       passes: true,
       price: dollars(1),
-      amounts: null,
+      amounts: {
+        needed: dollars(1),
+        left: dollars(49),
+        authority: dollars(50),
+        capPerCommitment: dollars(5),
+        price: dollars(1),
+        priceCapPerCommitment: null,
+        pricePeriodLimit: null,
+        dailyLimit: null,
+        dailyLeft: null,
+      },
       terms: serviceOfferTerms(o.offer, o.quantity, o.builtAt, settlement),
     }))
     const { services, sent } = await buyer()
@@ -115,6 +125,10 @@ describe('a want from code', () => {
     const outcome = await services.want(want, {
       pollEvery: 10,
       onChoice: (c) => chosen.push(c.builtAt),
+    })
+    // The choice names the agent's key from its mandate, for the link that stops new commitments.
+    expect(outcome).toMatchObject({
+      choice: { agentKey: '0x00000000000000000000000000000000000a6e47' },
     })
     expect(checks).toHaveBeenCalledTimes(1)
     expect(sent).toHaveLength(1)

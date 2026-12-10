@@ -8,6 +8,7 @@ import {
   refusalSentence,
   type ServiceOrder,
 } from '@avow-finance/spec'
+import { stopLink } from '../sandbox/connect.js'
 import type { ServiceBuyOutcome, WantOutcome } from '../sandbox/services.js'
 import { fromDollars } from '../sandbox/terms.js'
 import { momentWords, utcOffsetOf } from '../sandbox/time-words.js'
@@ -23,9 +24,10 @@ import {
   type WantRefusal,
   wantReceipt,
 } from '../sandbox/want.js'
+import { type BookedHead, bookedHeadFacts, bookedHeadLines } from './booked-report.js'
 import { changeInputArgs } from './change-input.js'
 import { readSearchInput, STRANGERS_WORDS } from './offer-search.js'
-import { orderLink, orderSentence, outcomeSentence, span } from './services.js'
+import { orderLink, orderReceipt, orderSentence, outcomeSentence, span } from './services.js'
 import { changeSaid } from './try-ask.js'
 
 /**
@@ -139,6 +141,34 @@ export function sellerWords(c: WantCandidate): string {
   return c.testBusiness
     ? `${c.supplier.name} (${c.version.supplier})`
     : `sandbox business ${quotedText(c.supplier.name)} (${c.version.supplier}), which no check has verified`
+}
+
+/** The seller by name alone, labelled a test business or as one no check has verified. */
+export function sellerName(c: WantCandidate): string {
+  return c.testBusiness
+    ? c.supplier.name
+    : `sandbox business ${quotedText(c.supplier.name)}, which no check has verified`
+}
+
+/**
+ * The opening of a want's report once its reserve landed, or null before then. The receipt
+ * carries the terms' subject, which says what was bought and by when, and nothing of the price or
+ * the mandate.
+ */
+export function wantBookedHead(
+  choice: Extract<WantChoice, { kind: 'book' }>,
+  order: ServiceOrder,
+): BookedHead | null {
+  const r = wantReceipt(order)
+  const receipt = orderReceipt(order)
+  if (!r || !receipt) return null
+  return {
+    reserved: r.reserve,
+    seller: sellerName(choice.candidate),
+    receipt,
+    stop: stopLink(choice.agentKey),
+    authorized: choice.authorized,
+  }
 }
 
 /**
@@ -294,15 +324,16 @@ export function bookedLines(
 ): string[] {
   const at = (unix: bigint) => momentWords(unix, offsetMinutes)
   const r = wantReceipt(order)
-  if (!r) return [orderSentence(order)]
+  const head = wantBookedHead(choice, order)
+  if (!r || !head) return [orderSentence(order)]
   const link = orderLink(order)
   return [
-    `Reserved ${formatUsd(r.reserve)} in your business's lock for ${sellerWords(choice.candidate)}.`,
-    `Bought ${units(r.quantity)} of ${quotedText(r.item)} for ${formatUsd(r.price)}, ${formatUsd(r.unitPrice)} a unit, with delivery due by ${at(r.deliverBy)}. The price is paid outside the lock, by the route the offer names, and the reserve backs only the charges below.`,
+    ...bookedHeadLines(head),
+    `The seller is ${sellerWords(choice.candidate)}. Bought ${units(r.quantity)} of ${quotedText(r.item)} for ${formatUsd(r.price)}, ${formatUsd(r.unitPrice)} a unit, with delivery due by ${at(r.deliverBy)}. The price is paid outside the lock, by the route the offer names, and the reserve backs only the charges below.`,
     order.status === 'accepted'
       ? 'The seller accepted on the lock, so the commitment stands.'
       : `The seller has until ${at(r.acceptBy)} to accept on the lock, and the reserve comes back if it doesn't.`,
-    ...(link ? [`Anyone can check the commitment at ${link}`] : []),
+    ...(link ? [`Anyone can check the commitment against the chain at ${link}`] : []),
     ...cancelAndDisputeWords(r, offsetMinutes),
     ...passedOverWords(choice.passedOver),
     STRANGERS_WORDS,
@@ -420,8 +451,13 @@ export function wantFacts(choice: WantChoice, order: ServiceOrder | null): Recor
     price: r && Number(r.price) / 1_000_000,
     freeCancelBy: r && Number(r.freeCancelBy),
     link: order ? orderLink(order) : null,
+    ...booked(order && wantBookedHead(choice, order)),
   }
 }
+
+/** A booked head's facts, or each of them null before the reserve landed. */
+const booked = (head: BookedHead | null) =>
+  head ? bookedHeadFacts(head) : { seller: null, receipt: null, stop: null, authorized: null }
 
 /** What a want came to, as `avow-sandbox want` prints it at the end. */
 export function wantOutcomeLines(outcome: WantOutcome, want: Want): string[] {
