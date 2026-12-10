@@ -165,6 +165,7 @@ export function wantBookedHead(
   return {
     reserved: r.reserve,
     seller: sellerName(choice.candidate),
+    acceptance: order.status === 'accepted' ? 'accepted' : 'awaited',
     receipt,
     stop: stopLink(choice.agentKey),
     authorized: choice.authorized,
@@ -457,7 +458,9 @@ export function wantFacts(choice: WantChoice, order: ServiceOrder | null): Recor
 
 /** A booked head's facts, or each of them null before the reserve landed. */
 const booked = (head: BookedHead | null) =>
-  head ? bookedHeadFacts(head) : { seller: null, receipt: null, stop: null, authorized: null }
+  head
+    ? bookedHeadFacts(head)
+    : { seller: null, acceptance: null, receipt: null, stop: null, authorized: null }
 
 /** What a want came to, as `avow-sandbox want` prints it at the end. */
 export function wantOutcomeLines(outcome: WantOutcome, want: Want): string[] {

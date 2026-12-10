@@ -82,7 +82,7 @@ describe('checking a commitment someone shared', () => {
   })
 
   it('reads the reference a receipt link carries, so a receipt checks as a #verify= link does', async () => {
-    const receipt = receiptUrl({ reference, subject: null, fundedIn: null })
+    const receipt = receiptUrl({ reference, subject: null, fundedIn: null, thread: null })
     expect(sharedToken(receipt)).toBe(encodeCommitmentReference(reference))
     const found = await checkShared({ link: receipt }, { chain: chainWith(backing()) })
     expect(found).toMatchObject({ standing: true, reference })

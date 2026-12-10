@@ -20,6 +20,7 @@ import {
   PAYMENT_ROUTES,
   type PaymentRoute,
   parseServiceOfferVersion,
+  proposalTerms,
   SERVICE_QUANTITY_MAX,
   type SellerMandateTerms,
   type ServiceOfferVersion,
@@ -28,6 +29,7 @@ import {
   sellerMandateTermsJson,
   serviceOfferQuote,
   supplierMayDecline,
+  type ThreadOrder,
   toWire,
 } from '@avow-finance/spec'
 import type { Hex } from 'viem'
@@ -314,8 +316,43 @@ export const orderReceipt = (order: ServiceOrder): string | null =>
         },
         subject: discloseSection(order.quote.terms, order.quote.salt, 'subject'),
         fundedIn: order.reserve.fundedIn,
+        thread: null,
       })
     : null
+
+/**
+ * The receipt for a funded thread order's commitment, or null before it's funded. It carries the
+ * thread whole, so the page lists every offer and counter-offer and holds the agreed terms to the
+ * terms hash on the lock. The terms' subject opens with the salt of the supplier's quote the agreed
+ * terms hash under. The thread names the buyer's mandate by its hash alone, and no move carries a
+ * mandate's limit or the seller's lowest price.
+ */
+export function threadReceipt(order: ThreadOrder): string | null {
+  if (order.status !== 'reserved' && order.status !== 'accepted') return null
+  const { thread } = order
+  const accept = thread.moves.findLast((m) => m.move.kind === 'accept')?.move
+  // An acceptance follows the proposal it accepts, so the newest proposal is the agreed one.
+  const proposal = thread.moves.findLast(
+    (m) => m.move.kind === 'propose' || m.move.kind === 'counter',
+  )?.move
+  const quote =
+    accept && thread.moves.find((m) => m.quote?.agreement.termsHash === accept.termsHash)?.quote
+  if (!accept || !proposal || !quote) return null
+  const terms = proposalTerms(thread.base, proposal, thread.settlement)
+  return receiptUrl({
+    reference: {
+      kind: 'commitment',
+      chainId: order.buyer.chainId,
+      lock: order.buyer.lock,
+      commitmentId: accept.commitmentId,
+      side: 'buyer',
+      termsHash: accept.termsHash,
+    },
+    subject: discloseSection(terms, quote.salt, 'subject'),
+    fundedIn: order.reserve.fundedIn,
+    thread,
+  })
+}
 
 /** The link anyone can open to check a funded order's commitment, or null before it's funded. */
 export const orderLink = (order: ServiceOrder): string | null =>

@@ -18,6 +18,8 @@ import {
 } from '../sandbox/thread-buying.js'
 import { type CounterChange, ThreadMoveRefusal } from '../sandbox/thread-moves.js'
 import { ThreadSellRefusal, type ThreadSellStep } from '../sandbox/thread-selling.js'
+import { RECEIPT_SHOWS } from './booked-report.js'
+import { threadReceipt } from './services.js'
 import { threadSellSentence } from './thread-selling-words.js'
 import type { ToolAnswer } from './tool-answer.js'
 
@@ -230,7 +232,8 @@ export function threadOutcomeSentence(
   names: MoveNames = TOOL_MOVES,
 ): string {
   if (outcome.ok) {
-    return `The seller accepted on your lock, so commitment ${outcome.order.thread.moves[0]?.move.commitmentId} exists on the agreed terms.`
+    const receipt = threadReceipt(outcome.order)
+    return `Booked. The seller accepted on your lock, so commitment ${outcome.order.thread.moves[0]?.move.commitmentId} exists on the agreed terms.${receipt ? ` Receipt, with every offer and counter-offer: ${receipt} ${RECEIPT_SHOWS}` : ''}`
   }
   if (outcome.turn === 'buyer') {
     const head = outcome.order.thread.moves.findLast((m) => m.move.kind === 'counter')?.move

@@ -331,7 +331,8 @@ export function bookingTools(deps: {
     const { supplier } = booking
     const checks = await c.verify()
     const passed = checks.filter((k) => k.passed).length
-    const head = commitmentHead(c)
+    // The supplier accepts later, before the window opens, so the report says it's awaited.
+    const head = commitmentHead(c, 'awaited')
     return {
       text: [
         ...bookedHeadLines(head),

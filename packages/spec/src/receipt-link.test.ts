@@ -1,11 +1,31 @@
 import { describe, expect, it } from 'vitest'
-import { testnetDemoTerms } from './demo.js'
+import { dollars } from './demo.js'
+import { gpuReservationTerms } from './gpu-reservation.js'
+import { receiptExample } from './receipt-example.js'
 import { decodeReceiptToken, encodeReceiptToken, type ReceiptLink } from './receipt-link.js'
 import type { CommitmentReference } from './references.js'
 import { checkSectionDisclosure, discloseSection, termsHash } from './terms.js'
 
 const SALT = `0x${'44'.repeat(32)}` as const
-const terms = testnetDemoTerms(1_900_000_000n, '0x00000000000000000000000000000000000a4b17')
+const START = 1_900_000_000n
+const HOUR = 3_600n
+/** The one example: 8 H100s for 24 hours, 192 GPU-hours at $2, so $384, with $192 held. */
+const terms = gpuReservationTerms({
+  resource: { gpu: 'H100', count: 8, region: 'demo', sku: 'demo-h100x8' },
+  currency: 'USD',
+  windowStart: START,
+  windowDuration: 24n * HOUR,
+  pricePerGpuHour: dollars(2),
+  freeCancelBy: START - HOUR,
+  lateCancellation: dollars(96),
+  noShow: dollars(192),
+  gracePeriod: 600n,
+  chargeDeadline: START + 25n * HOUR,
+  contestWindow: 600n,
+  releaseDate: START + 25n * HOUR,
+  arbiter: '0x00000000000000000000000000000000000a4b17',
+  day90SupplierShareBps: 5_000,
+})
 const reference: CommitmentReference = {
   kind: 'commitment',
   chainId: 42431,
@@ -18,6 +38,7 @@ const link: ReceiptLink = {
   reference,
   subject: discloseSection(terms, SALT, 'subject'),
   fundedIn: `0x${'ef'.repeat(32)}`,
+  thread: null,
 }
 
 /**
@@ -25,7 +46,7 @@ const link: ReceiptLink = {
  * shows here first.
  */
 const PINNED =
-  'eyJmdW5kZWRJbiI6IjB4ZWZlZmVmZWZlZmVmZWZlZmVmZWZlZmVmZWZlZmVmZWZlZmVmZWZlZmVmZWZlZmVmZWZlZmVmZWZlZmVmZWZlZiIsInJlZmVyZW5jZSI6eyJjaGFpbklkIjo0MjQzMSwiY29tbWl0bWVudElkIjoiMHhhYmFiYWJhYmFiYWJhYmFiYWJhYmFiYWJhYmFiYWJhYmFiYWJhYmFiYWJhYmFiYWJhYmFiYWJhYmFiYWJhYmFiIiwia2luZCI6ImNvbW1pdG1lbnQiLCJsb2NrIjoiMHgwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAxMGM0Iiwic2lkZSI6ImJ1eWVyIiwidGVybXNIYXNoIjoiMHhlNDljYzU4ODk4MmRhNzkzMTE4NTIwYzJhM2ZiODRkMTRjZmQ0M2MyNGVhOWYzYTMwYmIxMDI3ZThkNDQ2NGI4In0sInN1YmplY3QiOnsiY29udGVudCI6eyJyZXNvdXJjZSI6eyJjb3VudCI6OCwiZ3B1IjoiSDEwMCIsInJlZ2lvbiI6ImRlbW8iLCJza3UiOiJkZW1vLWgxMDB4OCJ9LCJ3aW5kb3dEdXJhdGlvbiI6IjE4MDAiLCJ3aW5kb3dTdGFydCI6IjE5MDAwMDAwMDAifSwiaGVhZGVyIjp7ImFtb3VudERlY2ltYWxzIjo2LCJjdXJyZW5jeSI6IlVTRCIsInRlbXBsYXRlIjoiZ3B1LXJlc2VydmF0aW9uLzEiLCJ2ZXJzaW9uIjoyfSwib3RoZXJzIjp7ImJhY2tpbmciOiIweDhiZjU2MzA4OWI2NWMwMWU2ZjEzZDE3YjVjZTYxZTA0MDg5YjNkYTA5YWQ3YjJmZGQzYjJhMmNmMjc0NWEzMjQiLCJjb25zaWRlcmF0aW9uIjoiMHg2NjFkZGY3ZTVkYmI4ZmQ0NmYwZGIwZGM1OWI3MjVkN2YyYWRhZmJmNjBjNWI0MWViYzBjNmIxYjliYzFkZDg1IiwicmVtZWRpZXMiOiIweGVlN2M1NmU2OGY3ZTcxODhlNjJjYTBlYWUxOGQwNWVlYTZhMzg2ZWRmOWZkNzM4ODljMDJmZjZkYzNmNGQ4ZDciLCJyZXNvbHV0aW9uIjoiMHgzYTE3ZjgyYjgzZTVmNWI2NjBiNmRlZTFhODI5NzJiZTEyNzcyOTlmNWUxZGQxYWI4MTMyZWY3N2Q5MTA2NDA3In0sInNhbHQiOiIweDcyZjRiOGVkMjU0MzY2OGY1YWY1OTI4MzM3NjZlNmMyMDU1ODEyZWIwM2EzOTM1NWU0NGE5MzFjNGI4ZDU5YzQiLCJzZWN0aW9uIjoic3ViamVjdCJ9fQ'
+  'eyJmdW5kZWRJbiI6IjB4ZWZlZmVmZWZlZmVmZWZlZmVmZWZlZmVmZWZlZmVmZWZlZmVmZWZlZmVmZWZlZmVmZWZlZmVmZWZlZmVmZWZlZiIsInJlZmVyZW5jZSI6eyJjaGFpbklkIjo0MjQzMSwiY29tbWl0bWVudElkIjoiMHhhYmFiYWJhYmFiYWJhYmFiYWJhYmFiYWJhYmFiYWJhYmFiYWJhYmFiYWJhYmFiYWJhYmFiYWJhYmFiYWJhYmFiIiwia2luZCI6ImNvbW1pdG1lbnQiLCJsb2NrIjoiMHgwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAxMGM0Iiwic2lkZSI6ImJ1eWVyIiwidGVybXNIYXNoIjoiMHg0MGMyMjcyZTEyMjRjOWFjNzg1YzFkMDJmZWNlZDc4NTgxMTk2YWYzNTU2NWQ2Mzk5YzFlZWI0Y2ViOTk4NDE4In0sInN1YmplY3QiOnsiY29udGVudCI6eyJyZXNvdXJjZSI6eyJjb3VudCI6OCwiZ3B1IjoiSDEwMCIsInJlZ2lvbiI6ImRlbW8iLCJza3UiOiJkZW1vLWgxMDB4OCJ9LCJ3aW5kb3dEdXJhdGlvbiI6Ijg2NDAwIiwid2luZG93U3RhcnQiOiIxOTAwMDAwMDAwIn0sImhlYWRlciI6eyJhbW91bnREZWNpbWFscyI6NiwiY3VycmVuY3kiOiJVU0QiLCJ0ZW1wbGF0ZSI6ImdwdS1yZXNlcnZhdGlvbi8xIiwidmVyc2lvbiI6Mn0sIm90aGVycyI6eyJiYWNraW5nIjoiMHg5NjQwNzk4YTcyMmY5ZGE5ZGFmZmUwOTE0YWRjODg4Mjg4ZDA3YzIzNjE1MjdlZjA4OWEzZTc3MjcxMWRmM2Y2IiwiY29uc2lkZXJhdGlvbiI6IjB4MDIwYWRiNWU3MDhlNTZjZmEzYjk0MTRkNjIzMDdjNTlhYWEyOGZhZjFjMjEwN2IxMWRjMzZjNGU4MDBjOGVkMyIsInJlbWVkaWVzIjoiMHhjMmJjMWE5NGExMjRjYTFiZWVkMzIwMDRkYTRmMGJiZWY4OTc5ZWZlZTJmZmFjNmMwMzIwOGVmN2FhNjU3OGNlIiwicmVzb2x1dGlvbiI6IjB4M2ExN2Y4MmI4M2U1ZjViNjYwYjZkZWUxYTgyOTcyYmUxMjc3Mjk5ZjVlMWRkMWFiODEzMmVmNzdkOTEwNjQwNyJ9LCJzYWx0IjoiMHg3MmY0YjhlZDI1NDM2NjhmNWFmNTkyODMzNzY2ZTZjMjA1NTgxMmViMDNhMzkzNTVlNDRhOTMxYzRiOGQ1OWM0Iiwic2VjdGlvbiI6InN1YmplY3QifX0'
 
 describe('receipt link tokens', () => {
   it('reads back the link a token was made from, with a subject that checks against the terms hash', () => {
@@ -52,10 +73,10 @@ describe('receipt link tokens', () => {
   })
 
   it('leaves out what the link has none of, and reads it back as null', () => {
-    const bare = encodeReceiptToken({ reference, subject: null, fundedIn: null })
+    const bare = encodeReceiptToken({ reference, subject: null, fundedIn: null, thread: null })
     expect(decodeReceiptToken(bare)).toEqual({
       ok: true,
-      value: { reference, subject: null, fundedIn: null },
+      value: { reference, subject: null, fundedIn: null, thread: null },
     })
   })
 
@@ -69,5 +90,22 @@ describe('receipt link tokens', () => {
     expect(decodeReceiptToken('a'.repeat(9000)).ok).toBe(false)
     const broken = `${PINNED.slice(0, 50)} ${PINNED.slice(50)}`
     expect(decodeReceiptToken(broken).ok).toBe(true)
+  })
+
+  it('carries a negotiation thread whole, and refuses one that is no thread', () => {
+    const { thread } = receiptExample({
+      at: START - 2n * HOUR,
+      chainId: reference.chainId,
+      lock: reference.lock,
+      fundedIn: link.fundedIn,
+      buyerBusinessId: 'sandbox-buyer',
+      mandateHash: `0x${'cd'.repeat(32)}`,
+      arbiter: '0x00000000000000000000000000000000000a4b17',
+    })
+    const read = decodeReceiptToken(encodeReceiptToken({ ...link, thread }))
+    expect(read).toEqual({ ok: true, value: { ...link, thread } })
+    expect(() => encodeReceiptToken({ ...link, thread: { ...thread, moves: [] } })).toThrow(
+      RangeError,
+    )
   })
 })

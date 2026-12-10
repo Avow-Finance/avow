@@ -64,7 +64,7 @@ const { sandboxAgent, Refusal, AwaitingAdministrator, BookingNotCovered } = awai
 
 /** What a funded commitment answers with, as far as confirm_booking reads it. */
 const funded = {
-  amount: 160,
+  amount: 192,
   left: 840,
   link: 'https://sandbox.avow.finance/#verify=test',
   receipt: 'https://sandbox.avow.finance/#receipt=test',
@@ -258,14 +258,15 @@ describe('a booking made from what a person typed', () => {
       // One line says what was reserved and with whom, then the receipt and the way to stop, and
       // what the person authorized reads apart from what the agent reserved.
       expect(done.text).toMatch(
-        /^Your agent reserved \$160 with Avow's demo GPU supplier \(test business\)\. Your private receipt: \S+#receipt=test /,
+        /^\$192 reserved with Avow's demo GPU supplier \(test business\), awaiting supplier acceptance\. Receipt: \S+#receipt=test Anyone you send it to can open it\. /,
       )
       expect(done.text).toContain(`Stop new commitments: ${funded.stop} Your person opens it`)
       expect(done.text).toContain(
-        "You authorized up to $1,000 in total across your agent's open commitments, and at most $200 for any one. Your agent reserved $160 for this seller.",
+        "You authorized up to $1,000 in total across your agent's open commitments, and at most $200 for any one. Your agent reserved $192 for this seller.",
       )
       expect(done.structured).toMatchObject({
-        reserved: 160,
+        reserved: 192,
+        acceptance: 'awaited',
         receipt: funded.receipt,
         stop: funded.stop,
         authorized: funded.authorized,

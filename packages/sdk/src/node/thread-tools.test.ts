@@ -1,8 +1,9 @@
-import type { ThreadOrder } from '@avow-finance/spec'
+import { decodeReceiptToken, receiptExample, type ThreadOrder } from '@avow-finance/spec'
 import { describe, expect, it } from 'vitest'
 import type { SandboxServices } from '../sandbox/services.js'
 import type { ThreadBuyOutcome } from '../sandbox/thread-buying.js'
 import { ThreadMoveRefusal } from '../sandbox/thread-moves.js'
+import { threadReceipt } from './services.js'
 import { readCounterFlags, readNegotiateFlags } from './thread-commands.js'
 import {
   readCounterArgs,
@@ -286,5 +287,50 @@ describe("the seller's thread step as sell takes it", () => {
     const mine = { sells: false } as unknown as SandboxServices
     expect(await sellThreadTool(mine, ORDER)).toBeNull()
     expect(await sellerThreadLines(mine)).toEqual({ lines: [], ids: [] })
+  })
+})
+
+describe("a bargained commitment's receipt", () => {
+  const example = receiptExample({
+    at: 1_900_000_000n,
+    chainId: 42431,
+    lock: '0x00000000000000000000000000000000000010c4',
+    fundedIn: `0x${'ef'.repeat(32)}`,
+    buyerBusinessId: 'sandbox-buyer',
+    mandateHash: `0x${'cd'.repeat(32)}`,
+    arbiter: '0x00000000000000000000000000000000000a4b17',
+  })
+  const order = (status: 'agreed' | 'accepted') =>
+    ({
+      orderId: ORDER,
+      thread: example.thread,
+      buyer: {
+        businessId: 'sandbox-buyer',
+        account: example.link.reference.lock,
+        lock: example.link.reference.lock,
+        chainId: 42431,
+        mandateHash: `0x${'cd'.repeat(32)}`,
+      },
+      requestedAt: 1_900_000_000n,
+      status,
+      reserve: { fundedIn: example.link.fundedIn, amount: 192_000_000n, acceptBy: 1_900_000_900n },
+      acceptedIn: null,
+    }) as ThreadOrder
+
+  it('carries every offer and counter-offer, and the agreed subject, once it is funded', () => {
+    const link = threadReceipt(order('accepted'))
+    if (!link) throw new Error('no receipt')
+    expect(decodeReceiptToken(link.slice(link.indexOf('#receipt=') + 9))).toEqual({
+      ok: true,
+      value: example.link,
+    })
+    expect(threadReceipt(order('agreed'))).toBeNull()
+  })
+
+  it('says booked, with the receipt, only once the seller accepted on the lock', () => {
+    const said = threadOutcomeSentence({ ok: true, order: order('accepted') })
+    expect(said).toMatch(/^Booked\. The seller accepted on your lock/)
+    expect(said).toContain('Receipt, with every offer and counter-offer: ')
+    expect(said).toContain('#receipt=')
   })
 })

@@ -5,17 +5,25 @@ import type { Authorized } from '../sandbox/want.js'
 
 /**
  * What the agent says first once a reserve has landed on the lock: one line with the amount, the
- * seller and its label, then the private receipt, then the way for the person to stop new
- * commitments, then what the person authorized set apart from what was reserved. Every booking
- * path that funds a commitment opens its report with these lines, so a person reads the same thing
+ * seller and its label, and whether the seller has accepted, then the receipt link, then the way
+ * for the person to stop new commitments, then what the person authorized set apart from what was
+ * reserved. It says booked only once the seller's acceptance is on the lock. Every booking path
+ * that funds a commitment opens its report with these lines, so a person reads the same thing
  * however the agent booked.
  */
+
+export type Acceptance = 'accepted' | 'awaited' | 'missed'
 
 export interface BookedHead {
   /** What the lock reserved for the seller, in micros. */
   reserved: bigint
   /** The seller as the report names it, labelled a test business where it's one. */
   seller: string
+  /**
+   * Where the seller stands: its acceptance is on the lock, it's awaited, or it missed its deadline
+   * and the reserve goes back.
+   */
+  acceptance: Acceptance
   /** The `#receipt=` link, from `receiptUrl`. */
   receipt: string
   /** The console link where the person revokes the agent, from `stopLink`. */
@@ -24,26 +32,40 @@ export interface BookedHead {
 }
 
 /**
- * What a receipt link shows whoever holds it. The page reads the rest from the chain, and it shows
- * none of the mandate's limits.
+ * What a receipt link shows whoever holds it. Nothing restricts who opens it, so the line says so.
+ * The page reads the rest from the chain and shows none of the mandate's limits.
  */
 export const RECEIPT_SHOWS =
-  "It isn't listed anywhere, and whoever has the link sees what was bought and when, the reserve the lock holds for this seller, the transaction that funded it and when the reserve comes back, and none of your limits."
+  'Anyone you send it to can open it. It shows what was bought and when, any offers and counter-offers, the reserve the lock holds for this seller, the transactions and when the reserve comes back, and none of your limits.'
+
+/** The one line that says what was reserved, with whom, and where the seller stands. */
+function leadLine(h: BookedHead): string {
+  const reserved = formatUsd(h.reserved)
+  switch (h.acceptance) {
+    case 'accepted':
+      return `Booked with ${h.seller}. ${reserved} reserved.`
+    case 'awaited':
+      return `${reserved} reserved with ${h.seller}, awaiting supplier acceptance.`
+    case 'missed':
+      return `${reserved} reserved with ${h.seller}, which didn't accept in time, so the reserve goes back to your business.`
+  }
+}
 
 /** The lines a funded booking's report opens with, in the order the person reads them. */
 export function bookedHeadLines(h: BookedHead): string[] {
   return [
-    `Your agent reserved ${formatUsd(h.reserved)} with ${h.seller}.`,
-    `Your private receipt: ${h.receipt} ${RECEIPT_SHOWS}`,
+    leadLine(h),
+    `Receipt: ${h.receipt} ${RECEIPT_SHOWS}`,
     `Stop new commitments: ${h.stop} Your person opens it, signs in with the business's passkey and revokes this agent there. Your agent can't do that for you, and what it already committed stays in force.`,
     `You authorized up to ${formatUsd(h.authorized.atOnce)} in total across your agent's open commitments, and at most ${formatUsd(h.authorized.perCommitment)} for any one. Your agent reserved ${formatUsd(h.reserved)} for this seller.`,
   ]
 }
 
 /** The opening of a GPU booking's report, from the commitment the agent funded. */
-export const commitmentHead = (c: SandboxCommitment): BookedHead => ({
+export const commitmentHead = (c: SandboxCommitment, acceptance: Acceptance): BookedHead => ({
   reserved: fromDollars(c.amount),
   seller: c.seller,
+  acceptance,
   receipt: c.receipt,
   stop: c.stop,
   authorized: {
@@ -58,6 +80,7 @@ export function bookedHeadFacts(h: BookedHead) {
   return {
     reserved: dollars(h.reserved),
     seller: h.seller,
+    acceptance: h.acceptance,
     receipt: h.receipt,
     stop: h.stop,
     authorized: {

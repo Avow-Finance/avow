@@ -1,0 +1,46 @@
+import { describe, expect, it } from 'vitest'
+import { threadProblem, threadStateAt } from './negotiation.js'
+import { EXAMPLE_QUANTITY, receiptExample } from './receipt-example.js'
+import { decodeReceiptToken, encodeReceiptToken } from './receipt-link.js'
+import { type ServiceSubject, serviceOfferQuote } from './service.js'
+import { checkSectionDisclosure } from './terms.js'
+
+const AT = 1_900_000_000n
+const LOCK = '0x00000000000000000000000000000000000010c4'
+const example = receiptExample({
+  at: AT,
+  chainId: 42431,
+  lock: LOCK,
+  fundedIn: `0x${'ef'.repeat(32)}`,
+  buyerBusinessId: 'sandbox-buyer',
+  mandateHash: `0x${'cd'.repeat(32)}`,
+  arbiter: '0x00000000000000000000000000000000000a4b17',
+})
+
+describe('the receipt example', () => {
+  it('is 8 H100s for 24 hours, 192 GPU-hours at $2, so $384, with $192 held', () => {
+    const subject = example.link.subject?.content as ServiceSubject
+    expect(subject.quantity).toBe(EXAMPLE_QUANTITY)
+    const agreed = { ...example.thread.base, unitPrice: 2_000_000n }
+    expect(serviceOfferQuote(agreed, EXAMPLE_QUANTITY)).toMatchObject({
+      total: 384_000_000n,
+      reserve: 192_000_000n,
+    })
+  })
+
+  it('replays as a thread, agrees on the terms hash its link names, and travels in a link', () => {
+    const domain = { chainId: 42431, verifyingContract: LOCK } as const
+    expect(threadProblem(example.thread, domain)).toBeNull()
+    expect(threadStateAt(example.thread, AT)).toMatchObject({
+      status: 'agreed',
+      termsHash: example.link.reference.termsHash,
+    })
+    const subject = example.link.subject
+    if (!subject) throw new Error('no subject')
+    expect(checkSectionDisclosure(subject, example.link.reference.termsHash)).toBeNull()
+    expect(decodeReceiptToken(encodeReceiptToken(example.link))).toEqual({
+      ok: true,
+      value: example.link,
+    })
+  })
+})

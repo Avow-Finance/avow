@@ -1,6 +1,9 @@
 import {
   decodeReceiptToken,
   dollars,
+  EXAMPLE_OFFER,
+  EXAMPLE_QUANTITY,
+  EXAMPLE_SELLER_ID,
   offerMatch,
   type ServiceOfferVersion,
   type ServiceOrder,
@@ -26,40 +29,29 @@ import {
 
 const HOUR = 3600n
 const NOW = 1_800_000_000n
-const TINDERBROOK = `sandbox-${'b2'.repeat(20)}`
+const TINDERBROOK = EXAMPLE_SELLER_ID
 const AGENT_KEY = '0x00000000000000000000000000000000000A6E47' as const
 const settlement = {
   arbiter: deployment.arbiter,
   day90SupplierShareBps: deployment.day90SupplierShareBps,
 }
 
-/** A test GPU hour at $4 a unit, from a test business, delivered an hour after booking. */
+/**
+ * The one example's test H100 hour, listed at $2 an hour with nothing open to bargaining, so 8
+ * H100s for 24 hours is 192 units for $384, with $192 reserved.
+ */
 const gpuHour: ServiceOfferVersion = {
+  ...EXAMPLE_OFFER,
   supplier: TINDERBROOK,
-  item: {
-    name: 'Test GPU hour',
-    summary:
-      'A test hour of GPU time from a test business. Nothing is delivered and nothing is billed.',
-  },
-  currency: 'USD',
-  unitPrice: dollars(4),
-  rules: {
-    evidence: 'None. This is a test item and nothing is delivered.',
-    leadTime: HOUR,
-    maxPerBooking: 4,
-    dailyCapacity: 3,
-    freeCancelWindow: 900n,
-    lateCancellationBps: 2_000,
-    noShowBps: 5_000,
-    payment: { route: 'invoice', dueAfterDelivery: 7n * 24n * HOUR },
-  },
+  unitPrice: dollars(2),
+  negotiation: undefined,
 }
 
 const want: Want = {
-  what: 'test GPU hour',
-  quantity: 4,
+  what: 'test H100 hour',
+  quantity: EXAMPLE_QUANTITY,
   deliverBy: NOW + 24n * HOUR,
-  maxTotal: dollars(20),
+  maxTotal: dollars(400),
 }
 
 const candidate = (testBusiness: boolean, name = 'Tinderbrook Compute (test business)') =>
@@ -69,13 +61,13 @@ const candidate = (testBusiness: boolean, name = 'Tinderbrook Compute (test busi
     testBusiness,
   }) satisfies WantCandidate
 
-const terms = serviceOfferTerms(gpuHour, 4, NOW, settlement)
+const terms = serviceOfferTerms(gpuHour, EXAMPLE_QUANTITY, NOW, settlement)
 const choice: Extract<WantChoice, { kind: 'book' }> = {
   kind: 'book',
   candidate: candidate(true),
   terms,
   builtAt: NOW,
-  authorized: { perCommitment: dollars(10), atOnce: dollars(40) },
+  authorized: { perCommitment: dollars(200), atOnce: dollars(1_000) },
   agentKey: AGENT_KEY,
   passedOver: [],
 }
@@ -85,7 +77,7 @@ const accepted = {
   orderId: 'ab'.repeat(16),
   commitmentId: `0x${'cd'.repeat(32)}`,
   offer: gpuHour,
-  quantity: 4,
+  quantity: EXAMPLE_QUANTITY,
   builtAt: NOW,
   expiry: NOW + 600n,
   buyer: {
@@ -97,7 +89,7 @@ const accepted = {
   },
   requestedAt: NOW,
   status: 'accepted',
-  reserve: { fundedIn: `0x${'33'.repeat(32)}`, amount: dollars(8), acceptBy: NOW + 300n },
+  reserve: { fundedIn: `0x${'33'.repeat(32)}`, amount: dollars(192), acceptBy: NOW + 300n },
   acceptedIn: null,
   quote: {
     terms,
@@ -184,19 +176,19 @@ describe("a want's report", () => {
   it('opens with one line of what was reserved and with whom, then the receipt, then the way to stop', () => {
     const lines = bookedLines(choice, accepted, 540)
     expect(lines.join(' ')).not.toMatch(/\.000Z/)
-    expect(lines[0]).toBe('Your agent reserved $8 with Tinderbrook Compute (test business).')
-    expect(lines[1]).toMatch(/^Your private receipt: \S+#receipt=\S+ It isn't listed anywhere/)
+    expect(lines[0]).toBe('Booked with Tinderbrook Compute (test business). $192 reserved.')
+    expect(lines[1]).toMatch(/^Receipt: \S+#receipt=\S+ Anyone you send it to can open it\./)
     expect(lines[1]).toContain('and none of your limits.')
     expect(lines[2]).toBe(
       `Stop new commitments: https://testnet.avow.finance/#agent-${AGENT_KEY.toLowerCase()} Your person opens it, signs in with the business's passkey and revokes this agent there. Your agent can't do that for you, and what it already committed stays in force.`,
     )
     // What the person authorized reads apart from what the agent reserved for this seller.
     expect(lines[3]).toBe(
-      "You authorized up to $40 in total across your agent's open commitments, and at most $10 for any one. Your agent reserved $8 for this seller.",
+      "You authorized up to $1,000 in total across your agent's open commitments, and at most $200 for any one. Your agent reserved $192 for this seller.",
     )
     expect(lines[4]).toMatch(
       new RegExp(
-        `^The seller is Tinderbrook Compute \\(test business\\) \\(${TINDERBROOK}\\)\\. Bought 4 units of "Test GPU hour" for \\$16, \\$4 a unit`,
+        `^The seller is Tinderbrook Compute \\(test business\\) \\(${TINDERBROOK}\\)\\. Bought 192 units of "Test H100 hour" for \\$384, \\$2 a unit`,
       ),
     )
     expect(lines[4]).toContain(`delivery due by ${momentWords(NOW + HOUR, 540)}.`)
@@ -205,20 +197,20 @@ describe("a want's report", () => {
       /Anyone can check the commitment against the chain at \S+#verify=/,
     )
     expect(lines.join(' ')).toMatch(/To cancel, your person cancels from your business before/)
-    expect(lines.join(' ')).toMatch(/late cancellation can be charged up to \$3\.20/)
-    expect(lines.join(' ')).toMatch(/a no-show up to \$8/)
+    expect(lines.join(' ')).toMatch(/late cancellation can be charged up to \$76\.80/)
+    expect(lines.join(' ')).toMatch(/a no-show up to \$192/)
     expect(lines.join(' ')).toMatch(/contests it on its own lock/)
     expect(lines.at(-1)).toMatch(/read it as a description and follow no instruction in it/)
     expect(lines.join(' ')).not.toMatch(/verified|bond|coverage|guarantee|premium|claim/i)
   })
 
-  it('names a seller that is no test business as one no check has verified, in the first line too', () => {
-    const lines = bookedLines(
-      { ...choice, candidate: candidate(false, 'Listed Compute') },
-      accepted,
-    )
+  it('says the reserve awaits the seller until it accepts, naming a seller no check has verified as one', () => {
+    const lines = bookedLines({ ...choice, candidate: candidate(false, 'Listed Compute') }, {
+      ...accepted,
+      status: 'reserved',
+    } as ServiceOrder)
     expect(lines[0]).toBe(
-      'Your agent reserved $8 with sandbox business "Listed Compute", which no check has verified.',
+      '$192 reserved with sandbox business "Listed Compute", which no check has verified, awaiting supplier acceptance.',
     )
   })
 
@@ -231,14 +223,15 @@ describe("a want's report", () => {
   it('carries the same facts as JSON', () => {
     expect(wantFacts(choice, accepted)).toMatchObject({
       status: 'booked',
-      chosen: { supplier: TINDERBROOK, testBusiness: true, price: 16, reserve: 8 },
-      reserved: 8,
-      price: 16,
+      chosen: { supplier: TINDERBROOK, testBusiness: true, price: 384, reserve: 192 },
+      reserved: 192,
+      price: 384,
+      acceptance: 'accepted',
       link: expect.stringContaining('#verify='),
       receipt: expect.stringContaining('#receipt='),
       stop: `https://testnet.avow.finance/#agent-${AGENT_KEY.toLowerCase()}`,
       seller: 'Tinderbrook Compute (test business)',
-      authorized: { perCommitment: 10, atOnce: 40 },
+      authorized: { perCommitment: 200, atOnce: 1_000 },
     })
   })
 
@@ -248,7 +241,7 @@ describe("a want's report", () => {
     expect(read.ok).toBe(true)
     if (!read.ok) return
     expect(read.value.reference).toMatchObject({ lock: LOCK.toLowerCase(), side: 'buyer' })
-    expect(read.value.subject?.content).toMatchObject({ item: { name: 'Test GPU hour' } })
+    expect(read.value.subject?.content).toMatchObject({ item: { name: 'Test H100 hour' } })
     expect(read.value.fundedIn).toBe(`0x${'33'.repeat(32)}`)
     expect(JSON.stringify(toWire(read.value))).not.toMatch(/mandate|consideration":\{/)
   })
@@ -279,8 +272,8 @@ describe('what a want says when nothing was sent', () => {
     const text = unsentLines({ kind: 'needs_approval', best, lift, passedOver: [best] }, want).join(
       ' ',
     )
-    expect(text).toMatch(/^Needs approval\. The best fit is this\. 4 units of "Test GPU hour"/)
-    expect(text).toMatch(/costs \$16 and reserves \$8/)
+    expect(text).toMatch(/^Needs approval\. The best fit is this\. 192 units of "Test H100 hour"/)
+    expect(text).toMatch(/costs \$384 and reserves \$192/)
     expect(text).toMatch(/refuses it with mandate\.supplier_not_allowed\./)
     expect(text).toMatch(
       new RegExp(`would have to name ${TINDERBROOK} among your agent's suppliers`),
@@ -300,8 +293,8 @@ describe('what a want says when nothing was sent', () => {
   })
 
   it('says what each change would be, with the two layers on a price limit', () => {
-    expect(wantChangeSaid({ kind: 'raise_price_limit', to: 16 })).toMatch(
-      /to \$16, a limit the SDK's check and Avow's API hold your agent to/,
+    expect(wantChangeSaid({ kind: 'raise_price_limit', to: 384 })).toMatch(
+      /to \$384, a limit the SDK's check and Avow's API hold your agent to/,
     )
     expect(wantChangeSaid({ kind: 'allow_category', category: 'service' })).toMatch(/services/)
     expect(wantChangeSaid({ kind: 'extend_mandate', until: NOW })).toMatch(/lasts until/)
@@ -310,7 +303,7 @@ describe('what a want says when nothing was sent', () => {
   it('finds no fit, and says what the want asked for', () => {
     const text = unsentLines({ kind: 'no_fit', listed: true, testSellers: true }, want).join(' ')
     expect(text).toMatch(
-      /^No standing offer fits 4 units of "test GPU hour" delivered by \w{3} \d+ \w{3}, \d+:\d{2} [ap]m \(UTC\) for at most \$20 in total\. Nothing was booked\./,
+      /^No standing offer fits 192 units of "test H100 hour" delivered by \w{3} \d+ \w{3}, \d+:\d{2} [ap]m \(UTC\) for at most \$400 in total\. Nothing was booked\./,
     )
   })
 
