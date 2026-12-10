@@ -8,6 +8,8 @@ import {
   type OfferSearch,
   offerFits,
   offerMatch,
+  offerQuote,
+  proposedVersion,
   type ReasonCode,
   type RefusalAmounts,
   type RefusalLayer,
@@ -32,6 +34,7 @@ import { MandateChangeRefused, mandateChangeAsk, type NamedMandateChange } from 
 import { roundedUpLimit, roundedUpWithin } from './rounded-limit.js'
 import { fromDollars, toDollars } from './terms.js'
 import type { SandboxTestSellers } from './test-sellers.js'
+import { openingPrice, opensPrice } from './want-opening.js'
 
 /**
  * A want: what a person asked their agent for in one sentence, such as "8 H100s for 24 hours by
@@ -72,6 +75,12 @@ export interface WantCandidate extends OfferMatch {
   version: ServiceOfferVersion
   /** True when the seller is one of Avow's test sellers, which every answer labels a test business. */
   testBusiness: boolean
+  /**
+   * Set when the listed total is over the want's budget and the offer opens its price to
+   * bargaining, so the agent bargains for it within the budget before anything is booked. Its quote
+   * is the listed one, which the person reads as the seller's ask.
+   */
+  bargain?: true
 }
 
 /** Why the mandate check, or the want itself, refused one fitting offer. */
@@ -156,6 +165,20 @@ export type WantChoice =
       passedOver: PassedOver[]
     }
   /**
+   * The best fit lists over the budget and opens its price to bargaining, and the mandate check
+   * passed the agent's opening at `opening` a unit, built at `builtAt`. Nothing is agreed: the agent
+   * bargains within the budget with `bargainForWant`, and every move and the agreed terms pass the
+   * mandate again before anything is reserved.
+   */
+  | {
+      kind: 'bargain'
+      candidate: WantCandidate & { bargain: true }
+      opening: bigint
+      builtAt: bigint
+      /** Better fits the check refused first, best first. */
+      passedOver: PassedOver[]
+    }
+  /**
    * Offers fit, and the mandate refused every one it checked. `best` is the best fit that every
    * change in `lift` together lets through, `best.change` the first of them.
    *
@@ -236,12 +259,35 @@ export const wantRequest = (want: Want): ServiceBookingRequest => ({
   maxTotal: want.maxTotal,
 })
 
+/** The search with its budget raised to the offer's listed total, or as it is when that's over. */
+function listedSearch(search: OfferSearch, version: ServiceOfferVersion): OfferSearch {
+  try {
+    const { total } = offerQuote(version, search.quantity)
+    return total > search.budget ? { ...search, budget: total } : search
+  } catch {
+    return search
+  }
+}
+
+/**
+ * Whether an offer fits a want in everything but its listed total, which is over the budget, and
+ * opens its price to bargaining, so the agent may bargain for it. Its other terms are the listing's,
+ * so the agent's opening, at most the budget's unit price, fits the want.
+ */
+function bargainFits(search: OfferSearch, version: ServiceOfferVersion, now: bigint): boolean {
+  if (!opensPrice(version)) return false
+  return offerFits(listedSearch(search, version), version, now)
+}
+
 /**
  * Every standing offer that fits a want at `now`, ranked by `rankOffers`, the one ranking Avow's
  * directory uses too: the lowest total price first, then the earliest delivery, then the offer's
  * id. It reads Avow's listings, those the mandate allows and those it doesn't yet, and the test
  * sellers' offers, and holds each to the same `offerFits` Avow holds a listing to. An offer both
- * list once, as a test seller's.
+ * list once, as a test seller's. A test seller's offer that opens its price to bargaining and fits
+ * in everything but a listed total over the budget is a fit to bargain for, ranked at its listed
+ * total. Avow's directory answers within the budget alone, so only a test seller's offer is found
+ * that way.
  */
 export async function discoverForWant(
   deps: Pick<WantDeps, 'search' | 'testSellers'>,
@@ -278,14 +324,21 @@ export async function discoverForWant(
   if (sellers.listed) {
     for (const seller of sellers.sellers) {
       for (const version of seller.offers) {
-        if (!offerFits(search, version, now)) continue
+        const fits = offerFits(search, version, now)
+        const bargain = !fits && bargainFits(search, version, now)
+        if (!fits && !bargain) continue
         let m: OfferMatch
         try {
-          m = offerMatch(search, version, seller.name, now)
+          m = offerMatch(
+            bargain ? listedSearch(search, version) : search,
+            version,
+            seller.name,
+            now,
+          )
         } catch {
           continue
         }
-        byId.set(m.id, { ...m, version, testBusiness: true })
+        byId.set(m.id, { ...m, version, testBusiness: true, ...(bargain ? { bargain } : {}) })
       }
     }
   }
@@ -337,9 +390,10 @@ export function wantChange(
  * Finds what a want would book, and sends nothing. It ranks the fitting offers, runs the mandate
  * check `check` runs on each from the best down, at most `WANT_CHECKS_MAX` of them, and holds the
  * terms each builds to what the person asked, since time passes between the search and the check.
- * The first that passes is the one to book. When none does, the answer is the best fit every
- * change its refusals need lets through, with the exact first refusal and all of those changes,
- * found by `liftFor`, or the best fit with why no change lets it through.
+ * The first that passes is the one to book, or to bargain for at the agent's opening when it lists
+ * over the budget and opens its price. When none does, the answer is the best fit every change
+ * its refusals need lets through, with the exact first refusal and all of those changes, found by
+ * `liftFor`, or the best fit with why no change lets it through.
  */
 export async function chooseForWant(deps: WantDeps, want: Want): Promise<WantChoice> {
   const found = await discoverForWant(deps, want, deps.clock())
@@ -348,10 +402,23 @@ export async function chooseForWant(deps: WantDeps, want: Want): Promise<WantCho
   const termsOf = new Map<PassedOver, ServiceTerms | null>()
   for (const candidate of found.candidates.slice(0, WANT_CHECKS_MAX)) {
     const builtAt = deps.clock()
-    const checked = await deps.check({ offer: candidate.version, quantity: want.quantity, builtAt })
+    // A fit to bargain for is checked at the agent's opening, the terms it would sign first.
+    const opening = candidate.bargain ? openingPrice(candidate.version, want) : null
+    const offer =
+      opening === null
+        ? candidate.version
+        : proposedVersion(candidate.version, {
+            unitPrice: opening,
+            leadTime: candidate.version.rules.leadTime,
+          })
+    const checked = await deps.check({ offer, quantity: want.quantity, builtAt })
     const { terms } = checked
     const missed = terms ? bookingRequestMismatch(request, terms) : null
     if (terms && !missed && checked.passes) {
+      if (opening !== null && candidate.bargain) {
+        const bargain = { ...candidate, bargain: true as const }
+        return { kind: 'bargain', candidate: bargain, opening, builtAt, passedOver }
+      }
       const authorized = checked.authorized
       const agentKey = await deps.agentKey()
       return { kind: 'book', candidate, terms, builtAt, authorized, agentKey, passedOver }
@@ -586,7 +653,11 @@ export interface WantReceipt {
 /** The receipt for an order whose reserve is funded, or null while it isn't. */
 export function wantReceipt(order: ServiceOrder): WantReceipt | null {
   if (order.status !== 'reserved' && order.status !== 'accepted') return null
-  const { terms } = order.quote
+  return termsReceipt(order.quote.terms)
+}
+
+/** The receipt for a booking of these terms, read from the terms alone. */
+export function termsReceipt(terms: ServiceTerms): WantReceipt {
   const charge = (kind: 'lateCancellation' | 'noShow') =>
     terms.remedies.charges.find((c) => c.kind === kind)?.amount ?? 0n
   return {

@@ -6,6 +6,7 @@ import { proposeForWant } from '../sandbox/want-setup.js'
 import { fileStore } from './platform.js'
 import { orderSentence } from './services.js'
 import { candidateWords, readWantArgs, wantOutcomeLines } from './want.js'
+import { bargainedLines, bargainReceipt, bargainStartWords } from './want-bargain.js'
 import { readWantDraft, relayLines, unproposedLines } from './want-setup.js'
 
 /**
@@ -133,9 +134,27 @@ export async function wantCommand(args: readonly string[]): Promise<void> {
   const services = await sandboxServices({ store })
   const outcome = await services.want(want, {
     signal: stop.signal,
-    onChoice: (choice) => console.log(`Booking. ${candidateWords(choice.candidate, want)}`),
+    onChoice: (choice) =>
+      console.log(
+        choice.kind === 'bargain'
+          ? `Bargaining. ${bargainStartWords(choice, want)}`
+          : `Booking. ${candidateWords(choice.candidate, want)}`,
+      ),
+    onThreadStep: (step) => {
+      if (step.step === 'reserved')
+        console.log('Funded the agreed terms. Waiting for the seller to accept.')
+    },
     onStep: (step) => console.log(stepLine(step)),
   })
+  if (outcome.kind === 'bargained') {
+    const now = BigInt(Math.floor(Date.now() / 1000))
+    const said = bargainedLines(outcome.choice, outcome.outcome, want, now).join('\n')
+    if (bargainReceipt(outcome.outcome.order, now)) {
+      console.log(said)
+      return
+    }
+    return fail(said)
+  }
   const lines = wantOutcomeLines(outcome, want)
   if (outcome.kind === 'booked' && wantReceipt(outcome.outcome.order)) {
     console.log(lines.join('\n'))

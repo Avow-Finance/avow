@@ -1,7 +1,10 @@
 import {
   formatUsd,
   lengthOf,
+  type OfferQuote,
   offerDeliveryAfter,
+  offerQuote,
+  proposedVersion,
   SERVICE_CATEGORY,
   SERVICE_CHARGE_AFTER,
   type SetupBusiness,
@@ -21,6 +24,7 @@ import { readJson, type SandboxStore, write } from './store.js'
 import { type SandboxTestSellers, sandboxTestSellers } from './test-sellers.js'
 import { isUtcOffset, momentWords } from './time-words.js'
 import { discoverForWant, type Want, type WantCandidate } from './want.js'
+import { budgetUnitPrice } from './want-opening.js'
 
 /**
  * A want from an agent whose person has no business yet. The agent can't search Avow's directory,
@@ -30,6 +34,12 @@ import { discoverForWant, type Want, type WantCandidate } from './want.js'
  * seller alone, services alone, that booking's reserve for one commitment and at once, and a
  * mandate that ends once the booking's reserve would come back. One line in the SDK's words says
  * why each limit is what it is.
+ *
+ * When the best fit lists over the budget and opens its price, the agent can't bargain yet, since
+ * every move in a thread is signed by an enrolled key under a mandate. So the setup is sized for a
+ * booking within the budget, its reasons say the seller's ask and that the agent bargains within
+ * the budget, and the agent bargains once the setup is active, before it reserves anything. The
+ * mandate's caps then hold the reserve to what a booking within the budget takes.
  *
  * The proposal grants nothing. The person creates the business's passkey on the setup page and
  * approves with it, and may change any limit first. Once the setup is active, the want books through
@@ -72,6 +82,22 @@ const DAY = 86_400n
 const endOfDay = (at: bigint): bigint => (at / DAY + 1n) * DAY - 1n
 
 /**
+ * The quote a setup is sized for. A fit the agent books at its listing is its listed quote. A fit
+ * it bargains for is priced at the budget's unit price, the most the agent agrees to, so the
+ * mandate holds no more than a booking within the person's budget reserves, and the agent can't
+ * reserve for the listed price it bargains down from.
+ */
+export function plannedQuote(want: Want, candidate: WantCandidate): OfferQuote {
+  if (!candidate.bargain) return candidate.quote
+  const { version } = candidate
+  const atBudget = proposedVersion(version, {
+    unitPrice: budgetUnitPrice(want),
+    leadTime: version.rules.leadTime,
+  })
+  return offerQuote(atBudget, want.quantity)
+}
+
+/**
  * The buyer's mandate a want needs from `candidate`. Each cap is the booking's reserve rounded up
  * by `roundedUpLimit` and held at the ceiling when only the rounding passes it, and the cap for one
  * commitment is never above the cap held at once, as a mandate requires. The mandate ends at the
@@ -84,7 +110,7 @@ export function wantSetupBuyer(
   candidate: WantCandidate,
   ceilings: SetupCeilings,
 ): SetupBuyer {
-  const reserve = candidate.quote.reserve
+  const reserve = plannedQuote(want, candidate).reserve
   const atOnce = roundedUpWithin(reserve, ceilings.capOpenReserves)
   const one = roundedUpWithin(reserve, ceilings.capPerCommitment)
   return {
@@ -135,7 +161,8 @@ export function wantSetupReasons(
   candidate: WantCandidate,
   buyer: SetupBuyer,
 ): SetupBuyerReasons {
-  const { quote, version } = candidate
+  const { version } = candidate
+  const quote = plannedQuote(want, candidate)
   const reserve = formatUsd(quote.reserve)
   const booking = wantQuantityWords(want, version.item.name) ?? units(want.quantity)
   const at = (unix: bigint) => momentWords(unix, want.offsetMinutes)
@@ -161,13 +188,28 @@ export function wantSetupReasons(
         ? `, rounded up to ${formatUsd(cap)}`
         : ''
       : `, held at the ${formatUsd(cap)} setup ceiling`
-  const lines = (seller: string, from: string): SetupBuyerReasons => ({
-    suppliers: `${seller} sells the best fit for this want, ${booking} for ${formatUsd(quote.total)}`,
-    categories: 'The booking is an order of a service, so the mandate commits to services alone',
-    capPerCommitment: `Booking ${booking}${from} reserves ${reserve}${rounded(buyer.capPerCommitment)}`,
-    capOpenReserves: `This one booking is all the mandate holds at once, its ${reserve} reserve${rounded(buyer.capOpenReserves)}`,
-    expiry,
-  })
+  const budget = formatUsd(want.maxTotal)
+  const asked = formatUsd(candidate.quote.total)
+  // A fit the agent bargains for says the seller's ask, and sizes each cap for a booking within
+  // the budget, so no reason says a price nobody agreed.
+  const lines = (seller: string, from: string): SetupBuyerReasons =>
+    candidate.bargain
+      ? {
+          suppliers: `${seller} asks ${asked} for ${booking}, over the ${budget} budget, so this agent bargains within it before booking`,
+          categories:
+            'The booking is an order of a service, so the mandate commits to services alone',
+          capPerCommitment: `Booking ${booking}${from} within ${budget} reserves at most ${reserve}${rounded(buyer.capPerCommitment)}`,
+          capOpenReserves: `This one booking is all the mandate holds at once, at most a ${reserve} reserve${rounded(buyer.capOpenReserves)}`,
+          expiry,
+        }
+      : {
+          suppliers: `${seller} sells the best fit for this want, ${booking} for ${formatUsd(quote.total)}`,
+          categories:
+            'The booking is an order of a service, so the mandate commits to services alone',
+          capPerCommitment: `Booking ${booking}${from} reserves ${reserve}${rounded(buyer.capPerCommitment)}`,
+          capOpenReserves: `This one booking is all the mandate holds at once, its ${reserve} reserve${rounded(buyer.capOpenReserves)}`,
+          expiry,
+        }
   const fits = (r: SetupBuyerReasons) =>
     Object.values(r).every((line) => setupReasonJson.safeParse(line).success)
   const byId = `business ${version.supplier}`

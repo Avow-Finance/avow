@@ -33,12 +33,15 @@ const want: Want = {
   offsetMinutes: 540,
 }
 
-/** The sentence on how the price is paid, read from a relay built for this offer version. */
-function paymentSentence(version: ServiceOfferVersion, testBusiness: boolean): string {
+/** A relay built for this offer version, bargained for when `bargain` is set. */
+function relayFor(version: ServiceOfferVersion, testBusiness: boolean, bargain = false): string[] {
+  const search = wantSearch(want)
+  const listed = bargain ? { ...search, budget: dollars(1_000) } : search
   const candidate = {
-    ...offerMatch(wantSearch(want), version, 'Tinderbrook Compute (test business)', NOW),
+    ...offerMatch(listed, version, 'Tinderbrook Compute (test business)', NOW),
     version,
     testBusiness,
+    ...(bargain ? { bargain: true as const } : {}),
   } satisfies WantCandidate
   const choice = {
     kind: 'propose',
@@ -54,11 +57,12 @@ function paymentSentence(version: ServiceOfferVersion, testBusiness: boolean): s
       },
     },
   } as unknown as Extract<WantSetupChoice, { kind: 'propose' }>
-  return (
-    relayLines(choice, want, { link: 'https://example.test/#setup-x', pairingCode: 'AB-12' })[2] ??
-    ''
-  )
+  return relayLines(choice, want, { link: 'https://example.test/#setup-x', pairingCode: 'AB-12' })
 }
+
+/** The sentence on how the price is paid, read from a relay built for this offer version. */
+const paymentSentence = (version: ServiceOfferVersion, testBusiness: boolean): string =>
+  relayFor(version, testBusiness)[2] ?? ''
 
 describe('the payment sentence a want relays', () => {
   it('reads the price, the due date, the route and the reserve from the offer and its quote', () => {
@@ -81,6 +85,19 @@ describe('the payment sentence a want relays', () => {
     const version = h100({ noShowBps: 0, payment: { route: 'invoice', dueAfterDelivery: 0n } })
     expect(paymentSentence(version, false)).toBe(
       "The $384 is due at the delivery deadline, by the seller's invoice, and the $76.80 held comes back unless the seller charges a late cancellation.",
+    )
+  })
+})
+
+describe('the relay for a want the agent bargains for', () => {
+  it("says the seller's ask and the most it holds, and names no agreed price", () => {
+    const listed = { ...h100({}), unitPrice: 2_200_000n }
+    const [, booking, payment] = relayFor(listed, true, true)
+    expect(booking).toBe(
+      'Tinderbrook Compute (test business) asks $422.40 for 192 H100 hours, over your $400 budget, and opens its price to bargaining. Then this agent bargains and books only at a price both agents agree within $400, and holds at most $199.68 in your lock once they agree.',
+    )
+    expect(payment).toBe(
+      "The agreed price is due 7 days after the delivery deadline, by the seller's invoice, and what's held comes back unless the seller charges a late cancellation or a no-show, and a test business bills nothing.",
     )
   })
 })

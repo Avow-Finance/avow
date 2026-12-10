@@ -14,6 +14,7 @@ import type { Want } from './want.js'
 import {
   chooseForSetup,
   loadPendingWant,
+  plannedQuote,
   savePendingWant,
   type WantSetupDeps,
 } from './want-setup.js'
@@ -146,6 +147,45 @@ describe('a want with no business', () => {
     for (const line of Object.values(reasons.buyer ?? {})) {
       expect(setupReasonJson.safeParse(line).success, line).toBe(true)
     }
+  })
+
+  it('sizes the setup for a booking within the budget when the best fit lists over it and opens its price', async () => {
+    const open = {
+      ...h100(TINDERBROOK, 2.2),
+      negotiation: { open: ['unitPrice' as const], leadTime: null },
+    }
+    const choice = await chooseForSetup(deps([tinderbrook([open])]), want, draft)
+    if (choice.kind !== 'propose') throw new Error(`expected a proposal, got ${choice.kind}`)
+    // The seller asks $422.40, and the agent bargains before it books, so nothing says $384 yet.
+    expect(choice.candidate.bargain).toBe(true)
+    expect(choice.candidate.quote.total).toBe(usd(422.4))
+    // $2.08 a unit is the most within $400, which reserves $199.68, rounded up to $200. The caps
+    // hold the reserve to that, so the listed price's $211.20 reserve can't be taken.
+    expect(plannedQuote(want, choice.candidate)).toMatchObject({
+      total: usd(399.36),
+      reserve: usd(199.68),
+    })
+    expect(choice.proposal.buyer).toMatchObject({
+      suppliers: [TINDERBROOK],
+      capPerCommitment: dollars(200),
+      capOpenReserves: dollars(200),
+    })
+    const reasons = choice.proposal.reasons.buyer
+    expect(reasons?.suppliers).toBe(
+      'Tinderbrook Compute (test business) asks $422.40 for 192 H100 hours, over the $400 budget, so this agent bargains within it before booking',
+    )
+    expect(reasons?.capPerCommitment).toBe(
+      'Booking 192 H100 hours from Tinderbrook Compute (test business) within $400 reserves at most $199.68, rounded up to $200',
+    )
+    for (const line of Object.values(reasons ?? {})) {
+      expect(setupReasonJson.safeParse(line).success, line).toBe(true)
+    }
+    expect(
+      setupTermsProblem(
+        { buyer: choice.proposal.buyer, seller: null },
+        { agentKey: `0x${'11'.repeat(20)}`, now: NOW, ceilings: TESTNET },
+      ),
+    ).toBeNull()
   })
 
   it('ranks by the same rule as any want and leaves out what does not fit', async () => {
