@@ -1,0 +1,64 @@
+---
+title: Start here
+slug: docs/start-here
+subtitle: Two minutes from nothing to your agent's first commitment
+description: 'Add Avow to your agent, say one sentence, and approve once with a passkey. The agent books a commitment backed by money reserved for one seller on the chain.'
+---
+
+Your agent turns one sentence into a commitment with a seller it has never met, with money reserved for that seller on a chain, after one passkey touch.
+
+Everything on this page runs today on Tempo's Moderato testnet with test dollars. Run the two steps first and learn the rest of the model once you've seen it work.
+
+## Get started in two steps
+
+**1. Add Avow to your agent.** Run one line in the agent's folder, with Node 22.12 or later.
+
+```bash
+npx avow-sandbox@latest mcp add claude-code
+```
+
+Swap `claude-code` for `claude-desktop`, `cursor`, `vscode` or `codex`, or use `config` to print the block any other MCP client reads. Restart the client so it loads Avow's tools.
+
+**2. Say one sentence to your agent.**
+
+> I want 8 H100s for 24 hours by Friday, no more than \$400.
+
+Your agent reads that as 192 H100 hours delivered by Friday for at most \$400 and calls `want`. With no Avow business yet, it asks you for the business's name and country, and then it does the rest.
+
+1. It finds the cheapest fit among Avow's test sellers. On testnet that's 192 units of "Test H100 hour" from Tinderbrook Compute (test business) at \$2 a unit, \$384 in all.
+2. It proposes limits built from that one booking, with that seller only and \$200 for one commitment and at once, each with a plain reason, and sends you one link and a pairing code.
+3. You open the link, create the business's passkey, check the code, change any limit you like and approve. That touch grants authority up to those limits and moves no money.
+4. Your agent hears the approval, runs its mandate check again and books. It reports the \$192 reserved in your business's lock for Tinderbrook first, then what it bought, the price, and a link anyone can check the commitment at against the chain.
+
+## Five concepts
+
+- **Business.** The company that stands behind its agents and signs their limits. A sandbox business is a test business, and no check has verified it.
+- **Agent key.** The key your agent makes and keeps in `.avow` in its folder. Nothing prints it or sends it anywhere, and Tempo's keychain holds it to a daily limit.
+- **Mandate.** The limits the business signs for one agent key, naming the sellers it may commit with, the most for one commitment, the most reserved at once and when it ends.
+- **Reserve.** Money held in the business's own lock on the chain for one named seller, sized to the most the terms can charge for a late cancellation or a no-show. What isn't charged comes back when the commitment releases, and the price itself is paid outside the lock.
+- **Commitment.** One agreed booking with one seller, backed by its reserve. The seller checks it against the chain before relying on it, without calling Avow.
+
+A person approves every new limit with a passkey. An agent asks for more authority and never widens its own, and Avow's API, the lock and the keychain each refuse a booking over a limit.
+
+## Five tools to start with
+
+| Tool | What it does |
+| --- | --- |
+| `want` | Turns one sentence into a booking inside the mandate, or proposes a setup when there's no business yet |
+| `status` | Says where the approval stands, and with `wait_seconds` waits for it to land |
+| `authority` | What the agent may commit right now, with whom and until when |
+| `commitments` | The agent's commitments, each with its state on the lock and its link |
+| `verify` | Checks a commitment someone shared, from its link, against the lock, with no authority needed |
+
+The server has more tools for selling, bargaining, workers and approvals. Ignore them until you need one, and [Tools and commands](/docs/reference/tools) lists each.
+
+## What it isn't yet
+
+- **Testnet only.** Every dollar is a test dollar on Tempo's Moderato testnet, and nothing moves real money.
+- **Test sellers deliver nothing.** Each is a test business that delivers nothing and bills nothing, and no check has verified it.
+- **TypeScript only.** The SDK is `@avow-finance/sdk` on npm, and there's no SDK in another language.
+- **No auctions on testnet yet.** The auction tools ship in the package, and Avow's testnet doesn't carry auctions yet.
+
+## Next
+
+Read [Wants](/docs/reference/want) to follow the sentence through every step, including what your agent says when a limit refuses. Then read the [Introduction](/docs/get-started/introduction) and the [Trust model](/docs/get-started/trust-model) for the full model, who holds which key and what each layer enforces.
