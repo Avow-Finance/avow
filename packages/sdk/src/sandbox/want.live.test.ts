@@ -9,6 +9,7 @@ import {
   useSharedBusiness,
 } from '../../../../scripts/live/shared-business.mjs'
 import { fileStore } from '../node/platform.js'
+import { cheapestOf, largestTestBooking, TINDERBROOK, testFitsFor } from '../test/want-live.js'
 import { sandboxServices } from './services.js'
 import { prepareSandboxBusiness } from './setup.js'
 
@@ -22,7 +23,7 @@ const live = process.env.AVOW_LIVE_TEMPO === '1'
 
 describe.skipIf(!live)('a want on Moderato', () => {
   it(
-    "finds a test seller's GPU hours, ranks them, and says what would have to change to book them",
+    "finds a test business's cheapest GPU hours, ranks them, and says what would have to change to book them",
     async () => {
       const dir = mkdtempSync(join(tmpdir(), 'avow-want-live-'))
       const store = fileStore(join(dir, '.avow'))
@@ -45,31 +46,56 @@ describe.skipIf(!live)('a want on Moderato', () => {
       })
       const services = await sandboxServices({ store })
       const now = BigInt(Math.floor(Date.now() / 1000))
-      const choice = await services.findForWant({
+      const want = {
         what: 'test GPU hour',
         quantity: 4,
         deliverBy: now + 24n * 3600n,
         maxTotal: dollars(20),
-      })
+      }
+      // Tinderbrook sells more than one item the words fit, so the want is held to the cheapest
+      // fit on the day rather than to one item's name.
+      const cheapest = cheapestOf(await testFitsFor(want, now))
+      const choice = await services.findForWant(want)
       if (choice.kind !== 'needs_approval') throw new Error(`The want came to ${choice.kind}`)
       const { candidate, refusal, change } = choice.best
       expect(candidate.testBusiness).toBe(true)
       expect(candidate.supplier.name.endsWith(TEST_BUSINESS_SUFFIX)).toBe(true)
-      expect(candidate.version.item.name).toBe('Test GPU hour')
-      expect(candidate.quote.total).toBe(dollars(16))
+      expect(candidate.supplier.name.startsWith(TINDERBROOK)).toBe(true)
+      const picked = cheapest.find((f) => f.version.item.name === candidate.version.item.name)
+      expect(picked?.seller.startsWith(TINDERBROOK)).toBe(true)
+      expect(candidate.quote.total).toBe(picked?.total)
+      expect(candidate.quote.total).toBe(candidate.version.unitPrice * 4n)
       expect(['mandate.supplier_not_allowed', 'mandate.category_not_allowed']).toContain(
         refusal.code,
       )
       expect(change.kind === 'name_supplier' || change.kind === 'allow_category').toBe(true)
 
-      // Eight GPUs for a day is 192 GPU hours, which no test offer takes in one booking.
-      const day = await services.findForWant({
+      // Eight GPUs for a day is 192 GPU hours, which only an offer taking 192 units in one booking
+      // carries, and the want picks the cheapest of those.
+      const dayWant = {
         what: 'GPU hour',
         quantity: 192,
         deliverBy: now + 4n * 24n * 3600n,
         maxTotal: dollars(400),
+      }
+      const dayFits = cheapestOf(await testFitsFor(dayWant, now))
+      const day = await services.findForWant(dayWant)
+      if (day.kind !== 'needs_approval') throw new Error(`The 192-unit want came to ${day.kind}`)
+      const dayPicked = day.best.candidate
+      expect(dayPicked.testBusiness).toBe(true)
+      expect(dayPicked.version.rules.maxPerBooking).toBeGreaterThanOrEqual(192)
+      expect(dayFits.map((f) => f.version.item.name)).toContain(dayPicked.version.item.name)
+      expect(dayPicked.quote.total).toBe(dayFits[0]?.total)
+
+      // One unit more than any test offer takes in one booking fits nothing.
+      const beyond = (await largestTestBooking()) + 1
+      const none = await services.findForWant({
+        what: 'GPU hour',
+        quantity: beyond,
+        deliverBy: now + 4n * 24n * 3600n,
+        maxTotal: dollars(10_000),
       })
-      expect(day.kind).toBe('no_fit')
+      expect(none.kind).toBe('no_fit')
     },
     5 * 60_000,
   )

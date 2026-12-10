@@ -1,8 +1,11 @@
 import { mkdtempSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { dollars } from '@avow-finance/spec'
 import { describe, expect, it } from 'vitest'
-import { loadPendingWant } from '../sandbox/want-setup.js'
+import { toDollars } from '../sandbox/terms.js'
+import { loadPendingWant, roundedUpLimit } from '../sandbox/want-setup.js'
+import { cheapestOf, TINDERBROOK, testFitsFor } from '../test/want-live.js'
 import { mcpAgent } from './mcp.js'
 import { fileStore, SANDBOX_DIR } from './platform.js'
 
@@ -24,7 +27,22 @@ describe.skipIf(!live)('a want with no business on testnet', () => {
     async (ctx) => {
       const dir = mkdtempSync(join(tmpdir(), 'avow-want-setup-live-'))
       const agent = mcpAgent(dir)
-      const by = new Date(Date.now() + 24 * 3600_000).toISOString()
+      const deliverBy = Date.now() + 24 * 3600_000
+      const by = new Date(deliverBy).toISOString()
+      // Tinderbrook sells more than one item the words fit, so the proposal is held to the cheapest
+      // fit on the day rather than to one item's name.
+      const now = BigInt(Math.floor(Date.now() / 1000))
+      const cheapest = cheapestOf(
+        await testFitsFor(
+          {
+            what: 'test GPU hour',
+            quantity: 4,
+            deliverBy: BigInt(Math.floor(deliverBy / 1000)),
+            maxTotal: dollars(20),
+          },
+          now,
+        ),
+      )
       const asked = await agent.call('want', {
         what: 'test GPU hour',
         quantity: 4,
@@ -38,10 +56,20 @@ describe.skipIf(!live)('a want with no business on testnet', () => {
         ctx.skip("testnet's API doesn't take a setup proposal's categories yet")
       }
       expect(asked.isError, asked.text).toBe(false)
+      const chosenItem = (asked.structured as { chosen?: { item?: string } }).chosen?.item
+      const fit = cheapest.find((f) => f.version.item.name === chosenItem)
+      if (!fit) throw new Error(`The want chose ${chosenItem}, which isn't the cheapest test fit`)
+      expect(fit.seller.startsWith(TINDERBROOK)).toBe(true)
+      const limit = toDollars(roundedUpLimit(fit.reserve))
       expect(asked.structured).toMatchObject({
         status: 'waiting_for_approval',
-        chosen: { testBusiness: true, item: 'Test GPU hour', price: 16, reserve: 8 },
-        proposed: { perCommitment: 8, atOnce: 8, categories: ['service'] },
+        chosen: {
+          testBusiness: true,
+          item: fit.version.item.name,
+          price: toDollars(fit.total),
+          reserve: toDollars(fit.reserve),
+        },
+        proposed: { perCommitment: limit, atOnce: limit, categories: ['service'] },
         setup: { at: 'waiting' },
       })
       expect(asked.text).toMatch(/#setup-[0-9a-f]{32}/)
