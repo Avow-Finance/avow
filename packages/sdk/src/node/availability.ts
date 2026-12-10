@@ -71,6 +71,7 @@ export const TOOL_AVAILABILITY = {
   bid: AUCTIONS,
   auctions: AUCTIONS,
   auction_outcome: AUCTIONS,
+  tender_invites: AUCTIONS,
 } as const satisfies Record<McpToolName, Availability>
 
 /** Every command `avow-sandbox help --all` describes, by its first word. */

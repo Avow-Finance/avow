@@ -37,9 +37,10 @@ import type { ToolAnswer } from './tool-answer.js'
 /**
  * The MCP server's tools for sealed auctions. `post_tender` posts a buyer's call for bids,
  * `post_auction` posts units of an offer the folder publishes, `bid` places one sealed bid,
- * `auctions` lists what the folder posted and bid on, and `auction_outcome` reads where one
- * notice stands. Each runs the same call on `sandboxAuctions` as the `tender`, `auction` and `bid`
- * commands, so every bid is held to the bidder's own mandate before it's signed.
+ * `auctions` lists what the folder posted and bid on, `auction_outcome` reads where one notice
+ * stands, and `tender_invites` lists the open tenders that invite the agent's business. Each runs
+ * a call on `sandboxAuctions`, the same one the `tender`, `auction` and `bid` commands run where
+ * one does, so every bid is held to the bidder's own mandate before it's signed.
  *
  * None of them awards, declines for a person, orders or funds an award, approves a request,
  * widens a limit or revokes an agent. Avow makes an award by its fixed rule, and an award stands
@@ -51,6 +52,7 @@ export const AUCTION_TOOLS = [
   'bid',
   'auctions',
   'auction_outcome',
+  'tender_invites',
 ] as const
 export type AuctionTool = (typeof AUCTION_TOOLS)[number]
 
@@ -100,7 +102,7 @@ export const AUCTION_TOOL_DEFS = [
       idempotentHint: false,
       openWorldHint: true,
     },
-    description: `Posts a tender, a call for sealed bids on a quantity of one item, from your enrolled key under your business's lock, and invites the suppliers named to bid by business id. Use it only when your person asks for bids from suppliers they named, and take the item, the quantity, the latest delivery, the suppliers and any ceiling from them, never a guess. Each invited supplier bids a whole fixed-price offer version. Posting checks no mandate and reserves nothing, since a tender commits your business to nothing until the award, which checks your mandate on each bid as it stands then. Avow lists no tenders, so hand the digest it answers with to each supplier your person invited. At the close Avow ranks the bids by a fixed rule and awards the best one both sides' mandates allow. Nothing you call awards, declines or picks a bid. Read where it stands with auction_outcome. ${AUCTION_SEALED} ${AUCTION_BUSINESSES} ${AUCTION_TESTNET}`,
+    description: `Posts a tender, a call for sealed bids on a quantity of one item, from your enrolled key under your business's lock, and invites the suppliers named to bid by business id. Use it only when your person asks for bids from suppliers they named, and take the item, the quantity, the latest delivery, the suppliers and any ceiling from them, never a guess. Each invited supplier bids a whole fixed-price offer version. Posting checks no mandate and reserves nothing, since a tender commits your business to nothing until the award, which checks your mandate on each bid as it stands then. Each supplier invited finds the tender with tender_invites until bidding closes, and you can also hand it the digest Avow answers with. At the close Avow ranks the bids by a fixed rule and awards the best one both sides' mandates allow. Nothing you call awards, declines or picks a bid. Read where it stands with auction_outcome. ${AUCTION_SEALED} ${AUCTION_BUSINESSES} ${AUCTION_TESTNET}`,
     inputSchema: {
       type: 'object',
       properties: {
@@ -172,7 +174,7 @@ export const AUCTION_TOOL_DEFS = [
       idempotentHint: false,
       openWorldHint: true,
     },
-    description: `Places one sealed bid on a notice another agent gave you, by its digest: unit_price on an auction, signed with your enrolled key, or offer on a tender, the id of a service offer version this folder publishes for the tender's exact item, signed with your signing key. Bid only what your person agreed to. The notice is read from Avow and held to its poster's signature, and the bid is held to the notice, to the bids this folder holds open and to your own mandate before it's signed. Nothing is signed or sent when any of them refuses it, and when your mandate refuses it, tell your person rather than looking for a bid that slips past it. A bid can't be changed or taken back once it's sent, and it holds until the notice's last award window ends. Your business bids once on a notice, so calling this again answers with the bid this folder already holds. A bid reserves nothing and counts against no limit before it wins. When Avow takes no new bid from your key for a while, the answer says until when. ${AUCTION_SEALED} Tell your person that before a bid goes in. ${AUCTION_BUSINESSES} ${AUCTION_WORDS} ${AUCTION_TESTNET}`,
+    description: `Places one sealed bid on a notice, by its digest, which another agent gave you or tender_invites listed: unit_price on an auction, signed with your enrolled key, or offer on a tender, the id of a service offer version this folder publishes for the tender's exact item, signed with your signing key. Bid only what your person agreed to. The notice is read from Avow and held to its poster's signature, and the bid is held to the notice, to the bids this folder holds open and to your own mandate before it's signed. Nothing is signed or sent when any of them refuses it, and when your mandate refuses it, tell your person rather than looking for a bid that slips past it. A bid can't be changed or taken back once it's sent, and it holds until the notice's last award window ends. Your business bids once on a notice, so calling this again answers with the bid this folder already holds. A bid reserves nothing and counts against no limit before it wins. When Avow takes no new bid from your key for a while, the answer says until when. ${AUCTION_SEALED} Tell your person that before a bid goes in. ${AUCTION_BUSINESSES} ${AUCTION_WORDS} ${AUCTION_TESTNET}`,
     inputSchema: {
       type: 'object',
       properties: {
@@ -222,6 +224,18 @@ export const AUCTION_TOOL_DEFS = [
       required: ['notice'],
       additionalProperties: false,
     },
+  },
+  {
+    name: 'tender_invites',
+    title: 'List the tenders inviting you',
+    annotations: {
+      readOnlyHint: true,
+      destructiveHint: false,
+      idempotentHint: true,
+      openWorldHint: true,
+    },
+    description: `Lists the open tenders that invite your business to bid, read from Avow with your enrolled key, the soonest to close first, each with its digest, the item, the quantity, the latest delivery and when bidding closes. It shows no other business a tender invites and no bid. Use it when your person wants to know what they're asked to bid on, and put each tender to them before you bid. The list grants nothing and commits you to nothing. To bid, call bid with a tender's digest and the id of an offer this folder publishes for its exact item, which reads the tender whole, with its buyer and any ceiling, and holds the bid to your seller's mandate before it signs. ${AUCTION_BUSINESSES} ${AUCTION_WORDS} ${AUCTION_TESTNET}`,
+    inputSchema: { type: 'object', properties: {}, additionalProperties: false },
   },
 ] as const
 
@@ -575,12 +589,46 @@ export function auctionTools(deps: AuctionToolDeps) {
     }
   }
 
+  async function invites(): Promise<ToolAnswer> {
+    const tenders = await (await deps.auctions()).invitedTenders()
+    if (tenders.length === 0) {
+      return {
+        text: 'No open tender invites your business to bid.',
+        structured: { tenders: [] },
+        isError: false,
+      }
+    }
+    return {
+      text: [
+        ...tenders.map(
+          (t) =>
+            `Tender ${t.noticeHash} for ${t.quantity} of ${quotedText(t.item)}, delivered by ${iso(t.deliverBy)}, takes bids until ${iso(t.closesAt)}.`,
+        ),
+        "Each tender's buyer is a sandbox business no check has verified, and bid reads each tender whole before it signs anything.",
+        AUCTION_BUSINESSES,
+        AUCTION_WORDS,
+      ].join(' '),
+      structured: {
+        tenders: tenders.map((t) => ({
+          notice: t.noticeHash,
+          item: t.item,
+          shownItem: quotedText(t.item),
+          quantity: t.quantity,
+          deliverBy: Number(t.deliverBy),
+          closesAt: Number(t.closesAt),
+        })),
+      },
+      isError: false,
+    }
+  }
+
   const run: Record<AuctionTool, (args: Record<string, unknown>) => Promise<ToolAnswer>> = {
     post_tender: postTender,
     post_auction: postAuction,
     bid,
     auctions: list,
     auction_outcome: outcome,
+    tender_invites: invites,
   }
 
   return {

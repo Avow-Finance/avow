@@ -17,11 +17,19 @@ import {
 } from './auction-notice.js'
 import { type BidReceiptLine, bidReceiptLineJson } from './auction-outcome.js'
 import type { AvowDomain, Signed, Timestamp } from './eip712.js'
+import { isCount } from './fields.js'
 import { bytes32, objectJson, u64 } from './json-fields.js'
 import { isKeySignature } from './keychain.js'
 import { type OfferSpec, offerSpecJson } from './offer-spec.js'
 import { parseSealedBid } from './sealed-bid.js'
-import { type ServiceOfferVersion, serviceOfferVersionJson, soundOfferVersion } from './service.js'
+import {
+  SERVICE_NAME_MAX,
+  SERVICE_QUANTITY_MAX,
+  type ServiceOfferVersion,
+  serviceOfferVersionJson,
+  soundOfferVersion,
+} from './service.js'
+import { isPlainText } from './text.js'
 import { type Parsed, parseSigned, timestampJson } from './wire.js'
 
 /**
@@ -320,4 +328,51 @@ export function parseBidderCooldown(json: unknown): bigint | null {
     .object({ error: z.object({ reason: z.literal('auction.bidder_cooldown'), retryAt: u64 }) })
     .safeParse(json)
   return read.success ? read.data.error.retryAt : null
+}
+
+/** The most open tenders one read of a business's invitations lists, the soonest to close first. */
+export const TENDER_INVITES_LISTED_MAX = 50
+
+/**
+ * An open tender that invites the reader's business, as Avow lists it: only what a supplier needs to
+ * decide whether to bid. The tender's buyer, its ceiling, its spec and every other business it
+ * invites stay out, and so does every bid. A bid reads the whole notice by its digest, held to its
+ * poster's signature, before it's signed, so nothing here is trusted beyond choosing what to read.
+ */
+export interface TenderInvite {
+  /** The tender's digest, which `SANDBOX_PATHS.auctionNotice` reads and a bid names. */
+  noticeHash: Hex
+  /** The item, in the buyer's words, which is another business's plain text on one line. */
+  item: string
+  quantity: number
+  /** The latest delivery the tender takes, in unix seconds. */
+  deliverBy: bigint
+  /** When bidding closes, in unix seconds by Avow's clock. */
+  closesAt: bigint
+}
+
+const tenderInviteJson = z.strictObject({
+  noticeHash: bytes32,
+  item: z.string().refine((s) => isPlainText(s, SERVICE_NAME_MAX)),
+  quantity: z.number().refine((q) => isCount(q, SERVICE_QUANTITY_MAX)),
+  deliverBy: u64,
+  closesAt: u64,
+})
+
+const tenderInvitesJson = z.strictObject({
+  tenders: z.array(tenderInviteJson).max(TENDER_INVITES_LISTED_MAX),
+})
+
+/**
+ * Reads Avow's list of the open tenders that invite the reader's business, each held to the rules
+ * a tender's own fields keep, with no digest listed twice. The list grants nothing, and each tender
+ * is read whole, and its signature checked, before anyone bids on it.
+ */
+export function parseTenderInvites(json: unknown): Parsed<TenderInvite[]> {
+  const read = tenderInvitesJson.safeParse(json)
+  if (!read.success) return { ok: false, reason: 'message.invalid' }
+  const tenders = read.data.tenders.map((t) => ({ ...t }))
+  const digests = new Set(tenders.map((t) => t.noticeHash))
+  if (digests.size !== tenders.length) return { ok: false, reason: 'message.invalid' }
+  return { ok: true, value: tenders }
 }

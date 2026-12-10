@@ -22,7 +22,7 @@ export function keptSentence(kept: KeptAuction, now: bigint): string {
   if (kept.role === 'poster') {
     const handOut =
       kept.notice.kind === 'tender'
-        ? 'Avow lists no tenders, so hand this digest to each supplier you invited.'
+        ? 'Each supplier invited finds it among the tenders that invite its business until bidding closes.'
         : 'Avow lists no auctions, so hand this digest to the buyers you want to bid.'
     return `Posted ${kept.notice.kind} ${kept.noticeHash}. ${closes} ${handOut}`
   }
