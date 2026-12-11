@@ -84,6 +84,13 @@ export const FIRM_QUOTE_TYPES = {
 } as const
 
 /**
+ * The business id a seller's mandate reads a buyer with no business yet as, which no business has.
+ * A firm quote's sale is checked with that buyer, no country and no business check, so a mandate
+ * that names its buyers, excludes any country or asks for a business check refuses it.
+ */
+export const NO_BUSINESS_YET = 'no-business-yet'
+
+/**
  * The longest a firm quote stands from when it's signed. A setup's booking stops being approvable
  * sooner, and the setup's check holds the quote to that too.
  */

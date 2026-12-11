@@ -4,8 +4,16 @@ import { type DeclineReason, isDeclineReason, supplierMayDecline } from './decli
 import { signedFirmQuoteJson } from './firm-quote.js'
 import { address, businessIdJson, bytes32, u64, u256 } from './json-fields.js'
 import {
+  negotiationRules,
+  PRICE_MAY_EXCEED_LISTING,
+  proposedVersion,
+  termsMovedFrom,
+} from './negotiation.js'
+import type { ReasonCode } from './reasons.js'
+import {
   SERVICE_QUANTITY_MAX,
   type ServiceOfferVersion,
+  serviceOfferQuote,
   serviceOfferVersionJson,
 } from './service.js'
 
@@ -31,6 +39,37 @@ export const firmQuoteAskJson = z.strictObject({
   salt: bytes32,
 })
 export type FirmQuoteAsk = z.infer<typeof firmQuoteAskJson>
+
+/**
+ * Why an ask's terms aren't ones `base`, the listed version it names, lets a buyer open at, or null
+ * when they are: the price no higher than the listing, only the terms the offer opens moved, the
+ * lead time the offer's own or within its band, and units the version can quote. It's read the
+ * way a thread's opening proposal is, and the seller's agent and Avow both hold an ask to it,
+ * giving `terms.not_negotiable` or `quantity.out_of_range`.
+ */
+export function firmQuoteAskProblem(
+  base: ServiceOfferVersion,
+  ask: Pick<FirmQuoteAsk, 'quantity' | 'unitPrice' | 'leadTime'>,
+): ReasonCode | null {
+  const rules = negotiationRules(base)
+  const asked = { quantity: ask.quantity, unitPrice: ask.unitPrice, leadTime: ask.leadTime }
+  if (!PRICE_MAY_EXCEED_LISTING && asked.unitPrice > base.unitPrice) return 'terms.not_negotiable'
+  if (termsMovedFrom(base, null, asked).some((term) => !rules.open.includes(term))) {
+    return 'terms.not_negotiable'
+  }
+  if (asked.leadTime !== base.rules.leadTime) {
+    const band = rules.leadTime
+    if (!band || asked.leadTime < band.min || asked.leadTime > band.max) {
+      return 'terms.not_negotiable'
+    }
+  }
+  try {
+    serviceOfferQuote(proposedVersion(base, asked), asked.quantity)
+  } catch {
+    return 'quantity.out_of_range'
+  }
+  return null
+}
 
 /** How long a seller has to answer an ask before Avow takes no answer to it. */
 export const FIRM_QUOTE_ASK_LASTS = 120n

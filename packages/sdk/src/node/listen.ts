@@ -6,6 +6,7 @@ import {
   offerItemOf,
   type ReasonCode,
 } from '@avow-finance/spec'
+import type { FirmQuoteOptInStep } from '../sandbox/firm-quote-opt-in.js'
 import type { FirmQuoteSellStep } from '../sandbox/firm-quote-selling.js'
 import { sandboxMailbox } from '../sandbox/mailbox.js'
 import type { InboxRead } from '../sandbox/mailbox-context.js'
@@ -662,6 +663,14 @@ export async function runListener(deps: ListenDeps): Promise<ListenStop> {
       onFirmQuoteError: (ask: { id: string }, error: unknown) => {
         out.error(`Firm quote ask ${ask.id}: ${message(error)}`)
       },
+      onFirmQuoteOptIn: (sent: { step: FirmQuoteOptInStep | null } | { error: unknown }) => {
+        if ('error' in sent) {
+          out.error(`Firm quote opt-in: ${message(sent.error)}`)
+          return
+        }
+        const line = firmQuoteOptInSentence(sent.step)
+        if (line) out.log(line)
+      },
     }
     const loops = [
       mailbox.listen(told),
@@ -711,6 +720,25 @@ export function firmQuoteSellSentence(askId: string, step: FirmQuoteSellStep): s
   }
   if (step.step === 'declined') return `Firm quote ask ${askId}: declined as ${step.reason}.`
   return null
+}
+
+/**
+ * What sending the firm quote opt-in says, or null when nothing was sent. Avow routes asks only
+ * while it keeps a signed opt-in from the seller's registered signing key that says it answers.
+ */
+export function firmQuoteOptInSentence(step: FirmQuoteOptInStep | null): string | null {
+  if (!step) return null
+  if (step.kind === 'unavailable') {
+    return "This sandbox carries no firm quote asks, so the agent's opt-in wasn't kept and no ask will reach it."
+  }
+  const kept = step.standing.kept?.message
+  if (kept?.answers && step.standing.answers) {
+    return "Avow keeps this agent's signed opt-in, so it routes firm quote asks from agents whose person has no business yet here, and the agent answers each by its bargaining rule."
+  }
+  if (kept?.answers) {
+    return "Avow keeps this agent's signed opt-in but routes no firm quote asks here, since its signing key isn't the business's registered key or is revoked."
+  }
+  return 'This agent withdrew its firm quote opt-in, so Avow routes no more asks here.'
 }
 
 /** The flag that has `listen` answer firm quote asks, which only a developer turns on. */

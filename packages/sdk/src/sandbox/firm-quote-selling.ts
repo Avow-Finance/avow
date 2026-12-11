@@ -6,12 +6,13 @@ import {
   type FirmQuote,
   type FirmQuoteAnswerBody,
   type FirmQuoteAskStanding,
+  firmQuoteAskProblem,
   firmQuoteTypedData,
   MESSAGE_VERSIONS,
+  NO_BUSINESS_YET,
   negotiationRules,
   offerQuote,
   offerVersionId,
-  PRICE_MAY_EXCEED_LISTING,
   proposedVersion,
   publishedOffer,
   type ReasonCode,
@@ -20,7 +21,6 @@ import {
   type ServiceSettlement,
   type ServiceTerms,
   type Signed,
-  serviceOfferQuote,
   serviceOfferTerms,
   setupBookingLapse,
   supplierDeclineReason,
@@ -50,8 +50,8 @@ import { mandateToHold, SellerMandateRefusal, type SellerStanding } from './sell
  * mandate again, with the buyer known, when the buyer orders it once its setup has landed.
  */
 
-/** A business id no business has, which a seller's mandate reads a buyer with no business as. */
-export const NO_BUSINESS_YET = 'no-business-yet'
+/** The buyer a seller's mandate reads a firm quote's sale with, from the spec. */
+export { NO_BUSINESS_YET } from '@avow-finance/spec'
 
 /** What answering an ask came to. */
 export type FirmQuoteSellStep =
@@ -141,21 +141,11 @@ export async function sellFirmQuote(
   // The buyer's ask, held to the offer as a thread's opening proposal is.
   const rules = negotiationRules(base)
   const asked = { quantity: ask.quantity, unitPrice: ask.unitPrice, leadTime: ask.leadTime }
-  if (
-    (!PRICE_MAY_EXCEED_LISTING && asked.unitPrice > base.unitPrice) ||
-    termsMovedFrom(base, null, asked).some((term) => !rules.open.includes(term)) ||
-    (asked.leadTime !== base.rules.leadTime &&
-      (!rules.leadTime ||
-        asked.leadTime < rules.leadTime.min ||
-        asked.leadTime > rules.leadTime.max))
-  ) {
-    return decline('terms.not_negotiable', null, standing)
+  const unfit = firmQuoteAskProblem(base, asked)
+  if (unfit === 'terms.not_negotiable' || unfit === 'quantity.out_of_range') {
+    return decline(unfit, null, standing)
   }
-  try {
-    serviceOfferQuote(proposedVersion(base, asked), asked.quantity)
-  } catch {
-    return decline('quantity.out_of_range', null, standing)
-  }
+  if (unfit) return decline('terms.not_negotiable', null, standing)
 
   // The rule's answer to the ask as the opening proposal of a thread, with no moves before it.
   const picked = sellerBargainMove({

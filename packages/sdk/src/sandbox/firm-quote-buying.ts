@@ -12,7 +12,7 @@ import {
   toWire,
 } from '@avow-finance/spec'
 import { type Address, type Hex, isAddressEqual } from 'viem'
-import { AvowApiError, avowRequests } from '../http.js'
+import { AvowApiError, avowRequests, routeAbsent } from '../http.js'
 import { openRequestKey } from './connect.js'
 
 /**
@@ -30,6 +30,8 @@ export type FirmQuoteOutcome =
   | { kind: 'declined'; reason: DeclineReason }
   /** The seller didn't answer in time, or Avow couldn't be read. */
   | { kind: 'no_answer' }
+  /** The seller hasn't opted in to answer firm quote asks, so Avow carried none to it. */
+  | { kind: 'not_answering' }
   /** Avow carries no firm quote asks on this deployment. */
   | { kind: 'unavailable' }
 
@@ -101,7 +103,11 @@ export function sandboxFirmQuoteAsker(o: {
         }
       } catch (error) {
         // A deployment from before firm quotes has no such route.
-        if (error instanceof AvowApiError && error.status === 404) return { kind: 'unavailable' }
+        if (routeAbsent(error)) return { kind: 'unavailable' }
+        // Avow routes an ask only to a seller whose signed opt-in it keeps.
+        if (error instanceof AvowApiError && error.reason === 'firm_quote.unavailable') {
+          return { kind: 'not_answering' }
+        }
         if (error instanceof AvowApiError) return { kind: 'no_answer' }
         throw error
       }

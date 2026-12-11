@@ -11,6 +11,7 @@ import {
   firmQuoteTypedData,
   quotedBookingJson,
 } from './firm-quote.js'
+import { firmQuoteAskProblem } from './firm-quote-ask.js'
 import { proposedVersion } from './negotiation.js'
 import { REASON_CODES } from './reasons.js'
 import {
@@ -294,5 +295,25 @@ describe('firmQuoteProblem', () => {
       setupTermsProblem({ buyer, seller: null, booking: b }, { ...c, agentKey: newKey().address })
         ?.code,
     ).toBe('firm_quote.mismatch')
+  })
+})
+
+describe("an ask's terms, held to the listed offer as a thread's opening proposal is", () => {
+  const ask = { quantity: 192, unitPrice: usd(1.76), leadTime: HOUR }
+
+  it('takes an opening price at or under the listing on an offer that opens it', () => {
+    expect(firmQuoteAskProblem(base, ask)).toBeNull()
+    expect(firmQuoteAskProblem(base, { ...ask, unitPrice: base.unitPrice })).toBeNull()
+  })
+
+  it('refuses a price over the listing, a term the offer keeps shut and a lead time off its band', () => {
+    expect(firmQuoteAskProblem(base, { ...ask, unitPrice: usd(2.3) })).toBe('terms.not_negotiable')
+    const shut = { ...base, negotiation: undefined } as ServiceOfferVersion
+    expect(firmQuoteAskProblem(shut, ask)).toBe('terms.not_negotiable')
+    expect(firmQuoteAskProblem(base, { ...ask, leadTime: 2n * HOUR })).toBe('terms.not_negotiable')
+  })
+
+  it('refuses units the version can never quote', () => {
+    expect(firmQuoteAskProblem(base, { ...ask, quantity: 201 })).toBe('quantity.out_of_range')
   })
 })
