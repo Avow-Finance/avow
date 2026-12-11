@@ -6,9 +6,9 @@ import {
   type ServiceOfferVersion,
   THREAD_PROPOSALS_MAX,
 } from '@avow-finance/spec'
-import { zeroHash } from 'viem'
+import { type Hex, keccak256, stringToHex, zeroHash } from 'viem'
 import { describe, expect, it } from 'vitest'
-import { acceptAtOf, floorOf, sellerBargainMove } from './seller-bargain.js'
+import { acceptAtOf, floorOf, privateAcceptAt, sellerBargainMove } from './seller-bargain.js'
 
 const HOUR = 3600n
 
@@ -33,7 +33,14 @@ const base = {
   },
 } as unknown as ServiceOfferVersion
 
-const mandate = (negotiable: OpenTerm[] = ['unitPrice'], floor = dollars(40)) => ({
+const MANDATE_ID = keccak256(stringToHex('seller-bargain-mandate'))
+
+const mandate = (
+  negotiable: OpenTerm[] = ['unitPrice'],
+  floor = dollars(40),
+  mandateId: Hex = MANDATE_ID,
+) => ({
+  mandateId,
   negotiable,
   limits: [
     {
@@ -60,9 +67,12 @@ const move = (side: 'buyer' | 'supplier', price: bigint, change: Partial<Negotia
 const rules = { proposalsMax: THREAD_PROPOSALS_MAX }
 
 describe("a selling agent's bargaining rule", () => {
-  it('reads its floor from the mandate and its accept-at price halfway to the listing', () => {
+  it('reads its floor from the mandate and keeps its own accept-at price between it and the listing', () => {
     expect(floorOf(base, mandate())).toBe(dollars(40))
-    expect(acceptAtOf(base, mandate())).toBe(dollars(45))
+    const own = acceptAtOf(base, mandate())
+    expect(own).toBe(privateAcceptAt(dollars(40), dollars(50), MANDATE_ID, 'Transcript'))
+    expect(own).toBeGreaterThan(dollars(40))
+    expect(own).toBeLessThanOrEqual(dollars(50))
     // A price the mandate doesn't let the agent move stays at the listing.
     expect(floorOf(base, mandate(['quantity']))).toBe(dollars(50))
     expect(floorOf(base, null)).toBe(dollars(50))
@@ -81,6 +91,7 @@ describe("a selling agent's bargaining rule", () => {
         proposals: 1,
         rules,
         mandate: mandate(),
+        policy: { acceptAt: dollars(45) },
       }),
     ).toEqual({ move: 'accept' })
   })
@@ -95,6 +106,7 @@ describe("a selling agent's bargaining rule", () => {
         proposals: 1,
         rules,
         mandate: mandate(),
+        policy: { acceptAt: dollars(45) },
       }),
     ).toEqual({ move: 'counter', change: { unitPrice: dollars(47) } })
     const low = move('buyer', dollars(20), { kind: 'propose' })
@@ -106,6 +118,7 @@ describe("a selling agent's bargaining rule", () => {
         proposals: 1,
         rules,
         mandate: mandate(),
+        policy: { acceptAt: dollars(45) },
       }),
     ).toEqual({ move: 'counter', change: { unitPrice: dollars(45) } })
   })
@@ -116,7 +129,15 @@ describe("a selling agent's bargaining rule", () => {
     const head = move('buyer', dollars(42))
     const moves = [{ move: opening }, { move: ours }, { move: head }]
     expect(
-      sellerBargainMove({ base, moves, head, proposals: 3, rules, mandate: mandate() }),
+      sellerBargainMove({
+        base,
+        moves,
+        head,
+        proposals: 3,
+        rules,
+        mandate: mandate(),
+        policy: { acceptAt: dollars(45) },
+      }),
     ).toEqual({ move: 'counter', change: { unitPrice: dollars(45) } })
     const short = { proposalsMax: 4 }
     expect(
@@ -132,30 +153,87 @@ describe("a selling agent's bargaining rule", () => {
     ).toEqual({ move: 'counter', change: { unitPrice: dollars(46) } })
   })
 
-  it('accepts at or above its floor once it may counter no more, and declines below it', () => {
+  it('accepts at or above its accept-at price once it may counter no more, and declines below it', () => {
     const short = { proposalsMax: 1 }
-    const above = move('buyer', dollars(41), { kind: 'propose' })
-    expect(
-      sellerBargainMove({
+    const close = (price: bigint) => {
+      const head = move('buyer', price, { kind: 'propose' })
+      return sellerBargainMove({
         base,
-        moves: [{ move: above }],
-        head: above,
+        moves: [{ move: head }],
+        head,
         proposals: 1,
         rules: short,
         mandate: mandate(),
-      }),
-    ).toEqual({ move: 'accept' })
-    const below = move('buyer', dollars(39), { kind: 'propose' })
-    expect(
-      sellerBargainMove({
+        policy: { acceptAt: dollars(45) },
+      })
+    }
+    expect(close(dollars(45))).toEqual({ move: 'accept' })
+    // Above the floor and under the accept-at price is declined, so the close shows no floor.
+    expect(close(dollars(41))).toEqual({ move: 'decline', reason: 'negotiation.rounds_exhausted' })
+    expect(close(dollars(39))).toEqual({ move: 'decline', reason: 'negotiation.rounds_exhausted' })
+  })
+
+  it('shows a buyer that bargains low the same moves whatever the floor under the accept-at price', () => {
+    // Two sellers list at $50 with the same accept-at price and different floors. A buyer that
+    // opens low, counters and probes the last round sees the same thing from each, so nothing it
+    // sees tells the floors apart.
+    const watch = (floor: bigint) => {
+      const m = mandate(['unitPrice'], floor)
+      const policy = { acceptAt: dollars(46) }
+      const opening = move('buyer', dollars(20), { kind: 'propose' })
+      const first = sellerBargainMove({
         base,
-        moves: [{ move: below }],
-        head: below,
+        moves: [{ move: opening }],
+        head: opening,
         proposals: 1,
-        rules: short,
-        mandate: mandate(),
-      }),
-    ).toEqual({ move: 'decline', reason: 'negotiation.rounds_exhausted' })
+        rules: { proposalsMax: 3 },
+        mandate: m,
+        policy,
+      })
+      const ours = move('supplier', first.move === 'counter' ? (first.change.unitPrice ?? 0n) : 0n)
+      const probes = [dollars(41), dollars(44), dollars(45)].map((price) => {
+        const head = move('buyer', price)
+        return sellerBargainMove({
+          base,
+          moves: [{ move: opening }, { move: ours }, { move: head }],
+          head,
+          proposals: 3,
+          rules: { proposalsMax: 3 },
+          mandate: m,
+          policy,
+        })
+      })
+      return { first, probes }
+    }
+    expect(watch(dollars(30))).toEqual(watch(dollars(44)))
+    expect(watch(dollars(30)).first).toEqual({
+      move: 'counter',
+      change: { unitPrice: dollars(46) },
+    })
+  })
+
+  it('works its own accept-at price out from the mandate id, which no buyer sees', () => {
+    // The same floor and listing under two mandates give unrelated prices, so the price published
+    // by a rule of floor and listing alone, which a buyer could invert, isn't the one used.
+    const one = privateAcceptAt(dollars(40), dollars(50), MANDATE_ID, 'Transcript')
+    const other = privateAcceptAt(
+      dollars(40),
+      dollars(50),
+      keccak256(stringToHex('another-mandate')),
+      'Transcript',
+    )
+    expect(one).not.toBe(other)
+    // The same mandate and item give the same price every time, so threads show one price.
+    expect(privateAcceptAt(dollars(40), dollars(50), MANDATE_ID, 'Transcript')).toBe(one)
+    // Every price is above the floor and at most the listing, across many mandates.
+    for (let i = 0; i < 200; i++) {
+      const id = keccak256(stringToHex(`mandate-${i}`))
+      const price = privateAcceptAt(dollars(40), dollars(50), id, 'Transcript')
+      expect(price).toBeGreaterThan(dollars(40))
+      expect(price).toBeLessThanOrEqual(dollars(50))
+    }
+    // With no span between them the accept-at price is the listing.
+    expect(privateAcceptAt(dollars(50), dollars(50), MANDATE_ID, 'Transcript')).toBe(dollars(50))
   })
 
   it('puts back a term the mandate keeps fixed, and moves only what it may', () => {

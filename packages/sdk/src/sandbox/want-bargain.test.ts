@@ -8,7 +8,7 @@ import {
   termsPrice,
   threadStateAt,
 } from '@avow-finance/spec'
-import type { Hex } from 'viem'
+import { type Hex, keccak256, stringToHex } from 'viem'
 import { generatePrivateKey, privateKeyToAccount } from 'viem/accounts'
 import { describe, expect, it } from 'vitest'
 import type { ServicePreflight } from './agent.js'
@@ -63,6 +63,7 @@ const want: Want = {
 
 /** The seller's mandate as its rule reads it, with a $2 floor on the H100 hour. */
 const sellerMandate = {
+  mandateId: keccak256(stringToHex('want-bargain-seller')),
   limits: [
     {
       category: 'service' as const,
@@ -256,8 +257,8 @@ describe('a buying agent bargaining for a want', () => {
     ])
   })
 
-  it('against the default accept-at price of $2.10, counters toward the budget and never books over it', async () => {
-    const m = market()
+  it('against an accept-at price of $2.10, counters toward the budget and never books over it', async () => {
+    const m = market(dollars(2.1))
     const outcome = await bargainForWant(m.deps, { offer: h100, want, pollEvery: 1 })
     // $2.10 for 192 units is $403.20, over the budget, so the agent counters, the last time at the
     // budget's $2.08, and the seller holds at $2.10 until the thread allows no more. The agent then

@@ -9,6 +9,7 @@ import {
   type ServiceOfferVersion,
   sellingLimitFor,
 } from '@avow-finance/spec'
+import { encodePacked, type Hex, hexToBigInt, keccak256, slice } from 'viem'
 import type { CounterChange } from './thread-moves.js'
 
 /**
@@ -20,22 +21,29 @@ import type { CounterChange } from './thread-moves.js'
  * 2. Otherwise it counters, halfway between the buyer's price and its own last ask, and never under
  *    the accept-at price. Its last counter-offer the thread allows is the accept-at price itself.
  * 3. When the thread allows it no more counter-offers, it accepts a proposal at or above its
- *    floor, and declines anything lower with `negotiation.rounds_exhausted`.
+ *    accept-at price, and declines anything lower with `negotiation.rounds_exhausted`.
  *
  * The floor is the lowest unit price the person gave in guided setup, as the seller's mandate in
- * force holds it for the item. The accept-at price is the developer's to set, and left out it's
- * halfway between the floor and the listed price, rounded up. Only the terms the mandate names as
- * negotiable move: a price the agent may not move stays at the listing, and a quantity or lead time
- * it may not move goes back to the buyer's opening quantity or the offer's own lead time in its
- * counter-offer. Every move it picks is still checked against the thread and the mandate before
- * it's signed, so this decides what to try and never what's allowed.
+ * force holds it for the item, and the buyer never sees it. No move reads the floor except through
+ * the accept-at price, so a buyer that bargains to the end, or opens thread after thread, learns
+ * the accept-at price and only that the floor is at or under it. The accept-at price is the
+ * developer's to set. Left out, it's a point between the floor and the listed price that only the
+ * seller can work out, from the mandate's own random id, which no buyer sees, since a listing and
+ * a quote name the mandate by its hash. A price published as a function of the floor and the
+ * listing alone would let any buyer work the floor back out of the last counter-offer.
+ *
+ * Only the terms the mandate names as negotiable move: a price the agent may not move stays at the
+ * listing, and a quantity or lead time it may not move goes back to the buyer's opening quantity or
+ * the offer's own lead time in its counter-offer. Every move it picks is still checked against the
+ * thread and the mandate before it's signed, so this decides what to try and never what's allowed.
  */
 
 /** What a developer can set about how its selling agent bargains. */
 export interface BargainPolicy {
   /**
-   * The lowest unit price, in micros, the agent accepts without countering. It's held between the
-   * floor and the listed price. Left out, it's halfway between them, rounded up.
+   * The lowest unit price, in micros, the agent accepts. It's held between the floor and the listed
+   * price. Left out, it's `privateAcceptAt`. The agent's last counter-offer shows it to any buyer
+   * that bargains to the end, so an accept-at price at the floor shows the floor.
    */
   acceptAt?: bigint
 }
@@ -59,13 +67,39 @@ export interface SellerBargainInput {
    * The seller's mandate in force, or null where the deployment holds none, so the offer's own
    * terms are the only ones the agent agrees to.
    */
-  mandate: Pick<SellerMandate, 'limits' | 'negotiable'> | null
+  mandate: Pick<SellerMandate, 'limits' | 'negotiable' | 'mandateId'> | null
   policy?: BargainPolicy
 }
 
 const atLeast = (a: bigint, b: bigint) => (a > b ? a : b)
 const atMost = (a: bigint, b: bigint) => (a < b ? a : b)
 const halfwayUp = (a: bigint, b: bigint) => (a + b + 1n) / 2n
+
+/** The share of the span between floor and listing a private accept-at price sits at, out of 2^32. */
+const SHARE_BITS = 32n
+
+/**
+ * The accept-at price a seller uses when its developer sets none: the floor plus a share of the
+ * span up to the listed price, rounded up, where the share comes from the mandate's id and the
+ * item's name. The same mandate and item give the same price every time, so many threads show a
+ * buyer one price. The mandate's id is 32 random bytes the sealed mandate alone holds, so the share
+ * is the seller's own and the price says nothing about the floor but that it's at or under it. The
+ * share is more than none and at most the whole span, so the price is above the floor wherever the
+ * span allows one and never above the listing.
+ */
+export function privateAcceptAt(
+  floor: bigint,
+  listed: bigint,
+  mandateId: Hex,
+  item: string,
+): bigint {
+  if (listed <= floor) return listed
+  const drawn = keccak256(encodePacked(['bytes32', 'string'], [mandateId, item]))
+  const share = hexToBigInt(slice(drawn, 0, 4)) + 1n
+  const span = listed - floor
+  const scale = 1n << SHARE_BITS
+  return floor + (span * share + scale - 1n) / scale
+}
 
 /**
  * The lowest unit price the agent agrees to on this offer: the floor its seller's mandate holds the
@@ -84,7 +118,9 @@ export function acceptAtOf(
   policy: BargainPolicy = {},
 ): bigint {
   const floor = floorOf(base, mandate)
-  const asked = policy.acceptAt ?? halfwayUp(floor, base.unitPrice)
+  const asked =
+    policy.acceptAt ??
+    (mandate ? privateAcceptAt(floor, base.unitPrice, mandate.mandateId, base.item.name) : floor)
   return atMost(atLeast(asked, floor), base.unitPrice)
 }
 
@@ -96,7 +132,6 @@ const moves = (mandate: SellerBargainInput['mandate'], term: OpenTerm) =>
 export function sellerBargainMove(input: SellerBargainInput): SellerBargainMove {
   const { base, head, mandate } = input
   const opening = input.moves[0]?.move ?? head
-  const floor = floorOf(base, mandate)
   const acceptAt = acceptAtOf(base, mandate, input.policy)
   // The quantity and lead time the agent can agree to: the buyer's where it may move them.
   const quantity = moves(mandate, 'quantity') ? head.quantity : opening.quantity
@@ -105,11 +140,8 @@ export function sellerBargainMove(input: SellerBargainInput): SellerBargainMove 
   const limit = proposalLimit(input.rules)
   const countersLeft = input.proposals < limit
   if (fits && head.unitPrice >= acceptAt) return { move: 'accept' }
-  if (!countersLeft) {
-    return fits && head.unitPrice >= floor
-      ? { move: 'accept' }
-      : { move: 'decline', reason: 'negotiation.rounds_exhausted' }
-  }
+  // At the close the floor still isn't read, so probing the last round shows a buyer nothing more.
+  if (!countersLeft) return { move: 'decline', reason: 'negotiation.rounds_exhausted' }
   const ownLast =
     input.moves.findLast((m) => m.move.side === 'supplier' && m.move.kind === 'counter')?.move
       .unitPrice ?? base.unitPrice
@@ -125,7 +157,7 @@ export function sellerBargainMove(input: SellerBargainInput): SellerBargainMove 
   if (price !== head.unitPrice) change.unitPrice = price
   if (quantity !== head.quantity) change.quantity = quantity
   if (leadTime !== head.leadTime) change.leadTime = leadTime
-  // A counter that changes nothing is the proposal itself, which the floor already let through.
+  // A counter that changes nothing is the proposal itself, which the accept-at price let through.
   if (Object.keys(change).length === 0) return { move: 'accept' }
   return { move: 'counter', change }
 }
