@@ -80,7 +80,7 @@ import { checkShared, isPayee, sharedJson, sharedSentences } from '../sandbox/sh
 import { toDollars } from '../sandbox/terms.js'
 import { sandboxTestSellers } from '../sandbox/test-sellers.js'
 import { TRIAL_SENTENCE } from '../sandbox/trial.js'
-import { type Want, wantReceipt } from '../sandbox/want.js'
+import { type Want, type WantChoice, wantReceipt } from '../sandbox/want.js'
 import { APPROVAL_CARD_MIME, APPROVAL_CARD_URI, approvalCardHtml } from './approval-card.js'
 import { bookedHeadFacts, bookedHeadLines, commitmentHead } from './booked-report.js'
 import { BOOKING_CARD_URI, bookingCardHtml } from './booking-card.js'
@@ -127,6 +127,7 @@ import {
   sellThreadTool,
   THREAD_MOVE_TOOLS,
   threadMoveTools,
+  refused as threadRefused,
 } from './thread-tools.js'
 import { type ToolAnswer, usd } from './tool-answer.js'
 import {
@@ -144,6 +145,7 @@ import {
   toolsIn,
 } from './tool-sets.js'
 import { bookedLines, sellerWords, unsentLines, wantFacts } from './want.js'
+import { bargainedLines, bargainFacts, bargainingLines, bargainStartWords } from './want-bargain.js'
 import { BOOK_PENDING_WANT, WANT_SETUP_PROPERTIES, wantSetupTool } from './want-setup.js'
 
 /**
@@ -1329,6 +1331,8 @@ export function mcpAgent(
     fetch?: typeof fetch
     pollEvery?: number
     orderWait?: number
+    /** How long `want` waits on a bargain before it answers, in milliseconds. */
+    wantBargainWait?: number
     /** Unix seconds, for the pending bookings' clock. */
     now?: () => bigint
     /**
@@ -2456,6 +2460,7 @@ export function mcpAgent(
   async function bookWant(read: Want): Promise<ToolAnswer> {
     const mine = await services()
     const choice = await mine.findForWant(read)
+    if (choice.kind === 'bargain') return bargainWant(mine, read, choice)
     if (choice.kind !== 'book') {
       return {
         text: unsentLines(choice, read).join(' '),
@@ -2494,6 +2499,88 @@ export function mcpAgent(
           ]
       ).join(' '),
       structured: wantFacts(choice, now),
+      isError: false,
+    }
+  }
+
+  /** How long `want` waits on a bargain before it answers with where the thread stands. */
+  const WANT_BARGAIN_WAIT = options.wantBargainWait ?? 45_000
+
+  /**
+   * Bargains for a want whose best fit lists over the budget and opens its price, through the SDK's
+   * `bargain`, and answers with the moves once the seller accepts, the thread ends or the reserve
+   * landed, or after `WANT_BARGAIN_WAIT`. Past then it stops waiting, with the thread kept in
+   * `.avow`, and `negotiate` with its order id carries it on: it funds agreed terms under the
+   * mandate and waits for the seller, and it makes no move of the agent's own.
+   */
+  async function bargainWant(
+    mine: SandboxServices,
+    read: Want,
+    choice: Extract<WantChoice, { kind: 'bargain' }>,
+  ): Promise<ToolAnswer> {
+    const stop = new AbortController()
+    let orderId: string | null = null
+    let reserved = false
+    const every = options.pollEvery ? { pollEvery: options.pollEvery } : {}
+    const run = mine
+      .bargain(choice, read, {
+        ...every,
+        signal: stop.signal,
+        onMove: (o) => {
+          orderId = o.orderId
+        },
+        onThreadStep: (step) => {
+          if (step.step === 'opened' || step.step === 'agreed') orderId = step.order.orderId
+          if (step.step === 'reserved') reserved = true
+        },
+      })
+      .then(
+        (outcome) => ({ outcome }),
+        (error: unknown) => ({ error }),
+      )
+    let ended: Awaited<typeof run> | null = null
+    void run.then((r) => {
+      ended = r
+    })
+    const started = Date.now()
+    while (!ended && !reserved && Date.now() - started < WANT_BARGAIN_WAIT) {
+      await new Promise((done) => setTimeout(done, 250).unref())
+    }
+    const now = () => BigInt(Math.floor(Date.now() / 1000))
+    const settled = ended as Awaited<typeof run> | null
+    if (settled && 'outcome' in settled) {
+      return {
+        text: [
+          bargainStartWords(choice, read),
+          ...bargainedLines(choice, settled.outcome, read, now()),
+        ].join(' '),
+        structured: bargainFacts(choice, settled.outcome.order, read, now()),
+        isError: false,
+      }
+    }
+    if (settled && 'error' in settled) {
+      const answer = threadRefused(settled.error)
+      if (answer) return { ...answer, text: `${bargainStartWords(choice, read)} ${answer.text}` }
+      throw settled.error
+    }
+    stop.abort(new Error('Stopped waiting on the bargain'))
+    await run
+    const id = orderId as string | null
+    if (id === null) {
+      return {
+        text: `${bargainStartWords(choice, read)} The thread didn't open in time, and nothing was reserved. Call want again to look afresh.`,
+        structured: bargainFacts(choice, null, read, now()),
+        isError: false,
+      }
+    }
+    const { order } = await mine.readThread(id)
+    return {
+      text: [
+        bargainStartWords(choice, read),
+        ...bargainingLines(choice, order, read),
+        `Call negotiate with order ${id} to carry it on. It funds agreed terms under your mandate and waits for the seller to accept on your lock.`,
+      ].join(' '),
+      structured: bargainFacts(choice, order, read, now()),
       isError: false,
     }
   }

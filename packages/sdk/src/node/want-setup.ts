@@ -16,6 +16,7 @@ import type { Want, WantCandidate } from '../sandbox/want.js'
 import {
   loadPendingWant,
   type PendingWant,
+  plannedQuote,
   proposeForWant,
   sameWant,
   savePendingWant,
@@ -146,7 +147,10 @@ function paymentWords(c: WantCandidate): string {
   ]
     .filter((w) => w !== null)
     .join(' or ')
-  const paid = `The ${formatUsd(c.quote.total)} is due ${dueWords(dueAfterDelivery)}, ${how}, and the ${formatUsd(c.quote.reserve)} held comes back unless the seller charges ${charges}`
+  // A fit the agent bargains for has no price yet, so the words name none.
+  const paid = c.bargain
+    ? `The agreed price is due ${dueWords(dueAfterDelivery)}, ${how}, and what's held comes back unless the seller charges ${charges}`
+    : `The ${formatUsd(c.quote.total)} is due ${dueWords(dueAfterDelivery)}, ${how}, and the ${formatUsd(c.quote.reserve)} held comes back unless the seller charges ${charges}`
   return c.testBusiness ? `${paid}, and a test business bills nothing.` : `${paid}.`
 }
 
@@ -164,7 +168,9 @@ export function relayLines(
   const b = proposal.buyer
   return [
     `One approval with a new passkey sets up ${quotedText(proposal.business.legalName)} and lets ${agentAloud(proposal.label)} commit only with ${sellerAloud(candidate)}, only for services, ${capsWords(b)}, until ${momentWords(b.expiry, want.offsetMinutes)}, and sets its key to move at most ${formatUsd(SANDBOX_DAILY_LIMIT)} a day.`,
-    `Then it books ${bookingWords(want, candidate.version.item.name)} for ${formatUsd(candidate.quote.total)} in total and holds ${formatUsd(candidate.quote.reserve)} in your lock now.`,
+    candidate.bargain
+      ? `${sellerAloud(candidate)} asks ${formatUsd(candidate.quote.total)} for ${bookingWords(want, candidate.version.item.name)}, over your ${formatUsd(want.maxTotal)} budget, and opens its price to bargaining. Then this agent bargains and books only at a price both agents agree within ${formatUsd(want.maxTotal)}, and reserves at most ${formatUsd(plannedQuote(want, candidate).reserve)} in your lock when it books.`
+      : `Then it books ${bookingWords(want, candidate.version.item.name)} for ${formatUsd(candidate.quote.total)} in total and holds ${formatUsd(candidate.quote.reserve)} in your lock now.`,
     paymentWords(candidate),
     `Open ${s.link} and check it shows pairing code ${s.pairingCode}.`,
     'The link grants nothing by itself.',

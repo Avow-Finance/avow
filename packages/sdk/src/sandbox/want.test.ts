@@ -461,3 +461,54 @@ describe('what would have to change', () => {
     }
   })
 })
+
+describe('a want whose best fit lists over the budget and opens its price', () => {
+  /** A GPU hour listed at $6, four for $24 over the $20 budget, with its price open to bargaining. */
+  const open = (supplier: string): ServiceOfferVersion => ({
+    ...gpuHour(supplier, 6),
+    negotiation: { open: ['unitPrice'], leadTime: null },
+  })
+
+  it('finds a test seller’s offer to bargain for at its listed total, and checks the mandate at the opening', async () => {
+    const seller = sellerId(1)
+    const d = deps({
+      tested: sellers({ id: seller, name: 'Open (test business)', offers: [open(seller)] }),
+    })
+    const found = await discoverForWant(d.deps, want, NOW)
+    expect(found.candidates.map((c) => [c.quote.total, c.bargain])).toEqual([[dollars(24), true]])
+    const choice = await chooseForWant(d.deps, want)
+    // 80% of $6 is $4.80, four for $19.20, within the $20 budget.
+    expect(choice).toMatchObject({ kind: 'bargain', opening: 4_800_000n })
+    expect(d.checked.map((v) => v.unitPrice)).toEqual([4_800_000n])
+  })
+
+  it('books a fixed-price fit within the budget first, and passes over an over-budget offer that opens nothing', async () => {
+    const [a, b, c] = [sellerId(1), sellerId(2), sellerId(3)]
+    const d = deps({
+      tested: sellers(
+        { id: a, name: 'Open (test business)', offers: [open(a)] },
+        { id: b, name: 'Fixed (test business)', offers: [gpuHour(b, 5)] },
+        { id: c, name: 'Over (test business)', offers: [gpuHour(c, 6)] },
+      ),
+    })
+    const found = await discoverForWant(d.deps, want, NOW)
+    expect(found.candidates.map((x) => [x.version.supplier, x.bargain ?? false])).toEqual([
+      [b, false],
+      [a, true],
+    ])
+    expect(await chooseForWant(d.deps, want)).toMatchObject({ kind: 'book' })
+  })
+
+  it('passes a fit to bargain for over when the mandate refuses the opening, saying what would change', async () => {
+    const seller = sellerId(1)
+    const d = deps({
+      tested: sellers({ id: seller, name: 'Open (test business)', offers: [open(seller)] }),
+      refuse: () => ({}),
+    })
+    const choice = await chooseForWant(d.deps, want)
+    expect(choice).toMatchObject({
+      kind: 'needs_approval',
+      best: { candidate: { bargain: true }, change: { kind: 'name_supplier', supplier: seller } },
+    })
+  })
+})

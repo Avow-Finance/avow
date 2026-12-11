@@ -71,12 +71,14 @@ describe.skipIf(!live)('a want on Moderato', () => {
       expect(change.kind === 'name_supplier' || change.kind === 'allow_category').toBe(true)
 
       // Eight GPUs for a day is 192 GPU hours, which only an offer taking 192 units in one booking
-      // carries, and the want picks the cheapest of those.
+      // carries, and the want picks the cheapest of those. The budget sits over the H100 hour's
+      // $422.40 listing, so the fit is booked at its listing, and the bargain under a $400 budget
+      // is `want-bargain.live.test.ts`'s.
       const dayWant = {
         what: 'GPU hour',
         quantity: 192,
         deliverBy: now + 4n * 24n * 3600n,
-        maxTotal: dollars(400),
+        maxTotal: dollars(450),
       }
       const dayFits = cheapestOf(await testFitsFor(dayWant, now))
       const day = await services.findForWant(dayWant)

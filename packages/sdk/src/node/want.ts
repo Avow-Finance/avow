@@ -345,7 +345,10 @@ export function bookedLines(
 }
 
 /** What a want says when nothing was sent: what needs approval, what was refused, or no fit. */
-export function unsentLines(choice: Exclude<WantChoice, { kind: 'book' }>, want: Want): string[] {
+export function unsentLines(
+  choice: Exclude<WantChoice, { kind: 'book' | 'bargain' }>,
+  want: Want,
+): string[] {
   switch (choice.kind) {
     case 'needs_approval': {
       const { best } = choice
@@ -396,8 +399,14 @@ export function unfundedLines(
   ]
 }
 
-/** The facts a want's answer carries as JSON, the same as its text says. */
-export function wantFacts(choice: WantChoice, order: ServiceOrder | null): Record<string, unknown> {
+/**
+ * The facts a want's answer carries as JSON, the same as its text says. A bargain's are
+ * `bargainFacts`, in `want-bargain.ts`.
+ */
+export function wantFacts(
+  choice: Exclude<WantChoice, { kind: 'bargain' }>,
+  order: ServiceOrder | null,
+): Record<string, unknown> {
   const candidate = (c: WantCandidate) => ({
     offer: c.id,
     item: c.version.item.name,
@@ -465,8 +474,14 @@ const booked = (head: BookedHead | null) =>
     ? bookedHeadFacts(head)
     : { seller: null, acceptance: null, receipt: null, stop: null, authorized: null }
 
-/** What a want came to, as `avow-sandbox want` prints it at the end. */
-export function wantOutcomeLines(outcome: WantOutcome, want: Want): string[] {
+/**
+ * What a want came to, as `avow-sandbox want` prints it at the end. A bargain's is
+ * `bargainedLines`, in `want-bargain.ts`.
+ */
+export function wantOutcomeLines(
+  outcome: Exclude<WantOutcome, { kind: 'bargained' }>,
+  want: Want,
+): string[] {
   if (outcome.kind !== 'booked') return unsentLines(outcome, want)
   const { choice } = outcome
   return outcome.outcome.ok || wantReceipt(outcome.outcome.order)

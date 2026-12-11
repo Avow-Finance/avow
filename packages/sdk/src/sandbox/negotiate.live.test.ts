@@ -16,8 +16,6 @@ import {
 } from '@avow-finance/spec'
 import { findCommitment } from '@avow-finance/verifier'
 import { type Address, isAddressEqual, toHex } from 'viem'
-import { generatePrivateKey } from 'viem/accounts'
-import { Account } from 'viem/tempo'
 import { describe, expect, it } from 'vitest'
 import {
   LIVE_PASSPHRASE,
@@ -27,17 +25,14 @@ import {
 import { moderatoClient } from '../moderato.js'
 import { fileStore } from '../node/platform.js'
 import { accountSigner } from '../sign.js'
-import { loadBusinessItem } from './business-store.js'
+import { letBuyFrom, rootOf } from '../test/live-buyer.js'
 import { loadSandboxDeployment } from './deployment.js'
-import { enrollSandboxAgent, sandboxMandate } from './mandate.js'
 import { sandboxServices } from './services.js'
 import { prepareSandboxBusiness } from './setup.js'
-import { loadAgentItem, loadCommitments, type SandboxStore, saveAgentItem } from './store.js'
-import { sandboxSupplierProfile } from './supplier-profile.js'
+import { loadCommitments, type SandboxStore } from './store.js'
 import { threadAgreement } from './thread-agreement.js'
 import type { ThreadSellStep } from './thread-selling.js'
 import { trustedChainReader } from './trusted-readers.js'
-import { openKey } from './vault.js'
 
 /**
  * Two SDK agents bargain over a price on Moderato through Avow's testnet API and end with a
@@ -88,13 +83,6 @@ const pause = (ms: number) => new Promise((done) => setTimeout(done, ms))
 /** A new folder for one agent, with its own `.avow`. */
 const folder = (name: string) =>
   fileStore(join(mkdtempSync(join(tmpdir(), `avow-negotiate-${name}-`)), '.avow'))
-
-/** The business's root key, opened with the run's passphrase. */
-async function rootOf(store: SandboxStore) {
-  const item = await loadBusinessItem(store)
-  if (!item) throw new Error('No business is kept in this folder')
-  return Account.fromSecp256k1(await openKey(item.key, LIVE_PASSPHRASE, item.account))
-}
 
 /**
  * The seller's administrator signs a seller's mandate for the selling agent's signing key, and
@@ -160,54 +148,6 @@ async function signSellerMandate(o: {
   }
 }
 
-/**
- * The buyer's administrator replaces its agent's key with one whose mandate lets it buy services
- * from the seller, revoking the key the setup made in the same transaction.
- */
-async function letBuyFrom(store: SandboxStore, sellerId: string) {
-  const deployment = await loadSandboxDeployment()
-  const client = moderatoClient(deployment.rpcUrl)
-  const root = await rootOf(store)
-  const before = await loadAgentItem(store)
-  if (!before) throw new Error('The buyer has no agent yet')
-  const seller = await sandboxSupplierProfile(deployment.apiUrl, sellerId, fetch)
-  if (!seller) throw new Error(`Avow holds no supplier ${sellerId}`)
-  const agentPrivateKey = generatePrivateKey()
-  const agentKey = Account.fromSecp256k1(agentPrivateKey, { access: root.address })
-  const mandate = sandboxMandate({
-    businessId: before.business.businessId,
-    agentId: `agt_${agentKey.accessKeyAddress.slice(2, 12).toLowerCase()}`,
-    account: root.address,
-    agentKey: agentKey.accessKeyAddress,
-    suppliers: [sellerId],
-    categories: [SERVICE_CATEGORY],
-    token: deployment.token,
-    capPerCommitment: dollars(50),
-    capOpenReserves: dollars(50),
-    dailyLimit: dollars(100),
-    // The commitment's window runs a day past its delivery deadline, so the mandate outlasts it.
-    expiry: now() + 7n * DAY,
-  })
-  const enrolled = await enrollSandboxAgent({
-    deployment,
-    client,
-    root,
-    agent: agentKey,
-    lock: before.business.lock,
-    mandate,
-    suppliers: [seller],
-    revoke: before.mandate.message.agentKey,
-  })
-  await saveAgentItem(store, {
-    agentKey: agentPrivateKey,
-    business: before.business,
-    mandate: enrolled.mandate,
-    mandateHash: enrolled.mandateHash,
-    keyAuthorizedIn: enrolled.keyAuthorizedIn,
-    suppliers: [],
-  })
-}
-
 describe.skipIf(!live)('a negotiation on Moderato', () => {
   it(
     'bargains $10 down to $8 between two agents and ends with a backed commitment the verifier finds',
@@ -254,7 +194,10 @@ describe.skipIf(!live)('a negotiation on Moderato', () => {
         session: null,
         log: () => {},
       })
-      await letBuyFrom(buyerStore, seller.businessId)
+      await letBuyFrom(buyerStore, seller.businessId, {
+        cap: dollars(50),
+        dailyLimit: dollars(100),
+      })
 
       const selling = await sandboxServices({ store: sellerStore })
       const buying = await sandboxServices({ store: buyerStore })

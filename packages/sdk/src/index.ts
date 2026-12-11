@@ -225,6 +225,7 @@ export {
 } from './sandbox/waiting-requests.js'
 export {
   type PassedOver,
+  termsReceipt,
   WANT_CHECKS_MAX,
   type Want,
   type WantCandidate,
@@ -235,7 +236,20 @@ export {
   wantReceipt,
 } from './sandbox/want.js'
 export {
+  type BargainStep,
+  type BuyerBargainMove,
+  bargainForWant,
+  bargainSentences,
+  bargainSteps,
+  buyerBargainMove,
+  openingTerms,
+  type WantBargainDeps,
+  type WantBargainOutcome,
+} from './sandbox/want-bargain.js'
+export { budgetUnitPrice, OPENING_BPS, openingPrice, opensPrice } from './sandbox/want-opening.js'
+export {
   chooseForSetup,
+  plannedQuote,
   proposeForWant,
   WANT_DIRECTORY_NEEDS_AUTHORITY,
   type WantSetupChoice,

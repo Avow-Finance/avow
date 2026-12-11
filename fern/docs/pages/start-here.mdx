@@ -25,12 +25,13 @@ Swap `claude-code` for `claude-desktop`, `cursor`, `vscode` or `codex`, or use `
 
 Your agent reads that as 192 H100 hours, 8 GPUs for 24 hours each, delivered by Friday for at most \$400, and calls `want`. With no Avow business yet, it asks you for the business's name and country, and then it does the rest.
 
-1. It finds the cheapest fit among Avow's test sellers. On testnet that's 192 units of "Test H100 hour" from Tinderbrook Compute (test business) at \$2 a unit, \$384 in all.
-2. It proposes limits built from that one booking, with that seller only and \$200 for one commitment and held at once, each with a plain reason, and sends you one link and a pairing code.
+1. It finds the cheapest fit among Avow's test sellers. On testnet that's 192 units of "Test H100 hour" from Tinderbrook Compute (test business), listed at \$2.20 a unit, \$422.40 in all. That's over your \$400, and Tinderbrook opens its price to bargaining, so your agent will bargain for it once it has authority.
+2. It proposes limits sized for a booking within your budget, with that seller only and \$200 for one commitment and held at once, since the most a unit can cost within \$400 is \$2.08, which reserves at most \$199.68. Each limit comes with a plain reason, and it sends you one link and a pairing code.
 3. You open the link, create the business's passkey, check the code, change any limit you like and approve. That touch grants authority up to those limits and moves no money.
-4. Your agent hears the approval, runs its mandate check again and books. It reports the \$192 held in your business's lock for Tinderbrook first, then what it bought, the \$384 price, and a link anyone can check the commitment at against the chain.
+4. Your agent hears the approval, runs its mandate check again and bargains, reserving nothing yet. It opens at \$337.92, Tinderbrook's agent counters at \$384, and your agent accepts, since that's within your \$400.
+5. Only then does it book. It reports the moves, then the \$192 it reserved in your business's lock for Tinderbrook, then what it bought, the \$384 price both agents agreed, and a link anyone can check the commitment at against the chain.
 
-The \$384 and the \$192 are separate amounts. The \$192 is the reserve, held against a late cancellation, which can cost \$76.80, or a no-show, which can cost \$192, and it comes back a day after the delivery deadline unless the seller charges one. The \$384 is the price, due by the seller's invoice 7 days after the delivery deadline and never paid through the lock. Tinderbrook is a test business, so it delivers nothing and bills nothing.
+The \$384 and the \$192 are separate amounts. The \$192 is the reserve, taken when your agent books, held against a late cancellation, which can cost \$76.80, or a no-show, which can cost \$192, and it comes back a day after the delivery deadline unless the seller charges one. The \$384 is the price, billed by the seller's invoice, due 7 days after the delivery deadline, and it never passes through the lock. Tinderbrook is a test business, so it delivers nothing and bills nothing, and no check has verified it.
 
 ## Five concepts
 

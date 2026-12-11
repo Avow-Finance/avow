@@ -116,6 +116,7 @@ import {
 import { type CounterChange, threadMoves } from './thread-moves.js'
 import { type ThreadSellStep, threadSelling } from './thread-selling.js'
 import { chooseForWant, type Want, type WantChoice } from './want.js'
+import { bargainForWant, type WantBargainOutcome } from './want-bargain.js'
 
 /**
  * Services through the sandbox mailbox, from an agent's side. A supplier's agent publishes offers
@@ -164,10 +165,18 @@ export type ServiceBuyOutcome =
   | { ok: false; reason: ReasonCode | 'order.expired' | 'acceptance.missed'; order: ServiceOrder }
   | UnansweredLapse
 
-/** How a want ended: booked through `buy`, or what `findForWant` found when nothing was sent. */
+/**
+ * How a want ended: booked through `buy`, bargained for through `negotiate`, or what `findForWant`
+ * found when nothing was sent.
+ */
 export type WantOutcome =
   | { kind: 'booked'; choice: Extract<WantChoice, { kind: 'book' }>; outcome: ServiceBuyOutcome }
-  | Exclude<WantChoice, { kind: 'book' }>
+  | {
+      kind: 'bargained'
+      choice: Extract<WantChoice, { kind: 'bargain' }>
+      outcome: WantBargainOutcome
+    }
+  | Exclude<WantChoice, { kind: 'book' | 'bargain' }>
 
 /**
  * How buying ended when the order lapsed with no answer from the supplier, and `buy` didn't send
@@ -651,16 +660,37 @@ export interface SandboxServices {
    */
   findForWant(want: Want): Promise<WantChoice>
   /**
+   * Bargains for a want on the fit `findForWant` chose to bargain for, by the rule in
+   * `want-bargain.ts`, through `negotiate`: it opens within the budget, answers each counter-offer,
+   * funds the agreed terms under the mandate and waits for the seller to accept on the lock. Every
+   * move passes the thread's rules and the mandate before it's signed.
+   */
+  bargain(
+    choice: Extract<WantChoice, { kind: 'bargain' }>,
+    want: Want,
+    o?: {
+      onMove?: (order: ThreadOrder) => void
+      onThreadStep?: (step: ThreadBuyStep) => void
+      pollEvery?: number
+      signal?: AbortSignal
+    },
+  ): Promise<WantBargainOutcome>
+  /**
    * Carries a want out: finds what it would book as `findForWant` does and, when an offer passes,
    * orders it and sees it through with `buy`, built at the moment it was checked, so the terms the
    * seller quotes are the ones checked against the want. The order is never sent again, since its
-   * deadlines are the person's. Anything that didn't pass comes back as `findForWant` gave it, with
-   * nothing sent.
+   * deadlines are the person's. When the best fit lists over the budget and opens its price, it
+   * bargains within the budget with `bargainForWant` instead, through `negotiate`, and funds the
+   * agreed terms once they pass the mandate again. Anything that didn't pass comes back as
+   * `findForWant` gave it, with nothing sent.
    */
   want(
     want: Want,
     o?: {
-      onChoice?: (choice: Extract<WantChoice, { kind: 'book' }>) => void
+      onChoice?: (choice: Extract<WantChoice, { kind: 'book' | 'bargain' }>) => void
+      /** Each thread move of a bargain as it stands on the agent's turn. */
+      onMove?: (order: ThreadOrder) => void
+      onThreadStep?: (step: ThreadBuyStep) => void
       onStep?: (step: ServiceBuyStep) => void
       pollEvery?: number
       signal?: AbortSignal
@@ -1772,11 +1802,40 @@ export async function sandboxServices(o: MailboxOptions = {}): Promise<SandboxSe
       },
       w,
     )
+  const bargain: SandboxServices['bargain'] = (choice, w, p = {}) =>
+    bargainForWant(
+      {
+        negotiate: buyingThreads.negotiate,
+        counterOffer: moves.counterOffer,
+        acceptProposal: moves.acceptProposal,
+        withdrawThread,
+        now: systemClock,
+      },
+      {
+        offer: choice.candidate.version,
+        want: w,
+        ...(p.onThreadStep ? { onStep: p.onThreadStep } : {}),
+        ...(p.onMove ? { onMove: p.onMove } : {}),
+        ...(p.pollEvery === undefined ? {} : { pollEvery: p.pollEvery }),
+        ...(p.signal ? { signal: p.signal } : {}),
+      },
+    )
   async function want(
     w: Want,
     p: Parameters<SandboxServices['want']>[1] = {},
   ): Promise<WantOutcome> {
     const choice = await findForWant(w)
+    if (choice.kind === 'bargain') {
+      p.onChoice?.(choice)
+      const { onMove, onThreadStep, pollEvery, signal } = p
+      const outcome = await bargain(choice, w, {
+        ...(onMove ? { onMove } : {}),
+        ...(onThreadStep ? { onThreadStep } : {}),
+        ...(pollEvery === undefined ? {} : { pollEvery }),
+        ...(signal ? { signal } : {}),
+      })
+      return { kind: 'bargained', choice, outcome }
+    }
     if (choice.kind !== 'book') return choice
     p.onChoice?.(choice)
     const { onStep, pollEvery, signal } = p
@@ -2002,6 +2061,7 @@ export async function sandboxServices(o: MailboxOptions = {}): Promise<SandboxSe
     buy,
     withdrawOrder,
     findForWant,
+    bargain,
     want,
     readThread,
     counterOffer: moves.counterOffer,

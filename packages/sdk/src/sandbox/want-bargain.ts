@@ -1,0 +1,229 @@
+import {
+  bookingRequestMismatch,
+  formatUsd,
+  type NegotiationMove,
+  negotiationRules,
+  offerQuote,
+  proposalLimit,
+  proposalTerms,
+  proposedVersion,
+  type ServiceOfferVersion,
+  type ThreadOrder,
+  threadStateAt,
+} from '@avow-finance/spec'
+import type { ProposedTerms, ThreadBuyOutcome, ThreadBuyStep } from './thread-buying.js'
+import type { CounterChange } from './thread-moves.js'
+import { type Want, wantRequest } from './want.js'
+import { atMost, budgetUnitPrice, downToCent, openingPrice } from './want-opening.js'
+
+/**
+ * How a buying agent bargains for a want by itself, when the best fit opens its price to bargaining
+ * and its listed total is over the person's budget. The rule is short enough to say in three lines,
+ * and it reads only the want and the thread:
+ *
+ * 1. It opens at `OPENING_BPS` of the listed unit price, and never above the budget's unit price.
+ * 2. It accepts the seller's counter-offer once its terms fit the want: the quantity, the delivery
+ *    and a total within the budget, at a unit price no higher than the budget's.
+ * 3. Otherwise it counters halfway between its own last offer and the seller's, never above the
+ *    budget's unit price, and its last counter-offer the thread leaves it is the budget's unit
+ *    price itself. When the thread allows it no more, it withdraws, and nothing is reserved.
+ *
+ * Every price is in whole cents, rounded down, so a total a person reads is never over the budget.
+ * The rule picks a move and never widens one. The opening, each counter-offer and the acceptance
+ * still pass the thread's rules and the agent's own mandate before they're signed, in
+ * `thread-buying.ts` and `thread-moves.ts`, and the agreed terms pass the mandate again before the
+ * reserve.
+ */
+
+/** The terms the agent proposes when it opens a thread for a want. */
+export const openingTerms = (v: ServiceOfferVersion, want: Want): ProposedTerms => ({
+  unitPrice: openingPrice(v, want),
+})
+
+/** What the agent does with the seller's counter-offer on its turn. */
+export type BuyerBargainMove =
+  | { move: 'accept' }
+  | { move: 'counter'; change: CounterChange }
+  | { move: 'withdraw' }
+
+/**
+ * The agent's next move on the seller's counter-offer, by the rule above, or null when the thread
+ * isn't open on the buyer's turn at `now`. It never throws.
+ */
+export function buyerBargainMove(
+  order: ThreadOrder,
+  want: Want,
+  now: bigint,
+): BuyerBargainMove | null {
+  const { thread } = order
+  const state = threadStateAt(thread, now)
+  if (state.status !== 'open' || state.turn !== 'buyer') return null
+  const { head, proposals } = state
+  const budget = budgetUnitPrice(want)
+  // A setup and a want's changes are sized for the budget's unit price, so the agent never agrees
+  // above it, even to a sub-cent price whose total would still fit the budget.
+  let fits = head.unitPrice <= budget
+  try {
+    fits &&=
+      bookingRequestMismatch(
+        wantRequest(want),
+        proposalTerms(thread.base, head, thread.settlement),
+      ) === null
+  } catch {
+    fits = false
+  }
+  if (fits) return { move: 'accept' }
+  const limit = proposalLimit(negotiationRules(thread.base))
+  if (proposals >= limit) return { move: 'withdraw' }
+  const ownLast =
+    thread.moves.findLast((m) => m.move.side === 'buyer' && m.move.kind !== 'accept')?.move
+      .unitPrice ?? openingPrice(thread.base, want)
+  const price =
+    // The seller answers every counter-offer, so the agent's last one comes two before the limit.
+    proposals + 2 >= limit ? budget : atMost(downToCent((ownLast + head.unitPrice) / 2n), budget)
+  const change: CounterChange = {}
+  if (price !== head.unitPrice) change.unitPrice = price
+  if (head.quantity !== want.quantity) change.quantity = want.quantity
+  // A counter that changes nothing is the seller's own terms, which don't fit, so the agent goes.
+  return Object.keys(change).length === 0 ? { move: 'withdraw' } : { move: 'counter', change }
+}
+
+/** One move of a bargain, as the agent's report says it. */
+export interface BargainStep {
+  side: 'buyer' | 'supplier'
+  kind: NegotiationMove['kind']
+  unitPrice: bigint
+  /** The whole booking's price at this move's terms, or null for a decline, which names none. */
+  total: bigint | null
+}
+
+/** Every move in a thread, oldest first, with the price each one names. */
+export function bargainSteps(thread: ThreadOrder['thread']): BargainStep[] {
+  return thread.moves.map(({ move }) => ({
+    side: move.side,
+    kind: move.kind,
+    unitPrice: move.unitPrice,
+    total:
+      move.kind === 'decline'
+        ? null
+        : offerQuote(proposedVersion(thread.base, move), move.quantity).total,
+  }))
+}
+
+/**
+ * The bargain in plain words, such as "Tinderbrook Compute (test business) asked $422.40, over
+ * your $400 budget. Your agent offered $337.92. Its agent came down to $384. Agreed at $384, within
+ * your $400 budget." Every figure is read from the thread's signed moves and the listing, so the
+ * words say what happened and nothing the thread doesn't hold. `seller` is the name every answer
+ * gives the seller, with its test business label or its business ID.
+ */
+export function bargainSentences(o: {
+  seller: string
+  listedTotal: bigint
+  budget: bigint
+  steps: readonly BargainStep[]
+}): string[] {
+  const budget = formatUsd(o.budget)
+  const said = [
+    `${o.seller} asked ${formatUsd(o.listedTotal)}${o.listedTotal > o.budget ? `, over your ${budget} budget` : ''}.`,
+  ]
+  // The price on the table, and the seller's own last ask, which starts at its listing.
+  let onTable: bigint | null = null
+  let ask = o.listedTotal
+  for (const step of o.steps) {
+    if (step.kind === 'decline' || step.total === null) {
+      said.push(step.side === 'buyer' ? 'Your agent withdrew.' : 'Its agent declined.')
+      continue
+    }
+    if (step.kind === 'accept') {
+      const agreed = onTable ?? step.total
+      const within = agreed <= o.budget ? `, within your ${budget} budget` : ''
+      said.push(`Agreed at ${formatUsd(agreed)}${within}.`)
+      continue
+    }
+    const total = formatUsd(step.total)
+    if (step.side === 'buyer') said.push(`Your agent offered ${total}.`)
+    else
+      said.push(
+        step.total < ask ? `Its agent came down to ${total}.` : `Its agent held at ${total}.`,
+      )
+    if (step.side === 'supplier') ask = step.total
+    onTable = step.total
+  }
+  return said
+}
+
+/** What `bargainForWant` uses, which `sandboxServices` hands in and a test replaces. */
+export interface WantBargainDeps {
+  negotiate(
+    o: (
+      | { offer: ServiceOfferVersion; quantity: number; terms?: ProposedTerms }
+      | { resume: string }
+    ) & {
+      onStep?: (step: ThreadBuyStep) => void
+      pollEvery?: number
+      signal?: AbortSignal
+    },
+  ): Promise<ThreadBuyOutcome>
+  counterOffer(orderId: string, change: CounterChange): Promise<ThreadOrder>
+  acceptProposal(orderId: string): Promise<ThreadOrder>
+  withdrawThread(orderId: string): Promise<ThreadOrder | null>
+  now(): bigint
+}
+
+/** How a want's bargain ended, with the thread's moves as they stood. */
+export type WantBargainOutcome = ThreadBuyOutcome
+
+/**
+ * Bargains for a want on an offer that opens its price, and sees the thread through: opens at
+ * `openingTerms`, answers each of the seller's counter-offers by `buyerBargainMove`, funds the
+ * agreed terms under the agent's mandate and waits for the seller to accept on the lock, all
+ * through `negotiate`. It answers when the seller accepts, when the thread ends, or when the agent
+ * withdraws, and nothing is reserved until the agreed terms pass the mandate again.
+ */
+export async function bargainForWant(
+  deps: WantBargainDeps,
+  o: {
+    offer: ServiceOfferVersion
+    want: Want
+    onStep?: (step: ThreadBuyStep) => void
+    onMove?: (order: ThreadOrder) => void
+    pollEvery?: number
+    signal?: AbortSignal
+  },
+): Promise<WantBargainOutcome> {
+  const { offer, want } = o
+  const seeing = {
+    ...(o.onStep ? { onStep: o.onStep } : {}),
+    ...(o.pollEvery === undefined ? {} : { pollEvery: o.pollEvery }),
+    ...(o.signal ? { signal: o.signal } : {}),
+  }
+  let outcome = await deps.negotiate({
+    offer,
+    quantity: want.quantity,
+    terms: openingTerms(offer, want),
+    ...seeing,
+  })
+  while (!outcome.ok && outcome.turn === 'buyer') {
+    const { orderId } = outcome.order
+    o.onMove?.(outcome.order)
+    const move = buyerBargainMove(outcome.order, want, deps.now())
+    if (move === null) {
+      outcome = await deps.negotiate({ resume: orderId, ...seeing })
+      continue
+    }
+    if (move.move === 'withdraw') {
+      const withdrawn = await deps.withdrawThread(orderId)
+      return {
+        ok: false,
+        turn: null,
+        reason: 'order.withdrawn',
+        order: withdrawn ?? outcome.order,
+      }
+    }
+    if (move.move === 'accept') await deps.acceptProposal(orderId)
+    else await deps.counterOffer(orderId, move.change)
+    outcome = await deps.negotiate({ resume: orderId, ...seeing })
+  }
+  return outcome
+}

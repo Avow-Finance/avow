@@ -1,10 +1,10 @@
 ---
 title: Wants
 slug: docs/reference/want
-description: 'How an agent turns one sentence from its person into a commitment, booking inside its mandate without asking and reporting the reserve it holds.'
+description: 'How an agent turns one sentence from its person into a commitment, bargaining within the budget when a test seller lists over it, booking inside its mandate without asking and reporting the reserve.'
 ---
 
-A person tells their agent what they want in one sentence, such as "I want 8 H100s for 24 hours by Friday, no more than \$400". The agent reads it into four fields, finds the standing offers that carry it out, checks the best against its mandate and books the first that passes. It asks its person nothing when the booking is inside the mandate, since the administrator already approved those limits. It reports what it booked with the reserve first, and comes back to its person only when an approval is needed. An agent whose person has no Avow business yet gets there in the same flow, with one link its person approves with a passkey.
+A person tells their agent what they want in one sentence, such as "I want 8 H100s for 24 hours by Friday, no more than \$400". The agent reads it into four fields, finds the standing offers that carry it out, checks the best against its mandate and books the first that passes. It asks its person nothing when the booking is inside the mandate, since the administrator already approved those limits. When the best fit is a test seller's listing over the budget that opens its price to bargaining, the agent bargains within the budget first and reserves nothing until both agents agree. It reports what it booked with the reserve first, and comes back to its person only when an approval is needed. An agent whose person has no Avow business yet gets there in the same flow, with one link its person approves with a passkey.
 
 `want` is in `@avow-finance/sdk` and `avow-sandbox` from 0.16.0. It runs on Tempo's Moderato testnet with test dollars, like everything else here.
 
@@ -27,7 +27,7 @@ The model calls `want` with the fields it read.
 { "what": "H100 hour", "quantity": 192, "deliver_by": "2026-12-11T17:00:00+09:00", "max_total": 400 }
 ```
 
-That's the sentence "I want 8 H100s for 24 hours by Friday, no more than \$400", since 8 GPUs for 24 hours each is 192 H100 hours. On testnet it books 192 units of "Test H100 hour" from Tinderbrook Compute (test business) at \$2 a unit, \$384 in all, as long as the agent's mandate names Tinderbrook's business. The H100 hour charges 20% of the price for a late cancellation and 50% for a no-show, so \$192 is held in the business's lock as the reserve. The reserve is no part of the \$384. It comes back a day after the delivery deadline unless the seller charges, and the price is due by the seller's invoice 7 days after the delivery deadline. A test seller delivers nothing and bills nothing, and no test business is verified.
+That's the sentence "I want 8 H100s for 24 hours by Friday, no more than \$400", since 8 GPUs for 24 hours each is 192 H100 hours. On testnet the best fit is 192 units of "Test H100 hour" from Tinderbrook Compute (test business), listed at \$2.20 a unit, \$422.40 in all. That's over the \$400 budget, and the offer opens its price to bargaining, so the agent bargains for it, as long as its mandate names Tinderbrook's business. It opens at \$1.76 a unit, \$337.92. Tinderbrook's agent runs the SDK's selling rule and counters at \$2 a unit, \$384, and the agent accepts, since \$384 is within the budget. Only then does it book. The H100 hour charges 20% of the price for a late cancellation and 50% for a no-show, so booking at \$384 reserves \$192 in the business's lock. The reserve is no part of the price. It comes back a day after the delivery deadline unless the seller charges. The price is billed by the seller's invoice, due 7 days after the delivery deadline, and it never passes through the lock. A test seller delivers nothing and bills nothing, and no test business is verified.
 
 ## When the person has no business yet
 
@@ -49,15 +49,15 @@ The agent reads it as 192 units of `H100 hour`, delivered by Friday at the time 
 ```
 
 1. **Discover.** Only an enrolled key signs a search of Avow's directory, so a want with no business reads the test sellers the sandbox lists, which need no authority. It ranks the fits with the same `offerFits` and `rankOffers` as any want.
-2. **Propose.** From the best fit the setup ceilings allow, it proposes a buyer's mandate naming that seller alone and services alone, with that booking's reserve rounded up to two significant figures of whole dollars, and at least \$1, for one commitment and for what's held at once, held at a ceiling the rounding alone would pass and never more for one commitment than at once, ending on the UTC day the reserve would come back if the booking delivered at the deadline. The SDK writes one plain reason beside each limit from the want, such as "Booking 192 H100 hours from Tinderbrook Compute (test business) reserves \$192, rounded up to \$200". It says the quantity in the person's words only when they end the chosen item's name, so a want for `H100` that books "Test H100 hour" says 192 units, never 192 H100s. The reason for the end date says when the person needs the booking, in the offset `deliver_by` was written in, and how long after booking the offer delivers. No reason holds a word the seller wrote. A fit the ceilings refuse is passed over, and when every fit is over them the SDK refuses before sending, naming the ceiling. The business's name and country come from the person, and the agent's name defaults to "My agent".
-3. **Send one link.** It sends the setup request and answers waiting for approval with five short sentences the agent sends its person as they are. They say what one approval with the business's new passkey grants, which is authority to commit with that seller, for services, up to those limits until that moment in the person's own time, with the daily limit the page sets on the agent's key, \$1,000 unless the person changes it. Then they say the one booking the agent makes once it's approved, with its total price and the reserve held now, when and how the price is paid and that the reserve comes back unless the seller charges, the link with its pairing code, and that the link grants nothing by itself. An agent nobody named is called "this agent". Asking for the business's name and country is the next step of a want, so it comes back as an answer and never as an error. The approval moves no money and approves no single booking, and the person can change any limit before approving.
-4. **Book once approved.** When the setup is active, `want` called again, with no arguments or the same want, books through the same path as a want with authority. The mandate check runs again at that moment against the mandate the person approved, since the offer can change while it waits and the person may have changed a limit. `status` with `wait_seconds` waits for the approval and says when to call `want`, and books nothing itself.
+2. **Propose.** From the best fit the setup ceilings allow, it proposes a buyer's mandate naming that seller alone and services alone, with that booking's reserve rounded up to two significant figures of whole dollars, and at least \$1, for one commitment and for what's held at once, held at a ceiling the rounding alone would pass and never more for one commitment than at once, ending on the UTC day the reserve would come back if the booking delivered at the deadline. For a fit the agent bargains for, each limit is sized for a booking at the most a unit can cost within the budget, so the mandate never holds the reserve the listed price would take. The SDK writes one plain reason beside each limit from the want, such as "Booking 192 H100 hours from Tinderbrook Compute (test business) within \$400 reserves at most \$199.68, rounded up to \$200". It says the quantity in the person's words only when they end the chosen item's name, so a want for `H100` that books "Test H100 hour" says 192 units, never 192 H100s. The reason for the end date says when the person needs the booking, in the offset `deliver_by` was written in, and how long after booking the offer delivers. No reason holds a word the seller wrote. A fit the ceilings refuse is passed over, and when every fit is over them the SDK refuses before sending, naming the ceiling. The business's name and country come from the person, and the agent's name defaults to "My agent".
+3. **Send one link.** It sends the setup request and answers waiting for approval with five short sentences the agent sends its person as they are. They say what one approval with the business's new passkey grants, which is authority to commit with that seller, for services, up to those limits until that moment in the person's own time, with the daily limit the page sets on the agent's key, \$1,000 unless the person changes it. Then they say the one booking the agent makes once it's approved, with its total price and its reserve, or for a fit it bargains for, the seller's ask, that the agent books only at a price both agents agree within the budget and the most it reserves, then when and how the price is paid and that the reserve comes back unless the seller charges, the link with its pairing code, and that the link grants nothing by itself. An agent nobody named is called "this agent". Asking for the business's name and country is the next step of a want, so it comes back as an answer and never as an error. The approval moves no money and approves no single booking, and the person can change any limit before approving.
+4. **Book once approved.** When the setup is active, `want` called again, with no arguments or the same want, books through the same path as a want with authority, and for a fit to bargain for that means it bargains first, as [How it bargains](#how-it-bargains) says, and reserves nothing until both agents agree. The mandate check runs again at that moment against the mandate the person approved, since the offer can change while it waits and the person may have changed a limit. `status` with `wait_seconds` waits for the approval and says when to call `want`, and books nothing itself.
 
-On testnet that books 192 units of "Test H100 hour" from Tinderbrook Compute (test business) at \$2 a unit, \$384 in all. The offer charges 20% of the price for a late cancellation and 50% for a no-show, so \$192 is held, and the proposal asks for \$200 for one commitment and held at once. The person hears it as one booking, in these words.
+On testnet the best fit is Tinderbrook Compute (test business), which lists 192 units of "Test H100 hour" at \$2.20 a unit, \$422.40 in all, over the \$400 budget, and opens its price to bargaining. The agent can't bargain before the approval, since every move in a thread is signed by an enrolled key under a mandate. So the setup is sized for a booking within the budget. The most a unit can cost within \$400 is \$2.08, and a booking at that price reserves at most \$199.68, so the proposal asks for \$200 for one commitment and held at once. The listed price's \$211.20 reserve can't be taken under that mandate. No price is agreed yet, so the person hears the seller's ask and the most the agent reserves, in these words.
 
-> Then it books 192 H100 hours for \$384 in total and holds \$192 in your lock now. The \$384 is due 7 days after the delivery deadline, by the seller's invoice, and the \$192 held comes back unless the seller charges a late cancellation or a no-show, and a test business bills nothing.
+> Tinderbrook Compute (test business) asks \$422.40 for 192 H100 hours, over your \$400 budget, and opens its price to bargaining. Then this agent bargains and books only at a price both agents agree within \$400, and reserves at most \$199.68 in your lock when it books. The agreed price is due 7 days after the delivery deadline, by the seller's invoice, and what's held comes back unless the seller charges a late cancellation or a no-show, and a test business bills nothing.
 
-A test seller delivers nothing and bills nothing, and no test business is verified.
+The person approves first. Only then does `want` bargain, and it reserves nothing before both agents agree. Against Tinderbrook's agent on testnet the bargain ends agreed at \$384, and the agent reserves \$192 when it books. A test seller delivers nothing and bills nothing, and no test business is verified.
 
 From a terminal, the same flags with `--business`, `--country` and optionally `--name` do this from a folder with no agent, printing the link and waiting in the foreground. From code, `proposeForWant` builds the proposal and sends nothing, `setUpAvow` sends it and waits, and `sandboxServices().want` books as usual.
 
@@ -69,13 +69,13 @@ An agent that already has a business but lacks authority for the best fit gets t
 npx avow-sandbox want --what "H100 hour" --quantity 192 --by 2026-12-11T17:00:00+09:00 --max-total 400
 ```
 
-It prints each step of the order and then the report. It exits with 1 when nothing was reserved, which includes a needs approval answer.
+It prints each step of the order and then the report. For a fit it bargains for, it prints the seller's ask and its opening first, says when it has funded the agreed terms, and reports the moves before the reserve. It exits with 1 when nothing was reserved, which includes a needs approval answer and a bargain that ended with no agreement.
 
 ## From code
 
 ```ts
 import { dollars } from '@avow-finance/spec'
-import { sandboxServices, wantReceipt } from '@avow-finance/sdk'
+import { bargainSteps, sandboxServices, wantReceipt } from '@avow-finance/sdk'
 
 const services = await sandboxServices()
 const outcome = await services.want({
@@ -85,10 +85,11 @@ const outcome = await services.want({
   maxTotal: dollars(400),
 })
 if (outcome.kind === 'booked') console.log(wantReceipt(outcome.outcome.order))
+else if (outcome.kind === 'bargained') console.log(bargainSteps(outcome.outcome.order.thread))
 else console.log(outcome.kind)
 ```
 
-`findForWant` takes the same want and sends nothing, so an agent can see what `want` would book or why it would stop.
+`findForWant` takes the same want and sends nothing, so an agent can see what `want` would book or bargain for, or why it would stop. A bargain comes back as `bargained`, with the thread's signed moves, which `bargainSteps` reads oldest first.
 
 ## Which offer it books
 
@@ -96,7 +97,27 @@ A want reads two sources. One is Avow's directory of listed offers, searched und
 
 The fits are ranked by `rankOffers` in `@avow-finance/spec`, the ranking Avow's directory uses too. The lowest total price comes first, then the earliest delivery, then the offer's id so the order never depends on where an offer came from.
 
-From the best fit down, at most ten of them, the agent runs the mandate check `check` runs on an order, under the mandate it holds now and against what its lock holds. It holds the terms each check builds to the want again, since a deadline can slip between the search and the check. The first that passes is booked through the same order path as `order`, built at the moment it was checked, so the seller's quote has to carry exactly the terms that were checked against the want. That order is never sent again, since its deadlines are the person's.
+From the best fit down, at most ten of them, the agent runs the mandate check `check` runs on an order, under the mandate it holds now and against what its lock holds. It holds the terms each check builds to the want again, since a deadline can slip between the search and the check. The first that passes is booked through the same order path as `order`, built at the moment it was checked, so the seller's quote has to carry exactly the terms that were checked against the want. That order is never sent again, since its deadlines are the person's. A fit to bargain for goes through a thread order instead, as the next section says.
+
+## How it bargains
+
+A test seller's offer that opens its unit price to bargaining, and fits the want in everything but a listed total over `max_total`, is a fit to bargain for, ranked at its listed total. Avow's directory answers within the budget alone, so only a test seller's offer is found this way. The mandate check runs on the agent's opening, the terms it would sign first, and when that passes, `want` opens a thread order with the seller in place of an order. It bargains by three rules, and they read only the want and the thread.
+
+1. It opens at 80% of the listed unit price, `OPENING_BPS`, and never above the budget's unit price.
+2. It accepts the seller's counter-offer once its terms fit the want, which means the quantity, the delivery and a total within the budget, at a unit price no higher than the budget's.
+3. Otherwise it counters halfway between its own last offer and the seller's, never above the budget's unit price, and its last counter-offer is the budget's unit price itself. When the thread allows no more, it withdraws, and nothing is reserved.
+
+Every price is in whole cents, rounded down, so a total the person reads is never over the budget. The rule picks a move and never widens one. Each move passes the thread's rules and the agent's mandate before it's signed, and the agreed terms pass the mandate again before the agent funds them. Then it waits for the seller to accept on the lock, and an agreed thread is no commitment until that acceptance lands, as [Negotiation](/docs/reference/negotiation) says.
+
+The answer starts with the seller's ask and the opening, before any price is agreed.
+
+> Tinderbrook Compute (test business) asks \$422.40 for 192 units of "Test H100 hour", over your \$400 budget, and opens its price to bargaining. Your agent bargains within the budget, opening at \$337.92, and reserves nothing until both sides agree and the agreed terms pass your mandate again.
+
+Then it gives each move, read from the thread's signed moves.
+
+> Tinderbrook Compute (test business) asked \$422.40, over your \$400 budget. Your agent offered \$337.92. Its agent came down to \$384. Agreed at \$384, within your \$400 budget.
+
+The report follows, as below, and says the price is the one both agents agreed. The MCP tool waits up to 45 seconds. A bargain still running then answers with where the thread stands and its order id, and `negotiate` with that order carries it on, funding agreed terms under the mandate and waiting for the seller to accept on the lock. It makes no move of the agent's own.
 
 ## What it reports
 
@@ -121,7 +142,7 @@ When better fits were refused first, the report says so.
 
 When the mandate refuses every fit it checked, the want books nothing and asks for nothing. It answers `needs_approval` with the best fit that changes the administrator approves would let through, the exact reason code and the layer that refused first, and every change the booking needs.
 
-The mandate check stops at its first refusal, so the want finds the rest itself. It applies the change that lifts a refusal to a request, runs the same check again under the mandate as that request would leave it, and repeats until the booking passes, for at most four changes. A booking with a seller the mandate doesn't name, under a cap already nearly full, needs two changes, and the answer names both, adding the seller and raising the most held at once to what the lock holds plus this reserve. Each limit it proposes is the figure the booking needs. The most for one commitment and the most held at once are rounded up to two significant figures as a setup's limits are, and held at the deployment's setup ceiling when only the rounding passes it. Each change comes with one reason in plain words, and the SDK holds the request to the setup ceilings with `mandateChangeCeilingProblem` before it answers. When every change fits in one `mandate_change` request, the answer carries the arguments `request_change` takes, so the agent asks once and the person approves every change with one passkey touch. Asking stays a separate step, and nothing widens until the administrator approves.
+The mandate check stops at its first refusal, so the want finds the rest itself. It applies the change that lifts a refusal to a request, runs the same check again under the mandate as that request would leave it, and repeats until the booking passes, for at most four changes. A booking with a seller the mandate doesn't name, under a cap already nearly full, needs two changes, and the answer names both, adding the seller and raising the most held at once to what the lock holds plus this reserve. Each limit it proposes is the figure the booking needs. For a fit to bargain for, that's the booking at the budget's unit price, the most the agent agrees to, so an approved change covers whatever price the agents agree within the budget and never only the opening. With \$192 already held under a \$200 cap, Tinderbrook's offer asks for \$400 held at once, the \$199.68 the most within \$400 reserves plus the \$192, rounded up. The most for one commitment and the most held at once are rounded up to two significant figures as a setup's limits are, and held at the deployment's setup ceiling when only the rounding passes it. Each change comes with one reason in plain words, and the SDK holds the request to the setup ceilings with `mandateChangeCeilingProblem` before it answers. When every change fits in one `mandate_change` request, the answer carries the arguments `request_change` takes, so the agent asks once and the person approves every change with one passkey touch. Asking stays a separate step, and nothing widens until the administrator approves.
 
 | Refusal | What would have to change |
 | --- | --- |

@@ -1,0 +1,109 @@
+import { formatUsd, quotedText, type ThreadOrder } from '@avow-finance/spec'
+import { threadAgreement } from '../sandbox/thread-agreement.js'
+import { momentWords } from '../sandbox/time-words.js'
+import type { Want, WantChoice, WantReceipt } from '../sandbox/want.js'
+import { termsReceipt } from '../sandbox/want.js'
+import { bargainSentences, bargainSteps, type WantBargainOutcome } from '../sandbox/want-bargain.js'
+import { STRANGERS_WORDS } from './offer-search.js'
+import { stands, threadOutcomeSentence } from './thread-tools.js'
+import { cancelAndDisputeWords, sellerWords } from './want.js'
+
+/**
+ * What a want says when its best fit listed over the budget and the agent bargained for it: the
+ * moves in plain words, read from the thread's signed moves, then the reserve once it landed. A test
+ * seller is named by the name the sandbox lists, with its test business label, and any other seller
+ * as `sellerWords` names it.
+ */
+
+type Bargain = Extract<WantChoice, { kind: 'bargain' }>
+
+const units = (n: number) => `${n} unit${n === 1 ? '' : 's'}`
+
+/** The seller as the moves name it. */
+const sellerAloud = (choice: Bargain) =>
+  choice.candidate.testBusiness ? choice.candidate.supplier.name : sellerWords(choice.candidate)
+
+/** What the agent says before it bargains, with the seller's ask and where it opens. */
+export function bargainStartWords(choice: Bargain, want: Want): string {
+  const { candidate, opening } = choice
+  return `${sellerAloud(choice)} asks ${formatUsd(candidate.quote.total)} for ${units(want.quantity)} of ${quotedText(candidate.version.item.name)}, over your ${formatUsd(want.maxTotal)} budget, and opens its price to bargaining. Your agent bargains within the budget, opening at ${formatUsd(opening * BigInt(want.quantity))}, and reserves nothing until both sides agree and the agreed terms pass your mandate again.`
+}
+
+/** The thread's moves so far in plain words, starting from the seller's ask. */
+export function bargainMoveWords(choice: Bargain, order: ThreadOrder, want: Want): string[] {
+  return bargainSentences({
+    seller: sellerAloud(choice),
+    listedTotal: choice.candidate.quote.total,
+    budget: want.maxTotal,
+    steps: bargainSteps(order.thread),
+  })
+}
+
+/** The receipt for a bargain whose agreed terms are funded, or null while they aren't. */
+export function bargainReceipt(order: ThreadOrder, now: bigint): WantReceipt | null {
+  if (order.status !== 'reserved' && order.status !== 'accepted') return null
+  const agreed = threadAgreement(order.thread, now)
+  return agreed ? termsReceipt(agreed.quote.terms) : null
+}
+
+/** What a bargained want came to, the moves first, as the MCP server and the command say it. */
+export function bargainedLines(
+  choice: Bargain,
+  outcome: WantBargainOutcome,
+  want: Want,
+  now: bigint,
+): string[] {
+  const { order } = outcome
+  const moves = bargainMoveWords(choice, order, want)
+  const r = bargainReceipt(order, now)
+  if (!r) return [...moves, threadOutcomeSentence(outcome), STRANGERS_WORDS]
+  const at = (unix: bigint) => momentWords(unix, want.offsetMinutes)
+  return [
+    ...moves,
+    `Reserved ${formatUsd(r.reserve)} in your business's lock for ${sellerWords(choice.candidate)}.`,
+    `Bought ${units(r.quantity)} of ${quotedText(r.item)} for ${formatUsd(r.price)}, ${formatUsd(r.unitPrice)} a unit, the price both agents agreed. The price is paid outside the lock, by the route the offer names, and the reserve backs only the charges below.`,
+    order.status === 'accepted'
+      ? 'The seller accepted on the lock, so the commitment stands.'
+      : `The seller has until ${at(r.acceptBy)} to accept on the lock, and the reserve comes back if it doesn't.`,
+    ...cancelAndDisputeWords(r, want.offsetMinutes),
+    STRANGERS_WORDS,
+  ]
+}
+
+/** Where a bargain stands while it runs, the moves first. */
+export function bargainingLines(choice: Bargain, order: ThreadOrder, want: Want): string[] {
+  return [...bargainMoveWords(choice, order, want), stands(order)]
+}
+
+/** The facts a bargained want's answer carries as JSON, the same as its text says. */
+export function bargainFacts(
+  choice: Bargain,
+  order: ThreadOrder | null,
+  want: Want,
+  now: bigint,
+): Record<string, unknown> {
+  const dollars = (micros: bigint) => Number(micros) / 1_000_000
+  const r = order ? bargainReceipt(order, now) : null
+  const steps = order ? bargainSteps(order.thread) : []
+  return {
+    status: r ? 'booked' : order ? 'bargaining' : 'bargain',
+    chosen: {
+      offer: choice.candidate.id,
+      item: choice.candidate.version.item.name,
+      supplier: choice.candidate.version.supplier,
+      supplierName: choice.candidate.supplier.name,
+      testBusiness: choice.candidate.testBusiness,
+      asked: dollars(choice.candidate.quote.total),
+      budget: dollars(want.maxTotal),
+    },
+    moves: steps.map((s) => ({
+      side: s.side,
+      kind: s.kind,
+      total: s.total === null ? null : dollars(s.total),
+    })),
+    order: order?.orderId ?? null,
+    orderStatus: order?.status ?? null,
+    reserved: r && dollars(r.reserve),
+    price: r && dollars(r.price),
+  }
+}
