@@ -44,7 +44,7 @@ describe('avow-sandbox sales', () => {
   it('says what sold, the capacity committed and what is due, in plain lines', () => {
     expect(salesLines(report)).toEqual([
       `Since ${iso(NOW - 3600n)}, 1 sale was accepted, $0.185 in all.`,
-      `  Summarisation, 10 units at $0.0185 each, listed at $0.02, $0.185 in all. Accepted, deliver by ${iso(NOW + 3600n)}. Order a.`,
+      `  Summarisation, 10 units at $0.0185 each, listed now at $0.02, $0.185 in all. Accepted, deliver by ${iso(NOW + 3600n)}. Order a.`,
       '  Summarisation, 1 unit at $0.02 each, $0.02 in all. Quoted, waiting on the buyer to reserve and on this agent to accept, so nothing is committed yet. Order b.',
       'Capacity over the last day:',
       '  Summarisation at $0.02: 1 of 500 committed, and 1 more held by quotes that can still be funded.',

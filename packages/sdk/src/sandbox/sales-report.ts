@@ -1,7 +1,7 @@
 import { isJobOfferVersion, type ServiceOfferVersion } from '@avow-finance/spec'
 import { readPublished } from './published-offers.js'
 import { DAY } from './seller-mandate.js'
-import { readQuoted } from './service-quoted.js'
+import { holdsPlace, readQuoted } from './service-quoted.js'
 import { readJson, type SandboxStore } from './store.js'
 
 /**
@@ -119,8 +119,9 @@ export async function salesReport(
       item: v.item.name,
       listedUnitPrice: v.unitPrice,
       dailyCapacity: v.rules.dailyCapacity,
-      committed: of.filter((q) => q.accepted && q.at > now - DAY).length,
-      held: of.filter((q) => !q.accepted && q.until > now).length,
+      // Counted as the agent counts a place when it quotes, so the report and the agent agree.
+      committed: of.filter((q) => q.accepted && holdsPlace(q, now)).length,
+      held: of.filter((q) => !q.accepted && holdsPlace(q, now)).length,
     }
   })
   const due = quoted

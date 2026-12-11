@@ -41,7 +41,7 @@ export function salesLines(r: SalesReport): string[] {
       const listed =
         s.listedUnitPrice === null || s.listedUnitPrice === s.unitPrice
           ? ''
-          : `, listed at ${formatUsd(s.listedUnitPrice)}`
+          : `, listed now at ${formatUsd(s.listedUnitPrice)}`
       const state =
         s.state === 'accepted'
           ? `Accepted, deliver by ${when(s.deliverBy)}.`
