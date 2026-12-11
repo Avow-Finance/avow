@@ -2,6 +2,8 @@ import {
   type CommitmentReference,
   canonicalJson,
   type DeclineReason,
+  type FirmQuoteAskStanding,
+  firmQuoteInboxJson,
   type HumanApproval,
   handsToPerson,
   isJobOfferVersion,
@@ -56,6 +58,8 @@ import { AvowApiError, routeAbsent, signingRequestKey } from '../http.js'
 import { quoteService } from '../service/quote.js'
 import { type SandboxAgent, sandboxAgent } from './agent.js'
 import { pause } from './connect.js'
+import { firmQuotedVersion, keepFirmQuote } from './firm-quote-kept.js'
+import { sellFirmQuote as answerFirmQuote, type FirmQuoteSellStep } from './firm-quote-selling.js'
 import { listsNothing } from './listings-unavailable.js'
 import {
   awaitAccepted,
@@ -627,9 +631,28 @@ export interface SandboxServices {
     onStep?: (order: ThreadOrder, step: ThreadSellStep) => void
     onError?: (order: ThreadOrder, error: unknown) => void
     onRead?: (read: InboxRead) => void
+    /**
+     * Where an answer to a firm quote ask is reported, which the listener reads only when
+     * `policy.firmQuotes` opts in.
+     */
+    onFirmQuote?: (ask: FirmQuoteAskStanding, step: FirmQuoteSellStep) => void
+    onFirmQuoteError?: (ask: FirmQuoteAskStanding, error: unknown) => void
     every?: number
     signal?: AbortSignal
   }): Promise<void>
+  /**
+   * The firm quote asks waiting on this business from buying agents whose person has no business
+   * yet. A sandbox that carries none holds nothing here.
+   */
+  firmQuoteInbox(): Promise<FirmQuoteAskStanding[]>
+  /**
+   * Answers one firm quote ask, only when `policy.firmQuotes` opts in, with one quote signed at the
+   * price the bargaining rule picks, or a decline its buyer may hear, after the offer and every
+   * check of the seller's mandate pass. The quote holds no capacity and records no sale. Where Avow
+   * holds seller's mandates and none for the agent's key, it throws a `SellerMandateRefusal`
+   * before it signs or sends anything.
+   */
+  sellFirmQuote(ask: FirmQuoteAskStanding, policy?: BargainPolicy): Promise<FirmQuoteSellStep>
   /**
    * Declines an order to this business before the buyer funds it, with a reason code and only the
    * fields that reason allows, and answers with the order as it now stands. A reason the seller's
@@ -1520,7 +1543,15 @@ export async function sandboxServices(o: MailboxOptions = {}): Promise<SandboxSe
     if (sale.status === 'requested') {
       // The offer in an order is the buyer's copy, so only a version published here is quoted.
       const offers = await publishedServices()
-      const version = publishedOffer(sale, offers)
+      // An order of the exact booking a firm quote this agent signed fixes books that quote's price.
+      const version =
+        publishedOffer(sale, offers) ??
+        (await firmQuotedVersion(store, sale, {
+          published: offers,
+          signingKey: signing.address,
+          now: systemClock(),
+          standing: true,
+        }))
       if (!version) {
         // A version this folder replaced names the current one, and any other offer is withdrawn.
         const current = offers.find((o) => o.item.name === sale.offer.item.name) ?? null
@@ -1645,8 +1676,9 @@ export async function sandboxServices(o: MailboxOptions = {}): Promise<SandboxSe
         orderId: sale.orderId,
         buyer: sale.buyer,
         quote: sale.quote,
-        // The version quoted may have been replaced since, which doesn't stop its acceptance.
-        offer: publishedOffer(sale, await acceptableServices()),
+        // The version quoted may have been replaced since, which doesn't stop its acceptance, and a
+        // firm quote's version stays acceptable once this agent quoted the order on it.
+        offer: await acceptableVersion(sale),
         report: (acceptedIn) =>
           asSupplier({
             domain,
@@ -1657,6 +1689,20 @@ export async function sandboxServices(o: MailboxOptions = {}): Promise<SandboxSe
       })
       onStep?.({ step: 'accepted', acceptedIn, standing })
     }
+  }
+
+  /** The version a funded order books, as `acceptFunded` reads it, or null for none. */
+  async function acceptableVersion(sale: ServiceOrder): Promise<ServiceOfferVersion | null> {
+    const acceptable = await acceptableServices()
+    return (
+      publishedOffer(sale, acceptable) ??
+      firmQuotedVersion(store, sale, {
+        published: acceptable,
+        signingKey: context.needSupplier().signing.address,
+        now: systemClock(),
+        standing: false,
+      })
+    )
   }
 
   /**
@@ -2040,13 +2086,94 @@ export async function sandboxServices(o: MailboxOptions = {}): Promise<SandboxSe
     now: systemClock,
   })
 
-  const listenThreads = (p: Parameters<SandboxServices['listenThreads']>[0] = {}) => {
-    const { policy, ...rest } = p
-    return listenFor<ThreadOrder, ThreadSellStep>({
+  /** The firm quote asks waiting on the business, which a sandbox that carries none holds nothing in. */
+  async function firmQuoteInbox(): Promise<FirmQuoteAskStanding[]> {
+    const { asSupplier } = context.needSupplier()
+    return asSupplier({
+      domain,
+      path: SANDBOX_PATHS.firmQuoteInbox,
+      body: {},
+      read: (json) => {
+        const read = firmQuoteInboxJson.safeParse(json)
+        return read.success
+          ? { ok: true, value: read.data.asks }
+          : { ok: false, reason: 'message.invalid' }
+      },
+    }).catch((error: unknown) => {
+      if (routeAbsent(error)) return []
+      throw error
+    })
+  }
+
+  const sellFirmQuote = (ask: FirmQuoteAskStanding, policy: BargainPolicy = {}) => {
+    const { asSupplier, signing } = context.needSupplier()
+    return answerFirmQuote(
+      {
+        businessId: business.businessId,
+        published: publishedServices,
+        sellerStanding,
+        signing,
+        settlement,
+        factory: { chainId: deployment.chainId, verifyingContract: deployment.factory },
+        // Held to the mandate under a name no order has, so the check counts every sale the
+        // folder quoted and records none.
+        checkSale: (standing, sale) =>
+          holdInTurn(
+            store,
+            standing,
+            {
+              orderId: `firm-quote-${sale.askId}`,
+              terms: sale.terms,
+              offer: sale.offer,
+              buyer: sale.buyer,
+              signingKey: signing.address,
+            },
+            systemClock(),
+          ),
+        answer: async (id, body) => {
+          await asSupplier({
+            domain,
+            path: SANDBOX_PATHS.firmQuoteAnswer(id),
+            body,
+            read: (json) => ({ ok: true, value: json }),
+          })
+        },
+        keep: (quote, offer) => keepFirmQuote(store, quote, offer, systemClock()),
+        now: systemClock,
+      },
+      ask,
+      policy,
+    )
+  }
+
+  /** Reads the firm quote inbox every few seconds and answers each ask, until the signal stops it. */
+  async function listenFirmQuotes(
+    p: Parameters<SandboxServices['listenThreads']>[0] & { policy: BargainPolicy },
+  ): Promise<void> {
+    for (;;) {
+      if (p.signal?.aborted) return
+      const asks = await firmQuoteInbox().catch(() => [])
+      for (const ask of asks) {
+        if (p.signal?.aborted) return
+        await sellFirmQuote(ask, p.policy).then(
+          (step) => p.onFirmQuote?.(ask, step),
+          (error: unknown) => p.onFirmQuoteError?.(ask, error),
+        )
+      }
+      await pause(p.every ?? 5000, p.signal).catch(() => {})
+    }
+  }
+
+  const listenThreads = async (p: Parameters<SandboxServices['listenThreads']>[0] = {}) => {
+    const { policy, onFirmQuote: _told, onFirmQuoteError: _failed, ...rest } = p
+    const threads = listenFor<ThreadOrder, ThreadSellStep>({
       ...rest,
       inbox: threadInbox,
       sell: (order, onStep) => sellingThreads.sellThread(order, onStep, policy),
     })
+    // A seller that never opted in reads no firm quote ask, and so answers none.
+    if (policy?.firmQuotes !== true) return threads
+    await Promise.all([threads, listenFirmQuotes({ ...p, policy })])
   }
 
   /** A decline ends the thread, so a buyer's withdrawal also forgets the thread it kept. */
@@ -2124,5 +2251,7 @@ export async function sandboxServices(o: MailboxOptions = {}): Promise<SandboxSe
     threadInbox,
     sellThread: sellingThreads.sellThread,
     listenThreads,
+    firmQuoteInbox,
+    sellFirmQuote,
   }
 }

@@ -130,7 +130,7 @@ async function main(args: readonly string[]): Promise<void> {
   if (args[0] === 'want') return wantCommand(args.slice(1))
   if (args[0] === 'order' && ordersService(args)) return orderServiceCommand(args.slice(1))
   if (args[0] === 'order') return orderCommand(args.slice(1))
-  if (args[0] === 'listen') return listenCommand()
+  if (args[0] === 'listen') return listenCommand(args.slice(1))
   if (args[0] === 'decline') return declineCommand(args.slice(1))
   if (args[0] === 'withdraw') return withdrawCommand(args.slice(1))
   if (args[0] === 'thread') return threadCommand(args.slice(1))

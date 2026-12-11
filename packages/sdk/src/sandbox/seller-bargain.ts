@@ -38,7 +38,18 @@ export interface BargainPolicy {
    * floor and the listed price. Left out, it's halfway between them, rounded up.
    */
   acceptAt?: bigint
+  /**
+   * Whether the agent answers a firm quote ask from a buying agent whose person has no business
+   * yet, with one signed quote at the price this rule picks. Left out, it answers none, so a seller
+   * that never opted in says nothing to an agent no business stands behind. An answer shows where
+   * the accept-at price sits, and from it roughly where the floor does, to anyone who asks, which is
+   * why it's the developer's choice.
+   */
+  firmQuotes?: boolean
 }
+
+/** The fields of a move the rule reads. */
+type MoveTerms = Pick<NegotiationMove, 'side' | 'kind' | 'quantity' | 'unitPrice' | 'leadTime'>
 
 /** What the agent does with the buyer's open proposal. */
 export type SellerBargainMove =
@@ -49,9 +60,9 @@ export type SellerBargainMove =
 /** What the rule reads: the thread, the buyer's open proposal, and the seller's own limits. */
 export interface SellerBargainInput {
   base: ServiceOfferVersion
-  moves: readonly { move: NegotiationMove }[]
+  moves: readonly { move: MoveTerms }[]
   /** The buyer's proposal or counter-offer the agent answers. */
-  head: NegotiationMove
+  head: MoveTerms
   /** The proposals and counter-offers the thread holds so far. */
   proposals: number
   rules: Pick<NegotiationRules, 'proposalsMax'>

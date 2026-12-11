@@ -77,7 +77,7 @@ async function setUpForWant(
   const draft = readWantDraft(args)
   if ('ask' in draft) return [draft.ask]
   if ('error' in draft) return [draft.error]
-  const choice = await proposeForWant(want, draft)
+  const choice = await proposeForWant(want, draft, { store })
   if (choice.kind !== 'propose') return unproposedLines(choice, want)
   console.log(`The best fit is this. ${candidateWords(choice.candidate, want)}`)
   await setUpAvow({
