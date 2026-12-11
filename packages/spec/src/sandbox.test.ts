@@ -7,6 +7,7 @@ import {
   formatUsd,
   isSessionId,
   newSessionId,
+  nextStepNow,
   parseSandboxDeployment,
   parseSessionEvent,
   parseSessionEventAnswer,
@@ -202,7 +203,7 @@ describe('refusalSentence', () => {
       dailyLeft: dollars(800),
     }
     const r = { code: 'mandate.over_open_reserves_cap', layer: 'avow', amounts } as const
-    expect(refusalSentence(r)).toBe(`${refusalReason(r)} ${whenRetryPasses(r)}`)
+    expect(refusalSentence(r)).toBe(`${refusalReason(r)} ${whenRetryPasses(r)} ${nextStepNow(r)}`)
     expect(refusalSentence(r)).toMatch(
       /^This booking needs \$400 and your agent has \$300 left of its \$500 held at once, so Avow refused .* The same booking can pass once enough of what the agent holds is released/,
     )
@@ -232,6 +233,84 @@ describe('whenRetryPasses', () => {
     expect(whenRetryPasses({ code: 'chain.reserve_missing', layer: 'unknown' })).toMatch(
       /^The same booking might pass if you try again\.$/,
     )
+  })
+})
+
+describe('when a limit refuses', () => {
+  const amounts = {
+    needed: dollars(400),
+    left: dollars(300),
+    authority: dollars(500),
+    capPerCommitment: dollars(500),
+    price: dollars(60),
+    priceCapPerCommitment: dollars(80),
+    pricePeriodLimit: { limit: dollars(100), period: 7n * 86_400n, committed: dollars(70) },
+    dailyLimit: dollars(1000),
+    dailyLeft: dollars(250),
+  }
+  // 14:05 UTC on 12 Dec 2026.
+  const at = BigInt(Date.UTC(2026, 11, 12, 14, 5) / 1000)
+
+  it('names the time each limit lets the same booking pass, where the SDK read one', () => {
+    const daily = { code: 'keychain.over_daily_limit', layer: 'keychain', amounts } as const
+    expect(whenRetryPasses(daily, at)).toMatch(
+      /^The same booking can pass from 14:05 UTC on 12 Dec 2026, when the key's day starts again/,
+    )
+    const held = { code: 'mandate.over_open_reserves_cap', layer: 'avow', amounts } as const
+    expect(whenRetryPasses(held, at)).toMatch(
+      /can pass by 14:05 UTC on 12 Dec 2026 at the latest, when enough of what the agent holds comes back on its release dates/,
+    )
+    const period = { code: 'mandate.over_price_period_limit', layer: 'sdk', amounts } as const
+    expect(whenRetryPasses(period, at)).toMatch(
+      /can pass from 14:05 UTC on 12 Dec 2026, when enough of what the agent committed leaves the rolling 7 days .* Avow's count is the one that binds/,
+    )
+    // With no time read, each still says what it waits on.
+    expect(whenRetryPasses(daily)).toMatch(/once the key's day starts again/)
+    expect(whenRetryPasses(period)).toMatch(/leaves the rolling period/)
+  })
+
+  it('says no wait lets a booking larger than the whole limit pass', () => {
+    expect(
+      whenRetryPasses(
+        {
+          code: 'keychain.over_daily_limit',
+          layer: 'keychain',
+          amounts: { ...amounts, needed: dollars(1200) },
+        },
+        at,
+      ),
+    ).toMatch(/more than the \$1,000 its key may move in a whole day, so no wait lets it pass/)
+    expect(
+      whenRetryPasses({
+        code: 'mandate.over_open_reserves_cap',
+        layer: 'avow',
+        amounts: { ...amounts, needed: dollars(600) },
+      }),
+    ).toMatch(/more than the \$500 your agent may hold at once, so no wait lets it pass/)
+    expect(
+      whenRetryPasses({
+        code: 'mandate.over_price_period_limit',
+        layer: 'sdk',
+        amounts: { ...amounts, price: dollars(150) },
+      }),
+    ).toMatch(/so no wait lets it pass/)
+  })
+
+  it('says what the agent can do now, and asks only its person to lift a limit', () => {
+    expect(nextStepNow({ code: 'keychain.over_daily_limit', layer: 'keychain', amounts })).toBe(
+      'For now it can book a reserve of up to $250, what its key has left today. The daily limit is on chain, and no request the agent sends raises it.',
+    )
+    expect(nextStepNow({ code: 'mandate.over_open_reserves_cap', layer: 'avow', amounts })).toMatch(
+      /^For now it can book a reserve of up to \$300, or ask its person for a higher limit held at once/,
+    )
+    expect(nextStepNow({ code: 'mandate.over_price_period_limit', layer: 'sdk', amounts })).toMatch(
+      /^For now it can commit up to \$30 more in price within the period/,
+    )
+    expect(nextStepNow({ code: 'mandate.over_price_limit', layer: 'sdk', amounts })).toMatch(
+      /priced at up to \$80\. Only the business changes this limit/,
+    )
+    expect(nextStepNow({ code: 'mandate.supplier_not_allowed', layer: 'sdk', amounts })).toBeNull()
+    expect(nextStepNow({ code: 'keychain.over_daily_limit', layer: 'keychain' })).toBeNull()
   })
 })
 

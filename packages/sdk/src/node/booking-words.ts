@@ -6,6 +6,7 @@ import {
   formatUsd,
   type GpuBookingRequest,
   lengthOf,
+  nextStepNow,
   REFUSED_BY,
   type ReasonCode,
   type RefusalAmounts,
@@ -15,6 +16,7 @@ import {
   type ServiceBookingRequest,
   termsRows,
   whenIn,
+  whenRetryPasses,
 } from '@avow-finance/spec'
 import type { CardQuote, PendingBooking } from './pending-bookings.js'
 
@@ -92,15 +94,56 @@ export function awaitingSentence(link: string, requestId: string): string {
   return `Nothing is booked yet. Your mandate asks your administrator before this booking, so your agent asked them about this one booking. Send your person this link to review it on Avow, where the administrator approves or declines it with their passkey: ${link}. Once request_status says request ${requestId} is approved, call confirm_booking with request ${requestId} to book it. The approval changes none of your agent's limits and lasts an hour at most.`
 }
 
+/**
+ * The limit a request for a change would lift, as `request_change` takes it, for the refusals an
+ * agent may ask its person about. The key's daily and one-time limits sit on chain and no request
+ * lifts them, and a price limit for one commitment changes only when the business signs a new
+ * mandate, so those name none.
+ */
+export function askToLift(code: ReasonCode): Record<string, string> | null {
+  switch (code) {
+    case 'mandate.over_open_reserves_cap':
+      return { tool: 'request_change', kind: 'raise_limit', limit: 'open_reserves' }
+    case 'mandate.over_commitment_cap':
+      return { tool: 'request_change', kind: 'raise_limit', limit: 'per_commitment' }
+    case 'mandate.over_price_period_limit':
+      return { tool: 'request_change', kind: 'change', field: 'in_period' }
+    default:
+      return null
+  }
+}
+
+/**
+ * When a refused booking can pass and what the agent can do now, as a tool's structured answer
+ * gives them beside the raw reason code: the sentence, the time in unix seconds and in UTC when a
+ * limit names one, the step open to the agent now, and the request that would lift the limit.
+ * Every one of them only says, and none approves or widens anything.
+ */
+export function retryFacts(
+  r: { code: ReasonCode; layer: RefusalLayer; amounts: RefusalAmounts | null },
+  resumesAt: bigint | null,
+) {
+  return {
+    retry: whenRetryPasses(r, resumesAt),
+    resumesAt:
+      resumesAt === null
+        ? null
+        : { unix: Number(resumesAt), utc: new Date(Number(resumesAt) * 1000).toISOString() },
+    nowCan: nextStepNow(r),
+    askToLift: askToLift(r.code),
+  }
+}
+
 /** A refusal as a card or an answer says it. */
 export function refusalWords(r: {
   code: ReasonCode
   layer: RefusalLayer
   amounts: RefusalAmounts | null
+  resumesAt?: bigint | null
 }): string {
   if (r.code === 'approval.human_required') return HANDED_TO_PERSON
   return r.amounts
-    ? refusalSentence({ code: r.code, layer: r.layer, amounts: r.amounts })
+    ? refusalSentence({ code: r.code, layer: r.layer, amounts: r.amounts }, r.resumesAt)
     : `${describeReason(r.code)}.`
 }
 

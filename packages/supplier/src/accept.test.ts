@@ -172,6 +172,20 @@ describe("the supplier's acceptance of a booking", () => {
     expect(grants()).toHaveLength(1)
   })
 
+  it("says a stopped buyer agent leaves every accepted commitment standing, and doesn't accept", async () => {
+    deps.authorize = async () => ({ ok: false, reason: 'agent.revoked' })
+    expect(await advance(deps, put())).toBe('agreed')
+    expect(sent).toEqual([])
+    expect(
+      logged.some(
+        (l) =>
+          l.includes('agent.revoked') &&
+          l.includes('Every commitment you already accepted from that agent still stands'),
+      ),
+    ).toBe(true)
+    expect(grants()).toEqual([])
+  })
+
   it("never holds, accepts or grants when the verifier refuses Avow's authorization", async () => {
     deps.config = { ...acceptanceConfig, avowKeys: [supplierKey.address] }
     expect(await advance(deps, put())).toBe('agreed')

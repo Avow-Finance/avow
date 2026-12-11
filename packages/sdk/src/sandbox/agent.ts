@@ -103,6 +103,7 @@ import {
   readOwnRequest,
   supplierAsk,
 } from './requests.js'
+import { heldComesBackBy, keyDayEnds, periodFreesAt } from './resumption.js'
 import { receiptUrl, SANDBOX_SCREEN_URL, sessionRelay, verifyUrl } from './session.js'
 import { readSetupCeilings } from './setup-request.js'
 import {
@@ -121,6 +122,9 @@ import { sandboxTopUp } from './top-up.js'
 import { trustedChainReader } from './trusted-readers.js'
 import { dropWaitingBooking, keepWaitingBooking, waitingBooking } from './waiting-bookings.js'
 
+/** The states in which the lock holds a reserve it gives back by its release date when uncharged. */
+const COMES_BACK_BY_RELEASE: readonly RailState[] = ['reserved', 'accepted', 'charge_pending']
+
 /**
  * A booking refused before any money moved, by the SDK, Avow, Avow's relay, the lock or the
  * account's keychain, or a reserve that never landed for no reason anyone gave. Its message is the sentence `refusalSentence` writes from the reason code,
@@ -133,6 +137,13 @@ export class Refusal extends Error {
   readonly amounts: RefusalAmounts
   /** Avow's decision id, when Avow decided. */
   readonly decisionId: string | null
+  /**
+   * When the limit that refused lets the same booking pass, in unix seconds, as the agent read it:
+   * the end of the key's day, the release date by which enough held reserves come back, or when
+   * enough of what it committed leaves the mandate's period. Null when no wait lets it pass or
+   * nothing names a time.
+   */
+  readonly resumesAt: bigint | null
 
   constructor(
     r: {
@@ -140,15 +151,17 @@ export class Refusal extends Error {
       layer: RefusalLayer
       amounts: RefusalAmounts
       decisionId?: string | null
+      resumesAt?: bigint | null
     },
     options?: { cause?: unknown },
   ) {
-    super(refusalSentence(r), options)
+    super(refusalSentence(r, r.resumesAt), options)
     this.name = 'Refusal'
     this.code = r.code
     this.layer = r.layer
     this.amounts = r.amounts
     this.decisionId = r.decisionId ?? null
+    this.resumesAt = r.resumesAt ?? null
   }
 }
 
@@ -245,7 +258,17 @@ export interface SandboxBooking {
 export type SandboxPreflight =
   /** It passes, and the mandate hands it to the administrator when `needsAdministrator` says so. */
   | { passes: true; amounts: RefusalAmounts; needsAdministrator: boolean }
-  | { passes: false; code: ReasonCode; layer: RefusalLayer; amounts: RefusalAmounts }
+  | {
+      passes: false
+      code: ReasonCode
+      layer: RefusalLayer
+      amounts: RefusalAmounts
+      /**
+       * When the limit that refused lets the same booking pass, as `Refusal.resumesAt` says, or
+       * null or left out when nothing names a time.
+       */
+      resumesAt?: bigint | null
+    }
 
 /** The refusal most of the quotes got, with its amounts, or null when none was refused. */
 function mostCommonRefusal(quotes: readonly CheckedGpuQuote[]): CheckedGpuQuotes['refusedBy'] {
@@ -304,6 +327,11 @@ export type ServicePreflight =
       amounts: RefusalAmounts | null
       /** The terms the check read, or null when the offer can't be priced in that quantity. */
       terms: ServiceTerms | null
+      /**
+       * When the limit that refused lets the same order pass, as `Refusal.resumesAt` says, or null
+       * or left out when nothing names a time.
+       */
+      resumesAt?: bigint | null
     }
 
 /** What the buyer's mandate says of a bid, before anything is signed. */
@@ -638,13 +666,27 @@ export async function keyLeftToday(
   key: Address,
   token: Address,
 ): Promise<bigint> {
-  const [remaining] = await client.readContract({
+  return (await keyLimitNow(client, account, key, token)).remaining
+}
+
+/**
+ * What the agent's key can still move in its current period, and when that period ends in unix
+ * seconds, as the account's keychain counts them. The keychain refills the key's limit once its
+ * period ends, so the end is when a key held to its daily limit can move again.
+ */
+export async function keyLimitNow(
+  client: SandboxClient,
+  account: Address,
+  key: Address,
+  token: Address,
+): Promise<{ remaining: bigint; periodEnd: bigint }> {
+  const [remaining, periodEnd] = await client.readContract({
     address: Addresses.accountKeychain,
     abi: Abis.accountKeychain,
     functionName: 'getRemainingLimitWithPeriod',
     args: [account, key, token],
   })
-  return remaining
+  return { remaining, periodEnd }
 }
 
 /**
@@ -912,7 +954,82 @@ function booker(m: {
    * daily limit or what's left of its one-time limit. `check` answers with it, and `book` runs it
    * first.
    */
+  /**
+   * When the limit that refused lets the same booking pass, as `Refusal.resumesAt` says. A read
+   * that fails names no time, and the refusal stands either way.
+   */
+  async function resumesAtFor(
+    h: Held,
+    code: ReasonCode,
+    amounts: RefusalAmounts,
+  ): Promise<bigint | null> {
+    const now = systemClock()
+    try {
+      if (code === 'keychain.over_daily_limit') {
+        if (dailyLimitOf_(h) === null) return null
+        const { periodEnd } = await keyLimitNow(
+          client,
+          account,
+          m.agentKey.accessKeyAddress,
+          deployment.token,
+        )
+        return keyDayEnds(periodEnd, now)
+      }
+      if (code === 'mandate.over_open_reserves_cap') {
+        const hashes = new Set([h.hash, ...h.earlier].map((x) => x.toLowerCase()))
+        const mine = (await loadCommitments(m.store)).filter((c) =>
+          hashes.has(c.mandateHash.toLowerCase()),
+        )
+        const read = await Promise.all(
+          mine.map((c) =>
+            readBacking(client, c.reference.lock, c.reference.commitmentId, c.reference.side),
+          ),
+        )
+        // A paused reserve waits on a dispute, so no date says when it comes back.
+        const held = read.flatMap((b) =>
+          b && COMES_BACK_BY_RELEASE.includes(b.state)
+            ? [{ releaseDate: b.releaseDate, held: b.held }]
+            : [],
+        )
+        return heldComesBackBy(held, {
+          needed: amounts.needed,
+          left: amounts.left,
+          cap: amounts.authority,
+        })
+      }
+      if (code === 'mandate.over_price_period_limit') {
+        const limit = h.mandate.message.pricePeriodLimit
+        if (!limit || amounts.price === null) return null
+        const committed = (await loadCommitments(m.store)).map((c) => ({
+          madeAt: c.madeAt,
+          price: c.price ?? 0n,
+        }))
+        return periodFreesAt(committed, {
+          limit: limit.amount,
+          period: limit.period,
+          price: amounts.price,
+          now,
+        })
+      }
+    } catch {
+      return null
+    }
+    return null
+  }
+
+  /** `limitsNow`, with when the limit that refused lets the same booking pass. */
   async function limits(
+    h: Held,
+    ask: Parameters<typeof limitsNow>[1],
+  ): Promise<Awaited<ReturnType<typeof limitsNow>> & { resumesAt: bigint | null }> {
+    const r = await limitsNow(h, ask)
+    return {
+      ...r,
+      resumesAt: r.refused ? await resumesAtFor(h, r.refused.code, r.amounts) : null,
+    }
+  }
+
+  async function limitsNow(
     h: Held,
     ask: {
       supplier: string
@@ -1042,8 +1159,9 @@ function booker(m: {
       dailyLeft,
     }
     report({ type: 'refused', run, source, code: r.code, layer: r.layer, amounts })
+    const resumesAt = await resumesAtFor(h, r.code, amounts)
     return new Refusal(
-      { code: r.code, layer: r.layer, amounts, decisionId: extra.decisionId ?? null },
+      { code: r.code, layer: r.layer, amounts, decisionId: extra.decisionId ?? null, resumesAt },
       extra.cause === undefined ? undefined : { cause: extra.cause },
     )
   }
@@ -1135,9 +1253,12 @@ function booker(m: {
       const reserve = micros(b.reserve, 'reserve')
       const terms = sandboxTerms({ deployment, resource: b.resource, reserve, now: systemClock() })
       const h = await current()
-      const { refused, amounts, needsPerson } = await limits(h, gpuAsk(h, b.supplier, terms))
+      const { refused, amounts, needsPerson, resumesAt } = await limits(
+        h,
+        gpuAsk(h, b.supplier, terms),
+      )
       return refused
-        ? { passes: false, ...refused, amounts }
+        ? { passes: false, ...refused, amounts, resumesAt }
         : { passes: true, amounts, needsAdministrator: needsPerson }
     },
 
@@ -1183,7 +1304,7 @@ function booker(m: {
             } as MandateProof,
           }
         : held
-      const { refused, amounts, price } = await limits(h, {
+      const { refused, amounts, price, resumesAt } = await limits(h, {
         supplier,
         category: SERVICE_CATEGORY,
         terms,
@@ -1198,9 +1319,19 @@ function booker(m: {
             ? null
             : 'supplier.unknown'
       // The price is the one the mandate check read, so the answer and the check agree.
-      if (outright) return { passes: false, code: outright, layer: 'avow', price, amounts, terms }
+      if (outright) {
+        return {
+          passes: false,
+          code: outright,
+          layer: 'avow',
+          price,
+          amounts,
+          terms,
+          resumesAt: null,
+        }
+      }
       return refused
-        ? { passes: false, ...refused, price, amounts, terms }
+        ? { passes: false, ...refused, price, amounts, terms, resumesAt }
         : { passes: true, price, amounts, terms, authorized: mandateLimitsOf(h.mandate.message) }
     },
 
@@ -1310,11 +1441,14 @@ function booker(m: {
       })
       const checked = await Promise.all(
         found.fits.map(async (q): Promise<CheckedGpuQuote> => {
-          const { refused, amounts, needsPerson } = await limits(h, gpuAsk(h, q.supplier, q.terms))
+          const { refused, amounts, needsPerson, resumesAt } = await limits(
+            h,
+            gpuAsk(h, q.supplier, q.terms),
+          )
           return {
             ...q,
             preflight: refused
-              ? { passes: false, ...refused, amounts }
+              ? { passes: false, ...refused, amounts, resumesAt }
               : { passes: true, amounts, needsAdministrator: needsPerson },
           }
         }),
@@ -1372,7 +1506,7 @@ function booker(m: {
       // One mandate for the whole booking, so a refusal reports the limits it ran under.
       const h = await current()
       const { mandate, hash: mandateHash } = h
-      const before = await limits(h, gpuAsk(h, supplierId, terms))
+      const before = await limitsNow(h, gpuAsk(h, supplierId, terms))
       const leftBefore = before.amounts.left
       const price = termsPrice(terms)
       // Terms that break what the person asked for are refused before anything is signed.

@@ -1,4 +1,5 @@
 import {
+  buyerStoppedSentence,
   type JobBuyer,
   type SandboxDeployment,
   type SupplierProfile,
@@ -257,7 +258,14 @@ export async function mailboxContext(o: MailboxOptions = {}): Promise<MailboxCon
       },
       { customer, quote },
     )
-    if (!accepted.ok) throw new Error(`The acceptance was refused: ${accepted.code}`)
+    if (!accepted.ok) {
+      // A buyer whose business stopped its agent leaves every commitment already accepted in
+      // force, so the seller hears that beside the refusal.
+      const stopped = buyerStoppedSentence(accepted.code)
+      throw new Error(
+        `The acceptance was refused: ${accepted.code}${stopped === null ? '' : `. ${stopped}`}`,
+      )
+    }
     return accepted.sent?.landed.transactionHash ?? null
   }
 

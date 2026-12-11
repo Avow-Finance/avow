@@ -1,6 +1,8 @@
 import { type Call, type OnSent, SendError } from '@avow-finance/sdk'
 import {
+  buyerStoppedSentence,
   type HashSigner,
+  type ReasonCode,
   type ReplayGuard,
   type SupplierAuthorizationAnswer,
   toWire,
@@ -17,6 +19,12 @@ import {
 import type { Address, Hex } from 'viem'
 import { showDisclosure } from './disclosure.js'
 import type { Booking, BookingStatus, SupplierStore } from './store.js'
+
+/** A refusal's code, with what it leaves standing when the buyer's agent was stopped. */
+const refusalNote = (reason: ReasonCode) => {
+  const stopped = buyerStoppedSentence(reason)
+  return stopped === null ? reason : `${reason}. ${stopped}`
+}
 
 export interface AcceptDeps {
   store: SupplierStore
@@ -107,7 +115,7 @@ export async function advance(deps: AcceptDeps, booking: Booking): Promise<Booki
     }
     // A reserve not funded yet is the usual answer while the agent pays, so only others are noted.
     if (answer.reason !== 'chain.reserve_missing') {
-      deps.log(`Avow signed no authorization for ${b.commitmentId}: ${answer.reason}`)
+      deps.log(`Avow signed no authorization for ${b.commitmentId}: ${refusalNote(answer.reason)}`)
     }
     return b.status
   }
@@ -134,7 +142,7 @@ export async function advance(deps: AcceptDeps, booking: Booking): Promise<Booki
     )
     if (!verified.ok) {
       deps.log(
-        `the verifier refused Avow's authorization for ${b.commitmentId}: ${verified.reason}`,
+        `the verifier refused Avow's authorization for ${b.commitmentId}: ${refusalNote(verified.reason)}`,
       )
       return b.status
     }
@@ -157,7 +165,9 @@ export async function advance(deps: AcceptDeps, booking: Booking): Promise<Booki
     { config: deps.config, chain: deps.chain },
   )
   if (!prepared.ok) {
-    deps.log(`the verifier built no acceptance for ${b.commitmentId}: ${prepared.reason}`)
+    deps.log(
+      `the verifier built no acceptance for ${b.commitmentId}: ${refusalNote(prepared.reason)}`,
+    )
     return b.status
   }
   showDisclosure(prepared.disclosure, deps.log)

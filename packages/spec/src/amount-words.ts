@@ -17,6 +17,15 @@ export function formatPeriod(seconds: bigint): string {
   return `${seconds} seconds`
 }
 
+const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec']
+
+/** A moment in unix seconds as a time and day in UTC, such as "14:05 UTC on 12 Dec 2026". */
+export function formatUtc(seconds: bigint): string {
+  const d = new Date(Number(seconds) * 1000)
+  const time = d.toISOString().slice(11, 16)
+  return `${time} UTC on ${d.getUTCDate()} ${MONTHS[d.getUTCMonth()]} ${d.getUTCFullYear()}`
+}
+
 /** An amount in micros as dollars, such as `$1,500` or `$12.50`. */
 export function formatUsd(micros: bigint): string {
   const sign = micros < 0n ? '-' : ''

@@ -19,7 +19,7 @@ import { sandboxMandate } from './mandate.js'
 import { addCommitment, memoryStore, saveAgentItem } from './store.js'
 
 // What the lock holds under the mandate and what the key can still move today, in base units.
-const chain = vi.hoisted(() => ({ open: 0n, leftToday: 0n, sent: 0, toSeller: 0 }))
+const chain = vi.hoisted(() => ({ open: 0n, leftToday: 0n, periodEnd: 0n, sent: 0, toSeller: 0 }))
 vi.mock('../lock.js', async (original) => ({
   ...(await original<typeof import('../lock.js')>()),
   readOpenReserves: async () => chain.open,
@@ -28,7 +28,9 @@ vi.mock('../moderato.js', async (original) => ({
   ...(await original<typeof import('../moderato.js')>()),
   moderatoClient: () => ({
     readContract: async (call: { functionName: string }) => {
-      if (call.functionName === 'getRemainingLimitWithPeriod') return [chain.leftToday, 0n]
+      if (call.functionName === 'getRemainingLimitWithPeriod') {
+        return [chain.leftToday, chain.periodEnd]
+      }
       throw new Error(`unexpected read ${call.functionName}`)
     },
   }),
@@ -141,6 +143,7 @@ const booking = (reserve: number, s = supplier.id) => ({
 beforeEach(() => {
   chain.open = 0n
   chain.leftToday = dollars(1000)
+  chain.periodEnd = 0n
   chain.sent = 0
   chain.toSeller = 0
 })
@@ -186,11 +189,18 @@ describe("checking a booking before it's made", () => {
       },
     })
     const full = await enrolled({ period, made: [{ price: dollars(77), ago: DAY }] })
-    expect(await full.check(booking(300))).toMatchObject({
+    const refused = await full.check(booking(300))
+    expect(refused).toMatchObject({
       passes: false,
       code: 'mandate.over_price_period_limit',
       layer: 'sdk',
     })
+    // The $77 commitment made a day ago leaves the 7-day window six days from now.
+    const sixDays = BigInt(Math.floor(Date.now() / 1000)) + 6n * DAY
+    const at = refused.passes ? null : (refused.resumesAt ?? null)
+    expect(at).not.toBeNull()
+    expect(Number((at ?? 0n) - sixDays)).toBeGreaterThanOrEqual(-5)
+    expect(Number((at ?? 0n) - sixDays)).toBeLessThanOrEqual(5)
     expect((await enrolled()).pricePeriodLimit).toBeNull()
     expect(chain.sent).toBe(0)
   })
@@ -232,15 +242,22 @@ describe("checking a booking before it's made", () => {
       layer: 'avow',
       amounts: { left: dollars(300) },
     })
-    // The keychain refuses what the key can't move today.
+    // With nothing in the agent's folder, no release date says when enough comes back.
+    expect(await agent.check(booking(400))).toMatchObject({ resumesAt: null })
+    // The keychain refuses what the key can't move today, and says when its day starts again.
     chain.open = 0n
     chain.leftToday = dollars(250)
+    chain.periodEnd = BigInt(Math.floor(Date.now() / 1000)) + 3_600n
     expect(await agent.check(booking(300))).toMatchObject({
       passes: false,
       code: 'keychain.over_daily_limit',
       layer: 'keychain',
       amounts: { dailyLeft: dollars(250) },
+      resumesAt: chain.periodEnd,
     })
+    // A period end already past names no time.
+    chain.periodEnd = 1n
+    expect(await agent.check(booking(300))).toMatchObject({ resumesAt: null })
     expect(chain.sent).toBe(0)
   })
 

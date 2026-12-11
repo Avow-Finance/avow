@@ -45,8 +45,18 @@ describe('Refusal', () => {
     expect(r).toBeInstanceOf(Error)
     expect(r).toMatchObject({ code: 'mandate.over_open_reserves_cap', layer: 'avow', amounts })
     expect(r.message).toBe(
-      "This booking needs $400 and your agent has $300 left of its $500 held at once, so Avow refused the reserve and no money moved. The lock takes no reserve without Avow's approval, and your agent's key moves at most $500 a day, a limit your business set on chain. The same booking can pass once enough of what the agent holds is released, when a booking ends or is cancelled, or once the business raises the authority.",
+      "This booking needs $400 and your agent has $300 left of its $500 held at once, so Avow refused the reserve and no money moved. The lock takes no reserve without Avow's approval, and your agent's key moves at most $500 a day, a limit your business set on chain. The same booking can pass once enough of what the agent holds is released, when a booking ends or is cancelled, or once the business raises the authority. For now it can book a reserve of up to $300, or ask its person for a higher limit held at once, which they approve with their passkey.",
     )
+    expect(r.resumesAt).toBeNull()
+    // With the release date the agent read, the same sentence names the time.
+    const timed = new Refusal({
+      code: 'mandate.over_open_reserves_cap',
+      layer: 'avow',
+      amounts,
+      resumesAt: BigInt(Date.UTC(2026, 11, 12, 14, 5) / 1000),
+    })
+    expect(timed.message).toMatch(/can pass by 14:05 UTC on 12 Dec 2026 at the latest/)
+    expect(timed.code).toBe('mandate.over_open_reserves_cap')
   })
 
   it('blames a refused funding on whoever refused it', () => {
