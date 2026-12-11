@@ -2,7 +2,6 @@ import {
   type AuthorityLimits,
   type Mandate,
   type MandateChain,
-  mandateChainProblem,
   type PricePeriodLimit,
   type Signed,
   type Slice,
@@ -21,7 +20,7 @@ import { sliceApi } from '../slices/client.js'
 import { handOutSlice, narrowSlice, revokeWorker } from '../slices/hand-out.js'
 import { createParentSigner, type ParentSigner } from '../slices/parent-signer.js'
 import { agentContext, type SandboxAgentOptions } from './agent.js'
-import { heldMandates } from './mandates.js'
+import { actingMandates } from './mandates.js'
 import { loadWorkerItem, type SandboxStore, saveWorkerItem } from './store.js'
 import { micros } from './terms.js'
 
@@ -144,8 +143,8 @@ export async function agentDelegation(
   const isAccountSignature = tempoKeychainCheck(client)
 
   /** The agent's mandates as Avow serves them, or the one it enrolled with where Avow serves none. */
-  async function mandates(): Promise<MandateChain> {
-    const held = await heldMandates({
+  const mandates = (): Promise<MandateChain> =>
+    actingMandates({
       apiUrl: deployment.apiUrl,
       client,
       agentKey,
@@ -154,15 +153,8 @@ export async function agentDelegation(
       domain,
       send,
       isAccountSignature,
+      enrolled: item,
     })
-    if (held) return held
-    const own = mandateChainProblem(
-      { current: item.mandate, earlier: [] },
-      { domain, agentKey: agentKey.accessKeyAddress, witness: item.mandateHash },
-    )
-    if (!own.ok) throw new Error(`The agent's own mandate doesn't check (${own.reason})`)
-    return own.value
-  }
 
   const read = (subKey: Address, excluding: Hex | null = null) =>
     api.read(agentReq, subKey, excluding).catch((error: unknown) => {

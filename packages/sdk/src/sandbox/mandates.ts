@@ -3,6 +3,7 @@ import {
   digestOf,
   isSignedMandate,
   type MandateChain,
+  type MandateProof,
   mandateChainProblem,
   mandateTypedData,
   parseAgentMandates,
@@ -14,6 +15,19 @@ import type { Address, Hex } from 'viem'
 import type { AgentKey } from '../agent.js'
 import { AvowApiError, agentRequestKey, avowRequests } from '../http.js'
 import type { SandboxClient } from './fees.js'
+
+/** What reading an agent's mandates from Avow takes. */
+export interface HeldMandatesInput {
+  apiUrl: string
+  client: SandboxClient
+  agentKey: AgentKey
+  account: Address
+  keyAuthorizedIn: Hex
+  domain: AvowDomain
+  send: typeof fetch
+  /** Whether the account's root key signed a digest, as the chain checks it. */
+  isAccountSignature: SignatureCheck
+}
 
 /**
  * Reads every mandate the agent has held from Avow, and checks they link into one chain that
@@ -27,17 +41,7 @@ import type { SandboxClient } from './fees.js'
  * whose current mandate the account didn't sign, never comes back. Each try waits at most three
  * seconds, since the agent reads this when it starts.
  */
-export async function heldMandates(m: {
-  apiUrl: string
-  client: SandboxClient
-  agentKey: AgentKey
-  account: Address
-  keyAuthorizedIn: Hex
-  domain: AvowDomain
-  send: typeof fetch
-  /** Whether the account's root key signed a digest, as the chain checks it. */
-  isAccountSignature: SignatureCheck
-}): Promise<MandateChain | null> {
+export async function heldMandates(m: HeldMandatesInput): Promise<MandateChain | null> {
   const ask = avowRequests({
     baseUrl: m.apiUrl,
     key: agentRequestKey(m.agentKey),
@@ -86,4 +90,23 @@ export async function heldMandates(m: {
     if (!signed) throw new Error("Avow served a mandate the business account didn't sign")
   }
   return chain.value
+}
+
+/**
+ * The mandates an agent acts under now: the chain Avow serves, as `heldMandates` checks it, or the
+ * mandate the agent enrolled with where Avow has no such route. A mailbox order's funding and the
+ * slices the agent hands out read this, so both act under the mandate last signed for the agent.
+ * A read that fails throws, so nothing is committed while the agent can't tell which mandate holds.
+ */
+export async function actingMandates(
+  m: HeldMandatesInput & { enrolled: { mandate: MandateProof; mandateHash: Hex } },
+): Promise<MandateChain> {
+  const held = await heldMandates(m)
+  if (held) return held
+  const own = mandateChainProblem(
+    { current: m.enrolled.mandate, earlier: [] },
+    { domain: m.domain, agentKey: m.agentKey.accessKeyAddress, witness: m.enrolled.mandateHash },
+  )
+  if (!own.ok) throw new Error(`The agent's own mandate doesn't check (${own.reason})`)
+  return own.value
 }
