@@ -72,7 +72,7 @@ export const TOOL_AVAILABILITY = {
   auctions: AUCTIONS,
   auction_outcome: AUCTIONS,
   tender_invites: AUCTIONS,
-  enable_tools: { status: 'next-release' },
+  enable_tools: TESTNET,
 } as const satisfies Record<McpToolName, Availability>
 
 /** Every command `avow-sandbox help --all` describes, by its first word. */
@@ -103,7 +103,7 @@ export const COMMAND_AVAILABILITY = {
   try: TESTNET,
   'test-sellers': TESTNET,
   'top-up': TESTNET,
-  mcp: { status: 'testnet', nextRelease: '`--tools`, which names the tool sets the server lists' },
+  mcp: TESTNET,
   fresh: TESTNET,
 } as const satisfies Record<string, Availability>
 
