@@ -12,6 +12,8 @@ The server lists the buying tools in a new folder, and the agent turns on the re
 
 The Available column says where each tool runs. Testnet means it runs today on Moderato with the `avow-sandbox` package as npm publishes it, and names anything merged since that the next release adds. Next release means it has merged and reaches developers with the next npm release. Not live on testnet yet says why. Testnet has seller's mandates on, so two agents running the SDK carry a thread order from the buyer's proposal to a commitment, with `negotiate` on the buyer's side, `sell` and `listen` answering by the bargaining rule on the seller's, and `counter_offer`, `accept_proposal`, `counter` and `accept` for the moves a person names. [`availability.ts`](https://github.com/Avow-Finance/avow/blob/main/packages/sdk/src/node/availability.ts) in the SDK holds the column for both tables, and a test keeps this page to it.
 
+{/* go-live: the auction rows' Available cells follow `AUCTIONS` in `packages/sdk/src/node/availability.ts`, so they flip to "Testnet" in the change that flips it, and the test fails until they do. */}
+
 | Tool | Available | Changes anything | What it does |
 | --- | --- | --- | --- |
 | `connect` | Testnet | Asks for authority | Makes the agent's key, keeps it in `.avow` and asks for authority. It answers with a pairing code and an approval link for the agent's person |
@@ -132,6 +134,8 @@ Each tool carries a title and hints a client reads. `connect`, `book`, `confirm_
 ## Terminal commands
 
 Run each with `npx avow-sandbox <command>`. They need Node 22.12 or later. The Available column reads as it does for the tools.
+
+{/* go-live: the `tender`, `auction` and `bid` rows' Available cells flip to "Testnet" with `AUCTIONS` in `packages/sdk/src/node/availability.ts`. */}
 
 | Command | Available | What it does |
 | --- | --- | --- |
