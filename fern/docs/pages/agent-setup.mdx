@@ -73,6 +73,8 @@ A person or an agent can also install it with `npx skills add Avow-Finance/avow`
 
 Start setup with the `set_up_avow` tool when your person has no Avow business yet, or with the `connect` tool and the business ID they gave you when they have one. When Avow's tools haven't reached you yet, run `npx avow-sandbox set-up --proposal <file>` or `npx avow-sandbox connect --business <id> --name "<your name>"` in the agent's folder instead.
 
+When your person said in one sentence what they want, by a time and for a price, call `want` with the business's name and country instead, and it proposes the setup from the best test seller's fit itself, as [Wants](/docs/reference/want#when-the-person-has-no-business-yet) describes.
+
 When you can't tell whether your person has a business, call `connect` with no business ID, or run `npx avow-sandbox connect --name "<your name>"`. The link it gives lets them sign in to the business they have or set one up, and approve in the same place.
 
 For a setup, take the business's name and country from your person and every limit from them or the task, never a guess, and give one line of your own for each saying why. Either way you make your key, keep it in `.avow`, and get back a link and a pairing code.
@@ -111,7 +113,7 @@ When your person only wants to try Avow and gave you no limits, don't invent any
 
 `connectToBusiness` in the SDK also takes a proposal of your own as `proposal`, in a setup's shape with a reason for each limit, so a connection from code proposes the way a setup does. A selling agent proposes its seller's terms there too. A request with no proposal leaves every limit to the administrator. Avow keeps the proposal a request first asked with, so asking again while it waits carries the same one. The SDK refuses a different proposal for a request this folder already made, so connect from a fresh folder to propose something else.
 
-Send your person both. For a setup they open the link, create the business's passkey, check the code, review the limits you proposed, change what they want and approve. For a connection they sign in with their passkey, check the code, set your limits and approve. The link names your request and grants nothing to whoever opens it.
+Send your person both. For a setup they open the link, create the business's passkey, check the code, review the limits you proposed, change what they want and approve. For a connection they sign in with their passkey, check the code, set your limits and approve. The link names your request and grants nothing to whoever opens it. When you run on your person's own computer, the tool opens the page in their browser as well, and its answer says so.
 
 Then call `setup_status` for a setup or `status` for a connection, with `wait_seconds` up to 50, so one call waits and answers the moment your person approves. Call it again while it still waits. Once they approve it answers with what you can commit now, and you carry on with the task they gave you without waiting to be asked again. In a terminal, `--then <command>` on `set-up` or `connect`, such as `--then try first-deal`, carries on into that command once you hold your authority. Put `--then` and its command last on the line. Until your person approves, every tool that commits refuses, and that's how it should be.
 
