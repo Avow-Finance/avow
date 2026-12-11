@@ -12,6 +12,7 @@ import {
   reserveLine,
   SEPARATE_RESERVES,
   SIMULATED_LINE,
+  unruledChargeSentence,
 } from './job-wording.js'
 import { describeReason } from './reasons.js'
 import { parseSessionEvent } from './sandbox.js'
@@ -91,6 +92,24 @@ describe('the words a job’s terminal and screen share', () => {
     const sentence = jobEventSentence(refused)
     expect(sentence).toContain(describeReason('dependency.cancellable'))
     expect(sentence).toContain(`at block ${READ_BLOCK.number}`)
+  })
+
+  it('say what the lock’s day-90 default does with a paused charge nobody rules on', () => {
+    const event = JOB_EVENTS.find((e) => e.type === 'job_charge_paused')
+    if (event?.type !== 'job_charge_paused') throw new Error('no paused charge among the events')
+    const paused = (cause: typeof event.cause) => jobEventSentence({ ...event, cause })
+    expect(paused('contested')).toBe(
+      "The customer contested the charge. The charge waits for a ruling. If nobody rules by the lock's day-90 deadline, the lock settles it by the terms' day-90 default, paying your business the terms' day-90 share of a charge Avow confirmed and giving one Avow never confirmed back to the customer in full.",
+    )
+    for (const cause of ['referred', 'unanswered'] as const) {
+      expect(unruledChargeSentence(cause)).toBe(
+        "If nobody rules by the lock's day-90 deadline, the lock gives the charge back to the customer in full, since Avow never confirmed it.",
+      )
+      expect(paused(cause)).toContain(unruledChargeSentence(cause))
+    }
+    for (const cause of ['contested', 'referred', 'unanswered'] as const) {
+      expect(paused(cause)).not.toMatch(/nothing pays/i)
+    }
   })
 
   it('give every event a sentence that keeps to the product’s words', () => {

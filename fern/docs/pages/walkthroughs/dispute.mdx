@@ -4,7 +4,7 @@ slug: docs/walkthroughs/dispute
 description: 'A business contests a charge, the lock pauses it, Avow rules on the records, and the lock pays exactly what was ruled.'
 ---
 
-The business disagrees with a charge and contests it. The lock pauses the charge, so nothing is paid while it's disputed. Avow reads the records and the business's statement, rules on how the charge divides, and the lock pays exactly that. If Avow doesn't rule in time, the arbiter can, and a charge nobody rules on splits by the share the terms fixed.
+The business disagrees with a charge and contests it. The lock pauses the charge for a ruling. Avow reads the records and the business's statement, rules on how the charge divides, and the lock pays exactly that. If Avow doesn't rule in time, the arbiter can, and a charge nobody rules on splits by the share the terms fixed.
 
 Start from both sides set up as [Run all four in an hour](/docs/walkthroughs/overview) shows, with the supplier's `serve` running.
 
@@ -54,4 +54,4 @@ The lock decides what it takes, and `contest` checks the same rules before sendi
 
 ## What it proves
 
-A charge the business disputes pays nothing until someone with the authority to rule has ruled, and then pays exactly the ruling. The statement Avow rules on is the one the business sent, since its hash is on the chain. And if Avow fails to rule, the money still moves under rules fixed when the booking was made.
+A charge the business disputes pays exactly what someone with the authority to rule has ruled. The statement Avow rules on is the one the business sent, since its hash is on the chain. And if nobody rules by day 90, the money still moves by the terms' day-90 default, fixed when the booking was made.

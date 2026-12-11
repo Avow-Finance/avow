@@ -72,7 +72,11 @@ describe('avow-sandbox loop', () => {
     expect(kept).toContain('whole reserve back')
     expect(late).toContain('Avow confirmed the $5 late-cancellation charge')
     expect(late).toContain('2027-01-15T08:13:20.000Z')
-    expect(outcomeLines(outcome({ outcome: 'ruling', paysAt: null }))[1]).toContain('ruling')
+    const referred = outcomeLines(outcome({ outcome: 'ruling', paysAt: null }))[1]
+    expect(referred).toContain('ruling')
+    expect(referred).toContain(
+      "so the lock holds it until someone rules, and gives it back to your business in full if nobody has by the lock's day-90 deadline, since Avow never confirmed it.",
+    )
     expect(outcomeLines(outcome({}, 'accepted'))[0]).toContain("hasn't landed yet")
   })
 
@@ -182,6 +186,8 @@ describe('avow-sandbox loop', () => {
     expect(maybe).toContain("didn't show whether it landed")
     expect(maybe).toContain('#verify=maybe')
     expect(asked).toContain('If Avow refers that charge to a ruling instead')
-    expect(asked).toContain('can be after the release date')
+    expect(asked).toContain(
+      "the lock keeps it until someone rules, which can be after the release date, and gives it back to your business in full if nobody has by the lock's day-90 deadline.",
+    )
   })
 })

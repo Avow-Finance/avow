@@ -371,7 +371,10 @@ const CODES = {
     by: { block: { ...terms, pausedAt: time, evidenceHash: hash } },
   },
   /**
-   * The business contested the charge, and nothing pays until someone rules. `reasonCode` is the
+   * The business contested the charge, which pauses it for a ruling. If nobody rules by the lock's
+   * day-90 deadline, counted from the pause, the lock settles it by the terms' day-90 default. That
+   * pays the supplier the terms' day-90 share of a charge Avow confirmed and gives a charge Avow
+   * never confirmed back to the business in full. `reasonCode` is the
    * reason as the lock logged it, which a lock takes as any 16-bit number, and `reason` is the one
    * of the six reasons it stands for, or null for a number that names none. `statementHash` is the
    * hash of the business's statement. A lock takes one contest for a commitment.

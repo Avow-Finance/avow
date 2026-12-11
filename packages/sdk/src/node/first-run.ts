@@ -1,4 +1,9 @@
-import { formatUsd, type OrderScenario, type SessionEvent } from '@avow-finance/spec'
+import {
+  formatUsd,
+  type OrderScenario,
+  type SessionEvent,
+  unruledChargeSentence,
+} from '@avow-finance/spec'
 import type { Rail } from '@avow-finance/terminal'
 import type { JobOutcome } from '../session/executor.js'
 import { JOB_COMMAND, type SessionInput } from '../session/session.js'
@@ -54,7 +59,7 @@ function chargeLine(
     case 'paid':
       return `${broke} The ${charge} was reported, confirmed and paid to your business.`
     case 'paused':
-      return `${broke} Your code reported the ${charge}, and it's paused for a ruling since ${PAUSED_SINCE[standing.cause]}. Nothing pays until a ruling is posted.`
+      return `${broke} Your code reported the ${charge}, and it's paused for a ruling since ${PAUSED_SINCE[standing.cause]}. ${unruledChargeSentence(standing.cause)}`
     default:
       return `${broke} Your code reported the ${charge}, and Avow hasn't answered the report yet.`
   }

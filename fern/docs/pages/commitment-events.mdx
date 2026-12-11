@@ -70,7 +70,7 @@ The code fixes which sources can state it. A reserve the lock took is stated fro
 | `charge.referred` | `block` | Avow sent the report to a ruling | `termsHash`, `reportNumber`, `evidenceHash`, `returned` |
 | `charge.unanswered` | `block` | Avow didn't answer the report by its deadline, so it waits for a ruling | `termsHash`, `pausedAt`, `evidenceHash`, `returned` |
 | `charge.paused` | `block` | Avow paused a charge it had confirmed | `termsHash`, `pausedAt`, `evidenceHash` |
-| `charge.contested` | `block` | The business contested the charge, and nothing pays until someone rules | `termsHash`, `reason`, `reasonCode`, `statementHash`, `pausedAt`, `returned` |
+| `charge.contested` | `block` | The business contested the charge, so it waits for a ruling. If nobody rules within 90 days, the lock settles it by the terms' day-90 default | `termsHash`, `reason`, `reasonCode`, `statementHash`, `pausedAt`, `returned` |
 | `charge.evidence_filed` | `block` | One party filed a piece of evidence on a paused charge | `termsHash`, `filer`, `number`, `evidenceHash` |
 | `charge.ruled` | `block` | A ruling was posted. Nothing has moved, and the lock sends its amounts once the ruling delay has passed | `termsHash`, `ruledBy`, `toSupplier`, `evidenceHash` |
 | `charge.charged` | `block` | The contest window closed with no contest, so the lock took the charge out of the reserve and sent it to the supplier | `termsHash`, `amount`, `evidenceHash` |
