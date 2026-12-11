@@ -178,6 +178,10 @@ describe('a want with no business', () => {
     // The seller asks $422.40, and the agent bargains before it books, so nothing says $384 yet.
     expect(choice.candidate.bargain).toBe(true)
     expect(choice.candidate.quote.total).toBe(usd(422.4))
+    // No terms are agreed before approval, so the setup fixes no booking and grants ongoing
+    // authority, while a fit booked at its listing approves one booking.
+    expect(choice.booked).toBeNull()
+    expect(choice.proposal.booking).toBeUndefined()
     // $2.08 a unit is the most within $400, which reserves $199.68, rounded up to $200. The caps
     // hold the reserve to that, so the listed price's $211.20 reserve can't be taken.
     expect(plannedQuote(want, choice.candidate)).toMatchObject({
@@ -224,7 +228,9 @@ describe('a want with no business', () => {
 
   it('fixes the one booking the setup approves, with its commitment id, salt and exact terms', async () => {
     const choice = await chooseForSetup(deps([tinderbrook([h100(TINDERBROOK, 2)])]), want, draft)
-    if (choice.kind !== 'propose') throw new Error(`expected a proposal, got ${choice.kind}`)
+    if (choice.kind !== 'propose' || !choice.booked) {
+      throw new Error(`expected a proposal with a booking, got ${choice.kind}`)
+    }
     const { booking } = choice.proposal
     const terms = serviceOfferTerms(choice.candidate.version, 192, NOW, SETTLEMENT)
     expect(booking).toEqual({
@@ -373,7 +379,9 @@ describe('the want a setup was started for', () => {
   it('keeps the booking a setup approves, and refuses one that reads back altered', async () => {
     const store = memoryStore()
     const choice = await chooseForSetup(deps([tinderbrook([h100(TINDERBROOK, 2)])]), want, draft)
-    if (choice.kind !== 'propose') throw new Error('expected a proposal')
+    if (choice.kind !== 'propose' || !choice.booked) {
+      throw new Error('expected a proposal with a booking')
+    }
     const offer = choice.candidate.id
     const kept = { want, offer, supplier: TINDERBROOK, booked: choice.booked }
     await savePendingWant(store, kept)

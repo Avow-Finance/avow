@@ -48,8 +48,9 @@ function relayFor(version: ServiceOfferVersion, testBusiness: boolean, bargain =
     kind: 'propose',
     candidate,
     overCeiling: [],
-    // Only the booking's terms are read here, for when it has to be approved by.
-    booked: { booking: { terms: testnetDemoTerms(NOW + 3600n, zeroAddress) } },
+    // Only the booking's terms are read here, for when it has to be approved by. A fit the agent
+    // bargains for fixes no booking, so its setup carries none.
+    booked: bargain ? null : { booking: { terms: testnetDemoTerms(NOW + 3600n, zeroAddress) } },
     proposal: {
       business: { legalName: 'Zushi Labs' },
       label: 'My agent',
