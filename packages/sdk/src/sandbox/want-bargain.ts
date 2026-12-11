@@ -23,7 +23,7 @@ import { atMost, budgetUnitPrice, downToCent, openingPrice } from './want-openin
  *
  * 1. It opens at `OPENING_BPS` of the listed unit price, and never above the budget's unit price.
  * 2. It accepts the seller's counter-offer once its terms fit the want: the quantity, the delivery
- *    and a total within the budget.
+ *    and a total within the budget, at a unit price no higher than the budget's.
  * 3. Otherwise it counters halfway between its own last offer and the seller's, never above the
  *    budget's unit price, and its last counter-offer the thread leaves it is the budget's unit
  *    price itself. When the thread allows it no more, it withdraws, and nothing is reserved.
@@ -59,9 +59,12 @@ export function buyerBargainMove(
   const state = threadStateAt(thread, now)
   if (state.status !== 'open' || state.turn !== 'buyer') return null
   const { head, proposals } = state
-  let fits = false
+  const budget = budgetUnitPrice(want)
+  // A setup and a want's changes are sized for the budget's unit price, so the agent never agrees
+  // above it, even to a sub-cent price whose total would still fit the budget.
+  let fits = head.unitPrice <= budget
   try {
-    fits =
+    fits &&=
       bookingRequestMismatch(
         wantRequest(want),
         proposalTerms(thread.base, head, thread.settlement),
@@ -72,7 +75,6 @@ export function buyerBargainMove(
   if (fits) return { move: 'accept' }
   const limit = proposalLimit(negotiationRules(thread.base))
   if (proposals >= limit) return { move: 'withdraw' }
-  const budget = budgetUnitPrice(want)
   const ownLast =
     thread.moves.findLast((m) => m.move.side === 'buyer' && m.move.kind !== 'accept')?.move
       .unitPrice ?? openingPrice(thread.base, want)

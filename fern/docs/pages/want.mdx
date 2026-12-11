@@ -104,7 +104,7 @@ From the best fit down, at most ten of them, the agent runs the mandate check `c
 A test seller's offer that opens its unit price to bargaining, and fits the want in everything but a listed total over `max_total`, is a fit to bargain for, ranked at its listed total. Avow's directory answers within the budget alone, so only a test seller's offer is found this way. The mandate check runs on the agent's opening, the terms it would sign first, and when that passes, `want` opens a thread order with the seller in place of an order. It bargains by three rules, and they read only the want and the thread.
 
 1. It opens at 80% of the listed unit price, `OPENING_BPS`, and never above the budget's unit price.
-2. It accepts the seller's counter-offer once its terms fit the want, which means the quantity, the delivery and a total within the budget.
+2. It accepts the seller's counter-offer once its terms fit the want, which means the quantity, the delivery and a total within the budget, at a unit price no higher than the budget's.
 3. Otherwise it counters halfway between its own last offer and the seller's, never above the budget's unit price, and its last counter-offer is the budget's unit price itself. When the thread allows no more, it withdraws, and nothing is reserved.
 
 Every price is in whole cents, rounded down, so a total the person reads is never over the budget. The rule picks a move and never widens one. Each move passes the thread's rules and the agent's mandate before it's signed, and the agreed terms pass the mandate again before the agent funds them. Then it waits for the seller to accept on the lock, and an agreed thread is no commitment until that acceptance lands, as [Negotiation](/docs/reference/negotiation) says.
