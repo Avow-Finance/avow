@@ -4,6 +4,7 @@ import {
   EXAMPLE_OFFER,
   EXAMPLE_QUANTITY,
   EXAMPLE_SELLER_ID,
+  formatUsd,
   offerMatch,
   type ServiceOfferVersion,
   type ServiceOrder,
@@ -13,6 +14,7 @@ import {
 import { describe, expect, it } from 'vitest'
 import { momentWords } from '../sandbox/time-words.js'
 import { type Want, type WantCandidate, type WantChoice, wantSearch } from '../sandbox/want.js'
+import { plannedQuote } from '../sandbox/want-setup.js'
 import { deployment, LOCK } from '../test/sandbox-business.js'
 import { MCP_TOOLS } from './mcp.js'
 import {
@@ -365,5 +367,34 @@ describe('what a want says when nothing was sent', () => {
       `It delivers 1 hour after it's booked, and your person needs it by ${momentWords(tokyo.deliverBy, 540)}.`,
     )
     expect(words).not.toMatch(/\.000Z|if booked when it was found/)
+  })
+
+  it("gives a bargain fit's ask and the most it would reserve within the budget, never the listed reserve", () => {
+    // Listed at $2.20 an hour, so 192 units ask $422.40 and would reserve $211.20 at that price,
+    // which the agent never books, while a booking within the $400 budget reserves at most $199.68.
+    const listed = { ...gpuHour, unitPrice: 2_200_000n }
+    const bargain = {
+      ...offerMatch(
+        { ...wantSearch(want), budget: dollars(1_000) },
+        listed,
+        'Tinderbrook Compute (test business)',
+        NOW,
+      ),
+      version: listed,
+      testBusiness: true,
+      bargain: true as const,
+    } satisfies WantCandidate
+    const words = candidateWords(bargain, want)
+    expect(words).toMatch(
+      new RegExp(
+        `^Tinderbrook Compute \\(test business\\) \\(${TINDERBROOK}\\) asks \\$422\\.40 for 192 units of "Test H100 hour", over your person's \\$400 budget, and the most this agent would reserve for it within that budget is \\$199\\.68\\. It delivers `,
+      ),
+    )
+    expect(words).toContain(formatUsd(plannedQuote(want, bargain).reserve))
+    expect(words).not.toMatch(/\$211\.20|costs/)
+    // A fixed-price fit keeps its price and its reserve.
+    expect(candidateWords(candidate(true), want)).toMatch(
+      /^192 units of "Test H100 hour" from .+ costs \$384 and reserves \$192\. It delivers /,
+    )
   })
 })
