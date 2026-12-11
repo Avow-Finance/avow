@@ -64,9 +64,19 @@ const { sandboxAgent, Refusal, AwaitingAdministrator, BookingNotCovered } = awai
 
 /** What a funded commitment answers with, as far as confirm_booking reads it. */
 const funded = {
-  amount: 160,
+  amount: 192,
   left: 840,
   link: 'https://sandbox.avow.finance/#verify=test',
+  receipt: 'https://sandbox.avow.finance/#receipt=test',
+  authorized: {
+    perCommitment: 200_000_000n,
+    atOnce: 200_000_000n,
+    suppliers: ['avow-demo-gpu'],
+    until: 1_900_000_000n,
+  },
+  commitment: { supplier: { businessId: 'avow-demo-gpu' } },
+  seller: "Avow's demo GPU supplier (test business)",
+  stop: 'https://testnet.avow.finance/#agent-0x00000000000000000000000000000000000a6e47',
   reference: { kind: 'commitment' },
   verify: async () => [{ name: 'reserve', passed: true }],
 }
@@ -251,6 +261,27 @@ describe('a booking made from what a person typed', () => {
       const card = (await agent.call('book', asked)).structured as Card
       const done = await agent.call('confirm_booking', { pending: card.pending, choice: 2 })
       expect(done.structured).toMatchObject({ status: 'committed', choice: 2, offer: 'h100-firm' })
+      // One line says what was reserved and with whom, then the receipt and the way to stop, and
+      // the mandate's limits, as it states them, read apart from what the agent reserved.
+      expect(done.text).toMatch(
+        /^\$192 reserved with Avow's demo GPU supplier \(test business\), awaiting supplier acceptance\. Receipt: \S+#receipt=test Anyone you send it to can open it\. /,
+      )
+      expect(done.text).toContain(`Stop new commitments: ${funded.stop} Your person opens it`)
+      expect(done.text).toContain(
+        "This agent can hold at most $200 at once, only with Avow's demo GPU supplier (test business), until Sun 17 Mar, 5:46 pm (UTC).",
+      )
+      expect(done.structured).toMatchObject({
+        reserved: 192,
+        acceptance: 'awaited',
+        receipt: funded.receipt,
+        stop: funded.stop,
+        authorized: {
+          perCommitment: 200,
+          atOnce: 200,
+          suppliers: ['avow-demo-gpu'],
+          until: 1_900_000_000,
+        },
+      })
       expect(booked).toHaveLength(1)
       // The terms booked are the firm offer's, for the count asked, with the request beside them.
       const listing = demoComputeOffers({

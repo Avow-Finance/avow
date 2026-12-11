@@ -1,8 +1,14 @@
-import type { ThreadOrder } from '@avow-finance/spec'
+import {
+  decodeLinkToken,
+  decodeReceiptToken,
+  receiptExample,
+  type ThreadOrder,
+} from '@avow-finance/spec'
 import { describe, expect, it } from 'vitest'
 import type { SandboxServices } from '../sandbox/services.js'
 import type { ThreadBuyOutcome } from '../sandbox/thread-buying.js'
 import { ThreadMoveRefusal } from '../sandbox/thread-moves.js'
+import { threadReceipt } from './services.js'
 import { readCounterFlags, readNegotiateFlags } from './thread-commands.js'
 import {
   readCounterArgs,
@@ -286,5 +292,59 @@ describe("the seller's thread step as sell takes it", () => {
     const mine = { sells: false } as unknown as SandboxServices
     expect(await sellThreadTool(mine, ORDER)).toBeNull()
     expect(await sellerThreadLines(mine)).toEqual({ lines: [], ids: [] })
+  })
+})
+
+describe("a bargained commitment's receipt", () => {
+  const example = receiptExample({
+    at: 1_900_000_000n,
+    chainId: 42431,
+    lock: '0x00000000000000000000000000000000000010c4',
+    fundedIn: `0x${'ef'.repeat(32)}`,
+    buyerBusinessId: 'sandbox-buyer',
+    mandateHash: `0x${'cd'.repeat(32)}`,
+    arbiter: '0x00000000000000000000000000000000000a4b17',
+  })
+  const order = (status: 'agreed' | 'accepted') =>
+    ({
+      orderId: ORDER,
+      thread: example.thread,
+      buyer: {
+        businessId: 'sandbox-buyer',
+        account: example.link.reference.lock,
+        lock: example.link.reference.lock,
+        chainId: 42431,
+        mandateHash: `0x${'cd'.repeat(32)}`,
+      },
+      requestedAt: 1_900_000_000n,
+      status,
+      reserve: { fundedIn: example.link.fundedIn, amount: 192_000_000n, acceptBy: 1_900_000_900n },
+      acceptedIn: null,
+    }) as ThreadOrder
+
+  it('carries the agreed subject once it is funded, and no thread, terms salt or price', () => {
+    const link = threadReceipt(order('accepted'))
+    if (!link) throw new Error('no receipt')
+    const token = link.slice(link.indexOf('#receipt=') + 9)
+    expect(decodeReceiptToken(token)).toEqual({ ok: true, value: example.link })
+    const json = decodeLinkToken(token, Number.POSITIVE_INFINITY)?.json
+    expect(Object.keys(json as object).sort()).toEqual(['fundedIn', 'reference', 'subject'])
+    const text = JSON.stringify(json)
+    expect(text).not.toContain(example.salt.slice(2))
+    expect(text).not.toMatch(/thread|moves|unitPrice|2000000|1760000/)
+    expect(threadReceipt(order('agreed'))).toBeNull()
+  })
+
+  it('says booked only once the seller accepted on the lock, with the moves for the buyer alone', () => {
+    const said = threadOutcomeSentence({ ok: true, order: order('accepted') })
+    expect(said).toMatch(/^Booked\. The seller accepted on your lock/)
+    expect(said).toContain(
+      'You proposed 192 at $1.76 a unit, delivered within 1 hour, then the seller countered with 192 at $2 a unit, delivered within 1 hour, then you accepted at $384 in all. That history is for you and your person, and the receipt leaves it out.',
+    )
+    expect(said).toContain('Receipt: ')
+    expect(said).toContain('#receipt=')
+    expect(said).toContain(
+      "It doesn't state the price, though the charge limits can reveal it, and it shows no offers or counter-offers and none of your limits.",
+    )
   })
 })

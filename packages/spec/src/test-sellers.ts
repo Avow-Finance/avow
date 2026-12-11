@@ -22,6 +22,12 @@ export const TEST_BUSINESS_LABEL = 'test business'
 /** What every test business's name ends with, so it reads as a test wherever it shows. */
 export const TEST_BUSINESS_SUFFIX = ` (${TEST_BUSINESS_LABEL})`
 
+/**
+ * Avow's demo GPU supplier, the example supplier every sandbox agent may book with, by the name it
+ * goes by wherever it shows, labelled a test business.
+ */
+export const DEMO_SUPPLIER_NAME = `Avow's demo GPU supplier${TEST_BUSINESS_SUFFIX}`
+
 /** What every item a test business sells starts with. */
 export const TEST_ITEM_PREFIX = 'Test '
 

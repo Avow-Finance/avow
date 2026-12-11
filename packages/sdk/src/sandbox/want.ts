@@ -23,8 +23,10 @@ import {
   servicePrice,
   setupReasonJson,
 } from '@avow-finance/spec'
+import type { Address } from 'viem'
 import type { ServicePreflight } from './agent.js'
 import { type LiftingChange, liftingChange } from './lifting-change.js'
+import type { MandateLimits } from './mandate-limits.js'
 import { type OfferSearchInput, type OfferSearchOutcome, offerSearchOf } from './offer-search.js'
 import { MandateChangeRefused, mandateChangeAsk, type NamedMandateChange } from './requests.js'
 import { roundedUpLimit, roundedUpWithin } from './rounded-limit.js'
@@ -146,6 +148,10 @@ export type WantChoice =
       candidate: WantCandidate
       terms: ServiceTerms
       builtAt: bigint
+      /** The limits of the mandate the check that passed ran under. */
+      authorized: MandateLimits
+      /** The agent's key, which the console link to stop its new commitments names. */
+      agentKey: Address
       /** Better fits the check refused first, best first. */
       passedOver: PassedOver[]
     }
@@ -201,6 +207,8 @@ export interface WantDeps {
   mandate: () => Promise<Mandate>
   /** The deployment's setup ceilings, which a change to a mandate is held to. */
   ceilings: () => Promise<SetupCeilings>
+  /** The agent's key, as its mandate names it. */
+  agentKey: () => Promise<Address>
 }
 
 /** The most changes a want looks for before it stops, since each needs another check. */
@@ -344,7 +352,9 @@ export async function chooseForWant(deps: WantDeps, want: Want): Promise<WantCho
     const { terms } = checked
     const missed = terms ? bookingRequestMismatch(request, terms) : null
     if (terms && !missed && checked.passes) {
-      return { kind: 'book', candidate, terms, builtAt, passedOver }
+      const authorized = checked.authorized
+      const agentKey = await deps.agentKey()
+      return { kind: 'book', candidate, terms, builtAt, authorized, agentKey, passedOver }
     }
     const refusal = refusalOf(checked, missed)
     const change = missed ? null : wantChange(refusal, candidate.version.supplier, terms)

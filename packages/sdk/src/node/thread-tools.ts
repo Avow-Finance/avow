@@ -18,6 +18,8 @@ import {
 } from '../sandbox/thread-buying.js'
 import { type CounterChange, ThreadMoveRefusal } from '../sandbox/thread-moves.js'
 import { ThreadSellRefusal, type ThreadSellStep } from '../sandbox/thread-selling.js'
+import { RECEIPT_SHOWS } from './booked-report.js'
+import { threadReceipt } from './services.js'
 import { threadSellSentence } from './thread-selling-words.js'
 import type { ToolAnswer } from './tool-answer.js'
 
@@ -211,6 +213,27 @@ function termsWords(move: Pick<NegotiationMove, 'quantity' | 'unitPrice' | 'lead
   return `${move.quantity} at ${formatUsd(move.unitPrice)} a unit, delivered within ${hours} hour${hours === 1 ? '' : 's'}`
 }
 
+/** Each move in the buyer's own report, said to the buyer. */
+const HISTORY_WORDS: Record<NegotiationMove['kind'], (m: NegotiationMove) => string> = {
+  propose: (m) => `you proposed ${termsWords(m)}`,
+  counter: (m) => `${m.side === 'buyer' ? 'you' : 'the seller'} countered with ${termsWords(m)}`,
+  accept: (m) =>
+    `${m.side === 'buyer' ? 'you' : 'the seller'} accepted at ${formatUsd(m.unitPrice * BigInt(m.quantity))} in all`,
+  decline: (m) => `${m.side === 'buyer' ? 'you' : 'the seller'} declined`,
+}
+
+/**
+ * How the thread reached its terms, move by move, for the buyer's own report. It stays with the
+ * buyer, since a seller's counter-offers can let a reader work out its lowest price, so the
+ * receipt link leaves it out and this sentence says so.
+ */
+function threadHistory(order: ThreadOrder): string | null {
+  const said = order.thread.moves.map(({ move }) => HISTORY_WORDS[move.kind](move))
+  if (said.length === 0) return null
+  const [first, ...rest] = said.join(', then ')
+  return `${first?.toUpperCase()}${rest.join('')}. That history is for you and your person, and the receipt leaves it out.`
+}
+
 /** What the buyer's next moves are called, as tools by default. */
 export interface MoveNames {
   counter: string
@@ -230,7 +253,13 @@ export function threadOutcomeSentence(
   names: MoveNames = TOOL_MOVES,
 ): string {
   if (outcome.ok) {
-    return `The seller accepted on your lock, so commitment ${outcome.order.thread.moves[0]?.move.commitmentId} exists on the agreed terms.`
+    const receipt = threadReceipt(outcome.order)
+    const history = threadHistory(outcome.order)
+    return [
+      `Booked. The seller accepted on your lock, so commitment ${outcome.order.thread.moves[0]?.move.commitmentId} exists on the agreed terms.`,
+      ...(history ? [history] : []),
+      ...(receipt ? [`Receipt: ${receipt} ${RECEIPT_SHOWS}`] : []),
+    ].join(' ')
   }
   if (outcome.turn === 'buyer') {
     const head = outcome.order.thread.moves.findLast((m) => m.move.kind === 'counter')?.move

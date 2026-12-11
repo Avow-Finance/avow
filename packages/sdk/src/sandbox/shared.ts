@@ -2,7 +2,9 @@ import {
   type Charge,
   type CommitmentReference,
   decodeCommitmentReference,
+  decodeReceiptToken,
   describeReason,
+  encodeCommitmentReference,
   formatUsd,
   type RailState,
   type ReasonCode,
@@ -48,8 +50,17 @@ export type SharedCheck =
   | SharedCommitment
   | { standing: false; reason: ReasonCode; sentence: string; reference: CommitmentReference | null }
 
-/** The token a link carries, from a whole `#verify=` link or the token alone. */
+/**
+ * The commitment reference's token a link carries, from a whole `#verify=` link, a whole
+ * `#receipt=` link or the reference's token alone. A receipt carries its reference inside, so its
+ * reference is written out again as the token a `#verify=` link carries.
+ */
 export function sharedToken(link: string): string {
+  const receipt = link.indexOf('#receipt=')
+  if (receipt >= 0) {
+    const read = decodeReceiptToken(link.slice(receipt + '#receipt='.length).trim())
+    return read.ok ? encodeCommitmentReference(read.value.reference) : ''
+  }
   const at = link.indexOf('#verify=')
   return (at < 0 ? link : link.slice(at + '#verify='.length)).trim()
 }

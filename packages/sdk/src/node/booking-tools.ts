@@ -21,6 +21,7 @@ import {
   type SandboxCommitment,
 } from '../sandbox/agent.js'
 import { changeWords } from '../sandbox/requests.js'
+import { bookedHeadFacts, bookedHeadLines, commitmentHead } from './booked-report.js'
 import { readConfirm, readGpuRequest, readServiceRequest } from './booking-input.js'
 import {
   awaitingSentence,
@@ -36,7 +37,7 @@ import {
 } from './booking-words.js'
 import { type Claim, pendingBookings } from './pending-bookings.js'
 import { readSharedOffer } from './services.js'
-import { type ToolAnswer, usd } from './tool-answer.js'
+import type { ToolAnswer } from './tool-answer.js'
 
 /**
  * The MCP server's tools for a booking or an order a person confirms: `book` and `check` with a
@@ -330,11 +331,14 @@ export function bookingTools(deps: {
     const { supplier } = booking
     const checks = await c.verify()
     const passed = checks.filter((k) => k.passed).length
+    // The supplier accepts later, before the window opens, so the report says it's awaited.
+    const head = commitmentHead(c, 'awaited')
     return {
       text: [
-        `${lead}: ${resource.count} ${resource.gpu} with ${supplier} from ${startAt.local === `${startAt.utc} (UTC)` ? startAt.utc : `${startAt.local}, which is ${startAt.utc}`}, backed by ${usd(c.amount)} reserved in your business's lock.`,
+        ...bookedHeadLines(head),
+        `${lead}: ${resource.count} ${resource.gpu} with ${supplier} from ${startAt.local === `${startAt.utc} (UTC)` ? startAt.utc : `${startAt.local}, which is ${startAt.utc}`}, backed by the reserve in your business's lock.`,
         `On this machine the open verifier passed ${passed} of ${checks.length} checks. The supplier accepts on the lock before the window opens, and the commitments tool shows when it does.`,
-        `Anyone can check the commitment at ${c.link}`,
+        `Anyone can check the commitment against the chain at ${c.link}`,
       ].join(' '),
       structured: {
         status: 'committed',
@@ -345,6 +349,7 @@ export function bookingTools(deps: {
         checks,
         reference: toWire(c.reference),
         link: c.link,
+        ...bookedHeadFacts(head),
         left: c.left,
         screen: screen(),
       },

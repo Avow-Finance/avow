@@ -84,6 +84,7 @@ const passes: ServicePreflight = {
   price: 0n,
   amounts: {} as never,
   terms: {} as never,
+  authorized: {} as never,
 }
 
 /** One side's moves over a thread held here, with every move it sends kept. */

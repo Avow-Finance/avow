@@ -1,11 +1,11 @@
 import {
   type CommitmentReference,
   DEFAULT_CLOCK_MARGIN,
+  DEMO_SUPPLIER_NAME,
   type Mandate,
   type RailState,
   type ReasonCode,
   type SandboxDeployment,
-  TEST_BUSINESS_SUFFIX,
   type Terms,
 } from '@avow-finance/spec'
 import { type LockedBacking, readBacking } from '@avow-finance/verifier'
@@ -42,9 +42,6 @@ import { fromDollars, micros, sandboxTerms } from './terms.js'
  * the whole loop in about ten minutes.
  */
 export const LOOP_RESOURCE = { gpu: 'H100', count: 1, hours: 4 / 60 } as const
-
-/** How the run names Avow's demo GPU supplier wherever it shows, labelled as a test business. */
-export const DEMO_SUPPLIER_NAME = `Avow's demo GPU supplier${TEST_BUSINESS_SUFFIX}`
 
 /** The reserve of each booking, in dollars, when the run names none. */
 export const LOOP_RESERVE = 10

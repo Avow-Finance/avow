@@ -1,7 +1,6 @@
-import { formatUsd } from '@avow-finance/spec'
+import { DEMO_SUPPLIER_NAME, formatUsd } from '@avow-finance/spec'
 import { zeroAddress } from 'viem'
 import {
-  DEMO_SUPPLIER_NAME,
   LOOP_RESOURCE,
   type LoopShape,
   LoopStopped,

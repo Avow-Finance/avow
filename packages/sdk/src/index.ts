@@ -87,6 +87,7 @@ export {
   type ConnectOptions,
   connectToBusiness,
   SANDBOX_CONSOLE_URL,
+  stopLink,
 } from './sandbox/connect.js'
 export {
   factoriesToRead,

@@ -5,6 +5,7 @@ import {
   accountOfSandboxId,
   agentLabelOf,
   agentLabelProblem,
+  agentPageHash,
   agentProposalJson,
   approvalHash,
   canonicalJson,
@@ -53,6 +54,15 @@ export const SANDBOX_CONSOLE_URL = 'https://testnet.avow.finance'
  */
 export const approvalLink = (agentKey: Address, consoleUrl: string = SANDBOX_CONSOLE_URL): string =>
   `${new URL(consoleUrl).origin}/${approvalHash(agentKey)}`
+
+/**
+ * The console link a person follows to stop an agent's new commitments: the agent's page, where
+ * the business's administrator signs in with the passkey and revokes the agent. Commitments it
+ * already made stay in force. The link names the agent and grants nothing, so an agent offers it
+ * and revokes nothing itself.
+ */
+export const stopLink = (agentKey: Address, consoleUrl: string = SANDBOX_CONSOLE_URL): string =>
+  `${new URL(consoleUrl).origin}/${agentPageHash(agentKey)}`
 
 /**
  * The console link that opens one approval request on its signing page. Like the agent's link, it

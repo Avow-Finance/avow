@@ -70,6 +70,7 @@ const passes: ServicePreflight = {
   price: 0n,
   amounts: {} as never,
   terms: {} as never,
+  authorized: {} as never,
 }
 
 /**

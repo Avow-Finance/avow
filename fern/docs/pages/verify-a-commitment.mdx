@@ -11,3 +11,42 @@ Check every commitment against the chain before you rely on it, since the open v
 3. **A supplier's check.** [The local check](/docs/reference/supplier-adapter#the-local-check) is the call a supplier's booking system makes before it delivers.
 4. **Dependencies.** [Checking dependencies](/docs/composable-commitments/dependency-check) reads the upstream booking a commitment relies on, and proves only that it was accepted when it was checked.
 5. **What happened since.** [Commitment events](/docs/reference/commitment-events) are notices of each change on the lock. Each grants nothing, so verify the commitment before acting on one.
+
+## Share a receipt
+
+A receipt is one commitment read for a person in a few seconds, and it stays live, since the page reads the lock each time it opens. From the next release, `want`, `book`, `confirm_booking` and `negotiate` report a `#receipt=` link once the reserve lands, and `receiptUrl` in `@avow-finance/sdk` builds one from code.
+
+### Who sees what
+
+Nothing restricts who opens a receipt link. Whoever has it sees the same page, so treat it as something to send only to people who should see the commitment. Avow keeps no list of receipts, and the token sits in the link's fragment, which a browser never sends to a server.
+
+| Viewer | Where | What they see |
+| --- | --- | --- |
+| Anyone with the receipt link | The receipt page | What the link carries and what the chain shows, listed below. Never the bargaining or a mandate's limits, and no stated price, though the charge limits can reveal it |
+| The business that bought | Its agent's report, and its console behind the business's passkey | The receipt, plus the price and every offer and counter-offer where the terms were bargained, in its agent's report, and the limits of its agent's mandate, in both. A receipt states none of them, though its charge limits can reveal the price |
+| The seller | Its own agent and its console behind its own passkey | The receipt when the buyer sends it, plus its own seller's mandate. Never the buyer's limits |
+
+### What the link carries
+
+`encodeReceiptToken` and `decodeReceiptToken` in `@avow-finance/spec` write and read it.
+
+- **The commitment's reference.** The chain, the business's lock, the commitment id, the side and the terms hash, as a `#verify=` link carries them.
+- **The terms' subject section, with its own salt.** What was bought and when: a service's offer id, item name and summary, units, delivery time and evidence, and payment route and due date, a GPU booking's resource and window, or a job's work, compute and times. The section's salt opens that section alone.
+- **The funding transaction.** The hash of the transaction that put the reserve on the lock, when the agent saw it land.
+
+A bargained commitment's link carries the same three things and nothing more. It carries no negotiation thread, since the seller's counter-offers can let a reader work out its lowest price, and no terms' salt, since that salt opens every section of the terms. The price sits in a section the link keeps closed, so the page never states it. Every offer and counter-offer stays with the business that bought, in its agent's report. A token that carries anything else is refused.
+
+### What the page shows
+
+The page asks Avow nothing. It reads the lock on Tempo, so whoever opens the link also sees what the chain shows anyone about that lock: the business's account, the seller's account, the amount reserved and still held, and the release dates and charge limits.
+
+- **What was bought and when.** The subject, checked against the terms hash the lock holds, so a link can't show terms the commitment doesn't have.
+- **The seller.** Named as a test business when it's one of Avow's test sellers or the demo GPU supplier. Any other seller is a sandbox business no check has verified.
+- **Where it stands.** Reserved and awaiting the seller's acceptance, booked once the acceptance is on the lock, or, once the seller's deadline has passed with no acceptance, that the reserve goes back to the business.
+- **The money.** What the lock holds for the seller now.
+- **Activity.** An expandable history of the reserve, the acceptance and any charge or release the lock logged, each with its transaction on Tempo's explorer. It holds no offers or counter-offers.
+- **Release.** When the reserve comes back, the free cancellation, the late-cancellation and no-show charges and the contest window, all as the lock holds them.
+
+The page doesn't state the price. The lock's charge limits are public on the chain, though, so where an offer charges a share of the price for a late cancellation or a no-show, a reader who knows that share can work the price out from the limit.
+
+`avow-sandbox verify` takes a receipt link as it takes a `#verify=` link.

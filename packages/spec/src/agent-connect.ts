@@ -304,3 +304,17 @@ export function approvalKeyOf(hash: string): Address | null {
   const match = /^#approve-(0x[0-9a-f]{40})$/.exec(hash)
   return match ? (match[1] as Address) : null
 }
+
+/**
+ * The hash of a console link that opens one agent's page, where the business's administrator sees
+ * what the agent holds and revokes its future authority with the passkey. An agent offers it as
+ * the way to stop new commitments. It grants nothing, since whoever opens it still signs in, and
+ * only the administrator can revoke.
+ */
+export const agentPageHash = (agentKey: Address): string => `#agent-${agentKey.toLowerCase()}`
+
+/** The agent key a console link's hash names for its page, in any letter case, or null. */
+export function agentPageKeyOf(hash: string): Address | null {
+  const match = /^#agent-(0x[0-9a-f]{40})$/.exec(hash.toLowerCase())
+  return match ? (match[1] as Address) : null
+}
