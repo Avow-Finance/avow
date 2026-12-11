@@ -236,6 +236,8 @@ function world(o: {
   open?: () => Promise<never>
   stopRead?: Error
   realLock?: boolean
+  policy?: { firmQuotes?: boolean }
+  threads?: (p: Record<string, unknown>) => Promise<void>
 }) {
   const stop = new AbortController()
   const logs: string[] = []
@@ -257,7 +259,7 @@ function world(o: {
     },
     quotes: async () => [],
     sellerStanding: async () => ({ state: 'off' as const, notice: 'No mandate.' }),
-    listenThreads: async () => {},
+    listenThreads: o.threads ?? (async () => {}),
     listen: (p: Parameters<typeof listenFor>[0]) =>
       listenFor({
         ...p,
@@ -283,6 +285,7 @@ function world(o: {
       status: () => {},
     },
     signal: stop.signal,
+    ...(o.policy ? { policy: o.policy } : {}),
     ...(o.realLock
       ? {}
       : {
@@ -318,6 +321,24 @@ describe('a listener', () => {
     expect(said).toContain('job-owed for fine-tune')
     expect(w.errors).toEqual(['o1: Over capacity'])
     expect(w.lock()).toEqual({ locked: true, released: true })
+  })
+
+  it('hands its firm quote policy to the thread listener and says what Avow keeps of the opt-in', async () => {
+    let seen: Record<string, unknown> = {}
+    const w = world({
+      policy: { firmQuotes: true },
+      threads: async (p) => {
+        seen = p
+        const report = p.onFirmQuoteOptIn as (sent: unknown) => void
+        const kept = { message: { answers: true } }
+        report({ step: { kind: 'kept', standing: { answers: true, kept } } })
+        report({ error: new Error('fetch failed') })
+      },
+    })
+    await runListener(w.deps)
+    expect(seen.policy).toEqual({ firmQuotes: true })
+    expect(w.logs.join('\n')).toContain("Avow keeps this agent's signed opt-in")
+    expect(w.errors).toContain('Firm quote opt-in: fetch failed')
   })
 
   it("says so when it can't read what waits as it stops", async () => {

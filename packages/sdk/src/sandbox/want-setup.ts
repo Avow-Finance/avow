@@ -130,6 +130,8 @@ export type FirmQuoteNote =
   | { outcome: 'declined'; opening: bigint; reason: DeclineReason }
   /** The seller didn't answer in time. */
   | { outcome: 'no_answer'; opening: bigint }
+  /** The seller hasn't opted in to answer firm quote asks. */
+  | { outcome: 'not_answering'; opening: bigint }
   /** Avow carries no firm quote asks on this deployment. */
   | { outcome: 'unavailable'; opening: bigint }
   /** The seller quoted, over the budget. */
@@ -538,6 +540,7 @@ async function quotedSetup(
   // The seller answers after a wait, so the quote is checked on the clock as it reads now.
   const answeredAt = deps.clock()
   if (answer.kind === 'unavailable') return { note: { outcome: 'unavailable', opening } }
+  if (answer.kind === 'not_answering') return { note: { outcome: 'not_answering', opening } }
   if (answer.kind === 'no_answer') return { note: { outcome: 'no_answer', opening } }
   if (answer.kind === 'declined') {
     return { note: { outcome: 'declined', opening, reason: answer.reason } }

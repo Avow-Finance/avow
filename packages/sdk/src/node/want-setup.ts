@@ -213,6 +213,10 @@ export function firmQuoteLines(
       ]
     case 'refused':
       return [`${asked}, and its answer didn't check, ${after}`]
+    case 'not_answering':
+      return [
+        `${seller} doesn't answer firm price asks from an agent with no business yet, ${after}`,
+      ]
     case 'unavailable':
       return [`Avow can't carry a firm price ask to ${seller} yet, ${after}`]
   }

@@ -4,6 +4,7 @@ import {
   type DeclineReason,
   type FirmQuoteAskStanding,
   firmQuoteInboxJson,
+  firmQuoteOptInStandingJson,
   type HumanApproval,
   handsToPerson,
   isJobOfferVersion,
@@ -59,6 +60,12 @@ import { quoteService } from '../service/quote.js'
 import { type SandboxAgent, sandboxAgent } from './agent.js'
 import { pause } from './connect.js'
 import { firmQuotedVersion, keepFirmQuote } from './firm-quote-kept.js'
+import {
+  type FirmQuoteOptInDeps,
+  type FirmQuoteOptInStep,
+  sendFirmQuoteOptIn,
+  syncFirmQuoteOptIn,
+} from './firm-quote-opt-in.js'
 import { sellFirmQuote as answerFirmQuote, type FirmQuoteSellStep } from './firm-quote-selling.js'
 import { listsNothing } from './listings-unavailable.js'
 import {
@@ -639,6 +646,11 @@ export interface SandboxServices {
      */
     onFirmQuote?: (ask: FirmQuoteAskStanding, step: FirmQuoteSellStep) => void
     onFirmQuoteError?: (ask: FirmQuoteAskStanding, error: unknown) => void
+    /**
+     * Where the opt-in sent before listening is reported: the one that follows `policy.firmQuotes`,
+     * null when nothing needed sending, or the error that stopped it.
+     */
+    onFirmQuoteOptIn?: (sent: { step: FirmQuoteOptInStep | null } | { error: unknown }) => void
     every?: number
     signal?: AbortSignal
   }): Promise<void>
@@ -655,6 +667,13 @@ export interface SandboxServices {
    * before it signs or sends anything.
    */
   sellFirmQuote(ask: FirmQuoteAskStanding, policy?: BargainPolicy): Promise<FirmQuoteSellStep>
+  /**
+   * Signs, with the agent's signing key, the business's word on whether it answers firm quote asks,
+   * and sends it to Avow, which routes asks to the business only while the newest one it keeps says
+   * it answers. False withdraws an opt-in. A deployment that carries no firm quote asks answers
+   * `unavailable`. `listenThreads` sends one by itself to follow `policy.firmQuotes`.
+   */
+  answerFirmQuotes(answers: boolean): Promise<FirmQuoteOptInStep>
   /**
    * Declines an order to this business before the buyer funds it, with a reason code and only the
    * fields that reason allows, and answers with the order as it now stands. A reason the seller's
@@ -2148,6 +2167,35 @@ export async function sandboxServices(o: MailboxOptions = {}): Promise<SandboxSe
     )
   }
 
+  /** What an opt-in is signed and sent with, for the business's own lock and signing key. */
+  function optInDeps(): FirmQuoteOptInDeps {
+    const { asSupplier, signing } = context.needSupplier()
+    return {
+      businessId: business.businessId,
+      store,
+      signing,
+      domain,
+      post: (optIn) =>
+        asSupplier({
+          domain,
+          path: SANDBOX_PATHS.firmQuoteOptIn,
+          body: { optIn },
+          read: (json) => {
+            const read = firmQuoteOptInStandingJson.safeParse(json)
+            return read.success
+              ? { ok: true, value: read.data }
+              : { ok: false, reason: 'message.invalid' }
+          },
+        }).catch((error: unknown) => {
+          if (routeAbsent(error)) return null
+          throw error
+        }),
+      now: systemClock,
+    }
+  }
+
+  const answerFirmQuotes = (answers: boolean) => sendFirmQuoteOptIn(optInDeps(), answers)
+
   /** Reads the firm quote inbox every few seconds and answers each ask, until the signal stops it. */
   async function listenFirmQuotes(
     p: Parameters<SandboxServices['listenThreads']>[0] & { policy: BargainPolicy },
@@ -2167,7 +2215,20 @@ export async function sandboxServices(o: MailboxOptions = {}): Promise<SandboxSe
   }
 
   const listenThreads = async (p: Parameters<SandboxServices['listenThreads']>[0] = {}) => {
-    const { policy, onFirmQuote: _told, onFirmQuoteError: _failed, ...rest } = p
+    const {
+      policy,
+      onFirmQuote: _told,
+      onFirmQuoteError: _failed,
+      onFirmQuoteOptIn: _optedIn,
+      ...rest
+    } = p
+    // Avow's opt-in follows the agent's own switch: on when the policy answers firm quotes, and
+    // withdrawn when it doesn't and this folder sent one. A failure is reported and listening goes on,
+    // since an ask reaches the agent only while Avow keeps an opt-in that says it answers.
+    await syncFirmQuoteOptIn(store, optInDeps, policy ?? {}).then(
+      (step) => p.onFirmQuoteOptIn?.({ step }),
+      (error: unknown) => p.onFirmQuoteOptIn?.({ error }),
+    )
     const threads = listenFor<ThreadOrder, ThreadSellStep>({
       ...rest,
       inbox: threadInbox,
@@ -2255,5 +2316,6 @@ export async function sandboxServices(o: MailboxOptions = {}): Promise<SandboxSe
     listenThreads,
     firmQuoteInbox,
     sellFirmQuote,
+    answerFirmQuotes,
   }
 }

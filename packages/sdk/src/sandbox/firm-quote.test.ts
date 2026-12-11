@@ -414,6 +414,18 @@ describe('a firm quote before the passkey', () => {
     expect(choice.booked).toBeNull()
   })
 
+  it("falls back and says the seller doesn't answer when Avow keeps no opt-in for it", async () => {
+    const asker: FirmQuoteAsker = {
+      buyerKey: agent.address,
+      factory: FACTORY,
+      ask: async () => ({ kind: 'not_answering' }),
+    }
+    const choice = proposed(await chooseForSetup(deps(asker), want, draft))
+    expect(choice.firmQuote).toEqual({ outcome: 'not_answering', opening: usd(337.92) })
+    expect(choice.booked).toBeNull()
+    expect(relayLines(choice, want, SETUP)[0]).toContain("doesn't answer firm price asks")
+  })
+
   it('refuses a tampered quote and says no price was agreed', async () => {
     const side = seller()
     const tampered = through(side, { firmQuotes: true }, (o) =>
