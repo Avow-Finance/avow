@@ -43,7 +43,7 @@ vi.mock('../sandbox/setup-request.js', async (original) => {
           signal: asked.signal,
           onEvent: (event) => {
             o.onEvent?.(event)
-            if (event.type === 'asked') asked.abort(new Error('asked'))
+            if (event.type === 'asked' || event.type === 'moved') asked.abort(new Error('asked'))
           },
         })
         .catch((error: unknown) => {
@@ -70,7 +70,7 @@ const by = () =>
  * serves the booking's approval the page signed.
  */
 async function approveSetup(fake: ReturnType<typeof avow>, store: SandboxStore): Promise<void> {
-  const terms = fake.asks[0]?.terms as Record<string, unknown>
+  const terms = fake.asks.at(-1)?.terms as Record<string, unknown>
   const proposed = terms.booking as Record<string, string>
   const made = await folderWithAgent(BUYER, {
     suppliers: [TINDERBROOK],
@@ -153,7 +153,7 @@ describe('avow-sandbox want from a folder with no agent', () => {
 
     // Exactly the booking the person approved is ordered, once, under its fixed id and salt, with
     // no search for another and no fresh order.
-    const terms = fake.asks[0]?.terms as Record<string, unknown>
+    const terms = fake.asks.at(-1)?.terms as Record<string, unknown>
     const proposed = terms.booking as Record<string, string>
     expect(fake.searches).toHaveLength(0)
     expect(fake.orders).toHaveLength(1)
@@ -242,8 +242,112 @@ describe('avow-sandbox want from a folder with no agent', () => {
     const ok = await runWant(wantFlags(deliverBy, 'A100 hour'), io(err))
     expect(ok).toBe(false)
     expect(err.join('\n')).toMatch(/^A setup for an earlier want, "H100 hour", is still open/)
+    // Once approved, the setup can't be cancelled, so the way out carries it on without booking.
+    expect(err.join('\n')).toContain('avow-sandbox set-up to carry it on without booking')
+    expect(err.join('\n')).not.toContain('set-up cancel')
     expect(fake.asks).toHaveLength(1)
     expect(fake.orders).toEqual([])
     expect(await loadPendingWant(store)).toEqual(kept)
+  })
+
+  it('offers to cancel a kept setup that still waits when a different want comes', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'avow-want-other-'))
+    const store = fileStore(join(dir, SANDBOX_DIR))
+    const fake = avow()
+    const err: string[] = []
+    const io = {
+      store,
+      fetch: fake.fetch,
+      pollEvery: 20,
+      signal: new AbortController().signal,
+      out: () => {},
+      err: (text: string) => err.push(text),
+    }
+    person.approves = async () => {
+      throw new Error('Stopped waiting')
+    }
+    await expect(runWant(wantFlags(by()), io)).rejects.toThrow('Stopped waiting')
+    expect(await runWant(wantFlags(by(), 'A100 hour'), io)).toBe(false)
+    expect(err.join('\n')).toContain('or avow-sandbox set-up cancel to take it back')
+    expect(fake.asks).toHaveLength(1)
+  })
+
+  it('proposes afresh once the kept setup lapsed, and funds the booking the new one approved', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'avow-want-lapsed-'))
+    const store = fileStore(join(dir, SANDBOX_DIR))
+    const fake = avow()
+    const deliverBy = by()
+    const out: string[] = []
+    const io = {
+      store,
+      fetch: fake.fetch,
+      pollEvery: 20,
+      signal: new AbortController().signal,
+      out: (text: string) => out.push(text),
+      err: () => {},
+    }
+    person.approves = async () => {
+      throw new Error('Stopped waiting')
+    }
+    await expect(runWant(wantFlags(deliverBy), io)).rejects.toThrow('Stopped waiting')
+    const first = await loadPendingWant(store)
+    fake.lapse()
+
+    person.approves = async () => {
+      expect(fake.orders).toEqual([])
+      await approveSetup(fake, store)
+    }
+    await runWant(wantFlags(deliverBy), io)
+    const said = out.join('\n')
+    expect(said).toContain(
+      'The setup lapsed before anyone approved it, so nothing was set up. Start it again for a new link. Proposing a fresh setup for this want.',
+    )
+    expect(said).toContain('Send your person the next six sentences')
+    expect(fake.asks).toHaveLength(2)
+    // Only the booking the new setup approved is ordered, under its own fixed id.
+    const terms = fake.asks[1]?.terms as { booking: { commitmentId: string } }
+    expect(terms.booking.commitmentId).not.toBe(first?.booked?.booking.commitmentId)
+    expect(fake.orders).toHaveLength(1)
+    expect(fake.orders[0]).toMatchObject({ commitmentId: terms.booking.commitmentId })
+    expect(await loadPendingWant(store)).toBeNull()
+  })
+
+  it('funds nothing once the person moved the kept setup to a business they already have', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'avow-want-moved-'))
+    const store = fileStore(join(dir, SANDBOX_DIR))
+    const fake = avow()
+    const deliverBy = by()
+    const out: string[] = []
+    const err: string[] = []
+    const io = {
+      store,
+      fetch: fake.fetch,
+      pollEvery: 20,
+      signal: new AbortController().signal,
+      out: (text: string) => out.push(text),
+      err: (text: string) => err.push(text),
+    }
+    person.approves = async () => {
+      fake.move()
+      throw new Error('Stopped waiting')
+    }
+    await expect(runWant(wantFlags(deliverBy), io)).rejects.toThrow('Stopped waiting')
+
+    // The business they have approves the agent, and serves no approval of the setup's booking.
+    person.approves = async () => {
+      const made = await folderWithAgent(BUYER, {
+        suppliers: [TINDERBROOK],
+        categories: [SERVICE_CATEGORY],
+      })
+      await store.write('agent', (await made.store.read('agent')) as string)
+    }
+    expect(await runWant(wantFlags(deliverBy), io)).toBe(false)
+    const said = out.join('\n')
+    expect(said).toContain('which your person moved to a business they already have')
+    expect(said).not.toContain('which your person approved')
+    expect(said).toContain("this agent's key asks that business for authority")
+    expect(err.join('\n')).toMatch(/^Avow holds no approval for this setup's booking/)
+    expect(fake.asks).toHaveLength(1)
+    expect(fake.orders).toEqual([])
   })
 })

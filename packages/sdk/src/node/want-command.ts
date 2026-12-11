@@ -6,6 +6,7 @@ import {
   setUpAvow,
   setupEndedSentence,
   setupLinkWaitsSentence,
+  setupMoved,
 } from '../sandbox/setup-request.js'
 import { loadAgentItem, type SandboxStore } from '../sandbox/store.js'
 import { type Want, wantReceipt } from '../sandbox/want.js'
@@ -59,8 +60,14 @@ const stepLine = (step: ServiceBuyStep): string =>
         ? 'Funded. Waiting for the seller to accept.'
         : 'Accepted.'
 
-/** What `avow-sandbox want` prints once the person approved, as the setup is carried out. */
+/**
+ * What `avow-sandbox want` prints once the person approved, as the setup is carried out, or once
+ * they moved it to a business they already have, whose administrator approves the agent instead.
+ */
 function approvedLine(event: SetupEvent): string | null {
+  if (event.type === 'moved') {
+    return `Your person signed in to a business they already have instead of setting up a new one, so nothing is set up and this agent's key asks that business for authority, with the same pairing code ${event.pairingCode}. Its administrator approves it in their console, and if your person closed the page before approving, send them this link, which grants nothing by itself. ${event.link}`
+  }
   if (event.type === 'executing') {
     return "Approved. Avow is carrying the setup out, and the agent holds nothing until it's done."
   }
@@ -191,16 +198,20 @@ async function resumeKeptSetup(io: WantCommandIo, want: Want): Promise<'none' | 
     io.out(`${ended} Proposing a fresh setup for this want.`)
     return 'none'
   }
+  const waiting = standing.request.status.state === 'waiting'
   if (!sameWant(kept.want, want)) {
+    // Each way out works in the state the setup is in, so the person is never left without one,
+    // and the earlier want's own time may have passed.
     return [
-      `A setup for an earlier want, ${quotedText(kept.want.what)}, is still open in this folder, and nothing was sent for this one. Run avow-sandbox want with that want's flags to carry it on, or avow-sandbox set-up cancel while it waits for your person, then run this want again.`,
+      `A setup for an earlier want, ${quotedText(kept.want.what)}, is still open in this folder, and nothing was sent for this one. Run avow-sandbox want with that want's flags to carry it on, avow-sandbox set-up to carry it on without booking${waiting ? ', or avow-sandbox set-up cancel to take it back' : ''}, then run this want again.`,
     ]
   }
-  const waiting = standing.request.status.state === 'waiting'
   io.out(
     waiting
       ? 'Carrying on the setup this folder started for this want, which still waits for your person.'
-      : 'Carrying on the setup this folder started for this want, which your person approved.',
+      : setupMoved(standing.request)
+        ? 'Carrying on the setup this folder started for this want, which your person moved to a business they already have.'
+        : 'Carrying on the setup this folder started for this want, which your person approved.',
   )
   await setUpAvow({
     store,
