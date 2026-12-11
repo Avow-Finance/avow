@@ -4,9 +4,17 @@ import { momentWords } from '../sandbox/time-words.js'
 import type { Want, WantChoice, WantReceipt } from '../sandbox/want.js'
 import { termsReceipt } from '../sandbox/want.js'
 import { bargainSentences, bargainSteps, type WantBargainOutcome } from '../sandbox/want-bargain.js'
+import { acceptanceAt, type BookedHead, bookedHeadLines } from './booked-report.js'
 import { STRANGERS_WORDS } from './offer-search.js'
-import { stands, threadOutcomeSentence } from './thread-tools.js'
-import { cancelAndDisputeWords, sellerWords } from './want.js'
+import { threadReceipt } from './services.js'
+import { HISTORY_STAYS, stands, threadOutcomeSentence } from './thread-tools.js'
+import {
+  acceptanceSentence,
+  bookedFacts,
+  cancelAndDisputeWords,
+  fundedHead,
+  sellerWords,
+} from './want.js'
 
 /**
  * What a want says when its best fit listed over the budget and the agent bargained for it: the
@@ -46,7 +54,30 @@ export function bargainReceipt(order: ThreadOrder, now: bigint): WantReceipt | n
   return agreed ? termsReceipt(agreed.quote.terms) : null
 }
 
-/** What a bargained want came to, the moves first, as the MCP server and the command say it. */
+/**
+ * The opening of a bargained want's report once the agreed terms are funded, or null before then,
+ * the same lines a fixed-price booking opens with. Its receipt is `threadReceipt`, which carries
+ * the agreed subject alone, so the thread, the price and the terms' salt stay out of it.
+ */
+export function bargainBookedHead(
+  choice: Bargain,
+  order: ThreadOrder,
+  now: bigint,
+  offsetMinutes?: number,
+): BookedHead | null {
+  const r = bargainReceipt(order, now)
+  const receipt = threadReceipt(order)
+  if (!r || !receipt) return null
+  const acceptance = acceptanceAt(order, now)
+  return fundedHead(choice, { reserved: r.reserve, receipt, acceptance }, offsetMinutes)
+}
+
+/**
+ * What a bargained want came to, as the MCP server and the command say it. Once the agreed terms
+ * are funded it opens as a fixed-price booking does, with where it stands, the receipt, the way to
+ * stop and the mandate's limits, then the moves, which stay with the agent's own person. Before
+ * then it says the moves and how the thread ended.
+ */
 export function bargainedLines(
   choice: Bargain,
   outcome: WantBargainOutcome,
@@ -56,15 +87,15 @@ export function bargainedLines(
   const { order } = outcome
   const moves = bargainMoveWords(choice, order, want)
   const r = bargainReceipt(order, now)
-  if (!r) return [...moves, threadOutcomeSentence(outcome), STRANGERS_WORDS]
+  const head = bargainBookedHead(choice, order, now, want.offsetMinutes)
+  if (!r || !head) return [...moves, threadOutcomeSentence(outcome), STRANGERS_WORDS]
   const at = (unix: bigint) => momentWords(unix, want.offsetMinutes)
   return [
+    ...bookedHeadLines(head),
     ...moves,
-    `Reserved ${formatUsd(r.reserve)} in your business's lock for ${sellerWords(choice.candidate)}.`,
-    `Bought ${units(r.quantity)} of ${quotedText(r.item)} for ${formatUsd(r.price)}, ${formatUsd(r.unitPrice)} a unit, the price both agents agreed. The price is paid outside the lock, by the route the offer names, and the reserve backs only the charges below.`,
-    order.status === 'accepted'
-      ? 'The seller accepted on the lock, so the commitment stands.'
-      : `The seller has until ${at(r.acceptBy)} to accept on the lock, and the reserve comes back if it doesn't.`,
+    HISTORY_STAYS,
+    `The seller is ${sellerWords(choice.candidate)}. Bought ${units(r.quantity)} of ${quotedText(r.item)} for ${formatUsd(r.price)}, ${formatUsd(r.unitPrice)} a unit, the price both agents agreed. The price is paid outside the lock, by the route the offer names, and the reserve backs only the charges below.`,
+    acceptanceSentence(head.acceptance, at(r.acceptBy)),
     ...cancelAndDisputeWords(r, want.offsetMinutes),
     STRANGERS_WORDS,
   ]
@@ -75,7 +106,11 @@ export function bargainingLines(choice: Bargain, order: ThreadOrder, want: Want)
   return [...bargainMoveWords(choice, order, want), stands(order)]
 }
 
-/** The facts a bargained want's answer carries as JSON, the same as its text says. */
+/**
+ * The facts a bargained want's answer carries as JSON, the same as its text says. As with
+ * `wantFacts`, `status` is `booked` once the reserve landed and `acceptance` says where the seller
+ * stands at `now`, so only `accepted` means the commitment stands.
+ */
 export function bargainFacts(
   choice: Bargain,
   order: ThreadOrder | null,
@@ -103,7 +138,8 @@ export function bargainFacts(
     })),
     order: order?.orderId ?? null,
     orderStatus: order?.status ?? null,
-    reserved: r && dollars(r.reserve),
     price: r && dollars(r.price),
+    ...bookedFacts(order && bargainBookedHead(choice, order, now)),
+    reserved: r && dollars(r.reserve),
   }
 }

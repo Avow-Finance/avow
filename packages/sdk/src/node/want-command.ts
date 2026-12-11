@@ -146,8 +146,8 @@ export async function wantCommand(args: readonly string[]): Promise<void> {
     },
     onStep: (step) => console.log(stepLine(step)),
   })
+  const now = BigInt(Math.floor(Date.now() / 1000))
   if (outcome.kind === 'bargained') {
-    const now = BigInt(Math.floor(Date.now() / 1000))
     const said = bargainedLines(outcome.choice, outcome.outcome, want, now).join('\n')
     if (bargainReceipt(outcome.outcome.order, now)) {
       console.log(said)
@@ -155,7 +155,7 @@ export async function wantCommand(args: readonly string[]): Promise<void> {
     }
     return fail(said)
   }
-  const lines = wantOutcomeLines(outcome, want)
+  const lines = wantOutcomeLines(outcome, want, now)
   if (outcome.kind === 'booked' && wantReceipt(outcome.outcome.order)) {
     console.log(lines.join('\n'))
     return

@@ -15,6 +15,21 @@ import { momentWords } from '../sandbox/time-words.js'
 
 export type Acceptance = 'accepted' | 'awaited' | 'missed'
 
+/**
+ * Where the seller stands on a funded order at `now`, a service order or a thread order alike.
+ * Past the reserve's acceptance deadline with no acceptance on the lock, the seller missed it and
+ * the reserve goes back, as `awaitAccepted` judges it, so at the deadline itself it's still awaited.
+ * It reads an order whose reserve landed, and an order with none reads as awaited.
+ */
+export function acceptanceAt(
+  order: { status: string; reserve?: { acceptBy: bigint } },
+  now: bigint,
+): Acceptance {
+  if (order.status === 'accepted') return 'accepted'
+  const acceptBy = order.status === 'reserved' ? order.reserve?.acceptBy : undefined
+  return acceptBy !== undefined && now > acceptBy ? 'missed' : 'awaited'
+}
+
 export interface BookedHead {
   /** What the lock reserved for the seller, in micros. */
   reserved: bigint

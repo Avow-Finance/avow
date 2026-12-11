@@ -24,7 +24,13 @@ import {
   type WantRefusal,
   wantReceipt,
 } from '../sandbox/want.js'
-import { type BookedHead, bookedHeadFacts, bookedHeadLines } from './booked-report.js'
+import {
+  type Acceptance,
+  acceptanceAt,
+  type BookedHead,
+  bookedHeadFacts,
+  bookedHeadLines,
+} from './booked-report.js'
 import { changeInputArgs } from './change-input.js'
 import { readSearchInput, STRANGERS_WORDS } from './offer-search.js'
 import { orderLink, orderReceipt, orderSentence, outcomeSentence, span } from './services.js'
@@ -150,28 +156,63 @@ export function sellerName(c: WantCandidate): string {
     : `sandbox business ${quotedText(c.supplier.name)}, which no check has verified`
 }
 
+/** What a funded booking's opening reads from the choice that led to it. */
+type HeadChoice = Pick<
+  Extract<WantChoice, { kind: 'book' | 'bargain' }>,
+  'candidate' | 'authorized' | 'agentKey'
+>
+
 /**
- * The opening of a want's report once its reserve landed, or null before then. The receipt
- * carries the terms' subject, which says what was bought and by when, and nothing of the price or
- * the mandate.
+ * The opening of a want's report once a reserve landed, fixed-price or bargained alike, from what
+ * the lock reserved, the receipt link and whether the seller accepted on the lock.
+ */
+export function fundedHead(
+  choice: HeadChoice,
+  funded: { reserved: bigint; receipt: string; acceptance: Acceptance },
+  offsetMinutes?: number,
+): BookedHead {
+  return {
+    reserved: funded.reserved,
+    seller: sellerName(choice.candidate),
+    sellerId: choice.candidate.version.supplier,
+    acceptance: funded.acceptance,
+    receipt: funded.receipt,
+    stop: stopLink(choice.agentKey),
+    authorized: choice.authorized,
+    ...(offsetMinutes === undefined ? {} : { offsetMinutes }),
+  }
+}
+
+/**
+ * The opening of a want's report once its reserve landed, or null before then, with where the
+ * seller stands at `now`. The receipt carries the terms' subject, which says what was bought and by
+ * when, and nothing of the price or the mandate.
  */
 export function wantBookedHead(
   choice: Extract<WantChoice, { kind: 'book' }>,
   order: ServiceOrder,
+  now: bigint,
   offsetMinutes?: number,
 ): BookedHead | null {
   const r = wantReceipt(order)
   const receipt = orderReceipt(order)
   if (!r || !receipt) return null
-  return {
-    reserved: r.reserve,
-    seller: sellerName(choice.candidate),
-    sellerId: choice.candidate.version.supplier,
-    acceptance: order.status === 'accepted' ? 'accepted' : 'awaited',
-    receipt,
-    stop: stopLink(choice.agentKey),
-    authorized: choice.authorized,
-    ...(offsetMinutes === undefined ? {} : { offsetMinutes }),
+  const acceptance = acceptanceAt(order, now)
+  return fundedHead(choice, { reserved: r.reserve, receipt, acceptance }, offsetMinutes)
+}
+
+/**
+ * The sentence after what was bought, saying where the seller stands on the lock, the same for a
+ * fixed-price booking and a bargained one. `acceptBy` is the deadline in the person's words.
+ */
+export function acceptanceSentence(acceptance: Acceptance, acceptBy: string): string {
+  switch (acceptance) {
+    case 'accepted':
+      return 'The seller accepted on the lock, so the commitment stands.'
+    case 'missed':
+      return `The seller had until ${acceptBy} to accept on the lock and didn't, so the reserve goes back to your business.`
+    case 'awaited':
+      return `The seller has until ${acceptBy} to accept on the lock, and the reserve comes back if it doesn't.`
   }
 }
 
@@ -324,19 +365,18 @@ export function cancelAndDisputeWords(r: WantReceipt, offsetMinutes?: number): s
 export function bookedLines(
   choice: Extract<WantChoice, { kind: 'book' }>,
   order: ServiceOrder,
+  now: bigint,
   offsetMinutes?: number,
 ): string[] {
   const at = (unix: bigint) => momentWords(unix, offsetMinutes)
   const r = wantReceipt(order)
-  const head = wantBookedHead(choice, order, offsetMinutes)
+  const head = wantBookedHead(choice, order, now, offsetMinutes)
   if (!r || !head) return [orderSentence(order)]
   const link = orderLink(order)
   return [
     ...bookedHeadLines(head),
     `The seller is ${sellerWords(choice.candidate)}. Bought ${units(r.quantity)} of ${quotedText(r.item)} for ${formatUsd(r.price)}, ${formatUsd(r.unitPrice)} a unit, with delivery due by ${at(r.deliverBy)}. The price is paid outside the lock, by the route the offer names, and the reserve backs only the charges below.`,
-    order.status === 'accepted'
-      ? 'The seller accepted on the lock, so the commitment stands.'
-      : `The seller has until ${at(r.acceptBy)} to accept on the lock, and the reserve comes back if it doesn't.`,
+    acceptanceSentence(head.acceptance, at(r.acceptBy)),
     ...(link ? [`Anyone can check the commitment against the chain at ${link}`] : []),
     ...cancelAndDisputeWords(r, offsetMinutes),
     ...passedOverWords(choice.passedOver),
@@ -401,11 +441,15 @@ export function unfundedLines(
 
 /**
  * The facts a want's answer carries as JSON, the same as its text says. A bargain's are
- * `bargainFacts`, in `want-bargain.ts`.
+ * `bargainFacts`, in `want-bargain.ts`. Its `status` is `booked` once the reserve landed on the
+ * lock, as it has been since the field was published, and `acceptance` says where the seller stands
+ * at `now`, `awaited`, `accepted` or `missed`, as the report's first line does. Only `accepted`
+ * means the commitment stands.
  */
 export function wantFacts(
   choice: Exclude<WantChoice, { kind: 'bargain' }>,
   order: ServiceOrder | null,
+  now: bigint,
 ): Record<string, unknown> {
   const candidate = (c: WantCandidate) => ({
     offer: c.id,
@@ -464,12 +508,12 @@ export function wantFacts(
     price: r && Number(r.price) / 1_000_000,
     freeCancelBy: r && Number(r.freeCancelBy),
     link: order ? orderLink(order) : null,
-    ...booked(order && wantBookedHead(choice, order)),
+    ...bookedFacts(order && wantBookedHead(choice, order, now)),
   }
 }
 
 /** A booked head's facts, or each of them null before the reserve landed. */
-const booked = (head: BookedHead | null) =>
+export const bookedFacts = (head: BookedHead | null) =>
   head
     ? bookedHeadFacts(head)
     : { seller: null, acceptance: null, receipt: null, stop: null, authorized: null }
@@ -481,10 +525,11 @@ const booked = (head: BookedHead | null) =>
 export function wantOutcomeLines(
   outcome: Exclude<WantOutcome, { kind: 'bargained' }>,
   want: Want,
+  now: bigint,
 ): string[] {
   if (outcome.kind !== 'booked') return unsentLines(outcome, want)
   const { choice } = outcome
   return outcome.outcome.ok || wantReceipt(outcome.outcome.order)
-    ? bookedLines(choice, outcome.outcome.order, want.offsetMinutes)
+    ? bookedLines(choice, outcome.outcome.order, now, want.offsetMinutes)
     : unfundedLines(choice, outcome.outcome)
 }

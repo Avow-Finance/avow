@@ -179,7 +179,7 @@ describe("a want's fields", () => {
 
 describe("a want's report", () => {
   it('opens with one line of what was reserved and with whom, then the receipt, then the way to stop', () => {
-    const lines = bookedLines(choice, accepted, 540)
+    const lines = bookedLines(choice, accepted, NOW, 540)
     expect(lines.join(' ')).not.toMatch(/\.000Z/)
     expect(lines[0]).toBe('Booked with Tinderbrook Compute (test business). $192 reserved.')
     expect(lines[1]).toMatch(/^Receipt: \S+#receipt=\S+ Anyone you send it to can open it\./)
@@ -213,10 +213,11 @@ describe("a want's report", () => {
   })
 
   it('says the reserve awaits the seller until it accepts, naming a seller no check has verified as one', () => {
-    const lines = bookedLines({ ...choice, candidate: candidate(false, 'Listed Compute') }, {
-      ...accepted,
-      status: 'reserved',
-    } as ServiceOrder)
+    const lines = bookedLines(
+      { ...choice, candidate: candidate(false, 'Listed Compute') },
+      { ...accepted, status: 'reserved' } as ServiceOrder,
+      NOW,
+    )
     expect(lines[0]).toBe(
       '$192 reserved with sandbox business "Listed Compute", which no check has verified, awaiting supplier acceptance.',
     )
@@ -224,12 +225,17 @@ describe("a want's report", () => {
 
   it('says nothing of a receipt or a way to stop before the reserve lands', () => {
     const quoted = { ...accepted, status: 'quoted' } as unknown as ServiceOrder
-    expect(bookedLines(choice, quoted).join(' ')).not.toMatch(/receipt|Stop new commitments/)
-    expect(wantFacts(choice, quoted)).toMatchObject({ receipt: null, stop: null, authorized: null })
+    expect(bookedLines(choice, quoted, NOW).join(' ')).not.toMatch(/receipt|Stop new commitments/)
+    expect(wantFacts(choice, quoted, NOW)).toMatchObject({
+      receipt: null,
+      stop: null,
+      authorized: null,
+      acceptance: null,
+    })
   })
 
   it('carries the same facts as JSON', () => {
-    expect(wantFacts(choice, accepted)).toMatchObject({
+    expect(wantFacts(choice, accepted, NOW)).toMatchObject({
       status: 'booked',
       chosen: { supplier: TINDERBROOK, testBusiness: true, price: 384, reserve: 192 },
       reserved: 192,
@@ -243,8 +249,45 @@ describe("a want's report", () => {
     })
   })
 
+  it('keeps booked meaning the reserve landed, and says where the seller stands as the text does', () => {
+    // The lock's deadline is the one the terms set, so the text and the judgement read one moment.
+    const acceptBy = terms.remedies.acceptBy
+    const reserved = {
+      ...accepted,
+      status: 'reserved',
+      reserve: { fundedIn: `0x${'33'.repeat(32)}`, amount: dollars(192), acceptBy },
+    } as ServiceOrder
+    // Each moment's structured acceptance matches the report's first line and its acceptance line.
+    const cases = [
+      { at: NOW, acceptance: 'awaited', lead: /awaiting supplier acceptance\.$/ },
+      // At the deadline itself the seller still has time, as the wait for its acceptance judges it.
+      { at: acceptBy, acceptance: 'awaited', lead: /awaiting supplier acceptance\.$/ },
+      {
+        at: acceptBy + 1n,
+        acceptance: 'missed',
+        lead: /didn't accept in time, so the reserve goes back to your business\.$/,
+      },
+    ] as const
+    for (const c of cases) {
+      const lines = bookedLines(choice, reserved, c.at, 540)
+      expect(lines[0]).toMatch(c.lead)
+      expect(lines[0]).not.toMatch(/^Booked/)
+      expect(wantFacts(choice, reserved, c.at)).toMatchObject({
+        status: 'booked',
+        orderStatus: 'reserved',
+        acceptance: c.acceptance,
+      })
+    }
+    expect(bookedLines(choice, reserved, acceptBy + 1n, 540)).toContain(
+      `The seller had until ${momentWords(acceptBy, 540)} to accept on the lock and didn't, so the reserve goes back to your business.`,
+    )
+    // Once the acceptance is on the lock the deadline no longer matters.
+    expect(bookedLines(choice, accepted, acceptBy + 1n)[0]).toMatch(/^Booked with/)
+    expect(wantFacts(choice, accepted, acceptBy + 1n)).toMatchObject({ acceptance: 'accepted' })
+  })
+
   it('links a receipt that carries the subject, the funding transaction and no mandate', () => {
-    const receipt = wantFacts(choice, accepted).receipt as string
+    const receipt = wantFacts(choice, accepted, NOW).receipt as string
     const read = decodeReceiptToken(receipt.slice(receipt.indexOf('#receipt=') + 9))
     expect(read.ok).toBe(true)
     if (!read.ok) return
@@ -289,7 +332,7 @@ describe('what a want says when nothing was sent', () => {
     expect(text).toMatch(/can't look past a change only a new mandate makes/)
     expect(text).toMatch(/Nothing was booked and nothing was asked/)
     expect(
-      wantFacts({ kind: 'needs_approval', best, lift, passedOver: [best] }, null),
+      wantFacts({ kind: 'needs_approval', best, lift, passedOver: [best] }, null, NOW),
     ).toMatchObject({
       status: 'needs_approval',
       best: {

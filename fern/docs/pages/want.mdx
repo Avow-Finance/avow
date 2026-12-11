@@ -71,7 +71,7 @@ An agent that already has a business but lacks authority for the best fit gets t
 npx avow-sandbox want --what "H100 hour" --quantity 192 --by 2026-12-11T17:00:00+09:00 --max-total 400
 ```
 
-It prints each step of the order and then the report. For a fit it bargains for, it prints the seller's ask and its opening first, says when it has funded the agreed terms, and reports the moves before the reserve. It exits with 1 when nothing was reserved, which includes a needs approval answer and a bargain that ended with no agreement.
+It prints each step of the order and then the report. For a fit it bargains for, it prints the seller's ask and its opening first, says when it has funded the agreed terms, and prints the report with the same opening lines as a fixed-price booking's and the moves after them. It exits with 1 when nothing was reserved, which includes a needs approval answer and a bargain that ended with no agreement.
 
 ## From code
 
@@ -119,13 +119,13 @@ Then it gives each move, read from the thread's signed moves.
 
 > Tinderbrook Compute (test business) asked \$422.40, over your \$400 budget. Your agent offered \$337.92. Its agent came down to \$384. Agreed at \$384, within your \$400 budget.
 
-The report follows, as below, and says the price is the one both agents agreed. The MCP tool waits up to 45 seconds. A bargain still running then answers with where the thread stands and its order id, and `negotiate` with that order carries it on, funding agreed terms under the mandate and waiting for the seller to accept on the lock. It makes no move of the agent's own.
+Once the agreed terms are funded, the report opens with the same lines as a fixed-price booking's, as below, from where it stands, the receipt and the link to stop new commitments to the mandate's limits. The moves come after them and say the price is the one both agents agreed. They're for the person alone, and the receipt carries the agreed subject with no thread, no price and no terms' salt. The MCP tool waits up to 45 seconds. A bargain still running then answers with where the thread stands and its order id, and `negotiate` with that order carries it on, funding agreed terms under the mandate and waiting for the seller to accept on the lock. It makes no move of the agent's own.
 
 ## What it reports
 
 The report opens once the reserve has landed on the lock, with the three things a person acts on, from 0.16.3.
 
-1. One line with what was reserved, with whom and where the seller stands. Until the seller's acceptance is on the lock it reads "\$192 reserved with Tinderbrook Compute (test business), awaiting supplier acceptance." It says "Booked with Tinderbrook Compute (test business). \$192 reserved." only once the acceptance is there. A seller that isn't one of Avow's test businesses is named as a sandbox business no check has verified.
+1. One line with what was reserved, with whom and where the seller stands. Until the seller's acceptance is on the lock it reads "\$192 reserved with Tinderbrook Compute (test business), awaiting supplier acceptance." It says "Booked with Tinderbrook Compute (test business). \$192 reserved." only once the acceptance is there. Once the deadline to accept passes with none on the lock, it says the seller didn't accept in time and the reserve goes back to the business. A seller that isn't one of Avow's test businesses is named as a sandbox business no check has verified.
 2. The receipt, a `#receipt=` link that [Verify a commitment](/docs/verify-a-commitment#share-a-receipt) describes. Nothing restricts who opens it, so the line says what it shows anyone the person sends it to.
 3. Stop new commitments, a link to the agent's page in the console. The person signs in with the business's passkey and revokes the agent there. The agent only offers the link, since no tool an agent can reach revokes anything, and what it already committed stays in force.
 
@@ -136,7 +136,7 @@ Then the rest, in this order.
 6. The link anyone can check the commitment at, against the chain.
 7. How to cancel or dispute. Before free cancellation ends, the person cancels from the business and the whole reserve comes back, since the agent's key can't cancel on the lock. `cancelSandboxCommitment` in the SDK does it with the business's root key. After that the terms say what a late cancellation and a no-show can be charged. If the seller reports a charge the business disputes, the business contests it on its own lock, as [Contesting a charge](/docs/charges-and-disputes/contesting) describes, which pauses the charge for a ruling.
 
-The MCP server's `book` and `confirm_booking` open a GPU booking's report with the same three lines, and `negotiate` adds the receipt once the seller accepts on the lock. `negotiate` also tells the agent every offer and counter-offer that reached the terms, for its person alone, since the receipt doesn't state the price, though its charge limits can reveal it, and shows none of the bargaining. The structured answer carries them as `reserved`, `seller`, `acceptance`, `receipt`, `stop` and `authorized`, and `receiptUrl` and `stopLink` in `@avow-finance/sdk` build the two links from code.
+A booking `want` bargains for opens with the same lines, then the moves. The MCP server's `book` and `confirm_booking` open a GPU booking's report with the same three lines, and `negotiate` adds the receipt once the seller accepts on the lock. `negotiate` also tells the agent every offer and counter-offer that reached the terms, for its person alone, since the receipt doesn't state the price, though its charge limits can reveal it, and shows none of the bargaining. The structured answer carries them as `reserved`, `seller`, `acceptance`, `receipt`, `stop` and `authorized`. Its `status` reads `booked` from the moment the reserve lands, so read `acceptance` before saying booked. It's `awaited` until the seller accepts, `accepted` once the acceptance is on the lock and `missed` once the deadline passes without one, exactly as the first line says it. `receiptUrl` and `stopLink` in `@avow-finance/sdk` build the two links from code.
 
 When better fits were refused first, the report says so.
 
