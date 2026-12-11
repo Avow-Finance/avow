@@ -57,6 +57,7 @@ import {
   sandboxAgent,
 } from '../sandbox/agent.js'
 import { sandboxAuctions } from '../sandbox/auctions.js'
+import { beforeCancelWords, type CancellationStanding } from '../sandbox/cancellation.js'
 import { sandboxCommitmentEvents } from '../sandbox/commitment-events.js'
 import {
   type AskedChange,
@@ -99,6 +100,7 @@ import {
 } from './carry-on.js'
 import { CHANGE_INPUT_PROPERTIES, readChangeInput } from './change-input.js'
 import { workerFolders } from './delegation.js'
+import { eventSentence } from './event-words.js'
 import { bargainAsk, bargainWayOut, ignoredWords, openedByAll } from './guided-bargain.js'
 import {
   askLines,
@@ -640,7 +642,7 @@ export const MCP_TOOLS = [
       openWorldHint: true,
     },
     description:
-      'Lists every commitment your agent made, with its state on the lock, whether the current authority made it, and a link anyone can open to check it.',
+      "Lists every commitment your agent made, with its state on the lock, whether the current authority made it, a link anyone can open to check it, and what cancelling it costs now: free until when, or the most a late cancellation can cost and why. Tell your person that before anyone cancels. Before free cancellation ends your business cancels on its own lock with its root key, since your agent's key can't.",
     inputSchema: noInput,
   },
   {
@@ -1816,7 +1818,7 @@ export function mcpAgent(
     })
     const lines = read.events.map(
       (e) =>
-        `${e.code} at ${new Date(Number(e.at) * 1000).toISOString()}, block ${e.blockNumber}, transaction ${e.transactionHash}.`,
+        `${e.code} at ${new Date(Number(e.at) * 1000).toISOString()}, block ${e.blockNumber}, transaction ${e.transactionHash}. ${eventSentence(e)}`,
     )
     const more =
       read.next === null
@@ -2210,6 +2212,25 @@ export function mcpAgent(
     return { text: requestSentence(asked), structured: requestFacts(asked), isError: false }
   }
 
+  // What cancelling one commitment costs now, said before anyone cancels it.
+  const cancelSaid = (s: CancellationStanding | null) => {
+    const words = s && beforeCancelWords(s, (unix) => new Date(Number(unix) * 1000).toISOString())
+    return words ? ` ${words}` : ''
+  }
+  const cancelFacts = (s: CancellationStanding | null) => {
+    if (!s) return null
+    switch (s.kind) {
+      case 'free':
+        return { standing: s.kind, until: Number(s.until) }
+      case 'late':
+        return { standing: s.kind, until: Number(s.until), mostCharge: Number(s.most) / 1_000_000 }
+      case 'too_late':
+        return { standing: s.kind, noShow: Number(s.noShow) / 1_000_000 }
+      case 'closed':
+        return { standing: s.kind }
+    }
+  }
+
   async function commitments(): Promise<ToolAnswer> {
     const agent = await open('commitments')
     const list = await agent.commitments()
@@ -2220,7 +2241,7 @@ export function mcpAgent(
           : list
               .map(
                 (c) =>
-                  `${usd(c.amount)} with ${c.supplier}, ${c.state}${c.current ? '' : ', made under an earlier authority'}, at ${new Date(Number(c.madeAt) * 1000).toISOString()}. Check it at ${c.link}`,
+                  `${usd(c.amount)} with ${c.supplier}, ${c.state}${c.current ? '' : ', made under an earlier authority'}, at ${new Date(Number(c.madeAt) * 1000).toISOString()}. Check it at ${c.link}${cancelSaid(c.cancellation)}`,
               )
               .join('\n'),
       structured: {
@@ -2231,6 +2252,7 @@ export function mcpAgent(
           current: c.current,
           madeAt: Number(c.madeAt),
           releaseDate: c.releaseDate === null ? null : Number(c.releaseDate),
+          cancellation: cancelFacts(c.cancellation),
           reference: toWire(c.reference),
           link: c.link,
         })),

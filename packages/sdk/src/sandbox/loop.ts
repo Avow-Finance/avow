@@ -23,6 +23,7 @@ import {
   sandboxAgent,
   UnsettledCommitment,
 } from './agent.js'
+import { type CancellationTerms, cancellationTermsOf, lateWindowOf } from './cancellation.js'
 import { askForLateCharge, type LateChargeOutcome, type LateChargeReport } from './late-charge.js'
 import { fromDollars, micros, sandboxTerms } from './terms.js'
 
@@ -84,7 +85,13 @@ export type LoopStep =
        */
       for: 'free_cancellation' | 'confirmation' | 'confirmation_and_release' | 'payment'
     }
-  | { type: 'cancelled'; cancelledAt: bigint }
+  /**
+   * The run is about to cancel late. `terms` are the booking's enforceable fields and `now` is
+   * this machine's time, so a report can say what cancelling costs before it's sent.
+   */
+  | { type: 'cancelling'; terms: CancellationTerms; now: bigint }
+  /** Avow recorded the cancellation at `cancelledAt`, after free cancellation ended. */
+  | { type: 'cancelled'; cancelledAt: bigint; terms: CancellationTerms }
   | { type: 'reported'; amount: bigint; transaction: Hex }
 
 /** How the cancelled booking's charge stands when the run stops following it. */
@@ -197,17 +204,8 @@ export interface LoopDeps {
   onStep(step: LoopStep): void
 }
 
-/**
- * When the late window opens and closes for terms: free cancellation ends, and a no-show can be
- * reported, or the charge deadline passes when the terms set no no-show charge.
- */
-function lateWindowOf(terms: Pick<Terms, 'remedies'>): { opens: bigint; closes: bigint } {
-  const noShow = terms.remedies.charges.find((c) => c.kind === 'noShow')
-  return {
-    opens: terms.remedies.freeCancelBy,
-    closes: noShow ? noShow.earliest : terms.remedies.chargeDeadline,
-  }
-}
+/** When the late window opens and closes for terms, as `lateWindowOf` reads it. */
+const lateWindowOfTerms = (terms: Pick<Terms, 'remedies'>) => lateWindowOf(terms.remedies)
 
 /** Resolution fields the late window doesn't depend on, for reading a booking's window ahead. */
 const NO_RESOLUTION = { arbiter: zeroAddress, day90SupplierShareBps: 0 }
@@ -240,7 +238,7 @@ export async function runLoop(d: LoopDeps): Promise<LoopOutcome> {
 
   // Everything that would stop the run part way is read first, so nothing is booked for a run
   // that can't finish.
-  const window = lateWindowOf(
+  const window = lateWindowOfTerms(
     sandboxTerms({ deployment: NO_RESOLUTION, resource: LOOP_RESOURCE, reserve, now: 0n }),
   )
   if (window.closes - window.opens < 2n * (d.clockMargin + SLACK) + CANCEL_ROOM) {
@@ -344,8 +342,10 @@ async function bookAndFollow(
     )
   }
   const id = late.commitment.reference.commitmentId
+  const lateTerms = cancellationTermsOf(late.commitment.commitment.terms)
+  d.onStep({ type: 'cancelling', terms: lateTerms, now: d.now() })
   const { cancelledAt } = await cancelOnce(d, id)
-  d.onStep({ type: 'cancelled', cancelledAt })
+  d.onStep({ type: 'cancelled', cancelledAt, terms: lateTerms })
   // The time that counts is the one Avow recorded, which can sit apart from this machine's clock.
   if (cancelledAt < opens || cancelledAt > closes) {
     throw new LoopStopped(
@@ -440,7 +440,7 @@ async function book(d: LoopDeps, role: LoopRole, booking: SandboxBooking, held: 
   })
   const { terms, agreement } = commitment.commitment
   const mandate = d.agent.mandate
-  const { opens: freeCancelBy, closes: noShowFrom } = lateWindowOf(terms)
+  const { opens: freeCancelBy, closes: noShowFrom } = lateWindowOfTerms(terms)
   const releaseDate = terms.backing.releaseDate
   d.onStep({
     type: 'booked',

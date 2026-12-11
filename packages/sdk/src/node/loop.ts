@@ -1,6 +1,11 @@
 import { formatUsd, DEMO_SUPPLIER_NAME as SUPPLIER } from '@avow-finance/spec'
 import { moderatoTransactionUrl } from '../moderato.js'
 import {
+  afterLateCancelWords,
+  beforeCancelWords,
+  cancellationStanding,
+} from '../sandbox/cancellation.js'
+import {
   LOOP_RESERVE,
   type LoopHeld,
   type LoopOutcome,
@@ -69,8 +74,15 @@ export function stepLine(step: LoopStep): string {
       return `${SUPPLIER} accepted ${which(step.role)} on the lock.`
     case 'waiting':
       return waitingLine(step)
+    case 'cancelling':
+      return (
+        beforeCancelWords(
+          cancellationStanding({ ...step.terms, state: 'accepted', hasReport: false }, step.now),
+          at,
+        ) ?? 'Cancelling the booking it cancels.'
+      )
     case 'cancelled':
-      return `Avow recorded the cancellation at ${at(step.cancelledAt)}, after free cancellation ended.`
+      return afterLateCancelWords(step.terms, step.cancelledAt, at).join(' ')
     case 'reported':
       return `${SUPPLIER} reported a late-cancellation charge of ${formatUsd(step.amount)}, the most its terms allow, in ${moderatoTransactionUrl(step.transaction)}`
   }

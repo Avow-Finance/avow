@@ -80,6 +80,7 @@ import { moderatoClient, moderatoUsdToken } from '../moderato.js'
 import { landedReverted, sendErrorIn, sendSponsored } from '../send.js'
 import { SupplierDeclined } from '../supplier.js'
 import { findGpuQuotes, type GpuQuote, type GpuQuotes } from './booking-quotes.js'
+import { type CancellationStanding, cancellationStanding } from './cancellation.js'
 import { stopLink } from './connect.js'
 import { loadSandboxDeployment, madeOn, trustedFactory } from './deployment.js'
 import type { SandboxClient } from './fees.js'
@@ -389,6 +390,12 @@ export interface SandboxCommitmentRecord {
   current: boolean
   /** When the lock gives back what it still holds, in unix seconds, once it's read. */
   releaseDate: bigint | null
+  /**
+   * Where cancelling it stands by this machine's clock, read from the lock: free, late with the
+   * most it can cost, too late to change what can be charged, or closed. Null when the lock wasn't
+   * read or holds nothing for it.
+   */
+  cancellation: CancellationStanding | null
 }
 
 /**
@@ -1126,6 +1133,7 @@ function booker(m: {
             state: backing === undefined ? 'unread' : (backing?.state ?? 'none'),
             current: c.mandateHash.toLowerCase() === hash.toLowerCase(),
             releaseDate: backing ? backing.releaseDate : null,
+            cancellation: backing ? cancellationStanding(backing, systemClock()) : null,
           }
         }),
       )
