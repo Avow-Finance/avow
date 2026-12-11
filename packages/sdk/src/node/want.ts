@@ -24,6 +24,7 @@ import {
   type WantRefusal,
   wantReceipt,
 } from '../sandbox/want.js'
+import { plannedQuote } from '../sandbox/want-setup.js'
 import {
   type Acceptance,
   acceptanceAt,
@@ -218,11 +219,16 @@ export function acceptanceSentence(acceptance: Acceptance, acceptBy: string): st
 
 /**
  * One fitting offer as two sentences: its price and reserve, then how long after booking it
- * delivers beside when the person needs it, so the two times can't read as disagreeing.
+ * delivers beside when the person needs it, so the two times can't read as disagreeing. A fit the
+ * agent bargains for can't book at its listed price, so its words give the seller's ask and the
+ * most the agent would reserve within the budget, the `plannedQuote` figure a setup relays.
  */
 export function candidateWords(c: WantCandidate, want: Want): string {
   const after = lengthOf(offerDeliveryAfter(c.version))
-  return `${units(want.quantity)} of ${quotedText(c.version.item.name)} from ${sellerWords(c)} costs ${formatUsd(c.quote.total)} and reserves ${formatUsd(c.quote.reserve)}. It delivers ${after ? `${after} after it's booked` : "as soon as it's booked"}, and your person needs it by ${momentWords(want.deliverBy, want.offsetMinutes)}.`
+  const priced = c.bargain
+    ? `${sellerWords(c)} asks ${formatUsd(c.quote.total)} for ${units(want.quantity)} of ${quotedText(c.version.item.name)}, over your person's ${formatUsd(want.maxTotal)} budget, and the most this agent would reserve for it within that budget is ${formatUsd(plannedQuote(want, c).reserve)}.`
+    : `${units(want.quantity)} of ${quotedText(c.version.item.name)} from ${sellerWords(c)} costs ${formatUsd(c.quote.total)} and reserves ${formatUsd(c.quote.reserve)}.`
+  return `${priced} It delivers ${after ? `${after} after it's booked` : "as soon as it's booked"}, and your person needs it by ${momentWords(want.deliverBy, want.offsetMinutes)}.`
 }
 
 /** A refusal in plain words, with its amounts when the check had them. */

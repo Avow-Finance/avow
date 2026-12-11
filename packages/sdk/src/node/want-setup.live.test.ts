@@ -3,7 +3,6 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { dollars } from '@avow-finance/spec'
 import { describe, expect, it } from 'vitest'
-import { roundedUpLimit } from '../sandbox/rounded-limit.js'
 import { toDollars } from '../sandbox/terms.js'
 import { loadPendingWant } from '../sandbox/want-setup.js'
 import { cheapestOf, TINDERBROOK, testFitsFor } from '../test/want-live.js'
@@ -61,7 +60,8 @@ describe.skipIf(!live)('a want with no business on testnet', () => {
       const fit = cheapest.find((f) => f.version.item.name === chosenItem)
       if (!fit) throw new Error(`The want chose ${chosenItem}, which isn't the cheapest test fit`)
       expect(fit.seller.startsWith(TINDERBROOK)).toBe(true)
-      const limit = toDollars(roundedUpLimit(fit.reserve))
+      // A fit booked at its listing sets up for that one booking, so both caps are its reserve exactly.
+      const limit = toDollars(fit.reserve)
       expect(asked.structured).toMatchObject({
         status: 'waiting_for_approval',
         chosen: {
@@ -82,8 +82,10 @@ describe.skipIf(!live)('a want with no business on testnet', () => {
 
       const cancelled = await agent.call('cancel_setup', {})
       expect(cancelled.structured).toMatchObject({ at: 'ended' })
+      // A setup cancelled is where the want stands, so it's no error.
       const ended = await agent.call('want', {})
-      expect(ended.isError).toBe(true)
+      expect(ended.isError, ended.text).toBe(false)
+      expect(ended.structured).toMatchObject({ status: 'setup_ended', setup: { at: 'ended' } })
       expect(ended.text).toMatch(/Nothing was booked/)
       expect(await loadPendingWant(fileStore(join(dir, SANDBOX_DIR)))).toBeNull()
     },
