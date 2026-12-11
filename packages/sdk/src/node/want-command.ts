@@ -1,24 +1,44 @@
 import { type ServiceBuyStep, sandboxServices } from '../sandbox/services.js'
 import { setUpAvow, setupLinkWaitsSentence } from '../sandbox/setup-request.js'
-import { loadAgentItem } from '../sandbox/store.js'
+import { loadAgentItem, type SandboxStore } from '../sandbox/store.js'
 import { type Want, wantReceipt } from '../sandbox/want.js'
-import { proposeForWant } from '../sandbox/want-setup.js'
+import {
+  bookSetupBooking,
+  loadPendingWant,
+  proposeForWant,
+  sameWant,
+  savePendingWant,
+} from '../sandbox/want-setup.js'
 import { fileStore } from './platform.js'
 import { orderSentence } from './services.js'
 import { candidateWords, readWantArgs, wantOutcomeLines } from './want.js'
 import { bargainedLines, bargainReceipt, bargainStartWords } from './want-bargain.js'
-import { readWantDraft, relayLines, unproposedLines } from './want-setup.js'
+import {
+  approvedBookingAnswer,
+  pageWords,
+  readWantDraft,
+  relayLines,
+  unproposedLines,
+} from './want-setup.js'
 
 /**
  * `avow-sandbox want` from a terminal. It reads the want from flags, sets a business up first from
  * a folder with no agent, waiting in the foreground for the person's passkey, and then books
- * through the SDK's `want` and prints what came of it. The words it prints come from `want.ts` and
- * `want-setup.ts`, and this file only wires them to the terminal.
+ * through the SDK's `want` and prints what came of it. A setup that approved one booking funds
+ * exactly that booking through the path the MCP server's `want` takes, and sends no order of its
+ * own. The words it prints come from `want.ts` and `want-setup.ts`, and this file only wires them
+ * to the terminal.
  */
 
-const fail = (message: string): never => {
-  console.error(message)
-  process.exit(1)
+/** Where `avow-sandbox want` keeps its folder, reaches Avow and prints, which a test replaces. */
+export interface WantCommandIo {
+  store: SandboxStore
+  fetch?: typeof fetch
+  /** Milliseconds between reads while the setup and the order wait. */
+  pollEvery?: number
+  signal: AbortSignal
+  out: (text: string) => void
+  err: (text: string) => void
 }
 
 /** What `avow-sandbox want` prints at each step of its order. */
@@ -64,11 +84,12 @@ function splitSetupFlags(
  * lines to print when nothing was proposed.
  */
 async function setUpForWant(
-  store: ReturnType<typeof fileStore>,
+  io: WantCommandIo,
   want: Want,
   args: Record<string, string>,
-  signal: AbortSignal,
 ): Promise<true | string[]> {
+  const { store, signal } = io
+  const reach = io.fetch ? { fetch: io.fetch } : {}
   if (args.business_name === undefined || args.country === undefined) {
     return [
       'This folder has no agent, so want sets a business up first. Give --business <legal name> and --country <two letters>, and --name for this agent if you like.',
@@ -77,37 +98,60 @@ async function setUpForWant(
   const draft = readWantDraft(args)
   if ('ask' in draft) return [draft.ask]
   if ('error' in draft) return [draft.error]
-  const choice = await proposeForWant(want, draft)
+  const choice = await proposeForWant(want, draft, reach)
   if (choice.kind !== 'propose') return unproposedLines(choice, want)
-  console.log(`The best fit is this. ${candidateWords(choice.candidate, want)}`)
-  await setUpAvow({
-    store,
-    proposal: choice.proposal,
-    forWant: true,
-    signal,
-    onEvent: (event) => {
-      if (event.type === 'asked') {
-        console.log(
-          [
-            '',
-            `  Pairing code  ${event.pairingCode}`,
-            '',
-            "Send your person this, and wait while they approve. The approval moves no money by itself, and they can change any limit on the page first, which also sets how much this agent's key can move in a day.",
-            '',
-            ...relayLines(choice, want, event).map((line) => `  ${line}`),
-            '',
-            `${setupLinkWaitsSentence(event.earlierLink, event.expiresAt, want.offsetMinutes)} Once it's approved, this books the want with the mandate check run again first.`,
-          ].join('\n'),
-        )
-      } else if (event.type === 'executing') {
-        console.log(
-          "Approved. Avow is carrying the setup out, and the agent holds nothing until it's done.",
-        )
-      } else if (event.type === 'active') {
-        console.log(`Set up ${event.businessId}. Picking up the agent's authority.`)
-      }
-    },
+  io.out(`The best fit is this. ${candidateWords(choice.candidate, want)}`)
+  // Kept before the setup is sent, as the MCP server keeps it, so the booking a setup approves is
+  // funded exactly once it's active, by this run or by the next want for the same thing.
+  await savePendingWant(store, {
+    want,
+    offer: choice.candidate.id,
+    supplier: choice.candidate.version.supplier,
+    item: choice.candidate.version.item.name,
+    ...(choice.booked ? { booked: choice.booked } : {}),
   })
+  let asked = false
+  try {
+    await setUpAvow({
+      store,
+      proposal: choice.proposal,
+      forWant: true,
+      signal,
+      ...reach,
+      ...(io.pollEvery ? { pollEvery: io.pollEvery } : {}),
+      onEvent: (event) => {
+        if (event.type === 'asked') {
+          asked = true
+          io.out(
+            [
+              '',
+              `  Pairing code  ${event.pairingCode}`,
+              '',
+              `Send your person the next ${choice.booked ? 'six' : 'five'} sentences as they are, and wait while they approve.`,
+              '',
+              ...relayLines(choice, want, event).map((line) => `  ${line}`),
+              '',
+              `${pageWords(choice.booked !== null)} ${setupLinkWaitsSentence(event.earlierLink, event.expiresAt, want.offsetMinutes)} ${
+                choice.booked
+                  ? "Once it's approved, this funds that one booking and no other, with the mandate check run again first."
+                  : "Once it's approved, this books the want with the mandate check run again first."
+              }`,
+            ].join('\n'),
+          )
+        } else if (event.type === 'executing') {
+          io.out(
+            "Approved. Avow is carrying the setup out, and the agent holds nothing until it's done.",
+          )
+        } else if (event.type === 'active') {
+          io.out(`Set up ${event.businessId}. Picking up the agent's authority.`)
+        }
+      },
+    })
+  } catch (error) {
+    // Nothing was asked, so there's no setup for the kept want to wait on.
+    if (!asked) await savePendingWant(store, null)
+    throw error
+  }
   return true
 }
 
@@ -116,49 +160,90 @@ async function setUpForWant(
  * standing offers that fit, checks them against the agent's mandate and books the best that
  * passes, or says what needs approval. It approves nothing and asks for nothing. From a folder with
  * no agent it takes `--business`, `--country` and `--name`, proposes a setup built from the best
- * test seller's fit, waits for the person's passkey to approve it, and then books the same way.
+ * test seller's fit, waits for the person's passkey to approve it, and then funds the one booking
+ * the setup approved, or bargains for a fit whose setup approved none.
  */
 export async function wantCommand(args: readonly string[]): Promise<void> {
+  const stop = new AbortController()
+  process.once('SIGINT', () => stop.abort(new Error('Stopped waiting')))
+  const ok = await runWant(args, {
+    store: fileStore(),
+    signal: stop.signal,
+    out: (text) => console.log(text),
+    err: (text) => console.error(text),
+  })
+  if (!ok) process.exit(1)
+}
+
+/** `avow-sandbox want` against the folder and printer given, true once it booked. */
+export async function runWant(args: readonly string[], io: WantCommandIo): Promise<boolean> {
+  const fail = (message: string) => {
+    io.err(message)
+    return false
+  }
   const split = splitSetupFlags(args)
   if ('error' in split) return fail(split.error)
   const want = readWantArgs(split.rest, BigInt(Math.floor(Date.now() / 1000)))
   if ('error' in want) return fail(want.error)
-  const stop = new AbortController()
-  process.once('SIGINT', () => stop.abort(new Error('Stopped waiting')))
-  const store = fileStore()
-  // A folder with no agent sets a business up for the want first, then books it the same way.
+  const { store, signal } = io
+  const reach = io.fetch ? { fetch: io.fetch } : {}
+  // A folder with no agent sets a business up for the want first, then books it.
   if (!(await loadAgentItem(store))) {
-    const ready = await setUpForWant(store, want, split.draft, stop.signal)
+    const ready = await setUpForWant(io, want, split.draft)
     if (ready !== true) return fail(ready.join('\n'))
   }
-  const services = await sandboxServices({ store })
+  const services = await sandboxServices({ store, ...reach })
+  // The want a setup was started for is forgotten before it books, so it books once. A setup that
+  // approved one booking funds exactly that booking, and a different want books on its own.
+  const kept = await loadPendingWant(store)
+  if (kept) await savePendingWant(store, null)
+  if (kept?.booked && sameWant(kept.want, want)) {
+    io.out('Booking the one booking your person approved, with the mandate check run again first.')
+    const ended = await bookSetupBooking(services, kept.booked, {
+      store,
+      ...reach,
+      signal,
+      ...(io.pollEvery ? { pollEvery: io.pollEvery } : {}),
+      onStep: (step) => io.out(stepLine(step)),
+    })
+    const told = approvedBookingAnswer(
+      kept.booked,
+      ended,
+      BigInt(Math.floor(Date.now() / 1000)),
+      want.offsetMinutes,
+    )
+    if (told.isError) return fail(told.text)
+    io.out(told.text)
+    return true
+  }
   const outcome = await services.want(want, {
-    signal: stop.signal,
+    signal,
+    ...(io.pollEvery ? { pollEvery: io.pollEvery } : {}),
     onChoice: (choice) =>
-      console.log(
+      io.out(
         choice.kind === 'bargain'
           ? `Bargaining. ${bargainStartWords(choice, want)}`
           : `Booking. ${candidateWords(choice.candidate, want)}`,
       ),
     onThreadStep: (step) => {
       if (step.step === 'reserved')
-        console.log('Funded the agreed terms. Waiting for the seller to accept.')
+        io.out('Funded the agreed terms. Waiting for the seller to accept.')
     },
-    onStep: (step) => console.log(stepLine(step)),
+    onStep: (step) => io.out(stepLine(step)),
   })
   const now = BigInt(Math.floor(Date.now() / 1000))
   if (outcome.kind === 'bargained') {
     const said = bargainedLines(outcome.choice, outcome.outcome, want, now).join('\n')
     if (bargainReceipt(outcome.outcome.order, now)) {
-      console.log(said)
-      return
+      io.out(said)
+      return true
     }
     return fail(said)
   }
   const lines = wantOutcomeLines(outcome, want, now)
   if (outcome.kind === 'booked' && wantReceipt(outcome.outcome.order)) {
-    console.log(lines.join('\n'))
-    return
+    io.out(lines.join('\n'))
+    return true
   }
-  fail(lines.join('\n'))
+  return fail(lines.join('\n'))
 }

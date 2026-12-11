@@ -1,21 +1,13 @@
 import { mkdtempSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import {
-  dollars,
-  parseOfferSearch,
-  SANDBOX_PATHS,
-  SERVICE_CATEGORY,
-  type ServiceOfferVersion,
-  toWire,
-  verifyApiRequest,
-} from '@avow-finance/spec'
+import { SERVICE_CATEGORY } from '@avow-finance/spec'
 import { describe, expect, it, vi } from 'vitest'
 import { loadAgentItem } from '../sandbox/store.js'
 import { loadPendingWant } from '../sandbox/want-setup.js'
-import { folderWithAgent, json, wire } from '../test/agent-folder.js'
-import { searchAnswer } from '../test/offer-search.js'
+import { folderWithAgent } from '../test/agent-folder.js'
 import { deployment, LOCK } from '../test/sandbox-business.js'
+import { avow, BUYER, h100, TINDERBROOK } from '../test/want-setup-avow.js'
 import { approvalOpener } from './open-approval.js'
 import { fileStore, SANDBOX_DIR } from './platform.js'
 import { readSharedOffer } from './services.js'
@@ -35,167 +27,6 @@ vi.mock('../moderato.js', async (original) => ({
 }))
 
 const { mcpAgent } = await import('./mcp.js')
-
-const TINDERBROOK = `sandbox-${'7a'.repeat(20)}`
-const BUYER = 'sandbox-zushi'
-
-/** Tinderbrook's test H100 hour, $2 a unit with half the price charged for a no-show. */
-const h100: ServiceOfferVersion = {
-  supplier: TINDERBROOK,
-  item: {
-    name: 'Test H100 hour',
-    summary:
-      'A test hour of H100 time from a test business. Nothing is delivered and nothing is billed.',
-  },
-  currency: 'USD',
-  unitPrice: dollars(2),
-  rules: {
-    evidence: 'None. This is a test item and nothing is delivered.',
-    leadTime: 3600n,
-    maxPerBooking: 200,
-    dailyCapacity: 3,
-    freeCancelWindow: 900n,
-    lateCancellationBps: 2_000,
-    noShowBps: 5_000,
-    payment: { route: 'invoice', dueAfterDelivery: 604_800n },
-  },
-}
-
-const CEILINGS = {
-  capPerCommitment: '3000000000',
-  capOpenReserves: '10000000000',
-  lifetime: '7776000',
-  dailyLimit: '5000000000',
-  maxOrderValue: '3000000000',
-  maxOutstanding: '10000000000',
-  sellerLifetime: '7776000',
-}
-
-/**
- * Avow's testnet as far as a want with no business needs it: the test sellers, the setup ceilings,
- * one setup request and, once the agent holds authority, the directory and the order path.
- */
-function avow() {
-  const asks: Record<string, unknown>[] = []
-  const orders: Record<string, unknown>[] = []
-  const searches: unknown[] = []
-  let request: Record<string, unknown> | null = null
-  let mandate = `0x${'00'.repeat(32)}`
-  let booking: unknown = null
-  const account = '0x00000000000000000000000000000000000000c3'
-  const now = () => Math.floor(Date.now() / 1000)
-  const fetch = (async (input: string | URL | Request, init?: RequestInit) => {
-    const path = new URL(String(input)).pathname
-    if (path === '/config.json') {
-      return json({
-        ...wire(deployment),
-        testSellers: [
-          {
-            businessId: TINDERBROOK,
-            name: 'Tinderbrook Compute (test business)',
-            offers: [toWire(h100)],
-          },
-        ],
-      })
-    }
-    if (path === SANDBOX_PATHS.setupCeilings) return json(CEILINGS)
-    const body = init?.body ? JSON.parse(new TextDecoder().decode(init.body as Uint8Array)) : {}
-    if (path === SANDBOX_PATHS.setupRequests) {
-      asks.push(body)
-      request ??= {
-        id: 'ab'.repeat(16),
-        kind: 'setup',
-        businessId: null,
-        agentKey: signer(path, init),
-        terms: body.terms,
-        reason: 'new_business',
-        basis: { mandate: null },
-        requestedAt: String(now()),
-        expiresAt: String(now() + 1800),
-        status: { state: 'waiting' },
-      }
-      return json(request)
-    }
-    if (request && path === SANDBOX_PATHS.setupRequest(request.id as string)) return json(request)
-    if (request && path === SANDBOX_PATHS.setupBooking(request.id as string)) {
-      return json({ booking })
-    }
-    if (path === SANDBOX_PATHS.offerSearch) {
-      searches.push(body)
-      const search = parseOfferSearch(body)
-      if (!search.ok) throw new Error('the search parses')
-      return json(searchAnswer(search.value, mandate as `0x${string}`, []))
-    }
-    if (path === SANDBOX_PATHS.supplier(TINDERBROOK)) {
-      return json({ businessId: TINDERBROOK, account, payee: account, signingKey: account })
-    }
-    if (path === SANDBOX_PATHS.serviceOrders) {
-      // Sending the same order again, as a retry does, is still one order.
-      if (!orders.some((o) => o.orderId === body.orderId)) orders.push(body)
-      return json({
-        ...body,
-        buyer: {
-          businessId: BUYER,
-          account: LOCK,
-          lock: LOCK,
-          chainId: deployment.chainId,
-          mandateHash: mandate,
-        },
-        requestedAt: String(now()),
-        status: 'expired',
-        quote: null,
-      })
-    }
-    const order = orders[0]
-    if (order && path === SANDBOX_PATHS.serviceOrder(String(order.orderId))) {
-      return json({
-        ...order,
-        buyer: {
-          businessId: BUYER,
-          account: LOCK,
-          lock: LOCK,
-          chainId: deployment.chainId,
-          mandateHash: mandate,
-        },
-        requestedAt: String(now()),
-        status: 'expired',
-        quote: null,
-      })
-    }
-    return json({ error: { reason: 'request.invalid', message: 'No such route' } }, 404)
-  }) as typeof globalThis.fetch
-  return {
-    fetch,
-    asks,
-    orders,
-    searches,
-    /** Ends the setup the background wait follows, so it stops polling. */
-    end: () => {
-      if (request) request = { ...request, status: { state: 'expired', at: String(now()) } }
-    },
-    useMandate: (hash: string) => {
-      mandate = hash
-    },
-    /** The approval Avow serves for the setup's booking once the page signed it. */
-    useBooking: (signed: unknown) => {
-      booking = signed
-    },
-  }
-}
-
-/** The key that signed a request to Avow. */
-function signer(path: string, init?: RequestInit): string {
-  const checked = verifyApiRequest({
-    audience: deployment.apiUrl,
-    chainId: deployment.chainId,
-    method: 'POST',
-    path,
-    body: init?.body as Uint8Array,
-    authorization: new Headers(init?.headers).get('authorization'),
-  })
-  if (!checked.ok) throw new Error(`the request is signed: ${checked.reason}`)
-  return checked.value.credentials.signer.toLowerCase()
-}
 
 /** Two days from now, as a person in Japan writes the time, with its offset. */
 const by = () =>

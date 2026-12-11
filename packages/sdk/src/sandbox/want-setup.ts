@@ -25,10 +25,18 @@ import {
   termsHash,
 } from '@avow-finance/spec'
 import { type Address, type Hex, toHex } from 'viem'
+import { sandboxAgent } from './agent.js'
 import { loadSandboxDeployment } from './deployment.js'
+import type { MandateLimits } from './mandate-limits.js'
 import { roundedUpLimit, roundedUpWithin } from './rounded-limit.js'
+import type { SandboxServices, ServiceBuyOutcome } from './services.js'
 import { SANDBOX_SCREEN_URL } from './session.js'
-import { readSetupCeilings, type SetupProposal } from './setup-request.js'
+import {
+  readSetupBooking,
+  readSetupCeilings,
+  type SetupCallOptions,
+  type SetupProposal,
+} from './setup-request.js'
 import { readJson, type SandboxStore, write } from './store.js'
 import { sandboxSupplierProfile } from './supplier-profile.js'
 import { type SandboxTestSellers, sandboxTestSellers } from './test-sellers.js'
@@ -525,3 +533,68 @@ export const sameWant = (a: Want, b: Want): boolean =>
   a.quantity === b.quantity &&
   a.deliverBy === b.deliverBy &&
   a.maxTotal === b.maxTotal
+
+/**
+ * How ordering the one booking a folder's setup approved ended: Avow serves no approval for it, so
+ * nothing was ordered, or the order went to the supplier and ended as `buy` says. An order also
+ * carries what its report states, read before it was sent: the seller as the sandbox lists it, the
+ * limits of the mandate it ran under and the agent's key, for the link that stops it.
+ */
+export type ApprovedBookingOutcome =
+  | { kind: 'unapproved' }
+  | {
+      kind: 'ordered'
+      outcome: ServiceBuyOutcome
+      seller: { name: string; testBusiness: boolean }
+      authorized: MandateLimits
+      agentKey: Address
+    }
+
+/**
+ * Orders exactly the one booking the folder's setup approved, under the commitment id and salt
+ * fixed before the person approved it, and funds it with the approval the setup page signed. It
+ * never builds a booking of its own, so with no approval it orders nothing. The mandate check runs
+ * again first, Avow's reserve check reads the approval once, and the reserve goes through Avow's
+ * relay alone, since the key's one-time limit leaves nothing for a fee. The MCP server's `want` and
+ * `avow-sandbox want` both fund a setup's booking here.
+ */
+export async function bookSetupBooking(
+  services: Pick<SandboxServices, 'buy'>,
+  booked: BookedWant,
+  o: SetupCallOptions &
+    Pick<Parameters<SandboxServices['buy']>[0], 'onStep' | 'signal' | 'pollEvery'>,
+): Promise<ApprovedBookingOutcome> {
+  const { onStep, signal, pollEvery, ...read } = o
+  const approval = await readSetupBooking(read)
+  if (!approval) return { kind: 'unapproved' }
+  const reach = {
+    ...(read.screenUrl === undefined ? {} : { screenUrl: read.screenUrl }),
+    ...(read.fetch ? { fetch: read.fetch } : {}),
+  }
+  const agent = await sandboxAgent({
+    ...reach,
+    ...(read.store ? { store: read.store } : {}),
+    session: null,
+    log: () => {},
+  })
+  const authorized = await agent.limits()
+  const supplier = booked.offer.supplier
+  // A setup books a test seller, named as the sandbox lists it, and one it no longer lists is
+  // named by its id as a sandbox business no check has verified.
+  const sellers = await sandboxTestSellers(reach)
+  const listed = sellers.listed ? sellers.sellers.find((t) => t.businessId === supplier) : undefined
+  const seller = listed
+    ? { name: listed.name, testBusiness: true }
+    : { name: supplier, testBusiness: false }
+  const outcome = await services.buy({
+    offer: booked.offer,
+    quantity: booked.quantity,
+    builtAt: booked.builtAt,
+    fixed: { commitmentId: booked.booking.commitmentId, salt: booked.booking.salt },
+    humanApproval: approval,
+    ...(onStep ? { onStep } : {}),
+    ...(signal ? { signal } : {}),
+    ...(pollEvery === undefined ? {} : { pollEvery }),
+  })
+  return { kind: 'ordered', outcome, seller, authorized, agentKey: agent.mandate.message.agentKey }
+}

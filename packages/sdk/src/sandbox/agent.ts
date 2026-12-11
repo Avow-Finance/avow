@@ -456,6 +456,11 @@ export interface SandboxAgent {
   readonly mandateHash: Hex
   /** The authority the agent has left, in dollars, as the lock counts it. */
   left(): Promise<number>
+  /**
+   * The limits of the newest mandate the agent acts under, read as every check reads them, for a
+   * report to state as the mandate states them.
+   */
+  limits(): Promise<MandateLimits>
   /** What the agent's key can still move today, in dollars, as the account's keychain counts it. */
   dailyLeft(): Promise<number | null>
   /** Every commitment the business's agents made, each with its state on the lock now. */
@@ -1077,6 +1082,7 @@ function booker(m: {
       return held.hash
     },
     left: async () => toDollars(await leftNow()),
+    limits: async () => mandateLimitsOf((await current()).mandate.message),
     async askToRaise(raise) {
       // Read afresh, since Avow takes an ask only from the limit the agent holds now.
       const now = await current(true)
