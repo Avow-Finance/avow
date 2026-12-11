@@ -32,6 +32,7 @@ import {
   type MandateChain,
   type MandateChangeTerms,
   type MandateProof,
+  oneTimeLimitOf,
   type PricePeriodLimit,
   type RailState,
   type RaisableLimit,
@@ -895,10 +896,21 @@ function booker(m: {
       : keyLeftToday(client, account, m.agentKey.accessKeyAddress, deployment.token)
 
   /**
+   * What the key has left of a one-time limit, read from the keychain the same way as the daily
+   * limit, or null when the mandate sets the key no one-time limit. It never refills, so once a
+   * booking spends it nothing more moves with this key.
+   */
+  const oneTimeLeftUnder = (h: Held) =>
+    oneTimeLimitOf(h.mandate.message, deployment.token) === null
+      ? Promise.resolve(null)
+      : keyLeftToday(client, account, m.agentKey.accessKeyAddress, deployment.token)
+
+  /**
    * Whether a booking passes every check the agent can make before anyone signs, under one
    * mandate, with the amounts behind the answer. It's the same check Avow runs, with the open
    * reserves the lock holds under that mandate and every one it replaced, then the keychain's
-   * daily limit. `check` answers with it, and `book` runs it first.
+   * daily limit or what's left of its one-time limit. `check` answers with it, and `book` runs it
+   * first.
    */
   async function limits(
     h: Held,
@@ -926,9 +938,10 @@ function booker(m: {
     const { mandate } = h
     const cap = capOf(h)
     const price = termsPrice(terms)
-    const [open, dailyLeft, committed] = await Promise.all([
+    const [open, dailyLeft, oneTimeLeft, committed] = await Promise.all([
       openAcross(h),
       dailyLeftUnder(h),
+      oneTimeLeftUnder(h),
       committedUnder(h),
     ])
     const period = h.mandate.message.pricePeriodLimit
@@ -978,6 +991,11 @@ function booker(m: {
     }
     if (dailyLeft !== null && toTokenUnits(reserve, token.decimals) > dailyLeft) {
       return no('keychain.over_daily_limit', 'keychain')
+    }
+    // A one-time limit never refills, so no change to the mandate and no person's approval gets a
+    // reserve past what's left of it.
+    if (oneTimeLeft !== null && toTokenUnits(reserve, token.decimals) > oneTimeLeft) {
+      return no('keychain.over_one_time_limit', 'keychain')
     }
     return { refused: null, amounts, price, needsPerson }
   }
@@ -1435,7 +1453,12 @@ function booker(m: {
         if (error instanceof BookingError && error.outcome === 'failed') {
           throw await refusal(
             h,
-            { ...fundingRefusal(error), needed: reserve, price, leftBefore },
+            {
+              ...fundingRefusal(error, oneTimeLimitOf(mandate.message, deployment.token) !== null),
+              needed: reserve,
+              price,
+              leftBefore,
+            },
             { cause: error },
           )
         }
@@ -1540,7 +1563,7 @@ function booker(m: {
   }
 }
 
-/** Whether the account's keychain refused somewhere in an error's causes, over the daily limit. */
+/** Whether the account's keychain refused somewhere in an error's causes, over the key's limit. */
 function keychainRefused(error: unknown): boolean {
   let e: unknown = error
   for (let i = 0; i < 6 && e instanceof Error; i++) {
@@ -1552,14 +1575,23 @@ function keychainRefused(error: unknown): boolean {
 
 /**
  * Who refused a reserve Avow had approved. The account's keychain refuses a key past its daily
- * limit when the transaction is prepared, and Avow's relay refuses with its own reason, or with
+ * limit, or past what's left of a one-time limit when `oneTime` says the key has one, when the
+ * transaction is prepared, and Avow's relay refuses with its own reason, or with
  * none when it can't be reached or hands back other bytes, which is the relay being unavailable. A
  * transaction that landed and reverted, or that reverted while the node prepared it, is the lock's
  * refusal. Anything else, such as one that expired in no block or that the node never took, is
  * unknown.
  */
-export function fundingRefusal(error: unknown): { code: ReasonCode; layer: RefusalLayer } {
-  if (keychainRefused(error)) return { code: 'keychain.over_daily_limit', layer: 'keychain' }
+export function fundingRefusal(
+  error: unknown,
+  oneTime = false,
+): { code: ReasonCode; layer: RefusalLayer } {
+  if (keychainRefused(error)) {
+    return {
+      code: oneTime ? 'keychain.over_one_time_limit' : 'keychain.over_daily_limit',
+      layer: 'keychain',
+    }
+  }
   const reason = relayReason(error)
   if (reason) return { code: reason, layer: 'relay' }
   const stopped = sendErrorIn(error)

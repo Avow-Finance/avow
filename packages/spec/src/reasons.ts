@@ -287,6 +287,8 @@ export const REASON_CODES = {
   'chain.reserve_missing': 'No reserve for this commitment is on-chain',
   'keychain.over_daily_limit':
     "The agent's key would move more than its daily limit, which the business account's keychain holds",
+  'keychain.over_one_time_limit':
+    "The agent's key has spent its one-time limit, or has less of it left than the reserve. The business account's keychain holds that limit, and it never refills",
   'chain.reserve_mismatch':
     'The on-chain reserve differs from the authorization, or the lock enforces other values than the terms map to',
   'chain.reserve_accepted': 'The reserve has already been accepted',

@@ -68,6 +68,11 @@ describe('Refusal', () => {
       code: 'keychain.over_daily_limit',
       layer: 'keychain',
     })
+    // A key with a one-time limit is refused past what's left of it, which never refills.
+    expect(fundingRefusal(sent(keychain), true)).toEqual({
+      code: 'keychain.over_one_time_limit',
+      layer: 'keychain',
+    })
     const landed = new SendError(
       `The transaction 0x${'ab'.repeat(32)} reverted`,
       'failed',
