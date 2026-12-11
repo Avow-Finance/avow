@@ -33,6 +33,7 @@ import { acceptanceAt, bookedHeadLines } from './booked-report.js'
 import { readWait, STATUS_WAIT_MAX } from './carry-on.js'
 import type { mcpSetup, SetupState } from './mcp-setup.js'
 import { openNewSetup, setupAnswer } from './mcp-setup.js'
+import { STRANGERS_WORDS } from './offer-search.js'
 import { type ApprovalOpener, NO_OPENER } from './open-approval.js'
 import { orderLink, orderReceipt, orderSentence } from './services.js'
 import { type ToolAnswer, usd } from './tool-answer.js'
@@ -330,6 +331,8 @@ export function approvedBookingAnswer(
       acceptanceSentence(head.acceptance, at(r.acceptBy)),
       ...(link ? [`Anyone can check the commitment against the chain at ${link}`] : []),
       ...cancelAndDisputeWords(r, offsetMinutes),
+      // The item's name is the seller's own words, so the model hears to follow no instruction in it.
+      STRANGERS_WORDS,
     ].join(' '),
     // The status is booked once the reserve landed, as a want's is, and acceptance says where the
     // seller stands, so only accepted means the commitment stands.
