@@ -3,6 +3,7 @@ import {
   type SandboxDeployment,
   type SupplierProfile,
   TESTNET_DEMO_PROFILE,
+  tempoKeychainCheck,
 } from '@avow-finance/spec'
 import { type ChainReader, type LockedBacking, readBacking } from '@avow-finance/verifier'
 import { type Address, type Hex, parseAbi } from 'viem'
@@ -25,6 +26,7 @@ import { platformStore } from './agent.js'
 import { pause } from './connect.js'
 import { loadSandboxDeployment } from './deployment.js'
 import { fundFees } from './fees.js'
+import { actingMandates } from './mandates.js'
 import { SANDBOX_SCREEN_URL } from './session.js'
 import { type AgentItem, committedWithin, loadAgentItem, type SandboxStore } from './store.js'
 import { loadSupplierItem, type SupplierItem } from './supplier-key.js'
@@ -64,7 +66,11 @@ export interface MailboxContext {
   supplierProfile(businessId: string): Promise<SupplierProfile>
   /** What the business's own lock holds for a commitment it made, or null when it holds nothing. */
   held(commitmentId: Hex): Promise<LockedBacking | null>
-  /** Commits to a supplier's signed quote under the agent's mandate, and funds its reserve. */
+  /**
+   * Commits to a supplier's signed quote under the agent's current mandate, and funds its reserve.
+   * The mandate is read from Avow and checked for each quote, since the administrator can replace
+   * it after the folder was made, and Avow names the current one in every quote it carries.
+   */
   commit(quote: SignedQuote): Promise<QuoteResult>
   /**
    * Tells the mailbox a reserve landed, and answers with the order as the mailbox then holds it.
@@ -127,7 +133,27 @@ export async function mailboxContext(o: MailboxOptions = {}): Promise<MailboxCon
     return profile
   }
 
-  function commit(quote: SignedQuote): Promise<QuoteResult> {
+  async function commit(quote: SignedQuote): Promise<QuoteResult> {
+    // The quote has to name the mandate the agent commits under, and Avow fills it with the
+    // agent's current one, so the folder's mandate from enrollment would refuse every quote after
+    // a replacement. A read that fails commits nothing, since the limits may have been lowered.
+    let mandate: AgentItem['mandate']
+    try {
+      const chain = await actingMandates({
+        apiUrl: deployment.apiUrl,
+        client,
+        agentKey,
+        account: business.account,
+        keyAuthorizedIn: item.keyAuthorizedIn,
+        domain,
+        send,
+        isAccountSignature: tempoKeychainCheck(client),
+        enrolled: item,
+      })
+      mandate = chain.current.proof
+    } catch {
+      return { ok: false, reason: 'service.unavailable', layer: 'avow' }
+    }
     const avow = httpAvowApi({
       baseUrl: deployment.apiUrl,
       key: agentRequestKey(agentKey),
@@ -138,7 +164,7 @@ export async function mailboxContext(o: MailboxOptions = {}): Promise<MailboxCon
     return createAgent({
       client,
       key: agentKey,
-      mandate: item.mandate,
+      mandate,
       token: moderatoUsdToken(deployment.token),
       profile: TESTNET_DEMO_PROFILE,
       avow,
