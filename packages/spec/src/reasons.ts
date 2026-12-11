@@ -442,6 +442,12 @@ export const REASON_CODES = {
     'The booking the setup approved was reserved once already, and its approval covers one reserve',
   'setup.booking_lapsed':
     "The setup's approval of its booking has lapsed, so it approves no reserve, and booking again takes more authority from the business's administrator",
+  'firm_quote.mismatch':
+    "The seller's firm quote isn't for this booking: its offer, units, price, lead time, moment, commitment, salt, terms hash, seller or buyer's key differs",
+  'firm_quote.expired':
+    "The seller's firm quote has stopped standing, or would outlast the booking it's for, so the seller has to be asked again",
+  'firm_quote.signature_invalid':
+    "The seller's firm quote isn't signed by the signing key it names, under this chain and factory",
   'setup.proof_lapsing':
     "The approval's transaction stops being good within seconds, too soon to reach Tempo, so Avow took none of it. Sign it again",
   'setup.proof_pending':

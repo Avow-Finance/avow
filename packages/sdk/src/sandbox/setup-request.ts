@@ -370,6 +370,38 @@ const standing = (request: SetupRequest, consoleUrl: string | undefined): SetupS
 })
 
 /**
+ * The agent key the folder's next setup asks with, made and kept now when the folder holds none,
+ * so the agent can sign with it before it proposes the setup, as a firm quote ask is. It's the key
+ * `setUpAvow` then reuses: the folder's kept key, unless the setup it last asked for failed once
+ * approved, when its key may sit on an account with no business and a fresh one is made in its
+ * place. Nothing is sent but the read of that setup.
+ */
+export async function prepareSetupKey(
+  store: SandboxStore,
+  deployment: SandboxDeployment,
+  send: typeof fetch,
+): Promise<Hex> {
+  if (await loadAgentItem(store)) {
+    throw new Error('This folder already has an agent. Set up a new agent from a fresh folder.')
+  }
+  const held = await loadSetupItem(store)
+  if (held && !(await failedOnceApproved(held, deployment, send))) return held.agentKey
+  const item: SetupItem = { agentKey: generatePrivateKey(), requestId: null, label: '' }
+  await write(store, 'setup', item satisfies SetupItem)
+  return item.agentKey
+}
+
+/** Whether the setup the folder last asked for failed once approved. */
+const failedOnceApproved = async (
+  held: SetupItem,
+  deployment: SandboxDeployment,
+  send: typeof fetch,
+): Promise<boolean> =>
+  held.requestId !== null &&
+  (await setupClient(deployment, held.agentKey, send).read(held.requestId)).status.state ===
+    'failed'
+
+/**
  * Starts or resumes a setup, and waits until it's approved and carried out, then picks up the
  * agent's authority and gives back the agent item every SDK and MCP call reads.
  *
@@ -409,10 +441,7 @@ export async function setUpAvow(o: SetUpOptions): Promise<AgentItem> {
   // A key kept from an earlier setup is reused, so the pairing code and the folder stay the same,
   // unless that setup failed once approved, when its key may sit on an account with no business.
   const failedBefore =
-    o.proposal !== undefined && held?.requestId
-      ? (await setupClient(deployment, held.agentKey, send).read(held.requestId)).status.state ===
-        'failed'
-      : false
+    o.proposal !== undefined && held ? await failedOnceApproved(held, deployment, send) : false
   const kept = failedBefore ? null : held
   const item: SetupItem = {
     agentKey: kept?.agentKey ?? generatePrivateKey(),
