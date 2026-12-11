@@ -153,6 +153,15 @@ export function avow() {
     end: () => {
       if (request) request = { ...request, status: { state: 'expired', at: String(now()) } }
     },
+    /** The person approved, and Avow is carrying the setup out. */
+    execute: () => {
+      if (request) {
+        request = {
+          ...request,
+          status: { state: 'executing', at: String(now()), transaction: null },
+        }
+      }
+    },
     useMandate: (hash: string) => {
       mandate = hash
     },

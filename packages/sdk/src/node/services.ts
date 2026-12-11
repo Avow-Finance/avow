@@ -22,6 +22,7 @@ import {
   type PaymentRoute,
   parseServiceOfferVersion,
   proposalTerms,
+  quotedText,
   SERVICE_QUANTITY_MAX,
   type SellerMandateTerms,
   type ServiceOfferVersion,
@@ -365,9 +366,14 @@ const orderReference = (
   termsHash: order.quote.agreement.termsHash,
 })
 
-/** Where an order stands, in a sentence a person or a model can act on. */
-export function orderSentence(order: ServiceOrder): string {
-  const what = `Order ${order.orderId}, ${count(order.quantity, 'unit')} of ${order.offer.item.name} from ${order.offer.supplier} for ${order.buyer.businessId}`
+/**
+ * Where an order stands, in a sentence a person or a model can act on. With `quoted`, the item's
+ * name, which its seller wrote, is in quotes, for a report that tells the model to read words in
+ * quotes as the seller's description.
+ */
+export function orderSentence(order: ServiceOrder, o: { quoted?: boolean } = {}): string {
+  const item = o.quoted ? quotedText(order.offer.item.name) : order.offer.item.name
+  const what = `Order ${order.orderId}, ${count(order.quantity, 'unit')} of ${item} from ${order.offer.supplier} for ${order.buyer.businessId}`
   if (order.status === 'requested') {
     return `${what}, waits for the supplier's quote until ${new Date(Number(order.expiry) * 1000).toISOString()}. Nothing is reserved.`
   }

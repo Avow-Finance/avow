@@ -1,5 +1,12 @@
+import { quotedText } from '@avow-finance/spec'
 import { type ServiceBuyStep, sandboxServices } from '../sandbox/services.js'
-import { setUpAvow, setupLinkWaitsSentence } from '../sandbox/setup-request.js'
+import {
+  readSetupStanding,
+  type SetupEvent,
+  setUpAvow,
+  setupEndedSentence,
+  setupLinkWaitsSentence,
+} from '../sandbox/setup-request.js'
 import { loadAgentItem, type SandboxStore } from '../sandbox/store.js'
 import { type Want, wantReceipt } from '../sandbox/want.js'
 import {
@@ -26,7 +33,8 @@ import {
  * a folder with no agent, waiting in the foreground for the person's passkey, and then books
  * through the SDK's `want` and prints what came of it. A setup that approved one booking funds
  * exactly that booking through the path the MCP server's `want` takes, and sends no order of its
- * own. The words it prints come from `want.ts` and `want-setup.ts`, and this file only wires them
+ * own. A run stopped while the setup waits or is carried out is picked up by the next run for the
+ * same want, which carries that setup on. The words it prints come from `want.ts` and `want-setup.ts`, and this file only wires them
  * to the terminal.
  */
 
@@ -50,6 +58,16 @@ const stepLine = (step: ServiceBuyStep): string =>
       : step.step === 'reserved'
         ? 'Funded. Waiting for the seller to accept.'
         : 'Accepted.'
+
+/** What `avow-sandbox want` prints once the person approved, as the setup is carried out. */
+function approvedLine(event: SetupEvent): string | null {
+  if (event.type === 'executing') {
+    return "Approved. Avow is carrying the setup out, and the agent holds nothing until it's done."
+  }
+  if (event.type === 'active')
+    return `Set up ${event.businessId}. Picking up the agent's authority.`
+  return null
+}
 
 /** The flags a want with no business drafts its setup from, apart from the want's own. */
 const SETUP_FLAGS: Record<string, 'business_name' | 'country' | 'name'> = {
@@ -138,12 +156,9 @@ async function setUpForWant(
               }`,
             ].join('\n'),
           )
-        } else if (event.type === 'executing') {
-          io.out(
-            "Approved. Avow is carrying the setup out, and the agent holds nothing until it's done.",
-          )
-        } else if (event.type === 'active') {
-          io.out(`Set up ${event.businessId}. Picking up the agent's authority.`)
+        } else {
+          const line = approvedLine(event)
+          if (line) io.out(line)
         }
       },
     })
@@ -152,6 +167,64 @@ async function setUpForWant(
     if (!asked) await savePendingWant(store, null)
     throw error
   }
+  return true
+}
+
+/**
+ * Carries on the setup this folder started for the same want, as the MCP server's `want` does, so
+ * a run stopped after the person approved still funds the booking they approved, and never asks for
+ * a second setup. It answers `none` when there's nothing to carry on: no kept want, a setup Avow
+ * never took, or one that ended, when the kept want is let go and the run proposes afresh. A
+ * different want while the kept setup can still lead to authority is refused, and the kept want
+ * stays. True once the agent holds the setup's authority, which only the person's approval gives.
+ */
+async function resumeKeptSetup(io: WantCommandIo, want: Want): Promise<'none' | true | string[]> {
+  const { store, signal } = io
+  const reach = io.fetch ? { fetch: io.fetch } : {}
+  const kept = await loadPendingWant(store)
+  if (!kept) return 'none'
+  const standing = await readSetupStanding({ store, ...reach })
+  if (!standing) return 'none'
+  const ended = setupEndedSentence(standing.request)
+  if (ended) {
+    await savePendingWant(store, null)
+    io.out(`${ended} Proposing a fresh setup for this want.`)
+    return 'none'
+  }
+  if (!sameWant(kept.want, want)) {
+    return [
+      `A setup for an earlier want, ${quotedText(kept.want.what)}, is still open in this folder, and nothing was sent for this one. Run avow-sandbox want with that want's flags to carry it on, or avow-sandbox set-up cancel while it waits for your person, then run this want again.`,
+    ]
+  }
+  const waiting = standing.request.status.state === 'waiting'
+  io.out(
+    waiting
+      ? 'Carrying on the setup this folder started for this want, which still waits for your person.'
+      : 'Carrying on the setup this folder started for this want, which your person approved.',
+  )
+  await setUpAvow({
+    store,
+    signal,
+    ...reach,
+    ...(io.pollEvery ? { pollEvery: io.pollEvery } : {}),
+    onEvent: (event) => {
+      if (event.type === 'asked') {
+        if (waiting) {
+          io.out(
+            [
+              '',
+              `  Pairing code  ${event.pairingCode}`,
+              '',
+              `If your person doesn't have the link, send them this. Open ${event.link} and check it shows pairing code ${event.pairingCode}. The link grants nothing by itself.`,
+            ].join('\n'),
+          )
+        }
+        return
+      }
+      const line = approvedLine(event)
+      if (line) io.out(line)
+    },
+  })
   return true
 }
 
@@ -188,8 +261,11 @@ export async function runWant(args: readonly string[], io: WantCommandIo): Promi
   const { store, signal } = io
   const reach = io.fetch ? { fetch: io.fetch } : {}
   // A folder with no agent sets a business up for the want first, then books it.
+  // A setup this folder started for the same want is carried on, so one the person approved is
+  // never proposed again.
   if (!(await loadAgentItem(store))) {
-    const ready = await setUpForWant(io, want, split.draft)
+    const resumed = await resumeKeptSetup(io, want)
+    const ready = resumed === 'none' ? await setUpForWant(io, want, split.draft) : resumed
     if (ready !== true) return fail(ready.join('\n'))
   }
   const services = await sandboxServices({ store, ...reach })
