@@ -258,7 +258,7 @@ describe('when a limit refuses', () => {
     )
     const held = { code: 'mandate.over_open_reserves_cap', layer: 'avow', amounts } as const
     expect(whenRetryPasses(held, at)).toMatch(
-      /can pass by 14:05 UTC on 12 Dec 2026 at the latest, when enough of what the agent holds comes back on its release dates/,
+      /can pass from 14:05 UTC on 12 Dec 2026, when the lock is due to release or charge enough of what the agent holds, unless a charge or a dispute comes first/,
     )
     const period = { code: 'mandate.over_price_period_limit', layer: 'sdk', amounts } as const
     expect(whenRetryPasses(period, at)).toMatch(
@@ -298,11 +298,36 @@ describe('when a limit refuses', () => {
 
   it('says what the agent can do now, and asks only its person to lift a limit', () => {
     expect(nextStepNow({ code: 'keychain.over_daily_limit', layer: 'keychain', amounts })).toBe(
-      'For now it can book a reserve of up to $250, what its key has left today. The daily limit is on chain, and no request the agent sends raises it.',
+      'For now it can book a reserve of up to $250, within what its key has left today. The daily limit is on chain, and no request the agent sends raises it.',
     )
-    expect(nextStepNow({ code: 'mandate.over_open_reserves_cap', layer: 'avow', amounts })).toMatch(
+    expect(
+      nextStepNow({
+        code: 'mandate.over_open_reserves_cap',
+        layer: 'avow',
+        amounts: { ...amounts, dailyLeft: dollars(900) },
+      }),
+    ).toMatch(
       /^For now it can book a reserve of up to \$300, or ask its person for a higher limit held at once/,
     )
+    // The step offered never points past another limit the booking also meets: here the key has
+    // $250 left today, less than the $300 left held at once.
+    expect(nextStepNow({ code: 'mandate.over_open_reserves_cap', layer: 'avow', amounts })).toMatch(
+      /^For now it can book a reserve of up to \$250,/,
+    )
+    expect(
+      nextStepNow({
+        code: 'mandate.over_commitment_cap',
+        layer: 'avow',
+        amounts: { ...amounts, capPerCommitment: dollars(200) },
+      }),
+    ).toMatch(/^For now it can book a reserve of up to \$200 in one commitment/)
+    expect(
+      nextStepNow({
+        code: 'keychain.over_daily_limit',
+        layer: 'keychain',
+        amounts: { ...amounts, left: 0n },
+      }),
+    ).toMatch(/^For now its other limits leave it nothing to book/)
     expect(nextStepNow({ code: 'mandate.over_price_period_limit', layer: 'sdk', amounts })).toMatch(
       /^For now it can commit up to \$30 more in price within the period/,
     )

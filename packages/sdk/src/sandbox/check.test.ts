@@ -258,6 +258,9 @@ describe("checking a booking before it's made", () => {
     // A period end already past names no time.
     chain.periodEnd = 1n
     expect(await agent.check(booking(300))).toMatchObject({ resumesAt: null })
+    // Nor does one after the mandate ends, since the mandate refuses every booking from then.
+    chain.periodEnd = BigInt(Math.floor(Date.now() / 1000)) + 400n * 86_400n
+    expect(await agent.check(booking(300))).toMatchObject({ resumesAt: null })
     expect(chain.sent).toBe(0)
   })
 

@@ -55,7 +55,9 @@ describe('Refusal', () => {
       amounts,
       resumesAt: BigInt(Date.UTC(2026, 11, 12, 14, 5) / 1000),
     })
-    expect(timed.message).toMatch(/can pass by 14:05 UTC on 12 Dec 2026 at the latest/)
+    expect(timed.message).toMatch(
+      /can pass from 14:05 UTC on 12 Dec 2026, when the lock is due to release or charge/,
+    )
     expect(timed.code).toBe('mandate.over_open_reserves_cap')
   })
 

@@ -32,5 +32,5 @@ export function buyerStoppedSentence(code: ReasonCode): string | null {
     code === 'chain.agent_key_inactive'
       ? "The buyer's agent key is revoked on chain, or ends before this commitment's release date"
       : "The buyer's business revoked the agent that funded this reserve"
-  return `${why}, so this reserve isn't accepted and nothing binds you to it. The reserve goes back to the buyer once its acceptance deadline passes unaccepted. Every commitment you already accepted from that agent still stands on its terms, so deliver it and charge as those terms allow.`
+  return `${why}, so this reserve isn't accepted and nothing binds you to it. The reserve goes back to the buyer unaccepted, by its acceptance deadline at the latest. Every commitment you already accepted from that agent still stands on its terms, so deliver it and charge as those terms allow.`
 }

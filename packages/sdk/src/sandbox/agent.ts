@@ -103,7 +103,7 @@ import {
   readOwnRequest,
   supplierAsk,
 } from './requests.js'
-import { heldComesBackBy, keyDayEnds, periodFreesAt } from './resumption.js'
+import { beforeMandateEnds, heldComesBackBy, keyDayEnds, periodFreesAt } from './resumption.js'
 import { receiptUrl, SANDBOX_SCREEN_URL, sessionRelay, verifyUrl } from './session.js'
 import { readSetupCeilings } from './setup-request.js'
 import {
@@ -121,9 +121,6 @@ import { sandboxTestSellers } from './test-sellers.js'
 import { sandboxTopUp } from './top-up.js'
 import { trustedChainReader } from './trusted-readers.js'
 import { dropWaitingBooking, keepWaitingBooking, waitingBooking } from './waiting-bookings.js'
-
-/** The states in which the lock holds a reserve it gives back by its release date when uncharged. */
-const COMES_BACK_BY_RELEASE: readonly RailState[] = ['reserved', 'accepted', 'charge_pending']
 
 /**
  * A booking refused before any money moved, by the SDK, Avow, Avow's relay, the lock or the
@@ -948,13 +945,6 @@ function booker(m: {
       : keyLeftToday(client, account, m.agentKey.accessKeyAddress, deployment.token)
 
   /**
-   * Whether a booking passes every check the agent can make before anyone signs, under one
-   * mandate, with the amounts behind the answer. It's the same check Avow runs, with the open
-   * reserves the lock holds under that mandate and every one it replaced, then the keychain's
-   * daily limit or what's left of its one-time limit. `check` answers with it, and `book` runs it
-   * first.
-   */
-  /**
    * When the limit that refused lets the same booking pass, as `Refusal.resumesAt` says. A read
    * that fails names no time, and the refusal stands either way.
    */
@@ -963,56 +953,58 @@ function booker(m: {
     code: ReasonCode,
     amounts: RefusalAmounts,
   ): Promise<bigint | null> {
-    const now = systemClock()
     try {
-      if (code === 'keychain.over_daily_limit') {
-        if (dailyLimitOf_(h) === null) return null
-        const { periodEnd } = await keyLimitNow(
-          client,
-          account,
-          m.agentKey.accessKeyAddress,
-          deployment.token,
-        )
-        return keyDayEnds(periodEnd, now)
-      }
-      if (code === 'mandate.over_open_reserves_cap') {
-        const hashes = new Set([h.hash, ...h.earlier].map((x) => x.toLowerCase()))
-        const mine = (await loadCommitments(m.store)).filter((c) =>
-          hashes.has(c.mandateHash.toLowerCase()),
-        )
-        const read = await Promise.all(
-          mine.map((c) =>
-            readBacking(client, c.reference.lock, c.reference.commitmentId, c.reference.side),
-          ),
-        )
-        // A paused reserve waits on a dispute, so no date says when it comes back.
-        const held = read.flatMap((b) =>
-          b && COMES_BACK_BY_RELEASE.includes(b.state)
-            ? [{ releaseDate: b.releaseDate, held: b.held }]
-            : [],
-        )
-        return heldComesBackBy(held, {
-          needed: amounts.needed,
-          left: amounts.left,
-          cap: amounts.authority,
-        })
-      }
-      if (code === 'mandate.over_price_period_limit') {
-        const limit = h.mandate.message.pricePeriodLimit
-        if (!limit || amounts.price === null) return null
-        const committed = (await loadCommitments(m.store)).map((c) => ({
-          madeAt: c.madeAt,
-          price: c.price ?? 0n,
-        }))
-        return periodFreesAt(committed, {
-          limit: limit.amount,
-          period: limit.period,
-          price: amounts.price,
-          now,
-        })
-      }
+      return beforeMandateEnds(await limitFreesAt(h, code, amounts), h.mandate.message.expiry)
     } catch {
       return null
+    }
+  }
+
+  /** When the limit behind `code` lets the same booking pass, before the mandate's end is read. */
+  async function limitFreesAt(
+    h: Held,
+    code: ReasonCode,
+    amounts: RefusalAmounts,
+  ): Promise<bigint | null> {
+    const now = systemClock()
+    if (code === 'keychain.over_daily_limit') {
+      if (dailyLimitOf_(h) === null) return null
+      const { periodEnd } = await keyLimitNow(
+        client,
+        account,
+        m.agentKey.accessKeyAddress,
+        deployment.token,
+      )
+      return keyDayEnds(periodEnd, now)
+    }
+    if (code === 'mandate.over_open_reserves_cap') {
+      const hashes = new Set([h.hash, ...h.earlier].map((x) => x.toLowerCase()))
+      const mine = (await loadCommitments(m.store)).filter((c) =>
+        hashes.has(c.mandateHash.toLowerCase()),
+      )
+      const read = await Promise.all(
+        mine.map((c) =>
+          readBacking(client, c.reference.lock, c.reference.commitmentId, c.reference.side),
+        ),
+      )
+      return heldComesBackBy(
+        read.flatMap((b) => (b ? [b] : [])),
+        { needed: amounts.needed, left: amounts.left, cap: amounts.authority },
+      )
+    }
+    if (code === 'mandate.over_price_period_limit') {
+      const limit = h.mandate.message.pricePeriodLimit
+      if (!limit || amounts.price === null) return null
+      const committed = (await loadCommitments(m.store)).map((c) => ({
+        madeAt: c.madeAt,
+        price: c.price ?? 0n,
+      }))
+      return periodFreesAt(committed, {
+        limit: limit.amount,
+        period: limit.period,
+        price: amounts.price,
+        now,
+      })
     }
     return null
   }
@@ -1029,6 +1021,13 @@ function booker(m: {
     }
   }
 
+  /**
+   * Whether a booking passes every check the agent can make before anyone signs, under one
+   * mandate, with the amounts behind the answer. It's the same check Avow runs, with the open
+   * reserves the lock holds under that mandate and every one it replaced, then the keychain's
+   * daily limit or what's left of its one-time limit. `check` answers with it, and `book` runs it
+   * first.
+   */
   async function limitsNow(
     h: Held,
     ask: {

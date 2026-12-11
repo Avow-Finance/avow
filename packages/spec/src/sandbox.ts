@@ -899,8 +899,9 @@ const RELAY_FOR_NOW: readonly ReasonCode[] = [
  * again.
  *
  * `resumesAt`, in unix seconds, is when the limit that refused lets the same booking pass, as the
- * SDK read it: the keychain's end of the key's day, the release date by which enough held reserves
- * come back, or when enough of what the agent committed leaves the rolling period. With one, the
+ * SDK read it: the keychain's end of the key's day, when the lock is due to release or charge
+ * enough of what the agent holds, or when enough of what the agent committed leaves the rolling
+ * period. With one, the
  * sentence names the time. Where the amounts show the booking is larger than the whole limit, it
  * says no wait lets it pass.
  */
@@ -952,7 +953,7 @@ export function whenRetryPasses(
     }
     return at === null
       ? 'The same booking can pass once enough of what the agent holds is released, when a booking ends or is cancelled, or once the business raises the authority.'
-      : `The same booking can pass by ${formatUtc(at)} at the latest, when enough of what the agent holds comes back on its release dates, sooner if a booking ends or is cancelled, or once the business raises the authority.`
+      : `The same booking can pass from ${formatUtc(at)}, when the lock is due to release or charge enough of what the agent holds, unless a charge or a dispute comes first. It can pass sooner if a booking is cancelled, or once the business raises the authority.`
   }
   if (r.code === 'mandate.over_price_period_limit') {
     const held = a?.pricePeriodLimit ?? null
@@ -971,6 +972,17 @@ export function whenRetryPasses(
 }
 
 /**
+ * The most one booking could reserve now under every limit the amounts name, so a step offered
+ * after one limit refused never points past another: what's left held at once, the cap per
+ * commitment and what the key has left today.
+ */
+function reserveRoom(a: RefusalAmounts): bigint {
+  const each = [a.left, a.capPerCommitment, a.dailyLeft].filter((x): x is bigint => x !== null)
+  const least = each.reduce((m, x) => (x < m ? x : m))
+  return least < 0n ? 0n : least
+}
+
+/**
  * What the agent can do now after a limit refused it, from the refusal's amounts: the most a
  * booking could reserve or be priced at under the limit that refused, and who can change that
  * limit. It names no tool, since a terminal, a model and the session's screen all read it, and it
@@ -984,19 +996,22 @@ export function nextStepNow(
   if (a === null || r.layer === 'unknown') return null
   switch (r.code) {
     case 'keychain.over_daily_limit':
-      return a.dailyLeft === null || a.dailyLeft === 0n
-        ? 'Its key can move nothing more today. The daily limit is on chain, so the agent can only wait, and no request it sends raises it.'
-        : `For now it can book a reserve of up to ${formatUsd(a.dailyLeft)}, what its key has left today. The daily limit is on chain, and no request the agent sends raises it.`
+      if (a.dailyLeft === null || a.dailyLeft <= 0n) {
+        return 'Its key can move nothing more today. The daily limit is on chain, so the agent can only wait, and no request it sends raises it.'
+      }
+      return reserveRoom(a) === 0n
+        ? 'For now its other limits leave it nothing to book. The daily limit is on chain, and no request the agent sends raises it.'
+        : `For now it can book a reserve of up to ${formatUsd(reserveRoom(a))}, within what its key has left today. The daily limit is on chain, and no request the agent sends raises it.`
     case 'keychain.over_one_time_limit':
       return "Nothing more moves with this key. If the task needs more, the agent's person can connect a new agent."
     case 'mandate.over_open_reserves_cap':
-      return a.left === 0n
+      return reserveRoom(a) === 0n
         ? 'For now it can book nothing more, or ask its person for a higher limit held at once, which they approve with their passkey.'
-        : `For now it can book a reserve of up to ${formatUsd(a.left)}, or ask its person for a higher limit held at once, which they approve with their passkey.`
+        : `For now it can book a reserve of up to ${formatUsd(reserveRoom(a))}, or ask its person for a higher limit held at once, which they approve with their passkey.`
     case 'mandate.over_commitment_cap':
-      return a.capPerCommitment === null
+      return a.capPerCommitment === null || reserveRoom(a) === 0n
         ? 'For now it can book a smaller reserve, or ask its person for a higher limit per commitment, which they approve with their passkey.'
-        : `For now it can book a reserve of up to ${formatUsd(a.capPerCommitment)} in one commitment, or ask its person for a higher limit per commitment, which they approve with their passkey.`
+        : `For now it can book a reserve of up to ${formatUsd(reserveRoom(a))} in one commitment, or ask its person for a higher limit per commitment, which they approve with their passkey.`
     case 'mandate.over_price_period_limit': {
       const held = a.pricePeriodLimit
       const room =
