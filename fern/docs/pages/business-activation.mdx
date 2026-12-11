@@ -80,7 +80,7 @@ Its proof is a `RootProof` in one of two forms. It's either the root key's signa
 
 ## Approving one booking
 
-A setup can approve one booking beside its buyer's mandate, and a `want` from an agent with no business proposes one. The agent fixes the booking before it asks, its commitment id, its salt and its exact version 2 terms, and puts it in the setup's terms as `booking`, which `setupBookingJson` reads. A setup with no booking hashes byte for byte as before, and the `SetupApproval` covers the booking through the hashes it already signs, so its version is unchanged.
+A setup can approve one booking beside its buyer's mandate, and a `want` from an agent with no business proposes one. The one exception is a fit the agent bargains for, a listing over the budget that opens its price, since no terms are agreed before the approval. Its setup approves no booking, and proposes ongoing authority sized for a booking within the budget, with the key's daily limit, as [Wants](/docs/reference/want) describes. The agent fixes the booking before it asks, its commitment id, its salt and its exact version 2 terms, and puts it in the setup's terms as `booking`, which `setupBookingJson` reads. A setup with no booking hashes byte for byte as before, and the `SetupApproval` covers the booking through the hashes it already signs, so its version is unchanged.
 
 Three layers hold the agent to that booking, each to a different part of it.
 
