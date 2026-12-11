@@ -24,7 +24,12 @@ import {
   type WantRefusal,
   wantReceipt,
 } from '../sandbox/want.js'
-import { type BookedHead, bookedHeadFacts, bookedHeadLines } from './booked-report.js'
+import {
+  type Acceptance,
+  type BookedHead,
+  bookedHeadFacts,
+  bookedHeadLines,
+} from './booked-report.js'
 import { changeInputArgs } from './change-input.js'
 import { readSearchInput, STRANGERS_WORDS } from './offer-search.js'
 import { orderLink, orderReceipt, orderSentence, outcomeSentence, span } from './services.js'
@@ -162,14 +167,14 @@ type HeadChoice = Pick<
  */
 export function fundedHead(
   choice: HeadChoice,
-  funded: { reserved: bigint; receipt: string; accepted: boolean },
+  funded: { reserved: bigint; receipt: string; acceptance: Acceptance },
   offsetMinutes?: number,
 ): BookedHead {
   return {
     reserved: funded.reserved,
     seller: sellerName(choice.candidate),
     sellerId: choice.candidate.version.supplier,
-    acceptance: funded.accepted ? 'accepted' : 'awaited',
+    acceptance: funded.acceptance,
     receipt: funded.receipt,
     stop: stopLink(choice.agentKey),
     authorized: choice.authorized,
@@ -190,8 +195,8 @@ export function wantBookedHead(
   const r = wantReceipt(order)
   const receipt = orderReceipt(order)
   if (!r || !receipt) return null
-  const accepted = order.status === 'accepted'
-  return fundedHead(choice, { reserved: r.reserve, receipt, accepted }, offsetMinutes)
+  const acceptance = order.status === 'accepted' ? 'accepted' : 'awaited'
+  return fundedHead(choice, { reserved: r.reserve, receipt, acceptance }, offsetMinutes)
 }
 
 /**

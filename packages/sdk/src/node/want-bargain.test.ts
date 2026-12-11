@@ -154,6 +154,32 @@ describe("a bargained booking's report", () => {
     )
   })
 
+  it('says the reserve goes back once the acceptance deadline passes with none on the lock', () => {
+    const late = bargainedLines(
+      tinderbrook,
+      { ok: true, order: order('reserved') },
+      want,
+      AT + 901n,
+    )
+    expect(late[0]).toBe(
+      "$192 reserved with Tinderbrook Compute (test business), which didn't accept in time, so the reserve goes back to your business.",
+    )
+    expect(late.join(' ')).not.toMatch(/awaiting|has until/)
+    expect(late.join(' ')).toContain("to accept on the lock and didn't, so the reserve goes back")
+    expect(bargainFacts(tinderbrook, order('reserved'), want, AT + 901n)).toMatchObject({
+      acceptance: 'missed',
+    })
+    // At the deadline itself the seller still has time, as the wait for its acceptance judges it.
+    expect(said('reserved')[0]).toContain('awaiting supplier acceptance')
+    const atDeadline = bargainedLines(
+      tinderbrook,
+      { ok: true, order: order('reserved') },
+      want,
+      AT + 900n,
+    )
+    expect(atDeadline[0]).toContain('awaiting supplier acceptance')
+  })
+
   it('shares a receipt that carries only the reference, the subject and the funding', () => {
     const receipt = said('accepted')[1]?.split(' ')[1] ?? ''
     const token = receipt.slice(receipt.indexOf('#receipt=') + 9)

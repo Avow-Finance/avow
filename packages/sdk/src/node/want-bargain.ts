@@ -4,7 +4,7 @@ import { momentWords } from '../sandbox/time-words.js'
 import type { Want, WantChoice, WantReceipt } from '../sandbox/want.js'
 import { termsReceipt } from '../sandbox/want.js'
 import { bargainSentences, bargainSteps, type WantBargainOutcome } from '../sandbox/want-bargain.js'
-import { type BookedHead, bookedHeadLines } from './booked-report.js'
+import { type Acceptance, type BookedHead, bookedHeadLines } from './booked-report.js'
 import { STRANGERS_WORDS } from './offer-search.js'
 import { threadReceipt } from './services.js'
 import { HISTORY_STAYS, stands, threadOutcomeSentence } from './thread-tools.js'
@@ -62,8 +62,18 @@ export function bargainBookedHead(
   const r = bargainReceipt(order, now)
   const receipt = threadReceipt(order)
   if (!r || !receipt) return null
-  const accepted = order.status === 'accepted'
-  return fundedHead(choice, { reserved: r.reserve, receipt, accepted }, offsetMinutes)
+  const acceptance = bargainAcceptance(order, now)
+  return fundedHead(choice, { reserved: r.reserve, receipt, acceptance }, offsetMinutes)
+}
+
+/**
+ * Where the seller stands on a funded bargain at `now`. Past the reserve's acceptance deadline with
+ * no acceptance on the lock, the seller missed it and the reserve goes back, as `awaitAccepted`
+ * judges it.
+ */
+function bargainAcceptance(order: ThreadOrder, now: bigint): Acceptance {
+  if (order.status === 'accepted') return 'accepted'
+  return order.status === 'reserved' && now > order.reserve.acceptBy ? 'missed' : 'awaited'
 }
 
 /**
@@ -89,9 +99,11 @@ export function bargainedLines(
     ...moves,
     HISTORY_STAYS,
     `The seller is ${sellerWords(choice.candidate)}. Bought ${units(r.quantity)} of ${quotedText(r.item)} for ${formatUsd(r.price)}, ${formatUsd(r.unitPrice)} a unit, the price both agents agreed. The price is paid outside the lock, by the route the offer names, and the reserve backs only the charges below.`,
-    order.status === 'accepted'
+    head.acceptance === 'accepted'
       ? 'The seller accepted on the lock, so the commitment stands.'
-      : `The seller has until ${at(r.acceptBy)} to accept on the lock, and the reserve comes back if it doesn't.`,
+      : head.acceptance === 'missed'
+        ? `The seller had until ${at(r.acceptBy)} to accept on the lock and didn't, so the reserve goes back to your business.`
+        : `The seller has until ${at(r.acceptBy)} to accept on the lock, and the reserve comes back if it doesn't.`,
     ...cancelAndDisputeWords(r, want.offsetMinutes),
     STRANGERS_WORDS,
   ]
