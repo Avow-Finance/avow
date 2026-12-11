@@ -225,8 +225,8 @@ export const SANDBOX_PATHS = {
    */
   firmQuoteAnswer: (id: string) => `/v1/sandbox/firm-quote-inbox/${approvalRequestId(id)}`,
   /**
-   * Where a selling agent opts in to firm quote asks or out of them, signed by its enrolled key
-   * under its lock, with a `FirmQuoteOptIn` its signing key signed. Avow keeps the newest and
+   * Where a selling agent opts in to firm quote asks or out of them, signed by its registered
+   * signing key under its lock, with a `FirmQuoteOptIn` the same key signed. Avow keeps the newest and
    * routes asks to the business only while it says the seller answers, and answers with
    * `FirmQuoteOptInStanding`.
    */

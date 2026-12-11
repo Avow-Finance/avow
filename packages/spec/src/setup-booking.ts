@@ -11,18 +11,13 @@ import {
 import { canonicalJson } from './canonical.js'
 import type { HumanApproval, Signed } from './eip712.js'
 import { type QuotedBooking, quotedBookingJson } from './firm-quote.js'
-import {
-  negotiationRules,
-  PRICE_MAY_EXCEED_LISTING,
-  proposedVersion,
-  termsMovedFrom,
-} from './negotiation.js'
+import { firmQuoteAskProblem } from './firm-quote-ask.js'
+import { proposedVersion } from './negotiation.js'
 import { toTokenUnits } from './rail.js'
 import type { ReasonCode } from './reasons.js'
 import {
   offerVersionId,
   SERVICE_CATEGORY,
-  serviceOfferQuote,
   serviceOfferTerms,
   soundOfferVersion,
 } from './service.js'
@@ -305,8 +300,9 @@ export function setupBookingReserveProblem(
  * - the quote is on the listed offer version the booking carries beside it, from the booking's
  *   supplier, for the agent's own key, under the booking's commitment id, salt and terms hash, as a
  *   service;
- * - its price, units and lead time are ones the offer lets a buyer agree to, the price no higher
- *   than the listing and only the terms the offer opens moved, within its lead time band;
+ * - its price, units and lead time are ones the offer lets a buyer agree to, as
+ *   `firmQuoteAskProblem` reads an ask's, refused with its `terms.not_negotiable` or
+ *   `quantity.out_of_range`;
  * - the booking's terms are exactly the ones the offer builds at the quote's price, units, lead time
  *   and moment, under the booking's own arbiter and day-90 share, which hash to the quote's terms
  *   hash under its salt;
@@ -347,20 +343,12 @@ export function firmQuoteProblem(
   ) {
     return 'firm_quote.mismatch'
   }
-  const rules = negotiationRules(offer)
-  if (!PRICE_MAY_EXCEED_LISTING && q.unitPrice > offer.unitPrice) return 'terms.not_negotiable'
-  if (termsMovedFrom(offer, null, q).some((term) => !rules.open.includes(term))) {
-    return 'terms.not_negotiable'
-  }
-  if (q.leadTime !== offer.rules.leadTime) {
-    const band = rules.leadTime
-    if (!band || q.leadTime < band.min || q.leadTime > band.max) return 'terms.not_negotiable'
-  }
+  // The quote's terms are held to the offer by the same rule an ask's are.
+  const unfit = firmQuoteAskProblem(offer, q)
+  if (unfit) return unfit
   let built: Terms
   try {
-    const version = proposedVersion(offer, q)
-    serviceOfferQuote(version, q.quantity)
-    built = serviceOfferTerms(version, q.quantity, q.builtAt, {
+    built = serviceOfferTerms(proposedVersion(offer, q), q.quantity, q.builtAt, {
       arbiter: booking.terms.resolution.arbiter,
       day90SupplierShareBps: booking.terms.resolution.day90SupplierShareBps,
     })

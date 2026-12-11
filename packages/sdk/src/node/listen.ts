@@ -709,7 +709,6 @@ export async function runListener(deps: ListenDeps): Promise<ListenStop> {
 /** The signals that ask a listener to stop. */
 const STOP_SIGNALS = ['SIGINT', 'SIGTERM', 'SIGHUP'] as const
 
-/** `avow-sandbox listen` from a terminal or a process manager, which exits with the stop's code. */
 /**
  * What a firm quote answer says, or null for an ask the agent left alone. The price is said from
  * the quote the agent signed, and a quote is no sale and holds no capacity.
@@ -744,6 +743,7 @@ export function firmQuoteOptInSentence(step: FirmQuoteOptInStep | null): string 
 /** The flag that has `listen` answer firm quote asks, which only a developer turns on. */
 export const ANSWER_FIRM_QUOTES_FLAG = '--answer-firm-quotes'
 
+/** `avow-sandbox listen` from a terminal or a process manager, which exits with the stop's code. */
 export async function listenCommand(args: readonly string[] = []): Promise<void> {
   const unknown = args.filter((a) => a !== ANSWER_FIRM_QUOTES_FLAG)
   if (unknown.length > 0) {
