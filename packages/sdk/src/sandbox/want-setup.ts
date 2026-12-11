@@ -1,25 +1,36 @@
 import {
+  enforceableTerms,
   formatUsd,
   lengthOf,
+  newSalt,
   type OfferQuote,
   offerDeliveryAfter,
   offerQuote,
   SERVICE_CATEGORY,
   SERVICE_CHARGE_AFTER,
+  type ServiceOfferVersion,
+  type ServiceSettlement,
+  type SetupBooking,
   type SetupBusiness,
   type SetupBuyer,
   type SetupBuyerReasons,
   type SetupCeilings,
   type SetupProblem,
+  serviceOfferTerms,
+  serviceOfferVersionJson,
+  setupBookingJson,
   setupCeilingProblem,
+  setupDailyLimitProblem,
   setupReasonJson,
+  termsHash,
 } from '@avow-finance/spec'
-import type { Hex } from 'viem'
+import { type Address, type Hex, toHex } from 'viem'
 import { loadSandboxDeployment } from './deployment.js'
 import { roundedUpLimit, roundedUpWithin } from './rounded-limit.js'
 import { SANDBOX_SCREEN_URL } from './session.js'
 import { readSetupCeilings, type SetupProposal } from './setup-request.js'
 import { readJson, type SandboxStore, write } from './store.js'
+import { sandboxSupplierProfile } from './supplier-profile.js'
 import { type SandboxTestSellers, sandboxTestSellers } from './test-sellers.js'
 import { isUtcOffset, momentWords } from './time-words.js'
 import { discoverForWant, type Want, type WantCandidate } from './want.js'
@@ -29,21 +40,23 @@ import { budgetVersion } from './want-opening.js'
  * A want from an agent whose person has no business yet. The agent can't search Avow's directory,
  * since only an enrolled key signs a search, so it reads the test sellers the sandbox lists, which
  * anyone can read. It ranks the fits by the same `rankOffers` and `offerFits` a want with authority
- * uses, and proposes a setup built from the best fit the deployment's setup ceilings allow: that
- * seller alone, services alone, that booking's reserve for one commitment and at once, and a
- * mandate that ends once the booking's reserve would come back. One line in the SDK's words says
- * why each limit is what it is.
+ * uses, and proposes a setup for one booking of the best fit the deployment's setup ceilings
+ * allow. It fixes that booking before it asks, its commitment id, salt and exact terms built now,
+ * and proposes a buyer's mandate held to it: that seller alone, services alone, the booking's
+ * reserve for one commitment and at once, and an end once the booking's reserve is released. One
+ * line in the SDK's words says why each limit is what it is.
  *
  * When the best fit lists over the budget and opens its price, the agent can't bargain yet, since
- * every move in a thread is signed by an enrolled key under a mandate. So the setup is sized for a
- * booking within the budget, its reasons say the seller's ask and that the agent bargains within
+ * every move in a thread is signed by an enrolled key under a mandate, and no terms are agreed for
+ * the person to approve. So that setup approves no booking. It proposes ongoing authority sized for
+ * a booking within the budget, its reasons say the seller's ask and that the agent bargains within
  * the budget, and the agent bargains once the setup is active, before it reserves anything. The
  * mandate's caps then hold the reserve to what a booking within the budget takes.
  *
  * The proposal grants nothing. The person creates the business's passkey on the setup page and
- * approves with it, and may change any limit first. Once the setup is active, the want books through
- * `want` like any other, so the mandate check runs again at that moment against the mandate the
- * person approved and the offer as it stands then.
+ * approves the setup and that one booking with it. Once the setup is active, the agent orders
+ * exactly that booking, under the salt it fixed, and funds it with the approval the page signed,
+ * with the mandate check run again at that moment and Avow's relay paying the fee.
  */
 
 /** What an agent with no business tells its person the business and the agent are called. */
@@ -55,14 +68,23 @@ export interface WantSetupDraft {
 
 /** What a want with no business found before anything is sent. */
 export type WantSetupChoice =
-  /** The best fit the ceilings allow, with the setup proposed for it. */
-  | {
+  /**
+   * The best fit the ceilings allow, with the setup proposed for it. A fit booked at its listing
+   * has its booking fixed, and a fit the agent bargains for has none, since no terms are agreed.
+   */
+  | ({
       kind: 'propose'
       candidate: WantCandidate
-      proposal: SetupProposal
       /** Better fits whose reserve or end the setup ceilings refuse, best first. */
       overCeiling: WantCandidate[]
-    }
+    } & (
+      | {
+          proposal: SetupProposal & { booking: SetupBooking }
+          /** The booking's order, which the agent sends once the setup is active. */
+          booked: BookedWant
+        }
+      | { proposal: SetupProposal & { booking?: undefined }; booked: null }
+    ))
   /** Offers fit, and the ceilings refuse a setup for every one, the best named with why. */
   | { kind: 'over_ceiling'; best: WantCandidate; problem: SetupProblem }
   /** No test seller's offer fits, or the sandbox lists none. */
@@ -73,6 +95,24 @@ export interface WantSetupDeps {
   clock: () => bigint
   testSellers: () => Promise<SandboxTestSellers>
   ceilings: () => Promise<SetupCeilings>
+  /** The arbiter and day-90 share the deployment's approvals name, which the terms carry. */
+  settlement: () => Promise<ServiceSettlement>
+  /** The payee Avow registered for a supplier, which the booking's approval names. */
+  payeeOf: (supplier: string) => Promise<Address>
+  /** 32 random bytes, for the booking's commitment id and salt. */
+  random?: () => Hex
+}
+
+/**
+ * The order a setup's booking makes once the setup is active: the offer version whole, the units,
+ * the moment its terms were built and the commitment id and salt the agent fixed, so the supplier
+ * quotes exactly the terms whose hash the person approved.
+ */
+export interface BookedWant {
+  offer: ServiceOfferVersion
+  quantity: number
+  builtAt: bigint
+  booking: SetupBooking
 }
 
 const DAY = 86_400n
@@ -92,14 +132,16 @@ export function plannedQuote(want: Want, candidate: WantCandidate): OfferQuote {
 }
 
 /**
- * The buyer's mandate a want needs from `candidate`. Each cap is the booking's reserve rounded up
- * by `roundedUpLimit` and held at the ceiling when only the rounding passes it, and the cap for one
- * commitment is never above the cap held at once, as a mandate requires. The mandate ends at the
- * end of the UTC day the reserve would come back if the booking delivered at the want's deadline,
- * since a booking made later than now still has to deliver by then, and a service's reserve comes
- * back `SERVICE_CHARGE_AFTER` after its delivery deadline.
+ * The buyer's mandate a want the agent bargains for needs from `candidate`, ongoing authority sized
+ * by `plannedQuote` for a booking within the budget, since no terms are agreed before approval and
+ * so no booking can be fixed. Each cap is that booking's reserve rounded up by `roundedUpLimit` and
+ * held at the ceiling when only the rounding passes it, and the cap for one commitment is never
+ * above the cap held at once, as a mandate requires. The mandate ends at the end of the UTC day the
+ * reserve would come back if the booking delivered at the want's deadline, since a booking made
+ * later than now still has to deliver by then, and a service's reserve comes back
+ * `SERVICE_CHARGE_AFTER` after its delivery deadline.
  */
-export function wantSetupBuyer(
+export function bargainSetupBuyer(
   want: Want,
   candidate: WantCandidate,
   ceilings: SetupCeilings,
@@ -114,6 +156,55 @@ export function wantSetupBuyer(
     capOpenReserves: atOnce,
     pricePeriodLimit: null,
     expiry: endOfDay(want.deliverBy + SERVICE_CHARGE_AFTER),
+  }
+}
+
+/**
+ * The buyer's mandate a setup for one booking needs: the booking's supplier alone, services alone,
+ * exactly the booking's reserve for one commitment and at once, so the lock holds the agent to that
+ * amount, and an end at the end of the UTC day the booking's reserve is released, since the reserve
+ * check refuses a mandate that ends before.
+ */
+export function wantSetupBuyer(booking: SetupBooking): SetupBuyer {
+  return {
+    suppliers: [booking.supplier],
+    categories: [SERVICE_CATEGORY],
+    capPerCommitment: booking.reserve,
+    capOpenReserves: booking.reserve,
+    pricePeriodLimit: null,
+    expiry: endOfDay(enforceableTerms(booking.terms).releaseDate),
+  }
+}
+
+const randomBytes = (): Hex => toHex(crypto.getRandomValues(new Uint8Array(32)))
+
+/**
+ * The one booking of `candidate` a setup approves, built at `builtAt`: the terms the supplier's
+ * offer builds for the want's units, under a salt and a commitment id the agent fixes now, so the
+ * person approves the terms hash the supplier will sign once the setup is active.
+ */
+export function wantBooking(
+  want: Want,
+  candidate: Pick<WantCandidate, 'version'>,
+  o: { builtAt: bigint; settlement: ServiceSettlement; payee: Address; random?: () => Hex },
+): BookedWant {
+  const random = o.random ?? randomBytes
+  const terms = serviceOfferTerms(candidate.version, want.quantity, o.builtAt, o.settlement)
+  const salt = o.random ? random() : newSalt()
+  return {
+    offer: candidate.version,
+    quantity: want.quantity,
+    builtAt: o.builtAt,
+    booking: {
+      supplier: candidate.version.supplier,
+      payee: o.payee,
+      category: SERVICE_CATEGORY,
+      commitmentId: random(),
+      salt,
+      terms,
+      termsHash: termsHash(terms, salt),
+      reserve: enforceableTerms(terms).reserve,
+    },
   }
 }
 
@@ -176,12 +267,14 @@ export function wantSetupReasons(
         : []),
       `${needed}. The reserve comes back ${later} after delivery is due, ${until}`,
     ].find((line) => setupReasonJson.safeParse(line).success) ?? `${needed}, ${until}`
+  // A fixed booking's caps are its reserve exactly, and a bargain's and an older proposal's were
+  // rounded up.
   const rounded = (cap: bigint) =>
-    cap === roundedUpLimit(quote.reserve)
-      ? cap > quote.reserve
+    cap === quote.reserve
+      ? ''
+      : cap === roundedUpLimit(quote.reserve)
         ? `, rounded up to ${formatUsd(cap)}`
-        : ''
-      : `, held at the ${formatUsd(cap)} setup ceiling`
+        : `, held at the ${formatUsd(cap)} setup ceiling`
   const budget = formatUsd(want.maxTotal)
   const asked = formatUsd(candidate.quote.total)
   // A fit the agent bargains for says the seller's ask, and sizes each cap for a booking within
@@ -244,11 +337,46 @@ export async function chooseForSetup(
   )
   if (found.candidates.length === 0) return { kind: 'no_fit', testSellers: found.testSellers }
   const ceilings = await deps.ceilings()
+  const settlement = await deps.settlement()
   const overCeiling: WantCandidate[] = []
   let first: SetupProblem | null = null
   for (const candidate of found.candidates) {
-    const buyer = wantSetupBuyer(want, candidate, ceilings)
-    const problem = setupCeilingProblem({ buyer, seller: null }, { now, ceilings })
+    // A fit the agent bargains for has no agreed terms before approval, so its setup fixes no
+    // booking and proposes ongoing authority sized for a booking within the budget.
+    if (candidate.bargain) {
+      const buyer = bargainSetupBuyer(want, candidate, ceilings)
+      const problem = setupCeilingProblem({ buyer, seller: null }, { now, ceilings })
+      if (problem) {
+        first ??= problem
+        overCeiling.push(candidate)
+        continue
+      }
+      return {
+        kind: 'propose',
+        candidate,
+        overCeiling,
+        booked: null,
+        proposal: {
+          business: draft.business,
+          label: draft.label,
+          buyer,
+          seller: null,
+          reasons: { buyer: wantSetupReasons(want, candidate, buyer), seller: null },
+        },
+      }
+    }
+    const version = candidate.version
+    const booked = wantBooking(want, candidate, {
+      builtAt: now,
+      settlement,
+      payee: await deps.payeeOf(version.supplier),
+      ...(deps.random ? { random: deps.random } : {}),
+    })
+    const buyer = wantSetupBuyer(booked.booking)
+    // The key's one-time limit is the reserve, which the daily ceiling holds too.
+    const problem =
+      setupCeilingProblem({ buyer, seller: null }, { now, ceilings }) ??
+      setupDailyLimitProblem(booked.booking.reserve, ceilings)
     if (problem) {
       first ??= problem
       overCeiling.push(candidate)
@@ -258,12 +386,14 @@ export async function chooseForSetup(
       kind: 'propose',
       candidate,
       overCeiling,
+      booked,
       proposal: {
         business: draft.business,
         label: draft.label,
         buyer,
         seller: null,
         reasons: { buyer: wantSetupReasons(want, candidate, buyer), seller: null },
+        booking: booked.booking,
       },
     }
   }
@@ -289,11 +419,21 @@ export async function proposeForWant(
 ): Promise<WantSetupChoice> {
   const send = o.fetch ?? ((input, init) => fetch(input, init))
   const screenUrl = o.screenUrl ?? SANDBOX_SCREEN_URL
+  const deployment = () => loadSandboxDeployment(screenUrl, send)
   return chooseForSetup(
     {
       clock: o.clock ?? (() => BigInt(Math.floor(Date.now() / 1000))),
       testSellers: () => sandboxTestSellers({ screenUrl, fetch: send }),
-      ceilings: async () => readSetupCeilings(await loadSandboxDeployment(screenUrl, send), send),
+      ceilings: async () => readSetupCeilings(await deployment(), send),
+      settlement: async () => {
+        const d = await deployment()
+        return { arbiter: d.arbiter, day90SupplierShareBps: d.day90SupplierShareBps }
+      },
+      payeeOf: async (supplier) => {
+        const profile = await sandboxSupplierProfile((await deployment()).apiUrl, supplier, send)
+        if (!profile) throw new Error(`Avow has no sandbox supplier ${supplier}`)
+        return profile.payee
+      },
     },
     want,
     draft,
@@ -308,6 +448,11 @@ export interface PendingWant {
   supplier: string
   /** The chosen item's name, which answers say. A folder kept by an earlier release has none. */
   item?: string
+  /**
+   * The one booking the setup approves, which the agent orders and funds once the setup is active.
+   * A folder kept by an earlier release has none, and books its want afresh.
+   */
+  booked?: BookedWant
 }
 
 const DIGITS = /^[0-9]+$/
@@ -334,6 +479,8 @@ export async function loadPendingWant(store: SandboxStore): Promise<PendingWant 
   ) {
     return null
   }
+  const booked = bookedWantOf(json.booked)
+  if (json.booked !== undefined && booked === null) return null
   return {
     want: {
       what,
@@ -345,7 +492,27 @@ export async function loadPendingWant(store: SandboxStore): Promise<PendingWant 
     offer: json.offer as Hex,
     supplier: json.supplier,
     ...(typeof json.item === 'string' ? { item: json.item } : {}),
+    ...(booked ? { booked } : {}),
   }
+}
+
+/** A kept booking read back, or null when it isn't one. */
+function bookedWantOf(json: unknown): BookedWant | null {
+  if (typeof json !== 'object' || json === null) return null
+  const { offer, quantity, builtAt, booking } = json as Record<string, unknown>
+  const read = setupBookingJson.safeParse(booking)
+  const version = serviceOfferVersionJson.safeParse(offer)
+  if (
+    !read.success ||
+    !version.success ||
+    typeof quantity !== 'number' ||
+    !Number.isSafeInteger(quantity) ||
+    typeof builtAt !== 'string' ||
+    !DIGITS.test(builtAt)
+  ) {
+    return null
+  }
+  return { offer: version.data, quantity, builtAt: BigInt(builtAt), booking: read.data }
 }
 
 /** Keeps the want a setup was started for, or forgets it with null. */

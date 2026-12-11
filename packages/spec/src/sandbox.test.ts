@@ -217,6 +217,9 @@ describe('whenRetryPasses', () => {
     expect(whenRetryPasses({ code: 'keychain.over_daily_limit', layer: 'keychain' })).toMatch(
       /once the key's day starts again, or once the business raises the daily limit/,
     )
+    expect(whenRetryPasses({ code: 'keychain.over_one_time_limit', layer: 'keychain' })).toBe(
+      "The key's one-time limit never refills, so the same booking can't pass with this key, and no change to the mandate refills it.",
+    )
     expect(whenRetryPasses({ code: 'sponsorship.rate_limited', layer: 'relay' })).toMatch(
       /only limiting .* can pass when you try again later/,
     )
@@ -303,6 +306,15 @@ describe('refusalReason', () => {
       }),
     ).toBe(
       "This booking needs $400. Your agent had $300 left of its $500 held at once, so Avow approved it, but its key has $200 left of its $500 a day, so your account's keychain refused it and no money moved. Your business set that daily limit on chain, and no approval from Avow lifts it.",
+    )
+    expect(
+      refusalReason({
+        code: 'keychain.over_one_time_limit',
+        layer: 'keychain',
+        amounts: { ...amounts, dailyLimit: null, dailyLeft: null },
+      }),
+    ).toBe(
+      "This booking needs $400. Your agent had $300 left of its $500 held at once, but its key has less of its one-time limit left than that, so your account's keychain refused it and no money moved. Your business set that one-time limit on chain, it never refills, and no approval from Avow lifts it.",
     )
   })
 

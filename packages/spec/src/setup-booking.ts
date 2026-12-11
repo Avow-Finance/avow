@@ -1,0 +1,270 @@
+import { type Address, type Hex, isAddressEqual } from 'viem'
+import { z } from 'zod'
+import {
+  BOOKING_ACCEPT_MARGIN,
+  BOOKING_APPROVAL_LASTS,
+  bookingHashShape,
+  bookingShape,
+  bookingTermsHold,
+  humanApprovalFits,
+} from './booking-approval.js'
+import { canonicalJson } from './canonical.js'
+import type { HumanApproval, Signed } from './eip712.js'
+import { toTokenUnits } from './rail.js'
+import type { SetupBuyer } from './setup-proposal.js'
+import { enforceableTerms } from './terms.js'
+import type { Mandate, Terms } from './types.js'
+import { termsJson, toWire } from './wire.js'
+
+/**
+ * The one booking a setup can approve beside its buyer's mandate. An agent whose person has no
+ * business yet fixes the booking it wants before it asks, its commitment id, salt and exact terms,
+ * so the person approves that booking and no other in the same review that creates the business.
+ *
+ * Three layers hold the agent to it, each to a different part. The setup's buyer's mandate names
+ * that supplier alone, holds one commitment and the most held at once to the booking's reserve,
+ * and hands every reserve to a person. The agent's key gets a one-time limit of exactly the reserve,
+ * so the keychain lets it move that much once, ever, and money that comes back doesn't top it up.
+ * And the setup page signs a `HumanApproval` for the booking's exact terms hash over the mandate's
+ * hash, with the setup's id as its nonce, which Avow's reserve check takes once. The lock never
+ * reads the `HumanApproval`, so the exact terms are held by the SDK and Avow's API, and the supplier
+ * and the amount by the lock and the keychain as well.
+ *
+ * The field rides in the setup's terms and in what the person approved without a new version of
+ * `SetupApproval`, as `categories` did: canonical JSON leaves out an absent field, so a setup with
+ * no booking hashes byte for byte as before, and every reader is strict, so a server built before
+ * the field refuses a setup that carries one.
+ */
+
+/**
+ * The booking a setup approves: the supplier and its payee, the mandate category, the commitment id
+ * and salt the agent fixed, the exact version 2 terms and their hash, and the reserve they take. A
+ * booking that relies on another commitment can't be checked before the business exists, so only
+ * version 2 terms are taken. The supplier's agreement names the buyer's business and mandate, so it
+ * comes once the setup has landed, and the booking carries none.
+ */
+export const setupBookingJson = z
+  .strictObject({
+    ...bookingShape,
+    // Read as the spec's own terms type, whose lists are read-only, so terms built in code fit.
+    terms: termsJson.transform((t): Terms => t),
+    ...bookingHashShape,
+  })
+  .refine(bookingTermsHold, 'terms that hash to their terms hash and take the reserve named')
+export type SetupBooking = z.infer<typeof setupBookingJson>
+
+/** Why a setup's booking can't be approved as it stands, with the words for it. */
+export interface SetupBookingProblem {
+  code: 'setup.terms_invalid' | 'setup.approval_mismatch'
+  detail: string
+}
+
+/** When the booking's terms stop being approvable: `BOOKING_ACCEPT_MARGIN` before acceptance ends. */
+export const setupBookingLapse = (b: Pick<SetupBooking, 'terms'>): bigint =>
+  enforceableTerms(b.terms).acceptBy - BOOKING_ACCEPT_MARGIN
+
+/**
+ * Why a booking can't stand beside the mandates a setup proposes or approves at `now`, or null when
+ * it can. A booking comes with a buyer's mandate and no seller's, names exactly the booking's
+ * supplier and, where the mandate names categories, exactly its category. Both caps are the
+ * booking's reserve, so the lock holds the agent to that amount, and the mandate lasts until the
+ * booking's reserve is released, since the reserve check refuses a mandate that ends before. The
+ * booking has to be approvable still, with time left for the supplier to accept once it's funded.
+ */
+export function setupBookingProblem(
+  booking: SetupBooking,
+  t: { buyer: SetupBuyer | null; seller: unknown },
+  now: bigint,
+): SetupBookingProblem | null {
+  const no = (detail: string): SetupBookingProblem => ({ code: 'setup.terms_invalid', detail })
+  const b = t.buyer
+  if (b === null) return no("A booking comes with a buyer's mandate")
+  if (t.seller !== null) return no("A setup with a booking proposes no seller's mandate")
+  if (b.suppliers.length !== 1 || b.suppliers[0] !== booking.supplier) {
+    return no("The buyer's mandate names the booking's supplier alone")
+  }
+  if (
+    b.categories !== undefined &&
+    canonicalJson(b.categories) !== canonicalJson([booking.category])
+  ) {
+    return no("The buyer's mandate names the booking's category alone")
+  }
+  if (b.capPerCommitment !== booking.reserve || b.capOpenReserves !== booking.reserve) {
+    return no(
+      "The buyer's mandate holds one commitment and the most held at once to the booking's reserve",
+    )
+  }
+  if (b.expiry < enforceableTerms(booking.terms).releaseDate) {
+    return no("The buyer's mandate lasts until the booking's reserve is released")
+  }
+  if (setupBookingLapse(booking) <= now) return no("The booking's terms can no longer be accepted")
+  return null
+}
+
+/** Whether two bookings are the same booking, field for field, read in canonical form. */
+export const sameSetupBooking = (a: SetupBooking | undefined, b: SetupBooking | undefined) =>
+  (a === undefined) === (b === undefined) &&
+  (a === undefined || canonicalJson(toWire(a)) === canonicalJson(toWire(b)))
+
+/** The token the agent's key moves, and its decimals, as the mandate's payment limits name it. */
+export interface SetupBookingToken {
+  token: Address
+  decimals: number
+}
+
+/**
+ * Why the buyer's mandate a setup lands doesn't hold the agent to its one booking, or null when it
+ * does. Beside the limits `mandateCarriesSetupBuyer` checks, the mandate hands every reserve to a
+ * person, and the agent's key holds one payment limit, in the token, of exactly the booking's
+ * reserve, once, with a period of 0, so the keychain lets it fund that one reserve and nothing more.
+ * A reserve funded with any fee from the key would need more than the limit, so the booking is
+ * funded only with Avow's relay paying the fee.
+ */
+export function setupBookingMandateProblem(
+  m: Pick<Mandate, 'approvalRule' | 'paymentLimits'>,
+  booking: SetupBooking,
+  token: SetupBookingToken,
+): string | null {
+  if (m.approvalRule.kind !== 'always') return 'The mandate hands every reserve to a person'
+  const [limit, ...more] = m.paymentLimits
+  const once = toTokenUnits(booking.reserve, token.decimals)
+  if (
+    limit === undefined ||
+    more.length > 0 ||
+    !isAddressEqual(limit.token, token.token) ||
+    limit.period !== 0n ||
+    limit.amount !== once
+  ) {
+    return "The agent's key holds one limit of exactly the booking's reserve, once"
+  }
+  return null
+}
+
+/** What a setup's booking approval is built from: the setup, its booking and the mandate's hash. */
+export interface SetupBookingSource {
+  /** The setup's request id, 32 hex characters. */
+  requestId: string
+  booking: SetupBooking
+  /** The hash of the buyer's mandate the setup lands, under the new business's lock. */
+  mandateHash: Hex
+}
+
+/**
+ * The expiry of a setup's booking approval signed at `approvedAt`: an hour on, or the booking's
+ * lapse, whichever comes first.
+ */
+export function setupBookingApprovalExpiry(
+  b: Pick<SetupBooking, 'terms'>,
+  approvedAt: bigint,
+): bigint {
+  const window = approvedAt + BOOKING_APPROVAL_LASTS
+  const lapse = setupBookingLapse(b)
+  return lapse < window ? lapse : window
+}
+
+/**
+ * The `HumanApproval` that approves a setup's one booking, which the setup page signs with the
+ * business's passkey straight after the setup's own approval, and Avow rebuilds to check. It names
+ * the setup's buyer's mandate, the booking's commitment, terms hash, supplier, payee and reserve,
+ * and its nonce is the setup's request id, so it approves this setup's booking and nothing else.
+ * It refuses an expiry past the booking's lapse.
+ */
+export function setupBookingApprovalOf(s: SetupBookingSource, expiry: bigint): HumanApproval {
+  if (expiry > setupBookingLapse(s.booking)) {
+    throw new RangeError("An approval can't outlast the booking's acceptance")
+  }
+  const b = s.booking
+  return {
+    mandateHash: s.mandateHash,
+    commitmentId: b.commitmentId,
+    termsHash: b.termsHash,
+    supplier: b.supplier,
+    payee: b.payee,
+    amount: b.reserve,
+    nonce: BigInt(`0x${s.requestId}`),
+    expiry,
+  }
+}
+
+/**
+ * Why a `HumanApproval` isn't the one `setupBookingApprovalOf` builds for this setup, or doesn't
+ * approve its booking at `now` as `humanApprovalFits` reads it, or null when it is and does. Avow
+ * reads it when the setup page sends it, and again once it holds the agent's key. The signature is
+ * its reader's to check.
+ */
+export function setupBookingApprovalProblem(
+  m: HumanApproval,
+  s: SetupBookingSource,
+  now: bigint,
+): SetupBookingProblem | null {
+  const no = (detail: string): SetupBookingProblem => ({ code: 'setup.approval_mismatch', detail })
+  let built: HumanApproval
+  try {
+    built = setupBookingApprovalOf(s, m.expiry)
+  } catch {
+    return no("The booking's approval outlasts the booking's acceptance")
+  }
+  if (canonicalJson(toWire(built)) !== canonicalJson(toWire(m))) {
+    return no("The booking's approval names another booking, mandate or setup than this one")
+  }
+  if (!humanApprovalFits(m, built, now)) {
+    return no("The booking's approval has expired, or lasts longer than an hour")
+  }
+  return null
+}
+
+/** Why a reserve asked with a setup's booking approval isn't that booking, as Avow refuses it. */
+export type SetupBookingReserveProblem =
+  | 'setup.booking_missing'
+  | 'setup.booking_mismatch'
+  | 'setup.booking_lapsed'
+
+/**
+ * Why a reserve asked with a `HumanApproval` whose nonce names a setup isn't the one booking that
+ * setup approved, or null when it is. `kept` is what Avow kept when the setup landed: the booking
+ * the person approved and the approval the page signed for it, both absent for a setup that
+ * approved no booking. The approval asked with has to be exactly the kept one, signature and all,
+ * and the reserve has to be exactly the booking: its commitment, terms hash, supplier, payee and
+ * reserve, under the mandate the approval names. `now` is checked against the approval's expiry,
+ * and a caller that reads its clock again later runs this again then. Whose agent and business
+ * the setup was for are the caller's to compare, since only it holds the setup's record.
+ */
+export function setupBookingReserveProblem(
+  kept: { booking: SetupBooking | undefined; approval: Signed<HumanApproval> | undefined },
+  asked: {
+    approval: Signed<HumanApproval>
+    mandateHash: Hex
+    commitmentId: Hex
+    termsHash: Hex
+    supplier: string
+    payee: Address
+    reserve: bigint
+  },
+  now: bigint,
+): SetupBookingReserveProblem | null {
+  const { booking, approval } = kept
+  if (booking === undefined || approval === undefined) return 'setup.booking_missing'
+  const same = (a: string, b: string) => a.toLowerCase() === b.toLowerCase()
+  const m = asked.approval.message
+  const sameApproval =
+    asked.approval.chainId === approval.chainId &&
+    same(asked.approval.lock, approval.lock) &&
+    same(asked.approval.signature, approval.signature) &&
+    canonicalJson(toWire(m)) === canonicalJson(toWire(approval.message))
+  if (
+    !sameApproval ||
+    !same(m.mandateHash, asked.mandateHash) ||
+    !same(booking.commitmentId, asked.commitmentId) ||
+    !same(booking.termsHash, asked.termsHash) ||
+    booking.supplier !== asked.supplier ||
+    !isAddressEqual(booking.payee, asked.payee) ||
+    booking.reserve !== asked.reserve ||
+    !same(m.commitmentId, booking.commitmentId) ||
+    !same(m.termsHash, booking.termsHash) ||
+    m.amount !== booking.reserve
+  ) {
+    return 'setup.booking_mismatch'
+  }
+  if (m.expiry <= now) return 'setup.booking_lapsed'
+  return null
+}

@@ -3,6 +3,7 @@ import {
   dollars,
   JOB_CATEGORY,
   mandateHash,
+  NO_SETUP_CEILINGS,
   offerVersionId,
   SANDBOX_PATHS,
   SERVICE_CATEGORY,
@@ -34,6 +35,7 @@ vi.mock('../moderato.js', async (original) => ({
 }))
 
 const { sandboxAgent } = await import('./agent.js')
+const { chooseForWant } = await import('./want.js')
 
 const SELLER = 'sandbox-00000000000000000000000000000000000000c3'
 const STRANGER = 'sandbox-00000000000000000000000000000000000000d4'
@@ -49,6 +51,8 @@ async function enrolled(
     days?: bigint
     priceCap?: bigint
     period?: { amount: bigint; period: bigint }
+    /** A one-time limit on the key in place of its daily limit, as a setup with a booking gives. */
+    oneTime?: bigint
     /** Commitments the agent already made, each with its price and how long ago, in seconds. */
     made?: { price: bigint; ago: bigint }[]
   } = {},
@@ -68,7 +72,7 @@ async function enrolled(
     capOpenReserves: dollars(1000),
     ...(o.priceCap === undefined ? {} : { priceCapPerCommitment: o.priceCap }),
     ...(o.period === undefined ? {} : { pricePeriodLimit: o.period }),
-    dailyLimit: dollars(1000),
+    ...(o.oneTime === undefined ? { dailyLimit: dollars(1000) } : { oneTimeLimit: o.oneTime }),
     expiry: BigInt(Math.floor(Date.now() / 1000)) + (o.days ?? 300n) * 86_400n,
   })
   const store = memoryStore()
@@ -239,6 +243,39 @@ describe("checking a booking before it's made", () => {
     })
     expect(chain.sent).toBe(0)
   })
+
+  it("refuses every booking once the key's one-time limit is spent", async () => {
+    // A $300 one-time limit, all of it moved by the one booking it was set for.
+    const agent = await enrolled({ oneTime: dollars(300) })
+    expect(agent.dailyLimit).toBeNull()
+    chain.leftToday = 0n
+    const refused = await agent.check(booking(300))
+    expect(refused).toMatchObject({
+      passes: false,
+      code: 'keychain.over_one_time_limit',
+      layer: 'keychain',
+      amounts: { dailyLimit: null, dailyLeft: null },
+    })
+    // The mandate's caps would take it, so only the keychain's limit refuses.
+    expect(refused.amounts.left).toBe(dollars(1000))
+    expect(await agent.check(booking(1))).toMatchObject({
+      passes: false,
+      code: 'keychain.over_one_time_limit',
+    })
+    expect(chain.sent).toBe(0)
+  })
+
+  it("passes a booking within what's left of a one-time limit, and refuses one over it", async () => {
+    const agent = await enrolled({ oneTime: dollars(300) })
+    chain.leftToday = dollars(120)
+    expect(await agent.check(booking(120))).toMatchObject({ passes: true })
+    expect(await agent.check(booking(121))).toMatchObject({
+      passes: false,
+      code: 'keychain.over_one_time_limit',
+      layer: 'keychain',
+    })
+    expect(chain.sent).toBe(0)
+  })
 })
 
 const HOUR = 3600n
@@ -263,7 +300,13 @@ const transcripts = (from = SELLER): ServiceOfferVersion => ({
 
 /** A buyer whose mandate names the seller and the categories an order between businesses needs. */
 const buyer = (
-  o: { suppliers?: string[]; categories?: string[]; days?: bigint; priceCap?: bigint } = {},
+  o: {
+    suppliers?: string[]
+    categories?: string[]
+    days?: bigint
+    priceCap?: bigint
+    oneTime?: bigint
+  } = {},
 ) =>
   enrolled({
     suppliers: [SELLER, STRANGER, 'sandbox-business'],
@@ -507,5 +550,72 @@ describe("checking a bid on an offer auction before it's signed", () => {
       code: 'mandate.over_open_reserves_cap',
       layer: 'avow',
     })
+  })
+})
+
+describe('a one-time limit the key spent', () => {
+  /** A want for two transcripts, which the seller lists at $100 with a $50 reserve. */
+  const wanted = () => ({
+    what: 'transcript',
+    quantity: 2,
+    deliverBy: BigInt(Math.floor(Date.now() / 1000)) + 48n * HOUR,
+    maxTotal: dollars(150),
+  })
+  /** What `want` reads, with the test sellers listing transcripts and the agent's own check. */
+  const wantDeps = (agent: Awaited<ReturnType<typeof buyer>>) => ({
+    clock: () => BigInt(Math.floor(Date.now() / 1000)),
+    search: async () => ({
+      ok: false as const,
+      reason: 'offer.listing_unavailable' as const,
+      notice: 'none',
+    }),
+    testSellers: async () => ({
+      listed: true,
+      sellers: [{ businessId: SELLER, name: 'Test Transcripts', offers: [transcripts()] }],
+    }),
+    check: agent.checkOrder,
+    mandate: async () => agent.mandate.message,
+    ceilings: async () => NO_SETUP_CEILINGS,
+    agentKey: async () => agent.mandate.message.agentKey,
+  })
+
+  it('refuses an order, and want answers refused with no change to ask for', async () => {
+    const agent = await buyer({ oneTime: dollars(300) })
+    chain.leftToday = 0n
+    expect(await agent.checkOrder({ offer: transcripts(), quantity: 2 })).toMatchObject({
+      passes: false,
+      code: 'keychain.over_one_time_limit',
+      layer: 'keychain',
+    })
+    // No change to the mandate refills the keychain's limit, so even a wider mandate is refused.
+    expect(
+      await agent.checkOrder({
+        offer: transcripts(),
+        quantity: 2,
+        assume: {
+          capOpenReserves: { from: dollars(1000), to: dollars(5000) },
+          reasons: { capOpenReserves: 'Room for more orders' },
+        },
+      }),
+    ).toMatchObject({ passes: false, code: 'keychain.over_one_time_limit' })
+    const choice = await chooseForWant(wantDeps(agent), wanted())
+    expect(choice).toMatchObject({
+      kind: 'refused',
+      best: { refusal: { code: 'keychain.over_one_time_limit', layer: 'keychain' }, change: null },
+      blocked: null,
+    })
+    expect(chain.sent).toBe(0)
+  })
+
+  it("books within what's left of it, and refuses past it", async () => {
+    const agent = await buyer({ oneTime: dollars(300) })
+    chain.leftToday = dollars(50)
+    expect(await chooseForWant(wantDeps(agent), wanted())).toMatchObject({ kind: 'book' })
+    chain.leftToday = dollars(49)
+    expect(await chooseForWant(wantDeps(agent), wanted())).toMatchObject({
+      kind: 'refused',
+      best: { refusal: { code: 'keychain.over_one_time_limit' }, change: null },
+    })
+    expect(chain.sent).toBe(0)
   })
 })

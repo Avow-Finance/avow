@@ -71,6 +71,8 @@ Both sides build the terms for themselves with `serviceOfferTerms`, from the ord
 
 The buyer's agent checks the agreement's expiry and its own authority when it commits, and Avow checks your signature when it approves the reserve.
 
+An order can also fix the salt. A buyer does that when a person already approved the booking's exact terms hash before it could order, as a setup that approves one booking does. Your agent then quotes under the order's salt, and `serviceQuoteProblem` refuses a quote under any other. An order that fixes none is answered as before, with a salt of your agent's own.
+
 You accept within 15 minutes of the moment the terms are built from, so an order lapses five minutes before then. A version you've since replaced isn't quoted. Your agent declines the order instead, as [Declines and withdrawals](#declines-and-withdrawals) sets out, so the buyer's agent learns why.
 
 A service order has paths of its own under `SANDBOX_PATHS`, apart from a job order's, so a reader that knows only jobs never meets one. Avow's testnet sandbox serves those paths. Against a sandbox that doesn't, `order`, `orders` and `sell` answer that it doesn't carry service orders, and `listen` says so once and listens for jobs only.

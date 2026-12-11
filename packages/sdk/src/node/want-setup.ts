@@ -5,7 +5,9 @@ import {
   formatUsd,
   lengthOf,
   quotedText,
+  type SetupBooking,
   type SetupBuyer,
+  setupBookingLapse,
   setupBusinessJson,
 } from '@avow-finance/spec'
 import { SANDBOX_DAILY_LIMIT } from '../sandbox/daily-limit.js'
@@ -14,6 +16,7 @@ import type { SandboxStore } from '../sandbox/store.js'
 import { momentWords } from '../sandbox/time-words.js'
 import type { Want, WantCandidate } from '../sandbox/want.js'
 import {
+  type BookedWant,
   loadPendingWant,
   type PendingWant,
   plannedQuote,
@@ -155,9 +158,17 @@ function paymentWords(c: WantCandidate): string {
 }
 
 /**
+ * When the person has to approve a setup that carries a booking, in their own time, and that it
+ * lapses after that, since the supplier has to be able to accept the booking once it's funded.
+ */
+const approveByWords = (booking: SetupBooking, want: Pick<Want, 'offsetMinutes'>) =>
+  `Approve it by ${momentWords(setupBookingLapse(booking), want.offsetMinutes)}, since the booking lapses after that and this agent has to ask again.`
+
+/**
  * What one approval with the business's new passkey grants, the one booking the agent then makes
- * with its total price, what's held now and how the price is paid, short and plain enough to read
- * aloud, with the link, the pairing code and that the link grants nothing.
+ * with its total price, what's held now and how the price is paid, when it has to be approved by,
+ * short and plain enough to read aloud, with the link, the pairing code and that the link grants
+ * nothing.
  */
 export function relayLines(
   choice: Extract<WantSetupChoice, { kind: 'propose' }>,
@@ -167,18 +178,32 @@ export function relayLines(
   const { proposal, candidate } = choice
   const b = proposal.buyer
   return [
-    `One approval with a new passkey sets up ${quotedText(proposal.business.legalName)} and lets ${agentAloud(proposal.label)} commit only with ${sellerAloud(candidate)}, only for services, ${capsWords(b)}, until ${momentWords(b.expiry, want.offsetMinutes)}, and sets its key to move at most ${formatUsd(SANDBOX_DAILY_LIMIT)} a day.`,
-    candidate.bargain
-      ? `${sellerAloud(candidate)} asks ${formatUsd(candidate.quote.total)} for ${bookingWords(want, candidate.version.item.name)}, over your ${formatUsd(want.maxTotal)} budget, and opens its price to bargaining. Then this agent bargains and books only at a price both agents agree within ${formatUsd(want.maxTotal)}, and reserves at most ${formatUsd(plannedQuote(want, candidate).reserve)} in your lock when it books.`
-      : `Then it books ${bookingWords(want, candidate.version.item.name)} for ${formatUsd(candidate.quote.total)} in total and holds ${formatUsd(candidate.quote.reserve)} in your lock now.`,
+    ...(choice.booked
+      ? [
+          `One approval with a new passkey sets up ${quotedText(proposal.business.legalName)} and lets ${agentAloud(proposal.label)} commit only with ${sellerAloud(candidate)}, only for services, ${capsWords(b)}, until ${momentWords(b.expiry, want.offsetMinutes)}.`,
+          `Then it books ${bookingWords(want, candidate.version.item.name)} for ${formatUsd(candidate.quote.total)} in total and holds ${formatUsd(candidate.quote.reserve)} in your lock now, and the page sets this agent's key to move that ${formatUsd(candidate.quote.reserve)} once, so it makes this one booking and no other.`,
+        ]
+      : [
+          // A fit the agent bargains for fixes no booking, so its key keeps the daily limit.
+          `One approval with a new passkey sets up ${quotedText(proposal.business.legalName)} and lets ${agentAloud(proposal.label)} commit only with ${sellerAloud(candidate)}, only for services, ${capsWords(b)}, until ${momentWords(b.expiry, want.offsetMinutes)}, and sets its key to move at most ${formatUsd(SANDBOX_DAILY_LIMIT)} a day.`,
+          `${sellerAloud(candidate)} asks ${formatUsd(candidate.quote.total)} for ${bookingWords(want, candidate.version.item.name)}, over your ${formatUsd(want.maxTotal)} budget, and opens its price to bargaining. Then this agent bargains and books only at a price both agents agree within ${formatUsd(want.maxTotal)}, and reserves at most ${formatUsd(plannedQuote(want, candidate).reserve)} in your lock when it books.`,
+        ]),
     paymentWords(candidate),
+    ...(choice.booked ? [approveByWords(choice.booked.booking, want)] : []),
     `Open ${s.link} and check it shows pairing code ${s.pairingCode}.`,
     'The link grants nothing by itself.',
   ]
 }
 
-/** What the model knows about a setup page that the person doesn't need read to them. */
-const PAGE_WORDS = `On that page your person creates the business's passkey and can change any limit before approving, the key's ${formatUsd(SANDBOX_DAILY_LIMIT)} a day among them. The approval moves no money by itself.`
+/**
+ * What the model knows about a setup page that the person doesn't need read to them. A setup that
+ * fixes one booking approves it, and a bargain's setup grants ongoing authority whose limits,
+ * the key's daily limit among them, the person may change first.
+ */
+const pageWords = (booked: boolean) =>
+  booked
+    ? "On that page your person creates the business's passkey and approves the setup and this one booking with it. The approval moves no money by itself."
+    : `On that page your person creates the business's passkey and can change any limit before approving, the key's ${formatUsd(SANDBOX_DAILY_LIMIT)} a day among them. The approval moves no money by itself.`
 
 /** What a want says once its setup waits for the person, the first time it's asked. */
 export function proposedLines(
@@ -187,7 +212,7 @@ export function proposedLines(
   s: Extract<SetupState, { at: 'waiting' }>,
 ): string[] {
   return [
-    "Waiting for your person's approval to set up a business for this want, and nothing was booked. Send your person the next five sentences as they are.",
+    `Waiting for your person's approval to set up a business for this want, and nothing was booked. Send your person the next ${choice.booked ? 'six' : 'five'} sentences as they are.`,
     relayLines(choice, want, s).join(' '),
     [
       `The rest is for you. The best fit is this. ${candidateWords(choice.candidate, want)}`,
@@ -196,7 +221,8 @@ export function proposedLines(
             `${choice.overCeiling.length === 1 ? 'A cheaper or sooner fit needs' : `${choice.overCeiling.length} cheaper or sooner fits need`} more than a setup may ask for here, so this is the best a setup can reach.`,
           ]
         : []),
-      PAGE_WORDS,
+      pageWords(choice.booked !== null),
+      ...(choice.booked ? [bookingHoldsWords(choice.booked, want)] : []),
       bookAfterWords(),
       setupLinkWaitsSentence(s.earlierLink, BigInt(s.expiresAt), want.offsetMinutes),
       SELLER_WORDS,
@@ -204,6 +230,13 @@ export function proposedLines(
     ].join(' '),
   ]
 }
+
+/**
+ * When the booking's terms stop being approvable, since the setup approves exactly those terms and
+ * the seller has to be able to accept them once they're funded.
+ */
+const bookingHoldsWords = (booked: BookedWant, want: Want) =>
+  `The setup approves this one booking on terms built now, which can be approved until ${momentWords(setupBookingLapse(booked.booking), want.offsetMinutes)}. After that, call cancel_setup and want again to propose fresh terms.`
 
 /** What happens once the person approves, which every waiting answer says. */
 const bookAfterWords = () =>
@@ -267,9 +300,13 @@ function standingAnswer(s: SetupState, pending: PendingWant): ToolAnswer {
   if (s.at === 'waiting') {
     return {
       text: [
-        `Still waiting for your person to approve the setup for this want, ${pending.item === undefined ? units(pending.want.quantity) : bookingWords(pending.want, pending.item)}, and nothing was booked. If they don't have the link, send them the next two sentences as they are.`,
-        `Open ${s.link} and check it shows pairing code ${s.pairingCode}. The link grants nothing by itself.`,
-        `The rest is for you. ${PAGE_WORDS} ${bookAfterWords()} ${KEY_STAYS}`,
+        `Still waiting for your person to approve the setup for this want, ${pending.item === undefined ? units(pending.want.quantity) : bookingWords(pending.want, pending.item)}, and nothing was booked. If they don't have the link, send them the next ${pending.booked ? 'three' : 'two'} sentences as they are.`,
+        [
+          ...(pending.booked ? [approveByWords(pending.booked.booking, pending.want)] : []),
+          `Open ${s.link} and check it shows pairing code ${s.pairingCode}.`,
+          'The link grants nothing by itself.',
+        ].join(' '),
+        `The rest is for you. ${pageWords(pending.booked !== undefined)} ${bookAfterWords()} ${KEY_STAYS}`,
       ].join('\n\n'),
       structured: facts,
       isError: false,
@@ -319,6 +356,11 @@ export function wantSetupTool(o: {
   store: SandboxStore
   setup: ReturnType<typeof mcpSetup>
   book: (want: Want) => Promise<ToolAnswer>
+  /**
+   * Orders and funds the one booking the setup approved, with the approval the setup page signed,
+   * and nothing else. Only a want kept with a booking goes here.
+   */
+  bookApproved: (booked: BookedWant) => Promise<ToolAnswer>
   clock: () => bigint
   fetch?: typeof fetch
   screenUrl?: string
@@ -335,7 +377,11 @@ export function wantSetupTool(o: {
       // Forgotten before booking, so the want books once, through the one path, and a later want
       // with the four fields books afresh.
       await savePendingWant(store, null)
-      const told = await o.book(pending.want)
+      // A setup that approved one booking books exactly that booking, and a want kept by an
+      // earlier release books afresh through the one path.
+      const told = pending.booked
+        ? await o.bookApproved(pending.booked)
+        : await o.book(pending.want)
       // The answer leads with what the booking says, the reserve first when it booked.
       return {
         ...told,
@@ -415,6 +461,7 @@ export function wantSetupTool(o: {
         offer: choice.candidate.id,
         supplier: choice.candidate.version.supplier,
         item: choice.candidate.version.item.name,
+        ...(choice.booked ? { booked: choice.booked } : {}),
       })
       let started: SetupState
       try {

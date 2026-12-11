@@ -11,6 +11,12 @@ import { isPricePeriodLimit } from './mandate.js'
 import type { ReasonCode } from './reasons.js'
 import { type SellerMandateTerms, sellerMandateTermsProblem } from './seller-mandate.js'
 import {
+  type SetupBooking,
+  sameSetupBooking,
+  setupBookingJson,
+  setupBookingProblem,
+} from './setup-booking.js'
+import {
   proposalShape,
   proposes,
   reasonsFit,
@@ -60,6 +66,11 @@ const proposalFields = {
   /** The network the setup is for, as its chain id. Avow takes a setup only for its own chain. */
   chainId: z.number().int().positive(),
   ...proposalShape,
+  /**
+   * The one booking the setup approves beside its buyer's mandate, or absent for a setup that
+   * approves ongoing authority alone. An absent field leaves the terms hashing as before.
+   */
+  booking: setupBookingJson.optional(),
 }
 
 /**
@@ -104,6 +115,8 @@ export const setupApprovedJson = z
     business: setupBusinessJson,
     buyer: setupBuyerJson.nullable(),
     seller: setupSellerJson.nullable(),
+    /** The booking the agent proposed, exactly, when it proposed one. The person can't change it. */
+    booking: setupBookingJson.optional(),
   })
   .refine(proposes, 'an approval approves a mandate')
 export type SetupApproved = z.infer<typeof setupApprovedJson>
@@ -289,15 +302,36 @@ export function setupDailyLimitProblem(
  * outside a setup's terms and are read from the mandate that carries them out. Each limit holds no
  * more than the daily ceiling over a window of at least a day, so no shorter window lets the key
  * move more in a day.
+ *
+ * The one exception is a setup that approves one booking, whose key gets a one-time limit, a period
+ * of 0, which never refills. `oneTime` is that booking's reserve in the token's base units, and a
+ * one-time limit passes only when it's exactly that amount, within the daily ceiling. It moves less
+ * over the key's whole life than a daily limit of the same amount moves in a day. Any other
+ * one-time limit is refused as `setup.terms_invalid`, with no booking or with one, whether or not
+ * the deployment sets a daily ceiling. With no booking, `oneTime` is null and every limit under a
+ * day is refused as before where a daily ceiling is set.
  */
 export function setupKeyLimitProblem(
   limits: readonly { amount: bigint; period: bigint }[],
   ceilings: SetupCeilings,
+  oneTime: bigint | null = null,
 ): SetupProblem | null {
+  // A one-time limit is refused wherever it isn't exactly a booking's reserve, whatever the
+  // deployment's ceilings, so a deployment that sets no daily ceiling never admits one either.
+  for (const l of limits) {
+    if (l.period === 0n && (oneTime === null || l.amount !== oneTime)) {
+      return {
+        code: 'setup.terms_invalid',
+        detail:
+          "The agent's key has a one-time limit, which a setup gives only for exactly the reserve of the one booking it approves",
+      }
+    }
+  }
   if (ceilings.dailyLimit === null) return null
   for (const l of limits) {
     const over = setupDailyLimitProblem(l.amount, ceilings)
     if (over) return over
+    if (l.period === 0n) continue
     if (l.period < DAY) {
       return {
         code: 'setup.over_ceiling',
@@ -313,11 +347,16 @@ export function setupKeyLimitProblem(
  * Why the mandates a setup proposes or approves can't stand at `now`, or null when they can. A
  * buyer's mandate allows something above zero for one commitment, no more for one than at once,
  * ends after `now`, and holds any limit over a period to one that can stand. A seller's mandate
- * binds a signing key other than the agent's own key. Then each is held to the ceilings by
+ * binds a signing key other than the agent's own key. A booking, when there is one, stands beside
+ * them as `setupBookingProblem` reads it. Then each is held to the ceilings by
  * `setupCeilingProblem`. It reads only what's in front of it.
  */
 export function setupTermsProblem(
-  t: { buyer: SetupBuyer | null; seller: SellerMandateTerms | null },
+  t: {
+    buyer: SetupBuyer | null
+    seller: SellerMandateTerms | null
+    booking?: SetupBooking | undefined
+  },
   c: { agentKey: Address; now: bigint; ceilings: SetupCeilings },
 ): SetupProblem | null {
   const no = (detail: string): SetupProblem => ({ code: 'setup.terms_invalid', detail })
@@ -341,6 +380,10 @@ export function setupTermsProblem(
     }
     if (s.expiry <= c.now) return no("The seller's mandate ends after now")
   }
+  if (t.booking !== undefined) {
+    const booked = setupBookingProblem(t.booking, t, c.now)
+    if (booked) return booked
+  }
   return setupCeilingProblem(t, c)
 }
 
@@ -348,11 +391,12 @@ export function setupTermsProblem(
  * Why what the person approved can't carry out what the agent proposed, or null when it can. The
  * person may change any limit, and may approve one mandate and leave the other, so each is
  * approved on its own terms. They can't approve a mandate nobody proposed, and a seller's mandate
- * keeps the signing key the agent proved it holds. What they approved is then held to
+ * keeps the signing key the agent proved it holds, and a booking is approved exactly as proposed,
+ * since its terms hash is what the supplier signs. What they approved is then held to
  * `setupTermsProblem`, ceilings and all.
  */
 export function setupApprovedProblem(
-  proposed: Pick<SetupTerms, 'buyer' | 'seller'>,
+  proposed: Pick<SetupTerms, 'buyer' | 'seller' | 'booking'>,
   approved: SetupApproved,
   c: { agentKey: Address; now: bigint; ceilings: SetupCeilings },
 ): SetupProblem | null {
@@ -369,6 +413,9 @@ export function setupApprovedProblem(
     !isAddressEqual(approved.seller.signingKey, proposed.seller.signingKey)
   ) {
     return no("A seller's mandate binds the signing key the agent proved it holds")
+  }
+  if (!sameSetupBooking(approved.booking, proposed.booking)) {
+    return no('A setup approves exactly the booking the agent proposed, or none was proposed')
   }
   return setupTermsProblem(approved, c)
 }

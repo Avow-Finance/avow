@@ -198,6 +198,13 @@ export const SANDBOX_PATHS = {
    * cancelling one already cancelled answers it again.
    */
   setupCancel: (id: string) => `/v1/sandbox/setup-requests/${approvalRequestId(id)}/cancel`,
+  /**
+   * Where the same key reads the approval of the one booking its setup approved, signed the same
+   * way with an empty object, as a `SetupBookingAnswer`. It names a `HumanApproval` only once the
+   * setup is active and approved a booking, and null otherwise. Holding it grants nothing by
+   * itself: Avow's reserve check takes it once, for exactly that booking, within every limit.
+   */
+  setupBooking: (id: string) => `/v1/sandbox/setup-requests/${approvalRequestId(id)}/booking`,
   /** Where the business's console sends the administrator's approval of one agent's request. */
   agentApproval: (agentKey: Address) =>
     `/v1/sandbox/agent-requests/${agentKey.toLowerCase()}/approval`,
@@ -846,6 +853,8 @@ export function refusalReason(r: Pick<Refused, 'code' | 'layer' | 'amounts'>): s
           ? 'that is more than its key can still move today'
           : `its key has ${formatUsd(dailyLeft)} left of its ${formatUsd(dailyLimit)} a day`
       }, so ${who} refused it and no money moved. Your business set that daily limit on chain, and no approval from Avow lifts it.`
+    case 'keychain.over_one_time_limit':
+      return `This booking needs ${formatUsd(needed)}. Your agent had ${formatUsd(left)} left of its ${formatUsd(authority)} held at once, but its key has less of its one-time limit left than that, so ${who} refused it and no money moved. Your business set that one-time limit on chain, it never refills, and no approval from Avow lifts it.`
     case 'mandate.over_open_reserves_cap':
       return `This booking needs ${formatUsd(needed)} and your agent has ${formatUsd(left)} left of its ${formatUsd(authority)} held at once, so ${who} refused the reserve and no money moved.${onChain}`
     case 'mandate.over_commitment_cap':
@@ -878,13 +887,17 @@ const RELAY_FOR_NOW: readonly ReasonCode[] = [
 
 /**
  * When the same booking could pass, said as plainly as the refusal. Held reserves come back as
- * their bookings release or are cancelled, the key's daily limit starts again each day, and the
+ * their bookings release or are cancelled, the key's daily limit starts again each day while a
+ * one-time limit never refills, and the
  * relay can be short of time or budget for a while. Anything else in the mandate changes only when
  * the business signs a new one, and a refusal nothing explained might not come again.
  */
 export function whenRetryPasses(r: Pick<Refused, 'code' | 'layer'>): string {
   if (r.layer === 'unknown') {
     return 'The same booking might pass if you try again.'
+  }
+  if (r.code === 'keychain.over_one_time_limit') {
+    return "The key's one-time limit never refills, so the same booking can't pass with this key, and no change to the mandate refills it."
   }
   if (r.layer === 'keychain') {
     return "The same booking can pass once the key's day starts again, or once the business raises the daily limit on chain. Reserves cancelled today still count until then."

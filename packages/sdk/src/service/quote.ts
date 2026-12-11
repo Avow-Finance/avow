@@ -17,7 +17,7 @@ import { type Hex, hexToBigInt, toHex } from 'viem'
 
 export interface ServiceQuoteInput {
   /** The order, whose offer the supplier has already found among the versions it published. */
-  order: Pick<ServiceOrderRequest, 'offer' | 'quantity' | 'builtAt' | 'commitmentId'>
+  order: Pick<ServiceOrderRequest, 'offer' | 'quantity' | 'builtAt' | 'commitmentId' | 'salt'>
   /** The buyer, which the agreement names with its agent's mandate. */
   buyer: JobBuyer
   /** The business selling, as Avow registered it as a supplier. */
@@ -39,8 +39,8 @@ export interface ServiceQuoteInput {
 const randomUint = () => hexToBigInt(toHex(crypto.getRandomValues(new Uint8Array(16))))
 
 /**
- * Quotes a service order. The terms are the ones the order builds, with nothing moved, under a new
- * salt. The signing key signs the terms agreement naming the order's commitment id, the buyer under
+ * Quotes a service order. The terms are the ones the order builds, with nothing moved, under the
+ * salt the order fixed or else a new one. The signing key signs the terms agreement naming the order's commitment id, the buyer under
  * its mandate, this business as supplier, the service category, and the seller's mandate the
  * agent sells under when one is in force. Naming it shows the buyer which mandate the sale was
  * agreed under, and proves no check of it. It throws when the offer names
@@ -55,7 +55,8 @@ export async function quoteService(input: ServiceQuoteInput): Promise<ServiceQuo
     throw new Error("The order's offer names another business")
   }
   const terms = serviceOfferTerms(order.offer, order.quantity, order.builtAt, input.settlement)
-  const salt = newSalt()
+  // A salt the buyer fixed is quoted under, since a person may have approved its terms hash.
+  const salt = order.salt ?? newSalt()
   const agreement: TermsAgreement = {
     commitmentId: order.commitmentId,
     termsHash: termsHash(terms, salt),

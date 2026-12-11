@@ -373,6 +373,20 @@ describe('what a want chooses', () => {
     })
   })
 
+  it("is refused with no change offered when the key's one-time limit is spent", async () => {
+    const offer = gpuHour(sellerId(1), 4)
+    const { deps: d } = deps({
+      listed: [offer],
+      refuse: () => ({ code: 'keychain.over_one_time_limit', layer: 'keychain' }),
+    })
+    const choice = await chooseForWant(d, want)
+    expect(choice).toMatchObject({
+      kind: 'refused',
+      best: { refusal: { code: 'keychain.over_one_time_limit' }, change: null },
+      blocked: null,
+    })
+  })
+
   it("holds the terms to the want when it checks, so a delivery that slipped isn't booked", async () => {
     // Fits when found, an hour before the deadline, and delivers past it by the time it's checked.
     const offer = gpuHour(sellerId(1), 4, 24n)

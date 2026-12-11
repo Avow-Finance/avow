@@ -1,4 +1,5 @@
-import { dollars, offerMatch, type ServiceOfferVersion } from '@avow-finance/spec'
+import { dollars, offerMatch, type ServiceOfferVersion, testnetDemoTerms } from '@avow-finance/spec'
+import { zeroAddress } from 'viem'
 import { describe, expect, it } from 'vitest'
 import { type Want, type WantCandidate, wantSearch } from '../sandbox/want.js'
 import type { WantSetupChoice } from '../sandbox/want-setup.js'
@@ -47,6 +48,9 @@ function relayFor(version: ServiceOfferVersion, testBusiness: boolean, bargain =
     kind: 'propose',
     candidate,
     overCeiling: [],
+    // Only the booking's terms are read here, for when it has to be approved by. A fit the agent
+    // bargains for fixes no booking, so its setup carries none.
+    booked: bargain ? null : { booking: { terms: testnetDemoTerms(NOW + 3600n, zeroAddress) } },
     proposal: {
       business: { legalName: 'Zushi Labs' },
       label: 'My agent',

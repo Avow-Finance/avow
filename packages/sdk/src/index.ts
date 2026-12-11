@@ -187,6 +187,7 @@ export {
 export {
   cancelSetup,
   type EarlierLink,
+  readSetupBooking,
   readSetupCeilings,
   readSetupStanding,
   type SetUpOptions,
@@ -248,6 +249,7 @@ export {
 } from './sandbox/want-bargain.js'
 export { budgetUnitPrice, OPENING_BPS, openingPrice, opensPrice } from './sandbox/want-opening.js'
 export {
+  bargainSetupBuyer,
   chooseForSetup,
   plannedQuote,
   proposeForWant,

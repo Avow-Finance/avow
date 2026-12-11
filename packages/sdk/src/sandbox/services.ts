@@ -2,6 +2,7 @@ import {
   type CommitmentReference,
   canonicalJson,
   type DeclineReason,
+  type HumanApproval,
   handsToPerson,
   isJobOfferVersion,
   type JobOfferVersion,
@@ -37,6 +38,7 @@ import {
   type ServiceOrder,
   type ServiceOrderRequest,
   type ServiceQuote,
+  type Signed,
   saleContentOf,
   saleFacts,
   serviceOfferTerms,
@@ -460,6 +462,13 @@ export interface SandboxServices {
      * the purchase's first order, and an order built at a given moment carries on none.
      */
     againFor?: string
+    /**
+     * The commitment id and salt a person already approved the terms hash of, as a setup that
+     * approved one booking fixed them, with `builtAt` given too. The supplier quotes under that
+     * salt, so the terms hash is the one approved. Left out, the order picks a new commitment id and
+     * the supplier its salt.
+     */
+    fixed?: FixedBooking
   }): Promise<ServiceOrder>
   /** The orders this agent sent and hasn't seen through, oldest first, for `buy` to resume. */
   unfinished(): Promise<ServiceOrderRequest[]>
@@ -487,9 +496,20 @@ export interface SandboxServices {
    */
   buy(
     o: (
-      | { offer: ServiceOfferVersion; quantity: number; builtAt?: bigint; againFor?: string }
+      | {
+          offer: ServiceOfferVersion
+          quantity: number
+          builtAt?: bigint
+          againFor?: string
+          fixed?: FixedBooking
+        }
       | { resume: string }
     ) & {
+      /**
+       * The administrator's approval of exactly the booking a fixed order makes, which the mandate
+       * hands to a person. It lifts no limit, and Avow's reserve check takes it once.
+       */
+      humanApproval?: Signed<HumanApproval>
       expiresIn?: bigint
       onStep?: (step: ServiceBuyStep) => void
       pollEvery?: number
@@ -710,6 +730,12 @@ export interface SandboxServices {
     every?: number
     signal?: AbortSignal
   }): Promise<void>
+}
+
+/** The commitment id and salt of a booking a person approved before it was ordered. */
+export interface FixedBooking {
+  commitmentId: Hex
+  salt: Hex
 }
 
 /** What the store keeps for services: a supplier's offers and quotes, and a buyer's unfinished orders. */
@@ -1126,17 +1152,23 @@ export async function sandboxServices(o: MailboxOptions = {}): Promise<SandboxSe
     const now = systemClock()
     const purchase = await carriedOn(p, now, lapsed)
     const builtAt = p.builtAt ?? now
+    if (p.fixed && p.builtAt === undefined) {
+      throw new RangeError(
+        'A booking a person approved is ordered at the moment its terms were built.',
+      )
+    }
     let wait = p.expiresIn ?? SERVICE_ORDER_SECONDS
     if (wait > SERVICE_ORDER_SECONDS) wait = SERVICE_ORDER_SECONDS
     // An order sent again lapses with its purchase's hour at the latest.
     const left = purchase ? purchase.firstBuiltAt + PURCHASE_WINDOW - now : wait
     const request: ServiceOrderRequest = {
       orderId: random(16).slice(2),
-      commitmentId: random(32),
+      commitmentId: p.fixed?.commitmentId ?? random(32),
       offer: p.offer,
       quantity: p.quantity,
       builtAt,
       expiry: builtAt + (left < wait ? left : wait),
+      ...(p.fixed ? { salt: p.fixed.salt } : {}),
     }
     // An order the mailbox would refuse is refused here, before it's kept or sent.
     const problem = serviceOrderProblem(request, systemClock())
@@ -1337,6 +1369,7 @@ export async function sandboxServices(o: MailboxOptions = {}): Promise<SandboxSe
       commitmentId: mine.commitmentId,
       supplier: mine.offer.supplier,
       quote,
+      ...(p.humanApproval ? { humanApproval: p.humanApproval } : {}),
     })
     if (!reserved.ok) return { ok: false, reason: reserved.reason, order: current }
     const { fundedIn } = reserved
@@ -1359,6 +1392,7 @@ export async function sandboxServices(o: MailboxOptions = {}): Promise<SandboxSe
     commitmentId: Hex
     supplier: string
     quote: ServiceQuote
+    humanApproval?: Signed<HumanApproval>
   }): Promise<{ ok: true; fundedIn: Hex | null } | { ok: false; reason: ReasonCode }> {
     const { commitmentId, supplier, quote } = o
     let fundedIn: Hex | null = null
@@ -1369,6 +1403,7 @@ export async function sandboxServices(o: MailboxOptions = {}): Promise<SandboxSe
         salt: quote.salt,
         agreement: quote.agreement,
         supplierSignature: quote.supplierSignature,
+        ...(o.humanApproval ? { humanApproval: o.humanApproval } : {}),
       })
       if (result.ok) {
         fundedIn = result.commitment.reservedIn ?? null

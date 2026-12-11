@@ -76,11 +76,13 @@ import {
   sandboxServices,
 } from '../sandbox/services.js'
 import { sessionUrl } from '../sandbox/session.js'
+import { readSetupBooking } from '../sandbox/setup-request.js'
 import { checkShared, isPayee, sharedJson, sharedSentences } from '../sandbox/shared.js'
 import { toDollars } from '../sandbox/terms.js'
 import { sandboxTestSellers } from '../sandbox/test-sellers.js'
 import { TRIAL_SENTENCE } from '../sandbox/trial.js'
 import { type Want, type WantChoice, wantReceipt } from '../sandbox/want.js'
+import type { BookedWant } from '../sandbox/want-setup.js'
 import { APPROVAL_CARD_MIME, APPROVAL_CARD_URI, approvalCardHtml } from './approval-card.js'
 import { bookedHeadFacts, bookedHeadLines, commitmentHead } from './booked-report.js'
 import { BOOKING_CARD_URI, bookingCardHtml } from './booking-card.js'
@@ -1360,6 +1362,7 @@ export function mcpAgent(
     store,
     setup: setup.setup,
     book: (w) => bookWant(w),
+    bookApproved: (b) => bookApproved(b),
     clock,
     ...(options.fetch ? { fetch: options.fetch } : {}),
   })
@@ -2582,6 +2585,57 @@ export function mcpAgent(
       ].join(' '),
       structured: bargainFacts(choice, order, read, now()),
       isError: false,
+    }
+  }
+
+  /**
+   * Orders exactly the one booking the folder's setup approved, under the commitment id and salt
+   * fixed before the person approved it, and funds it with the approval the setup page signed. The
+   * mandate check runs again first, Avow's reserve check reads the approval once, and the reserve
+   * goes through Avow's relay alone, since the key's one-time limit leaves nothing for a fee.
+   */
+  async function bookApproved(booked: BookedWant): Promise<ToolAnswer> {
+    const approval = await readSetupBooking({
+      store,
+      ...(options.fetch ? { fetch: options.fetch } : {}),
+    })
+    if (!approval) {
+      return {
+        text: "Avow holds no approval for this setup's booking, so nothing was ordered. Its mandate hands every booking to your person, so ask them for more authority to book.",
+        structured: { status: 'booking_unapproved' },
+        isError: true,
+      }
+    }
+    const mine = await services()
+    const b = booked.booking
+    const outcome = await mine.buy({
+      offer: booked.offer,
+      quantity: booked.quantity,
+      builtAt: booked.builtAt,
+      fixed: { commitmentId: b.commitmentId, salt: b.salt },
+      humanApproval: approval,
+    })
+    const facts = {
+      commitmentId: b.commitmentId,
+      termsHash: b.termsHash,
+      reserve: usd(Number(b.reserve) / 1_000_000),
+    }
+    if (outcome.ok) {
+      return {
+        text: `Booked the one booking your person approved, reserving ${formatUsd(b.reserve)}. ${orderSentence(outcome.order)}`,
+        structured: { status: 'booked', ...facts, order: outcome.order.orderId },
+        isError: false,
+      }
+    }
+    return {
+      text: `The booking your person approved didn't go through, with reason ${outcome.reason}. ${orderSentence(outcome.order)} The approval covers that booking alone, so booking again needs more authority from your person.`,
+      structured: {
+        status: 'not_booked',
+        reason: outcome.reason,
+        ...facts,
+        order: outcome.order.orderId,
+      },
+      isError: true,
     }
   }
 

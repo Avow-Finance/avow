@@ -505,7 +505,7 @@ function approvalTimeOf(s: ApprovalStatus): bigint | null {
 }
 
 /** A `HumanApproval` as the business account signed it, with its envelope. */
-const signedHumanApprovalJson = z.strictObject({
+export const signedHumanApprovalJson = z.strictObject({
   type: z.literal('HumanApproval'),
   schemaVersion: z.literal(MESSAGE_VERSIONS.HumanApproval),
   chainId: z.number().int().positive(),
@@ -840,6 +840,16 @@ export function parseApprovalDecision(json: unknown): Parsed<ApprovalDecision> {
 export const dailyLimitOf = (mandate: Mandate, token: Hex): bigint | null =>
   mandate.paymentLimits.find(
     (l) => l.token.toLowerCase() === token.toLowerCase() && l.period === DAY_SECONDS,
+  )?.amount ?? null
+
+/**
+ * The one-time limit the root key set on an agent's key for a token, in its base units, as the
+ * mandate records it, or null when the mandate sets none for that token. A one-time limit has a
+ * period of 0, so the keychain lets the key move that much once, ever, and never refills it.
+ */
+export const oneTimeLimitOf = (mandate: Mandate, token: Hex): bigint | null =>
+  mandate.paymentLimits.find(
+    (l) => l.token.toLowerCase() === token.toLowerCase() && l.period === 0n,
   )?.amount ?? null
 
 const DAY_SECONDS = 86_400n

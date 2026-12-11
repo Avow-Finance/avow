@@ -280,6 +280,12 @@ export interface SignedQuote {
    * JSON, in the terms' order.
    */
   disclosed?: readonly unknown[]
+  /**
+   * The administrator's approval of exactly this booking, for version 2 terms whose reserve the
+   * mandate hands to a person, as a setup that approved one booking carries it. It's read only
+   * after every limit has passed, so it lifts none, and Avow's reserve check reads it again.
+   */
+  humanApproval?: Signed<HumanApproval>
 }
 
 /**
@@ -779,6 +785,7 @@ export function createAgent<A extends AvowApi>(config: AgentConfig<A>): Agent<A>
     agreement: TermsAgreement
     supplierSignature: Hex
     disclosed?: readonly unknown[]
+    humanApproval?: Signed<HumanApproval>
   }): Promise<QuoteResult> {
     // Version 3 terms meet the whole mandate check only once Avow's approval names the owner of
     // each booking they rely on. The limits on the price read no lock, so they're held here, before
@@ -1050,8 +1057,14 @@ export function createAgent<A extends AvowApi>(config: AgentConfig<A>): Agent<A>
       // Version 3 terms go through it once their bookings are checked, since it takes them only as
       // checked terms.
       if (!isChainedTerms(terms)) {
-        const allowed = await mandateCheck(requestOf(a.commitmentId, q.supplier, a.category, terms))
+        const allowed = await mandateCheck(
+          requestOf(a.commitmentId, q.supplier, a.category, terms),
+          q.humanApproval ? { approval: q.humanApproval, termsHash: a.termsHash } : undefined,
+        )
         if (allowed) return { ok: false, reason: allowed, layer: 'sdk' }
+      } else if (q.humanApproval) {
+        // A person's approval of version 3 terms isn't read here, so none goes to Avow with them.
+        return { ok: false, reason: 'approval.human_invalid', layer: 'sdk' }
       }
       return commitAgreed({
         supplier: q.supplier,
@@ -1060,6 +1073,7 @@ export function createAgent<A extends AvowApi>(config: AgentConfig<A>): Agent<A>
         agreement: a,
         supplierSignature: q.supplierSignature,
         disclosed: q.disclosed ?? [],
+        ...(q.humanApproval ? { humanApproval: q.humanApproval } : {}),
       })
     },
     reconcile,

@@ -1,10 +1,15 @@
 import {
   dollars,
+  enforceableTerms,
   NO_SETUP_CEILINGS,
   type ServiceOfferVersion,
   type SetupCeilings,
+  serviceOfferTerms,
+  setupBookingJson,
   setupReasonJson,
   setupTermsProblem,
+  termsHash,
+  toWire,
 } from '@avow-finance/spec'
 import { describe, expect, it } from 'vitest'
 import { roundedUpLimit } from './rounded-limit.js'
@@ -85,8 +90,22 @@ function deps(
           listed: true,
           sellers: sellers.map((s) => ({ businessId: s.id, name: s.name, offers: s.offers })),
         }
-  return { clock: () => NOW, testSellers: async () => listed, ceilings: async () => ceilings }
+  let n = 0
+  return {
+    clock: () => NOW,
+    testSellers: async () => listed,
+    ceilings: async () => ceilings,
+    settlement: async () => SETTLEMENT,
+    payeeOf: async () => PAYEE,
+    random: () => `0x${(++n).toString(16).padStart(2, '0').repeat(32)}`,
+  }
 }
+
+const SETTLEMENT = {
+  arbiter: '0x000000000000000000000000000000000000a4b1',
+  day90SupplierShareBps: 5000,
+} as const
+const PAYEE = '0x000000000000000000000000000000000000beef'
 
 const tinderbrook = (offers: ServiceOfferVersion[]) => ({
   id: TINDERBROOK,
@@ -123,11 +142,12 @@ describe('a want with no business', () => {
     expect(buyer).toEqual({
       suppliers: [TINDERBROOK],
       categories: ['service'],
-      capPerCommitment: dollars(200),
-      capOpenReserves: dollars(200),
+      // Exactly the one booking's reserve, so the lock holds the agent to that amount.
+      capPerCommitment: dollars(192),
+      capOpenReserves: dollars(192),
       pricePeriodLimit: null,
-      // Delivery by the 17th, the reserve back a day later, so the mandate ends on the 18th.
-      expiry: BigInt(Date.parse('2027-01-18T23:59:59Z') / 1000),
+      // Booked now and delivered an hour on, the reserve released a day later, on the 16th.
+      expiry: BigInt(Date.parse('2027-01-16T23:59:59Z') / 1000),
     })
     expect(reasons).toEqual({
       buyer: {
@@ -136,11 +156,10 @@ describe('a want with no business', () => {
         categories:
           'The booking is an order of a service, so the mandate commits to services alone',
         capPerCommitment:
-          'Booking 192 H100 hours from Tinderbrook Compute (test business) reserves $192, rounded up to $200',
-        capOpenReserves:
-          'This one booking is all the mandate holds at once, its $192 reserve, rounded up to $200',
+          'Booking 192 H100 hours from Tinderbrook Compute (test business) reserves $192',
+        capOpenReserves: 'This one booking is all the mandate holds at once, its $192 reserve',
         expiry:
-          'Needed by Sun 17 Jan, 5:00 pm (UTC+9). Delivered 1 hour after booking, reserve back a day later, so the mandate runs until Tue 19 Jan, 8:59 am (UTC+9)',
+          'Needed by Sun 17 Jan, 5:00 pm (UTC+9). Delivered 1 hour after booking, reserve back a day later, so the mandate runs until Sun 17 Jan, 8:59 am (UTC+9)',
       },
       seller: null,
     })
@@ -159,6 +178,10 @@ describe('a want with no business', () => {
     // The seller asks $422.40, and the agent bargains before it books, so nothing says $384 yet.
     expect(choice.candidate.bargain).toBe(true)
     expect(choice.candidate.quote.total).toBe(usd(422.4))
+    // No terms are agreed before approval, so the setup fixes no booking and grants ongoing
+    // authority, while a fit booked at its listing approves one booking.
+    expect(choice.booked).toBeNull()
+    expect(choice.proposal.booking).toBeUndefined()
     // $2.08 a unit is the most within $400, which reserves $199.68, rounded up to $200. The caps
     // hold the reserve to that, so the listed price's $211.20 reserve can't be taken.
     expect(plannedQuote(want, choice.candidate)).toMatchObject({
@@ -203,36 +226,46 @@ describe('a want with no business', () => {
     expect(choice.proposal.buyer.suppliers).toEqual([OTHER])
   })
 
-  it('holds a cap to the ceiling when only the rounding passes it', async () => {
-    const tight = { ...TESTNET, capPerCommitment: dollars(195), capOpenReserves: dollars(195) }
-    const choice = await chooseForSetup(
-      deps([tinderbrook([h100(TINDERBROOK, 2)])], tight),
-      want,
-      draft,
+  it('fixes the one booking the setup approves, with its commitment id, salt and exact terms', async () => {
+    const choice = await chooseForSetup(deps([tinderbrook([h100(TINDERBROOK, 2)])]), want, draft)
+    if (choice.kind !== 'propose' || !choice.booked) {
+      throw new Error(`expected a proposal with a booking, got ${choice.kind}`)
+    }
+    const { booking } = choice.proposal
+    const terms = serviceOfferTerms(choice.candidate.version, 192, NOW, SETTLEMENT)
+    expect(booking).toEqual({
+      supplier: TINDERBROOK,
+      payee: PAYEE,
+      category: 'service',
+      commitmentId: `0x${'02'.repeat(32)}`,
+      salt: `0x${'01'.repeat(32)}`,
+      terms,
+      termsHash: termsHash(terms, `0x${'01'.repeat(32)}`),
+      reserve: dollars(192),
+    })
+    expect(choice.booked).toEqual({
+      offer: choice.candidate.version,
+      quantity: 192,
+      builtAt: NOW,
+      booking,
+    })
+    expect(enforceableTerms(booking.terms).reserve).toBe(choice.candidate.quote.reserve)
+    expect(setupBookingJson.safeParse(JSON.parse(JSON.stringify(toWire(booking)))).success).toBe(
+      true,
     )
-    if (choice.kind !== 'propose') throw new Error(`expected a proposal, got ${choice.kind}`)
-    expect(choice.proposal.buyer.capPerCommitment).toBe(dollars(195))
-    expect(choice.proposal.reasons.buyer?.capPerCommitment).toMatch(
-      /held at the \$195 setup ceiling$/,
-    )
-  })
-
-  it('never proposes more for one commitment than at once, whichever ceiling holds', async () => {
-    const lowAtOnce = { ...TESTNET, capPerCommitment: dollars(3000), capOpenReserves: dollars(195) }
-    const choice = await chooseForSetup(
-      deps([tinderbrook([h100(TINDERBROOK, 2)])], lowAtOnce),
-      want,
-      draft,
-    )
-    if (choice.kind !== 'propose') throw new Error(`expected a proposal, got ${choice.kind}`)
-    expect(choice.proposal.buyer.capOpenReserves).toBe(dollars(195))
-    expect(choice.proposal.buyer.capPerCommitment).toBe(dollars(195))
+    // The proposal stands as Avow reads it, the booking beside the mandate it narrows.
     expect(
       setupTermsProblem(
-        { buyer: choice.proposal.buyer, seller: null },
-        { agentKey: `0x${'11'.repeat(20)}`, now: NOW, ceilings: lowAtOnce },
+        { buyer: choice.proposal.buyer, seller: null, booking },
+        { agentKey: `0x${'11'.repeat(20)}`, now: NOW, ceilings: TESTNET },
       ),
     ).toBeNull()
+  })
+
+  it("passes over a fit whose reserve the key's daily ceiling can't hold once", async () => {
+    const low = { ...TESTNET, dailyLimit: dollars(150) }
+    const none = await chooseForSetup(deps([tinderbrook([h100(TINDERBROOK, 2)])], low), want, draft)
+    expect(none).toMatchObject({ kind: 'over_ceiling', problem: { code: 'setup.over_ceiling' } })
   })
 
   it('passes over a fit the ceilings refuse, and refuses before sending when none fits them', async () => {
@@ -264,7 +297,7 @@ describe('a want with no business', () => {
     if (none.kind === 'over_ceiling') expect(none.problem.detail).toContain('$100')
 
     const short = await chooseForSetup(
-      deps([tinderbrook([h100(TINDERBROOK, 2)])], { ...TESTNET, lifetime: DAY }),
+      deps([tinderbrook([h100(TINDERBROOK, 2)])], { ...TESTNET, lifetime: 1n }),
       want,
       draft,
     )
@@ -340,6 +373,21 @@ describe('the want a setup was started for', () => {
     await savePendingWant(store, { want, offer, supplier: TINDERBROOK })
     expect(await loadPendingWant(store)).toEqual({ want, offer, supplier: TINDERBROOK })
     await savePendingWant(store, null)
+    expect(await loadPendingWant(store)).toBeNull()
+  })
+
+  it('keeps the booking a setup approves, and refuses one that reads back altered', async () => {
+    const store = memoryStore()
+    const choice = await chooseForSetup(deps([tinderbrook([h100(TINDERBROOK, 2)])]), want, draft)
+    if (choice.kind !== 'propose' || !choice.booked) {
+      throw new Error('expected a proposal with a booking')
+    }
+    const offer = choice.candidate.id
+    const kept = { want, offer, supplier: TINDERBROOK, booked: choice.booked }
+    await savePendingWant(store, kept)
+    expect(await loadPendingWant(store)).toEqual(kept)
+    const text = (await store.read('want')) ?? ''
+    await store.write('want', text.replace(choice.booked.booking.salt.slice(2), '99'.repeat(32)))
     expect(await loadPendingWant(store)).toBeNull()
   })
 })

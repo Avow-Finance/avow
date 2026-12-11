@@ -62,6 +62,12 @@ export interface SandboxBusinessConfig {
    * account's keychain holds whatever Avow approves. $1,000 when left out.
    */
   dailyLimit?: number
+  /**
+   * What the agent's key can move once, ever, in dollars, in place of a daily limit. The keychain
+   * never refills it, not even when a reserve comes back, so the key funds what it covers and no
+   * more. A business that sets it always signs a mandate for a fresh agent key.
+   */
+  oneTimeLimit?: number
   /** The suppliers the agent may book with, and no others. */
   suppliers: readonly SandboxSupplier[]
 }
@@ -231,6 +237,8 @@ export async function prepareSandboxBusiness(
   const authority = micros(config.authority, 'authority')
   const dailyLimit =
     config.dailyLimit === undefined ? SANDBOX_DAILY_LIMIT : micros(config.dailyLimit, 'daily limit')
+  const oneTimeLimit =
+    config.oneTimeLimit === undefined ? null : micros(config.oneTimeLimit, 'one-time limit')
   const suppliers = checkSuppliers(config.suppliers)
   const ids = suppliers.map((s) => s.id)
   const store = options.store ?? platformStore()
@@ -397,6 +405,7 @@ export async function prepareSandboxBusiness(
   const current = agent?.mandate.message
   const changed =
     !current ||
+    oneTimeLimit !== null ||
     current.capOpenReserves !== authority ||
     current.capPerCommitment !== authority ||
     dailyLimitOf(current, deployment.token) !== dailyLimit ||
@@ -545,7 +554,7 @@ export async function prepareSandboxBusiness(
     token: deployment.token,
     capPerCommitment: authority,
     capOpenReserves: authority,
-    dailyLimit,
+    ...(oneTimeLimit === null ? { dailyLimit } : { oneTimeLimit }),
     expiry: now + 7n * DAY,
   })
   const enrolled = await enrollSandboxAgent({
