@@ -17,6 +17,7 @@ import { loadAgentItem, type SandboxStore } from '../sandbox/store.js'
 import { momentWords } from '../sandbox/time-words.js'
 import { readTrialProposal } from '../sandbox/trial.js'
 import { CARRY_ON, readWait, WAIT_INPUT, waitFor, waitSentence } from './carry-on.js'
+import { type ApprovalOpener, NO_OPENER, openedSentence } from './open-approval.js'
 import { readSetupInput, SETUP_INPUT_SHAPE } from './setup-input.js'
 import type { ToolAnswer } from './tool-answer.js'
 
@@ -130,10 +131,10 @@ function stateOf(s: SetupStanding): SetupState {
 }
 
 /** What the model hears about the folder's setup. */
-export function setupAnswer(s: SetupState): ToolAnswer {
+export function setupAnswer(s: SetupState, opened = false): ToolAnswer {
   const answer = (text: string | string[], isError = false): ToolAnswer => ({
     text: Array.isArray(text) ? text.join(' ') : text,
-    structured: { ...s },
+    structured: s.at === 'waiting' ? { ...s, opened } : { ...s },
     isError,
   })
   switch (s.at) {
@@ -148,10 +149,12 @@ export function setupAnswer(s: SetupState): ToolAnswer {
     case 'waiting':
       return answer([
         `Proposed setting up ${quotedText(s.businessName)}, with this agent as ${quotedText(s.label)} and pairing code ${s.pairingCode}.`,
-        `Send your person this link, on their phone or anywhere else. They create the business's passkey there, check the code, review the card and approve: ${s.link}`,
+        opened
+          ? `${openedSentence(s.pairingCode, s.link)} They create the business's passkey there, check the code, review the card and approve.`
+          : `Send your person this link, on their phone or anywhere else. They create the business's passkey there, check the code, review the card and approve: ${s.link}`,
         "The link grants nothing by itself. Only the business account's root key approves, as a passkey on Avow's site, and they may change any limit before it does.",
         setupLinkWaitsSentence(s.earlierLink, BigInt(s.expiresAt)),
-        waitSentence('setup_status'),
+        waitSentence('setup_status', opened),
         KEY_STAYS,
       ])
     case 'executing':
@@ -327,9 +330,29 @@ export function mcpSetup(o: { store: SandboxStore; fetch?: typeof fetch; pollEve
   }
 }
 
+/**
+ * Opens the setup's page on this computer when the call that answered `s` made the request, which
+ * is when it waits under an id the folder didn't hold before the call. A setup resumed, read again
+ * or moved to a business the person already has is never opened.
+ */
+export async function openNewSetup(
+  opener: ApprovalOpener,
+  before: Awaited<ReturnType<typeof savedSetup>>,
+  s: SetupState,
+): Promise<boolean> {
+  if (s.at !== 'waiting' || before?.requestId === s.requestId) return false
+  return (await opener.open({ kind: 'setup', requestId: s.requestId }, s.link)).opened
+}
+
 /** The tools' handler, for the MCP server of one folder. */
-export function setupTools(o: { store: SandboxStore; fetch?: typeof fetch; screenUrl?: string }) {
+export function setupTools(o: {
+  store: SandboxStore
+  fetch?: typeof fetch
+  screenUrl?: string
+  opener?: ApprovalOpener
+}) {
   const setup = mcpSetup(o)
+  const opener = o.opener ?? NO_OPENER
   const send: typeof fetch = o.fetch ?? ((input, init) => fetch(input, init))
   async function trialOf() {
     const screenUrl = o.screenUrl ?? SANDBOX_SCREEN_URL
@@ -349,7 +372,9 @@ export function setupTools(o: { store: SandboxStore; fetch?: typeof fetch; scree
       // The trial names the deployment's test businesses, so it's read before the proposal is.
       const trial = args.try === true && args.buyer === undefined ? await trialOf() : undefined
       const proposal = Object.keys(args).length === 0 ? null : readSetupInput(args, trial)
-      return setupAnswer(await setup.start(proposal))
+      const before = await savedSetup(o.store)
+      const s = await setup.start(proposal)
+      return setupAnswer(s, await openNewSetup(opener, before, s))
     },
   }
 }

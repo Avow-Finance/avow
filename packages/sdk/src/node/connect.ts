@@ -2,6 +2,7 @@ import { quotedText } from '@avow-finance/spec'
 import { renderUnicodeCompact } from 'uqr'
 import { approvalLink, connectToBusiness } from '../sandbox/connect.js'
 import { TRIAL_SENTENCE } from '../sandbox/trial.js'
+import { UNNAMED_AGENT } from './agent-name.js'
 import { fileStore } from './platform.js'
 
 /** What `avow-sandbox connect` takes, read from its arguments, or why it can't run. */
@@ -9,7 +10,7 @@ export function readConnectArgs(
   args: readonly string[],
 ): { businessId: string | null; label: string; sell: boolean; trial: boolean } | { error: string } {
   let businessId: string | null = null
-  let label = 'My agent'
+  let label = UNNAMED_AGENT
   let sell = false
   let trial = false
   for (let i = 0; i < args.length; i++) {

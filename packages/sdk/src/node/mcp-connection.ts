@@ -1,9 +1,8 @@
+import type { Address } from 'viem'
 import { approvalLink, connectToBusiness, savedRequest } from '../sandbox/connect.js'
 import { type AgentItem, loadAgentItem, type SandboxStore } from '../sandbox/store.js'
+import { UNNAMED_AGENT } from './agent-name.js'
 import { waitFor } from './carry-on.js'
-
-/** The name an agent asks under when the model gives none, the same as the terminal's. */
-export const DEFAULT_LABEL = 'My agent'
 
 /** Where this folder's agent stands with a business, as the connect and status tools tell it. */
 export type Connection =
@@ -18,6 +17,8 @@ export type Connection =
       /** The business it asked, or null while it waits for whoever approves it. */
       businessId: string | null
       label: string
+      /** This agent's key, the public address the console shows, which the link names. */
+      agentKey: Address
       pairingCode: string
       link: string
       /** When Avow lets the request lapse, in seconds since 1970. */
@@ -54,6 +55,8 @@ const connected = (item: AgentItem): Extract<Connection, { at: 'connected' }> =>
  */
 export function mcpConnection(o: {
   store: SandboxStore
+  /** The name it asks under when the model gives none, read when it asks. */
+  unnamed?: () => string
   connect?: typeof connectToBusiness
   fetch?: typeof fetch
   pollEvery?: number
@@ -82,7 +85,8 @@ export function mcpConnection(o: {
     let finished: Promise<void> = Promise.resolve()
     const started = new Promise<Connection>((resolve, reject) => {
       let answered = false
-      let asked: { pairingCode: string; link: string; label: string } | null = null
+      let asked: { agentKey: Address; pairingCode: string; link: string; label: string } | null =
+        null
       const tell = (c: Connection) => {
         latest = c
         if (!answered) {
@@ -95,7 +99,9 @@ export function mcpConnection(o: {
         if (item) return tell(connected(item))
         const saved = await savedRequest(o.store)
         const label =
-          ask.label ?? (saved?.businessId === ask.businessId ? saved.label : null) ?? DEFAULT_LABEL
+          ask.label ??
+          (saved?.businessId === ask.businessId ? saved.label : null) ??
+          (o.unnamed ?? (() => UNNAMED_AGENT))()
         // The business it asked, or once an approval binds a request that named none, that one.
         let business = ask.businessId
         const done = await connect({
@@ -109,7 +115,12 @@ export function mcpConnection(o: {
           onEvent: (e) => {
             if (e.type === 'asked') {
               // The name as the request carries it, which connect may have trimmed or respaced.
-              asked = { pairingCode: e.pairingCode, link: approvalLink(e.agentKey), label: e.label }
+              asked = {
+                agentKey: e.agentKey,
+                pairingCode: e.pairingCode,
+                link: approvalLink(e.agentKey),
+                label: e.label,
+              }
             } else if (e.type === 'waiting' && asked) {
               tell({
                 at: 'waiting',

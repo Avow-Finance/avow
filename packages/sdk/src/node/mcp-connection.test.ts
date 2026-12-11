@@ -113,6 +113,7 @@ describe('the MCP connection', () => {
       at: 'waiting',
       businessId: null,
       label: 'Research agent',
+      agentKey: fake.agentKey,
       pairingCode: pairingCode(fake.agentKey),
       link: approvalLink(fake.agentKey),
       expiresAt: 1_800_003_600,
@@ -145,6 +146,7 @@ describe('the MCP connection', () => {
       at: 'waiting',
       businessId: BUSINESS,
       label: 'Research agent',
+      agentKey: fake.agentKey,
       pairingCode: pairingCode(fake.agentKey),
       link: approvalLink(fake.agentKey),
       expiresAt: 1_800_003_600,
@@ -249,6 +251,6 @@ describe('the MCP connection', () => {
     const fake = fakeConnect()
     const connection = mcpConnection({ store: memoryStore(), connect: fake.connect })
     await connection.start({ businessId: BUSINESS, label: null, sell: false })
-    expect(fake.asks[0]?.label).toBe('My agent')
+    expect(fake.asks[0]?.label).toBe('your agent')
   })
 })

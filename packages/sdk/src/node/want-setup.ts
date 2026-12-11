@@ -11,7 +11,7 @@ import {
   setupBusinessJson,
 } from '@avow-finance/spec'
 import { SANDBOX_DAILY_LIMIT } from '../sandbox/daily-limit.js'
-import { setupLinkWaitsSentence } from '../sandbox/setup-request.js'
+import { savedSetup, setupLinkWaitsSentence } from '../sandbox/setup-request.js'
 import type { SandboxStore } from '../sandbox/store.js'
 import { momentWords } from '../sandbox/time-words.js'
 import type { Want, WantCandidate } from '../sandbox/want.js'
@@ -27,10 +27,11 @@ import {
   type WantSetupDraft,
   wantQuantityWords,
 } from '../sandbox/want-setup.js'
-import { STATUS_WAIT_MAX } from './carry-on.js'
-import { DEFAULT_LABEL } from './mcp-connection.js'
+import { UNNAMED_AGENT } from './agent-name.js'
+import { readWait, STATUS_WAIT_MAX } from './carry-on.js'
 import type { mcpSetup, SetupState } from './mcp-setup.js'
-import { setupAnswer } from './mcp-setup.js'
+import { openNewSetup, setupAnswer } from './mcp-setup.js'
+import { type ApprovalOpener, NO_OPENER } from './open-approval.js'
 import type { ToolAnswer } from './tool-answer.js'
 import { candidateWords, readWantInput, sellerWords, type WantInput } from './want.js'
 
@@ -56,7 +57,8 @@ export const WANT_SETUP_PROPERTIES = {
   },
   name: {
     type: 'string',
-    description: `Only when your person has no Avow business yet: the name your person sees for this agent, ${quotedText(DEFAULT_LABEL)} when left out`,
+    description:
+      "Only when your person has no Avow business yet: the name your person sees for this agent, your MCP client's own name, such as Claude Desktop, when left out",
   },
 } as const
 
@@ -80,6 +82,7 @@ export const ASK_FOR_BUSINESS =
  */
 export function readWantDraft(
   args: Record<string, unknown>,
+  unnamed: string = UNNAMED_AGENT,
 ): WantSetupDraft | { ask: string } | { error: string } {
   if (args.business_name === undefined || args.country === undefined) {
     return { ask: ASK_FOR_BUSINESS }
@@ -95,7 +98,7 @@ export function readWantDraft(
     }
   }
   const named = typeof args.name === 'string' && args.name.trim() !== '' ? args.name : null
-  const label = named === null ? DEFAULT_LABEL : agentLabelOf(named)
+  const label = named === null ? unnamed : agentLabelOf(named)
   if (label === null) {
     return {
       error: `The name can't be used, since ${agentLabelProblem(named ?? '') ?? "it isn't plain text"}. ${AGENT_LABEL_RULE}.`,
@@ -113,8 +116,11 @@ const units = (n: number) => `${n} unit${n === 1 ? '' : 's'}`
 const bookingWords = (want: Want, item: string) =>
   wantQuantityWords(want, item) ?? `${units(want.quantity)} of ${quotedText(item)}`
 
-/** The agent as the person hears it named, "this agent" when no one gave it a name. */
-const agentAloud = (label: string) => (label === DEFAULT_LABEL ? 'this agent' : quotedText(label))
+/**
+ * The agent as the person hears it named, the same name the approval page shows, and "your agent"
+ * as it is when no one and no client gave it one.
+ */
+const agentAloud = (label: string) => (label === UNNAMED_AGENT ? UNNAMED_AGENT : quotedText(label))
 
 /** The seller as a person hears it said aloud, a test seller by the name the sandbox lists. */
 const sellerAloud = (c: WantCandidate) => (c.testBusiness ? c.supplier.name : sellerWords(c))
@@ -174,6 +180,7 @@ export function relayLines(
   choice: Extract<WantSetupChoice, { kind: 'propose' }>,
   want: Want,
   s: { link: string; pairingCode: string },
+  opened = false,
 ): string[] {
   const { proposal, candidate } = choice
   const b = proposal.buyer
@@ -190,7 +197,9 @@ export function relayLines(
         ]),
     paymentWords(candidate),
     ...(choice.booked ? [approveByWords(choice.booked.booking, want)] : []),
-    `Open ${s.link} and check it shows pairing code ${s.pairingCode}.`,
+    opened
+      ? `The page is open in your browser, so check it shows pairing code ${s.pairingCode}, then approve with your passkey, such as Touch ID.`
+      : `Open ${s.link} and check it shows pairing code ${s.pairingCode}.`,
     'The link grants nothing by itself.',
   ]
 }
@@ -210,11 +219,17 @@ export function proposedLines(
   choice: Extract<WantSetupChoice, { kind: 'propose' }>,
   want: Want,
   s: Extract<SetupState, { at: 'waiting' }>,
+  opened = false,
 ): string[] {
   return [
-    `Waiting for your person's approval to set up a business for this want, and nothing was booked. Send your person the next ${choice.booked ? 'six' : 'five'} sentences as they are.`,
-    relayLines(choice, want, s).join(' '),
+    `Waiting for your person's approval to set up a business for this want, and nothing was booked.${opened ? ' The approval page is open in the default browser on this computer.' : ''} Send your person the next ${choice.booked ? 'six' : 'five'} sentences as they are.`,
+    relayLines(choice, want, s, opened).join(' '),
     [
+      ...(opened
+        ? [
+            `If they don't see the page, send them this link, which grants nothing by itself: ${s.link}`,
+          ]
+        : []),
       `The rest is for you. The best fit is this. ${candidateWords(choice.candidate, want)}`,
       ...(choice.overCeiling.length > 0
         ? [
@@ -240,7 +255,7 @@ const bookingHoldsWords = (booked: BookedWant, want: Want) =>
 
 /** What happens once the person approves, which every waiting answer says. */
 const bookAfterWords = () =>
-  `Once it's approved, this agent books the want inside those limits, with the mandate check run again at that moment, since the offer can change while it waits. Call status with wait_seconds ${STATUS_WAIT_MAX} to hear the approval, then call want with no arguments to book it.`
+  `Once it's approved, this agent books the want inside those limits, with the mandate check run again at that moment, since the offer can change while it waits. Call want with wait_seconds ${STATUS_WAIT_MAX} and no other arguments, again while it still waits. It books the moment the approval lands, and your person types nothing more.`
 
 /** What a want says when nothing was proposed: no fit, or no fit a setup may ask for. */
 export function unproposedLines(
@@ -364,15 +379,19 @@ export function wantSetupTool(o: {
   clock: () => bigint
   fetch?: typeof fetch
   screenUrl?: string
+  opener?: ApprovalOpener
+  /** The name a setup asks under when the model gives none, read when it proposes. */
+  unnamed?: () => string
 }) {
   const { store, setup } = o
+  const opener = o.opener ?? NO_OPENER
 
   /**
    * Carries a kept want on: books it once the setup is active, forgets it once the setup ended, or
    * says where the setup stands. Only `want` calls this, since it's the one place a kept want books.
    */
-  async function carryOn(pending: PendingWant): Promise<ToolAnswer> {
-    const s = await setup.status(0)
+  async function carryOn(pending: PendingWant, waitMs: number): Promise<ToolAnswer> {
+    const s = await setup.status(waitMs)
     if (s.at === 'connected') {
       // Forgotten before booking, so the want books once, through the one path, and a later want
       // with the four fields books afresh.
@@ -407,15 +426,17 @@ export function wantSetupTool(o: {
         max_total: args.max_total,
       }
       const given = Object.values(fields).some((v) => v !== undefined)
+      // Waiting only carries a kept want on, so a want that proposes or books answers at once.
+      const waitMs = readWait(args)
       if (!given) {
-        if (pending) return carryOn(pending)
+        if (pending) return carryOn(pending, waitMs)
         throw new RangeError(
           'Call want with what, quantity, deliver_by and max_total from what your person said. Nothing was booked.',
         )
       }
       const want = readWantInput(fields, o.clock())
       if ('error' in want) throw new RangeError(want.error)
-      if (pending && sameWant(pending.want, want)) return carryOn(pending)
+      if (pending && sameWant(pending.want, want)) return carryOn(pending, waitMs)
       const s = await setup.status(0)
       if (s.at === 'connected') {
         // A different want once the agent holds authority books on its own, and the kept one is
@@ -430,7 +451,7 @@ export function wantSetupTool(o: {
             : 'This agent is setting up a business already. Call setup_status, or cancel_setup first to propose a setup for this want.',
         )
       }
-      const draft = readWantDraft(args)
+      const draft = readWantDraft(args, (o.unnamed ?? (() => UNNAMED_AGENT))())
       // Asking the person for the business is the want's next step, so it answers without an error.
       if ('ask' in draft) {
         return {
@@ -463,6 +484,7 @@ export function wantSetupTool(o: {
         item: choice.candidate.version.item.name,
         ...(choice.booked ? { booked: choice.booked } : {}),
       })
+      const before = await savedSetup(store)
       let started: SetupState
       try {
         started = await setup.start(choice.proposal, { forWant: true })
@@ -471,9 +493,10 @@ export function wantSetupTool(o: {
         throw error
       }
       if (started.at !== 'waiting') return standingAnswer(started, await keptOrThrow())
+      const opened = await openNewSetup(opener, before, started)
       return {
-        text: proposedLines(choice, want, started).join('\n\n'),
-        structured: proposedFacts(choice, started),
+        text: proposedLines(choice, want, started, opened).join('\n\n'),
+        structured: { ...proposedFacts(choice, started), opened },
         isError: false,
       }
     },

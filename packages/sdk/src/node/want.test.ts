@@ -138,7 +138,7 @@ describe("a want's fields", () => {
     const tool = MCP_TOOLS.find((t) => t.name === 'want')
     expect('required' in (tool?.inputSchema ?? {})).toBe(false)
     expect(Object.keys(tool?.inputSchema.properties ?? {}).sort()).toEqual(
-      [...WANT_FIELDS, 'business_name', 'country', 'name'].sort(),
+      [...WANT_FIELDS, 'business_name', 'country', 'name', 'wait_seconds'].sort(),
     )
   })
 

@@ -11,13 +11,13 @@ describe('avow-sandbox connect', () => {
     })
     expect(readConnectArgs(['--business', 'sandbox-ab'])).toEqual({
       businessId: 'sandbox-ab',
-      label: 'My agent',
+      label: 'your agent',
       sell: false,
       trial: false,
     })
     expect(readConnectArgs(['--sell', '--business', 'sandbox-ab'])).toEqual({
       businessId: 'sandbox-ab',
-      label: 'My agent',
+      label: 'your agent',
       sell: true,
       trial: false,
     })
@@ -26,7 +26,7 @@ describe('avow-sandbox connect', () => {
   it('asks without a business when none is named, for whoever opens the link to approve', () => {
     expect(readConnectArgs([])).toEqual({
       businessId: null,
-      label: 'My agent',
+      label: 'your agent',
       sell: false,
       trial: false,
     })
@@ -41,13 +41,13 @@ describe('avow-sandbox connect', () => {
   it("takes --try, for Avow's trial proposal, with or without a business", () => {
     expect(readConnectArgs(['--try'])).toEqual({
       businessId: null,
-      label: 'My agent',
+      label: 'your agent',
       sell: false,
       trial: true,
     })
     expect(readConnectArgs(['--business', 'sandbox-ab', '--try', '--sell'])).toEqual({
       businessId: 'sandbox-ab',
-      label: 'My agent',
+      label: 'your agent',
       sell: true,
       trial: true,
     })

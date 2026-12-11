@@ -16,6 +16,7 @@ import { loadPendingWant } from '../sandbox/want-setup.js'
 import { folderWithAgent, json, wire } from '../test/agent-folder.js'
 import { searchAnswer } from '../test/offer-search.js'
 import { deployment, LOCK } from '../test/sandbox-business.js'
+import { approvalOpener } from './open-approval.js'
 import { fileStore, SANDBOX_DIR } from './platform.js'
 import { readSharedOffer } from './services.js'
 
@@ -225,7 +226,7 @@ describe('a want from an agent whose person has no business', () => {
     expect(fake.asks).toHaveLength(1)
     const terms = fake.asks[0]?.terms as Record<string, Record<string, unknown>>
     expect(terms.business).toEqual({ legalName: 'Zushi Labs', country: 'JP' })
-    expect(terms.label).toBe('My agent')
+    expect(terms.label).toBe('your agent')
     const reasons = (terms.reasons as Record<string, Record<string, string>>).buyer ?? {}
     expect(reasons.expiry).toMatch(/^Needed by \w{3} \d+ \w{3}, \d+:\d{2} [ap]m \(UTC\+9\)\./)
     expect(terms.seller).toBeNull()
@@ -261,7 +262,7 @@ describe('a want from an agent whose person has no business', () => {
     // grants nothing.
     const relay = asked.text.split('\n\n')[1] ?? ''
     expect(relay).toMatch(
-      /^One approval with a new passkey sets up "Zushi Labs" and lets this agent commit only with Tinderbrook Compute \(test business\), only for services, holding at most \$192 at once, until \w{3} \d+ \w{3}, 8:59 am \(UTC\+9\)\. Then it books 192 H100 hours for \$384 in total and holds \$192 in your lock now, and the page sets this agent's key to move that \$192 once, so it makes this one booking and no other\. The \$384 is due 7 days after the delivery deadline, by the seller's invoice, and the \$192 held comes back unless the seller charges a late cancellation or a no-show, and a test business bills nothing\. Approve it by \w{3} \d+ \w{3}, \d+:\d{2} [ap]m \(UTC\+9\), since the booking lapses after that and this agent has to ask again\. Open https:\/\/testnet\.avow\.finance\/#setup-\S+ and check it shows pairing code [A-Z0-9-]+\. The link grants nothing by itself\.$/,
+      /^One approval with a new passkey sets up "Zushi Labs" and lets your agent commit only with Tinderbrook Compute \(test business\), only for services, holding at most \$192 at once, until \w{3} \d+ \w{3}, 8:59 am \(UTC\+9\)\. Then it books 192 H100 hours for \$384 in total and holds \$192 in your lock now, and the page sets this agent's key to move that \$192 once, so it makes this one booking and no other\. The \$384 is due 7 days after the delivery deadline, by the seller's invoice, and the \$192 held comes back unless the seller charges a late cancellation or a no-show, and a test business bills nothing\. Approve it by \w{3} \d+ \w{3}, \d+:\d{2} [ap]m \(UTC\+9\), since the booking lapses after that and this agent has to ask again\. Open https:\/\/testnet\.avow\.finance\/#setup-\S+ and check it shows pairing code [A-Z0-9-]+\. The link grants nothing by itself\.$/,
     )
     expect(relay).not.toMatch(/in total, up to|spend up to|balance|a day/)
     expect(relay.length).toBeLessThan(900)
@@ -276,7 +277,9 @@ describe('a want from an agent whose person has no business', () => {
       `192 units of "Test H100 hour" from Tinderbrook Compute (test business) (${TINDERBROOK}) costs $384 and reserves $192`,
     )
     expect(asked.text).toContain('The approval moves no money by itself')
-    expect(asked.text).toMatch(/call want with no arguments to book it/)
+    expect(asked.text).toMatch(/Call want with wait_seconds 50 and no other arguments/)
+    // No opener was given, so the page isn't opened and the link goes to the person.
+    expect(asked.structured).toMatchObject({ opened: false })
     expect(asked.text).not.toMatch(/verified/)
     // Nothing is ordered before the setup is active.
     expect(fake.orders).toEqual([])
@@ -334,6 +337,8 @@ describe('a want from an agent whose person has no business', () => {
     fake.end()
 
     const approved = await agent.call('status', {})
+    // The first answer after the approval lands leads with it, once.
+    expect(approved.text).toMatch(/^Approved\. Tell your person "Approved\." first/)
     expect(approved.text).toContain('Call want with no arguments now to book the want')
     expect(fake.orders).toEqual([])
 
@@ -356,6 +361,118 @@ describe('a want from an agent whose person has no business', () => {
       order: fake.orders[0]?.orderId,
     })
     expect(await loadPendingWant(store)).toBeNull()
+  })
+
+  it('opens the page it just asked for on this computer, and books the moment the approval lands', {
+    timeout: 20_000,
+  }, async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'avow-mcp-want-setup-'))
+    const store = fileStore(join(dir, SANDBOX_DIR))
+    const fake = avow()
+    const launched: { command: string; args: readonly string[] }[] = []
+    const opener = approvalOpener({
+      place: () => ({ platform: 'darwin', env: {}, client: 'claude-code' }),
+      launch: async (command, args) => {
+        launched.push({ command, args })
+        return true
+      },
+    })
+    const agent = mcpAgent(dir, {
+      fetch: fake.fetch,
+      pollEvery: 20,
+      opener,
+      client: () => 'claude-ai',
+    })
+    const sentence = { what: 'H100 hour', quantity: 192, deliver_by: by(), max_total: 400 }
+    const asked = await agent.call('want', {
+      ...sentence,
+      business_name: 'Zushi Labs',
+      country: 'JP',
+    })
+    // Nobody named the agent, so it asks under its client's name, the one the chat says too.
+    expect(fake.asks[0]?.terms).toMatchObject({ label: 'Claude Desktop' })
+    expect(asked.text).toContain('lets "Claude Desktop" commit only with')
+    expect(asked.text).not.toContain('My agent')
+    // Avow's own console, at this setup's page, opened once with the link as its one argument.
+    expect(launched).toEqual([
+      {
+        command: '/usr/bin/open',
+        args: [`https://testnet.avow.finance/#setup-${'ab'.repeat(16)}`],
+      },
+    ])
+    expect(asked.structured).toMatchObject({ status: 'waiting_for_approval', opened: true })
+    expect(asked.text).toContain(
+      'The approval page is open in the default browser on this computer. Send your person the next six sentences as they are.',
+    )
+    expect(asked.text).toMatch(/Approve it by .+, since the booking lapses after that/)
+    expect(asked.text).toMatch(
+      /The page is open in your browser, so check it shows pairing code [A-Z0-9-]+, then approve with your passkey/,
+    )
+    // The link stays in case the window opened where the person can't see it.
+    expect(asked.text).toContain(`#setup-${'ab'.repeat(16)}`)
+    // The fit is fixed-price, so the setup approves exactly one booking, fixed now.
+    const terms = fake.asks[0]?.terms as Record<string, unknown>
+    const proposedBooking = terms.booking as Record<string, string>
+    expect(proposedBooking).toMatchObject({ supplier: TINDERBROOK, reserve: '192000000' })
+
+    // Reading the setup again never opens the page again.
+    await agent.call('status', {})
+    await agent.call('setup_status', {})
+    expect(launched).toHaveLength(1)
+
+    // The person approves while want waits, and it books with nothing more typed.
+    const made = await folderWithAgent(BUYER, {
+      suppliers: [TINDERBROOK],
+      categories: [SERVICE_CATEGORY],
+    })
+    const item = await loadAgentItem(made.store)
+    if (!item) throw new Error('the folder holds an agent')
+    fake.useMandate(item.mandateHash)
+    // The page signed the booking's approval, which Avow serves once the setup is active.
+    fake.useBooking({
+      type: 'HumanApproval',
+      schemaVersion: '1',
+      chainId: deployment.chainId,
+      lock: LOCK,
+      message: {
+        mandateHash: item.mandateHash,
+        commitmentId: proposedBooking.commitmentId,
+        termsHash: proposedBooking.termsHash,
+        supplier: TINDERBROOK,
+        payee: proposedBooking.payee,
+        amount: '192000000',
+        nonce: BigInt(`0x${'cd'.repeat(16)}`).toString(),
+        expiry: String(Math.floor(Date.now() / 1000) + 600),
+      },
+      signature: `0x${'00'.repeat(65)}`,
+    })
+    const agentJson = (await made.store.read('agent')) as string
+    setTimeout(() => {
+      void store.write('agent', agentJson).then(() => fake.end())
+    }, 50)
+    const booked = await agent.call('want', { wait_seconds: 3 })
+    expect(booked.text).toMatch(/^Approved\. Tell your person "Approved\." first/)
+    // Waiting carries the kept booking on through the setup's approval: exactly the booking the
+    // person approved is ordered, once, under its fixed id and salt, and no fresh order or search.
+    // This fake lets the order lapse, so it reads as not made.
+    expect(booked.text).toContain("The booking your person approved didn't go through")
+    expect(booked.text).toContain('192 units of Test H100 hour')
+    expect(fake.searches).toHaveLength(0)
+    expect(fake.orders).toHaveLength(1)
+    expect(fake.orders[0]).toMatchObject({
+      quantity: 192,
+      commitmentId: proposedBooking.commitmentId,
+      salt: proposedBooking.salt,
+    })
+    expect(booked.structured).toMatchObject({
+      status: 'not_booked',
+      commitmentId: proposedBooking.commitmentId,
+      order: fake.orders[0]?.orderId,
+    })
+    expect(await loadPendingWant(store)).toBeNull()
+    // Said once, so the next answer leads with what it says.
+    const after = await agent.call('status', {})
+    expect(after.text).not.toMatch(/^Approved/)
   })
 
   it("names the chosen item where the person's words can't say the quantity, and an ended setup is no error", async () => {
