@@ -47,6 +47,7 @@ import {
   termsAgreementVersion,
   timestampTypedData,
 } from './eip712.js'
+import { type FirmQuote, firmQuoteTypedData } from './firm-quote.js'
 import { type SealedBid, sealedBidTypedData } from './sealed-bid.js'
 import { type SellerKeyRevocation, sellerKeyRevocationTypedData } from './seller-key-revocation.js'
 import { sellerMandateTypedData } from './seller-mandate.js'
@@ -341,8 +342,25 @@ const auctionAward: AuctionAward = {
   expiresAt: tender.closesAt + 600n,
 }
 
+const firmQuote: FirmQuote = {
+  seller: 'biz_supplier',
+  signingKey: tender.agentKey,
+  baseOffer: id('offer'),
+  buyerKey: tender.agentKey,
+  quantity: 192,
+  unitPrice: 2_000_000n,
+  leadTime: 3_600n,
+  builtAt: tender.closesAt,
+  commitmentId: id('commitment'),
+  salt: id('salt'),
+  termsHash: id('terms'),
+  sellerMandate: id('seller mandate'),
+  expiry: tender.closesAt + 600n,
+}
+
 const builders = {
   award: (d = DOMAIN) => auctionAwardTypedData(auctionAward, d),
+  firmQuote: (d = DOMAIN) => firmQuoteTypedData(firmQuote, d),
   tender: (d = DOMAIN) => tenderNoticeTypedData(tender, d),
   auction: (d = DOMAIN) => auctionNoticeTypedData(auction, d),
   bid: (d = DOMAIN) => sealedBidTypedData(bid, d),
@@ -417,6 +435,7 @@ describe('signed messages', () => {
       AuctionNotice: { typedData: builders.auction(), from: auction },
       SealedBid: { typedData: builders.bid(), from: bid },
       AuctionAward: { typedData: builders.award(), from: auctionAward },
+      FirmQuote: { typedData: builders.firmQuote(), from: firmQuote },
       SetupSigningKey: { typedData: builders.setupSigningKey(), from: setupKeys },
       Mandate: { typedData: builders.mandate(), from: mandate },
       SellerMandate: { typedData: builders.sellerMandate(), from: sellerMandate },

@@ -1,13 +1,22 @@
 import { mkdtempSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { SERVICE_CATEGORY } from '@avow-finance/spec'
+import {
+  dollars,
+  type FirmQuoteAnswerBody,
+  type FirmQuoteAskStanding,
+  SERVICE_CATEGORY,
+  type ServiceOfferVersion,
+} from '@avow-finance/spec'
+import { generatePrivateKey, privateKeyToAccount } from 'viem/accounts'
 import { describe, expect, it, vi } from 'vitest'
+import { sellFirmQuote } from '../sandbox/firm-quote-selling.js'
+import { holdSale, type SellerStanding } from '../sandbox/seller-mandate.js'
 import { loadAgentItem } from '../sandbox/store.js'
 import { loadPendingWant } from '../sandbox/want-setup.js'
 import { folderWithAgent } from '../test/agent-folder.js'
 import { deployment, LOCK } from '../test/sandbox-business.js'
-import { avow, BUYER, h100, TINDERBROOK } from '../test/want-setup-avow.js'
+import { avow, BUYER, h100, sellerMandateFor, TINDERBROOK } from '../test/want-setup-avow.js'
 import { approvalOpener } from './open-approval.js'
 import { fileStore, SANDBOX_DIR } from './platform.js'
 import { readSharedOffer } from './services.js'
@@ -381,5 +390,109 @@ describe('a want from an agent whose person has no business', () => {
     expect(refused.structured).toMatchObject({ status: 'booking_unapproved' })
     expect(fake.orders).toEqual([])
     expect(await loadPendingWant(store)).toBeNull()
+  })
+
+  it('asks the seller for a firm quote on a bargain fit, and proposes one booking at the price its agent signed', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'avow-mcp-want-setup-'))
+    const listed: ServiceOfferVersion = {
+      ...h100,
+      unitPrice: 2_200_000n,
+      negotiation: { open: ['unitPrice'], leadTime: null },
+    }
+    const seller = privateKeyToAccount(generatePrivateKey())
+    const mandate = sellerMandateFor(seller.address)
+    const answered: FirmQuoteAnswerBody[] = []
+    const fake = avow({
+      offer: listed,
+      signingKey: seller.address,
+      quote: async (ask, buyerKey) => {
+        const waiting: FirmQuoteAskStanding = {
+          id: 'cd'.repeat(16),
+          buyerKey: buyerKey as `0x${string}`,
+          seller: TINDERBROOK,
+          ask,
+          expiresAt: BigInt(Math.floor(Date.now() / 1000) + 120),
+          answer: { kind: 'waiting' },
+        }
+        const now = BigInt(Math.floor(Date.now() / 1000))
+        await sellFirmQuote(
+          {
+            businessId: TINDERBROOK,
+            published: async () => [listed],
+            sellerStanding: async () =>
+              ({
+                state: 'in_force',
+                notice: '',
+                chain: { current: { hash: `0x${'5e'.repeat(32)}`, signed: { message: mandate } } },
+              }) as unknown as SellerStanding,
+            signing: seller,
+            settlement: {
+              arbiter: deployment.arbiter,
+              day90SupplierShareBps: deployment.day90SupplierShareBps,
+            },
+            factory: { chainId: deployment.chainId, verifyingContract: deployment.factory },
+            checkSale: async (standing, sale) =>
+              holdSale(
+                standing,
+                { ...sale, signingKey: seller.address, ledger: { unitsToday: 0, outstanding: 0n } },
+                now,
+              ),
+            answer: async (_id, body) => {
+              answered.push(body)
+            },
+            keep: async () => {},
+            now: () => now,
+          },
+          waiting,
+          { firmQuotes: true },
+        )
+        const body = answered.at(-1)
+        return {
+          ...waiting,
+          answer:
+            body && 'quote' in body
+              ? { kind: 'quoted', quote: body.quote }
+              : { kind: 'declined', reason: body?.decline ?? 'supplier.not_authorized' },
+        }
+      },
+    })
+    const agent = mcpAgent(dir, { fetch: fake.fetch, pollEvery: 20 })
+    const asked = await agent.call('want', {
+      what: 'H100 hour',
+      quantity: 192,
+      deliver_by: by(),
+      max_total: 400,
+      business_name: 'Zushi Labs',
+      country: 'JP',
+    })
+    expect(asked.isError).toBe(false)
+    // One ask, at $1.76 an hour, signed by the key the setup then asks with.
+    expect(fake.quoteAsks).toHaveLength(1)
+    expect(fake.quoteAsks[0]?.ask.unitPrice).toBe(1_760_000n)
+    expect(fake.asks).toHaveLength(1)
+    const terms = fake.asks[0]?.terms as Record<string, Record<string, unknown>>
+    const booking = terms.booking as Record<string, Record<string, Record<string, unknown>>>
+    expect(booking.quote?.signed?.message).toMatchObject({
+      unitPrice: '2000000',
+      quantity: 192,
+      buyerKey: fake.quoteAsks[0]?.buyerKey,
+    })
+    expect(booking.reserve).toBe('192000000')
+    expect(terms.buyer).toMatchObject({ capPerCommitment: '192000000' })
+    expect(asked.structured).toMatchObject({
+      firmQuote: { outcome: 'agreed', opening: 337.92, agreed: 384, reserve: 192 },
+    })
+    expect(asked.text).toMatch(/Send your person the next eight sentences as they are\./)
+    const relay = asked.text.split('\n\n')[1] ?? ''
+    expect(relay).toMatch(
+      /^Tinderbrook Compute \(test business\) asked \$422\.40\. Its agent agreed \$384\. One approval with a new passkey/,
+    )
+    expect(relay).toContain('Then it books 192 H100 hours for $384 in total and holds $192')
+    expect(asked.text).toContain(
+      "The seller's agent signed a firm quote for these exact terms at $384",
+    )
+    expect(asked.text).not.toMatch(/verified/)
+    expect(fake.orders).toEqual([])
+    fake.end()
   })
 })

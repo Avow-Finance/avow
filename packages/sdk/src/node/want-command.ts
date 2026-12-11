@@ -23,6 +23,7 @@ import { candidateWords, readWantArgs, wantOutcomeLines } from './want.js'
 import { bargainedLines, bargainReceipt, bargainStartWords } from './want-bargain.js'
 import {
   approvedBookingAnswer,
+  countWords,
   pageWords,
   readWantDraft,
   relayLines,
@@ -123,7 +124,7 @@ async function setUpForWant(
   const draft = readWantDraft(args)
   if ('ask' in draft) return [draft.ask]
   if ('error' in draft) return [draft.error]
-  const choice = await proposeForWant(want, draft, reach)
+  const choice = await proposeForWant(want, draft, { store, ...reach })
   if (choice.kind !== 'propose') return unproposedLines(choice, want)
   io.out(`The best fit is this. ${candidateWords(choice.candidate, want)}`)
   // Kept before the setup is sent, as the MCP server keeps it, so the booking a setup approves is
@@ -147,14 +148,16 @@ async function setUpForWant(
       onEvent: (event) => {
         if (event.type === 'asked') {
           asked = true
+          // A firm quote's outcome comes first in what the person hears, so the count follows it.
+          const relay = relayLines(choice, want, event)
           io.out(
             [
               '',
               `  Pairing code  ${event.pairingCode}`,
               '',
-              `Send your person the next ${choice.booked ? 'six' : 'five'} sentences as they are, and wait while they approve.`,
+              `Send your person the next ${countWords(relay.length)} sentences as they are, and wait while they approve.`,
               '',
-              ...relayLines(choice, want, event).map((line) => `  ${line}`),
+              ...relay.map((line) => `  ${line}`),
               '',
               `${pageWords(choice.booked !== null)} ${setupLinkWaitsSentence(event.earlierLink, event.expiresAt, want.offsetMinutes)} ${
                 choice.booked

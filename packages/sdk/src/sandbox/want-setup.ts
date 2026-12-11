@@ -1,11 +1,16 @@
 import {
+  type DeclineReason,
   enforceableTerms,
+  type FirmQuote,
+  firmQuoteSignatureProblem,
   formatUsd,
   lengthOf,
   newSalt,
   type OfferQuote,
   offerDeliveryAfter,
   offerQuote,
+  proposedVersion,
+  type ReasonCode,
   SERVICE_CATEGORY,
   SERVICE_CHARGE_AFTER,
   type ServiceOfferVersion,
@@ -16,22 +21,26 @@ import {
   type SetupBuyerReasons,
   type SetupCeilings,
   type SetupProblem,
+  type Signed,
   serviceOfferTerms,
   serviceOfferVersionJson,
   setupBookingJson,
   setupCeilingProblem,
   setupDailyLimitProblem,
   setupReasonJson,
+  setupTermsProblem,
   termsHash,
 } from '@avow-finance/spec'
 import { type Address, type Hex, toHex } from 'viem'
 import { sandboxAgent } from './agent.js'
 import { loadSandboxDeployment } from './deployment.js'
+import { type FirmQuoteAsker, sandboxFirmQuoteAsker } from './firm-quote-buying.js'
 import type { MandateLimits } from './mandate-limits.js'
 import { roundedUpLimit, roundedUpWithin } from './rounded-limit.js'
 import type { SandboxServices, ServiceBuyOutcome } from './services.js'
 import { SANDBOX_SCREEN_URL } from './session.js'
 import {
+  prepareSetupKey,
   readSetupBooking,
   readSetupCeilings,
   type SetupCallOptions,
@@ -42,7 +51,7 @@ import { sandboxSupplierProfile } from './supplier-profile.js'
 import { type SandboxTestSellers, sandboxTestSellers } from './test-sellers.js'
 import { isUtcOffset, momentWords } from './time-words.js'
 import { discoverForWant, type Want, type WantCandidate } from './want.js'
-import { budgetVersion } from './want-opening.js'
+import { budgetUnitPrice, budgetVersion, openingPrice } from './want-opening.js'
 
 /**
  * A want from an agent whose person has no business yet. The agent can't search Avow's directory,
@@ -54,12 +63,21 @@ import { budgetVersion } from './want-opening.js'
  * reserve for one commitment and at once, and an end once the booking's reserve is released. One
  * line in the SDK's words says why each limit is what it is.
  *
- * When the best fit lists over the budget and opens its price, the agent can't bargain yet, since
- * every move in a thread is signed by an enrolled key under a mandate, and no terms are agreed for
- * the person to approve. So that setup approves no booking. It proposes ongoing authority sized for
- * a booking within the budget, its reasons say the seller's ask and that the agent bargains within
- * the budget, and the agent bargains once the setup is active, before it reserves anything. The
- * mandate's caps then hold the reserve to what a booking within the budget takes.
+ * When the best fit lists over the budget and opens its price, the agent can't open a thread yet,
+ * since every move in a thread is signed by an enrolled key under a mandate. So it asks the seller
+ * once for a firm quote, signed by the key the setup will enroll: the units, the moment it builds the
+ * terms at, the commitment id and salt it fixes, and its opening price, below the listing as a
+ * thread's opening is. The seller's agent answers once, with a quote at the price its bargaining
+ * rule picks, signed over the exact terms hash, or a decline. When the quote's signature and terms
+ * check, it's within the budget and the setup the booking needs stands at the quote's price, the
+ * setup approves that one booking, carrying the quote, so the person approves the terms the seller
+ * signed. A seller that hasn't opted in to answer such asks says nothing.
+ *
+ * When the seller doesn't answer, declines, or quotes over the budget, or its quote doesn't check,
+ * the setup approves no booking. It proposes ongoing authority sized for a booking within the
+ * budget, its reasons say the seller's ask and that the agent bargains within the budget, and the
+ * agent bargains once the setup is active, before it reserves anything. The mandate's caps then hold
+ * the reserve to what a booking within the budget takes. `firmQuote` on the choice says which.
  *
  * The proposal grants nothing. The person creates the business's passkey on the setup page and
  * approves the setup and that one booking with it. Once the setup is active, the agent orders
@@ -85,6 +103,8 @@ export type WantSetupChoice =
       candidate: WantCandidate
       /** Better fits whose reserve or end the setup ceilings refuse, best first. */
       overCeiling: WantCandidate[]
+      /** What came of asking the seller for a firm quote, or null when no quote was asked. */
+      firmQuote: FirmQuoteNote | null
     } & (
       | {
           proposal: SetupProposal & { booking: SetupBooking }
@@ -98,6 +118,25 @@ export type WantSetupChoice =
   /** No test seller's offer fits, or the sandbox lists none. */
   | { kind: 'no_fit'; testSellers: boolean }
 
+/**
+ * What came of asking a seller for a firm quote. Every total is the whole booking's price: what the
+ * agent opened at, and what the seller quoted. A quote is said to be agreed only once its
+ * signature and terms check, so no answer says a price no signed quote holds.
+ */
+export type FirmQuoteNote =
+  /** The seller's agent signed a quote within the budget, and the setup approves that booking. */
+  | { outcome: 'agreed'; opening: bigint; agreed: bigint; unitPrice: bigint }
+  /** The seller declined, with a reason its buyer may hear. */
+  | { outcome: 'declined'; opening: bigint; reason: DeclineReason }
+  /** The seller didn't answer in time. */
+  | { outcome: 'no_answer'; opening: bigint }
+  /** Avow carries no firm quote asks on this deployment. */
+  | { outcome: 'unavailable'; opening: bigint }
+  /** The seller quoted, over the budget. */
+  | { outcome: 'over_budget'; opening: bigint; quoted: bigint }
+  /** The quote didn't check, or the setup its booking needs can't stand, for this reason. */
+  | { outcome: 'refused'; opening: bigint; reason: ReasonCode }
+
 /** What a want with no business reads, which `proposeForWant` wires to the sandbox and a test replaces. */
 export interface WantSetupDeps {
   clock: () => bigint
@@ -109,6 +148,13 @@ export interface WantSetupDeps {
   payeeOf: (supplier: string) => Promise<Address>
   /** 32 random bytes, for the booking's commitment id and salt. */
   random?: () => Hex
+  /**
+   * Asks a seller once for a firm quote, signed by the key the setup enrolls. Left out, a fit the
+   * agent bargains for asks nothing and its setup approves no booking.
+   */
+  firmQuote?: () => Promise<FirmQuoteAsker>
+  /** The signing key Avow registered for a supplier, which a firm quote has to be signed by. */
+  signingKeyOf?: (supplier: string) => Promise<Address>
 }
 
 /**
@@ -253,9 +299,11 @@ export function wantSetupReasons(
   want: Want,
   candidate: WantCandidate,
   buyer: SetupBuyer,
+  /** The one booking the setup approves at a seller's firm quote, when it approves one. */
+  quoted?: BookedWant,
 ): SetupBuyerReasons {
   const { version } = candidate
-  const quote = plannedQuote(want, candidate)
+  const quote = quoted ? offerQuote(quoted.offer, quoted.quantity) : plannedQuote(want, candidate)
   const reserve = formatUsd(quote.reserve)
   const booking = wantQuantityWords(want, version.item.name) ?? units(want.quantity)
   const at = (unix: bigint) => momentWords(unix, want.offsetMinutes)
@@ -288,7 +336,7 @@ export function wantSetupReasons(
   // A fit the agent bargains for says the seller's ask, and sizes each cap for a booking within
   // the budget, so no reason says a price nobody agreed.
   const lines = (seller: string, from: string): SetupBuyerReasons =>
-    candidate.bargain
+    candidate.bargain && !quoted
       ? {
           suppliers: `${seller} asks ${asked} for ${booking}, over the ${budget} budget, so this agent bargains within it before booking`,
           categories:
@@ -298,7 +346,9 @@ export function wantSetupReasons(
           expiry,
         }
       : {
-          suppliers: `${seller} sells the best fit for this want, ${booking} for ${formatUsd(quote.total)}`,
+          suppliers: quoted
+            ? `${seller} quoted ${formatUsd(quote.total)} for ${booking}, down from its ${asked} listing`
+            : `${seller} sells the best fit for this want, ${booking} for ${formatUsd(quote.total)}`,
           categories:
             'The booking is an order of a service, so the mandate commits to services alone',
           capPerCommitment: `Booking ${booking}${from} reserves ${reserve}${rounded(buyer.capPerCommitment)}`,
@@ -359,10 +409,41 @@ export async function chooseForSetup(
         overCeiling.push(candidate)
         continue
       }
+      // A seller's firm quote that checks lets the setup approve that one booking.
+      const quoted = deps.firmQuote
+        ? await quotedSetup(deps, await deps.firmQuote(), {
+            want,
+            candidate,
+            now,
+            settlement,
+            ceilings,
+          })
+        : null
+      if (quoted?.booked) {
+        return {
+          kind: 'propose',
+          candidate,
+          overCeiling,
+          firmQuote: quoted.note,
+          booked: quoted.booked,
+          proposal: {
+            business: draft.business,
+            label: draft.label,
+            buyer: quoted.buyer,
+            seller: null,
+            reasons: {
+              buyer: wantSetupReasons(want, candidate, quoted.buyer, quoted.booked),
+              seller: null,
+            },
+            booking: quoted.booked.booking,
+          },
+        }
+      }
       return {
         kind: 'propose',
         candidate,
         overCeiling,
+        firmQuote: quoted ? quoted.note : null,
         booked: null,
         proposal: {
           business: draft.business,
@@ -394,6 +475,7 @@ export async function chooseForSetup(
       kind: 'propose',
       candidate,
       overCeiling,
+      firmQuote: null,
       booked,
       proposal: {
         business: draft.business,
@@ -412,6 +494,112 @@ export async function chooseForSetup(
   }
 }
 
+/** A firm quote's booking and the setup it needs, or only what came of asking. */
+type QuotedSetup =
+  | { note: FirmQuoteNote; booked: BookedWant; buyer: SetupBuyer }
+  | { note: FirmQuoteNote; booked?: undefined }
+
+/**
+ * Asks the seller of a fit the agent bargains for once for a firm quote, and builds the setup's one
+ * booking from the quote when it checks: its signature by the seller's registered signing key under
+ * the factory, its terms against the booking with `firmQuoteProblem` through `setupTermsProblem`,
+ * a price within the budget, and the setup the booking needs within the ceilings. Otherwise it
+ * answers with what came of asking, and the want falls back to a setup that approves no booking.
+ */
+async function quotedSetup(
+  deps: WantSetupDeps,
+  asker: FirmQuoteAsker,
+  o: {
+    want: Want
+    candidate: WantCandidate
+    now: bigint
+    settlement: ServiceSettlement
+    ceilings: SetupCeilings
+  },
+): Promise<QuotedSetup> {
+  const { want, candidate, now } = o
+  const base = candidate.version
+  const random = deps.random ?? randomBytes
+  const unitPrice = openingPrice(base, want)
+  const opening = offerQuote(
+    proposedVersion(base, { unitPrice, leadTime: base.rules.leadTime }),
+    want.quantity,
+  ).total
+  const ask = {
+    offer: base,
+    quantity: want.quantity,
+    unitPrice,
+    leadTime: base.rules.leadTime,
+    builtAt: now,
+    commitmentId: random(),
+    salt: deps.random ? random() : newSalt(),
+  }
+  const answer = await asker.ask(ask)
+  // The seller answers after a wait, so the quote is checked on the clock as it reads now.
+  const answeredAt = deps.clock()
+  if (answer.kind === 'unavailable') return { note: { outcome: 'unavailable', opening } }
+  if (answer.kind === 'no_answer') return { note: { outcome: 'no_answer', opening } }
+  if (answer.kind === 'declined') {
+    return { note: { outcome: 'declined', opening, reason: answer.reason } }
+  }
+  const refused = (reason: ReasonCode) => ({
+    note: { outcome: 'refused' as const, opening, reason },
+  })
+  const signed: Signed<FirmQuote> = answer.quote
+  const q = signed.message
+  const signature = await firmQuoteSignatureProblem(signed, asker.factory)
+  if (signature) return refused(signature)
+  const registered = deps.signingKeyOf ? await deps.signingKeyOf(base.supplier) : null
+  if (!registered || registered.toLowerCase() !== q.signingKey.toLowerCase()) {
+    return refused('firm_quote.signature_invalid')
+  }
+  // The quote answers this ask: its units, moment, commitment and salt are the ones fixed here.
+  if (
+    q.quantity !== ask.quantity ||
+    q.builtAt !== ask.builtAt ||
+    q.commitmentId.toLowerCase() !== ask.commitmentId.toLowerCase() ||
+    q.salt.toLowerCase() !== ask.salt.toLowerCase()
+  ) {
+    return refused('firm_quote.mismatch')
+  }
+  let version: ServiceOfferVersion
+  try {
+    version = proposedVersion(base, q)
+  } catch {
+    return refused('terms.template_invalid')
+  }
+  const total = offerQuote(version, q.quantity).total
+  // The price the setup approves is never above the budget, nor above the budget's unit price.
+  if (total > want.maxTotal || q.unitPrice > budgetUnitPrice(want)) {
+    return { note: { outcome: 'over_budget', opening, quoted: total } }
+  }
+  const terms = serviceOfferTerms(version, q.quantity, q.builtAt, o.settlement)
+  const booking: SetupBooking = {
+    supplier: base.supplier,
+    payee: await deps.payeeOf(base.supplier),
+    category: SERVICE_CATEGORY,
+    commitmentId: ask.commitmentId,
+    salt: ask.salt,
+    terms,
+    termsHash: termsHash(terms, ask.salt),
+    reserve: enforceableTerms(terms).reserve,
+    quote: { offer: base, signed },
+  }
+  const buyer = wantSetupBuyer(booking)
+  // The setup's own check, the quote's among it, and the key's one-time limit within the ceiling.
+  const problem =
+    setupTermsProblem(
+      { buyer, seller: null, booking },
+      { agentKey: asker.buyerKey, now: answeredAt, ceilings: o.ceilings },
+    ) ?? setupDailyLimitProblem(booking.reserve, o.ceilings)
+  if (problem) return refused(problem.code)
+  return {
+    note: { outcome: 'agreed', opening, agreed: total, unitPrice: q.unitPrice },
+    booked: { offer: version, quantity: q.quantity, builtAt: q.builtAt, booking },
+    buyer,
+  }
+}
+
 /** What an agent with no business hears about Avow's directory, which it can't search yet. */
 export const WANT_DIRECTORY_NEEDS_AUTHORITY =
   "Only an agent with authority searches Avow's directory, so a want with no business reads the test sellers alone."
@@ -423,11 +611,27 @@ export const WANT_DIRECTORY_NEEDS_AUTHORITY =
 export async function proposeForWant(
   want: Want,
   draft: WantSetupDraft,
-  o: { screenUrl?: string; fetch?: typeof fetch; clock?: () => bigint } = {},
+  o: {
+    screenUrl?: string
+    fetch?: typeof fetch
+    clock?: () => bigint
+    /**
+     * The folder the setup's key is kept in. Given one, a fit the agent bargains for asks its
+     * seller for a firm quote, signed by the key the setup will enroll, which is made and kept
+     * here first. Left out, no quote is asked.
+     */
+    store?: SandboxStore
+  } = {},
 ): Promise<WantSetupChoice> {
   const send = o.fetch ?? ((input, init) => fetch(input, init))
   const screenUrl = o.screenUrl ?? SANDBOX_SCREEN_URL
   const deployment = () => loadSandboxDeployment(screenUrl, send)
+  const profileOf = async (supplier: string) => {
+    const profile = await sandboxSupplierProfile((await deployment()).apiUrl, supplier, send)
+    if (!profile) throw new Error(`Avow has no sandbox supplier ${supplier}`)
+    return profile
+  }
+  const { store } = o
   return chooseForSetup(
     {
       clock: o.clock ?? (() => BigInt(Math.floor(Date.now() / 1000))),
@@ -437,11 +641,17 @@ export async function proposeForWant(
         const d = await deployment()
         return { arbiter: d.arbiter, day90SupplierShareBps: d.day90SupplierShareBps }
       },
-      payeeOf: async (supplier) => {
-        const profile = await sandboxSupplierProfile((await deployment()).apiUrl, supplier, send)
-        if (!profile) throw new Error(`Avow has no sandbox supplier ${supplier}`)
-        return profile.payee
-      },
+      payeeOf: async (supplier) => (await profileOf(supplier)).payee,
+      signingKeyOf: async (supplier) => (await profileOf(supplier)).signingKey,
+      ...(store
+        ? {
+            firmQuote: async () => {
+              const d = await deployment()
+              const keyHex = await prepareSetupKey(store, d, send)
+              return sandboxFirmQuoteAsker({ deployment: d, keyHex, fetch: send })
+            },
+          }
+        : {}),
     },
     want,
     draft,

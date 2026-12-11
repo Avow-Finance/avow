@@ -99,6 +99,18 @@ export {
 } from './sandbox/deployment.js'
 export * from './sandbox/fees.js'
 export {
+  FIRM_QUOTE_WAIT_MS,
+  type FirmQuoteAsker,
+  type FirmQuoteOutcome,
+  sandboxFirmQuoteAsker,
+} from './sandbox/firm-quote-buying.js'
+export {
+  type FirmQuoteSellingDeps,
+  type FirmQuoteSellStep,
+  NO_BUSINESS_YET,
+  sellFirmQuote,
+} from './sandbox/firm-quote-selling.js'
+export {
   approvedSuppliers,
   liveKeys,
   lockCreatedIn,
@@ -139,6 +151,7 @@ export {
   supplierAsk,
 } from './sandbox/requests.js'
 export { roundedUpLimit } from './sandbox/rounded-limit.js'
+export type { BargainPolicy } from './sandbox/seller-bargain.js'
 export {
   type Due,
   type OfferLoad,
@@ -195,6 +208,7 @@ export {
 export {
   cancelSetup,
   type EarlierLink,
+  prepareSetupKey,
   readSetupBooking,
   readSetupCeilings,
   readSetupStanding,
@@ -259,6 +273,7 @@ export { budgetUnitPrice, OPENING_BPS, openingPrice, opensPrice } from './sandbo
 export {
   bargainSetupBuyer,
   chooseForSetup,
+  type FirmQuoteNote,
   plannedQuote,
   proposeForWant,
   WANT_DIRECTORY_NEEDS_AUTHORITY,
