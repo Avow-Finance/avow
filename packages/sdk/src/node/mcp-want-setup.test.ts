@@ -402,13 +402,18 @@ describe('a want from an agent whose person has no business', () => {
     ])
     expect(asked.structured).toMatchObject({ status: 'waiting_for_approval', opened: true })
     expect(asked.text).toContain(
-      'The approval page is open in the default browser on this computer',
+      'The approval page is open in the default browser on this computer. Send your person the next six sentences as they are.',
     )
+    expect(asked.text).toMatch(/Approve it by .+, since the booking lapses after that/)
     expect(asked.text).toMatch(
       /The page is open in your browser, so check it shows pairing code [A-Z0-9-]+, then approve with your passkey/,
     )
     // The link stays in case the window opened where the person can't see it.
     expect(asked.text).toContain(`#setup-${'ab'.repeat(16)}`)
+    // The fit is fixed-price, so the setup approves exactly one booking, fixed now.
+    const terms = fake.asks[0]?.terms as Record<string, unknown>
+    const proposedBooking = terms.booking as Record<string, string>
+    expect(proposedBooking).toMatchObject({ supplier: TINDERBROOK, reserve: '192000000' })
 
     // Reading the setup again never opens the page again.
     await agent.call('status', {})
@@ -423,14 +428,47 @@ describe('a want from an agent whose person has no business', () => {
     const item = await loadAgentItem(made.store)
     if (!item) throw new Error('the folder holds an agent')
     fake.useMandate(item.mandateHash)
+    // The page signed the booking's approval, which Avow serves once the setup is active.
+    fake.useBooking({
+      type: 'HumanApproval',
+      schemaVersion: '1',
+      chainId: deployment.chainId,
+      lock: LOCK,
+      message: {
+        mandateHash: item.mandateHash,
+        commitmentId: proposedBooking.commitmentId,
+        termsHash: proposedBooking.termsHash,
+        supplier: TINDERBROOK,
+        payee: proposedBooking.payee,
+        amount: '192000000',
+        nonce: BigInt(`0x${'cd'.repeat(16)}`).toString(),
+        expiry: String(Math.floor(Date.now() / 1000) + 600),
+      },
+      signature: `0x${'00'.repeat(65)}`,
+    })
     const agentJson = (await made.store.read('agent')) as string
     setTimeout(() => {
       void store.write('agent', agentJson).then(() => fake.end())
     }, 50)
     const booked = await agent.call('want', { wait_seconds: 3 })
     expect(booked.text).toMatch(/^Approved\. Tell your person "Approved\." first/)
-    expect(booked.text).toContain('Ordered 192 units of "Test H100 hour"')
+    // Waiting carries the kept booking on through the setup's approval: exactly the booking the
+    // person approved is ordered, once, under its fixed id and salt, and no fresh order or search.
+    // This fake lets the order lapse, so it reads as not made.
+    expect(booked.text).toContain("The booking your person approved didn't go through")
+    expect(booked.text).toContain('192 units of Test H100 hour')
+    expect(fake.searches).toHaveLength(0)
     expect(fake.orders).toHaveLength(1)
+    expect(fake.orders[0]).toMatchObject({
+      quantity: 192,
+      commitmentId: proposedBooking.commitmentId,
+      salt: proposedBooking.salt,
+    })
+    expect(booked.structured).toMatchObject({
+      status: 'not_booked',
+      commitmentId: proposedBooking.commitmentId,
+      order: fake.orders[0]?.orderId,
+    })
     expect(await loadPendingWant(store)).toBeNull()
     // Said once, so the next answer leads with what it says.
     const after = await agent.call('status', {})

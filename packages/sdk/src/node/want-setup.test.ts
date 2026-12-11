@@ -35,7 +35,12 @@ const want: Want = {
 }
 
 /** A relay built for this offer version, bargained for when `bargain` is set. */
-function relayFor(version: ServiceOfferVersion, testBusiness: boolean, bargain = false): string[] {
+function relayFor(
+  version: ServiceOfferVersion,
+  testBusiness: boolean,
+  bargain = false,
+  opened = false,
+): string[] {
   const search = wantSearch(want)
   const listed = bargain ? { ...search, budget: dollars(1_000) } : search
   const candidate = {
@@ -61,7 +66,12 @@ function relayFor(version: ServiceOfferVersion, testBusiness: boolean, bargain =
       },
     },
   } as unknown as Extract<WantSetupChoice, { kind: 'propose' }>
-  return relayLines(choice, want, { link: 'https://example.test/#setup-x', pairingCode: 'AB-12' })
+  return relayLines(
+    choice,
+    want,
+    { link: 'https://example.test/#setup-x', pairingCode: 'AB-12' },
+    opened,
+  )
 }
 
 /** The sentence on how the price is paid, read from a relay built for this offer version. */
@@ -103,5 +113,35 @@ describe('the relay for a want the agent bargains for', () => {
     expect(payment).toBe(
       "The agreed price is due 7 days after the delivery deadline, by the seller's invoice, and what's held comes back unless the seller charges a late cancellation or a no-show, and a test business bills nothing.",
     )
+  })
+})
+
+describe('the relay once the page is open on this computer', () => {
+  const OPENED =
+    'The page is open in your browser, so check it shows pairing code AB-12, then approve with your passkey, such as Touch ID.'
+
+  it('keeps all six sentences of a fixed fit, the approve-by time among them, and swaps the link for the open page', () => {
+    const sent = relayFor(h100({}), true)
+    const opened = relayFor(h100({}), true, false, true)
+    expect(opened).toHaveLength(6)
+    expect(opened.slice(0, 4)).toEqual(sent.slice(0, 4))
+    expect(opened[1]).toMatch(/sets this agent's key to move that \$192 once/)
+    expect(opened[3]).toMatch(/^Approve it by .+, since the booking lapses after that/)
+    expect(opened[4]).toBe(OPENED)
+    expect(sent[4]).toBe(
+      'Open https://example.test/#setup-x and check it shows pairing code AB-12.',
+    )
+    expect(opened[5]).toBe('The link grants nothing by itself.')
+  })
+
+  it('keeps all five sentences of a bargain fit and swaps the link for the open page', () => {
+    const listed = { ...h100({}), unitPrice: 2_200_000n }
+    const sent = relayFor(listed, true, true)
+    const opened = relayFor(listed, true, true, true)
+    expect(opened).toHaveLength(5)
+    expect(opened.slice(0, 3)).toEqual(sent.slice(0, 3))
+    expect(opened.join(' ')).not.toMatch(/Approve it by/)
+    expect(opened[3]).toBe(OPENED)
+    expect(opened[4]).toBe('The link grants nothing by itself.')
   })
 })
