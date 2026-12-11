@@ -225,3 +225,28 @@ test('passes a stop from outside to the file and says it came, without ending th
   assert.equal(process.listenerCount('SIGTERM'), 0)
   assert.equal(process.listenerCount('SIGINT'), 0)
 })
+
+test('hands every file its failures to the record, with none for a file that passed', async () => {
+  const recorded = []
+  const tests = ['a.live.test.ts', 'b.live.test.ts'].map((file) => ({ file, package: 'p' }))
+  const failure = { name: 'books $10', lines: ['Error: over the cap'] }
+  await runAll(
+    tests,
+    async (test) =>
+      test.file === 'a.live.test.ts'
+        ? { status: 0, timedOut: false, stoppedBy: null }
+        : { status: 1, timedOut: false, stoppedBy: null, failures: [failure] },
+    () => {},
+    () => 0,
+    (files, stoppedBy) => recorded.push({ files, stoppedBy }),
+  )
+  assert.equal(recorded.length, 1)
+  assert.equal(recorded[0].stoppedBy, null)
+  assert.deepEqual(
+    recorded[0].files.map((f) => [f.file, f.outcome, f.failures]),
+    [
+      ['a.live.test.ts', 'passed', []],
+      ['b.live.test.ts', 'FAILED', [failure]],
+    ],
+  )
+})
