@@ -9,7 +9,7 @@ import {
   type ServiceOfferVersion,
   sellingLimitFor,
 } from '@avow-finance/spec'
-import { encodePacked, type Hex, hexToBigInt, keccak256, slice } from 'viem'
+import { encodeAbiParameters, type Hex, hexToBigInt, keccak256, slice } from 'viem'
 import type { CounterChange } from './thread-moves.js'
 
 /**
@@ -28,9 +28,10 @@ import type { CounterChange } from './thread-moves.js'
  * the accept-at price, so a buyer that bargains to the end, or opens thread after thread, learns
  * the accept-at price and only that the floor is at or under it. The accept-at price is the
  * developer's to set. Left out, it's a point between the floor and the listed price that only the
- * seller can work out, from the mandate's own random id, which no buyer sees, since a listing and
- * a quote name the mandate by its hash. A price published as a function of the floor and the
- * listing alone would let any buyer work the floor back out of the last counter-offer.
+ * seller can work out, from the mandate's own random id, the item and the listed price. No buyer
+ * sees the id, since a listing and a quote name the mandate by its hash. A price published as a
+ * function of the floor and the listing alone would let any buyer work the floor back out of the
+ * last counter-offer.
  *
  * Only the terms the mandate names as negotiable move: a price the agent may not move stays at the
  * listing, and a quantity or lead time it may not move goes back to the buyer's opening quantity or
@@ -80,12 +81,14 @@ const SHARE_BITS = 32n
 
 /**
  * The accept-at price a seller uses when its developer sets none: the floor plus a share of the
- * span up to the listed price, rounded up, where the share comes from the mandate's id and the
- * item's name. The same mandate and item give the same price every time, so many threads show a
- * buyer one price. The mandate's id is 32 random bytes the sealed mandate alone holds, so the share
- * is the seller's own and the price says nothing about the floor but that it's at or under it. The
- * share is more than none and at most the whole span, so the price is above the floor wherever the
- * span allows one and never above the listing.
+ * span up to the listed price, rounded up, where the share comes from the mandate's id, the item's
+ * name and the listed price. The same mandate, item and listing give the same price every time, so
+ * many threads show a buyer one price. The mandate's id is 32 random bytes the sealed mandate alone
+ * holds, so the share is the seller's own and the price says nothing about the floor but that it's
+ * at or under it. The listed price is drawn in too, since one share used at two listings would put
+ * two accept-at prices on one line through the floor, and a buyer that bargained to the end on both
+ * could solve for it. The share is more than none and at most the whole span, so the price is above
+ * the floor wherever the span allows one and never above the listing.
  */
 export function privateAcceptAt(
   floor: bigint,
@@ -94,7 +97,12 @@ export function privateAcceptAt(
   item: string,
 ): bigint {
   if (listed <= floor) return listed
-  const drawn = keccak256(encodePacked(['bytes32', 'string'], [mandateId, item]))
+  const drawn = keccak256(
+    encodeAbiParameters(
+      [{ type: 'bytes32' }, { type: 'string' }, { type: 'uint256' }],
+      [mandateId, item, listed],
+    ),
+  )
   const share = hexToBigInt(slice(drawn, 0, 4)) + 1n
   const span = listed - floor
   const scale = 1n << SHARE_BITS

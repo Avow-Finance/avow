@@ -236,6 +236,24 @@ describe("a selling agent's bargaining rule", () => {
     expect(privateAcceptAt(dollars(50), dollars(50), MANDATE_ID, 'Transcript')).toBe(dollars(50))
   })
 
+  it('draws a fresh accept-at price for each listed price, so two listings give no line to the floor', () => {
+    // With one share at two listings, a1 = f + s(L1 - f) and a2 = f + s(L2 - f), so a buyer that
+    // bargained to the end on both could solve for the floor f. Drawing the listing into the share
+    // leaves that solve wrong almost every time.
+    const floor = 15_000n
+    const [low, high] = [20_000n, 30_000n]
+    let found = 0
+    for (let i = 0; i < 100; i++) {
+      const id = keccak256(stringToHex(`listing-mandate-${i}`))
+      const a1 = Number(privateAcceptAt(floor, low, id, 'Summary'))
+      const a2 = Number(privateAcceptAt(floor, high, id, 'Summary'))
+      const share = (a2 - a1) / Number(high - low)
+      const solved = (a1 - share * Number(low)) / (1 - share)
+      if (Math.abs(solved - Number(floor)) <= 100) found++
+    }
+    expect(found).toBeLessThan(5)
+  })
+
   it('puts back a term the mandate keeps fixed, and moves only what it may', () => {
     const opening = move('buyer', dollars(50), { kind: 'propose', quantity: 2 })
     const head = move('buyer', dollars(50), { quantity: 5, leadTime: 2n * HOUR })

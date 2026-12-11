@@ -317,14 +317,14 @@ describe('a negotiation between two SDK agents', () => {
     const opened = await two.buying.openThread({
       offer: version as ServiceOfferVersion,
       quantity: 2,
-      terms: { unitPrice: dollars(44) },
+      terms: { unitPrice: dollars(30) },
     })
 
-    // The seller's own accept-at price sits between its $40 floor and the $50 listing, at $47.74
-    // for this mandate. Halfway between the buyer's $44 and its own $50 is under it, so the seller
+    // The seller's own accept-at price sits between its $40 floor and the $50 listing, at $42.32
+    // for this mandate. Halfway between the buyer's $30 and its own $50 is under it, so the seller
     // counters at the accept-at price.
     const acceptAt = privateAcceptAt(dollars(40), dollars(50), MANDATE_ID, 'Transcript')
-    expect(acceptAt).toBe(47_743_066n)
+    expect(acceptAt).toBe(42_315_799n)
     expect(await sellerStep(two)).toMatchObject({
       step: 'countered',
       change: { unitPrice: acceptAt },
@@ -334,8 +334,8 @@ describe('a negotiation between two SDK agents', () => {
     const paused = await two.buying.negotiate({ resume: opened.orderId, pollEvery: 1 })
     expect(paused).toMatchObject({ ok: false, turn: 'buyer' })
 
-    // The buyer counters at $47, under the accept-at price, and the seller holds at it.
-    await two.buying.counterOffer(opened.orderId, { unitPrice: dollars(47) })
+    // The buyer counters at $41, under the accept-at price, and the seller holds at it.
+    await two.buying.counterOffer(opened.orderId, { unitPrice: dollars(41) })
     expect(await sellerStep(two)).toMatchObject({
       step: 'countered',
       change: { unitPrice: acceptAt },
