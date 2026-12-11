@@ -227,11 +227,15 @@ const HISTORY_WORDS: Record<NegotiationMove['kind'], (m: NegotiationMove) => str
  * buyer, since a seller's counter-offers can let a reader work out its lowest price, so the
  * receipt link leaves it out and this sentence says so.
  */
+/** What a report says after the bargaining history, which stays with the buyer and its person. */
+export const HISTORY_STAYS =
+  'That history is for you and your person, and the receipt leaves it out.'
+
 function threadHistory(order: ThreadOrder): string | null {
   const said = order.thread.moves.map(({ move }) => HISTORY_WORDS[move.kind](move))
   if (said.length === 0) return null
   const [first, ...rest] = said.join(', then ')
-  return `${first?.toUpperCase()}${rest.join('')}. That history is for you and your person, and the receipt leaves it out.`
+  return `${first?.toUpperCase()}${rest.join('')}. ${HISTORY_STAYS}`
 }
 
 /** What the buyer's next moves are called, as tools by default. */

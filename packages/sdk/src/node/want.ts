@@ -150,6 +150,33 @@ export function sellerName(c: WantCandidate): string {
     : `sandbox business ${quotedText(c.supplier.name)}, which no check has verified`
 }
 
+/** What a funded booking's opening reads from the choice that led to it. */
+type HeadChoice = Pick<
+  Extract<WantChoice, { kind: 'book' | 'bargain' }>,
+  'candidate' | 'authorized' | 'agentKey'
+>
+
+/**
+ * The opening of a want's report once a reserve landed, fixed-price or bargained alike, from what
+ * the lock reserved, the receipt link and whether the seller accepted on the lock.
+ */
+export function fundedHead(
+  choice: HeadChoice,
+  funded: { reserved: bigint; receipt: string; accepted: boolean },
+  offsetMinutes?: number,
+): BookedHead {
+  return {
+    reserved: funded.reserved,
+    seller: sellerName(choice.candidate),
+    sellerId: choice.candidate.version.supplier,
+    acceptance: funded.accepted ? 'accepted' : 'awaited',
+    receipt: funded.receipt,
+    stop: stopLink(choice.agentKey),
+    authorized: choice.authorized,
+    ...(offsetMinutes === undefined ? {} : { offsetMinutes }),
+  }
+}
+
 /**
  * The opening of a want's report once its reserve landed, or null before then. The receipt
  * carries the terms' subject, which says what was bought and by when, and nothing of the price or
@@ -163,16 +190,8 @@ export function wantBookedHead(
   const r = wantReceipt(order)
   const receipt = orderReceipt(order)
   if (!r || !receipt) return null
-  return {
-    reserved: r.reserve,
-    seller: sellerName(choice.candidate),
-    sellerId: choice.candidate.version.supplier,
-    acceptance: order.status === 'accepted' ? 'accepted' : 'awaited',
-    receipt,
-    stop: stopLink(choice.agentKey),
-    authorized: choice.authorized,
-    ...(offsetMinutes === undefined ? {} : { offsetMinutes }),
-  }
+  const accepted = order.status === 'accepted'
+  return fundedHead(choice, { reserved: r.reserve, receipt, accepted }, offsetMinutes)
 }
 
 /**
@@ -464,12 +483,12 @@ export function wantFacts(
     price: r && Number(r.price) / 1_000_000,
     freeCancelBy: r && Number(r.freeCancelBy),
     link: order ? orderLink(order) : null,
-    ...booked(order && wantBookedHead(choice, order)),
+    ...bookedFacts(order && wantBookedHead(choice, order)),
   }
 }
 
 /** A booked head's facts, or each of them null before the reserve landed. */
-const booked = (head: BookedHead | null) =>
+export const bookedFacts = (head: BookedHead | null) =>
   head
     ? bookedHeadFacts(head)
     : { seller: null, acceptance: null, receipt: null, stop: null, authorized: null }

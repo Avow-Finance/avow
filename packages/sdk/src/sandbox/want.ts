@@ -175,6 +175,10 @@ export type WantChoice =
       candidate: WantCandidate & { bargain: true }
       opening: bigint
       builtAt: bigint
+      /** The limits of the mandate the check that passed the opening ran under. */
+      authorized: MandateLimits
+      /** The agent's key, which the console link to stop its new commitments names. */
+      agentKey: Address
       /** Better fits the check refused first, best first. */
       passedOver: PassedOver[]
     }
@@ -415,12 +419,20 @@ export async function chooseForWant(deps: WantDeps, want: Want): Promise<WantCho
     const { terms } = checked
     const missed = terms ? bookingRequestMismatch(request, terms) : null
     if (terms && !missed && checked.passes) {
-      if (opening !== null && candidate.bargain) {
-        const bargain = { ...candidate, bargain: true as const }
-        return { kind: 'bargain', candidate: bargain, opening, builtAt, passedOver }
-      }
       const authorized = checked.authorized
       const agentKey = await deps.agentKey()
+      if (opening !== null && candidate.bargain) {
+        const bargain = { ...candidate, bargain: true as const }
+        return {
+          kind: 'bargain',
+          candidate: bargain,
+          opening,
+          builtAt,
+          authorized,
+          agentKey,
+          passedOver,
+        }
+      }
       return { kind: 'book', candidate, terms, builtAt, authorized, agentKey, passedOver }
     }
     const refusal = refusalOf(checked, missed)
