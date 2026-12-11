@@ -13,7 +13,7 @@ import { span } from './words.js'
  * still free, and if not the most it can cost and why, and once a late cancellation is recorded,
  * what happens to the reserve, who may ask for a charge and until when, and how the business
  * contests one. It reads the enforceable fields the lock holds, so the same words come from the
- * terms before a booking and from the lock after one, and they never claim more than the lock does.
+ * terms before a booking and from the lock after one, and they never say more than the lock does.
  */
 
 /**
@@ -120,7 +120,7 @@ export function beforeCancelWords(s: CancellationStanding, at: MomentWords): str
         : `Free cancellation ended at ${at(s.terms.freeCancelBy)}, so cancelling now is late, and the terms set no late-cancellation charge, so the whole ${reserve} reserve still comes back.`
     case 'too_late':
       return s.noShow > 0n
-        ? `The delivery deadline passed at ${at(lateWindowOf(s.terms).closes)}, so cancelling no longer changes what can be charged. The seller can report a no-show of up to ${formatUsd(s.noShow)} until ${at(s.terms.chargeDeadline)}.`
+        ? `A no-show could be reported from ${at(lateWindowOf(s.terms).closes)}, so cancelling no longer changes what can be charged. The seller can report a no-show of up to ${formatUsd(s.noShow)} until ${at(s.terms.chargeDeadline)}.`
         : `The time to cancel late ended at ${at(lateWindowOf(s.terms).closes)}, so cancelling no longer changes what can be charged.`
     case 'closed':
       return null

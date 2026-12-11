@@ -54,15 +54,15 @@ export function eventSentence(e: BlockEvent): string {
     case 'charge.withdrawn':
       return 'The seller withdrew its report before Avow answered it.'
     case 'charge.confirmed':
-      return `Avow confirmed the ${formatUsd(e.amount)} charge${backWords(e.returned)}. It pays the seller when the contest window closes, unless your business contests it first.`
+      return `Avow confirmed the ${formatUsd(e.amount)} charge${backWords(e.returned)}. It pays the seller when the contest window closes unless your business contests it first, and a charge your business already contested waits for a ruling instead.`
     case 'charge.referred':
-      return `Avow sent the report to a ruling${backWords(e.returned)}. Nothing pays until someone rules.`
+      return `Avow sent the report to a ruling${backWords(e.returned)}. Nothing pays the seller until someone rules.`
     case 'charge.unanswered':
       return `Avow didn't answer the report by its deadline, so it waits for a ruling${backWords(e.returned)}.`
     case 'charge.paused':
       return 'Avow paused the confirmed charge, so it waits for a ruling.'
     case 'charge.contested':
-      return `Your business contested the charge, so nothing pays until someone rules${backWords(e.returned)}.`
+      return `Your business contested the charge, so it waits for a ruling${backWords(e.returned)}. If nobody rules within 90 days, the lock settles it by the terms' day-90 default.`
     case 'charge.evidence_filed':
       return `${e.filer === 'business' ? 'Your business' : 'The seller'} filed evidence number ${e.number} for the ruling.`
     case 'charge.ruled':

@@ -50,7 +50,8 @@ describe('what an event the lock logged says', () => {
     )
     expect(text).toContain('Avow confirmed the $76.80 charge')
     expect(text).toContain('sent $115.20 back to your business')
-    expect(text).toContain('when the contest window closes, unless your business contests it first')
+    expect(text).toContain('when the contest window closes unless your business contests it first')
+    expect(text).toContain('a charge your business already contested waits for a ruling instead')
   })
 
   it('says a contest pauses the charge, and calls it nothing more', () => {
@@ -64,7 +65,11 @@ describe('what an event the lock logged says', () => {
         returned: null,
       }),
     )
-    expect(text).toBe('Your business contested the charge, so nothing pays until someone rules.')
+    // A contested charge Avow had confirmed pays the seller the terms' day-90 share if nobody rules.
+    expect(text).toBe(
+      "Your business contested the charge, so it waits for a ruling. If nobody rules within 90 days, the lock settles it by the terms' day-90 default.",
+    )
+    expect(text).not.toContain('nothing pays')
   })
 
   it('says the charge paid and the release with its cause', () => {

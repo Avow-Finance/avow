@@ -67,8 +67,11 @@ describe('what cancelling costs', () => {
     const s = cancellationStanding(accepted, T + 2n * HOUR)
     expect(s).toMatchObject({ kind: 'too_late', noShow: 192_000_000n })
     const words = beforeCancelWords(s, at) ?? ''
+    expect(words).toContain('A no-show could be reported from T+60m')
     expect(words).toContain('no longer changes what can be charged')
     expect(words).toContain('no-show of up to $192 until T+1500m')
+    // A GPU booking's no-show opens after its grace period, which is no delivery deadline.
+    expect(words).not.toContain('delivery deadline')
   })
 
   it('has nothing to cancel once a report stands, a charge is pending or the commitment ended', () => {
