@@ -232,7 +232,7 @@ describe('every change a want needs, in one request', () => {
     expect(text).toContain('these 2 changes together in one request')
     expect(text).toContain('call request_change with these arguments')
     expect(text).not.toMatch(/verified|—/)
-    expect(wantFacts(choice, null)).toMatchObject({
+    expect(wantFacts(choice, null, 0n)).toMatchObject({
       status: 'needs_approval',
       changes: [
         { kind: 'name_supplier', supplier: BRAMBLECOTE },
@@ -331,7 +331,7 @@ describe('every change a want needs, in one request', () => {
     })
     const text = unsentLines(choice, want).join(' ')
     expect(text).toContain('these 2 changes together in one request')
-    expect(wantFacts(choice, null)).toMatchObject({
+    expect(wantFacts(choice, null, 0n)).toMatchObject({
       changes: [
         { kind: 'raise_limit', limit: 'per_commitment', to: 30 },
         { kind: 'raise_limit', limit: 'open_reserves', to: 45 },

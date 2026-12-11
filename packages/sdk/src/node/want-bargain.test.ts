@@ -180,6 +180,23 @@ describe("a bargained booking's report", () => {
     expect(atDeadline[0]).toContain('awaiting supplier acceptance')
   })
 
+  it('keeps booked meaning the reserve landed, with acceptance saying what the text says', () => {
+    const facts = (status: 'reserved' | 'accepted', at: bigint) =>
+      bargainFacts(tinderbrook, order(status), want, at)
+    // Status stays booked from the moment the reserve lands, and acceptance tells the stages apart.
+    expect(facts('reserved', AT + 900n)).toMatchObject({ status: 'booked', acceptance: 'awaited' })
+    expect(facts('reserved', AT + 901n)).toMatchObject({ status: 'booked', acceptance: 'missed' })
+    expect(facts('accepted', AT + 901n)).toMatchObject({ status: 'booked', acceptance: 'accepted' })
+    const accepted = bargainedLines(
+      tinderbrook,
+      { ok: true, order: order('accepted') },
+      want,
+      AT + 901n,
+    )
+    expect(accepted[0]).toMatch(/^Booked with/)
+    expect(accepted).toContain('The seller accepted on the lock, so the commitment stands.')
+  })
+
   it('shares a receipt that carries only the reference, the subject and the funding', () => {
     const receipt = said('accepted')[1]?.split(' ')[1] ?? ''
     const token = receipt.slice(receipt.indexOf('#receipt=') + 9)
