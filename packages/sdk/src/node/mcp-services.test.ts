@@ -223,6 +223,14 @@ describe("the MCP server's tools for services", () => {
     expect(over.text).toMatch(
       /price is \$200, more than the \$150 your mandate allows for one commitment, so the SDK refused it/,
     )
+    // The raw code stays beside the words, with the step open now and no request to lift it.
+    expect(over.structured).toMatchObject({
+      resumesAt: null,
+      nowCan: expect.stringMatching(/priced at up to \$150\. Only the business changes this limit/),
+      askToLift: null,
+    })
+    // When the same order could pass is said once.
+    expect(over.text.split('The same booking').length).toBe(2)
     const open = mcpAgent(await folder(BUYER), { fetch: answering() })
     const none = await open.call('authority', {})
     expect(none.structured).toMatchObject({ pricePerCommitment: null })
@@ -265,6 +273,13 @@ describe("the MCP server's tools for services", () => {
       layer: 'sdk',
     })
     expect(over.text).toMatch(/within any 7 days past the \$120 your mandate allows/)
+    // $150 is past the whole $120, so no wait lets it pass, and the agent can ask its person.
+    expect(over.structured).toMatchObject({
+      retry: expect.stringMatching(/so no wait lets it pass/),
+      resumesAt: null,
+      nowCan: expect.stringMatching(/^For now it can commit up to \$120 more in price/),
+      askToLift: { tool: 'request_change', kind: 'change', field: 'in_period' },
+    })
   })
 
   it('list a published offer with Avow, withdraw it, and say plainly when Avow lists none', async () => {

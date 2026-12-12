@@ -10,7 +10,6 @@ import {
   type SandboxTool,
   type ServiceOfferVersion,
   toWire,
-  whenRetryPasses,
 } from '@avow-finance/spec'
 import {
   AwaitingAdministrator,
@@ -34,6 +33,7 @@ import {
   optionSentence,
   refusalWords,
   refuserOf,
+  retryFacts,
 } from './booking-words.js'
 import { type Claim, pendingBookings } from './pending-bookings.js'
 import { readSharedOffer } from './services.js'
@@ -379,7 +379,7 @@ export function bookingTools(deps: {
         code: error.code,
         layer: error.layer,
         sentence,
-        retry: whenRetryPasses(error),
+        ...retryFacts(error, error.resumesAt),
         screen: screen(),
       },
       isError: false,

@@ -5,7 +5,7 @@ import {
   AGENT_SESSION_EVENT_TYPES,
   type AgentSessionEvent,
 } from './agent-session.js'
-import { formatPeriod, formatUsd } from './amount-words.js'
+import { formatPeriod, formatUsd, formatUtc } from './amount-words.js'
 import { isApiAudience } from './api-request.js'
 import { isApprovalRequestId } from './approval-request.js'
 import { BUSINESS_ID } from './fields.js'
@@ -27,7 +27,7 @@ import {
 } from './session-fields.js'
 import type { Parsed } from './wire.js'
 
-export { formatPeriod, formatUsd }
+export { formatPeriod, formatUsd, formatUtc }
 
 /**
  * Avow's sandbox on testnet. A developer's machine registers a sandbox business, which Avow pays
@@ -818,12 +818,17 @@ export const REFUSED_BY: Record<RefusalLayer, string> = {
 export const PRICE_LIMIT_LAYERS = PRICE_LIMIT_ENFORCED_BY.map((l) => REFUSED_BY[l]).join(' and ')
 
 /**
- * A refusal in plain words with its amounts, then when the same booking could pass, so the
- * developer's terminal, a model's MCP tools and the session's screen say the same thing from the
- * same event.
+ * A refusal in plain words with its amounts, then when the same booking could pass, then what the
+ * agent can do now, so the developer's terminal, a model's MCP tools and the session's screen say
+ * the same thing from the same event. `resumesAt` is when the limit that refused lets the same
+ * booking pass, where the SDK read one, as `whenRetryPasses` takes it.
  */
-export function refusalSentence(r: Pick<Refused, 'code' | 'layer' | 'amounts'>): string {
-  return `${refusalReason(r)} ${whenRetryPasses(r)}`
+export function refusalSentence(
+  r: Pick<Refused, 'code' | 'layer' | 'amounts'>,
+  resumesAt?: bigint | null,
+): string {
+  const next = nextStepNow(r)
+  return `${refusalReason(r)} ${whenRetryPasses(r, resumesAt)}${next === null ? '' : ` ${next}`}`
 }
 
 /**
@@ -888,11 +893,24 @@ const RELAY_FOR_NOW: readonly ReasonCode[] = [
 /**
  * When the same booking could pass, said as plainly as the refusal. Held reserves come back as
  * their bookings release or are cancelled, the key's daily limit starts again each day while a
- * one-time limit never refills, and the
- * relay can be short of time or budget for a while. Anything else in the mandate changes only when
- * the business signs a new one, and a refusal nothing explained might not come again.
+ * one-time limit never refills, a limit over a rolling period frees up as earlier commitments
+ * leave it, and the relay can be short of time or budget for a while. Anything else in the mandate
+ * changes only when the business signs a new one, and a refusal nothing explained might not come
+ * again.
+ *
+ * `resumesAt`, in unix seconds, is when the limit that refused lets the same booking pass, as the
+ * SDK read it: the keychain's end of the key's day, when the lock is due to release or charge
+ * enough of what the agent holds, or when enough of what the agent committed leaves the rolling
+ * period. With one, the
+ * sentence names the time. Where the amounts show the booking is larger than the whole limit, it
+ * says no wait lets it pass.
  */
-export function whenRetryPasses(r: Pick<Refused, 'code' | 'layer'>): string {
+export function whenRetryPasses(
+  r: Pick<Refused, 'code' | 'layer'> & { amounts?: RefusalAmounts | null },
+  resumesAt?: bigint | null,
+): string {
+  const a = r.amounts ?? null
+  const at = resumesAt ?? null
   if (r.layer === 'unknown') {
     return 'The same booking might pass if you try again.'
   }
@@ -900,7 +918,12 @@ export function whenRetryPasses(r: Pick<Refused, 'code' | 'layer'>): string {
     return "The key's one-time limit never refills, so the same booking can't pass with this key, and no change to the mandate refills it."
   }
   if (r.layer === 'keychain') {
-    return "The same booking can pass once the key's day starts again, or once the business raises the daily limit on chain. Reserves cancelled today still count until then."
+    if (a?.dailyLimit != null && a.needed > a.dailyLimit) {
+      return `The booking needs more than the ${formatUsd(a.dailyLimit)} its key may move in a whole day, so no wait lets it pass. It can pass only once the business raises the daily limit on chain.`
+    }
+    return at === null
+      ? "The same booking can pass once the key's day starts again, or once the business raises the daily limit on chain. Reserves cancelled today still count until then."
+      : `The same booking can pass from ${formatUtc(at)}, when the key's day starts again, or sooner once the business raises the daily limit on chain. Reserves cancelled today still count until then.`
   }
   if (r.layer === 'service') {
     return r.code === 'service.compute_off'
@@ -925,10 +948,87 @@ export function whenRetryPasses(r: Pick<Refused, 'code' | 'layer'>): string {
     return 'Avow was busy or out of reach, so the same booking can pass when you try again later.'
   }
   if (r.code === 'mandate.over_open_reserves_cap') {
-    return 'The same booking can pass once enough of what the agent holds is released, when a booking ends or is cancelled, or once the business raises the authority.'
+    if (a !== null && a.needed > a.authority) {
+      return `The booking needs more than the ${formatUsd(a.authority)} your agent may hold at once, so no wait lets it pass. It can pass only once the business raises the authority.`
+    }
+    return at === null
+      ? 'The same booking can pass once enough of what the agent holds is released, when a booking ends or is cancelled, or once the business raises the authority.'
+      : `The same booking can pass from ${formatUtc(at)}, when the lock is due to release or charge enough of what the agent holds, unless a charge or a dispute comes first. It can pass sooner if a booking is cancelled, or once the business raises the authority.`
+  }
+  if (r.code === 'mandate.over_price_period_limit') {
+    const held = a?.pricePeriodLimit ?? null
+    if (held !== null && a?.price != null && a.price > held.limit) {
+      return `The booking's price is more than the ${formatUsd(held.limit)} your mandate allows in any ${formatPeriod(held.period)}, so no wait lets it pass. It can pass only once the business signs a new mandate that allows it.`
+    }
+    if (at !== null) {
+      return `The same booking can pass from ${formatUtc(at)}, when enough of what the agent committed leaves the rolling ${held === null ? 'period' : formatPeriod(held.period)} as its own records count it, or once the business signs a new mandate that allows it. Avow's count is the one that binds.`
+    }
+    return 'The same booking can pass once enough of what the agent committed leaves the rolling period, or once the business signs a new mandate that allows it.'
   }
   if (r.code.startsWith('mandate.')) {
     return 'The same booking can pass only once the business signs a new mandate that allows it.'
   }
   return 'The same booking gets the same answer until what was checked changes.'
+}
+
+/**
+ * The most one booking could reserve now under every limit the amounts name, so a step offered
+ * after one limit refused never points past another: what's left held at once, the cap per
+ * commitment and what the key has left today.
+ */
+function reserveRoom(a: RefusalAmounts): bigint {
+  const each = [a.left, a.capPerCommitment, a.dailyLeft].filter((x): x is bigint => x !== null)
+  const least = each.reduce((m, x) => (x < m ? x : m))
+  return least < 0n ? 0n : least
+}
+
+/**
+ * What the agent can do now after a limit refused it, from the refusal's amounts: the most a
+ * booking could reserve or be priced at under the limit that refused, and who can change that
+ * limit. It names no tool, since a terminal, a model and the session's screen all read it, and it
+ * says only what the agent can ask for, since no agent approves or widens anything itself. Null for
+ * a refusal no limit made.
+ */
+export function nextStepNow(
+  r: Pick<Refused, 'code' | 'layer'> & { amounts?: RefusalAmounts | null },
+): string | null {
+  const a = r.amounts ?? null
+  if (a === null || r.layer === 'unknown') return null
+  switch (r.code) {
+    case 'keychain.over_daily_limit':
+      if (a.dailyLeft === null || a.dailyLeft <= 0n) {
+        return 'Its key can move nothing more today. The daily limit is on chain, so the agent can only wait, and no request it sends raises it.'
+      }
+      return reserveRoom(a) === 0n
+        ? 'For now its other limits leave it nothing to book. The daily limit is on chain, and no request the agent sends raises it.'
+        : `For now it can book a reserve of up to ${formatUsd(reserveRoom(a))}, within what its key has left today. The daily limit is on chain, and no request the agent sends raises it.`
+    case 'keychain.over_one_time_limit':
+      return "Nothing more moves with this key. If the task needs more, the agent's person can connect a new agent."
+    case 'mandate.over_open_reserves_cap':
+      return reserveRoom(a) === 0n
+        ? 'For now it can book nothing more, or ask its person for a higher limit held at once, which they approve with their passkey.'
+        : `For now it can book a reserve of up to ${formatUsd(reserveRoom(a))}, or ask its person for a higher limit held at once, which they approve with their passkey.`
+    case 'mandate.over_commitment_cap':
+      return a.capPerCommitment === null || reserveRoom(a) === 0n
+        ? 'For now it can book a smaller reserve, or ask its person for a higher limit per commitment, which they approve with their passkey.'
+        : `For now it can book a reserve of up to ${formatUsd(reserveRoom(a))} in one commitment, or ask its person for a higher limit per commitment, which they approve with their passkey.`
+    case 'mandate.over_price_period_limit': {
+      const held = a.pricePeriodLimit
+      const room =
+        held === null || held.committed === null
+          ? null
+          : held.committed >= held.limit
+            ? 0n
+            : held.limit - held.committed
+      return room === null || room === 0n
+        ? 'For now it can commit nothing more within the period, or ask its person for a higher limit over the period, which they approve with their passkey.'
+        : `For now it can commit up to ${formatUsd(room)} more in price within the period, or ask its person for a higher limit over the period, which they approve with their passkey.`
+    }
+    case 'mandate.over_price_limit':
+      return a.priceCapPerCommitment === null
+        ? 'For now it can book one priced lower. Only the business changes this limit, by signing a new mandate.'
+        : `For now it can book one priced at up to ${formatUsd(a.priceCapPerCommitment)}. Only the business changes this limit, by signing a new mandate.`
+    default:
+      return null
+  }
 }

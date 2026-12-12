@@ -43,7 +43,6 @@ import {
   TEST_BUSINESS_LABEL,
   threadStateAt,
   toWire,
-  whenRetryPasses,
 } from '@avow-finance/spec'
 import type { Hex } from 'viem'
 import { setRequestClient } from '../http.js'
@@ -89,6 +88,7 @@ import { bookedHeadFacts, bookedHeadLines, commitmentHead } from './booked-repor
 import { BOOKING_CARD_URI, bookingCardHtml } from './booking-card.js'
 import { type CONSTRAINT_INPUTS, namesConstraints, orderNamesConstraints } from './booking-input.js'
 import { bookingTools } from './booking-tools.js'
+import { retryFacts } from './booking-words.js'
 import {
   approvedFirst,
   CARRY_ON,
@@ -1619,17 +1619,20 @@ export function mcpAgent(
     return {
       text: [
         `Ordering ${what} wouldn't pass: ${layer} would refuse it, with reason code ${answer.code}. Nothing was ordered.`,
-        ...(refused
-          ? [refusalSentence(refused), whenRetryPasses(refused)]
-          : [
-              "The offer can't be priced in that quantity, so check the offer and how many units it takes in one booking.",
-            ]),
+        refused
+          ? refusalSentence(refused, answer.resumesAt ?? null)
+          : "The offer can't be priced in that quantity, so check the offer and how many units it takes in one booking.",
       ].join(' '),
       structured: {
         status: 'would_be_refused',
         code: answer.code,
         layer: answer.layer,
-        ...(refused ? { sentence: refusalSentence(refused), retry: whenRetryPasses(refused) } : {}),
+        ...(refused
+          ? {
+              sentence: refusalSentence(refused, answer.resumesAt ?? null),
+              ...retryFacts(refused, answer.resumesAt ?? null),
+            }
+          : {}),
         ...shared,
       },
       isError: false,
@@ -1690,15 +1693,14 @@ export function mcpAgent(
     return {
       text: [
         `Booking ${usd(reserve)} with ${supplier} wouldn't pass: ${answer.layer === 'sdk' ? 'the SDK' : answer.layer} would refuse it, with reason code ${answer.code}. Nothing was booked.`,
-        refusalSentence(refused),
-        whenRetryPasses(refused),
+        refusalSentence(refused, answer.resumesAt ?? null),
       ].join(' '),
       structured: {
         status: 'would_be_refused',
         code: answer.code,
         layer: answer.layer,
-        sentence: refusalSentence(refused),
-        retry: whenRetryPasses(refused),
+        sentence: refusalSentence(refused, answer.resumesAt ?? null),
+        ...retryFacts(refused, answer.resumesAt ?? null),
         supplier,
         amounts,
       },
@@ -1769,7 +1771,7 @@ export function mcpAgent(
           code: error.code,
           layer: error.layer,
           sentence: error.message,
-          retry: whenRetryPasses(error),
+          ...retryFacts(error, error.resumesAt),
           amounts: {
             needed: dollars(error.amounts.needed),
             left: dollars(error.amounts.left),
