@@ -48,6 +48,7 @@ import {
   terminalPrompts,
 } from './runner.js'
 import { keepSession, sessionForNextRun } from './runner-session.js'
+import { salesCommand } from './sales.js'
 import { sellCommand } from './sell-setup.js'
 import {
   askToApproveSaleCommand,
@@ -131,6 +132,8 @@ async function main(args: readonly string[]): Promise<void> {
   if (args[0] === 'order' && ordersService(args)) return orderServiceCommand(args.slice(1))
   if (args[0] === 'order') return orderCommand(args.slice(1))
   if (args[0] === 'listen') return listenCommand()
+  // What the selling agent in this folder sold, read from the folder alone.
+  if (args[0] === 'sales') return salesCommand(args.slice(1))
   if (args[0] === 'decline') return declineCommand(args.slice(1))
   if (args[0] === 'withdraw') return withdrawCommand(args.slice(1))
   if (args[0] === 'thread') return threadCommand(args.slice(1))

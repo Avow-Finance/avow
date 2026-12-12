@@ -140,6 +140,14 @@ export {
 } from './sandbox/requests.js'
 export { roundedUpLimit } from './sandbox/rounded-limit.js'
 export {
+  type Due,
+  type OfferLoad,
+  type ReportedSale,
+  type SalesReport,
+  type SoldState,
+  salesReport,
+} from './sandbox/sales-report.js'
+export {
   SELLER_MANDATE_MISSING,
   SELLER_MANDATES_OFF,
   SellerMandateRefusal,

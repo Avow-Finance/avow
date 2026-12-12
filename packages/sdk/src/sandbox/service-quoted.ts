@@ -29,6 +29,13 @@ export interface Quoted {
 }
 
 /**
+ * Whether a quote holds a place in its item's capacity at `now`: an accepted one for a day after
+ * it was made, and any other until the supplier can no longer accept it.
+ */
+export const holdsPlace = (q: Quoted, now: bigint) =>
+  q.accepted ? q.at > now - DAY : q.until > now
+
+/**
  * The quotes kept once `place` takes its item's place for the day, or when the soonest place
  * frees when every one is taken. An order that already holds a place keeps it, and `place`
  * replaces what it holds, since a later supplier move in a thread can change the units, the price
@@ -51,9 +58,7 @@ export function takePlace(
     }
     return { quoted: quoted.map((q) => (q === held ? replaced : q)) }
   }
-  const taken = quoted.filter(
-    (q) => q.item === place.item && (q.accepted ? q.at > now - DAY : q.until > now),
-  )
+  const taken = quoted.filter((q) => q.item === place.item && holdsPlace(q, now))
   if (taken.length < dailyCapacity) return { quoted: [...quoted, place] }
   return {
     full: taken.map((q) => (q.accepted ? q.at + DAY : q.until)).reduce((a, b) => (a < b ? a : b)),

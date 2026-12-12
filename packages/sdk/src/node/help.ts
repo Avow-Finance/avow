@@ -23,7 +23,7 @@ Start here
   top-up    asks the faucet for more test dollars for this agent's business, once a day
   start     sets up and runs the sample agent in a folder create-avow-agent made
 
-Also here: want, test-sellers, offer, order, negotiate, listen, sell, ask-to-sell,
+Also here: want, test-sellers, offer, order, negotiate, listen, sales, sell, ask-to-sell,
 ask-to-approve-sale, ask-to-change, decline, withdraw, thread, counter, accept, tender,
 auction, bid, job and fresh.
 avow-sandbox help --all describes each.
@@ -79,6 +79,9 @@ export const HELP_ALL = `avow-sandbox [start | job | fresh] [--provider local|an
            service order it won't quote it declines with a reason the buyer hears. It keeps a status
            line, keeps a second listener off the folder, and when it stops says why, what still
            waits and how to resume
+  sales    says what this folder's selling agent sold and at what price, beside the listing, how
+           much of each offer's day is committed and what's due by when. --since <time> reads
+           from then, a day back when left out. It reads the folder alone and sends nothing
   sell     setup asks for the item, its price, both charges and orders a day, publishes the offer,
            lists it with Avow with --list-with-avow, and starts listen. Flags answer the questions
            where nobody can type. keep-running pm2|systemd|launchd prints what a process manager

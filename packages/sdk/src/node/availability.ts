@@ -107,6 +107,7 @@ export const COMMAND_AVAILABILITY = {
   try: TESTNET,
   'test-sellers': TESTNET,
   'top-up': TESTNET,
+  sales: TESTNET,
   mcp: TESTNET,
   fresh: TESTNET,
 } as const satisfies Record<string, Availability>
