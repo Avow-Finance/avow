@@ -175,10 +175,16 @@ const askOf = (ask: FirmQuoteAsk): FirmQuoteAskStanding => ({
   answer: { kind: 'waiting' },
 })
 
+/**
+ * The seller's policy: it answers firm quote asks, at a $2.00 accept-at price its developer set,
+ * since the default accept-at price is drawn from the mandate's own id.
+ */
+const QUOTING: BargainPolicy = { firmQuotes: true, acceptAt: usd(2) }
+
 /** A transport that hands the ask to the seller's side, as Avow will, and reads its one answer. */
 function through(
   side: ReturnType<typeof seller>,
-  policy: BargainPolicy = { firmQuotes: true },
+  policy: BargainPolicy = QUOTING,
   tamper: (o: FirmQuoteOutcome) => FirmQuoteOutcome = (o) => o,
 ): FirmQuoteAsker & { asked: FirmQuoteAsk[] } {
   const asked: FirmQuoteAsk[] = []
@@ -389,9 +395,10 @@ describe('a firm quote before the passkey', () => {
   })
 
   it('falls back when the quote is over the budget', async () => {
-    // A floor of $2.10 puts the accept-at price at $2.15, so the quote is $412.80.
+    // A floor of $2.10 and an accept-at price of $2.15 put the quote at $412.80.
     const side = seller({ standing: inForce(sellerMandate(usd(2.1))) })
-    const choice = proposed(await chooseForSetup(deps(through(side)), want, draft))
+    const policy = { firmQuotes: true, acceptAt: usd(2.15) }
+    const choice = proposed(await chooseForSetup(deps(through(side, policy)), want, draft))
     expect(choice.firmQuote).toEqual({
       outcome: 'over_budget',
       opening: usd(337.92),
@@ -428,7 +435,7 @@ describe('a firm quote before the passkey', () => {
 
   it('refuses a tampered quote and says no price was agreed', async () => {
     const side = seller()
-    const tampered = through(side, { firmQuotes: true }, (o) =>
+    const tampered = through(side, QUOTING, (o) =>
       o.kind === 'quoted'
         ? { ...o, quote: { ...o.quote, message: { ...o.quote.message, unitPrice: usd(1.8) } } }
         : o,
@@ -455,7 +462,7 @@ describe('a firm quote before the passkey', () => {
 
   it('refuses a quote for another ask than the one sent', async () => {
     const side = seller()
-    const swapped = through(side, { firmQuotes: true }, (o) => o)
+    const swapped = through(side, QUOTING, (o) => o)
     const ask = swapped.ask.bind(swapped)
     swapped.ask = (a) => ask({ ...a, salt: `0x${'99'.repeat(32)}` })
     const choice = proposed(await chooseForSetup(deps(swapped), want, draft))
@@ -490,14 +497,12 @@ describe('a firm quote before the passkey', () => {
       commitmentId: `0x${'01'.repeat(32)}` as Hex,
       salt: `0x${'02'.repeat(32)}` as Hex,
     }
-    const declined = await sellFirmQuote(side.deps, askOf(ask), { firmQuotes: true })
+    const declined = await sellFirmQuote(side.deps, askOf(ask), QUOTING)
     expect(side.answers).toEqual([{ decline: 'offer.superseded' }])
     expect(firmQuoteSellSentence(ASK_ID, declined)).toBe(
       `Firm quote ask ${ASK_ID}: declined as offer.superseded.`,
     )
-    const quoted = await sellFirmQuote(side.deps, askOf({ ...ask, offer: listed }), {
-      firmQuotes: true,
-    })
+    const quoted = await sellFirmQuote(side.deps, askOf({ ...ask, offer: listed }), QUOTING)
     expect(firmQuoteSellSentence(ASK_ID, quoted)).toBe(
       `Firm quote ask ${ASK_ID}: quoted $384 for 192 units to an agent with no business yet. It's no sale and holds none of today's capacity.`,
     )

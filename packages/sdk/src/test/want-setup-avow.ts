@@ -1,5 +1,6 @@
 import {
   dollars,
+  type FirmQuoteAnswerBody,
   type FirmQuoteAsk,
   type FirmQuoteAskStanding,
   firmQuoteAskJson,
@@ -11,6 +12,9 @@ import {
   toWire,
   verifyApiRequest,
 } from '@avow-finance/spec'
+import { generatePrivateKey, privateKeyToAccount } from 'viem/accounts'
+import { sellFirmQuote } from '../sandbox/firm-quote-selling.js'
+import { holdSale, type SellerStanding } from '../sandbox/seller-mandate.js'
 import { json, wire } from './agent-folder.js'
 import { searchAnswer } from './offer-search.js'
 import { deployment, LOCK } from './sandbox-business.js'
@@ -231,7 +235,7 @@ function signer(path: string, init?: RequestInit): string {
 }
 
 /** A seller's mandate for the test H100 hour at no less than $1.80, its price open to bargaining. */
-export function sellerMandateFor(signingKey: string): SellerMandate {
+function sellerMandateFor(signingKey: string): SellerMandate {
   return {
     mandateId: `0x${'51'.repeat(32)}`,
     businessId: TINDERBROOK,
@@ -263,4 +267,67 @@ export function sellerMandateFor(signingKey: string): SellerMandate {
     nonce: 1n,
     replaces: null,
   }
+}
+
+/**
+ * Tinderbrook's selling agent opted in to firm quotes, answering an ask for `listed` through the
+ * SDK's own `sellFirmQuote` under a seller's mandate with a $1.80 floor and a $2.00 accept-at price
+ * its developer set, signed by a key made now.
+ * Give `signingKey` and `quote` to `avow`, so Avow registers that key and carries the ask to it.
+ */
+export function quotingSeller(listed: ServiceOfferVersion) {
+  const seller = privateKeyToAccount(generatePrivateKey())
+  const mandate = sellerMandateFor(seller.address)
+  const answered: FirmQuoteAnswerBody[] = []
+  const quote = async (ask: FirmQuoteAsk, buyerKey: string): Promise<FirmQuoteAskStanding> => {
+    const waiting: FirmQuoteAskStanding = {
+      id: 'cd'.repeat(16),
+      buyerKey: buyerKey as `0x${string}`,
+      seller: TINDERBROOK,
+      ask,
+      expiresAt: BigInt(Math.floor(Date.now() / 1000) + 120),
+      answer: { kind: 'waiting' },
+    }
+    const now = BigInt(Math.floor(Date.now() / 1000))
+    await sellFirmQuote(
+      {
+        businessId: TINDERBROOK,
+        published: async () => [listed],
+        sellerStanding: async () =>
+          ({
+            state: 'in_force',
+            notice: '',
+            chain: { current: { hash: `0x${'5e'.repeat(32)}`, signed: { message: mandate } } },
+          }) as unknown as SellerStanding,
+        signing: seller,
+        settlement: {
+          arbiter: deployment.arbiter,
+          day90SupplierShareBps: deployment.day90SupplierShareBps,
+        },
+        factory: { chainId: deployment.chainId, verifyingContract: deployment.factory },
+        checkSale: async (standing, sale) =>
+          holdSale(
+            standing,
+            { ...sale, signingKey: seller.address, ledger: { unitsToday: 0, outstanding: 0n } },
+            now,
+          ),
+        answer: async (_id, body) => {
+          answered.push(body)
+        },
+        keep: async () => {},
+        now: () => now,
+      },
+      waiting,
+      { firmQuotes: true, acceptAt: dollars(2) },
+    )
+    const body = answered.at(-1)
+    return {
+      ...waiting,
+      answer:
+        body && 'quote' in body
+          ? { kind: 'quoted', quote: body.quote }
+          : { kind: 'declined', reason: body?.decline ?? 'supplier.not_authorized' },
+    }
+  }
+  return { signingKey: seller.address, quote, answered }
 }
