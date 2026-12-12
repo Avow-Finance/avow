@@ -22,6 +22,10 @@ const TESTNET = { status: 'testnet' } as const
 /**
  * The auction tools and commands post, bid and read an outcome. Avow's testnet has auctions switched off, so
  * there every one of them answers that the deployment carries no auctions.
+ *
+ * go-live: once testnet carries auctions, give every entry below that names `AUCTIONS` the value
+ * `TESTNET` and delete this constant. `availability.test.ts` then holds the auction rows in the
+ * tools reference to "Testnet", so those rows flip in the same change.
  */
 const AUCTIONS = {
   status: 'coming',
