@@ -1,3 +1,5 @@
+import { readFileSync } from 'node:fs'
+import { join } from 'node:path'
 import { dollars, offerMatch, type ServiceOfferVersion, testnetDemoTerms } from '@avow-finance/spec'
 import { zeroAddress } from 'viem'
 import { describe, expect, it } from 'vitest'
@@ -150,6 +152,8 @@ describe('the relay once the page is open on this computer', () => {
   })
 })
 
+const COUNTS = ['two', 'three', 'four', 'five', 'six', 'seven', 'eight']
+
 /** How many sentences a line holds, read from its full stops. The fixture's names hold none. */
 const sentencesIn = (line: string): number => line.split(/(?<=\.) (?=[A-Z])/).length
 
@@ -182,5 +186,20 @@ describe('the count of sentences a want sends its person', () => {
       `answers waiting for approval with ${short(relays['a fixed fit'])} for your person`,
     )
     expect(description).toContain(`it answers with ${short(relays['a bargain fit'])}:`)
+  })
+
+  it('leaves the count to the answer in the skill, which agents on any release read', () => {
+    const skill = readFileSync(
+      join(import.meta.dirname, '../../../../skills/avow-commitments/SKILL.md'),
+      'utf8',
+    )
+    // An agent on an earlier release hears another count, so the skill names none and the answer
+    // says how many, from `nextSentences`.
+    expect(skill).toContain(
+      'answers waiting for approval with short sentences for your person, and says how many to send.',
+    )
+    expect(skill).not.toMatch(
+      new RegExp(`\\b(${COUNTS.join('|')}) (short )?sentences|\\b(${COUNTS.join('|')}) for a fit`),
+    )
   })
 })
