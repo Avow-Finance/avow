@@ -67,6 +67,29 @@ describe('avow-sandbox loop', () => {
     expect(reported).toContain(`https://explore.testnet.tempo.xyz/tx/0x${'ee'.repeat(32)}`)
   })
 
+  it('says what cancelling late costs before it cancels, and what follows once Avow records it', () => {
+    const terms = {
+      amount: 10_000_000n,
+      freeCancelBy: 1_800_000_120n,
+      chargeDeadline: 1_800_000_660n,
+      releaseDate: 1_800_000_660n,
+      contestWindow: 600n,
+      charges: [
+        { kind: 'lateCancellation' as const, most: 5_000_000n, earliest: 1_800_000_120n },
+        { kind: 'noShow' as const, most: 10_000_000n, earliest: 1_800_000_360n },
+      ],
+    }
+    const before = stepLine({ type: 'cancelling', terms, now: 1_800_000_150n })
+    expect(before).toContain('cancelling now is late and can cost up to $5')
+    expect(before).toContain('$10 reserve')
+    const after = stepLine({ type: 'cancelled', cancelledAt: 1_800_000_150n, terms })
+    expect(after).toContain('counts as late')
+    expect(after).toContain('Only the seller can ask for a charge')
+    expect(after).toContain('up to $5 and until 2027-01-15T08:11:00.000Z')
+    expect(after).toContain('10 minutes after Avow confirms it')
+    expect(after).toContain('contests it with its root key')
+  })
+
   it('says what became of each booking, a charge paused for a ruling included', () => {
     const [kept, late] = outcomeLines(outcome({}))
     expect(kept).toContain('whole reserve back')

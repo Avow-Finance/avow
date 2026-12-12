@@ -19,7 +19,7 @@ Your agent books one H100 for four minutes from Avow's demo GPU supplier, a test
 ## The steps
 
 1. **Book.** The agent books and the supplier accepts on your business's lock. Free cancellation ends two minutes after booking.
-2. **Cancel late.** Once free cancellation has ended, the agent asks Avow to record the cancellation, and Avow records it with its own time. The run keeps the testnet's clock margin from each end of the late window, as [`loop`](/docs/walkthroughs/overview) does.
+2. **Cancel late.** Once free cancellation has ended, the run says that cancelling now is late and the most it can cost, the late-cancellation charge the terms let the supplier report against the reserve. Then the agent asks Avow to record the cancellation, and Avow records it with its own time. The run keeps the testnet's clock margin from each end of the late window, as [`loop`](/docs/walkthroughs/overview) does. Once Avow records it, the run says the reserve stays in the lock for now, that only the supplier can ask for a charge, up to what the terms allow and until the charge deadline, that Avow confirms one only against its own record of the cancellation, and that your business contests a charge with its root key before Avow answers or inside the contest window.
 3. **The charge.** The demo supplier reports the late-cancellation charge the terms allow. Avow confirms it from its own record of the cancellation, and the scenario prints what the lock holds for the charge and what it gave back.
 4. **The contest window.** A confirmed charge pays only once its ten-minute contest window closes. The scenario waits for it.
 5. **Paid.** The lock pays the charge to the supplier, and the scenario prints the final state with the link to check it.

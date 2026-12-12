@@ -27,6 +27,7 @@ import {
 } from '@avow-finance/spec'
 import type { Address } from 'viem'
 import type { ServicePreflight } from './agent.js'
+import { type CancellationTerms, cancellationTermsOf } from './cancellation.js'
 import { type LiftingChange, liftingChange } from './lifting-change.js'
 import type { MandateLimits } from './mandate-limits.js'
 import { type OfferSearchInput, type OfferSearchOutcome, offerSearchOf } from './offer-search.js'
@@ -676,6 +677,8 @@ export interface WantReceipt {
   contestWindow: bigint
   /** When the reserve comes back if nothing is charged. */
   releaseDate: bigint
+  /** The enforceable fields that say what cancelling costs and when, in micros. */
+  cancellation: CancellationTerms
 }
 
 /** The receipt for an order whose reserve is funded, or null while it isn't. */
@@ -701,5 +704,6 @@ export function termsReceipt(terms: ServiceTerms): WantReceipt {
     noShow: charge('noShow'),
     contestWindow: terms.resolution.contestWindow,
     releaseDate: terms.backing.releaseDate,
+    cancellation: cancellationTermsOf(terms),
   }
 }

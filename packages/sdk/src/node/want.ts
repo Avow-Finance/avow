@@ -8,6 +8,7 @@ import {
   refusalSentence,
   type ServiceOrder,
 } from '@avow-finance/spec'
+import { cancellationTermsWords } from '../sandbox/cancellation.js'
 import { stopLink } from '../sandbox/connect.js'
 import type { ServiceBuyOutcome, WantOutcome } from '../sandbox/services.js'
 import { fromDollars } from '../sandbox/terms.js'
@@ -34,7 +35,7 @@ import {
 } from './booked-report.js'
 import { changeInputArgs } from './change-input.js'
 import { readSearchInput, STRANGERS_WORDS } from './offer-search.js'
-import { orderLink, orderReceipt, orderSentence, outcomeSentence, span } from './services.js'
+import { orderLink, orderReceipt, orderSentence, outcomeSentence } from './services.js'
 import { changeSaid } from './try-ask.js'
 
 /**
@@ -346,22 +347,12 @@ function passedOverWords(passed: readonly PassedOver[]): string[] {
 }
 
 /**
- * How to cancel or dispute what was booked. The agent's key can't cancel on the lock, so the
- * business does, and a charge the business disputes is contested on its own lock, which pauses the
- * charge for a ruling.
+ * How to cancel or dispute what was booked, read from the terms' enforceable fields: who cancels
+ * and until when for free, what a late cancellation can cost, who may ask for a charge and until
+ * when, and how the business contests one.
  */
 export function cancelAndDisputeWords(r: WantReceipt, offsetMinutes?: number): string[] {
-  const at = (unix: bigint) => momentWords(unix, offsetMinutes)
-  const charges = [
-    r.lateCancellation > 0n
-      ? `a late cancellation can be charged up to ${formatUsd(r.lateCancellation)} of the reserve`
-      : null,
-    r.noShow > 0n ? `a no-show up to ${formatUsd(r.noShow)}` : null,
-  ].filter((c): c is string => c !== null)
-  return [
-    `To cancel, your person cancels from your business before ${at(r.freeCancelBy)} and the whole reserve comes back. Your agent's key can't cancel on the lock.${charges.length ? ` After that, ${charges.join(', and ')}.` : ''}`,
-    `If the seller reports a charge your business disputes, the business contests it on its own lock within ${span(r.contestWindow)} of Avow confirming it, which pauses the charge for a ruling. With nothing charged, the reserve comes back at ${at(r.releaseDate)}.`,
-  ]
+  return cancellationTermsWords(r.cancellation, (unix) => momentWords(unix, offsetMinutes))
 }
 
 /**
