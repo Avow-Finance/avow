@@ -1,9 +1,17 @@
 import { join } from 'node:path'
 import { createInterface } from 'node:readline/promises'
-import { type OrderDeclineRequest, offerItemOf, type ReasonCode } from '@avow-finance/spec'
+import {
+  formatUsd,
+  type OrderDeclineRequest,
+  offerItemOf,
+  type ReasonCode,
+} from '@avow-finance/spec'
+import type { FirmQuoteOptInStep } from '../sandbox/firm-quote-opt-in.js'
+import type { FirmQuoteSellStep } from '../sandbox/firm-quote-selling.js'
 import { sandboxMailbox } from '../sandbox/mailbox.js'
 import type { InboxRead } from '../sandbox/mailbox-context.js'
 import { type AskedChange, isUsable } from '../sandbox/requests.js'
+import type { BargainPolicy } from '../sandbox/seller-bargain.js'
 import { SellerMandateRefusal } from '../sandbox/seller-mandate.js'
 import { type KeptJobSale, keptJobSales } from '../sandbox/seller-sales.js'
 import type { Quoted } from '../sandbox/service-quoted.js'
@@ -386,6 +394,11 @@ export interface ListenDeps {
   asked?: () => void
   lock?: (dir: string) => Promise<ListenLock>
   now?: () => Date
+  /**
+   * How the selling agent bargains, which the developer sets. Only `firmQuotes: true` has it answer
+   * firm quote asks from buying agents whose person has no business yet.
+   */
+  policy?: BargainPolicy
 }
 
 const message = (error: unknown) => (error instanceof Error ? error.message : String(error))
@@ -642,6 +655,22 @@ export async function runListener(deps: ListenDeps): Promise<ListenStop> {
         out.log(threadSellSentence(order.orderId, step))
         out.status(statusLine(tally))
       },
+      ...(deps.policy ? { policy: deps.policy } : {}),
+      onFirmQuote: (ask: { id: string }, step: FirmQuoteSellStep) => {
+        const line = firmQuoteSellSentence(ask.id, step)
+        if (line) out.log(line)
+      },
+      onFirmQuoteError: (ask: { id: string }, error: unknown) => {
+        out.error(`Firm quote ask ${ask.id}: ${message(error)}`)
+      },
+      onFirmQuoteOptIn: (sent: { step: FirmQuoteOptInStep | null } | { error: unknown }) => {
+        if ('error' in sent) {
+          out.error(`Firm quote opt-in: ${message(sent.error)}`)
+          return
+        }
+        const line = firmQuoteOptInSentence(sent.step)
+        if (line) out.log(line)
+      },
     }
     const loops = [
       mailbox.listen(told),
@@ -680,8 +709,48 @@ export async function runListener(deps: ListenDeps): Promise<ListenStop> {
 /** The signals that ask a listener to stop. */
 const STOP_SIGNALS = ['SIGINT', 'SIGTERM', 'SIGHUP'] as const
 
+/**
+ * What a firm quote answer says, or null for an ask the agent left alone. The price is said from
+ * the quote the agent signed, and a quote is no sale and holds no capacity.
+ */
+export function firmQuoteSellSentence(askId: string, step: FirmQuoteSellStep): string | null {
+  if (step.step === 'quoted') {
+    return `Firm quote ask ${askId}: quoted ${formatUsd(step.total)} for ${step.quote.message.quantity} units to an agent with no business yet. It's no sale and holds none of today's capacity.`
+  }
+  if (step.step === 'declined') return `Firm quote ask ${askId}: declined as ${step.reason}.`
+  return null
+}
+
+/**
+ * What sending the firm quote opt-in says, or null when nothing was sent. Avow routes asks only
+ * while it keeps a signed opt-in from the seller's registered signing key that says it answers.
+ */
+export function firmQuoteOptInSentence(step: FirmQuoteOptInStep | null): string | null {
+  if (!step) return null
+  if (step.kind === 'unavailable') {
+    return "This sandbox carries no firm quote asks, so the agent's opt-in wasn't kept and no ask will reach it."
+  }
+  const kept = step.standing.kept?.message
+  if (kept?.answers && step.standing.answers) {
+    return "Avow keeps this agent's signed opt-in, so it routes firm quote asks from agents whose person has no business yet here, and the agent answers each by its bargaining rule."
+  }
+  if (kept?.answers) {
+    return "Avow keeps this agent's signed opt-in but routes no firm quote asks here, since its signing key isn't the business's registered key or is revoked."
+  }
+  return 'This agent withdrew its firm quote opt-in, so Avow routes no more asks here.'
+}
+
+/** The flag that has `listen` answer firm quote asks, which only a developer turns on. */
+export const ANSWER_FIRM_QUOTES_FLAG = '--answer-firm-quotes'
+
 /** `avow-sandbox listen` from a terminal or a process manager, which exits with the stop's code. */
-export async function listenCommand(): Promise<void> {
+export async function listenCommand(args: readonly string[] = []): Promise<void> {
+  const unknown = args.filter((a) => a !== ANSWER_FIRM_QUOTES_FLAG)
+  if (unknown.length > 0) {
+    console.error(`listen takes ${ANSWER_FIRM_QUOTES_FLAG} and nothing else.`)
+    process.exit(1)
+  }
+  const policy: BargainPolicy = args.includes(ANSWER_FIRM_QUOTES_FLAG) ? { firmQuotes: true } : {}
   const stop = new AbortController()
   for (const name of STOP_SIGNALS) process.once(name, () => stop.abort(name))
   const store = fileStore()
@@ -709,6 +778,7 @@ export async function listenCommand(): Promise<void> {
     },
     out: processOutput(),
     signal: stop.signal,
+    policy,
   })
   process.exit(LISTEN_EXIT[ended.code])
 }

@@ -38,6 +38,22 @@ export const SANDBOX_LIMITS = {
     'The sandbox holds a limited number of setups waiting for approval at once across everyone, and every place is taken.',
   client_setup_reads:
     "One network address can open a limited number of setup links each minute, and the one you're on has reached it.",
+  client_waiting_firm_quotes:
+    "One network address can have a limited number of firm quote asks waiting at once, and the one you're on has reached it.",
+  network_waiting_firm_quotes:
+    "The addresses of one network share a limited number of firm quote asks waiting at once, and the network you're on has reached it.",
+  seller_waiting_firm_quotes:
+    'One seller holds a limited number of firm quote asks waiting at once, and every place it has is taken.',
+  waiting_firm_quotes:
+    'The sandbox holds a limited number of firm quote asks waiting at once across everyone, and every place is taken.',
+  client_hourly_firm_quotes:
+    "One network address can send a limited number of firm quote asks an hour, and the one you're on has reached it.",
+  network_hourly_firm_quotes:
+    "The addresses of one network share a limited number of firm quote asks an hour, and the network you're on has reached it.",
+  client_seller_firm_quotes:
+    "One network address can ask one seller for a limited number of firm quotes a day, and the one you're on has reached it for this seller.",
+  client_firm_quote_reads:
+    "One network address can read a limited number of firm quote asks each minute, and the one you're on has reached it.",
 } as const satisfies Record<string, string>
 
 export type SandboxLimit = keyof typeof SANDBOX_LIMITS

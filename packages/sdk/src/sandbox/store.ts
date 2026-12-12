@@ -55,6 +55,8 @@ export type SandboxStoreItem =
   | 'want'
   | 'auctions'
   | 'tool-sets'
+  | 'firm-quotes'
+  | 'firm-quote-opt-in'
 
 /**
  * Where a sandbox keeps its items, as text. In Node it's the `.avow` folder of the working

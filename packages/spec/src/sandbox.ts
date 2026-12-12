@@ -205,6 +205,32 @@ export const SANDBOX_PATHS = {
    * itself: Avow's reserve check takes it once, for exactly that booking, within every limit.
    */
   setupBooking: (id: string) => `/v1/sandbox/setup-requests/${approvalRequestId(id)}/booking`,
+  /**
+   * Where an agent whose person has no business yet asks a seller once for a firm quote, signed by
+   * its own key under the factory, with a `FirmQuoteAsk`. Avow answers with the ask as
+   * `FirmQuoteAskStanding`, waiting. It reaches only a seller whose developer opted in to answer
+   * these asks, the ask grants nothing, and asking again with the same body answers the same ask.
+   */
+  firmQuoteAsks: '/v1/sandbox/firm-quotes',
+  /** Where the same key reads its ask and the seller's one answer, signed the same way with an empty object. */
+  firmQuoteAsk: (id: string) => `/v1/sandbox/firm-quotes/${approvalRequestId(id)}`,
+  /**
+   * Where a selling agent reads the firm quote asks waiting on its business, signed by its enrolled
+   * key under its lock with an empty object, as `FirmQuoteAskStanding` items.
+   */
+  firmQuoteInbox: '/v1/sandbox/firm-quote-inbox',
+  /**
+   * Where a selling agent answers one ask, once, signed by its enrolled key under its lock, with a
+   * `FirmQuoteAnswerBody`: a firm quote its signing key signed, or a decline its buyer may hear.
+   */
+  firmQuoteAnswer: (id: string) => `/v1/sandbox/firm-quote-inbox/${approvalRequestId(id)}`,
+  /**
+   * Where a selling agent opts in to firm quote asks or out of them, signed by its registered
+   * signing key under its lock, with a `FirmQuoteOptIn` the same key signed. Avow keeps the newest and
+   * routes asks to the business only while it says the seller answers, and answers with
+   * `FirmQuoteOptInStanding`.
+   */
+  firmQuoteOptIn: '/v1/sandbox/firm-quote-opt-in',
   /** Where the business's console sends the administrator's approval of one agent's request. */
   agentApproval: (agentKey: Address) =>
     `/v1/sandbox/agent-requests/${agentKey.toLowerCase()}/approval`,

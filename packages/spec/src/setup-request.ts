@@ -11,6 +11,7 @@ import { isPricePeriodLimit } from './mandate.js'
 import type { ReasonCode } from './reasons.js'
 import { type SellerMandateTerms, sellerMandateTermsProblem } from './seller-mandate.js'
 import {
+  firmQuoteProblem,
   type SetupBooking,
   sameSetupBooking,
   setupBookingJson,
@@ -348,7 +349,9 @@ export function setupKeyLimitProblem(
  * buyer's mandate allows something above zero for one commitment, no more for one than at once,
  * ends after `now`, and holds any limit over a period to one that can stand. A seller's mandate
  * binds a signing key other than the agent's own key. A booking, when there is one, stands beside
- * them as `setupBookingProblem` reads it. Then each is held to the ceilings by
+ * them as `setupBookingProblem` reads it, and a firm quote it carries is for exactly that booking
+ * and the agent's key, as `firmQuoteProblem` reads it, refused with its own `firm_quote.*` or
+ * `terms.*` code. Then each is held to the ceilings by
  * `setupCeilingProblem`. It reads only what's in front of it.
  */
 export function setupTermsProblem(
@@ -383,6 +386,11 @@ export function setupTermsProblem(
   if (t.booking !== undefined) {
     const booked = setupBookingProblem(t.booking, t, c.now)
     if (booked) return booked
+    // A booking's firm quote fixes every other field of it, for this agent's key.
+    const quoted = firmQuoteProblem(t.booking, { buyerKey: c.agentKey, now: c.now })
+    if (quoted) {
+      return { code: quoted, detail: "The seller's firm quote isn't for exactly this booking" }
+    }
   }
   return setupCeilingProblem(t, c)
 }

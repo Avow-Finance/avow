@@ -442,6 +442,22 @@ export const REASON_CODES = {
     'The booking the setup approved was reserved once already, and its approval covers one reserve',
   'setup.booking_lapsed':
     "The setup's approval of its booking has lapsed, so it approves no reserve, and booking again takes more authority from the business's administrator",
+  'firm_quote.mismatch':
+    "The seller's firm quote isn't for this booking: its offer, units, price, lead time, moment, commitment, salt, terms hash, seller or buyer's key differs",
+  'firm_quote.expired':
+    "The seller's firm quote has stopped standing, or would outlast the booking it's for, so the seller has to be asked again",
+  'firm_quote.signature_invalid':
+    "The seller's firm quote or opt-in isn't signed by the seller's registered signing key, under this chain",
+  'firm_quote.unavailable':
+    "The seller hasn't opted in to answer firm quote asks with a signed setting Avow keeps, or this deployment carries none",
+  'firm_quote.already_waiting':
+    'An ask from this key already waits on a seller, so a different one waits until that one is answered or lapses',
+  'firm_quote.unknown':
+    "Avow kept no seller's answer with this exact firm quote for this agent's key",
+  'firm_quote.opt_in_stale':
+    'Avow already keeps an opt-in this signing key signed at the same moment or later, so this one changes nothing',
+  'seller_mandate.not_newest':
+    "The seller's mandate the firm quote names isn't the newest one Avow holds for the seller's signing key",
   'setup.proof_lapsing':
     "The approval's transaction stops being good within seconds, too soon to reach Tempo, so Avow took none of it. Sign it again",
   'setup.proof_pending':
