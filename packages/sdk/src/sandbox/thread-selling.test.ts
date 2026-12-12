@@ -23,6 +23,7 @@ import { type Address, type Hex, keccak256, recoverAddress, stringToHex } from '
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { folderWithAgent, json, wire } from '../test/agent-folder.js'
 import { deployment, domain, LOCK } from '../test/sandbox-business.js'
+import { privateAcceptAt } from './seller-bargain.js'
 import type { ThreadSellStep } from './thread-selling.js'
 
 const commits = vi.fn()
@@ -90,13 +91,15 @@ const draft = {
   negotiation: { open: ['unitPrice'], leadTime: null },
 } as const
 
+const MANDATE_ID = keccak256(stringToHex('seller-mandate-threads'))
+
 /** A seller's mandate that lets the agent sell transcripts at $40 or more and bargain the price. */
 const sellerMandate = (
   account: Address,
   signingKey: Address,
   change: Partial<SellerMandate> = {},
 ): SellerMandate => ({
-  mandateId: keccak256(stringToHex('seller-mandate-threads')),
+  mandateId: MANDATE_ID,
   businessId: SELLER,
   account: account.toLowerCase() as Address,
   signingKey: signingKey.toLowerCase() as Address,
@@ -314,22 +317,30 @@ describe('a negotiation between two SDK agents', () => {
     const opened = await two.buying.openThread({
       offer: version as ServiceOfferVersion,
       quantity: 2,
-      terms: { unitPrice: dollars(44) },
+      terms: { unitPrice: dollars(30) },
     })
 
-    // Under the $45 accept-at price, halfway between its $40 floor and the $50 listing, the seller
-    // counters halfway between the buyer's $44 and its own $50.
+    // The seller's own accept-at price sits between its $40 floor and the $50 listing, at $42.32
+    // for this mandate. Halfway between the buyer's $30 and its own $50 is under it, so the seller
+    // counters at the accept-at price.
+    const acceptAt = privateAcceptAt(dollars(40), dollars(50), MANDATE_ID, 'Transcript')
+    expect(acceptAt).toBe(42_315_799n)
     expect(await sellerStep(two)).toMatchObject({
       step: 'countered',
-      change: { unitPrice: dollars(47) },
+      change: { unitPrice: acceptAt },
     })
     // The buyer's turn takes nothing from the seller's inbox.
     expect(await sellerStep(two)).toBeNull()
     const paused = await two.buying.negotiate({ resume: opened.orderId, pollEvery: 1 })
     expect(paused).toMatchObject({ ok: false, turn: 'buyer' })
 
-    await two.buying.counterOffer(opened.orderId, { unitPrice: 45_500_000n })
-    expect(await sellerStep(two)).toMatchObject({ step: 'agreed' })
+    // The buyer counters at $41, under the accept-at price, and the seller holds at it.
+    await two.buying.counterOffer(opened.orderId, { unitPrice: dollars(41) })
+    expect(await sellerStep(two)).toMatchObject({
+      step: 'countered',
+      change: { unitPrice: acceptAt },
+    })
+    await two.buying.acceptProposal(opened.orderId)
 
     // The buyer funds the agreed terms while the seller waits for the reserve, then accepts.
     const steps: string[] = []
@@ -352,7 +363,7 @@ describe('a negotiation between two SDK agents', () => {
     // One commitment, funded at the bargained price, and accepted on the lock with the same quote.
     expect(commits).toHaveBeenCalledTimes(1)
     const funded = commits.mock.calls[0]?.[0]
-    expect(termsPrice(funded.terms)).toBe(dollars(91))
+    expect(termsPrice(funded.terms)).toBe(2n * acceptAt)
     expect(accepts).toHaveBeenCalledTimes(1)
     const [buyer, quote] = accepts.mock.calls[0] ?? []
     expect(buyer).toMatchObject({ businessId: BUYER })

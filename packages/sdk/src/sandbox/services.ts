@@ -603,9 +603,11 @@ export interface SandboxServices {
    * Takes the next step on one thread order from the thread inbox. On the agent's turn it answers
    * the buyer's open proposal by itself: it accepts at or above the accept-at price, counters
    * halfway between the buyer's price and its own last ask, never under the accept-at price and at
-   * that price on the last counter the thread allows, and when it may counter no more it accepts at
-   * or above its floor and declines anything lower. The floor is the lowest price its seller's
-   * mandate in force holds the item to, and only the terms that mandate names as negotiable move.
+   * that price on the last counter the thread allows, and when it may counter no more it declines
+   * anything under the accept-at price. The accept-at price is `policy.acceptAt`, or one only the
+   * seller can work out between the floor and the listing, so no move shows the floor. The floor is
+   * the lowest price its seller's mandate in force holds the item to, and only the terms that
+   * mandate names as negotiable move.
    * Each move is checked against the thread and the mandate before it's signed. A refusal by the
    * mandate, the day's capacity or an offer the folder no longer publishes declines the thread with
    * a reason its buyer may hear, and any other refusal is thrown with nothing sent. A funded thread is accepted on the

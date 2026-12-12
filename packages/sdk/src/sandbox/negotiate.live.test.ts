@@ -74,8 +74,11 @@ const draft = {
   negotiation: { open: ['unitPrice'], leadTime: null },
 } as const
 
-/** The seller's floor, so its agent accepts at $8 or more, halfway between it and the $10 list. */
+/** The seller's floor, under the $10 list. */
 const FLOOR = dollars(6)
+
+/** The price the seller's agent accepts at, which this test sets so its moves are known. */
+const ACCEPT_AT = dollars(8)
 
 const now = () => BigInt(Math.floor(Date.now() / 1000))
 const pause = (ms: number) => new Promise((done) => setTimeout(done, ms))
@@ -208,9 +211,13 @@ describe.skipIf(!live)('a negotiation on Moderato', () => {
         while (Date.now() < until) {
           for (const waiting of await selling.threadInbox()) {
             let taken: ThreadSellStep | null = null
-            await selling.sellThread(waiting, (step) => {
-              taken = step
-            })
+            await selling.sellThread(
+              waiting,
+              (step) => {
+                taken = step
+              },
+              { acceptAt: ACCEPT_AT },
+            )
             if (taken) return taken
           }
           await pause(3_000)
