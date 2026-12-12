@@ -108,13 +108,15 @@ function tools(calls: Partial<SandboxAuctions>) {
 }
 
 describe("the MCP server's auction tools", () => {
-  it('serves the eight tools, each listed and marked as not live on testnet yet', () => {
+  it('serves the eight tools, each listed and marked as live on testnet or in the next release', () => {
     expect(AUCTION_TOOLS).toHaveLength(8)
     expect(AUCTION_TOOL_DEFS.map((t) => t.name)).toEqual([...AUCTION_TOOLS])
     const listed = MCP_TOOLS.map((t) => t.name) as readonly string[]
     for (const name of AUCTION_TOOLS) {
       expect(listed).toContain(name)
-      expect(TOOL_AVAILABILITY[name].status).toBe('coming')
+      expect(TOOL_AVAILABILITY[name].status).toBe(
+        name === 'order_award' || name === 'decline_award' ? 'next-release' : 'testnet',
+      )
     }
   })
 
@@ -155,7 +157,7 @@ describe("the MCP server's auction tools", () => {
     }
     for (const t of AUCTION_TOOL_DEFS.filter((t) => t.name !== 'auctions')) {
       expect(t.description, t.name).toContain(AUCTION_TESTNET)
-      expect(t.description, t.name).toContain("testnet doesn't carry auctions yet")
+      expect(t.description, t.name).toContain("Avow's testnet carries auctions")
     }
     const outcome = AUCTION_TOOL_DEFS.find((t) => t.name === 'auction_outcome')?.description
     expect(outcome).toContain('nothing is ordered until you call order_award')

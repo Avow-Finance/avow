@@ -39,8 +39,9 @@ import { trustedChainReader } from './trusted-readers.js'
  * Each business's root key, opened with the run's passphrase, stands in for its administrator, as
  * the setup does in every live file. After that each agent acts with only its own keys.
  *
- * It runs when AVOW_LIVE_TEMPO=1 and Avow's testnet carries auctions. Until then it's skipped, and
- * says so, since every auction route answers that the sandbox carries none.
+ * It runs when AVOW_LIVE_TEMPO=1 and the sandbox it reaches carries auctions, as Avow's testnet
+ * does. Where one doesn't, every auction route answers that the sandbox carries none, so it's
+ * skipped and says so.
  */
 const live = process.env.AVOW_LIVE_TEMPO === '1'
 
@@ -60,7 +61,7 @@ async function auctionsCarried(): Promise<boolean> {
 
 const carried = live ? await auctionsCarried() : false
 const UNCARRIED =
-  "Skipped: Avow's testnet doesn't carry auctions yet, so no award can be ordered under there. This check passes once auctions are switched on."
+  "Skipped: this Avow sandbox doesn't carry auctions, so no award can be ordered under there. Avow's testnet carries them, so check which deployment the run reached."
 if (live && !carried) console.info(UNCARRIED)
 
 const HOUR = 3600n
