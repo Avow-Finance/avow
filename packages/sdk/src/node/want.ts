@@ -141,28 +141,38 @@ export function readWantArgs(args: readonly string[], now: bigint): Want | { err
 
 const units = (n: number) => `${n} unit${n === 1 ? '' : 's'}`
 
+/** What naming a seller reads: whether it's a test business, its name and its business id. */
+export type SellerOf = Pick<WantCandidate, 'testBusiness' | 'version'> & {
+  supplier: Pick<WantCandidate['supplier'], 'name'>
+}
+
 /**
  * Who sells an offer, as every answer names it. A test seller is a test business, and any other
  * seller is a sandbox business no check has verified, whose name is its own words in quotes.
  */
-export function sellerWords(c: WantCandidate): string {
+export function sellerWords(c: SellerOf): string {
   return c.testBusiness
     ? `${c.supplier.name} (${c.version.supplier})`
     : `sandbox business ${quotedText(c.supplier.name)} (${c.version.supplier}), which no check has verified`
 }
 
 /** The seller by name alone, labelled a test business or as one no check has verified. */
-export function sellerName(c: WantCandidate): string {
+export function sellerName(c: SellerOf): string {
   return c.testBusiness
     ? c.supplier.name
     : `sandbox business ${quotedText(c.supplier.name)}, which no check has verified`
 }
 
-/** What a funded booking's opening reads from the choice that led to it. */
+/**
+ * What a funded booking's opening reads from the choice that led to it, or from the one booking a
+ * setup approved, which names its seller the same way.
+ */
 type HeadChoice = Pick<
   Extract<WantChoice, { kind: 'book' | 'bargain' }>,
-  'candidate' | 'authorized' | 'agentKey'
->
+  'authorized' | 'agentKey'
+> & {
+  candidate: SellerOf
+}
 
 /**
  * The opening of a want's report once a reserve landed, fixed-price or bargained alike, from what

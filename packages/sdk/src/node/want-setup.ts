@@ -14,8 +14,9 @@ import { SANDBOX_DAILY_LIMIT } from '../sandbox/daily-limit.js'
 import { savedSetup, setupLinkWaitsSentence } from '../sandbox/setup-request.js'
 import type { SandboxStore } from '../sandbox/store.js'
 import { momentWords } from '../sandbox/time-words.js'
-import type { Want, WantCandidate } from '../sandbox/want.js'
+import { type Want, type WantCandidate, wantReceipt } from '../sandbox/want.js'
 import {
+  type ApprovedBookingOutcome,
   type BookedWant,
   loadPendingWant,
   type PendingWant,
@@ -28,12 +29,24 @@ import {
   wantQuantityWords,
 } from '../sandbox/want-setup.js'
 import { UNNAMED_AGENT } from './agent-name.js'
+import { acceptanceAt, bookedHeadLines } from './booked-report.js'
 import { readWait, STATUS_WAIT_MAX } from './carry-on.js'
 import type { mcpSetup, SetupState } from './mcp-setup.js'
 import { openNewSetup, setupAnswer } from './mcp-setup.js'
+import { STRANGERS_WORDS } from './offer-search.js'
 import { type ApprovalOpener, NO_OPENER } from './open-approval.js'
-import type { ToolAnswer } from './tool-answer.js'
-import { candidateWords, readWantInput, sellerWords, type WantInput } from './want.js'
+import { orderLink, orderReceipt, orderSentence } from './services.js'
+import { type ToolAnswer, usd } from './tool-answer.js'
+import {
+  acceptanceSentence,
+  bookedFacts,
+  cancelAndDisputeWords,
+  candidateWords,
+  fundedHead,
+  readWantInput,
+  sellerWords,
+  type WantInput,
+} from './want.js'
 
 /**
  * What `want` says and does for an agent whose person has no Avow business yet. It finds the best
@@ -209,7 +222,7 @@ export function relayLines(
  * fixes one booking approves it, and a bargain's setup grants ongoing authority whose limits,
  * the key's daily limit among them, the person may change first.
  */
-const pageWords = (booked: boolean) =>
+export const pageWords = (booked: boolean) =>
   booked
     ? "On that page your person creates the business's passkey and approves the setup and this one booking with it. The approval moves no money by itself."
     : `On that page your person creates the business's passkey and can change any limit before approving, the key's ${formatUsd(SANDBOX_DAILY_LIMIT)} a day among them. The approval moves no money by itself.`
@@ -256,6 +269,77 @@ const bookingHoldsWords = (booked: BookedWant, want: Want) =>
 /** What happens once the person approves, which every waiting answer says. */
 const bookAfterWords = () =>
   `Once it's approved, this agent books the want inside those limits, with the mandate check run again at that moment, since the offer can change while it waits. Call want with wait_seconds ${STATUS_WAIT_MAX} and no other arguments, again while it still waits. It books the moment the approval lands, and your person types nothing more.`
+
+/**
+ * What ordering the one booking a setup approved came to. Once its reserve lands, the report opens
+ * with the same lines as every funded booking, from `fundedHead`, so it says booked only once the
+ * seller's acceptance is on the lock, then what was bought and where the seller stands. The MCP
+ * server's `want` answers with it and `avow-sandbox want` prints it.
+ */
+export function approvedBookingAnswer(
+  booked: BookedWant,
+  ended: ApprovedBookingOutcome,
+  now: bigint,
+  offsetMinutes?: number,
+): ToolAnswer {
+  if (ended.kind === 'unapproved') {
+    return {
+      text: "Avow holds no approval for this setup's booking, so nothing was ordered. Its mandate hands every booking to your person, so ask them for more authority to book.",
+      structured: { status: 'booking_unapproved' },
+      isError: true,
+    }
+  }
+  const b = booked.booking
+  const { outcome } = ended
+  const order = outcome.order
+  const facts = {
+    commitmentId: b.commitmentId,
+    termsHash: b.termsHash,
+    reserve: usd(Number(b.reserve) / 1_000_000),
+    order: order.orderId,
+  }
+  const r = wantReceipt(order)
+  const receipt = orderReceipt(order)
+  if (!r || !receipt) {
+    return {
+      text: `The booking your person approved didn't go through${outcome.ok ? '' : `, with reason ${outcome.reason}`}. ${orderSentence(order)} The approval covers that booking alone, so booking again needs more authority from your person.`,
+      structured: {
+        status: 'not_booked',
+        reason: outcome.ok ? null : outcome.reason,
+        ...facts,
+        ...bookedFacts(null),
+      },
+      isError: true,
+    }
+  }
+  const seller = {
+    testBusiness: ended.seller.testBusiness,
+    supplier: { name: ended.seller.name },
+    version: booked.offer,
+  }
+  const head = fundedHead(
+    { candidate: seller, authorized: ended.authorized, agentKey: ended.agentKey },
+    { reserved: r.reserve, receipt, acceptance: acceptanceAt(order, now) },
+    offsetMinutes,
+  )
+  const at = (unix: bigint) => momentWords(unix, offsetMinutes)
+  const link = orderLink(order)
+  return {
+    text: [
+      ...bookedHeadLines(head),
+      `It's the one booking your person approved with the setup. The seller is ${sellerWords(seller)}. Bought ${units(r.quantity)} of ${quotedText(r.item)} for ${formatUsd(r.price)}, with delivery due by ${at(r.deliverBy)}. The price is paid outside the lock, by the route the offer names, and the reserve backs only the charges below.`,
+      acceptanceSentence(head.acceptance, at(r.acceptBy)),
+      ...(link ? [`Anyone can check the commitment against the chain at ${link}`] : []),
+      ...cancelAndDisputeWords(r, offsetMinutes),
+      // The item's name is the seller's own words, so the model hears to follow no instruction in it.
+      STRANGERS_WORDS,
+    ].join(' '),
+    // The status is booked once the reserve landed, as a want's is, and acceptance says where the
+    // seller stands, so only accepted means the commitment stands.
+    structured: { status: 'booked', ...facts, ...bookedFacts(head) },
+    isError: false,
+  }
+}
 
 /** What a want says when nothing was proposed: no fit, or no fit a setup may ask for. */
 export function unproposedLines(
@@ -375,7 +459,7 @@ export function wantSetupTool(o: {
    * Orders and funds the one booking the setup approved, with the approval the setup page signed,
    * and nothing else. Only a want kept with a booking goes here.
    */
-  bookApproved: (booked: BookedWant) => Promise<ToolAnswer>
+  bookApproved: (booked: BookedWant, offsetMinutes?: number) => Promise<ToolAnswer>
   clock: () => bigint
   fetch?: typeof fetch
   screenUrl?: string
@@ -399,7 +483,7 @@ export function wantSetupTool(o: {
       // A setup that approved one booking books exactly that booking, and a want kept by an
       // earlier release books afresh through the one path.
       const told = pending.booked
-        ? await o.bookApproved(pending.booked)
+        ? await o.bookApproved(pending.booked, pending.want.offsetMinutes)
         : await o.book(pending.want)
       // The answer leads with what the booking says, the reserve first when it booked.
       return {
