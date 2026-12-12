@@ -4,6 +4,8 @@ import {
   agentLabelProblem,
   formatUsd,
   lengthOf,
+  type OfferQuote,
+  offerQuote,
   quotedText,
   type SetupBooking,
   type SetupBuyer,
@@ -18,6 +20,7 @@ import { type Want, type WantCandidate, wantReceipt } from '../sandbox/want.js'
 import {
   type ApprovedBookingOutcome,
   type BookedWant,
+  type FirmQuoteNote,
   loadPendingWant,
   type PendingWant,
   plannedQuote,
@@ -158,8 +161,9 @@ const dueWords = (afterDelivery: bigint) => {
 /**
  * When and how the price is paid, which the lock never reads, and that the reserve held now comes
  * back unless the seller charges, since it's no part of the price. A test business bills nothing.
+ * `priced` is the booking's quote when its price is fixed, and null when the agent still bargains.
  */
-function paymentWords(c: WantCandidate): string {
+function paymentWords(c: WantCandidate, priced: OfferQuote | null): string {
   const { route, dueAfterDelivery } = c.version.rules.payment
   const how = route === 'invoice' ? "by the seller's invoice" : 'by transfer to the seller'
   // A charge the offer sets to zero is left out of the terms, so only the charges it carries show.
@@ -169,11 +173,53 @@ function paymentWords(c: WantCandidate): string {
   ]
     .filter((w) => w !== null)
     .join(' or ')
-  // A fit the agent bargains for has no price yet, so the words name none.
-  const paid = c.bargain
-    ? `The agreed price is due ${dueWords(dueAfterDelivery)}, ${how}, and what's held comes back unless the seller charges ${charges}`
-    : `The ${formatUsd(c.quote.total)} is due ${dueWords(dueAfterDelivery)}, ${how}, and the ${formatUsd(c.quote.reserve)} held comes back unless the seller charges ${charges}`
+  // A fit the agent still bargains for has no price yet, so the words name none.
+  const paid = priced
+    ? `The ${formatUsd(priced.total)} is due ${dueWords(dueAfterDelivery)}, ${how}, and the ${formatUsd(priced.reserve)} held comes back unless the seller charges ${charges}`
+    : `The agreed price is due ${dueWords(dueAfterDelivery)}, ${how}, and what's held comes back unless the seller charges ${charges}`
   return c.testBusiness ? `${paid}, and a test business bills nothing.` : `${paid}.`
+}
+
+/** The quote of the one booking a setup approves, at its listing or at a seller's firm quote. */
+const bookedQuote = (booked: BookedWant): OfferQuote => offerQuote(booked.offer, booked.quantity)
+
+/**
+ * What came of asking the seller for a firm quote, in sentences for the person. An agreed price is
+ * said only from a quote whose signature and terms checked, and every other outcome says plainly
+ * that nothing is agreed, so the setup approves no booking.
+ */
+export function firmQuoteLines(
+  note: FirmQuoteNote | null,
+  c: WantCandidate,
+  want: Pick<Want, 'maxTotal'>,
+): string[] {
+  if (note === null) return []
+  const seller = sellerAloud(c)
+  const asked = `This agent asked ${seller} for a firm price, opening at ${formatUsd(note.opening)}`
+  const after = 'so nothing is agreed yet and this setup approves no booking.'
+  switch (note.outcome) {
+    case 'agreed':
+      return [
+        `${seller} asked ${formatUsd(c.quote.total)}.`,
+        `Its agent agreed ${formatUsd(note.agreed)}.`,
+      ]
+    case 'declined':
+      return [`${asked}, and its agent declined, ${after}`]
+    case 'no_answer':
+      return [`${asked}, and had no answer in time, ${after}`]
+    case 'over_budget':
+      return [
+        `${asked}, and its agent quoted ${formatUsd(note.quoted)}, over your ${formatUsd(want.maxTotal)} budget, ${after}`,
+      ]
+    case 'refused':
+      return [`${asked}, and its answer didn't check, ${after}`]
+    case 'not_answering':
+      return [
+        `${seller} doesn't answer firm price asks from an agent with no business yet, ${after}`,
+      ]
+    case 'unavailable':
+      return [`Avow can't carry a firm price ask to ${seller} yet, ${after}`]
+  }
 }
 
 /**
@@ -197,18 +243,20 @@ export function relayLines(
 ): string[] {
   const { proposal, candidate } = choice
   const b = proposal.buyer
+  const priced = choice.booked ? bookedQuote(choice.booked) : null
   return [
-    ...(choice.booked
+    ...firmQuoteLines(choice.firmQuote, candidate, want),
+    ...(priced
       ? [
           `One approval with a new passkey sets up ${quotedText(proposal.business.legalName)} and lets ${agentAloud(proposal.label)} commit only with ${sellerAloud(candidate)}, only for services, ${capsWords(b)}, until ${momentWords(b.expiry, want.offsetMinutes)}.`,
-          `Then it books ${bookingWords(want, candidate.version.item.name)} for ${formatUsd(candidate.quote.total)} in total and holds ${formatUsd(candidate.quote.reserve)} in your lock now, and the page sets this agent's key to move that ${formatUsd(candidate.quote.reserve)} once, so it makes this one booking and no other.`,
+          `Then it books ${bookingWords(want, candidate.version.item.name)} for ${formatUsd(priced.total)} in total and holds ${formatUsd(priced.reserve)} in your lock now, and the page sets this agent's key to move that ${formatUsd(priced.reserve)} once, so it makes this one booking and no other.`,
         ]
       : [
           // A fit the agent bargains for fixes no booking, so its key keeps the daily limit.
           `One approval with a new passkey sets up ${quotedText(proposal.business.legalName)} and lets ${agentAloud(proposal.label)} commit only with ${sellerAloud(candidate)}, only for services, ${capsWords(b)}, until ${momentWords(b.expiry, want.offsetMinutes)}, and sets its key to move at most ${formatUsd(SANDBOX_DAILY_LIMIT)} a day.`,
           `${sellerAloud(candidate)} asks ${formatUsd(candidate.quote.total)} for ${bookingWords(want, candidate.version.item.name)}, over your ${formatUsd(want.maxTotal)} budget, and opens its price to bargaining. Then this agent bargains and books only at a price both agents agree within ${formatUsd(want.maxTotal)}, and reserves at most ${formatUsd(plannedQuote(want, candidate).reserve)} in your lock when it books.`,
         ]),
-    paymentWords(candidate),
+    paymentWords(candidate, priced),
     ...(choice.booked ? [approveByWords(choice.booked.booking, want)] : []),
     opened
       ? `The page is open in your browser, so check it shows pairing code ${s.pairingCode}, then approve with your passkey, such as Touch ID.`
@@ -227,6 +275,11 @@ export const pageWords = (booked: boolean) =>
     ? "On that page your person creates the business's passkey and approves the setup and this one booking with it. The approval moves no money by itself."
     : `On that page your person creates the business's passkey and can change any limit before approving, the key's ${formatUsd(SANDBOX_DAILY_LIMIT)} a day among them. The approval moves no money by itself.`
 
+const COUNTS = ['no', 'one', 'two', 'three', 'four', 'five', 'six', 'seven', 'eight', 'nine']
+
+/** A count of sentences in words, as the answer tells the model how many to send. */
+export const countWords = (n: number) => COUNTS[n] ?? String(n)
+
 /** What a want says once its setup waits for the person, the first time it's asked. */
 export function proposedLines(
   choice: Extract<WantSetupChoice, { kind: 'propose' }>,
@@ -234,9 +287,10 @@ export function proposedLines(
   s: Extract<SetupState, { at: 'waiting' }>,
   opened = false,
 ): string[] {
+  const relay = relayLines(choice, want, s, opened)
   return [
-    `Waiting for your person's approval to set up a business for this want, and nothing was booked.${opened ? ' The approval page is open in the default browser on this computer.' : ''} Send your person the next ${choice.booked ? 'six' : 'five'} sentences as they are.`,
-    relayLines(choice, want, s, opened).join(' '),
+    `Waiting for your person's approval to set up a business for this want, and nothing was booked.${opened ? ' The approval page is open in the default browser on this computer.' : ''} Send your person the next ${countWords(relay.length)} sentences as they are.`,
+    relay.join(' '),
     [
       ...(opened
         ? [
@@ -244,6 +298,11 @@ export function proposedLines(
           ]
         : []),
       `The rest is for you. The best fit is this. ${candidateWords(choice.candidate, want)}`,
+      ...(choice.firmQuote?.outcome === 'agreed'
+        ? [
+            `The seller's agent signed a firm quote for these exact terms at ${formatUsd(choice.firmQuote.agreed)}, which the setup carries. It reserves nothing and holds none of the seller's capacity, and the seller's mandate is checked again when this agent orders once the setup is active.`,
+          ]
+        : []),
       ...(choice.overCeiling.length > 0
         ? [
             `${choice.overCeiling.length === 1 ? 'A cheaper or sooner fit needs' : `${choice.overCeiling.length} cheaper or sooner fits need`} more than a setup may ask for here, so this is the best a setup can reach.`,
@@ -382,6 +441,22 @@ function proposedFacts(
       reserve: dollars(c.quote.reserve),
       deliverBy: Number(c.deliverBy),
     },
+    // What came of the firm quote ask, with the agreed figures only from a quote that checked.
+    firmQuote: choice.firmQuote
+      ? {
+          outcome: choice.firmQuote.outcome,
+          opening: dollars(choice.firmQuote.opening),
+          ...(choice.firmQuote.outcome === 'agreed' && choice.booked
+            ? {
+                agreed: dollars(choice.firmQuote.agreed),
+                reserve: dollars(bookedQuote(choice.booked).reserve),
+              }
+            : {}),
+          ...(choice.firmQuote.outcome === 'declined' || choice.firmQuote.outcome === 'refused'
+            ? { reason: choice.firmQuote.reason }
+            : {}),
+        }
+      : null,
     proposed: {
       suppliers: b.suppliers,
       categories: b.categories,
@@ -546,6 +621,7 @@ export function wantSetupTool(o: {
       }
       if ('error' in draft) throw new RangeError(draft.error)
       const choice = await proposeForWant(want, draft, {
+        store,
         clock: o.clock,
         ...(o.fetch ? { fetch: o.fetch } : {}),
         ...(o.screenUrl ? { screenUrl: o.screenUrl } : {}),

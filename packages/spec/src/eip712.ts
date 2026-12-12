@@ -16,6 +16,12 @@ import type {
   TenderNotice,
   tenderNoticeTypedData,
 } from './auction-notice.js'
+import type { FIRM_QUOTE_TYPES, FirmQuote, firmQuoteTypedData } from './firm-quote.js'
+import type {
+  FIRM_QUOTE_OPT_IN_TYPES,
+  FirmQuoteOptIn,
+  firmQuoteOptInTypedData,
+} from './firm-quote-opt-in.js'
 import type { ReasonCode } from './reasons.js'
 import type { SEALED_BID_TYPES, SealedBid, sealedBidTypedData } from './sealed-bid.js'
 import type {
@@ -1149,6 +1155,8 @@ export type AvowTypedData =
   | ReturnType<typeof auctionNoticeTypedData>
   | ReturnType<typeof sealedBidTypedData>
   | ReturnType<typeof auctionAwardTypedData>
+  | ReturnType<typeof firmQuoteTypedData>
+  | ReturnType<typeof firmQuoteOptInTypedData>
 
 export type MessageType = AvowTypedData['primaryType']
 
@@ -1189,6 +1197,11 @@ interface InterfacesMatchTables {
   >
   SealedBid: SameFields<keyof SealedBid, FieldNames<typeof SEALED_BID_TYPES.SealedBid>>
   AuctionAward: SameFields<keyof AuctionAward, FieldNames<typeof AUCTION_AWARD_TYPES.AuctionAward>>
+  FirmQuote: SameFields<keyof FirmQuote, FieldNames<typeof FIRM_QUOTE_TYPES.FirmQuote>>
+  FirmQuoteOptIn: SameFields<
+    keyof FirmQuoteOptIn,
+    FieldNames<typeof FIRM_QUOTE_OPT_IN_TYPES.FirmQuoteOptIn>
+  >
   SetupApproval: SameFields<
     keyof SetupApproval,
     FieldNames<typeof SETUP_APPROVAL_TYPES.SetupApproval>
@@ -1284,6 +1297,8 @@ const _interfacesMatchTables: InterfacesMatchTables = {
   AuctionNotice: true,
   SealedBid: true,
   AuctionAward: true,
+  FirmQuote: true,
+  FirmQuoteOptIn: true,
   SetupApproval: true,
   SetupSigningKey: true,
   ApprovalDecision: true,
@@ -1377,6 +1392,10 @@ export function digestOf(td: AvowTypedData): Hex {
     case 'SealedBid':
       return hashTypedData(td)
     case 'AuctionAward':
+      return hashTypedData(td)
+    case 'FirmQuote':
+      return hashTypedData(td)
+    case 'FirmQuoteOptIn':
       return hashTypedData(td)
   }
 }

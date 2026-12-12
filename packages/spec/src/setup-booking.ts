@@ -10,9 +10,20 @@ import {
 } from './booking-approval.js'
 import { canonicalJson } from './canonical.js'
 import type { HumanApproval, Signed } from './eip712.js'
+import { type QuotedBooking, quotedBookingJson } from './firm-quote.js'
+import { firmQuoteAskProblem } from './firm-quote-ask.js'
+import { proposedVersion } from './negotiation.js'
 import { toTokenUnits } from './rail.js'
+import type { ReasonCode } from './reasons.js'
+import {
+  offerVersionId,
+  SERVICE_CATEGORY,
+  serviceOfferTerms,
+  soundOfferVersion,
+} from './service.js'
+import { SERVICE_ORDER_CLOCK_SKEW } from './service-order.js'
 import type { SetupBuyer } from './setup-proposal.js'
-import { enforceableTerms } from './terms.js'
+import { enforceableTerms, termsHash } from './terms.js'
 import type { Mandate, Terms } from './types.js'
 import { termsJson, toWire } from './wire.js'
 
@@ -34,6 +45,11 @@ import { termsJson, toWire } from './wire.js'
  * `SetupApproval`, as `categories` did: canonical JSON leaves out an absent field, so a setup with
  * no booking hashes byte for byte as before, and every reader is strict, so a server built before
  * the field refuses a setup that carries one.
+ *
+ * A booking can also carry a seller's firm quote for its exact terms, in `quote`, which rides the
+ * same way inside the booking. A booking with no quote hashes byte for byte as one from before the
+ * field, and a reader built before it refuses a booking that carries one, since every reader is
+ * strict, so no reader approves a quoted booking while it drops the quote unread.
  */
 
 /**
@@ -49,6 +65,13 @@ export const setupBookingJson = z
     // Read as the spec's own terms type, whose lists are read-only, so terms built in code fit.
     terms: termsJson.transform((t): Terms => t),
     ...bookingHashShape,
+    /**
+     * The seller's firm quote for exactly these terms, with the listed offer version it's on, when
+     * the agent asked the seller for one before it proposed the setup. Absent otherwise, and an
+     * absent field leaves the booking hashing as before. `firmQuoteProblem` reads it against the
+     * rest of the booking, every field of which the quote fixes.
+     */
+    quote: quotedBookingJson.optional(),
   })
   .refine(bookingTermsHold, 'terms that hash to their terms hash and take the reserve named')
 export type SetupBooking = z.infer<typeof setupBookingJson>
@@ -266,5 +289,81 @@ export function setupBookingReserveProblem(
     return 'setup.booking_mismatch'
   }
   if (m.expiry <= now) return 'setup.booking_lapsed'
+  return null
+}
+
+/**
+ * Why a booking's firm quote isn't the seller's quote for exactly this booking, for `buyerKey`, at
+ * `now`, or null when it is. The quote is the one field of a setup's booking that may come from
+ * someone other than the agent, and every other field has to be what the quote fixes:
+ *
+ * - the quote is on the listed offer version the booking carries beside it, from the booking's
+ *   supplier, for the agent's own key, under the booking's commitment id, salt and terms hash, as a
+ *   service;
+ * - its price, units and lead time are ones the offer lets a buyer agree to, as
+ *   `firmQuoteAskProblem` reads an ask's, refused with its `terms.not_negotiable` or
+ *   `quantity.out_of_range`;
+ * - the booking's terms are exactly the ones the offer builds at the quote's price, units, lead time
+ *   and moment, under the booking's own arbiter and day-90 share, which hash to the quote's terms
+ *   hash under its salt;
+ * - and the quote stands at `now`, was built no later than the clock allows, and stops standing no
+ *   later than the booking stops being approvable, so a quote that passes when the person approves
+ *   still stands while the booking can be funded.
+ *
+ * It reads no signature, which `firmQuoteSignatureProblem` checks, and nothing only Avow holds:
+ * whether the signing key is the one registered for the seller and not revoked, whether the named
+ * seller's mandate is the seller's newest, and whether the arbiter is the deployment's. A booking
+ * with no quote has nothing to read, and passes.
+ */
+export function firmQuoteProblem(
+  booking: SetupBooking,
+  at: { buyerKey: Address; now: bigint },
+): ReasonCode | null {
+  const carried: QuotedBooking | undefined = booking.quote
+  if (carried === undefined) return null
+  const { offer } = carried
+  const q = carried.signed.message
+  const same = (a: string, b: string) => a.toLowerCase() === b.toLowerCase()
+  if (soundOfferVersion(offer) === null) return 'firm_quote.mismatch'
+  let baseId: Hex
+  try {
+    baseId = offerVersionId(offer)
+  } catch {
+    return 'firm_quote.mismatch'
+  }
+  if (
+    !same(baseId, q.baseOffer) ||
+    offer.supplier !== q.seller ||
+    booking.supplier !== q.seller ||
+    !isAddressEqual(q.buyerKey, at.buyerKey) ||
+    !same(q.commitmentId, booking.commitmentId) ||
+    !same(q.salt, booking.salt) ||
+    !same(q.termsHash, booking.termsHash) ||
+    booking.category !== SERVICE_CATEGORY
+  ) {
+    return 'firm_quote.mismatch'
+  }
+  // The quote's terms are held to the offer by the same rule an ask's are.
+  const unfit = firmQuoteAskProblem(offer, q)
+  if (unfit) return unfit
+  let built: Terms
+  try {
+    built = serviceOfferTerms(proposedVersion(offer, q), q.quantity, q.builtAt, {
+      arbiter: booking.terms.resolution.arbiter,
+      day90SupplierShareBps: booking.terms.resolution.day90SupplierShareBps,
+    })
+  } catch {
+    return 'terms.template_invalid'
+  }
+  if (
+    canonicalJson(toWire(built)) !== canonicalJson(toWire(booking.terms)) ||
+    !same(termsHash(built, q.salt), q.termsHash)
+  ) {
+    return 'firm_quote.mismatch'
+  }
+  if (q.builtAt > at.now + SERVICE_ORDER_CLOCK_SKEW || q.expiry <= q.builtAt) {
+    return 'firm_quote.mismatch'
+  }
+  if (q.expiry <= at.now || q.expiry > setupBookingLapse(booking)) return 'firm_quote.expired'
   return null
 }

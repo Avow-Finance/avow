@@ -53,9 +53,16 @@ function relayFor(
     kind: 'propose',
     candidate,
     overCeiling: [],
-    // Only the booking's terms are read here, for when it has to be approved by. A fit the agent
-    // bargains for fixes no booking, so its setup carries none.
-    booked: bargain ? null : { booking: { terms: testnetDemoTerms(NOW + 3600n, zeroAddress) } },
+    firmQuote: null,
+    // The booking's offer and units price it, and its terms say when it has to be approved by. A
+    // fit the agent bargains for with no firm quote fixes no booking, so its setup carries none.
+    booked: bargain
+      ? null
+      : {
+          offer: version,
+          quantity: want.quantity,
+          booking: { terms: testnetDemoTerms(NOW + 3600n, zeroAddress) },
+        },
     proposal: {
       business: { legalName: 'Zushi Labs' },
       label: 'My agent',

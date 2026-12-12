@@ -39,6 +39,8 @@ export const MESSAGE_VERSIONS = {
   AuctionNotice: '1',
   SealedBid: '1',
   AuctionAward: '1',
+  FirmQuote: '1',
+  FirmQuoteOptIn: '1',
 } as const
 
 /**
@@ -130,6 +132,8 @@ export const SUPPORTED_MESSAGE_VERSIONS: { readonly [T in VersionedType]: readon
   AuctionNotice: [MESSAGE_VERSIONS.AuctionNotice],
   SealedBid: [MESSAGE_VERSIONS.SealedBid],
   AuctionAward: [MESSAGE_VERSIONS.AuctionAward],
+  FirmQuote: [MESSAGE_VERSIONS.FirmQuote],
+  FirmQuoteOptIn: [MESSAGE_VERSIONS.FirmQuoteOptIn],
 }
 
 /**
