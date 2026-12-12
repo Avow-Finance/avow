@@ -82,17 +82,21 @@ export function avow() {
     const body = init?.body ? JSON.parse(new TextDecoder().decode(init.body as Uint8Array)) : {}
     if (path === SANDBOX_PATHS.setupRequests) {
       asks.push(body)
-      request ??= {
-        id: 'ab'.repeat(16),
-        kind: 'setup',
-        businessId: null,
-        agentKey: signer(path, init),
-        terms: body.terms,
-        reason: 'new_business',
-        basis: { mandate: null },
-        requestedAt: String(now()),
-        expiresAt: String(now() + 1800),
-        status: { state: 'waiting' },
+      // Asking again while the setup waits answers the same request, and once it lapsed a new one.
+      const lapsed = (request?.status as { state: string } | undefined)?.state === 'expired'
+      if (!request || lapsed) {
+        request = {
+          id: (lapsed ? 'cd' : 'ab').repeat(16),
+          kind: 'setup',
+          businessId: null,
+          agentKey: signer(path, init),
+          terms: body.terms,
+          reason: 'new_business',
+          basis: { mandate: null },
+          requestedAt: String(now()),
+          expiresAt: String(now() + 1800),
+          status: { state: 'waiting' },
+        }
       }
       return json(request)
     }
@@ -152,6 +156,28 @@ export function avow() {
     /** Ends the setup the background wait follows, so it stops polling. */
     end: () => {
       if (request) request = { ...request, status: { state: 'expired', at: String(now()) } }
+    },
+    /** The person approved, and Avow is carrying the setup out. */
+    execute: () => {
+      if (request) {
+        request = {
+          ...request,
+          status: { state: 'executing', at: String(now()), transaction: null },
+        }
+      }
+    },
+    /** The setup lapsed with no approval, as Avow answers it. */
+    lapse: () => {
+      if (request) request = { ...request, status: { state: 'expired', approvedAt: null } }
+    },
+    /** The person signed in to a business they already have instead, from the setup's page. */
+    move: () => {
+      if (request) {
+        request = {
+          ...request,
+          status: { state: 'cancelled', at: String(now()), reason: 'setup.moved_to_connect' },
+        }
+      }
     },
     useMandate: (hash: string) => {
       mandate = hash

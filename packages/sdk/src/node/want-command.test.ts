@@ -4,7 +4,7 @@ import { join } from 'node:path'
 import { SERVICE_CATEGORY } from '@avow-finance/spec'
 import { describe, expect, it, vi } from 'vitest'
 import type { SetUpOptions } from '../sandbox/setup-request.js'
-import { loadAgentItem } from '../sandbox/store.js'
+import { loadAgentItem, type SandboxStore } from '../sandbox/store.js'
 import { loadPendingWant } from '../sandbox/want-setup.js'
 import { folderWithAgent } from '../test/agent-folder.js'
 import { deployment, LOCK } from '../test/sandbox-business.js'
@@ -43,7 +43,7 @@ vi.mock('../sandbox/setup-request.js', async (original) => {
           signal: asked.signal,
           onEvent: (event) => {
             o.onEvent?.(event)
-            if (event.type === 'asked') asked.abort(new Error('asked'))
+            if (event.type === 'asked' || event.type === 'moved') asked.abort(new Error('asked'))
           },
         })
         .catch((error: unknown) => {
@@ -65,6 +65,56 @@ const { runWant } = await import('./want-command.js')
 const by = () =>
   `${new Date(Date.now() + 48 * 3600_000 + 9 * 3600_000).toISOString().slice(0, 19)}+09:00`
 
+/**
+ * The person's approval as Avow carries it out: the agent's authority lands in the folder and Avow
+ * serves the booking's approval the page signed.
+ */
+async function approveSetup(fake: ReturnType<typeof avow>, store: SandboxStore): Promise<void> {
+  const terms = fake.asks.at(-1)?.terms as Record<string, unknown>
+  const proposed = terms.booking as Record<string, string>
+  const made = await folderWithAgent(BUYER, {
+    suppliers: [TINDERBROOK],
+    categories: [SERVICE_CATEGORY],
+  })
+  const item = await loadAgentItem(made.store)
+  if (!item) throw new Error('the folder holds an agent')
+  fake.useMandate(item.mandateHash)
+  fake.useBooking({
+    type: 'HumanApproval',
+    schemaVersion: '1',
+    chainId: deployment.chainId,
+    lock: LOCK,
+    message: {
+      mandateHash: item.mandateHash,
+      commitmentId: proposed.commitmentId,
+      termsHash: proposed.termsHash,
+      supplier: TINDERBROOK,
+      payee: proposed.payee,
+      amount: '192000000',
+      nonce: BigInt(`0x${'ab'.repeat(16)}`).toString(),
+      expiry: String(Math.floor(Date.now() / 1000) + 600),
+    },
+    signature: `0x${'00'.repeat(65)}`,
+  })
+  await store.write('agent', (await made.store.read('agent')) as string)
+}
+
+/** The flags of the want these tests make, delivered by `deliverBy`. */
+const wantFlags = (deliverBy: string, what = 'H100 hour') => [
+  '--what',
+  what,
+  '--quantity',
+  '192',
+  '--by',
+  deliverBy,
+  '--max-total',
+  '400',
+  '--business',
+  'Zushi Labs',
+  '--country',
+  'JP',
+]
+
 describe('avow-sandbox want from a folder with no agent', () => {
   it('funds exactly the one booking the setup approved, with its approval, and sends no fresh order', async () => {
     const dir = mkdtempSync(join(tmpdir(), 'avow-want-command-'))
@@ -78,60 +128,17 @@ describe('avow-sandbox want from a folder with no agent', () => {
       expect(fake.orders).toEqual([])
       const kept = await loadPendingWant(store)
       expect(kept?.booked?.quantity).toBe(192)
-      const terms = fake.asks[0]?.terms as Record<string, unknown>
-      const proposed = terms.booking as Record<string, string>
-      const made = await folderWithAgent(BUYER, {
-        suppliers: [TINDERBROOK],
-        categories: [SERVICE_CATEGORY],
-      })
-      const item = await loadAgentItem(made.store)
-      if (!item) throw new Error('the folder holds an agent')
-      fake.useMandate(item.mandateHash)
-      // The page signed the booking's approval, which Avow serves once the setup is active.
-      fake.useBooking({
-        type: 'HumanApproval',
-        schemaVersion: '1',
-        chainId: deployment.chainId,
-        lock: LOCK,
-        message: {
-          mandateHash: item.mandateHash,
-          commitmentId: proposed.commitmentId,
-          termsHash: proposed.termsHash,
-          supplier: TINDERBROOK,
-          payee: proposed.payee,
-          amount: '192000000',
-          nonce: BigInt(`0x${'ab'.repeat(16)}`).toString(),
-          expiry: String(Math.floor(Date.now() / 1000) + 600),
-        },
-        signature: `0x${'00'.repeat(65)}`,
-      })
-      await store.write('agent', (await made.store.read('agent')) as string)
+      await approveSetup(fake, store)
     }
 
-    const ok = await runWant(
-      [
-        '--what',
-        'H100 hour',
-        '--quantity',
-        '192',
-        '--by',
-        by(),
-        '--max-total',
-        '400',
-        '--business',
-        'Zushi Labs',
-        '--country',
-        'JP',
-      ],
-      {
-        store,
-        fetch: fake.fetch,
-        pollEvery: 20,
-        signal: new AbortController().signal,
-        out: (text) => out.push(text),
-        err: (text) => err.push(text),
-      },
-    )
+    const ok = await runWant(wantFlags(by()), {
+      store,
+      fetch: fake.fetch,
+      pollEvery: 20,
+      signal: new AbortController().signal,
+      out: (text) => out.push(text),
+      err: (text) => err.push(text),
+    })
     const said = out.join('\n')
 
     // The fit is fixed-price, so the person hears the same six sentences the MCP server relays, and
@@ -146,7 +153,7 @@ describe('avow-sandbox want from a folder with no agent', () => {
 
     // Exactly the booking the person approved is ordered, once, under its fixed id and salt, with
     // no search for another and no fresh order.
-    const terms = fake.asks[0]?.terms as Record<string, unknown>
+    const terms = fake.asks.at(-1)?.terms as Record<string, unknown>
     const proposed = terms.booking as Record<string, string>
     expect(fake.searches).toHaveLength(0)
     expect(fake.orders).toHaveLength(1)
@@ -160,5 +167,187 @@ describe('avow-sandbox want from a folder with no agent', () => {
     expect(ok).toBe(false)
     expect(err.join('\n')).toMatch(/^The booking your person approved didn't go through/)
     expect(await loadPendingWant(store)).toBeNull()
+  })
+
+  it('carries on a setup the person approved after a stopped run, and funds its booking once', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'avow-want-resume-'))
+    const store = fileStore(join(dir, SANDBOX_DIR))
+    const fake = avow()
+    const deliverBy = by()
+    const io = (out: string[], err: string[]) => ({
+      store,
+      fetch: fake.fetch,
+      pollEvery: 20,
+      signal: new AbortController().signal,
+      out: (text: string) => out.push(text),
+      err: (text: string) => err.push(text),
+    })
+
+    // The person approves, and the run is stopped before the setup is active.
+    person.approves = async () => {
+      fake.execute()
+      throw new Error('Stopped waiting')
+    }
+    await expect(runWant(wantFlags(deliverBy), io([], []))).rejects.toThrow('Stopped waiting')
+    expect(fake.asks).toHaveLength(1)
+    expect(fake.orders).toEqual([])
+    const kept = await loadPendingWant(store)
+    expect(kept?.booked).toBeDefined()
+
+    // The next run for the same want carries that setup on and funds the booking it approved.
+    person.approves = async () => {
+      expect(fake.orders).toEqual([])
+      await approveSetup(fake, store)
+    }
+    const out: string[] = []
+    const err: string[] = []
+    await runWant(wantFlags(deliverBy), io(out, err))
+    expect(out.join('\n')).toContain(
+      'Carrying on the setup this folder started for this want, which your person approved.',
+    )
+    expect(out.join('\n')).not.toContain('Send your person the next')
+    expect(fake.asks).toHaveLength(1)
+    expect(fake.searches).toHaveLength(0)
+    expect(fake.orders).toHaveLength(1)
+    expect(fake.orders[0]).toMatchObject({
+      quantity: 192,
+      commitmentId: kept?.booked?.booking.commitmentId,
+      salt: kept?.booked?.booking.salt,
+    })
+    expect(err.join('\n')).toMatch(/^The booking your person approved didn't go through/)
+    expect(await loadPendingWant(store)).toBeNull()
+  })
+
+  it('refuses a different want while the kept setup is open, and keeps the kept want', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'avow-want-other-'))
+    const store = fileStore(join(dir, SANDBOX_DIR))
+    const fake = avow()
+    const deliverBy = by()
+    const io = (err: string[]) => ({
+      store,
+      fetch: fake.fetch,
+      pollEvery: 20,
+      signal: new AbortController().signal,
+      out: () => {},
+      err: (text: string) => err.push(text),
+    })
+    person.approves = async () => {
+      fake.execute()
+      throw new Error('Stopped waiting')
+    }
+    await expect(runWant(wantFlags(deliverBy), io([]))).rejects.toThrow('Stopped waiting')
+    const kept = await loadPendingWant(store)
+
+    const err: string[] = []
+    const ok = await runWant(wantFlags(deliverBy, 'A100 hour'), io(err))
+    expect(ok).toBe(false)
+    expect(err.join('\n')).toMatch(/^A setup for an earlier want, "H100 hour", is still open/)
+    // Once approved, the setup can't be cancelled, so the way out carries it on without booking.
+    expect(err.join('\n')).toContain('avow-sandbox set-up to carry it on without booking')
+    expect(err.join('\n')).not.toContain('set-up cancel')
+    expect(fake.asks).toHaveLength(1)
+    expect(fake.orders).toEqual([])
+    expect(await loadPendingWant(store)).toEqual(kept)
+  })
+
+  it('offers to cancel a kept setup that still waits when a different want comes', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'avow-want-other-'))
+    const store = fileStore(join(dir, SANDBOX_DIR))
+    const fake = avow()
+    const err: string[] = []
+    const io = {
+      store,
+      fetch: fake.fetch,
+      pollEvery: 20,
+      signal: new AbortController().signal,
+      out: () => {},
+      err: (text: string) => err.push(text),
+    }
+    person.approves = async () => {
+      throw new Error('Stopped waiting')
+    }
+    await expect(runWant(wantFlags(by()), io)).rejects.toThrow('Stopped waiting')
+    expect(await runWant(wantFlags(by(), 'A100 hour'), io)).toBe(false)
+    expect(err.join('\n')).toContain('or avow-sandbox set-up cancel to take it back')
+    expect(fake.asks).toHaveLength(1)
+  })
+
+  it('proposes afresh once the kept setup lapsed, and funds the booking the new one approved', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'avow-want-lapsed-'))
+    const store = fileStore(join(dir, SANDBOX_DIR))
+    const fake = avow()
+    const deliverBy = by()
+    const out: string[] = []
+    const io = {
+      store,
+      fetch: fake.fetch,
+      pollEvery: 20,
+      signal: new AbortController().signal,
+      out: (text: string) => out.push(text),
+      err: () => {},
+    }
+    person.approves = async () => {
+      throw new Error('Stopped waiting')
+    }
+    await expect(runWant(wantFlags(deliverBy), io)).rejects.toThrow('Stopped waiting')
+    const first = await loadPendingWant(store)
+    fake.lapse()
+
+    person.approves = async () => {
+      expect(fake.orders).toEqual([])
+      await approveSetup(fake, store)
+    }
+    await runWant(wantFlags(deliverBy), io)
+    const said = out.join('\n')
+    expect(said).toContain(
+      'The setup lapsed before anyone approved it, so nothing was set up. Start it again for a new link. Proposing a fresh setup for this want.',
+    )
+    expect(said).toContain('Send your person the next six sentences')
+    expect(fake.asks).toHaveLength(2)
+    // Only the booking the new setup approved is ordered, under its own fixed id.
+    const terms = fake.asks[1]?.terms as { booking: { commitmentId: string } }
+    expect(terms.booking.commitmentId).not.toBe(first?.booked?.booking.commitmentId)
+    expect(fake.orders).toHaveLength(1)
+    expect(fake.orders[0]).toMatchObject({ commitmentId: terms.booking.commitmentId })
+    expect(await loadPendingWant(store)).toBeNull()
+  })
+
+  it('funds nothing once the person moved the kept setup to a business they already have', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'avow-want-moved-'))
+    const store = fileStore(join(dir, SANDBOX_DIR))
+    const fake = avow()
+    const deliverBy = by()
+    const out: string[] = []
+    const err: string[] = []
+    const io = {
+      store,
+      fetch: fake.fetch,
+      pollEvery: 20,
+      signal: new AbortController().signal,
+      out: (text: string) => out.push(text),
+      err: (text: string) => err.push(text),
+    }
+    person.approves = async () => {
+      fake.move()
+      throw new Error('Stopped waiting')
+    }
+    await expect(runWant(wantFlags(deliverBy), io)).rejects.toThrow('Stopped waiting')
+
+    // The business they have approves the agent, and serves no approval of the setup's booking.
+    person.approves = async () => {
+      const made = await folderWithAgent(BUYER, {
+        suppliers: [TINDERBROOK],
+        categories: [SERVICE_CATEGORY],
+      })
+      await store.write('agent', (await made.store.read('agent')) as string)
+    }
+    expect(await runWant(wantFlags(deliverBy), io)).toBe(false)
+    const said = out.join('\n')
+    expect(said).toContain('which your person moved to a business they already have')
+    expect(said).not.toContain('which your person approved')
+    expect(said).toContain("this agent's key asks that business for authority")
+    expect(err.join('\n')).toMatch(/^Avow holds no approval for this setup's booking/)
+    expect(fake.asks).toHaveLength(1)
+    expect(fake.orders).toEqual([])
   })
 })

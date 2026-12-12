@@ -287,7 +287,7 @@ describe('a want from an agent whose person has no business', () => {
     // person approved is ordered, once, under its fixed id and salt, and no fresh order or search.
     // This fake lets the order lapse, so it reads as not made.
     expect(booked.text).toContain("The booking your person approved didn't go through")
-    expect(booked.text).toContain('192 units of Test H100 hour')
+    expect(booked.text).toContain('192 units of "Test H100 hour"')
     expect(fake.searches).toHaveLength(0)
     expect(fake.orders).toHaveLength(1)
     expect(fake.orders[0]).toMatchObject({

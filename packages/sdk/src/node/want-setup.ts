@@ -302,7 +302,7 @@ export function approvedBookingAnswer(
   const receipt = orderReceipt(order)
   if (!r || !receipt) {
     return {
-      text: `The booking your person approved didn't go through${outcome.ok ? '' : `, with reason ${outcome.reason}`}. ${orderSentence(order)} The approval covers that booking alone, so booking again needs more authority from your person.`,
+      text: `The booking your person approved didn't go through${outcome.ok ? '' : `, with reason ${outcome.reason}`}. ${orderSentence(order, { quoted: true })} The approval covers that booking alone, so booking again needs more authority from your person. ${STRANGERS_WORDS}`,
       structured: {
         status: 'not_booked',
         reason: outcome.ok ? null : outcome.reason,
