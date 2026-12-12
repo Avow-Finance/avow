@@ -19,7 +19,13 @@ import { type ThreadBuyingDeps, threadBuying } from './thread-buying.js'
 import { type ThreadMoveDeps, threadMoves } from './thread-moves.js'
 import type { Want } from './want.js'
 import { bargainForWant, bargainSentences, bargainSteps, openingTerms } from './want-bargain.js'
-import { budgetUnitPrice, OPENING_BPS, openingPrice, opensPrice } from './want-opening.js'
+import {
+  budgetUnitPrice,
+  OPENING_BPS,
+  openingPrice,
+  opensPrice,
+  priceStep,
+} from './want-opening.js'
 
 const HOUR = 3600n
 const NOW = 1_800_000_000n
@@ -62,7 +68,8 @@ const want: Want = {
 }
 
 /** The seller's mandate as its rule reads it, with a $2 floor on the H100 hour. */
-const sellerMandate = {
+type SellerMandate = Parameters<typeof sellerBargainMove>[0]['mandate']
+const sellerMandate: SellerMandate = {
   mandateId: keccak256(stringToHex('want-bargain-seller')),
   limits: [
     {
@@ -97,7 +104,7 @@ const keyOf = () => {
  * answers on its turn at each read by the SDK's own bargaining rule, with `acceptAt` as its policy.
  * The seller accepts on the lock once the buyer reports its reserve.
  */
-function market(acceptAt?: bigint) {
+function market(acceptAt?: bigint, offer = h100, mandate = sellerMandate) {
   let order: ThreadOrder | null = null
   const buyerKey = keyOf()
   const signing = privateKeyToAccount(generatePrivateKey())
@@ -122,7 +129,7 @@ function market(acceptAt?: bigint) {
       profile: { businessId: SELLER, signingKey: signing.address } as never,
     }),
     settlement,
-    published: async () => [h100],
+    published: async () => [offer],
     checkBuyer: async (c) => {
       checked.push(c.offer.unitPrice)
       return passes
@@ -145,7 +152,7 @@ function market(acceptAt?: bigint) {
       head: state.head,
       proposals: state.proposals,
       rules: negotiationRules(order.thread.base),
-      mandate: sellerMandate,
+      mandate,
       ...(acceptAt === undefined ? {} : { policy: { acceptAt } }),
     })
     if (picked.move === 'accept') await seller.acceptProposal(order.orderId)
@@ -218,7 +225,8 @@ describe('where a buying agent opens a bargain for a want', () => {
     expect(OPENING_BPS).toBe(8_000n)
     expect(opensPrice(h100)).toBe(true)
     // $400 for 192 units is $2.0833 a unit, $2.08 in whole cents.
-    expect(budgetUnitPrice(want)).toBe(dollars(2.08))
+    expect(priceStep(h100.unitPrice)).toBe(10_000n)
+    expect(budgetUnitPrice(h100, want)).toBe(dollars(2.08))
     expect(openingPrice(h100, want)).toBe(dollars(1.76))
     expect(openingTerms(h100, want)).toEqual({ unitPrice: dollars(1.76) })
     // A budget under 80% of the listing caps the opening at the budget.
@@ -289,6 +297,129 @@ describe('a buying agent bargaining for a want', () => {
       ['supplier', 'counter', 2_081_500n],
       ['buyer', 'counter', dollars(2.08)],
       ['supplier', 'counter', 2_081_500n],
+      ['buyer', 'decline', 0n],
+    ])
+    expect(outcome).toMatchObject({ ok: false, reason: 'order.withdrawn' })
+    expect(m.funded).toEqual([])
+  })
+})
+
+/** A call of a test model listed at two cents that opens its price, as a test seller sells one. */
+const call: ServiceOfferVersion = {
+  ...h100,
+  item: { name: 'Test inference call', summary: 'A test model call from a test business.' },
+  unitPrice: 20_000n,
+  rules: { ...h100.rules, maxPerBooking: 1_000 },
+}
+
+/** "1,000 calls by Friday, no more than $18." */
+const calls: Want = {
+  what: 'inference',
+  quantity: 1_000,
+  deliverBy: want.deliverBy,
+  maxTotal: dollars(18),
+}
+
+/** The seller's mandate with a 1.5 cent floor on the call. */
+const callMandate: SellerMandate = {
+  mandateId: keccak256(stringToHex('want-bargain-call-seller')),
+  limits: [
+    {
+      category: 'service' as const,
+      item: 'Test inference call',
+      minUnitPrice: 15_000n,
+      maxUnitsPerOrder: 1_000,
+      maxUnitsPerDay: 10_000,
+    },
+  ],
+  negotiable: ['unitPrice' as const],
+}
+
+describe('a buying agent bargaining for an item under a dollar', () => {
+  it('rounds to a step no more than a hundredth of the listing, so a cent never stops it', () => {
+    expect(priceStep(1_000_000n)).toBe(10_000n)
+    expect(priceStep(990_000n)).toBe(1_000n)
+    expect(priceStep(20_000n)).toBe(100n)
+    expect(priceStep(5_000n)).toBe(10n)
+    expect(priceStep(50n)).toBe(1n)
+    expect(priceStep(1n)).toBe(1n)
+    // $18 for 1,000 calls is 1.8 cents a call, and the agent opens at 1.6 cents, 80% of 2 cents.
+    expect(budgetUnitPrice(call, calls)).toBe(18_000n)
+    expect(openingPrice(call, calls)).toBe(16_000n)
+    // A $12 budget opens at 1.2 cents against the 2-cent listing.
+    expect(openingPrice(call, { ...calls, maxTotal: dollars(12) })).toBe(12_000n)
+    // $18.0049 is 1.80049 cents a call, rounded down to the hundredth of a cent.
+    expect(budgetUnitPrice(call, { ...calls, maxTotal: 18_004_900n })).toBe(18_000n)
+  })
+
+  it('opens at 1.6 cents and accepts the seller’s 1.8 cent counter, $18 for 1,000 calls', async () => {
+    // In whole cents the $18 budget would be 1 cent a call, so the agent could open no higher.
+    const m = market(17_000n, call, callMandate)
+    const outcome = await bargainForWant(m.deps, { offer: call, want: calls, pollEvery: 1 })
+    expect(outcome.ok).toBe(true)
+    const steps = bargainSteps(outcome.order.thread)
+    expect(steps.map((s) => [s.side, s.kind, s.unitPrice, s.total])).toEqual([
+      ['buyer', 'propose', 16_000n, dollars(16)],
+      ['supplier', 'counter', 18_000n, dollars(18)],
+      ['buyer', 'accept', 18_000n, dollars(18)],
+    ])
+    // The opening and the acceptance each passed the mandate check before they were signed.
+    expect(m.checked).toEqual([16_000n, 18_000n])
+    expect(m.funded).toEqual([dollars(18)])
+    expect(
+      bargainSentences({
+        seller: 'Tinderbrook Compute (test business)',
+        listedTotal: dollars(20),
+        budget: calls.maxTotal,
+        steps,
+      }),
+    ).toEqual([
+      'Tinderbrook Compute (test business) asked $20, over your $18 budget.',
+      'Your agent offered $16.',
+      'Its agent came down to $18.',
+      'Agreed at $18, within your $18 budget.',
+    ])
+  })
+
+  it('opens at 1.2 cents on a $12 budget and withdraws when the seller holds above it', async () => {
+    const m = market(17_000n, call, callMandate)
+    const outcome = await bargainForWant(m.deps, {
+      offer: call,
+      want: { ...calls, maxTotal: dollars(12) },
+      pollEvery: 1,
+    })
+    const steps = bargainSteps(outcome.order.thread)
+    expect(steps.map((s) => [s.side, s.kind, s.unitPrice])).toEqual([
+      ['buyer', 'propose', 12_000n],
+      ['supplier', 'counter', 17_000n],
+      ['buyer', 'counter', 12_000n],
+      ['supplier', 'counter', 17_000n],
+      ['buyer', 'counter', 12_000n],
+      ['supplier', 'counter', 17_000n],
+      ['buyer', 'decline', 0n],
+    ])
+    expect(outcome).toMatchObject({ ok: false, reason: 'order.withdrawn' })
+    expect(m.funded).toEqual([])
+  })
+
+  it('never agrees above the budget’s unit price, even where a finer price fits the total', async () => {
+    // 1.8004 cents for 1,000 calls is $18.004, within $18.0049, but over the 1.8 cents a setup is
+    // sized for, so the agent counters halfway in hundredths of a cent, then at the budget's unit
+    // price, and withdraws when the seller holds.
+    const m = market(18_004n, call, callMandate)
+    const outcome = await bargainForWant(m.deps, {
+      offer: call,
+      want: { ...calls, maxTotal: 18_004_900n },
+      pollEvery: 1,
+    })
+    const steps = bargainSteps(outcome.order.thread)
+    expect(steps.map((s) => [s.side, s.kind, s.unitPrice])).toEqual([
+      ['buyer', 'propose', 16_000n],
+      ['supplier', 'counter', 18_004n],
+      ['buyer', 'counter', 17_000n],
+      ['supplier', 'counter', 18_004n],
+      ['buyer', 'counter', 18_000n],
+      ['supplier', 'counter', 18_004n],
       ['buyer', 'decline', 0n],
     ])
     expect(outcome).toMatchObject({ ok: false, reason: 'order.withdrawn' })
