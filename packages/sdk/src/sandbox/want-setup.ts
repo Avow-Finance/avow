@@ -504,6 +504,16 @@ export async function loadPendingWant(store: SandboxStore): Promise<PendingWant 
   }
 }
 
+/**
+ * The person's UTC offset, as the want this folder set its business up for gave it, so a setup's
+ * times read in the same form wherever they're said. Undefined when no want gave one, and the
+ * times are then said in UTC. A kept want that can't be read names no offset.
+ */
+export async function personOffset(store: SandboxStore): Promise<number | undefined> {
+  const pending = await loadPendingWant(store).catch(() => null)
+  return pending?.want.offsetMinutes
+}
+
 /** A kept booking read back, or null when it isn't one. */
 function bookedWantOf(json: unknown): BookedWant | null {
   if (typeof json !== 'object' || json === null) return null

@@ -126,6 +126,10 @@ describe('a want from an agent whose person has no business', () => {
       /send them the next three sentences as they are\.\n\nApprove it by \w{3} \d+ \w{3}, \d+:\d{2} [ap]m \(UTC\+9\), since the booking lapses after that/,
     )
     expect(fake.orders).toEqual([])
+    // setup_status says the setup's deadline in the same form and offset the want did.
+    const setupStatus = await agent.call('setup_status', {})
+    expect(setupStatus.text).toMatch(/It waits until \w{3} \d+ \w{3}, \d+:\d{2} [ap]m \(UTC\+9\)\./)
+    expect(setupStatus.text).not.toMatch(/\(UTC\)|\.000Z/)
     // Waiting on status books nothing either, and keeps the want for want to book.
     const waited = await agent.call('status', { wait_seconds: 1 })
     expect(waited.text).toMatch(/^Still waiting/)

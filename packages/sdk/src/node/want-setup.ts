@@ -183,11 +183,20 @@ function paymentWords(c: WantCandidate): string {
 const approveByWords = (booking: SetupBooking, want: Pick<Want, 'offsetMinutes'>) =>
   `Approve it by ${momentWords(setupBookingLapse(booking), want.offsetMinutes)}, since the booking lapses after that and this agent has to ask again.`
 
+const COUNT_WORDS = ['no', 'one', 'two', 'three', 'four', 'five', 'six', 'seven', 'eight', 'nine']
+
+/**
+ * "the next six sentences", counted from the sentences that follow, so the count a person or a
+ * model reads can never drift from what's sent. Each line passed is one sentence.
+ */
+export const nextSentences = (sentences: readonly string[]): string =>
+  `the next ${COUNT_WORDS[sentences.length] ?? String(sentences.length)} sentence${sentences.length === 1 ? '' : 's'}`
+
 /**
  * What one approval with the business's new passkey grants, the one booking the agent then makes
  * with its total price, what's held now and how the price is paid, when it has to be approved by,
  * short and plain enough to read aloud, with the link, the pairing code and that the link grants
- * nothing.
+ * nothing. Each line is one sentence, which `nextSentences` counts.
  */
 export function relayLines(
   choice: Extract<WantSetupChoice, { kind: 'propose' }>,
@@ -206,7 +215,8 @@ export function relayLines(
       : [
           // A fit the agent bargains for fixes no booking, so its key keeps the daily limit.
           `One approval with a new passkey sets up ${quotedText(proposal.business.legalName)} and lets ${agentAloud(proposal.label)} commit only with ${sellerAloud(candidate)}, only for services, ${capsWords(b)}, until ${momentWords(b.expiry, want.offsetMinutes)}, and sets its key to move at most ${formatUsd(SANDBOX_DAILY_LIMIT)} a day.`,
-          `${sellerAloud(candidate)} asks ${formatUsd(candidate.quote.total)} for ${bookingWords(want, candidate.version.item.name)}, over your ${formatUsd(want.maxTotal)} budget, and opens its price to bargaining. Then this agent bargains and books only at a price both agents agree within ${formatUsd(want.maxTotal)}, and reserves at most ${formatUsd(plannedQuote(want, candidate).reserve)} in your lock when it books.`,
+          `${sellerAloud(candidate)} asks ${formatUsd(candidate.quote.total)} for ${bookingWords(want, candidate.version.item.name)}, over your ${formatUsd(want.maxTotal)} budget, and opens its price to bargaining.`,
+          `Then this agent bargains and books only at a price both agents agree within ${formatUsd(want.maxTotal)}, and reserves at most ${formatUsd(plannedQuote(want, candidate).reserve)} in your lock when it books.`,
         ]),
     paymentWords(candidate),
     ...(choice.booked ? [approveByWords(choice.booked.booking, want)] : []),
@@ -234,9 +244,10 @@ export function proposedLines(
   s: Extract<SetupState, { at: 'waiting' }>,
   opened = false,
 ): string[] {
+  const relay = relayLines(choice, want, s, opened)
   return [
-    `Waiting for your person's approval to set up a business for this want, and nothing was booked.${opened ? ' The approval page is open in the default browser on this computer.' : ''} Send your person the next ${choice.booked ? 'six' : 'five'} sentences as they are.`,
-    relayLines(choice, want, s, opened).join(' '),
+    `Waiting for your person's approval to set up a business for this want, and nothing was booked.${opened ? ' The approval page is open in the default browser on this computer.' : ''} Send your person ${nextSentences(relay)} as they are.`,
+    relay.join(' '),
     [
       ...(opened
         ? [
@@ -397,14 +408,15 @@ function proposedFacts(
 function standingAnswer(s: SetupState, pending: PendingWant): ToolAnswer {
   const facts = { status: 'waiting_for_approval', offer: pending.offer, setup: s }
   if (s.at === 'waiting') {
+    const resend = [
+      ...(pending.booked ? [approveByWords(pending.booked.booking, pending.want)] : []),
+      `Open ${s.link} and check it shows pairing code ${s.pairingCode}.`,
+      'The link grants nothing by itself.',
+    ]
     return {
       text: [
-        `Still waiting for your person to approve the setup for this want, ${pending.item === undefined ? units(pending.want.quantity) : bookingWords(pending.want, pending.item)}, and nothing was booked. If they don't have the link, send them the next ${pending.booked ? 'three' : 'two'} sentences as they are.`,
-        [
-          ...(pending.booked ? [approveByWords(pending.booked.booking, pending.want)] : []),
-          `Open ${s.link} and check it shows pairing code ${s.pairingCode}.`,
-          'The link grants nothing by itself.',
-        ].join(' '),
+        `Still waiting for your person to approve the setup for this want, ${pending.item === undefined ? units(pending.want.quantity) : bookingWords(pending.want, pending.item)}, and nothing was booked. If they don't have the link, send them ${nextSentences(resend)} as they are.`,
+        resend.join(' '),
         `The rest is for you. ${pageWords(pending.booked !== undefined)} ${bookAfterWords()} ${KEY_STAYS}`,
       ].join('\n\n'),
       structured: facts,
@@ -435,7 +447,7 @@ function standingAnswer(s: SetupState, pending: PendingWant): ToolAnswer {
       isError: false,
     }
   }
-  const told = setupAnswer(s)
+  const told = setupAnswer(s, false, pending.want.offsetMinutes)
   return {
     ...told,
     text: `${told.text} Once that business approves this agent, call want with no arguments to book the want inside the limits its administrator set.`,

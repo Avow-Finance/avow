@@ -1,3 +1,4 @@
+import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
 import {
@@ -6,7 +7,9 @@ import {
   claudeDesktopConfig,
   isMcpClient,
   mcpServersJson,
+  nextAfterAdd,
   type ServerLaunch,
+  WANT_EXAMPLE,
 } from './mcp-clients.js'
 
 const launch: ServerLaunch = {
@@ -14,7 +17,7 @@ const launch: ServerLaunch = {
   command: '/usr/bin/node',
   args: ['/srv/mcp.js', '--dir', '/work/agent'],
 }
-const r = { dir: '/work/agent', next: 'ask it to connect to your Avow business' }
+const r = { dir: '/work/agent', next: nextAfterAdd(false) }
 
 /** A machine in memory, which records the commands run and the files written. */
 function machineWith(files: Record<string, string> = {}, ok = true) {
@@ -121,5 +124,33 @@ describe('adding the MCP server to a client', () => {
     expect(isMcpClient('cursor')).toBe(true)
     expect(isMcpClient('windsurf')).toBe(false)
     expect(isMcpClient(undefined)).toBe(false)
+  })
+})
+
+describe('what mcp add says to ask the agent next', () => {
+  const startHere = readFileSync(
+    join(import.meta.dirname, '../../../../fern/docs/pages/start-here.mdx'),
+    'utf8',
+  )
+
+  it("gives a folder with no agent Start here's want sentence, and connecting only for a business that exists", () => {
+    // MDX escapes the dollar sign, so the docs read it back with the escape taken out.
+    expect(startHere.replaceAll('\\$', '$')).toContain(`> ${WANT_EXAMPLE}`)
+    const next = nextAfterAdd(false)
+    expect(next).toContain(`"${WANT_EXAMPLE}"`)
+    expect(next).toMatch(/If you already have an Avow business, ask it to connect to that business/)
+    expect(next.indexOf(WANT_EXAMPLE)).toBeLessThan(next.indexOf('connect'))
+  })
+
+  it('reads as one message in every client it adds to', () => {
+    const m = machineWith()
+    const added = addToClient('claude-code', launch, r, m.deps)
+    expect(added.message).toBe(
+      `Added. Run claude in this folder and say what you want in one sentence, such as "${WANT_EXAMPLE}" It sets up your Avow business with one link for you to approve. If you already have an Avow business, ask it to connect to that business instead.`,
+    )
+  })
+
+  it('has a folder with an agent book', () => {
+    expect(nextAfterAdd(true)).toBe('ask it to book $200 of GPU compute')
   })
 })

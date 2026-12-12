@@ -13,7 +13,8 @@ import {
   setupMoved,
 } from '../sandbox/setup-request.js'
 import type { SandboxStore } from '../sandbox/store.js'
-import { loadPendingWant } from '../sandbox/want-setup.js'
+import { momentWords } from '../sandbox/time-words.js'
+import { loadPendingWant, personOffset } from '../sandbox/want-setup.js'
 import { fileStore } from './platform.js'
 import { readSetupInput } from './setup-input.js'
 
@@ -54,15 +55,18 @@ export function readSetUpArgs(
 const MOVED =
   "Your person added this agent to a business they already have, so nothing is set up and this agent's key asks that business for authority instead."
 
-/** Where a setup stands, in the lines the terminal prints. */
-export function standingLines(s: SetupStanding): string[] {
+/**
+ * Where a setup stands, in the lines the terminal prints, with its time in the person's own offset
+ * when a want gave one, as `momentWords` says it everywhere else.
+ */
+export function standingLines(s: SetupStanding, offsetMinutes?: number): string[] {
   const r = s.request
   const ended = setupEndedSentence(r)
   if (ended) return [ended]
   if (setupMoved(r)) return [`${MOVED} Run set-up to wait for its administrator's approval.`]
   if (r.status.state === 'waiting') {
     return [
-      `The setup of ${quotedText(r.terms.business.legalName)} waits for your person until ${new Date(Number(r.expiresAt) * 1000).toISOString()}.`,
+      `The setup of ${quotedText(r.terms.business.legalName)} waits for your person until ${momentWords(r.expiresAt, offsetMinutes)}.`,
       `  Pairing code  ${s.pairingCode}`,
       `  ${s.link}`,
     ]
@@ -99,13 +103,14 @@ export async function setUpCommand(args: readonly string[]): Promise<void> {
     process.exit(1)
   }
   const store = fileStore()
+  const offset = await personOffset(store)
   const fail = (error: unknown) => {
     console.error(error instanceof Error ? error.message : String(error))
     process.exit(1)
   }
   if (read.action === 'status') {
     const s = await readSetupStanding({ store }).catch(fail)
-    console.log(s ? standingLines(s).join('\n') : 'This folder has no setup.')
+    console.log(s ? standingLines(s, offset).join('\n') : 'This folder has no setup.')
     return
   }
   if (read.action === 'cancel') {
@@ -113,7 +118,7 @@ export async function setUpCommand(args: readonly string[]): Promise<void> {
     console.log(
       s.request.status.state === 'cancelled'
         ? cancelledLine(await startedByWant(store))
-        : standingLines(s).join('\n'),
+        : standingLines(s, offset).join('\n'),
     )
     return
   }
@@ -137,7 +142,7 @@ export async function setUpCommand(args: readonly string[]): Promise<void> {
             `  ${event.link}`,
             '',
             ...(process.stdout.isTTY ? [renderUnicodeCompact(event.link), ''] : []),
-            `${setupLinkWaitsSentence(event.earlierLink, event.expiresAt)} The link grants nothing by itself.`,
+            `${setupLinkWaitsSentence(event.earlierLink, event.expiresAt, offset)} The link grants nothing by itself.`,
             "This agent's key stays in .avow in this folder. Avow and the console never see it.",
           ].join('\n'),
         )
@@ -173,6 +178,6 @@ export async function setUpCommand(args: readonly string[]): Promise<void> {
   }).catch(fail)
   const m = item.mandate.message
   console.log(
-    `Connected. This agent can commit for ${m.businessId} within the limits your person approved, until ${new Date(Number(m.expiry) * 1000).toISOString()}.`,
+    `Connected. This agent can commit for ${m.businessId} within the limits your person approved, until ${momentWords(m.expiry, offset)}.`,
   )
 }
