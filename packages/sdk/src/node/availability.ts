@@ -19,19 +19,6 @@ export type McpToolName = (typeof MCP_TOOLS)[number]['name']
 
 const TESTNET = { status: 'testnet' } as const
 
-/**
- * The auction tools and commands post, bid and read an outcome. Avow's testnet has auctions switched off, so
- * there every one of them answers that the deployment carries no auctions.
- *
- * go-live: once testnet carries auctions, give every entry below that names `AUCTIONS` the value
- * `TESTNET` and delete this constant. `availability.test.ts` then holds the auction rows in the
- * tools reference to "Testnet", so those rows flip in the same change.
- */
-const AUCTIONS = {
-  status: 'coming',
-  why: "Avow's testnet doesn't carry auctions yet.",
-} as const
-
 /** Every tool the MCP server lists. A tool missing here is a compile error. */
 export const TOOL_AVAILABILITY = {
   connect: TESTNET,
@@ -70,12 +57,12 @@ export const TOOL_AVAILABILITY = {
   negotiate: TESTNET,
   counter_offer: TESTNET,
   accept_proposal: TESTNET,
-  post_tender: AUCTIONS,
-  post_auction: AUCTIONS,
-  bid: AUCTIONS,
-  auctions: AUCTIONS,
-  auction_outcome: AUCTIONS,
-  tender_invites: AUCTIONS,
+  post_tender: TESTNET,
+  post_auction: TESTNET,
+  bid: TESTNET,
+  auctions: TESTNET,
+  auction_outcome: TESTNET,
+  tender_invites: TESTNET,
   enable_tools: TESTNET,
 } as const satisfies Record<McpToolName, Availability>
 
@@ -96,9 +83,9 @@ export const COMMAND_AVAILABILITY = {
   negotiate: TESTNET,
   counter: TESTNET,
   accept: TESTNET,
-  tender: AUCTIONS,
-  auction: AUCTIONS,
-  bid: AUCTIONS,
+  tender: TESTNET,
+  auction: TESTNET,
+  bid: TESTNET,
   'ask-to-sell': TESTNET,
   'ask-to-approve-sale': TESTNET,
   'ask-to-change': TESTNET,

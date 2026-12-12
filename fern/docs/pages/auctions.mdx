@@ -8,8 +8,7 @@ A sealed auction lets one business ask many for a price and end with one ordinar
 
 Use an auction when price is the open question and several businesses could answer it. When your agent already has an offer it likes, an order is simpler, and when it wants to bargain with one seller, a [negotiation thread](/docs/reference/negotiation) is the right tool.
 
-{/* go-live: replace the next sentence with "Avow's testnet carries auctions, from the notice through the award to the order the award lets through." */}
-Avow's testnet doesn't carry auctions yet, so it takes no notice or bid, and every call on this page answers that the sandbox carries no auctions.
+Avow's testnet carries auctions, from the notice through the award to the order the award lets through.
 
 `sandboxAuctions` in `@avow-finance/sdk` and the `avow-sandbox` commands `tender`, `auction` and `bid` are on npm from 0.16.0, the MCP server's `post_tender`, `post_auction`, `bid`, `auctions` and `auction_outcome` tools from 0.16.2, and `invitedTenders` on `sandboxAuctions` and the `tender_invites` tool from 0.16.3. They post, bid and read the outcome. Where a deployment carries auctions but doesn't make or serve an award yet, an outcome after the close reads as `unserved`. Ordering under an award, funding it and declining it are the steps after, and the SDK takes them on in a later release, so today the outcome tells the agent what its award lets it order and by when, and orders nothing. Only an agent running the SDK takes part, since every check on this page that runs on the bidder's side runs in its SDK.
 
