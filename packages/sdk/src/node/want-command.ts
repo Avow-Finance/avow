@@ -23,6 +23,7 @@ import { candidateWords, readWantArgs, wantOutcomeLines } from './want.js'
 import { bargainedLines, bargainReceipt, bargainStartWords } from './want-bargain.js'
 import {
   approvedBookingAnswer,
+  nextSentences,
   pageWords,
   readWantDraft,
   relayLines,
@@ -147,14 +148,15 @@ async function setUpForWant(
       onEvent: (event) => {
         if (event.type === 'asked') {
           asked = true
+          const relay = relayLines(choice, want, event)
           io.out(
             [
               '',
               `  Pairing code  ${event.pairingCode}`,
               '',
-              `Send your person the next ${choice.booked ? 'six' : 'five'} sentences as they are, and wait while they approve.`,
+              `Send your person ${nextSentences(relay)} as they are, and wait while they approve.`,
               '',
-              ...relayLines(choice, want, event).map((line) => `  ${line}`),
+              ...relay.map((line) => `  ${line}`),
               '',
               `${pageWords(choice.booked !== null)} ${setupLinkWaitsSentence(event.earlierLink, event.expiresAt, want.offsetMinutes)} ${
                 choice.booked

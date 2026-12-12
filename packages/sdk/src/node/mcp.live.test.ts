@@ -91,7 +91,11 @@ describe.skipIf(!live)('the MCP agent on Moderato', () => {
           code: 'mandate.over_open_reserves_cap',
           layer: 'avow',
           amounts: { needed: 400, left: 300, heldAtOnce: 500 },
-          retry: expect.stringMatching(/released, .* or once the business raises the authority/),
+          // With the lock's release dates read, the sentence names when enough comes back, and
+          // without them it names no time.
+          retry: expect.stringMatching(
+            /^The same booking can pass (from .+, when the lock is due to release or charge enough of what the agent holds, unless a charge or a dispute comes first\. It can pass sooner if a booking is cancelled|once enough of what the agent holds is released, when a booking ends or is cancelled), or once the business raises the authority\.$/,
+          ),
         })
         const listed = await client.callTool({ name: 'commitments', arguments: {} })
         expect((listed.structuredContent as { commitments: unknown[] }).commitments).toHaveLength(1)

@@ -95,6 +95,20 @@ function addToFile(file: string, launch: ServerLaunch, deps: ClientDeps): string
   return null
 }
 
+/** The sentence Start here has a newcomer say to their agent, word for word. */
+export const WANT_EXAMPLE = 'I want 8 H100s for 24 hours by Friday, no more than $400.'
+
+/**
+ * What to ask the agent once the client has the server. A folder with an agent books. A folder
+ * with none starts as Start here does, with the want sentence, since `want` sets up a business
+ * with one link, and connecting is for a developer whose business already exists.
+ */
+export function nextAfterAdd(hasAgent: boolean): string {
+  return hasAgent
+    ? 'ask it to book $200 of GPU compute'
+    : `say what you want in one sentence, such as "${WANT_EXAMPLE}" It sets up your Avow business with one link for you to approve. If you already have an Avow business, ask it to connect to that business instead`
+}
+
 /** What adding the server told the person, and whether it worked. */
 export interface Added {
   ok: boolean
