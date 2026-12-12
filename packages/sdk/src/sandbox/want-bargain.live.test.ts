@@ -76,7 +76,7 @@ describe.skipIf(!live)('the first buy on Moderato', () => {
       const { choice } = outcome
       expect(choice.candidate.quote.total).toBe(422_400_000n)
       expect(choice.opening).toBe(openingPrice(choice.candidate.version, want))
-      expect(budgetUnitPrice(want)).toBe(2_080_000n)
+      expect(budgetUnitPrice(choice.candidate.version, want)).toBe(2_080_000n)
       expect(outcome.outcome).toMatchObject({ ok: true })
       const steps = bargainSteps(outcome.outcome.order.thread)
       expect(steps.map((s) => [s.side, s.kind, s.total])).toEqual([

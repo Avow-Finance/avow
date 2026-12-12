@@ -14,7 +14,7 @@ import {
 import type { ProposedTerms, ThreadBuyOutcome, ThreadBuyStep } from './thread-buying.js'
 import type { CounterChange } from './thread-moves.js'
 import { type Want, wantRequest } from './want.js'
-import { atMost, budgetUnitPrice, downToCent, openingPrice } from './want-opening.js'
+import { atMost, budgetUnitPrice, downTo, openingPrice, priceStep } from './want-opening.js'
 
 /**
  * How a buying agent bargains for a want by itself, when the best fit opens its price to bargaining
@@ -28,8 +28,10 @@ import { atMost, budgetUnitPrice, downToCent, openingPrice } from './want-openin
  *    budget's unit price, and its last counter-offer the thread leaves it is the budget's unit
  *    price itself. When the thread allows it no more, it withdraws, and nothing is reserved.
  *
- * Every price is in whole cents, rounded down, so a total a person reads is never over the budget.
- * The rule picks a move and never widens one. The opening, each counter-offer and the acceptance
+ * Every price is in micros, the spec's unit, rounded down to the listing's `priceStep`, which is a
+ * whole cent for an item listed at a dollar or more and finer below that, so a two-cent item can be
+ * bargained too and a total a person reads is never over the budget. The rule picks a move and
+ * never widens one. The opening, each counter-offer and the acceptance
  * still pass the thread's rules and the agent's own mandate before they're signed, in
  * `thread-buying.ts` and `thread-moves.ts`, and the agreed terms pass the mandate again before the
  * reserve.
@@ -59,9 +61,9 @@ export function buyerBargainMove(
   const state = threadStateAt(thread, now)
   if (state.status !== 'open' || state.turn !== 'buyer') return null
   const { head, proposals } = state
-  const budget = budgetUnitPrice(want)
+  const budget = budgetUnitPrice(thread.base, want)
   // A setup and a want's changes are sized for the budget's unit price, so the agent never agrees
-  // above it, even to a sub-cent price whose total would still fit the budget.
+  // above it, even to a price finer than its step whose total would still fit the budget.
   let fits = head.unitPrice <= budget
   try {
     fits &&=
@@ -80,7 +82,9 @@ export function buyerBargainMove(
       .unitPrice ?? openingPrice(thread.base, want)
   const price =
     // The seller answers every counter-offer, so the agent's last one comes two before the limit.
-    proposals + 2 >= limit ? budget : atMost(downToCent((ownLast + head.unitPrice) / 2n), budget)
+    proposals + 2 >= limit
+      ? budget
+      : atMost(downTo((ownLast + head.unitPrice) / 2n, priceStep(thread.base.unitPrice)), budget)
   const change: CounterChange = {}
   if (price !== head.unitPrice) change.unitPrice = price
   if (head.quantity !== want.quantity) change.quantity = want.quantity
