@@ -11,7 +11,7 @@ To see a kept booking and a late cancellation on the current path, run `npx avow
 - `init` makes the business's root key and the agent's key, has Moderato's faucet fund the account's fees, and creates the business's lock from Avow's factory. Once `enroll` has saved a mandate for that lock, `init` keeps it and refuses an `AVOW_FACTORY` that gives another. To start over with another lock, use a new `STATE_DIR`.
 - `enroll` signs the agent's mandate with the root key, which stands in for the administrator's passkey. The mandate lets the agent reserve with one supplier, for compute, up to the reserve you set per booking, for a week, and cancel or start its bookings through Avow. One transaction from the root key puts the agent's key on the account with the mandate's hash and approves the supplier on the lock. Then the agent enrolls with Avow.
 - `book` has the agent book 8 H100s with the supplier. It builds the booking's terms with the GPU reservation template, then the SDK agrees them with the supplier, asks Avow to approve the reserve, checks Avow's approval against the terms and the mandate, and funds the reserve from the account while Avow's relay pays the fee. It then follows the lock until the supplier accepts. With `--until-released` it waits on until Avow returns the reserve at its release date.
-- `contest` contests the charge the supplier reported on a booking, the one whose commitment id you pass or the latest in the store, with a reason and a statement. The root key contests on the lock, which pauses the charge until someone rules, and gives Avow the statement. It saves the contest in the store, as the section on contesting below sets out.
+- `contest` contests the charge the supplier reported on a booking, the one whose commitment id you pass or the latest in the store, with a reason and a statement. The root key contests on the lock, which pauses the charge for a ruling, or for the terms' day-90 default if nobody rules, and gives Avow the statement. It saves the contest in the store, as the section on contesting below sets out.
 - `cancel` cancels a booking, the one whose commitment id you pass or the latest in the store, by one of the two paths below. It reads the lock first and saves the cancellation in the store. A booking the store already shows cancelled isn't sent again. A run that stops after Avow recorded the cancellation but before saving it loses nothing, since the next `cancel` asks again and Avow answers with the first cancellation's time, which the SDK checks before the store saves it.
 
 ## Cancelling
@@ -27,7 +27,7 @@ The late path needs a mandate that permits `cancel`. A business enrolled before 
 
 ## Contesting
 
-A charge the business disagrees with is contested from its own root key, and the lock pauses the charge until someone rules on it.
+A charge the business disagrees with is contested from its own root key, and the lock pauses the charge for a ruling. A charge nobody rules on settles at day 90 by the terms' day-90 default.
 
 ```sh
 node dist/main.js contest --reason job_started --statement "Our agent sent the start request at 14:02, and the supplier receipted it at 14:03."

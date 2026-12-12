@@ -122,6 +122,26 @@ const PAUSED: Record<ChargePauseCause, string> = {
   unanswered: "Avow didn't answer the report before its deadline.",
 }
 
+/**
+ * What the lock does with a paused job charge nobody rules on by its day-90 deadline, counted from
+ * the pause. A contest can follow Avow's confirmation or come before it, so the contested sentence
+ * names both of the terms' day-90 defaults. A referred or unanswered report was never confirmed,
+ * and the lock gives such a charge back to the customer in full.
+ */
+const UNRULED: Record<ChargePauseCause, string> = {
+  contested:
+    "If nobody rules by the lock's day-90 deadline, the lock settles it by the terms' day-90 default, paying your business the terms' day-90 share of a charge Avow confirmed and giving one Avow never confirmed back to the customer in full.",
+  referred:
+    "If nobody rules by the lock's day-90 deadline, the lock gives the charge back to the customer in full, since Avow never confirmed it.",
+  unanswered:
+    "If nobody rules by the lock's day-90 deadline, the lock gives the charge back to the customer in full, since Avow never confirmed it.",
+}
+
+/** What happens to a paused job charge nobody rules on, said to the supplier's side. */
+export function unruledChargeSentence(cause: ChargePauseCause): string {
+  return UNRULED[cause]
+}
+
 const refusalTail = (code: ReasonCode, block: PinnedBlock | null) =>
   `${describeReason(code)}${block ? `, ${atBlock(block)}` : ''}.`
 
@@ -161,7 +181,7 @@ export function jobEventSentence(event: JobEvent): string {
     case 'job_charge_confirmed':
       return `Avow confirmed the ${formatUsd(event.amount)} charge against its record of the cancellation. The customer can still contest it, and it becomes payable once that window closes.`
     case 'job_charge_paused':
-      return `${PAUSED[event.cause]} The charge waits for a ruling, and nothing pays until one is posted.`
+      return `${PAUSED[event.cause]} The charge waits for a ruling. ${UNRULED[event.cause]}`
     case 'job_charge_paid':
       return `The contest window closed with no contest, and the customer's lock paid your business ${formatUsd(event.amount)}.`
     case 'job_reserve_released':

@@ -226,7 +226,10 @@ export interface JobChargeConfirmed extends JobEventBase {
 export const CHARGE_PAUSE_CAUSES = ['contested', 'referred', 'unanswered'] as const
 export type ChargePauseCause = (typeof CHARGE_PAUSE_CAUSES)[number]
 
-/** The charge is paused for a ruling, so nothing pays until one is posted. */
+/**
+ * The charge is paused for a ruling. If nobody rules by the lock's day-90 deadline, the lock settles
+ * it by the terms' day-90 default.
+ */
 export interface JobChargePaused extends JobEventBase {
   type: 'job_charge_paused'
   reference: CommitmentReference

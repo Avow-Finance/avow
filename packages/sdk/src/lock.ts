@@ -86,7 +86,8 @@ export const RESERVE_SELECTOR: Hex = toFunctionSelector(RESERVE_ABI[0])
  * The calls a business account's root key makes on its own lock and on the factory, as the testnet
  * contracts declare them. Approving a supplier lets an agent reserve for it, and only the account's
  * root key can do it. Cancelling before free cancellation ends takes a reserve back in full, and
- * contesting a charge pauses it until someone rules.
+ * contesting a charge pauses it for a ruling, which the lock's day-90 default settles if nobody
+ * rules.
  */
 export const ADMINISTRATOR_ABI = [
   {

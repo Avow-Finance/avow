@@ -122,7 +122,7 @@ export function outcomeLines(o: LoopOutcome): string[] {
       case 'payment_overdue':
         return `Avow confirmed the ${formatUsd(c.amount)} late-cancellation charge, and its payment to the supplier was due${c.paysAt ? ` at ${at(c.paysAt)}, when the contest window closed,` : ''} and hadn't landed on the lock when the run stopped waiting. Avow's settlement service sends it, and anyone can, so check it again shortly.`
       case 'ruling':
-        return `Avow referred the ${formatUsd(c.amount)} late-cancellation charge to a ruling, so the lock holds it until someone rules.`
+        return `Avow referred the ${formatUsd(c.amount)} late-cancellation charge to a ruling, so the lock holds it until someone rules, and gives it back to your business in full if nobody has by the lock's day-90 deadline, since Avow never confirmed it.`
       case 'awaiting_avow':
         return `The lock holds the ${formatUsd(c.amount)} late-cancellation report, and Avow hadn't answered it when the run stopped waiting.`
       default:
@@ -145,7 +145,7 @@ export function stoppedLines(stop: LoopStopped): string[] {
         ? `Your business's lock may hold ${formatUsd(h.reserve)} for ${which}, ${id}, since its reserve's transaction went out and the chain didn't show whether it landed. If it did, it comes back whole by its release date, ${at(h.releaseDate)}.`
         : `Your business's lock holds ${formatUsd(h.reserve)} for ${which}, ${id}. It comes back whole by its release date, ${at(h.releaseDate)}${h.chargeAsked ? ', less the late-cancellation charge the run asked the supplier for if Avow confirms it' : ''}.`
     const ruling = h.chargeAsked
-      ? ' If Avow refers that charge to a ruling instead, the lock keeps it until someone rules, which can be after the release date.'
+      ? " If Avow refers that charge to a ruling instead, the lock keeps it until someone rules, which can be after the release date, and gives it back to your business in full if nobody has by the lock's day-90 deadline."
       : ''
     return `${holds}${ruling} Check it at ${h.link}`
   }

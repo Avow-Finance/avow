@@ -427,9 +427,10 @@ export const LOCK_EVENTS_ABI = [
 ] as const
 
 /**
- * The lock's event for a charge it pauses until someone rules, as the testnet lock declares it. A
- * contest logs it with the business's reason code and its statement hash as `evidenceHash`. A report
- * Avow didn't answer in time and Avow's own pause log it too, each with its own cause.
+ * The lock's event for a charge it pauses for a ruling, which the lock's day-90 default settles if
+ * nobody rules, as the testnet lock declares it. A contest logs it with the business's reason code
+ * and its statement hash as `evidenceHash`. A report Avow didn't answer in time and Avow's own pause
+ * log it too, each with its own cause.
  */
 export const LOCK_PAUSED_EVENT_ABI = [
   {
