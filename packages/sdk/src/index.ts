@@ -151,7 +151,6 @@ export {
   supplierAsk,
 } from './sandbox/requests.js'
 export { roundedUpLimit } from './sandbox/rounded-limit.js'
-export type { BargainPolicy } from './sandbox/seller-bargain.js'
 export {
   type Due,
   type OfferLoad,
@@ -160,6 +159,7 @@ export {
   type SoldState,
   salesReport,
 } from './sandbox/sales-report.js'
+export type { BargainPolicy } from './sandbox/seller-bargain.js'
 export {
   SELLER_MANDATE_MISSING,
   SELLER_MANDATES_OFF,

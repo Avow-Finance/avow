@@ -1,14 +1,14 @@
 import { mkdtempSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { SERVICE_CATEGORY } from '@avow-finance/spec'
+import { SERVICE_CATEGORY, type ServiceOfferVersion } from '@avow-finance/spec'
 import { describe, expect, it, vi } from 'vitest'
 import type { SetUpOptions } from '../sandbox/setup-request.js'
 import { loadAgentItem, type SandboxStore } from '../sandbox/store.js'
 import { loadPendingWant } from '../sandbox/want-setup.js'
 import { folderWithAgent } from '../test/agent-folder.js'
 import { deployment, LOCK } from '../test/sandbox-business.js'
-import { avow, BUYER, h100, TINDERBROOK } from '../test/want-setup-avow.js'
+import { avow, BUYER, h100, quotingSeller, TINDERBROOK } from '../test/want-setup-avow.js'
 import { fileStore, SANDBOX_DIR } from './platform.js'
 import { readSharedOffer } from './services.js'
 
@@ -349,5 +349,68 @@ describe('avow-sandbox want from a folder with no agent', () => {
     expect(err.join('\n')).toMatch(/^Avow holds no approval for this setup's booking/)
     expect(fake.asks).toHaveLength(1)
     expect(fake.orders).toEqual([])
+  })
+
+  it('asks the seller for a firm quote on a bargain fit, and funds the booking at the price its agent signed', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'avow-want-command-'))
+    const store = fileStore(join(dir, SANDBOX_DIR))
+    const listed: ServiceOfferVersion = {
+      ...h100,
+      unitPrice: 2_200_000n,
+      negotiation: { open: ['unitPrice'], leadTime: null },
+    }
+    const seller = quotingSeller(listed)
+    const fake = avow({ offer: listed, signingKey: seller.signingKey, quote: seller.quote })
+    const out: string[] = []
+    const err: string[] = []
+
+    person.approves = () => approveSetup(fake, store)
+
+    const ok = await runWant(wantFlags(by()), {
+      store,
+      fetch: fake.fetch,
+      pollEvery: 20,
+      signal: new AbortController().signal,
+      out: (text) => out.push(text),
+      err: (text) => err.push(text),
+    })
+    const said = out.join('\n')
+
+    // One ask at $1.76 an hour, signed by the key the setup then asks with, before the setup.
+    expect(fake.quoteAsks).toHaveLength(1)
+    expect(fake.quoteAsks[0]?.ask.unitPrice).toBe(1_760_000n)
+    const terms = fake.asks[0]?.terms as Record<string, unknown>
+    const proposed = terms.booking as Record<string, string> & {
+      quote: { signed: { message: Record<string, unknown> } }
+    }
+    expect(proposed.quote.signed.message).toMatchObject({
+      unitPrice: '2000000',
+      quantity: 192,
+      buyerKey: fake.quoteAsks[0]?.buyerKey,
+    })
+    expect(proposed.reserve).toBe('192000000')
+
+    // The person hears the quote first, and the count of sentences follows it, as the MCP server's.
+    expect(said).toContain('Send your person the next eight sentences as they are')
+    expect(said).toMatch(
+      /Tinderbrook Compute \(test business\) asked \$422\.40\.\n {2}Its agent agreed \$384\.\n {2}One approval with a new passkey/,
+    )
+    expect(said).toContain('Then it books 192 H100 hours for $384 in total and holds $192')
+    expect(said).not.toMatch(/verified/)
+
+    // The setup's booking is funded through the one path, at the quoted price under its fixed id
+    // and salt, with no search and no bargaining.
+    expect(fake.searches).toHaveLength(0)
+    expect(fake.orders).toHaveLength(1)
+    expect(readSharedOffer(fake.orders[0]?.offer)?.unitPrice).toBe(2_000_000n)
+    expect(fake.orders[0]).toMatchObject({
+      quantity: 192,
+      commitmentId: proposed.commitmentId,
+      salt: proposed.salt,
+    })
+    // This fake lets the order lapse, so the booking reads as not made, in the MCP server's words.
+    expect(ok).toBe(false)
+    expect(err.join('\n')).toMatch(/^The booking your person approved didn't go through/)
+    expect(await loadPendingWant(store)).toBeNull()
   })
 })

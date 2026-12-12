@@ -1,22 +1,13 @@
 import { mkdtempSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import {
-  dollars,
-  type FirmQuoteAnswerBody,
-  type FirmQuoteAskStanding,
-  SERVICE_CATEGORY,
-  type ServiceOfferVersion,
-} from '@avow-finance/spec'
-import { generatePrivateKey, privateKeyToAccount } from 'viem/accounts'
+import { SERVICE_CATEGORY, type ServiceOfferVersion } from '@avow-finance/spec'
 import { describe, expect, it, vi } from 'vitest'
-import { sellFirmQuote } from '../sandbox/firm-quote-selling.js'
-import { holdSale, type SellerStanding } from '../sandbox/seller-mandate.js'
 import { loadAgentItem } from '../sandbox/store.js'
 import { loadPendingWant } from '../sandbox/want-setup.js'
 import { folderWithAgent } from '../test/agent-folder.js'
 import { deployment, LOCK } from '../test/sandbox-business.js'
-import { avow, BUYER, h100, sellerMandateFor, TINDERBROOK } from '../test/want-setup-avow.js'
+import { avow, BUYER, h100, quotingSeller, TINDERBROOK } from '../test/want-setup-avow.js'
 import { approvalOpener } from './open-approval.js'
 import { fileStore, SANDBOX_DIR } from './platform.js'
 import { readSharedOffer } from './services.js'
@@ -399,63 +390,8 @@ describe('a want from an agent whose person has no business', () => {
       unitPrice: 2_200_000n,
       negotiation: { open: ['unitPrice'], leadTime: null },
     }
-    const seller = privateKeyToAccount(generatePrivateKey())
-    const mandate = sellerMandateFor(seller.address)
-    const answered: FirmQuoteAnswerBody[] = []
-    const fake = avow({
-      offer: listed,
-      signingKey: seller.address,
-      quote: async (ask, buyerKey) => {
-        const waiting: FirmQuoteAskStanding = {
-          id: 'cd'.repeat(16),
-          buyerKey: buyerKey as `0x${string}`,
-          seller: TINDERBROOK,
-          ask,
-          expiresAt: BigInt(Math.floor(Date.now() / 1000) + 120),
-          answer: { kind: 'waiting' },
-        }
-        const now = BigInt(Math.floor(Date.now() / 1000))
-        await sellFirmQuote(
-          {
-            businessId: TINDERBROOK,
-            published: async () => [listed],
-            sellerStanding: async () =>
-              ({
-                state: 'in_force',
-                notice: '',
-                chain: { current: { hash: `0x${'5e'.repeat(32)}`, signed: { message: mandate } } },
-              }) as unknown as SellerStanding,
-            signing: seller,
-            settlement: {
-              arbiter: deployment.arbiter,
-              day90SupplierShareBps: deployment.day90SupplierShareBps,
-            },
-            factory: { chainId: deployment.chainId, verifyingContract: deployment.factory },
-            checkSale: async (standing, sale) =>
-              holdSale(
-                standing,
-                { ...sale, signingKey: seller.address, ledger: { unitsToday: 0, outstanding: 0n } },
-                now,
-              ),
-            answer: async (_id, body) => {
-              answered.push(body)
-            },
-            keep: async () => {},
-            now: () => now,
-          },
-          waiting,
-          { firmQuotes: true },
-        )
-        const body = answered.at(-1)
-        return {
-          ...waiting,
-          answer:
-            body && 'quote' in body
-              ? { kind: 'quoted', quote: body.quote }
-              : { kind: 'declined', reason: body?.decline ?? 'supplier.not_authorized' },
-        }
-      },
-    })
+    const seller = quotingSeller(listed)
+    const fake = avow({ offer: listed, signingKey: seller.signingKey, quote: seller.quote })
     const agent = mcpAgent(dir, { fetch: fake.fetch, pollEvery: 20 })
     const asked = await agent.call('want', {
       what: 'H100 hour',
