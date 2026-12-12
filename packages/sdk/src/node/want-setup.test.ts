@@ -3,7 +3,8 @@ import { zeroAddress } from 'viem'
 import { describe, expect, it } from 'vitest'
 import { type Want, type WantCandidate, wantSearch } from '../sandbox/want.js'
 import type { WantSetupChoice } from '../sandbox/want-setup.js'
-import { relayLines } from './want-setup.js'
+import { MCP_TOOLS } from './mcp.js'
+import { nextSentences, relayLines } from './want-setup.js'
 
 const NOW = 1_800_000_000n
 const DAY = 86_400n
@@ -106,9 +107,12 @@ describe('the payment sentence a want relays', () => {
 describe('the relay for a want the agent bargains for', () => {
   it("says the seller's ask and the most it holds, and names no agreed price", () => {
     const listed = { ...h100({}), unitPrice: 2_200_000n }
-    const [, booking, payment] = relayFor(listed, true, true)
-    expect(booking).toBe(
-      'Tinderbrook Compute (test business) asks $422.40 for 192 H100 hours, over your $400 budget, and opens its price to bargaining. Then this agent bargains and books only at a price both agents agree within $400, and reserves at most $199.68 in your lock when it books.',
+    const [, ask, bargain, payment] = relayFor(listed, true, true)
+    expect(ask).toBe(
+      'Tinderbrook Compute (test business) asks $422.40 for 192 H100 hours, over your $400 budget, and opens its price to bargaining.',
+    )
+    expect(bargain).toBe(
+      'Then this agent bargains and books only at a price both agents agree within $400, and reserves at most $199.68 in your lock when it books.',
     )
     expect(payment).toBe(
       "The agreed price is due 7 days after the delivery deadline, by the seller's invoice, and what's held comes back unless the seller charges a late cancellation or a no-show, and a test business bills nothing.",
@@ -134,14 +138,49 @@ describe('the relay once the page is open on this computer', () => {
     expect(opened[5]).toBe('The link grants nothing by itself.')
   })
 
-  it('keeps all five sentences of a bargain fit and swaps the link for the open page', () => {
+  it('keeps all six sentences of a bargain fit and swaps the link for the open page', () => {
     const listed = { ...h100({}), unitPrice: 2_200_000n }
     const sent = relayFor(listed, true, true)
     const opened = relayFor(listed, true, true, true)
-    expect(opened).toHaveLength(5)
-    expect(opened.slice(0, 3)).toEqual(sent.slice(0, 3))
+    expect(opened).toHaveLength(6)
+    expect(opened.slice(0, 4)).toEqual(sent.slice(0, 4))
     expect(opened.join(' ')).not.toMatch(/Approve it by/)
-    expect(opened[3]).toBe(OPENED)
-    expect(opened[4]).toBe('The link grants nothing by itself.')
+    expect(opened[4]).toBe(OPENED)
+    expect(opened[5]).toBe('The link grants nothing by itself.')
+  })
+})
+
+/** How many sentences a line holds, read from its full stops. The fixture's names hold none. */
+const sentencesIn = (line: string): number => line.split(/(?<=\.) (?=[A-Z])/).length
+
+describe('the count of sentences a want sends its person', () => {
+  const listed = { ...h100({}), unitPrice: 2_200_000n }
+  const relays = {
+    'a fixed fit': relayFor(h100({}), true),
+    'a fixed fit with the page open': relayFor(h100({}), true, false, true),
+    'a bargain fit': relayFor(listed, true, true),
+    'a bargain fit with the page open': relayFor(listed, true, true, true),
+  }
+
+  it('holds one sentence on each line, so the lines are the count', () => {
+    for (const [name, relay] of Object.entries(relays)) {
+      for (const line of relay) expect(sentencesIn(line), `${name}: ${line}`).toBe(1)
+    }
+  })
+
+  it('says the number of sentences that follow', () => {
+    expect(nextSentences(['One.'])).toBe('the next one sentence')
+    expect(nextSentences(relays['a bargain fit'])).toBe('the next six sentences')
+    expect(nextSentences(['A.', 'B.', 'C.'])).toBe('the next three sentences')
+  })
+
+  it("matches the counts the want tool's description gives the model", () => {
+    const description = MCP_TOOLS.find((t) => t.name === 'want')?.description ?? ''
+    /** "six short sentences", from the count `nextSentences` gives a relay. */
+    const short = (relay: string[]) => nextSentences(relay).replace(/^the next (\w+) /, '$1 short ')
+    expect(description).toContain(
+      `answers waiting for approval with ${short(relays['a fixed fit'])} for your person`,
+    )
+    expect(description).toContain(`it answers with ${short(relays['a bargain fit'])}:`)
   })
 })

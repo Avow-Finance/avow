@@ -16,6 +16,7 @@ import {
 import { loadAgentItem, type SandboxStore } from '../sandbox/store.js'
 import { momentWords } from '../sandbox/time-words.js'
 import { readTrialProposal } from '../sandbox/trial.js'
+import { personOffset } from '../sandbox/want-setup.js'
 import { CARRY_ON, readWait, WAIT_INPUT, waitFor, waitSentence } from './carry-on.js'
 import { type ApprovalOpener, NO_OPENER, openedSentence } from './open-approval.js'
 import { readSetupInput, SETUP_INPUT_SHAPE } from './setup-input.js'
@@ -98,8 +99,6 @@ export type SetupState =
   | { at: 'ended'; requestId: string; reason: string; failed: boolean }
   | { at: 'failed'; reason: string }
 
-const when = (seconds: number) => momentWords(BigInt(seconds))
-
 function stateOf(s: SetupStanding): SetupState {
   const r = s.request
   if (setupMoved(r)) {
@@ -130,8 +129,12 @@ function stateOf(s: SetupStanding): SetupState {
   return { at: 'executing', requestId: r.id }
 }
 
-/** What the model hears about the folder's setup. */
-export function setupAnswer(s: SetupState, opened = false): ToolAnswer {
+/**
+ * What the model hears about the folder's setup, with every time in the person's own offset when
+ * a want gave one, as `momentWords` says it everywhere else.
+ */
+export function setupAnswer(s: SetupState, opened = false, offsetMinutes?: number): ToolAnswer {
+  const when = (seconds: number) => momentWords(BigInt(seconds), offsetMinutes)
   const answer = (text: string | string[], isError = false): ToolAnswer => ({
     text: Array.isArray(text) ? text.join(' ') : text,
     structured: s.at === 'waiting' ? { ...s, opened } : { ...s },
@@ -153,7 +156,7 @@ export function setupAnswer(s: SetupState, opened = false): ToolAnswer {
           ? `${openedSentence(s.pairingCode, s.link)} They create the business's passkey there, check the code, review the card and approve.`
           : `Send your person this link, on their phone or anywhere else. They create the business's passkey there, check the code, review the card and approve: ${s.link}`,
         "The link grants nothing by itself. Only the business account's root key approves, as a passkey on Avow's site, and they may change any limit before it does.",
-        setupLinkWaitsSentence(s.earlierLink, BigInt(s.expiresAt)),
+        setupLinkWaitsSentence(s.earlierLink, BigInt(s.expiresAt), offsetMinutes),
         waitSentence('setup_status', opened),
         KEY_STAYS,
       ])
@@ -367,14 +370,18 @@ export function setupTools(o: {
   return {
     setup,
     async call(name: SetupTool, args: Record<string, unknown>): Promise<ToolAnswer> {
-      if (name === 'setup_status') return setupAnswer(await setup.status(readWait(args)))
-      if (name === 'cancel_setup') return setupAnswer(await setup.cancel())
+      // Read before a cancel can take the kept want away with the setup.
+      const offset = await personOffset(o.store)
+      if (name === 'setup_status') {
+        return setupAnswer(await setup.status(readWait(args)), false, offset)
+      }
+      if (name === 'cancel_setup') return setupAnswer(await setup.cancel(), false, offset)
       // The trial names the deployment's test businesses, so it's read before the proposal is.
       const trial = args.try === true && args.buyer === undefined ? await trialOf() : undefined
       const proposal = Object.keys(args).length === 0 ? null : readSetupInput(args, trial)
       const before = await savedSetup(o.store)
       const s = await setup.start(proposal)
-      return setupAnswer(s, await openNewSetup(opener, before, s))
+      return setupAnswer(s, await openNewSetup(opener, before, s), offset)
     },
   }
 }

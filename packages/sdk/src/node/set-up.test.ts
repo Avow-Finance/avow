@@ -1,0 +1,34 @@
+import { describe, expect, it } from 'vitest'
+import type { SetupStanding } from '../sandbox/setup-request.js'
+import { momentWords } from '../sandbox/time-words.js'
+import { standingLines } from './set-up.js'
+
+/** 04:30 UTC on Sat 12 Dec 2026, the deadline of a setup that waits. */
+const EXPIRES = 1_797_049_800n
+
+/** A setup that waits for the person, with only what `standingLines` reads. */
+const waiting = {
+  request: {
+    status: { state: 'waiting' },
+    terms: { business: { legalName: 'Zushi Labs' } },
+    expiresAt: EXPIRES,
+  },
+  link: 'https://example.test/#setup-x',
+  pairingCode: 'AB-12',
+} as unknown as SetupStanding
+
+describe('set-up status', () => {
+  it("says the setup's deadline in the person's offset, as want and setup_status say it", () => {
+    const [line] = standingLines(waiting, 540)
+    expect(line).toBe(
+      `The setup of "Zushi Labs" waits for your person until ${momentWords(EXPIRES, 540)}.`,
+    )
+    expect(line).toContain('Sat 12 Dec, 1:30 pm (UTC+9)')
+  })
+
+  it('says it in UTC, in the same form, when no want gave an offset', () => {
+    const [line] = standingLines(waiting)
+    expect(line).toContain('Sat 12 Dec, 4:30 am (UTC)')
+    expect(line).not.toMatch(/T\d{2}:\d{2}|\.000Z/)
+  })
+})
