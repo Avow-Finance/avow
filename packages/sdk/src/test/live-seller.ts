@@ -1,5 +1,6 @@
 import {
   type AvowDomain,
+  dollars,
   type OpenTerm,
   SANDBOX_PATHS,
   SERVICE_CATEGORY,
@@ -14,19 +15,15 @@ import type { SandboxStore } from '../sandbox/store.js'
 import { accountSigner } from '../sign.js'
 import { rootOf } from './live-buyer.js'
 
-/**
- * What the live checks that sell share: a seller's mandate the business's administrator signs for
- * the selling agent's signing key. The root key, opened with the run's passphrase, stands in for
- * the administrator. Only live tests, which run when AVOW_LIVE_TEMPO=1, read this.
- */
-
-const DAY = 24n * 3600n
+const DAY = 86_400n
 const now = () => BigInt(Math.floor(Date.now() / 1000))
 
 /**
- * Signs a seller's mandate for one service item and posts it to Avow, which checks the account's
- * signature. The agent may sell one unit an order at `minUnitPrice` or more, and bargain over the
- * terms `negotiable` names.
+ * The seller's administrator signs a seller's mandate for the selling agent's signing key, letting
+ * it sell one service item down to `floor` with the terms `negotiable` names open to bargaining,
+ * and anyone holding it posts it to Avow, which checks the account's signature. The root key,
+ * opened with the run's passphrase, stands in for the administrator. Only live tests, which run
+ * when AVOW_LIVE_TEMPO=1, read this.
  */
 export async function signSellerMandate(o: {
   store: SandboxStore
@@ -35,10 +32,12 @@ export async function signSellerMandate(o: {
   businessId: string
   signingKey: Address
   item: string
-  minUnitPrice: bigint
+  floor: bigint
   maxUnitsPerOrder: number
+  maxUnitsPerDay: number
   maxOrderValue: bigint
-  negotiable: readonly OpenTerm[]
+  /** The terms the agent may bargain over, the unit price when left out. */
+  negotiable?: readonly OpenTerm[]
 }) {
   const root = await rootOf(o.store)
   const message: SellerMandate = {
@@ -51,13 +50,13 @@ export async function signSellerMandate(o: {
       {
         category: SERVICE_CATEGORY,
         item: o.item,
-        minUnitPrice: o.minUnitPrice,
+        minUnitPrice: o.floor,
         maxUnitsPerOrder: o.maxUnitsPerOrder,
-        maxUnitsPerDay: 20,
+        maxUnitsPerDay: o.maxUnitsPerDay,
       },
     ],
     maxOrderValue: o.maxOrderValue,
-    maxOutstanding: o.maxOrderValue * 10n,
+    maxOutstanding: dollars(100),
     maxDeliveryHorizon: 7n * DAY,
     minLateCancellationBps: 0,
     minNoShowBps: 0,
@@ -66,7 +65,7 @@ export async function signSellerMandate(o: {
     excludedBuyers: [],
     excludedCountries: [],
     requiresBusinessCheck: false,
-    negotiable: [...o.negotiable],
+    negotiable: [...(o.negotiable ?? ['unitPrice'])],
     approvalRule: { kind: 'never' },
     expiry: now() + 7n * DAY,
     nonce: 1n,

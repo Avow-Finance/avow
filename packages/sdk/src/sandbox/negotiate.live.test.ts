@@ -106,10 +106,10 @@ describe.skipIf(!live)('a negotiation on Moderato', () => {
         businessId: seller.businessId,
         signingKey: seller.supplier.signingKey,
         item: draft.item.name,
-        minUnitPrice: FLOOR,
+        floor: FLOOR,
         maxUnitsPerOrder: 1,
+        maxUnitsPerDay: 20,
         maxOrderValue: dollars(10),
-        negotiable: ['unitPrice'],
       })
 
       // The buyer: a business of its own, whose agent may buy services from the seller.

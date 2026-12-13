@@ -34,8 +34,10 @@ import { type Address, type Hex, isAddress } from 'viem'
  * that ends with no answer is sent again unchanged and the agent can check the outcome against its
  * own bid. `award-orders` holds the order the agent opened under each award it won, so from one
  * folder an award is ordered once, and an order whose send had no answer is carried on rather than
- * opened again. `tool-sets` holds the MCP server's tool sets the agent or its developer turned on, so a
- * client that doesn't refresh its list mid-session lists them once it starts again.
+ * opened again. `tool-sets` holds the MCP server's tool sets the agent or its developer turned on, so
+ * a client that doesn't refresh its list mid-session lists them once it starts again. `test-buyer`
+ * holds the root key of the test business `avow-sandbox sell-loop` buys with, and only ever in that
+ * test buyer's own folder inside `.avow`, never beside a business's own items.
  */
 export type SandboxStoreItem =
   | 'business'
@@ -60,6 +62,7 @@ export type SandboxStoreItem =
   | 'firm-quotes'
   | 'firm-quote-opt-in'
   | 'award-orders'
+  | 'test-buyer'
 
 /**
  * Where a sandbox keeps its items, as text. In Node it's the `.avow` folder of the working

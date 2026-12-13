@@ -6,7 +6,7 @@ import { dirname, join, resolve } from 'node:path'
 import { test } from 'node:test'
 import { fileURLToPath } from 'node:url'
 import { fileStore, memoryStore } from '../../packages/sdk/dist/node.js'
-import { OWN_BUSINESS, SHARED_BUSINESS, useSharedBusiness } from './shared-business.mjs'
+import { BY_HAND, OWN_BUSINESS, SHARED_BUSINESS, useSharedBusiness } from './shared-business.mjs'
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '../..')
 
@@ -61,8 +61,17 @@ test("every live file that sets a business up takes the run's, unless it says wh
   for (const file of setsUp) {
     // A file with a business of its own may take the run's for another party, and every other
     // file has to take it.
-    if (file in OWN_BUSINESS) continue
+    if (file in OWN_BUSINESS || file in BY_HAND) continue
     assert.ok(/await useSharedBusiness\(/.test(readFileSync(join(ROOT, file), 'utf8')), file)
+  }
+  // A file run by hand skips itself whenever the runner names its shared business.
+  for (const [file, why] of Object.entries(BY_HAND)) {
+    assert.ok(setsUp.includes(file), `${file} sets no business up`)
+    assert.ok(why.trim().length > 0, file)
+    assert.ok(
+      /process\.env\[SHARED_BUSINESS\] === undefined/.test(readFileSync(join(ROOT, file), 'utf8')),
+      `${file} doesn't skip itself under the runner`,
+    )
   }
   for (const [file, why] of Object.entries(OWN_BUSINESS)) {
     assert.ok(setsUp.includes(file), `${file} sets no business up`)

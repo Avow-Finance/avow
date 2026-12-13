@@ -23,9 +23,9 @@ Start here
   top-up    asks the faucet for more test dollars for this agent's business, once a day
   start     sets up and runs the sample agent in a folder create-avow-agent made
 
-Also here: want, test-sellers, offer, order, negotiate, listen, sales, sell, ask-to-sell,
-ask-to-approve-sale, ask-to-change, decline, withdraw, thread, counter, accept, tender,
-auction, bid, job and fresh.
+Also here: want, test-sellers, offer, order, negotiate, listen, sales, sell, sell-loop,
+ask-to-sell, ask-to-approve-sale, ask-to-change, decline, withdraw, thread, counter, accept,
+tender, auction, bid, job and fresh.
 avow-sandbox help --all describes each.
 
 It runs on Tempo's Moderato testnet with test dollars. Nothing here moves real money.`
@@ -82,6 +82,13 @@ export const HELP_ALL = `avow-sandbox [start | job | fresh] [--provider local|an
   sales    says what this folder's selling agent sold and at what price, beside the listing, how
            much of each offer's day is committed and what's due by when. --since <time> reads
            from then, a day back when left out. It reads the folder alone and sends nothing
+  sell-loop  has a test buyer, a test business it sets up on this machine and reuses for a
+           day, buy one unit of an offer this folder publishes from its selling agent, which
+           answers in the same process within its seller's mandate. An offer that opens its
+           price gets a thread opened at 60% of the listing, and one that opens nothing a
+           fixed-price order. It prints each move and price, the acceptance on the test buyer's
+           lock and what sales prints. --offer <id> picks the offer. It approves nothing for
+           your business, and the test buyer's own key signs everything on its side
   sell     setup asks for the item, its price, both charges and orders a day, publishes the offer,
            lists it with Avow with --list-with-avow, and starts listen. Flags answer the questions
            where nobody can type. keep-running pm2|systemd|launchd prints what a process manager

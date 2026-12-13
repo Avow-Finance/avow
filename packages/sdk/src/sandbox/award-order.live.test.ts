@@ -131,8 +131,9 @@ describe.skipIf(!live || !carried)(
           businessId: seller.businessId,
           signingKey: seller.supplier.signingKey,
           item: draft.item.name,
-          minUnitPrice: draft.unitPrice,
+          floor: draft.unitPrice,
           maxUnitsPerOrder: QUANTITY,
+          maxUnitsPerDay: 20,
           maxOrderValue: dollars(10),
           negotiable: [],
         })
