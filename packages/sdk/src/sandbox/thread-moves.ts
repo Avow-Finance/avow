@@ -89,7 +89,8 @@ export interface ThreadMoveDeps {
   published(): Promise<readonly ServiceOfferVersion[]>
   /**
    * Whether the thread is the order an award lets through on an auction this business posted, on
-   * the clearing version of an offer it still publishes, while that award stands or went ahead. A
+   * the clearing version of an offer it still publishes, while that award stands, or once it went
+   * ahead on a thread this business already moved on. A
    * supplier's moves may be about that version too, which it never published by itself.
    */
   awarded(order: ThreadOrder): Promise<boolean>

@@ -18,8 +18,9 @@ import type { SandboxStore } from './store.js'
  * version the seller never published by itself. So a selling agent takes a thread on that version
  * only when it's the clearing version of an auction this folder posted, of an offer the folder
  * still publishes, and Avow's copy of the auction, checked against the notice the folder kept and
- * with every award replayed by the spec's `awardProblem`, has its newest award standing or gone
- * ahead for exactly that version, that buyer and that quantity.
+ * with every award replayed by the spec's `awardProblem`, has its newest award standing for exactly
+ * that version, that buyer and that quantity. Once the award went ahead, it carries on only a thread
+ * it already moved on while the award stood.
  *
  * It approves nothing. The thread still passes the thread's rules and the seller's mandate before
  * the agent signs any move, and its acceptance on the buyer's lock is held to the mandate again.
@@ -63,7 +64,11 @@ export async function awardedClearing(
       const read = await deps.readNotice(kept.noticeHash)
       if (!signedByPoster(read.notice)) continue
       const seen = await readOutcome({ kept, read, agentKey: deps.agentKey })
-      if (seen.state !== 'awarded' && seen.state !== 'went_ahead') continue
+      // Once the award's reserve went ahead, Avow takes plain thread orders on the version again,
+      // so a thread opened after that is no order of the award's. Only a thread this seller
+      // already moved on while the award stood is carried on to its acceptance.
+      const movedWhileStanding = order.thread.moves.some((m) => m.move.side === 'supplier')
+      if (seen.state !== 'awarded' && !(seen.state === 'went_ahead' && movedWhileStanding)) continue
       const award = seen.award?.message
       const fits =
         award !== undefined &&

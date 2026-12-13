@@ -1139,9 +1139,20 @@ describe("the seller's side of an order under its auction's award", () => {
           parseAuctionRead(json, { chainId: CHAIN, noticeHash }),
         ),
     })
-    const orderOn = (version: ServiceOfferVersion, buyer = 'buyer-x', quantity = 3) =>
+    const orderOn = (
+      version: ServiceOfferVersion,
+      buyer = 'buyer-x',
+      quantity = 3,
+      sellerMoved = false,
+    ) =>
       ({
-        thread: { base: version, moves: [{ move: { quantity } }] },
+        thread: {
+          base: version,
+          moves: [
+            { move: { quantity, side: 'buyer' } },
+            ...(sellerMoved ? [{ move: { quantity, side: 'supplier' } }] : []),
+          ],
+        },
         buyer: { businessId: buyer },
       }) as never as ThreadOrder
     return { avow, base, deps, orderOn }
@@ -1152,7 +1163,14 @@ describe("the seller's side of an order under its auction's award", () => {
     const clearing = clearingVersion(base, 35_000_000n)
     expect(await awardedClearing(deps(), orderOn(clearing))).toEqual(clearing)
     avow.state.awardedState = 'went_ahead'
-    expect(await awardedClearing(deps(), orderOn(clearing))).toEqual(clearing)
+    expect(await awardedClearing(deps(), orderOn(clearing, 'buyer-x', 3, true))).toEqual(clearing)
+  })
+
+  it('takes no fresh thread on the clearing version once the award went ahead', async () => {
+    const { avow, base, deps, orderOn } = await awardedAuction()
+    const clearing = clearingVersion(base, 35_000_000n)
+    avow.state.awardedState = 'went_ahead'
+    expect(await awardedClearing(deps(), orderOn(clearing))).toBeNull()
   })
 
   it('takes no other buyer, quantity, price, lapsed award or offer the folder withdrew', async () => {
