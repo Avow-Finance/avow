@@ -11,7 +11,9 @@ import { stopLink } from '../sandbox/connect.js'
 import { SellerMandateRefusal } from '../sandbox/seller-mandate.js'
 import { AwardOrderRefusal, ThreadCopyRefusal } from '../sandbox/thread-buying.js'
 import { ThreadMoveRefusal } from '../sandbox/thread-moves.js'
+import type { WantReceipt } from '../sandbox/want.js'
 import { acceptanceAt, type BookedHead, bookedHeadFacts, bookedHeadLines } from './booked-report.js'
+import { type BusinessNamer, sandboxBusiness } from './business-words.js'
 import { threadReceipt } from './services.js'
 import { type MoveNames, threadOutcomeSentence } from './thread-tools.js'
 import { bargainReceipt } from './want-bargain.js'
@@ -44,12 +46,6 @@ export function keptSentence(kept: KeptAuction, now: bigint): string {
     : "Avow's answer didn't come back, so run the same command to send the same bid again."
   return `Bid ${formatUsd(m.unitPrice)} a unit on ${kept.noticeHash}. ${sent} It holds until the notice's last award window ends and can't be taken back. ${closes}`
 }
-
-/** How a business an award names is said, by its id, which Avow gives and no business writes. */
-export type BusinessNamer = (businessId: string) => string
-
-/** Every business in the sandbox is a sandbox business, which this says wherever one shows. */
-export const sandboxBusiness: BusinessNamer = (id) => `sandbox business ${id}`
 
 /**
  * What a person reads of where a notice stands. An item's name is the words of the business that
@@ -161,6 +157,23 @@ export function awardBookedHead(
   }
 }
 
+/**
+ * Why the lock holds less than the price, or null when it holds the price or more. The reserve
+ * backs only the charges the terms allow, a late cancellation and a no-show, and the price is paid
+ * apart from the lock, so a reserve below the price is what the terms set and nothing went missing.
+ */
+export function reserveBelowPriceSentence(r: WantReceipt): string | null {
+  if (r.reserve >= r.price) return null
+  const charges = [
+    ...(r.lateCancellation > 0n
+      ? [`a late cancellation of up to ${formatUsd(r.lateCancellation)}`]
+      : []),
+    ...(r.noShow > 0n ? [`a no-show of up to ${formatUsd(r.noShow)}`] : []),
+  ]
+  const backs = charges.length > 0 ? `, ${charges.join(' and ')}` : ''
+  return `The lock holds ${formatUsd(r.reserve)} against the ${formatUsd(r.price)} price because the reserve backs only the charges the terms allow${backs}. The price is paid outside the lock, by the route the offer names.`
+}
+
 /** What a person reads of an order under an award, from the reserve on in booked-report's words. */
 export function awardOrderedLines(
   r: AwardOrdered,
@@ -176,6 +189,9 @@ export function awardOrderedLines(
   lines.push(
     `Order ${r.orderId} is the one order the award on ${r.noticeHash}${fallback} lets through, for ${what}.`,
   )
+  const funded = head ? bargainReceipt(r.order, now) : null
+  const why = funded ? reserveBelowPriceSentence(funded) : null
+  if (why) lines.push(why)
   if (r.outcome && !r.outcome.ok) {
     lines.push(threadOutcomeSentence(r.outcome, how.moves))
   } else if (!head) {

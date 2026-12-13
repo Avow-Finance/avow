@@ -1,9 +1,12 @@
 import { mkdtempSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { DEMO_SUPPLIER_NAME, toWire } from '@avow-finance/spec'
 import { describe, expect, it, vi } from 'vitest'
 import { folderWithAgent, json, wire } from '../test/agent-folder.js'
 import { deployment, LOCK, supplier } from '../test/sandbox-business.js'
+import { SELLER, testPing, testSellersList } from '../test/test-sellers.js'
+import { BUSINESS_NAME_WORDS, TEST_SELLERS_UNREAD } from './business-words.js'
 import { fileStore, SANDBOX_DIR } from './platform.js'
 
 // The lock holds nothing under the agent's mandate, and its key can still move $1,000 today.
@@ -37,12 +40,15 @@ async function folder(named = [supplier.id, other.id]) {
   return dir
 }
 
-function avow() {
+function avow(testSellers?: unknown) {
   const paths: string[] = []
   const fetch = (async (input: string | URL | Request) => {
     const path = new URL(String(input)).pathname
     paths.push(path)
-    if (path === '/config.json') return json(wire(deployment))
+    if (path === '/config.json')
+      return json(
+        testSellers === undefined ? wire(deployment) : { ...wire(deployment), testSellers },
+      )
     return json({ error: { reason: 'request.invalid', message: 'No such route' } }, 404)
   }) as typeof globalThis.fetch
   return { fetch, paths }
@@ -94,11 +100,19 @@ describe('a GPU booking that names no supplier when the mandate allows several',
     const { fetch } = avow()
     const agent = mcpAgent(await folder(), { fetch })
     const answer = await agent.call('authority', {})
-    expect(answer.text).toMatch(`It may book with ${supplier.id}, ${other.id} only.`)
+    expect(answer.text).toContain(
+      `Its mandate lets it commit only with "Avow's demo GPU supplier" (test business, ${supplier.id}) and sandbox business ${other.id}.`,
+    )
+    expect(answer.text).toContain(BUSINESS_NAME_WORDS)
     expect(answer.text).not.toMatch(/a-unnamed-gpu/)
     expect(answer.structured.suppliers).toEqual([
-      expect.objectContaining({ id: supplier.id }),
-      expect.objectContaining({ id: other.id }),
+      {
+        id: supplier.id,
+        name: DEMO_SUPPLIER_NAME,
+        testBusiness: true,
+        url: supplier.url,
+      },
+      { id: other.id, name: null, testBusiness: false, url: other.url },
     ])
     const startAt = new Date(Date.now() + 86_400_000).toISOString().replace('Z', '+00:00')
     const outside = await agent.call('book', {
@@ -110,5 +124,65 @@ describe('a GPU booking that names no supplier when the mandate allows several',
     })
     expect(outside.isError).toBe(true)
     expect(outside.text).toMatch(/doesn't let your agent book with a-unnamed-gpu/)
+  })
+})
+
+describe('authority for a buyer whose mandate names sandbox businesses by id', () => {
+  /** A second test seller the sandbox lists beside Test Seller One. */
+  const tinderbrook = {
+    businessId: `sandbox-${'c0'.repeat(20)}`,
+    name: 'Tinderbrook Compute (test business)',
+    offers: [toWire({ ...testPing, supplier: `sandbox-${'c0'.repeat(20)}` })],
+  }
+  const sellers = [...testSellersList, tinderbrook]
+
+  it('lists every supplier the mandate in force names, though the folder reaches none of them', async () => {
+    const named = [SELLER, tinderbrook.businessId, 'sandbox-elsewhere']
+    const made = await folderWithAgent('sandbox-buyer', {
+      suppliers: named,
+      categories: ['service'],
+    })
+    const dir = mkdtempSync(join(tmpdir(), 'avow-mcp-suppliers-'))
+    const text = await made.store.read('agent')
+    if (text !== null) await fileStore(join(dir, SANDBOX_DIR)).write('agent', text)
+    const answer = await mcpAgent(dir, { fetch: avow(sellers).fetch }).call('authority', {})
+    expect(answer.isError).toBe(false)
+    expect(answer.text).not.toContain('names no supplier')
+    expect(answer.text).toContain(
+      `Its mandate lets it commit only with "Test Seller One" (test business, ${SELLER}), "Tinderbrook Compute" (test business, ${tinderbrook.businessId}) and sandbox business sandbox-elsewhere.`,
+    )
+    expect(answer.text).toContain(BUSINESS_NAME_WORDS)
+    expect(answer.text).not.toMatch(/\bverified\b/)
+    expect(answer.structured.suppliers).toEqual([
+      { id: SELLER, name: 'Test Seller One (test business)', testBusiness: true, url: null },
+      {
+        id: tinderbrook.businessId,
+        name: 'Tinderbrook Compute (test business)',
+        testBusiness: true,
+        url: null,
+      },
+      { id: 'sandbox-elsewhere', name: null, testBusiness: false, url: null },
+    ])
+  })
+
+  it('names them by id, and says so, when the list of test sellers can not be read', async () => {
+    const made = await folderWithAgent('sandbox-buyer', {
+      suppliers: [SELLER],
+      categories: ['service'],
+    })
+    const dir = mkdtempSync(join(tmpdir(), 'avow-mcp-suppliers-'))
+    const text = await made.store.read('agent')
+    if (text !== null) await fileStore(join(dir, SANDBOX_DIR)).write('agent', text)
+    const answer = await mcpAgent(dir, { fetch: avow([{ businessId: 1 }]).fetch }).call(
+      'authority',
+      {},
+    )
+    expect(answer.text).toContain(
+      `Its mandate lets it commit only with sandbox business ${SELLER}.`,
+    )
+    expect(answer.text).toContain(TEST_SELLERS_UNREAD)
+    expect(answer.structured.suppliers).toEqual([
+      { id: SELLER, name: null, testBusiness: false, url: null },
+    ])
   })
 })

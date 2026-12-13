@@ -1,6 +1,7 @@
-import { parseTestSellers, type TestSeller } from '@avow-finance/spec'
+import { DEMO_SUPPLIER_NAME, parseTestSellers, type TestSeller } from '@avow-finance/spec'
 import { deploymentOf, readDeploymentFile } from './deployment.js'
 import { SANDBOX_SCREEN_URL } from './session.js'
+import type { SandboxSupplier } from './store.js'
 
 /**
  * Avow's test sellers as the sandbox lists them, so an agent can order from one without knowing
@@ -17,20 +18,51 @@ export type SandboxTestSellers =
 export async function sandboxTestSellers(
   o: { screenUrl?: string; fetch?: typeof fetch } = {},
 ): Promise<SandboxTestSellers> {
+  return (await readTestSellers(o)).sellers
+}
+
+/**
+ * Avow's own test businesses an agent can meet, by business id, each with the name it goes by
+ * wherever it shows, which ends in "(test business)": the test sellers the sandbox lists, and its
+ * demo GPU supplier where it's among the suppliers given, found by the adapter URL the deployment
+ * names for it. Every other business is a sandbox business no check has verified, and none of them
+ * is here.
+ */
+export async function sandboxTestBusinesses(
+  o: { screenUrl?: string; fetch?: typeof fetch; suppliers?: readonly SandboxSupplier[] } = {},
+): Promise<ReadonlyMap<string, string>> {
+  const { supplierUrl, sellers } = await readTestSellers(o)
+  const names = new Map<string, string>()
+  for (const s of o.suppliers ?? []) {
+    if (s.url === supplierUrl) names.set(s.id, DEMO_SUPPLIER_NAME)
+  }
+  if (sellers.listed) for (const s of sellers.sellers) names.set(s.businessId, s.name)
+  return names
+}
+
+/** The test sellers the deployment file lists, read once, with the demo GPU supplier's URL. */
+async function readTestSellers(o: {
+  screenUrl?: string
+  fetch?: typeof fetch
+}): Promise<{ supplierUrl: string; sellers: SandboxTestSellers }> {
   const file = await readDeploymentFile(o.screenUrl ?? SANDBOX_SCREEN_URL, o.fetch)
   // The file has to describe a deployment the SDK would work against at all. That checks the
   // factory the same file names, and says nothing more about who wrote the list.
-  deploymentOf(file)
+  const { supplierUrl } = deploymentOf(file)
   const list =
     typeof file.json === 'object' && file.json !== null && 'testSellers' in file.json
       ? file.json.testSellers
       : undefined
-  if (list === undefined) return { listed: false }
+  if (list === undefined) return { supplierUrl, sellers: { listed: false } }
   const sellers = parseTestSellers(list)
   if (!sellers.ok) {
     throw new Error(
       `The SDK can't read the sandbox's list of test sellers at ${file.url}, so none is shown.`,
     )
   }
-  return sellers.value.length > 0 ? { listed: true, sellers: sellers.value } : { listed: false }
+  return {
+    supplierUrl,
+    sellers:
+      sellers.value.length > 0 ? { listed: true, sellers: sellers.value } : { listed: false },
+  }
 }

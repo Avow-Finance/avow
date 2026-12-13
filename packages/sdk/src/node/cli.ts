@@ -27,6 +27,7 @@ import {
   type SetupLineKind,
 } from '../sandbox/setup.js'
 import { loadAgentItem } from '../sandbox/store.js'
+import { sandboxTestBusinesses } from '../sandbox/test-sellers.js'
 import { MIN_PASSPHRASE } from '../sandbox/vault.js'
 import { askToChangeCommand } from './ask-to-change.js'
 import { auctionCommand, bidCommand, tenderCommand } from './auction-commands.js'
@@ -157,6 +158,7 @@ async function main(args: readonly string[]): Promise<void> {
     const command = { tender: tenderCommand, auction: auctionCommand, bid: bidCommand }[args[0]]
     return command(args.slice(1), {
       auctions: () => sandboxAuctions({ store: fileStore() }),
+      testBusinesses: () => sandboxTestBusinesses(),
       now: systemClock,
       print: (line) => console.log(line),
       fail: (line) => {
