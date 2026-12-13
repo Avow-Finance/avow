@@ -88,6 +88,12 @@ export interface ThreadMoveDeps {
   /** The offer versions this business published, which a supplier's moves have to be about. */
   published(): Promise<readonly ServiceOfferVersion[]>
   /**
+   * Whether the thread is the order an award lets through on an auction this business posted, on
+   * the clearing version of an offer it still publishes, while that award stands or went ahead. A
+   * supplier's moves may be about that version too, which it never published by itself.
+   */
+  awarded(order: ThreadOrder): Promise<boolean>
+  /**
    * Whether the buyer's mandate lets its agent stand behind units of an offer version built at a
    * moment, as `checkOrder` answers it.
    */
@@ -279,13 +285,14 @@ export function threadMoves(deps: ThreadMoveDeps) {
   }
 
   /**
-   * A supplier's moves are about an offer this business published, and no other. A version it
-   * replaced is refused as `offer.superseded`, and any other as `offer.withdrawn`, the reason its
-   * decline then gives.
+   * A supplier's moves are about an offer this business published, or the clearing version an
+   * award of its own auction lets through, and no other. A version it replaced is refused as
+   * `offer.superseded`, and any other as `offer.withdrawn`, the reason its decline then gives.
    */
   async function holdToPublished(order: ThreadOrder) {
     const published = await deps.published()
     if (publishedOffer({ offer: order.thread.base }, published)) return
+    if (await deps.awarded(order)) return
     const replaced = published.some((v) => v.item.name === order.thread.base.item.name)
     throw new ThreadMoveRefusal(
       replaced ? 'offer.superseded' : 'offer.withdrawn',

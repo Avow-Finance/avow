@@ -8,6 +8,7 @@ import {
   noticeDomain,
   offerVersionId,
   type Parsed,
+  parseAuctionRead,
   parseBidSubmission,
   parseSignedNotice,
   postedOf,
@@ -17,6 +18,7 @@ import {
   type Signed,
   type SignedNotice,
   signedNoticeDigest,
+  type ThreadOrder,
   type Timestamp,
   timestampTypedData,
   toWire,
@@ -36,8 +38,9 @@ import {
   auctionCalls,
   BidderCooldown,
 } from './auctions.js'
+import { awardedClearing } from './awarded-sale.js'
 import { SellerMandateRefusal, type SellerStanding } from './seller-mandate.js'
-import { memoryStore, type SandboxStore } from './store.js'
+import { memoryStore, type SandboxStore, write } from './store.js'
 
 const HOUR = 3600n
 const NOW = 1_800_000_000n
@@ -108,6 +111,9 @@ function fakeAvow() {
     refuse: null as { path: string; refusal: Refuse } | null,
     bidsSent: 0,
     awardKey: null as ReturnType<typeof privateKeyToAccount> | null,
+    /** The state a closed notice with an award reads in, which a test moves on. */
+    awardedState: 'awarded' as 'awarded' | 'went_ahead' | 'lapsed',
+    declines: [] as { business: string; awardHash: string }[],
   }
 
   async function signed<T>(type: Signed<T>['type'], d: Signed<T>, hash: Hex) {
@@ -156,6 +162,11 @@ function fakeAvow() {
         return [{ noticeHash, item, quantity, deliverBy, closesAt }]
       })
       return { tenders }
+    }
+    if (path === '/v1/sandbox/auctions/declines') {
+      const { awardHash } = body as { awardHash: string }
+      state.declines.push({ business, awardHash })
+      return { awardHash, end: 'declined' }
     }
     if (path === '/v1/sandbox/auctions/notices') {
       const read = parseSignedNotice(wire(body), { chainId: CHAIN })
@@ -208,7 +219,7 @@ function fakeAvow() {
       bidding !== 'closed' || !(poster || own)
         ? null
         : {
-            state: made ? 'awarded' : 'unawarded',
+            state: made ? state.awardedState : 'unawarded',
             awards: made ? [made] : [],
             receipts: list.map((b) => ({
               bidHash: b.bidHash,
@@ -269,6 +280,7 @@ function folder(
   const store: SandboxStore = memoryStore()
   const sent: { side: AuctionSide; path: string }[] = []
   const buyerChecks: unknown[] = []
+  const ordered: Parameters<AuctionDeps['orderUnderAward']>[0][] = []
   const deps: AuctionDeps = {
     businessId,
     store,
@@ -296,9 +308,20 @@ function folder(
         ? { businessId: id, account: lockOf(99), payee: lockOf(98), signingKey: key }
         : null
     },
+    // The services' side of an order under an award, which `thread-buying.test.ts` checks.
+    orderUnderAward: async (order) => {
+      ordered.push(order)
+      return {
+        orderId: 'f'.repeat(32),
+        outcome: null,
+        order: { orderId: 'f'.repeat(32), status: 'open' } as never,
+        authorized: {} as never,
+        agentKey: agent.address,
+      }
+    },
     now: () => avow.state.clock,
   }
-  return { deps, calls: auctionCalls(deps), agent, signing, store, sent, buyerChecks }
+  return { deps, calls: auctionCalls(deps), agent, signing, store, sent, buyerChecks, ordered }
 }
 
 /** A seller's mandate in force for a business's signing key, with one service line at `minUnitPrice`. */
@@ -963,5 +986,183 @@ describe('an AuctionRefusal', () => {
     expect(new AuctionRefusal('auction.closed', 'notice', 'Closed').message).toBe(
       'Closed (auction.closed). Nothing was signed or sent.',
     )
+  })
+})
+
+describe('ordering under an award', () => {
+  it("orders under the tender's award once it replays, at the award's terms and the winning version", async () => {
+    const avow = fakeAvow()
+    const { buyer, posted, offerB } = await tenderWithBids(avow)
+    avow.state.clock = closeOf(posted)
+    const done = await buyer.calls.orderAward(posted.noticeHash)
+    const [order] = buyer.ordered
+    const domain = noticeDomain(posted.notice)
+    expect(order?.offer).toEqual(offerB)
+    expect(order?.award).toEqual(done.award.message)
+    expect(order?.awardHash).toBe(awardDigest(done.award.message, domain).toLowerCase())
+    expect(done).toMatchObject({ noticeHash: posted.noticeHash, version: offerB })
+    expect(done.award.message).toMatchObject({ supplier: 'sup-b', quantity: 4 })
+  })
+
+  it('orders under an auction award as its winning bidder, on the clearing version', async () => {
+    const avow = fakeAvow()
+    const base = offerOf('seller', 40_000_000n)
+    const seller = folder(avow, 'seller', 1, { published: [base] })
+    const posted = await seller.calls.postAuction({
+      offer: offerVersionId(base),
+      units: 3,
+      floor: 30_000_000n,
+    })
+    const profiles = { seller: seller.signing.address }
+    const x = folder(avow, 'buyer-x', 2, { profiles })
+    const y = folder(avow, 'buyer-y', 3, { profiles })
+    await x.calls.bid({ noticeHash: posted.noticeHash, unitPrice: 35_000_000n })
+    await y.calls.bid({ noticeHash: posted.noticeHash, unitPrice: 33_000_000n })
+    avow.state.clock = closeOf(posted)
+    await x.calls.orderAward(posted.noticeHash)
+    expect(x.ordered.map((o) => o.offer)).toEqual([clearingVersion(base, 35_000_000n)])
+    // The award lets no other key order, the seller's and the outbid buyer's among them.
+    for (const other of [y, seller]) {
+      await expect(other.calls.orderAward(posted.noticeHash)).rejects.toMatchObject({
+        name: 'AuctionRefusal',
+        reason: 'auction.award_mismatch',
+      })
+      expect(other.ordered).toEqual([])
+    }
+  })
+
+  it('orders nothing before an award, or under one that no longer stands', async () => {
+    const avow = fakeAvow()
+    const { buyer, posted } = await tenderWithBids(avow)
+    await expect(buyer.calls.orderAward(posted.noticeHash)).rejects.toMatchObject({
+      reason: 'auction.award_mismatch',
+    })
+    avow.state.clock = closeOf(posted)
+    avow.state.awardedState = 'lapsed'
+    await expect(buyer.calls.orderAward(posted.noticeHash)).rejects.toMatchObject({
+      reason: 'auction.award_lapsed',
+    })
+    expect(buyer.ordered).toEqual([])
+    await expect(folder(avow, 'outsider', 9).calls.orderAward(posted.noticeHash)).rejects.toThrow(
+      'holds no award there',
+    )
+  })
+
+  it('carries on the order this folder already placed under the award, whatever it stands at now', async () => {
+    const avow = fakeAvow()
+    const { buyer, posted } = await tenderWithBids(avow)
+    avow.state.clock = closeOf(posted)
+    const seen = await buyer.calls.outcome(posted.noticeHash)
+    if (!('award' in seen) || !seen.award) throw new Error('an award')
+    const awardHash = awardDigest(seen.award.message, noticeDomain(posted.notice)).toLowerCase()
+    await write(buyer.store, 'award-orders', { orders: [{ awardHash, orderId: 'e'.repeat(32) }] })
+    avow.state.awardedState = 'went_ahead'
+    await buyer.calls.orderAward(posted.noticeHash)
+    expect(buyer.ordered.map((o) => o.awardHash)).toEqual([awardHash])
+  })
+})
+
+describe('declining an award', () => {
+  it('lets the winning bidder decline its own award, signed with the key that signed its bid', async () => {
+    const avow = fakeAvow()
+    const { b, posted } = await tenderWithBids(avow)
+    avow.state.clock = closeOf(posted)
+    const declined = await b.calls.declineAward(posted.noticeHash)
+    expect(declined.award.message.supplier).toBe('sup-b')
+    expect(avow.state.declines).toEqual([
+      {
+        business: 'sup-b',
+        awardHash: awardDigest(declined.award.message, noticeDomain(posted.notice)).toLowerCase(),
+      },
+    ])
+    expect(b.sent.at(-1)).toEqual({ side: 'supplier', path: '/v1/sandbox/auctions/declines' })
+  })
+
+  it('declines nothing for the poster, an outbid bidder, or a winner whose award no longer stands', async () => {
+    const avow = fakeAvow()
+    const { a, b, buyer, posted } = await tenderWithBids(avow)
+    avow.state.clock = closeOf(posted)
+    await expect(buyer.calls.declineAward(posted.noticeHash)).rejects.toMatchObject({
+      reason: 'auction.own_notice',
+    })
+    await expect(a.calls.declineAward(posted.noticeHash)).rejects.toMatchObject({
+      reason: 'auction.award_mismatch',
+    })
+    avow.state.awardedState = 'went_ahead'
+    await expect(b.calls.declineAward(posted.noticeHash)).rejects.toMatchObject({
+      reason: 'auction.award_lapsed',
+    })
+    expect(avow.state.declines).toEqual([])
+  })
+
+  it('leaves an auction winner that already ordered to withdraw that order instead', async () => {
+    const avow = fakeAvow()
+    const base = offerOf('seller', 40_000_000n)
+    const seller = folder(avow, 'seller', 1, { published: [base] })
+    const posted = await seller.calls.postAuction({
+      offer: offerVersionId(base),
+      units: 3,
+      floor: 30_000_000n,
+    })
+    const x = folder(avow, 'buyer-x', 2, { profiles: { seller: seller.signing.address } })
+    await x.calls.bid({ noticeHash: posted.noticeHash, unitPrice: 35_000_000n })
+    avow.state.clock = closeOf(posted)
+    const seen = await x.calls.outcome(posted.noticeHash)
+    if (!('award' in seen) || !seen.award) throw new Error('an award')
+    const awardHash = awardDigest(seen.award.message, noticeDomain(posted.notice)).toLowerCase()
+    await write(x.store, 'award-orders', { orders: [{ awardHash, orderId: 'e'.repeat(32) }] })
+    await expect(x.calls.declineAward(posted.noticeHash)).rejects.toThrow('withdraw that order')
+    expect(avow.state.declines).toEqual([])
+  })
+})
+
+describe("the seller's side of an order under its auction's award", () => {
+  async function awardedAuction() {
+    const avow = fakeAvow()
+    const base = offerOf('seller', 40_000_000n)
+    const seller = folder(avow, 'seller', 1, { published: [base] })
+    const posted = await seller.calls.postAuction({
+      offer: offerVersionId(base),
+      units: 3,
+      floor: 30_000_000n,
+    })
+    const x = folder(avow, 'buyer-x', 2, { profiles: { seller: seller.signing.address } })
+    await x.calls.bid({ noticeHash: posted.noticeHash, unitPrice: 35_000_000n })
+    avow.state.clock = closeOf(posted)
+    const deps = (acceptable: ServiceOfferVersion[] = [base]) => ({
+      store: seller.store,
+      chainId: CHAIN,
+      agentKey: seller.agent.address,
+      acceptable: async () => acceptable,
+      readNotice: (noticeHash: Hex) =>
+        avow.request('seller', `/v1/sandbox/auctions/notices/${noticeHash}`, {}, (json) =>
+          parseAuctionRead(json, { chainId: CHAIN, noticeHash }),
+        ),
+    })
+    const orderOn = (version: ServiceOfferVersion, buyer = 'buyer-x', quantity = 3) =>
+      ({
+        thread: { base: version, moves: [{ move: { quantity } }] },
+        buyer: { businessId: buyer },
+      }) as never as ThreadOrder
+    return { avow, base, deps, orderOn }
+  }
+
+  it('takes the clearing version the standing award names, for that buyer and quantity', async () => {
+    const { avow, base, deps, orderOn } = await awardedAuction()
+    const clearing = clearingVersion(base, 35_000_000n)
+    expect(await awardedClearing(deps(), orderOn(clearing))).toEqual(clearing)
+    avow.state.awardedState = 'went_ahead'
+    expect(await awardedClearing(deps(), orderOn(clearing))).toEqual(clearing)
+  })
+
+  it('takes no other buyer, quantity, price, lapsed award or offer the folder withdrew', async () => {
+    const { avow, base, deps, orderOn } = await awardedAuction()
+    const clearing = clearingVersion(base, 35_000_000n)
+    expect(await awardedClearing(deps(), orderOn(clearing, 'buyer-y'))).toBeNull()
+    expect(await awardedClearing(deps(), orderOn(clearing, 'buyer-x', 2))).toBeNull()
+    expect(await awardedClearing(deps(), orderOn(clearingVersion(base, 36_000_000n)))).toBeNull()
+    expect(await awardedClearing(deps([]), orderOn(clearing))).toBeNull()
+    avow.state.awardedState = 'lapsed'
+    expect(await awardedClearing(deps(), orderOn(clearing))).toBeNull()
   })
 })

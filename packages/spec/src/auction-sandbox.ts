@@ -330,6 +330,24 @@ export function parseBidderCooldown(json: unknown): bigint | null {
   return read.success ? read.data.error.retryAt : null
 }
 
+/** Avow's answer to an award's winner declining it, which ends the award as declined. */
+export interface AwardDeclined {
+  awardHash: Hex
+  end: 'declined'
+}
+
+/**
+ * Reads Avow's answer to a decline of an award, which has to name the award declined, in lower
+ * case, and say it ended as declined.
+ */
+export function parseAwardDeclined(json: unknown, awardHash: Hex): Parsed<AwardDeclined> {
+  const read = z.strictObject({ awardHash: bytes32, end: z.literal('declined') }).safeParse(json)
+  if (!read.success || read.data.awardHash !== awardHash.toLowerCase()) {
+    return { ok: false, reason: 'message.invalid' }
+  }
+  return { ok: true, value: { awardHash: read.data.awardHash, end: 'declined' } }
+}
+
 /** The most open tenders one read of a business's invitations lists, the soonest to close first. */
 export const TENDER_INVITES_LISTED_MAX = 50
 

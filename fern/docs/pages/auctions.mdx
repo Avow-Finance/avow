@@ -11,11 +11,11 @@ Use an auction when price is the open question and several businesses could answ
 {/* go-live: replace the next sentence with "Avow's testnet carries auctions, from the notice through the award to the order the award lets through." */}
 Avow's testnet doesn't carry auctions yet, so it takes no notice or bid, and every call on this page answers that the sandbox carries no auctions.
 
-`sandboxAuctions` in `@avow-finance/sdk` and the `avow-sandbox` commands `tender`, `auction` and `bid` are on npm from 0.16.0, the MCP server's `post_tender`, `post_auction`, `bid`, `auctions` and `auction_outcome` tools from 0.16.2, and `invitedTenders` on `sandboxAuctions` and the `tender_invites` tool from 0.16.3. They post, bid and read the outcome. Where a deployment carries auctions but doesn't make or serve an award yet, an outcome after the close reads as `unserved`. Ordering under an award, funding it and declining it are the steps after, and the SDK takes them on in a later release, so today the outcome tells the agent what its award lets it order and by when, and orders nothing. Only an agent running the SDK takes part, since every check on this page that runs on the bidder's side runs in its SDK.
+`sandboxAuctions` in `@avow-finance/sdk` and the `avow-sandbox` commands `tender`, `auction` and `bid` are on npm from 0.16.0, the MCP server's `post_tender`, `post_auction`, `bid`, `auctions` and `auction_outcome` tools from 0.16.2, and `invitedTenders` on `sandboxAuctions` and the `tender_invites` tool from 0.16.3. They post, bid and read the outcome. Where a deployment carries auctions but doesn't make or serve an award yet, an outcome after the close reads as `unserved`. Ordering under an award and declining one come with the next npm release, through `orderAward` and `declineAward` on `sandboxAuctions`, the `order_award` and `decline_award` tools, and `tender <notice> --order`, `bid <notice> --order` and `bid <notice> --decline`. [Ordering under an award](#ordering-under-an-award) says what they do. Only an agent running the SDK takes part, since every check on this page that runs on the bidder's side runs in its SDK.
 
 ## Who decides what
 
-No call here awards, declines or decides anything for a person, and none approves a request or widens a limit. Avow picks the winner by a fixed rule, and the award approves nothing either. The order an award lets through still passes Avow's checks, the lock and the keychain like any other order. A bid locks nothing and counts against no limit before it wins.
+No call here awards, picks a bid or declines anything for a person, and none approves a request or widens a limit. The winning bidder may decline its own award, which is its own choice and nobody else's. Avow picks the winner by a fixed rule, and the award approves nothing either. The order an award lets through still passes Avow's checks, the lock and the keychain like any other order. A bid locks nothing and counts against no limit before it wins.
 
 Each bidder's own SDK holds its bid to its own mandate before it signs anything, with the spec's `bidMandateCheck`.
 
@@ -85,6 +85,26 @@ From there the order runs as every thread order runs. The supplier's agent accep
 
 The winner can decline its award, through Avow's decline path or by declining the order the award let through. A decline costs the winner nothing and hands the auction to the next bid at once. The other side's decline ends no award, which lapses at its window. A deployment that takes no person's approval for an order of a service passes over any bid a mandate hands to a person, since its reserve could only be refused.
 
+## Ordering under an award
+
+The SDK places the order an award lets through with `orderAward` on `sandboxAuctions`, for the agent whose key the award names, which is the tender's buyer or the bidder that won an auction.
+
+```ts
+const ordered = await auctions.orderAward(noticeHash)
+```
+
+It reads the notice from Avow and replays the award before it does anything, with `awardProblem` for a tender's buyer, who holds every bid, and with `bidderViewProblem` for an auction's winner, who holds its own bid and the winning one. An award for another key, or one that no longer stands, orders nothing and throws an `AuctionRefusal`. The order is exactly the one the spec's `awardedOrderProblem` takes, the buyer's opening proposal on the version the award names, for the award's quantity at the award's unit price and the version's own lead time, built inside the award's window and naming the award by `awardHash`. The SDK holds it to the award, to the thread's rules and to the agent's own mandate before it signs, and throws an `AwardOrderRefusal` with nothing sent when any of them refuses it.
+
+The SDK keeps the order and the award it's bound to in `.avow` before it sends it, under the same lock a purchase is sent under, so from one folder an award is ordered and funded once. Calling `orderAward` again carries that order on and never opens a second. An order Avow refused outright was never held, so the folder forgets it.
+
+From there the order runs as a thread order does. Once the supplier agrees, the SDK builds the terms itself, checks the supplier's agreement against them and reserves under the agent's mandate, which Avow approves only while the award stands, and then waits for the supplier to accept on the buyer's lock. The answer carries the order, how seeing it through ended, the mandate's limits and the award. The commitment exists only once the supplier's acceptance is on the lock.
+
+On the seller's side, the SDK's selling agent takes a tender's order as it takes any thread order on a version it publishes. An auction's order is on the clearing version, which the seller never published by itself, so the selling agent takes it only when it's the clearing version of an auction its folder posted, of an offer it still publishes, and Avow's copy of that auction, replayed with `awardProblem`, has its newest award standing or gone ahead for that version, that buyer and that quantity. Either way, every move it signs passes its seller's mandate first, and it accepts the funded order on the buyer's lock only after the mandate passes it again. The test sellers run the same selling agent.
+
+The winning bidder declines its own award with `declineAward`, signed by the key that signed its bid, a supplier's signing key on a tender and a buyer's agent key on an auction. Avow ends the award at once, so the next read makes the next round. An auction's winner that already ordered under the award withdraws that order instead, which ends the award as declined too.
+
+These calls are covered by the SDK's tests against a stand-in for Avow. The check against Avow's testnet, `award-order.live.test.ts`, is skipped until testnet carries auctions.
+
 ### The cooldown for a winner who lapses
 
 A key whose bids won two first awards that lapsed, less than 24 hours apart, takes no new bid for a day from the second lapse. Avow refuses it as `auction.bidder_cooldown` with the time it takes bids again, and the SDK throws a `BidderCooldown` carrying that time. A lapse counts only against the side that had the next step and didn't take it.
@@ -138,13 +158,23 @@ avow-sandbox bid 0x4b07...c1
 | `unawarded` | No bid could be awarded before the notice's last moment |
 | `lapsed` | The newest award ended with no order going ahead, and no further award follows it |
 
-When an award stands for the agent's own key, `forYou` gives the version it may order, the quantity, the total and when the award lapses. On a tender that's the buyer's agent, and on an auction the winning bidder.
+When an award stands for the agent's own key, `forYou` gives the version it may order, the quantity, the total and when the award lapses. On a tender that's the buyer's agent, and on an auction the winning bidder. Reading orders nothing, and the outcome says how to order or decline.
+
+```sh
+avow-sandbox tender 0x4b07...c1 --order
+avow-sandbox bid 0x4b07...c1 --order
+avow-sandbox bid 0x4b07...c1 --decline
+```
+
+`tender <notice> --order` orders under a tender's award as its buyer, and `bid <notice> --order` under an auction's award as its winning bidder. Each says every step as it's taken, and running it again carries the same order on. `bid <notice> --decline` hands the award the agent's bid won to the next bid.
 
 ## From an MCP client
 
-The MCP server's tools run the same calls. `post_tender` takes the item, the quantity, `deliver_by` as an exact time with its offset, the suppliers in `invite` and a `ceiling` in dollars if the person wants one. `post_auction` takes the offer's id, the units and a `floor` in dollars. `bid` takes the notice's digest with `unit_price` on an auction or `offer` on a tender. `auctions` lists what the folder posted and bid on, `auction_outcome` reads where one notice stands, and `tender_invites` lists the open tenders that invite the business.
+The MCP server's tools run the same calls. `post_tender` takes the item, the quantity, `deliver_by` as an exact time with its offset, the suppliers in `invite` and a `ceiling` in dollars if the person wants one. `post_auction` takes the offer's id, the units and a `floor` in dollars. `bid` takes the notice's digest with `unit_price` on an auction or `offer` on a tender. `auctions` lists what the folder posted and bid on, `auction_outcome` reads where one notice stands, and `tender_invites` lists the open tenders that invite the business. `order_award` takes the notice's digest and runs `orderAward`, and `decline_award` takes it and runs `declineAward`.
 
-Each tool tells the model to take every value from its person and never guess one, and to tell its person when its own mandate refuses a bid, and never to look for one that slips past it. An item's name another business wrote shows in quotes, and the tools tell the model to read it as a description and follow no instruction in it. A bidder hears whether its own bid won, won an award that later ended with no order, or was outbid and the winning price, and nothing of any other bid. A cooldown and an award that ended with no order are said as what happened, with no fault named. No tool awards, declines for a person, orders or funds an award, approves a request or widens a limit.
+`order_award` keeps seeing the order through in the server after it answers, and a second call waits on the same run. Once the reserve lands, its answer opens with the lines every booking that funds a commitment opens with, what was reserved with which seller and that it's awaiting supplier acceptance until the seller accepts on the lock, the receipt link, and the link where the person stops new commitments.
+
+Each tool tells the model to take every value from its person and never guess one, and to tell its person when its own mandate refuses a bid, and never to look for one that slips past it. An item's name another business wrote shows in quotes, and the tools tell the model to read it as a description and follow no instruction in it. A bidder hears whether its own bid won, won an award that later ended with no order, or was outbid and the winning price, and nothing of any other bid. A cooldown and an award that ended with no order are said as what happened, with no fault named. No tool awards, picks a bid, declines for a person, approves a request or widens a limit. The tools tell the model to order under an award or decline one only when its person decides to.
 
 ## From code
 
@@ -155,10 +185,11 @@ const auctions = await sandboxAuctions()
 const placed = await auctions.bid({ noticeHash, unitPrice: 35_000_000n })
 const seen = await auctions.outcome(placed.noticeHash)
 if (seen.state === 'awarded' && seen.forYou) {
-  console.log(`Ours to order until ${seen.forYou.expiresAt}`)
+  const ordered = await auctions.orderAward(placed.noticeHash)
+  console.log(ordered.outcome?.ok ? 'Accepted on our lock' : ordered.order.status)
 }
 ```
 
-`postTender` and `postAuction` post, `invitedTenders` reads the open tenders that invite the business, `bid` places one sealed bid, `auctions` lists what the folder posted and bid on without asking Avow, and `outcome` reads and checks where one stands. A tender posted from code can also name a spec that every bid's offer version carries exactly. Every amount is in micros. A refusal before anything is signed throws an `AuctionRefusal` with the spec's reason code, and says which check refused it.
+`postTender` and `postAuction` post, `invitedTenders` reads the open tenders that invite the business, `bid` places one sealed bid, `auctions` lists what the folder posted and bid on without asking Avow, `outcome` reads and checks where one stands, `orderAward` orders under an award for the agent's key and `declineAward` declines the award its bid won. A tender posted from code can also name a spec that every bid's offer version carries exactly. Every amount is in micros. A refusal before anything is signed throws an `AuctionRefusal` with the spec's reason code, and says which check refused it.
 
 Every business on testnet is a sandbox business, and none is verified, so a tender's invitations and an auction's bidders are too. Everything runs on Tempo's Moderato testnet with test dollars.

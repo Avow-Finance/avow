@@ -71,6 +71,8 @@ describe('avow-sandbox-mcp', () => {
       'auctions',
       'auction_outcome',
       'tender_invites',
+      'order_award',
+      'decline_award',
       'delegate',
       'slices',
       'end_slice',
@@ -96,13 +98,14 @@ describe('avow-sandbox-mcp', () => {
     // `auctions` lists what the folder keeps but reads the sandbox's test sellers to mark them.
     // Withdrawing a listing, declining an order and withdrawing one are the changes that can't be
     // undone, since Avow never lists a withdrawn version again and an ended order takes no step,
-    // and so is ending a slice, since a revoked worker key never holds a slice again, and
+    // and so is declining an award, which hands the auction to the next bid for good, and ending a slice, since a revoked worker key never holds a slice again, and
     // cancelling a setup, since a cancelled setup's link approves nothing again.
     for (const t of tools) expect(t.title).toBeTruthy()
     expect(tools.filter((t) => t.annotations?.destructiveHint).map((t) => t.name)).toEqual([
       'withdraw_listing',
       'decline',
       'withdraw_order',
+      'decline_award',
       'end_slice',
       'cancel_setup',
     ])
@@ -134,6 +137,8 @@ describe('avow-sandbox-mcp', () => {
       'post_auction',
       'bid',
       'auction_outcome',
+      'order_award',
+      'decline_award',
       'delegate',
       'end_slice',
       'set_up_avow',

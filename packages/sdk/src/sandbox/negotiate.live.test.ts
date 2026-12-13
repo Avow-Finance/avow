@@ -1,21 +1,9 @@
 import { mkdtempSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import {
-  type AvowDomain,
-  dollars,
-  SANDBOX_PATHS,
-  SERVICE_CATEGORY,
-  type SellerMandate,
-  type ServiceOfferVersion,
-  type Signed,
-  sellerMandateTypedData,
-  sellerMandateVersion,
-  termsPrice,
-  toWire,
-} from '@avow-finance/spec'
+import { dollars, type ServiceOfferVersion, termsPrice } from '@avow-finance/spec'
 import { findCommitment } from '@avow-finance/verifier'
-import { type Address, isAddressEqual, toHex } from 'viem'
+import { isAddressEqual } from 'viem'
 import { describe, expect, it } from 'vitest'
 import {
   LIVE_PASSPHRASE,
@@ -24,12 +12,12 @@ import {
 } from '../../../../scripts/live/shared-business.mjs'
 import { moderatoClient } from '../moderato.js'
 import { fileStore } from '../node/platform.js'
-import { accountSigner } from '../sign.js'
 import { letBuyFrom, rootOf } from '../test/live-buyer.js'
+import { signSellerMandate } from '../test/live-seller.js'
 import { loadSandboxDeployment } from './deployment.js'
 import { sandboxServices } from './services.js'
 import { prepareSandboxBusiness } from './setup.js'
-import { loadCommitments, type SandboxStore } from './store.js'
+import { loadCommitments } from './store.js'
 import { threadAgreement } from './thread-agreement.js'
 import type { ThreadSellStep } from './thread-selling.js'
 import { trustedChainReader } from './trusted-readers.js'
@@ -87,70 +75,6 @@ const pause = (ms: number) => new Promise((done) => setTimeout(done, ms))
 const folder = (name: string) =>
   fileStore(join(mkdtempSync(join(tmpdir(), `avow-negotiate-${name}-`)), '.avow'))
 
-/**
- * The seller's administrator signs a seller's mandate for the selling agent's signing key, and
- * anyone holding it posts it to Avow, which checks the account's signature.
- */
-async function signSellerMandate(o: {
-  store: SandboxStore
-  apiUrl: string
-  domain: AvowDomain
-  businessId: string
-  signingKey: Address
-}) {
-  const root = await rootOf(o.store)
-  const message: SellerMandate = {
-    mandateId: toHex(crypto.getRandomValues(new Uint8Array(32))),
-    businessId: o.businessId,
-    account: root.address.toLowerCase() as Address,
-    signingKey: o.signingKey.toLowerCase() as Address,
-    currency: 'USD',
-    limits: [
-      {
-        category: SERVICE_CATEGORY,
-        item: draft.item.name,
-        minUnitPrice: FLOOR,
-        maxUnitsPerOrder: 1,
-        maxUnitsPerDay: 20,
-      },
-    ],
-    maxOrderValue: dollars(10),
-    maxOutstanding: dollars(100),
-    maxDeliveryHorizon: 7n * DAY,
-    minLateCancellationBps: 0,
-    minNoShowBps: 0,
-    maxFreeCancelWindow: DAY,
-    buyers: [],
-    excludedBuyers: [],
-    excludedCountries: [],
-    requiresBusinessCheck: false,
-    negotiable: ['unitPrice'],
-    approvalRule: { kind: 'never' },
-    expiry: now() + 7n * DAY,
-    nonce: 1n,
-    replaces: null,
-  }
-  const signature = await accountSigner(root.address, root).signTypedData(
-    sellerMandateTypedData(message, o.domain),
-  )
-  const mandate: Signed<SellerMandate> = {
-    type: 'SellerMandate',
-    schemaVersion: sellerMandateVersion(message),
-    chainId: o.domain.chainId,
-    lock: o.domain.verifyingContract,
-    message,
-    signature,
-  }
-  const answer = await fetch(`${o.apiUrl}${SANDBOX_PATHS.sellerMandate(o.signingKey)}`, {
-    method: 'POST',
-    headers: { 'content-type': 'application/json' },
-    body: JSON.stringify(toWire({ mandate })),
-  })
-  if (!answer.ok) {
-    throw new Error(`Avow refused the seller's mandate (${answer.status}): ${await answer.text()}`)
-  }
-}
-
 describe.skipIf(!live)('a negotiation on Moderato', () => {
   it(
     'bargains $10 down to $8 between two agents and ends with a backed commitment the verifier finds',
@@ -181,6 +105,11 @@ describe.skipIf(!live)('a negotiation on Moderato', () => {
         domain: { chainId: deployment.chainId, verifyingContract: seller.lock },
         businessId: seller.businessId,
         signingKey: seller.supplier.signingKey,
+        item: draft.item.name,
+        minUnitPrice: FLOOR,
+        maxUnitsPerOrder: 1,
+        maxOrderValue: dollars(10),
+        negotiable: ['unitPrice'],
       })
 
       // The buyer: a business of its own, whose agent may buy services from the seller.

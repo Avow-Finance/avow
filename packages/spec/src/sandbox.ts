@@ -496,6 +496,16 @@ export const SANDBOX_PATHS = {
    */
   auctionInvites: '/v1/sandbox/auctions/invites',
   /**
+   * Where an award's winner declines it, with `{ awardHash }` signed by the key that signed the
+   * winning bid under its business's lock: a supplier's signing key on a tender and a buyer's agent
+   * key on an auction. Avow ends the award as declined at once, so the next read of the notice makes
+   * the next round, and answers `{ awardHash, end: 'declined' }`, the same for a decline sent again.
+   * An award that isn't the newest on its notice, or whose window ended, is refused as
+   * `auction.award_lapsed`, and one that ended another way as `auction.award_ended`. A decline costs
+   * the winner nothing and counts toward no cooldown.
+   */
+  auctionDeclines: '/v1/sandbox/auctions/declines',
+  /**
    * Where the poster or a business that may bid reads a notice, with an empty object signed as the
    * other auction routes are, as an `AuctionRead`. A notice the reader may not know of answers as
    * one Avow doesn't hold, `auction.unknown`.

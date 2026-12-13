@@ -1,5 +1,7 @@
 import {
+  type AuctionAward,
   type NegotiationThread,
+  offerVersionId,
   proposalTerms,
   type ServiceOfferVersion,
   type ServiceQuote,
@@ -20,7 +22,12 @@ import { AvowApiError } from '../http.js'
 import type { ServicePreflight } from './agent.js'
 import type { SellerStanding } from './seller-mandate.js'
 import { memoryStore } from './store.js'
-import { type ThreadBuyingDeps, threadBuying } from './thread-buying.js'
+import {
+  AwardOrderRefusal,
+  keptAwardOrders,
+  type ThreadBuyingDeps,
+  threadBuying,
+} from './thread-buying.js'
 import { type ThreadMoveDeps, ThreadMoveRefusal, threadMoves } from './thread-moves.js'
 
 const HOUR = 3600n
@@ -79,7 +86,9 @@ const passes: ServicePreflight = {
  * own moves over the same thread, and `onRead` runs a step of its own at each read the buyer
  * makes, as a seller answering while the buyer waits would.
  */
-function mailbox(o: { buyerCheck?: ServicePreflight; onLock?: boolean } = {}) {
+function mailbox(
+  o: { buyerCheck?: ServicePreflight; onLock?: boolean; published?: ServiceOfferVersion[] } = {},
+) {
   let order: ThreadOrder | null = null
   const opened: ThreadOrderRequest[] = []
   const commits: ServiceQuote[] = []
@@ -198,7 +207,8 @@ function mailbox(o: { buyerCheck?: ServicePreflight; onLock?: boolean } = {}) {
       profile: { businessId: SELLER, signingKey: signing.address } as never,
     }),
     settlement,
-    published: async () => [base],
+    published: async () => o.published ?? [base],
+    awarded: async () => false,
     checkBuyer: async () => o.buyerCheck ?? passes,
     sellerStanding: async (): Promise<SellerStanding> => ({ state: 'off', notice: '' }),
     holdSale: async () => ({ undo: async () => {} }),
@@ -209,6 +219,7 @@ function mailbox(o: { buyerCheck?: ServicePreflight; onLock?: boolean } = {}) {
 
   return {
     store,
+    buyerKey,
     buying: threadBuying(buyerDeps),
     seller: threadMoves(moveDeps('supplier')),
     buyer: threadMoves(moveDeps('buyer')),
@@ -485,5 +496,144 @@ describe("a buyer's agent opening a thread order", () => {
     await expect(mailbox().buying.negotiate({ resume: 'f'.repeat(32), ...quick })).rejects.toThrow(
       /opened no thread order/,
     )
+  })
+})
+
+/** The fixed-price version an award names, which opens nothing to bargaining. */
+const { negotiation: _opens, ...awarded } = base
+
+/** An award to this mailbox's buyer key of 3 units at $44 each, standing for ten minutes. */
+const awardTo = (buyerKey: string, at: Partial<AuctionAward> = {}): AuctionAward => ({
+  noticeHash: `0x${'e1'.repeat(32)}`,
+  round: 0,
+  bidHash: `0x${'e2'.repeat(32)}`,
+  buyer: BUYER,
+  buyerKey: buyerKey.toLowerCase() as Hex,
+  supplier: SELLER,
+  clearingOffer: offerVersionId({ ...awarded, unitPrice: 44_000_000n }),
+  quantity: 3,
+  unitPrice: 44_000_000n,
+  passedOver: [],
+  awardedAt: NOW,
+  expiresAt: NOW + 600n,
+  ...at,
+})
+
+const AWARD_HASH: Hex = `0x${'a7'.repeat(32)}`
+
+describe("a buyer's agent ordering under an award", () => {
+  const version = { ...awarded, unitPrice: 44_000_000n }
+
+  it("opens the award's one order at its terms, naming it, and funds what the seller accepts", async () => {
+    const m = mailbox({ published: [version] })
+    const award = awardTo(m.buyerKey.accessKeyAddress)
+    const { orderId, opened } = await m.buying.openAwarded({
+      award,
+      awardHash: AWARD_HASH,
+      offer: version,
+    })
+    expect(opened?.orderId).toBe(orderId)
+    expect(m.opened[0]?.awardHash).toBe(AWARD_HASH)
+    expect(m.opened[0]?.proposal.move).toMatchObject({
+      kind: 'propose',
+      quantity: 3,
+      unitPrice: 44_000_000n,
+      leadTime: version.rules.leadTime,
+    })
+    // Held to the buyer's own mandate before it was signed.
+    expect(m.buyerChecks.map((c) => [c.offer.unitPrice, c.quantity])).toEqual([[44_000_000n, 3]])
+    m.onRead(() => m.seller.acceptProposal(orderId))
+    const done = await m.buying.seeThread(orderId, quick)
+    expect(done.ok).toBe(true)
+    expect(m.commits.map((q) => termsPrice(q.terms))).toEqual([132_000_000n])
+    expect(m.reports).toEqual([FUNDED])
+  })
+
+  it('opens one order under an award from a folder, and carries that one on when asked again', async () => {
+    const m = mailbox({ published: [version] })
+    const award = awardTo(m.buyerKey.accessKeyAddress)
+    const first = await m.buying.openAwarded({ award, awardHash: AWARD_HASH, offer: version })
+    const again = await Promise.all([
+      m.buying.openAwarded({ award, awardHash: AWARD_HASH, offer: version }),
+      m.buying.openAwarded({ award, awardHash: AWARD_HASH.toUpperCase() as Hex, offer: version }),
+    ])
+    expect(again.map((a) => a.orderId)).toEqual([first.orderId, first.orderId])
+    expect(again.map((a) => a.opened)).toEqual([null, null])
+    expect(m.opened).toHaveLength(1)
+    expect(await keptAwardOrders(m.store)).toEqual([
+      { awardHash: AWARD_HASH, orderId: first.orderId },
+    ])
+  })
+
+  it('refuses an award for another key, a lapsed award or one its mandate refuses, and sends nothing', async () => {
+    const other = mailbox({ published: [version] })
+    await expect(
+      other.buying.openAwarded({
+        award: awardTo(agentKeyOf().accessKeyAddress),
+        awardHash: AWARD_HASH,
+        offer: version,
+      }),
+    ).rejects.toMatchObject({ name: 'AwardOrderRefusal', reason: 'auction.award_mismatch' })
+    // A version the award doesn't name is refused the same way.
+    await expect(
+      other.buying.openAwarded({
+        award: awardTo(other.buyerKey.accessKeyAddress),
+        awardHash: AWARD_HASH,
+        offer: { ...version, unitPrice: 40_000_000n },
+      }),
+    ).rejects.toMatchObject({ reason: 'auction.award_mismatch' })
+    const lapsed = mailbox({ published: [version] })
+    lapsed.later(600n)
+    await expect(
+      lapsed.buying.openAwarded({
+        award: awardTo(lapsed.buyerKey.accessKeyAddress),
+        awardHash: AWARD_HASH,
+        offer: version,
+      }),
+    ).rejects.toMatchObject({ reason: 'auction.award_lapsed' })
+    const refusal: ServicePreflight = {
+      passes: false,
+      code: 'mandate.supplier_not_allowed',
+      layer: 'sdk',
+      price: null,
+      amounts: null,
+      terms: null,
+    }
+    const refused = mailbox({ buyerCheck: refusal, published: [version] })
+    const tried = refused.buying.openAwarded({
+      award: awardTo(refused.buyerKey.accessKeyAddress),
+      awardHash: AWARD_HASH,
+      offer: version,
+    })
+    await expect(tried).rejects.toBeInstanceOf(AwardOrderRefusal)
+    await expect(tried).rejects.toMatchObject({
+      reason: 'mandate.supplier_not_allowed',
+      by: 'mandate',
+    })
+    for (const m of [other, lapsed, refused]) {
+      expect(m.opened).toEqual([])
+      expect(await keptAwardOrders(m.store)).toEqual([])
+      expect(await m.buying.threads()).toEqual([])
+    }
+  })
+
+  it('forgets an order Avow refused outright, so the award can be ordered afresh', async () => {
+    const m = mailbox({ published: [version] })
+    const award = awardTo(m.buyerKey.accessKeyAddress)
+    m.refuseOpenWith(
+      new AvowApiError('Refused', {
+        status: 409,
+        reason: null,
+        requestId: `0x${'01'.repeat(32)}`,
+        definite: true,
+      }),
+    )
+    await expect(
+      m.buying.openAwarded({ award, awardHash: AWARD_HASH, offer: version }),
+    ).rejects.toThrow()
+    expect(await keptAwardOrders(m.store)).toEqual([])
+    m.answerOpen()
+    const again = await m.buying.openAwarded({ award, awardHash: AWARD_HASH, offer: version })
+    expect(again.opened).not.toBeNull()
   })
 })

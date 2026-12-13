@@ -16,16 +16,22 @@ import {
 } from '../sandbox/auction-reading.js'
 import {
   AuctionRefusal,
+  type AwardOrdered,
   BidderCooldown,
   type BidInput,
   type SandboxAuctions,
 } from '../sandbox/auctions.js'
 import { SellerMandateRefusal } from '../sandbox/seller-mandate.js'
 import { toDollars } from '../sandbox/terms.js'
+import { AwardOrderRefusal } from '../sandbox/thread-buying.js'
 import { NOTICE_HASH, OFFER_ID } from './auction-commands.js'
 import {
-  AWARD_ORDER_LATER,
+  AWARD_APPROVES_NOTHING,
+  AWARD_TOOLS,
   auctionRefusalSentence,
+  awardDeclinedSentence,
+  awardOrderedFacts,
+  awardOrderedLines,
   type BusinessNamer,
   keptSentence,
   outcomeSentence,
@@ -38,13 +44,15 @@ import type { ToolAnswer } from './tool-answer.js'
  * The MCP server's tools for sealed auctions. `post_tender` posts a buyer's call for bids,
  * `post_auction` posts units of an offer the folder publishes, `bid` places one sealed bid,
  * `auctions` lists what the folder posted and bid on, `auction_outcome` reads where one notice
- * stands, and `tender_invites` lists the open tenders that invite the agent's business. Each runs
- * a call on `sandboxAuctions`, the same one the `tender`, `auction` and `bid` commands run where
- * one does, so every bid is held to the bidder's own mandate before it's signed.
+ * stands, `tender_invites` lists the open tenders that invite the agent's business,
+ * `order_award` places and funds the one order an award for the agent's key lets through, and
+ * `decline_award` hands the award the agent's bid won to the next bid. Each runs a call on
+ * `sandboxAuctions`, the same one the `tender`, `auction` and `bid` commands run where one does, so
+ * every bid and every order is held to the agent's own mandate before it's signed.
  *
- * None of them awards, declines for a person, orders or funds an award, approves a request,
- * widens a limit or revokes an agent. Avow makes an award by its fixed rule, and an award stands
- * for this agent only as the order it lets through, which comes in a later release.
+ * None of them awards, declines for a person, picks a bid, approves a request, widens a limit or
+ * revokes an agent. Avow makes an award by its fixed rule, and an award stands for this agent only
+ * as the order it lets through, whose reserve Avow approves only while the award stands.
  */
 export const AUCTION_TOOLS = [
   'post_tender',
@@ -53,6 +61,8 @@ export const AUCTION_TOOLS = [
   'auctions',
   'auction_outcome',
   'tender_invites',
+  'order_award',
+  'decline_award',
 ] as const
 export type AuctionTool = (typeof AUCTION_TOOLS)[number]
 
@@ -68,8 +78,7 @@ export const AUCTION_WORDS =
  * What every tool says of where auctions stand on testnet.
  *
  * go-live: replace the sentence below with "Avow's testnet carries auctions, from the notice
- * through the award to the order the award lets through, and the SDK orders under an award in a
- * later release, so tell your person nothing was ordered."
+ * through the award to the order the award lets through."
  */
 export const AUCTION_TESTNET =
   "Avow's testnet doesn't carry auctions yet, so there this tool answers that the sandbox carries none, and you tell your person that plainly."
@@ -220,7 +229,7 @@ export const AUCTION_TOOL_DEFS = [
       idempotentHint: true,
       openWorldHint: true,
     },
-    description: `Reads where a notice this folder posted or bid on stands, by its digest, and checks Avow's answer before it reports anything: the poster's signature, every award replayed by the notice's rule, and your own bid listed as Avow receipted it. It reports whether bidding is open, the award and the winning price, and for a bid of yours whether it won, won an award that later ended with no order, or was outbid, and nothing of any other bid. A bid of yours whose send had no answer goes again unchanged first. Avow makes an award by its fixed rule on the first read after the close, and the next award on the first read after one's window ends, so reading decides nothing. When an award stands for your key, it says what the award lets you order and when it lapses. ${AWARD_ORDER_LATER} An award approves nothing, and its order is checked again by Avow, the lock and the keychain. ${AUCTION_BUSINESSES} ${AUCTION_WORDS} ${AUCTION_TESTNET}`,
+    description: `Reads where a notice this folder posted or bid on stands, by its digest, and checks Avow's answer before it reports anything: the poster's signature, every award replayed by the notice's rule, and your own bid listed as Avow receipted it. It reports whether bidding is open, the award and the winning price, and for a bid of yours whether it won, won an award that later ended with no order, or was outbid, and nothing of any other bid. A bid of yours whose send had no answer goes again unchanged first. Avow makes an award by its fixed rule on the first read after the close, and the next award on the first read after one's window ends, so reading decides nothing. When an award stands for your key, it says what the award lets you order and when it lapses, and nothing is ordered until you call order_award. ${AWARD_APPROVES_NOTHING} ${AUCTION_BUSINESSES} ${AUCTION_WORDS} ${AUCTION_TESTNET}`,
     inputSchema: {
       type: 'object',
       properties: { notice: NOTICE },
@@ -239,6 +248,41 @@ export const AUCTION_TOOL_DEFS = [
     },
     description: `Lists the open tenders that invite your business to bid, read from Avow with your enrolled key, the soonest to close first, each with its digest, the item, the quantity, the latest delivery and when bidding closes. It shows no other business a tender invites and no bid. Use it when your person wants to know what they're asked to bid on, and put each tender to them before you bid. The list grants nothing and commits you to nothing. To bid, call bid with a tender's digest and the id of an offer this folder publishes for its exact item, which reads the tender whole, with its buyer and any ceiling, and holds the bid to your seller's mandate before it signs. ${AUCTION_BUSINESSES} ${AUCTION_WORDS} ${AUCTION_TESTNET}`,
     inputSchema: { type: 'object', properties: {}, additionalProperties: false },
+  },
+  {
+    name: 'order_award',
+    title: 'Order under an award',
+    annotations: {
+      readOnlyHint: false,
+      destructiveHint: false,
+      idempotentHint: true,
+      openWorldHint: true,
+    },
+    description: `Places the one order an award standing for your key lets through, by the notice's digest, and funds it once the supplier agrees: as the tender's buyer, or as the bidder that won an auction. Call it only when your person wants to go ahead at the award's terms, which auction_outcome showed them. The award is read from Avow and replayed by the notice's rule first. The order is the award's quantity at the award's unit price on the version the award names, held to your own mandate before it's signed, and nothing is signed or sent when the award doesn't let your key order or your mandate refuses it, so tell your person rather than looking for a way around it. Once the supplier agrees, it reserves under your mandate, which Avow approves only while the award stands, ten minutes from the award at most. Your business orders once under an award, so calling this again carries that order on and never opens or funds a second. The answer opens with where the booking stands, awaiting supplier acceptance until the supplier accepts on your lock, the receipt link and the link to stop new commitments. The commitment exists only once the supplier's acceptance is on your lock. ${AWARD_APPROVES_NOTHING} ${AUCTION_BUSINESSES} ${AUCTION_WORDS} ${AUCTION_TESTNET}`,
+    inputSchema: {
+      type: 'object',
+      properties: { notice: NOTICE },
+      required: ['notice'],
+      additionalProperties: false,
+    },
+  },
+  {
+    name: 'decline_award',
+    title: 'Decline an award your bid won',
+    // Declining hands the auction to the next bid for good, so it can't be undone.
+    annotations: {
+      readOnlyHint: false,
+      destructiveHint: true,
+      idempotentHint: true,
+      openWorldHint: true,
+    },
+    description: `Declines the award your bid won on a notice, by its digest, so Avow hands the auction to the next bid at once rather than when the award's window ends. Call it only when your person decides not to go ahead with the award their bid won. It's signed by the key that signed your bid, declines nothing for anyone else, costs your business nothing and counts toward no cooldown. It can't be taken back. When you won an auction and already ordered under the award, withdraw that order with withdraw_order instead. ${AUCTION_BUSINESSES} ${AUCTION_TESTNET}`,
+    inputSchema: {
+      type: 'object',
+      properties: { notice: NOTICE },
+      required: ['notice'],
+      additionalProperties: false,
+    },
   },
 ] as const
 
@@ -422,7 +466,6 @@ function outcomeFacts(outcome: AuctionOutcome) {
           unitPrice: toDollars(outcome.forYou.unitPrice),
           total: toDollars(outcome.forYou.total),
           expiresAt: Number(outcome.forYou.expiresAt),
-          ordered: false,
         }
       : null,
   }
@@ -462,6 +505,17 @@ function refused(error: unknown, now: bigint): ToolAnswer | null {
   if (error instanceof SellerMandateRefusal) {
     return { text: said, structured: { reason: error.reason, by: 'mandate' }, isError: true }
   }
+  if (error instanceof AwardOrderRefusal) {
+    const tell =
+      error.by === 'mandate'
+        ? " Your own mandate refused it, so tell your person and don't try to work around it."
+        : ''
+    return {
+      text: `${said}${tell}`,
+      structured: { reason: error.reason, by: error.by },
+      isError: true,
+    }
+  }
   if (!(error instanceof AuctionRefusal)) return null
   const tell =
     error.by === 'mandate'
@@ -480,6 +534,16 @@ export interface AuctionToolDeps {
   /** The business ids of Avow's test sellers, or none when the sandbox lists none. */
   testBusinesses: () => Promise<ReadonlySet<string>>
   now: () => bigint
+  /** How long `order_award` waits on its order before it answers, in milliseconds. */
+  wait?: number
+  pollEvery?: number
+}
+
+/** An order under an award this server is seeing through, and how it ended. */
+type AwardRun = {
+  ended: AwardOrdered | null
+  failed: { error: unknown } | null
+  done: Promise<void>
 }
 
 export function auctionTools(deps: AuctionToolDeps) {
@@ -586,7 +650,11 @@ export function auctionTools(deps: AuctionToolDeps) {
     const seen = await (await deps.auctions()).outcome(notice)
     const { name, unread } = await named()
     return {
-      text: [outcomeSentence(seen, deps.now(), name), AUCTION_BUSINESSES, ...unread].join(' '),
+      text: [
+        outcomeSentence(seen, deps.now(), name, AWARD_TOOLS),
+        AUCTION_BUSINESSES,
+        ...unread,
+      ].join(' '),
       structured: { notice, ...outcomeFacts(seen) },
       isError: false,
     }
@@ -625,6 +693,75 @@ export function auctionTools(deps: AuctionToolDeps) {
     }
   }
 
+  // An order under an award is seen through past the call that placed it, one run per notice, so a
+  // second call waits on the same run and never funds beside it.
+  const runs = new Map<Hex, AwardRun>()
+
+  function see(auctions: SandboxAuctions, notice: Hex): AwardRun {
+    // A run stays in the map until its ending is reported, so a call after it ended reports it.
+    const running = runs.get(notice)
+    if (running) return running
+    const every = deps.pollEvery === undefined ? {} : { pollEvery: deps.pollEvery }
+    const run: AwardRun = { ended: null, failed: null, done: Promise.resolve() }
+    run.done = auctions.orderAward(notice, every).then(
+      (ordered) => {
+        run.ended = ordered
+      },
+      (error: unknown) => {
+        run.failed = { error }
+      },
+    )
+    runs.set(notice, run)
+    return run
+  }
+
+  async function orderAward(args: Record<string, unknown>): Promise<ToolAnswer> {
+    const notice = noticeOf(args)
+    const run = see(await deps.auctions(), notice)
+    const started = Date.now()
+    const wait = deps.wait ?? 45_000
+    while (!run.ended && !run.failed && Date.now() - started < wait) {
+      await new Promise((done) => setTimeout(done, Math.min(500, wait)).unref())
+    }
+    if (run.failed) {
+      runs.delete(notice)
+      throw run.failed.error
+    }
+    if (!run.ended) {
+      return {
+        text: `This server placed the order under the award on ${notice} and keeps seeing it through, funding it once the supplier agrees. Call order_award with the notice again to read where it got to. Nothing counts as booked until the supplier accepts on your lock.`,
+        structured: { notice, status: 'ordering', seeingThrough: true },
+        isError: false,
+      }
+    }
+    runs.delete(notice)
+    const { name, unread } = await named()
+    const now = deps.now()
+    return {
+      text: [
+        ...awardOrderedLines(run.ended, now, name, AWARD_TOOLS),
+        AUCTION_BUSINESSES,
+        ...unread,
+      ].join(' '),
+      structured: { ...awardOrderedFacts(run.ended, now, name), seeingThrough: false },
+      isError: false,
+    }
+  }
+
+  async function declineAward(args: Record<string, unknown>): Promise<ToolAnswer> {
+    const notice = noticeOf(args)
+    const declined = await (await deps.auctions()).declineAward(notice)
+    return {
+      text: awardDeclinedSentence(declined),
+      structured: {
+        notice,
+        round: declined.award.message.round,
+        end: 'declined',
+      },
+      isError: false,
+    }
+  }
+
   const run: Record<AuctionTool, (args: Record<string, unknown>) => Promise<ToolAnswer>> = {
     post_tender: postTender,
     post_auction: postAuction,
@@ -632,6 +769,8 @@ export function auctionTools(deps: AuctionToolDeps) {
     auctions: list,
     auction_outcome: outcome,
     tender_invites: invites,
+    order_award: orderAward,
+    decline_award: declineAward,
   }
 
   return {

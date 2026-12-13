@@ -3,6 +3,7 @@ import { describe, expect, it } from 'vitest'
 import { noticeDigest, tenderNoticeTypedData } from './auction-notice.js'
 import {
   parseAuctionRead,
+  parseAwardDeclined,
   parseBidderCooldown,
   parseBidReceipt,
   parsePostedNoticeAnswer,
@@ -238,5 +239,29 @@ describe('the open tenders that invite a business', () => {
 
   it('has a path of its own beside the other auction routes', () => {
     expect(SANDBOX_PATHS.auctionInvites).toBe('/v1/sandbox/auctions/invites')
+  })
+})
+
+describe("Avow's answer to an award's winner declining it", () => {
+  const awardHash = `0x${'ab'.repeat(32)}` as Hex
+
+  it('names the award declined and says it ended as declined', () => {
+    expect(parseAwardDeclined({ awardHash, end: 'declined' }, awardHash)).toEqual({
+      ok: true,
+      value: { awardHash, end: 'declined' },
+    })
+    const upper = `0x${'AB'.repeat(32)}` as Hex
+    expect(parseAwardDeclined({ awardHash: upper, end: 'declined' }, upper).ok).toBe(true)
+  })
+
+  it('refuses another award, another end or any field it does not name', () => {
+    const other = `0x${'cd'.repeat(32)}`
+    expect(parseAwardDeclined({ awardHash: other, end: 'declined' }, awardHash).ok).toBe(false)
+    expect(parseAwardDeclined({ awardHash, end: 'lapsed' }, awardHash).ok).toBe(false)
+    expect(parseAwardDeclined({ awardHash, end: 'declined', next: 1 }, awardHash).ok).toBe(false)
+  })
+
+  it('has a path of its own beside the other auction routes', () => {
+    expect(SANDBOX_PATHS.auctionDeclines).toBe('/v1/sandbox/auctions/declines')
   })
 })

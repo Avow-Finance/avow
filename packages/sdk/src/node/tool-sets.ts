@@ -80,6 +80,8 @@ export const TOOL_SET_OF = {
   auctions: 'auctions',
   auction_outcome: 'auctions',
   tender_invites: 'auctions',
+  order_award: 'auctions',
+  decline_award: 'auctions',
   search_offers: 'advanced',
   withdraw_order: 'advanced',
   commitment_events: 'advanced',
