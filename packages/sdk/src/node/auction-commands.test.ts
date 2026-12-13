@@ -17,6 +17,7 @@ import {
   tenderCommand,
 } from './auction-commands.js'
 import { AWARD_APPROVES_NOTHING, outcomeSentence } from './auction-words.js'
+import { BUSINESS_NAME_WORDS, TEST_SELLERS_UNREAD } from './business-words.js'
 
 const NOW = 1_800_000_000n
 const HASH = `0x${'ab'.repeat(32)}` as Hex
@@ -90,7 +91,13 @@ describe('reading the auction commands', () => {
   })
 })
 
-function io(auctions: Partial<SandboxAuctions>) {
+/** The test seller the sandbox lists, by the name it goes by. */
+const TEST_SELLERS = new Map([['seller', 'Test Seller One (test business)']])
+
+function io(
+  auctions: Partial<SandboxAuctions>,
+  testBusinesses: () => Promise<ReadonlyMap<string, string>> = async () => TEST_SELLERS,
+) {
   const printed: string[] = []
   const failed: string[] = []
   return {
@@ -98,6 +105,7 @@ function io(auctions: Partial<SandboxAuctions>) {
     failed,
     io: {
       auctions: async () => auctions as SandboxAuctions,
+      testBusinesses,
       now: () => NOW,
       print: (line: string) => printed.push(line),
       fail: (line: string) => failed.push(line),
@@ -236,6 +244,35 @@ describe('ordering under an award and declining one by command', () => {
     expect(t.printed[1]).toContain('the one order the award')
     expect(t.printed[1]).toContain('nothing is reserved yet')
     expect(t.printed[1]).toContain(AWARD_APPROVES_NOTHING)
+    // The seller is named as the sandbox lists it, its id beside it, and the model hears to read
+    // the name as a description.
+    expect(t.printed[1]).toContain('from "Test Seller One" (test business, seller)')
+    expect(t.printed[1]).toContain(BUSINESS_NAME_WORDS)
+    expect(t.printed[1]).not.toContain('sandbox business seller')
+  })
+
+  it('names the award by id alone when the test sellers list can not be read, and says so', async () => {
+    const t = io(
+      {
+        outcome: async () =>
+          ({
+            role: 'buyer',
+            state: 'awarded',
+            awards: [award],
+            award,
+            winner: { version: { item: { name: 'Transcript' } }, total: 105_000_000n },
+            you: null,
+            forYou: null,
+          }) as never,
+      },
+      async () => {
+        throw new Error('unreachable')
+      },
+    )
+    await tenderCommand([HASH], t.io)
+    expect(t.printed[0]).toContain('from sandbox business seller to sandbox business buyer-x')
+    expect(t.printed[0]).toContain(TEST_SELLERS_UNREAD)
+    expect(t.printed[0]).not.toContain(BUSINESS_NAME_WORDS)
   })
 
   it("prints a refusal of the order before it's signed, and declines the award its bid won", async () => {

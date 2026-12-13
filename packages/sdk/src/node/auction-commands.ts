@@ -8,6 +8,7 @@ import {
   keptSentence,
   outcomeSentence,
 } from './auction-words.js'
+import { type Namer, namerFrom, type TestBusinesses } from './business-words.js'
 
 /**
  * The auction commands, `tender`, `auction` and `bid`. Each posts or bids once and exits, and each
@@ -144,6 +145,8 @@ export function readBidArgs(args: readonly string[]) {
 /** How a command prints, which a test replaces. */
 export interface AuctionCommandIo {
   auctions: () => Promise<SandboxAuctions>
+  /** Avow's test sellers by business id, each with the name the sandbox lists. */
+  testBusinesses: () => Promise<TestBusinesses>
   now: () => bigint
   print: (line: string) => void
   fail: (line: string) => void
@@ -174,8 +177,19 @@ async function orderUnder(a: SandboxAuctions, notice: Hex, io: AuctionCommandIo)
       if (step.step === 'agreed') io.print('The supplier agreed. Reserving under your mandate.')
     },
   })
-  return awardOrderedLines(ordered, io.now()).join(' ')
+  const named = await namerFrom(io.testBusinesses)
+  return said(awardOrderedLines(ordered, io.now(), named.name), named)
 }
+
+/** Where a notice stands, with each business it names as the sandbox names it. */
+async function outcomeOf(a: SandboxAuctions, notice: Hex, io: AuctionCommandIo): Promise<string> {
+  const seen = await a.outcome(notice)
+  const named = await namerFrom(io.testBusinesses)
+  return said([outcomeSentence(seen, io.now(), named.name)], named)
+}
+
+/** Lines that named businesses, then what the namer adds after them. */
+const said = (lines: string[], named: Namer): string => [...lines, ...named.words()].join(' ')
 
 /**
  * `avow-sandbox tender --item <name> --quantity <n> --deliver-in-hours <h> --invite <id,...>
@@ -188,7 +202,7 @@ export function tenderCommand(args: readonly string[], io: AuctionCommandIo): Pr
     'order' in read
       ? orderUnder(a, read.order, io)
       : 'read' in read
-        ? outcomeSentence(await a.outcome(read.read), io.now())
+        ? outcomeOf(a, read.read, io)
         : keptSentence(await a.postTender(read.tender), io.now()),
   )
 }
@@ -201,7 +215,7 @@ export function auctionCommand(args: readonly string[], io: AuctionCommandIo): P
   const read = readAuctionArgs(args)
   return run(io, async (a) =>
     'read' in read
-      ? outcomeSentence(await a.outcome(read.read), io.now())
+      ? outcomeOf(a, read.read, io)
       : keptSentence(await a.postAuction(read.auction), io.now()),
   )
 }
@@ -218,7 +232,7 @@ export function bidCommand(args: readonly string[], io: AuctionCommandIo): Promi
     if ('order' in read) return orderUnder(a, read.order, io)
     if ('decline' in read) return awardDeclinedSentence(await a.declineAward(read.decline))
     return 'read' in read
-      ? outcomeSentence(await a.outcome(read.read), io.now())
+      ? outcomeOf(a, read.read, io)
       : keptSentence(await a.bid(read.bid), io.now())
   })
 }
