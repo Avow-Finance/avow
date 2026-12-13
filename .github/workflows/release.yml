@@ -109,5 +109,9 @@ jobs:
     permissions:
       contents: read
     uses: ./.github/workflows/docs.yml
+    # A called workflow sees none of the caller's secrets unless they're passed, and on 13 Dec the
+    # docs environment's FERN_TOKEN reached the publish job empty without this. The docs workflow
+    # reads FERN_TOKEN alone.
+    secrets: inherit
     with:
       release_ref: ${{ github.sha }}

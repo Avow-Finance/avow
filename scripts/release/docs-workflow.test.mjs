@@ -84,6 +84,9 @@ test('the Release workflow publishes the docs after npm, from the commit it publ
   const docs = job(release, 'docs')
   assert.match(docs, /\n {4}needs: publish\n/)
   assert.match(docs, /\n {4}uses: \.\/\.github\/workflows\/docs\.yml\n/)
+  // A called workflow gets no secret unless the caller passes it, and the docs job needs
+  // FERN_TOKEN, which it reaches empty without this.
+  assert.match(docs, /\n {4}secrets: inherit\n/)
   assert.match(docs, /\n {6}release_ref: \$\{\{ github\.sha \}\}\n/)
   assert.match(
     job(release, 'desktop-extension'),

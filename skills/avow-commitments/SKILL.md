@@ -126,7 +126,7 @@ The reserve backs the offer's two charges and nothing else. The price is paid se
 
 ## When an auction is the right tool
 
-Reach for a sealed auction when your person wants several businesses to compete on price for one fixed-price order, and only when they ask for it. A tender asks suppliers your person named to bid on a quantity of one item. An auction sells units of an offer you publish to whichever buyer bids best. When your person already has an offer they like, `order` is simpler, and when they want to bargain with one seller, `negotiate` is the way. These tools are on npm from 0.16.2, `tender_invites` from 0.16.3, and `order_award` and `decline_award` from the next release.
+Reach for a sealed auction when your person wants several businesses to compete on price for one fixed-price order, and only when they ask for it. A tender asks suppliers your person named to bid on a quantity of one item. An auction sells units of an offer you publish to whichever buyer bids best. When your person already has an offer they like, `order` is simpler, and when they want to bargain with one seller, `negotiate` is the way. These tools are on npm from 0.16.2, `tender_invites` from 0.16.3, and `order_award` and `decline_award` from 0.16.6.
 
 Avow's testnet carries auctions, from the notice through the award to the order the award lets through.
 
