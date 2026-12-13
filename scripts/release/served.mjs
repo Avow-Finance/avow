@@ -5,10 +5,12 @@ import { onNpm, publicPackages } from './packages.mjs'
 
 /**
  * Asks npm for every public package at the version the checkout holds, again and again while some
- * aren't served yet, since npm can take a minute to serve a version it just took. Returns the
- * packages still missing after the last try, so an empty list means npm serves them all.
+ * aren't served yet, since npm can take a while to serve a version it just took. On 13 Dec it took
+ * 11 minutes to serve one package of 0.16.6, so it asks for up to 20 minutes, inside the docs
+ * publish job's 30. Returns the packages still missing after the last try, so an empty list means
+ * npm serves them all.
  */
-export async function unserved(packages, { served = onNpm, tries = 10, wait = 30_000 } = {}) {
+export async function unserved(packages, { served = onNpm, tries = 40, wait = 30_000 } = {}) {
   let missing = packages
   for (let attempt = 1; ; attempt++) {
     missing = missing.filter((manifest) => !served(manifest))
