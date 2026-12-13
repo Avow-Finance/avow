@@ -729,6 +729,33 @@ describe('ordering under an award and declining one', () => {
     expect(calls).toBe(1)
   })
 
+  it('stops seeing an order through and waits for it to settle when that order is withdrawn', async () => {
+    const signals: AbortSignal[] = []
+    let calls = 0
+    const quick = auctionTools({
+      auctions: async () =>
+        ({
+          orderAward: (_notice: Hex, p: { signal: AbortSignal }) => {
+            calls++
+            signals.push(p.signal)
+            return new Promise<AwardOrdered>((_done, fail) => {
+              p.signal.addEventListener('abort', () => fail(p.signal.reason))
+            })
+          },
+        }) as never,
+      testBusinesses: async () => new Set([TEST_SELLER]),
+      now: () => NOW,
+      wait: 5,
+    })
+    await quick.call('order_award', { notice: HASH })
+    await quick.stop('f'.repeat(32))
+    expect(signals[0]?.aborted).toBe(true)
+    // The next call starts the run again, which carries the kept order on.
+    await quick.call('order_award', { notice: HASH })
+    expect(calls).toBe(2)
+    expect(signals[1]?.aborted).toBe(false)
+  })
+
   it('declines the award its bid won and says what follows, with no fault named', async () => {
     const answer = await tools({
       declineAward: async () => ({ noticeHash: HASH, award: award as never, awardHash: HASH }),

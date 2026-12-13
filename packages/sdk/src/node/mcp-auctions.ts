@@ -23,7 +23,7 @@ import {
 } from '../sandbox/auctions.js'
 import { SellerMandateRefusal } from '../sandbox/seller-mandate.js'
 import { toDollars } from '../sandbox/terms.js'
-import { AwardOrderRefusal } from '../sandbox/thread-buying.js'
+import { AwardOrderRefusal, type ThreadBuyStep } from '../sandbox/thread-buying.js'
 import { NOTICE_HASH, OFFER_ID } from './auction-commands.js'
 import {
   AWARD_APPROVES_NOTHING,
@@ -543,6 +543,9 @@ export interface AuctionToolDeps {
 type AwardRun = {
   ended: AwardOrdered | null
   failed: { error: unknown } | null
+  /** The order the run opened, once it says so, or null while it hasn't. */
+  orderId: string | null
+  stop: AbortController
   done: Promise<void>
 }
 
@@ -702,8 +705,18 @@ export function auctionTools(deps: AuctionToolDeps) {
     const running = runs.get(notice)
     if (running) return running
     const every = deps.pollEvery === undefined ? {} : { pollEvery: deps.pollEvery }
-    const run: AwardRun = { ended: null, failed: null, done: Promise.resolve() }
-    run.done = auctions.orderAward(notice, every).then(
+    const stop = new AbortController()
+    const run: AwardRun = {
+      ended: null,
+      failed: null,
+      orderId: null,
+      stop,
+      done: Promise.resolve(),
+    }
+    const onStep = (step: ThreadBuyStep) => {
+      if (step.step === 'opened') run.orderId = step.order.orderId
+    }
+    run.done = auctions.orderAward(notice, { ...every, onStep, signal: stop.signal }).then(
       (ordered) => {
         run.ended = ordered
       },
@@ -774,6 +787,22 @@ export function auctionTools(deps: AuctionToolDeps) {
   }
 
   return {
+    /**
+     * Stops seeing through every order under an award that is or may be `orderId`, and waits for
+     * each run to settle, so a withdrawal never races this server's own funding of the same order.
+     * A run in the middle of funding finishes it. A run stopped here is started again, carrying its
+     * order on, by the next `order_award` call on its notice.
+     */
+    async stop(orderId: string): Promise<void> {
+      const stopping = [...runs].filter(
+        ([, run]) => !run.ended && !run.failed && (run.orderId ?? orderId) === orderId,
+      )
+      for (const [notice, run] of stopping) {
+        run.stop.abort(new Error('Stopped seeing the order under the award through'))
+        await run.done
+        runs.delete(notice)
+      }
+    },
     async call(name: AuctionTool, args: Record<string, unknown>): Promise<ToolAnswer> {
       try {
         return await run[name](args)
