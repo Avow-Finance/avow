@@ -295,4 +295,33 @@ describe('avow-sandbox sell-loop', () => {
       expect(lines.join('\n')).toContain(said)
     }
   })
+
+  it("stops the test buyer's side when your agent stops, so nothing runs on", async () => {
+    const order = { orderId: 'ord_1', status: 'new' } as unknown as ServiceOrder
+    let stopped = false
+    const seller: SellLoopDeps['seller'] = {
+      ...bargainWorld({ counter: null }).seller,
+      published: async () => [listed],
+      inbox: async () => [order],
+      sell: async () => {
+        throw new Error(
+          "The seller's mandate doesn't allow this sale (seller_mandate.under_price_floor).",
+        )
+      },
+    }
+    const services: SellLoopBuyer['services'] = {
+      ...bargainWorld({ counter: null }).services,
+      async buy(p) {
+        p.onStep?.({ step: 'ordered', order })
+        await new Promise<void>((done) => p.signal?.addEventListener('abort', () => done()))
+        stopped = true
+        throw new Error('stopped')
+      },
+    }
+    const { d, lines } = deps(seller, ready(services))
+    expect(await runSellLoop(d)).toEqual({ ok: false })
+    expect(stopped).toBe(true)
+    expect(lines.join('\n')).toContain('Your agent stopped before it accepted')
+    expect(lines.join('\n')).toContain('seller_mandate.under_price_floor')
+  })
 })

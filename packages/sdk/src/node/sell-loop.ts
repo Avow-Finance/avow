@@ -285,7 +285,7 @@ export async function runSellLoop(d: SellLoopDeps): Promise<{ ok: boolean }> {
   const ended =
     plan.kind === 'bargain'
       ? await bargain(d, buyer, offer, every, stepWait, sleep)
-      : await fixed(d, buyer, offer, every, sleep)
+      : await fixed(d, buyer, offer, every, stepWait, sleep)
   if (!ended) return { ok: false }
   d.log('What npx avow-sandbox sales says now:')
   for (const line of await d.report()) d.log(line)
@@ -380,36 +380,56 @@ async function bargain(
     d.log(`The test buyer accepted your agent's counter-offer at ${formatUsd(price)} a unit.`)
   }
 
-  // The test buyer funds the agreed terms, and your agent accepts on its lock.
+  // The test buyer funds the agreed terms, and your agent accepts on its lock. The buyer's side
+  // stops waiting once your agent has stopped, so nothing runs on after the run ends.
+  const stopBuyer = new AbortController()
   const fundingEnded = { failed: false }
   const funding = buyer.services
     .negotiate({
       resume: orderId,
       pollEvery: every,
+      signal: stopBuyer.signal,
       onStep: (s) => {
         const line = threadBuyLine(s)
         if (line) d.log(line)
       },
     })
-    .then((outcome) => {
-      fundingEnded.failed = !outcome.ok
-      return outcome
-    })
+    .then(
+      (outcome) => {
+        fundingEnded.failed = !outcome.ok
+        return outcome
+      },
+      (error: unknown) => {
+        fundingEnded.failed = true
+        return { error }
+      },
+    )
   let accepted: ThreadSellStep | null
   try {
-    ;[accepted] = await Promise.all([
-      sellerStep(d, orderId, every, Date.now() + stepWait, sleep, () => fundingEnded.failed),
-      funding,
-    ])
+    accepted = await sellerStep(
+      d,
+      orderId,
+      every,
+      Date.now() + stepWait,
+      sleep,
+      () => fundingEnded.failed,
+    )
   } catch (error) {
-    d.log(`The sale stopped before it was committed. ${errorText(error)}`)
+    stopBuyer.abort()
+    await funding
+    d.log(`Your agent stopped before it accepted, so nothing was committed. ${errorText(error)}`)
     return false
   }
+  if (accepted?.step !== 'accepted') stopBuyer.abort()
   const outcome = await funding
   if (accepted) {
     d.log(
       `${threadSellSentence(orderId, accepted)}${accepted.step === 'accepted' ? link(accepted.acceptedIn) : ''}`,
     )
+  }
+  if ('error' in outcome) {
+    d.log(`The test buyer stopped before the sale was committed. ${errorText(outcome.error)}`)
+    return false
   }
   if (!outcome.ok || accepted?.step !== 'accepted') {
     d.log(
@@ -425,16 +445,22 @@ async function fixed(
   buyer: SellLoopBuyer,
   offer: ServiceOfferVersion,
   every: number,
+  stepWait: number,
   sleep: (ms: number) => Promise<void>,
 ): Promise<boolean> {
   const mine = new Set<string>()
   let done = false
   let acceptedHere = false
+  // The test buyer's order would be sent again for up to an hour while your agent doesn't answer,
+  // so the run stops it once your agent stops, or after a few steps' wait.
+  const stopBuyer = new AbortController()
+  const cap = setTimeout(() => stopBuyer.abort(), 3 * stepWait)
   const buying = buyer.services
     .buy({
       offer,
       quantity: 1,
       pollEvery: every,
+      signal: stopBuyer.signal,
       onStep: (step) => {
         if (step.step === 'ordered' || step.step === 'ordered_again') mine.add(step.order.orderId)
         const line = buyLine(step)
@@ -443,7 +469,10 @@ async function fixed(
     })
     .finally(() => {
       done = true
+      clearTimeout(cap)
     })
+  // Read below once your agent's side ends, and handled here so an early failure waits for that.
+  buying.catch(() => {})
   // Your agent takes each step on the test buyer's order as `listen` does, until the purchase ends.
   const selling = (async () => {
     while (!done) {
@@ -458,15 +487,22 @@ async function fixed(
     }
   })()
   try {
-    const [outcome] = await Promise.all([buying, selling])
+    await selling
+  } catch (error) {
+    stopBuyer.abort()
+    await buying.catch(() => null)
+    d.log(`Your agent stopped before it accepted, so nothing was committed. ${errorText(error)}`)
+    return false
+  }
+  try {
+    const outcome = await buying
     if (!outcome.ok || !acceptedHere) {
       d.log('The order ended with nothing committed.')
       return false
     }
     return true
   } catch (error) {
-    done = true
-    d.log(`The sale stopped before it was committed. ${errorText(error)}`)
+    d.log(`The test buyer stopped before the sale was committed. ${errorText(error)}`)
     return false
   }
 }
