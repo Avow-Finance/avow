@@ -1,29 +1,46 @@
 name: Docs
 
-# Publishes the developer docs in fern/ to the docs site whenever a change to them reaches main, so
-# the site never falls behind the repo, and a maintainer can also run it by hand. It checks the docs
-# first, so a broken page never replaces a working one. Publishing needs the docs environment's
+# The docs site describes what npm serves, so only a release publishes it. The Release workflow
+# calls this once every package has reached npm, naming the commit it published. A maintainer can
+# also run it by hand, which publishes the latest release's docs again, or a docs fix on a branch
+# made from that release's tag, which may change nothing outside fern/. Either way it checks that
+# npm serves every package at that commit's version first, and checks the docs, so a broken page
+# never replaces a working one.
+#
+# A change to the docs reaching main publishes only a preview, at a link of its own that the run's
+# log prints, so a maintainer can read it before the next release. Both use the docs environment's
 # FERN_TOKEN secret, which `fern token` makes for the avow organization.
 on:
   push:
     branches: [main]
     paths:
       - fern/**
+  workflow_call:
+    inputs:
+      release_ref:
+        description: The commit the release published, whose docs go live
+        required: true
+        type: string
   workflow_dispatch:
+    inputs:
+      docs_fix:
+        description: A branch made from the latest release's tag that changes only fern/. Leave it empty to publish the latest release as it is.
+        required: false
+        type: string
 
 permissions:
   contents: read
 
-concurrency:
-  group: docs
-  cancel-in-progress: false
-
 jobs:
-  publish:
-    name: Publish the docs
+  preview:
+    name: Publish a preview of main's docs
+    if: github.event_name == 'push' && !inputs.release_ref
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     environment: docs
+    concurrency:
+      group: docs-preview
+      cancel-in-progress: true
     steps:
       - name: Check out
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -35,11 +52,98 @@ jobs:
         with:
           node-version-file: .nvmrc
 
-      # The same Fern version fern.config.json pins, so the check and the publish match.
+      # The same Fern version fern.config.json pins, so the check and the preview match.
       - name: Check the docs
         run: npx --yes fern-api@5.190.0 check
 
+      # One stable preview for main, which each push replaces. The live site doesn't move.
+      - name: Publish the preview
+        run: npx --yes fern-api@5.190.0 generate --docs --preview --id main
+        env:
+          FERN_TOKEN: ${{ secrets.FERN_TOKEN }}
+
+  publish:
+    name: Publish the docs
+    if: inputs.release_ref || github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    environment: docs
+    concurrency:
+      group: docs-publish
+      cancel-in-progress: false
+    steps:
+      # The Release workflow names its commit. Run by hand, this reads the latest release, which
+      # the Release workflow tags at the commit it published, and takes a docs fix only on top of it.
+      - name: Find the release to publish
+        id: release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_REF: ${{ inputs.release_ref }}
+          DOCS_FIX: ${{ inputs.docs_fix }}
+        run: |
+          if [ -n "$RELEASE_REF" ]; then
+            echo "ref=$RELEASE_REF" >> "$GITHUB_OUTPUT"
+            echo "Publishing the docs from the release at $RELEASE_REF"
+            exit 0
+          fi
+          tag="$(gh release view --repo "$GITHUB_REPOSITORY" --json tagName --jq .tagName)"
+          if [ -z "$tag" ]; then
+            echo "There's no release to publish the docs from" >&2
+            exit 1
+          fi
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+          echo "ref=${DOCS_FIX:-$tag}" >> "$GITHUB_OUTPUT"
+          echo "Publishing the docs from ${DOCS_FIX:-$tag}, on the latest release $tag"
+
+      # This workflow's own scripts, which a release from before them may not hold.
+      - name: Check out this workflow's scripts
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          path: tools
+
+      # The whole history, so a docs fix can be compared with the release it sits on.
+      - name: Check out the release
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          ref: ${{ steps.release.outputs.ref }}
+          path: release
+          fetch-depth: 0
+
+      # A fix that changed anything but the docs, or doesn't sit on the release, could describe
+      # what npm doesn't serve, so it's refused.
+      - name: Check a docs fix changes only the docs since the release
+        if: inputs.docs_fix
+        working-directory: release
+        env:
+          TAG: ${{ steps.release.outputs.tag }}
+        run: |
+          if ! git merge-base --is-ancestor "refs/tags/$TAG" HEAD; then
+            echo "The docs fix isn't built on the latest release, $TAG" >&2
+            exit 1
+          fi
+          changed="$(git diff --name-only "refs/tags/$TAG" HEAD -- . ':(exclude)fern')"
+          if [ -n "$changed" ]; then
+            echo "The docs fix changes more than fern/ since $TAG:" >&2
+            echo "$changed" >&2
+            exit 1
+          fi
+
+      - name: Set up Node
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version-file: release/.nvmrc
+
+      - name: Check npm serves every package at the release's version
+        run: node tools/scripts/release/served.mjs release
+
+      - name: Check the docs
+        working-directory: release
+        run: npx --yes fern-api@5.190.0 check
+
       - name: Publish
+        working-directory: release
         run: npx --yes fern-api@5.190.0 generate --docs
         env:
           FERN_TOKEN: ${{ secrets.FERN_TOKEN }}

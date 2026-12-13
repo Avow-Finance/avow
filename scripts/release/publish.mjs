@@ -1,6 +1,6 @@
-import { execFileSync, spawnSync } from 'node:child_process'
+import { execFileSync } from 'node:child_process'
 import { join, resolve } from 'node:path'
-import { publicPackages, tarballOf } from './packages.mjs'
+import { onNpm, publicPackages, tarballOf } from './packages.mjs'
 
 // Publishes each packed package that npm doesn't have yet, dependencies first, so a release that
 // stopped part way can run again and finish. npm signs each with this workflow's identity, which
@@ -8,8 +8,7 @@ import { publicPackages, tarballOf } from './packages.mjs'
 const dir = resolve(process.argv[2] ?? 'packed')
 for (const { manifest } of publicPackages()) {
   const id = `${manifest.name}@${manifest.version}`
-  const seen = spawnSync('npm', ['view', id, 'version'], { encoding: 'utf8' })
-  if (seen.status === 0 && seen.stdout.trim() === manifest.version) {
+  if (onNpm(manifest)) {
     console.log(`${id} is already on npm`)
     continue
   }
