@@ -33,7 +33,9 @@ import { type Address, type Hex, isAddress } from 'viem'
  * notice the agent posted and each bid it signed, with Avow's receipt once it came back, so a send
  * that ends with no answer is sent again unchanged and the agent can check the outcome against its
  * own bid. `tool-sets` holds the MCP server's tool sets the agent or its developer turned on, so a
- * client that doesn't refresh its list mid-session lists them once it starts again.
+ * client that doesn't refresh its list mid-session lists them once it starts again. `test-buyer`
+ * holds the root key of the test business `avow-sandbox sell-loop` buys with, and only ever in that
+ * test buyer's own folder inside `.avow`, never beside a business's own items.
  */
 export type SandboxStoreItem =
   | 'business'
@@ -57,6 +59,7 @@ export type SandboxStoreItem =
   | 'tool-sets'
   | 'firm-quotes'
   | 'firm-quote-opt-in'
+  | 'test-buyer'
 
 /**
  * Where a sandbox keeps its items, as text. In Node it's the `.avow` folder of the working

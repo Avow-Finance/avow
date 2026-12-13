@@ -49,6 +49,7 @@ import {
 } from './runner.js'
 import { keepSession, sessionForNextRun } from './runner-session.js'
 import { salesCommand } from './sales.js'
+import { sellLoopCommand } from './sell-loop.js'
 import { sellCommand } from './sell-setup.js'
 import {
   askToApproveSaleCommand,
@@ -183,6 +184,9 @@ async function main(args: readonly string[]): Promise<void> {
   if (args[0] === 'test-sellers') return testSellersCommand()
   // A kept booking and a late cancellation, within the mandate the agent already holds.
   if (args[0] === 'loop') return loopCommand(args.slice(1))
+  // A test buyer, a test business of its own, buys from this folder's selling agent, which
+  // answers within its seller's mandate. Only the test buyer's own key approves anything.
+  if (args[0] === 'sell-loop') return sellLoopCommand(args.slice(1))
   // Four scenarios a developer runs to see their agent do something new, each approving nothing.
   if (args[0] === 'try') return tryCommand(args.slice(1))
   const help = helpFor(args)

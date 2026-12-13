@@ -1,5 +1,6 @@
 import { formatUsd } from '@avow-finance/spec'
 import { type SalesReport, salesReport } from '../sandbox/sales-report.js'
+import type { SandboxStore } from '../sandbox/store.js'
 import { fileStore, SANDBOX_DIR } from './platform.js'
 
 /**
@@ -82,6 +83,18 @@ export function salesLines(r: SalesReport): string[] {
   return lines
 }
 
+/** Everything `sales` prints for a folder's store, which `sell-loop` prints too once it sells. */
+export async function salesOutput(
+  store: SandboxStore,
+  now: bigint,
+  since?: bigint,
+): Promise<string[]> {
+  return [
+    `From ${SANDBOX_DIR} in this folder. Buyers aren't named, since the folder doesn't keep them.`,
+    ...salesLines(await salesReport(store, now, since)),
+  ]
+}
+
 export async function salesCommand(args: readonly string[]): Promise<void> {
   const read = readSince(args)
   if ('error' in read) {
@@ -89,9 +102,5 @@ export async function salesCommand(args: readonly string[]): Promise<void> {
     process.exit(1)
   }
   const now = BigInt(Math.floor(Date.now() / 1000))
-  const report = await salesReport(fileStore(), now, read.since ?? undefined)
-  console.log(
-    `From ${SANDBOX_DIR} in this folder. Buyers aren't named, since the folder doesn't keep them.`,
-  )
-  for (const line of salesLines(report)) console.log(line)
+  for (const line of await salesOutput(fileStore(), now, read.since ?? undefined)) console.log(line)
 }
