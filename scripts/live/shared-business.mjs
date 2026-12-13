@@ -37,6 +37,16 @@ export const OWN_BUSINESS = Object.freeze({
 })
 
 /**
+ * Live files that register businesses of their own and so run only when started by hand, each
+ * with why. Each skips itself when the runner names a shared business, so a nightly run registers
+ * no more than its own and the ones `OWN_BUSINESS` lists.
+ */
+export const BY_HAND = Object.freeze({
+  'packages/sdk/src/node/sell-loop.live.test.ts':
+    "sell-loop sets up a test buyer of its own, a second business beside the seller the file registers, and one more registration would take a nightly run past the sandbox's daily test dollars for one client.",
+})
+
+/**
  * Live files that have to run on the shared business before any other file touches its lock, each
  * with why. The runner runs them first, in this order, ahead of every other file.
  */

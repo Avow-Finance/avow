@@ -5,12 +5,15 @@ import { describe, expect, it } from 'vitest'
 
 const DIST = join(dirname(fileURLToPath(import.meta.url)), '..', '..', 'dist')
 
-/** Every SDK module a module loads, following its relative imports through the build. */
-function graph(entry: string): Set<string> {
+/**
+ * Every SDK module a module loads, following its relative imports through the build, without
+ * following any module in `apart`.
+ */
+function graph(entry: string, apart: readonly string[] = []): Set<string> {
   const seen = new Set<string>()
   const visit = (file: string) => {
     const path = normalize(file)
-    if (seen.has(path)) return
+    if (seen.has(path) || apart.includes(relative(DIST, path).split('\\').join('/'))) return
     seen.add(path)
     const text = readFileSync(path, 'utf8')
     for (const [, spec] of text.matchAll(/(?:from|import)\s*\(?\s*['"](\.{1,2}\/[^'"]+)['"]/g)) {
@@ -88,6 +91,25 @@ describe("the agent's side of the SDK", () => {
     expect(graph('slices-entry.js').has('node/worker-socket.js')).toBe(false)
     for (const entry of ['agent-entry.js', 'node-agent.js']) {
       expect(graph(entry).has('slices/parent-signer.js'), entry).toBe(false)
+    }
+  })
+
+  it("keeps sell-loop to the test buyer's own key, and never the developer's business key", () => {
+    // sell-loop sets up a test buyer, a business of its own, whose root key registers it, puts its
+    // buying agent's key on and names the seller on its own lock. Those modules load only through
+    // the test buyer's module, which opens only the test buyer's folder.
+    const buyer = 'node/sell-loop-buyer.js'
+    const loaded = graph('node/sell-loop.js')
+    expect(loaded.has(buyer)).toBe(true)
+    expect(loaded.has('sandbox/services.js')).toBe(true)
+    expect(BUSINESS_SIDE.filter((m) => graph('node/sell-loop.js', [buyer]).has(m))).toEqual([])
+    expect(BUSINESS_SIDE.filter((m) => graph(buyer).has(m))).toEqual([
+      'sandbox/mandate.js',
+      'sandbox/business.js',
+    ])
+    // The developer's own root key is sealed in business.json, which only these read and open.
+    for (const m of ['sandbox/business-store.js', 'sandbox/vault.js', 'sandbox/setup.js']) {
+      expect(loaded.has(m), m).toBe(false)
     }
   })
 })

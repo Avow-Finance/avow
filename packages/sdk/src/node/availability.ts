@@ -104,6 +104,7 @@ export const COMMAND_AVAILABILITY = {
   'ask-to-change': TESTNET,
   verify: TESTNET,
   loop: TESTNET,
+  'sell-loop': { status: 'next-release' },
   try: TESTNET,
   'test-sellers': TESTNET,
   'top-up': TESTNET,
