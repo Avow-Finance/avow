@@ -100,6 +100,8 @@ function side(o: {
   full?: bigint
   /** What Avow answers a supplier's move with instead of taking it. */
   supplierRefused?: Error
+  /** Whether the thread is the order an award of this seller's own auction lets through. */
+  awarded?: boolean
 }) {
   const signing = privateKeyToAccount(generatePrivateKey())
   const sent: SignedMove[] = []
@@ -127,6 +129,7 @@ function side(o: {
     }),
     settlement,
     published: async () => o.published ?? [base],
+    awarded: async () => o.awarded ?? false,
     checkBuyer: async (c) => {
       buyerChecks.push(c)
       return o.buyerCheck ?? passes
@@ -257,6 +260,13 @@ describe("a side's own moves in a thread", () => {
       reason: 'offer.superseded',
     })
     expect([...buyer.sent, ...seller.sent, ...replaced.sent]).toEqual([])
+  })
+
+  it('lets a seller accept an order on the clearing version an award of its own auction lets through', async () => {
+    const order = opened()
+    const seller = side({ as: 'supplier', order, published: [], awarded: true })
+    await seller.moves.acceptProposal(order.orderId)
+    expect(seller.sent.map((m) => m.move.kind)).toEqual(['accept'])
   })
 
   it("lets the buyer accept the seller's counter-offer once the buyer's mandate holds its terms", async () => {

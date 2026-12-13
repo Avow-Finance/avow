@@ -2988,8 +2988,10 @@ export function mcpAgent(
     const orderId = typeof args.order === 'string' ? args.order.trim() : ''
     if (orderId === '') throw new RangeError('Give the id of an order your business sent')
     const mine = await services()
-    // This server stops seeing the thread through first, so it never funds what it withdraws.
+    // This server stops seeing the thread through first, so it never funds what it withdraws,
+    // whether it was seeing it through as a thread or as the order under an award.
     await threadTools.stop(orderId)
+    await auctions.stop(orderId)
     const thread = await mine.withdrawThread(orderId)
     if (thread) {
       return {

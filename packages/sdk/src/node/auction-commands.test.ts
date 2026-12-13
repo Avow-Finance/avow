@@ -1,7 +1,13 @@
 import type { Hex } from 'viem'
 import { describe, expect, it } from 'vitest'
 import type { AuctionOutcome } from '../sandbox/auction-reading.js'
-import { AuctionRefusal, BidderCooldown, type SandboxAuctions } from '../sandbox/auctions.js'
+import {
+  AuctionRefusal,
+  type AwardOrdered,
+  BidderCooldown,
+  type SandboxAuctions,
+} from '../sandbox/auctions.js'
+import { AwardOrderRefusal } from '../sandbox/thread-buying.js'
 import {
   auctionCommand,
   bidCommand,
@@ -10,7 +16,7 @@ import {
   readTenderArgs,
   tenderCommand,
 } from './auction-commands.js'
-import { AWARD_ORDER_LATER, outcomeSentence } from './auction-words.js'
+import { AWARD_APPROVES_NOTHING, outcomeSentence } from './auction-words.js'
 
 const NOW = 1_800_000_000n
 const HASH = `0x${'ab'.repeat(32)}` as Hex
@@ -74,6 +80,10 @@ describe('reading the auction commands', () => {
       bid: { noticeHash: HASH, offer: OFFER },
     })
     expect(readBidArgs([HASH])).toEqual({ read: HASH })
+    expect(readBidArgs([HASH, '--order'])).toEqual({ order: HASH })
+    expect(readBidArgs([HASH, '--decline'])).toEqual({ decline: HASH })
+    expect(readTenderArgs([HASH, '--order'], NOW)).toEqual({ order: HASH })
+    expect(() => readTenderArgs([HASH, '--decline'], NOW)).toThrow('--order')
     expect(() => readBidArgs([HASH, '--price', '1', '--offer', OFFER])).toThrow('--price')
     expect(() => readBidArgs(['nope'])).toThrow("notice's digest")
     expect(() => readBidArgs([HASH, '--price', '1.234'])).toThrow('dollars')
@@ -146,7 +156,7 @@ describe('the words for an outcome', () => {
   const base = { role: 'bidder' as const, awards: [award], award, forYou: null }
   const winner = { version: { item: { name: 'Transcript' } } as never, total: 105_000_000n }
 
-  it('hands the award to the agent it names, and says ordering comes later', () => {
+  it('hands the award to the agent it names, orders nothing, and says how to order or decline', () => {
     const said = outcomeSentence(
       {
         ...base,
@@ -165,8 +175,10 @@ describe('the words for an outcome', () => {
     )
     expect(said).toContain('Your bid won.')
     expect(said).toContain('"Transcript"')
-    expect(said).toContain(AWARD_ORDER_LATER)
-    expect(said).toContain('An award approves nothing')
+    expect(said).toContain('Nothing is ordered yet')
+    expect(said).toContain('Running the same command with --order')
+    expect(said).toContain('Running bid <notice> --decline')
+    expect(said).toContain(AWARD_APPROVES_NOTHING)
   })
 
   it('tells a losing bidder only the winning total, and a lapse with no fault named', () => {
@@ -192,5 +204,52 @@ describe('the words for an outcome', () => {
         ),
       ).not.toMatch(NEUTRAL)
     }
+  })
+})
+
+describe('ordering under an award and declining one by command', () => {
+  const ordered = {
+    noticeHash: HASH,
+    award,
+    awardHash: HASH,
+    version: { item: { name: 'Transcript' } },
+    orderId: 'f'.repeat(32),
+    outcome: null,
+    order: { orderId: 'f'.repeat(32), status: 'open', thread: { moves: [] } },
+    authorized: { perCommitment: 0n, atOnce: 0n, suppliers: [], until: NOW },
+    agentKey: `0x${'0b'.repeat(20)}`,
+  } as never as AwardOrdered
+
+  it('orders under the award with tender or bid, saying each step and where it got to', async () => {
+    const asked: Hex[] = []
+    const t = io({
+      orderAward: async (notice, p) => {
+        asked.push(notice)
+        p?.onStep?.({ step: 'opened', order: ordered.order })
+        return ordered
+      },
+    })
+    await tenderCommand([HASH, '--order'], t.io)
+    await bidCommand([HASH, '--order'], t.io)
+    expect(asked).toEqual([HASH, HASH])
+    expect(t.printed[0]).toContain(`as order ${'f'.repeat(32)}`)
+    expect(t.printed[1]).toContain('the one order the award')
+    expect(t.printed[1]).toContain('nothing is reserved yet')
+    expect(t.printed[1]).toContain(AWARD_APPROVES_NOTHING)
+  })
+
+  it("prints a refusal of the order before it's signed, and declines the award its bid won", async () => {
+    const t = io({
+      orderAward: async () => {
+        throw new AwardOrderRefusal('auction.award_lapsed', 'award', "The award's window has ended")
+      },
+      declineAward: async () => ({ noticeHash: HASH, award, awardHash: HASH }),
+    })
+    await tenderCommand([HASH, '--order'], t.io)
+    expect(t.failed[0]).toContain('auction.award_lapsed')
+    expect(t.failed[0]).toContain('Nothing was signed or sent')
+    await bidCommand([HASH, '--decline'], t.io)
+    expect(t.printed.at(-1)).toContain('Declined the first award')
+    expect(t.printed.at(-1)).not.toMatch(NEUTRAL)
   })
 })

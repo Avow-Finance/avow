@@ -106,14 +106,17 @@ export const HELP_ALL = `avow-sandbox [start | job | fresh] [--provider local|an
   tender   posts a tender from this agent for --quantity <n> of --item <name>, delivered within
            --deliver-in-hours <h>, inviting --invite <id,...> to bid, with --ceiling <dollars>
            and --open-minutes <m> if you like. Hand the digest it prints to each supplier.
-           tender <notice> reads where it stands, which also makes the award once bidding closes
+           tender <notice> reads where it stands, which also makes the award once bidding closes.
+           tender <notice> --order places the one order the award lets through and funds it
+           once the supplier agrees
   auction  posts an auction of --units <n> of the offer --offer <id> this folder publishes, at
            or above --floor <dollars>, after holding it to the seller's mandate.
            auction <notice> reads where it stands
   bid      places one sealed bid on <notice>, --price <dollars> a unit on an auction or
            --offer <id> on a tender, checked against this agent's own mandate before it's
            signed. A bid holds and can't be taken back. bid <notice> reads the outcome against
-           this agent's bid. Ordering an award comes in a later release
+           this agent's bid. bid <notice> --order orders under an auction's award this agent won,
+           and bid <notice> --decline hands the award its bid won to the next bid
   ask-to-sell  guided setup for a seller's mandate. It asks what only a person can say, what
            the agent may sell, its lowest price, the most outstanding, how far ahead, the end
            date, the buyers, who decides each sale and, when the offer opens terms to

@@ -1,4 +1,5 @@
 import {
+  type AuctionAward,
   type CommitmentReference,
   canonicalJson,
   type DeclineReason,
@@ -17,6 +18,7 @@ import {
   offerListingRequestOf,
   offerVersionId,
   offerVersionProblem,
+  parseAuctionRead,
   parseOfferListing,
   parseOfferListings,
   parseOfferVersion,
@@ -58,6 +60,7 @@ import { type Address, type Hex, isAddressEqual, toHex } from 'viem'
 import { AvowApiError, routeAbsent, signingRequestKey } from '../http.js'
 import { quoteService } from '../service/quote.js'
 import { type SandboxAgent, sandboxAgent } from './agent.js'
+import { awardedClearing } from './awarded-sale.js'
 import { pause } from './connect.js'
 import { firmQuotedVersion, keepFirmQuote } from './firm-quote-kept.js'
 import {
@@ -76,6 +79,7 @@ import {
   mailboxContext,
   systemClock,
 } from './mailbox-context.js'
+import { type MandateLimits, mandateLimitsOf } from './mandate-limits.js'
 import {
   acceptableOffers,
   publishedAfter,
@@ -124,6 +128,7 @@ import {
   type ProposedTerms,
   type ThreadBuyOutcome,
   type ThreadBuyStep,
+  ThreadCopyRefusal,
   threadBuying,
 } from './thread-buying.js'
 import { type CounterChange, threadMoves } from './thread-moves.js'
@@ -245,6 +250,19 @@ export type ServiceSellStep =
       first: boolean
       standing: SellerStanding
     }
+
+/** Where an order under an award got to, with what its report names. */
+export interface AwardOrderSeen {
+  orderId: string
+  /** How seeing the order through ended this time, or null when this folder already saw it end. */
+  outcome: ThreadBuyOutcome | null
+  /** The thread as Avow holds it now. */
+  order: ThreadOrder
+  /** The limits of the mandate the agent ordered under, as the mandate states them. */
+  authorized: MandateLimits
+  /** The agent's enrolled key, which the link to stop new commitments names. */
+  agentKey: Address
+}
 
 /** A thread order read from Avow, with what its replay found, or null when it replays. */
 export interface ReadThread {
@@ -585,6 +603,25 @@ export interface SandboxServices {
       signal?: AbortSignal
     },
   ): Promise<ThreadBuyOutcome>
+  /**
+   * Orders under an award `sandboxAuctions` read and replayed, and sees the order through as
+   * `negotiate` does. It opens the one thread order the award lets through, at the award's terms
+   * and naming it by `awardHash`, after holding it to the award, the thread's rules and the agent's
+   * mandate, or carries on the one this folder already opened under the award, so from one folder
+   * an award is ordered and funded once. A refusal before anything is signed is an
+   * `AwardOrderRefusal`. Once the supplier agrees it funds the order under the agent's mandate,
+   * which Avow approves only while the award stands, and waits for the supplier to accept on the
+   * lock. The commitment exists only once that acceptance is there. `outcome` is null when this
+   * folder already saw the order end, and `order` is then the thread as Avow holds it.
+   */
+  orderUnderAward(o: {
+    award: AuctionAward
+    awardHash: Hex
+    offer: ServiceOfferVersion
+    onStep?: (step: ThreadBuyStep) => void
+    pollEvery?: number
+    signal?: AbortSignal
+  }): Promise<AwardOrderSeen>
   /**
    * Opens a thread order with this agent's first proposal, after the same checks as `negotiate`,
    * and answers with the thread as Avow holds it, without waiting on the supplier.
@@ -1975,6 +2012,7 @@ export async function sandboxServices(o: MailboxOptions = {}): Promise<SandboxSe
     },
     settlement,
     published: publishedServices,
+    awarded: async (order) => (await awardedVersion(order)) !== null,
     checkBuyer,
     sellerStanding,
     // A supplier's counter-offer or acceptance signs an agreement, so like a quote it's held to
@@ -2037,6 +2075,28 @@ export async function sandboxServices(o: MailboxOptions = {}): Promise<SandboxSe
     now: systemClock,
   })
 
+  /**
+   * The clearing version an award of this folder's own auction lets a thread order through on, or
+   * null, read as the auction's poster with the folder's signing key.
+   */
+  const awardedVersion = (order: ThreadOrder) =>
+    awardedClearing(
+      {
+        store,
+        chainId: deployment.chainId,
+        agentKey: context.agentKey.accessKeyAddress,
+        acceptable: acceptableServices,
+        readNotice: (noticeHash) =>
+          context.needSupplier().asSupplier({
+            domain,
+            path: SANDBOX_PATHS.auctionNotice(noticeHash),
+            body: {},
+            read: (json) => parseAuctionRead(json, { chainId: deployment.chainId, noticeHash }),
+          }),
+      },
+      order,
+    )
+
   // The buyer's side of a thread order: opening it, and funding it once it's agreed.
   const buyingThreads = threadBuying({
     businessId: business.businessId,
@@ -2088,7 +2148,8 @@ export async function sandboxServices(o: MailboxOptions = {}): Promise<SandboxSe
     // replaced after the thread was agreed.
     acceptFunded: async (order, agreed) => {
       const base = order.thread.base
-      const publishes = publishedOffer({ offer: base }, await acceptableServices())
+      const publishes =
+        publishedOffer({ offer: base }, await acceptableServices()) ?? (await awardedVersion(order))
       return acceptFunded({
         orderId: order.orderId,
         buyer: order.buyer,
@@ -2239,6 +2300,29 @@ export async function sandboxServices(o: MailboxOptions = {}): Promise<SandboxSe
     await Promise.all([threads, listenFirmQuotes({ ...p, policy })])
   }
 
+  async function orderUnderAward(
+    o: Parameters<SandboxServices['orderUnderAward']>[0],
+  ): Promise<AwardOrderSeen> {
+    const { award, awardHash, offer, ...seeing } = o
+    const { orderId, opened } = await buyingThreads.openAwarded({ award, awardHash, offer })
+    if (opened) o.onStep?.({ step: 'opened', order: opened })
+    const mandate = (await buyerAgent()).mandate.message
+    const facts = { authorized: mandateLimitsOf(mandate), agentKey: mandate.agentKey }
+    const seeingNow = (await buyingThreads.threads()).some((r) => r.orderId === orderId)
+    if (!seeingNow) {
+      const { order, problem } = await readThread(orderId)
+      if (problem) {
+        throw new ThreadCopyRefusal(
+          problem,
+          "Avow's copy of the order under the award doesn't replay",
+        )
+      }
+      return { orderId, outcome: null, order, ...facts }
+    }
+    const outcome = await buyingThreads.seeThread(orderId, seeing)
+    return { orderId, outcome, order: outcome.order, ...facts }
+  }
+
   /** A decline ends the thread, so a buyer's withdrawal also forgets the thread it kept. */
   const declineThread: SandboxServices['declineThread'] = async (orderId, decline) => {
     const declined = await moves.declineThread(orderId, decline)
@@ -2293,6 +2377,7 @@ export async function sandboxServices(o: MailboxOptions = {}): Promise<SandboxSe
     acceptProposal: moves.acceptProposal,
     declineThread,
     negotiate: buyingThreads.negotiate,
+    orderUnderAward,
     openThread: buyingThreads.openThread,
     threads: buyingThreads.threads,
     withdrawThread,

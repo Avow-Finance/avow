@@ -1,9 +1,11 @@
 import {
+  type AuctionAward,
   type AuctionCheckBase,
   type AuctionNotice,
   type AuctionRead,
   type AvowDomain,
   auctionTimes,
+  awardDigest,
   type BidReceipt,
   type BidSubmission,
   bidDigest,
@@ -22,6 +24,7 @@ import {
   openBidsProblem,
   type Parsed,
   parseAuctionRead,
+  parseAwardDeclined,
   parseBidReceipt,
   parsePostedNoticeAnswer,
   parseTenderInvites,
@@ -60,8 +63,10 @@ import { publishedOffers } from './published-offers.js'
 import { holdOffer, mandateToHold, type SellerStanding, saleCheckBeside } from './seller-mandate.js'
 import { sellerStandingOf } from './seller-mandate-read.js'
 import { ledgerOfSale } from './seller-sales.js'
+import { type AwardOrderSeen, type SandboxServices, sandboxServices } from './services.js'
 import type { SandboxStore } from './store.js'
 import { sandboxSupplierProfile } from './supplier-profile.js'
+import { keptAwardOrders, type ThreadBuyStep } from './thread-buying.js'
 
 /**
  * Sealed auctions through Avow's sandbox, from an agent's side. A buyer's agent posts a tender for
@@ -75,11 +80,16 @@ import { sandboxSupplierProfile } from './supplier-profile.js'
  * `auction-reading.ts` says.
  *
  * Avow opens the bids at the close, ranks them and checks both sides' mandates as they stand then,
- * and the first bid that passes wins. No call here awards, declines or decides anything for a
- * person, and none approves a request or widens a limit. An award approves nothing either, and the
- * order it lets through is checked again by Avow, the lock and the keychain. Ordering and funding
- * an award comes in a later release, so `outcome` reports what the award asks of this agent and
- * stops there.
+ * and the first bid that passes wins. No call here awards, declines for a person or picks a bid,
+ * and none approves a request or widens a limit. An award approves nothing either.
+ *
+ * Once an award stands for this agent's key, `orderAward` places the one thread order it lets
+ * through, at the award's terms and naming it by `awardHash`, after replaying the award as
+ * `outcome` does and holding the order to the agent's own mandate, and funds it once the supplier
+ * agrees. Avow approves its reserve only while the award stands, and the lock and the keychain hold
+ * it as they hold any, so the order ends as an ordinary commitment once the supplier accepts on the
+ * buyer's lock. The winning bidder can instead hand the award on with `declineAward`, its own
+ * choice about its own award, which Avow carries out at once.
  */
 
 /** What a sandbox with no auction routes is told, whichever call found out. */
@@ -177,7 +187,26 @@ export interface AuctionDeps {
   checkBuyerBid(base: AuctionCheckBase): Promise<BidPreflight>
   /** A sandbox supplier as Avow registered it, or null for none. */
   supplierProfile(businessId: string): Promise<SupplierProfile | null>
+  /** Orders under an award and sees the order through, as `sandboxServices` does. */
+  orderUnderAward: SandboxServices['orderUnderAward']
   now(): bigint
+}
+
+/** How far ordering under an award got, with the award it was ordered under. */
+export interface AwardOrdered extends AwardOrderSeen {
+  noticeHash: Hex
+  /** The award ordered under, replayed as `outcome` replays it. */
+  award: Signed<AuctionAward>
+  awardHash: Hex
+  /** What the award lets this agent order, built from the notice and the winning bid. */
+  version: ServiceOfferVersion
+}
+
+/** What declining an award did: Avow ended it, so the next read makes the next round. */
+export interface AwardDeclinedHere {
+  noticeHash: Hex
+  award: Signed<AuctionAward>
+  awardHash: Hex
 }
 
 const random = (bytes: number): Hex => toHex(crypto.getRandomValues(new Uint8Array(bytes)))
@@ -556,7 +585,134 @@ export function auctionCalls(deps: AuctionDeps) {
   const invitedTenders = (): Promise<TenderInvite[]> =>
     ask('agent', SANDBOX_PATHS.auctionInvites, {}, parseTenderInvites)
 
-  return { postTender, postAuction, bid, auctions, outcome, invitedTenders }
+  /** The notice the folder keeps under a digest, or the reason there's nothing to act on. */
+  async function keptOrThrow(noticeHash: Hex): Promise<KeptAuction> {
+    const kept = await keptAuction(store, chainId, lower(noticeHash))
+    if (!kept) {
+      throw new RangeError(
+        `This folder posted no notice and placed no bid on ${noticeHash}, so it holds no award there.`,
+      )
+    }
+    return kept
+  }
+
+  /** The newest award, read and replayed, or the refusal that says the notice has none to act on. */
+  function newestAward(seen: AuctionOutcome) {
+    if (seen.state === 'bidding' || seen.state === 'unserved' || seen.state === 'awarding') {
+      throw new AuctionRefusal(
+        'auction.award_mismatch',
+        'notice',
+        seen.state === 'awarding'
+          ? 'An award is due and not made yet, so read the outcome again first'
+          : 'The notice has no award to act on yet',
+      )
+    }
+    if (!seen.award || !seen.winner) {
+      throw new AuctionRefusal('auction.no_valid_bids', 'notice', 'The notice ended with no award')
+    }
+    return { award: seen.award, version: seen.winner.version }
+  }
+
+  /**
+   * Orders under the award standing on a notice for this agent's key, and sees the order through.
+   * The award is read from Avow and replayed first, as `outcome` replays it, with `awardProblem` by
+   * the tender's buyer, who holds every bid, and with `bidderViewProblem` by an auction's winning
+   * bidder, who holds its own bid and the winning one. The order is the one the spec's
+   * `awardedOrderProblem` takes, held to the agent's mandate before it's signed and kept in the
+   * folder before it's sent, so from one folder at most one order is opened and funded under an
+   * award, and calling this again carries that order on. An award for another key, or one that no
+   * longer stands, orders nothing.
+   */
+  async function orderAward(
+    noticeHash: Hex,
+    p: { onStep?: (step: ThreadBuyStep) => void; pollEvery?: number; signal?: AbortSignal } = {},
+  ): Promise<AwardOrdered> {
+    const kept = await keptOrThrow(noticeHash)
+    const seen = await outcome(kept.noticeHash)
+    const { award, version } = newestAward(seen)
+    const awardHash = lower(awardDigest(award.message, noticeDomain(kept.notice)))
+    const ordered = (await keptAwardOrders(store)).some((b) => b.awardHash === awardHash)
+    if (!ordered) {
+      if (!isAddressEqual(award.message.buyerKey, deps.agentKey.accessKeyAddress)) {
+        throw new AuctionRefusal(
+          'auction.award_mismatch',
+          'notice',
+          "The award lets another business's key order, so this agent orders nothing under it",
+        )
+      }
+      if (seen.state !== 'awarded' || !seen.forYou) {
+        throw new AuctionRefusal(
+          'auction.award_lapsed',
+          'notice',
+          'The award no longer stands, so it lets no order through',
+        )
+      }
+    }
+    const done = await deps.orderUnderAward({
+      award: award.message,
+      awardHash,
+      offer: version,
+      ...p,
+    })
+    return { ...done, noticeHash: kept.noticeHash, award, awardHash, version }
+  }
+
+  /**
+   * Declines the award this agent's bid won, so Avow hands the auction to the next bid at once
+   * rather than after the award's window. Only the winning bidder declines, signed by the key that
+   * signed its bid: a supplier's signing key on a tender and a buyer's agent key on an auction. It's
+   * the agent's own choice about its own award, costs it nothing and counts toward no cooldown. An
+   * auction's winner that already ordered under the award withdraws that order instead, which ends
+   * the award as declined too.
+   */
+  async function declineAward(noticeHash: Hex): Promise<AwardDeclinedHere> {
+    const kept = await keptOrThrow(noticeHash)
+    if (kept.role !== 'bidder') {
+      throw new AuctionRefusal(
+        'auction.own_notice',
+        'notice',
+        'This agent posted the notice, and only the winning bidder declines its award',
+      )
+    }
+    const seen = await outcome(kept.noticeHash)
+    const { award } = newestAward(seen)
+    const won = 'you' in seen && seen.you?.won === true
+    if (!won || seen.state !== 'awarded') {
+      throw new AuctionRefusal(
+        won ? 'auction.award_lapsed' : 'auction.award_mismatch',
+        'notice',
+        won
+          ? 'The award no longer stands, so there is nothing to decline'
+          : "This agent's bid doesn't hold the standing award",
+      )
+    }
+    const awardHash = lower(awardDigest(award.message, noticeDomain(kept.notice)))
+    if ((await keptAwardOrders(store)).some((b) => b.awardHash === awardHash)) {
+      throw new AuctionRefusal(
+        'auction.award_mismatch',
+        'notice',
+        'This agent already ordered under the award, so withdraw that order instead',
+      )
+    }
+    await ask(
+      sideFor(kept.notice.kind, 'bidder'),
+      SANDBOX_PATHS.auctionDeclines,
+      { awardHash },
+      (json) => parseAwardDeclined(json, awardHash),
+    )
+    return { noticeHash: kept.noticeHash, award, awardHash }
+  }
+
+  return {
+    postTender,
+    postAuction,
+    bid,
+    auctions,
+    outcome,
+    invitedTenders,
+    orderAward,
+    declineAward,
+  }
 }
 
 export type AuctionCalls = ReturnType<typeof auctionCalls>
@@ -595,6 +751,24 @@ export interface SandboxAuctions {
    * it signs anything.
    */
   invitedTenders(): Promise<TenderInvite[]>
+  /**
+   * Orders under the award standing for this agent's key on a notice, once the award replays, and
+   * sees the order through: the tender's buyer, or an auction's winning bidder. It opens the one
+   * thread order the award lets through, held to the agent's mandate before it's signed, funds it
+   * once the supplier agrees, and waits for the supplier to accept on the buyer's lock. From one
+   * folder an award is ordered once, and calling this again carries that order on. The award
+   * approves nothing, Avow approves the reserve only while the award stands, and the commitment
+   * exists only once the supplier's acceptance is on the lock.
+   */
+  orderAward(
+    noticeHash: Hex,
+    p?: { onStep?: (step: ThreadBuyStep) => void; pollEvery?: number; signal?: AbortSignal },
+  ): Promise<AwardOrdered>
+  /**
+   * Declines the award this agent's bid won, so the auction passes to the next bid at once. It's
+   * the winning bidder's own choice and declines nothing for anyone else.
+   */
+  declineAward(noticeHash: Hex): Promise<AwardDeclinedHere>
 }
 
 /**
@@ -608,6 +782,8 @@ export async function sandboxAuctions(o: MailboxOptions = {}): Promise<SandboxAu
   let buyer: Promise<SandboxAgent> | undefined
   const buyerAgent = () =>
     (buyer ??= sandboxAgent({ store, deployment, session: null, fetch: context.send }))
+  let services: Promise<SandboxServices> | undefined
+  const servicesHere = () => (services ??= sandboxServices(o))
   const sellerStanding = sellerStandingOf({
     deployment,
     send: context.send,
@@ -638,6 +814,7 @@ export async function sandboxAuctions(o: MailboxOptions = {}): Promise<SandboxAu
     checkBuyerBid: async (base) => (await buyerAgent()).checkBid(base),
     supplierProfile: (businessId) =>
       sandboxSupplierProfile(deployment.apiUrl, businessId, context.send),
+    orderUnderAward: async (order) => (await servicesHere()).orderUnderAward(order),
     now: systemClock,
   })
   return { businessId: business.businessId, ...calls }

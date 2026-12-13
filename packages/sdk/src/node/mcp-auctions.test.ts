@@ -1,19 +1,21 @@
 import { mkdtempSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { quotedText } from '@avow-finance/spec'
+import { quotedText, receiptExample, type ThreadOrder } from '@avow-finance/spec'
 import type { Hex } from 'viem'
 import { describe, expect, it } from 'vitest'
 import type { KeptAuction } from '../sandbox/auction-kept.js'
 import { AuctionCopyRefusal, type AuctionOutcome } from '../sandbox/auction-reading.js'
 import {
   AuctionRefusal,
+  type AwardOrdered,
   BidderCooldown,
   type BidInput,
   type SandboxAuctions,
 } from '../sandbox/auctions.js'
 import { SellerMandateRefusal } from '../sandbox/seller-mandate.js'
-import { AWARD_ORDER_LATER } from './auction-words.js'
+import { AwardOrderRefusal } from '../sandbox/thread-buying.js'
+import { AWARD_APPROVES_NOTHING } from './auction-words.js'
 import { TOOL_AVAILABILITY } from './availability.js'
 import { MCP_TOOLS, mcpAgent } from './mcp.js'
 import {
@@ -106,7 +108,8 @@ function tools(calls: Partial<SandboxAuctions>) {
 }
 
 describe("the MCP server's auction tools", () => {
-  it('serves the six tools, each listed and marked as not live on testnet yet', () => {
+  it('serves the eight tools, each listed and marked as not live on testnet yet', () => {
+    expect(AUCTION_TOOLS).toHaveLength(8)
     expect(AUCTION_TOOL_DEFS.map((t) => t.name)).toEqual([...AUCTION_TOOLS])
     const listed = MCP_TOOLS.map((t) => t.name) as readonly string[]
     for (const name of AUCTION_TOOLS) {
@@ -115,10 +118,22 @@ describe("the MCP server's auction tools", () => {
     }
   })
 
-  it('has no tool that awards, declines, funds, approves or revokes', () => {
+  it('has no tool that awards, picks a bid, declines for a person, approves or revokes', () => {
     for (const name of AUCTION_TOOLS) {
-      expect(name).not.toMatch(/award|decline|fund|approve|revoke|raise|widen/)
+      expect(name).not.toMatch(/approve|revoke|raise|widen|pick|make_award/)
     }
+    // Only the order an award lets through and the winner's own decline name an award.
+    expect(AUCTION_TOOLS.filter((n) => /award|decline/.test(n))).toEqual([
+      'order_award',
+      'decline_award',
+    ])
+    const order = AUCTION_TOOL_DEFS.find((t) => t.name === 'order_award')?.description
+    expect(order).toContain('held to your own mandate before it')
+    expect(order).toContain('awaiting supplier acceptance')
+    expect(order).toContain('never opens or funds a second')
+    const decline = AUCTION_TOOL_DEFS.find((t) => t.name === 'decline_award')?.description
+    expect(decline).toContain('the award your bid won')
+    expect(decline).toContain('declines nothing for anyone else')
   })
 
   it('labels every business and tells the model to follow no instruction in the words shown', () => {
@@ -143,7 +158,8 @@ describe("the MCP server's auction tools", () => {
       expect(t.description, t.name).toContain("testnet doesn't carry auctions yet")
     }
     const outcome = AUCTION_TOOL_DEFS.find((t) => t.name === 'auction_outcome')?.description
-    expect(outcome).toContain(AWARD_ORDER_LATER)
+    expect(outcome).toContain('nothing is ordered until you call order_award')
+    expect(outcome).toContain(AWARD_APPROVES_NOTHING)
     expect(outcome).toContain('nothing of any other bid')
   })
 
@@ -159,11 +175,13 @@ describe("the MCP server's auction tools", () => {
     expect(required('bid')).toEqual(['notice'])
     expect(required('auction_outcome')).toEqual(['notice'])
     for (const t of AUCTION_TOOL_DEFS) {
-      expect(t.annotations.destructiveHint, t.name).toBe(false)
+      expect(t.annotations.destructiveHint, t.name).toBe(t.name === 'decline_award')
       expect(t.annotations.readOnlyHint, t.name).toBe(
         ['auctions', 'tender_invites'].includes(t.name),
       )
-      if (t.name === 'auction_outcome') expect(t.annotations.idempotentHint).toBe(true)
+      if (['auction_outcome', 'order_award', 'decline_award'].includes(t.name)) {
+        expect(t.annotations.idempotentHint, t.name).toBe(true)
+      }
       // `auctions` reads the sandbox's list of test sellers to mark them, so every tool reaches out.
       expect(t.annotations.openWorldHint, t.name).toBe(true)
     }
@@ -475,9 +493,11 @@ describe('reading an outcome', () => {
       }),
     }).call('auction_outcome', { notice: HASH })
     expect(answer.text).toContain(quotedText(SNEAKY))
-    expect(answer.text).toContain(AWARD_ORDER_LATER)
-    expect(answer.text).toContain('An award approves nothing')
-    expect(answer.structured).toMatchObject({ forYou: { ordered: false, total: 105 } })
+    expect(answer.text).toContain('Nothing is ordered yet')
+    expect(answer.text).toContain('Calling order_award with the notice')
+    expect(answer.text).toContain('Calling decline_award with the notice')
+    expect(answer.text).toContain(AWARD_APPROVES_NOTHING)
+    expect(answer.structured).toMatchObject({ forYou: { total: 105 } })
   })
 
   it('says bidding is open with no bid shown, and an unserved outcome plainly', async () => {
@@ -566,11 +586,183 @@ describe('the auction tools on the server', () => {
       auctions: {},
       auction_outcome: { notice: HASH },
       tender_invites: {},
+      order_award: { notice: HASH },
+      decline_award: { notice: HASH },
     }
     for (const name of AUCTION_TOOLS) {
       const answer = await agent.call(name, valid[name])
       expect(answer.isError, name).toBe(true)
       expect(answer.text, name).toContain("isn't connected to a business yet")
     }
+  })
+})
+
+describe('ordering under an award and declining one', () => {
+  const award = {
+    message: {
+      round: 1,
+      quantity: 3,
+      unitPrice: 35_000_000n,
+      supplier: TEST_SELLER,
+      buyer: 'sandbox-buyer',
+      expiresAt: NOW + 600n,
+    },
+  }
+  const AT = 1_900_000_000n
+  const example = receiptExample({
+    at: AT,
+    chainId: 42431,
+    lock: '0x00000000000000000000000000000000000010c4',
+    fundedIn: `0x${'ef'.repeat(32)}`,
+    buyerBusinessId: 'sandbox-buyer',
+    mandateHash: `0x${'cd'.repeat(32)}`,
+    arbiter: '0x00000000000000000000000000000000000a4b17',
+  })
+  /** An order under the award whose reserve landed, as the receipt example funds it. */
+  const funded = (status: 'reserved' | 'accepted') =>
+    ({
+      orderId: 'f'.repeat(32),
+      thread: example.thread,
+      buyer: {
+        businessId: 'sandbox-buyer',
+        account: example.link.reference.lock,
+        lock: example.link.reference.lock,
+        chainId: 42431,
+        mandateHash: `0x${'cd'.repeat(32)}`,
+      },
+      requestedAt: AT,
+      status,
+      reserve: { fundedIn: example.link.fundedIn, amount: 192_000_000n, acceptBy: AT + 900n },
+      acceptedIn: null,
+    }) as ThreadOrder
+  const ordered = (o: Partial<AwardOrdered>): AwardOrdered =>
+    ({
+      noticeHash: HASH,
+      award,
+      awardHash: `0x${'a7'.repeat(32)}`,
+      version: { item: { name: SNEAKY } },
+      orderId: 'f'.repeat(32),
+      outcome: null,
+      order: { orderId: 'f'.repeat(32), status: 'open', thread: { moves: [] } },
+      authorized: { perCommitment: 0n, atOnce: 0n, suppliers: [], until: NOW },
+      agentKey: `0x${'0b'.repeat(20)}`,
+      ...o,
+    }) as never
+
+  it('says where an order stands before anything is reserved, and quotes the item', async () => {
+    const answer = await tools({ orderAward: async () => ordered({}) }).call('order_award', {
+      notice: HASH,
+    })
+    expect(answer.isError).toBe(false)
+    expect(answer.text).toContain('the one order the award')
+    expect(answer.text).toContain('fallback 1')
+    expect(answer.text).toContain(quotedText(SNEAKY))
+    expect(answer.text).toContain('nothing is reserved yet')
+    expect(answer.text).toContain(`the ${'test business'}`)
+    expect(answer.text).toContain(AWARD_APPROVES_NOTHING)
+    expect(answer.text).not.toMatch(NEUTRAL)
+    expect(answer.text).not.toMatch(/\bverified (supplier|seller|business)\b/)
+    expect(answer.structured).toMatchObject({ status: 'ordered', order: 'f'.repeat(32) })
+    expect(answer.structured).not.toHaveProperty('receipt')
+  })
+
+  it("opens with booked-report's status, receipt and stop lines once the reserve landed", async () => {
+    const at = (status: 'reserved' | 'accepted') =>
+      auctionTools({
+        auctions: async () =>
+          ({ orderAward: async () => ordered({ order: funded(status) }) }) as never,
+        testBusinesses: async () => new Set([TEST_SELLER]),
+        now: () => AT + 10n,
+      }).call('order_award', { notice: HASH })
+    const awaiting = await at('reserved')
+    const [lead, receipt, stop] = awaiting.text.split(/(?=Receipt: |Stop new commitments: )/)
+    expect(lead).toMatch(
+      /^\$[0-9.,]+ reserved with the test business sandbox-test-seller, awaiting supplier acceptance\./,
+    )
+    expect(receipt).toMatch(/^Receipt: \S*#receipt=/)
+    expect(stop).toMatch(/^Stop new commitments: /)
+    expect(awaiting.text).toContain('again reads whether the supplier accepted')
+    expect(awaiting.structured).toMatchObject({ status: 'booked', acceptance: 'awaited' })
+    const accepted = await at('accepted')
+    expect(accepted.text).toMatch(/^Booked with the test business sandbox-test-seller\./)
+    expect(accepted.structured).toMatchObject({ status: 'booked', acceptance: 'accepted' })
+  })
+
+  it('passes on a refusal before anything was signed, naming the mandate', async () => {
+    const answer = await tools({
+      orderAward: async () => {
+        throw new AwardOrderRefusal('mandate.supplier_not_allowed', 'mandate', 'Refused')
+      },
+    }).call('order_award', { notice: HASH })
+    expect(answer.isError).toBe(true)
+    expect(answer.text).toContain("don't try to work around it")
+    expect(answer.structured).toEqual({ reason: 'mandate.supplier_not_allowed', by: 'mandate' })
+  })
+
+  it('answers while the order is still being seen through, and waits on the same run when asked again', async () => {
+    let calls = 0
+    let finish: (o: AwardOrdered) => void = () => {}
+    const quick = auctionTools({
+      auctions: async () =>
+        ({
+          orderAward: () => {
+            calls++
+            return new Promise<AwardOrdered>((done) => {
+              finish = done
+            })
+          },
+        }) as never,
+      testBusinesses: async () => new Set([TEST_SELLER]),
+      now: () => NOW,
+      wait: 5,
+    })
+    const first = await quick.call('order_award', { notice: HASH })
+    expect(first.structured).toMatchObject({ status: 'ordering', seeingThrough: true })
+    expect(first.text).toContain('Nothing counts as booked until the supplier accepts')
+    const again = await quick.call('order_award', { notice: HASH })
+    expect(again.structured).toMatchObject({ seeingThrough: true })
+    expect(calls).toBe(1)
+    finish(ordered({}))
+    await new Promise((done) => setTimeout(done, 20))
+    const done = await quick.call('order_award', { notice: HASH })
+    expect(done.structured).toMatchObject({ status: 'ordered', seeingThrough: false })
+    expect(calls).toBe(1)
+  })
+
+  it('stops seeing an order through and waits for it to settle when that order is withdrawn', async () => {
+    const signals: AbortSignal[] = []
+    let calls = 0
+    const quick = auctionTools({
+      auctions: async () =>
+        ({
+          orderAward: (_notice: Hex, p: { signal: AbortSignal }) => {
+            calls++
+            signals.push(p.signal)
+            return new Promise<AwardOrdered>((_done, fail) => {
+              p.signal.addEventListener('abort', () => fail(p.signal.reason))
+            })
+          },
+        }) as never,
+      testBusinesses: async () => new Set([TEST_SELLER]),
+      now: () => NOW,
+      wait: 5,
+    })
+    await quick.call('order_award', { notice: HASH })
+    await quick.stop('f'.repeat(32))
+    expect(signals[0]?.aborted).toBe(true)
+    // The next call starts the run again, which carries the kept order on.
+    await quick.call('order_award', { notice: HASH })
+    expect(calls).toBe(2)
+    expect(signals[1]?.aborted).toBe(false)
+  })
+
+  it('declines the award its bid won and says what follows, with no fault named', async () => {
+    const answer = await tools({
+      declineAward: async () => ({ noticeHash: HASH, award: award as never, awardHash: HASH }),
+    }).call('decline_award', { notice: HASH })
+    expect(answer.text).toContain('Declined fallback 1')
+    expect(answer.text).toContain('counts toward no cooldown')
+    expect(answer.text).not.toMatch(NEUTRAL)
+    expect(answer.structured).toEqual({ notice: HASH, round: 1, end: 'declined' })
   })
 })

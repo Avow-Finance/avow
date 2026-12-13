@@ -1,6 +1,7 @@
 import {
   type AvowDomain,
   dollars,
+  type OpenTerm,
   SANDBOX_PATHS,
   SERVICE_CATEGORY,
   type SellerMandate,
@@ -19,10 +20,10 @@ const now = () => BigInt(Math.floor(Date.now() / 1000))
 
 /**
  * The seller's administrator signs a seller's mandate for the selling agent's signing key, letting
- * it sell one service item down to `floor` with its unit price open to bargaining, and anyone
- * holding it posts it to Avow, which checks the account's signature. The root key, opened with the
- * run's passphrase, stands in for the administrator. Only live tests, which run when
- * AVOW_LIVE_TEMPO=1, read this.
+ * it sell one service item down to `floor` with the terms `negotiable` names open to bargaining,
+ * and anyone holding it posts it to Avow, which checks the account's signature. The root key,
+ * opened with the run's passphrase, stands in for the administrator. Only live tests, which run
+ * when AVOW_LIVE_TEMPO=1, read this.
  */
 export async function signSellerMandate(o: {
   store: SandboxStore
@@ -35,6 +36,8 @@ export async function signSellerMandate(o: {
   maxUnitsPerOrder: number
   maxUnitsPerDay: number
   maxOrderValue: bigint
+  /** The terms the agent may bargain over, the unit price when left out. */
+  negotiable?: readonly OpenTerm[]
 }) {
   const root = await rootOf(o.store)
   const message: SellerMandate = {
@@ -62,7 +65,7 @@ export async function signSellerMandate(o: {
     excludedBuyers: [],
     excludedCountries: [],
     requiresBusinessCheck: false,
-    negotiable: ['unitPrice'],
+    negotiable: [...(o.negotiable ?? ['unitPrice'])],
     approvalRule: { kind: 'never' },
     expiry: now() + 7n * DAY,
     nonce: 1n,

@@ -1,5 +1,7 @@
 import {
+  type AuctionAward,
   type AvowDomain,
+  awardedOrderProblem,
   canonicalJson,
   type DeclineReason,
   isKeySignature,
@@ -29,7 +31,7 @@ import type { ServicePreflight } from './agent.js'
 import { pause } from './connect.js'
 import { awaitAccepted } from './mailbox-context.js'
 import type { ReadThread } from './services.js'
-import { inTurn, isRecord, readJson, type SandboxStore, write } from './store.js'
+import { inTurn, isRecord, readJson, type SandboxStore, whileSending, write } from './store.js'
 import { threadAgreement } from './thread-agreement.js'
 import { ThreadMoveRefusal } from './thread-moves.js'
 
@@ -145,6 +147,47 @@ async function keptThreads(store: SandboxStore): Promise<ThreadOrderRequest[]> {
 const saveThreads = (store: SandboxStore, kept: readonly ThreadOrderRequest[]) =>
   write(store, 'threads', { threads: kept.map((r) => toWire(r)) })
 
+/** The order this folder's agent opened under one award, as the folder keeps it. */
+export interface AwardOrder {
+  /** The award's digest, in lower case, as `awardDigest` gives it under the notice's domain. */
+  awardHash: Hex
+  orderId: string
+}
+
+const HASH = /^0x[0-9a-f]{64}$/
+
+/** The orders this folder's agent opened under an award, one for each award at most. */
+export async function keptAwardOrders(store: SandboxStore): Promise<AwardOrder[]> {
+  const text = await store.read('award-orders')
+  if (!text) return []
+  const json = readJson(text, 'award-orders')
+  return (Array.isArray(json.orders) ? json.orders : []).flatMap((v: unknown) =>
+    isRecord(v) &&
+    typeof v.awardHash === 'string' &&
+    HASH.test(v.awardHash) &&
+    typeof v.orderId === 'string' &&
+    isOrderId(v.orderId)
+      ? [{ awardHash: v.awardHash as Hex, orderId: v.orderId }]
+      : [],
+  )
+}
+
+const saveAwardOrders = (store: SandboxStore, kept: readonly AwardOrder[]) =>
+  write(store, 'award-orders', { orders: kept })
+
+/** Why the agent opened no order under an award, with nothing signed or sent. */
+export class AwardOrderRefusal extends Error {
+  readonly reason: ReasonCode
+  /** Which check refused: the award and its order's rules, or the buyer's own mandate. */
+  readonly by: 'award' | 'mandate'
+  constructor(reason: ReasonCode, by: AwardOrderRefusal['by'], detail: string) {
+    super(`${detail} (${reason}). Nothing was signed or sent.`)
+    this.name = 'AwardOrderRefusal'
+    this.reason = reason
+    this.by = by
+  }
+}
+
 export function threadBuying(deps: ThreadBuyingDeps) {
   const keep = (request: ThreadOrderRequest) =>
     inTurn(deps.store, async () => {
@@ -156,6 +199,18 @@ export function threadBuying(deps: ThreadBuyingDeps) {
       saveThreads(
         deps.store,
         (await keptThreads(deps.store)).filter((r) => r.orderId !== orderId),
+      ),
+    )
+  const bindAward = (bound: AwardOrder) =>
+    inTurn(deps.store, async () => {
+      const others = await keptAwardOrders(deps.store)
+      await saveAwardOrders(deps.store, [...others, bound])
+    })
+  const unbindAward = (orderId: string) =>
+    inTurn(deps.store, async () =>
+      saveAwardOrders(
+        deps.store,
+        (await keptAwardOrders(deps.store)).filter((b) => b.orderId !== orderId),
       ),
     )
 
@@ -217,6 +272,103 @@ export function threadBuying(deps: ThreadBuyingDeps) {
     // Kept before it's sent, so a send that ends with no answer is sent again unchanged.
     await keep(request)
     return send(request)
+  }
+
+  /**
+   * Opens the one thread order an award lets through, or answers with the one this folder already
+   * opened under it, which is then carried on and never opened twice. The order is exactly the one
+   * the spec's `awardedOrderProblem` takes: the buyer's opening proposal on the award's clearing
+   * version `offer`, for the award's quantity at the award's unit price and the version's own lead
+   * time, built inside the award's window and signed by this agent's key, which has to be the
+   * award's buyer key. It names the award by `awardHash` beside the proposal. It's held to the
+   * award, to the thread's rules and to the agent's own mandate before it's signed, refused with
+   * an `AwardOrderRefusal` and nothing sent when any of them refuses it. Its request and the award
+   * it's bound to are kept in the folder before it's sent, under the store's sending line, so two
+   * calls on one folder at once open one order between them. An order Avow refused outright was
+   * never held, so the folder forgets it and a later call may open the award's order afresh.
+   *
+   * The award approves nothing. Avow holds the order to the award again, approves its reserve only
+   * while the award stands, and the lock and the keychain hold the reserve as they hold any.
+   */
+  async function openAwarded(o: {
+    award: AuctionAward
+    awardHash: Hex
+    offer: ServiceOfferVersion
+  }): Promise<{ orderId: string; opened: ThreadOrder | null }> {
+    const awardHash = o.awardHash.toLowerCase() as Hex
+    const made = await whileSending(deps.store, async () => {
+      const bound = (await keptAwardOrders(deps.store)).find((b) => b.awardHash === awardHash)
+      if (bound) return { orderId: bound.orderId, request: null }
+      // A run that stopped after keeping the order and before binding the award left the order
+      // kept with the award's digest beside it, so it's bound now and carried on, never opened twice.
+      const keptUnder = (await keptThreads(deps.store)).find((r) => r.awardHash === awardHash)
+      if (keptUnder) {
+        await bindAward({ awardHash, orderId: keptUnder.orderId })
+        return { orderId: keptUnder.orderId, request: keptUnder }
+      }
+      const now = deps.now()
+      if (now >= o.award.expiresAt) {
+        throw new AwardOrderRefusal('auction.award_lapsed', 'award', "The award's window has ended")
+      }
+      const move: NegotiationMove = openingProposal({
+        thread: random(32),
+        commitmentId: random(32),
+        base: o.offer,
+        quantity: o.award.quantity,
+        builtAt: now,
+        expiry: now + THREAD_MOVE_SECONDS,
+      })
+      const unsigned: ThreadOrderRequest = {
+        orderId: random(16).slice(2),
+        base: o.offer,
+        proposal: { move, signature: '0x', quote: null, current: null },
+        awardHash,
+      }
+      const mismatch =
+        o.offer.supplier === deps.businessId
+          ? 'auction.award_mismatch'
+          : awardedOrderProblem(o.award, unsigned, deps.agentKey.accessKeyAddress, now)
+      if (mismatch) {
+        throw new AwardOrderRefusal(
+          mismatch,
+          'award',
+          "The award doesn't let this agent's key place this order",
+        )
+      }
+      const problem = moveProblem({ base: o.offer, moves: [] }, move, deps.domain, now)
+      if (problem) {
+        throw new AwardOrderRefusal(problem, 'award', "The awarded offer doesn't take this order")
+      }
+      const checked = await deps.checkBuyer({
+        offer: o.offer,
+        quantity: move.quantity,
+        builtAt: move.builtAt,
+      })
+      if (!checked.passes) {
+        throw new AwardOrderRefusal(
+          checked.code,
+          'mandate',
+          "The buyer's mandate doesn't let this agent order under the award",
+        )
+      }
+      const signature = await deps.agentKey.sign({ hash: moveDigest(move, deps.domain), raw: true })
+      const request: ThreadOrderRequest = {
+        ...unsigned,
+        proposal: { ...unsigned.proposal, signature },
+      }
+      // Kept before it's sent, with the award it's bound to, so a send that ends with no answer is
+      // sent again unchanged and no second order is opened under the award.
+      await keep(request)
+      await bindAward({ awardHash, orderId: request.orderId })
+      return { orderId: request.orderId, request }
+    })
+    if (!made.request) return { orderId: made.orderId, opened: null }
+    try {
+      return { orderId: made.orderId, opened: await send(made.request) }
+    } catch (error) {
+      if (!(error instanceof AvowApiError) || error.definite) await unbindAward(made.orderId)
+      throw error
+    }
   }
 
   /**
@@ -417,7 +569,7 @@ export function threadBuying(deps: ThreadBuyingDeps) {
     return seeThread(orderId, o)
   }
 
-  return { openThread, threads, seeThread, negotiate, forget }
+  return { openThread, openAwarded, threads, seeThread, negotiate, forget }
 }
 
 export type ThreadBuying = ReturnType<typeof threadBuying>

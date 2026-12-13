@@ -76,6 +76,8 @@ export const TOOL_AVAILABILITY = {
   auctions: AUCTIONS,
   auction_outcome: AUCTIONS,
   tender_invites: AUCTIONS,
+  order_award: AUCTIONS,
+  decline_award: AUCTIONS,
   enable_tools: TESTNET,
 } as const satisfies Record<McpToolName, Availability>
 

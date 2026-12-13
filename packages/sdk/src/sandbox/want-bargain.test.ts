@@ -130,6 +130,7 @@ function market(acceptAt?: bigint, offer = h100, mandate = sellerMandate) {
     }),
     settlement,
     published: async () => [offer],
+    awarded: async () => false,
     checkBuyer: async (c) => {
       checked.push(c.offer.unitPrice)
       return passes

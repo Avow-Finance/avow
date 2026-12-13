@@ -1,12 +1,21 @@
 import type { Hex } from 'viem'
 import type { SandboxAuctions } from '../sandbox/auctions.js'
 import { micros } from '../sandbox/terms.js'
-import { auctionRefusalSentence, keptSentence, outcomeSentence } from './auction-words.js'
+import {
+  auctionRefusalSentence,
+  awardDeclinedSentence,
+  awardOrderedLines,
+  keptSentence,
+  outcomeSentence,
+} from './auction-words.js'
 
 /**
  * The auction commands, `tender`, `auction` and `bid`. Each posts or bids once and exits, and each
  * given only a notice's digest reads where that notice stands, which is also what makes Avow's
- * award once bidding has closed. None of them awards, declines or orders anything.
+ * award once bidding has closed. `tender <notice> --order` and `bid <notice> --order` place the one
+ * order an award for the agent's key lets through and see it through, and `bid <notice> --decline`
+ * hands the award the agent's bid won to the next bid. None of them awards, declines for a person
+ * or picks a bid.
  */
 
 /** A notice's digest, as a tool or a command takes it. */
@@ -50,12 +59,14 @@ const openFor = (given: Record<string, string>): { openFor?: bigint } =>
     ? {}
     : { openFor: BigInt(count(given['--open-minutes'], '--open-minutes')) * 60n }
 
-/** What `tender` takes: a tender to post, or a notice's digest to read. */
+/** What `tender` takes: a tender to post, a notice's digest to read, or one to order under. */
 export function readTenderArgs(args: readonly string[], now: bigint) {
   const [first, ...rest] = args
   if (first && NOTICE_HASH.test(first)) {
-    if (rest.length > 0) throw new RangeError('tender <notice> takes nothing more')
-    return { read: first.toLowerCase() as Hex }
+    const notice = first.toLowerCase() as Hex
+    if (rest.length === 1 && rest[0] === '--order') return { order: notice }
+    if (rest.length > 0) throw new RangeError('tender <notice> takes nothing more but --order')
+    return { read: notice }
   }
   const command = 'tender'
   const given = flagsOf(args, command, [
@@ -106,13 +117,18 @@ export function readAuctionArgs(args: readonly string[]) {
   }
 }
 
-/** What `bid` takes: a notice's digest, then a price on an auction or an offer on a tender. */
+/**
+ * What `bid` takes: a notice's digest, then a price on an auction or an offer on a tender, or
+ * `--order` or `--decline` once an award stands.
+ */
 export function readBidArgs(args: readonly string[]) {
   const [notice, ...rest] = args
   if (!notice || !NOTICE_HASH.test(notice))
     throw new RangeError("bid takes a notice's digest first")
   const noticeHash = notice.toLowerCase() as Hex
   if (rest.length === 0) return { read: noticeHash }
+  if (rest.length === 1 && rest[0] === '--order') return { order: noticeHash }
+  if (rest.length === 1 && rest[0] === '--decline') return { decline: noticeHash }
   const given = flagsOf(rest, 'bid', ['--price', '--offer'])
   if ((given['--price'] === undefined) === (given['--offer'] === undefined)) {
     throw new RangeError('bid takes --price <dollars> on an auction or --offer <id> on a tender')
@@ -144,15 +160,36 @@ async function run(io: AuctionCommandIo, step: (a: SandboxAuctions) => Promise<s
 }
 
 /**
+ * Orders under the award standing for this agent's key and sees the order through, saying each
+ * step as it's taken. Running it again carries the same order on.
+ */
+async function orderUnder(a: SandboxAuctions, notice: Hex, io: AuctionCommandIo): Promise<string> {
+  const ordered = await a.orderAward(notice, {
+    onStep: (step) => {
+      if (step.step === 'opened') {
+        io.print(
+          `Ordered under the award on ${notice}, as order ${step.order.orderId}. Waiting on the supplier.`,
+        )
+      }
+      if (step.step === 'agreed') io.print('The supplier agreed. Reserving under your mandate.')
+    },
+  })
+  return awardOrderedLines(ordered, io.now()).join(' ')
+}
+
+/**
  * `avow-sandbox tender --item <name> --quantity <n> --deliver-in-hours <h> --invite <id,...>
- * [--ceiling <dollars>] [--open-minutes <m>]`, or `tender <notice>` to read where it stands.
+ * [--ceiling <dollars>] [--open-minutes <m>]`, `tender <notice>` to read where it stands, or
+ * `tender <notice> --order` to order under the award.
  */
 export function tenderCommand(args: readonly string[], io: AuctionCommandIo): Promise<void> {
   const read = readTenderArgs(args, io.now())
   return run(io, async (a) =>
-    'read' in read
-      ? outcomeSentence(await a.outcome(read.read), io.now())
-      : keptSentence(await a.postTender(read.tender), io.now()),
+    'order' in read
+      ? orderUnder(a, read.order, io)
+      : 'read' in read
+        ? outcomeSentence(await a.outcome(read.read), io.now())
+        : keptSentence(await a.postTender(read.tender), io.now()),
   )
 }
 
@@ -171,13 +208,17 @@ export function auctionCommand(args: readonly string[], io: AuctionCommandIo): P
 
 /**
  * `avow-sandbox bid <notice> --price <dollars>` on an auction, `bid <notice> --offer <id>` on a
- * tender, or `bid <notice>` to read where the notice stands for this agent's bid.
+ * tender, `bid <notice>` to read where the notice stands for this agent's bid, `bid <notice>
+ * --order` to order under an auction's award as its winning buyer, or `bid <notice> --decline` to
+ * hand the award this agent's bid won to the next bid.
  */
 export function bidCommand(args: readonly string[], io: AuctionCommandIo): Promise<void> {
   const read = readBidArgs(args)
-  return run(io, async (a) =>
-    'read' in read
+  return run(io, async (a) => {
+    if ('order' in read) return orderUnder(a, read.order, io)
+    if ('decline' in read) return awardDeclinedSentence(await a.declineAward(read.decline))
+    return 'read' in read
       ? outcomeSentence(await a.outcome(read.read), io.now())
-      : keptSentence(await a.bid(read.bid), io.now()),
-  )
+      : keptSentence(await a.bid(read.bid), io.now())
+  })
 }

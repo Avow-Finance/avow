@@ -54,7 +54,7 @@ export class AuctionCopyRefusal extends Error {
 /**
  * What the award asks of this agent, when an award stands and this agent's key is the one whose
  * order it lets through. The order of the awarded version is what funds it, through a thread order
- * bound to the award, which the SDK takes on in a later release, so nothing here orders or funds.
+ * bound to the award, which `orderAward` on `sandboxAuctions` places. Reading orders nothing.
  */
 export interface AwardForYou {
   /** The offer version the award lets this agent order, built from the notice and winning bid. */
