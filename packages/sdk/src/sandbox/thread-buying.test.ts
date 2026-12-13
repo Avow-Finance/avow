@@ -21,7 +21,7 @@ import { describe, expect, it } from 'vitest'
 import { AvowApiError } from '../http.js'
 import type { ServicePreflight } from './agent.js'
 import type { SellerStanding } from './seller-mandate.js'
-import { memoryStore } from './store.js'
+import { memoryStore, write } from './store.js'
 import {
   AwardOrderRefusal,
   keptAwardOrders,
@@ -560,6 +560,21 @@ describe("a buyer's agent ordering under an award", () => {
     expect(again.map((a) => a.orderId)).toEqual([first.orderId, first.orderId])
     expect(again.map((a) => a.opened)).toEqual([null, null])
     expect(m.opened).toHaveLength(1)
+    expect(await keptAwardOrders(m.store)).toEqual([
+      { awardHash: AWARD_HASH, orderId: first.orderId },
+    ])
+  })
+
+  it('carries on an order kept under an award when the run stopped before binding it', async () => {
+    const m = mailbox({ published: [version] })
+    const award = awardTo(m.buyerKey.accessKeyAddress)
+    const first = await m.buying.openAwarded({ award, awardHash: AWARD_HASH, offer: version })
+    // As a run that kept the order and stopped before it bound the award leaves the folder.
+    await write(m.store, 'award-orders', { orders: [] })
+    const again = await m.buying.openAwarded({ award, awardHash: AWARD_HASH, offer: version })
+    expect(again.orderId).toBe(first.orderId)
+    expect(m.opened.map((r) => r.orderId)).toEqual([first.orderId, first.orderId])
+    expect((await m.buying.threads()).map((r) => r.orderId)).toEqual([first.orderId])
     expect(await keptAwardOrders(m.store)).toEqual([
       { awardHash: AWARD_HASH, orderId: first.orderId },
     ])

@@ -299,6 +299,13 @@ export function threadBuying(deps: ThreadBuyingDeps) {
     const made = await whileSending(deps.store, async () => {
       const bound = (await keptAwardOrders(deps.store)).find((b) => b.awardHash === awardHash)
       if (bound) return { orderId: bound.orderId, request: null }
+      // A run that stopped after keeping the order and before binding the award left the order
+      // kept with the award's digest beside it, so it's bound now and carried on, never opened twice.
+      const keptUnder = (await keptThreads(deps.store)).find((r) => r.awardHash === awardHash)
+      if (keptUnder) {
+        await bindAward({ awardHash, orderId: keptUnder.orderId })
+        return { orderId: keptUnder.orderId, request: keptUnder }
+      }
       const now = deps.now()
       if (now >= o.award.expiresAt) {
         throw new AwardOrderRefusal('auction.award_lapsed', 'award', "The award's window has ended")
