@@ -114,9 +114,7 @@ describe("the MCP server's auction tools", () => {
     const listed = MCP_TOOLS.map((t) => t.name) as readonly string[]
     for (const name of AUCTION_TOOLS) {
       expect(listed).toContain(name)
-      expect(TOOL_AVAILABILITY[name].status).toBe(
-        name === 'order_award' || name === 'decline_award' ? 'next-release' : 'testnet',
-      )
+      expect(TOOL_AVAILABILITY[name].status).toBe('testnet')
     }
   })
 
