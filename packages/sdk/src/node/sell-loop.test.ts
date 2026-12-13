@@ -324,4 +324,62 @@ describe('avow-sandbox sell-loop', () => {
     expect(lines.join('\n')).toContain('Your agent stopped before it accepted')
     expect(lines.join('\n')).toContain('seller_mandate.under_price_floor')
   })
+
+  it("says a reserve is left in the test buyer's lock when your agent doesn't accept the funded thread", async () => {
+    const world = bargainWorld({ counter: null })
+    const sellThread = world.seller.sellThread
+    // Your agent agrees to the opening, then never accepts the funded thread.
+    world.seller.sellThread = async (order, onStep) => {
+      if (order.status === 'open') await sellThread(order, onStep)
+    }
+    world.services.negotiate = async (p) => {
+      p.onStep?.({ step: 'reserved', fundedIn: FUNDED_IN })
+      await new Promise<void>((done) => p.signal?.addEventListener('abort', () => done()))
+      throw new Error('This operation was aborted')
+    }
+    const { d, lines } = deps(world.seller, ready(world.services))
+    expect(await runSellLoop({ ...d, stepWait: 50 })).toEqual({ ok: false })
+    const text = lines.join('\n')
+    expect(text).toContain("Your agent didn't accept thread thr_1 in time")
+    expect(text).toContain("The test buyer's reserve is in its own lock")
+    expect(text).toContain('goes back to the test buyer at the acceptance deadline')
+    expect(text).not.toContain('nothing was committed')
+  })
+
+  it("says a reserve may be left in the test buyer's lock when your agent stops after a quote", async () => {
+    for (const [funded, said] of [
+      [true, "The test buyer's reserve is in its own lock"],
+      [false, 'so it may be in its own lock'],
+    ] as const) {
+      const order = { orderId: 'ord_1', status: 'new' } as unknown as ServiceOrder
+      let quoted = false
+      const seller: SellLoopDeps['seller'] = {
+        ...bargainWorld({ counter: null }).seller,
+        published: async () => [listed],
+        inbox: async () => [order],
+        async sell(_order, onStep) {
+          if (quoted) throw new Error('Avow was unreachable')
+          quoted = true
+          onStep?.({ step: 'quoted', standing: inForce() })
+        },
+      }
+      const services: SellLoopBuyer['services'] = {
+        ...bargainWorld({ counter: null }).services,
+        async buy(p) {
+          p.onStep?.({ step: 'ordered', order })
+          while (!quoted) await new Promise((done) => setTimeout(done, 1))
+          p.onStep?.({ step: 'quoted', order })
+          if (funded) p.onStep?.({ step: 'reserved', fundedIn: FUNDED_IN })
+          await new Promise<void>((done) => p.signal?.addEventListener('abort', () => done()))
+          throw new Error('This operation was aborted')
+        },
+      }
+      const { d, lines } = deps(seller, ready(services))
+      expect(await runSellLoop(d)).toEqual({ ok: false })
+      const text = lines.join('\n')
+      expect(text).toContain('Your agent stopped before sell-loop saw it accept')
+      expect(text).toContain(said)
+      expect(text).not.toContain('nothing was committed')
+    }
+  })
 })

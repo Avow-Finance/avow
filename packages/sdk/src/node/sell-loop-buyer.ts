@@ -245,7 +245,8 @@ export async function readyTestBuyer(o: {
   const store = (o.storeAt ?? fileStore)(join(o.avowDir, TEST_BUYER_FOLDER))
   const { needs, now } = o
 
-  // A test buyer older than a day is left as it is, and a new one takes its place.
+  // A test buyer older than a day stays on the chain with whatever test dollars it holds, and a new
+  // one takes its place in the folder, whose keys replace the old one's.
   let item = await loadTestBuyer(store)
   const made = item === null || now - item.madeAt >= TEST_BUYER_KEPT_FOR
   if (made) {

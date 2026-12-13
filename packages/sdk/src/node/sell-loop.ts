@@ -228,6 +228,25 @@ export function sellLine(order: ServiceOrder, step: ServiceSellStep): string {
 }
 
 /**
+ * How far the test buyer's funding got when its side ended: not started, started but not seen to
+ * land, or landed in its lock.
+ */
+export type TestBuyerFunding = 'none' | 'started' | 'funded'
+
+/**
+ * What the run says when the test buyer's side stopped part way through funding or after it, so a
+ * reserve left in the test buyer's lock is never left unsaid. Null when funding never started.
+ */
+export function reserveLeftLine(funding: TestBuyerFunding): string | null {
+  if (funding === 'none') return null
+  const where =
+    funding === 'funded'
+      ? "The test buyer's reserve is in its own lock"
+      : 'The test buyer was funding its reserve when the run stopped, so it may be in its own lock'
+  return `${where}, and your business reserved nothing. It goes back to the test buyer at the acceptance deadline in its terms unless your agent accepts it before then, as npx avow-sandbox listen in this folder would, and once accepted the commitment stands for your business to deliver and npx avow-sandbox sales shows it.`
+}
+
+/**
  * Runs the sale as the module's comment sets out, saying each step through `log`, and answers
  * whether it ended with your agent's acceptance on the test buyer's lock.
  */
@@ -384,12 +403,15 @@ async function bargain(
   // stops waiting once your agent has stopped, so nothing runs on after the run ends.
   const stopBuyer = new AbortController()
   const fundingEnded = { failed: false }
+  // The thread is agreed, so from here the test buyer may fund it at any moment.
+  let reached: TestBuyerFunding = 'started'
   const funding = buyer.services
     .negotiate({
       resume: orderId,
       pollEvery: every,
       signal: stopBuyer.signal,
       onStep: (s) => {
+        if (s.step === 'reserved') reached = 'funded'
         const line = threadBuyLine(s)
         if (line) d.log(line)
       },
@@ -416,8 +438,12 @@ async function bargain(
     )
   } catch (error) {
     stopBuyer.abort()
-    await funding
-    d.log(`Your agent stopped before it accepted, so nothing was committed. ${errorText(error)}`)
+    const outcome = await funding
+    d.log(
+      `Your agent stopped on thread ${orderId} before sell-loop saw it accept. ${errorText(error)}`,
+    )
+    const left = 'error' in outcome ? reserveLeftLine(reached) : null
+    if (left) d.log(left)
     return false
   }
   if (accepted?.step !== 'accepted') stopBuyer.abort()
@@ -428,7 +454,15 @@ async function bargain(
     )
   }
   if ('error' in outcome) {
-    d.log(`The test buyer stopped before the sale was committed. ${errorText(outcome.error)}`)
+    d.log(
+      accepted?.step === 'accepted'
+        ? `The test buyer stopped before it saw your agent's acceptance. ${errorText(outcome.error)}`
+        : stopBuyer.signal.aborted
+          ? `Your agent didn't accept thread ${orderId} in time, so the test buyer stopped waiting.`
+          : `The test buyer stopped before the sale was committed. ${errorText(outcome.error)}`,
+    )
+    const left = accepted?.step === 'accepted' ? null : reserveLeftLine(reached)
+    if (left) d.log(left)
     return false
   }
   if (!outcome.ok || accepted?.step !== 'accepted') {
@@ -451,6 +485,7 @@ async function fixed(
   const mine = new Set<string>()
   let done = false
   let acceptedHere = false
+  let reached: TestBuyerFunding = 'none'
   // The test buyer's order would be sent again for up to an hour while your agent doesn't answer,
   // so the run stops it once your agent stops, or after a few steps' wait.
   const stopBuyer = new AbortController()
@@ -463,6 +498,9 @@ async function fixed(
       signal: stopBuyer.signal,
       onStep: (step) => {
         if (step.step === 'ordered' || step.step === 'ordered_again') mine.add(step.order.orderId)
+        // A checked quote is funded next, and from then a reserve may land in the test buyer's lock.
+        if (step.step === 'quoted' && reached === 'none') reached = 'started'
+        if (step.step === 'reserved') reached = 'funded'
         const line = buyLine(step)
         if (line) d.log(line)
       },
@@ -490,8 +528,17 @@ async function fixed(
     await selling
   } catch (error) {
     stopBuyer.abort()
-    await buying.catch(() => null)
-    d.log(`Your agent stopped before it accepted, so nothing was committed. ${errorText(error)}`)
+    const stoppedBuying = await buying.then(
+      () => false,
+      () => true,
+    )
+    d.log(
+      reached === 'none'
+        ? `Your agent stopped before it accepted, so nothing was committed. ${errorText(error)}`
+        : `Your agent stopped before sell-loop saw it accept. ${errorText(error)}`,
+    )
+    const left = stoppedBuying ? reserveLeftLine(reached) : null
+    if (left) d.log(left)
     return false
   }
   try {
@@ -503,6 +550,8 @@ async function fixed(
     return true
   } catch (error) {
     d.log(`The test buyer stopped before the sale was committed. ${errorText(error)}`)
+    const left = acceptedHere ? null : reserveLeftLine(reached)
+    if (left) d.log(left)
     return false
   }
 }
