@@ -3,7 +3,9 @@ name: Release
 # A maintainer runs this by hand once a version bump has merged. It publishes each public package
 # that npm doesn't have yet, signed with this workflow's identity, so no npm token is kept here once
 # trusted publishing is set up for every package. Until then, the npm environment's NPM_TOKEN
-# secret covers a package's first publish.
+# secret covers a package's first publish. Once every package is on npm, it publishes the docs site
+# from the same commit, so the docs never describe a version npm doesn't serve, and a release that
+# stops before npm leaves the docs where they were.
 on:
   workflow_dispatch:
 
@@ -90,12 +92,22 @@ jobs:
       - name: Build the extension
         run: pnpm --filter @avow-finance/desktop-extension... build
 
-      # The release for this version is made if it isn't there, and the extension replaces any
-      # earlier upload, so the latest release's download link always serves what main built.
+      # The release for this version is made if it isn't there, tagged at the commit this run
+      # published, and the extension replaces any earlier upload, so the latest release's download
+      # link always serves what main built. Publishing the docs by hand reads that tag.
       - name: Attach it to this version's release
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           version="v$(node -p "require('./packages/sdk/package.json').version")"
-          gh release view "$version" > /dev/null 2>&1 || gh release create "$version" --title "$version" --notes "Avow's open packages at $version. The Claude Desktop extension is attached."
+          gh release view "$version" > /dev/null 2>&1 || gh release create "$version" --target "$GITHUB_SHA" --title "$version" --notes "Avow's open packages at $version. The Claude Desktop extension is attached."
           gh release upload "$version" packages/desktop-extension/dist/avow-sandbox.mcpb --clobber
+
+  docs:
+    name: Publish the docs
+    needs: publish
+    permissions:
+      contents: read
+    uses: ./.github/workflows/docs.yml
+    with:
+      release_ref: ${{ github.sha }}

@@ -1,17 +1,20 @@
+import { spawnSync } from 'node:child_process'
 import { readdirSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 
-const ROOT = new URL('../../packages/', import.meta.url).pathname
+const REPO = new URL('../../', import.meta.url).pathname
 
 /**
  * The packages a release publishes, which are those not marked private, ordered so each comes
- * after the packages it depends on. npm then never sees a package before what it needs.
+ * after the packages it depends on. npm then never sees a package before what it needs. `repo` is
+ * the checkout to read, this one unless a workflow names another, such as a release's commit.
  */
-export function publicPackages() {
-  const all = readdirSync(ROOT, { withFileTypes: true })
+export function publicPackages(repo = REPO) {
+  const packages = join(repo, 'packages')
+  const all = readdirSync(packages, { withFileTypes: true })
     .filter((e) => e.isDirectory())
     .map((e) => {
-      const dir = join(ROOT, e.name)
+      const dir = join(packages, e.name)
       const manifest = JSON.parse(readFileSync(join(dir, 'package.json'), 'utf8'))
       return { dir, manifest }
     })
@@ -37,3 +40,10 @@ export function publicPackages() {
 /** The file `pnpm pack` writes for a package, such as avow-finance-sdk-0.1.0.tgz. */
 export const tarballOf = (manifest) =>
   `${manifest.name.replace(/^@/, '').replace('/', '-')}-${manifest.version}.tgz`
+
+/** Whether npm serves this exact version of the package, as `npm view` reads it now. */
+export function onNpm(manifest) {
+  const id = `${manifest.name}@${manifest.version}`
+  const seen = spawnSync('npm', ['view', id, 'version'], { encoding: 'utf8' })
+  return seen.status === 0 && seen.stdout.trim() === manifest.version
+}
