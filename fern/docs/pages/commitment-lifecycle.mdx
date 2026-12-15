@@ -47,14 +47,14 @@ stateDiagram-v2
     state "Released" as released
 
     reserved --> accepted: Supplier accepts
-    reserved --> released: Agent cancels,<br/>Avow returns it, or<br/>deadline (trigger)
-    accepted --> released: Agent cancels,<br/>supplier consents, or<br/>release date (trigger)
+    reserved --> released: Business cancels,<br/>Avow returns it, or<br/>deadline (trigger)
+    accepted --> released: Business cancels,<br/>supplier consents, or<br/>release date (trigger)
 
     classDef ending stroke-width: 3px
     class released ending
 ```
 
-The supplier's signing key accepts the reserve on the lock, and that acceptance is when the commitment exists. While cancelling is free, the buyer's agent can take the reserve back, accepted or not. A reserve nobody accepts goes back to the business at the acceptance deadline, and Avow's settlement key can return it sooner. An accepted reserve with nothing reported goes back at its release date.
+The supplier's signing key accepts the reserve on the lock, and that acceptance is when the commitment exists. While cancelling is free, the business takes the reserve back with its account's root key, accepted or not. The agent's key can't, since Tempo's keychain lets it call nothing on the lock but the reserve. A reserve nobody accepts goes back to the business at the acceptance deadline, and Avow's settlement key can return it sooner. An accepted reserve with nothing reported goes back at its release date.
 
 ## A charge and a dispute
 
