@@ -1,0 +1,84 @@
+---
+title: When a deal goes wrong
+slug: docs/get-started/when-a-deal-goes-wrong
+subtitle: What backs a commitment, what a supplier can charge, how a dispute ends and what Avow leaves to you
+description: 'The page a supplier reads before relying on an avowed agent. What the reserve backs, the two charges, how Avow confirms one, how the buyer contests, what day 90 does, and what Avow does not settle yet.'
+---
+
+A supplier should rely on an avowed agent for exactly what its reserve backs, and treat everything else as ordinary trade with a business it doesn't know yet. This page sets out that line in one place. Each section links to the page that holds the full rules.
+
+Everything here runs on Tempo's Moderato testnet with test dollars, and the lock is unaudited testnet code.
+
+## The example
+
+The figures below come from the booking on [Start here](/docs/start-here). A buyer's agent books 192 H100 hours from Tinderbrook Compute, a test business that delivers nothing, bills nothing and no check has verified.
+
+| Term | Value |
+| --- | --- |
+| Price | \$384, billed by the seller's invoice and paid outside the lock |
+| Reserve | \$192, held in the buyer's lock for Tinderbrook |
+| Free cancellation | 15 minutes from booking |
+| Late cancellation | Up to \$76.80, from the end of free cancellation until the delivery deadline |
+| No-show | Up to \$192, from the delivery deadline |
+| Release | The whole reserve goes back a day after the delivery deadline, unless a charge is reported first |
+
+## What backs a commitment
+
+Money in the buyer's own lock backs it, reserved for one named supplier. The buyer's agent funds the reserve with its own key, after Avow checked its mandate and approved the terms, and the commitment exists once the supplier's signing key accepts it on the lock. From then on the lock can send that money only back to the buyer's business or to the payout address in the commitment, and nothing can move it anywhere else.
+
+The reserve is a ceiling. The most the supplier can ever collect through the lock is the reserve, and for each kind of charge it's the cap the terms set, never more than the reserve. In the example that's \$192. The \$384 price never touches the lock, so an unpaid invoice is a debt under the agreement, collected the way any invoice is.
+
+Before you accept, check the commitment against the chain with the verifier, without asking Avow. [Verify a commitment](/docs/verify-a-commitment) shows how, and the [supplier adapter](/docs/reference/supplier-adapter) runs that check before it accepts.
+
+## The two charges
+
+The lock knows two charges and no others.
+
+- **Late cancellation.** The buyer cancels after free cancellation ended. In the example that's up to \$76.80, chargeable from minute 15 until the delivery deadline.
+- **No-show.** The buyer doesn't take what it booked. In the example that's up to \$192, chargeable from the delivery deadline.
+
+Only the supplier asks for a charge, by a report its signing key signs, and anyone can send that report to the lock. The lock takes it only for a kind the terms list, no earlier than that kind's start, before the charge deadline, and at or under that kind's cap. A commitment takes at most two reports, one at a time, and the supplier account can withdraw a report before Avow answers it.
+
+## How Avow answers a report
+
+Avow's settlement key does one of two things before the report's deadline.
+
+- **Confirms it**, only when Avow's own records support it. For a late cancellation that's Avow's record of when the buyer cancelled, and a cancellation too close to either end of the late window to call is referred. Confirming sends everything above the charge back to the buyer at once and opens the contest window.
+- **Refers it** to a ruling, when its records don't settle it. That also sends everything above the charge back, and the charge waits for a ruling.
+
+A report Avow leaves unanswered past its deadline goes to a ruling once anyone sends `trigger`, so a supplier never waits on Avow forever.
+
+In the example, a confirmed late cancellation holds \$76.80 and sends \$115.20 back to the buyer.
+
+## How the buyer contests
+
+The buyer's business contests with its root key, never with its agent's key. It can contest a confirmed charge until the contest window closes, ten minutes on the testnet locks and never shorter than the lock's minimum, or a report Avow hasn't confirmed or referred at any time. The lock takes one contest per commitment, with a reason and the hash of the business's statement, and pauses the charge for a ruling. A confirmed charge nobody contests pays the supplier when the window closes.
+
+A contest is how a business disagrees with a charge, and raising one says nothing about either side's conduct. A supplier should expect some and plan its records around them. [Contesting a charge](/docs/charges-and-disputes/contesting) sets out the six reasons and the statement.
+
+## Rulings and day 90
+
+A paused charge ends in one of three ways.
+
+- **A ruling.** Avow's ruling key can rule until day 30, and the arbiter the terms name from day 30 until day 90, both counted from the pause. A ruling gives the supplier at most the reported charge and pays after the ruling delay.
+- **The day-90 default.** With no ruling by day 90, anyone can send `trigger` and the lock settles by the terms. A charge Avow confirmed pays the supplier the terms' day-90 share, half on the demo deployment, and the rest goes back to the buyer. A charge Avow never confirmed goes back to the buyer in full.
+- **The supplier's consent.** The supplier account can give the whole reserve back at any point before a ruling is posted.
+
+In the example, a contested \$76.80 charge nobody rules on pays Tinderbrook \$38.40 and gives the buyer \$38.40. Had Avow never confirmed it, the buyer gets all \$76.80 back. On the testnet locks days 30 and 90 run as 30 and 90 minutes, and [Run all four in an hour](/docs/walkthroughs/overview) lists every testnet timing. [A disputed charge](/docs/walkthroughs/dispute) runs one end to end.
+
+## Release of everything else
+
+Whatever no charge holds goes back to the buyer's business. A reserve the supplier never accepts goes back at the acceptance deadline. An accepted reserve with nothing reported goes back at the release date, a day after the delivery deadline in the example. Before free cancellation ends, the buyer's business can take the whole reserve back on the lock with nobody else's signature. Each of these steps lands when anyone sends `trigger` once it's due, so none of them waits on Avow. [A commitment's lifecycle](/docs/get-started/commitment-lifecycle) draws every state, and [Commitment events](/docs/reference/commitment-events) names the event each step writes.
+
+## When the buyer revokes its agent
+
+Revoking an agent stops new commitments. Tempo's keychain refuses the revoked key and Avow approves no reserve for it. A commitment you already accepted stays in force, since the lock never reads the agent's key after the reserve. Its reserve, its charges, its dates and the buyer's right to contest all stay as the terms set them.
+
+## What Avow doesn't do yet
+
+- **No supplier-side reserve.** This release reserves only the buyer's money. When a supplier fails to provide, the buyer contests a charge with `supplier_did_not_provide`, and nothing is reserved to pay the buyer.
+- **Only the two charges.** Partial delivery, quality and any dispute outside late cancellation and no-show are matters for the agreement between the businesses, and the lock settles none of them.
+- **Overselling isn't checked.** When a commitment relies on an upstream booking, the [dependency check](/docs/composable-commitments/dependency-check) shows only that a matching upstream booking was accepted when it was checked. One upstream booking can back several downstream ones.
+- **Testnet only.** Nothing moves real money, sandbox businesses are unverified, and Avow's test sellers report no charges today.
+
+[Trust model](/docs/get-started/trust-model) says who holds each key and what happens to each state if Avow stops answering.
