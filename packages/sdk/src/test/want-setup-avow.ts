@@ -72,6 +72,8 @@ export function avow(
     signingKey?: string
     /** Answers a firm quote ask signed by `buyerKey`, as the seller's agent would through Avow. */
     quote?: (ask: FirmQuoteAsk, buyerKey: string) => Promise<FirmQuoteAskStanding>
+    /** Refuses every firm quote ask with this reason, as Avow refuses one before any seller sees it. */
+    refuseQuoteAsks?: { status: number; reason: string; message: string }
   } = {},
 ) {
   const quoteAsks: { ask: FirmQuoteAsk; buyerKey: string }[] = []
@@ -99,6 +101,11 @@ export function avow(
     }
     if (path === SANDBOX_PATHS.setupCeilings) return json(CEILINGS)
     const body = init?.body ? JSON.parse(new TextDecoder().decode(init.body as Uint8Array)) : {}
+    if (path === SANDBOX_PATHS.firmQuoteAsks && o.refuseQuoteAsks) {
+      const { status, reason, message } = o.refuseQuoteAsks
+      quoteAsks.push({ ask: firmQuoteAskJson.parse(body), buyerKey: signer(path, init) })
+      return json({ error: { reason, message } }, status)
+    }
     if (path === SANDBOX_PATHS.firmQuoteAsks && o.quote) {
       const ask = firmQuoteAskJson.parse(body)
       const buyerKey = signer(path, init)

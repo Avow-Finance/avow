@@ -435,4 +435,44 @@ describe('a want from an agent whose person has no business', () => {
     expect(fake.orders).toEqual([])
     fake.end()
   })
+
+  it('says Avow refused the ask, with its reason, when it holds no listing of the version', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'avow-mcp-want-setup-'))
+    const listed: ServiceOfferVersion = {
+      ...h100,
+      unitPrice: 2_200_000n,
+      negotiation: { open: ['unitPrice'], leadTime: null },
+    }
+    const fake = avow({
+      offer: listed,
+      refuseQuoteAsks: {
+        status: 404,
+        reason: 'offer.unknown',
+        message: 'Avow holds no listing of that offer version for this business',
+      },
+    })
+    const agent = mcpAgent(dir, { fetch: fake.fetch, pollEvery: 20 })
+    const asked = await agent.call('want', {
+      what: 'H100 hour',
+      quantity: 192,
+      deliver_by: by(),
+      max_total: 400,
+      business_name: 'Zushi Labs',
+      country: 'JP',
+    })
+    expect(asked.isError).toBe(false)
+    expect(fake.quoteAsks).toHaveLength(1)
+    expect(asked.structured).toMatchObject({
+      firmQuote: { outcome: 'ask_refused', opening: 337.92, reason: 'offer.unknown' },
+    })
+    const relay = asked.text.split('\n\n')[1] ?? ''
+    expect(relay).toMatch(
+      /^This agent asked Tinderbrook Compute \(test business\) for a firm price, opening at \$337\.92, and Avow refused the ask before Tinderbrook Compute \(test business\) saw it, with offer\.unknown \(Avow holds no listing of that offer version for this business\), so nothing is agreed yet and this setup approves no booking\./,
+    )
+    expect(asked.text).not.toContain('no answer in time')
+    const terms = fake.asks[0]?.terms as Record<string, unknown>
+    expect(terms.booking).toBeUndefined()
+    expect(fake.orders).toEqual([])
+    fake.end()
+  })
 })

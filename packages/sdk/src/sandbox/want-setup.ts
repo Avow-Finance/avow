@@ -130,6 +130,8 @@ export type FirmQuoteNote =
   | { outcome: 'declined'; opening: bigint; reason: DeclineReason }
   /** The seller didn't answer in time. */
   | { outcome: 'no_answer'; opening: bigint }
+  /** Avow refused the ask with this reason before any seller saw it. */
+  | { outcome: 'ask_refused'; opening: bigint; reason: ReasonCode }
   /** The seller hasn't opted in to answer firm quote asks. */
   | { outcome: 'not_answering'; opening: bigint }
   /** Avow carries no firm quote asks on this deployment. */
@@ -542,12 +544,17 @@ async function quotedSetup(
   if (answer.kind === 'unavailable') return { note: { outcome: 'unavailable', opening } }
   if (answer.kind === 'not_answering') return { note: { outcome: 'not_answering', opening } }
   if (answer.kind === 'no_answer') return { note: { outcome: 'no_answer', opening } }
+  if (answer.kind === 'refused') {
+    return { note: { outcome: 'ask_refused', opening, reason: answer.reason } }
+  }
   if (answer.kind === 'declined') {
     return { note: { outcome: 'declined', opening, reason: answer.reason } }
   }
   const refused = (reason: ReasonCode) => ({
     note: { outcome: 'refused' as const, opening, reason },
   })
+  // Avow's answer couldn't be used, so nothing in it is trusted.
+  if (answer.kind === 'unusable') return refused(answer.reason)
   const signed: Signed<FirmQuote> = answer.quote
   const q = signed.message
   const signature = await firmQuoteSignatureProblem(signed, asker.factory)
