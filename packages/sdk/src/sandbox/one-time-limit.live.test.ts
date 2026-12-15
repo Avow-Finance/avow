@@ -5,11 +5,7 @@ import { COMPUTE_CATEGORY, type ReasonCode, TESTNET_DEMO_PROFILE } from '@avow-f
 import { encodeFunctionData, erc20Abi } from 'viem'
 import { Account } from 'viem/tempo'
 import { describe, expect, it } from 'vitest'
-import {
-  LIVE_PASSPHRASE,
-  LIVE_SUPPLIER,
-  useSharedBusiness,
-} from '../../../../scripts/live/shared-business.mjs'
+import { LIVE_PASSPHRASE, LIVE_SUPPLIER } from '../../../../scripts/live/shared-business.mjs'
 import { createAgent } from '../agent.js'
 import type { AvowApi } from '../avow-api.js'
 import { agentRequestKey, httpAvowApi } from '../http.js'
@@ -49,7 +45,6 @@ describe.skipIf(!live)('a one-time limit of exactly one reserve, on Moderato', (
     async () => {
       const dir = mkdtempSync(join(tmpdir(), 'avow-one-time-live-'))
       const store = fileStore(join(dir, '.avow'))
-      await useSharedBusiness(store)
       await prepareSandboxBusiness({
         config: {
           name: 'One-time Limit Live Test',
