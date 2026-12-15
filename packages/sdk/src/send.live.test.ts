@@ -3,6 +3,7 @@ import { generatePrivateKey, privateKeyToAccount } from 'viem/accounts'
 import { tempoModerato } from 'viem/chains'
 import { Abis, Account, Actions, Relay } from 'viem/tempo'
 import { describe, expect, it } from 'vitest'
+import { MODERATO_FEE_TOKEN } from './moderato.js'
 import { SendError, sendSponsored } from './send.js'
 
 /**
@@ -11,11 +12,10 @@ import { SendError, sendSponsored } from './send.js'
  * run, the faucet pays the relay, and nothing is saved. Runs when AVOW_LIVE_TEMPO=1.
  */
 const live = process.env.AVOW_LIVE_TEMPO === '1'
-const ALPHA: Address = '0x20c0000000000000000000000000000000000001' // AlphaUSD, also the fee token
 
 describe.skipIf(!live)('a sponsored transaction on Moderato', () => {
   it('lands with the relay paying the fee for a sender that holds no fee token', async () => {
-    const chain = tempoModerato.extend({ feeToken: ALPHA })
+    const chain = tempoModerato.extend({ feeToken: MODERATO_FEE_TOKEN })
     const transport = http('https://rpc.moderato.tempo.xyz', { retryCount: 6, retryDelay: 500 })
     const client = createClient({ chain, transport }).extend(publicActions)
     const relayKey = privateKeyToAccount(generatePrivateKey())
@@ -28,6 +28,7 @@ describe.skipIf(!live)('a sponsored transaction on Moderato', () => {
       plugins: [
         Relay.feePayer({
           account: relayKey,
+          feeToken: MODERATO_FEE_TOKEN,
           validate: async (tx) => {
             if (tx.from) senders.push(tx.from)
             return true
@@ -41,7 +42,7 @@ describe.skipIf(!live)('a sponsored transaction on Moderato', () => {
       account: sender,
       calls: [
         {
-          to: ALPHA,
+          to: MODERATO_FEE_TOKEN,
           data: encodeFunctionData({
             abi: Abis.tip20,
             functionName: 'approve',
@@ -63,7 +64,7 @@ describe.skipIf(!live)('a sponsored transaction on Moderato', () => {
       relayKey.address.toLowerCase(),
     )
     const allowance = await client.readContract({
-      address: ALPHA,
+      address: MODERATO_FEE_TOKEN,
       abi: Abis.tip20,
       functionName: 'allowance',
       args: [sender.address, relayKey.address],
@@ -72,7 +73,7 @@ describe.skipIf(!live)('a sponsored transaction on Moderato', () => {
   }, 180_000)
 
   it('ends a transaction that never lands as failed once a finalized block passes its expiry', async () => {
-    const chain = tempoModerato.extend({ feeToken: ALPHA })
+    const chain = tempoModerato.extend({ feeToken: MODERATO_FEE_TOKEN })
     const transport = http('https://rpc.moderato.tempo.xyz', { retryCount: 6, retryDelay: 500 })
     const client = createClient({ chain, transport }).extend(publicActions)
     // A relay with no fee token co-signs a transaction no block will take.
@@ -87,8 +88,12 @@ describe.skipIf(!live)('a sponsored transaction on Moderato', () => {
       account: sender,
       calls: [
         {
-          to: ALPHA,
-          data: encodeFunctionData({ abi: Abis.tip20, functionName: 'approve', args: [ALPHA, 1n] }),
+          to: MODERATO_FEE_TOKEN,
+          data: encodeFunctionData({
+            abi: Abis.tip20,
+            functionName: 'approve',
+            args: [MODERATO_FEE_TOKEN, 1n],
+          }),
         },
       ],
       sponsor: (transaction) =>

@@ -17,6 +17,7 @@ import { tempoModerato } from 'viem/chains'
 import { Abis, Account, Actions, Addresses, tempoActions } from 'viem/tempo'
 import { describe, expect, it } from 'vitest'
 import { agentKeyTerms } from './agent-key.js'
+import { MODERATO_FEE_TOKEN } from './moderato.js'
 
 /**
  * On Moderato, a business account authorizes an agent key from a mandate, and Tempo
@@ -25,12 +26,11 @@ import { agentKeyTerms } from './agent-key.js'
  */
 const live = process.env.AVOW_LIVE_TEMPO === '1'
 const RPC = 'https://rpc.moderato.tempo.xyz'
-const ALPHA: Address = '0x20c0000000000000000000000000000000000001' // AlphaUSD, also the fee token
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms))
 
 describe.skipIf(!live)('an agent key from a mandate, on Moderato', () => {
   it("carries the mandate's limit, expiry and hash, and the verifier reads them back", async () => {
-    const chain = tempoModerato.extend({ feeToken: ALPHA })
+    const chain = tempoModerato.extend({ feeToken: MODERATO_FEE_TOKEN })
     const transport = http(RPC, { retryCount: 6, retryDelay: 500 })
     const pub = createClient({ chain, transport }).extend(publicActions).extend(tempoActions())
     const root = Account.fromSecp256k1(generatePrivateKey())
@@ -55,7 +55,7 @@ describe.skipIf(!live)('an agent key from a mandate, on Moderato', () => {
       capOpenReserves: dollars(500),
       suppliers: [],
       categories: ['compute'],
-      paymentLimits: [{ token: ALPHA, amount: dollars(500), period: 86_400n }],
+      paymentLimits: [{ token: MODERATO_FEE_TOKEN, amount: dollars(500), period: 86_400n }],
       approvalRule: { kind: 'never' },
       expiry: now + 3600n,
       nonce: 1n,
@@ -96,7 +96,7 @@ describe.skipIf(!live)('an agent key from a mandate, on Moderato', () => {
       address: Addresses.accountKeychain,
       abi: Abis.accountKeychain,
       functionName: 'getRemainingLimitWithPeriod',
-      args: [root.address, agent.accessKeyAddress, ALPHA],
+      args: [root.address, agent.accessKeyAddress, MODERATO_FEE_TOKEN],
     })
     expect(remaining).toBe(dollars(500))
     // A key the account never authorized reads as nothing.

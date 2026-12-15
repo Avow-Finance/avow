@@ -27,13 +27,14 @@ import { readTransfer, tempoChainReader } from './tempo.js'
  */
 const live = process.env.AVOW_LIVE_TEMPO === '1'
 const RPC = 'https://rpc.moderato.tempo.xyz'
-const ALPHA: Address = '0x20c0000000000000000000000000000000000001' // AlphaUSD, also the fee token
+// pathUSD, which Moderato's faucet sends and which pays the fee, as the SDK's MODERATO_FEE_TOKEN.
+const PATH_USD: Address = '0x20c0000000000000000000000000000000000000'
 const BETA: Address = '0x20c0000000000000000000000000000000000002'
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms))
 
 describe.skipIf(!live)('a payment with a memo, on Moderato', () => {
   it("counts only as the token's TransferWithMemo event, with every field the chain shows", async () => {
-    const chain = tempoModerato.extend({ feeToken: ALPHA })
+    const chain = tempoModerato.extend({ feeToken: PATH_USD })
     const transport = http(RPC, { retryCount: 6, retryDelay: 500 })
     const pub = createClient({ chain, transport }).extend(publicActions).extend(tempoActions())
     const payer = Account.fromSecp256k1(generatePrivateKey())
@@ -50,7 +51,7 @@ describe.skipIf(!live)('a payment with a memo, on Moderato', () => {
     const request = await wallet.prepareTransactionRequest({
       calls: [
         {
-          to: ALPHA,
+          to: PATH_USD,
           data: encodeFunctionData({
             abi: Abis.tip20,
             functionName: 'transferWithMemo',
@@ -72,7 +73,7 @@ describe.skipIf(!live)('a payment with a memo, on Moderato', () => {
 
     const events = parseEventLogs({ abi: Abis.tip20, logs: receipt.logs })
     const withMemo = events.find(
-      (e) => e.eventName === 'TransferWithMemo' && e.address.toLowerCase() === ALPHA,
+      (e) => e.eventName === 'TransferWithMemo' && e.address.toLowerCase() === PATH_USD,
     )
     if (!withMemo || withMemo.logIndex === null) throw new Error('no TransferWithMemo event')
     const ref: PaymentReference = {
@@ -80,7 +81,7 @@ describe.skipIf(!live)('a payment with a memo, on Moderato', () => {
       chainId: chain.id,
       transactionHash: hash,
       logIndex: withMemo.logIndex,
-      token: ALPHA,
+      token: PATH_USD,
       from: payer.address,
       to: payee,
       amount,
@@ -94,7 +95,7 @@ describe.skipIf(!live)('a payment with a memo, on Moderato', () => {
     }
     const reader = tempoChainReader(pub, { factory: zeroAddress, chainId: chain.id })
     // Both tokens are accepted, so a reference naming the wrong one reaches the chain's event.
-    const accepted = [ALPHA, BETA].map((token) => ({ chainId: chain.id, token }))
+    const accepted = [PATH_USD, BETA].map((token) => ({ chainId: chain.id, token }))
     expect(await verifyPaymentReference(ref, reader, accepted)).toEqual({ ok: true })
     expect(await verifyPaymentReference(ref, reader, accepted.slice(1))).toEqual({
       ok: false,
@@ -120,7 +121,8 @@ describe.skipIf(!live)('a payment with a memo, on Moderato', () => {
 
     // TIP-20 logs a plain Transfer beside the TransferWithMemo, and that log never counts.
     const plain = events.find(
-      (e) => e.eventName === 'Transfer' && e.address.toLowerCase() === ALPHA && e.args.to === payee,
+      (e) =>
+        e.eventName === 'Transfer' && e.address.toLowerCase() === PATH_USD && e.args.to === payee,
     )
     if (!plain || plain.logIndex === null) throw new Error('no plain Transfer beside the memo')
     expect(await refused({ logIndex: plain.logIndex })).toEqual({
