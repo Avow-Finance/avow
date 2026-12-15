@@ -18,6 +18,8 @@ navigation:
         path: ./docs/pages/trust-model.mdx
       - page: A commitment's lifecycle
         path: ./docs/pages/commitment-lifecycle.mdx
+      - page: When a deal goes wrong
+        path: ./docs/pages/when-a-deal-goes-wrong.mdx
       - page: Connect your own agent
         path: ./docs/pages/connect-your-agent.mdx
       - page: Model compatibility
