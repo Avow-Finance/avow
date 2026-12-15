@@ -1,13 +1,18 @@
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
+import { MODERATO_FEE_TOKEN } from '@avow-finance/sdk'
 import { describe, expect, it } from 'vitest'
-import { readAgent } from '../template/bypass.js'
+import { FEE_TOKEN, readAgent } from '../template/bypass.js'
 import { TEMPLATE_DIR } from './create.js'
 
 const manifest = (path: string) =>
   JSON.parse(readFileSync(path, 'utf8')) as { dependencies: Record<string, string> }
 
 describe('npm run bypass', () => {
+  it("pays fees in the SDK's fee token, which it copies since it imports nothing of Avow's", () => {
+    expect(FEE_TOKEN).toBe(MODERATO_FEE_TOKEN)
+  })
+
   it('reads the agent key and the business from the item npm start stores', () => {
     const account = `0x${'a1'.repeat(20)}`
     const token = `0x${'b2'.repeat(20)}`

@@ -46,11 +46,15 @@ export const MODERATO_FACTORY_CREATED_IN = (MODERATO_FACTORIES[0] as TrustedFact
 export const moderatoTransactionUrl = (hash: Hex): string =>
   `${tempoModerato.blockExplorers.default.url}/tx/${hash}`
 
-/** AlphaUSD, which pays Moderato's fees and comes from its faucet. */
-export const MODERATO_FEE_TOKEN: Address = '0x20C0000000000000000000000000000000000001'
+/**
+ * pathUSD, which pays Moderato's fees and comes from its faucet. The faucet stopped sending
+ * AlphaUSD on 14 Dec 2026, and Tempo charges a fee only in the token a transaction names, so an
+ * account the faucet funds now pays in pathUSD.
+ */
+export const MODERATO_FEE_TOKEN: Address = '0x20C0000000000000000000000000000000000000'
 
 /**
- * A client for Moderato that pays fees in AlphaUSD, as `createAgent`, `sendOwn` and the
+ * A client for Moderato that pays fees in pathUSD, as `createAgent`, `sendOwn` and the
  * verifier's `tempoChainReader` take it. It reads through `rpcUrl`, the public RPC by default, and
  * tries a failed request three more times.
  */

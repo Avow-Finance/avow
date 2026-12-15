@@ -8,6 +8,7 @@ import {
   httpSupplier,
   liveKeys,
   lockCreatedIn,
+  MODERATO_FEE_TOKEN,
   memoryStore,
   moderatoClient,
   RESERVE_ABI,
@@ -133,7 +134,10 @@ describe.skipIf(!live)('the chain, around the SDK and Avow', () => {
       })
       const payer = privateKeyToAccount(generatePrivateKey())
       await Actions.faucet.fundSync(client, { account: payer.address, timeout: 60_000 })
-      const relay = Relay.create({ client, plugins: [Relay.feePayer({ account: payer })] })
+      const relay = Relay.create({
+        client,
+        plugins: [Relay.feePayer({ account: payer, feeToken: MODERATO_FEE_TOKEN })],
+      })
       const sponsor = (transaction: Hex) =>
         relay.request(
           { method: 'eth_signRawTransaction', params: [transaction] },
@@ -319,7 +323,10 @@ describe.skipIf(!live)('the chain, around the SDK and Avow', () => {
 
       const payer = privateKeyToAccount(generatePrivateKey())
       await Actions.faucet.fundSync(client, { account: payer.address, timeout: 60_000 })
-      const relay = Relay.create({ client, plugins: [Relay.feePayer({ account: payer })] })
+      const relay = Relay.create({
+        client,
+        plugins: [Relay.feePayer({ account: payer, feeToken: MODERATO_FEE_TOKEN })],
+      })
       const sponsor = (transaction: Hex) =>
         relay.request(
           { method: 'eth_signRawTransaction', params: [transaction] },

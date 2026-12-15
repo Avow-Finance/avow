@@ -36,8 +36,8 @@ import { Abis, Account, Actions, Addresses, tempoActions } from 'viem/tempo'
 
 const RPC = 'https://rpc.moderato.tempo.xyz'
 const EXPLORER = tempoModerato.blockExplorers.default.url
-/** AlphaUSD, which pays Moderato's fees and comes from its faucet. */
-const FEE_TOKEN: Address = '0x20C0000000000000000000000000000000000001'
+/** pathUSD, which pays Moderato's fees and comes from its faucet. */
+export const FEE_TOKEN: Address = '0x20C0000000000000000000000000000000000000'
 /** Enough for any one call here. A fixed limit skips the node's estimate, which a revert fails. */
 const GAS = 400_000n
 const DOLLAR = 1_000_000n
