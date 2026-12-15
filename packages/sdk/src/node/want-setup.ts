@@ -2,6 +2,7 @@ import {
   AGENT_LABEL_RULE,
   agentLabelOf,
   agentLabelProblem,
+  describeReason,
   formatUsd,
   lengthOf,
   type OfferQuote,
@@ -207,6 +208,10 @@ export function firmQuoteLines(
       return [`${asked}, and its agent declined, ${after}`]
     case 'no_answer':
       return [`${asked}, and had no answer in time, ${after}`]
+    case 'ask_refused':
+      return [
+        `${asked}, and Avow refused the ask before ${seller} saw it, with ${note.reason} (${describeReason(note.reason).replace(/\.$/, '')}), ${after}`,
+      ]
     case 'over_budget':
       return [
         `${asked}, and its agent quoted ${formatUsd(note.quoted)}, over your ${formatUsd(want.maxTotal)} budget, ${after}`,
@@ -457,7 +462,9 @@ function proposedFacts(
                 reserve: dollars(bookedQuote(choice.booked).reserve),
               }
             : {}),
-          ...(choice.firmQuote.outcome === 'declined' || choice.firmQuote.outcome === 'refused'
+          ...(choice.firmQuote.outcome === 'declined' ||
+          choice.firmQuote.outcome === 'refused' ||
+          choice.firmQuote.outcome === 'ask_refused'
             ? { reason: choice.firmQuote.reason }
             : {}),
         }

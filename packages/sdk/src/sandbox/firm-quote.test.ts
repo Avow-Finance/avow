@@ -433,6 +433,43 @@ describe('a firm quote before the passkey', () => {
     expect(relayLines(choice, want, SETUP)[0]).toContain("doesn't answer firm price asks")
   })
 
+  it('says plainly that Avow refused the ask, with its reason, and never that no answer came', async () => {
+    const asker: FirmQuoteAsker = {
+      buyerKey: agent.address,
+      factory: FACTORY,
+      ask: async () => ({ kind: 'refused', reason: 'offer.unknown' }),
+    }
+    const choice = proposed(await chooseForSetup(deps(asker), want, draft))
+    expect(choice.firmQuote).toEqual({
+      outcome: 'ask_refused',
+      opening: usd(337.92),
+      reason: 'offer.unknown',
+    })
+    expect(choice.booked).toBeNull()
+    expect(choice.proposal.booking).toBeUndefined()
+    const relay = relayLines(choice, want, SETUP)
+    expect(relay[0]).toBe(
+      'This agent asked Tinderbrook Compute (test business) for a firm price, opening at $337.92, and Avow refused the ask before Tinderbrook Compute (test business) saw it, with offer.unknown (Avow holds no listing of that offer version for this business), so nothing is agreed yet and this setup approves no booking.',
+    )
+    expect(relay.join(' ')).not.toContain('no answer')
+  })
+
+  it("says an answer from Avow it can't use didn't check, and approves no booking", async () => {
+    const asker: FirmQuoteAsker = {
+      buyerKey: agent.address,
+      factory: FACTORY,
+      ask: async () => ({ kind: 'unusable', reason: 'firm_quote.mismatch' }),
+    }
+    const choice = proposed(await chooseForSetup(deps(asker), want, draft))
+    expect(choice.firmQuote).toEqual({
+      outcome: 'refused',
+      opening: usd(337.92),
+      reason: 'firm_quote.mismatch',
+    })
+    expect(choice.booked).toBeNull()
+    expect(relayLines(choice, want, SETUP)[0]).toContain("its answer didn't check")
+  })
+
   it('refuses a tampered quote and says no price was agreed', async () => {
     const side = seller()
     const tampered = through(side, QUOTING, (o) =>

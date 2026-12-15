@@ -6,6 +6,7 @@ import {
   type FirmQuoteAsk,
   type FirmQuoteAskStanding,
   firmQuoteAskStandingJson,
+  type ReasonCode,
   SANDBOX_PATHS,
   type SandboxDeployment,
   type Signed,
@@ -28,8 +29,22 @@ export type FirmQuoteOutcome =
   | { kind: 'quoted'; quote: Signed<FirmQuote> }
   /** The seller declined, with a reason its buyer may hear. */
   | { kind: 'declined'; reason: DeclineReason }
-  /** The seller didn't answer in time, or Avow couldn't be read. */
+  /**
+   * The seller didn't answer before the agent stopped waiting, the ask lapsed unanswered, or Avow
+   * gave no definite answer to a request.
+   */
   | { kind: 'no_answer' }
+  /**
+   * Avow refused the ask, or a read of it, with this reason, such as an offer version it doesn't
+   * list or a limit on asks, so no seller saw it.
+   */
+  | { kind: 'refused'; reason: ReasonCode }
+  /**
+   * Avow answered with something the agent can't use: an answer that doesn't parse, as
+   * `message.invalid`, or an ask for another key or other terms than the one sent, as
+   * `firm_quote.mismatch`.
+   */
+  | { kind: 'unusable'; reason: ReasonCode }
   /** The seller hasn't opted in to answer firm quote asks, so Avow carried none to it. */
   | { kind: 'not_answering' }
   /** Avow carries no firm quote asks on this deployment. */
@@ -59,8 +74,9 @@ const sameAsk = (a: FirmQuoteAsk, b: FirmQuoteAsk) =>
 
 /**
  * Asks Avow's sandbox, signed by `keyHex` under the factory, and reads the ask every `every`
- * milliseconds until the seller answers or `waitMs` passes. An answer for another key or another
- * ask than the one sent is read as no answer.
+ * milliseconds until the seller answers or `waitMs` passes. A refusal Avow gives with a reason is
+ * reported as refused, with that reason, and an answer it can't use, such as one for another key or
+ * another ask than the one sent, as unusable, so neither reads as a seller that didn't answer.
  */
 export function sandboxFirmQuoteAsker(o: {
   deployment: SandboxDeployment
@@ -108,11 +124,18 @@ export function sandboxFirmQuoteAsker(o: {
         if (error instanceof AvowApiError && error.reason === 'firm_quote.unavailable') {
           return { kind: 'not_answering' }
         }
+        // A refusal Avow gave with a reason is said as one, an answer that can't be used as one,
+        // and only a request with no definite answer is read as no answer.
+        if (error instanceof AvowApiError && error.definite && error.reason !== null) {
+          return error.status >= 400
+            ? { kind: 'refused', reason: error.reason }
+            : { kind: 'unusable', reason: error.reason }
+        }
         if (error instanceof AvowApiError) return { kind: 'no_answer' }
         throw error
       }
       if (!isAddressEqual(standing.buyerKey, key.address) || !sameAsk(standing.ask, ask)) {
-        return { kind: 'no_answer' }
+        return { kind: 'unusable', reason: 'firm_quote.mismatch' }
       }
       const { answer } = standing
       if (answer.kind === 'quoted') return { kind: 'quoted', quote: answer.quote }
