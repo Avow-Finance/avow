@@ -8,7 +8,9 @@ The business disagrees with a charge and contests it. The lock pauses the charge
 
 Start from both sides set up as [Run all four in an hour](/docs/walkthroughs/overview) shows, with the supplier's `serve` running.
 
-This walkthrough runs the legacy buyer quickstart, which predates self-service setup. For a business set up on the current path, in the console or by approving an agent that connected itself, [Contesting a charge](/docs/charges-and-disputes/contesting) sets out the rules the SDK's `contest` follows.
+This walkthrough runs the legacy buyer quickstart, which predates self-service setup and keeps the business's root key in the folder.
+
+A business set up through the passkey path, in the console, with `set_up_avow` or by approving an agent that ran `connect`, can't contest a charge from its agent yet. The lock takes a contest only from the business account's root key, Tempo's keychain refuses the agent's key on every lock call but the reserve, and no tool, command or console page builds a contest signed with a passkey today. The SDK's `contest` works for a caller that holds a secp256k1 root key in code, and [Contesting a charge](/docs/charges-and-disputes/contesting) sets out the rules it follows.
 
 ## Get a charge to contest
 
