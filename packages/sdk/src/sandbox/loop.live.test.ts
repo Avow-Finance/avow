@@ -2,17 +2,13 @@ import { mkdtempSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
-import {
-  LIVE_PASSPHRASE,
-  LIVE_SUPPLIER,
-  useSharedBusiness,
-} from '../../../../scripts/live/shared-business.mjs'
+import { LIVE_PASSPHRASE, LIVE_SUPPLIER } from '../../../../scripts/live/shared-business.mjs'
 import { fileStore } from '../node/platform.js'
 import { type LoopStep, sandboxLoop } from './loop.js'
 import { prepareSandboxBusiness } from './setup.js'
 
 /**
- * The whole loop on Moderato against Avow's demo GPU supplier, from the run's sandbox business
+ * The whole loop on Moderato against Avow's demo GPU supplier, from a sandbox business of its own
  * with an agent key made for this file and held in a folder made for it. The setup stands in for
  * the administrator's approval, and the loop runs with only the agent's key after it. Runs when
  * AVOW_LIVE_TEMPO=1.
@@ -25,7 +21,6 @@ describe.skipIf(!live)('the loop on Moderato', () => {
     async () => {
       const dir = mkdtempSync(join(tmpdir(), 'avow-loop-live-'))
       const store = fileStore(join(dir, '.avow'))
-      await useSharedBusiness(store)
       await prepareSandboxBusiness({
         config: {
           name: 'Loop Live Test',

@@ -27,13 +27,23 @@ export const LIVE_PASSPHRASE = 'a passphrase made for this run'
 export const LIVE_SUPPLIER = { id: 'avow-demo-gpu', url: 'https://supplier.testnet.avow.finance' }
 
 /**
- * Live files that genuinely need a business of their own, each with why, so each one is a second
- * registration a run makes. A file here may still take the run's business for another of its
- * parties.
+ * Live files that genuinely need a business of their own, each with why, so each one is one more
+ * registration a run makes. Avow's relay pays an agent's reserve fees only up to a day's gas for
+ * each sandbox business, about seven reserves on Moderato, so a file that books through the relay
+ * once the run's business has used most of that comes here. A file here may still take the run's
+ * business for another of its parties.
  */
 export const OWN_BUSINESS = Object.freeze({
   'packages/sdk/src/sandbox/negotiate.live.test.ts':
     "A negotiation needs a buyer and a seller in two businesses, since a business doesn't buy from itself. The seller takes the run's business and the buyer registers its own.",
+  'packages/sdk/src/sandbox/award-order.live.test.ts':
+    "An award needs a buyer and a seller in two businesses, since a business doesn't buy from itself. The seller takes the run's business and the buyer registers its own.",
+  'packages/sdk/src/sandbox/loop.live.test.ts':
+    "Its two $10 bookings go through Avow's relay, and the files on the run's business already book five reserves through it, near all the relay pays for one sandbox business in a day.",
+  'packages/sdk/src/sandbox/one-time-limit.live.test.ts':
+    "Its reserve has to go through Avow's relay, and on the run's business it came after the relay had paid for all it does for one business in a day, so the relay refused it before the keychain's limit was reached.",
+  'packages/sdk/src/sandbox/want-bargain.live.test.ts':
+    "Its $192 reserve goes through Avow's relay, and on the run's business it came after the relay had paid for all it does for one business in a day.",
 })
 
 /**

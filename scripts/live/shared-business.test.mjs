@@ -11,10 +11,11 @@ import { BY_HAND, OWN_BUSINESS, SHARED_BUSINESS, useSharedBusiness } from './sha
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '../..')
 
 /**
- * The most businesses one run may register. The sandbox's daily dollar limit for one client holds
- * two payouts at its defaults, and a run from one machine counts as one client.
+ * The most businesses one run may register. The sandbox lets one client register 20 businesses a
+ * day and pays it 20 payouts' worth of test dollars at its defaults, and a run from one machine
+ * counts as one client, so this leaves room for the nightly run and two more started by hand.
  */
-const MOST_PER_RUN = 2
+const MOST_PER_RUN = 6
 
 /** A business's item as the sandbox keeps it, which only its shape matters to here. */
 const ITEM = JSON.stringify({ account: '0x0000000000000000000000000000000000000001', key: {} })
