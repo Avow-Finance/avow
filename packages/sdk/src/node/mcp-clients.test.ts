@@ -22,11 +22,13 @@ const r = { dir: '/work/agent', next: nextAfterAdd(false) }
 /** A machine in memory, which records the commands run and the files written. */
 function machineWith(files: Record<string, string> = {}, ok = true) {
   const ran: string[][] = []
+  const quiet: string[][] = []
   const written: Record<string, string> = {}
   const backedUp: string[] = []
   const deps: ClientDeps = {
-    run(command, args) {
+    run(command, args, silenced = false) {
       ran.push([command, ...args])
+      if (silenced) quiet.push([command, ...args])
       return ok
     },
     read: (file) => written[file] ?? files[file] ?? null,
@@ -38,7 +40,7 @@ function machineWith(files: Record<string, string> = {}, ok = true) {
     platform: 'linux',
     appData: undefined,
   }
-  return { deps, ran, written, backedUp }
+  return { deps, ran, quiet, written, backedUp }
 }
 
 describe('adding the MCP server to a client', () => {
@@ -61,6 +63,9 @@ describe('adding the MCP server to a client', () => {
           '/work/agent',
         ],
       ])
+      // A first add has nothing to remove, and the client's complaint about that would read
+      // as a failure, so only the remove step runs silenced.
+      expect(m.quiet).toEqual([[tool, 'mcp', 'remove', 'avow-sandbox']])
     }
   })
 

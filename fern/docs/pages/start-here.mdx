@@ -5,7 +5,7 @@ subtitle: Two minutes from nothing to your agent's first commitment
 description: 'Add Avow to your agent, say one sentence, and approve once with a passkey. The agent books a commitment backed by money reserved for one seller on the chain.'
 ---
 
-Your agent turns one sentence into a commitment with a seller it has never met, with money reserved for that seller on a chain, after one passkey touch.
+Your agent turns one sentence into a commitment with a seller it has never met, with money reserved for that seller on a chain, after you approve once with a passkey.
 
 Everything on this page runs today on Tempo's Moderato testnet with test dollars. Run the two steps first and learn the rest of the model once you've seen it work.
 
@@ -25,15 +25,17 @@ Swap `claude-code` for `claude-desktop`, `cursor`, `vscode` or `codex`, or use `
 
 Your agent reads that as 192 H100 hours, 8 GPUs for 24 hours each, delivered by Friday for at most \$400, and calls `want`. With no Avow business yet, it asks you for the business's name and country, and then it does the rest.
 
-1. It finds the cheapest fit among Avow's test sellers. On testnet that's 192 units of "Test H100 hour" from Tinderbrook Compute (test business), listed at \$2.20 a unit, \$422.40 in all. That's over your \$400, and Tinderbrook opens its price to bargaining, so your agent will bargain for it once it has authority.
-2. It proposes limits sized for a booking within your budget, with that seller only and \$200 for one commitment and held at once, since the most a unit can cost within \$400 is \$2.08, which reserves at most \$199.68. Each limit comes with a plain reason, and it sends you one link and a pairing code.
-3. You open the link, or find the page already open when your agent runs on your computer, create the business's passkey, check the code, change any limit you like and approve. That touch grants authority up to those limits and moves no money.
-4. Your agent hears the approval without you typing anything more, runs its mandate check again and bargains, reserving nothing yet. It opens at \$337.92, Tinderbrook's agent counters at \$384, and your agent accepts, since that's within your \$400.
-5. Only then does it book. It reports the moves, then the \$192 it reserved in your business's lock for Tinderbrook, then what it bought, the \$384 price both agents agreed, and a link anyone can check the commitment at against the chain.
+1. **It finds the cheapest fit.** Among Avow's test sellers that's 192 units of "Test H100 hour" from Tinderbrook Compute (test business), listed at \$2.20 a unit, \$422.40 in all. That's over your \$400, and Tinderbrook opens its price to bargaining.
+2. **It gets a firm quote before you touch anything.** Your agent makes its key, keeps it in `.avow`, and asks Tinderbrook's agent once for a firm price, opening at \$337.92. Tinderbrook's agent signs a quote at \$384, and your agent checks the signature and the terms before it trusts the figure. Nothing is reserved and no money moves. The whole step takes a few seconds.
+3. **It sends you one link with the exact booking.** The setup proposes one booking, \$384 for 192 H100 hours, with a \$192 reserve, and a mandate for that seller only, holding at most \$192 at once. Your agent gives you a pairing code, the link and eight short sentences to read, opening with "Tinderbrook Compute (test business) asked \$422.40. Its agent agreed \$384." and then "One approval with a new passkey sets up" your business and "Then it books 192 H100 hours for \$384 in total and holds \$192 in your lock now". When your agent runs on your computer, the page opens in your browser instead of arriving as a link.
+4. **You approve within 10 minutes.** The seller's quote has an acceptance deadline, so the booking lapses about 10 minutes after the link arrives, and your agent's text says the exact time, such as "Approve it by Wed 16 Dec, 12:38 am (UTC)". On the page you create the business's passkey, check the code and approve "one booking for \$384 with Tinderbrook Compute (test business)". The passkey signs twice, once to set up the business and once to approve that one booking. The approval moves no money by itself, and it lets your agent's key move that \$192 once and make no other booking. Miss the window and nothing is set up, and your agent asks again.
+5. **Your agent books without you typing anything.** It waits with `want` and `wait_seconds`, hears the approval, runs its mandate check again and books exactly the booking you approved. Its answer leads with "Approved.", then the \$192 it reserved in your business's lock for Tinderbrook, what it bought at \$384 and a link anyone can check the commitment at against the chain.
 
 The \$384 and the \$192 are separate amounts. The \$192 is the reserve, taken when your agent books, held against a late cancellation, which can cost \$76.80, or a no-show, which can cost \$192, and it comes back a day after the delivery deadline unless the seller charges one. The \$384 is the price, billed by the seller's invoice, due 7 days after the delivery deadline, and it never passes through the lock. Tinderbrook is a test business, so it delivers nothing and bills nothing, and no check has verified it.
 
-When the best fit lists within your budget, there's nothing to bargain, so the same Approve also approves that one booking at its listed price, with the passkey asked a second time for it, the key can move its reserve once, and your agent books exactly that booking once you approve. [Wants](/docs/reference/want#when-the-person-has-no-business-yet) says what you see in each case.
+Your agent says every time in the zone of the delivery time it read from your sentence, and names that zone, such as "(UTC)" or "(UTC+9)". The setup page shows the same moments in your browser's own time, so "the end of Thu 17 Dec (UTC)" in the agent's text is 8:59 am on Friday on a page open in Japan.
+
+When the seller agrees no price, your agent says why in one sentence and falls back to ongoing limits sized for a booking within your budget, \$200 for one commitment and at once here, which you can change before approving with one passkey touch. It bargains only after that. When the best fit lists within your budget, there's nothing to ask, and the setup approves that one booking at its listed price, as in step 4. [Wants](/docs/reference/want#when-the-person-has-no-business-yet) says what you see in each case.
 
 ## Five concepts
 
@@ -49,8 +51,8 @@ A person approves every new limit with a passkey. An agent asks for more authori
 
 | Tool | What it does |
 | --- | --- |
-| `want` | Turns one sentence into a booking inside the mandate, or proposes a setup when there's no business yet |
-| `status` | Says where the approval stands, and with `wait_seconds` waits for it to land |
+| `want` | Turns one sentence into a booking inside the mandate, or proposes a setup when there's no business yet. With `wait_seconds` and nothing else it waits for your approval and books the moment it lands |
+| `status` | Says where things stand, the setup or connection included, and books nothing |
 | `authority` | What the agent may commit right now, with whom and until when |
 | `commitments` | The agent's commitments, each with its state on the lock and its link |
 | `verify` | Checks a commitment someone shared, from its link, against the lock, with no authority needed |

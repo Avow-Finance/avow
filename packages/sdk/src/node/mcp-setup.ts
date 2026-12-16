@@ -71,7 +71,7 @@ export const SETUP_TOOL_DEFS = [
       openWorldHint: true,
     },
     description:
-      "Cancels this folder's setup while it waits, so its link approves nothing. A setup already approved can't be cancelled. Call set_up_avow again afterwards to propose afresh, with the same key.",
+      "Cancels this folder's setup while it waits, so its link approves nothing. A setup already approved can't be cancelled. To propose afresh with the same key, call want again for a setup a want started, or set_up_avow for one it started.",
     inputSchema: { type: 'object', properties: {}, additionalProperties: false },
   },
 ] as const
