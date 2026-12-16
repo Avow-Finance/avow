@@ -4,7 +4,7 @@ import { dollars, offerMatch, type ServiceOfferVersion, testnetDemoTerms } from 
 import { zeroAddress } from 'viem'
 import { describe, expect, it } from 'vitest'
 import { type Want, type WantCandidate, wantSearch } from '../sandbox/want.js'
-import type { WantSetupChoice } from '../sandbox/want-setup.js'
+import type { FirmQuoteNote, WantSetupChoice } from '../sandbox/want-setup.js'
 import { MCP_TOOLS } from './mcp.js'
 import { nextSentences, relayLines } from './want-setup.js'
 
@@ -37,12 +37,16 @@ const want: Want = {
   offsetMinutes: 540,
 }
 
-/** A relay built for this offer version, bargained for when `bargain` is set. */
+/**
+ * A relay built for this offer version, bargained for when `bargain` is set. With `quoted`, the
+ * seller's agent agreed that firm quote, so the setup approves one booking at its price.
+ */
 function relayFor(
   version: ServiceOfferVersion,
   testBusiness: boolean,
   bargain = false,
   opened = false,
+  quoted: (FirmQuoteNote & { outcome: 'agreed' }) | null = null,
 ): string[] {
   const search = wantSearch(want)
   const listed = bargain ? { ...search, budget: dollars(1_000) } : search
@@ -56,16 +60,17 @@ function relayFor(
     kind: 'propose',
     candidate,
     overCeiling: [],
-    firmQuote: null,
+    firmQuote: quoted,
     // The booking's offer and units price it, and its terms say when it has to be approved by. A
     // fit the agent bargains for with no firm quote fixes no booking, so its setup carries none.
-    booked: bargain
-      ? null
-      : {
-          offer: version,
-          quantity: want.quantity,
-          booking: { terms: testnetDemoTerms(NOW + 3600n, zeroAddress) },
-        },
+    booked:
+      bargain && !quoted
+        ? null
+        : {
+            offer: quoted ? { ...version, unitPrice: quoted.unitPrice } : version,
+            quantity: want.quantity,
+            booking: { terms: testnetDemoTerms(NOW + 3600n, zeroAddress) },
+          },
     proposal: {
       business: { legalName: 'Zushi Labs' },
       label: 'My agent',
@@ -161,6 +166,14 @@ describe('the relay once the page is open on this computer', () => {
 
 const COUNTS = ['two', 'three', 'four', 'five', 'six', 'seven', 'eight']
 
+/** Tinderbrook's agent agreeing $384 to an opening of $337.92, as it does on testnet. */
+const AGREED: FirmQuoteNote & { outcome: 'agreed' } = {
+  outcome: 'agreed',
+  opening: 337_920_000n,
+  agreed: dollars(384),
+  unitPrice: dollars(2),
+}
+
 /** How many sentences a line holds, read from its full stops. The fixture's names hold none. */
 const sentencesIn = (line: string): number => line.split(/(?<=\.) (?=[A-Z])/).length
 
@@ -171,6 +184,7 @@ describe('the count of sentences a want sends its person', () => {
     'a fixed fit with the page open': relayFor(h100({}), true, false, true),
     'a bargain fit': relayFor(listed, true, true),
     'a bargain fit with the page open': relayFor(listed, true, true, true),
+    'a firm quote fit': relayFor(listed, true, true, false, AGREED),
   }
 
   it('holds one sentence on each line, so the lines are the count', () => {
@@ -185,14 +199,28 @@ describe('the count of sentences a want sends its person', () => {
     expect(nextSentences(['A.', 'B.', 'C.'])).toBe('the next three sentences')
   })
 
-  it("matches the counts the want tool's description gives the model", () => {
-    const description = MCP_TOOLS.find((t) => t.name === 'want')?.description ?? ''
-    /** "six short sentences", from the count `nextSentences` gives a relay. */
-    const short = (relay: string[]) => nextSentences(relay).replace(/^the next (\w+) /, '$1 short ')
-    expect(description).toContain(
-      `answers waiting for approval with ${short(relays['a fixed fit'])} for your person`,
+  it('sends eight sentences for a firm quote the seller agreed, the two on the quote first', () => {
+    const relay = relays['a firm quote fit']
+    expect(nextSentences(relay)).toBe('the next eight sentences')
+    expect(relay.slice(0, 2)).toEqual([
+      'Tinderbrook Compute (test business) asked $422.40.',
+      'Its agent agreed $384.',
+    ])
+    expect(relay[3]).toMatch(
+      /^Then it books .+ for \$384 in total and holds \$192 in your lock now/,
     )
-    expect(description).toContain(`it answers with ${short(relays['a bargain fit'])}:`)
+    expect(relay[5]).toMatch(/^Approve it by .+ \(UTC\+9\), since the booking lapses after that/)
+  })
+
+  it("leaves the count to the answer in the want tool's description, since it differs by path", () => {
+    const description = MCP_TOOLS.find((t) => t.name === 'want')?.description ?? ''
+    // A fixed fit sends six, a bargain fit six and a firm quote eight, so a count in the
+    // description would be wrong for one of them. The answer says how many, from `nextSentences`.
+    expect(new Set(Object.values(relays).map(nextSentences)).size).toBeGreaterThan(1)
+    expect(description).toContain('and says how many to send')
+    expect(description).not.toMatch(
+      new RegExp(`\\b(${COUNTS.join('|')}) (short )?sentences|\\b(${COUNTS.join('|')}) for a fit`),
+    )
   })
 
   it('leaves the count to the answer in the skill, which agents on any release read', () => {

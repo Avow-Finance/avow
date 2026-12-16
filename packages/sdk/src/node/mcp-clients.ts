@@ -19,8 +19,11 @@ export interface ServerLaunch {
 
 /** What adding the server needs from the machine, which a test replaces. */
 export interface ClientDeps {
-  /** Runs a client's own command, inheriting the terminal, and says whether it succeeded. */
-  run(command: string, args: readonly string[]): boolean
+  /**
+   * Runs a client's own command and says whether it succeeded. Its output reaches the terminal
+   * unless `quiet`, for a step whose failure is expected and says nothing the person needs.
+   */
+  run(command: string, args: readonly string[], quiet?: boolean): boolean
   read(file: string): string | null
   write(file: string, text: string): void
   backup(file: string): void
@@ -30,9 +33,9 @@ export interface ClientDeps {
 }
 
 export const machine: ClientDeps = {
-  run(command, args) {
+  run(command, args, quiet = false) {
     const result = spawnSync(command, [...args], {
-      stdio: 'inherit',
+      stdio: quiet ? 'ignore' : 'inherit',
       shell: process.platform === 'win32',
     })
     return !result.error && result.status === 0
@@ -131,15 +134,16 @@ export function addToClient(
   switch (client) {
     case 'claude-code': {
       // An entry an earlier version added for this folder would stop the new one, so it goes
-      // first. Removing one that isn't there fails quietly.
-      deps.run('claude', ['mcp', 'remove', launch.name])
+      // first. On a first add there's none, and the client's "No MCP server named" would read
+      // as a failure, so this step runs with its output silenced.
+      deps.run('claude', ['mcp', 'remove', launch.name], true)
       const line = ['claude', 'mcp', 'add', launch.name, '--', launch.command, ...launch.args]
       return deps.run(line[0] as string, line.slice(1))
         ? { ok: true, message: `Added. Run claude in this folder and ${r.next}.` }
         : { ok: false, message: `Claude Code ${fallback(line)}` }
     }
     case 'codex': {
-      deps.run('codex', ['mcp', 'remove', launch.name])
+      deps.run('codex', ['mcp', 'remove', launch.name], true)
       const line = ['codex', 'mcp', 'add', launch.name, '--', launch.command, ...launch.args]
       return deps.run(line[0] as string, line.slice(1))
         ? { ok: true, message: `Added. Start Codex and ${r.next}.` }

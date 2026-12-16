@@ -244,7 +244,14 @@ describe('avow-sandbox-mcp', () => {
       const answer = await c.callTool({ name, arguments: {} })
       expect(answer.isError).toBe(true)
       expect(JSON.stringify(answer.content)).toMatch(/isn't connected to a business yet/)
-      expect(JSON.stringify(answer.content)).toContain('call set_up_avow to set one up')
+      // Start here sets a business up through want, so that's named first, after a cancelled
+      // setup too, with set_up_avow for a setup that books nothing.
+      expect(JSON.stringify(answer.content)).toContain(
+        "call want with what they want, their business's name and country",
+      )
+      expect(JSON.stringify(answer.content)).toContain(
+        'or call set_up_avow to set one up without booking',
+      )
     }
     const unknown = await c.callTool({ name: 'pay', arguments: {} })
     expect(unknown.isError).toBe(true)
