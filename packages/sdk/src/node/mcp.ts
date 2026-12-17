@@ -118,8 +118,8 @@ import {
 } from './guided-setup.js'
 import { AUCTION_TOOL_DEFS, AUCTION_TOOLS, type AuctionTool, auctionTools } from './mcp-auctions.js'
 import {
+  addedLines,
   addToClient,
-  folderNote,
   isMcpClient,
   MCP_CLIENTS,
   mcpServersJson,
@@ -3448,9 +3448,7 @@ function add(client: string | undefined, dir: string, toolSets: readonly ToolSet
   }
   const next = nextAfterAdd(existsSync(join(dir, SANDBOX_DIR, 'agent.json')))
   const added = addToClient(client, launch, { dir, next })
-  console.log(`\n${added.message}`)
-  const note = folderNote(dir, homedir())
-  if (note) console.log(`\n${note}`)
+  for (const line of addedLines(added, dir, homedir())) console.log(`\n${line}`)
   if (added.ok) console.log(`\n${toolSetsLine(toolSets)}`)
   return added.ok ? 0 : 1
 }

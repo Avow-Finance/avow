@@ -2,6 +2,7 @@ import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
 import {
+  addedLines,
   addToClient,
   type ClientDeps,
   claudeDesktopConfig,
@@ -152,7 +153,7 @@ describe('what mcp add says to ask the agent next', () => {
     const m = machineWith()
     const added = addToClient('claude-code', launch, r, m.deps)
     expect(added.message).toBe(
-      `Added. Start Claude Code in this folder with claude, then tell it what you want in one sentence, such as "${WANT_EXAMPLE}" It sets up your Avow business with one link for you to approve. If you already have an Avow business, ask it to connect to that business instead.`,
+      `Added. Start Claude Code in this folder by running claude, then tell it what you want in one sentence, such as "${WANT_EXAMPLE}" It sets up your Avow business with one link for you to approve. If you already have an Avow business, ask it to connect to that business instead.`,
     )
   })
 
@@ -166,7 +167,7 @@ describe('what mcp add says to ask the agent next', () => {
   it('says to start the agent in the folder and speak to it, never to the shell', () => {
     const m = machineWith()
     expect(addToClient('claude-code', launch, r, m.deps).message).toMatch(
-      /^Added\. Start Claude Code in this folder with claude, then tell it what you want/,
+      /^Added\. Start Claude Code in this folder by running claude, then tell it what you want/,
     )
     expect(addToClient('codex', launch, r, m.deps).message).toMatch(
       /^Added\. Start Codex in this folder, then tell it what you want/,
@@ -181,5 +182,13 @@ describe('the folder mcp add runs in', () => {
     )
     expect(folderNote('/Users/someone/', '/Users/someone')).not.toBeNull()
     expect(folderNote('/Users/someone/avow-agent', '/Users/someone')).toBeNull()
+  })
+
+  it('says nothing about the folder when the add failed', () => {
+    const home = '/Users/someone'
+    const ok = { ok: true, message: 'Added.' }
+    expect(addedLines(ok, home, home)).toEqual(['Added.', folderNote(home, home)])
+    expect(addedLines({ ok: false, message: 'Failed.' }, home, home)).toEqual(['Failed.'])
+    expect(addedLines(ok, `${home}/avow-agent`, home)).toEqual(['Added.'])
   })
 })

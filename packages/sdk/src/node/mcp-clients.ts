@@ -123,6 +123,15 @@ export function folderNote(dir: string, home: string): string | null {
     : null
 }
 
+/**
+ * What `mcp add` prints once it has tried, the client's answer and then the note on the folder,
+ * which only an add that worked carries, since a failed one has set nothing up there.
+ */
+export function addedLines(added: Added, dir: string, home: string): string[] {
+  const note = added.ok ? folderNote(dir, home) : null
+  return note ? [added.message, note] : [added.message]
+}
+
 /** What adding the server told the person, and whether it worked. */
 export interface Added {
   ok: boolean
@@ -152,7 +161,7 @@ export function addToClient(
       return deps.run(line[0] as string, line.slice(1))
         ? {
             ok: true,
-            message: `Added. Start Claude Code in this folder with claude, then ${r.next}.`,
+            message: `Added. Start Claude Code in this folder by running claude, then ${r.next}.`,
           }
         : { ok: false, message: `Claude Code ${fallback(line)}` }
     }
