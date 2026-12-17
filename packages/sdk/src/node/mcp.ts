@@ -1,5 +1,6 @@
 #!/usr/bin/env node
 import { existsSync, readFileSync, realpathSync } from 'node:fs'
+import { homedir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { createInterface } from 'node:readline'
 import { fileURLToPath } from 'node:url'
@@ -118,6 +119,7 @@ import {
 import { AUCTION_TOOL_DEFS, AUCTION_TOOLS, type AuctionTool, auctionTools } from './mcp-auctions.js'
 import {
   addToClient,
+  folderNote,
   isMcpClient,
   MCP_CLIENTS,
   mcpServersJson,
@@ -3447,6 +3449,8 @@ function add(client: string | undefined, dir: string, toolSets: readonly ToolSet
   const next = nextAfterAdd(existsSync(join(dir, SANDBOX_DIR, 'agent.json')))
   const added = addToClient(client, launch, { dir, next })
   console.log(`\n${added.message}`)
+  const note = folderNote(dir, homedir())
+  if (note) console.log(`\n${note}`)
   if (added.ok) console.log(`\n${toolSetsLine(toolSets)}`)
   return added.ok ? 0 : 1
 }

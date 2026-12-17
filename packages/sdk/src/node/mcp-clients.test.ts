@@ -5,6 +5,7 @@ import {
   addToClient,
   type ClientDeps,
   claudeDesktopConfig,
+  folderNote,
   isMcpClient,
   mcpServersJson,
   nextAfterAdd,
@@ -151,11 +152,34 @@ describe('what mcp add says to ask the agent next', () => {
     const m = machineWith()
     const added = addToClient('claude-code', launch, r, m.deps)
     expect(added.message).toBe(
-      `Added. Run claude in this folder and say what you want in one sentence, such as "${WANT_EXAMPLE}" It sets up your Avow business with one link for you to approve. If you already have an Avow business, ask it to connect to that business instead.`,
+      `Added. Start Claude Code in this folder with claude, then tell it what you want in one sentence, such as "${WANT_EXAMPLE}" It sets up your Avow business with one link for you to approve. If you already have an Avow business, ask it to connect to that business instead.`,
     )
   })
 
-  it('has a folder with an agent book', () => {
-    expect(nextAfterAdd(true)).toBe('ask it to book $200 of GPU compute')
+  it('has a folder with an agent book, and says why that differs from Start here', () => {
+    expect(nextAfterAdd(true)).toMatch(/^ask it to book \$200 of GPU compute\. /)
+    expect(nextAfterAdd(true)).toContain(
+      'This folder already holds an Avow agent, so to start afresh as Start here does, run this command in a new empty folder instead',
+    )
+  })
+
+  it('says to start the agent in the folder and speak to it, never to the shell', () => {
+    const m = machineWith()
+    expect(addToClient('claude-code', launch, r, m.deps).message).toMatch(
+      /^Added\. Start Claude Code in this folder with claude, then tell it what you want/,
+    )
+    expect(addToClient('codex', launch, r, m.deps).message).toMatch(
+      /^Added\. Start Codex in this folder, then tell it what you want/,
+    )
+  })
+})
+
+describe('the folder mcp add runs in', () => {
+  it('sends a person who ran it in their home folder to a new empty folder', () => {
+    expect(folderNote('/Users/someone', '/Users/someone')).toContain(
+      'Make a new empty folder for the agent and run this command there instead.',
+    )
+    expect(folderNote('/Users/someone/', '/Users/someone')).not.toBeNull()
+    expect(folderNote('/Users/someone/avow-agent', '/Users/someone')).toBeNull()
   })
 })
