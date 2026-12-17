@@ -65,12 +65,12 @@ export const WANT_SETUP_PROPERTIES = {
   business_name: {
     type: 'string',
     description:
-      "Only when your person has no Avow business yet: the business's legal name, as your person gave it or as you know it, on one line of plain text",
+      "Only when your person has no Avow business yet: the business's legal name exactly as your person told you it, on one line of plain text. Ask them for it, and never make one up or use a placeholder",
   },
   country: {
     type: 'string',
     description:
-      "Only when your person has no Avow business yet: the business's country, as two capital letters such as JP or US",
+      "Only when your person has no Avow business yet: the business's country as your person told you it, as two capital letters such as JP or US. Ask them for it, and never guess it",
   },
   name: {
     type: 'string',
@@ -91,7 +91,7 @@ const KEY_STAYS =
 
 /** What a want with no business asks its person for before it can propose a setup. */
 export const ASK_FOR_BUSINESS =
-  "Your person has no Avow business yet, so this want sets one up first. Ask your person for the business's name and its country, unless you already know them, then call want again with the same fields and business_name and country. Nothing was booked or asked."
+  "Your person has no Avow business yet, so this want sets one up first. Ask your person for the business's name and its country, unless they already told you both, and never make either up. Then call want again with the same fields and business_name and country. Nothing was booked or asked."
 
 /**
  * The business and the agent's name a setup for a want drafts, a question for the person when the

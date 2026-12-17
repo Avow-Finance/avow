@@ -6,6 +6,7 @@ import { describe, expect, it } from 'vitest'
 import { type Want, type WantCandidate, wantSearch } from '../sandbox/want.js'
 import type { FirmQuoteNote, WantSetupChoice } from '../sandbox/want-setup.js'
 import { MCP_TOOLS } from './mcp.js'
+import { modelText } from './tool-description.js'
 import { nextSentences, relayLines } from './want-setup.js'
 
 const NOW = 1_800_000_000n
@@ -213,7 +214,8 @@ describe('the count of sentences a want sends its person', () => {
   })
 
   it("leaves the count to the answer in the want tool's description, since it differs by path", () => {
-    const description = MCP_TOOLS.find((t) => t.name === 'want')?.description ?? ''
+    const want = MCP_TOOLS.find((t) => t.name === 'want')
+    const description = want ? modelText(want) : ''
     // A fixed fit sends six, a bargain fit six and a firm quote eight, so a count in the
     // description would be wrong for one of them. The answer says how many, from `nextSentences`.
     expect(new Set(Object.values(relays).map(nextSentences)).size).toBeGreaterThan(1)
