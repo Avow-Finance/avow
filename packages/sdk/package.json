@@ -1,6 +1,6 @@
 {
   "name": "@avow-finance/sdk",
-  "version": "0.16.9",
+  "version": "0.16.10",
   "description": "TypeScript SDK for agents making commitments backed by Avow reserves",
   "keywords": [
     "avow",
