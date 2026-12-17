@@ -13,8 +13,10 @@ import {
   type ReasonCode,
   SERVICE_CATEGORY,
   SERVICE_CHARGE_AFTER,
+  SETUP_ASKED_WHAT_RULE,
   type ServiceOfferVersion,
   type ServiceSettlement,
+  type SetupAsked,
   type SetupBooking,
   type SetupBusiness,
   type SetupBuyer,
@@ -24,6 +26,8 @@ import {
   type Signed,
   serviceOfferTerms,
   serviceOfferVersionJson,
+  setupAskedJson,
+  setupAskedProblem,
   setupBookingJson,
   setupCeilingProblem,
   setupDailyLimitProblem,
@@ -90,6 +94,12 @@ export interface WantSetupDraft {
   business: SetupBusiness
   /** The name the person sees for the agent, held to `AGENT_LABEL_RULE`. */
   label: string
+  /**
+   * The person's request in one short line of the agent's own words, such as "8 H100s for 24 hours
+   * by Friday, no more than $400", held to `SETUP_ASKED_WORDS_RULE`. The setup page shows it in
+   * quotes as the agent's. Left out, the page says the want's fields alone.
+   */
+  words?: string
 }
 
 /** What a want with no business found before anything is sent. */
@@ -373,6 +383,25 @@ export function wantSetupReasons(
 }
 
 /**
+ * The person's ask a setup for `want` carries, with the agent's words for it when it wrote any, so
+ * the setup page opens with what the person asked for. The want's words for what it wants go on the
+ * person's signing page, so they're held to plain text, and a want whose words aren't throws before
+ * anything is read or sent.
+ */
+export function wantAsked(want: Want, words?: string): SetupAsked {
+  if (!setupAskedJson.shape.what.safeParse(want.what).success) {
+    throw new RangeError(`${SETUP_ASKED_WHAT_RULE}, since a setup's page shows it.`)
+  }
+  return {
+    what: want.what,
+    quantity: want.quantity,
+    deliverBy: want.deliverBy,
+    maxTotal: want.maxTotal,
+    ...(words === undefined ? {} : { words }),
+  }
+}
+
+/**
  * Finds what a want with no business would book and the setup it needs, and sends nothing. It
  * ranks the test sellers' fits as `discoverForWant` does and proposes a setup for the best one the
  * ceilings allow, at `clock()`.
@@ -382,6 +411,7 @@ export async function chooseForSetup(
   want: Want,
   draft: WantSetupDraft,
 ): Promise<WantSetupChoice> {
+  const asked = wantAsked(want, draft.words)
   const now = deps.clock()
   const found = await discoverForWant(
     {
@@ -421,6 +451,7 @@ export async function chooseForSetup(
             now,
             settlement,
             ceilings,
+            asked,
           })
         : null
       if (quoted?.booked) {
@@ -440,6 +471,7 @@ export async function chooseForSetup(
               seller: null,
             },
             booking: quoted.booked.booking,
+            asked,
           },
         }
       }
@@ -455,6 +487,7 @@ export async function chooseForSetup(
           buyer,
           seller: null,
           reasons: { buyer: wantSetupReasons(want, candidate, buyer), seller: null },
+          asked,
         },
       }
     }
@@ -465,6 +498,11 @@ export async function chooseForSetup(
       payee: await deps.payeeOf(version.supplier),
       ...(deps.random ? { random: deps.random } : {}),
     })
+    // The listing fit the want when it was read, so the booking built from it at the same moment
+    // carries the ask out. One that doesn't is a fault here, and nothing is sent.
+    const unasked = setupAskedProblem(asked, booked.booking)
+    if (unasked)
+      throw new Error(`The booking built for this want doesn't fit it: ${unasked.detail}`)
     const buyer = wantSetupBuyer(booked.booking)
     // The key's one-time limit is the reserve, which the daily ceiling holds too.
     const problem =
@@ -488,6 +526,7 @@ export async function chooseForSetup(
         seller: null,
         reasons: { buyer: wantSetupReasons(want, candidate, buyer), seller: null },
         booking: booked.booking,
+        asked,
       },
     }
   }
@@ -519,6 +558,7 @@ async function quotedSetup(
     now: bigint
     settlement: ServiceSettlement
     ceilings: SetupCeilings
+    asked: SetupAsked
   },
 ): Promise<QuotedSetup> {
   const { want, candidate, now } = o
@@ -596,10 +636,11 @@ async function quotedSetup(
     quote: { offer: base, signed },
   }
   const buyer = wantSetupBuyer(booking)
-  // The setup's own check, the quote's among it, and the key's one-time limit within the ceiling.
+  // The setup's own check, the quote's and the person's ask among it, and the key's one-time limit
+  // within the ceiling.
   const problem =
     setupTermsProblem(
-      { buyer, seller: null, booking },
+      { buyer, seller: null, booking, asked: o.asked },
       { agentKey: asker.buyerKey, now: answeredAt, ceilings: o.ceilings },
     ) ?? setupDailyLimitProblem(booking.reserve, o.ceilings)
   if (problem) return refused(problem.code)

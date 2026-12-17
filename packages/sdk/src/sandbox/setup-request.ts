@@ -11,6 +11,7 @@ import {
   SETUP_CANCELLATION_HEADER,
   SETUP_MOVE_READ,
   type SellerMandateTerms,
+  type SetupAsked,
   type SetupBooking,
   type SetupBookingAnswer,
   type SetupBusiness,
@@ -88,6 +89,11 @@ export interface SetupProposal {
    * and signs its `HumanApproval` too, and the agent funds it once the setup is active.
    */
   booking?: SetupBooking
+  /**
+   * What the person asked for, as `want` read it, when the setup is proposed for a want. The setup
+   * page opens with it, and the approval binds it through the proposal's hash.
+   */
+  asked?: SetupAsked
 }
 
 /**
@@ -284,6 +290,7 @@ async function askOf(
       seller,
       reasons: proposal.reasons,
       ...(proposal.booking ? { booking: proposal.booking } : {}),
+      ...(proposal.asked ? { asked: proposal.asked } : {}),
     },
     reason: 'new_business',
     signingKeyProof: proof,

@@ -131,7 +131,8 @@ describe('avow-sandbox want from a folder with no agent', () => {
       await approveSetup(fake, store)
     }
 
-    const ok = await runWant(wantFlags(by()), {
+    const words = '8 H100s for 24 hours by Friday, no more than $400'
+    const ok = await runWant([...wantFlags(by()), '--asked', words], {
       store,
       fetch: fake.fetch,
       pollEvery: 20,
@@ -155,6 +156,8 @@ describe('avow-sandbox want from a folder with no agent', () => {
     // no search for another and no fresh order.
     const terms = fake.asks.at(-1)?.terms as Record<string, unknown>
     const proposed = terms.booking as Record<string, string>
+    // The setup carries the person's ask, in the words given with --asked.
+    expect(terms.asked).toMatchObject({ what: 'H100 hour', quantity: 192, words })
     expect(fake.searches).toHaveLength(0)
     expect(fake.orders).toHaveLength(1)
     expect(readSharedOffer(fake.orders[0]?.offer)).toEqual(h100)

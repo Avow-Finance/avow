@@ -8,8 +8,10 @@ import {
   type OfferQuote,
   offerQuote,
   quotedText,
+  SETUP_ASKED_WORDS_RULE,
   type SetupBooking,
   type SetupBuyer,
+  setupAskedWordsJson,
   setupBookingLapse,
   setupBusinessJson,
 } from '@avow-finance/spec'
@@ -77,6 +79,11 @@ export const WANT_SETUP_PROPERTIES = {
     description:
       "Only when your person has no Avow business yet: the name your person sees for this agent, your MCP client's own name, such as Claude Desktop, when left out",
   },
+  asked_in_words: {
+    type: 'string',
+    description:
+      "Only when your person has no Avow business yet: their request in one short line of your own words, such as 8 H100s for 24 hours by Friday, no more than $400. Their setup page opens with it in quotes as your words, beside the seller's terms, so say what they asked and nothing else. Plain text on one line, at most 160 characters",
+  },
 } as const
 
 /**
@@ -125,7 +132,15 @@ export function readWantDraft(
       error: `The name can't be used, since ${agentLabelProblem(named ?? '') ?? "it isn't plain text"}. ${AGENT_LABEL_RULE}.`,
     }
   }
-  return { business: business.data, label }
+  const words = args.asked_in_words
+  if (words !== undefined && !setupAskedWordsJson.safeParse(words).success) {
+    return { error: `asked_in_words can't be used. ${SETUP_ASKED_WORDS_RULE}.` }
+  }
+  return {
+    business: business.data,
+    label,
+    ...(typeof words === 'string' ? { words } : {}),
+  }
 }
 
 const units = (n: number) => `${n} unit${n === 1 ? '' : 's'}`

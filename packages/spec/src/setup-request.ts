@@ -10,6 +10,7 @@ import { hexBytes, u64, u256 } from './json-fields.js'
 import { isPricePeriodLimit } from './mandate.js'
 import type { ReasonCode } from './reasons.js'
 import { type SellerMandateTerms, sellerMandateTermsProblem } from './seller-mandate.js'
+import { type SetupAsked, setupAskedJson, setupAskedProblem } from './setup-asked.js'
 import {
   firmQuoteProblem,
   type SetupBooking,
@@ -72,6 +73,13 @@ const proposalFields = {
    * approves ongoing authority alone. An absent field leaves the terms hashing as before.
    */
   booking: setupBookingJson.optional(),
+  /**
+   * What the person asked for, as the agent read it, when the setup was proposed for a want, or
+   * absent otherwise. The setup page shows it in quotes as the agent's words, the terms hash covers
+   * it, so the approval binds it, and an absent field leaves the terms hashing as before. With a
+   * booking, the booking carries it out, as `setupAskedProblem` reads it.
+   */
+  asked: setupAskedJson.optional(),
 }
 
 /**
@@ -351,14 +359,16 @@ export function setupKeyLimitProblem(
  * binds a signing key other than the agent's own key. A booking, when there is one, stands beside
  * them as `setupBookingProblem` reads it, and a firm quote it carries is for exactly that booking
  * and the agent's key, as `firmQuoteProblem` reads it, refused with its own `firm_quote.*` or
- * `terms.*` code. Then each is held to the ceilings by
- * `setupCeilingProblem`. It reads only what's in front of it.
+ * `terms.*` code. A booking proposed beside the person's ask carries the ask out, as
+ * `setupAskedProblem` reads it, refused with its `booking.*` code. Then each is held to the
+ * ceilings by `setupCeilingProblem`. It reads only what's in front of it.
  */
 export function setupTermsProblem(
   t: {
     buyer: SetupBuyer | null
     seller: SellerMandateTerms | null
     booking?: SetupBooking | undefined
+    asked?: SetupAsked | undefined
   },
   c: { agentKey: Address; now: bigint; ceilings: SetupCeilings },
 ): SetupProblem | null {
@@ -386,6 +396,9 @@ export function setupTermsProblem(
   if (t.booking !== undefined) {
     const booked = setupBookingProblem(t.booking, t, c.now)
     if (booked) return booked
+    // The page opens with what the person asked for, so the booking beside it has to carry it out.
+    const unasked = t.asked === undefined ? null : setupAskedProblem(t.asked, t.booking)
+    if (unasked) return unasked
     // A booking's firm quote fixes every other field of it, for this agent's key.
     const quoted = firmQuoteProblem(t.booking, { buyerKey: c.agentKey, now: c.now })
     if (quoted) {
@@ -401,10 +414,11 @@ export function setupTermsProblem(
  * approved on its own terms. They can't approve a mandate nobody proposed, and a seller's mandate
  * keeps the signing key the agent proved it holds, and a booking is approved exactly as proposed,
  * since its terms hash is what the supplier signs. What they approved is then held to
- * `setupTermsProblem`, ceilings and all.
+ * `setupTermsProblem`, ceilings and all, beside the person's ask the agent proposed, which the
+ * person can't change.
  */
 export function setupApprovedProblem(
-  proposed: Pick<SetupTerms, 'buyer' | 'seller' | 'booking'>,
+  proposed: Pick<SetupTerms, 'buyer' | 'seller' | 'booking' | 'asked'>,
   approved: SetupApproved,
   c: { agentKey: Address; now: bigint; ceilings: SetupCeilings },
 ): SetupProblem | null {
@@ -425,7 +439,7 @@ export function setupApprovedProblem(
   if (!sameSetupBooking(approved.booking, proposed.booking)) {
     return no('A setup approves exactly the booking the agent proposed, or none was proposed')
   }
-  return setupTermsProblem(approved, c)
+  return setupTermsProblem({ ...approved, asked: proposed.asked }, c)
 }
 
 /** The types of the message a selling agent's signing key signs to prove it holds itself. */

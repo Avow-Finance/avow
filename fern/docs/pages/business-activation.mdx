@@ -102,6 +102,14 @@ A service's terms give the supplier 15 minutes from the moment they're built, so
 
 The lock never reads the `HumanApproval`, so the exact terms are held by the SDK and Avow's API. The supplier and the amount are held by the lock and the keychain as well, so even a forged reserve approval moves no more than one reserve of that size, with that supplier. The mandate and the key stay in force until the booking's reserve is released, and they can move nothing more.
 
+### What the person asked for
+
+A setup that `want` proposes carries the person's ask in its terms as `asked`, which `setupAskedJson` reads. It holds the words for what they want, the units, the latest delivery in unix seconds, the most they pay for the whole booking in base units and, when the agent wrote one, `words`, the agent's one line for the request, such as "8 H100s for 24 hours by Friday, no more than \$400". The setup page opens with it and then shows the seller's terms against it. `what` and `words` are the agent's reading of what the person said, held to plain text on one line, `what` to 200 characters and `words` to 160, and the page shows each in quotes as the agent's. Neither is a limit, and nothing reads an instruction from them.
+
+The ask rides inside the terms, so the request's terms hash covers it and the `SetupApproval` binds it through `proposal`, and a page that shows it shows exactly what the person signs. A setup without it hashes byte for byte as before, and the `SetupApproval`'s version is unchanged, as with `booking`. Every reader is strict, so a server or page built before the field refuses a setup that carries one. The person can't change the ask, and an approval carries out the one the agent proposed.
+
+When the setup also approves one booking, `setupTermsProblem` holds the booking to the ask with `setupAskedProblem`, which reads the booking's terms with `bookingRequestMismatch`, the same check the SDK holds a quote to before it signs. A booking that isn't an order of a service is refused as `booking.template_mismatch`, other units as `booking.quantity_mismatch`, a later delivery as `booking.delivery_late` and a total above the most asked as `booking.over_total`. So the page's line of what the person asked for never contradicts the booking beside it. A setup that approves ongoing authority alone carries the ask for the page to show, and has no booking to hold to it.
+
 ## A business that has Avow already
 
 An agent can't know whether its person's business has Avow, and Avow never tells an agent or anyone else which businesses hold accounts. So the setup page asks the person. Under the pairing code it offers to sign in instead, for a business that has Avow already, so a person who takes it never ends up with a second business.

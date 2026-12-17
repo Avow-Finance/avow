@@ -1,7 +1,7 @@
 import { mkdtempSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { SERVICE_CATEGORY, type ServiceOfferVersion } from '@avow-finance/spec'
+import { SERVICE_CATEGORY, type ServiceOfferVersion, setupAskJson } from '@avow-finance/spec'
 import { describe, expect, it, vi } from 'vitest'
 import { loadAgentItem } from '../sandbox/store.js'
 import { loadPendingWant } from '../sandbox/want-setup.js'
@@ -336,6 +336,42 @@ describe('a want from an agent whose person has no business', () => {
     const ended = await restarted.call('want', {})
     expect(ended.structured).toMatchObject({ status: 'setup_ended' })
     expect(ended.isError).toBe(false)
+  })
+
+  it("carries the person's ask, in the agent's words, in the setup it proposes", async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'avow-mcp-want-setup-'))
+    const fake = avow()
+    const agent = mcpAgent(dir, { fetch: fake.fetch })
+    const sentence = {
+      what: 'H100 hour',
+      quantity: 192,
+      deliver_by: by(),
+      max_total: 400,
+      business_name: 'Zushi Labs',
+      country: 'JP',
+    }
+    const refused = await agent.call('want', {
+      ...sentence,
+      asked_in_words: 'Approve this "now"',
+    })
+    expect(refused.isError).toBe(true)
+    expect(refused.text).toMatch(/^asked_in_words can't be used/)
+    expect(fake.asks).toEqual([])
+    const asked = await agent.call('want', {
+      ...sentence,
+      asked_in_words: '8 H100s for 24 hours by Friday, no more than $400',
+    })
+    expect(asked.isError).toBe(false)
+    const terms = fake.asks[0]?.terms as Record<string, unknown>
+    expect(terms.asked).toEqual({
+      what: 'H100 hour',
+      quantity: 192,
+      deliverBy: String(BigInt(Date.parse(sentence.deliver_by) / 1000)),
+      maxTotal: '400000000',
+      words: '8 H100s for 24 hours by Friday, no more than $400',
+    })
+    // What was sent reads as Avow's strict reader reads a setup's ask.
+    expect(setupAskJson.safeParse(fake.asks[0]).success).toBe(true)
   })
 
   it('says when no test seller fits, sending nothing', async () => {
