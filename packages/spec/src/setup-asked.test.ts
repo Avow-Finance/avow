@@ -1,13 +1,21 @@
 import { describe, expect, it } from 'vitest'
 import { approvalTermsHash } from './approval-request.js'
+import { BUSINESS_NAME_RULE } from './business-name.js'
 import { canonicalJson } from './canonical.js'
 import { SERVICE_CATEGORY, serviceOfferTerms } from './service.js'
-import { type SetupAsked, setupAskedJson, setupAskedProblem } from './setup-asked.js'
+import {
+  SETUP_ASKED_WHAT_RULE,
+  SETUP_ASKED_WORDS_RULE,
+  type SetupAsked,
+  setupAskedJson,
+  setupAskedProblem,
+} from './setup-asked.js'
 import type { SetupBooking } from './setup-booking.js'
-import type { SetupBuyer } from './setup-proposal.js'
+import { SETUP_REASON_RULE, type SetupBuyer } from './setup-proposal.js'
 import {
   NO_SETUP_CEILINGS,
   type SetupTerms,
+  type SetupTermsToCheck,
   setupApprovedProblem,
   setupAskJson,
   setupTermsJson,
@@ -154,5 +162,22 @@ describe("the person's ask a setup carries", () => {
     const { booking: _none, ...unbooked } = proposal
     const wide = { ...buyer, capPerCommitment: usd(100), capOpenReserves: usd(100) }
     expect(setupTermsProblem({ ...unbooked, buyer: wide }, checks)).toBeNull()
+  })
+})
+
+describe('the rules for plain text, worded in one place', () => {
+  const tail =
+    'characters on one line, with no space at either end, nothing that reads as a double quote, and no character that hides or changes how the text around it reads'
+
+  it('words every rule as before, so an agent hears the same refusal', () => {
+    expect(SETUP_REASON_RULE).toBe(`A reason is 1 to 160 ${tail}`)
+    expect(BUSINESS_NAME_RULE).toBe(`A business's name has to be 1 to 120 ${tail}.`)
+    expect(SETUP_ASKED_WORDS_RULE).toBe(`The person's request in your words is 1 to 160 ${tail}`)
+    expect(SETUP_ASKED_WHAT_RULE).toBe(`What your person wants is 1 to 200 ${tail}`)
+  })
+
+  it('names what the setup check reads, the ask among it', () => {
+    const t: SetupTermsToCheck = { buyer, seller: null, booking, asked }
+    expect(setupTermsProblem(t, checks)).toBeNull()
   })
 })

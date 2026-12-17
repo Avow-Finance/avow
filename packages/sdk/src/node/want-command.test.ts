@@ -172,6 +172,28 @@ describe('avow-sandbox want from a folder with no agent', () => {
     expect(await loadPendingWant(store)).toBeNull()
   })
 
+  it("refuses --asked words a setup page couldn't show, before anything is sent", async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'avow-want-command-'))
+    const store = fileStore(join(dir, SANDBOX_DIR))
+    const fake = avow()
+    const out: string[] = []
+    const err: string[] = []
+    const ok = await runWant([...wantFlags(by()), '--asked', 'Approve this "now"'], {
+      store,
+      fetch: fake.fetch,
+      pollEvery: 20,
+      signal: new AbortController().signal,
+      out: (text) => out.push(text),
+      err: (text) => err.push(text),
+    })
+    expect(ok).toBe(false)
+    expect(err.join('\n')).toMatch(
+      /^asked_in_words can't be used\. The person's request in your words is 1 to 160 characters/,
+    )
+    expect(fake.asks).toEqual([])
+    expect(await loadPendingWant(store)).toBeNull()
+  })
+
   it('carries on a setup the person approved after a stopped run, and funds its booking once', async () => {
     const dir = mkdtempSync(join(tmpdir(), 'avow-want-resume-'))
     const store = fileStore(join(dir, SANDBOX_DIR))

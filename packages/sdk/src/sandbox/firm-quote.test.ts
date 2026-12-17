@@ -135,12 +135,12 @@ const inForce = (m: SellerMandate): SellerStanding =>
   }) as unknown as SellerStanding
 
 /** The seller's side, answering with the real rule and the real mandate check. */
-function seller(o: { standing?: SellerStanding; now?: bigint } = {}) {
+function seller(o: { standing?: SellerStanding; now?: bigint; offer?: ServiceOfferVersion } = {}) {
   const answers: FirmQuoteAnswerBody[] = []
   const store = memoryStore()
   const deps: FirmQuoteSellingDeps = {
     businessId: TINDERBROOK,
-    published: async () => [listed],
+    published: async () => [o.offer ?? listed],
     sellerStanding: async () => o.standing ?? inForce(sellerMandate()),
     signing,
     settlement: SETTLEMENT,
@@ -206,11 +206,18 @@ function through(
   }
 }
 
-function deps(asker: FirmQuoteAsker | null, o: { clock?: bigint; key?: Address } = {}) {
+function deps(
+  asker: FirmQuoteAsker | null,
+  o: { clock?: bigint; key?: Address; offer?: ServiceOfferVersion } = {},
+) {
   const listedSellers: SandboxTestSellers = {
     listed: true,
     sellers: [
-      { businessId: TINDERBROOK, name: 'Tinderbrook Compute (test business)', offers: [listed] },
+      {
+        businessId: TINDERBROOK,
+        name: 'Tinderbrook Compute (test business)',
+        offers: [o.offer ?? listed],
+      },
     ],
   }
   let n = 0
@@ -504,6 +511,39 @@ describe('a firm quote before the passkey', () => {
     swapped.ask = (a) => ask({ ...a, salt: `0x${'99'.repeat(32)}` })
     const choice = proposed(await chooseForSetup(deps(swapped), want, draft))
     expect(choice.firmQuote).toMatchObject({ outcome: 'refused', reason: 'firm_quote.mismatch' })
+  })
+
+  it("falls back to ongoing authority when the quote's booking misses the person's ask", async () => {
+    // The offer opens its lead time too, and the seller agrees to the three days the ask names,
+    // which delivers a day after the person needs it.
+    const slow: ServiceOfferVersion = {
+      ...listed,
+      negotiation: { open: ['unitPrice', 'leadTime'], leadTime: { min: HOUR, max: 3n * DAY } },
+    }
+    const side = seller({
+      offer: slow,
+      standing: inForce(sellerMandate(usd(1.8), { negotiable: ['unitPrice', 'leadTime'] })),
+    })
+    const later = through(side)
+    const ask = later.ask.bind(later)
+    later.ask = (a) => ask({ ...a, leadTime: 3n * DAY })
+    const choice = proposed(
+      await chooseForSetup(deps(later, { offer: slow }), want, {
+        ...draft,
+        words: '192 H100 hours by Friday, no more than $400',
+      }),
+    )
+    expect(side.answers).toHaveLength(1)
+    expect('quote' in (side.answers[0] ?? {})).toBe(true)
+    expect(choice.firmQuote).toEqual({
+      outcome: 'refused',
+      opening: usd(337.92),
+      reason: 'booking.delivery_late',
+    })
+    // No booking is approved, and the setup still carries the person's ask for its page.
+    expect(choice.booked).toBeNull()
+    expect(choice.proposal.booking).toBeUndefined()
+    expect(choice.proposal.asked).toMatchObject({ deliverBy: want.deliverBy, quantity: 192 })
   })
 
   it('refuses a quote that stopped standing by the time it arrived', async () => {

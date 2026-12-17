@@ -441,8 +441,8 @@ describe("the person's ask a want's setup carries", () => {
     expect(choice.proposal.asked).toEqual(asked)
   })
 
-  it('refuses before reading anything when the words for what the person wants are not plain', () => {
-    expect(() => wantAsked({ ...want, what: 'H100 "hour"' })).toThrow(RangeError)
+  it('builds the ask from the want and the words alone', () => {
     expect(wantAsked(want, words)).toEqual({ ...asked, words })
+    expect(wantAsked(want)).toEqual(asked)
   })
 })

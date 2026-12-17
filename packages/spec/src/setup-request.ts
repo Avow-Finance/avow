@@ -353,6 +353,21 @@ export function setupKeyLimitProblem(
 }
 
 /**
+ * What `setupTermsProblem` reads of a setup's terms, or of the proposal a connect request carries:
+ * the mandates, and the booking and the person's ask that only a setup carries. A server that holds
+ * a proposal to the spec's check takes this type, so a field the check reads is named where it's
+ * passed and a new one is a compile error there.
+ */
+export interface SetupTermsToCheck {
+  buyer: SetupBuyer | null
+  seller: SellerMandateTerms | null
+  /** The one booking a setup approves, which only a setup carries. */
+  booking?: SetupBooking | undefined
+  /** What the person asked for, which only a setup `want` proposed carries. */
+  asked?: SetupAsked | undefined
+}
+
+/**
  * Why the mandates a setup proposes or approves can't stand at `now`, or null when they can. A
  * buyer's mandate allows something above zero for one commitment, no more for one than at once,
  * ends after `now`, and holds any limit over a period to one that can stand. A seller's mandate
@@ -364,12 +379,7 @@ export function setupKeyLimitProblem(
  * ceilings by `setupCeilingProblem`. It reads only what's in front of it.
  */
 export function setupTermsProblem(
-  t: {
-    buyer: SetupBuyer | null
-    seller: SellerMandateTerms | null
-    booking?: SetupBooking | undefined
-    asked?: SetupAsked | undefined
-  },
+  t: SetupTermsToCheck,
   c: { agentKey: Address; now: bigint; ceilings: SetupCeilings },
 ): SetupProblem | null {
   const no = (detail: string): SetupProblem => ({ code: 'setup.terms_invalid', detail })

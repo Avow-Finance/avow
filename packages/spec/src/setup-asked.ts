@@ -4,7 +4,7 @@ import { u64, u256 } from './json-fields.js'
 import { OFFER_QUERY_MAX } from './offer-search.js'
 import { SERVICE } from './service.js'
 import { SETUP_REASON_MAX } from './setup-proposal.js'
-import { isPlainText } from './text.js'
+import { isPlainText, plainTextRule } from './text.js'
 import type { Terms } from './types.js'
 
 /**
@@ -22,11 +22,35 @@ import type { Terms } from './types.js'
  * that carries it rather than approving one while it drops the ask unread.
  */
 
+/**
+ * The most characters the agent's phrasing of the person's request holds. It is a reason's cap,
+ * since the page shows both as one line in the agent's words, and it follows that cap if it moves.
+ */
+export const SETUP_ASKED_WORDS_MAX = SETUP_REASON_MAX
+
 /** What the agent's phrasing of the person's request may hold, in the words an agent hears. */
-export const SETUP_ASKED_WORDS_RULE = `The person's request in your words is 1 to ${SETUP_REASON_MAX} characters on one line, with no space at either end, nothing that reads as a double quote, and no character that hides or changes how the text around it reads`
+export const SETUP_ASKED_WORDS_RULE = plainTextRule(
+  "The person's request in your words is",
+  SETUP_ASKED_WORDS_MAX,
+)
+
+/**
+ * The most characters the words for what the person wants hold, a search's query cap, since `want`
+ * searches with them.
+ */
+export const SETUP_ASKED_WHAT_MAX = OFFER_QUERY_MAX
 
 /** What the words for what the person wants may hold, in the words an agent hears. */
-export const SETUP_ASKED_WHAT_RULE = `What your person wants is 1 to ${OFFER_QUERY_MAX} characters on one line, with no space at either end, nothing that reads as a double quote, and no character that hides or changes how the text around it reads`
+export const SETUP_ASKED_WHAT_RULE = plainTextRule(
+  'What your person wants is',
+  SETUP_ASKED_WHAT_MAX,
+)
+
+/**
+ * Whether the words for what the person wants can go on a setup's page, which reads them as the
+ * agent's. `want` reads its input with it, so a want whose words can't is refused where it enters.
+ */
+export const setupAskedWhatFits = (v: unknown): v is string => isPlainText(v, SETUP_ASKED_WHAT_MAX)
 
 /**
  * The agent's short phrasing of the person's request, such as "8 H100s for 24 hours by Friday, no
@@ -36,7 +60,7 @@ export const SETUP_ASKED_WHAT_RULE = `What your person wants is 1 to ${OFFER_QUE
  */
 export const setupAskedWordsJson = z
   .string()
-  .refine((v) => isPlainText(v, SETUP_REASON_MAX), SETUP_ASKED_WORDS_RULE)
+  .refine((v) => isPlainText(v, SETUP_ASKED_WORDS_MAX), SETUP_ASKED_WORDS_RULE)
   .describe(SETUP_ASKED_WORDS_RULE)
 
 /**
@@ -48,7 +72,7 @@ export const setupAskedWordsJson = z
 export const setupAskedJson = z.strictObject({
   what: z
     .string()
-    .refine((v) => isPlainText(v, OFFER_QUERY_MAX), SETUP_ASKED_WHAT_RULE)
+    .refine(setupAskedWhatFits, SETUP_ASKED_WHAT_RULE)
     .describe(SETUP_ASKED_WHAT_RULE),
   quantity: z.number().int().positive().max(Number.MAX_SAFE_INTEGER),
   deliverBy: u64,

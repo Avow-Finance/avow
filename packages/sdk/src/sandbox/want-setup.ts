@@ -13,7 +13,6 @@ import {
   type ReasonCode,
   SERVICE_CATEGORY,
   SERVICE_CHARGE_AFTER,
-  SETUP_ASKED_WHAT_RULE,
   type ServiceOfferVersion,
   type ServiceSettlement,
   type SetupAsked,
@@ -26,7 +25,6 @@ import {
   type Signed,
   serviceOfferTerms,
   serviceOfferVersionJson,
-  setupAskedJson,
   setupAskedProblem,
   setupBookingJson,
   setupCeilingProblem,
@@ -384,14 +382,11 @@ export function wantSetupReasons(
 
 /**
  * The person's ask a setup for `want` carries, with the agent's words for it when it wrote any, so
- * the setup page opens with what the person asked for. The want's words for what it wants go on the
- * person's signing page, so they're held to plain text, and a want whose words aren't throws before
- * anything is read or sent.
+ * the setup page opens with what the person asked for. `readWantInput` holds the want's words for
+ * what it wants to `setupAskedWhatFits` where they enter, and Avow refuses a setup whose ask
+ * doesn't read.
  */
 export function wantAsked(want: Want, words?: string): SetupAsked {
-  if (!setupAskedJson.shape.what.safeParse(want.what).success) {
-    throw new RangeError(`${SETUP_ASKED_WHAT_RULE}, since a setup's page shows it.`)
-  }
   return {
     what: want.what,
     quantity: want.quantity,

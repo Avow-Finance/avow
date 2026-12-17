@@ -74,6 +74,14 @@ const QUOTE_MARK =
 export const isPlainText = (v: unknown, max: number): v is string =>
   isSoundText(v, max) && v === v.trim() && unplainMarks(v).length === 0
 
+/**
+ * The rule `isPlainText` holds a field to, in the words a refusal says it with: `subject` names the
+ * field and how it's held, such as "A reason is", and `max` is the most characters it takes. Every
+ * field held to `isPlainText` words its rule here, so the words and the check can't drift apart.
+ */
+export const plainTextRule = (subject: string, max: number): string =>
+  `${subject} 1 to ${max} characters on one line, with no space at either end, nothing that reads as a double quote, and no character that hides or changes how the text around it reads`
+
 /** Why one character keeps text from being plain. */
 export type UnplainKind = 'unseen' | 'quote' | 'pair' | 'half'
 
