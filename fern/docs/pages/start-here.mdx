@@ -11,17 +11,20 @@ Everything on this page runs today on Tempo's Moderato testnet with test dollars
 
 ## Get started in two steps
 
-**1. Add Avow to your agent.** Run one line in the agent's folder, with Node 22.12 or later.
+**1. Add Avow to your agent.** Make a new empty folder for the agent and run one line in it, with Node 22.12 or later. Avow keeps the agent's key in `.avow` in that folder, so give the agent a folder of its own and never your home folder.
 
 ```bash
+mkdir avow-agent && cd avow-agent
 npx avow-sandbox@latest mcp add claude-code
 ```
 
-Swap `claude-code` for `claude-desktop`, `cursor`, `vscode` or `codex`, or use `config` to print the block any other MCP client reads. Restart the client so it loads Avow's tools.
+Swap `claude-code` for `claude-desktop`, `cursor`, `vscode` or `codex`, or use `config` to print the block any other MCP client reads.
 
-**2. Say one sentence to your agent.**
+**2. Start your agent in that folder and say one sentence to it.** For Claude Code, run `claude` in the same folder, and for Codex, run `codex` there. Open the folder in Cursor or VS Code, or restart Claude Desktop. Then type the sentence at your agent's prompt.
 
 > I want 8 H100s for 24 hours by Friday, no more than \$400.
+
+If your agent itself fails, such as with an expired login or a 401, the error is your client's. Sign in to the client again, with `/login` in Claude Code, and say the sentence again in the same folder. A setup your agent already started stays in `.avow`, its link lasts 30 minutes, and your agent carries it on from where it stopped, so nothing is set up twice.
 
 Your agent reads that as 192 H100 hours, 8 GPUs for 24 hours each, delivered by Friday for at most \$400, and calls `want`. With no Avow business yet, it asks you for the business's name and country, and then it does the rest.
 
@@ -32,6 +35,8 @@ Your agent reads that as 192 H100 hours, 8 GPUs for 24 hours each, delivered by 
 5. **Your agent books without you typing anything.** It waits with `want` and `wait_seconds`, hears the approval, runs its mandate check again and books exactly the booking you approved. Its answer leads with "Approved.", then the \$192 it reserved in your business's lock for Tinderbrook, what it bought at \$384 and a link anyone can check the commitment at against the chain.
 
 The \$384 and the \$192 are separate amounts. The \$192 is the reserve, taken when your agent books, held against a late cancellation, which can cost \$76.80, or a no-show, which can cost \$192, and it comes back a day after the delivery deadline unless the seller charges one. The \$384 is the price, billed by the seller's invoice, due 7 days after the delivery deadline, and it never passes through the lock. Tinderbrook is a test business, so it delivers nothing and bills nothing, and no check has verified it.
+
+The delivery deadline in the terms is the seller's own, its lead time after booking, and your agent books only an offer whose deadline falls by the time in your sentence. So "by Friday" with a seller that delivers within the hour books a deadline about an hour after booking, well inside Friday.
 
 Your agent says every time in the zone of the delivery time it read from your sentence, and names that zone, such as "(UTC)" or "(UTC+9)". The setup page shows the same moments in your browser's own time, so "the end of Thu 17 Dec (UTC)" in the agent's text is 8:59 am on Friday on a page open in Japan.
 
