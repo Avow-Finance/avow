@@ -1,7 +1,7 @@
 import { spawnSync } from 'node:child_process'
 import { copyFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { homedir } from 'node:os'
-import { dirname, join } from 'node:path'
+import { dirname, join, resolve } from 'node:path'
 
 /** The MCP clients `avow-sandbox mcp add` sets up itself. Any other takes `mcp config`. */
 export const MCP_CLIENTS = ['claude-code', 'claude-desktop', 'cursor', 'vscode', 'codex'] as const
@@ -102,14 +102,34 @@ function addToFile(file: string, launch: ServerLaunch, deps: ClientDeps): string
 export const WANT_EXAMPLE = 'I want 8 H100s for 24 hours by Friday, no more than $400.'
 
 /**
- * What to ask the agent once the client has the server. A folder with an agent books. A folder
- * with none starts as Start here does, with the want sentence, since `want` sets up a business
- * with one link, and connecting is for a developer whose business already exists.
+ * What to ask the agent once the client has the server. A folder with an agent books, and says
+ * so, since its answer differs from Start here's. A folder with none starts as Start here does,
+ * with the want sentence, since `want` sets up a business with one link, and connecting is for a
+ * developer whose business already exists.
  */
 export function nextAfterAdd(hasAgent: boolean): string {
   return hasAgent
-    ? 'ask it to book $200 of GPU compute'
-    : `say what you want in one sentence, such as "${WANT_EXAMPLE}" It sets up your Avow business with one link for you to approve. If you already have an Avow business, ask it to connect to that business instead`
+    ? 'ask it to book $200 of GPU compute. This folder already holds an Avow agent, so to start afresh as Start here does, run this command in a new empty folder instead'
+    : `tell it what you want in one sentence, such as "${WANT_EXAMPLE}" It sets up your Avow business with one link for you to approve. If you already have an Avow business, ask it to connect to that business instead`
+}
+
+/**
+ * What `mcp add` says when it runs in the home folder, where the agent's key would sit in `.avow`
+ * beside everything else the person keeps there, or null anywhere else.
+ */
+export function folderNote(dir: string, home: string): string | null {
+  return resolve(dir) === resolve(home)
+    ? "This is your home folder, so this agent's key goes in .avow here and the agent works here. Make a new empty folder for the agent and run this command there instead."
+    : null
+}
+
+/**
+ * What `mcp add` prints once it has tried, the client's answer and then the note on the folder,
+ * which only an add that worked carries, since a failed one has set nothing up there.
+ */
+export function addedLines(added: Added, dir: string, home: string): string[] {
+  const note = added.ok ? folderNote(dir, home) : null
+  return note ? [added.message, note] : [added.message]
 }
 
 /** What adding the server told the person, and whether it worked. */
@@ -139,14 +159,17 @@ export function addToClient(
       deps.run('claude', ['mcp', 'remove', launch.name], true)
       const line = ['claude', 'mcp', 'add', launch.name, '--', launch.command, ...launch.args]
       return deps.run(line[0] as string, line.slice(1))
-        ? { ok: true, message: `Added. Run claude in this folder and ${r.next}.` }
+        ? {
+            ok: true,
+            message: `Added. Start Claude Code in this folder by running claude, then ${r.next}.`,
+          }
         : { ok: false, message: `Claude Code ${fallback(line)}` }
     }
     case 'codex': {
       deps.run('codex', ['mcp', 'remove', launch.name], true)
       const line = ['codex', 'mcp', 'add', launch.name, '--', launch.command, ...launch.args]
       return deps.run(line[0] as string, line.slice(1))
-        ? { ok: true, message: `Added. Start Codex and ${r.next}.` }
+        ? { ok: true, message: `Added. Start Codex in this folder, then ${r.next}.` }
         : { ok: false, message: `Codex ${fallback(line)}` }
     }
     case 'vscode': {
