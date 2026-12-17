@@ -251,7 +251,9 @@ export const TOOL_SET_TOOL_DEFS = [
       idempotentHint: true,
       openWorldHint: false,
     },
-    description: `Lists more of Avow's tools in this server. The buying tools are always listed. Turn on selling when your person asks you to sell a service or a job, negotiation when they ask you to bargain, workers when you start agents to share your authority, auctions when they ask for a tender, an auction or a bid, and advanced to search Avow's directory, withdraw an order or read a lock's events. ${TOOL_SET_SENTENCES} Call it with no sets to hear which are on. It grants nothing, since every tool checks your mandate as it always does, and it needs no connection. This folder keeps the choice, so a client that doesn't refresh its list now lists the tools once your person restarts it.`,
+    description:
+      "Lists more of Avow's tools here, such as selling or bargaining. It grants nothing, since every tool still checks this agent's limits.",
+    guidance: `Lists more of Avow's tools in this server. The buying tools are always listed. Turn on selling when your person asks you to sell a service or a job, negotiation when they ask you to bargain, workers when you start agents to share your authority, auctions when they ask for a tender, an auction or a bid, and advanced to search Avow's directory, withdraw an order or read a lock's events. ${TOOL_SET_SENTENCES} Call it with no sets to hear which are on. It grants nothing, since every tool checks your mandate as it always does, and it needs no connection. This folder keeps the choice, so a client that doesn't refresh its list now lists the tools once your person restarts it.`,
     inputSchema: {
       type: 'object',
       properties: {

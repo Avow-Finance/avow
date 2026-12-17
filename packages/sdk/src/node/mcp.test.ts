@@ -85,9 +85,11 @@ describe('avow-sandbox-mcp', () => {
     expect(tools.find((t) => t.name === 'verify')?.inputSchema.required).toEqual(['link'])
     expect(tools.find((t) => t.name === 'connect')?.inputSchema.required).toEqual([])
     // A person with no business is set up rather than connected, so connect points there.
-    expect(tools.find((t) => t.name === 'connect')?.description).toContain(
-      'call set_up_avow instead',
-    )
+    // The model reads the guidance the server lists as the input schema's own description, which
+    // the official client passes on, while the description stays the line a person reads.
+    const connectTool = tools.find((t) => t.name === 'connect')
+    expect(connectTool?.inputSchema.description).toContain('call set_up_avow instead')
+    expect(connectTool?.description).not.toContain('set_up_avow')
     // A booking takes a reserve, or the constraints a person confirms, so neither is required.
     expect(tools.find((t) => t.name === 'book')?.inputSchema.required).toEqual([])
     // A Confirm names a card's pending id, or an approved request's id in its place.

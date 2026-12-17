@@ -25,11 +25,13 @@ export const SETUP_INPUT_SHAPE = {
   properties: {
     businessName: {
       type: 'string',
-      description: "The business's legal name, as your person gave it, held to plain text",
+      description:
+        "The business's legal name exactly as your person told you it, held to plain text. Ask them for it, and never make one up or use a placeholder",
     },
     country: {
       type: 'string',
-      description: "The business's country, as two capital letters such as JP or US",
+      description:
+        "The business's country as your person told you it, as two capital letters such as JP or US. Ask them for it, and never guess it",
     },
     name: { type: 'string', description: 'The name your person sees for this agent' },
     buyer: {

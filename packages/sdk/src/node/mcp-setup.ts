@@ -45,7 +45,9 @@ export const SETUP_TOOL_DEFS = [
       openWorldHint: true,
     },
     description:
-      "Sets up a new business on Avow's testnet for your person, when they ask you to set up Avow and have no business yet. It makes this agent's key and keeps it on this machine, drafts the business from what your person told you, and proposes the mandate your task needs: a buyer's mandate is required for now, with a seller's beside it when the task sells. Give one line of your own for each limit saying why, and take every limit from your person or the task, never a guess. Avow refuses a setup that asks for more than its ceilings allow, and this tool checks them before it sends, naming the ceiling a limit passed. Propose what the task needs, since the card warns your person about a limit that looks large for it. It answers with one link and a pairing code for your person, who creates the business's passkey there, checks the code, reviews the card, changes what they want and approves with that passkey, the business account's root key. Nothing is granted until that key approves, and the limits that land are the ones it approved. It keeps waiting in the background, and setup_status says where it stands. Call it with no arguments to resume this folder's setup. To change a proposal that waits, call cancel_setup first. For a business you know exists, call connect instead. If your person's business has Avow already, the page lets them sign in to it instead, and this agent then asks that business for authority with the same key, so nothing makes a second business.",
+      'Sets up a new Avow business on testnet, with one link for you to approve with a passkey. Nothing is granted until you approve.',
+    guidance:
+      "Sets up a new business on Avow's testnet for your person, when they ask you to set up Avow and have no business yet. It makes this agent's key and keeps it on this machine, drafts the business from what your person told you, and proposes the mandate your task needs: a buyer's mandate is required for now, with a seller's beside it when the task sells. Take the business's name and country from your person, ask them for either they haven't told you, and never make one up or use a placeholder. Give one line of your own for each limit saying why, and take every limit from your person or the task, never a guess. Avow refuses a setup that asks for more than its ceilings allow, and this tool checks them before it sends, naming the ceiling a limit passed. Propose what the task needs, since the card warns your person about a limit that looks large for it. It answers with one link and a pairing code for your person, who creates the business's passkey there, checks the code, reviews the card, changes what they want and approves with that passkey, the business account's root key. Nothing is granted until that key approves, and the limits that land are the ones it approved. It keeps waiting in the background, and setup_status says where it stands. Call it with no arguments to resume this folder's setup. To change a proposal that waits, call cancel_setup first. For a business you know exists, call connect instead. If your person's business has Avow already, the page lets them sign in to it instead, and this agent then asks that business for authority with the same key, so nothing makes a second business.",
     inputSchema: SETUP_INPUT_SHAPE,
   },
   {
@@ -58,6 +60,8 @@ export const SETUP_TOOL_DEFS = [
       openWorldHint: true,
     },
     description:
+      "Says where this folder's Avow setup stands, waiting for you, being carried out, active or ended.",
+    guidance:
       "Where this folder's setup stands: waiting for your person with its link and pairing code, approved and being carried out, moved to a business your person already has and waiting for its approval, active and connected, or ended as lapsed, cancelled or failed with the reason, in which case nothing was set up and the agent holds no authority. Give wait_seconds to wait for your person's approval and hear the moment this agent holds its authority, then carry on with your task.",
     inputSchema: WAIT_INPUT,
   },
@@ -70,7 +74,8 @@ export const SETUP_TOOL_DEFS = [
       idempotentHint: true,
       openWorldHint: true,
     },
-    description:
+    description: "Cancels this folder's Avow setup while it waits, so its link approves nothing.",
+    guidance:
       "Cancels this folder's setup while it waits, so its link approves nothing. A setup already approved can't be cancelled. To propose afresh with the same key, call want again for a setup a want started, or set_up_avow for one it started.",
     inputSchema: { type: 'object', properties: {}, additionalProperties: false },
   },
