@@ -1,15 +1,18 @@
 import { describe, expect, it } from 'vitest'
-import { MCP_TOOLS } from './mcp.js'
+import { MCP_TOOLS, NOT_CONNECTED } from './mcp.js'
 import {
   type GuidedTool,
   listedTool,
-  modelText,
   sentencesIn,
   TOOL_DESCRIPTION_MAX,
   TOOL_DESCRIPTION_SENTENCES,
 } from './tool-description.js'
 import { TOOL_SET_OF } from './tool-sets.js'
-import { ASK_FOR_BUSINESS, WANT_SETUP_PROPERTIES } from './want-setup.js'
+import { ASK_FOR_BUSINESS, BUSINESS_FROM_PERSON, WANT_SETUP_PROPERTIES } from './want-setup.js'
+
+/** Everything the model reads about a tool, its description and then its guidance. */
+const modelText = (tool: GuidedTool): string =>
+  tool.guidance === undefined ? tool.description : `${tool.description} ${tool.guidance}`
 
 /** The tools a new folder lists, which every developer meets on a first booking. */
 const BUYING = MCP_TOOLS.filter((t) => TOOL_SET_OF[t.name] === 'buying')
@@ -55,6 +58,17 @@ describe('the tool list', () => {
     }
   })
 
+  it('refuses guidance for a schema that already has a description, rather than lose one', () => {
+    const tool = {
+      description: 'Does one thing.',
+      guidance: 'How the model uses it.',
+      inputSchema: { type: 'object', description: 'Its own words.' },
+    }
+    expect(() => listedTool(tool)).toThrow(/leave its input schema without a description/)
+    const { guidance: _, ...unguided } = tool
+    expect(listedTool(unguided).inputSchema).toEqual(tool.inputSchema)
+  })
+
   it('gives the model the description and then the guidance', () => {
     const want = tool('want')
     expect(modelText(want)).toBe(`${want.description} ${want.guidance}`)
@@ -75,5 +89,9 @@ describe("a business's name and country for a setup", () => {
     expect(tool('want').guidance).not.toMatch(/what you know/)
     expect(tool('want').guidance).toContain('never make one up')
     expect(tool('set_up_avow').guidance).toContain('never make one up or use a placeholder')
+    // An agent with no connection hears it too, wherever it's told to give the two.
+    expect(BUSINESS_FROM_PERSON).toContain('never make one up or use a placeholder')
+    expect(NOT_CONNECTED).toContain("their business's name and country")
+    expect(NOT_CONNECTED).toContain(BUSINESS_FROM_PERSON)
   })
 })

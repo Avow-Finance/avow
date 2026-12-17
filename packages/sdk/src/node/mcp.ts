@@ -151,7 +151,7 @@ import {
   refused as threadRefused,
 } from './thread-tools.js'
 import { type ToolAnswer, usd } from './tool-answer.js'
-import { listedTool } from './tool-description.js'
+import { type GuidedTool, listedTool } from './tool-description.js'
 import {
   keepToolSets,
   keptToolSets,
@@ -171,6 +171,7 @@ import { bargainedLines, bargainFacts, bargainingLines, bargainStartWords } from
 import {
   approvedBookingAnswer,
   BOOK_PENDING_WANT,
+  BUSINESS_FROM_PERSON,
   WANT_SETUP_PROPERTIES,
   wantSetupTool,
 } from './want-setup.js'
@@ -1272,7 +1273,7 @@ export const MCP_TOOLS = [
   ...SLICE_TOOL_DEFS,
   ...SETUP_TOOL_DEFS,
   ...TOOL_SET_TOOL_DEFS,
-] as const satisfies readonly {
+] as const satisfies readonly (GuidedTool & {
   name:
     | SandboxTool
     | FreeTool
@@ -1300,13 +1301,8 @@ export const MCP_TOOLS = [
     idempotentHint: boolean
     openWorldHint: boolean
   }
-  /** What a person reads where a client asks before running the tool, as `tool-description.ts` says. */
-  description: string
-  /** What the model reads beyond the description, listed as the input schema's description. */
-  guidance?: string
-  inputSchema: object
   _meta?: { ui: { resourceUri: string } }
-}[]
+})[]
 
 /** The card the server serves, as `resources/list` and `resources/read` describe it. */
 const APPROVAL_CARD = {
@@ -1354,6 +1350,9 @@ function runnerSession(dir: string): string | null {
 
 const when = (seconds: number) => new Date(seconds * 1000).toISOString()
 
+/** What the model hears when this folder's agent has asked no business for authority yet. */
+export const NOT_CONNECTED = `This agent isn't connected to a business yet. When your person has no Avow business, call want with what they want, their business's name and country, which sets one up with one link and books once they approve, or call set_up_avow to set one up without booking. ${BUSINESS_FROM_PERSON} Otherwise call connect, with no business unless your person gave you its ID, and send your person the link it gives.`
+
 /**
  * What the model hears about the agent's connection. `asked` is the business a connect call named,
  * so a folder already connected elsewhere says so.
@@ -1368,9 +1367,7 @@ function connectionAnswer(c: Connection, asked?: string, opened = false): ToolAn
   })
   switch (c.at) {
     case 'none':
-      return answer(
-        "This agent isn't connected to a business yet. When your person has no Avow business, call want with what they want, their business's name and country, which sets one up with one link and books once they approve, or call set_up_avow to set one up without booking. Otherwise call connect, with no business unless your person gave you its ID, and send your person the link it gives.",
-      )
+      return answer(NOT_CONNECTED)
     case 'saved':
       return answer(
         c.businessId
