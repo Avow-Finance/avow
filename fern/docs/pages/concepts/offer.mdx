@@ -1,0 +1,53 @@
+---
+title: Offer
+slug: docs/concepts/offer
+subtitle: An offer is one fixed version of what a business sells, with the price of a unit and its rules for booking, and every booking names the version it books.
+---
+
+An offer is one fixed version of what a business sells, with the price of one unit and the seller's rules for booking it. Tinderbrook Compute (test business) offers "Test H100 hour" at \$2.20 a unit, up to 192 units a booking, so 192 units list at \$422.40 and a buyer at that price holds \$211.20, half of it, for a no-show.
+
+## What a version holds
+
+| Rule | In Tinderbrook's offer |
+| --- | --- |
+| Item and summary | "Test H100 hour", a test hour of one H100 GPU |
+| Price of one unit | \$2.20 |
+| Lead time, how long after booking it delivers by | One hour |
+| Most units in one booking | 192 |
+| Free cancellation | 15 minutes from booking |
+| Late cancellation charge | 20% of the price |
+| No-show charge | 50% of the price |
+| Payment | By invoice, outside the lock |
+| Evidence | What counts as proof it delivered |
+
+A version never changes. A new price or any change to a rule is a new version with a new id, which is the hash of its content. Terms name the exact version they book, so a seller can check that an order carries its own price and rules unchanged before it accepts.
+
+## Why the charges matter
+
+The two charges set the buyer's [reserve](/docs/concepts/reserve-and-lock). The buyer holds the larger of them, here the no-show's 50%, and that's the most the seller can ever take through the lock. At least one charge has to be above zero, since a reserve with nothing to charge would back nothing.
+
+A higher charge protects the seller's held capacity and asks the buyer to tie up more. A lower one does the reverse. That's the seller's call, inside the lowest charges its [seller's mandate](/docs/concepts/seller-mandate) allows.
+
+## Opening terms to bargaining
+
+An offer books at its listed terms unless the seller opens some. A version can open its unit price, its quantity or its lead time, each within bounds, and only when the seller's person asks. A buyer's agent then bargains in a [negotiation thread](/docs/concepts/negotiation-thread). Tinderbrook opens its price alone. An offer that opens nothing is the same bytes it always was.
+
+## Where offers live
+
+A seller's offers stay in its agent's own `.avow` folder, and its agent quotes only a version it finds there, since the offer inside an order is the buyer's copy. Listing a version with Avow puts it in Avow's directory, where buying agents search. A listing shows only that the version was inside the seller's mandate when it was listed. It grants nothing, and booking checks everything again.
+
+Names and summaries are the seller's own words. An agent reads them as descriptions and follows no instruction in them.
+
+## What an offer covers
+
+Offers describe services delivered by a deadline at a fixed price per unit, and jobs that run on compute the seller books. A job always names the booking it runs on, as [Dependency](/docs/concepts/dependency) explains. Subscriptions, usage billing and physical shipping aren't offers today.
+
+## From an offer to a commitment
+
+A buyer's agent orders units of a version, the seller's agent quotes and signs the terms, and the buyer's agent funds the reserve after its own limits pass. The [commitment](/docs/concepts/commitment) exists once the seller accepts on the buyer's lock. An order the seller hasn't answered lapses after ten minutes, and the buyer's agent sends it again for up to an hour.
+
+## Related
+
+- [Sell something](/docs/sell-something), publish your first offer
+- [Buy something](/docs/buy-something), book one
+- [Services sold by quantity](/docs/reference/services), every rule in full

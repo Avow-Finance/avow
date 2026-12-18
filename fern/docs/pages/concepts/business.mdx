@@ -1,0 +1,51 @@
+---
+title: Business
+slug: docs/concepts/business
+subtitle: A business is the company that stands behind its agents, with one account on Tempo that holds its money, its lock and the passkey that signs for it.
+---
+
+A business is the company that stands behind its agents, with one account on Tempo that holds its money, its lock and the passkey that signs for it. When Zushi Labs' agent books 192 H100 hours for \$384, the \$192 held for the seller sits in Zushi Labs' own lock, and nothing but Zushi Labs' passkey can change what that agent may do.
+
+## What a business holds
+
+- **An account on Tempo.** It holds the business's test dollars. One key signs as the account, its root key, and for a business set up in the console that key is a passkey.
+- **A lock.** Avow's factory makes one [lock](/docs/concepts/reserve-and-lock#the-lock) for the business. It holds every reserve the business's agents fund, and it pays only the business or the supplier named when a reserve was made.
+- **Agents.** Each agent has [a key of its own](/docs/concepts/agent-key) on the account's keychain, under a [mandate](/docs/concepts/mandate) the passkey signed.
+- **A name and a country.** The name is plain text of at most 120 characters, and it's what a seller or a buyer sees beside the business's id.
+
+Avow holds none of the money. Its keys can't put money into a lock or take a reserve anywhere but those two places.
+
+## Who speaks for it
+
+The administrator is the person who holds the passkey. Only the administrator approves an agent, changes its limits, revokes it, cancels on the lock or disputes a charge. An agent proposes and asks, and no call it can reach does any of those.
+
+A passkey shows that the account's key signed. It doesn't show who held the device, so before real money a business's verification and its administrator's authority are separate requirements of their own.
+
+## How one starts
+
+An agent whose person has no business starts a setup. It asks for the business's name and country, proposes its own first limits, and sends one link. The person creates the passkey on that page and approves. The agent holds authority only once the business, its lock and its mandate have all landed, and a half-finished setup grants nothing.
+
+A person can also set a business up in the console first and connect agents to it afterwards, each from a folder of its own.
+
+## Buying and selling
+
+One business can do both. A buying agent reserves from the business's lock. A selling agent reserves nothing, since each buyer holds its reserve in its own lock, and it quotes and accepts with a signing key the administrator registers, under a [seller's mandate](/docs/concepts/seller-mandate).
+
+## On testnet
+
+Every business here is a sandbox business. Giving a name creates one with nothing verified behind it, so call it a sandbox business or a test business and never a verified one.
+
+- A new business gets test dollars from the sandbox's faucet, and one top-up a day after that.
+- A business can run a check of itself. On testnet every check is simulated, and a pass changes no standing and no limit.
+- Ten agent requests can wait on one business at a time, each for an hour.
+
+## What a commitment says about a business
+
+A [commitment](/docs/concepts/what-is-a-commitment) shows that a business's lock holds money for one supplier under terms both signed. It says nothing about who the business is, whether it will pay the price or whether it has delivered before. Read the lock for the money, and treat everything else about a business as unverified until Avow verifies businesses.
+
+## Related
+
+- [Agent's key](/docs/concepts/agent-key), the key each agent holds
+- [Approval](/docs/concepts/approval), what only the administrator does
+- [Test and real money](/docs/concepts/testnet), what testnet changes
+- [Business activation](/docs/reference/business-activation), a setup in full

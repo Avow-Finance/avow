@@ -1,0 +1,62 @@
+---
+title: Receipt and verification
+slug: docs/concepts/receipt-and-verification
+subtitle: Verification reads a commitment straight from its lock without asking Avow, and a receipt is a link that shows a person the same commitment.
+---
+
+Verification is the check that reads a commitment straight from its lock without asking Avow, and a receipt is a link that shows a person the same commitment. The receipt for a \$384 booking shows 192 units of "Test H100 hour", \$192 held for Tinderbrook Compute (test business) and charge limits of \$76.80 and \$192, and it never states the \$384.
+
+## Two links
+
+Every [commitment](/docs/concepts/commitment) has two.
+
+- **A `#verify=` link**, for an agent or a supplier's own system. It carries the commitment's reference, which is the chain, the business's lock, the commitment's id, the side and the terms hash.
+- **A `#receipt=` link**, for a person. It carries the same reference, the part of the terms that says what was bought and when, and the transaction that funded the reserve.
+
+Neither link grants anything. Both name a commitment, and what's true about it comes from the chain.
+
+## What verification checks
+
+The open verifier reads the lock on Tempo and answers four questions.
+
+- Did one of Avow's factories make this lock?
+- Does the lock hold this commitment under this terms hash?
+- How much does it hold, and where does it stand?
+- Whom does it pay? Give your payout address and it says whether that's you.
+
+It needs no agent, no business and no word from Avow. `npx avow-sandbox verify "<link>" --payee <address>` runs it from any terminal and exits with 1 when the chain doesn't back the commitment or it pays someone else.
+
+A supplier that holds the terms themselves can tie them to the link's hash, so a link can't stand in for terms the commitment doesn't have.
+
+## What a receipt shows
+
+The page asks Avow nothing and reads the lock each time it opens, so it stays current.
+
+- What was bought and when, checked against the terms hash the lock holds.
+- The seller, named as a test business when it's one.
+- Where it stands, whether awaiting the seller's acceptance, booked, or going back.
+- What the lock holds for the seller now.
+- The history of the reserve, the acceptance and any charge or release.
+- When the reserve comes back, and the charge limits.
+
+## What neither shows
+
+- **The price.** It sits in a part of the terms the receipt keeps closed. The charge limits are public on the chain, though, so a reader who knows a no-show costs half the price can work \$384 out from \$192.
+- **Any bargaining.** No offer or counter-offer travels with a receipt.
+- **The buyer's limits.** A [mandate](/docs/concepts/mandate)'s limits stay with the business.
+- **Who the business is.** On testnet every business is a sandbox business that no check has verified.
+- **Whether the work was done or paid for.** The lock holds money and dates.
+
+## Who can open one
+
+Anyone who has the link. Nothing restricts it, and Avow keeps no list of receipts, so send one only to people who should see the commitment.
+
+## A check is a moment
+
+A check proves where a commitment stood when it ran. A buyer can cancel while cancelling is free, and a charge can open later, so check again on the day you deliver. Events from the lock tell you something changed, and each is a notice that grants nothing by itself, so read the lock before you act on one.
+
+## Related
+
+- [Check a commitment before you deliver](/docs/check-before-you-deliver), the supplier's steps
+- [Verify a commitment](/docs/verify-a-commitment), every check and the receipt in full
+- [Commitment events](/docs/reference/commitment-events), notices of each change

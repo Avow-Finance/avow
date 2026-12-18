@@ -1,0 +1,57 @@
+---
+title: Dependency
+slug: docs/concepts/dependency
+subtitle: A dependency is another business's booking that a commitment names as what it relies on, which the buyer checks on the chain before it funds.
+---
+
+A dependency is another business's booking that a commitment names as what it relies on. A reseller sells a \$40 fine-tuning job and books one H100 for it, the job's terms name that booking, and the customer's agent reads the booking on the chain before it holds \$10 for the job, the larger of the job's two charges.
+
+## Why name it
+
+A business that sells what it buys makes a promise that rests on someone else keeping theirs. Naming the purchase lets the customer see, before it funds, that the capacity behind the sale was really booked. That's a composable commitment, one commitment standing on another.
+
+## How it's written
+
+The sale's terms carry a list of the bookings they rely on. Each entry names the upstream booking by its chain, its lock, its commitment id, its side and its terms hash. A plain booking's terms carry no such list and stay exactly as they were.
+
+A job always names the compute it runs on. Job terms that name none are refused, by the customer and by Avow's API with the same reason code.
+
+## The check
+
+The check reads the reseller's lock and runs five tests on each booking named.
+
+| Test | Passes when |
+| --- | --- |
+| Provenance | One of Avow's factories made the lock |
+| Ownership | The lock belongs to the business selling |
+| State | The booking is accepted, has no report against it and is past its free cancellation |
+| Terms | The lock holds it under the terms hash the sale names |
+| Fit | The sale asks for the same GPU and region, no more of them, inside the booking's window |
+
+Three parties run it, each reading the lock for itself. The customer runs it before it funds, Avow's API before it approves the reserve, and the reseller's own verifier before it accepts.
+
+## Two locks, two reserves
+
+Each link is an ordinary [commitment](/docs/concepts/commitment) in its own [lock](/docs/concepts/reserve-and-lock#the-lock). In the example the customer's \$10 sits in the customer's lock and backs the job's charges against the customer. The compute booking's reserve sits in the reseller's lock and backs what the reseller owes the GPU supplier. No money moves between the two, neither lock knows about the other, and no failure in one moves money in the other.
+
+## What a pass proves
+
+That a matching booking was accepted in the reseller's lock at the moment it was checked, and nothing after that.
+
+- **The reseller can still cancel it.** If it does, the job stands, and the reseller still answers to the customer under the job's own terms.
+- **Overselling isn't checked.** One upstream booking can sit behind several sales, and each passes on its own.
+- **Delivery isn't checked.** Whether the GPU supplier actually provides is outside the chain's sight.
+
+## What backs the reseller's promise
+
+Nothing does today. The customer's reserve backs the customer's side, the charges it would owe for cancelling late or not showing. The reseller's promise to deliver the job rests on its word and the job's terms, and no reserve stands behind it until supplier backing exists.
+
+## On testnet
+
+The service business example in the open repo runs this end to end with two sandbox businesses and Avow's demo GPU supplier, a test business.
+
+## Related
+
+- [Resell what you buy](/docs/resell), the example step by step
+- [Checking dependencies](/docs/composable-commitments/dependency-check), every test and reason code
+- [Jobs that rely on compute](/docs/composable-commitments/jobs), the job template

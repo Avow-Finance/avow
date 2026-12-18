@@ -1,0 +1,55 @@
+---
+title: Release
+slug: docs/concepts/release
+subtitle: Release is a reserve, less any charge, going back to the business that held it, on a date the terms fix and without waiting on Avow.
+---
+
+Release is a reserve, less any charge, going back to the business that held it. The \$192 held for a \$384 booking comes back whole a day after the delivery deadline when the booking is kept, comes back at once when the buyer cancels within the first 15 minutes, and comes back as \$115.20 when a \$76.80 late-cancellation charge is confirmed.
+
+## When a reserve comes back
+
+| What happened | When the money returns |
+| --- | --- |
+| The supplier never accepted | At the acceptance deadline, 15 minutes after a service's terms were built |
+| The buyer cancelled while cancelling was free | At once, the whole reserve |
+| The booking was kept and nothing was reported | At the release date, a day after the delivery deadline |
+| The supplier gave it back | At once, the whole reserve |
+| A charge was confirmed or referred | Everything above the charge at once, and the charge itself by how that charge ends |
+| The buyer's agent was revoked before acceptance | Avow returns it, and the lock returns it at the acceptance deadline at the latest |
+
+Every one of those dates is in the terms both sides signed, and the [lock](/docs/concepts/reserve-and-lock#the-lock) holds them. Nothing moves a date later.
+
+## Nobody has to press a button
+
+Once a deadline passes, any account can send `trigger` to the lock, and the lock returns the reserve, pays the charge or applies the ruling. The business, the supplier or anyone else can send it, so no ending waits on Avow.
+
+## Where it goes
+
+Back to the business. The lock pays only two places, the business that owns it or the supplier named when the reserve was made. A released reserve is free again, so it stops counting against the agent's limit on what it holds at once, and the agent can commit that room again.
+
+It doesn't refill the key's daily limit, which counts what the key moved that day. A booking that would fit after a release can still be refused until the key's day starts again.
+
+## What release doesn't settle
+
+- **The price.** A kept booking's \$384 is still owed by invoice, outside the lock. Release ends the reserve and nothing else.
+- **Whether the work was done.** The lock can't see GPUs running or a file delivered. It sees dates and signatures.
+- **The record.** The commitment stays readable on the chain after it ends, with how it ended.
+
+## The four endings
+
+Release is one of four ways a [commitment](/docs/concepts/commitment) ends.
+
+- **Released.** The whole reserve went back.
+- **Charged.** A [charge](/docs/concepts/charge) went to the supplier and the rest went back.
+- **Resolved.** A [dispute](/docs/concepts/dispute) was ruled on or settled by the day-90 default.
+- **Expired.** It lapsed before anything was reserved.
+
+## On testnet
+
+Test sellers deliver nothing and bill nothing, so a kept booking with one simply reaches its release date and the test dollars come back. `npx avow-sandbox loop` runs a booking to its release and a second one to a late charge in about ten minutes, with Avow's demo GPU supplier, a test business.
+
+## Related
+
+- [Reserve and lock](/docs/concepts/reserve-and-lock), what's held and why
+- [A commitment's lifecycle](/docs/get-started/commitment-lifecycle), every state and move
+- [Stop your agent](/docs/stop-your-agent), what a stop does to open reserves

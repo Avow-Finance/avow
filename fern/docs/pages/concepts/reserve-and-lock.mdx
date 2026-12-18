@@ -22,9 +22,9 @@ A reserve leaves the price unbacked, along with the supplier's side, losses abov
 
 ## How a charge is paid
 
-A charge needs three things. The supplier signs a report within the cap and after the earliest time the terms set, Avow confirms it, and the contest window closes with no dispute.
+A [charge](/docs/concepts/charge) needs three things. The supplier signs a report within the cap and after the earliest time the terms set, Avow confirms it, and the contest window closes with no dispute.
 
-The business can always dispute, on its own lock with its root key, and Avow has no way to block it. A dispute pauses the charge for a ruling. Avow rules until day 30, an arbiter the approval names can rule from day 30, and with no ruling by day 90 the lock settles by the default the terms set. A ruling moves no more than the reported charge.
+The business can always [dispute](/docs/concepts/dispute), on its own lock with its root key, and Avow has no way to block it. A dispute pauses the charge for a ruling. Avow rules until day 30, an arbiter the approval names can rule from day 30, and with no ruling by day 90 the lock settles by the default the terms set. A ruling moves no more than the reported charge.
 
 Once any deadline passes, any account can send `trigger`, and the lock returns the reserve, pays the charge or applies the ruling. No ending waits on Avow.
 

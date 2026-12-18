@@ -36,17 +36,17 @@ An agent that skips its own check still meets the other two. A price limit and a
 
 ## Changing it
 
-The administrator changes an agent's limits by signing a mandate that replaces the current one for the same key. The agent reads the new one within half a minute and counts what the earlier ones still hold against it. An agent that needs more asks with an approval request and waits.
+The administrator changes an agent's limits by signing a mandate that replaces the current one for the same key. The agent reads the new one within half a minute and counts what the earlier ones still hold against it. An agent that needs more asks with an [approval request](/docs/concepts/approval-request) and waits.
 
 Revoking the key ends its authority for good. Tempo refuses everything it signs from then on, a revoked key is never authorized again, and every commitment it already made stays in force on its terms.
 
 ## A seller's mandate
 
-A selling agent works under a seller's mandate. It names what the agent may sell, its lowest price, how much it may have outstanding, how far ahead, on what charges and to whom. Two layers hold an agent to it, the seller's SDK and Avow's API. No lock or keychain sits behind it. The SDK's layer holds only an agent that runs it, and Avow's API checks every sale on a deployment that keeps seller's mandates, as Avow's testnet does.
+A selling agent works under a [seller's mandate](/docs/concepts/seller-mandate). It names what the agent may sell, its lowest price, how much it may have outstanding, how far ahead, on what charges and to whom. Two layers hold an agent to it, the seller's SDK and Avow's API. No lock or keychain sits behind it. The SDK's layer holds only an agent that runs it, and Avow's API checks every sale on a deployment that keeps seller's mandates, as Avow's testnet does.
 
 ## Workers
 
-An agent can hand a worker a slice of its own authority, which only narrows it. Every slice traces back to the mandate a person signed, and the agent can end any slice in its own tree of workers.
+An agent can hand a worker a [slice](/docs/concepts/slices) of its own authority, which only narrows it. Every slice traces back to the mandate a person signed, and the agent can end any slice in its own tree of workers.
 
 ## Related
 

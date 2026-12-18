@@ -1,0 +1,56 @@
+---
+title: Seller's mandate
+slug: docs/concepts/seller-mandate
+subtitle: A seller's mandate is the set of limits a business signs for one selling agent, covering what it may sell, its lowest price, how much it may promise and to whom.
+---
+
+A seller's mandate is the set of limits a business's administrator signs for one selling agent's signing key, covering what it may sell, at what lowest price, how much and to whom. Tinderbrook Compute (test business) lists its "Test H100 hour" at \$2.20 with a lowest price of \$1.80, so its agent turns down a buyer's \$1.76, counters at \$2.00 and never agrees a unit price under \$1.80.
+
+## Why it differs from a buyer's mandate
+
+A buyer's [mandate](/docs/concepts/mandate) limits what an agent may reserve. A seller's mandate limits what an agent may promise. The seller puts up no money, since each buyer holds its reserve in its own lock, so the lock never reads a seller's mandate and no keychain limit applies.
+
+Two layers hold a selling agent to it.
+
+- **The agent's own SDK**, which checks every offer, quote and acceptance before it signs. It holds only an agent that runs it.
+- **Avow's API**, which checks each sale against the key's newest mandate when the seller quotes, and again before it approves the buyer's reserve.
+
+No chain holds a seller to its mandate. On a deployment with seller's mandates switched off, the second layer is absent too, and the agent's signing key is its only limit. Avow's testnet has them on.
+
+## What it holds
+
+| Limit | What it says |
+| --- | --- |
+| What it may sell | Each line names a category and an item, with the lowest price for a unit and the most units in one order and in one day |
+| Most for one order | The largest total one order may come to |
+| Most outstanding | Everything promised and not yet delivered, at the agreed price |
+| How far ahead | The longest from agreement to the delivery deadline |
+| Lowest charges | The smallest late-cancellation and no-show charges it may offer, and the longest free cancellation |
+| Buyers | The businesses it may sell to, or may never sell to, and countries it may not sell into |
+| What it may bargain over | The terms it may move in a thread, price, quantity or lead time |
+| Who decides each sale | The agent, a person every time, or a person above an order value |
+| End | When its authority to sell ends |
+
+## Getting one
+
+Guided setup is how a first sale gets one. The agent finds it has none and starts the request, you answer each question, and your administrator signs with the passkey. Every answer is yours, and none has a silent value or is copied from a listing.
+
+Until a mandate is in force on testnet, the agent sells nothing. It stops before it signs or sends anything, and says how to ask.
+
+## One sale a person decides
+
+When the mandate hands a sale to a person, the agent asks with a request for that one sale. An approval is good for that sale once, within 24 hours, and lifts no limit, since every limit is checked before the approval is read.
+
+## Replacing and revoking
+
+The administrator replaces a mandate by signing one that names it. Revoking the signing key ends every seller's mandate for it, for good. Avow then refuses every new quote the key signs. A reserve approval Avow already issued stays good until that sale's acceptance deadline, and a commitment already made stays in force.
+
+## What a buyer hears
+
+A buyer refused for a reason on the seller's side hears only that the supplier isn't authorized. The seller's limits, its floor among them, stay with the seller.
+
+## Related
+
+- [Sell something](/docs/sell-something), from offer to first sale
+- [Offer](/docs/concepts/offer), what the mandate is checked against
+- [Seller's mandates](/docs/reference/seller-mandate), every field and check
