@@ -16,9 +16,15 @@ if (outcome.kind === 'bargained') {
   const seller = outcome.choice.candidate
   console.log(`${seller.supplier.name} asked ${formatUsd(seller.quote.total)}.`)
   // Every move in the thread, which is for the buyer and its person alone.
+  const did = {
+    propose: 'proposed',
+    counter: 'countered with',
+    accept: 'accepted',
+    decline: 'declined',
+  }
   for (const step of bargainSteps(order.thread)) {
-    const price = step.total === null ? 'no price' : `${formatUsd(step.total)} in all`
-    console.log(`The ${step.side} made a ${step.kind} move, ${price}.`)
+    const price = step.total === null ? 'with no price' : `${formatUsd(step.total)} in all`
+    console.log(`The ${step.side} ${did[step.kind]} ${price}.`)
   }
   if (outcome.outcome.ok) {
     console.log('The seller accepted on your lock, so the commitment stands.')

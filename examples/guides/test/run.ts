@@ -1,6 +1,29 @@
 import { vi } from 'vitest'
 
 /**
+ * Makes every wait a script takes end at once, and answers with a way to move the clock on by
+ * seconds each time the script reads it, so a test of a wait takes no time. `restore` puts the
+ * timers and the clock back.
+ */
+export function quickWaits(o: { secondsEachRead?: number } = {}): { restore(): void } {
+  const timers = vi.spyOn(globalThis, 'setTimeout').mockImplementation(((done: () => void) => {
+    queueMicrotask(done)
+    return 0
+  }) as never)
+  const real = Date.now()
+  let reads = 0
+  const clock = vi
+    .spyOn(Date, 'now')
+    .mockImplementation(() => real + reads++ * (o.secondsEachRead ?? 0) * 1000)
+  return {
+    restore() {
+      timers.mockRestore()
+      clock.mockRestore()
+    },
+  }
+}
+
+/**
  * Runs one guide's script as `node main.js <args>` would, with what it prints kept and its exit
  * code read back. Each script is a module that runs top to bottom, so it's loaded afresh each time,
  * against whatever stand-in for the SDK the test file mocked.

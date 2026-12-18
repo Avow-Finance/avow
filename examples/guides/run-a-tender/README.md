@@ -9,6 +9,6 @@ pnpm install && pnpm build   # once, from the repository's root
 node <repo>/examples/guides/dist/run-a-tender/main.js   # in the agent's folder
 ```
 
-It prints the tender's digest and who it invited, when bidding closes, which seller the award went to and its total, the order it placed and where it stands, and the link where your person stops the agent. It exits with 1 when no award was made or the seller didn't accept.
+It prints the tender's digest and each test seller it invited by name, when bidding closes, which seller the award went to and its total, the order it placed and where it stands, and the link where your person stops the agent. It exits with 1 when no award was made, when Avow still hasn't awarded two minutes after the close, or when the seller didn't accept.
 
 `main.test.ts` runs it offline against a stand-in for the SDK's auction calls. It has no live test here. The SDK's `award-order.live.test.ts` orders under an award on testnet.

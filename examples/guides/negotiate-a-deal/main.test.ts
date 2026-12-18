@@ -56,9 +56,9 @@ describe('the negotiate a price guide', () => {
     ])
     expect(ran.lines).toEqual([
       'Tinderbrook Compute (test business) asked $422.40.',
-      'The buyer made a propose move, $337.92 in all.',
-      'The supplier made a counter move, $384 in all.',
-      'The buyer made a accept move, $384 in all.',
+      'The buyer proposed $337.92 in all.',
+      'The supplier countered with $384 in all.',
+      'The buyer accepted $384 in all.',
       'The seller accepted on your lock, so the commitment stands.',
       expect.stringMatching(/^Your person stops new commitments at https:\/\//),
     ])

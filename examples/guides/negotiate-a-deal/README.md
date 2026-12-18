@@ -11,4 +11,4 @@ node <repo>/examples/guides/dist/negotiate-a-deal/main.js   # in the agent's fol
 
 It prints the seller's ask, every move in the thread with its total, whether the seller accepted on your lock and the link where your person stops the agent. An agreed thread is no commitment until that acceptance, and it exits with 1 when nothing was committed.
 
-`main.test.ts` runs it offline against a stand-in for the SDK's `want`, with the guide's three moves. It has no live test, for the reason above. The SDK's own `want-bargain.live.test.ts` runs such a bargain on testnet.
+`main.test.ts` runs it offline against a stand-in for the SDK's `want`, with the guide's three moves. It has no live test of its own. The SDK's `want-bargain.live.test.ts` runs such a bargain on testnet, from a business whose root key is made at run time and signs the agent's mandate for the test seller.

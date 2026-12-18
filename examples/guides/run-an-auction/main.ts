@@ -30,10 +30,19 @@ console.log(`Bidding closes at ${new Date(Number(closesAt) * 1000).toISOString()
 
 // The first read after the close makes Avow's award. No call here picks a bid.
 while (now() <= closesAt) await pause(5_000)
+// Avow's clock says when bidding has closed, and it can run behind this machine's, so the outcome
+// is read until Avow has awarded or ended the auction, for two minutes past the close at most.
+const waitUntil = closesAt + 120n
 let outcome = await auctions.outcome(posted.noticeHash)
-while (outcome.state === 'awarding') {
+while ((outcome.state === 'bidding' || outcome.state === 'awarding') && now() < waitUntil) {
   await pause(5_000)
   outcome = await auctions.outcome(posted.noticeHash)
+}
+if (outcome.state === 'bidding' || outcome.state === 'awarding') {
+  console.log(
+    `Avow still read the auction as ${outcome.state} two minutes after its close, so no award was read. Read it again with npx avow-sandbox auction ${posted.noticeHash}`,
+  )
+  process.exit(1)
 }
 
 if (outcome.state === 'awarded' && outcome.award && outcome.winner) {
