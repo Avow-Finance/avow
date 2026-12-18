@@ -9,13 +9,13 @@
     "source": "github",
     "subfolder": "packages/sdk"
   },
-  "version": "0.16.10",
+  "version": "0.16.11",
   "packages": [
     {
       "registryType": "npm",
       "registryBaseUrl": "https://registry.npmjs.org",
       "identifier": "avow-sandbox",
-      "version": "0.16.10",
+      "version": "0.16.11",
       "transport": {
         "type": "stdio"
       },
