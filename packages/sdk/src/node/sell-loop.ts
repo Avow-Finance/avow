@@ -22,7 +22,7 @@ import type { ThreadBuyStep } from '../sandbox/thread-buying.js'
 import type { ThreadSellStep } from '../sandbox/thread-selling.js'
 import { DRY_RUN_WORDS, tell, usd } from './cli-output.js'
 import { GUIDED_COMMAND } from './guided-setup.js'
-import { takeListenLock } from './listen-lock.js'
+import { lockRefusal, takeListenLock } from './listen-lock.js'
 import { fileStore, SANDBOX_DIR } from './platform.js'
 import { salesOutput } from './sales.js'
 import {
@@ -606,16 +606,23 @@ export async function sellLoop(o: {
       offer: o.offer,
       ...(o.dryRun ? { dryRun: true } : {}),
     })
-  // A dry run reads the folder and plans the sale, so it takes no lock and makes no folder.
-  if (o.dryRun) return run()
-  // The folder's own listener would answer the same thread, so one of the two runs at a time.
-  const lock = await takeListenLock(avowDir)
-  if (!lock.ok) {
+  const listening = (held: { why: string; file: string }) => {
     o.log(
-      `${lock.why} A listener in this folder would answer the test buyer before sell-loop could show it. Stop it, run sell-loop, and start it again. Once you're sure none runs, remove ${lock.file}.`,
+      `${held.why} A listener in this folder would answer the test buyer before sell-loop could show it. Stop it, run sell-loop, and start it again. Once you're sure none runs, remove ${held.file}.`,
     )
     return { ok: false }
   }
+  // A dry run reads the folder and plans the sale. It looks at the listener's lock, which a run
+  // refuses on, and takes none and makes no folder.
+  if (o.dryRun) {
+    const held = lockRefusal(avowDir)
+    if (held) return listening(held)
+    o.log('No listener holds this folder, so a run would take its lock and go on.')
+    return run()
+  }
+  // The folder's own listener would answer the same thread, so one of the two runs at a time.
+  const lock = await takeListenLock(avowDir)
+  if (!lock.ok) return listening(lock)
   try {
     return await run()
   } finally {

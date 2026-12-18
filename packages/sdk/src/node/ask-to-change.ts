@@ -4,23 +4,25 @@ import { changeRowText, changeWords, type MandateChangeInput } from '../sandbox/
 import { readChangeInput } from './change-input.js'
 import { reasonOf, tell, tellReason } from './cli-output.js'
 import { fileStore } from './platform.js'
-
-/** The amounts in a change file, which `want --json` writes as decimal strings of dollars. */
-const AMOUNTS = ['per_commitment', 'at_once', 'in_period'] as const
+import { micros } from './setup-input.js'
 
 /**
- * A change file with each amount written as a decimal string read as the number it states, so
- * the `request` a `want --json` document carries goes straight into `--change`. Anything else is
- * left for `readChangeInput` to read or refuse.
+ * An amount in a change file: a number of dollars, as the MCP server's `request_change` takes one,
+ * or a decimal string of dollars, as `want --json` writes one. The string is read digit by digit
+ * into micros, so no amount of at most six decimal places is lost to a float on the way.
  */
-function amountsAsNumbers(json: Record<string, unknown>): Record<string, unknown> {
-  const read = { ...json }
-  for (const key of AMOUNTS) {
-    const value = read[key]
-    if (typeof value === 'string' && /^[0-9]+(\.[0-9]{1,6})?$/.test(value))
-      read[key] = Number(value)
+export function fileAmount(value: unknown, what: string): bigint {
+  if (typeof value !== 'string') return micros(value, what)
+  const read = /^([0-9]+)(?:\.([0-9]{1,6}))?$/.exec(value)
+  const amount = read
+    ? BigInt(read[1] as string) * 1_000_000n + BigInt((read[2] ?? '').padEnd(6, '0'))
+    : 0n
+  if (amount === 0n) {
+    throw new RangeError(
+      `${what} has to be dollars above zero, as a number or a decimal string of at most six decimal places`,
+    )
   }
-  return read
+  return amount
 }
 
 /** What `avow-sandbox ask-to-change` asks for, read from its arguments, or why it can't. */
@@ -41,7 +43,7 @@ export function readAskToChangeArgs(
     return { error: `${args[1]} has to hold one JSON object` }
   }
   try {
-    return { change: readChangeInput(amountsAsNumbers(json as Record<string, unknown>)) }
+    return { change: readChangeInput(json as Record<string, unknown>, fileAmount) }
   } catch (error) {
     return { error: error instanceof Error ? error.message : String(error) }
   }

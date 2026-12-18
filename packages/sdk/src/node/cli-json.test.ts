@@ -21,7 +21,7 @@ import type { SetupStanding } from '../sandbox/setup-request.js'
 import { ThreadMoveRefusal } from '../sandbox/thread-moves.js'
 import { h100 } from '../test/want-setup-avow.js'
 import { readAskToChangeArgs } from './ask-to-change.js'
-import { auctionCommand, bidCommand, tenderCommand } from './auction-commands.js'
+import { auctionCommand, bidCommand, READ_AFTER_CLOSE, tenderCommand } from './auction-commands.js'
 import {
   commandName,
   DRY_RUN_COMMANDS,
@@ -213,7 +213,7 @@ describe('the flags every command reads', () => {
       expect(dryRun, command).toMatch(new RegExp(`[ ,]${command}[ ,\\n]`))
     }
     expect(dryRun).toContain('signs, sends and reserves nothing')
-    expect(dryRun).toContain("a read after\n                         the close makes Avow's award")
+    expect(dryRun.replace(/\s+/g, ' ')).toContain("a read after the close makes Avow's award")
   })
 
   it('hands --dry-run to exactly the commands that take it', () => {
@@ -557,7 +557,6 @@ describe('the auction commands', () => {
           read: {
             awardedAt: NOW,
             expiresAt: NOW + 600n,
-            madeByThisRead: true,
             windowRunning: true,
           },
         }),
@@ -566,9 +565,9 @@ describe('the auction commands', () => {
     )
     await bidCommand([HASH, '--order'], dry.io)
     expect(result()).toEqual({
-      awardMadeByThisRead: true,
-      awardWindowRunning: true,
+      awardedAt: Number(NOW),
       awardExpiresAt: Number(NOW + 600n),
+      awardWindowRunning: true,
       notice: HASH,
       award: {
         round: 0,
@@ -582,40 +581,44 @@ describe('the auction commands', () => {
     })
     expect(dry.sent).toEqual([])
     expect(dry.printed[0]).toContain('It read the notice from Avow')
-    expect(dry.printed[0]).toContain('This read made the award. Its ten minutes are running')
+    expect(dry.printed[0]).toContain(
+      'The award was made at 2027-01-15T08:00:00.000Z. Its window is running, until 2027-01-15T08:10:00.000Z.',
+    )
   })
 
-  it("says what a dry run's read did to the award only when the read shows it", async () => {
+  it('says of the award only what the signed award says, and its window only while it runs', async () => {
     const award = {
       message: { round: 0, supplier: 'seller', quantity: 3, unitPrice: 1_750_000n, expiresAt: NOW },
     } as never
-    const checked = (read: object) => async () => ({
+    const checked = (windowRunning: boolean) => async () => ({
       noticeHash: HASH,
       award,
       awardHash: HASH,
       version: h100,
       opened: 'f'.repeat(32),
-      read: { awardedAt: NOW - 700n, expiresAt: NOW - 100n, ...read } as never,
+      read: { awardedAt: NOW - 700n, expiresAt: NOW - 100n, windowRunning },
     })
-    // An award made earlier whose window has ended says nothing of the read.
-    const ended = io(
-      { checkAwardOrder: checked({ madeByThisRead: false, windowRunning: false }) },
-      true,
-    )
+    // An award whose window has ended is said to have been made, and nothing of a window.
+    const ended = io({ checkAwardOrder: checked(false) }, true)
     await tenderCommand([HASH, '--order'], ended.io)
-    expect(result()).not.toHaveProperty('awardMadeByThisRead')
-    expect(ended.printed[0]).not.toMatch(/ten minutes/)
-    // One made earlier that still stands says its window is running, and nothing more.
+    expect(result()).toMatchObject({
+      awardedAt: Number(NOW - 700n),
+      awardExpiresAt: Number(NOW - 100n),
+      awardWindowRunning: false,
+    })
+    expect(ended.printed[0]).toContain('The award was made at 2027-01-15T07:48:20.000Z.')
+    expect(ended.printed[0]).not.toMatch(/window is running/)
+    // One that still stands says until when its window runs, as the award states it.
     forgetTold()
-    const running = io(
-      { checkAwardOrder: checked({ madeByThisRead: false, windowRunning: true }) },
-      true,
-    )
+    const running = io({ checkAwardOrder: checked(true) }, true)
     await tenderCommand([HASH, '--order'], running.io)
-    expect(result()).toMatchObject({ awardMadeByThisRead: false, awardWindowRunning: true })
-    expect(running.printed[0]).toContain("The award's ten minutes are running")
-    expect(running.printed[0]).not.toContain('This read made the award')
-    // A check that refuses after its read still says the read made the award.
+    expect(result()).toMatchObject({ awardWindowRunning: true })
+    expect(running.printed[0]).toContain('Its window is running, until 2027-01-15T07:58:20.000Z.')
+    // Nothing says whose read made the award, or how long a window is.
+    for (const said of [...ended.printed, ...running.printed]) {
+      expect(said).not.toMatch(/this read made|ten minutes/i)
+    }
+    // A check that refuses after its read still says what the read showed of the award.
     forgetTold()
     const refused = io(
       {
@@ -626,14 +629,7 @@ describe('the auction commands', () => {
               'notice',
               'The award lets another key order',
             ),
-            {
-              awardRead: {
-                awardedAt: NOW,
-                expiresAt: NOW + 600n,
-                madeByThisRead: true,
-                windowRunning: true,
-              },
-            },
+            { awardRead: { awardedAt: NOW, expiresAt: NOW + 600n, windowRunning: true } },
           )
         },
       },
@@ -641,11 +637,52 @@ describe('the auction commands', () => {
     )
     await bidCommand([HASH, '--order'], refused.io)
     expect(refused.failed[0]).toContain('auction.award_mismatch')
-    expect(refused.failed[0]).toContain('This read made the award. Its ten minutes are running')
-    expect(result()).toMatchObject({
-      awardMadeByThisRead: true,
+    expect(refused.failed[0]).toContain(
+      'The award was made at 2027-01-15T08:00:00.000Z. Its window is running, until 2027-01-15T08:10:00.000Z.',
+    )
+    expect(result()).toEqual({
+      awardedAt: Number(NOW),
       awardExpiresAt: Number(NOW + 600n),
+      awardWindowRunning: true,
     })
+  })
+
+  it('says a bid check refused after the close read the notice then, on a dry run alone', async () => {
+    const closed = () =>
+      Object.assign(new AuctionRefusal('auction.closed', 'notice', 'The notice takes no bid now'), {
+        readAfterClose: true,
+      })
+    const dry = io(
+      {
+        checkBid: async () => {
+          throw closed()
+        },
+      },
+      true,
+    )
+    await bidCommand([HASH, '--price', '1.75'], dry.io)
+    expect(dry.failed[0]).toContain('auction.closed')
+    expect(dry.failed[0]).toContain(READ_AFTER_CLOSE)
+    expect(READ_AFTER_CLOSE).toContain("may have made Avow's award")
+    expect(result()).toEqual({ readAfterClose: true })
+    expect(told().code).toBe('auction.closed')
+    // A refusal that came before the close says nothing of the read.
+    forgetTold()
+    const open = io(
+      {
+        checkBid: async () => {
+          throw new AuctionRefusal(
+            'auction.below_floor',
+            'notice',
+            "The bid doesn't fit the notice",
+          )
+        },
+      },
+      true,
+    )
+    await bidCommand([HASH, '--price', '1'], open.io)
+    expect(open.failed[0]).not.toContain(READ_AFTER_CLOSE)
+    expect(result()).toEqual({})
   })
 
   it('refuses a dry run of a read and of a decline before anything is read or sent', async () => {
@@ -772,6 +809,27 @@ describe("each command's facts", () => {
     // The request goes straight into ask-to-change --change, which reads the same change back.
     const read = readAskToChangeArgs(['--change', 'c.json'], () => JSON.stringify(facts.request))
     expect(read).toEqual({ change: request })
+    // A decimal string is read digit by digit, so an amount a float would lose is taken whole.
+    const file = (change: object) =>
+      readAskToChangeArgs(['--change', 'c.json'], () =>
+        JSON.stringify({ ...change, reasons: { per_commitment: 'One booking' } }),
+      )
+    expect(file({ per_commitment: '16384.01' })).toMatchObject({
+      change: { capPerCommitment: 16_384_010_000n },
+    })
+    expect(file({ per_commitment: '65718.4' })).toMatchObject({
+      change: { capPerCommitment: 65_718_400_000n },
+    })
+    expect(file({ per_commitment: '0.000001' })).toMatchObject({ change: { capPerCommitment: 1n } })
+    expect(file({ per_commitment: 20 })).toMatchObject({
+      change: { capPerCommitment: 20_000_000n },
+    })
+    for (const bad of ['0', '0.00', '1.2345678', '-5', '1e3', ' 5', '']) {
+      expect(file({ per_commitment: bad }), bad).toEqual({
+        error: expect.stringContaining('per_commitment has to be dollars above zero'),
+      })
+    }
+    expect(HELP_ALL).toMatch(/An amount in the file is a number of dollars, or a decimal\n +string/)
     // A tool's answer keeps writing the same amounts as numbers, which request_change takes.
     expect(wantFacts(choice, null, NOW)).toMatchObject({
       best: { change: { to: 384 } },

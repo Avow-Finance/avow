@@ -1,3 +1,6 @@
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import {
   dollars,
   offerVersionId,
@@ -9,6 +12,8 @@ import type { Hex } from 'viem'
 import { describe, expect, it } from 'vitest'
 import type { SellerStanding } from '../sandbox/seller-mandate.js'
 import type { ThreadSellStep } from '../sandbox/thread-selling.js'
+import { LISTEN_LOCK, machineFacts } from './listen-lock.js'
+import { SANDBOX_DIR } from './platform.js'
 import {
   introLines,
   openingPrice,
@@ -17,6 +22,7 @@ import {
   runSellLoop,
   type SellLoopBuyer,
   type SellLoopDeps,
+  sellLoop,
 } from './sell-loop.js'
 import { TestBuyerLimit, TestBuyerShort } from './sell-loop-buyer.js'
 
@@ -381,5 +387,29 @@ describe('avow-sandbox sell-loop', () => {
       expect(text).toContain(said)
       expect(text).not.toContain('nothing was committed')
     }
+  })
+
+  it('looks at the listener lock on a dry run, refuses as a run would, and takes nothing', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'avow-sell-loop-dry-'))
+    const avow = join(dir, SANDBOX_DIR)
+    mkdirSync(avow)
+    // A listener that still runs holds the folder: this test's own parent process.
+    const { me } = machineFacts()
+    const lock = `${JSON.stringify({ pid: process.ppid, host: me.host, boot: me.boot, start: null })}\n`
+    writeFileSync(join(avow, LISTEN_LOCK), lock)
+    const said: string[] = []
+    const ended = await sellLoop({
+      folder: dir,
+      offer: null,
+      log: (l) => said.push(l),
+      dryRun: true,
+    })
+    expect(ended).toEqual({ ok: false })
+    expect(said).toEqual([
+      expect.stringContaining('A listener in this folder would answer the test buyer'),
+    ])
+    // The lock is the listener's as it was, and nothing else is in the folder.
+    expect(readFileSync(join(avow, LISTEN_LOCK), 'utf8')).toBe(lock)
+    expect(readdirSync(avow)).toEqual([LISTEN_LOCK])
   })
 })

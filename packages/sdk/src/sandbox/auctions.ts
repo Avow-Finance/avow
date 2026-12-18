@@ -223,18 +223,15 @@ export type BidCheck =
     }
 
 /**
- * What a check's own read of a notice showed of its newest award. A read after the close is what
- * makes Avow's award, and the award's ten minutes run from then, so a check that reads says when
- * its read was the one.
+ * What a check's own read of a notice showed of its newest award, as the signed award states it.
+ * A read after the close is what makes Avow's award, by whoever reads first, so a check that reads
+ * says when the award was made and until when its window runs, and never whose read made it.
  */
 export interface AwardRead {
+  /** When Avow made the award, as the award says. */
   awardedAt: bigint
+  /** When the award lapses, as the award says, which the notice's horizon can cut short. */
   expiresAt: bigint
-  /**
-   * Whether the award's own time is at or after the moment this read was asked, by this machine's
-   * clock to the second, so this read is the one that made it.
-   */
-  madeByThisRead: boolean
   /** Whether the award still stands with its window open, so its winner's time is running. */
   windowRunning: boolean
 }
@@ -249,11 +246,18 @@ export function awardReadBefore(error: unknown): AwardRead | null {
   return read &&
     typeof read.awardedAt === 'bigint' &&
     typeof read.expiresAt === 'bigint' &&
-    typeof read.madeByThisRead === 'boolean' &&
     typeof read.windowRunning === 'boolean'
     ? (read as AwardRead)
     : null
 }
+
+/**
+ * Whether a check refused after it read a notice Avow answered as closed. Avow settles a closed
+ * notice on any reader's read, so such a read may have made its award, for whoever it names.
+ * `checkBid` and `bid` mark the refusal they throw, as `readAfterClose`.
+ */
+export const readAfterClose = (error: unknown): boolean =>
+  (error as { readAfterClose?: unknown } | null)?.readAfterClose === true
 
 /** What a check of ordering under an award answers, with nothing signed, kept or sent. */
 export type AwardOrderCheck = {
@@ -591,78 +595,87 @@ export function auctionCalls(deps: AuctionDeps) {
     if (earlier?.role === 'bidder') return { kept: earlier }
     const side: AuctionSide = 'offer' in input ? 'supplier' : 'agent'
     const read = await readNotice(side, hash)
-    const notice = read.notice
-    await holdToRegisteredSeller(notice)
-    const posted = postedOf(notice)
-    const domain = noticeDomain(notice)
-    if ('offer' in input !== (notice.kind === 'tender')) {
-      throw new AuctionRefusal(
-        'auction.bid_mismatch',
-        'notice',
-        notice.kind === 'tender'
-          ? 'A tender takes a bid of an offer version this folder publishes'
-          : 'An auction takes a bid of a unit price',
-      )
-    }
-    if (read.ownBid) {
-      throw new AuctionRefusal(
-        'auction.bid_duplicate',
-        'bids',
-        'Your business already bid on this notice',
-      )
-    }
-    const now = deps.now()
-    const shut = biddingProblem(posted.notice, now)
-    if (shut) throw new AuctionRefusal(shut, 'notice', 'The notice takes no bid now')
-
-    let offer: ServiceOfferVersion | null = null
-    if ('offer' in input) {
-      offer = (await deps.published()).find((v) => offerVersionId(v) === lower(input.offer)) ?? null
-      if (!offer) {
-        throw new RangeError(
-          `This folder publishes no service offer version ${input.offer}, so nothing was signed or sent.`,
-        )
-      }
-    }
-    const signer = side === 'agent' ? deps.agentKey.accessKeyAddress : deps.signing().address
-    const message: SealedBid = {
-      noticeHash: hash,
-      bidder: deps.businessId,
-      signer: lower(signer),
-      offer: offer ? offerVersionId(offer) : null,
-      unitPrice: offer ? offer.unitPrice : (input as { unitPrice: bigint }).unitPrice,
-      salt: random(32),
-      expiry: posted.notice.horizon,
-    }
-    const unfit = bidProblem(posted, domain, message, offer)
-    if (unfit) throw new AuctionRefusal(unfit, 'notice', "The bid doesn't fit the notice")
-    const open = (await keptAuctions(store, chainId)).flatMap((k) =>
-      k.role === 'bidder'
-        ? [{ noticeHash: k.noticeHash, closesAt: k.notice.notice.message.closesAt }]
-        : [],
-    )
-    const many = openBidsProblem(open, hash, now)
-    if (many) throw new AuctionRefusal(many, 'bids', 'This agent holds too many open bids')
-
-    // The checks read only the bid's terms, so it's checked before anything is signed.
-    const base: AuctionCheckBase = {
-      posted,
-      bid: { bid: envelope('SealedBid', domain, message, '0x'), offer, receivedAt: now },
-      settlement: deps.settlement,
-    }
-    if (side === 'agent') {
-      const checked = await deps.checkBuyerBid(base)
-      if (!checked.passes) {
+    try {
+      const notice = read.notice
+      await holdToRegisteredSeller(notice)
+      const posted = postedOf(notice)
+      const domain = noticeDomain(notice)
+      if ('offer' in input !== (notice.kind === 'tender')) {
         throw new AuctionRefusal(
-          checked.code,
-          'mandate',
-          "The buyer's mandate doesn't let this agent stand behind this bid",
+          'auction.bid_mismatch',
+          'notice',
+          notice.kind === 'tender'
+            ? 'A tender takes a bid of an offer version this folder publishes'
+            : 'An auction takes a bid of a unit price',
         )
       }
-    } else {
-      await holdTenderBid(base, noticePoster(posted), `bid:${hash}`)
+      if (read.ownBid) {
+        throw new AuctionRefusal(
+          'auction.bid_duplicate',
+          'bids',
+          'Your business already bid on this notice',
+        )
+      }
+      const now = deps.now()
+      const shut = biddingProblem(posted.notice, now)
+      if (shut) throw new AuctionRefusal(shut, 'notice', 'The notice takes no bid now')
+
+      let offer: ServiceOfferVersion | null = null
+      if ('offer' in input) {
+        offer =
+          (await deps.published()).find((v) => offerVersionId(v) === lower(input.offer)) ?? null
+        if (!offer) {
+          throw new RangeError(
+            `This folder publishes no service offer version ${input.offer}, so nothing was signed or sent.`,
+          )
+        }
+      }
+      const signer = side === 'agent' ? deps.agentKey.accessKeyAddress : deps.signing().address
+      const message: SealedBid = {
+        noticeHash: hash,
+        bidder: deps.businessId,
+        signer: lower(signer),
+        offer: offer ? offerVersionId(offer) : null,
+        unitPrice: offer ? offer.unitPrice : (input as { unitPrice: bigint }).unitPrice,
+        salt: random(32),
+        expiry: posted.notice.horizon,
+      }
+      const unfit = bidProblem(posted, domain, message, offer)
+      if (unfit) throw new AuctionRefusal(unfit, 'notice', "The bid doesn't fit the notice")
+      const open = (await keptAuctions(store, chainId)).flatMap((k) =>
+        k.role === 'bidder'
+          ? [{ noticeHash: k.noticeHash, closesAt: k.notice.notice.message.closesAt }]
+          : [],
+      )
+      const many = openBidsProblem(open, hash, now)
+      if (many) throw new AuctionRefusal(many, 'bids', 'This agent holds too many open bids')
+
+      // The checks read only the bid's terms, so it's checked before anything is signed.
+      const base: AuctionCheckBase = {
+        posted,
+        bid: { bid: envelope('SealedBid', domain, message, '0x'), offer, receivedAt: now },
+        settlement: deps.settlement,
+      }
+      if (side === 'agent') {
+        const checked = await deps.checkBuyerBid(base)
+        if (!checked.passes) {
+          throw new AuctionRefusal(
+            checked.code,
+            'mandate',
+            "The buyer's mandate doesn't let this agent stand behind this bid",
+          )
+        }
+      } else {
+        await holdTenderBid(base, noticePoster(posted), `bid:${hash}`)
+      }
+      return { hash, side, notice, domain, message, offer }
+    } catch (error) {
+      // Avow settles a closed notice on any read, so a refusal after one says the read came then.
+      if (read.bidding === 'closed' && error instanceof Error) {
+        Object.assign(error, { readAfterClose: true })
+      }
+      throw error
     }
-    return { hash, side, notice, domain, message, offer }
   }
 
   /** The notices this agent posted and the bids it placed, oldest first, from the folder alone. */
@@ -856,8 +869,9 @@ export function auctionCalls(deps: AuctionDeps) {
    * order under, replayed as `outcome` replays it, and either the order this folder already opened
    * under it or the opening proposal it would sign, held to the award, the thread's rules and the
    * agent's mandate. It reads the notice from Avow once, and any read after the close is what
-   * makes Avow's award and starts its ten minutes, so the answer says when this read was the one,
-   * and a refusal after the read carries the same for `awardReadBefore`. A bid this folder kept with no receipt is never sent again from here, so
+   * makes Avow's award and starts its window, so the answer says when the award was made and
+   * whether its window runs, as the award states them, and a refusal after the read carries the
+   * same for `awardReadBefore`. A bid this folder kept with no receipt is never sent again from here, so
    * such a folder is told to read the outcome first.
    */
   async function checkAwardOrder(noticeHash: Hex): Promise<AwardOrderCheck> {
@@ -867,14 +881,12 @@ export function auctionCalls(deps: AuctionDeps) {
         `Avow never answered this folder's bid on ${kept.noticeHash}, and a check sends nothing, so read the outcome first, which sends the kept bid again.`,
       )
     }
-    const askedAt = deps.now()
     const read = await readNotice(sideFor(kept.notice.kind, kept.role), kept.noticeHash)
     const seen = await readOutcome({ kept, read, agentKey: deps.agentKey.accessKeyAddress })
     const newest = 'award' in seen ? seen.award : null
     const shown: AwardRead | null = newest && {
       awardedAt: newest.message.awardedAt,
       expiresAt: newest.message.expiresAt,
-      madeByThisRead: newest.message.awardedAt >= askedAt,
       windowRunning: seen.state === 'awarded' && deps.now() < newest.message.expiresAt,
     }
     try {

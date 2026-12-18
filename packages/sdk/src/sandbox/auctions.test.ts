@@ -38,6 +38,7 @@ import {
   auctionCalls,
   awardReadBefore,
   BidderCooldown,
+  readAfterClose,
 } from './auctions.js'
 import { awardedClearing } from './awarded-sale.js'
 import { SellerMandateRefusal, type SellerStanding } from './seller-mandate.js'
@@ -1292,6 +1293,26 @@ describe('checking without signing or sending', () => {
       by: 'mandate',
     })
     expect(refused.signed).toEqual([])
+    // A refusal before the close says nothing of the read, and one after it says the read came
+    // after the close, since Avow settles a closed notice on any reader's read.
+    const early = await x.calls.checkBid({ ...bid, unitPrice: 1n }).catch((e: unknown) => e)
+    expect(readAfterClose(early)).toBe(false)
+    const closed = fakeAvow()
+    const late = folder(closed, 'seller', 1, { published: [base] })
+    const ended = await late.calls.postAuction({
+      offer: offerVersionId(base),
+      units: 3,
+      floor: 30_000_000n,
+    })
+    closed.state.clock = closeOf(ended) + 1n
+    const z = folder(closed, 'buyer-z', 4, { profiles: { seller: late.signing.address } })
+    const tooLate = await z.calls
+      .checkBid({ noticeHash: ended.noticeHash, unitPrice: 35_000_000n })
+      .catch((e: unknown) => e)
+    expect(tooLate).toMatchObject({ name: 'AuctionRefusal', by: 'notice' })
+    expect(readAfterClose(tooLate)).toBe(true)
+    expect(z.signed).toEqual([])
+    expect(await z.calls.auctions()).toEqual([])
     // A bid the folder keeps is reported, and the check sends and signs nothing more.
     await x.calls.bid(bid)
     const after = { sent: x.sent.length, signed: x.signed.length }
@@ -1309,8 +1330,12 @@ describe('checking without signing or sending', () => {
     const before = { sent: buyer.sent.length, signed: buyer.signed.length }
     const checked = await buyer.calls.checkAwardOrder(posted.noticeHash)
     expect(checked).toMatchObject({ noticeHash: posted.noticeHash, proposal: { quantity: 4 } })
-    // This was the first read after the close, so it made the award and started its window.
-    expect(checked.read).toMatchObject({ madeByThisRead: true, windowRunning: true })
+    // The check says what the signed award says: when it was made and that its window runs.
+    expect(checked.read).toEqual({
+      awardedAt: checked.award.message.awardedAt,
+      expiresAt: checked.award.message.expiresAt,
+      windowRunning: true,
+    })
     expect(checked.read.expiresAt).toBeGreaterThan(checked.read.awardedAt)
     expect(buyer.checkedOrders).toHaveLength(1)
     expect(buyer.ordered).toEqual([])
@@ -1318,15 +1343,15 @@ describe('checking without signing or sending', () => {
       expect.stringMatching(NOTICE_READ),
     ])
     expect(buyer.signed.length).toBe(before.signed)
-    // A later read finds the award made already, with its window still running.
+    // A later read says the same of the same award, whoever's read made it.
     avow.state.clock += 5n
     const again = await buyer.calls.checkAwardOrder(posted.noticeHash)
-    expect(again.read).toMatchObject({ madeByThisRead: false, windowRunning: true })
+    expect(again.read).toEqual(checked.read)
     // The award names the buyer's key, so a supplier's check orders nothing under it either, and
     // its refusal still carries what its own read showed of the award.
     const refused = await a.calls.checkAwardOrder(posted.noticeHash).catch((e: unknown) => e)
     expect(refused).toMatchObject({ reason: 'auction.award_mismatch' })
-    expect(awardReadBefore(refused)).toMatchObject({ madeByThisRead: false, windowRunning: true })
+    expect(awardReadBefore(refused)).toEqual(checked.read)
     expect(a.checkedOrders).toEqual([])
     // A refusal that came before any read carries nothing.
     expect(awardReadBefore(new AuctionRefusal('auction.own_notice', 'notice', 'x'))).toBeNull()

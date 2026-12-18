@@ -102,6 +102,8 @@ function side(o: {
   supplierRefused?: Error
   /** Whether the thread is the order an award of this seller's own auction lets through. */
   awarded?: boolean
+  /** A hold that answers with no place, which nothing in the SDK does, for the guard on signing. */
+  noPlace?: boolean
 }) {
   const signing = privateKeyToAccount(generatePrivateKey())
   const sent: SignedMove[] = []
@@ -141,6 +143,7 @@ function side(o: {
       if (o.sellerRefuses)
         throw new SellerMandateRefusal('seller_mandate.under_price_floor', 'sale')
       if (o.full !== undefined) return { full: o.full }
+      if (o.noPlace) return null as never
       sellerHolds.push(sale.proposal)
       const had = places.has(sale.orderId)
       places.add(sale.orderId)
@@ -473,5 +476,18 @@ describe("a side's own moves in a thread", () => {
       reason: 'order.out_of_step',
     })
     expect(buyer.buyerChecks).toEqual([])
+  })
+
+  it("never signs a seller's move that holds no place, whatever prepared it", async () => {
+    const order = opened()
+    const seller = side({ as: 'supplier', order, noPlace: true })
+    await expect(
+      seller.moves.counterOffer(order.orderId, { unitPrice: 45_000_000n }),
+    ).rejects.toThrow('signed only once its place is held')
+    await expect(seller.moves.acceptProposal(order.orderId)).rejects.toThrow(
+      "A supplier's move is held to its own side",
+    )
+    expect(seller.sent).toEqual([])
+    expect(seller.signedHashes).toEqual([])
   })
 })

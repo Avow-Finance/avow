@@ -70,6 +70,7 @@ export {
   type BidCheck,
   BidderCooldown,
   type BidInput,
+  readAfterClose,
   type SandboxAuctions,
   sandboxAuctions,
   type TenderDraft,

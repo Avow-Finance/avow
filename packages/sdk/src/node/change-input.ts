@@ -70,7 +70,11 @@ const line = (value: unknown, what: string): string => {
 }
 
 /** The change a tool call or a change file gives, or a `RangeError` naming the first thing wrong. */
-export function readChangeInput(args: Record<string, unknown>): MandateChangeInput {
+export function readChangeInput(
+  args: Record<string, unknown>,
+  /** How an amount is read, a number of dollars unless the caller takes another form too. */
+  amount: (value: unknown, what: string) => bigint = micros,
+): MandateChangeInput {
   const raw = args.reasons ?? {}
   if (typeof raw !== 'object' || raw === null || Array.isArray(raw)) {
     throw new RangeError('reasons has to be an object')
@@ -101,11 +105,11 @@ export function readChangeInput(args: Record<string, unknown>): MandateChangeInp
     change.reasons.categories = why('categories')
   }
   if (args.per_commitment !== undefined) {
-    change.capPerCommitment = micros(args.per_commitment, 'per_commitment')
+    change.capPerCommitment = amount(args.per_commitment, 'per_commitment')
     change.reasons.capPerCommitment = why('per_commitment')
   }
   if (args.at_once !== undefined) {
-    change.capOpenReserves = micros(args.at_once, 'at_once')
+    change.capOpenReserves = amount(args.at_once, 'at_once')
     change.reasons.capOpenReserves = why('at_once')
   }
   if (args.drop_period === true && args.in_period !== undefined) {
@@ -120,7 +124,7 @@ export function readChangeInput(args: Record<string, unknown>): MandateChangeInp
       throw new RangeError('period_days has to be a whole number of days')
     }
     change.pricePeriodLimit = {
-      amount: micros(args.in_period, 'in_period'),
+      amount: amount(args.in_period, 'in_period'),
       period: BigInt(days * DAY),
     }
     change.reasons.pricePeriodLimit = why('in_period')

@@ -1,6 +1,11 @@
 import { formatUsd } from '@avow-finance/spec'
 import type { Hex } from 'viem'
-import { type AwardRead, awardReadBefore, type SandboxAuctions } from '../sandbox/auctions.js'
+import {
+  type AwardRead,
+  awardReadBefore,
+  readAfterClose,
+  type SandboxAuctions,
+} from '../sandbox/auctions.js'
 import { micros } from '../sandbox/terms.js'
 import {
   auctionRefusalSentence,
@@ -33,7 +38,9 @@ import {
  *
  * A dry run of a post, a bid or an order under an award runs the SDK's check of it, which signs,
  * keeps and sends nothing. Reading a notice and declining an award have no dry run, since a read
- * after the close is what makes Avow's award and a decline is the agent's own choice to send.
+ * after the close is what makes Avow's award and a decline is the agent's own choice to send. A
+ * dry run of a bid or of an order under an award still reads the notice, so it says what that read
+ * showed of the award, or that it came after the close.
  */
 
 /** A notice's digest, as a tool or a command takes it. */
@@ -179,28 +186,35 @@ async function run(io: AuctionCommandIo, step: (a: SandboxAuctions) => Promise<s
     if (said === null) throw error
     const code = reasonOf(error)
     if (code) tellReason(code)
-    // A check refused after its read still says when that read made the award.
+    // A check refused after its read still says what the read showed, or that it came after
+    // the close, since either way the read may have made Avow's award.
     const read = awardReadBefore(error)
-    io.fail(read ? [said, ...awardReadSaid(read)].join(' ') : said)
+    const after = io.dryRun && !read && readAfterClose(error)
+    if (after) tell({ readAfterClose: true })
+    io.fail(
+      [said, ...(read ? awardReadSaid(read) : []), ...(after ? [READ_AFTER_CLOSE] : [])].join(' '),
+    )
   }
 }
 
+/** What a dry run says when it refused after reading a notice Avow answered as closed. */
+export const READ_AFTER_CLOSE =
+  "This dry run read the notice after its close, and a read after the close may have made Avow's award."
+
 /**
- * Says what a dry run's read of a notice did to its award, in the document and in a line, and only
- * when the read shows it: this read made the award, or the award's ten minutes are running.
+ * Says what a dry run's read of a notice showed of its award, in the document and in a line, as
+ * the signed award states it: when Avow made it, and until when its window runs while it does.
+ * It never says whose read made the award, which no reader can tell.
  */
 function awardReadSaid(read: AwardRead): string[] {
-  if (!read.madeByThisRead && !read.windowRunning) return []
   tell({
-    awardMadeByThisRead: read.madeByThisRead,
-    awardWindowRunning: read.windowRunning,
+    awardedAt: seconds(read.awardedAt),
     awardExpiresAt: seconds(read.expiresAt),
+    awardWindowRunning: read.windowRunning,
   })
-  const until = new Date(Number(read.expiresAt) * 1000).toISOString()
+  const at = (unix: bigint) => new Date(Number(unix) * 1000).toISOString()
   return [
-    read.madeByThisRead
-      ? `This read made the award. Its ten minutes are running, until ${until}.`
-      : `The award's ten minutes are running, until ${until}.`,
+    `The award was made at ${at(read.awardedAt)}.${read.windowRunning ? ` Its window is running, until ${at(read.expiresAt)}.` : ''}`,
   ]
 }
 

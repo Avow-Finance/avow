@@ -8,6 +8,7 @@ import {
   LISTEN_LOCK,
   type LockFacts,
   type LockHolder,
+  lockRefusal,
   takeListenLock,
 } from './listen-lock.js'
 import { fileStore } from './platform.js'
@@ -137,5 +138,34 @@ describe("a folder's buying lock", () => {
       ok: false,
       why: 'Another process sending an order is taking the folder right now.',
     })
+  })
+})
+
+describe('looking at a lock without taking it', () => {
+  it('says why a run would be refused while a listener holds the folder, and writes nothing', async () => {
+    const dir = folder()
+    const held = await takeListenLock(dir, facts({ pid: 100, start: '5000' }))
+    expect(held.ok).toBe(true)
+    const before = readFileSync(join(dir, LISTEN_LOCK), 'utf8')
+    const looked = lockRefusal(dir, facts({}, { 100: '5000' }))
+    expect(looked).toEqual({
+      why: 'Process 100 holds the folder and still runs.',
+      file: join(dir, LISTEN_LOCK),
+    })
+    // The same answer taking it gives, and the lock is the holder's as it was.
+    const taking = await takeListenLock(dir, facts({}, { 100: '5000' }))
+    expect(taking).toMatchObject({ ok: false, why: looked?.why })
+    expect(readFileSync(join(dir, LISTEN_LOCK), 'utf8')).toBe(before)
+  })
+
+  it('finds no refusal for a holder that is gone, or a folder that is not there, and makes neither', () => {
+    const dir = folder()
+    writeFileSync(join(dir, LISTEN_LOCK), `${JSON.stringify(holder())}\n`)
+    expect(lockRefusal(dir, facts())).toBeNull()
+    // The gone holder's lock is left for a run to take over.
+    expect(existsSync(join(dir, LISTEN_LOCK))).toBe(true)
+    const none = join(dir, 'not-there')
+    expect(lockRefusal(none, facts())).toBeNull()
+    expect(existsSync(none)).toBe(false)
   })
 })

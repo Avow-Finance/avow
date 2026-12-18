@@ -434,9 +434,17 @@ export function threadMoves(deps: ThreadMoveDeps) {
     return { order, side, move, held }
   }
 
-  /** Signs a move that passed every check and sends it, as its side sends one. */
-  const sendPrepared = ({ order, side, move, held }: Prepared): Promise<ThreadOrder> =>
-    held ? sendAsSupplier(order, move, held) : send(order, side, move, null, null)
+  /**
+   * Signs a move that passed every check and sends it, as its side sends one. A supplier's move
+   * signs an agreement, so it goes out only with its place held, whatever prepared it.
+   */
+  async function sendPrepared({ order, side, move, held }: Prepared): Promise<ThreadOrder> {
+    if (held) return sendAsSupplier(order, move, held)
+    if (side !== 'buyer') {
+      throw new Error("A supplier's move is signed only once its place is held, and none was.")
+    }
+    return send(order, side, move, null, null)
+  }
 
   /** Answers the open proposal with a counter-offer that changes the terms given. */
   const counterOffer = async (orderId: string, change: CounterChange): Promise<ThreadOrder> =>

@@ -159,6 +159,29 @@ export function judgeLock(
   }
 }
 
+/**
+ * Whether taking the lock would be refused, read without taking it: nothing is written, and a
+ * folder that isn't there is left that way. It answers as `takeListenLock` would refuse, with why
+ * and the lock's file, or null when the lock is free or its holder is known to be gone.
+ */
+export function lockRefusal(
+  dir: string,
+  facts: LockFacts = machineFacts(),
+  name: string = LISTEN_LOCK,
+): { why: string; file: string } | null {
+  const file = join(dir, name)
+  let text: string
+  let writtenMs: number
+  try {
+    text = readFileSync(file, 'utf8')
+    writtenMs = statSync(file).mtimeMs
+  } catch {
+    return null
+  }
+  const judged = judgeLock(readHolder(text), writtenMs, facts, HOLDERS[name] ?? 'process')
+  return judged.take ? null : { why: judged.why, file }
+}
+
 /** A lock taken, or why it wasn't, with the file to remove once no listener runs. */
 export type ListenLock =
   | { ok: true; release: () => void }
