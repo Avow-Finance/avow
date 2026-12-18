@@ -499,6 +499,22 @@ describe('a want from an agent whose person has no business', () => {
     const bare = await agent.call('want', {})
     expect(bare.isError).toBe(true)
     expect(bare.text).toMatch(/^Call want with what, quantity, deliver_by and max_total/)
+    // A what that names no unit has no reading line until an offer is read, so neither the ask
+    // for the business nor the answer that nothing fits says "192 H100s".
+    const model = { what: 'H100', quantity: 192, deliver_by: by(), asked_in_words: WORDS }
+    const unnamed = await agent.call('want', { ...model, max_total: 300 })
+    expect(unnamed.structured).toMatchObject({ status: 'needs_business' })
+    expect(unnamed.structured.reading).toBeUndefined()
+    expect(unnamed.text).not.toMatch(/192 H100s/)
+    const unfit = await agent.call('want', {
+      ...model,
+      max_total: 300,
+      business_name: 'Zushi Labs',
+      country: 'JP',
+    })
+    expect(unfit.structured).toMatchObject({ status: 'no_fit' })
+    expect(unfit.structured.reading).toBeUndefined()
+    expect(unfit.text).not.toMatch(/192 H100s/)
   })
 
   it('orders nothing when Avow serves no approval for the setup booking', async () => {

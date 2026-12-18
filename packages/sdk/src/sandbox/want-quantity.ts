@@ -46,8 +46,10 @@ import {
  * of size the thing is sold by, such as "500 GB" for a GB month, is a count.
  *
  * A thing sold by the piece stays easy. Its quantity passes as a count from the words, as 1 when
- * a determiner leads the thing ("a translation of my 12-page contract") or no count in the words
- * counts `what` ("1M tokens of embeddings" for an embedding job), and when the words hold no count.
+ * a determiner leads the thing ("a translation of my 12-page contract") or every number in the
+ * words is a measure, written with k or M or followed by tokens, words, pages, lines, rows or
+ * characters ("1M tokens of embeddings" for an embedding job), and when the words hold no count.
+ * "Transcribe 5 interviews" sent as 1 is refused, asking how many.
  * Lengths of time describe it or say how long it's wanted, and count nothing.
  *
  * So for a thing sold by time the check refuses a right reading whenever it can't read the
@@ -67,7 +69,8 @@ import {
  * - A quantity that is a different count from the words than the person meant, or another product
  *   of a count and a length in them, such as 72 for "8 H100s for 24 hours and 3 runs".
  * - A number its seller's unit follows by chance, as in "8 GPU hours a day for 3 days" sent as 8.
- * - 1 of a thing sold by the piece when the words' counts name other things than `what`.
+ * - 1 of a thing sold by the piece when a determiner leads the words and they meant more, as in
+ *   "a batch of 5 interviews" sent as 1 transcription.
  */
 
 /** Every reason `want` refuses a want's words with, each answered as status `restate`. */
@@ -224,12 +227,16 @@ const exampleCount = (avoid: Set<number>, length: number) =>
   EXAMPLE_COUNTS.find((c) => !avoid.has(c) && !avoid.has(c * length)) ?? 2
 
 /**
- * Whether the word after a count counts what `what` names, as "logos" counts a logo and "tokens"
- * counts a token, and "pages" counts no translation.
+ * Whether the word after a count names what `what` names, as "tokens" names a token, so 500k
+ * tokens of a token is a count of it.
  */
 function countsWhat(next: string | null, what: string): boolean {
   if (next === null) return false
-  const stem = (w: string) => w.toLowerCase().replace(/(?:es|s)$/, '')
+  const stem = (w: string) =>
+    w
+      .toLowerCase()
+      .replace(/(s|x|z|ch|sh)es$/, '$1')
+      .replace(/([^s])s$/, '$1')
   const names = what
     .toLowerCase()
     .split(/[^\w]+/)
@@ -344,7 +351,9 @@ export function readAskedQuantity(
   const statedWhy = `Your person's words state ${read.totals.map((t) => t.words).join(' and ')}, and quantity ${q} isn't that total.`
   const counts = read.counts
   const said = counts.map(spanWords).join(' and ')
-  const only = one(counts)
+  // Counts of things in counts of containers say one count, their product.
+  const only =
+    read.nested && counts.every(isPoint) ? counts.reduce((p, c) => p * c.low, 1) : one(counts)
   const first = read.lengths[0]
   if (first === undefined) {
     if (counts.length === 0) {
@@ -403,7 +412,13 @@ export function readAskedQuantity(
       'how_many',
     )
   }
-  const bare = counts.length === 0 ? [point(1)] : productsOf(counts)
+  // Counts of things in counts of containers multiply, so "2 nodes of 8 H100s" is 16 and never 8.
+  const bare =
+    counts.length === 0
+      ? [point(1)]
+      : read.nested
+        ? [counts.reduce<Span>((p, c) => times(p, c), point(1))]
+        : productsOf(counts)
   // What the words come to when they give one count, or say one thing, and one length.
   const example =
     statedExample ??
@@ -451,18 +466,22 @@ function pieceProblem(
   const totals: AskedCount[] = read.totals.map((t) => ({
     ...point(t.amount),
     next: t.words.split(/\s+/)[1]?.toLowerCase() ?? null,
+    measure: false,
   }))
   const counts = [...read.counts, ...totals]
   if (counts.length === 0 || counts.length > COUNTS_TRIED) return null
   if (productsOf(counts).some((p) => holds(p, q))) return null
-  // One piece, when a determiner leads it or no count in the words counts the thing itself.
-  if (q === 1 && (read.articleLed || !counts.some((c) => countsWhat(c.next, want.what)))) {
-    return null
-  }
+  // One piece, when a determiner leads it or every number in the words measures it, as "1M
+  // tokens" and "12 pages" do, unless the measure is what's own unit, as tokens are a token's.
+  const measures = counts.every((c) => c.measure && !countsWhat(c.next, want.what))
+  if (q === 1 && (read.articleLed || measures)) return null
+  // A count that names what itself, as "500k tokens" names a token, is the example to give.
+  const named = counts.filter((c) => isPoint(c) && countsWhat(c.next, want.what))
+  const own = named.length === 1 ? (named[0] as AskedCount).low : null
   return {
     problem: {
       code: 'want.quantity_unaccounted',
-      detail: `Your person's words name ${counts.map(spanWords).join(' and ')}, and quantity ${q} is none of them. State the count outright in asked_in_words, such as ${countOf(1, want.what)}, and give that count as quantity, or ask your person how many they want. ${NOTHING_SENT}`,
+      detail: `Your person's words name ${counts.map(spanWords).join(' and ')}, and quantity ${q} is none of them. Ask your person how many they want, or state the count outright in asked_in_words, such as ${countOf(own ?? 1, want.what)}, and give that count as quantity. ${NOTHING_SENT}`,
     },
   }
 }

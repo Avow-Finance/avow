@@ -28,6 +28,52 @@ type Row = [words: string, what: string, item: string | null, quantity: number, 
  * and the right ones it refused.
  */
 const PHRASINGS: Row[] = [
+  // The fifth review. A number is a measure, never a count of the thing, only written with k or
+  // M or followed by a word for a measure, so one piece of these is refused, asking how many.
+  ['transcribe 5 interviews', 'transcription', null, 1, 'want.quantity_unaccounted'],
+  ['translate 2 contracts', 'translation', null, 1, 'want.quantity_unaccounted'],
+  ['review 3 PRs', 'code review', null, 1, 'want.quantity_unaccounted'],
+  ['write 5 blog posts', 'article', null, 1, 'want.quantity_unaccounted'],
+  ['4 nodes of H100s', 'H100 node', null, 1, 'want.quantity_unaccounted'],
+  ['1M tokens of embeddings by tonight, max $5', 'embedding job', null, 1, 'pass'],
+  ['label 5,000 rows', 'labelling job', null, 1, 'pass'],
+  ['summarise 40k words', 'summary', null, 1, 'pass'],
+  ['transcribe 5 interviews', 'transcription', null, 5, 'pass'],
+  // Lengths joined by a comma, a space or nothing.
+  ['8 H100s for 2 days, 6 hours', 'H100 hour', null, 432, 'pass'],
+  ['8 H100s for 2 days, 6 hours', 'H100 hour', null, 384, 'want.quantity_unaccounted'],
+  ['2 H100s for 3 hours 30 minutes', 'H100 hour', null, 7, 'pass'],
+  ['2 H100s for 3 hours 30 minutes', 'H100 hour', null, 6, 'want.quantity_unaccounted'],
+  ['2 H100s for 1h30m', 'H100 hour', null, 3, 'pass'],
+  ['8 H100s for 2 days, 6 hours a day', 'H100 hour', null, 96, 'pass'],
+  ['8 H100s for a day, 48 hours notice', 'H100 hour', null, 192, 'pass'],
+  ['8 H100s for 2 days, 1 hour minimum', 'H100 hour', null, 384, 'pass'],
+  // Counts of things in counts of nodes multiply.
+  ['a pair of nodes with 8 H100s each for 24 hours', 'H100 hour', null, 384, 'pass'],
+  [
+    'a pair of nodes with 8 H100s each for 24 hours',
+    'H100 hour',
+    null,
+    192,
+    'want.quantity_unaccounted',
+  ],
+  [
+    'a pair of nodes with 8 H100s each for 24 hours',
+    'H100 hour',
+    null,
+    48,
+    'want.quantity_unaccounted',
+  ],
+  ['4 H100s on 2 nodes for 24 hours', 'H100 hour', null, 96, 'pass'],
+  // The unit right after the thing comes before a rate word.
+  ['8 H100s for 24 hours', 'H100', 'Test H100 hour (billed per minute)', 192, 'pass'],
+  [
+    '8 H100s for 24 hours',
+    'H100',
+    'Test H100 hour (billed per minute)',
+    11520,
+    'want.unit_missing',
+  ],
   // The fourth review. A count only "a", "an", "one" or a thing in the singular implies.
   ['a pair of H100s for 24 hours', 'H100 hour', null, 48, 'pass'],
   ['a pair of H100s for 24 hours', 'H100 hour', null, 24, 'want.quantity_unaccounted'],
@@ -456,7 +502,8 @@ const PHRASINGS: Row[] = [
   ['H100s for 24 hours', 'H100 hour', null, 48, 'want.quantity_unaccounted'],
   ['an H100 on port 8080 for 24 hours', 'H100 hour', null, 24, 'want.quantity_unaccounted'],
   ['8 H100s for 24 hours', 'hourly H100', null, 192, 'pass'],
-  ['2 nodes of 8 H100s for 24 hours', 'H100 hour', null, 48, 'pass'],
+  // Counts of things in counts of nodes multiply, so 2 nodes of 8 H100s is 16 and never 2 or 8.
+  ['2 nodes of 8 H100s for 24 hours', 'H100 hour', null, 48, 'want.quantity_unaccounted'],
 ]
 
 /**
@@ -1079,11 +1126,12 @@ describe('what a refusal says', () => {
   it('asks for the count outright for a thing sold by the piece, with no word of hours', () => {
     const said = detail('3 translations of my contract', 'translation', 1)
     expect(said).toBe(
-      "Your person's words name 3, and quantity 1 is none of them. State the count outright in asked_in_words, such as 1 translation, and give that count as quantity, or ask your person how many they want. Nothing was booked or sent.",
+      "Your person's words name 3, and quantity 1 is none of them. Ask your person how many they want, or state the count outright in asked_in_words, such as 3 translations, and give that count as quantity. Nothing was booked or sent.",
     )
     expect(said).not.toMatch(/hour/)
-    // The example is built from what, whatever the words describe.
-    expect(detail('3 embedding jobs', 'embedding job', 1)).toContain('such as 1 embedding job,')
+    // The example is built from what, with the count the words give of it when they give one.
+    expect(detail('3 embedding jobs', 'embedding job', 1)).toContain('such as 3 embedding jobs,')
+    expect(detail('embed 3 files', 'embedding job', 2)).toContain('such as 1 embedding job,')
     expect(detail('a 90-minute workshop for 12 people', 'workshop', 90)).toContain(
       'such as 1 workshop,',
     )
@@ -1118,6 +1166,26 @@ describe('what a refusal says', () => {
     expect(said).not.toContain('192')
     expect(detail('8 H100s for 1 day and 12 hours', 'H100 hour', 8)).toContain(
       'such as 288 H100 hours (8 H100s for 36 hours)',
+    )
+  })
+
+  it('asks how many for one piece of several, with the count of what the words give', () => {
+    for (const [words, what, says] of [
+      ['transcribe 5 interviews', 'transcription', 'such as 1 transcription,'],
+      ['translate 2 contracts', 'translation', 'such as 1 translation,'],
+      ['review 3 PRs', 'code review', 'such as 1 code review,'],
+      ['write 5 blog posts', 'article', 'such as 1 article,'],
+      ['4 nodes of H100s', 'H100 node', 'such as 4 H100 nodes,'],
+    ] as const) {
+      const said = detail(words, what, 1)
+      expect(said, words).toContain('Ask your person how many they want')
+      expect(said, words).toContain(says)
+    }
+  })
+
+  it('says the product of nested counts in its example', () => {
+    expect(detail('a pair of nodes with 8 H100s each for 24 hours', 'H100 hour', 192)).toContain(
+      'such as 384 H100 hours (16 H100s for 24 hours)',
     )
   })
 

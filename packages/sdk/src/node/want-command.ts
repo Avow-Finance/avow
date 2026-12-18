@@ -11,7 +11,6 @@ import {
 } from '../sandbox/setup-request.js'
 import { loadAgentItem, type SandboxStore } from '../sandbox/store.js'
 import { type Want, wantReceipt } from '../sandbox/want.js'
-import { timeUnitOf } from '../sandbox/want-numbers.js'
 import {
   bookSetupBooking,
   loadPendingWant,
@@ -289,10 +288,10 @@ export async function runWant(args: readonly string[], io: WantCommandIo): Promi
   if (!words.ok) return fail(words.answer.text)
   // A want that names its unit of time is read back at once, and one that names none once its
   // best fit says the unit it's sold by.
-  const named = timeUnitOf(read.what) !== null
-  if (named) io.out(words.reading(null))
+  const first = words.reading(null)
+  if (first !== null) io.out(first)
   const sayReading = (fit: string) => {
-    if (!named) io.out(words.reading(fit))
+    if (first === null) io.out(words.reading(fit))
   }
   try {
     return await runRead(words.want, split.draft, io, sayReading)

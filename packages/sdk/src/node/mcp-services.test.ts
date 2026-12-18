@@ -1567,7 +1567,9 @@ describe("the MCP server's order, when the supplier hasn't answered", () => {
     })
     expect(misread.isError).toBe(true)
     expect(misread.structured).toEqual({ status: 'restate', reason: 'want.quantity_unaccounted' })
-    expect(misread.text).toContain('State the count outright in asked_in_words')
+    expect(misread.text).toContain(
+      'state the count outright in asked_in_words, such as 2 transcripts',
+    )
     expect(orders).toHaveLength(1)
 
     // Only the test seller's ping fits, and the mandate doesn't name its business.

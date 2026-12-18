@@ -34,9 +34,23 @@ export const ASK_FOR_WORDS =
 
 /**
  * The line saying how the agent read a want, given the item of the offer it was checked against,
- * or null before any offer was read. Only a `what` that names no unit of time reads the item.
+ * or null when no offer was read. A `what` that names no unit of time is said in its fit's unit,
+ * so with no fit there's no line for it, since "192 H100s" would say what nobody asked for.
  */
-export type WantReadingFor = (fit: string | null) => string
+export interface WantReadingFor {
+  (fit: string): string
+  (fit: string | null): string | null
+}
+
+/** `WantReadingFor` for `want`. */
+function readingFor(want: Want): WantReadingFor {
+  function say(fit: string): string
+  function say(fit: string | null): string | null
+  function say(fit: string | null): string | null {
+    return fit === null && timeUnitOf(want.what) === null ? null : wantReading(want, fit)
+  }
+  return say
+}
 
 /** A want's words, read and checked, with the line saying how the agent read the want. */
 export type WantWords =
@@ -65,7 +79,7 @@ export function readWantWords(want: Want, words: unknown, required: boolean): Wa
   if (words === undefined || words === null) {
     return required
       ? { ok: false, answer: restateAnswer(ASK_FOR_WORDS, 'want.words_missing') }
-      : { ok: true, reading: (fit) => wantReading(want, fit), want }
+      : { ok: true, reading: readingFor(want), want }
   }
   const parsed = setupAskedWordsJson.safeParse(words)
   if (!parsed.success) {
@@ -84,12 +98,15 @@ export function readWantWords(want: Want, words: unknown, required: boolean): Wa
       return { ok: false, answer: restateAnswer(read.problem.detail, read.problem.code) }
     }
   }
-  return { ok: true, reading: (fit) => wantReading(carried, fit), want: carried }
+  return { ok: true, reading: readingFor(carried), want: carried }
 }
 
-/** An answer led by the reading line and what the model does with it. */
-export const withReading = (answer: ToolAnswer, reading: string): ToolAnswer => ({
-  ...answer,
-  text: `${reading}\n\n${READING_SAYS}\n\n${answer.text}`,
-  structured: { ...answer.structured, reading },
-})
+/** An answer led by the reading line and what the model does with it, or as it is with no line. */
+export const withReading = (answer: ToolAnswer, reading: string | null): ToolAnswer =>
+  reading === null
+    ? answer
+    : {
+        ...answer,
+        text: `${reading}\n\n${READING_SAYS}\n\n${answer.text}`,
+        structured: { ...answer.structured, reading },
+      }

@@ -88,10 +88,17 @@ export const unitNamed = (unit: string): TimeUnit | null =>
  */
 export function timeUnitOf(what: string): TimeUnit | null {
   const name = what.trim()
-  const rate = /\b(hourly|daily|weekly|monthly|yearly)\b/i.exec(name)?.[1]
-  if (rate !== undefined) return RATE_WORDS[rate.toLowerCase()] ?? null
+  // The unit right after the thing comes first, so "H100 hour (billed per minute)" is an hour.
+  const end = endUnitOf(name)
+  if (end !== null) return end
   const per = UNIT_AS_RATE.exec(name)?.[1]
   if (per !== undefined) return unitNamed(per)
+  const rate = /\b(hourly|daily|weekly|monthly|yearly)\b/i.exec(name)?.[1]
+  return rate === undefined ? null : (RATE_WORDS[rate.toLowerCase()] ?? null)
+}
+
+/** The unit of time at the end of a thing's name, or before a comma or a bracket in it, or null. */
+function endUnitOf(name: string): TimeUnit | null {
   const end = UNIT_AT_END.exec(name)
   if (!end) return null
   const unit = end[1] as string
@@ -424,6 +431,33 @@ export interface AskedTotal {
 export interface AskedCount extends Span {
   /** The word right after the count, in lower case, such as "h100s" in "8 H100s", or null. */
   next: string | null
+  /**
+   * Whether the number measures a thing rather than counting it: written with k or M, as in "1M
+   * tokens", or followed by a word for a measure, as in "12 pages" and "5,000 rows".
+   */
+  measure: boolean
+}
+
+/** Words a measure is written in, which say how big a thing is and never how many there are. */
+const MEASURE_WORDS = new Set(
+  'token tokens word words page pages line lines row rows character characters char chars'.split(
+    ' ',
+  ),
+)
+
+/** The numbers the words write with k, M, thousand or million, as they read once scaled. */
+function scaledIn(text: string): Set<number> {
+  const out = new Set<number>()
+  for (const m of text.matchAll(SIZED)) {
+    out.add(Number(m[1]) * (m[2] === 'M' ? 1e6 : 1e3))
+  }
+  for (const m of text.matchAll(
+    new RegExp(`(?:(?<![\\w.])(${NUMERAL}|an?)\\s+)?\\b(thousand|million|billion)s?\\b`, 'gi'),
+  )) {
+    const n = m[1] === undefined || /^an?$/i.test(m[1]) ? 1 : Number(m[1])
+    out.add(n * (SIZES[(m[2] as string).toLowerCase()] ?? 1))
+  }
+  return out
 }
 
 /** The numbers a request's words name, each read as one kind of thing. */
@@ -440,7 +474,16 @@ export interface AskedNumbers {
    * "some" or "a node of" says there may be more. Only a thing sold by time reads it.
    */
   oneImplied: boolean
+  /**
+   * Whether a count of containers holds a count of things, as in "2 nodes of 8 H100s" and "a pair
+   * of nodes with 8 H100s each", so the things are the two counts multiplied.
+   */
+  nested: boolean
 }
+
+/** A count of containers, then a count of things in each. */
+const NESTED =
+  /(?<![\w.])\d+(?:\.\d+)?\s+(?:nodes?|servers?|machines?|boxes|racks?|clusters?|instances?|pods?|vms?)\s+(?:of|with|each\s+with|holding|carrying)\s+\d/i
 
 /** A unit of size a thing may be sold by, such as the GB in "GB month". */
 export type SizeUnit = 'kb' | 'mb' | 'gb' | 'tb' | 'pb' | 'kib' | 'mib' | 'gib' | 'tib'
@@ -473,20 +516,27 @@ const SIZE = new RegExp(`(?<![\\w.])(\\d+(?:\\.\\d+)?)\\s?(${SIZE_WORDS})\\b`, '
 const MANY_WORDS =
   /\b(?:both|several|few|some|many|multiple|various|nodes?|clusters?|racks?|handful|bunch|lots?|dozens|hundreds|thousands|pairs|fleet|batch)\b/i
 
-/** Two lengths joined by "and", such as "1 day and 12 hours". */
+/**
+ * Two lengths joined by "and", a comma or nothing, such as "1 day and 12 hours", "2 days, 6 hours",
+ * "3 hours 30 minutes" and "1h30m", unless a rate, a deadline or a limit follows the second, as in
+ * "2 days, 6 hours a day", "a day, 48 hours notice" and "2 days, 1 hour minimum".
+ */
 const JOINED = new RegExp(
-  `(?<![\\w.])(an?|\\d+(?:\\.\\d+)?)\\s+(${UNIT_WORDS})\\s+and\\s+(an?|\\d+(?:\\.\\d+)?)\\s+(${UNIT_WORDS})\\b`,
+  `(?<![\\w.])(an?|\\d+(?:\\.\\d+)?)\\s*(${UNIT_WORDS}|h)(?:\\s+and\\s+|\\s*,\\s*|\\s*)(an?|\\d+(?:\\.\\d+)?)\\s*(${UNIT_WORDS}|m)\\b(?!\\s+(?:a|an|per|each|every)\\b)(?![\\s-]*(?:notice|turnaround|deadline|delivery|shipping|lead\\s+time|sla|response|from\\s+now|later|ahead|away|out|ago|before|minimum|min|maximum|max|of\\s+setup|setup)\\b)`,
   'gi',
 )
 
 /**
- * Two lengths joined by "and" written as one, in the smaller unit, so "1 day and 12 hours" reads
- * as 36 hours. Lengths in a month, a year or a night, which are no fixed length, stay as written.
+ * Two joined lengths written as one, in the smaller unit, so "1 day and 12 hours" reads as 36
+ * hours. Lengths in a month, a year or a night, which are no fixed length, stay as written, and
+ * so do two lengths in the same unit.
  */
 function joinedLengths(text: string): string {
   return text.replace(JOINED, (match, a: string, ua: string, b: string, ub: string) => {
-    const first = unitNamed(ua)
-    const second = unitNamed(ub)
+    // "1h30m" writes an hour as h and a minute as m.
+    const unitOf = (u: string) => (u.toLowerCase() === 'm' ? 'minute' : unitNamed(u))
+    const first = unitOf(ua)
+    const second = unitOf(ub)
     const big = first === null ? null : MINUTES[first]
     const small = second === null ? null : MINUTES[second]
     if (big === null || small === null || big <= small || second === null) return match
@@ -514,10 +564,14 @@ export function askedNumbers(
   text = joinedLengths(numberWordsAsDigits(text))
   // Whether the words say there may be more than one thing, before any count is read.
   const many = MANY_WORDS.test(text)
+  const nested = NESTED.test(text)
   const determiner = text.search(/\b(?:an?|my|our|the|this|that)\b/i)
   const digit = text.search(/\d/)
   const articleLed = determiner !== -1 && (digit === -1 || determiner < digit)
   text = withoutModelNumbers(text, what)
+  const scaled = scaledIn(text)
+  const measured = (n: number, next: string | null) =>
+    scaled.has(n) || (next !== null && MEASURE_WORDS.has(next))
   if (sizeUnit !== null) {
     text = text.replace(SIZE, (_, n: string, unit: string) =>
       numberWords((Number(n) * BYTES[unit.toLowerCase() as SizeUnit]) / BYTES[sizeUnit]),
@@ -549,7 +603,8 @@ export function askedNumbers(
         return ASIDE
       }
       if (DEADLINE_BEFORE.test(before) || !thingAfter(after)) return ASIDE
-      counts.push({ ...span, next: wordAfter(after) })
+      const next = wordAfter(after)
+      counts.push({ ...span, next, measure: measured(span.high, next) })
       return ASIDE
     },
   )
@@ -637,9 +692,16 @@ export function askedNumbers(
   for (const m of text.matchAll(/(?<![\w.#])(\d+(?:\.\d+)?)(?![\w%]|\.\d)/g)) {
     const n = Number(m[1])
     const next = wordAfter(text.slice((m.index as number) + m[0].length))
-    if (Number.isFinite(n) && n > 0) counts.push({ ...point(n), next })
+    if (Number.isFinite(n) && n > 0) counts.push({ ...point(n), next, measure: measured(n, next) })
   }
-  return { counts, lengths, totals, articleLed, oneImplied: oneImplied(text, what, many) }
+  return {
+    counts,
+    lengths,
+    totals,
+    articleLed,
+    oneImplied: oneImplied(text, what, many),
+    nested,
+  }
 }
 
 /**

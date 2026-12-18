@@ -13,11 +13,12 @@ const kinds = (words: string) => askedNumbers(words).lengths.map((l) => l.kind)
 describe('askedNumbers', () => {
   it('reads the count and the length of use, and sets the money aside', () => {
     expect(askedNumbers(SENTENCE)).toEqual({
-      counts: [{ low: 8, high: 8, next: 'h100s' }],
+      counts: [{ low: 8, high: 8, next: 'h100s', measure: false }],
       lengths: [{ amount: { low: 24, high: 24 }, unit: 'hour', words: '24 hours', kind: 'use' }],
       totals: [],
       articleLed: false,
       oneImplied: false,
+      nested: false,
     })
   })
 
@@ -130,7 +131,9 @@ describe('askedNumbers', () => {
   })
 
   it('reads a range only as a count of things or a length of use', () => {
-    expect(askedNumbers('8 to 10 H100s').counts).toEqual([{ low: 8, high: 10, next: 'h100s' }])
+    expect(askedNumbers('8 to 10 H100s').counts).toEqual([
+      { low: 8, high: 10, next: 'h100s', measure: false },
+    ])
     expect(askedNumbers('an H100 for 2-3 days').lengths).toEqual([
       { amount: { low: 2, high: 3 }, unit: 'day', words: '2-3 days', kind: 'use' },
     ])
@@ -183,6 +186,13 @@ describe('askedNumbers', () => {
 })
 
 describe('timeUnitOf', () => {
+  it('takes the unit right after the thing before a rate word', () => {
+    expect(timeUnitOf('H100 hour (billed per minute)')).toBe('hour')
+    expect(timeUnitOf('Test H100 hour, billed daily')).toBe('hour')
+    expect(timeUnitOf('hourly H100')).toBe('hour')
+    expect(timeUnitOf('H100 per hour')).toBe('hour')
+  })
+
   it('reads the unit of time a thing is sold by from its name', () => {
     expect(timeUnitOf('H100 hour')).toBe('hour')
     expect(timeUnitOf('Test H100 hour')).toBe('hour')
