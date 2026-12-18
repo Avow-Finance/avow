@@ -28,21 +28,29 @@ export async function rootOf(store: SandboxStore) {
 
 /**
  * The buyer's administrator replaces its agent's key with one whose mandate lets it buy services
- * from the seller up to `limits`, revoking the key the setup made in the same transaction. The
- * root key, opened with the run's passphrase, stands in for the administrator.
+ * from the seller, or from each seller of several, up to `limits`, revoking the key the setup made
+ * in the same transaction. `cap` is the most for one commitment, and the most at once too unless
+ * `atOnce` says more. The root key, opened with the run's passphrase, stands in for the
+ * administrator.
  */
 export async function letBuyFrom(
   store: SandboxStore,
-  sellerId: string,
-  limits: { cap: bigint; dailyLimit: bigint },
+  sellerId: string | readonly string[],
+  limits: { cap: bigint; dailyLimit: bigint; atOnce?: bigint },
 ) {
   const deployment = await loadSandboxDeployment()
   const client = moderatoClient(deployment.rpcUrl)
   const root = await rootOf(store)
   const before = await loadAgentItem(store)
   if (!before) throw new Error('The buyer has no agent yet')
-  const seller = await sandboxSupplierProfile(deployment.apiUrl, sellerId, fetch)
-  if (!seller) throw new Error(`Avow holds no supplier ${sellerId}`)
+  const sellerIds = typeof sellerId === 'string' ? [sellerId] : [...sellerId]
+  const sellers = await Promise.all(
+    sellerIds.map(async (id) => {
+      const seller = await sandboxSupplierProfile(deployment.apiUrl, id, fetch)
+      if (!seller) throw new Error(`Avow holds no supplier ${id}`)
+      return seller
+    }),
+  )
   const agentPrivateKey = generatePrivateKey()
   const agentKey = Account.fromSecp256k1(agentPrivateKey, { access: root.address })
   const mandate = sandboxMandate({
@@ -50,11 +58,11 @@ export async function letBuyFrom(
     agentId: `agt_${agentKey.accessKeyAddress.slice(2, 12).toLowerCase()}`,
     account: root.address,
     agentKey: agentKey.accessKeyAddress,
-    suppliers: [sellerId],
+    suppliers: sellerIds,
     categories: [SERVICE_CATEGORY],
     token: deployment.token,
     capPerCommitment: limits.cap,
-    capOpenReserves: limits.cap,
+    capOpenReserves: limits.atOnce ?? limits.cap,
     dailyLimit: limits.dailyLimit,
     // The commitment's window runs a day past its delivery deadline, so the mandate outlasts it.
     expiry: now() + 7n * DAY,
@@ -66,7 +74,7 @@ export async function letBuyFrom(
     agent: agentKey,
     lock: before.business.lock,
     mandate,
-    suppliers: [seller],
+    suppliers: sellers,
     revoke: before.mandate.message.agentKey,
   })
   await saveAgentItem(store, {

@@ -96,6 +96,35 @@ export function readMarks(pages: readonly DocPage[], resolve: Resolve): MarksRea
   return { problems, runs, outputs }
 }
 
+/** Words with every run of white space as one space, as a page's own text is compared. */
+const flat = (text: string) => text.replace(/\s+/g, ' ')
+
+/**
+ * Every `prints` mark whose words its step's command didn't print, on any run of it. A step that
+ * didn't run has its problem on the command's own line already, so nothing is said of it here.
+ */
+export function outputProblems(
+  outputs: readonly MarkedOutput[],
+  printed: ReadonlyMap<LiveStep, readonly string[]>,
+  resolve: Resolve,
+): Problem[] {
+  const problems: Problem[] = []
+  for (const output of outputs) {
+    const ran = printed.get(output.step) ?? []
+    const filled = fillTemplate(output.template, resolve)
+    // A mark that doesn't read is said where the page's own marks are held.
+    if (ran.length === 0 || 'error' in filled) continue
+    if (!ran.some((text) => filled.pattern.test(flat(text)))) {
+      problems.push({
+        page: output.page,
+        line: output.line,
+        problem: `The page says ${output.step} prints "${filled.said}", and on testnet it didn't`,
+      })
+    }
+  }
+  return problems
+}
+
 /** The guides that mark nothing, which nothing holds to the product yet beyond what every page gets. */
 export const unmarkedGuides = (pages: readonly DocPage[]): string[] =>
   GUIDES.filter((guide) => {

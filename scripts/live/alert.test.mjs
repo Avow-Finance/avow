@@ -302,7 +302,7 @@ test('says why a run stopped short, and when its business could not be registere
     results: { business: false, stoppedBy: 'SIGTERM', files: [] },
   })
   assert.ok(text.includes('SIGTERM stopped the run'))
-  assert.ok(text.includes("business couldn't be registered"))
+  assert.ok(text.includes("share couldn't be registered"))
 })
 
 test('cuts the hand-off down to fit, dropping error lines before outcomes', () => {

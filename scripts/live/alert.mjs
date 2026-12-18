@@ -159,7 +159,7 @@ export function failureReport({ run, outcome, results }) {
     parts.push(`${results.stoppedBy} stopped the run before every file had run.`)
   if (results.business === false) {
     parts.push(
-      "The run's sandbox business couldn't be registered, so every file that needs one failed.",
+      "A sandbox business the run's files share couldn't be registered, so every file that needs it failed.",
     )
   }
   const red = results.files.filter((f) => f.outcome !== 'passed')

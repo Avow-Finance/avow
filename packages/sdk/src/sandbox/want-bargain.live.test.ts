@@ -3,7 +3,12 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { dollars, TEST_BUSINESS_SUFFIX } from '@avow-finance/spec'
 import { describe, expect, it } from 'vitest'
-import { LIVE_PASSPHRASE, LIVE_SUPPLIER } from '../../../../scripts/live/shared-business.mjs'
+import {
+  BUYER_BUSINESS,
+  LIVE_PASSPHRASE,
+  LIVE_SUPPLIER,
+  useSharedBusiness,
+} from '../../../../scripts/live/shared-business.mjs'
 import { fileStore } from '../node/platform.js'
 import { letBuyFrom } from '../test/live-buyer.js'
 import { TINDERBROOK } from '../test/want-live.js'
@@ -16,7 +21,8 @@ import { budgetUnitPrice, openingPrice } from './want-opening.js'
 /**
  * The first buy on Moderato: "8 H100s for 24 hours, no more than $400" against Tinderbrook
  * Compute, a test business, whose H100 hour lists at $2.20, $422.40 for 192 units, and opens its
- * price to bargaining. A sandbox business of its own stands in for the person's, and its root
+ * price to bargaining. A sandbox business, the run's buyer under the nightly runner and one of its
+ * own otherwise, stands in for the person's, and its root
  * key, opened with the run's passphrase, stands in for the administrator who names Tinderbrook in the
  * agent's mandate. From there the agent acts with its own key alone: it opens at $337.92,
  * Tinderbrook's agent, running the SDK's own selling rule on testnet, counters at $384, and the
@@ -36,6 +42,8 @@ describe.skipIf(!live)('the first buy on Moderato', () => {
       expect(tinderbrook.name.endsWith(TEST_BUSINESS_SUFFIX)).toBe(true)
 
       const store = fileStore(join(mkdtempSync(join(tmpdir(), 'avow-want-bargain-live-')), '.avow'))
+      // The run's buyer when the nightly runner made one, and a business of its own otherwise.
+      await useSharedBusiness(store, process.env, BUYER_BUSINESS)
       await prepareSandboxBusiness({
         config: {
           name: 'First Buy Live Test',

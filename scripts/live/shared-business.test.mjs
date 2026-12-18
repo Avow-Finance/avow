@@ -6,7 +6,14 @@ import { dirname, join, resolve } from 'node:path'
 import { test } from 'node:test'
 import { fileURLToPath } from 'node:url'
 import { fileStore, memoryStore } from '../../packages/sdk/dist/node.js'
-import { BY_HAND, OWN_BUSINESS, SHARED_BUSINESS, useSharedBusiness } from './shared-business.mjs'
+import {
+  BUYER_BUSINESS,
+  BY_HAND,
+  ON_BUYER,
+  OWN_BUSINESS,
+  SHARED_BUSINESS,
+  useSharedBusiness,
+} from './shared-business.mjs'
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '../..')
 
@@ -78,6 +85,42 @@ test("every live file that sets a business up takes the run's, unless it says wh
     assert.ok(setsUp.includes(file), `${file} sets no business up`)
     assert.ok(why.trim().length > 0, file)
   }
-  // The run's business, and one for each file that needs its own.
-  assert.ok(1 + Object.keys(OWN_BUSINESS).length <= MOST_PER_RUN)
+  // A file on the run's buyer takes that business by name, and never the shared one.
+  for (const [file, why] of Object.entries(ON_BUYER)) {
+    assert.ok(setsUp.includes(file), `${file} sets no business up`)
+    assert.ok(why.trim().length > 0, file)
+    assert.ok(!(file in OWN_BUSINESS) && !(file in BY_HAND), `${file} is listed twice`)
+    const taken = [
+      ...readFileSync(join(ROOT, file), 'utf8').matchAll(/await useSharedBusiness\(([^)]*)\)/g),
+    ]
+    assert.ok(taken.length > 0, file)
+    for (const [, args] of taken) assert.ok(/,\s*BUYER_BUSINESS$/.test(args.trim()), file)
+  }
+  // The run's two businesses, and one for each file that needs its own.
+  assert.ok(2 + Object.keys(OWN_BUSINESS).length <= MOST_PER_RUN)
+})
+
+test("puts the run's buyer in a file's store when the file names it, and only then", async () => {
+  const shared = join(mkdtempSync(join(tmpdir(), 'avow-live-shared-')), '.avow')
+  const buyer = join(mkdtempSync(join(tmpdir(), 'avow-live-buyer-')), '.avow')
+  const BOUGHT = JSON.stringify({ account: '0x0000000000000000000000000000000000000002', key: {} })
+  await fileStore(shared).write('business', ITEM)
+  await fileStore(buyer).write('business', BOUGHT)
+  const env = { [SHARED_BUSINESS]: shared, [BUYER_BUSINESS]: buyer }
+  const store = memoryStore()
+  assert.equal(await useSharedBusiness(store, env, BUYER_BUSINESS), true)
+  assert.equal(await store.read('business'), BOUGHT)
+  assert.equal(await useSharedBusiness(store, env), true)
+  assert.equal(await store.read('business'), ITEM)
+  // A run that made the shared business and not the buyer fails the buyer's files alone.
+  await assert.rejects(
+    useSharedBusiness(
+      memoryStore(),
+      { [SHARED_BUSINESS]: shared, [BUYER_BUSINESS]: '' },
+      BUYER_BUSINESS,
+    ),
+    /buyer.*couldn't be made/,
+  )
+  // Outside the runner a file registers its own.
+  assert.equal(await useSharedBusiness(memoryStore(), {}, BUYER_BUSINESS), false)
 })

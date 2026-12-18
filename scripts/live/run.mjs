@@ -1,11 +1,11 @@
 #!/usr/bin/env node
 import { execFileSync, spawn } from 'node:child_process'
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { constants, tmpdir } from 'node:os'
 import { dirname, join, relative, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { failuresIn } from './failures.mjs'
-import { RUN_FIRST, SHARED_BUSINESS } from './shared-business.mjs'
+import { BUYER_BUSINESS, RUN_FIRST, SHARED_BUSINESS } from './shared-business.mjs'
 
 /**
  * Runs every live test file against Tempo's Moderato testnet, one after another. A live test is
@@ -20,9 +20,11 @@ import { RUN_FIRST, SHARED_BUSINESS } from './shared-business.mjs'
  * runs past its time limit is stopped and counted as failed, so one that hangs can't take the
  * job's whole hour and leave no summary.
  *
- * Before the first file, it registers one sandbox business for the whole run, which every file
- * that needs a business takes in place of registering its own, as `shared-business.mjs` says. A run
- * registers that one business, inside the sandbox's daily limits for one client.
+ * Before the first file, it registers two sandbox businesses for the whole run, as
+ * `shared-business.mjs` says: the shared one, which every file that needs a business takes in
+ * place of registering its own, and the run's buyer, which the files that buy from Avow's test
+ * sellers take. A run registers those two and one for each file that says why it needs its own,
+ * inside the sandbox's daily limits for one client.
  *
  * When `AVOW_LIVE_RESULTS` names a file, it writes there what each file did and the first lines of
  * each failing test's error, which the workflow hands to the job that opens an issue when a
@@ -132,10 +134,11 @@ export function runCommand(command, args, { cwd, env, limitSeconds }) {
 
 /**
  * Runs one live file with vitest in its own package, allowed to spend the faucet's test tokens,
- * with the run's business named, or named as missing when it couldn't be made. Vitest prints as it
- * always does and also writes a JSON report under `dir`, which gives the file's failures.
+ * with the run's two businesses named, each named as missing when it couldn't be made. Vitest
+ * prints as it always does and also writes a JSON report under `dir`, which gives the file's
+ * failures.
  */
-async function runFile(root, test, business, dir, at) {
+async function runFile(root, test, businesses, dir, at) {
   const report = join(dir, `report-${at}.json`)
   const ran = await runCommand(
     'pnpm',
@@ -151,7 +154,12 @@ async function runFile(root, test, business, dir, at) {
     {
       cwd: join(root, test.package),
       // The tests skip themselves unless this says they may spend the faucet's test tokens.
-      env: { ...process.env, AVOW_LIVE_TEMPO: '1', [SHARED_BUSINESS]: business ?? '' },
+      env: {
+        ...process.env,
+        AVOW_LIVE_TEMPO: '1',
+        [SHARED_BUSINESS]: businesses.shared ?? '',
+        [BUYER_BUSINESS]: businesses.buyer ?? '',
+      },
       limitSeconds: FILE_LIMIT_SECONDS,
     },
   )
@@ -165,23 +173,25 @@ async function runFile(root, test, business, dir, at) {
 }
 
 /**
- * Registers the run's business in a folder under `dir`, and answers with it, or null, and the
- * signal that stopped the run while it was registering, or null.
+ * Registers one of the run's businesses in a folder of its own under `dir`, and answers with the
+ * folder, or null, and the signal that stopped the run while it was registering, or null. `what`
+ * is what the log calls it, and `name` the business's own name.
  */
-async function makeBusiness(dir) {
-  const business = join(dir, '.avow')
-  console.log('\n== One sandbox business for the run')
+async function makeBusiness(dir, folder, what, name) {
+  const business = join(dir, folder, '.avow')
+  mkdirSync(join(dir, folder))
+  console.log(`\n== ${what}`)
   const made = await runCommand(
     process.execPath,
-    [fileURLToPath(new URL('./shared-business.mjs', import.meta.url)), business],
+    [fileURLToPath(new URL('./shared-business.mjs', import.meta.url)), business, name],
     { cwd: dir, env: process.env, limitSeconds: BUSINESS_LIMIT_SECONDS },
   )
   if (made.stoppedBy) return { business: null, stoppedBy: made.stoppedBy }
   if (made.status === 0) return { business, stoppedBy: null }
   console.error(
     made.timedOut
-      ? "Registering the run's business ran out of time, so every file that needs it fails."
-      : "The run's business couldn't be registered, so every file that needs it fails.",
+      ? `Registering it ran out of time, so every file that needs it fails. (${what})`
+      : `It couldn't be registered, so every file that needs it fails. (${what})`,
   )
   return { business: null, stoppedBy: null }
 }
@@ -238,28 +248,44 @@ async function main() {
     console.error(`No file matches ${LIVE_PATTERN}, so there is nothing to check.`)
     return 1
   }
-  // The business's folder holds its sealed key, made for this run, and goes when the run ends.
+  // Each business's folder holds its sealed key, made for this run, and goes when the run ends.
   const dir = mkdtempSync(join(tmpdir(), 'avow-live-'))
   try {
     const resultsFile = process.env[RESULTS_FILE]
     const write = (files, stoppedBy, business) => {
       if (resultsFile) writeFileSync(resultsFile, JSON.stringify({ business, stoppedBy, files }))
     }
-    const { business, stoppedBy } = await makeBusiness(dir)
+    const shared = await makeBusiness(
+      dir,
+      'shared',
+      'One sandbox business for the run',
+      'Live Checks',
+    )
     // A run stopped while it registered runs no file.
+    const buyer = shared.stoppedBy
+      ? shared
+      : await makeBusiness(
+          dir,
+          'buyer',
+          "A second, the run's buyer, for the files that buy from test sellers",
+          'Live Checks Buyer',
+        )
+    const stoppedBy = shared.stoppedBy ?? buyer.stoppedBy
     if (stoppedBy) {
       write([], stoppedBy, false)
       return stoppedExitCode(stoppedBy)
     }
+    const businesses = { shared: shared.business, buyer: buyer.business }
+    const made = businesses.shared !== null && businesses.buyer !== null
     let at = 0
     const code = await runAll(
       tests,
-      (test) => runFile(root, test, business, dir, at++),
+      (test) => runFile(root, test, businesses, dir, at++),
       console.log,
       Date.now,
-      (files, stopped) => write(files, stopped, business !== null),
+      (files, stopped) => write(files, stopped, made),
     )
-    return code !== 0 ? code : business === null ? 1 : 0
+    return code !== 0 ? code : made ? 0 : 1
   } finally {
     rmSync(dir, { recursive: true, force: true })
   }

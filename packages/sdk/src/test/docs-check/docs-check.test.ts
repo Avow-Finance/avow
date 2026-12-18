@@ -12,7 +12,7 @@ import {
 } from './commands.js'
 import { fillTemplate, readTemplate } from './facts.js'
 import { liveResolve, offlineResolve, type Published } from './live-facts.js'
-import { readMarks, unmarkedGuides } from './marks.js'
+import { outputProblems, readMarks, unmarkedGuides } from './marks.js'
 import { parsePage, problemLine } from './pages.js'
 import { checkSnippets } from './snippets.js'
 import { namedArguments, toolCallProblem, toolProblems } from './tools.js'
@@ -276,6 +276,24 @@ describe("a page's marks", () => {
       'fern/docs/pages/guide.mdx:6 A run mark describes one command line, and its block has 2',
       'fern/docs/pages/guide.mdx:12 This says what verify prints, and no page marks a command to run as verify',
     ])
+  })
+
+  it("hold what a page says a step prints to the step's output, with the page and line", () => {
+    const resolve = liveResolve(published)
+    const { outputs } = readMarks([guide('A thread lasts 30 minutes.')], resolve)
+    const printed = (text: string) => new Map([['buy.want' as const, [text]]])
+    expect(
+      outputProblems(
+        outputs,
+        printed('Booked with Tinderbrook Compute.\n$26.40   reserved.'),
+        resolve,
+      ),
+    ).toEqual([])
+    expect(said(outputProblems(outputs, printed('Booked. $126.40 reserved.'), resolve))).toEqual([
+      'fern/docs/pages/buy-something.mdx:10 The page says buy.want prints "$26.40 reserved", and on testnet it didn\'t',
+    ])
+    // A step that didn't run is said on its command's line, and not again here.
+    expect(outputProblems(outputs, new Map(), resolve)).toEqual([])
   })
 
   it('lists the guides that mark nothing, and never fails for them', () => {
