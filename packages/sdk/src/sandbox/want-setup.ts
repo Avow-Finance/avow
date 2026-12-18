@@ -848,7 +848,7 @@ export async function bookSetupBooking(
   // as a refresh of its own.
   const ordered = sameHex(approval.message.termsHash, booked.booking.termsHash)
     ? booked
-    : await bookingToOrder(booked, read)
+    : await bookingToOrder(booked, read, approval.message.termsHash)
   const agent = await sandboxAgent({
     ...reach,
     ...(read.store ? { store: read.store } : {}),
@@ -885,14 +885,23 @@ export async function bookSetupBooking(
 }
 
 /**
- * The booking to order for the folder's setup: `booked` when Avow holds the same, or Avow's when it
- * checks as a refresh of it, by `bookingAvowHolds`. It throws when Avow holds another booking that
- * doesn't, since ordering the kept one would be refused and nothing else is this folder's to order.
+ * The booking to order for the folder's setup when the person's approval names other terms than
+ * `booked`: Avow's booking when it checks as a refresh of `booked`, by `bookingAvowHolds`, and its
+ * terms are the ones the approval names. It throws otherwise, since ordering any other booking
+ * would be refused and nothing else is this folder's to order.
  */
-async function bookingToOrder(booked: BookedWant, read: SetupCallOptions): Promise<BookedWant> {
+async function bookingToOrder(
+  booked: BookedWant,
+  read: SetupCallOptions,
+  approved: Hex,
+): Promise<BookedWant> {
+  const unapproved = () =>
+    new Error(
+      "Your person's approval names other terms than the booking this setup holds, so nothing was ordered.",
+    )
   const standing = await readSetupStanding(read)
   const held = standing?.request.terms.booking
-  if (!standing || held === undefined || sameSetupBooking(held, booked.booking)) return booked
+  if (!standing || held === undefined || sameSetupBooking(held, booked.booking)) throw unapproved()
   const send = read.fetch ?? ((input, init) => fetch(input, init))
   const deployment = () => loadSandboxDeployment(read.screenUrl ?? SANDBOX_SCREEN_URL, send)
   const taken = await bookingAvowHolds(
@@ -916,5 +925,6 @@ async function bookingToOrder(booked: BookedWant, read: SetupCallOptions): Promi
       "Avow holds another booking for this folder's setup than the one this folder kept, and it doesn't check as a fresh quote of it, so nothing was ordered.",
     )
   }
+  if (!sameHex(taken.booking.termsHash, approved)) throw unapproved()
   return taken
 }
