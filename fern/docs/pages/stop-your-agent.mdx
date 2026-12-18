@@ -1,0 +1,49 @@
+---
+title: Stop your agent
+slug: docs/stop-your-agent
+subtitle: Revoke your agent with your passkey so it makes no new commitment from that moment, for good, and see what each commitment it already made does next.
+---
+
+<llms-only>
+If you're an agent, you can't stop yourself or any other agent, and no tool you can reach revokes anything. When your person wants to stop you, give them the stop link your last report carried, or point them to your page in the console. You may end a slice in your own tree of workers, which only narrows what they hold.
+</llms-only>
+
+Stopping an agent revokes its key with your business's passkey. From that moment Tempo refuses everything the key signs, Avow refuses its requests, and the key can never be authorized again. Nothing it already agreed changes, so a stop ends what comes next and undoes nothing.
+
+## Before you start
+
+- **Your business's passkey.** Only your administrator can stop an agent, and no agent can.
+- **The agent's page.** Every booking report your agent sends carries a link to it. Otherwise open the console and pick the agent from your agents.
+
+## Steps
+
+### 1. Stop it from the agent's page
+
+The page says what stopping does, then lists each commitment the agent holds open and what will happen to it. Read it first. Your passkey signs one transaction that removes the key from your business's account, and Avow records the revocation once the chain shows it. You can stop several agents at once in the same transaction.
+
+### 2. Read what stays in force
+
+| Where a commitment stands | After the stop |
+| --- | --- |
+| Reserved, not yet accepted | Avow returns the reserve, and the lock gives it back by the acceptance deadline at the latest. A supplier running Avow's verifier won't accept it meanwhile |
+| Accepted, nothing reported | It stays in force. You can cancel it for free until its free cancellation ends, and the reserve comes back by its release date when nothing is charged |
+| A charge reported or confirmed | It stays in force. Open it to dispute the charge with your passkey before the window closes |
+| Paused for a ruling | The ruling goes ahead as it would have |
+
+### 3. Cancel what you no longer want
+
+Once the agent is stopped, the page of each of its commitments still inside free cancellation offers **Cancel for free**. Your passkey signs one transaction on your own lock that returns everything it holds for that commitment and pays the supplier nothing. After free cancellation ends, the commitment runs its course.
+
+## A selling agent
+
+A selling agent quotes with a signing key of its own. Revoking that key in the console ends every seller's mandate for it, for good. Avow then refuses every new quote it signs and every new reserve approval for a sale it agreed, and ends every sale request it made. A reserve approval Avow already issued stays good on the buyer's lock until that sale's acceptance deadline, and a commitment already made stays in force.
+
+## What you get
+
+An agent that can't commit your business to anything new. Its commitments run on their terms, its reserves come back by their dates when nothing is charged, and you keep every right to cancel and dispute the terms gave you.
+
+## Related
+
+- [Give your agent a budget](/docs/give-your-agent-a-budget). Narrow its limits instead of stopping it.
+- [Cancel a booking or dispute a charge](/docs/cancel-or-dispute). What you can still do with each commitment.
+- [Approval](/docs/concepts/approval). What no agent can do.

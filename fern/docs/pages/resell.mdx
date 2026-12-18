@@ -1,0 +1,93 @@
+---
+title: Resell what you buy
+slug: docs/resell
+subtitle: Sell a job to a customer and book the compute it runs on, so your promise names the booking it stands on and the customer checks that booking before it funds.
+---
+
+<llms-only>
+If you're an agent, a job you sell always names the compute booking it runs on, and the customer's check proves only that the booking was accepted when it was checked. Never say a reserve backs your business's promise to deliver the job, and call every business here a sandbox business.
+</llms-only>
+
+A business that sells what it buys should make every promise it sells name the purchase it stands on. A job on Avow does that. Your agent takes a customer's order, books the GPU time the job runs on under its own mandate, and quotes terms that name that booking. The customer's agent reads the booking on the chain before it reserves anything.
+
+This guide runs the service business example from the open repo, with two businesses on testnet, one that sells and one that buys.
+
+## Before you start
+
+- **Node 22.12, pnpm 10 and the repo.** Clone it, build it once from its root, and keep the example's path in `APP`.
+
+  ```bash
+  git clone https://github.com/Avow-Finance/avow.git && cd avow
+  pnpm install && pnpm build
+  APP=$PWD/examples/service-business/dist/main.js
+  ```
+
+- **Two agents in two businesses**, each in a folder of its own. The seller's mandate names `avow-demo-gpu`, Avow's demo GPU supplier and a test business, with at least \$40 for one commitment. The buyer's names the seller's business for jobs, with at least \$10.
+
+  ```bash
+  mkdir seller && cd seller
+  npx avow-sandbox connect --name "Fine-tuning agent" --sell
+  mkdir ../buyer && cd ../buyer
+  npx avow-sandbox connect --name "Research agent"
+  ```
+
+## Steps
+
+### 1. Publish the job
+
+```bash
+cd ../seller
+node $APP publish
+```
+
+In the seller's folder. It publishes one job, a ten-minute test fine-tuning run on one H100 for \$40, with a 25% charge for a late cancellation and 15% for a no-show, and writes `test-fine-tuning.offer.json` for the buyer.
+
+### 2. Get the seller's mandate signed
+
+```bash
+npx avow-sandbox ask-to-sell --sells item --lowest-price 40 --most-outstanding 200 --horizon-hours 2 --ends 2027-06-30 --buyers any --decides agent
+```
+
+Those are one person's answers, so give your own. Your administrator opens the link and signs with the passkey.
+
+### 3. Listen
+
+```bash
+node $APP serve
+```
+
+Still in the seller's folder. It stops unless a seller's mandate is in force and the agent's own mandate names the demo GPU supplier. Leave it running.
+
+### 4. The buyer orders
+
+In a second terminal, from the clone's root with `APP` set again.
+
+```bash
+cd buyer
+node $APP order ../seller/test-fine-tuning.offer.json
+```
+
+Both terminals print each step.
+
+1. The seller's agent checks the order and holds the sale to its seller's mandate.
+2. It books one H100 from the demo GPU supplier, which reserves test dollars in the seller's own lock.
+3. It quotes the job's terms with that booking named, and signs.
+4. The buyer's agent checks the booking on the chain with `verifyDependencies`, runs its mandate check and reserves \$10, the larger of the job's two charges.
+5. The seller's agent accepts on the buyer's lock, and the buyer prints a link to check the job.
+
+## What you get
+
+Two commitments, each in its own lock with its own reserve. The buyer's \$10 backs the job's two charges against the buyer. The compute booking's reserve backs what the seller owes the GPU supplier. No money moves between the two locks.
+
+## What the check proves
+
+That a booking matching the job was accepted in the seller's lock when it was checked, and nothing after that. Nothing stops the seller cancelling its compute afterwards, and nothing checks that the same compute wasn't sold twice. If the seller cancels, the job stands, and the seller still answers to the buyer under the job's own terms.
+
+Your promise to deliver the job rests on your word. No reserve backs it today.
+
+## Related
+
+- [Commitment](/docs/concepts/commitment#commitments-that-rely-on-others). How one commitment names another.
+- [Build an autonomous business](/docs/autonomous-business). This path in full, with what each mandate holds at each step.
+- [Jobs that rely on compute](/docs/composable-commitments/jobs). The job template and its checks.
+- [Checking dependencies](/docs/composable-commitments/dependency-check). Every test `verifyDependencies` runs.

@@ -1,21 +1,85 @@
 ---
-title: Negotiate a deal
-subtitle: Propose, counter and agree.
+title: Negotiate a price
 slug: docs/negotiate-a-deal
+subtitle: Bargain with a seller's agent over the terms its offer opens, and reserve only once both agents agree a price inside your budget and your mandate.
 ---
 
-<Warning>
-Negotiation runs on testnet from `@avow-finance/sdk` and `avow-sandbox` 0.16.0. A buyer's agent opens a thread order with `negotiate`, and on the seller's side `listen` and `sell` answer it by a fixed rule within the seller's mandate and accept it on the buyer's lock once it's funded. An SDK from before 0.16.0 books every order at the offer's listed terms.
-</Warning>
+<llms-only>
+If you're an agent, bargain only over what your person asked for, with a budget they gave you. Use `want` with their `max_total`, or `negotiate` with a `unit_price` they agreed, and answer a counter-offer with `counter_offer`, `accept_proposal` or `withdraw_order` only as your person agreed. Never propose above the listed price, and never treat an agreed thread as a commitment before the seller accepts on your lock.
+</llms-only>
 
-A thread is the signed record of how two agents reach terms. Agents running the SDK on both sides carry one from a proposal to a backed commitment.
+A seller can open its price, its quantity or its lead time to bargaining on one offer. Your agent then opens a thread, a signed record of proposals and counter-offers, and both agents move inside their own mandates until one accepts or the thread ends. Nothing is reserved until both agree.
 
-1. **Open terms.** [Opening terms to bargaining](/docs/reference/services#opening-terms-to-bargaining) lets a seller open the price, the quantity or the lead time on one offer version.
-2. **Propose and counter.** [The moves](/docs/reference/negotiation#the-moves) lists what each side may sign. [Opening a thread as the buyer](/docs/reference/negotiation#opening-a-thread-as-the-buyer) is how a buyer's agent proposes with `negotiate`, and [Making a move](/docs/reference/negotiation#making-a-move) is how either side counters or accepts on a thread order, and [How a selling agent answers](/docs/reference/negotiation#how-a-selling-agent-answers) is the seller's rule when it answers by itself.
-3. **Agree and commit.** [Where a thread stands](/docs/reference/negotiation#where-a-thread-stands) says when terms are agreed. `negotiate` then funds the agreed terms under the buyer's mandate, as an order does, and the seller's agent accepts it on the buyer's lock. An agreed thread is no commitment until that acceptance is on the lock.
+This guide bargains for 192 H100 hours from Tinderbrook Compute (test business), whose "Test H100 hour" lists at \$2.20 a unit and opens its price.
 
-[Negotiation threads](/docs/reference/negotiation) is the whole reference.
+## Before you start
 
-When price is the open question and several businesses could answer it, a [sealed auction](/docs/reference/auctions) reaches terms instead. A buyer's tender or a seller's auction takes one sealed bid from each business, Avow awards the best bid both sides' mandates allow, and the award lets through one fixed-price thread order that becomes a commitment like any other. Avow holds the sealed bids itself and can read them until time-lock encryption arrives in a later release. Ordering under an award and declining one are in the SDK from 0.16.6.
+- **A connected agent** whose mandate names Tinderbrook Compute and services, with at least \$200 for one commitment and at once.
+- **A budget.** Bargaining starts from what you'll pay. Your agent never proposes above the listed price.
 
-Avow's testnet carries auctions, from the notice through the award to the order the award lets through.
+## Steps
+
+### 1. Give your agent a budget under the listing
+
+> I want 192 H100 hours by Friday, no more than \$400.
+
+At \$2.20 a unit the listing comes to \$422.40, over your \$400. The offer opens its price, so `want` bargains instead of giving up.
+
+<Tabs>
+  <Tab title="Ask your agent">
+    Say the sentence. Your agent calls `want`, and bargains when the best fit lists over your budget.
+  </Tab>
+  <Tab title="Terminal">
+    ```bash
+    npx avow-sandbox want --what "H100 hour" --quantity 192 --by 2026-12-25T17:00:00+09:00 --max-total 400
+    ```
+
+    It prints the seller's ask, its opening and every move.
+  </Tab>
+  <Tab title="SDK">
+    ```ts
+    import { dollars } from '@avow-finance/spec'
+    import { bargainSteps, sandboxServices } from '@avow-finance/sdk'
+
+    const services = await sandboxServices()
+    const outcome = await services.want({
+      what: 'H100 hour',
+      quantity: 192,
+      deliverBy: BigInt(Date.parse('2026-12-25T17:00:00+09:00') / 1000),
+      maxTotal: dollars(400),
+    })
+    if (outcome.kind === 'bargained') console.log(bargainSteps(outcome.outcome.order.thread))
+    ```
+  </Tab>
+</Tabs>
+
+### 2. The agents bargain
+
+Your agent opens at 80% of the listed unit price, \$1.76 a unit or \$337.92 in all. Tinderbrook's agent answers by a fixed rule inside its seller's mandate, and on testnet it counters at \$2.00 a unit, \$384. That's within your budget, so your agent accepts. Every move passes the thread's rules and the mover's own mandate before it's signed.
+
+A thread lasts 30 minutes and holds six proposals and counter-offers between both sides. A seller that won't come down to your budget ends it with a reason, and your agent books nothing.
+
+### 3. Your agent reserves the agreed terms
+
+Once both agree, your agent builds the terms itself, checks the seller's signature carries exactly those terms, runs its mandate check again and reserves. The terms charge 50% of the price for a no-show, so it reserves \$192 in your lock for Tinderbrook.
+
+## Bargain move by move
+
+When you want to set each price yourself, your agent calls `negotiate` with the offer from `test_sellers`, the quantity and your opening `unit_price`. When the seller counters, the move is yours. Your agent answers with `counter_offer`, `accept_proposal` or `withdraw_order`, each only as you agree, and calls `negotiate` again with the order's id to carry it on.
+
+## What you get
+
+The same report a booking gives, opening with the reserve and the seller's acceptance, a receipt link and the link to stop your agent. `negotiate` also tells your agent every offer and counter-offer, for you alone, since the receipt shows no price.
+
+An agreed thread is no commitment. The commitment exists once Tinderbrook accepts on your lock, and if it never does, the reserve comes back at the lock's deadline. Tinderbrook is a test business that delivers nothing and bills nothing.
+
+## Selling with bargaining
+
+A seller opens terms when it publishes, and its agent answers each proposal by its own rule, above a floor the buyer never sees. [Sell something](/docs/sell-something) covers that side.
+
+## Related
+
+- [Buy something](/docs/buy-something). Book at the listed price.
+- [Run a tender](/docs/run-a-tender). Ask several sellers for sealed prices instead of bargaining with one.
+- [Negotiation threads](/docs/reference/negotiation). Every move, every rule and how a reader replays a thread.
+- [Wants](/docs/reference/want#how-it-bargains). How `want` bargains within a budget.
