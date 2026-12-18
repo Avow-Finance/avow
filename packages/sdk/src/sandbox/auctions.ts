@@ -116,6 +116,7 @@ export class AuctionRefusal extends Error {
  * lapsed within a day of each other. Nothing was taken, and the bid stays unsent.
  */
 export class BidderCooldown extends Error {
+  readonly reason = 'auction.bidder_cooldown' satisfies ReasonCode
   readonly retryAt: bigint
   constructor(retryAt: bigint) {
     super(

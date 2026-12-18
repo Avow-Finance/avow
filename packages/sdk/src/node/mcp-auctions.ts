@@ -36,6 +36,7 @@ import {
 } from './auction-words.js'
 import { dollarsOf, exactTime } from './booking-input.js'
 import { type BusinessNamer, namerFrom, type TestBusinesses } from './business-words.js'
+import { refusalCodeOf, refusedAnswer } from './next-step.js'
 import type { ToolAnswer } from './tool-answer.js'
 
 /**
@@ -467,8 +468,17 @@ function yourBidAnswer(you: YourBid | null) {
   }
 }
 
-/** A refusal before anything was signed, or of Avow's copy, in words the model can pass on. */
+/**
+ * A refusal before anything was signed, or of Avow's copy, in words the model can pass on, ending
+ * with what to do next about its reason code.
+ */
 function refused(error: unknown, now: bigint): ToolAnswer | null {
+  const answer = refusalWords(error, now)
+  return answer && refusedAnswer(answer, refusalCodeOf(error))
+}
+
+/** A refusal's own words and facts, or null for an error that is no refusal of these tools. */
+function refusalWords(error: unknown, now: bigint): ToolAnswer | null {
   const said = auctionRefusalSentence(error, now)
   if (said === null) return null
   if (error instanceof BidderCooldown) {

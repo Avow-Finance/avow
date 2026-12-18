@@ -14,6 +14,7 @@ import {
   sandboxLoop,
 } from '../sandbox/loop.js'
 import { micros } from '../sandbox/terms.js'
+import { withNextStep } from './next-step.js'
 import { fileStore } from './platform.js'
 
 const at = (unix: bigint) => new Date(Number(unix) * 1000).toISOString()
@@ -149,13 +150,16 @@ export function stoppedLines(stop: LoopStopped): string[] {
       : ''
     return `${holds}${ruling} Check it at ${h.link}`
   }
-  return [
+  const lines = [
     stop.message,
     ...(stop.reason ? [`The reason code is ${stop.reason}.`] : []),
     ...(stop.held.length === 0
       ? ['The run booked nothing, so nothing is held.']
       : stop.held.map(held)),
   ]
+  // What to do next comes last, after what the lock holds.
+  const last = lines.length - 1
+  return lines.map((line, i) => (i === last ? withNextStep(line, stop.reason) : line))
 }
 
 /**

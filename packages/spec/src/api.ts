@@ -16,7 +16,7 @@ import {
 } from './eip712.js'
 import { address, bytes32, hexBytes, objectJson, signedJson, u64 } from './json-fields.js'
 import { isSignedMandate, type MandateProof, parseMandateProof } from './mandate-proof.js'
-import { REASON_CODES, type ReasonCode } from './reasons.js'
+import { isReasonCode, REASON_CODES, type ReasonCode } from './reasons.js'
 import type { ReserveRequest } from './types.js'
 import {
   approvalJson,
@@ -616,7 +616,7 @@ export function parseApiError(
   const parsed = apiErrorJson.safeParse(json)
   if (!parsed.success) return null
   const { reason, message } = parsed.data.error
-  return { reason: Object.hasOwn(REASON_CODES, reason) ? (reason as ReasonCode) : null, message }
+  return { reason: isReasonCode(reason) ? reason : null, message }
 }
 
 /**

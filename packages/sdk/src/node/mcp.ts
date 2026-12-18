@@ -128,6 +128,7 @@ import {
 import { type Connection, mcpConnection } from './mcp-connection.js'
 import { SETUP_TOOL_DEFS, SETUP_TOOLS, type SetupTool, setupTools } from './mcp-setup.js'
 import { SLICE_TOOL_DEFS, SLICE_TOOLS, type SliceTool, sliceTools } from './mcp-slices.js'
+import { refusalCodeOf, refusedAnswer } from './next-step.js'
 import { readSearchInput, searchSentences } from './offer-search.js'
 import { type ApprovalOpener, approvalOpener, NO_OPENER, openedSentence } from './open-approval.js'
 import { fileStore, SANDBOX_DIR, takeRun } from './platform.js'
@@ -139,6 +140,7 @@ import {
   offerSentences,
   orderLink,
   orderSentence,
+  outcomeRefusal,
   outcomeSentence,
   readOfferInput,
   readSharedOffer,
@@ -168,7 +170,7 @@ import {
   toolSetsInUse,
   toolsIn,
 } from './tool-sets.js'
-import { bookedLines, sellerWords, unsentLines, wantFacts } from './want.js'
+import { bookedLines, sellerWords, unsentLines, wantFacts, wantRefusal } from './want.js'
 import { bargainedLines, bargainFacts, bargainingLines, bargainStartWords } from './want-bargain.js'
 import {
   approvedBookingAnswer,
@@ -464,11 +466,14 @@ function mandateSuppliers(
  */
 function supplierRequired(suppliers: { id: string; name: string | null }[]): ToolAnswer {
   const code = 'booking.supplier_required' as const
-  return {
-    text: `Your mandate allows several suppliers, ${suppliers.map((s) => s.id).join(', ')}. Choose one of these suppliers and ask again, with supplier set to its id. Nothing was booked.`,
-    structured: { status: 'needs_supplier', code, sentence: describeReason(code), suppliers },
-    isError: false,
-  }
+  return refusedAnswer(
+    {
+      text: `Your mandate allows several suppliers, ${suppliers.map((s) => s.id).join(', ')}. Choose one of these suppliers and ask again, with supplier set to its id. Nothing was booked.`,
+      structured: { status: 'needs_supplier', code, sentence: describeReason(code), suppliers },
+      isError: false,
+    },
+    code,
+  )
 }
 
 /** The tools, kept to what shows the authority model and nothing more. */
@@ -1692,27 +1697,30 @@ export function mcpAgent(
       layer: answer.layer,
       amounts: answer.amounts,
     }
-    return {
-      text: [
-        `Ordering ${what} wouldn't pass: ${layer} would refuse it, with reason code ${answer.code}. Nothing was ordered.`,
-        refused
-          ? refusalSentence(refused, answer.resumesAt ?? null)
-          : "The offer can't be priced in that quantity, so check the offer and how many units it takes in one booking.",
-      ].join(' '),
-      structured: {
-        status: 'would_be_refused',
-        code: answer.code,
-        layer: answer.layer,
-        ...(refused
-          ? {
-              sentence: refusalSentence(refused, answer.resumesAt ?? null),
-              ...retryFacts(refused, answer.resumesAt ?? null),
-            }
-          : {}),
-        ...shared,
+    return refusedAnswer(
+      {
+        text: [
+          `Ordering ${what} wouldn't pass: ${layer} would refuse it, with reason code ${answer.code}. Nothing was ordered.`,
+          refused
+            ? refusalSentence(refused, answer.resumesAt ?? null)
+            : "The offer can't be priced in that quantity, so check the offer and how many units it takes in one booking.",
+        ].join(' '),
+        structured: {
+          status: 'would_be_refused',
+          code: answer.code,
+          layer: answer.layer,
+          ...(refused
+            ? {
+                sentence: refusalSentence(refused, answer.resumesAt ?? null),
+                ...retryFacts(refused, answer.resumesAt ?? null),
+              }
+            : {}),
+          ...shared,
+        },
+        isError: false,
       },
-      isError: false,
-    }
+      answer.code,
+    )
   }
 
   async function check(args: Record<string, unknown>): Promise<ToolAnswer> {
@@ -1766,22 +1774,25 @@ export function mcpAgent(
       }
     }
     const refused = { code: answer.code, layer: answer.layer, amounts: answer.amounts }
-    return {
-      text: [
-        `Booking ${usd(reserve)} with ${supplier} wouldn't pass: ${answer.layer === 'sdk' ? 'the SDK' : answer.layer} would refuse it, with reason code ${answer.code}. Nothing was booked.`,
-        refusalSentence(refused, answer.resumesAt ?? null),
-      ].join(' '),
-      structured: {
-        status: 'would_be_refused',
-        code: answer.code,
-        layer: answer.layer,
-        sentence: refusalSentence(refused, answer.resumesAt ?? null),
-        ...retryFacts(refused, answer.resumesAt ?? null),
-        supplier,
-        amounts,
+    return refusedAnswer(
+      {
+        text: [
+          `Booking ${usd(reserve)} with ${supplier} wouldn't pass: ${answer.layer === 'sdk' ? 'the SDK' : answer.layer} would refuse it, with reason code ${answer.code}. Nothing was booked.`,
+          refusalSentence(refused, answer.resumesAt ?? null),
+        ].join(' '),
+        structured: {
+          status: 'would_be_refused',
+          code: answer.code,
+          layer: answer.layer,
+          sentence: refusalSentence(refused, answer.resumesAt ?? null),
+          ...retryFacts(refused, answer.resumesAt ?? null),
+          supplier,
+          amounts,
+        },
+        isError: false,
       },
-      isError: false,
-    }
+      answer.code,
+    )
   }
 
   async function book(args: Record<string, unknown>): Promise<ToolAnswer> {
@@ -1838,7 +1849,7 @@ export function mcpAgent(
         micros === null ? null : Number(micros) / 1_000_000
       // A reserve that never landed with no reason given is a failure, and nothing refused it.
       const failed = error.layer === 'unknown'
-      return {
+      const answer: ToolAnswer = {
         text: failed
           ? `The booking failed, with reason code ${error.code}. ${error.message}`
           : `Refused by ${error.layer === 'sdk' ? 'the SDK' : error.layer}, with reason code ${error.code}. ${error.message}`,
@@ -1863,6 +1874,7 @@ export function mcpAgent(
         },
         isError: false,
       }
+      return refusedAnswer(answer, error.code)
     }
   }
 
@@ -1873,11 +1885,12 @@ export function mcpAgent(
       typeof args.payee === 'string' && args.payee.trim() !== '' ? args.payee.trim() : null
     if (payee !== null && !isPayee(payee)) throw new RangeError(`${payee} isn't an address`)
     const checked = await checkShared(payee ? { link, payee } : { link })
-    return {
+    const answer = {
       text: sharedSentences(checked).join(' '),
       structured: sharedJson(checked),
       isError: false,
     }
+    return checked.standing ? answer : refusedAnswer(answer, checked.reason)
   }
 
   async function commitmentEvents(args: Record<string, unknown>): Promise<ToolAnswer> {
@@ -2168,11 +2181,14 @@ export function mcpAgent(
       }
     }
     if (!outcome.ok) {
-      return {
-        text: outcome.notice,
-        structured: { asked: false, reason: outcome.reason, notice: outcome.notice },
-        isError: false,
-      }
+      return refusedAnswer(
+        {
+          text: outcome.notice,
+          structured: { asked: false, reason: outcome.reason, notice: outcome.notice },
+          isError: false,
+        },
+        outcome.reason,
+      )
     }
     const facts = requestFacts(outcome.asked)
     return {
@@ -2252,16 +2268,19 @@ export function mcpAgent(
     }
     const outcome = await mine.askToApproveSale(waiting)
     if (!outcome.ok) {
-      return {
-        text: outcome.notice,
-        structured: {
-          order: orderId,
-          asked: false,
-          reason: outcome.reason,
-          notice: outcome.notice,
+      return refusedAnswer(
+        {
+          text: outcome.notice,
+          structured: {
+            order: orderId,
+            asked: false,
+            reason: outcome.reason,
+            notice: outcome.notice,
+          },
+          isError: false,
         },
-        isError: false,
-      }
+        outcome.reason,
+      )
     }
     const facts = requestFacts(outcome.asked)
     return {
@@ -2285,7 +2304,10 @@ export function mcpAgent(
       store,
       ...(options.fetch ? { fetch: options.fetch } : {}),
     })
-    return { text: requestSentence(asked), structured: requestFacts(asked), isError: false }
+    const answer = { text: requestSentence(asked), structured: requestFacts(asked), isError: false }
+    const { status } = asked.request
+    // A change that failed to land says why, so it ends with what to do next about that code.
+    return status.state === 'failed' ? refusedAnswer(answer, status.reason) : answer
   }
 
   // What cancelling one commitment costs now, said before anyone cancels it.
@@ -2421,11 +2443,14 @@ export function mcpAgent(
   async function listOffer(args: Record<string, unknown>): Promise<ToolAnswer> {
     const listed = await (await services()).listWithAvow(versionIdOf(args))
     if (!listed.ok) {
-      return {
-        text: listed.notice,
-        structured: { listed: false, reason: listed.reason },
-        isError: false,
-      }
+      return refusedAnswer(
+        {
+          text: listed.notice,
+          structured: { listed: false, reason: listed.reason },
+          isError: false,
+        },
+        listed.reason,
+      )
     }
     const { listing, standing } = listed
     return {
@@ -2459,13 +2484,14 @@ export function mcpAgent(
     const input = readSearchInput(args)
     if ('error' in input) throw new RangeError(input.error)
     const outcome = await (await open(null)).searchOffers(input)
-    return {
+    const answer = {
       text: searchSentences(outcome).join(' '),
       structured: outcome.ok
         ? { listed: true, ...(toWire(outcome.result) as Record<string, unknown>) }
         : { listed: false, reason: outcome.reason, notice: outcome.notice },
       isError: false,
     }
+    return outcome.ok ? answer : refusedAnswer(answer, outcome.reason)
   }
 
   /**
@@ -2616,11 +2642,14 @@ export function mcpAgent(
     const choice = await mine.findForWant(read)
     if (choice.kind === 'bargain') return bargainWant(mine, read, choice)
     if (choice.kind !== 'book') {
-      return {
-        text: unsentLines(choice, read).join(' '),
-        structured: wantFacts(choice, null, clock()),
-        isError: false,
-      }
+      return refusedAnswer(
+        {
+          text: unsentLines(choice, read).join(' '),
+          structured: wantFacts(choice, null, clock()),
+          isError: false,
+        },
+        wantRefusal(choice),
+      )
     }
     const offer = choice.candidate.version
     const sent = await sendOnce(mine, {
@@ -2812,7 +2841,7 @@ export function mcpAgent(
     // A lapsed order from a card isn't sent again, since its deadlines are the person's.
     const fromCard =
       outcome && !again && now.status === 'expired' && (await mine.purchaseOf(orderId))?.fixed
-    return {
+    const answer: ToolAnswer = {
       text: [
         ...said,
         orderSentence(now),
@@ -2839,6 +2868,7 @@ export function mcpAgent(
       },
       isError: false,
     }
+    return outcome ? refusedAnswer(answer, outcomeRefusal(outcome)) : answer
   }
 
   async function orders(): Promise<ToolAnswer> {
@@ -2958,19 +2988,22 @@ export function mcpAgent(
           if (signed && !again) continue
           return sellWithoutMandate(orderId, orderFacts(waiting), kept)
         }
-        return {
-          text:
-            waiting.status === 'requested'
-              ? `${error.message} No quote was sent, so the order is left to lapse.`
-              : `${error.message} The order isn't accepted, so the buyer's reserve goes back once the acceptance deadline passes.`,
-          structured: {
-            ...orderFacts(waiting),
-            step: null,
-            acceptedIn: null,
-            refused: error.reason,
+        return refusedAnswer(
+          {
+            text:
+              waiting.status === 'requested'
+                ? `${error.message} No quote was sent, so the order is left to lapse.`
+                : `${error.message} The order isn't accepted, so the buyer's reserve goes back once the acceptance deadline passes.`,
+            structured: {
+              ...orderFacts(waiting),
+              step: null,
+              acceptedIn: null,
+              refused: error.reason,
+            },
+            isError: true,
           },
-          isError: true,
-        }
+          error.reason,
+        )
       }
     }
     if (awaiting) {
@@ -3281,11 +3314,15 @@ export function mcpAgent(
         if (name === 'confirm_booking') return await tools.confirm(args)
         return await commitments()
       } catch (error) {
-        return {
-          text: error instanceof Error ? error.message : String(error),
-          structured: {},
-          isError: true,
-        }
+        // A refusal thrown with its reason code ends with what to do next about that code.
+        return refusedAnswer(
+          {
+            text: error instanceof Error ? error.message : String(error),
+            structured: {},
+            isError: true,
+          },
+          refusalCodeOf(error),
+        )
       }
     },
   }

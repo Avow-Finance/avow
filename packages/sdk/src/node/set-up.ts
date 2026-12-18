@@ -9,6 +9,7 @@ import {
   type SetupStanding,
   savedSetup,
   setUpAvow,
+  setupEndedCode,
   setupEndedSentence,
   setupLinkWaitsSentence,
   setupMoved,
@@ -16,6 +17,7 @@ import {
 import type { SandboxStore } from '../sandbox/store.js'
 import { momentWords } from '../sandbox/time-words.js'
 import { loadPendingWant, personOffset } from '../sandbox/want-setup.js'
+import { withNextStep } from './next-step.js'
 import { fileStore } from './platform.js'
 import { readSetupInput } from './setup-input.js'
 import { bookingRefreshedLine } from './want-setup.js'
@@ -64,7 +66,7 @@ const MOVED =
 export function standingLines(s: SetupStanding, offsetMinutes?: number): string[] {
   const r = s.request
   const ended = setupEndedSentence(r)
-  if (ended) return [ended]
+  if (ended) return [withNextStep(ended, setupEndedCode(r))]
   if (setupMoved(r)) return [`${MOVED} Run set-up to wait for its administrator's approval.`]
   if (r.status.state === 'waiting') {
     return [

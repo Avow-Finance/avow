@@ -50,6 +50,7 @@ import {
 import { receiptUrl, verifyUrl } from '../sandbox/session.js'
 import { HOW_TO_BARGAIN, openTermsSentence, readOpenTerms } from './bargain.js'
 import { bargainWayOut } from './guided-bargain.js'
+import { withNextStep } from './next-step.js'
 import { readSearchArgs, searchSentences } from './offer-search.js'
 import { fileStore } from './platform.js'
 import { specSentence } from './spec-sentence.js'
@@ -452,6 +453,17 @@ export function outcomeSentence(outcome: ServiceBuyOutcome): string {
     : `The order was refused with reason code ${outcome.reason}, and nothing was reserved.`
 }
 
+/**
+ * The reason code a buy that ended without a commitment names for its buyer: the supplier's reason
+ * for a decline, or the code the order stopped with. Null when the buy went through, when the
+ * buyer withdrew it, and when the supplier only hasn't answered yet.
+ */
+export function outcomeRefusal(outcome: ServiceBuyOutcome): string | null {
+  if (outcome.ok || canOrderAgain(outcome)) return null
+  if (outcome.order.status === 'declined') return outcome.order.decline.reason
+  return outcome.order.status === 'withdrawn' ? null : outcome.reason
+}
+
 /** An offer read from what a supplier shared, as an object or as its JSON text. */
 export function readSharedOffer(shared: unknown): ServiceOfferVersion | null {
   let json = shared
@@ -766,7 +778,7 @@ export async function orderServiceCommand(args: readonly string[]): Promise<void
       else console.log('Accepted.')
     },
   })
-  if (!outcome.ok) fail(outcomeSentence(outcome))
+  if (!outcome.ok) fail(withNextStep(outcomeSentence(outcome), outcomeRefusal(outcome)))
 }
 
 /** The terms file `ask-to-sell` names, or what's wrong with its arguments. */

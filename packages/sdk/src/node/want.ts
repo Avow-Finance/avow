@@ -37,7 +37,13 @@ import {
 } from './booked-report.js'
 import { changeInputArgs } from './change-input.js'
 import { readSearchInput, STRANGERS_WORDS } from './offer-search.js'
-import { orderLink, orderReceipt, orderSentence, outcomeSentence } from './services.js'
+import {
+  orderLink,
+  orderReceipt,
+  orderSentence,
+  outcomeRefusal,
+  outcomeSentence,
+} from './services.js'
 import { changeSaid } from './try-ask.js'
 
 /**
@@ -441,6 +447,17 @@ export function unsentLines(
         'Fewer units, a later delivery, a higher total or other words may find one.',
       ]
   }
+}
+
+/**
+ * The reason code a want that booked nothing names: the mandate's refusal of its best fit, or what
+ * its order ended with. Null for a want that booked, found no fit or still waits on its supplier.
+ */
+export function wantRefusal(outcome: Exclude<WantOutcome, { kind: 'bargained' }>): string | null {
+  if (outcome.kind === 'needs_approval' || outcome.kind === 'refused') {
+    return outcome.best.refusal.code
+  }
+  return outcome.kind === 'booked' ? outcomeRefusal(outcome.outcome) : null
 }
 
 /** What a want says once it chose an offer and its order ended without a funded reserve. */
