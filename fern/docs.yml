@@ -16,10 +16,10 @@ navigation:
         contents:
           - page: Buy something
             path: ./docs/pages/buy-something.mdx
-          - page: Negotiate a price
-            path: ./docs/pages/negotiate-a-deal.mdx
           - page: Run a tender
             path: ./docs/pages/run-a-tender.mdx
+          - page: Negotiate a price
+            path: ./docs/pages/negotiate-a-deal.mdx
           - page: Cancel a booking or dispute a charge
             path: ./docs/pages/cancel-or-dispute.mdx
       - section: If you're selling
@@ -43,6 +43,10 @@ navigation:
   - section: Concepts
     path: ./docs/pages/concepts/overview.mdx
     contents:
+      - page: What is a commitment?
+        path: ./docs/pages/concepts/what-is-a-commitment.mdx
+      - page: Agentic auctions
+        path: ./docs/pages/concepts/agentic-auctions.mdx
       - page: Commitment
         path: ./docs/pages/concepts/commitment.mdx
       - page: Reserve and lock
@@ -70,6 +74,8 @@ navigation:
     contents:
       - section: Agents and authority
         contents:
+          - page: CLI reference
+            path: ./docs/pages/cli-reference.mdx
           - page: Agent setup in full
             path: ./docs/pages/agent-setup-in-full.mdx
           - page: Connect your own agent

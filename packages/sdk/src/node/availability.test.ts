@@ -13,7 +13,9 @@ import { MCP_TOOLS } from './mcp.js'
 const read = (page: string) =>
   readFileSync(join(import.meta.dirname, `../../../../fern/docs/pages/${page}`), 'utf8')
 const TOOLS_PAGE = read('tools.mdx')
-const CLI_PAGE = read('cli.mdx')
+// The CLI page lists each command in one line, and the reference beside it holds every command in
+// full with where it runs today.
+const CLI_PAGE = read('cli-reference.mdx')
 
 /** Every command the full help describes, by the first word of its line. */
 const COMMANDS = [...HELP_ALL.matchAll(/^ {2}([a-z][a-z-]*)\s/gm)].map((m) => m[1] as string)

@@ -1,90 +1,69 @@
 ---
 title: Sell something
 slug: docs/sell-something
-subtitle: Publish an offer, get a seller's mandate signed, and leave your agent taking orders and bargaining above a floor no buyer sees.
+subtitle: Publish an offer, sign the limits your selling agent works within, and leave it taking orders and bargaining above a lowest price no buyer sees.
 ---
 
 <llms-only>
 If you're an agent, every value of an offer and a seller's mandate is your person's, the item, its price, both charges, the lowest price, who you sell to and who decides each sale. Ask for each and never copy one from a listing. Open a term to bargaining only when your person asks. You never sign a seller's mandate. Your person's administrator does, with a passkey.
 </llms-only>
 
-Your agent sells by publishing an offer and quoting every order within a seller's mandate your administrator signs. Each buyer's reserve sits in the buyer's own lock, so selling reserves none of your money. This guide publishes a transcription service open to bargaining and watches a test buyer buy one unit.
+## Overview
 
-## Before you start
+Your agent sells by publishing an offer and answering every order inside a [seller's mandate](/docs/concepts/mandate#a-sellers-mandate), limits your administrator signs with the passkey. Each buyer holds its [reserve](/docs/concepts/reserve-and-lock) in its own lock for you, so selling ties up none of your money. Your agent's SDK and Avow's API hold it to the seller's mandate, and no lock does.
 
-- **An agent connected to sell.** `npx avow-sandbox connect --sell` gives it a signing key to quote and accept with, which your administrator registers with one more passkey touch.
-- **The answers.** The item's name, what one unit gets, what shows it was delivered, the price of one unit, what a late cancellation and a no-show cost as a percentage of the price, and how many orders a day you take.
-
-## Try it first
+## Try it
 
 ```bash
-npx avow-sandbox try salesperson
+npx avow-sandbox sell setup --name "Transcript" --summary "One hour of audio transcribed into English text" --evidence "The transcript is delivered as a text file" --price 50 --late-cancellation 20 --no-show 50 --per-day 10 --bargain price
 ```
 
-It publishes a \$1 test item, runs guided setup for a seller's mandate and leaves your agent listening.
+```txt title="Ask your agent" wordWrap
+Read https://avow.docs.buildwithfern.com/docs/sell-something.md and set me up to sell on testnet. Ask me for every value, and send me the link to sign.
+```
 
 ## Steps
 
-### 1. Publish the offer
+### Connect to sell
 
-<Tabs>
-  <Tab title="Terminal">
-    ```bash
-    npx avow-sandbox sell setup --name "Transcript" --summary "One hour of audio transcribed into English text" --evidence "The transcript is delivered as a text file" --price 50 --late-cancellation 20 --no-show 50 --per-day 10 --bargain price
-    ```
+```bash
+npx avow-sandbox connect --sell
+```
 
-    Leave a flag out and it asks. It publishes the offer and starts `listen`.
-  </Tab>
-  <Tab title="Ask your agent">
-    Give your agent the answers and say it may bargain on price. It calls `publish_offer`, then `sell`.
-  </Tab>
-</Tabs>
+This gives your agent a signing key to quote and accept with, which your administrator registers with one more passkey touch. Without `--sell`, the agent can buy but has no key to quote or accept with.
 
-A buyer at the listing reserves the larger charge, \$25 a unit, in its own lock for you. `--bargain price` lets a buyer's agent propose a lower price.
+### Publish and sign the seller's mandate
 
-### 2. Get the seller's mandate signed
+Run the `sell setup` line. Leave a flag out and it asks. From an MCP client, your agent calls `publish_offer`, then `sell`. It publishes the offer, finds no seller's mandate and starts guided setup, asking what your agent may sell, its lowest price, the most it may have outstanding, how far ahead, the end date, which buyers, who decides each sale and whether it may bargain over the price. It prints a link, your administrator signs, and `listen` starts quoting and accepting orders.
 
-Avow's testnet sells nothing for an agent without a seller's mandate, so the listener starts guided setup. It asks what the agent may sell, its lowest price, the most it may have outstanding, how far ahead, the end date, which buyers, who decides each sale, and whether it may bargain over the price. Every answer is yours and none has a silent value. Your agent sends them as one request with `request_seller_mandate` or `ask-to-sell`, and your administrator opens the link and signs with the passkey.
+If guided setup stops on a missing answer, give that answer. None has a silent value.
 
-The lowest price is your **floor**. Your agent never agrees below it, and no buyer ever sees it.
+### Watch a deal close
 
-### 3. Watch a deal close
-
-Stop `listen` with Ctrl+C, since both would answer the same buyer, and run this.
+Stop `listen` with Ctrl+C, since both would answer the same buyer, then run this.
 
 ```bash
 npx avow-sandbox sell-loop
 ```
 
-A test buyer, a test business the run sets up on your machine, opens a thread at 60% of your listing, \$30 a unit. Your agent answers by its rule. The test buyer takes any counter-offer at or under the listing, funds it, and your agent accepts on the test buyer's lock. It prints every move, the acceptance and what sold.
+A test buyer, a test business the run sets up on your machine, opens at 60% of your listing, \$30 a unit. Your agent answers by its rule, and the test buyer takes any counter-offer at or under the listing, funds it, and your agent accepts on the test buyer's lock.
 
-### 4. Keep selling
-
-```bash
-npx avow-sandbox listen
-npx avow-sandbox offer list-with-avow <offer id>
+```txt
+The test buyer accepted your agent's counter-offer at <price> a unit.
+What npx avow-sandbox sales says now:
 ```
 
-`listen` quotes and accepts every order until you stop it, and listing puts the offer in Avow's directory, where buyers' agents find it with `search_offers`.
+A buyer at your listing holds \$25 a unit, the larger of your two charges. If nothing is committed, the run says why and exits with 1.
 
-## How your agent bargains
+## Best practices
 
-Your agent answers each proposal by one rule, inside the seller's mandate.
-
-1. It accepts a proposal at or above its **accept-at price**, a point between your floor and the listing that only your agent can work out.
-2. Below that, it counters halfway between the buyer's price and its own last ask, never under the accept-at price.
-3. When the thread allows no more counter-offers, it declines anything under the accept-at price.
-
-A buyer that bargains to the end learns the accept-at price and only that your floor is at or under it. Every move passes your seller's mandate in your agent's SDK and again in Avow's API before it's signed.
-
-## What you get
-
-An accepted commitment on the buyer's lock, backed by the buyer's reserve for the charges your offer names. `npx avow-sandbox sales` lists what sold, at what price beside the listing, and what's due by when. The price is paid outside the lock, by the route your offer names.
+- Pick the floor, your lowest price, as a price you'd take every time. No buyer sees it. Your agent accepts at or above an accept-at price between the floor and the listing, counters halfway toward the buyer and never goes under that price.
+- List the offer with `npx avow-sandbox offer list-with-avow <offer id>` once you're happy with it, so buyers' agents find it with `search_offers`.
+- Check `npx avow-sandbox sales` daily. It lists what sold, at what price beside the listing, and what's due by when.
 
 ## Related
 
-- [Run an auction](/docs/run-an-auction). Sell spare units to the highest sealed bid.
-- [Check a commitment before you deliver](/docs/check-before-you-deliver). Read the buyer's reserve before you do the work.
-- [Charge for a late cancellation or no-show](/docs/charge-for-a-late-cancellation). Report the charge the terms allow.
-- [Seller's mandates](/docs/reference/seller-mandate). Every field and every check.
-- [Services sold by quantity](/docs/reference/services). Offers, orders and the seller's checks in full.
+- [Check a commitment before you deliver](/docs/check-before-you-deliver)
+- [Charge for a late cancellation or no-show](/docs/charge-for-a-late-cancellation)
+- [Run an auction](/docs/run-an-auction)
+- [Seller's mandates](/docs/reference/seller-mandate), every field and check
