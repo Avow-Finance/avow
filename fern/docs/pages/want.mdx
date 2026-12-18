@@ -35,17 +35,19 @@ The MCP tool takes a fifth field with every new want, `asked_in_words`, the pers
 | `want.length_unclear` | The words name a length in months or years, or "overnight", against another unit, so no fixed rule turns one into the other |
 | `want.quantity_unaccounted` | The quantity doesn't account for the words, by the rules below |
 
-What a thing is sold by decides how strict the check is. It's sold by time when `what` names a unit of time, such as `H100 hour`, `H100 per hour` or `hourly H100`, or when the offer the want would book does and `what` names none.
+What a thing is sold by decides how strict the check is. It's sold by time when `what` names a unit of time, such as `H100 hour`, `H100 per hour` or `hourly H100`, or when the offer the want would book does and `what` names none. When `what` names a unit, an offer sold by another unit of time is left out, so 192 of `H100 hour` never books 192 days of an "H100 day".
 
 **Sold by time, the check fails closed.** The quantity passes only when one of these holds.
 
 - The words state it as a total in the seller's unit, such as "192 H100 hours" or "48 GPU-hours".
-- It is a count from the words, or 1 when they give none, times a length of time they give, so "8 H100s for 24 hours" is 192 and "an H100 for 24 hours" is 24. Words that state a total and give no count are held to that total, so "48 GPU hours over 3 days" is 48 and never 72.
+- It is a count from the words times a length of time they give, so "8 H100s for 24 hours" is 192. The count is 1 only when the words give none and say there is one thing, with "a", "an", "single" or the thing in the singular, so "an H100 for 24 hours" is 24. "A pair of" and "a couple of" count 2. Words that state a total and give no count are held to that total, so "48 GPU hours over 3 days" is 48 and never 72.
+- Lengths joined by "and" add up, so "8 H100s for 1 day and 12 hours" is 288. A year is twelve months.
+- A size counts a thing sold by a unit of size, such as `GB month` or an offer sold by the GB-month, so "500 GB of storage for 6 months" is 3000 and "10 TB for 3 months" against `TB month` is 30. Sizes elsewhere, such as "80GB each" beside an H100, are set aside.
 - The words hold no number at all.
 
-Everything else is refused, and the refusal says to state the total in the seller's unit, such as "192 H100 hours (8 H100s for 24 hours)", or to ask the person how long. Where the words already state a total, the refusal names that total and never a count times a length. A count with no length, "8 H100s by Friday" for an hourly item, is refused telling the agent to ask its person how long first. When the words name a length longer than one unit, a quantity that is a count alone, a product of counts or inside a range of counts is refused, whatever else the words hold. Beside a range, as in "8 to 10 H100s for 24 hours", the quantity has to lie between the range's ends, 192 to 240.
+Everything else is refused, and the refusal says to state the total in the seller's unit, such as "192 H100 hours (8 H100s for 24 hours)", or to ask the person how long. Where the words already state a total, the refusal names that total and never a count times a length. A count with no length, "8 H100s by Friday" for an hourly item, is refused telling the agent to ask its person how long first. A length with no count and no word for one thing, as in "H100s for 24 hours", "both H100s", "several", "a few", "some" or "a node of H100s", is refused telling the agent to ask how many, and never suggests the length alone. Where the words' lengths don't combine, the refusal's example is built from none of their numbers. When the words name a length longer than one unit, a quantity that is a count alone, a product of counts or inside a range of counts is refused, whatever else the words hold. Beside a range, as in "8 to 10 H100s for 24 hours", the quantity has to lie between the range's ends, 192 to 240.
 
-**Sold by the piece, it stays easy.** The quantity passes as a count from the words, as 1 when "a", "my" or another determiner leads the thing, as in "a translation of my 12-page contract", and when the words hold no count. A length of time describes the thing or says how long it's wanted and counts nothing, so "20 seats for 3 months" is 20 of a seat and 60 of a seat month. A refusal says to state the count outright.
+**Sold by the piece, it stays easy.** The quantity passes as a count from the words, as 1 when "a", "my" or another determiner leads the thing, as in "a translation of my 12-page contract", and when the words hold no count. One passes too when no count in the words counts the thing itself, so "1M tokens of embeddings" is one `embedding job`, while "500k tokens" against `token` is 500,000. A length of time describes the thing or says how long it's wanted and counts nothing, so "20 seats for 3 months" is 20 of a seat and 60 of a seat month. A refusal says to state the count outright, with an example built from `what`, such as "1 embedding job".
 
 The check reads numbers and never meaning. It sets aside money, clock times, dates, sizes such as 80GB, percentages, deadlines after "within", "in", "by" or "on", rates such as "a day" after another length, and the numbers in a model's name. It reads "24h", "24H", "2d", "24 straight hours", "a couple of days", "two and a half days", "2 dozen", "1M" and "500k", and it turns seconds, minutes, hours, days, weeks and fortnights into each other.
 
@@ -53,7 +55,8 @@ The check reads numbers and never meaning. It sets aside money, clock times, dat
 
 It refuses these wants even when they were read right. Stating the total in the seller's unit gets each one through.
 
-- A length it can't read, such as "all day", "for the weekend" or "for a quarter", for a thing sold by time. Of 64 ordinary wants in the SDK's tests, each read right, it refuses 2, both for this reason, and of a second set of 40 written apart from them it refuses none.
+- A length it can't read, such as "all day", "for the weekend" or "for a quarter", for a thing sold by time. Of 64 ordinary wants in the SDK's tests, each read right, it refuses 2, both for this reason, and of two more sets of 40 written apart from them it refuses none.
+- A count it can't read, such as "a few", "several", "both" or "a node of", or a plural with no count, for a thing sold by time.
 - A quantity that is also a product of the counts in the words, such as 192 for "8 H100s for 24 hours on nodes 1, 2, 3, 4, 5, 6, 7 and 9".
 - A total said per day or per run with no count, such as 24 for "8 GPU hours a day for 3 days", which is held to the 8 the words state.
 - A length with no "for" followed by "before", as in "8 H100s, 24 hours before 12/20", which reads as a deadline.
@@ -66,6 +69,7 @@ It still passes these misreadings.
 - Words with no number, such as "H100s for the weekend", for any quantity.
 - A count for a thing that should have been sold by time, when `what` names no unit and no offer the want finds is sold by one.
 - A quantity that is a different count from the words than the person meant, or another product of a count and a length in them, such as 72 for "8 H100s for 24 hours and 3 runs".
+- 1 of a thing sold by the piece when no count in the words counts it, even where the person meant more, such as 1 `logo` for "logos for our 3 brands".
 - A number the seller's unit follows by chance, as in "8 GPU hours a day for 3 days" sent as 8.
 
 ### The reading line
@@ -76,7 +80,7 @@ Every answer to a new want opens with one line saying how the agent read it, whi
 
 When it reaches the person depends on whether the agent holds authority. With no business yet, the line comes with the setup link, after the setup request went to Avow and before the person approves, so they can leave a misread want unapproved. With authority, `want` books inside the mandate without asking, so the line comes with the booked report and stops nothing by itself. There the check above is what stands between a misreading and a booking.
 
-It splits the quantity into a count and a length only when the quantity is one count the words gave, as they gave it, times one length. Otherwise it says the units alone, such as "100 H100 hours, by ..." or "3 transcripts, by ...". `avow-sandbox want` prints the same line first, and holds the quantity to `--asked <words>` when you give it.
+It splits the quantity into a count and a length only when the quantity is one count the words gave, as they gave it, times one length. Otherwise it says the units alone, such as "100 H100 hours, by ..." or "3 transcripts, by ...". A `what` that names no unit is said in the unit of the offer it was checked against, so `H100` with quantity 192 against "Test H100 hour" reads "192 H100 hours", and the line waits until an offer is read. `avow-sandbox want` prints the same line, first when `what` names its unit and once the best fit is read when it doesn't, and holds the quantity to `--asked <words>` when you give it.
 
 ## From an MCP client
 

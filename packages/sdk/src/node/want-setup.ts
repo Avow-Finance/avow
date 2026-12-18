@@ -54,7 +54,7 @@ import {
   sellerWords,
   type WantInput,
 } from './want.js'
-import { readWantWords, refusedAnswer, withReading } from './want-words.js'
+import { readWantWords, refusedAnswer, type WantReadingFor, withReading } from './want-words.js'
 
 /**
  * What `want` says and does for an agent whose person has no Avow business yet. It finds the best
@@ -584,7 +584,11 @@ export const BOOK_PENDING_WANT =
 export function wantSetupTool(o: {
   store: SandboxStore
   setup: ReturnType<typeof mcpSetup>
-  book: (want: Want) => Promise<ToolAnswer>
+  /**
+   * Books a want for an agent with authority. With `reading`, the answer opens with the line
+   * saying how the agent read the want, in the unit of the offer it was checked against.
+   */
+  book: (want: Want, reading?: WantReadingFor) => Promise<ToolAnswer>
   /**
    * Orders and funds the one booking the setup approved, with the approval the setup page signed,
    * and nothing else. Only a want kept with a booking goes here.
@@ -699,7 +703,7 @@ export function wantSetupTool(o: {
     args: Record<string, unknown>,
     want: Want,
     worded: Want,
-    reading: string,
+    reading: WantReadingFor,
     pending: PendingWant | null,
   ): Promise<ToolAnswer> {
     const s = await setup.status(0)
@@ -707,7 +711,7 @@ export function wantSetupTool(o: {
       // A different want once the agent holds authority books on its own, and the kept one is
       // let go, since the person asked for something else.
       if (pending) await savePendingWant(store, null)
-      return withReading(await o.book(worded), reading)
+      return o.book(worded, reading)
     }
     if (s.at === 'waiting' || s.at === 'executing' || s.at === 'moved') {
       throw new Error(
@@ -725,7 +729,8 @@ export function wantSetupTool(o: {
           structured: { status: 'needs_business', fields: ['business_name', 'country'] },
           isError: false,
         },
-        reading,
+        // No offer was read yet, so a `what` with no unit of time is said in its own words.
+        reading(null),
       )
     }
     if ('error' in draft) throw new RangeError(draft.error)
@@ -745,7 +750,7 @@ export function wantSetupTool(o: {
               : { status: 'over_ceiling', offer: choice.best.id, reason: choice.problem.code },
           isError: false,
         },
-        reading,
+        reading(choice.kind === 'over_ceiling' ? choice.best.version.item.name : null),
       )
     }
     // Kept before the setup is sent, so a restart still books this want once it's active.
@@ -765,16 +770,17 @@ export function wantSetupTool(o: {
       await savePendingWant(store, null)
       throw error
     }
+    const said = reading(choice.candidate.version.item.name)
     if (started.at !== 'waiting') {
-      return withReading(standingAnswer(started, await keptOrThrow()), reading)
+      return withReading(standingAnswer(started, await keptOrThrow()), said)
     }
     const opened = await openNewSetup(opener, before, started)
     return {
-      text: proposedLines(choice, want, started, { opened, reading }).join('\n\n'),
+      text: proposedLines(choice, want, started, { opened, reading: said }).join('\n\n'),
       structured: {
         ...proposedFacts(choice, started),
         opened,
-        reading,
+        reading: said,
         ...(opened ? { sayFirst: pairingHeadline(started.pairingCode) } : {}),
       },
       isError: false,

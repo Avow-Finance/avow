@@ -471,6 +471,11 @@ describe('a want from an agent whose person has no business', () => {
     expect(fake.asks).toEqual([])
     expect(fake.quoteAsks).toEqual([])
     expect(await loadPendingWant(fileStore(join(dir, SANDBOX_DIR)))).toBeNull()
+    // The total in the seller's unit passes, and the reading says it in the unit of the fit it
+    // passed against, never as 192 of a bare model name.
+    const right = await agent.call('want', { ...founder, quantity: 192, asked_in_words: WORDS })
+    expect(right.structured.status).toBe('waiting_for_approval')
+    expect(right.structured.reading).toMatch(/^8 H100s × 24 hours = 192 H100 hours, by /)
   })
 
   it('says when no test seller fits, sending nothing', async () => {

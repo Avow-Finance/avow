@@ -55,8 +55,8 @@ import { sandboxSupplierProfile } from './supplier-profile.js'
 import { type SandboxTestSellers, sandboxTestSellers } from './test-sellers.js'
 import { isUtcOffset, momentWords } from './time-words.js'
 import { discoverForWant, type Want, type WantCandidate } from './want.js'
+import { plainPlural } from './want-numbers.js'
 import { budgetUnitPrice, budgetVersion, openingPrice } from './want-opening.js'
-import { plainPlural } from './want-reading.js'
 
 /**
  * A want from an agent whose person has no business yet. The agent can't search Avow's directory,

@@ -1,11 +1,8 @@
 import { SETUP_ASKED_WORDS_RULE, setupAskedWordsJson } from '@avow-finance/spec'
 import type { Want } from '../sandbox/want.js'
-import {
-  readAskedQuantity,
-  timeUnitOf,
-  WantWordsRefused,
-  wantReading,
-} from '../sandbox/want-reading.js'
+import { timeUnitOf } from '../sandbox/want-numbers.js'
+import { readAskedQuantity, type WantReason, WantWordsRefused } from '../sandbox/want-quantity.js'
+import { wantReading } from '../sandbox/want-reading.js'
 import type { ToolAnswer } from './tool-answer.js'
 
 /**
@@ -35,13 +32,19 @@ export const READING_SAYS =
 export const ASK_FOR_WORDS =
   "Give asked_in_words with your person's request in one short line, such as 8 H100s for 24 hours by Friday, no more than $400, so this agent can check the quantity against it. Nothing was booked or sent."
 
+/**
+ * The line saying how the agent read a want, given the item of the offer it was checked against,
+ * or null before any offer was read. Only a `what` that names no unit of time reads the item.
+ */
+export type WantReadingFor = (fit: string | null) => string
+
 /** A want's words, read and checked, with the line saying how the agent read the want. */
 export type WantWords =
-  | { ok: true; reading: string; want: Want }
+  | { ok: true; reading: WantReadingFor; want: Want }
   | { ok: false; answer: ToolAnswer }
 
 /** The answer a want hears when its words don't account for its quantity, or can't be read. */
-export const restateAnswer = (text: string, reason: string): ToolAnswer => ({
+export const restateAnswer = (text: string, reason: WantReason): ToolAnswer => ({
   text,
   structured: { status: 'restate', reason },
   isError: true,
@@ -55,15 +58,14 @@ export const refusedAnswer = (error: unknown): ToolAnswer | null =>
  * Reads `words`, the agent's one-line phrasing of the person's request, against `want`, and
  * answers the want carrying them, so whatever finds its fits holds each to the words too. Where
  * the words are `required`, a want without them is refused, so a model can't leave the check out.
- * A want that names its unit of time is checked here, before anything is read, and the reading
- * splits its quantity into a count and a length when the words gave both. A want that names none
- * is checked once its best fit says what it's sold by.
+ * A want that names its unit of time is checked here, before anything is read. A want that names
+ * none is checked once its best fit says what it's sold by, and its reading says that fit's unit.
  */
 export function readWantWords(want: Want, words: unknown, required: boolean): WantWords {
   if (words === undefined || words === null) {
     return required
       ? { ok: false, answer: restateAnswer(ASK_FOR_WORDS, 'want.words_missing') }
-      : { ok: true, reading: wantReading(want, null), want }
+      : { ok: true, reading: (fit) => wantReading(want, fit), want }
   }
   const parsed = setupAskedWordsJson.safeParse(words)
   if (!parsed.success) {
@@ -76,14 +78,13 @@ export function readWantWords(want: Want, words: unknown, required: boolean): Wa
     }
   }
   const carried = { ...want, words: parsed.data }
-  if (timeUnitOf(want.what) === null) {
-    return { ok: true, reading: wantReading(want, null), want: carried }
+  if (timeUnitOf(want.what) !== null) {
+    const read = readAskedQuantity(want, parsed.data)
+    if ('problem' in read) {
+      return { ok: false, answer: restateAnswer(read.problem.detail, read.problem.code) }
+    }
   }
-  const read = readAskedQuantity(want, parsed.data)
-  if ('problem' in read) {
-    return { ok: false, answer: restateAnswer(read.problem.detail, read.problem.code) }
-  }
-  return { ok: true, reading: wantReading(want, read.split), want: carried }
+  return { ok: true, reading: (fit) => wantReading(carried, fit), want: carried }
 }
 
 /** An answer led by the reading line and what the model does with it. */

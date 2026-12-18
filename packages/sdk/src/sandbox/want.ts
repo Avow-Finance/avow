@@ -35,8 +35,9 @@ import { MandateChangeRefused, mandateChangeAsk, type NamedMandateChange } from 
 import { roundedUpLimit, roundedUpWithin } from './rounded-limit.js'
 import { fromDollars, toDollars } from './terms.js'
 import type { SandboxTestSellers } from './test-sellers.js'
+import { timeUnitOf } from './want-numbers.js'
 import { budgetVersion, openingPrice, opensPrice } from './want-opening.js'
-import { readAskedQuantity, timeUnitOf, WantWordsRefused } from './want-reading.js'
+import { readAskedQuantity, soldByOf, WantWordsRefused } from './want-quantity.js'
 
 /**
  * A want: what a person asked their agent for in one sentence, such as "8 H100s for 24 hours by
@@ -308,7 +309,8 @@ export async function discoverForWant(
   now: bigint,
 ): Promise<{ candidates: WantCandidate[]; listed: boolean; testSellers: boolean }> {
   // A want that names its unit of time is held to its words before anything is read.
-  const named = timeUnitOf(want.what) !== null
+  const unit = timeUnitOf(want.what)
+  const named = unit !== null
   if (want.words !== undefined && named) {
     const read = readAskedQuantity(want, want.words)
     if ('problem' in read) throw new WantWordsRefused(read.problem)
@@ -361,7 +363,12 @@ export async function discoverForWant(
       }
     }
   }
-  const ranked = rankOffers([...byId.values()])
+  // A fit sold by another unit of time than the one `what` names would count the quantity in it,
+  // so 192 of "H100 hour" would book 192 days of an "H100 day", and is left out.
+  const ranked = rankOffers([...byId.values()]).filter((c) => {
+    const sold = timeUnitOf(c.version.item.name)
+    return unit === null || sold === null || sold === unit
+  })
   return {
     candidates:
       want.words === undefined || named ? ranked : accountedFits(want, want.words, ranked),
@@ -380,9 +387,7 @@ export async function discoverForWant(
  */
 function accountedFits(want: Want, words: string, ranked: WantCandidate[]): WantCandidate[] {
   return ranked.filter((candidate, i) => {
-    const item = candidate.version.item.name
-    const unit = timeUnitOf(item)
-    const read = readAskedQuantity(want, words, unit === null ? null : { unit, item })
+    const read = readAskedQuantity(want, words, soldByOf(candidate.version.item.name))
     if (!('problem' in read)) return true
     if (i === 0) throw new WantWordsRefused(read.problem)
     return false
@@ -740,5 +745,22 @@ export function termsReceipt(terms: ServiceTerms): WantReceipt {
     contestWindow: terms.resolution.contestWindow,
     releaseDate: terms.backing.releaseDate,
     cancellation: cancellationTermsOf(terms),
+  }
+}
+
+/**
+ * The item of the offer a choice rests on, which a want that names no unit of time is read in, or
+ * null when no offer fits.
+ */
+export function fitOf(choice: WantChoice): string | null {
+  switch (choice.kind) {
+    case 'book':
+    case 'bargain':
+      return choice.candidate.version.item.name
+    case 'needs_approval':
+    case 'refused':
+      return choice.best.candidate.version.item.name
+    default:
+      return null
   }
 }

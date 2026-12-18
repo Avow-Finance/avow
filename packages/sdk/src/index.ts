@@ -275,9 +275,13 @@ export { budgetUnitPrice, OPENING_BPS, openingPrice, opensPrice } from './sandbo
 export {
   readAskedQuantity,
   type SoldBy,
+  soldByOf,
+  WANT_REASONS,
+  type WantReason,
   type WantWordsProblem,
   WantWordsRefused,
-} from './sandbox/want-reading.js'
+} from './sandbox/want-quantity.js'
+export { wantReading } from './sandbox/want-reading.js'
 export {
   bargainSetupBuyer,
   chooseForSetup,

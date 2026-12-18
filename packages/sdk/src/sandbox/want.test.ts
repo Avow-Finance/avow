@@ -26,7 +26,7 @@ import {
   wantChange,
   wantSearch,
 } from './want.js'
-import { WantWordsRefused } from './want-reading.js'
+import { WantWordsRefused } from './want-quantity.js'
 
 const HOUR = 3600n
 const NOW = 1_800_000_000n
@@ -364,6 +364,19 @@ describe('a want held to its words where its fits are read', () => {
     // The pass ranks first and takes 2 as a count. The hourly offer would need 12.
     const found = await discoverForWant(d, asked, NOW)
     expect(found.candidates.map((c) => c.version)).toEqual([pass])
+  })
+
+  it('leaves out a fit sold by another unit of time than the one what names', async () => {
+    const daily: ServiceOfferVersion = {
+      ...gpuHour(sellerId(3), 1),
+      item: { ...hourly.item, name: 'Test GPU day' },
+    }
+    const { deps: d } = deps({ listed: [daily, hourly] })
+    const found = await discoverForWant(d, { ...want, what: 'GPU hour', quantity: 4 }, NOW)
+    expect(found.candidates.map((c) => c.version)).toEqual([hourly])
+    // A what that names no unit keeps both, and holds each to its own unit once words come.
+    const bare = await discoverForWant(d, { ...want, what: 'GPU', quantity: 4 }, NOW)
+    expect(bare.candidates.map((c) => c.version)).toEqual([daily, hourly])
   })
 
   it('holds a want that carries no words to nothing', async () => {

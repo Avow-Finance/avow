@@ -11,6 +11,7 @@ import {
 } from '../sandbox/setup-request.js'
 import { loadAgentItem, type SandboxStore } from '../sandbox/store.js'
 import { type Want, wantReceipt } from '../sandbox/want.js'
+import { timeUnitOf } from '../sandbox/want-numbers.js'
 import {
   bookSetupBooking,
   loadPendingWant,
@@ -119,6 +120,7 @@ async function setUpForWant(
   io: WantCommandIo,
   want: Want,
   args: Record<string, string>,
+  sayReading: (fit: string) => void,
 ): Promise<true | string[]> {
   const { store, signal } = io
   const reach = io.fetch ? { fetch: io.fetch } : {}
@@ -132,6 +134,7 @@ async function setUpForWant(
   if ('error' in draft) return [draft.error]
   const choice = await proposeForWant(want, draft, { store, ...reach })
   if (choice.kind !== 'propose') return unproposedLines(choice, want)
+  sayReading(choice.candidate.version.item.name)
   io.out(`The best fit is this. ${candidateWords(choice.candidate, want)}`)
   // Kept before the setup is sent, as the MCP server keeps it, so the booking a setup approves is
   // funded exactly once it's active, by this run or by the next want for the same thing.
@@ -284,9 +287,15 @@ export async function runWant(args: readonly string[], io: WantCommandIo): Promi
   // is sent, and the run opens with how it read the want either way.
   const words = readWantWords(read, split.draft.asked_in_words, false)
   if (!words.ok) return fail(words.answer.text)
-  io.out(words.reading)
+  // A want that names its unit of time is read back at once, and one that names none once its
+  // best fit says the unit it's sold by.
+  const named = timeUnitOf(read.what) !== null
+  if (named) io.out(words.reading(null))
+  const sayReading = (fit: string) => {
+    if (!named) io.out(words.reading(fit))
+  }
   try {
-    return await runRead(words.want, split.draft, io)
+    return await runRead(words.want, split.draft, io, sayReading)
   } catch (error) {
     // The words don't account for the quantity against what the best fit is sold by.
     const refused = refusedAnswer(error)
@@ -300,6 +309,7 @@ async function runRead(
   want: Want,
   draft: Record<string, string>,
   io: WantCommandIo,
+  sayReading: (fit: string) => void,
 ): Promise<boolean> {
   const fail = (message: string) => {
     io.err(message)
@@ -312,7 +322,7 @@ async function runRead(
   // never proposed again.
   if (!(await loadAgentItem(store))) {
     const resumed = await resumeKeptSetup(io, want)
-    const ready = resumed === 'none' ? await setUpForWant(io, want, draft) : resumed
+    const ready = resumed === 'none' ? await setUpForWant(io, want, draft, sayReading) : resumed
     if (ready !== true) return fail(ready.join('\n'))
   }
   const services = await sandboxServices({ store, ...reach })
@@ -341,12 +351,14 @@ async function runRead(
   const outcome = await services.want(want, {
     signal,
     ...(io.pollEvery ? { pollEvery: io.pollEvery } : {}),
-    onChoice: (choice) =>
+    onChoice: (choice) => {
+      sayReading(choice.candidate.version.item.name)
       io.out(
         choice.kind === 'bargain'
           ? `Bargaining. ${bargainStartWords(choice, want)}`
           : `Booking. ${candidateWords(choice.candidate, want)}`,
-      ),
+      )
+    },
     onThreadStep: (step) => {
       if (step.step === 'reserved')
         io.out('Funded the agreed terms. Waiting for the seller to accept.')

@@ -82,7 +82,7 @@ import type { SandboxSupplier } from '../sandbox/store.js'
 import { toDollars } from '../sandbox/terms.js'
 import { sandboxTestBusinesses, sandboxTestSellers } from '../sandbox/test-sellers.js'
 import { TRIAL_SENTENCE } from '../sandbox/trial.js'
-import { type Want, type WantChoice, wantReceipt } from '../sandbox/want.js'
+import { fitOf, type Want, type WantChoice, wantReceipt } from '../sandbox/want.js'
 import { type BookedWant, bookSetupBooking } from '../sandbox/want-setup.js'
 import { listed } from '../sandbox/words.js'
 import { unnamedAgentIn } from './agent-name.js'
@@ -186,7 +186,7 @@ import {
   WANT_SETUP_PROPERTIES,
   wantSetupTool,
 } from './want-setup.js'
-import { WANT_WORDS_PROPERTY } from './want-words.js'
+import { WANT_WORDS_PROPERTY, type WantReadingFor, withReading } from './want-words.js'
 
 /**
  * `avow-sandbox-mcp` gives a model in Claude Code, Claude Desktop or any other MCP client an agent
@@ -1500,7 +1500,7 @@ export function mcpAgent(
   const wantSetup = wantSetupTool({
     store,
     setup: setup.setup,
-    book: (w) => bookWant(w),
+    book: (w, reading) => bookWant(w, reading),
     bookApproved,
     clock,
     opener,
@@ -2660,9 +2660,20 @@ export function mcpAgent(
    * checked, and reads where it got to, so this server keeps seeing it through as it does any
    * order. It approves nothing and asks for nothing.
    */
-  async function bookWant(read: Want): Promise<ToolAnswer> {
+  async function bookWant(read: Want, reading?: WantReadingFor): Promise<ToolAnswer> {
     const mine = await services()
     const choice = await mine.findForWant(read)
+    const told = await bookChosen(mine, read, choice)
+    // The reading says the unit of the offer the want was checked against.
+    return reading ? withReading(told, reading(fitOf(choice))) : told
+  }
+
+  /** `bookWant` once the want's choice was found. */
+  async function bookChosen(
+    mine: SandboxServices,
+    read: Want,
+    choice: WantChoice,
+  ): Promise<ToolAnswer> {
     if (choice.kind === 'bargain') return bargainWant(mine, read, choice)
     if (choice.kind !== 'book') {
       return refusedAnswer(
