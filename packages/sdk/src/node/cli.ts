@@ -31,6 +31,17 @@ import { sandboxTestBusinesses } from '../sandbox/test-sellers.js'
 import { MIN_PASSPHRASE } from '../sandbox/vault.js'
 import { askToChangeCommand } from './ask-to-change.js'
 import { auctionCommand, bidCommand, tenderCommand } from './auction-commands.js'
+import {
+  commandName,
+  DRY_RUN_FLAG,
+  JSON_FLAG,
+  readCommandLine,
+  reasonOf,
+  startJsonOutput,
+  takesDryRun,
+  tell,
+  tellReason,
+} from './cli-output.js'
 import { connectCommand } from './connect.js'
 import { FIRST_RUN_STEPS } from './first-run.js'
 import { guidedCommand, guidedUntilSigned } from './guided-setup.js'
@@ -114,7 +125,23 @@ function openInBrowser(url: string): boolean {
   return true
 }
 
-async function main(args: readonly string[]): Promise<void> {
+/** Says why a command line can't run and exits with 1. */
+function refuse(message: string): never {
+  console.error(message)
+  process.exit(1)
+}
+
+async function main(args: readonly string[], dryRun = false, json = false): Promise<void> {
+  // A dry run is refused by every command that has none, so asking for one never runs a real one.
+  if (dryRun && !takesDryRun(args[0])) {
+    refuse(
+      `${commandName(args)} takes no ${DRY_RUN_FLAG}, so nothing ran. avow-sandbox help --all names the commands that take one.`,
+    )
+  }
+  // The MCP server speaks its protocol on standard output, which a JSON document would break.
+  if (json && args[0] === 'mcp' && args[1] !== 'add') {
+    refuse(`mcp serves the MCP protocol on standard output, so it takes no ${JSON_FLAG}.`)
+  }
   // An agent connecting to a business it doesn't hold the key of, from any folder, or setting up a
   // new business for its person, who approves from one link. Either can carry on into the job it
   // was started for once it holds its authority.
@@ -130,9 +157,11 @@ async function main(args: readonly string[]): Promise<void> {
   }
   // Its agent ordering from another business, or listening for orders to its own.
   if (args[0] === 'offer') return offerCommand(args.slice(1))
-  if (args[0] === 'want') return wantCommand(args.slice(1))
-  if (args[0] === 'order' && ordersService(args)) return orderServiceCommand(args.slice(1))
-  if (args[0] === 'order') return orderCommand(args.slice(1))
+  if (args[0] === 'want') return wantCommand(args.slice(1), dryRun)
+  if (args[0] === 'order' && ordersService(args)) {
+    return orderServiceCommand(args.slice(1), dryRun)
+  }
+  if (args[0] === 'order') return orderCommand(args.slice(1), dryRun)
   if (args[0] === 'listen') return listenCommand(args.slice(1))
   // What the selling agent in this folder sold, read from the folder alone.
   if (args[0] === 'sales') return salesCommand(args.slice(1))
@@ -146,11 +175,12 @@ async function main(args: readonly string[]): Promise<void> {
       services: () => sandboxServices({ store: fileStore() }),
       readOffer: readOfferFile,
       signal: stop.signal,
+      dryRun,
     })
   }
   if (args[0] === 'counter' || args[0] === 'accept') {
     const services = () => sandboxServices({ store: fileStore() })
-    return (args[0] === 'counter' ? counterCommand : acceptCommand)(args.slice(1), services)
+    return (args[0] === 'counter' ? counterCommand : acceptCommand)(args.slice(1), services, dryRun)
   }
   // Sealed auctions: posting a tender or an auction, bidding, and reading where one stands. None
   // of them awards, declines or orders anything.
@@ -165,6 +195,7 @@ async function main(args: readonly string[]): Promise<void> {
         console.error(line)
         process.exit(1)
       },
+      dryRun,
     })
   }
   if (args[0] === 'sell') return sellCommand(args.slice(1))
@@ -185,14 +216,15 @@ async function main(args: readonly string[]): Promise<void> {
   // Avow's test sellers with their business IDs, which needs no agent or business.
   if (args[0] === 'test-sellers') return testSellersCommand()
   // A kept booking and a late cancellation, within the mandate the agent already holds.
-  if (args[0] === 'loop') return loopCommand(args.slice(1))
+  if (args[0] === 'loop') return loopCommand(args.slice(1), dryRun)
   // A test buyer, a test business of its own, buys from this folder's selling agent, which
   // answers within its seller's mandate. Only the test buyer's own key approves anything.
-  if (args[0] === 'sell-loop') return sellLoopCommand(args.slice(1))
+  if (args[0] === 'sell-loop') return sellLoopCommand(args.slice(1), dryRun)
   // Four scenarios a developer runs to see their agent do something new, each approving nothing.
   if (args[0] === 'try') return tryCommand(args.slice(1))
   const help = helpFor(args)
   if (help !== null) {
+    tell({ help })
     console.log(help)
     return
   }
@@ -347,6 +379,7 @@ async function main(args: readonly string[]): Promise<void> {
   }
   // The link takes a line of its own, so the terminal never breaks it.
   const screen = sessionUrl(session.id)
+  tell({ business: config.name, ready, screen })
   const opened = openInBrowser(screen)
   if (firstRun && jobs && ready) {
     rail.quiet(
@@ -461,7 +494,11 @@ async function showKeyLeft(
 
 // The business's console shows the agent as run from the terminal.
 setRequestClient('Terminal')
-main(process.argv.slice(2)).catch((error: unknown) => {
+const line = readCommandLine(process.argv.slice(2))
+if (line.json) startJsonOutput(commandName(line.args), line.dryRun)
+main(line.args, line.dryRun, line.json).catch((error: unknown) => {
+  const code = reasonOf(error)
+  if (code) tellReason(code)
   // A supplier's or a relay's own words can end up in an error, so they're cleaned like any outside text.
   console.error(clean(error instanceof Error ? error.message : String(error)))
   process.exit(1)

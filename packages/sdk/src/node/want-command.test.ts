@@ -1,14 +1,16 @@
-import { mkdtempSync } from 'node:fs'
+import { existsSync, mkdtempSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { SERVICE_CATEGORY, type ServiceOfferVersion } from '@avow-finance/spec'
+import { SANDBOX_PATHS, SERVICE_CATEGORY, type ServiceOfferVersion } from '@avow-finance/spec'
 import { describe, expect, it, vi } from 'vitest'
 import type { SetUpOptions } from '../sandbox/setup-request.js'
 import { loadAgentItem, type SandboxStore } from '../sandbox/store.js'
-import { loadPendingWant } from '../sandbox/want-setup.js'
+import { loadPendingWant, savePendingWant } from '../sandbox/want-setup.js'
 import { folderWithAgent } from '../test/agent-folder.js'
+import { first as booked } from '../test/quoted-want.js'
 import { deployment, LOCK } from '../test/sandbox-business.js'
 import { avow, BUYER, h100, quotingSeller, TINDERBROOK } from '../test/want-setup-avow.js'
+import { forgetTold, told } from './cli-output.js'
 import { fileStore, SANDBOX_DIR } from './platform.js'
 import { readSharedOffer } from './services.js'
 
@@ -437,5 +439,219 @@ describe('avow-sandbox want from a folder with no agent', () => {
     expect(ok).toBe(false)
     expect(err.join('\n')).toMatch(/^The booking your person approved didn't go through/)
     expect(await loadPendingWant(store)).toBeNull()
+  })
+})
+
+describe('avow-sandbox want --dry-run', () => {
+  /** The stand-in for Avow with every path asked of it, so a test can show what a run sent. */
+  function recording(fake: ReturnType<typeof avow>) {
+    const paths: string[] = []
+    const fetch = ((input: string | URL | Request, init?: RequestInit) => {
+      paths.push(new URL(String(input)).pathname)
+      return fake.fetch(input, init)
+    }) as typeof globalThis.fetch
+    return { fetch, paths }
+  }
+  /** The paths that take an order, a setup or a firm quote ask, each of which changes state. */
+  const CHANGES: string[] = [
+    SANDBOX_PATHS.serviceOrders,
+    SANDBOX_PATHS.threadOrders,
+    SANDBOX_PATHS.setupRequests,
+    SANDBOX_PATHS.firmQuoteAsks,
+  ]
+  const io = (store: SandboxStore, fetch: typeof globalThis.fetch) => {
+    const out: string[] = []
+    const err: string[] = []
+    return {
+      out,
+      err,
+      io: {
+        store,
+        fetch,
+        dryRun: true,
+        signal: new AbortController().signal,
+        out: (text: string) => out.push(text),
+        err: (text: string) => err.push(text),
+      },
+    }
+  }
+
+  it('finds what an agent would book, checked against its mandate, and orders nothing', async () => {
+    forgetTold()
+    const made = await folderWithAgent(BUYER, {
+      suppliers: [TINDERBROOK],
+      categories: [SERVICE_CATEGORY],
+    })
+    const item = await loadAgentItem(made.store)
+    if (!item) throw new Error('the folder holds an agent')
+    const fake = avow()
+    fake.useMandate(item.mandateHash)
+    const seen = recording(fake)
+    const run = io(made.store, seen.fetch)
+    const ok = await runWant(wantFlags(by()).slice(0, 8), run.io)
+    expect(run.err).toEqual([])
+    expect(ok).toBe(true)
+    expect(run.out.join('\n')).toMatch(/^Would book\. /)
+    expect(run.out.join('\n')).toContain('nothing was signed, sent or reserved')
+    // Nothing that changes state reached Avow, and the folder keeps no order.
+    expect(fake.orders).toEqual([])
+    expect(fake.asks).toEqual([])
+    expect(fake.quoteAsks).toEqual([])
+    expect(seen.paths.filter((p) => CHANGES.includes(p))).toEqual([])
+    expect(await made.store.read('services')).toBeNull()
+    // The agent's key is in the folder, and no fact told carries it.
+    expect(JSON.stringify(told())).not.toContain(item.agentKey.slice(2))
+    // The document's facts, with each amount a decimal string of dollars.
+    expect(told().result).toMatchObject({
+      status: 'would_book',
+      chosen: {
+        item: 'Test H100 hour',
+        supplier: TINDERBROOK,
+        testBusiness: true,
+        price: '384.00',
+        reserve: '192.00',
+      },
+      order: null,
+      reserved: null,
+      receipt: null,
+    })
+    expect(Object.keys(told().result).sort()).toEqual([
+      'acceptance',
+      'authorized',
+      'chosen',
+      'freeCancelBy',
+      'link',
+      'order',
+      'orderStatus',
+      'passedOver',
+      'price',
+      'receipt',
+      'reserved',
+      'seller',
+      'status',
+      'stop',
+    ])
+  })
+
+  it('says a run would fund the booking a setup approved, and looks for nothing else', async () => {
+    forgetTold()
+    const made = await folderWithAgent(BUYER, {
+      suppliers: [TINDERBROOK],
+      categories: [SERVICE_CATEGORY],
+    })
+    const deliverBy = by()
+    const want = {
+      what: 'H100 hour',
+      quantity: 192,
+      deliverBy: BigInt(Date.parse(deliverBy) / 1000),
+      maxTotal: 400_000_000n,
+    }
+    // As a setup that approved one booking leaves the folder once the agent holds its authority.
+    await savePendingWant(made.store, {
+      want,
+      offer: `0x${'cd'.repeat(32)}`,
+      supplier: TINDERBROOK,
+      booked,
+    })
+    const fake = avow()
+    const seen = recording(fake)
+    const run = io(made.store, seen.fetch)
+    expect(await runWant(wantFlags(deliverBy).slice(0, 8), run.io)).toBe(true)
+    expect(told().result).toEqual({
+      status: 'would_fund_approved_booking',
+      supplier: booked.offer.supplier,
+      item: booked.offer.item.name,
+      quantity: booked.quantity,
+      commitmentId: booked.booking.commitmentId,
+      reserve: expect.stringMatching(/^[0-9]+\.[0-9]{2,6}$/),
+    })
+    expect(run.out.join('\n')).toContain('would fund the one booking your person approved')
+    // It read the folder alone, and the kept booking is still there for the run.
+    expect(seen.paths).toEqual([])
+    expect((await loadPendingWant(made.store))?.booked?.quantity).toBe(booked.quantity)
+  })
+
+  it('says what a mandate refuses, with the reason code, and exits as the run would', async () => {
+    forgetTold()
+    // The mandate holds one commitment's price to $100, so the check refuses the $384 fit.
+    const made = await folderWithAgent(BUYER, {
+      suppliers: [TINDERBROOK],
+      categories: [SERVICE_CATEGORY],
+      priceCap: 100_000_000n,
+    })
+    const item = await loadAgentItem(made.store)
+    if (!item) throw new Error('the folder holds an agent')
+    const fake = avow()
+    fake.useMandate(item.mandateHash)
+    const run = io(made.store, fake.fetch)
+    const ok = await runWant(wantFlags(by()).slice(0, 8), run.io)
+    expect(ok).toBe(false)
+    expect(fake.orders).toEqual([])
+    expect(['needs_approval', 'refused']).toContain(told().result.status)
+    expect(told().code).toMatch(/^mandate\./)
+    expect(run.err.join('\n')).toContain('nothing was signed, sent or reserved')
+  })
+
+  it('says the setup a folder with no agent would propose, making no key and asking nobody', async () => {
+    forgetTold()
+    const dir = mkdtempSync(join(tmpdir(), 'avow-want-dry-'))
+    const store = fileStore(join(dir, SANDBOX_DIR))
+    const fake = avow()
+    const seen = recording(fake)
+    const run = io(store, seen.fetch)
+    const ok = await runWant(wantFlags(by()), run.io)
+    expect(run.err).toEqual([])
+    expect(ok).toBe(true)
+    expect(fake.asks).toEqual([])
+    expect(fake.quoteAsks).toEqual([])
+    expect(fake.orders).toEqual([])
+    expect(seen.paths.filter((p) => CHANGES.includes(p))).toEqual([])
+    // No key was made and no want was kept, so the next run starts from nothing.
+    expect(existsSync(join(dir, SANDBOX_DIR))).toBe(false)
+    expect(told().result).toEqual({
+      status: 'would_propose_setup',
+      chosen: {
+        offer: expect.stringMatching(/^0x[0-9a-f]{64}$/),
+        item: 'Test H100 hour',
+        supplier: TINDERBROOK,
+        supplierName: 'Tinderbrook Compute (test business)',
+        testBusiness: true,
+        price: '384.00',
+        reserve: '192.00',
+      },
+      approvesOneBooking: true,
+    })
+    // Without the business's name there is nothing to propose, and it says what to give.
+    const bare = io(store, fake.fetch)
+    expect(await runWant(wantFlags(by()).slice(0, 8), bare.io)).toBe(false)
+    expect(bare.err.join('\n')).toContain('--business <legal name>')
+  })
+
+  it('reads a setup the folder already started from the folder alone, and asks Avow nothing', async () => {
+    forgetTold()
+    const dir = mkdtempSync(join(tmpdir(), 'avow-want-dry-kept-'))
+    const store = fileStore(join(dir, SANDBOX_DIR))
+    const deliverBy = by()
+    const want = {
+      what: 'H100 hour',
+      quantity: 192,
+      deliverBy: BigInt(Date.parse(deliverBy) / 1000),
+      maxTotal: 400_000_000n,
+    }
+    await savePendingWant(store, { want, offer: `0x${'cd'.repeat(32)}`, supplier: TINDERBROOK })
+    const fake = avow()
+    const seen = recording(fake)
+    const same = io(store, seen.fetch)
+    expect(await runWant(wantFlags(deliverBy), same.io)).toBe(true)
+    expect(told().result).toEqual({ status: 'setup_kept', sameWant: true })
+    expect(same.out.join('\n')).toContain('carries it on')
+    // Another want while that setup is kept sends nothing in a run, and the dry run says so.
+    forgetTold()
+    const other = io(store, seen.fetch)
+    expect(await runWant(wantFlags(deliverBy, 'A100 hour'), other.io)).toBe(false)
+    expect(told().result).toEqual({ status: 'setup_kept', sameWant: false })
+    // Reading a setup from Avow carries an approved one on, so the dry run asks Avow nothing.
+    expect(seen.paths).toEqual([])
+    expect(await loadPendingWant(store)).toMatchObject({ want: { what: 'H100 hour' } })
   })
 })

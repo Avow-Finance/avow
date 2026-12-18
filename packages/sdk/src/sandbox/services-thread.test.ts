@@ -153,6 +153,7 @@ async function twoAgents() {
     buying: await sandboxServices({ store: buyer.store, fetch }),
     selling: await sandboxServices({ store: seller.store, fetch }),
     store: buyer.store,
+    sellerStore: seller.store,
     order: () => order,
     paths,
     reported,
@@ -283,5 +284,74 @@ describe('a thread order between two agents', () => {
     expect(outcome).toMatchObject({ ok: false, reason: 'mandate.over_price_cap' })
     expect(two.reported).toEqual([])
     expect(await loadCommitments(two.store)).toEqual([])
+  })
+
+  it('checks a move for either side with the real services and writes nothing to either folder', async () => {
+    const two = await twoAgents()
+    const { version } = await two.selling.publish(draft)
+    const offer = version as ServiceOfferVersion
+    // Every write either folder takes from here on, by the item it writes.
+    const writes: string[] = []
+    for (const [name, store] of [
+      ['buyer', two.store],
+      ['seller', two.sellerStore],
+    ] as const) {
+      const write = store.write.bind(store)
+      store.write = async (item, text) => {
+        writes.push(`${name}:${item}`)
+        return write(item, text)
+      }
+    }
+    const sellerKept = () => two.sellerStore.read('services')
+
+    // The buyer's opening proposal, checked before any thread exists.
+    const proposal = await two.buying.checkProposal({
+      offer,
+      quantity: 2,
+      terms: { unitPrice: dollars(45) },
+    })
+    expect(proposal).toMatchObject({ kind: 'propose', quantity: 2, unitPrice: dollars(45) })
+    expect(writes).toEqual([])
+    expect(two.paths).toEqual([])
+
+    const opened = await two.buying.openThread({
+      offer,
+      quantity: 2,
+      terms: { unitPrice: dollars(45) },
+    })
+    writes.length = 0
+    const before = await sellerKept()
+    const sent = two.paths.length
+    const moves = () => two.order()?.thread.moves.length
+
+    // The seller's turn: both checks hold the sale to its limits and take no place for it.
+    const counter = await two.selling.checkCounterOffer(opened.orderId, { unitPrice: dollars(48) })
+    expect(counter).toMatchObject({ side: 'supplier', kind: 'counter', unitPrice: dollars(48) })
+    const accept = await two.selling.checkAcceptance(opened.orderId)
+    expect(accept).toMatchObject({ side: 'supplier', kind: 'accept', unitPrice: dollars(45) })
+    expect(writes).toEqual([])
+    expect(await sellerKept()).toBe(before)
+    expect(moves()).toBe(1)
+
+    // The buyer's turn, after the seller counters for real, which does take its place.
+    await two.selling.counterOffer(opened.orderId, { unitPrice: dollars(48) })
+    expect(writes).toContain('seller:services')
+    writes.length = 0
+    const held = await sellerKept()
+    expect(
+      await two.buying.checkCounterOffer(opened.orderId, { unitPrice: dollars(46) }),
+    ).toMatchObject({ side: 'buyer', kind: 'counter', unitPrice: dollars(46) })
+    expect(await two.buying.checkAcceptance(opened.orderId)).toMatchObject({
+      side: 'buyer',
+      kind: 'accept',
+      unitPrice: dollars(48),
+    })
+    expect(writes).toEqual([])
+    expect(await sellerKept()).toBe(held)
+    expect(moves()).toBe(2)
+    // The checks read the thread from Avow and sent it no move.
+    const asked = two.paths.slice(sent)
+    expect(asked.filter((p) => p === SANDBOX_PATHS.threadMove(opened.orderId))).toHaveLength(1)
+    expect(asked.filter((p) => p === SANDBOX_PATHS.threadOrders)).toEqual([])
   })
 })

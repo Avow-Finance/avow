@@ -7,12 +7,7 @@ import {
   type SignedNotice,
 } from '@avow-finance/spec'
 import type { Hex } from 'viem'
-import type { KeptAuction } from '../sandbox/auction-kept.js'
-import {
-  AuctionCopyRefusal,
-  type AuctionOutcome,
-  type YourBid,
-} from '../sandbox/auction-reading.js'
+import { AuctionCopyRefusal } from '../sandbox/auction-reading.js'
 import {
   AuctionRefusal,
   type AwardOrdered,
@@ -21,7 +16,6 @@ import {
   type SandboxAuctions,
 } from '../sandbox/auctions.js'
 import { SellerMandateRefusal } from '../sandbox/seller-mandate.js'
-import { toDollars } from '../sandbox/terms.js'
 import { AwardOrderRefusal, type ThreadBuyStep } from '../sandbox/thread-buying.js'
 import { NOTICE_HASH, OFFER_ID } from './auction-commands.js'
 import {
@@ -32,6 +26,8 @@ import {
   awardOrderedFacts,
   awardOrderedLines,
   keptSentence,
+  noticeFacts,
+  outcomeFacts,
   outcomeSentence,
 } from './auction-words.js'
 import { dollarsOf, exactTime } from './booking-input.js'
@@ -379,94 +375,6 @@ export function noticeSentence(notice: SignedNotice, hash: Hex, named: BusinessN
   return `Auction ${hash} from ${named(n.seller)} of ${n.units} units of ${quotedText(notice.base.item.name)}, at ${formatUsd(n.floor)} a unit or more.`
 }
 
-/** A notice as JSON, in dollars and unix seconds, with no bid but the agent's own. */
-function noticeFacts(kept: KeptAuction) {
-  const n = kept.notice
-  const times = {
-    closesAt: Number(n.notice.message.closesAt),
-    horizon: Number(n.notice.message.horizon),
-  }
-  const notice =
-    n.kind === 'tender'
-      ? {
-          kind: 'tender' as const,
-          buyer: n.notice.message.buyer,
-          item: n.notice.message.item,
-          shownItem: quotedText(n.notice.message.item),
-          quantity: n.notice.message.quantity,
-          deliverBy: Number(n.notice.message.deliverBy),
-          suppliers: n.notice.message.suppliers,
-          ceiling: n.notice.message.ceiling === null ? null : toDollars(n.notice.message.ceiling),
-          ...times,
-        }
-      : {
-          kind: 'auction' as const,
-          seller: n.notice.message.seller,
-          item: n.base.item.name,
-          shownItem: quotedText(n.base.item.name),
-          offer: n.notice.message.base,
-          units: n.notice.message.units,
-          floor: toDollars(n.notice.message.floor),
-          ...times,
-        }
-  const own =
-    kept.role === 'bidder'
-      ? {
-          unitPrice: toDollars(kept.bid.submission.bid.message.unitPrice),
-          offer: kept.bid.submission.bid.message.offer,
-          receipted: kept.bid.receipt !== null,
-        }
-      : null
-  return { notice: kept.noticeHash, role: kept.role, ...notice, bid: own }
-}
-
-/** An outcome as JSON, with the newest award alone and no bid but the agent's own standing. */
-function outcomeFacts(outcome: AuctionOutcome) {
-  if (outcome.state === 'bidding') return { state: outcome.state, bidding: outcome.bidding }
-  if (outcome.state === 'unserved') return { state: outcome.state }
-  const m = outcome.award?.message
-  return {
-    state: outcome.state,
-    role: outcome.role,
-    award:
-      m && outcome.winner
-        ? {
-            round: m.round,
-            supplier: m.supplier,
-            buyer: m.buyer,
-            quantity: m.quantity,
-            unitPrice: toDollars(m.unitPrice),
-            total: toDollars(outcome.winner.total),
-            expiresAt: Number(m.expiresAt),
-          }
-        : null,
-    you: yourBidAnswer(outcome.you),
-    forYou: outcome.forYou
-      ? {
-          item: outcome.forYou.version.item.name,
-          shownItem: quotedText(outcome.forYou.version.item.name),
-          quantity: outcome.forYou.quantity,
-          unitPrice: toDollars(outcome.forYou.unitPrice),
-          total: toDollars(outcome.forYou.total),
-          expiresAt: Number(outcome.forYou.expiresAt),
-        }
-      : null,
-  }
-}
-
-/** A bidder's own standing as the model reads it, or null for the poster and before any award. */
-function yourBidAnswer(you: YourBid | null) {
-  if (you === null) return null
-  if (you.won === true) return { won: true }
-  if (you.won === 'ended') return { won: false, ownAwardEnded: true, round: you.round }
-  return {
-    won: false,
-    reason: you.reason,
-    winningUnitPrice: toDollars(you.unitPrice),
-    winningTotal: toDollars(you.total),
-  }
-}
-
 /** A refusal before anything was signed, or of Avow's copy, in words the model can pass on. */
 function refused(error: unknown, now: bigint): ToolAnswer | null {
   const said = auctionRefusalSentence(error, now)
@@ -617,7 +525,7 @@ export function auctionTools(deps: AuctionToolDeps) {
         AUCTION_BUSINESSES,
         ...words(),
       ].join(' '),
-      structured: { auctions: kept.map(noticeFacts) },
+      structured: { auctions: kept.map((k) => noticeFacts(k)) },
       isError: false,
     }
   }

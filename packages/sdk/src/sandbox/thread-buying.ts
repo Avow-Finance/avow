@@ -215,18 +215,18 @@ export function threadBuying(deps: ThreadBuyingDeps) {
     )
 
   /**
-   * Opens a thread order on an offer with the agent's first proposal: the quantity, and a unit
-   * price and lead time that default to the offer's own. The proposal is checked against the
-   * thread's rules, so it moves only terms the offer opens, keeps a moved lead time in its band and
-   * asks no more than the listed price, and against the agent's mandate on the terms it builds.
-   * Only then is it signed, kept in the folder and sent. A refusal is a `ThreadMoveRefusal`, and
-   * nothing is signed or sent.
+   * The opening proposal `openThread` signs, built and checked and nothing more: the quantity, and
+   * a unit price and lead time that default to the offer's own. It's checked against the thread's
+   * rules, so it moves only terms the offer opens, keeps a moved lead time in its band and asks no
+   * more than the listed price, and against the agent's mandate on the terms it builds. A refusal
+   * is a `ThreadMoveRefusal`. It signs nothing, keeps nothing in the folder and sends nothing, so
+   * it's also what a dry run reports.
    */
-  async function openThread(o: {
+  async function checkOpening(o: {
     offer: ServiceOfferVersion
     quantity: number
     terms?: ProposedTerms
-  }): Promise<ThreadOrder> {
+  }): Promise<NegotiationMove> {
     const now = deps.now()
     const move: NegotiationMove = {
       ...openingProposal({
@@ -263,6 +263,20 @@ export function threadBuying(deps: ThreadBuyingDeps) {
         "The buyer's mandate doesn't let this agent propose these terms",
       )
     }
+    return move
+  }
+
+  /**
+   * Opens a thread order on an offer with the agent's first proposal, once `checkOpening` passes
+   * it. Only then is it signed, kept in the folder and sent. A refusal is a `ThreadMoveRefusal`,
+   * and nothing is signed or sent.
+   */
+  async function openThread(o: {
+    offer: ServiceOfferVersion
+    quantity: number
+    terms?: ProposedTerms
+  }): Promise<ThreadOrder> {
+    const move = await checkOpening(o)
     const signature = await deps.agentKey.sign({ hash: moveDigest(move, deps.domain), raw: true })
     const request: ThreadOrderRequest = {
       orderId: random(16).slice(2),
@@ -272,6 +286,82 @@ export function threadBuying(deps: ThreadBuyingDeps) {
     // Kept before it's sent, so a send that ends with no answer is sent again unchanged.
     await keep(request)
     return send(request)
+  }
+
+  /**
+   * The order an award lets through, unsigned, built and held to the award, to the thread's rules
+   * and to the agent's own mandate, and nothing more. A refusal is an `AwardOrderRefusal`. It signs
+   * nothing, keeps nothing and sends nothing.
+   */
+  async function awardedOpening(o: {
+    award: AuctionAward
+    awardHash: Hex
+    offer: ServiceOfferVersion
+  }): Promise<ThreadOrderRequest> {
+    const now = deps.now()
+    if (now >= o.award.expiresAt) {
+      throw new AwardOrderRefusal('auction.award_lapsed', 'award', "The award's window has ended")
+    }
+    const move: NegotiationMove = openingProposal({
+      thread: random(32),
+      commitmentId: random(32),
+      base: o.offer,
+      quantity: o.award.quantity,
+      builtAt: now,
+      expiry: now + THREAD_MOVE_SECONDS,
+    })
+    const unsigned: ThreadOrderRequest = {
+      orderId: random(16).slice(2),
+      base: o.offer,
+      proposal: { move, signature: '0x', quote: null, current: null },
+      awardHash: o.awardHash,
+    }
+    const mismatch =
+      o.offer.supplier === deps.businessId
+        ? 'auction.award_mismatch'
+        : awardedOrderProblem(o.award, unsigned, deps.agentKey.accessKeyAddress, now)
+    if (mismatch) {
+      throw new AwardOrderRefusal(
+        mismatch,
+        'award',
+        "The award doesn't let this agent's key place this order",
+      )
+    }
+    const problem = moveProblem({ base: o.offer, moves: [] }, move, deps.domain, now)
+    if (problem) {
+      throw new AwardOrderRefusal(problem, 'award', "The awarded offer doesn't take this order")
+    }
+    const checked = await deps.checkBuyer({
+      offer: o.offer,
+      quantity: move.quantity,
+      builtAt: move.builtAt,
+    })
+    if (!checked.passes) {
+      throw new AwardOrderRefusal(
+        checked.code,
+        'mandate',
+        "The buyer's mandate doesn't let this agent order under the award",
+      )
+    }
+    return unsigned
+  }
+
+  /**
+   * What `openAwarded` would do under an award, with nothing signed, kept or sent: the order this
+   * folder already opened under it, which a run carries on, or the opening proposal a run signs
+   * once every check `awardedOpening` runs has passed.
+   */
+  async function checkAwarded(o: {
+    award: AuctionAward
+    awardHash: Hex
+    offer: ServiceOfferVersion
+  }): Promise<{ opened: string } | { proposal: NegotiationMove }> {
+    const awardHash = o.awardHash.toLowerCase() as Hex
+    const bound = (await keptAwardOrders(deps.store)).find((b) => b.awardHash === awardHash)
+    if (bound) return { opened: bound.orderId }
+    const keptUnder = (await keptThreads(deps.store)).find((r) => r.awardHash === awardHash)
+    if (keptUnder) return { opened: keptUnder.orderId }
+    return { proposal: (await awardedOpening({ ...o, awardHash })).proposal.move }
   }
 
   /**
@@ -306,51 +396,8 @@ export function threadBuying(deps: ThreadBuyingDeps) {
         await bindAward({ awardHash, orderId: keptUnder.orderId })
         return { orderId: keptUnder.orderId, request: keptUnder }
       }
-      const now = deps.now()
-      if (now >= o.award.expiresAt) {
-        throw new AwardOrderRefusal('auction.award_lapsed', 'award', "The award's window has ended")
-      }
-      const move: NegotiationMove = openingProposal({
-        thread: random(32),
-        commitmentId: random(32),
-        base: o.offer,
-        quantity: o.award.quantity,
-        builtAt: now,
-        expiry: now + THREAD_MOVE_SECONDS,
-      })
-      const unsigned: ThreadOrderRequest = {
-        orderId: random(16).slice(2),
-        base: o.offer,
-        proposal: { move, signature: '0x', quote: null, current: null },
-        awardHash,
-      }
-      const mismatch =
-        o.offer.supplier === deps.businessId
-          ? 'auction.award_mismatch'
-          : awardedOrderProblem(o.award, unsigned, deps.agentKey.accessKeyAddress, now)
-      if (mismatch) {
-        throw new AwardOrderRefusal(
-          mismatch,
-          'award',
-          "The award doesn't let this agent's key place this order",
-        )
-      }
-      const problem = moveProblem({ base: o.offer, moves: [] }, move, deps.domain, now)
-      if (problem) {
-        throw new AwardOrderRefusal(problem, 'award', "The awarded offer doesn't take this order")
-      }
-      const checked = await deps.checkBuyer({
-        offer: o.offer,
-        quantity: move.quantity,
-        builtAt: move.builtAt,
-      })
-      if (!checked.passes) {
-        throw new AwardOrderRefusal(
-          checked.code,
-          'mandate',
-          "The buyer's mandate doesn't let this agent order under the award",
-        )
-      }
+      const unsigned = await awardedOpening({ ...o, awardHash })
+      const { move } = unsigned.proposal
       const signature = await deps.agentKey.sign({ hash: moveDigest(move, deps.domain), raw: true })
       const request: ThreadOrderRequest = {
         ...unsigned,
@@ -569,7 +616,16 @@ export function threadBuying(deps: ThreadBuyingDeps) {
     return seeThread(orderId, o)
   }
 
-  return { openThread, openAwarded, threads, seeThread, negotiate, forget }
+  return {
+    checkOpening,
+    openThread,
+    checkAwarded,
+    openAwarded,
+    threads,
+    seeThread,
+    negotiate,
+    forget,
+  }
 }
 
 export type ThreadBuying = ReturnType<typeof threadBuying>

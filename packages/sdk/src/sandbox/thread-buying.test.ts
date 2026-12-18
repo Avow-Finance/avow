@@ -193,6 +193,8 @@ function mailbox(
   }
 
   const signing = privateKeyToAccount(generatePrivateKey())
+  /** The places a supplier's moves took in its offer's day, and the moves it only checked. */
+  const places = { held: 0, checked: 0 }
   const moveDeps = (
     as: 'buyer' | 'supplier',
     agentKey: ThreadMoveDeps['agentKey'] = buyerKey,
@@ -211,7 +213,14 @@ function mailbox(
     awarded: async () => false,
     checkBuyer: async () => o.buyerCheck ?? passes,
     sellerStanding: async (): Promise<SellerStanding> => ({ state: 'off', notice: '' }),
-    holdSale: async () => ({ undo: async () => {} }),
+    holdSale: async () => {
+      places.held += 1
+      return { undo: async () => {} }
+    },
+    checkSale: async () => {
+      places.checked += 1
+      return null
+    },
     signedTerms: async () => {},
     freePlace: async () => {},
     now: () => NOW + 10n,
@@ -231,6 +240,7 @@ function mailbox(
     recorded,
     reports,
     buyerChecks,
+    places,
     /** A step the seller takes the next time the buyer reads the thread. */
     onRead: (step: () => Promise<unknown>) => reads.push(async () => void (await step())),
     refuseOpenWith: (error: Error) => {
@@ -650,5 +660,101 @@ describe("a buyer's agent ordering under an award", () => {
     m.answerOpen()
     const again = await m.buying.openAwarded({ award, awardHash: AWARD_HASH, offer: version })
     expect(again.opened).not.toBeNull()
+  })
+})
+
+describe('checking a move without signing or sending it', () => {
+  it('checks an opening proposal as negotiate does, and opens and keeps nothing', async () => {
+    const m = mailbox()
+    const move = await m.buying.checkOpening({
+      offer: base,
+      quantity: 2,
+      terms: { unitPrice: 42_000_000n },
+    })
+    expect(move).toMatchObject({
+      side: 'buyer',
+      kind: 'propose',
+      quantity: 2,
+      unitPrice: 42_000_000n,
+    })
+    expect(m.buyerChecks.map((c) => [c.offer.unitPrice, c.quantity])).toEqual([[42_000_000n, 2]])
+    expect(m.opened).toEqual([])
+    expect(m.order()).toBeNull()
+    expect(await m.buying.threads()).toEqual([])
+  })
+
+  it('refuses an opening with the refusal negotiate would throw', async () => {
+    const refused = mailbox({
+      buyerCheck: {
+        passes: false,
+        code: 'mandate.over_commitment_cap',
+        layer: 'sdk',
+        price: null,
+        amounts: null,
+        terms: null,
+      },
+    })
+    const o = { offer: base, quantity: 2 }
+    const real = await refused.buying.openThread(o).catch((e: unknown) => e)
+    const checked = await refused.buying.checkOpening(o).catch((e: unknown) => e)
+    expect(checked).toMatchObject({
+      name: 'ThreadMoveRefusal',
+      reason: 'mandate.over_commitment_cap',
+    })
+    expect(checked).toMatchObject({ reason: (real as { reason: string }).reason, by: 'mandate' })
+    // A price above the listing never reaches the mandate check.
+    const m = mailbox()
+    await expect(
+      m.buying.checkOpening({ ...o, terms: { unitPrice: base.unitPrice + 1n } }),
+    ).rejects.toMatchObject({ name: 'ThreadMoveRefusal', by: 'thread' })
+    expect(m.opened).toEqual([])
+  })
+
+  it("checks a counter-offer and an acceptance on the agent's turn, and adds no move", async () => {
+    const m = mailbox()
+    const opened = await m.buying.openThread({
+      offer: base,
+      quantity: 2,
+      terms: { unitPrice: 42_000_000n },
+    })
+    const moves = () => m.order()?.thread.moves.length
+    // The seller's turn: its check reads its limits and takes no place in the offer's day.
+    const counter = await m.seller.checkCounterOffer(opened.orderId, { unitPrice: 46_000_000n })
+    expect(counter).toMatchObject({ side: 'supplier', kind: 'counter', unitPrice: 46_000_000n })
+    const accept = await m.seller.checkAcceptance(opened.orderId)
+    expect(accept).toMatchObject({ side: 'supplier', kind: 'accept', unitPrice: 42_000_000n })
+    expect(m.places).toEqual({ held: 0, checked: 2 })
+    expect(moves()).toBe(1)
+    // It isn't the buyer's turn, so its check is refused as its move would be.
+    await expect(m.buyer.checkAcceptance(opened.orderId)).rejects.toMatchObject({
+      reason: 'order.out_of_step',
+    })
+    await m.seller.counterOffer(opened.orderId, { unitPrice: 46_000_000n })
+    expect(await m.buyer.checkAcceptance(opened.orderId)).toMatchObject({
+      side: 'buyer',
+      kind: 'accept',
+      unitPrice: 46_000_000n,
+    })
+    expect(
+      await m.buyer.checkCounterOffer(opened.orderId, { unitPrice: 44_000_000n }),
+    ).toMatchObject({ side: 'buyer', kind: 'counter', unitPrice: 44_000_000n })
+    expect(moves()).toBe(2)
+    expect(m.order()?.status).toBe('open')
+  })
+
+  it('checks an order under an award, and opens, keeps and binds nothing', async () => {
+    const version = { ...awarded, unitPrice: 44_000_000n }
+    const m = mailbox({ published: [version] })
+    const award = awardTo(m.buyerKey.accessKeyAddress)
+    const o = { award, awardHash: AWARD_HASH, offer: version }
+    const checked = await m.buying.checkAwarded(o)
+    expect(checked).toMatchObject({ proposal: { quantity: 3, unitPrice: 44_000_000n } })
+    expect(m.opened).toEqual([])
+    expect(await m.buying.threads()).toEqual([])
+    expect(await keptAwardOrders(m.store)).toEqual([])
+    // Once the folder has ordered under the award, the check names that order and builds no other.
+    const { orderId } = await m.buying.openAwarded(o)
+    expect(await m.buying.checkAwarded(o)).toEqual({ opened: orderId })
+    expect(m.opened).toHaveLength(1)
   })
 })

@@ -15,6 +15,7 @@ import {
   clearingVersion,
   isJobOfferVersion,
   MESSAGE_VERSIONS,
+  type NegotiationMove,
   noticeDomain,
   noticePoster,
   noticeUnits,
@@ -189,6 +190,8 @@ export interface AuctionDeps {
   supplierProfile(businessId: string): Promise<SupplierProfile | null>
   /** Orders under an award and sees the order through, as `sandboxServices` does. */
   orderUnderAward: SandboxServices['orderUnderAward']
+  /** What ordering under an award would do, with nothing signed or sent. */
+  checkUnderAward: SandboxServices['checkUnderAward']
   now(): bigint
 }
 
@@ -208,6 +211,73 @@ export interface AwardDeclinedHere {
   award: Signed<AuctionAward>
   awardHash: Hex
 }
+
+/** What a check of a bid answers: the bid a run would sign, or the one the folder already keeps. */
+export type BidCheck =
+  | { kept: false; bid: SealedBid }
+  | {
+      kept: true
+      bid: SealedBid
+      /** Whether Avow's receipt for the kept bid is in the folder. A run sends one without it again. */
+      received: boolean
+    }
+
+/**
+ * What a check's own read of a notice showed of its newest award, as the signed award states it.
+ * A read after the close is what makes Avow's award, by whoever reads first, so a check that reads
+ * says when the award was made and until when its window runs, and never whose read made it.
+ */
+export interface AwardRead {
+  /** When Avow made the award, as the award says. */
+  awardedAt: bigint
+  /** When the award lapses, as the award says, which the notice's horizon can cut short. */
+  expiresAt: bigint
+  /** Whether the award still stands with its window open, so its winner's time is running. */
+  windowRunning: boolean
+}
+
+/**
+ * What the read behind a refused check showed of the newest award, or null when it showed none
+ * or the refusal came before any read. `checkAwardOrder` puts it on the refusal it throws, as
+ * `awardRead`, since a refusal still follows a read that may have made the award.
+ */
+export function awardReadBefore(error: unknown): AwardRead | null {
+  const read = (error as { awardRead?: Partial<AwardRead> } | null)?.awardRead
+  return read &&
+    typeof read.awardedAt === 'bigint' &&
+    typeof read.expiresAt === 'bigint' &&
+    typeof read.windowRunning === 'boolean'
+    ? (read as AwardRead)
+    : null
+}
+
+/**
+ * Whether a check refused after it read a notice Avow answered as closed. Avow settles a closed
+ * notice on any reader's read, so such a read may have made its award, for whoever it names.
+ * `checkBid` and `bid` mark the refusal they throw, as `readAfterClose`.
+ */
+export const readAfterClose = (error: unknown): boolean =>
+  (error as { readAfterClose?: unknown } | null)?.readAfterClose === true
+
+/** What a check of ordering under an award answers, with nothing signed, kept or sent. */
+export type AwardOrderCheck = {
+  noticeHash: Hex
+  award: Signed<AuctionAward>
+  awardHash: Hex
+  /** What this check's read of the notice showed of that award. */
+  read: AwardRead
+  /** What the award lets this agent order, built from the notice and the winning bid. */
+  version: ServiceOfferVersion
+} & (
+  | {
+      /** The order this folder already opened under the award, which a run carries on. */
+      opened: string
+    }
+  | {
+      /** The opening proposal a run would sign, after every check passed. */
+      proposal: NegotiationMove
+    }
+)
 
 const random = (bytes: number): Hex => toHex(crypto.getRandomValues(new Uint8Array(bytes)))
 const lower = <T extends string>(v: T) => v.toLowerCase() as T
@@ -283,6 +353,27 @@ export function auctionCalls(deps: AuctionDeps) {
    * nothing until the award, which checks the buyer's mandate on each bid as it stands then.
    */
   async function postTender(t: TenderDraft): Promise<KeptAuction> {
+    const posted = tenderToPost(t)
+    const signature = await deps.agentKey.sign({
+      hash: signedNoticeDigest({
+        kind: 'tender',
+        notice: envelope('TenderNotice', deps.domain, posted.notice, '0x'),
+        spec: posted.spec,
+      }),
+      raw: true,
+    })
+    return post({
+      kind: 'tender',
+      notice: envelope('TenderNotice', deps.domain, posted.notice, signature),
+      spec: posted.spec,
+    })
+  }
+
+  /**
+   * The tender `postTender` signs, built from the draft and held to the spec's rule for a posted
+   * notice, with nothing signed, kept or sent.
+   */
+  function tenderToPost(t: TenderDraft) {
     const now = deps.now()
     const notice: TenderNotice = {
       notice: random(32),
@@ -300,19 +391,7 @@ export function auctionCalls(deps: AuctionDeps) {
     const posted = { kind: 'tender', notice, spec: t.spec ?? null } as const
     const problem = postedNoticeProblem(posted)
     if (problem) throw new AuctionRefusal(problem, 'notice', "The tender isn't one Avow takes")
-    const signature = await deps.agentKey.sign({
-      hash: signedNoticeDigest({
-        kind: 'tender',
-        notice: envelope('TenderNotice', deps.domain, notice, '0x'),
-        spec: posted.spec,
-      }),
-      raw: true,
-    })
-    return post({
-      kind: 'tender',
-      notice: envelope('TenderNotice', deps.domain, notice, signature),
-      spec: posted.spec,
-    })
+    return posted
   }
 
   /**
@@ -322,6 +401,19 @@ export function auctionCalls(deps: AuctionDeps) {
    * key, nothing is signed.
    */
   async function postAuction(a: AuctionDraft): Promise<KeptAuction> {
+    const unsigned = await auctionToPost(a)
+    const signature = await deps.signing().sign({ hash: signedNoticeDigest(unsigned) })
+    return post({ ...unsigned, notice: { ...unsigned.notice, signature: lower(signature) } })
+  }
+
+  /**
+   * The auction `postAuction` signs, unsigned: built on a version this folder publishes, held to
+   * the spec's rule for a posted notice, and its version at the floor held to the seller's
+   * mandate in force. Nothing is signed, kept or sent.
+   */
+  async function auctionToPost(
+    a: AuctionDraft,
+  ): Promise<Extract<SignedNotice, { kind: 'auction' }>> {
     const signing = deps.signing()
     const base = (await deps.published()).find((v) => offerVersionId(v) === lower(a.offer))
     if (!base) {
@@ -339,18 +431,17 @@ export function auctionCalls(deps: AuctionDeps) {
       floor: a.floor,
       ...auctionTimes(now, a.openFor),
     }
-    const unsigned: SignedNotice = {
+    const unsigned = {
       kind: 'auction',
       notice: envelope('AuctionNotice', deps.domain, notice, '0x'),
       base,
-    }
+    } as const satisfies SignedNotice
     const problem = postedNoticeProblem(postedOf(unsigned))
     if (problem) throw new AuctionRefusal(problem, 'notice', "The auction isn't one Avow takes")
     // Every award is a sale of the base at the floor or above, so the version at the floor is held
     // to the mandate in force as a listing would be.
     holdOffer(await deps.sellerStanding(), clearingVersion(base, a.floor), signing.address, now)
-    const signature = await signing.sign({ hash: signedNoticeDigest(unsigned) })
-    return post({ ...unsigned, notice: { ...unsigned.notice, signature: lower(signature) } })
+    return unsigned
   }
 
   /**
@@ -448,89 +539,11 @@ export function auctionCalls(deps: AuctionDeps) {
    * unchanged. Avow takes one bid from each business on a notice.
    */
   async function bid(input: BidInput): Promise<Extract<KeptAuction, { role: 'bidder' }>> {
-    const hash = lower(input.noticeHash)
-    const earlier = await keptAuction(store, chainId, hash)
-    if (earlier?.role === 'poster') {
-      throw new AuctionRefusal('auction.own_notice', 'notice', 'This agent posted the notice')
+    const prepared = await bidToPlace(input)
+    if ('kept' in prepared) {
+      return prepared.kept.bid.receipt ? prepared.kept : sendBid(prepared.kept)
     }
-    if (earlier?.role === 'bidder') {
-      if (earlier.bid.receipt) return earlier
-      return sendBid(earlier)
-    }
-    const side: AuctionSide = 'offer' in input ? 'supplier' : 'agent'
-    const read = await readNotice(side, hash)
-    const notice = read.notice
-    await holdToRegisteredSeller(notice)
-    const posted = postedOf(notice)
-    const domain = noticeDomain(notice)
-    if ('offer' in input !== (notice.kind === 'tender')) {
-      throw new AuctionRefusal(
-        'auction.bid_mismatch',
-        'notice',
-        notice.kind === 'tender'
-          ? 'A tender takes a bid of an offer version this folder publishes'
-          : 'An auction takes a bid of a unit price',
-      )
-    }
-    if (read.ownBid) {
-      throw new AuctionRefusal(
-        'auction.bid_duplicate',
-        'bids',
-        'Your business already bid on this notice',
-      )
-    }
-    const now = deps.now()
-    const shut = biddingProblem(posted.notice, now)
-    if (shut) throw new AuctionRefusal(shut, 'notice', 'The notice takes no bid now')
-
-    let offer: ServiceOfferVersion | null = null
-    if ('offer' in input) {
-      offer = (await deps.published()).find((v) => offerVersionId(v) === lower(input.offer)) ?? null
-      if (!offer) {
-        throw new RangeError(
-          `This folder publishes no service offer version ${input.offer}, so nothing was signed or sent.`,
-        )
-      }
-    }
-    const signer = side === 'agent' ? deps.agentKey.accessKeyAddress : deps.signing().address
-    const message: SealedBid = {
-      noticeHash: hash,
-      bidder: deps.businessId,
-      signer: lower(signer),
-      offer: offer ? offerVersionId(offer) : null,
-      unitPrice: offer ? offer.unitPrice : (input as { unitPrice: bigint }).unitPrice,
-      salt: random(32),
-      expiry: posted.notice.horizon,
-    }
-    const unfit = bidProblem(posted, domain, message, offer)
-    if (unfit) throw new AuctionRefusal(unfit, 'notice', "The bid doesn't fit the notice")
-    const open = (await keptAuctions(store, chainId)).flatMap((k) =>
-      k.role === 'bidder'
-        ? [{ noticeHash: k.noticeHash, closesAt: k.notice.notice.message.closesAt }]
-        : [],
-    )
-    const many = openBidsProblem(open, hash, now)
-    if (many) throw new AuctionRefusal(many, 'bids', 'This agent holds too many open bids')
-
-    // The checks read only the bid's terms, so it's checked before anything is signed.
-    const base: AuctionCheckBase = {
-      posted,
-      bid: { bid: envelope('SealedBid', domain, message, '0x'), offer, receivedAt: now },
-      settlement: deps.settlement,
-    }
-    if (side === 'agent') {
-      const checked = await deps.checkBuyerBid(base)
-      if (!checked.passes) {
-        throw new AuctionRefusal(
-          checked.code,
-          'mandate',
-          "The buyer's mandate doesn't let this agent stand behind this bid",
-        )
-      }
-    } else {
-      await holdTenderBid(base, noticePoster(posted), `bid:${hash}`)
-    }
-
+    const { hash, side, notice, domain, message, offer } = prepared
     const bidHash = bidDigest(message, domain)
     const signature =
       side === 'agent'
@@ -553,6 +566,116 @@ export function auctionCalls(deps: AuctionDeps) {
       throw new AuctionRefusal('auction.own_notice', 'notice', 'This agent posted the notice')
     }
     return first.bid.receipt ? first : sendBid(first)
+  }
+
+  /** The bid this folder already keeps on a notice, or a new one that passed every check. */
+  type BidToPlace =
+    | { kept: Extract<KeptAuction, { role: 'bidder' }> }
+    | {
+        hash: Hex
+        side: AuctionSide
+        notice: SignedNotice
+        domain: AvowDomain
+        message: SealedBid
+        offer: ServiceOfferVersion | null
+      }
+
+  /**
+   * The bid `bid` signs, built and checked and nothing more, or the bid this folder already keeps
+   * on the notice. The notice is read from Avow and held to its poster's signature, and the bid is
+   * held to the notice, to the open bids the folder holds and to the bidder's own mandate. It signs
+   * nothing, keeps nothing and sends nothing, so it's also what a dry run reports.
+   */
+  async function bidToPlace(input: BidInput): Promise<BidToPlace> {
+    const hash = lower(input.noticeHash)
+    const earlier = await keptAuction(store, chainId, hash)
+    if (earlier?.role === 'poster') {
+      throw new AuctionRefusal('auction.own_notice', 'notice', 'This agent posted the notice')
+    }
+    if (earlier?.role === 'bidder') return { kept: earlier }
+    const side: AuctionSide = 'offer' in input ? 'supplier' : 'agent'
+    const read = await readNotice(side, hash)
+    try {
+      const notice = read.notice
+      await holdToRegisteredSeller(notice)
+      const posted = postedOf(notice)
+      const domain = noticeDomain(notice)
+      if ('offer' in input !== (notice.kind === 'tender')) {
+        throw new AuctionRefusal(
+          'auction.bid_mismatch',
+          'notice',
+          notice.kind === 'tender'
+            ? 'A tender takes a bid of an offer version this folder publishes'
+            : 'An auction takes a bid of a unit price',
+        )
+      }
+      if (read.ownBid) {
+        throw new AuctionRefusal(
+          'auction.bid_duplicate',
+          'bids',
+          'Your business already bid on this notice',
+        )
+      }
+      const now = deps.now()
+      const shut = biddingProblem(posted.notice, now)
+      if (shut) throw new AuctionRefusal(shut, 'notice', 'The notice takes no bid now')
+
+      let offer: ServiceOfferVersion | null = null
+      if ('offer' in input) {
+        offer =
+          (await deps.published()).find((v) => offerVersionId(v) === lower(input.offer)) ?? null
+        if (!offer) {
+          throw new RangeError(
+            `This folder publishes no service offer version ${input.offer}, so nothing was signed or sent.`,
+          )
+        }
+      }
+      const signer = side === 'agent' ? deps.agentKey.accessKeyAddress : deps.signing().address
+      const message: SealedBid = {
+        noticeHash: hash,
+        bidder: deps.businessId,
+        signer: lower(signer),
+        offer: offer ? offerVersionId(offer) : null,
+        unitPrice: offer ? offer.unitPrice : (input as { unitPrice: bigint }).unitPrice,
+        salt: random(32),
+        expiry: posted.notice.horizon,
+      }
+      const unfit = bidProblem(posted, domain, message, offer)
+      if (unfit) throw new AuctionRefusal(unfit, 'notice', "The bid doesn't fit the notice")
+      const open = (await keptAuctions(store, chainId)).flatMap((k) =>
+        k.role === 'bidder'
+          ? [{ noticeHash: k.noticeHash, closesAt: k.notice.notice.message.closesAt }]
+          : [],
+      )
+      const many = openBidsProblem(open, hash, now)
+      if (many) throw new AuctionRefusal(many, 'bids', 'This agent holds too many open bids')
+
+      // The checks read only the bid's terms, so it's checked before anything is signed.
+      const base: AuctionCheckBase = {
+        posted,
+        bid: { bid: envelope('SealedBid', domain, message, '0x'), offer, receivedAt: now },
+        settlement: deps.settlement,
+      }
+      if (side === 'agent') {
+        const checked = await deps.checkBuyerBid(base)
+        if (!checked.passes) {
+          throw new AuctionRefusal(
+            checked.code,
+            'mandate',
+            "The buyer's mandate doesn't let this agent stand behind this bid",
+          )
+        }
+      } else {
+        await holdTenderBid(base, noticePoster(posted), `bid:${hash}`)
+      }
+      return { hash, side, notice, domain, message, offer }
+    } catch (error) {
+      // Avow settles a closed notice on any read, so a refusal after one says the read came then.
+      if (read.bidding === 'closed' && error instanceof Error) {
+        Object.assign(error, { readAfterClose: true })
+      }
+      throw error
+    }
   }
 
   /** The notices this agent posted and the bids it placed, oldest first, from the folder alone. */
@@ -614,21 +737,11 @@ export function auctionCalls(deps: AuctionDeps) {
   }
 
   /**
-   * Orders under the award standing on a notice for this agent's key, and sees the order through.
-   * The award is read from Avow and replayed first, as `outcome` replays it, with `awardProblem` by
-   * the tender's buyer, who holds every bid, and with `bidderViewProblem` by an auction's winning
-   * bidder, who holds its own bid and the winning one. The order is the one the spec's
-   * `awardedOrderProblem` takes, held to the agent's mandate before it's signed and kept in the
-   * folder before it's sent, so from one folder at most one order is opened and funded under an
-   * award, and calling this again carries that order on. An award for another key, or one that no
-   * longer stands, orders nothing.
+   * The award a notice's outcome lets this agent order under, with its digest and the version it
+   * lets through. An award this folder hasn't ordered under yet has to name this agent's key and
+   * still stand, and anything else is refused with nothing signed or sent.
    */
-  async function orderAward(
-    noticeHash: Hex,
-    p: { onStep?: (step: ThreadBuyStep) => void; pollEvery?: number; signal?: AbortSignal } = {},
-  ): Promise<AwardOrdered> {
-    const kept = await keptOrThrow(noticeHash)
-    const seen = await outcome(kept.noticeHash)
+  async function awardToOrder(kept: KeptAuction, seen: AuctionOutcome) {
     const { award, version } = newestAward(seen)
     const awardHash = lower(awardDigest(award.message, noticeDomain(kept.notice)))
     const ordered = (await keptAwardOrders(store)).some((b) => b.awardHash === awardHash)
@@ -648,6 +761,25 @@ export function auctionCalls(deps: AuctionDeps) {
         )
       }
     }
+    return { award, awardHash, version }
+  }
+
+  /**
+   * Orders under the award standing on a notice for this agent's key, and sees the order through.
+   * The award is read from Avow and replayed first, as `outcome` replays it, with `awardProblem` by
+   * the tender's buyer, who holds every bid, and with `bidderViewProblem` by an auction's winning
+   * bidder, who holds its own bid and the winning one. The order is the one the spec's
+   * `awardedOrderProblem` takes, held to the agent's mandate before it's signed and kept in the
+   * folder before it's sent, so from one folder at most one order is opened and funded under an
+   * award, and calling this again carries that order on. An award for another key, or one that no
+   * longer stands, orders nothing.
+   */
+  async function orderAward(
+    noticeHash: Hex,
+    p: { onStep?: (step: ThreadBuyStep) => void; pollEvery?: number; signal?: AbortSignal } = {},
+  ): Promise<AwardOrdered> {
+    const kept = await keptOrThrow(noticeHash)
+    const { award, awardHash, version } = await awardToOrder(kept, await outcome(kept.noticeHash))
     const done = await deps.orderUnderAward({
       award: award.message,
       awardHash,
@@ -703,14 +835,89 @@ export function auctionCalls(deps: AuctionDeps) {
     return { noticeHash: kept.noticeHash, award, awardHash }
   }
 
+  /**
+   * The tender `postTender` would sign, after the check it runs, with nothing signed, kept or
+   * sent. Posting checks no mandate, so this holds the tender to the notice's rules alone.
+   */
+  const checkTender = async (t: TenderDraft): Promise<TenderNotice> => tenderToPost(t).notice
+
+  /**
+   * The auction `postAuction` would sign, after the checks it runs, the seller's mandate on the
+   * version at the floor among them, with nothing signed, kept or sent.
+   */
+  const checkAuction = async (a: AuctionDraft): Promise<AuctionNotice> =>
+    (await auctionToPost(a)).notice.message
+
+  /**
+   * The bid `bid` would sign, after every check it runs, with nothing signed, kept or sent. It
+   * reads the notice from Avow, as `bid` does. `kept` says the folder already keeps a bid on the
+   * notice, which `bid` sends again unchanged while it has no receipt and never replaces.
+   */
+  async function checkBid(input: BidInput): Promise<BidCheck> {
+    const prepared = await bidToPlace(input)
+    return 'kept' in prepared
+      ? {
+          kept: true,
+          bid: prepared.kept.bid.submission.bid.message,
+          received: prepared.kept.bid.receipt !== null,
+        }
+      : { kept: false, bid: prepared.message }
+  }
+
+  /**
+   * What `orderAward` would do on a notice, with nothing signed, kept or sent: the award it would
+   * order under, replayed as `outcome` replays it, and either the order this folder already opened
+   * under it or the opening proposal it would sign, held to the award, the thread's rules and the
+   * agent's mandate. It reads the notice from Avow once, and any read after the close is what
+   * makes Avow's award and starts its window, so the answer says when the award was made and
+   * whether its window runs, as the award states them, and a refusal after the read carries the
+   * same for `awardReadBefore`. A bid this folder kept with no receipt is never sent again from here, so
+   * such a folder is told to read the outcome first.
+   */
+  async function checkAwardOrder(noticeHash: Hex): Promise<AwardOrderCheck> {
+    const kept = await keptOrThrow(noticeHash)
+    if (kept.role === 'bidder' && !kept.bid.receipt) {
+      throw new RangeError(
+        `Avow never answered this folder's bid on ${kept.noticeHash}, and a check sends nothing, so read the outcome first, which sends the kept bid again.`,
+      )
+    }
+    const read = await readNotice(sideFor(kept.notice.kind, kept.role), kept.noticeHash)
+    const seen = await readOutcome({ kept, read, agentKey: deps.agentKey.accessKeyAddress })
+    const newest = 'award' in seen ? seen.award : null
+    const shown: AwardRead | null = newest && {
+      awardedAt: newest.message.awardedAt,
+      expiresAt: newest.message.expiresAt,
+      windowRunning: seen.state === 'awarded' && deps.now() < newest.message.expiresAt,
+    }
+    try {
+      const { award, awardHash, version } = await awardToOrder(kept, seen)
+      const checked = await deps.checkUnderAward({
+        award: award.message,
+        awardHash,
+        offer: version,
+      })
+      // An award to order under is the newest one, which the read showed.
+      if (!shown) throw new Error('An award to order under is one the read showed')
+      return { noticeHash: kept.noticeHash, award, awardHash, version, read: shown, ...checked }
+    } catch (error) {
+      // A refusal still follows a read that may have made the award, so it carries what was shown.
+      if (shown && error instanceof Error) Object.assign(error, { awardRead: shown })
+      throw error
+    }
+  }
+
   return {
     postTender,
+    checkTender,
     postAuction,
+    checkAuction,
     bid,
+    checkBid,
     auctions,
     outcome,
     invitedTenders,
     orderAward,
+    checkAwardOrder,
     declineAward,
   }
 }
@@ -765,6 +972,27 @@ export interface SandboxAuctions {
     p?: { onStep?: (step: ThreadBuyStep) => void; pollEvery?: number; signal?: AbortSignal },
   ): Promise<AwardOrdered>
   /**
+   * The tender `postTender` would sign, held to the notice's rules, with nothing signed, kept or
+   * sent. Posting a tender checks no mandate, since the award checks the buyer's on each bid.
+   */
+  checkTender(t: TenderDraft): Promise<TenderNotice>
+  /**
+   * The auction `postAuction` would sign, after the checks it runs, the seller's mandate on the
+   * version at the floor among them, with nothing signed, kept or sent.
+   */
+  checkAuction(a: AuctionDraft): Promise<AuctionNotice>
+  /**
+   * The bid `bid` would sign, after every check it runs, the bidder's own mandate among them, with
+   * nothing signed, kept or sent. It reads the notice from Avow, as `bid` does.
+   */
+  checkBid(input: BidInput): Promise<BidCheck>
+  /**
+   * What `orderAward` would do on a notice, with nothing signed, kept or sent: the award it would
+   * order under and the order it would open, held to the agent's mandate, or the order the folder
+   * already opened. It reads the notice from Avow, and a read after the close makes Avow's award.
+   */
+  checkAwardOrder(noticeHash: Hex): Promise<AwardOrderCheck>
+  /**
    * Declines the award this agent's bid won, so the auction passes to the next bid at once. It's
    * the winning bidder's own choice and declines nothing for anyone else.
    */
@@ -815,6 +1043,7 @@ export async function sandboxAuctions(o: MailboxOptions = {}): Promise<SandboxAu
     supplierProfile: (businessId) =>
       sandboxSupplierProfile(deployment.apiUrl, businessId, context.send),
     orderUnderAward: async (order) => (await servicesHere()).orderUnderAward(order),
+    checkUnderAward: async (order) => (await servicesHere()).checkUnderAward(order),
     now: systemClock,
   })
   return { businessId: business.businessId, ...calls }

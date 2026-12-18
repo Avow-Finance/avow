@@ -3,6 +3,7 @@ import type { SandboxCommitment } from '../sandbox/agent.js'
 import type { MandateLimits } from '../sandbox/mandate-limits.js'
 import { fromDollars } from '../sandbox/terms.js'
 import { momentWords } from '../sandbox/time-words.js'
+import { type AmountWriter, dollarsNumber } from './tool-answer.js'
 
 /**
  * What the agent says first once a reserve has landed on the lock: one line with the amount, the
@@ -118,8 +119,7 @@ export const commitmentHead = (c: SandboxCommitment, acceptance: Acceptance): Bo
 })
 
 /** The same facts for a tool's structured answer, in dollars. */
-export function bookedHeadFacts(h: BookedHead) {
-  const dollars = (micros: bigint) => Number(micros) / 1_000_000
+export function bookedHeadFacts(h: BookedHead, dollars: AmountWriter = dollarsNumber) {
   return {
     reserved: dollars(h.reserved),
     seller: h.seller,

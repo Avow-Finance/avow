@@ -1,6 +1,7 @@
 import { SETUP_CATEGORIES, type SetupCategory, setupCategoriesJson } from '@avow-finance/spec'
 import type { MandateChangeInput, NamedMandateChange } from '../sandbox/requests.js'
 import { endOf, micros } from './setup-input.js'
+import { type AmountWriter, dollarsNumber } from './tool-answer.js'
 
 /**
  * One change to the agent's mandate as a model or a person writes it, for the MCP server's
@@ -69,7 +70,11 @@ const line = (value: unknown, what: string): string => {
 }
 
 /** The change a tool call or a change file gives, or a `RangeError` naming the first thing wrong. */
-export function readChangeInput(args: Record<string, unknown>): MandateChangeInput {
+export function readChangeInput(
+  args: Record<string, unknown>,
+  /** How an amount is read, a number of dollars unless the caller takes another form too. */
+  amount: (value: unknown, what: string) => bigint = micros,
+): MandateChangeInput {
   const raw = args.reasons ?? {}
   if (typeof raw !== 'object' || raw === null || Array.isArray(raw)) {
     throw new RangeError('reasons has to be an object')
@@ -100,11 +105,11 @@ export function readChangeInput(args: Record<string, unknown>): MandateChangeInp
     change.reasons.categories = why('categories')
   }
   if (args.per_commitment !== undefined) {
-    change.capPerCommitment = micros(args.per_commitment, 'per_commitment')
+    change.capPerCommitment = amount(args.per_commitment, 'per_commitment')
     change.reasons.capPerCommitment = why('per_commitment')
   }
   if (args.at_once !== undefined) {
-    change.capOpenReserves = micros(args.at_once, 'at_once')
+    change.capOpenReserves = amount(args.at_once, 'at_once')
     change.reasons.capOpenReserves = why('at_once')
   }
   if (args.drop_period === true && args.in_period !== undefined) {
@@ -119,7 +124,7 @@ export function readChangeInput(args: Record<string, unknown>): MandateChangeInp
       throw new RangeError('period_days has to be a whole number of days')
     }
     change.pricePeriodLimit = {
-      amount: micros(args.in_period, 'in_period'),
+      amount: amount(args.in_period, 'in_period'),
       period: BigInt(days * DAY),
     }
     change.reasons.pricePeriodLimit = why('in_period')
@@ -147,15 +152,18 @@ export function readChangeInput(args: Record<string, unknown>): MandateChangeInp
   return change
 }
 
-const dollarsOf = (amount: bigint) => Number(amount) / 1_000_000
-
 /**
  * The arguments `request_change` takes with kind `change` for a change that names its suppliers,
  * so `readChangeInput` reads them back as the same change, where its limit over a period counts
  * whole days and its end is the last second of a UTC day, as those arguments write them. A want gives its request this way, and
- * an agent that passes them asks for every change in one request.
+ * an agent that passes them asks for every change in one request. A tool's answer writes each
+ * amount as a number, which is what `request_change` takes, and the command line's `--json` as a
+ * decimal string, which `ask-to-change --change` reads too.
  */
-export function changeInputArgs(c: NamedMandateChange): Record<string, unknown> {
+export function changeInputArgs(
+  c: NamedMandateChange,
+  dollarsOf: AmountWriter = dollarsNumber,
+): Record<string, unknown> {
   const reasons: Record<string, string> = {}
   const args: Record<string, unknown> = { kind: 'change' }
   if (c.suppliers) {

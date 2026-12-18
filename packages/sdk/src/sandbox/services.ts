@@ -10,6 +10,7 @@ import {
   handsToPerson,
   isJobOfferVersion,
   type JobOfferVersion,
+  type NegotiationMove,
   type OfferListing,
   type OfferVersion,
   type OfferWithdrawal,
@@ -131,7 +132,7 @@ import {
   ThreadCopyRefusal,
   threadBuying,
 } from './thread-buying.js'
-import { type CounterChange, threadMoves } from './thread-moves.js'
+import { type CounterChange, type ThreadMoveDeps, threadMoves } from './thread-moves.js'
 import { type ThreadSellStep, threadSelling } from './thread-selling.js'
 import { chooseForWant, type Want, type WantChoice } from './want.js'
 import { bargainForWant, type WantBargainOutcome } from './want-bargain.js'
@@ -573,6 +574,19 @@ export interface SandboxServices {
    */
   acceptProposal(orderId: string): Promise<ThreadOrder>
   /**
+   * The counter-offer `counterOffer` would sign, after every check it runs, as either side: the
+   * thread's rules and this side's own mandate. It signs and sends nothing, a supplier's check
+   * leaves the offer's capacity as it was, and a refusal is the `ThreadMoveRefusal` the move
+   * itself would meet.
+   */
+  checkCounterOffer(orderId: string, change: CounterChange): Promise<NegotiationMove>
+  /**
+   * The acceptance `acceptProposal` would sign, after the same checks, with nothing signed or
+   * sent. A supplier's carries a stand-in terms hash, since its own agreement is signed only when
+   * the move is.
+   */
+  checkAcceptance(orderId: string): Promise<NegotiationMove>
+  /**
    * Ends a thread order with a decline. The supplier gives a reason its buyer may hear, and the
    * buyer's decline withdraws its order. No step is taken once the lock holds the reserve.
    */
@@ -603,6 +617,27 @@ export interface SandboxServices {
       signal?: AbortSignal
     },
   ): Promise<ThreadBuyOutcome>
+  /**
+   * The opening proposal `negotiate` would sign on an offer, after the checks it runs before it
+   * signs: the thread's rules and the agent's mandate on the terms the proposal builds. It signs
+   * nothing, keeps nothing in the folder and sends nothing, and a refusal is the
+   * `ThreadMoveRefusal` `negotiate` would throw.
+   */
+  checkProposal(o: {
+    offer: ServiceOfferVersion
+    quantity: number
+    terms?: ProposedTerms
+  }): Promise<NegotiationMove>
+  /**
+   * What `orderUnderAward` would do under an award, with nothing signed, kept or sent: the order
+   * this folder already opened under it, or the opening proposal it would sign, held to the award,
+   * the thread's rules and the agent's mandate first.
+   */
+  checkUnderAward(o: {
+    award: AuctionAward
+    awardHash: Hex
+    offer: ServiceOfferVersion
+  }): Promise<{ opened: string } | { proposal: NegotiationMove }>
   /**
    * Orders under an award `sandboxAuctions` read and replayed, and sees the order through as
    * `negotiate` does. It opens the one thread order the award lets through, at the award's terms
@@ -1988,6 +2023,46 @@ export async function sandboxServices(o: MailboxOptions = {}): Promise<SandboxSe
     })
     return { kind: 'booked', choice, outcome }
   }
+  /** The sale a supplier's move in a thread would make, as its mandate check and its place read it. */
+  type MovedSale = Parameters<ThreadMoveDeps['holdSale']>[1]
+
+  /**
+   * Holds the sale a supplier's move would make to the seller's mandate, and finds the place it
+   * would take in its item's capacity for the day, from what the folder keeps in `k`. It throws
+   * the mandate's refusal, answers `full` with when the soonest place frees when every one is
+   * taken, and otherwise answers with the places as they'd stand with this one taken. It writes
+   * nothing, so the caller decides whether the place is kept. Call it inside the store's turn.
+   */
+  async function placeForSale(k: Kept, standing: SellerStanding, sale: MovedSale, now: bigint) {
+    const offer = proposedVersion(sale.thread.base, sale.proposal)
+    const terms = proposalTerms(sale.thread.base, sale.proposal, sale.thread.settlement)
+    const facts = saleFacts(terms)
+    if (!facts) throw new Error("The thread's terms aren't a service's.")
+    await holdToMandate(
+      store,
+      standing,
+      {
+        orderId: sale.orderId,
+        terms,
+        offer,
+        buyer: sale.buyer,
+        signingKey: sale.signingKey,
+        move: { thread: sale.thread, proposal: sale.proposal },
+      },
+      now,
+    )
+    const place: Quoted = {
+      orderId: sale.orderId,
+      item: offer.item.name,
+      at: now,
+      until: sale.proposal.builtAt + SERVICE_ACCEPT_WITHIN,
+      accepted: false,
+      hashes: [],
+      sale: { units: facts.units, price: facts.price, deliverBy: facts.deliverBy },
+    }
+    return takePlace(k.quoted, place, offer.rules.dailyCapacity, now)
+  }
+
   const moves = threadMoves({
     businessId: business.businessId,
     readThread,
@@ -2019,36 +2094,10 @@ export async function sandboxServices(o: MailboxOptions = {}): Promise<SandboxSe
     // the seller's mandate and takes a place in the item's capacity for the day, in one change.
     holdSale: async (standing, sale) => {
       const now = systemClock()
-      const offer = proposedVersion(sale.thread.base, sale.proposal)
-      const terms = proposalTerms(sale.thread.base, sale.proposal, sale.thread.settlement)
-      const facts = saleFacts(terms)
-      if (!facts) throw new Error("The thread's terms aren't a service's.")
       let full: bigint | null = null
       let before: Quoted | null = null
       await keep(async (k) => {
-        await holdToMandate(
-          store,
-          standing,
-          {
-            orderId: sale.orderId,
-            terms,
-            offer,
-            buyer: sale.buyer,
-            signingKey: sale.signingKey,
-            move: { thread: sale.thread, proposal: sale.proposal },
-          },
-          now,
-        )
-        const place: Quoted = {
-          orderId: sale.orderId,
-          item: offer.item.name,
-          at: now,
-          until: sale.proposal.builtAt + SERVICE_ACCEPT_WITHIN,
-          accepted: false,
-          hashes: [],
-          sale: { units: facts.units, price: facts.price, deliverBy: facts.deliverBy },
-        }
-        const held = takePlace(k.quoted, place, offer.rules.dailyCapacity, now)
+        const held = await placeForSale(k, standing, sale, now)
         if ('full' in held) {
           full = held.full
           return {}
@@ -2069,6 +2118,13 @@ export async function sandboxServices(o: MailboxOptions = {}): Promise<SandboxSe
         }))
       return { undo }
     },
+    // The same two checks for a move that's only being checked, read in the store's turn as the
+    // folder stands then. It writes nothing and holds no lock, so no place is ever taken.
+    checkSale: (standing, sale) =>
+      inTurn(store, async () => {
+        const held = await placeForSale(await kept(), standing, sale, systemClock())
+        return 'full' in held ? { full: held.full } : null
+      }),
     signedTerms: (orderId, hash) =>
       change(orderId, (q) => ({ ...q, hashes: [...q.hashes, hash.toLowerCase() as Hex] })),
     freePlace,
@@ -2375,8 +2431,12 @@ export async function sandboxServices(o: MailboxOptions = {}): Promise<SandboxSe
     readThread,
     counterOffer: moves.counterOffer,
     acceptProposal: moves.acceptProposal,
+    checkCounterOffer: moves.checkCounterOffer,
+    checkAcceptance: moves.checkAcceptance,
     declineThread,
     negotiate: buyingThreads.negotiate,
+    checkProposal: buyingThreads.checkOpening,
+    checkUnderAward: buyingThreads.checkAwarded,
     orderUnderAward,
     openThread: buyingThreads.openThread,
     threads: buyingThreads.threads,

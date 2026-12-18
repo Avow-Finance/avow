@@ -1,5 +1,6 @@
 import { type MailboxOrder, mailboxStatusAt } from '@avow-finance/spec'
 import { MAILBOX_ORDER_SECONDS, sandboxMailbox } from '../sandbox/mailbox.js'
+import { DRY_RUN_WORDS, tell, tellReason } from './cli-output.js'
 import { fileStore } from './platform.js'
 import { declineSentence } from './services.js'
 
@@ -30,7 +31,7 @@ const describe = (order: MailboxOrder) =>
  * through: waits for the quote, checks it, funds the commitment and waits for the acceptance. An
  * order to that business this agent sent and didn't see through is picked up instead.
  */
-export async function orderCommand(args: readonly string[]): Promise<void> {
+export async function orderCommand(args: readonly string[], dryRun = false): Promise<void> {
   const read = readOrderArgs(args)
   if ('error' in read) {
     console.error(read.error)
@@ -41,6 +42,25 @@ export async function orderCommand(args: readonly string[]): Promise<void> {
   const mailbox = await sandboxMailbox({ store: fileStore() })
   // An order this agent sent before it stopped is seen through first, so none is sent twice.
   const left = (await mailbox.unfinished()).find((r) => r.supplierBusinessId === read.supplier)
+  if (dryRun) {
+    // A job's terms are the supplier's to quote, so there's no check to run before the order goes.
+    tell({
+      status: 'would_send',
+      supplier: read.supplier,
+      resumes: left?.orderId ?? null,
+      checks: [],
+    })
+    console.log(
+      [
+        left
+          ? `A run would pick up order ${left.orderId}, which this agent sent to ${read.supplier} and didn't see through.`
+          : `A run would send ${read.supplier} an order for the demo job, with nothing reserved.`,
+        "A job order has no check before it's sent, since the supplier quotes its terms. A run checks the quote and the booking it relies on, then your agent's mandate, before it funds anything.",
+        DRY_RUN_WORDS,
+      ].join('\n'),
+    )
+    return
+  }
   if (left) console.log(`Picking up order ${left.orderId}, sent before this agent stopped.`)
   const outcome = await mailbox.buy({
     supplier: read.supplier,
@@ -56,7 +76,14 @@ export async function orderCommand(args: readonly string[]): Promise<void> {
       else console.log('Accepted.')
     },
   })
+  tell({
+    order: outcome.order.orderId,
+    supplier: outcome.order.supplierBusinessId,
+    status: mailboxStatusAt(outcome.order, BigInt(Math.floor(Date.now() / 1000))),
+    committed: outcome.ok,
+  })
   if (!outcome.ok) {
+    tellReason(outcome.reason)
     console.error(`Stopped at ${describe(outcome.order)}: ${outcome.reason}`)
     process.exit(1)
   }

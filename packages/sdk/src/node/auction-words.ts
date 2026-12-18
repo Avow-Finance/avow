@@ -1,6 +1,10 @@
 import { describeReason, formatUsd, quotedText, retryWhen } from '@avow-finance/spec'
 import type { KeptAuction } from '../sandbox/auction-kept.js'
-import { AuctionCopyRefusal, type AuctionOutcome } from '../sandbox/auction-reading.js'
+import {
+  AuctionCopyRefusal,
+  type AuctionOutcome,
+  type YourBid,
+} from '../sandbox/auction-reading.js'
 import {
   AuctionRefusal,
   type AwardDeclinedHere,
@@ -16,6 +20,7 @@ import { acceptanceAt, type BookedHead, bookedHeadFacts, bookedHeadLines } from 
 import { type BusinessNamer, sandboxBusiness } from './business-words.js'
 import { threadReceipt } from './services.js'
 import { type MoveNames, threadOutcomeSentence } from './thread-tools.js'
+import { type AmountWriter, dollarsNumber } from './tool-answer.js'
 import { bargainReceipt } from './want-bargain.js'
 
 /**
@@ -208,7 +213,12 @@ export function awardOrderedLines(
 }
 
 /** The same facts for a tool's structured answer, in dollars. */
-export function awardOrderedFacts(r: AwardOrdered, now: bigint, named: BusinessNamer) {
+export function awardOrderedFacts(
+  r: AwardOrdered,
+  now: bigint,
+  named: BusinessNamer,
+  dollars: AmountWriter = dollarsNumber,
+) {
   const head = awardBookedHead(r, now, named)
   const m = r.award.message
   return {
@@ -223,7 +233,95 @@ export function awardOrderedFacts(r: AwardOrdered, now: bigint, named: BusinessN
     orderStatus: r.order.status,
     status: head ? 'booked' : r.order.status === 'closed' ? 'ended' : 'ordered',
     ended: r.outcome && !r.outcome.ok && r.outcome.turn === null ? r.outcome.reason : null,
-    ...(head ? bookedHeadFacts(head) : {}),
+    ...(head ? bookedHeadFacts(head, dollars) : {}),
+  }
+}
+
+/** A notice as JSON, in dollars and unix seconds, with no bid but the agent's own. */
+export function noticeFacts(kept: KeptAuction, toDollars: AmountWriter = dollarsNumber) {
+  const n = kept.notice
+  const times = {
+    closesAt: Number(n.notice.message.closesAt),
+    horizon: Number(n.notice.message.horizon),
+  }
+  const notice =
+    n.kind === 'tender'
+      ? {
+          kind: 'tender' as const,
+          buyer: n.notice.message.buyer,
+          item: n.notice.message.item,
+          shownItem: quotedText(n.notice.message.item),
+          quantity: n.notice.message.quantity,
+          deliverBy: Number(n.notice.message.deliverBy),
+          suppliers: n.notice.message.suppliers,
+          ceiling: n.notice.message.ceiling === null ? null : toDollars(n.notice.message.ceiling),
+          ...times,
+        }
+      : {
+          kind: 'auction' as const,
+          seller: n.notice.message.seller,
+          item: n.base.item.name,
+          shownItem: quotedText(n.base.item.name),
+          offer: n.notice.message.base,
+          units: n.notice.message.units,
+          floor: toDollars(n.notice.message.floor),
+          ...times,
+        }
+  const own =
+    kept.role === 'bidder'
+      ? {
+          unitPrice: toDollars(kept.bid.submission.bid.message.unitPrice),
+          offer: kept.bid.submission.bid.message.offer,
+          receipted: kept.bid.receipt !== null,
+        }
+      : null
+  return { notice: kept.noticeHash, role: kept.role, ...notice, bid: own }
+}
+
+/** An outcome as JSON, with the newest award alone and no bid but the agent's own standing. */
+export function outcomeFacts(outcome: AuctionOutcome, toDollars: AmountWriter = dollarsNumber) {
+  if (outcome.state === 'bidding') return { state: outcome.state, bidding: outcome.bidding }
+  if (outcome.state === 'unserved') return { state: outcome.state }
+  const m = outcome.award?.message
+  return {
+    state: outcome.state,
+    role: outcome.role,
+    award:
+      m && outcome.winner
+        ? {
+            round: m.round,
+            supplier: m.supplier,
+            buyer: m.buyer,
+            quantity: m.quantity,
+            unitPrice: toDollars(m.unitPrice),
+            total: toDollars(outcome.winner.total),
+            expiresAt: Number(m.expiresAt),
+          }
+        : null,
+    you: yourBidAnswer(outcome.you, toDollars),
+    forYou: outcome.forYou
+      ? {
+          item: outcome.forYou.version.item.name,
+          shownItem: quotedText(outcome.forYou.version.item.name),
+          quantity: outcome.forYou.quantity,
+          unitPrice: toDollars(outcome.forYou.unitPrice),
+          total: toDollars(outcome.forYou.total),
+          expiresAt: Number(outcome.forYou.expiresAt),
+        }
+      : null,
+  }
+}
+
+/** A bidder's own standing as the model reads it, or null for the poster and before any award. */
+function yourBidAnswer(you: YourBid | null, toDollars: AmountWriter) {
+  if (you === null) return null
+  if (you.won === true) return { won: true }
+  if (you.won === 'ended') return { won: false, ownAwardEnded: true, round: you.round }
+  return {
+    won: false,
+    reason: you.reason,
+    winningUnitPrice: toDollars(you.unitPrice),
+    winningTotal: toDollars(you.total),
   }
 }
 

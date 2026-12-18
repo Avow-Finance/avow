@@ -1,5 +1,6 @@
 import { formatUsd, offerVersionId, TEST_BUSINESS_LABEL } from '@avow-finance/spec'
 import { type SandboxTestSellers, sandboxTestSellers } from '../sandbox/test-sellers.js'
+import { tell, usd } from './cli-output.js'
 
 /**
  * What `avow-sandbox test-sellers` prints, the sandbox's test sellers with each one's business ID
@@ -26,9 +27,30 @@ export function testSellersLines(found: SandboxTestSellers): string[] {
   ]
 }
 
+/** The test sellers as `--json` gives them, each labelled a test business. */
+export function testSellersFacts(found: SandboxTestSellers): Record<string, unknown> {
+  return {
+    listed: found.listed,
+    sellers: found.listed
+      ? found.sellers.map((s) => ({
+          businessId: s.businessId,
+          name: s.name,
+          testBusiness: true,
+          offers: s.offers.map((v) => ({
+            offer: offerVersionId(v),
+            item: v.item.name,
+            unitPrice: usd(v.unitPrice),
+          })),
+        }))
+      : [],
+  }
+}
+
 /** `avow-sandbox test-sellers`, which needs no agent or business. */
 export async function testSellersCommand(
   sellers: () => Promise<SandboxTestSellers> = () => sandboxTestSellers(),
 ): Promise<void> {
-  console.log(testSellersLines(await sellers()).join('\n'))
+  const found = await sellers()
+  tell(testSellersFacts(found))
+  console.log(testSellersLines(found).join('\n'))
 }

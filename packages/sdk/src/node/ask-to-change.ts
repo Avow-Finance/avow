@@ -2,7 +2,28 @@ import { readFileSync } from 'node:fs'
 import { sandboxAgent } from '../sandbox/agent.js'
 import { changeRowText, changeWords, type MandateChangeInput } from '../sandbox/requests.js'
 import { readChangeInput } from './change-input.js'
+import { reasonOf, tell, tellReason } from './cli-output.js'
 import { fileStore } from './platform.js'
+import { micros } from './setup-input.js'
+
+/**
+ * An amount in a change file: a number of dollars, as the MCP server's `request_change` takes one,
+ * or a decimal string of dollars, as `want --json` writes one. The string is read digit by digit
+ * into micros, so no amount of at most six decimal places is lost to a float on the way.
+ */
+export function fileAmount(value: unknown, what: string): bigint {
+  if (typeof value !== 'string') return micros(value, what)
+  const read = /^([0-9]+)(?:\.([0-9]{1,6}))?$/.exec(value)
+  const amount = read
+    ? BigInt(read[1] as string) * 1_000_000n + BigInt((read[2] ?? '').padEnd(6, '0'))
+    : 0n
+  if (amount === 0n) {
+    throw new RangeError(
+      `${what} has to be dollars above zero, as a number or a decimal string of at most six decimal places`,
+    )
+  }
+  return amount
+}
 
 /** What `avow-sandbox ask-to-change` asks for, read from its arguments, or why it can't. */
 export function readAskToChangeArgs(
@@ -22,7 +43,7 @@ export function readAskToChangeArgs(
     return { error: `${args[1]} has to hold one JSON object` }
   }
   try {
-    return { change: readChangeInput(json as Record<string, unknown>) }
+    return { change: readChangeInput(json as Record<string, unknown>, fileAmount) }
   } catch (error) {
     return { error: error instanceof Error ? error.message : String(error) }
   }
@@ -42,8 +63,16 @@ export async function askToChangeCommand(args: readonly string[]): Promise<void>
   }
   const agent = await sandboxAgent({ store: fileStore(), session: null })
   const asked = await agent.askToChange(read.change).catch((error: unknown) => {
+    const code = reasonOf(error)
+    if (code) tellReason(code)
     console.error(error instanceof Error ? error.message : String(error))
     process.exit(1)
+  })
+  tell({
+    asked: true,
+    request: asked.request.id,
+    state: asked.request.status.state,
+    link: asked.link,
   })
   const words = changeWords(asked.request)
   console.log(

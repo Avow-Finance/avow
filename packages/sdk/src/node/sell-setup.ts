@@ -10,6 +10,7 @@ import {
   type ServiceOfferDraft,
   sandboxServices,
 } from '../sandbox/services.js'
+import { tell } from './cli-output.js'
 import { bargainWayOut } from './guided-bargain.js'
 import { listenCommand } from './listen.js'
 import { fileStore } from './platform.js'
@@ -422,7 +423,9 @@ export async function sellCommand(args: readonly string[]): Promise<void> {
       console.error(read.error)
       process.exit(1)
     }
-    console.log(keepRunningText(read.manager, thisRunnable(process.cwd())).join('\n'))
+    const lines = keepRunningText(read.manager, thisRunnable(process.cwd()))
+    tell({ manager: read.manager, lines })
+    console.log(lines.join('\n'))
     return
   }
   if (verb !== 'setup') {
@@ -455,6 +458,7 @@ export async function sellCommand(args: readonly string[]): Promise<void> {
       return listenCommand()
     },
   }).finally(() => lines?.close())
+  tell({ published: end.ok && end.published })
   if (!end.ok) {
     console.error(end.error)
     process.exit(end.exitCode)

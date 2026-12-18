@@ -20,8 +20,9 @@ import {
 } from '../sandbox/services.js'
 import type { ThreadBuyStep } from '../sandbox/thread-buying.js'
 import type { ThreadSellStep } from '../sandbox/thread-selling.js'
+import { DRY_RUN_WORDS, tell, usd } from './cli-output.js'
 import { GUIDED_COMMAND } from './guided-setup.js'
-import { takeListenLock } from './listen-lock.js'
+import { lockRefusal, takeListenLock } from './listen-lock.js'
 import { fileStore, SANDBOX_DIR } from './platform.js'
 import { salesOutput } from './sales.js'
 import {
@@ -163,6 +164,11 @@ export interface SellLoopDeps {
   log(line: string): void
   now(): bigint
   offer?: Hex | null
+  /**
+   * Whether to stop once the plan is made: the seller's mandate read, the offer picked and how the
+   * test buyer would buy it said, with no test buyer set up or funded and nothing ordered.
+   */
+  dryRun?: boolean
   pollEvery?: number
   stepWait?: number
   sleep?: (ms: number) => Promise<void>
@@ -280,6 +286,21 @@ export async function runSellLoop(d: SellLoopDeps): Promise<{ ok: boolean }> {
   for (const line of introLines(plan)) d.log(line)
 
   const quote = serviceOfferQuote(offer, 1)
+  tell({
+    plan: plan.kind,
+    offer: offerVersionId(offer),
+    item: offer.item.name,
+    listedUnitPrice: usd(offer.unitPrice),
+    openingUnitPrice: plan.kind === 'bargain' ? usd(openingPrice(offer)) : null,
+    reserveAtMost: usd(quote.reserve),
+    committed: false,
+  })
+  if (d.dryRun) {
+    d.log(
+      `Your agent holds a seller's mandate in force and publishes the offer, so the run would start. No test buyer was set up or funded, and nothing was ordered. ${DRY_RUN_WORDS}`,
+    )
+    return { ok: true }
+  }
   let buyer: SellLoopBuyer
   try {
     buyer = await d.buyer({
@@ -306,6 +327,7 @@ export async function runSellLoop(d: SellLoopDeps): Promise<{ ok: boolean }> {
       ? await bargain(d, buyer, offer, every, stepWait, sleep)
       : await fixed(d, buyer, offer, every, stepWait, sleep)
   if (!ended) return { ok: false }
+  tell({ committed: true })
   d.log('What npx avow-sandbox sales says now:')
   for (const line of await d.report()) d.log(line)
   return { ok: true }
@@ -565,20 +587,13 @@ export async function sellLoop(o: {
   folder: string
   offer: Hex | null
   log: (line: string) => void
+  dryRun?: boolean
 }): Promise<{ ok: boolean }> {
   const avowDir = join(o.folder, SANDBOX_DIR)
-  // The folder's own listener would answer the same thread, so one of the two runs at a time.
-  const lock = await takeListenLock(avowDir)
-  if (!lock.ok) {
-    o.log(
-      `${lock.why} A listener in this folder would answer the test buyer before sell-loop could show it. Stop it, run sell-loop, and start it again. Once you're sure none runs, remove ${lock.file}.`,
-    )
-    return { ok: false }
-  }
-  try {
-    const store = fileStore(avowDir)
-    const now = () => BigInt(Math.floor(Date.now() / 1000))
-    return await runSellLoop({
+  const store = fileStore(avowDir)
+  const now = () => BigInt(Math.floor(Date.now() / 1000))
+  const run = async () =>
+    runSellLoop({
       seller: await sandboxServices({ store }),
       async buyer(needs) {
         const ready = await readyTestBuyer({ avowDir, needs, now: now(), log: o.log })
@@ -589,21 +604,46 @@ export async function sellLoop(o: {
       log: o.log,
       now,
       offer: o.offer,
+      ...(o.dryRun ? { dryRun: true } : {}),
     })
+  const listening = (held: { why: string; file: string }) => {
+    o.log(
+      `${held.why} A listener in this folder would answer the test buyer before sell-loop could show it. Stop it, run sell-loop, and start it again. Once you're sure none runs, remove ${held.file}.`,
+    )
+    return { ok: false }
+  }
+  // A dry run reads the folder and plans the sale. It looks at the listener's lock, which a run
+  // refuses on, and takes none and makes no folder.
+  if (o.dryRun) {
+    const held = lockRefusal(avowDir)
+    if (held) return listening(held)
+    o.log('No listener holds this folder, so a run would take its lock and go on.')
+    return run()
+  }
+  // The folder's own listener would answer the same thread, so one of the two runs at a time.
+  const lock = await takeListenLock(avowDir)
+  if (!lock.ok) return listening(lock)
+  try {
+    return await run()
   } finally {
     lock.release()
   }
 }
 
 /** `avow-sandbox sell-loop [--offer <id>]`. */
-export async function sellLoopCommand(args: readonly string[]): Promise<void> {
+export async function sellLoopCommand(args: readonly string[], dryRun = false): Promise<void> {
   const read = readSellLoopArgs(args)
   if ('error' in read) {
     console.error(read.error)
     process.exit(1)
   }
   try {
-    const { ok } = await sellLoop({ folder: process.cwd(), offer: read.offer, log: console.log })
+    const { ok } = await sellLoop({
+      folder: process.cwd(),
+      offer: read.offer,
+      log: console.log,
+      dryRun,
+    })
     if (!ok) process.exitCode = 1
   } catch (error) {
     console.error(errorText(error))

@@ -208,7 +208,9 @@ export function refused(error: unknown): ToolAnswer | null {
 }
 
 /** A proposal's terms in words: the units, the unit price and the lead time. */
-function termsWords(move: Pick<NegotiationMove, 'quantity' | 'unitPrice' | 'leadTime'>): string {
+export function termsWords(
+  move: Pick<NegotiationMove, 'quantity' | 'unitPrice' | 'leadTime'>,
+): string {
   const hours = Number(move.leadTime) / 3600
   return `${move.quantity} at ${formatUsd(move.unitPrice)} a unit, delivered within ${hours} hour${hours === 1 ? '' : 's'}`
 }

@@ -8,6 +8,7 @@ import { acceptanceAt, type BookedHead, bookedHeadLines } from './booked-report.
 import { STRANGERS_WORDS } from './offer-search.js'
 import { threadReceipt } from './services.js'
 import { HISTORY_STAYS, stands, threadOutcomeSentence } from './thread-tools.js'
+import { type AmountWriter, dollarsNumber } from './tool-answer.js'
 import {
   acceptanceSentence,
   bookedFacts,
@@ -116,8 +117,8 @@ export function bargainFacts(
   order: ThreadOrder | null,
   want: Want,
   now: bigint,
+  dollars: AmountWriter = dollarsNumber,
 ): Record<string, unknown> {
-  const dollars = (micros: bigint) => Number(micros) / 1_000_000
   const r = order ? bargainReceipt(order, now) : null
   const steps = order ? bargainSteps(order.thread) : []
   return {
@@ -139,7 +140,7 @@ export function bargainFacts(
     order: order?.orderId ?? null,
     orderStatus: order?.status ?? null,
     price: r && dollars(r.price),
-    ...bookedFacts(order && bargainBookedHead(choice, order, now)),
+    ...bookedFacts(order && bargainBookedHead(choice, order, now), dollars),
     reserved: r && dollars(r.reserve),
   }
 }

@@ -26,7 +26,7 @@ Start here
 Also here: want, test-sellers, offer, order, negotiate, listen, sales, sell, sell-loop,
 ask-to-sell, ask-to-approve-sale, ask-to-change, decline, withdraw, thread, counter, accept,
 tender, auction, bid, job and fresh.
-avow-sandbox help --all describes each.
+avow-sandbox help --all describes each, and the --json and --dry-run flags scripts and agents use.
 
 It runs on Tempo's Moderato testnet with test dollars. Nothing here moves real money.`
 
@@ -132,7 +132,8 @@ export const HELP_ALL = `avow-sandbox [start | job | fresh] [--provider local|an
            agent's mandate that --change <file> holds, suppliers added and removed, the
            categories it commits to and its limits, each with a reason in the agent's words,
            in the shape the MCP server's request_change takes with kind change, and prints
-           the link to decide it. It only asks
+           the link to decide it. An amount in the file is a number of dollars, or a decimal
+           string such as "65718.40", which is how want --json writes one. It only asks
   ask-to-approve-sale  asks the business's administrator to approve the one sale a new order
            would make, with <order>, where the seller's mandate hands that sale to a person, and
            prints the link to decide it. It only asks. listen asks the same way by itself, keeps
@@ -162,6 +163,20 @@ export const HELP_ALL = `avow-sandbox [start | job | fresh] [--provider local|an
            tool sets listed beside buying, selling, negotiation, workers, auctions, advanced or all
   fresh    moves your business aside, keys and all, and sets up a fresh one
 
+  --json                 on any command, prints one JSON document on standard output as it exits,
+                         with the command, whether it exited with 0, its facts under result and,
+                         on any other exit, what went wrong under error, with its reason code when
+                         it has one. Amounts are decimal strings of dollars and times are unix
+                         seconds. Every line for a person goes to standard error, and no key is
+                         ever printed. mcp with no add serves the MCP protocol there, so it takes
+                         no --json
+  --dry-run              on want, order, negotiate, counter, accept, tender, auction, bid, loop
+                         and sell-loop, runs the checks the command can make before it signs, and
+                         signs, sends and reserves nothing. It exits with 1 when a check refuses.
+                         negotiate <order> only reads where the thread stands. bid and an --order
+                         dry run read the notice from Avow, and a read after the close makes
+                         Avow's award, so an --order dry run says when the award was made. Any
+                         other command refuses the flag, as do reading a notice and bid --decline
   --provider local       a model Ollama runs on this machine, at no charge
   --provider anthropic   Claude, with ANTHROPIC_API_KEY from your environment, billed to that key
   --model id             the model to ask for, such as qwen3:8b
