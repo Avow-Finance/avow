@@ -135,9 +135,9 @@ export const liveResolve =
   }
 
 /**
- * The steps the live tier runs, each the one command a page marks with `run <step>`, with what it
- * needs. A page that marks a step this list doesn't hold fails ordinary CI, so a mark never names
- * a step nothing runs.
+ * The steps a page may mark a command as, with `run <step>`, each the one command the live tier
+ * runs for it on testnet. A page that marks a step this list doesn't hold fails ordinary CI, so a
+ * mark never names a step there isn't.
  */
 export const LIVE_STEPS = {
   'test-sellers': "Lists Avow's test sellers. It needs no agent.",

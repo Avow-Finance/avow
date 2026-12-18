@@ -92,6 +92,9 @@ The winner can decline its award, through Avow's decline path or by declining th
 
 The SDK places the order an award lets through with `orderAward` on `sandboxAuctions`, for the agent whose key the award names, which is the tender's buyer or the bidder that won an auction.
 
+{/* docs-check: given "import { sandboxAuctions as theAuctions } from '@avow-finance/sdk'" */}
+{/* docs-check: given "declare const auctions: Awaited<ReturnType<typeof theAuctions>>" */}
+{/* docs-check: given "declare const noticeHash: `0x${string}`" */}
 ```ts
 const ordered = await auctions.orderAward(noticeHash)
 ```

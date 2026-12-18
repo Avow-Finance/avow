@@ -1,17 +1,22 @@
+import { existsSync } from 'node:fs'
+import { join } from 'node:path'
+import { SERVICE_CATEGORY, type ServiceOfferVersion } from '@avow-finance/spec'
 import { readAskToChangeArgs } from '../../node/ask-to-change.js'
 import { readAuctionArgs, readBidArgs, readTenderArgs } from '../../node/auction-commands.js'
 import { readConnectArgs } from '../../node/connect.js'
-import { readGuidedArgs } from '../../node/guided-setup.js'
-import { HELP_ALL } from '../../node/help.js'
+import { type GUIDED_FLAGS, readGuidedArgs, readGuidedInput } from '../../node/guided-setup.js'
+import { HELP_ALL, helpFor } from '../../node/help.js'
 import { readJobFlags } from '../../node/job.js'
-import { ANSWER_FIRM_QUOTES_FLAG } from '../../node/listen.js'
+import { readListenArgs } from '../../node/listen.js'
 import { readLoopArgs } from '../../node/loop.js'
 import { readOrderArgs } from '../../node/mailbox.js'
+import { readMcpAddArgs } from '../../node/mcp.js'
 import { MCP_CLIENTS } from '../../node/mcp-clients.js'
 import { readSince } from '../../node/sales.js'
 import { readSellLoopArgs } from '../../node/sell-loop.js'
-import { readKeepRunningArgs, readSellSetupArgs } from '../../node/sell-setup.js'
+import { readSellArgs } from '../../node/sell-setup.js'
 import {
+  asksWithTerms,
   ordersService,
   readAskToSellArgs,
   readDeclineArgs,
@@ -21,19 +26,27 @@ import {
 import { readSetUpArgs } from '../../node/set-up.js'
 import { readThen } from '../../node/then.js'
 import { readCounterFlags, readNegotiateFlags } from '../../node/thread-commands.js'
-import { readToolSets } from '../../node/tool-sets.js'
 import { readTryArgs } from '../../node/try.js'
+import { readVerifyArgs } from '../../node/verify.js'
 import { readWantArgs } from '../../node/want.js'
+import { splitSetupFlags } from '../../node/want-command.js'
+import { type Selling, sellingOf } from '../../sandbox/seller-terms.js'
 import { type Block, type DocPage, isHypothetical } from './pages.js'
 
 /**
  * The `avow-sandbox` command lines a page shows, and whether the command line would read each.
  *
- * A line is read by the reader its own command runs first, so a flag the command doesn't take, a
- * value of the wrong shape or a word it doesn't know fails here as it would in a terminal. Nothing
- * is sent and no folder is read. A placeholder such as `<digest>` is filled with a value of the
- * shape its words name, and a time a line gives is read as a time still ahead, since whether it
- * has passed is the live tier's to say.
+ * A line in a shell block, and a code span that gives arguments, is handed to the reader its own
+ * command runs on its arguments, so a flag the command doesn't take, a value the reader refuses
+ * or a word it doesn't know fails here as it would in a terminal. Nothing is sent and no folder is
+ * read. A placeholder such as `<digest>` is filled with a value of the shape its words name, and
+ * a time a line gives is read as a time still ahead, since whether it has passed is the live
+ * tier's to say.
+ *
+ * That is as far as it goes. A reader checks what it checks before the command does anything, so
+ * a value only Avow or the folder would refuse passes here. A code span that only names a command
+ * is held to the command's name. A command among other words, as in a prompt to paste, is held to
+ * its name and its flags. `commandCoverage` counts each kind, so a run says how much was read.
  */
 
 /** One command line a page shows, from the command on, with where it is. */
@@ -100,7 +113,7 @@ function linesIn(text: string): string[][] {
 }
 
 /** The languages of a code block a reader pastes into a shell line by line. */
-const SHELLS = ['bash', 'sh', 'shell', 'zsh', 'console']
+export const SHELLS = ['bash', 'sh', 'shell', 'zsh', 'console']
 
 /** Every command line a page shows, from its code blocks and the code spans in its sentences. */
 export function pageCommands(page: DocPage): DocCommand[] {
@@ -180,48 +193,39 @@ export const fillPlaceholders = (
 
 // Reading a line as its command does.
 
-/** The command's own complaint about its arguments, or null when it reads them. */
-type Reader = (args: string[]) => string | null
+/**
+ * What a command's own reader makes of its arguments: its answer, an `error` or a `RangeError`
+ * when it refuses them.
+ */
+type Reader = (args: string[]) => unknown
 
-/** What a reader said, whether it answers with an error or throws one for its arguments. */
-function complaint(read: () => unknown): string | null {
+/** What a reader made of some arguments, as text two readings can be compared by. */
+function reading(read: Reader, args: string[]): { refused: string | null; said: string } {
   try {
-    const answer = read()
-    return typeof answer === 'object' && answer !== null && 'error' in answer
-      ? String(answer.error)
-      : null
+    const answer = read(args)
+    const refused =
+      typeof answer === 'object' && answer !== null && 'error' in answer
+        ? String(answer.error)
+        : null
+    const said = JSON.stringify(answer, (_key, value: unknown) =>
+      typeof value === 'bigint' ? `${value}n` : value,
+    )
+    return { refused, said: said ?? 'nothing' }
   } catch (error) {
-    if (error instanceof RangeError) return error.message
+    if (error instanceof RangeError) return { refused: error.message, said: error.message }
     throw error
   }
 }
 
 /** Reads a command that takes a file, up to the file: reaching for it means the arguments read. */
-function upToFile(read: (readFile: (path: string) => string) => unknown): string | null {
-  let reached = false
-  const said = complaint(() =>
-    read(() => {
-      reached = true
-      throw new Error('No file is read here')
-    }),
-  )
-  return reached ? null : said
+function upToFile(read: (readFile: (path: string) => string) => unknown): unknown {
+  let reached: string | null = null
+  const answer = read((path) => {
+    reached = path
+    throw new Error('No file is read here')
+  })
+  return reached === null ? answer : { file: reached }
 }
-
-/** A command that takes one order's id and nothing more. */
-const oneOrder =
-  (command: string): Reader =>
-  ([order, ...rest]) =>
-    !order || order.startsWith('--') || rest.length > 0 ? `${command} takes <order>` : null
-
-/** A command that takes nothing. */
-const nothing =
-  (command: string): Reader =>
-  (args) =>
-    args.length > 0 ? `${command} takes nothing, and not ${args[0]}` : null
-
-/** The flags `want` drafts a setup from in a folder with no agent, each with a value. */
-const WANT_SETUP_FLAGS = ['--business', '--country', '--name', '--asked']
 
 /** A time before every time a page could give, so reading a line never depends on the day. */
 const LONG_AGO = 0n
@@ -231,80 +235,140 @@ const withThen =
   (command: 'connect' | 'set-up', own: Reader): Reader =>
   (args) => {
     const read = readThen(command, args)
-    if ('error' in read) return read.error
-    return own(read.own) ?? (read.next ? argumentsProblem(read.next) : null)
+    if ('error' in read) return read
+    const mine = reading(own, read.own)
+    if (mine.refused !== null) return { error: mine.refused }
+    const next = read.next ? argumentsProblem(read.next) : null
+    return next === null ? { own: mine.said, carriesOnInto: read.next } : { error: next }
   }
 
+/** An offer that opens every term, so guided setup asks every question it has for a service. */
+const A_SERVICE: Selling = (() => {
+  const offer: ServiceOfferVersion = {
+    item: { name: 'Transcript', summary: 'One hour of audio transcribed.' },
+    currency: 'USD',
+    unitPrice: 50_000_000n,
+    rules: {
+      evidence: 'The transcript is delivered as a text file',
+      leadTime: 24n * 3600n,
+      maxPerBooking: 10,
+      dailyCapacity: 10,
+      freeCancelWindow: 3600n,
+      lateCancellationBps: 2_000,
+      noShowBps: 5_000,
+      payment: { route: 'invoice', dueAfterDelivery: 7n * 86_400n },
+    },
+    negotiation: { open: ['unitPrice', 'leadTime'], leadTime: { min: 3600n, max: 48n * 3600n } },
+    supplier: `sandbox-${'a1'.repeat(20)}`,
+  }
+  const selling = sellingOf([offer], SERVICE_CATEGORY)
+  if ('ok' in selling) throw new Error("The sample offer isn't one guided setup sells")
+  return selling
+})()
+
+/** An answer to each of guided setup's questions that its own reader takes. */
+const GUIDED_ANSWERS: Record<(typeof GUIDED_FLAGS)[keyof typeof GUIDED_FLAGS], string> = {
+  sells: 'item',
+  lowest_price: '1',
+  per_day: '1',
+  most_per_order: '1',
+  late_cancellation_percent: '20',
+  no_show_percent: '50',
+  most_outstanding: '100',
+  horizon_hours: '24',
+  ends: '2099-01-01',
+  buyers: 'any',
+  decides: 'agent',
+  may_bargain: 'yes',
+}
+
 /**
- * Each command with the reader it runs on its arguments before anything else. Where a command
- * reads them in its own body, as `verify` and `listen` do, the entry says the same in a line. A
- * test holds this list to every command the full help describes, so a new command needs one.
+ * `ask-to-sell`'s guided flags read as the command reads them: first that each is a flag with a
+ * value, then each value given, by guided setup's own reader of the answers. The answers a line
+ * leaves out are filled with ones that reader takes, since it reads none until it has them all,
+ * and a value is refused only when the reader refuses it for a service and for a job alike.
+ */
+function readGuided(args: string[]): unknown {
+  const input = readGuidedArgs(args)
+  if ('error' in input) return input
+  const refusals = [A_SERVICE, { ...A_SERVICE, offer: null }].map((selling) => {
+    const read = readGuidedInput({ ...GUIDED_ANSWERS, ...input }, selling, LONG_AGO)
+    return 'error' in read ? read.error : null
+  })
+  const [first] = refusals
+  return refusals.every((r) => r !== null) && first ? { error: first } : input
+}
+
+/**
+ * The four commands that read one order's id in their own bodies, each as its body reads it.
+ * `ask-to-approve-sale` alone refuses an id that opens with two dashes. A test holds each line
+ * here to the command's own source and to what the built command says.
+ */
+export const READS_ONE_ORDER: Record<string, { dashes: boolean }> = {
+  accept: { dashes: true },
+  withdraw: { dashes: true },
+  thread: { dashes: true },
+  'ask-to-approve-sale': { dashes: false },
+}
+
+const oneOrder =
+  (command: string): Reader =>
+  ([order, ...rest]) =>
+    !order || rest.length > 0 || (!READS_ONE_ORDER[command]?.dashes && order.startsWith('--'))
+      ? { error: `${command} takes <order>` }
+      : { order }
+
+/**
+ * The commands the command line starts with none of their arguments, so they read whatever is
+ * given as nothing. A test holds this list to the command line's own source.
+ */
+export const READS_NOTHING = ['top-up', 'test-sellers'] as const
+
+/**
+ * Each command with the reader it runs on its arguments before anything else, imported from the
+ * command's own module. Four commands read one order's id in their bodies, and two read nothing,
+ * which `READS_ONE_ORDER` and `READS_NOTHING` say here in their place. A test holds this list to
+ * every command the full help describes, so a new command needs one.
  */
 export const READERS: Record<string, Reader> = {
-  start: (args) => complaint(() => readJobFlags(args, {})),
-  job: (args) => complaint(() => readJobFlags(args, {})),
-  fresh: (args) => complaint(() => readJobFlags(args, {})),
-  help: (args) => (args.every((a) => a === '--all') ? null : `help takes only --all`),
-  connect: withThen('connect', (args) => complaint(() => readConnectArgs(args))),
+  start: (args) => readJobFlags(args, {}),
+  job: (args) => readJobFlags(args, {}),
+  fresh: (args) => readJobFlags(args, {}),
+  // Whichever help it prints, it prints one, so it refuses nothing.
+  help: (args) => helpFor(['help', ...args]),
+  connect: withThen('connect', (args) => readConnectArgs(args)),
   'set-up': withThen('set-up', (args) => upToFile((readFile) => readSetUpArgs(args, readFile))),
-  offer: (args) => complaint(() => readOfferArgs(args)),
+  offer: (args) => readOfferArgs(args),
   want: (args) => {
-    const own: string[] = []
-    for (let i = 0; i < args.length; i += 2) {
-      const [flag, value] = [args[i] as string, args[i + 1]]
-      if (!WANT_SETUP_FLAGS.includes(flag)) own.push(flag, ...(value === undefined ? [] : [value]))
-      else if (value === undefined || value.startsWith('--')) return `${flag} needs a value`
-    }
-    return complaint(() => readWantArgs(own, LONG_AGO))
+    const split = splitSetupFlags(args)
+    if ('error' in split) return split
+    const want = readWantArgs(split.rest, LONG_AGO)
+    return 'error' in want ? want : { want, draft: split.draft }
   },
-  order: (args) =>
-    complaint(() => (ordersService(args) ? readServiceOrderArgs(args) : readOrderArgs(args))),
-  negotiate: (args) => complaint(() => readNegotiateFlags(args)),
-  counter: (args) => complaint(() => readCounterFlags(args)),
+  order: (args) => (ordersService(args) ? readServiceOrderArgs(args) : readOrderArgs(args)),
+  negotiate: (args) => readNegotiateFlags(args),
+  counter: (args) => readCounterFlags(args),
   accept: oneOrder('accept'),
   withdraw: oneOrder('withdraw'),
   thread: oneOrder('thread'),
   'ask-to-approve-sale': oneOrder('ask-to-approve-sale'),
-  listen: (args) =>
-    args.every((a) => a === ANSWER_FIRM_QUOTES_FLAG)
-      ? null
-      : `listen takes ${ANSWER_FIRM_QUOTES_FLAG} and nothing else`,
-  sales: (args) => complaint(() => readSince(args)),
-  decline: (args) => complaint(() => readDeclineArgs(args)),
-  tender: (args) => complaint(() => readTenderArgs(args, LONG_AGO)),
-  auction: (args) => complaint(() => readAuctionArgs(args)),
-  bid: (args) => complaint(() => readBidArgs(args)),
-  sell: ([verb, ...rest]) =>
-    verb === 'keep-running'
-      ? complaint(() => readKeepRunningArgs(rest))
-      : verb === 'setup'
-        ? complaint(() => readSellSetupArgs(rest))
-        : 'sell takes setup or keep-running',
-  'ask-to-sell': (args) =>
-    complaint(() => (args.includes('--terms') ? readAskToSellArgs(args) : readGuidedArgs(args))),
+  listen: (args) => readListenArgs(args),
+  sales: (args) => readSince(args),
+  decline: (args) => readDeclineArgs(args),
+  tender: (args) => readTenderArgs(args, LONG_AGO),
+  auction: (args) => readAuctionArgs(args),
+  bid: (args) => readBidArgs(args),
+  sell: (args) => readSellArgs(args),
+  'ask-to-sell': (args) => (asksWithTerms(args) ? readAskToSellArgs(args) : readGuided(args)),
   'ask-to-change': (args) => upToFile((readFile) => readAskToChangeArgs(args, readFile)),
-  verify: (args) => {
-    const rest = args.filter((a, i) => a !== '--payee' && args[i - 1] !== '--payee')
-    const payee = args.includes('--payee') ? args[args.indexOf('--payee') + 1] : null
-    if (rest.length !== 1) return 'verify takes one link, and --payee <address>'
-    if (rest[0]?.startsWith('--')) return `verify doesn't take ${rest[0]}`
-    return payee === undefined ? '--payee needs a value' : null
-  },
-  loop: (args) => complaint(() => readLoopArgs(args)),
-  'sell-loop': (args) => complaint(() => readSellLoopArgs(args)),
-  try: (args) => complaint(() => readTryArgs(args)),
-  'top-up': nothing('top-up'),
-  'test-sellers': nothing('test-sellers'),
-  mcp: ([verb, client, ...rest]) => {
-    if (verb !== 'add') return 'mcp takes add <client>'
-    if (client !== 'config' && !(MCP_CLIENTS as readonly (string | undefined)[]).includes(client)) {
-      return `mcp add takes ${MCP_CLIENTS.join(', ')} or config`
-    }
-    if (rest.length === 0) return null
-    if (rest.length !== 2 || rest[0] !== '--tools') return `mcp add takes only --tools <sets>`
-    const unknown = readToolSets(rest[1] as string).unknown
-    return unknown.length > 0 ? `There's no tool set named ${unknown.join(', ')}` : null
-  },
+  verify: (args) => readVerifyArgs(args),
+  loop: (args) => readLoopArgs(args),
+  'sell-loop': (args) => readSellLoopArgs(args),
+  try: (args) => readTryArgs(args),
+  'top-up': () => null,
+  'test-sellers': () => null,
+  // Without `add` it serves the folder's agent, and nothing here reads what that takes.
+  mcp: ([verb, ...rest]) => (verb === 'add' ? readMcpAddArgs(rest) : null),
 }
 
 /** Every command the full help describes, and `help`, which prints it. */
@@ -313,16 +377,59 @@ export const HELP_COMMANDS: ReadonlySet<string> = new Set([
   ...[...HELP_ALL.matchAll(/^ {2}([a-z][a-z-]*)\s/gm)].map((m) => m[1] as string),
 ])
 
+// The flags every command takes.
+
+/** Where the command line reads the flags every command takes, once it has any. */
+export const SHARED_FLAGS_MODULE = 'cli-output'
+
+/** What that module gives: the command's own arguments without the shared flags. */
+interface SharedFlags {
+  readCommandLine(argv: readonly string[]): { args: string[]; dryRun: boolean }
+  takesDryRun?(command: string | undefined): boolean
+  DRY_RUN_FLAG?: string
+}
+
 /**
- * Why the command line wouldn't read these words, or null when it would. The first word is the
- * command, and a line with none, or one that opens with a flag, starts the sample agent.
+ * The command line's own reader of the flags every command takes, such as `--json`, or null while
+ * it has none. The harness reads them nowhere else, so the day the command line gets that module
+ * every page's lines are read through it, with no list here to bring into step.
  */
-export function argumentsProblem(words: readonly string[]): string | null {
-  const [first, ...rest] = words
+export const sharedFlags: SharedFlags | null = await (async () => {
+  if (!existsSync(join(import.meta.dirname, `../../node/${SHARED_FLAGS_MODULE}.ts`))) return null
+  const from: string = `../../node/${SHARED_FLAGS_MODULE}.js`
+  const loaded = (await import(/* @vite-ignore */ from)) as Partial<SharedFlags>
+  if (typeof loaded.readCommandLine !== 'function') {
+    throw new Error(
+      `${SHARED_FLAGS_MODULE} exports no readCommandLine for the docs check to read with`,
+    )
+  }
+  return loaded as SharedFlags
+})()
+
+/** The command a line names and its own arguments, without the flags every command takes. */
+function commandOf(given: readonly string[]): {
+  command: string
+  named: string | undefined
+  args: string[]
+  dryRun: boolean
+} {
+  const line = sharedFlags
+    ? sharedFlags.readCommandLine(given)
+    : { args: [...given], dryRun: false }
+  const [first, ...rest] = line.args
+  // A line with no command, or one that opens with a flag, starts the sample agent.
   const command = first === undefined || first.startsWith('--') ? 'start' : first
-  const args = command === first ? rest : [...words]
+  return { command, named: first, args: command === first ? rest : line.args, dryRun: line.dryRun }
+}
+
+/** Why the command line wouldn't read these words, or null when it would. */
+export function argumentsProblem(given: readonly string[]): string | null {
+  const { command, named, args, dryRun } = commandOf(given)
   if (!Object.hasOwn(READERS, command)) return `avow-sandbox has no command ${command}`
-  return (READERS[command] as Reader)(args)
+  if (dryRun && sharedFlags?.takesDryRun && !sharedFlags.takesDryRun(named)) {
+    return `${command} takes no ${sharedFlags.DRY_RUN_FLAG ?? 'dry run'}`
+  }
+  return reading(READERS[command] as Reader, args).refused
 }
 
 /** The words the full help gives a command, which a sentence may name it by. */
@@ -334,33 +441,258 @@ function helpWords(command: string): ReadonlySet<string> {
   return new Set((end === -1 ? rest : rest.slice(0, end)).match(/[a-z][a-z-]*/g))
 }
 
+/** A flag no command takes, which shows how a reader answers a flag it doesn't know. */
+const NO_SUCH_FLAG = '--zz-no-such-flag'
+
+/** What a reader made of some arguments, with one flag's own name taken out of it. */
+const madeOf = (read: Reader, args: string[], flag: string): string =>
+  reading(read, args).said.replaceAll(flag, '<flag>')
+
+const taken = new Map<string, boolean>()
+
+/**
+ * Whether a command takes a flag, asked of the command's own reader. The reader is given the flag
+ * and then a flag no command has, after each word the command could open with and beside each
+ * flag in `alongside`, and the flag is one it takes when it makes something different of the two
+ * anywhere. So nothing here lists a command's flags.
+ */
+export function commandTakesFlag(
+  command: string,
+  flag: string,
+  alongside: readonly string[] = [],
+): boolean {
+  const key = [command, flag, ...alongside].join(' ')
+  const known = taken.get(key)
+  if (known !== undefined) return known
+  const read = Object.hasOwn(READERS, command) ? (READERS[command] as Reader) : null
+  const opens: string[][] = [
+    [],
+    [HASH],
+    ['sample'],
+    ['add', MCP_CLIENTS[0]],
+    ...[...helpWords(command)].map((word) => [word]),
+    ...alongside.flatMap((other) => [
+      [other, 'sample'],
+      [other, '1'],
+    ]),
+  ]
+  const values: string[][] = [[], ['1'], ['x'], [`0x${'12'.repeat(20)}`]]
+  const takes =
+    read !== null &&
+    opens.some((open) =>
+      values.some(
+        (value) =>
+          madeOf(read, [...open, flag, ...value], flag) !==
+          madeOf(read, [...open, NO_SUCH_FLAG, ...value], NO_SUCH_FLAG),
+      ),
+    )
+  taken.set(key, takes)
+  return takes
+}
+
+/**
+ * The flags of a whole line that its command reads on past: each one whose place a flag no
+ * command has could take with the reader making the same of the line.
+ */
+function passedOver(words: readonly string[]): string[] {
+  const { command, args } = commandOf(words)
+  const read = Object.hasOwn(READERS, command) ? (READERS[command] as Reader) : null
+  if (read === null) return []
+  return args.filter((word, at) => {
+    if (!/^--[a-z][a-z-]*$/.test(word)) return false
+    const swapped = args.map((other, i) => (i === at ? NO_SUCH_FLAG : other))
+    return madeOf(read, args, word) === madeOf(read, swapped, NO_SUCH_FLAG)
+  })
+}
+
+/** The flags a run of words gives a command that the command doesn't take, as they're written. */
+function strayFlags(words: readonly string[]): string[] {
+  const { command, args } = commandOf(words)
+  const flags = args.flatMap((word) => /^--[a-z][a-z-]*/.exec(word)?.[0] ?? [])
+  return flags.filter(
+    (flag) =>
+      !commandTakesFlag(
+        command,
+        flag,
+        flags.filter((other) => other !== flag),
+      ),
+  )
+}
+
 /**
  * Whether a code span only names a command, as in "run `avow-sandbox offer search` with a
  * budget": bare words, each one the full help gives that command, and no flag or value.
  */
-function namesCommand(words: readonly string[]): boolean {
+export function namesCommand(words: readonly string[]): boolean {
   const [command, ...rest] = words
   if (command === undefined || !Object.hasOwn(READERS, command)) return false
   const known = helpWords(command)
   return rest.every((word) => /^[a-z][a-z-]*$/.test(word) && known.has(word))
 }
 
+/** The words of a command among other text, up to where its sentence or clause ends. */
+const clauseOf = (words: readonly string[]): string[] => {
+  const end = words.findIndex((word) => /[.,;:?!]$/.test(word))
+  return end === -1 ? [...words] : words.slice(0, end + 1)
+}
+
 /**
  * Why the command line wouldn't read a line a page shows, or null when it would. A line whose
  * command is itself a placeholder stands for any command, so nothing reads it. A line in a shell
- * block is read whole. A code span is too, unless it only names a command. Among other text,
- * where nothing says where the line ends, only the command is held to the ones there are.
+ * block is read whole, and every flag in it has to be one its command takes, which also catches
+ * a flag a lenient reader would pass over. A code span is read the same way, unless it only names
+ * a command. Among other text, where nothing says where the line ends, the command has to be one
+ * there is and each flag before the clause ends one it takes.
  */
 export function commandProblem(command: DocCommand): string | null {
   const [first] = command.words
   if (first?.startsWith('<')) return null
   if (command.from === 'text') {
-    return first === undefined || first.startsWith('-') || Object.hasOwn(READERS, first)
-      ? null
-      : `avow-sandbox has no command ${first}`
+    if (first !== undefined && !first.startsWith('-') && !Object.hasOwn(READERS, first)) {
+      return `avow-sandbox has no command ${first}`
+    }
+    const [stray] = strayFlags(clauseOf(command.words))
+    return stray === undefined ? null : `${first} takes no ${stray}`
   }
-  const problem = argumentsProblem(fillPlaceholders(command.words, sampleFor))
-  return problem !== null && command.from === 'span' && namesCommand(command.words) ? null : problem
+  const filled = fillPlaceholders(command.words, sampleFor)
+  const problem = argumentsProblem(filled)
+  if (problem !== null) {
+    return command.from === 'span' && namesCommand(command.words) ? null : problem
+  }
+  const [stray] = passedOver(filled)
+  return stray === undefined ? null : `${first} takes no ${stray}, and reads on past it`
+}
+
+// The flags a page names away from any command line.
+
+/** A flag a sentence or a table row names, with the command the row or the sentence is about. */
+export interface NamedFlag {
+  page: string
+  line: number
+  flag: string
+  /** The commands the flag could be one of: the row's own, and any named before it. */
+  commands: string[]
+  /** The other flags the same line names, which the flag may only be read beside. */
+  alongside: string[]
+}
+
+/** The command a code span names, as `avow-sandbox want` or a table's `offer publish` does. */
+const commandIn = (span: string, bare: boolean): string | null => {
+  const named = /(?:^|\s)(?:npx\s+)?avow-sandbox(?:@\S+)?\s+([a-z][a-z-]*)/.exec(span)?.[1]
+  const first = named ?? (bare ? /^([a-z][a-z-]*)(?:\s|$)/.exec(span)?.[1] : undefined)
+  return first !== undefined && Object.hasOwn(READERS, first) ? first : null
+}
+
+/**
+ * Every flag a page names in a code span of its own, in a sentence or a table. In a table whose
+ * rows open with a command, a flag is the row's command's. Anywhere, it may be a command's that a
+ * span before it on the line names with `avow-sandbox`. A flag with no command to hold it to is
+ * listed with none, which the run reports.
+ */
+export function namedFlags(page: DocPage): NamedFlag[] {
+  const found: NamedFlag[] = []
+  for (const block of page.blocks) {
+    if (block.kind !== 'prose' || isHypothetical(block)) continue
+    block.lines.forEach((content, at) => {
+      const row = /^\|\s*`([^`]+)`\s*\|/.exec(content)?.[1]
+      const rowCommand = row === undefined ? null : commandIn(row, true)
+      const before: string[] = rowCommand === null ? [] : [rowCommand]
+      for (const span of content.matchAll(/`([^`]+)`/g)) {
+        const text = span[1] as string
+        const flag = /^(--[a-z][a-z-]*)/.exec(text)?.[1]
+        if (flag === undefined) {
+          const named = commandIn(text, false)
+          if (named !== null && !before.includes(named)) before.push(named)
+          continue
+        }
+        found.push({
+          page: page.path,
+          line: block.line + at,
+          flag,
+          commands: [...before],
+          alongside: [],
+        })
+      }
+      // Each flag a line names may be one its command reads only beside another the line names.
+      const here = found.filter((f) => f.line === block.line + at)
+      for (const f of here) {
+        f.alongside = [...new Set(here.map((o) => o.flag).filter((flag) => flag !== f.flag))]
+      }
+    })
+  }
+  return found
+}
+
+/** Why a named flag is none of its commands', or null when one takes it or none is known. */
+export const namedFlagProblem = (named: NamedFlag): string | null =>
+  named.commands.length === 0 ||
+  named.commands.some((c) => commandTakesFlag(c, named.flag, named.alongside))
+    ? null
+    : `${named.commands.join(' and ')} ${named.commands.length === 1 ? 'takes' : 'take'} no ${named.flag}`
+
+// How much of what the pages show is read.
+
+/** What a run read of the pages' command lines, and what it passed over, each with where it is. */
+export interface CommandCoverage {
+  /** Lines of shell blocks, and how many are `avow-sandbox` lines the command line's readers read. */
+  shellLines: number
+  shellLinesRead: number
+  /** The other programs' lines in shell blocks, by program, which nothing here reads. */
+  otherPrograms: Record<string, number>
+  /** Code spans that hold an `avow-sandbox` command, and how many give arguments a reader read. */
+  spans: number
+  spansRead: number
+  /** Commands among other text, which are held to their name and flags alone. */
+  inText: number
+}
+
+/** A shell line's program, past a leading `npx`, `pnpm exec` or environment setting. */
+const programOf = (line: string): string => {
+  const words = shellWords(line).filter((word) => !/^[A-Z_][A-Z0-9_]*=/.test(word))
+  const [first, second] = words
+  if (first === 'npx')
+    return (words.find((w, i) => i > 0 && !w.startsWith('-')) ?? first).replace(/@.*$/, '')
+  return first === 'pnpm' && second !== undefined
+    ? `pnpm ${second}`
+    : (first ?? '').replace(/^\(/, '')
+}
+
+export function commandCoverage(pages: readonly DocPage[]): CommandCoverage {
+  const coverage: CommandCoverage = {
+    shellLines: 0,
+    shellLinesRead: 0,
+    otherPrograms: {},
+    spans: 0,
+    spansRead: 0,
+    inText: 0,
+  }
+  for (const page of pages) {
+    for (const command of pageCommands(page)) {
+      if (command.from === 'text') coverage.inText += 1
+      if (command.from === 'block') coverage.shellLinesRead += 1
+      if (command.from !== 'span') continue
+      coverage.spans += 1
+      if (command.words[0]?.startsWith('<') || namesCommand(command.words)) continue
+      coverage.spansRead += 1
+    }
+    for (const block of page.blocks) {
+      if (block.kind !== 'code' || !SHELLS.includes(block.lang) || isHypothetical(block)) continue
+      let carried = false
+      for (const line of block.lines) {
+        // A line that carries on from the one before is part of that line.
+        const continues = carried
+        carried = /\\\s*$/.test(line)
+        if (continues || line.trim() === '' || line.trim().startsWith('#')) continue
+        coverage.shellLines += 1
+        const ours = [...line.matchAll(COMMAND)].length > 0
+        if (ours) continue
+        // A line that names no program, such as the end of a heredoc, counts as its own kind.
+        const program = programOf(line) || 'no program'
+        coverage.otherPrograms[program] = (coverage.otherPrograms[program] ?? 0) + 1
+      }
+    }
+  }
+  return coverage
 }
 
 /** A time with its offset, as `want` and `offer search` take one. */

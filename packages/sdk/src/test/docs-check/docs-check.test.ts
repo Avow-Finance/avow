@@ -1,21 +1,41 @@
+import { execFile } from 'node:child_process'
+import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import { NO_SETUP_CEILINGS, parseTestSellers, THREAD_SECONDS } from '@avow-finance/spec'
 import { describe, expect, it } from 'vitest'
 import { WANT_CHECKS_MAX } from '../../sandbox/want.js'
+import { TINDERBROOK } from '../want-live.js'
 import {
   argumentsProblem,
+  commandCoverage,
   commandProblem,
+  commandTakesFlag,
   fillPlaceholders,
+  namedFlagProblem,
+  namedFlags,
   pageCommands,
   pastTimes,
   placeholdersIn,
+  READS_NOTHING,
+  READS_ONE_ORDER,
+  SHARED_FLAGS_MODULE,
+  sharedFlags,
   shellWords,
 } from './commands.js'
 import { fillTemplate, readTemplate } from './facts.js'
 import { liveResolve, offlineResolve, type Published } from './live-facts.js'
 import { readMarks, unmarkedGuides } from './marks.js'
-import { parsePage, problemLine } from './pages.js'
+import {
+  fernLeaves,
+  fernStrip,
+  guidesIn,
+  leakedMarks,
+  parsePage,
+  problemLines as said,
+} from './pages.js'
 import { checkSnippets } from './snippets.js'
-import { namedArguments, toolCallProblem, toolProblems } from './tools.js'
+import { namedArguments, toolCallProblem, toolProblems, unreadNames } from './tools.js'
 
 /**
  * The docs check itself, on pages written here, so each way a page can drift is shown to fail
@@ -23,15 +43,13 @@ import { namedArguments, toolCallProblem, toolProblems } from './tools.js'
  */
 
 const page = (text: string, path = 'guide.mdx') => parsePage(path, text)
-const said = (problems: { page: string; line: number; problem: string }[]) =>
-  problems.map(problemLine)
 
 /** One test seller as a sandbox publishes it, with the H100 hour the guides buy. */
 const published: Published = (() => {
   const sellers = parseTestSellers([
     {
       businessId: `sandbox-${'c0'.repeat(20)}`,
-      name: 'Tinderbrook Compute (test business)',
+      name: `${TINDERBROOK} (test business)`,
       offers: [
         {
           item: {
@@ -347,9 +365,11 @@ describe('a command line a page shows', () => {
     expect(
       argumentsProblem(['set-up', '--proposal', 'file.json', '--then', 'loop', '--reserve', 'x']),
     ).toMatch(/reserve/)
-    expect(argumentsProblem(['mcp', 'add', 'emacs'])).toMatch(/^mcp add takes/)
-    expect(argumentsProblem(['mcp', 'add', 'cursor', '--tools', 'selling,flying'])).toBe(
-      "There's no tool set named flying",
+    expect(argumentsProblem(['mcp', 'add', 'emacs'])).toMatch(
+      /^Use avow-sandbox mcp add with one of/,
+    )
+    expect(argumentsProblem(['mcp', 'add', 'cursor', '--tools', 'selling,flying'])).toMatch(
+      /^There's no tool set named flying\./,
     )
     expect(argumentsProblem(['bogus'])).toBe('avow-sandbox has no command bogus')
     expect(argumentsProblem(['--scripted'])).toBeNull()
@@ -469,4 +489,412 @@ describe('the TypeScript a page shows', () => {
       'fern/docs/pages/guide.mdx:12 orderId is declared nowhere on the page',
     ])
   }, 120_000)
+})
+
+/**
+ * What an independent review planted in the pages and saw pass. Each is named in its test, shown
+ * to fail now, and where the check still can't tell, shown to be said in the run's output.
+ */
+describe('what a review planted and saw pass', () => {
+  const CLI = join(import.meta.dirname, '../../../dist/node/cli.js')
+  const problemsOf = (text: string) => pageCommands(page(text)).map(commandProblem)
+
+  it('a mark spelt nearly right: doc-check, DOCS-CHECK, no colon, an HTML comment, words after it', () => {
+    const read = page(
+      [
+        '{/* doc-check: run buy.want */}',
+        '{/* DOCS-CHECK: run buy.want */}',
+        '{/* docs-check run buy.want */}',
+        '<!-- docs-check: run buy.want -->',
+        '{/* docs-check: run buy.want */} and then some words',
+        'A sentence about the docs-check marks.',
+        '',
+        '```bash',
+        '# docs-check: a comment inside code is code',
+        'npx avow-sandbox top-up',
+        '```',
+      ].join('\n'),
+    )
+    expect(read.problems.map((p) => p.line)).toEqual([1, 2, 3, 4, 5, 6])
+    for (const problem of read.problems)
+      expect(problem.problem).toMatch(/is no mark, so nothing reads it/)
+    // None of them marked the block either.
+    expect(read.blocks.flatMap((b) => b.marks)).toEqual([])
+  })
+
+  it('a flag mistyped in a prompt to paste or a block with no language: set-up --propsal <file>', () => {
+    expect(
+      problemsOf(
+        [
+          '```txt',
+          'Set up with npx avow-sandbox set-up --propsal <file> in this folder, proposing a mandate.',
+          'Or with npx avow-sandbox set-up --proposal <file> in this folder, which is right.',
+          '```',
+          '',
+          '```',
+          'May I run npx avow-sandbox mcp add claude-code --tols all in /Users/you/my-agent?',
+          '```',
+        ].join('\n'),
+      ),
+    ).toEqual(['set-up takes no --propsal', null, 'mcp takes no --tols'])
+  })
+
+  it('a flag of another command in a table row: --budget in the want row, and --quantity in the order row beside --offer', () => {
+    const read = page(
+      [
+        '| Command | What it does |',
+        '| --- | --- |',
+        '| `want` | Takes `--what <words>`, `--budget <dollars>` and `--max-total <dollars>` |',
+        '| `order` | Takes `--offer <file>` and `--quantity`, or `--supplier <id>` |',
+        '| `offer publish` | Takes `--name`, and `offer search --budget <dollars>` takes `--kind` |',
+        '',
+        'Run `npx avow-sandbox verify <link>` with `--payee <address>` or `--paye <address>`. Elsewhere `--scripted` stands alone.',
+      ].join('\n'),
+      'cli.mdx',
+    )
+    const named = namedFlags(read)
+    expect(named.map((n) => [n.line, n.flag, n.commands, namedFlagProblem(n)])).toEqual([
+      [3, '--what', ['want'], null],
+      [3, '--budget', ['want'], 'want takes no --budget'],
+      [3, '--max-total', ['want'], null],
+      // Read beside the row's other flag, as the command reads it only with --offer.
+      [4, '--offer', ['order'], null],
+      [4, '--quantity', ['order'], null],
+      [4, '--supplier', ['order'], null],
+      [5, '--name', ['offer'], null],
+      [5, '--kind', ['offer'], null],
+      [7, '--payee', ['verify'], null],
+      [7, '--paye', ['verify'], 'verify takes no --paye'],
+      // A flag with no command on its line is held to none, and the run lists it.
+      [7, '--scripted', ['verify'], 'verify takes no --scripted'],
+    ])
+    expect(
+      namedFlags(page('The flag `--scripted` runs the same decisions every time.'))[0]?.commands,
+    ).toEqual([])
+  })
+
+  it('tool want with quantity 0, deliver_by friday and max_total -5, each refused by the reader the server runs', () => {
+    const call = (args: Record<string, unknown>) =>
+      toolCallProblem(
+        'want',
+        JSON.stringify({
+          what: 'H100 hour',
+          quantity: 24,
+          deliver_by: '2099-12-11T17:00:00+09:00',
+          max_total: 60,
+          ...args,
+        }),
+      )
+    expect(call({})).toBeNull()
+    expect(call({ quantity: 0 })).toMatch(/^The want tool refuses the call: /)
+    expect(call({ deliver_by: 'friday' })).toMatch(/deliver_by is an exact time with its offset/)
+    expect(call({ max_total: -5 })).toMatch(/^The want tool refuses the call: /)
+    expect(
+      toolCallProblem('want', '{"quantity":0,"deliver_by":"friday","max_total":-5}'),
+    ).not.toBeNull()
+    // The setup's draft is read too, where the call gives a business.
+    expect(call({ business_name: 'Zushi Labs', country: 'JP' })).toBeNull()
+    expect(call({ business_name: 'Zushi Labs', country: 'Japan' })).toMatch(
+      /^The want tool refuses/,
+    )
+  })
+
+  it("a schema's own limits: a name over its maxLength and a number under its minimum", () => {
+    expect(toolCallProblem('connect', JSON.stringify({ name: 'x'.repeat(61) }))).toMatch(
+      /and the tool takes 60 characters at most \(connect\)$/,
+    )
+    expect(toolCallProblem('connect', JSON.stringify({ name: 'Research agent' }))).toBeNull()
+    expect(toolCallProblem('status', JSON.stringify({ wait_seconds: -1 }))).toMatch(
+      /and the tool takes 0 or more \(status\)$/,
+    )
+    // A placeholder for the reader's own words is held to no shape.
+    expect(
+      toolCallProblem('connect', JSON.stringify({ name: `<${'your name '.repeat(8)}>` })),
+    ).toBeNull()
+  })
+
+  it('values the reader refuses: ask-to-sell --ends tomorrow --decides robot', () => {
+    const asked = ['ask-to-sell', '--sells', 'item', '--lowest-price', '40', '--buyers', 'any']
+    expect(argumentsProblem([...asked, '--ends', '2027-06-30', '--decides', 'agent'])).toBeNull()
+    expect(argumentsProblem([...asked, '--ends', 'tomorrow', '--decides', 'agent'])).not.toBeNull()
+    expect(
+      argumentsProblem([...asked, '--ends', '2027-06-30', '--decides', 'robot']),
+    ).not.toBeNull()
+    expect(
+      argumentsProblem(['ask-to-sell', '--ends', 'tomorrow', '--decides', 'robot']),
+    ).not.toBeNull()
+    // A term to bargain over is read where the offer opens it.
+    expect(argumentsProblem(['ask-to-sell', '--may-bargain', 'price,lead-time'])).toBeNull()
+    expect(argumentsProblem(['ask-to-sell', '--may-bargain', 'colour'])).not.toBeNull()
+  })
+
+  it('a figure that only starts the same: says and prints "$384" against $384.50, $1,384 and $3840', () => {
+    const filled = fillTemplate('$384', offlineResolve)
+    if ('error' in filled) throw new Error(filled.error)
+    for (const text of ['It came down to $384.', 'Agreed at $384, within budget', '($384)']) {
+      expect(filled.pattern.test(text), text).toBe(true)
+    }
+    for (const text of [
+      'It came to $384.50.',
+      'It came to $1,384.',
+      'It came to $3840.',
+      '$384,000',
+    ]) {
+      expect(filled.pattern.test(text), text).toBe(false)
+    }
+  })
+
+  it('top-up --now, which the command reads as nothing, as the two commands that read nothing do', () => {
+    expect(argumentsProblem(['top-up', '--now'])).toBeNull()
+    expect(argumentsProblem(['test-sellers', 'anything'])).toBeNull()
+    // In a line a reader copies, a flag the command reads on past is still said.
+    expect(problemsOf('```bash\nnpx avow-sandbox top-up --now\n```')).toEqual([
+      'top-up takes no --now, and reads on past it',
+    ])
+    expect(problemsOf('```bash\nnpx avow-sandbox verify <link> --paye <address>\n```')).toEqual([
+      'verify takes no --paye, and reads on past it',
+    ])
+    // The command line starts each with none of its arguments, which is what the list says.
+    const cli = readFileSync(join(import.meta.dirname, '../../node/cli.ts'), 'utf8')
+    expect([...READS_NOTHING]).toEqual(['top-up', 'test-sellers'])
+    expect(cli).toContain("if (args[0] === 'top-up') return topUpCommand()")
+    expect(cli).toContain("if (args[0] === 'test-sellers') return testSellersCommand()")
+  })
+
+  it('the four readers kept as copies say what the built commands say, and are held to their source', async () => {
+    const source = (file: string) =>
+      readFileSync(join(import.meta.dirname, '../../node', file), 'utf8')
+    expect(source('thread-commands.ts')).toContain(
+      "if (!order || rest.length > 0) throw new RangeError('accept takes <order>')",
+    )
+    expect(source('services.ts')).toContain(
+      "if (!order || rest.length > 0) return fail('withdraw takes <order>')",
+    )
+    expect(source('services.ts')).toContain(
+      "if (!order || rest.length > 0) return fail('thread takes <order>')",
+    )
+    expect(source('services.ts')).toMatch(
+      /if \(!order \|\| order\.startsWith\('--'\) \|\| rest\.length > 0\) \{\s+return deps\.fail\('ask-to-approve-sale takes <order>'\)/,
+    )
+    // Each refusal here is one the built command gives before it reads a folder or sends anything.
+    const folder = mkdtempSync(join(tmpdir(), 'avow-docs-check-'))
+    const run = (args: string[]) =>
+      new Promise<{ code: number | null; err: string }>((done) => {
+        execFile(
+          process.execPath,
+          [CLI, ...args],
+          { cwd: folder, encoding: 'utf8' },
+          (error, _out, err) =>
+            done({ code: error ? ((error as { code?: number }).code ?? null) : 0, err }),
+        )
+      })
+    try {
+      for (const command of Object.keys(READS_ONE_ORDER)) {
+        for (const args of [[], ['one', 'two']]) {
+          const refused = argumentsProblem([command, ...args])
+          expect(refused).toBe(`${command} takes <order>`)
+          const built = await run([command, ...args])
+          expect(built.code, command).toBe(1)
+          expect(built.err, command).toContain(refused)
+        }
+        expect(argumentsProblem([command, 'an-order'])).toBeNull()
+      }
+      // Only this one refuses an id that opens with two dashes.
+      expect(argumentsProblem(['ask-to-approve-sale', '--order'])).toBe(
+        'ask-to-approve-sale takes <order>',
+      )
+      expect((await run(['ask-to-approve-sale', '--order'])).err).toContain(
+        'ask-to-approve-sale takes <order>',
+      )
+      expect(argumentsProblem(['accept', '--order'])).toBeNull()
+    } finally {
+      rmSync(folder, { recursive: true, force: true })
+    }
+  }, 60_000)
+
+  it('the flags every command takes are read from the command line itself, once it has them', () => {
+    const module = join(import.meta.dirname, `../../node/${SHARED_FLAGS_MODULE}.ts`)
+    const cli = readFileSync(join(import.meta.dirname, '../../node/cli.ts'), 'utf8')
+    // The command line and the check read them from the same module, or neither does.
+    expect(sharedFlags !== null).toBe(existsSync(module))
+    expect(cli.includes(`./${SHARED_FLAGS_MODULE}.js`)).toBe(existsSync(module))
+    const line = ['top-up', '--json']
+    if (sharedFlags === null) {
+      expect(commandTakesFlag('want', '--json')).toBe(false)
+    } else {
+      expect(sharedFlags.readCommandLine(line).args).toEqual(['top-up'])
+      expect(argumentsProblem(['want', '--json', '--what', 'x'])).not.toMatch(/--json/)
+    }
+  })
+
+  it('an untyped object the code calls on: reported as unchecked, and checked once a given mark types it', () => {
+    const untyped = page(
+      ['```ts', 'const ordered = await auctions.orderAwrd(noticeHash)', '```'].join('\n'),
+    )
+    const first = checkSnippets([untyped])
+    expect(said(first.problems)).toEqual([])
+    expect(said(first.unchecked)).toEqual([
+      'fern/docs/pages/guide.mdx:2 auctions is declared nowhere, so what the code calls on it went unchecked',
+    ])
+    expect(said(first.trusted)).toEqual([
+      'fern/docs/pages/guide.mdx:2 noticeHash is declared nowhere on the page',
+    ])
+    const typed = page(
+      [
+        `{/* docs-check: given "import { sandboxAuctions as theAuctions } from '@avow-finance/sdk'" */}`,
+        '{/* docs-check: given "declare const auctions: Awaited<ReturnType<typeof theAuctions>>" */}',
+        // biome-ignore lint/suspicious/noTemplateCurlyInString: the mark holds TypeScript as a page writes it
+        '{/* docs-check: given "declare const noticeHash: `0x${string}`" */}',
+        '```ts',
+        'const ordered = await auctions.orderAwrd(noticeHash)',
+        '```',
+      ].join('\n'),
+    )
+    const second = checkSnippets([typed])
+    expect(said(second.problems)).toEqual([
+      expect.stringMatching(
+        /^fern\/docs\/pages\/guide\.mdx:5 The code doesn't type-check: Property 'orderAwrd' does not exist/,
+      ),
+    ])
+    expect(second.unchecked).toEqual([])
+    expect(second.trusted).toEqual([])
+    // A given mark on anything but TypeScript is a problem of its own.
+    const misplaced = page('{/* docs-check: given "declare const x: string" */}\n\nA sentence.')
+    expect(said(readMarks([misplaced], offlineResolve).problems)).toEqual([
+      'fern/docs/pages/guide.mdx:1 A given mark puts a declaration before a block of TypeScript',
+    ])
+  }, 120_000)
+
+  it('a guide the site lists and the list misses: cli-reference.mdx', () => {
+    const yml = [
+      'navigation:',
+      '  - section: Start',
+      '    contents:',
+      '      - page: Start here',
+      '        path: ./docs/pages/start-here.mdx',
+      '  - section: What do you want to do?',
+      '    contents:',
+      '      - section: If you are buying',
+      '        contents:',
+      '          - page: Buy something',
+      '            path: ./docs/pages/buy-something.mdx',
+      '  - section: Concepts',
+      '    path: ./docs/pages/concepts/overview.mdx',
+      '    contents:',
+      '      - page: Commitment',
+      '        path: ./docs/pages/concepts/commitment.mdx',
+      '  - section: Reference',
+      '    contents:',
+      '      - page: MCP tools',
+      '        path: ./docs/pages/tools.mdx',
+      '      - page: CLI',
+      '        path: ./docs/pages/cli.mdx',
+      '      - page: CLI in full',
+      '        path: ./docs/pages/cli-reference.mdx',
+      '  - section: Specifications',
+      '    contents:',
+      '      - section: Buying',
+      '        contents:',
+      '          - page: Wants',
+      '            path: ./docs/pages/want.mdx',
+    ].join('\n')
+    expect(guidesIn(yml)).toEqual([
+      'start-here.mdx',
+      'buy-something.mdx',
+      'cli.mdx',
+      'cli-reference.mdx',
+    ])
+  })
+
+  it('tools a sentence names another way: `order` takes `x`, and calls `wants_more`', () => {
+    expect(namedArguments('`order` takes `again_for` and `quantty`, as the answer says.')).toEqual([
+      { tool: 'order', argument: 'again_for' },
+      { tool: 'order', argument: 'quantty' },
+    ])
+    const read = page(
+      'Your agent calls `wants_more`, then calls `want`. `order` takes `quantty`. The SDK calls `report` and answers `needs_approval`.',
+    )
+    expect(said(toolProblems(read))).toEqual([
+      'fern/docs/pages/guide.mdx:1 The server lists no tool wants_more',
+      'fern/docs/pages/guide.mdx:1 The order tool takes no argument quantty',
+    ])
+    // What reads as neither a tool nor an argument is listed, and never failed.
+    expect(unreadNames(read).map((u) => u.problem)).toEqual([
+      'report',
+      'wants_more',
+      'needs_approval',
+    ])
+  })
+
+  it('a mark Fern would serve to an agent: one after a code block indented inside a tab', () => {
+    const tabbed = [
+      'Before any tab.',
+      '',
+      '{/* docs-check: says "Before any tab" */}',
+      '',
+      'Before any tab, marked.',
+      '',
+      '<Tabs>',
+      '  <Tab title="Terminal">',
+      '    ```bash',
+      '    npx avow-sandbox top-up',
+      '    ```',
+      '  </Tab>',
+      '</Tabs>',
+      '',
+      '{/* docs-check: says "After the tab" */}',
+      '',
+      'After the tab, with no backtick between.',
+    ].join('\n')
+    expect(fernLeaves(tabbed)).toEqual([15])
+    expect(fernStrip(tabbed)).toContain('{/* docs-check: says "After the tab" */}')
+    expect(fernStrip(tabbed)).not.toContain('says "Before any tab"')
+    expect(said(leakedMarks('guide.mdx', tabbed))).toEqual([
+      expect.stringMatching(
+        /^fern\/docs\/pages\/guide\.mdx:15 Fern would leave this mark in the Markdown it serves to agents/,
+      ),
+    ])
+    // Named by its block's words from above the first tab, the same mark is stripped and still read.
+    const moved = tabbed
+      .replace('\n{/* docs-check: says "After the tab" */}\n', '')
+      .replace(
+        'Before any tab.\n',
+        'Before any tab.\n\n{/* docs-check: at "After the tab, with" says "After the tab" */}\n',
+      )
+    expect(fernLeaves(moved)).toEqual([])
+    const read = page(moved)
+    expect(read.problems).toEqual([])
+    expect(read.blocks.find((b) => b.lines[0]?.startsWith('After the tab'))?.marks).toEqual([
+      { kind: 'says', template: 'After the tab', line: 3 },
+    ])
+    // A mark that names no one block says so.
+    expect(
+      said(page('{/* docs-check: at "tab" run top-up */}\n\nA tab.\n\nAnother tab.').problems),
+    ).toEqual([
+      'fern/docs/pages/guide.mdx:1 This mark names its block by "tab", and 2 blocks hold those words. It has to be exactly one.',
+    ])
+  })
+
+  it('counts what it read, so a run says how much that is', () => {
+    const read = page(
+      [
+        '```bash',
+        'git clone https://github.com/Avow-Finance/avow.git && cd avow',
+        'npx avow-sandbox offer publish --name "Transcript" \\',
+        '  --price 50',
+        'node $APP publish',
+        '```',
+        '',
+        'Run `npx avow-sandbox offer search` or `npx avow-sandbox top-up`, then `npx avow-sandbox verify <link>`.',
+      ].join('\n'),
+    )
+    expect(commandCoverage([read])).toEqual({
+      shellLines: 3,
+      shellLinesRead: 1,
+      otherPrograms: { git: 1, node: 1 },
+      spans: 3,
+      spansRead: 1,
+      inText: 0,
+    })
+  })
 })

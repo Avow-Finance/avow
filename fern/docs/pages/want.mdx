@@ -14,7 +14,7 @@ A person tells their agent what they want in one sentence, such as "I want 8 H10
 | --- | --- |
 | `what` | Words every fitting item holds in its name or summary, in any case, such as `H100 hour`. They match the way a search of Avow's directory matches |
 | `quantity` | How many units |
-| `deliver_by` | The latest delivery the person accepts, as an exact time with its offset, such as `2026-12-11T17:00:00+09:00` |
+| `deliver_by` | The latest delivery the person accepts, as an exact time with its offset, such as `2099-12-11T17:00:00+09:00` |
 | `max_total` | The most the person pays for the whole booking, in dollars. It caps the price, and the reserve is no part of it |
 
 Each field is the person's, and none has a default. The MCP tool tells the model to read the sentence into the fields itself and to ask the person only for a field the sentence leaves out. A want with a field missing books nothing and names what to ask for.
@@ -25,7 +25,7 @@ The model calls `want` with the fields it read.
 
 {/* docs-check: tool want */}
 ```json
-{ "what": "H100 hour", "quantity": 192, "deliver_by": "2026-12-11T17:00:00+09:00", "max_total": 400 }
+{ "what": "H100 hour", "quantity": 192, "deliver_by": "2099-12-11T17:00:00+09:00", "max_total": 400 }
 ```
 
 {/* docs-check: says "listed at <<live.price(Tinderbrook Compute; Test H100 hour) as usd>> a unit, <<live.total(Tinderbrook Compute; Test H100 hour; 192) as usd>> in all" */}
@@ -44,11 +44,12 @@ A person with no Avow business says one sentence to their agent.
 
 The agent reads it as 192 units of `H100 hour`, delivered by Friday at the time the person means in their zone, for at most \$400. It has no authority yet, so `want` proposes a setup built from the want and books once the person approves it.
 
+{/* docs-check: tool want */}
 ```json
 {
   "what": "H100 hour",
   "quantity": 192,
-  "deliver_by": "2026-12-11T17:00:00+09:00",
+  "deliver_by": "2099-12-11T17:00:00+09:00",
   "max_total": 400,
   "business_name": "Zushi Labs",
   "country": "JP",
@@ -126,7 +127,7 @@ An agent that already has a business but lacks authority for the best fit gets t
 npx avow-sandbox want --what "H100 hour" --quantity 192 --by <time with its offset> --max-total 400
 ```
 
-Give `--by` as an exact time with its offset, such as `2027-01-15T17:00:00+09:00`. It prints each step of the order and then the report. For a fit it bargains for, it prints the seller's ask and its opening first, says when it has funded the agreed terms, and prints the report with the same opening lines as a fixed-price booking's and the moves after them. It exits with 1 when nothing was reserved, which includes a needs approval answer and a bargain that ended with no agreement.
+Give `--by` as an exact time with its offset, such as `2099-12-11T17:00:00+09:00`. It prints each step of the order and then the report. For a fit it bargains for, it prints the seller's ask and its opening first, says when it has funded the agreed terms, and prints the report with the same opening lines as a fixed-price booking's and the moves after them. It exits with 1 when nothing was reserved, which includes a needs approval answer and a bargain that ended with no agreement.
 
 ## From code
 
@@ -138,7 +139,7 @@ const services = await sandboxServices()
 const outcome = await services.want({
   what: 'H100 hour',
   quantity: 192,
-  deliverBy: BigInt(Date.parse('2026-12-11T17:00:00+09:00') / 1000),
+  deliverBy: BigInt(Date.parse('2099-12-11T17:00:00+09:00') / 1000),
   maxTotal: dollars(400),
 })
 if (outcome.kind === 'booked') console.log(wantReceipt(outcome.outcome.order))

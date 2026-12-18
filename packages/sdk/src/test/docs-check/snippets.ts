@@ -17,9 +17,11 @@ import { type Block, type DocPage, isHypothetical, type Problem } from './pages.
  * settings the packages themselves compile under.
  *
  * Each code block is a module of its own. A block that uses a name an earlier block on its page
- * declares is checked with that block before it, as a reader who follows the page has it. A name
- * nothing on the page declares, such as an `orderId` the reader brings, is taken on trust and
- * listed, unless a public package exports it, when the block has left its import out.
+ * declares is checked with that block before it, as a reader who follows the page has it. A
+ * `given` mark puts a declaration before a block, which is how a page types a name the reader
+ * brings. A name nothing declares is taken on trust, as `any`, and listed, unless a public package
+ * exports it, when the block has left its import out. Where the block calls something on such a
+ * name, that call and its arguments go unchecked, and the list says so.
  */
 
 const SDK = join(import.meta.dirname, '../../..')
@@ -193,9 +195,17 @@ function exportedBy(name: string): string | null {
 
 export interface SnippetCheck {
   problems: Problem[]
-  /** Names a block uses that nothing on its page declares, which the check took on trust. */
+  /** Names a block uses that nothing declares, which the check took on trust as values. */
   trusted: Problem[]
+  /** Names taken on trust that a block calls something on, so those calls went unchecked. */
+  unchecked: Problem[]
+  /** How many blocks of TypeScript were type-checked. */
+  blocks: number
 }
+
+/** The declarations a page's `given` marks put before a block, one line each. */
+const givenFor = (block: Block): string[] =>
+  block.marks.flatMap((mark) => (mark.kind === 'given' ? [mark.code] : []))
 
 /** The most times the blocks are checked again with what earlier blocks declare before them. */
 const ROUNDS = 4
@@ -228,14 +238,16 @@ export function checkSnippets(pages: readonly DocPage[]): SnippetCheck {
       trusted: new Set<string>(),
     }))
     const offsetOf = (b: (typeof built)[number]) =>
-      b.before.reduce((lines, block) => lines + block.lines.length, 0)
+      givenFor(b.snippet.block).length +
+      b.before.reduce((lines, block) => lines + givenFor(block).length + block.lines.length, 0)
     let diagnostics: Diagnostic[] = []
     for (let round = 0; round < ROUNDS; round++) {
       for (const b of built) {
         writeFileSync(
           join(dir, b.file),
           [
-            ...b.before.flatMap((block) => block.lines),
+            ...b.before.flatMap((block) => [...givenFor(block), ...block.lines]),
+            ...givenFor(b.snippet.block),
             ...b.snippet.block.lines,
             'export {}',
             ...[...b.trusted].map((name) => `declare const ${name}: any`),
@@ -265,10 +277,20 @@ export function checkSnippets(pages: readonly DocPage[]): SnippetCheck {
     }
     const problems: Problem[] = []
     const trusted: Problem[] = []
+    const unchecked: Problem[] = []
     for (const b of built) {
       const { page, block } = b.snippet
+      const text = block.lines.join('\n')
       for (const name of b.trusted) {
-        trusted.push({ page, line: block.line, problem: `${name} is declared nowhere on the page` })
+        // A call on a name of no type is a call nothing checked.
+        const called = new RegExp(`(?<![\\w$.])${name.replace(/[$]/g, '\\$')}\\s*[.(]`).test(text)
+        ;(called ? unchecked : trusted).push({
+          page,
+          line: block.line,
+          problem: called
+            ? `${name} is declared nowhere, so what the code calls on it went unchecked`
+            : `${name} is declared nowhere on the page`,
+        })
       }
       const offset = offsetOf(b)
       for (const d of diagnostics) {
@@ -285,7 +307,7 @@ export function checkSnippets(pages: readonly DocPage[]): SnippetCheck {
         })
       }
     }
-    return { problems, trusted }
+    return { problems, trusted, unchecked, blocks: snippets.length }
   } finally {
     rmSync(dir, { recursive: true, force: true })
   }

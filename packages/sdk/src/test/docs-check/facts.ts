@@ -251,6 +251,7 @@ export function fillTemplate(
     source += literal(written)
     said += written
   }
-  // A figure that runs on into more digits is another figure, so `$2.20` never passes for `$2.205`.
-  return { pattern: new RegExp(`(?<![0-9$])${source}(?![0-9])`), said, exact }
+  // A figure that runs on into more digits is another figure, so `$2.20` never passes for
+  // `$2.205`, nor `$384` for `$384.50` or `$1,384`.
+  return { pattern: new RegExp(`(?<![0-9$]|[0-9][.,])${source}(?![0-9]|[.,][0-9])`), said, exact }
 }

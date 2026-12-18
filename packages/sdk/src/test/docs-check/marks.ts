@@ -60,6 +60,12 @@ export function readMarks(pages: readonly DocPage[], resolve: Resolve): MarksRea
           const wrong = statedProblem(block, mark, resolve)
           if (wrong) at(mark.line, wrong)
         }
+        if (
+          mark.kind === 'given' &&
+          !(block.kind === 'code' && /^(ts|typescript)$/.test(block.lang))
+        ) {
+          at(mark.line, 'A given mark puts a declaration before a block of TypeScript')
+        }
         if (mark.kind !== 'run' && mark.kind !== 'prints') continue
         if (!isLiveStep(mark.step)) {
           at(mark.line, `The live tier runs no step named ${mark.step}`)
