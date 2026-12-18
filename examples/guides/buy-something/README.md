@@ -11,4 +11,4 @@ node <repo>/examples/guides/dist/buy-something/main.js   # in the agent's folder
 
 It prints the reserve and the seller, what was bought and its price, the link anyone can check against the chain and the link where your person stops the agent. It says booked only once the seller accepted, and exits with 1 when nothing was reserved.
 
-`main.test.ts` runs it offline against a stand-in for the SDK's `want`. It has no live test of its own. The SDK's `want.live.test.ts` runs a want on testnet from a business whose root key is made at run time, and `want-bargain.live.test.ts` has that key sign the mandate a booking with a test seller needs.
+`main.test.ts` runs it offline against a stand-in for the SDK's `want`. It has no live test of its own. The SDK's `want.live.test.ts` runs a want on testnet and books nothing, from a business whose root key is made at run time. `want-bargain.live.test.ts` books one, from a business of its own whose run-time root key signs the mandate a booking with a test seller needs.
