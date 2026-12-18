@@ -47,3 +47,32 @@ export function onNpm(manifest) {
   const seen = spawnSync('npm', ['view', id, 'version'], { encoding: 'utf8' })
   return seen.status === 0 && seen.stdout.trim() === manifest.version
 }
+
+/**
+ * Whether `npm install` can resolve this exact version now. Install reads the registry's
+ * abbreviated document for a package, which can lag the full one `npm view` reads, so a version
+ * `onNpm` sees can still fail to install with ETARGET for a few minutes. On 18 Dec avow-sandbox
+ * 0.16.11 went out a second after @avow-finance/sdk 0.16.11, and `npx avow-sandbox@latest` failed
+ * until npm served the SDK for install.
+ */
+export async function installable(manifest, fetchImpl = fetch) {
+  const url = `https://registry.npmjs.org/${manifest.name.replace('/', '%2f')}`
+  try {
+    const res = await fetchImpl(url, {
+      headers: { accept: 'application/vnd.npm.install-v1+json' },
+    })
+    if (!res.ok) return false
+    const doc = await res.json()
+    return Object.hasOwn(doc.versions ?? {}, manifest.version)
+  } catch {
+    return false
+  }
+}
+
+/** The packages among `packages` that `manifest` depends on, as their manifests. */
+export function dependenciesAmong(manifest, packages) {
+  const byName = new Map(packages.map((m) => [m.name, m]))
+  return Object.keys(manifest.dependencies ?? {})
+    .map((name) => byName.get(name))
+    .filter((m) => m !== undefined)
+}
