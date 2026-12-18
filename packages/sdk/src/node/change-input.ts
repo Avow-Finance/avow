@@ -1,6 +1,7 @@
 import { SETUP_CATEGORIES, type SetupCategory, setupCategoriesJson } from '@avow-finance/spec'
 import type { MandateChangeInput, NamedMandateChange } from '../sandbox/requests.js'
 import { endOf, micros } from './setup-input.js'
+import { type AmountWriter, dollarsNumber } from './tool-answer.js'
 
 /**
  * One change to the agent's mandate as a model or a person writes it, for the MCP server's
@@ -147,15 +148,18 @@ export function readChangeInput(args: Record<string, unknown>): MandateChangeInp
   return change
 }
 
-const dollarsOf = (amount: bigint) => Number(amount) / 1_000_000
-
 /**
  * The arguments `request_change` takes with kind `change` for a change that names its suppliers,
  * so `readChangeInput` reads them back as the same change, where its limit over a period counts
  * whole days and its end is the last second of a UTC day, as those arguments write them. A want gives its request this way, and
- * an agent that passes them asks for every change in one request.
+ * an agent that passes them asks for every change in one request. A tool's answer writes each
+ * amount as a number, which is what `request_change` takes, and the command line's `--json` as a
+ * decimal string, which `ask-to-change --change` reads too.
  */
-export function changeInputArgs(c: NamedMandateChange): Record<string, unknown> {
+export function changeInputArgs(
+  c: NamedMandateChange,
+  dollarsOf: AmountWriter = dollarsNumber,
+): Record<string, unknown> {
   const reasons: Record<string, string> = {}
   const args: Record<string, unknown> = { kind: 'change' }
   if (c.suppliers) {

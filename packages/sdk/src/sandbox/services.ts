@@ -132,7 +132,7 @@ import {
   ThreadCopyRefusal,
   threadBuying,
 } from './thread-buying.js'
-import { type CounterChange, threadMoves } from './thread-moves.js'
+import { type CounterChange, type ThreadMoveDeps, threadMoves } from './thread-moves.js'
 import { type ThreadSellStep, threadSelling } from './thread-selling.js'
 import { chooseForWant, type Want, type WantChoice } from './want.js'
 import { bargainForWant, type WantBargainOutcome } from './want-bargain.js'
@@ -2023,6 +2023,46 @@ export async function sandboxServices(o: MailboxOptions = {}): Promise<SandboxSe
     })
     return { kind: 'booked', choice, outcome }
   }
+  /** The sale a supplier's move in a thread would make, as its mandate check and its place read it. */
+  type MovedSale = Parameters<ThreadMoveDeps['holdSale']>[1]
+
+  /**
+   * Holds the sale a supplier's move would make to the seller's mandate, and finds the place it
+   * would take in its item's capacity for the day, from what the folder keeps in `k`. It throws
+   * the mandate's refusal, answers `full` with when the soonest place frees when every one is
+   * taken, and otherwise answers with the places as they'd stand with this one taken. It writes
+   * nothing, so the caller decides whether the place is kept. Call it inside the store's turn.
+   */
+  async function placeForSale(k: Kept, standing: SellerStanding, sale: MovedSale, now: bigint) {
+    const offer = proposedVersion(sale.thread.base, sale.proposal)
+    const terms = proposalTerms(sale.thread.base, sale.proposal, sale.thread.settlement)
+    const facts = saleFacts(terms)
+    if (!facts) throw new Error("The thread's terms aren't a service's.")
+    await holdToMandate(
+      store,
+      standing,
+      {
+        orderId: sale.orderId,
+        terms,
+        offer,
+        buyer: sale.buyer,
+        signingKey: sale.signingKey,
+        move: { thread: sale.thread, proposal: sale.proposal },
+      },
+      now,
+    )
+    const place: Quoted = {
+      orderId: sale.orderId,
+      item: offer.item.name,
+      at: now,
+      until: sale.proposal.builtAt + SERVICE_ACCEPT_WITHIN,
+      accepted: false,
+      hashes: [],
+      sale: { units: facts.units, price: facts.price, deliverBy: facts.deliverBy },
+    }
+    return takePlace(k.quoted, place, offer.rules.dailyCapacity, now)
+  }
+
   const moves = threadMoves({
     businessId: business.businessId,
     readThread,
@@ -2054,36 +2094,10 @@ export async function sandboxServices(o: MailboxOptions = {}): Promise<SandboxSe
     // the seller's mandate and takes a place in the item's capacity for the day, in one change.
     holdSale: async (standing, sale) => {
       const now = systemClock()
-      const offer = proposedVersion(sale.thread.base, sale.proposal)
-      const terms = proposalTerms(sale.thread.base, sale.proposal, sale.thread.settlement)
-      const facts = saleFacts(terms)
-      if (!facts) throw new Error("The thread's terms aren't a service's.")
       let full: bigint | null = null
       let before: Quoted | null = null
       await keep(async (k) => {
-        await holdToMandate(
-          store,
-          standing,
-          {
-            orderId: sale.orderId,
-            terms,
-            offer,
-            buyer: sale.buyer,
-            signingKey: sale.signingKey,
-            move: { thread: sale.thread, proposal: sale.proposal },
-          },
-          now,
-        )
-        const place: Quoted = {
-          orderId: sale.orderId,
-          item: offer.item.name,
-          at: now,
-          until: sale.proposal.builtAt + SERVICE_ACCEPT_WITHIN,
-          accepted: false,
-          hashes: [],
-          sale: { units: facts.units, price: facts.price, deliverBy: facts.deliverBy },
-        }
-        const held = takePlace(k.quoted, place, offer.rules.dailyCapacity, now)
+        const held = await placeForSale(k, standing, sale, now)
         if ('full' in held) {
           full = held.full
           return {}
@@ -2104,6 +2118,13 @@ export async function sandboxServices(o: MailboxOptions = {}): Promise<SandboxSe
         }))
       return { undo }
     },
+    // The same two checks for a move that's only being checked, read in the store's turn as the
+    // folder stands then. It writes nothing and holds no lock, so no place is ever taken.
+    checkSale: (standing, sale) =>
+      inTurn(store, async () => {
+        const held = await placeForSale(await kept(), standing, sale, systemClock())
+        return 'full' in held ? { full: held.full } : null
+      }),
     signedTerms: (orderId, hash) =>
       change(orderId, (q) => ({ ...q, hashes: [...q.hashes, hash.toLowerCase() as Hex] })),
     freePlace,

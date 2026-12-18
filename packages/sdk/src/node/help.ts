@@ -164,14 +164,17 @@ export const HELP_ALL = `avow-sandbox [start | job | fresh] [--provider local|an
 
   --json                 on any command, prints one JSON document on standard output as it exits,
                          with the command, whether it exited with 0, its facts under result and,
-                         when it exited with 1, what went wrong with its reason code under error.
-                         Amounts are decimal strings of dollars and times are unix seconds. Every
-                         line for a person goes to standard error, and no key is ever printed.
-                         mcp with no add serves the MCP protocol there, so it takes no --json
+                         on any other exit, what went wrong under error, with its reason code when
+                         it has one. Amounts are decimal strings of dollars and times are unix
+                         seconds. Every line for a person goes to standard error, and no key is
+                         ever printed. mcp with no add serves the MCP protocol there, so it takes
+                         no --json
   --dry-run              on want, order, negotiate, counter, accept, tender, auction, bid, loop
-                         and sell-loop, runs every check the command runs before it signs, and
+                         and sell-loop, runs the checks the command can make before it signs, and
                          signs, sends and reserves nothing. It exits with 1 when a check refuses.
-                         Any other command refuses it, as do reading a notice and bid --decline
+                         bid and an --order dry run read the notice from Avow, and a read after
+                         the close makes Avow's award. Any other command refuses the flag, as do
+                         reading a notice and bid --decline
   --provider local       a model Ollama runs on this machine, at no charge
   --provider anthropic   Claude, with ANTHROPIC_API_KEY from your environment, billed to that key
   --model id             the model to ask for, such as qwen3:8b

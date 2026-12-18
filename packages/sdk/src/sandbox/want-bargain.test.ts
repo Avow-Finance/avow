@@ -137,6 +137,7 @@ function market(acceptAt?: bigint, offer = h100, mandate = sellerMandate) {
     },
     sellerStanding: async (): Promise<SellerStanding> => ({ state: 'off', notice: '' }),
     holdSale: async () => ({ undo: async () => {} }),
+    checkSale: async () => null,
     signedTerms: async () => {},
     freePlace: async () => {},
     now: () => NOW + 10n,

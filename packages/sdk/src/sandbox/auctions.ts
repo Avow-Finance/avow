@@ -222,11 +222,46 @@ export type BidCheck =
       received: boolean
     }
 
+/**
+ * What a check's own read of a notice showed of its newest award. A read after the close is what
+ * makes Avow's award, and the award's ten minutes run from then, so a check that reads says when
+ * its read was the one.
+ */
+export interface AwardRead {
+  awardedAt: bigint
+  expiresAt: bigint
+  /**
+   * Whether the award's own time is at or after the moment this read was asked, by this machine's
+   * clock to the second, so this read is the one that made it.
+   */
+  madeByThisRead: boolean
+  /** Whether the award still stands with its window open, so its winner's time is running. */
+  windowRunning: boolean
+}
+
+/**
+ * What the read behind a refused check showed of the newest award, or null when it showed none
+ * or the refusal came before any read. `checkAwardOrder` puts it on the refusal it throws, as
+ * `awardRead`, since a refusal still follows a read that may have made the award.
+ */
+export function awardReadBefore(error: unknown): AwardRead | null {
+  const read = (error as { awardRead?: Partial<AwardRead> } | null)?.awardRead
+  return read &&
+    typeof read.awardedAt === 'bigint' &&
+    typeof read.expiresAt === 'bigint' &&
+    typeof read.madeByThisRead === 'boolean' &&
+    typeof read.windowRunning === 'boolean'
+    ? (read as AwardRead)
+    : null
+}
+
 /** What a check of ordering under an award answers, with nothing signed, kept or sent. */
 export type AwardOrderCheck = {
   noticeHash: Hex
   award: Signed<AuctionAward>
   awardHash: Hex
+  /** What this check's read of the notice showed of that award. */
+  read: AwardRead
   /** What the award lets this agent order, built from the notice and the winning bid. */
   version: ServiceOfferVersion
 } & (
@@ -821,7 +856,8 @@ export function auctionCalls(deps: AuctionDeps) {
    * order under, replayed as `outcome` replays it, and either the order this folder already opened
    * under it or the opening proposal it would sign, held to the award, the thread's rules and the
    * agent's mandate. It reads the notice from Avow once, and any read after the close is what
-   * makes Avow's award. A bid this folder kept with no receipt is never sent again from here, so
+   * makes Avow's award and starts its ten minutes, so the answer says when this read was the one,
+   * and a refusal after the read carries the same for `awardReadBefore`. A bid this folder kept with no receipt is never sent again from here, so
    * such a folder is told to read the outcome first.
    */
   async function checkAwardOrder(noticeHash: Hex): Promise<AwardOrderCheck> {
@@ -831,11 +867,31 @@ export function auctionCalls(deps: AuctionDeps) {
         `Avow never answered this folder's bid on ${kept.noticeHash}, and a check sends nothing, so read the outcome first, which sends the kept bid again.`,
       )
     }
+    const askedAt = deps.now()
     const read = await readNotice(sideFor(kept.notice.kind, kept.role), kept.noticeHash)
     const seen = await readOutcome({ kept, read, agentKey: deps.agentKey.accessKeyAddress })
-    const { award, awardHash, version } = await awardToOrder(kept, seen)
-    const checked = await deps.checkUnderAward({ award: award.message, awardHash, offer: version })
-    return { noticeHash: kept.noticeHash, award, awardHash, version, ...checked }
+    const newest = 'award' in seen ? seen.award : null
+    const shown: AwardRead | null = newest && {
+      awardedAt: newest.message.awardedAt,
+      expiresAt: newest.message.expiresAt,
+      madeByThisRead: newest.message.awardedAt >= askedAt,
+      windowRunning: seen.state === 'awarded' && deps.now() < newest.message.expiresAt,
+    }
+    try {
+      const { award, awardHash, version } = await awardToOrder(kept, seen)
+      const checked = await deps.checkUnderAward({
+        award: award.message,
+        awardHash,
+        offer: version,
+      })
+      // An award to order under is the newest one, which the read showed.
+      if (!shown) throw new Error('An award to order under is one the read showed')
+      return { noticeHash: kept.noticeHash, award, awardHash, version, read: shown, ...checked }
+    } catch (error) {
+      // A refusal still follows a read that may have made the award, so it carries what was shown.
+      if (shown && error instanceof Error) Object.assign(error, { awardRead: shown })
+      throw error
+    }
   }
 
   return {

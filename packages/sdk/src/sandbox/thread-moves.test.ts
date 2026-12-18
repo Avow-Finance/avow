@@ -107,6 +107,7 @@ function side(o: {
   const sent: SignedMove[] = []
   const buyerChecks: { offer: ServiceOfferVersion; quantity: number }[] = []
   const sellerHolds: NegotiationMove[] = []
+  const sellerChecks: NegotiationMove[] = []
   const signedHashes: Hex[] = []
   /** The orders this agent's folder holds a place for, as `holdSale` and `freePlace` leave it. */
   const places = new Set<string>()
@@ -149,6 +150,15 @@ function side(o: {
         },
       }
     },
+    // The check reads the same limits and takes no place.
+    checkSale: async (_standing, sale) => {
+      if (o.sellerUnsigned) throw new SellerMandateRefusal('seller_mandate.missing', 'missing')
+      if (o.sellerRefuses)
+        throw new SellerMandateRefusal('seller_mandate.under_price_floor', 'sale')
+      if (o.full !== undefined) return { full: o.full }
+      sellerChecks.push(sale.proposal)
+      return null
+    },
     signedTerms: async (_id, hash) => {
       signedHashes.push(hash)
     },
@@ -157,7 +167,15 @@ function side(o: {
     },
     now: () => NOW + 10n,
   }
-  return { moves: threadMoves(deps), sent, buyerChecks, sellerHolds, signedHashes, places }
+  return {
+    moves: threadMoves(deps),
+    sent,
+    buyerChecks,
+    sellerHolds,
+    sellerChecks,
+    signedHashes,
+    places,
+  }
 }
 
 /** Whether a move the agent sent is one the thread takes, as Avow checks it. */
@@ -417,5 +435,43 @@ describe("a side's own moves in a thread", () => {
       expect(counter.places.has(order.orderId)).toBe(true)
       expect(counter.signedHashes).toHaveLength(1)
     }
+  })
+
+  it("checks a seller's counter-offer and acceptance with no place taken, nothing signed and nothing sent", async () => {
+    const order = opened()
+    const seller = side({ as: 'supplier', order })
+    const counter = await seller.moves.checkCounterOffer(order.orderId, { unitPrice: 45_000_000n })
+    expect(counter).toMatchObject({ side: 'supplier', kind: 'counter', unitPrice: 45_000_000n })
+    const accept = await seller.moves.checkAcceptance(order.orderId)
+    expect(accept).toMatchObject({ side: 'supplier', kind: 'accept' })
+    // Both were held to the seller's mandate and its capacity by the check that writes nothing.
+    expect(seller.sellerChecks.map((m) => m.kind)).toEqual(['counter', 'accept'])
+    expect(seller.sellerHolds).toEqual([])
+    expect([...seller.places]).toEqual([])
+    expect(seller.sent).toEqual([])
+    expect(seller.signedHashes).toEqual([])
+  })
+
+  it('refuses a check as the move itself would be refused', async () => {
+    const order = opened()
+    const full = side({ as: 'supplier', order, full: NOW + HOUR })
+    await expect(full.moves.checkAcceptance(order.orderId)).rejects.toMatchObject({
+      reason: 'capacity.exhausted',
+      by: 'capacity',
+    })
+    const refused = side({ as: 'supplier', order, sellerRefuses: true })
+    await expect(
+      refused.moves.checkCounterOffer(order.orderId, { unitPrice: 45_000_000n }),
+    ).rejects.toMatchObject({ reason: 'seller_mandate.under_price_floor', by: 'mandate' })
+    const unsigned = side({ as: 'supplier', order, sellerUnsigned: true })
+    await expect(unsigned.moves.checkAcceptance(order.orderId)).rejects.toMatchObject({
+      reason: 'seller_mandate.missing',
+    })
+    // It isn't the buyer's turn, so its check is refused before its mandate is read.
+    const buyer = side({ as: 'buyer', order })
+    await expect(buyer.moves.checkAcceptance(order.orderId)).rejects.toMatchObject({
+      reason: 'order.out_of_step',
+    })
+    expect(buyer.buyerChecks).toEqual([])
   })
 })

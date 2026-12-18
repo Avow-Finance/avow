@@ -11,9 +11,9 @@ import { format } from 'node:util'
  * line a command prints for a person goes to standard error instead, so a link a person has to open
  * while the command waits still shows. Exit codes are the same with and without it.
  *
- * `--dry-run` runs a command's checks and stops before anything is signed or sent. Only the
- * commands in `DRY_RUN_COMMANDS` take it, and every other command refuses it, so a script that
- * asks for a dry run never gets a real one.
+ * `--dry-run` runs the checks a command can make before it signs, and signs, sends and writes
+ * nothing. Only the commands in `DRY_RUN_COMMANDS` take it, and every other command refuses it, so
+ * a script that asks for a dry run never gets a real one. A dry run may still read from Avow.
  */
 
 /** The flag that leaves standard output to one JSON document. */
@@ -23,7 +23,8 @@ export const DRY_RUN_FLAG = '--dry-run'
 
 /**
  * The commands that take `--dry-run`: each would reserve test dollars or send an order, a
- * proposal, a notice or a bid. `cli.ts` hands the flag to exactly these, and the help names them.
+ * proposal, a notice or a bid. Other commands send too, a decline, a withdrawal or an ask among
+ * them, and have no dry run. `cli.ts` hands the flag to exactly these, and the help names them.
  */
 export const DRY_RUN_COMMANDS = [
   'want',
@@ -91,7 +92,7 @@ export interface JsonDocument {
   dryRun: boolean
   /** The command's facts, the same ones its lines say. */
   result: Record<string, unknown>
-  /** What the command said went wrong, when it exited with 1. */
+  /** What the command said went wrong, on any exit but 0, with its reason code when it has one. */
   error?: { message: string; code?: string }
 }
 
@@ -157,7 +158,7 @@ export function reasonOf(error: unknown): string | null {
   if (typeof error !== 'object' || error === null) return null
   const { code, reason } = error as { code?: unknown; reason?: unknown }
   for (const named of [code, reason]) {
-    if (typeof named === 'string' && /^[a-z_]+(\.[a-z_]+)+$/.test(named)) return named
+    if (typeof named === 'string' && /^[a-z][a-z0-9_]*(\.[a-z0-9_]+)+$/.test(named)) return named
   }
   return null
 }
@@ -181,6 +182,38 @@ export function jsonDocument(command: string, dryRun: boolean, exitCode: number)
   }
 }
 
+/**
+ * The document as one line of JSON. A bigint a command told is written as its decimal string, so
+ * no fact can stop the document being printed, and a fact JSON still can't write leaves a document
+ * that says so with the command's exit code as it was.
+ */
+export function documentText(document: JsonDocument): string {
+  const plain = (_key: string, value: unknown) =>
+    typeof value === 'bigint' ? value.toString() : value
+  try {
+    return JSON.stringify(document, plain)
+  } catch (error) {
+    const message = `The command's facts couldn't be written as JSON (${error instanceof Error ? error.message : String(error)}).`
+    const said = document.error?.message
+    return JSON.stringify({
+      command: document.command,
+      ok: document.ok,
+      dryRun: document.dryRun,
+      result: {},
+      error: { ...document.error, message: said ? `${said}\n${message}` : message },
+    })
+  }
+}
+
+/** Whether `--json` is on for this process. */
+let jsonOn = false
+
+/**
+ * Where a child process this command starts writes its standard output: the terminal's, or
+ * standard error under `--json`, so another program's words never sit beside the document.
+ */
+export const childStdout = (): 'inherit' | 2 => (jsonOn ? 2 : 'inherit')
+
 /** Writes all of a text to standard output before the process exits, a full pipe included. */
 function writeOut(text: string): void {
   const bytes = Buffer.from(text)
@@ -198,9 +231,11 @@ function writeOut(text: string): void {
 /**
  * Turns `--json` on for this process. From here every write to standard output goes to standard
  * error, whichever module makes it, what `console.error` says is kept as the error's message, and
- * the document is written to standard output as the process exits.
+ * the document is written to standard output as the process exits. A child process a command
+ * starts is handed standard error for its output through `childStdout`.
  */
 export function startJsonOutput(command: string, dryRun: boolean): void {
+  jsonOn = true
   process.stdout.write = process.stderr.write.bind(process.stderr) as typeof process.stdout.write
   const sayError = console.error.bind(console)
   console.error = (...items: unknown[]) => {
@@ -208,6 +243,6 @@ export function startJsonOutput(command: string, dryRun: boolean): void {
     sayError(...items)
   }
   process.once('exit', (exitCode) => {
-    writeOut(`${JSON.stringify(jsonDocument(command, dryRun, exitCode))}\n`)
+    writeOut(`${documentText(jsonDocument(command, dryRun, exitCode))}\n`)
   })
 }

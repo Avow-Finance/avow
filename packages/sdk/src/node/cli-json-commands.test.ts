@@ -206,8 +206,24 @@ afterEach(() => {
   vi.clearAllMocks()
 })
 
-/** The facts told, as they go through JSON. */
-const result = () => JSON.parse(JSON.stringify(told().result)) as Record<string, unknown>
+/** The fields that name something by a 32-byte digest. A key is 32 bytes of hex too. */
+const DIGEST_FIELDS = new Set(['offer', 'order', 'transaction', 'commitmentId'])
+function holdsNoKey(value: unknown, key = ''): void {
+  if (value !== null && typeof value === 'object') {
+    for (const [k, v] of Object.entries(value)) holdsNoKey(v, Array.isArray(value) ? key : k)
+    return
+  }
+  if (typeof value === 'string' && /(0x)?[0-9a-fA-F]{64}/.test(value)) {
+    expect(DIGEST_FIELDS.has(key), `${key} holds 32 bytes of hex`).toBe(true)
+  }
+}
+
+/** The facts told, as they go through JSON, with no field but a digest's holding 32 bytes of hex. */
+function result(): Record<string, unknown> {
+  const facts = JSON.parse(JSON.stringify(told().result)) as Record<string, unknown>
+  holdsNoKey(facts)
+  return facts
+}
 
 describe('the document each command prints under --json', () => {
   it('top-up gives what was sent and when to ask again', async () => {

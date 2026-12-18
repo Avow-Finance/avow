@@ -478,7 +478,12 @@ export function wantFacts(
     reserve: dollars(c.quote.reserve),
     deliverBy: Number(c.deliverBy),
   })
-  const change = (c: WantChange) => ({ ...c, ...('until' in c ? { until: Number(c.until) } : {}) })
+  // A change's amount is held in dollars, and written as every other amount in the answer is.
+  const change = (c: WantChange) => ({
+    ...c,
+    ...('to' in c ? { to: dollars(fromDollars(c.to)) } : {}),
+    ...('until' in c ? { until: Number(c.until) } : {}),
+  })
   const passed = (p: PassedOver) => ({
     ...candidate(p.candidate),
     refusal: { code: p.refusal.code, layer: p.refusal.layer },
@@ -491,7 +496,7 @@ export function wantFacts(
       status: choice.kind,
       best: passed(choice.best),
       changes: lift.changes.map(change),
-      request: lift.request && changeInputArgs(lift.request),
+      request: lift.request && changeInputArgs(lift.request, dollars),
       passedOver: choice.passedOver.map(passed),
     }
   }

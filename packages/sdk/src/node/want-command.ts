@@ -1,4 +1,4 @@
-import { quotedText } from '@avow-finance/spec'
+import { formatUsd, quotedText } from '@avow-finance/spec'
 import { sandboxBookingRefresher } from '../sandbox/booking-refresh.js'
 import { type ServiceBuyStep, sandboxServices } from '../sandbox/services.js'
 import {
@@ -335,6 +335,24 @@ async function dryWant(
         `A run would propose a setup built from it and print one link for your person's passkey, ${booked ? 'approving that one booking' : 'with ongoing authority to bargain for it within the budget, after asking the seller once for a firm quote'}.`,
         DRY_RUN_WORDS,
       ].join('\n'),
+    )
+    return true
+  }
+  // A run funds the one booking a setup approved for this want before it looks for anything else,
+  // so the dry run says that, from the folder alone, and looks for nothing.
+  const approved = await loadPendingWant(io.store)
+  if (approved?.booked && sameWant(approved.want, want)) {
+    const { booking, offer, quantity } = approved.booked
+    tell({
+      status: 'would_fund_approved_booking',
+      supplier: offer.supplier,
+      item: offer.item.name,
+      quantity,
+      commitmentId: booking.commitmentId,
+      reserve: usd(booking.reserve),
+    })
+    io.out(
+      `A run would fund the one booking your person approved with this folder's setup, ${quantity} of ${quotedText(offer.item.name)} from ${offer.supplier} with ${formatUsd(booking.reserve)} reserved, after running the mandate check again, and would send no other order. ${DRY_RUN_WORDS}`,
     )
     return true
   }

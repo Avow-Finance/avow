@@ -2,6 +2,7 @@ import { spawnSync } from 'node:child_process'
 import { copyFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
+import { childStdout } from './cli-output.js'
 
 /** The MCP clients `avow-sandbox mcp add` sets up itself. Any other takes `mcp config`. */
 export const MCP_CLIENTS = ['claude-code', 'claude-desktop', 'cursor', 'vscode', 'codex'] as const
@@ -35,7 +36,8 @@ export interface ClientDeps {
 export const machine: ClientDeps = {
   run(command, args, quiet = false) {
     const result = spawnSync(command, [...args], {
-      stdio: quiet ? 'ignore' : 'inherit',
+      // Under --json the client's own words go to standard error, beside every other line.
+      stdio: quiet ? 'ignore' : ['inherit', childStdout(), 'inherit'],
       shell: process.platform === 'win32',
     })
     return !result.error && result.status === 0

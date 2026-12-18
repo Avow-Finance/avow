@@ -7,6 +7,7 @@ import type { SetUpOptions } from '../sandbox/setup-request.js'
 import { loadAgentItem, type SandboxStore } from '../sandbox/store.js'
 import { loadPendingWant, savePendingWant } from '../sandbox/want-setup.js'
 import { folderWithAgent } from '../test/agent-folder.js'
+import { first as booked } from '../test/quoted-want.js'
 import { deployment, LOCK } from '../test/sandbox-business.js'
 import { avow, BUYER, h100, quotingSeller, TINDERBROOK } from '../test/want-setup-avow.js'
 import { forgetTold, told } from './cli-output.js'
@@ -498,6 +499,8 @@ describe('avow-sandbox want --dry-run', () => {
     expect(fake.quoteAsks).toEqual([])
     expect(seen.paths.filter((p) => CHANGES.includes(p))).toEqual([])
     expect(await made.store.read('services')).toBeNull()
+    // The agent's key is in the folder, and no fact told carries it.
+    expect(JSON.stringify(told())).not.toContain(item.agentKey.slice(2))
     // The document's facts, with each amount a decimal string of dollars.
     expect(told().result).toMatchObject({
       status: 'would_book',
@@ -528,6 +531,44 @@ describe('avow-sandbox want --dry-run', () => {
       'status',
       'stop',
     ])
+  })
+
+  it('says a run would fund the booking a setup approved, and looks for nothing else', async () => {
+    forgetTold()
+    const made = await folderWithAgent(BUYER, {
+      suppliers: [TINDERBROOK],
+      categories: [SERVICE_CATEGORY],
+    })
+    const deliverBy = by()
+    const want = {
+      what: 'H100 hour',
+      quantity: 192,
+      deliverBy: BigInt(Date.parse(deliverBy) / 1000),
+      maxTotal: 400_000_000n,
+    }
+    // As a setup that approved one booking leaves the folder once the agent holds its authority.
+    await savePendingWant(made.store, {
+      want,
+      offer: `0x${'cd'.repeat(32)}`,
+      supplier: TINDERBROOK,
+      booked,
+    })
+    const fake = avow()
+    const seen = recording(fake)
+    const run = io(made.store, seen.fetch)
+    expect(await runWant(wantFlags(deliverBy).slice(0, 8), run.io)).toBe(true)
+    expect(told().result).toEqual({
+      status: 'would_fund_approved_booking',
+      supplier: booked.offer.supplier,
+      item: booked.offer.item.name,
+      quantity: booked.quantity,
+      commitmentId: booked.booking.commitmentId,
+      reserve: expect.stringMatching(/^[0-9]+\.[0-9]{2,6}$/),
+    })
+    expect(run.out.join('\n')).toContain('would fund the one booking your person approved')
+    // It read the folder alone, and the kept booking is still there for the run.
+    expect(seen.paths).toEqual([])
+    expect((await loadPendingWant(made.store))?.booked?.quantity).toBe(booked.quantity)
   })
 
   it('says what a mandate refuses, with the reason code, and exits as the run would', async () => {

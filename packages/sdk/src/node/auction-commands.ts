@@ -1,6 +1,6 @@
 import { formatUsd } from '@avow-finance/spec'
 import type { Hex } from 'viem'
-import type { SandboxAuctions } from '../sandbox/auctions.js'
+import { type AwardRead, awardReadBefore, type SandboxAuctions } from '../sandbox/auctions.js'
 import { micros } from '../sandbox/terms.js'
 import {
   auctionRefusalSentence,
@@ -179,8 +179,29 @@ async function run(io: AuctionCommandIo, step: (a: SandboxAuctions) => Promise<s
     if (said === null) throw error
     const code = reasonOf(error)
     if (code) tellReason(code)
-    io.fail(said)
+    // A check refused after its read still says when that read made the award.
+    const read = awardReadBefore(error)
+    io.fail(read ? [said, ...awardReadSaid(read)].join(' ') : said)
   }
+}
+
+/**
+ * Says what a dry run's read of a notice did to its award, in the document and in a line, and only
+ * when the read shows it: this read made the award, or the award's ten minutes are running.
+ */
+function awardReadSaid(read: AwardRead): string[] {
+  if (!read.madeByThisRead && !read.windowRunning) return []
+  tell({
+    awardMadeByThisRead: read.madeByThisRead,
+    awardWindowRunning: read.windowRunning,
+    awardExpiresAt: seconds(read.expiresAt),
+  })
+  const until = new Date(Number(read.expiresAt) * 1000).toISOString()
+  return [
+    read.madeByThisRead
+      ? `This read made the award. Its ten minutes are running, until ${until}.`
+      : `The award's ten minutes are running, until ${until}.`,
+  ]
 }
 
 /** Refuses a dry run of a form that has none, before anything is read. */
@@ -225,7 +246,10 @@ async function wouldOrderUnder(a: SandboxAuctions, notice: Hex): Promise<string>
     unitPrice: usd(m.unitPrice),
     expiresAt: seconds(m.expiresAt),
   }
-  const read = 'It read the notice from Avow, as reading where it stands does.'
+  const read = [
+    'It read the notice from Avow, as reading where it stands does.',
+    ...awardReadSaid(checked.read),
+  ].join(' ')
   if ('opened' in checked) {
     tell({ notice, award, order: checked.opened, wouldSend: null })
     return `This folder already ordered under the award on ${notice}, as order ${checked.opened}, so a run would carry that order on and open no other. ${read} ${DRY_RUN_WORDS}`

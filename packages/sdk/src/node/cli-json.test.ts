@@ -1,5 +1,5 @@
 import { spawnSync } from 'node:child_process'
-import { mkdtempSync, readFileSync } from 'node:fs'
+import { chmodSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -20,10 +20,12 @@ import type { SandboxServices } from '../sandbox/services.js'
 import type { SetupStanding } from '../sandbox/setup-request.js'
 import { ThreadMoveRefusal } from '../sandbox/thread-moves.js'
 import { h100 } from '../test/want-setup-avow.js'
+import { readAskToChangeArgs } from './ask-to-change.js'
 import { auctionCommand, bidCommand, tenderCommand } from './auction-commands.js'
 import {
   commandName,
   DRY_RUN_COMMANDS,
+  documentText,
   forgetTold,
   jsonDocument,
   readCommandLine,
@@ -50,6 +52,7 @@ import {
 import { standingFacts } from './set-up.js'
 import { testSellersFacts } from './test-sellers.js'
 import { acceptCommand, counterCommand, negotiateCommand } from './thread-commands.js'
+import { wantFacts } from './want.js'
 
 /**
  * What `--json` prints and what `--dry-run` leaves alone, for every command the command line
@@ -65,14 +68,15 @@ const CLI = join(dirname(fileURLToPath(import.meta.url)), '..', '..', 'dist', 'n
 
 /** Every amount a document carries is a decimal string of dollars, never a number of them. */
 const AMOUNT_KEYS =
-  /^(price|reserve|reserved|unitPrice|total|floor|ceiling|amount|held|lateCharge|reserveEach|listedUnitPrice|openingUnitPrice|reserveAtMost|asked|budget|winningUnitPrice|winningTotal)$/
+  /^(price|reserve|reserved|unitPrice|total|floor|ceiling|amount|held|lateCharge|reserveEach|listedUnitPrice|openingUnitPrice|reserveAtMost|asked|budget|winningUnitPrice|winningTotal|to|per_commitment|at_once|in_period)$/
 function amountsAreDecimalStrings(value: unknown, key = ''): void {
   if (Array.isArray(value)) {
     for (const v of value) amountsAreDecimalStrings(v, key)
     return
   }
   if (value !== null && typeof value === 'object') {
-    for (const [k, v] of Object.entries(value)) amountsAreDecimalStrings(v, k)
+    // A change's reasons sit under the names of the amounts they explain, and are words.
+    for (const [k, v] of Object.entries(value)) if (k !== 'reasons') amountsAreDecimalStrings(v, k)
     return
   }
   if (AMOUNT_KEYS.test(key) && value !== null) {
@@ -80,10 +84,31 @@ function amountsAreDecimalStrings(value: unknown, key = ''): void {
   }
 }
 
+/**
+ * The fields of a document that name something by a 32-byte digest: an offer, a notice, a
+ * commitment, a transaction or an award. A key is 32 bytes of hex too, so any other field that
+ * holds one fails the test that reads it.
+ */
+const DIGEST_FIELDS = new Set(['offer', 'notice', 'commitmentId', 'transaction', 'digest'])
+function holdsNoKey(value: unknown, key = ''): void {
+  if (Array.isArray(value)) {
+    for (const v of value) holdsNoKey(v, key)
+    return
+  }
+  if (value !== null && typeof value === 'object') {
+    for (const [k, v] of Object.entries(value)) holdsNoKey(v, k)
+    return
+  }
+  if (typeof value === 'string' && /(0x)?[0-9a-fA-F]{64}/.test(value)) {
+    expect(DIGEST_FIELDS.has(key), `${key} holds 32 bytes of hex`).toBe(true)
+  }
+}
+
 /** The facts told since the last `forgetTold`, checked to go through JSON as they are. */
 function result(): Record<string, unknown> {
   const facts = told().result
   amountsAreDecimalStrings(facts)
+  holdsNoKey(facts)
   // A bigint or anything else JSON can't write would throw here, as it would when the process exits.
   return JSON.parse(JSON.stringify(facts))
 }
@@ -133,6 +158,8 @@ describe('the flags every command reads', () => {
     expect(reasonOf(new ThreadMoveRefusal('order.out_of_step', 'thread', 'x'))).toBe(
       'order.out_of_step',
     )
+    // A code with a digit in it is a reason code like any other.
+    expect(reasonOf({ code: 'mandate.ap2_mismatch' })).toBe('mandate.ap2_mismatch')
     expect(reasonOf(Object.assign(new Error('x'), { code: 'ENOENT' }))).toBeNull()
     expect(reasonOf(new Error('x'))).toBeNull()
     expect(reasonOf('mandate.expired')).toBeNull()
@@ -157,6 +184,26 @@ describe('the flags every command reads', () => {
     })
   })
 
+  it('prints a document whatever a command told, a bigint or a fact JSON cannot write among them', () => {
+    tell({ reserve: 26_400_000n, nested: { until: 1_800_000_000n } })
+    expect(JSON.parse(documentText(jsonDocument('want', false, 0)))).toEqual({
+      command: 'want',
+      ok: true,
+      dryRun: false,
+      result: { reserve: '26400000', nested: { until: '1800000000' } },
+    })
+    forgetTold()
+    const loop: Record<string, unknown> = {}
+    loop.self = loop
+    tell({ loop })
+    tellProblem('The order lapsed.')
+    const printed = JSON.parse(documentText(jsonDocument('order', true, 1)))
+    expect(printed).toMatchObject({ command: 'order', ok: false, dryRun: true, result: {} })
+    expect(printed.error.message).toMatch(
+      /^The order lapsed\.\nThe command's facts couldn't be written as JSON/,
+    )
+  })
+
   it('names both flags in the short help and describes them in the full one', () => {
     expect(HELP).toContain('--json')
     expect(HELP).toContain('--dry-run')
@@ -166,6 +213,7 @@ describe('the flags every command reads', () => {
       expect(dryRun, command).toMatch(new RegExp(`[ ,]${command}[ ,\\n]`))
     }
     expect(dryRun).toContain('signs, sends and reserves nothing')
+    expect(dryRun).toContain("a read after\n                         the close makes Avow's award")
   })
 
   it('hands --dry-run to exactly the commands that take it', () => {
@@ -506,12 +554,21 @@ describe('the auction commands', () => {
           awardHash: HASH,
           version: h100,
           proposal: { quantity: 3, unitPrice: 1_750_000n } as never,
+          read: {
+            awardedAt: NOW,
+            expiresAt: NOW + 600n,
+            madeByThisRead: true,
+            windowRunning: true,
+          },
         }),
       },
       true,
     )
     await bidCommand([HASH, '--order'], dry.io)
     expect(result()).toEqual({
+      awardMadeByThisRead: true,
+      awardWindowRunning: true,
+      awardExpiresAt: Number(NOW + 600n),
       notice: HASH,
       award: {
         round: 0,
@@ -525,6 +582,70 @@ describe('the auction commands', () => {
     })
     expect(dry.sent).toEqual([])
     expect(dry.printed[0]).toContain('It read the notice from Avow')
+    expect(dry.printed[0]).toContain('This read made the award. Its ten minutes are running')
+  })
+
+  it("says what a dry run's read did to the award only when the read shows it", async () => {
+    const award = {
+      message: { round: 0, supplier: 'seller', quantity: 3, unitPrice: 1_750_000n, expiresAt: NOW },
+    } as never
+    const checked = (read: object) => async () => ({
+      noticeHash: HASH,
+      award,
+      awardHash: HASH,
+      version: h100,
+      opened: 'f'.repeat(32),
+      read: { awardedAt: NOW - 700n, expiresAt: NOW - 100n, ...read } as never,
+    })
+    // An award made earlier whose window has ended says nothing of the read.
+    const ended = io(
+      { checkAwardOrder: checked({ madeByThisRead: false, windowRunning: false }) },
+      true,
+    )
+    await tenderCommand([HASH, '--order'], ended.io)
+    expect(result()).not.toHaveProperty('awardMadeByThisRead')
+    expect(ended.printed[0]).not.toMatch(/ten minutes/)
+    // One made earlier that still stands says its window is running, and nothing more.
+    forgetTold()
+    const running = io(
+      { checkAwardOrder: checked({ madeByThisRead: false, windowRunning: true }) },
+      true,
+    )
+    await tenderCommand([HASH, '--order'], running.io)
+    expect(result()).toMatchObject({ awardMadeByThisRead: false, awardWindowRunning: true })
+    expect(running.printed[0]).toContain("The award's ten minutes are running")
+    expect(running.printed[0]).not.toContain('This read made the award')
+    // A check that refuses after its read still says the read made the award.
+    forgetTold()
+    const refused = io(
+      {
+        checkAwardOrder: async () => {
+          throw Object.assign(
+            new AuctionRefusal(
+              'auction.award_mismatch',
+              'notice',
+              'The award lets another key order',
+            ),
+            {
+              awardRead: {
+                awardedAt: NOW,
+                expiresAt: NOW + 600n,
+                madeByThisRead: true,
+                windowRunning: true,
+              },
+            },
+          )
+        },
+      },
+      true,
+    )
+    await bidCommand([HASH, '--order'], refused.io)
+    expect(refused.failed[0]).toContain('auction.award_mismatch')
+    expect(refused.failed[0]).toContain('This read made the award. Its ten minutes are running')
+    expect(result()).toMatchObject({
+      awardMadeByThisRead: true,
+      awardExpiresAt: Number(NOW + 600n),
+    })
   })
 
   it('refuses a dry run of a read and of a decline before anything is read or sent', async () => {
@@ -589,6 +710,75 @@ describe("each command's facts", () => {
       buyer: { businessId: 'buyer', chainId: 42431, lock: `0x${'00'.repeat(19)}c4` },
       ...more,
     }) as unknown as ServiceOrder
+
+  it('want gives every amount of a needed change as a decimal string, which ask-to-change reads back', () => {
+    const candidate = {
+      id: OFFER,
+      version: h100,
+      supplier: { name: 'Tinderbrook Compute (test business)' },
+      testBusiness: true,
+      quote: { total: 384_000_000n, reserve: 192_000_000n },
+      deliverBy: NOW + 3600n,
+    }
+    const best = {
+      candidate,
+      refusal: { code: 'mandate.over_price_cap', layer: 'sdk' },
+      change: { kind: 'raise_price_limit', to: 384 },
+    }
+    const request = {
+      capPerCommitment: 200_000_000n,
+      capOpenReserves: 400_500_000n,
+      pricePeriodLimit: { amount: 1_000_000_000n, period: 7n * 86_400n },
+      reasons: {
+        capPerCommitment: 'One booking reserves $192',
+        capOpenReserves: 'Two at once',
+        pricePeriodLimit: 'A week of bookings',
+      },
+    }
+    const choice = {
+      kind: 'needs_approval',
+      best,
+      lift: {
+        changes: [
+          { kind: 'raise_price_limit', to: 384 },
+          { kind: 'raise_limit', limit: 'per_commitment', to: 192.5 },
+          { kind: 'extend_mandate', until: NOW + 86_400n },
+        ],
+        request,
+      },
+      passedOver: [best],
+    } as never
+    tell(wantFacts(choice, null, NOW, usd))
+    const facts = result()
+    expect(facts).toMatchObject({
+      status: 'needs_approval',
+      best: {
+        price: '384.00',
+        reserve: '192.00',
+        change: { kind: 'raise_price_limit', to: '384.00' },
+      },
+      changes: [
+        { kind: 'raise_price_limit', to: '384.00' },
+        { kind: 'raise_limit', limit: 'per_commitment', to: '192.50' },
+        { kind: 'extend_mandate', until: Number(NOW + 86_400n) },
+      ],
+      request: {
+        per_commitment: '200.00',
+        at_once: '400.50',
+        in_period: '1000.00',
+        period_days: 7,
+      },
+    })
+    // The request goes straight into ask-to-change --change, which reads the same change back.
+    const read = readAskToChangeArgs(['--change', 'c.json'], () => JSON.stringify(facts.request))
+    expect(read).toEqual({ change: request })
+    // A tool's answer keeps writing the same amounts as numbers, which request_change takes.
+    expect(wantFacts(choice, null, NOW)).toMatchObject({
+      best: { change: { to: 384 } },
+      changes: [{ to: 384 }, { to: 192.5 }, { until: Number(NOW + 86_400n) }],
+      request: { per_commitment: 200, at_once: 400.5, in_period: 1000 },
+    })
+  })
 
   it('order, decline and withdraw give the order, its price and reserve, and why it was declined', () => {
     tell(orderFacts(order('requested')))
@@ -833,18 +1023,25 @@ describe("each command's facts", () => {
   })
 })
 
-describe('the built command line under --json', () => {
+// Each test starts the built command once or more, which takes a second or two a time.
+describe('the built command line under --json', { timeout: 120_000 }, () => {
   /** Runs the built command in an empty folder and reads the one document it printed. */
-  function run(args: string[], cwd = mkdtempSync(join(tmpdir(), 'avow-cli-json-'))) {
+  function run(
+    args: string[],
+    cwd = mkdtempSync(join(tmpdir(), 'avow-cli-json-')),
+    env: Record<string, string> = {},
+  ) {
     const ran = spawnSync(process.execPath, [CLI, ...args], {
       cwd,
       encoding: 'utf8',
-      env: { ...process.env, AVOW_SANDBOX_NO_OPEN: '1', CI: '1' },
+      env: { ...process.env, AVOW_SANDBOX_NO_OPEN: '1', CI: '1', ...env },
     })
     // Standard output is the document and one newline, and nothing else.
     expect(ran.stdout.endsWith('\n')).toBe(true)
     expect(ran.stdout.trim().split('\n')).toHaveLength(1)
-    return { status: ran.status, stderr: ran.stderr, document: JSON.parse(ran.stdout), cwd }
+    const document = JSON.parse(ran.stdout)
+    holdsNoKey(document.result)
+    return { status: ran.status, stderr: ran.stderr, document, cwd }
   }
 
   it('prints the help as one document, with its lines on standard error', () => {
@@ -906,6 +1103,35 @@ describe('the built command line under --json', () => {
     })
   })
 
+  it.skipIf(process.platform === 'win32')(
+    "keeps an MCP client's own output off standard output, so the document stands alone",
+    () => {
+      // A stand-in for each client's command, which says what a client says on both streams.
+      const bin = mkdtempSync(join(tmpdir(), 'avow-client-'))
+      for (const client of ['claude', 'codex']) {
+        writeFileSync(
+          join(bin, client),
+          '#!/bin/sh\necho "Added stdio MCP server avow-sandbox"\necho "a note" >&2\n',
+        )
+        chmodSync(join(bin, client), 0o755)
+      }
+      for (const client of ['claude-code', 'codex']) {
+        const ran = run(['mcp', 'add', client, '--json'], undefined, {
+          PATH: `${bin}:${process.env.PATH}`,
+        })
+        expect(ran.status, client).toBe(0)
+        expect(ran.document, client).toEqual({
+          command: 'mcp add',
+          ok: true,
+          dryRun: false,
+          result: { client, added: true, toolSets: ['buying'] },
+        })
+        // The client's words reached the person on standard error instead.
+        expect(ran.stderr, client).toContain('Added stdio MCP server avow-sandbox')
+      }
+    },
+  )
+
   it('says what went wrong in the document, with the same exit code as without --json', () => {
     const ran = run(['nonesuch', '--json'])
     expect(ran.status).toBe(1)
@@ -937,14 +1163,32 @@ describe('the built command line under --json', () => {
       expect(ran.document, command).toMatchObject({ ok: false, dryRun: true, result: {} })
       expect(ran.document.error.message, command).toContain('takes no --dry-run, so nothing ran')
       // Nothing was made in the folder, an agent's key least of all.
-      expect(spawnSync('ls', ['-A', ran.cwd], { encoding: 'utf8' }).stdout, command).toBe('')
+      expect(readdirSync(ran.cwd), command).toEqual([])
     }
   }, 120_000)
 
-  it('fails a dry run in a folder with no agent as the command would, with nothing made', () => {
-    const ran = run(['order', '--supplier', 'sandbox-x', '--dry-run', '--json'])
-    expect(ran.status).toBe(1)
-    expect(ran.document).toMatchObject({ command: 'order', ok: false, dryRun: true })
-    expect(spawnSync('ls', ['-A', ran.cwd], { encoding: 'utf8' }).stdout).toBe('')
-  })
+  it('fails every dry run in a folder with no agent as the command would, with nothing made', () => {
+    // Each stops for want of an agent before it reads anything from Avow.
+    const by = '2030-01-01T00:00:00+09:00'
+    const lines: Record<(typeof DRY_RUN_COMMANDS)[number], string[]> = {
+      want: ['--what', 'H100 hour', '--quantity', '1', '--by', by, '--max-total', '5'],
+      order: ['--supplier', 'sandbox-x'],
+      negotiate: ['a'.repeat(32)],
+      counter: ['a'.repeat(32), '--price', '2'],
+      accept: ['a'.repeat(32)],
+      tender: ['--item', 'x', '--quantity', '1', '--deliver-in-hours', '24', '--invite', 'sup-a'],
+      auction: ['--offer', OFFER, '--units', '1', '--floor', '1'],
+      bid: [HASH, '--price', '2'],
+      loop: [],
+      'sell-loop': [],
+    }
+    for (const command of DRY_RUN_COMMANDS) {
+      const ran = run([command, ...lines[command], '--dry-run', '--json'])
+      expect(ran.status, command).toBe(1)
+      expect(ran.document, command).toMatchObject({ command, ok: false, dryRun: true })
+      expect(ran.document.error.message, command).toMatch(/no agent/)
+      // No folder, no lock and no key was made, so the next run starts from nothing.
+      expect(readdirSync(ran.cwd), command).toEqual([])
+    }
+  }, 120_000)
 })

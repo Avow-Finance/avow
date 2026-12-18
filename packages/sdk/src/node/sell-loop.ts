@@ -590,18 +590,10 @@ export async function sellLoop(o: {
   dryRun?: boolean
 }): Promise<{ ok: boolean }> {
   const avowDir = join(o.folder, SANDBOX_DIR)
-  // The folder's own listener would answer the same thread, so one of the two runs at a time.
-  const lock = await takeListenLock(avowDir)
-  if (!lock.ok) {
-    o.log(
-      `${lock.why} A listener in this folder would answer the test buyer before sell-loop could show it. Stop it, run sell-loop, and start it again. Once you're sure none runs, remove ${lock.file}.`,
-    )
-    return { ok: false }
-  }
-  try {
-    const store = fileStore(avowDir)
-    const now = () => BigInt(Math.floor(Date.now() / 1000))
-    return await runSellLoop({
+  const store = fileStore(avowDir)
+  const now = () => BigInt(Math.floor(Date.now() / 1000))
+  const run = async () =>
+    runSellLoop({
       seller: await sandboxServices({ store }),
       async buyer(needs) {
         const ready = await readyTestBuyer({ avowDir, needs, now: now(), log: o.log })
@@ -614,6 +606,18 @@ export async function sellLoop(o: {
       offer: o.offer,
       ...(o.dryRun ? { dryRun: true } : {}),
     })
+  // A dry run reads the folder and plans the sale, so it takes no lock and makes no folder.
+  if (o.dryRun) return run()
+  // The folder's own listener would answer the same thread, so one of the two runs at a time.
+  const lock = await takeListenLock(avowDir)
+  if (!lock.ok) {
+    o.log(
+      `${lock.why} A listener in this folder would answer the test buyer before sell-loop could show it. Stop it, run sell-loop, and start it again. Once you're sure none runs, remove ${lock.file}.`,
+    )
+    return { ok: false }
+  }
+  try {
+    return await run()
   } finally {
     lock.release()
   }

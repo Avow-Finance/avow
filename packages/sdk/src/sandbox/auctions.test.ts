@@ -36,6 +36,7 @@ import {
   AuctionRefusal,
   type AuctionSide,
   auctionCalls,
+  awardReadBefore,
   BidderCooldown,
 } from './auctions.js'
 import { awardedClearing } from './awarded-sale.js'
@@ -1308,16 +1309,26 @@ describe('checking without signing or sending', () => {
     const before = { sent: buyer.sent.length, signed: buyer.signed.length }
     const checked = await buyer.calls.checkAwardOrder(posted.noticeHash)
     expect(checked).toMatchObject({ noticeHash: posted.noticeHash, proposal: { quantity: 4 } })
+    // This was the first read after the close, so it made the award and started its window.
+    expect(checked.read).toMatchObject({ madeByThisRead: true, windowRunning: true })
+    expect(checked.read.expiresAt).toBeGreaterThan(checked.read.awardedAt)
     expect(buyer.checkedOrders).toHaveLength(1)
     expect(buyer.ordered).toEqual([])
     expect(buyer.sent.slice(before.sent).map((s) => s.path)).toEqual([
       expect.stringMatching(NOTICE_READ),
     ])
     expect(buyer.signed.length).toBe(before.signed)
-    // The award names the buyer's key, so a supplier's check orders nothing under it either.
-    await expect(a.calls.checkAwardOrder(posted.noticeHash)).rejects.toMatchObject({
-      reason: 'auction.award_mismatch',
-    })
+    // A later read finds the award made already, with its window still running.
+    avow.state.clock += 5n
+    const again = await buyer.calls.checkAwardOrder(posted.noticeHash)
+    expect(again.read).toMatchObject({ madeByThisRead: false, windowRunning: true })
+    // The award names the buyer's key, so a supplier's check orders nothing under it either, and
+    // its refusal still carries what its own read showed of the award.
+    const refused = await a.calls.checkAwardOrder(posted.noticeHash).catch((e: unknown) => e)
+    expect(refused).toMatchObject({ reason: 'auction.award_mismatch' })
+    expect(awardReadBefore(refused)).toMatchObject({ madeByThisRead: false, windowRunning: true })
     expect(a.checkedOrders).toEqual([])
+    // A refusal that came before any read carries nothing.
+    expect(awardReadBefore(new AuctionRefusal('auction.own_notice', 'notice', 'x'))).toBeNull()
   })
 })

@@ -193,8 +193,8 @@ function mailbox(
   }
 
   const signing = privateKeyToAccount(generatePrivateKey())
-  /** The places a supplier's moves took in its offer's day, and the ones put back. */
-  const places = { held: 0, undone: 0 }
+  /** The places a supplier's moves took in its offer's day, and the moves it only checked. */
+  const places = { held: 0, checked: 0 }
   const moveDeps = (
     as: 'buyer' | 'supplier',
     agentKey: ThreadMoveDeps['agentKey'] = buyerKey,
@@ -215,11 +215,11 @@ function mailbox(
     sellerStanding: async (): Promise<SellerStanding> => ({ state: 'off', notice: '' }),
     holdSale: async () => {
       places.held += 1
-      return {
-        undo: async () => {
-          places.undone += 1
-        },
-      }
+      return { undo: async () => {} }
+    },
+    checkSale: async () => {
+      places.checked += 1
+      return null
     },
     signedTerms: async () => {},
     freePlace: async () => {},
@@ -718,12 +718,12 @@ describe('checking a move without signing or sending it', () => {
       terms: { unitPrice: 42_000_000n },
     })
     const moves = () => m.order()?.thread.moves.length
-    // The seller's turn: its check takes a place in the offer's day and puts it back.
+    // The seller's turn: its check reads its limits and takes no place in the offer's day.
     const counter = await m.seller.checkCounterOffer(opened.orderId, { unitPrice: 46_000_000n })
     expect(counter).toMatchObject({ side: 'supplier', kind: 'counter', unitPrice: 46_000_000n })
     const accept = await m.seller.checkAcceptance(opened.orderId)
     expect(accept).toMatchObject({ side: 'supplier', kind: 'accept', unitPrice: 42_000_000n })
-    expect(m.places).toEqual({ held: 2, undone: 2 })
+    expect(m.places).toEqual({ held: 0, checked: 2 })
     expect(moves()).toBe(1)
     // It isn't the buyer's turn, so its check is refused as its move would be.
     await expect(m.buyer.checkAcceptance(opened.orderId)).rejects.toMatchObject({

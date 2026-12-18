@@ -121,6 +121,16 @@ export interface ThreadMoveDeps {
       signingKey: Hex
     },
   ): Promise<{ full: bigint } | { undo(): Promise<void> }>
+  /**
+   * The same two checks as `holdSale`, the seller's mandate and the item's capacity for the day,
+   * for a move that's only being checked. It reads the folder in the store's turn and writes
+   * nothing, so it takes no place: it throws the mandate's refusal, and answers with when the
+   * soonest place frees when every one is taken, or null when the move would have one.
+   */
+  checkSale(
+    standing: SellerStanding,
+    sale: Parameters<ThreadMoveDeps['holdSale']>[1],
+  ): Promise<{ full: bigint } | null>
   /** Keeps the terms hash of an agreement the supplier signed for the thread order. */
   signedTerms(orderId: string, termsHash: Hex): Promise<void>
   /** Frees the place an order holds in its item's capacity, once the order can never be accepted. */
@@ -177,6 +187,8 @@ export function threadMoves(deps: ThreadMoveDeps) {
     order: ThreadOrder,
     side: 'buyer' | 'supplier',
     proposal: NegotiationMove,
+    /** Whether the move goes out, so a supplier's takes its place, or is only being checked. */
+    sending: boolean,
   ): Promise<{ standing: SellerStanding; undo(): Promise<void> } | undefined> {
     if (side === 'buyer') {
       // TODO: once the buyer's mandate holds a unit-price limit, this check reads it too, as Avow's
@@ -197,15 +209,17 @@ export function threadMoves(deps: ThreadMoveDeps) {
     }
     const standing = await deps.sellerStanding()
     const { signing } = deps.supplier()
-    let held: Awaited<ReturnType<ThreadMoveDeps['holdSale']>>
+    const sale = {
+      orderId: order.orderId,
+      thread: order.thread,
+      proposal,
+      buyer: order.buyer.businessId,
+      signingKey: signing.address,
+    }
+    let held: Awaited<ReturnType<ThreadMoveDeps['holdSale']>> | null
     try {
-      held = await deps.holdSale(standing, {
-        orderId: order.orderId,
-        thread: order.thread,
-        proposal,
-        buyer: order.buyer.businessId,
-        signingKey: signing.address,
-      })
+      // A move that's only checked reads the same limits and takes no place in the folder.
+      held = sending ? await deps.holdSale(standing, sale) : await deps.checkSale(standing, sale)
     } catch (error) {
       if (!(error instanceof SellerMandateRefusal)) throw error
       throw new ThreadMoveRefusal(
@@ -216,14 +230,14 @@ export function threadMoves(deps: ThreadMoveDeps) {
           : "The seller's mandate doesn't let this agent agree to these terms",
       )
     }
-    if ('full' in held) {
+    if (held && 'full' in held) {
       throw new ThreadMoveRefusal(
         'capacity.exhausted',
         'capacity',
         `The offer's places for the day are taken until ${held.full}, so this agent can't agree to more now`,
       )
     }
-    return { standing, undo: held.undo }
+    return held ? { standing, undo: held.undo } : undefined
   }
 
   /**
@@ -321,7 +335,10 @@ export function threadMoves(deps: ThreadMoveDeps) {
     return deps.sendAsSupplier(order.orderId, { move, signature, quote, current })
   }
 
-  /** A move built on the agent's turn and held to every check, with the place a supplier's took. */
+  /**
+   * A move built on the agent's turn and held to every check. `held` is the place a supplier's
+   * move took in its folder, which only a move that's going out takes.
+   */
   interface Prepared {
     order: ThreadOrder
     side: 'buyer' | 'supplier'
@@ -332,9 +349,14 @@ export function threadMoves(deps: ThreadMoveDeps) {
   /**
    * A counter-offer that changes the terms given, built on the agent's turn and held to the
    * thread's rules and its own side's mandate, with nothing signed or sent. It stands for
-   * `THREAD_MOVE_SECONDS`, never past the thread's own end.
+   * `THREAD_MOVE_SECONDS`, never past the thread's own end. A supplier's takes its place in the
+   * folder only when `sending`.
    */
-  async function preparedCounter(orderId: string, change: CounterChange): Promise<Prepared> {
+  async function preparedCounter(
+    orderId: string,
+    change: CounterChange,
+    sending: boolean,
+  ): Promise<Prepared> {
     const { order, side, now, state } = await openFor(orderId)
     if (state.status !== 'open' || state.turn !== side) {
       throw new ThreadMoveRefusal('order.out_of_step', 'thread', "It isn't this agent's turn")
@@ -360,7 +382,7 @@ export function threadMoves(deps: ThreadMoveDeps) {
     // The thread's rules are checked on a stand-in hash, since the supplier's hash comes from
     // the agreement it signs only once the move is known to fit.
     holdToThread(order, side === 'supplier' ? { ...move, termsHash: placeholder } : move, now)
-    return { order, side, move, held: await holdToOwnMandate(order, side, move) }
+    return { order, side, move, held: await holdToOwnMandate(order, side, move, sending) }
   }
 
   /**
@@ -369,7 +391,7 @@ export function threadMoves(deps: ThreadMoveDeps) {
    * supplier's proposal with the hash its agreement states. The supplier accepts the buyer's with
    * its own agreement to the terms, so its move carries a stand-in hash until it signs one.
    */
-  async function preparedAcceptance(orderId: string): Promise<Prepared> {
+  async function preparedAcceptance(orderId: string, sending: boolean): Promise<Prepared> {
     const { order, side, now, state } = await openFor(orderId)
     if (state.status !== 'open' || state.turn !== side) {
       throw new ThreadMoveRefusal('order.out_of_step', 'thread', "It isn't this agent's turn")
@@ -398,7 +420,7 @@ export function threadMoves(deps: ThreadMoveDeps) {
         expiry: earliest(now + THREAD_MOVE_SECONDS, head.expiry),
       }
       holdToThread(order, move, now)
-      return { order, side, move, held: await holdToOwnMandate(order, side, move) }
+      return { order, side, move, held: await holdToOwnMandate(order, side, move, sending) }
     }
     await holdToPublished(order)
     const move: NegotiationMove = {
@@ -407,8 +429,8 @@ export function threadMoves(deps: ThreadMoveDeps) {
       expiry: earliest(now + THREAD_MOVE_SECONDS, place.first.builtAt + THREAD_SECONDS),
     }
     holdToThread(order, move, now)
-    const held = await holdToOwnMandate(order, side, move)
-    if (!held) throw new Error("A supplier's move is held to its own side")
+    const held = await holdToOwnMandate(order, side, move, sending)
+    if (sending && !held) throw new Error("A supplier's move is held to its own side")
     return { order, side, move, held }
   }
 
@@ -416,32 +438,25 @@ export function threadMoves(deps: ThreadMoveDeps) {
   const sendPrepared = ({ order, side, move, held }: Prepared): Promise<ThreadOrder> =>
     held ? sendAsSupplier(order, move, held) : send(order, side, move, null, null)
 
-  /**
-   * A move that passed every check, given back with nothing signed or sent. A supplier's check
-   * took a place in the folder for the sale, which is put back as it was.
-   */
-  async function checkedOnly({ move, held }: Prepared): Promise<NegotiationMove> {
-    await held?.undo()
-    return move
-  }
-
   /** Answers the open proposal with a counter-offer that changes the terms given. */
   const counterOffer = async (orderId: string, change: CounterChange): Promise<ThreadOrder> =>
-    sendPrepared(await preparedCounter(orderId, change))
+    sendPrepared(await preparedCounter(orderId, change, true))
 
   /** Accepts the open proposal, on the agent's turn, as it stands. */
   const acceptProposal = async (orderId: string): Promise<ThreadOrder> =>
-    sendPrepared(await preparedAcceptance(orderId))
+    sendPrepared(await preparedAcceptance(orderId, true))
 
   /**
-   * The counter-offer `counterOffer` would sign, after every check it runs, with nothing signed
-   * or sent. A refusal is the `ThreadMoveRefusal` the move itself would meet.
+   * The counter-offer `counterOffer` would sign, after every check it runs, with nothing signed,
+   * sent or written to the folder. A supplier's is held to its mandate and its item's capacity as
+   * the folder stands, and takes no place. A refusal is the `ThreadMoveRefusal` the move itself
+   * would meet.
    */
   const checkCounterOffer = async (orderId: string, change: CounterChange) =>
-    checkedOnly(await preparedCounter(orderId, change))
+    (await preparedCounter(orderId, change, false)).move
 
-  /** The acceptance `acceptProposal` would sign, after every check it runs, with nothing sent. */
-  const checkAcceptance = async (orderId: string) => checkedOnly(await preparedAcceptance(orderId))
+  /** The acceptance `acceptProposal` would sign, after the same checks, with nothing written. */
+  const checkAcceptance = async (orderId: string) => (await preparedAcceptance(orderId, false)).move
 
   /**
    * Ends the thread with a decline. The supplier gives a reason its buyer may hear, and the
