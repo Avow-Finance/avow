@@ -10,7 +10,7 @@ Read a reserve as the most your business can lose to that supplier on that booki
 
 ## The lock
 
-The lock is a contract on Tempo that belongs to the business. Avow's factory creates it, and from then on it has no owner, no upgrade path and no switch that freezes it. Avow's key addresses and every timing are fixed when it's made.
+The lock is a contract on Tempo that belongs to the business. Avow's factory creates it with every key and timing fixed, and it has no owner, no upgrade path and no switch that freezes it.
 
 The lock pulls a reserve only from the business account that calls it, and none of Avow's keys can put money into it. It pays out to two places only, back to the business or to the payee fixed when the reserve was made. Avow never holds the money.
 
@@ -18,12 +18,7 @@ The lock pulls a reserve only from the business account that calls it, and none 
 
 Take 24 H100 hours at \$52.80, whose terms allow a charge of 20% of the price for a late cancellation and 50% for a no-show. The business reserves \$26.40, the larger of the two. The \$52.80 is billed by the supplier's invoice and never passes through the lock.
 
-A reserve leaves four things unbacked.
-
-- **Payment for the work.** A customer that takes delivery and doesn't pay owes the price under its agreement.
-- **The supplier's side.** Only the buyer's money is reserved today.
-- **Losses above the cap.** The lock pays up to the cap in the terms.
-- **Facts the chain can't see.** The lock doesn't know whether GPUs ran, so a charge rests on records each side signs.
+A reserve leaves the price unbacked, along with the supplier's side, losses above the cap and facts the chain can't see, such as whether GPUs ran.
 
 ## How a charge is paid
 
@@ -35,11 +30,11 @@ Once any deadline passes, any account can send `trigger`, and the lock returns t
 
 ## One reserve, one commitment
 
-Each reserve backs exactly one commitment. A business that sells on capacity it booked has two commitments, each with its own reserve in its own lock, and no money moves between them.
+Each reserve backs exactly one commitment. A business reselling capacity it booked holds two commitments, each with its own reserve and lock, and no money moves between them.
 
 ## What you trust Avow with
 
-Avow approves each reserve, confirms or refers each reported charge, and rules on a disputed charge for the first 30 days. The lock caps what each decision can move. The most a business can lose is the capped charge on a commitment its supplier reports against. That bound holds when the business's client checked the payee, the supplier's signing key and the arbiter before funding, which the SDK does every time.
+Avow approves each reserve, confirms or refers each reported charge, and rules on a disputed charge for the first 30 days. The lock caps what each decision can move, so the most a business can lose is the capped charge on a commitment its supplier reports against, provided its client checked the payee, signing key and arbiter before funding, as the SDK does.
 
 ## On testnet
 

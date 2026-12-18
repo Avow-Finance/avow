@@ -27,7 +27,7 @@ Some of Tinderbrook Compute's items go one way every time, declined, countered, 
 - **The lock is unaudited testnet code.** Its interface and the verifier that reads it are open, and its source isn't published yet.
 - **The arbiter is a stand-in.** Avow supplies the address that rules from day 30, so that fallback isn't independent yet.
 - **Windows are short.** Demo locks shorten days 30 and 90 to minutes, so a dispute runs in one sitting.
-- **Ceilings are low.** A setup or a change an agent asks for is held to ceilings Avow publishes at `GET /v1/sandbox/setup-ceilings`, \$3,000 for one commitment and \$10,000 at once on testnet today.
+- **Ceilings are low.** A setup, the limits an agent proposes when it connects and a `mandate_change` request are held to ceilings Avow publishes at `GET /v1/sandbox/setup-ceilings`, \$3,000 for one commitment and \$10,000 at once on testnet today. A `raise_limit` request isn't held to them, and neither is a mandate an administrator signs in the console.
 
 ## What stays true on real money
 
