@@ -56,6 +56,7 @@ import { type SandboxTestSellers, sandboxTestSellers } from './test-sellers.js'
 import { isUtcOffset, momentWords } from './time-words.js'
 import { discoverForWant, type Want, type WantCandidate } from './want.js'
 import { budgetUnitPrice, budgetVersion, openingPrice } from './want-opening.js'
+import { plainPlural } from './want-reading.js'
 
 /**
  * A want from an agent whose person has no business yet. The agent can't search Avow's directory,
@@ -314,9 +315,8 @@ export function wantQuantityWords(want: Want, itemName: string): string | null {
   const name = itemName.trim().toLowerCase()
   const words = what.toLowerCase()
   if (name !== words && !name.endsWith(` ${words}`)) return null
-  if (want.quantity === 1) return `1 ${what}`
   // Only a plain "s" is added, so words that would take "es" or "ies" aren't echoed.
-  return /(s|x|z|ch|sh|[^aeiou]y)$/i.test(what) ? null : `${want.quantity} ${what}s`
+  return plainPlural(want.quantity, what)
 }
 
 /**

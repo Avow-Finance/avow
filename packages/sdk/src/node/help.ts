@@ -61,14 +61,17 @@ export const HELP_ALL = `avow-sandbox [start | job | fresh] [--provider local|an
            what Avow lists. search --budget <dollars> finds listed offers your agent's mandate
            allows, with --query, --quantity, --deliver-by <date> and --needing-approval
   want     gets what your person wants from --what <words>, --quantity <n>, --by <time with its
-           offset> and --max-total <dollars>. It finds the standing offers that fit, checks the
-           best against this agent's mandate, books the first that passes and prints the reserve,
-           what was bought from whom and how to cancel or dispute. When the mandate refuses every
-           fit it books nothing, asks nothing and says what would have to change. From a folder
-           with no agent, give --business <legal name> and --country <two letters>, and --name
-           and --asked <your person's request in a line> if you like: it proposes a setup built
-           from the best test seller's fit, prints one link for your person's passkey, and books
-           once the setup is active
+           offset> and --max-total <dollars>. --what names the seller's unit, such as H100 hour,
+           and --quantity counts it, so 8 H100s for 24 hours is 192. It prints how it read the
+           want first, and with --asked <your person's request in a line> it refuses a quantity
+           the counts and the length of time in those words don't account for. It finds the
+           standing offers that fit, checks the best against this agent's mandate, books the
+           first that passes and prints the reserve, what was bought from whom and how to cancel
+           or dispute. When the mandate refuses every fit it books nothing, asks nothing and says
+           what would have to change. From a folder with no agent, give --business <legal name>
+           and --country <two letters>, and --name if you like: it proposes a setup built from
+           the best test seller's fit, prints one link for your person's passkey, and books once
+           the setup is active
   order    orders units of a supplier's offer with --offer <file> and --quantity, or the demo
            job from another business with --supplier <id>. Either way it checks the quote, funds
            it and waits for the acceptance

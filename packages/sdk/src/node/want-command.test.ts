@@ -194,6 +194,41 @@ describe('avow-sandbox want from a folder with no agent', () => {
     expect(await loadPendingWant(store)).toBeNull()
   })
 
+  it('refuses a quantity the --asked words do not account for, and prints the reading first', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'avow-want-command-'))
+    const store = fileStore(join(dir, SANDBOX_DIR))
+    const fake = avow()
+    const io = (out: string[], err: string[]) => ({
+      store,
+      fetch: fake.fetch,
+      pollEvery: 20,
+      signal: new AbortController().signal,
+      out: (text: string) => out.push(text),
+      err: (text: string) => err.push(text),
+    })
+    const words = '8 H100s for 24 hours by Friday, no more than $400'
+    // The founder's run read 8 for 24 hours as 8 units, which books a twenty-fourth of the ask.
+    const short = [...wantFlags(by())]
+    short[short.indexOf('192')] = '8'
+    const err: string[] = []
+    const out: string[] = []
+    expect(await runWant([...short, '--asked', words], io(out, err))).toBe(false)
+    expect(err.join('\n')).toContain('8 for 24 hours is 8 × 24 hours = 192 H100 hours.')
+    expect(out).toEqual([])
+    expect(fake.asks).toEqual([])
+    expect(fake.searches).toEqual([])
+    expect(await loadPendingWant(store)).toBeNull()
+    // Read right, the run opens with how it read the want. With no business named it then stops,
+    // having sent nothing.
+    const said: string[] = []
+    const noBusiness = wantFlags(by()).slice(0, 8)
+    expect(await runWant([...noBusiness, '--asked', words], io(said, []))).toBe(false)
+    expect(fake.asks).toEqual([])
+    expect(said[0]).toMatch(
+      /^8 H100s × 24 hours = 192 H100 hours, by \w{3} \d+ \w{3}, \d+:\d{2} [ap]m \(UTC\+9\), at most \$400\.$/,
+    )
+  })
+
   it('carries on a setup the person approved after a stopped run, and funds its booking once', async () => {
     const dir = mkdtempSync(join(tmpdir(), 'avow-want-resume-'))
     const store = fileStore(join(dir, SANDBOX_DIR))

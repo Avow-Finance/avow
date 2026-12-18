@@ -42,6 +42,21 @@ describe("a buying tool's description", () => {
     expect(want.guidance).toContain('Turn their sentence into what, quantity, deliver_by')
     expect(want.guidance).toContain('Send the sentences to your person as they are.')
   })
+
+  it("tells the model to count the seller's unit, give the words and lead with the code", () => {
+    const want = tool('want')
+    expect(want.guidance).toContain('8 H100s for 24 hours is quantity 192 of H100 hour, never 8')
+    expect(want.guidance).toContain('Give asked_in_words with every new want')
+    expect(want.guidance).toContain('Pairing code: ZGNH-9X6V. Check the page shows the same code.')
+    const {
+      what,
+      quantity,
+      asked_in_words: words,
+    } = (want.inputSchema as { properties: Record<string, { description: string }> }).properties
+    expect(what?.description).toContain('never a bare model name such as H100')
+    expect(quantity?.description).toContain('8 H100s for 24 hours is 192')
+    expect(words?.description).toContain('Give it with every new want')
+  })
 })
 
 describe('the tool list', () => {

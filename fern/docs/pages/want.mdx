@@ -12,19 +12,44 @@ A person tells their agent what they want in one sentence, such as "I want 8 H10
 
 | Field | Meaning |
 | --- | --- |
-| `what` | Words every fitting item holds in its name or summary, in any case, such as `H100 hour`. They match the way a search of Avow's directory matches |
-| `quantity` | How many units |
+| `what` | The seller's unit, in words every fitting item holds in its name or summary, in any case, such as `H100 hour`. They match the way a search of Avow's directory matches. Name the unit, never a bare model name such as `H100` |
+| `quantity` | How many of that unit. A count for a length of time is the count times the length, so 8 H100s for 24 hours is 192 |
 | `deliver_by` | The latest delivery the person accepts, as an exact time with its offset, such as `2026-12-11T17:00:00+09:00` |
 | `max_total` | The most the person pays for the whole booking, in dollars. It caps the price, and the reserve is no part of it |
 
 Each field is the person's, and none has a default. The MCP tool tells the model to read the sentence into the fields itself and to ask the person only for a field the sentence leaves out. A want with a field missing books nothing and names what to ask for.
+
+## Reading the want back
+
+Sellers sell compute by the hour, so the easiest misreading is a count taken for the quantity. "8 H100s for 24 hours" read as 8 books a twenty-fourth of what the person meant. Two things stop that before anything is sent.
+
+The MCP tool takes a fifth field with every new want, `asked_in_words`, the person's request in one line of the agent's words with every count and length of time they said. A want without it is refused with status `restate` and reason `want.words_missing`. The SDK reads the numbers in those words and refuses a quantity they don't account for, with status `restate` and one of two reasons.
+
+| Reason | When |
+| --- | --- |
+| `want.unit_missing` | The words name a length of time, and `what` names no unit of time, such as `H100` |
+| `want.quantity_unaccounted` | No count in the words, times the length of time in the unit `what` names, gives the quantity. With no length of time, the quantity is none of the counts |
+
+The refusal says the quantity it expected where it can, such as "8 for 24 hours is 8 × 24 hours = 192 H100 hours", and tells the model to read the words again or ask its person. The check reads numbers and never meaning. It sets aside money, clock times, dates and percentages, and reads a length after "within", "in" or "by" as a deadline and never a length of use, so "3 transcripts within 24 hours" is 3 transcripts. A number it can't place only adds a way through, so it refuses a want only when no reading of the numbers gives the quantity, and words with no number pass. It's a light check by design. A heavier one would refuse wants that were read right, and the reading line catches what it lets through.
+
+Every answer to a new want opens with that reading line, which the agent tells its person first, as it is.
+
+> 8 H100s × 24 hours = 192 H100 hours, by Fri 18 Dec, 11:59 pm (UTC+9), at most \$400.
+
+It splits the quantity into the count and the length only when the words gave both. Otherwise it says the units alone, such as "3 transcripts, by ...". `avow-sandbox want` prints the same line first, and checks the quantity against `--asked <words>` when you give it.
 
 ## From an MCP client
 
 The model calls `want` with the fields it read.
 
 ```json
-{ "what": "H100 hour", "quantity": 192, "deliver_by": "2026-12-11T17:00:00+09:00", "max_total": 400 }
+{
+  "what": "H100 hour",
+  "quantity": 192,
+  "deliver_by": "2026-12-11T17:00:00+09:00",
+  "max_total": 400,
+  "asked_in_words": "8 H100s for 24 hours by Friday, no more than $400"
+}
 ```
 
 That's the sentence "I want 8 H100s for 24 hours by Friday, no more than \$400", since 8 GPUs for 24 hours each is 192 H100 hours. On testnet the best fit is 192 units of "Test H100 hour" from Tinderbrook Compute (test business), listed at \$2.20 a unit, \$422.40 in all. That's over the \$400 budget, and the offer opens its price to bargaining, so the agent bargains for it, as long as its mandate names Tinderbrook's business. It opens at \$1.76 a unit, \$337.92. Tinderbrook's agent runs the SDK's selling rule and counters at \$2 a unit, \$384, and the agent accepts, since \$384 is within the budget. Only then does it book. The H100 hour charges 20% of the price for a late cancellation and 50% for a no-show, so booking at \$384 reserves \$192 in the business's lock. The reserve is no part of the price. It comes back a day after the delivery deadline unless the seller charges. The price is billed by the seller's invoice, due 7 days after the delivery deadline, and it never passes through the lock. A test seller delivers nothing and bills nothing, and no test business is verified.
@@ -49,7 +74,7 @@ The agent reads it as 192 units of `H100 hour`, delivered by Friday at the time 
 }
 ```
 
-The setup carries the person's ask as `want` read it, in `asked`, with `what`, `quantity`, `deliverBy` and `maxTotal`, and `asked_in_words` as the agent's one line for the request, so the setup page opens with what the person asked for and shows the seller's terms against it. The line is the agent's words, plain text of at most 160 characters, and the page shows it in quotes as the agent's. It's optional, and without it the page says the fields alone. Every want holds `what` to plain text on one line of at most 200 characters, with or without a business, since a setup's page shows it, and refuses other words before it reads any offer. The ask sits in the setup's terms, so the approval binds it and nobody can swap in another ask after the person read it. A setup that approves one booking is refused unless the booking carries the ask out, with exactly the units asked, delivered no later than asked, at a total within the most asked, as [Business activation](/docs/reference/business-activation#what-the-person-asked-for) says.
+The setup carries the person's ask as `want` read it, in `asked`, with `what`, `quantity`, `deliverBy` and `maxTotal`, and `asked_in_words` as the agent's one line for the request, so the setup page opens with what the person asked for and shows the seller's terms against it. The line is the agent's words, plain text of at most 160 characters, and the page shows it in quotes as the agent's. The MCP tool needs it with every new want, and from a terminal or code without it the page says the fields alone. Every want holds `what` to plain text on one line of at most 200 characters, with or without a business, since a setup's page shows it, and refuses other words before it reads any offer. The ask sits in the setup's terms, so the approval binds it and nobody can swap in another ask after the person read it. A setup that approves one booking is refused unless the booking carries the ask out, with exactly the units asked, delivered no later than asked, at a total within the most asked, as [Business activation](/docs/reference/business-activation#what-the-person-asked-for) says.
 
 1. **Discover.** Only an enrolled key signs a search of Avow's directory, so a want with no business reads the test sellers the sandbox lists, which need no authority. It ranks the fits with the same `offerFits` and `rankOffers` as any want.
 2. **Propose.** From the best fit the setup ceilings allow, it proposes a buyer's mandate naming that seller alone and services alone. What else it proposes depends on the fit, from 0.16.4.
@@ -60,7 +85,11 @@ The setup carries the person's ask as `want` read it, in `asked`, with `what`, `
 3. **Send one link.** It sends the setup request and answers waiting for approval with short sentences the agent sends its person as they are, and the answer says how many, since the count depends on the path: six for a fit booked at its listing, eight for a seller's agreed firm quote, which adds two on the quote first, and six for a fit it bargains for once the setup is active, or seven when it asked for a quote and got none, since one sentence says why. After any sentences on the quote, the first says what one approval with the business's new passkey grants, which is authority to commit with that seller, for services, up to those limits until that moment in the person's own time. For a fit booked at its listing, the next says the one booking, its total price and its reserve, and that the page sets the key to move that reserve once, so the agent makes that booking and no other. For a fit it bargains for, the first sentence adds the key's daily limit, \$1,000, the next says the seller's ask, and the one after says the agent books only at a price both agents agree within the budget and the most it reserves. Then they say when and how the price is paid and that the reserve comes back unless the seller charges, for a setup that approves one booking the time the person has to approve by before the booking lapses, which is about 10 minutes after the link arrives on testnet, since it's the acceptance deadline the booking's terms set less a margin for the seller to accept, and for a booking at a firm quote where the agent can try for a fresh one, that opening it later gets the agent trying for a fresh quote at the same price while the setup lasts, the link with its pairing code, and that the link grants nothing by itself. The approval moves no money by itself. For a fit booked at its listing the person approves the setup and that one booking together or leaves the setup to lapse, and for a fit the agent bargains for they can change any limit before approving, the key's daily limit among them.
 4. **Book once approved.** When the setup is active, `want` called again, with no arguments or the same want, books through the same path as a want with authority, and for a fit to bargain for that means it bargains first, as [How it bargains](#how-it-bargains) says, and reserves nothing until both agents agree. The mandate check runs again at that moment against the mandate the person approved, since the offer can change while it waits, and for a fit it bargains for the person may have changed a limit. `want` with `wait_seconds` up to 50 and nothing else waits for the approval and books the moment it lands, so the person types nothing more. A setup that approved one booking funds exactly that booking with the approval its page signed, as [Approving one booking](/docs/reference/business-activation#approving-one-booking) says, and never orders another. The first answer after the approval leads with "Approved." for the agent to say first. `status` says where the setup stands and books nothing, so an agent waiting to book calls `want` with `wait_seconds`, as the answer tells it to.
 
-When the MCP server runs on the person's own computer, step 3 also opens the setup page in their default browser, where they approve with the computer's passkey, such as Touch ID. [Same computer](/docs/get-started/connect-your-agent#same-computer) says when it opens and when it sends the link instead.
+When the MCP server runs on the person's own computer, step 3 also opens the setup page in their default browser, where they approve with the computer's passkey, such as Touch ID. The person's eyes are then on the page, so the answer leads with the pairing code on a line of its own, before the reading line and the sentences, and the model sends it first, as a heading where its client shows Markdown.
+
+> Pairing code: ZGNH-9X6V. Check the page shows the same code.
+
+`connect` and `set_up_avow` lead the same way when they open a page. [Same computer](/docs/get-started/connect-your-agent#same-computer) says when it opens and when it sends the link instead.
 
 Every moment the agent says, the approve-by time and the mandate's end among them, is in the offset `deliver_by` was written in, with the zone named, such as "Wed 16 Dec, 12:38 am (UTC)" or "the end of Thu 17 Dec (UTC+9)". The setup page shows the same moments in the browser's own time, so the two read differently when the person's browser is in another zone.
 

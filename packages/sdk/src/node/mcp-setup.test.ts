@@ -9,7 +9,7 @@ import { generatePrivateKey, privateKeyToAccount } from 'viem/accounts'
 import { describe, expect, it, vi } from 'vitest'
 import { memoryStore } from '../sandbox/store.js'
 import { deployment, LOCK, supplier } from '../test/sandbox-business.js'
-import { approvalOpener } from './open-approval.js'
+import { approvalOpener, PAIRING_LEADS } from './open-approval.js'
 import { cancelledLine, readSetUpArgs } from './set-up.js'
 import { readSetupInput } from './setup-input.js'
 
@@ -344,7 +344,13 @@ describe('the setup tools', () => {
     expect(launched).toEqual([[`https://testnet.avow.finance/#setup-${'ab'.repeat(16)}`]])
     expect(first.structured).toMatchObject({ at: 'waiting', opened: true })
     expect(first.text).toContain('Opened the approval page in the default browser on this computer')
-    expect(first.text).toContain('pairing code')
+    // The person's eyes are on the page, so the code leads, on a line of its own.
+    const code = (first.structured as { pairingCode: string }).pairingCode
+    expect(first.text.split('\n\n')[0]).toBe(
+      `Pairing code: ${code}. Check the page shows the same code.`,
+    )
+    expect(first.structured).toMatchObject({ sayFirst: first.text.split('\n\n')[0] })
+    expect(first.text.split('\n\n')[1]).toBe(PAIRING_LEADS)
     // A server started afresh resumes the same request, which it didn't make, so nothing opens.
     const resumed = await setupTools({ store, fetch: avow.fetch, opener }).call('set_up_avow', {})
     expect(resumed.structured).toMatchObject({ opened: false })
@@ -373,6 +379,8 @@ describe('the setup tools', () => {
       input,
     )
     expect(started.structured).toMatchObject({ opened: false })
+    expect(started.structured).not.toHaveProperty('sayFirst')
+    expect(started.text).not.toMatch(/^Pairing code/)
     expect(started.text).toContain('Send your person this link')
     expect(started.text).toContain(`#setup-${'ab'.repeat(16)}`)
   })

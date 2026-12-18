@@ -32,6 +32,7 @@ import {
   relayLines,
   unproposedLines,
 } from './want-setup.js'
+import { readWantWords } from './want-words.js'
 
 /**
  * `avow-sandbox want` from a terminal. It reads the want from flags, sets a business up first from
@@ -123,7 +124,7 @@ async function setUpForWant(
   const reach = io.fetch ? { fetch: io.fetch } : {}
   if (args.business_name === undefined || args.country === undefined) {
     return [
-      "This folder has no agent, so want sets a business up first. Give --business <legal name> and --country <two letters>, and --name for this agent and --asked with your person's request in one line if you like.",
+      "This folder has no agent, so want sets a business up first. Give --business <legal name> and --country <two letters>, and --name for this agent and --asked with your person's request in one line if you like, which the quantity is checked against.",
     ]
   }
   const draft = readWantDraft(args)
@@ -279,6 +280,11 @@ export async function runWant(args: readonly string[], io: WantCommandIo): Promi
   if ('error' in split) return fail(split.error)
   const want = readWantArgs(split.rest, BigInt(Math.floor(Date.now() / 1000)))
   if ('error' in want) return fail(want.error)
+  // The person's request in words, when given, is checked against the quantity before anything
+  // is sent, and the run opens with how it read the want either way.
+  const words = readWantWords(want, split.draft.asked_in_words, false)
+  if (!words.ok) return fail(words.answer.text)
+  io.out(words.reading)
   const { store, signal } = io
   const reach = io.fetch ? { fetch: io.fetch } : {}
   // A folder with no agent sets a business up for the want first, then books it.

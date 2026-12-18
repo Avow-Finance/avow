@@ -41,7 +41,7 @@ import { readWait, STATUS_WAIT_MAX } from './carry-on.js'
 import type { mcpSetup, SetupState } from './mcp-setup.js'
 import { openNewSetup, setupAnswer } from './mcp-setup.js'
 import { STRANGERS_WORDS } from './offer-search.js'
-import { type ApprovalOpener, NO_OPENER } from './open-approval.js'
+import { type ApprovalOpener, NO_OPENER, openedLead, pairingHeadline } from './open-approval.js'
 import { orderLink, orderReceipt, orderSentence } from './services.js'
 import { type ToolAnswer, usd } from './tool-answer.js'
 import {
@@ -54,6 +54,7 @@ import {
   sellerWords,
   type WantInput,
 } from './want.js'
+import { readWantWords, withReading } from './want-words.js'
 
 /**
  * What `want` says and does for an agent whose person has no Avow business yet. It finds the best
@@ -80,11 +81,6 @@ export const WANT_SETUP_PROPERTIES = {
     description:
       "Only when your person has no Avow business yet: the name your person sees for this agent, your MCP client's own name, such as Claude Desktop, when left out",
   },
-  asked_in_words: {
-    type: 'string',
-    description:
-      "Only when your person has no Avow business yet: their request in one short line of your own words, such as 8 H100s for 24 hours by Friday, no more than $400. Their setup page opens with it in quotes as your words, beside the seller's terms, so say what they asked and nothing else. Plain text on one line, at most 160 characters",
-  },
 } as const
 
 /**
@@ -103,7 +99,7 @@ export const BUSINESS_FROM_PERSON =
 
 /** What a want with no business asks its person for before it can propose a setup. */
 export const ASK_FOR_BUSINESS =
-  "Your person has no Avow business yet, so this want sets one up first. Ask your person for the business's name and its country, unless they already told you both, and never make either up. Then call want again with the same fields and business_name and country. Nothing was booked or asked."
+  "Your person has no Avow business yet, so this want sets one up first. Ask your person for the business's name and its country, unless they already told you both, and never make either up. Then call want again with the same fields, asked_in_words among them, and business_name and country. Nothing was booked or asked."
 
 /**
  * The business and the agent's name a setup for a want drafts, a question for the person when the
@@ -309,7 +305,7 @@ export function relayLines(
     paymentWords(candidate, priced),
     ...(choice.booked ? [approveByWords(choice.booked.booking, want, s.bookingRefreshes)] : []),
     opened
-      ? `The page is open in your browser, so check it shows pairing code ${s.pairingCode}, then approve with your passkey, such as Touch ID.`
+      ? `The page is open in your browser, so check it shows that pairing code, then approve with your passkey, such as Touch ID.`
       : `Open ${s.link} and check it shows pairing code ${s.pairingCode}.`,
     'The link grants nothing by itself.',
   ]
@@ -325,16 +321,24 @@ export const pageWords = (booked: boolean) =>
     ? "On that page your person creates the business's passkey and approves the setup and this one booking with it. The approval moves no money by itself."
     : `On that page your person creates the business's passkey and can change any limit before approving, the key's ${formatUsd(SANDBOX_DAILY_LIMIT)} a day among them. The approval moves no money by itself.`
 
-/** What a want says once its setup waits for the person, the first time it's asked. */
+/**
+ * What a want says once its setup waits for the person, the first time it's asked, as paragraphs.
+ * A page that opened by itself leads with its pairing code on a line of its own, then the line
+ * saying how the agent read the want, then what the model sends and the rest, which is for it.
+ */
 export function proposedLines(
   choice: Extract<WantSetupChoice, { kind: 'propose' }>,
   want: Want,
   s: Extract<SetupState, { at: 'waiting' }>,
-  opened = false,
+  said: { opened: boolean; reading: string },
 ): string[] {
+  const { opened, reading } = said
   const relay = relayLines(choice, want, s, opened)
+  const send = `Waiting for your person's approval to set up a business for this want, and nothing was booked. Send your person ${opened ? 'the pairing code line first, then ' : ''}the line with how this agent read their want, then ${nextSentences(relay)} as they are.`
   return [
-    `Waiting for your person's approval to set up a business for this want, and nothing was booked.${opened ? ' The approval page is open in the default browser on this computer.' : ''} Send your person ${nextSentences(relay)} as they are.`,
+    ...(opened ? [openedLead(s.pairingCode)] : []),
+    reading,
+    send,
     relay.join(' '),
     [
       ...(opened
@@ -647,12 +651,17 @@ export function wantSetupTool(o: {
       const want = readWantInput(fields, o.clock())
       if ('error' in want) throw new RangeError(want.error)
       if (pending && sameWant(pending.want, want)) return carryOn(pending, waitMs)
+      // A new want is checked against the person's words before anything is sent, and every
+      // answer to it leads with how the agent read it.
+      const words = readWantWords(want, args.asked_in_words, true)
+      if (!words.ok) return words.answer
+      const { reading } = words
       const s = await setup.status(0)
       if (s.at === 'connected') {
         // A different want once the agent holds authority books on its own, and the kept one is
         // let go, since the person asked for something else.
         if (pending) await savePendingWant(store, null)
-        return o.book(want)
+        return withReading(await o.book(want), reading)
       }
       if (s.at === 'waiting' || s.at === 'executing' || s.at === 'moved') {
         throw new Error(
@@ -664,11 +673,14 @@ export function wantSetupTool(o: {
       const draft = readWantDraft(args, (o.unnamed ?? (() => UNNAMED_AGENT))())
       // Asking the person for the business is the want's next step, so it answers without an error.
       if ('ask' in draft) {
-        return {
-          text: draft.ask,
-          structured: { status: 'needs_business', fields: ['business_name', 'country'] },
-          isError: false,
-        }
+        return withReading(
+          {
+            text: draft.ask,
+            structured: { status: 'needs_business', fields: ['business_name', 'country'] },
+            isError: false,
+          },
+          reading,
+        )
       }
       if ('error' in draft) throw new RangeError(draft.error)
       const choice = await proposeForWant(want, draft, {
@@ -678,14 +690,17 @@ export function wantSetupTool(o: {
         ...(o.screenUrl ? { screenUrl: o.screenUrl } : {}),
       })
       if (choice.kind !== 'propose') {
-        return {
-          text: unproposedLines(choice, want).join(' '),
-          structured:
-            choice.kind === 'no_fit'
-              ? { status: 'no_fit', listed: false, testSellers: choice.testSellers }
-              : { status: 'over_ceiling', offer: choice.best.id, reason: choice.problem.code },
-          isError: false,
-        }
+        return withReading(
+          {
+            text: unproposedLines(choice, want).join(' '),
+            structured:
+              choice.kind === 'no_fit'
+                ? { status: 'no_fit', listed: false, testSellers: choice.testSellers }
+                : { status: 'over_ceiling', offer: choice.best.id, reason: choice.problem.code },
+            isError: false,
+          },
+          reading,
+        )
       }
       // Kept before the setup is sent, so a restart still books this want once it's active.
       await savePendingWant(store, {
@@ -703,11 +718,18 @@ export function wantSetupTool(o: {
         await savePendingWant(store, null)
         throw error
       }
-      if (started.at !== 'waiting') return standingAnswer(started, await keptOrThrow())
+      if (started.at !== 'waiting') {
+        return withReading(standingAnswer(started, await keptOrThrow()), reading)
+      }
       const opened = await openNewSetup(opener, before, started)
       return {
-        text: proposedLines(choice, want, started, opened).join('\n\n'),
-        structured: { ...proposedFacts(choice, started), opened },
+        text: proposedLines(choice, want, started, { opened, reading }).join('\n\n'),
+        structured: {
+          ...proposedFacts(choice, started),
+          opened,
+          reading,
+          ...(opened ? { sayFirst: pairingHeadline(started.pairingCode) } : {}),
+        },
         isError: false,
       }
     },
