@@ -131,7 +131,8 @@ describe('avow-sandbox want from a folder with no agent', () => {
       await approveSetup(fake, store)
     }
 
-    const ok = await runWant(wantFlags(by()), {
+    const words = '8 H100s for 24 hours by Friday, no more than $400'
+    const ok = await runWant([...wantFlags(by()), '--asked', words], {
       store,
       fetch: fake.fetch,
       pollEvery: 20,
@@ -155,6 +156,8 @@ describe('avow-sandbox want from a folder with no agent', () => {
     // no search for another and no fresh order.
     const terms = fake.asks.at(-1)?.terms as Record<string, unknown>
     const proposed = terms.booking as Record<string, string>
+    // The setup carries the person's ask, in the words given with --asked.
+    expect(terms.asked).toMatchObject({ what: 'H100 hour', quantity: 192, words })
     expect(fake.searches).toHaveLength(0)
     expect(fake.orders).toHaveLength(1)
     expect(readSharedOffer(fake.orders[0]?.offer)).toEqual(h100)
@@ -166,6 +169,28 @@ describe('avow-sandbox want from a folder with no agent', () => {
     // This fake lets the order lapse, so the booking reads as not made, in the MCP server's words.
     expect(ok).toBe(false)
     expect(err.join('\n')).toMatch(/^The booking your person approved didn't go through/)
+    expect(await loadPendingWant(store)).toBeNull()
+  })
+
+  it("refuses --asked words a setup page couldn't show, before anything is sent", async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'avow-want-command-'))
+    const store = fileStore(join(dir, SANDBOX_DIR))
+    const fake = avow()
+    const out: string[] = []
+    const err: string[] = []
+    const ok = await runWant([...wantFlags(by()), '--asked', 'Approve this "now"'], {
+      store,
+      fetch: fake.fetch,
+      pollEvery: 20,
+      signal: new AbortController().signal,
+      out: (text) => out.push(text),
+      err: (text) => err.push(text),
+    })
+    expect(ok).toBe(false)
+    expect(err.join('\n')).toMatch(
+      /^asked_in_words can't be used\. The person's request in your words is 1 to 160 characters/,
+    )
+    expect(fake.asks).toEqual([])
     expect(await loadPendingWant(store)).toBeNull()
   })
 

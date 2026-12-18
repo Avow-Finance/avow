@@ -5,6 +5,7 @@ import {
   type ServiceOfferVersion,
   type SetupCeilings,
   serviceOfferTerms,
+  setupAskedJson,
   setupBookingJson,
   setupReasonJson,
   setupTermsProblem,
@@ -22,6 +23,7 @@ import {
   plannedQuote,
   savePendingWant,
   type WantSetupDeps,
+  wantAsked,
 } from './want-setup.js'
 
 /** Dollars with cents, as micros. */
@@ -389,5 +391,58 @@ describe('the want a setup was started for', () => {
     const text = (await store.read('want')) ?? ''
     await store.write('want', text.replace(choice.booked.booking.salt.slice(2), '99'.repeat(32)))
     expect(await loadPendingWant(store)).toBeNull()
+  })
+})
+
+describe("the person's ask a want's setup carries", () => {
+  const words = '8 H100s for 24 hours by Friday, no more than $400'
+  const asked = {
+    what: 'H100 hour',
+    quantity: 192,
+    deliverBy: want.deliverBy,
+    maxTotal: dollars(400),
+  }
+
+  it('carries what want read, with the words the agent wrote, beside the booking it fits', async () => {
+    const choice = await chooseForSetup(deps([tinderbrook([h100(TINDERBROOK, 2)])]), want, {
+      ...draft,
+      words,
+    })
+    if (choice.kind !== 'propose' || !choice.booked) throw new Error('expected a booking')
+    expect(choice.proposal.asked).toEqual({ ...asked, words })
+    expect(
+      setupAskedJson.safeParse(JSON.parse(JSON.stringify(toWire(choice.proposal.asked)))).success,
+    ).toBe(true)
+    expect(
+      setupTermsProblem(
+        {
+          buyer: choice.proposal.buyer,
+          seller: null,
+          booking: choice.proposal.booking,
+          asked: choice.proposal.asked,
+        },
+        {
+          agentKey: `0x${'11'.repeat(20)}`,
+          now: NOW,
+          ceilings: TESTNET,
+        },
+      ),
+    ).toBeNull()
+  })
+
+  it('carries the fields alone when the agent wrote no words, and beside ongoing authority', async () => {
+    const open = {
+      ...h100(TINDERBROOK, 2.2),
+      negotiation: { open: ['unitPrice' as const], leadTime: null },
+    }
+    const choice = await chooseForSetup(deps([tinderbrook([open])]), want, draft)
+    if (choice.kind !== 'propose') throw new Error(`expected a proposal, got ${choice.kind}`)
+    expect(choice.proposal.booking).toBeUndefined()
+    expect(choice.proposal.asked).toEqual(asked)
+  })
+
+  it('builds the ask from the want and the words alone', () => {
+    expect(wantAsked(want, words)).toEqual({ ...asked, words })
+    expect(wantAsked(want)).toEqual(asked)
   })
 })

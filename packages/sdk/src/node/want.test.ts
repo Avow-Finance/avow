@@ -128,6 +128,17 @@ describe("a want's fields", () => {
     })
   })
 
+  it('refuses words for what the person wants that a setup page could not show, with or without a business', () => {
+    for (const what of ['H100 "hour"', 'H100\u202ehour', 'x'.repeat(201)]) {
+      const read = readWantInput({ ...input, what }, NOW)
+      expect(read).toEqual({ error: expect.stringMatching(/^what can't be used\./) })
+    }
+    // Padding is trimmed before the words are held to the rule.
+    expect(readWantInput({ ...input, what: '  test GPU hour ' }, NOW)).toMatchObject({
+      what: 'test GPU hour',
+    })
+  })
+
   it('name every field left out, so the agent asks its person for those alone', () => {
     const read = readWantInput({ what: 'test GPU hour', quantity: 4 }, NOW)
     expect(read).toEqual({
@@ -140,7 +151,7 @@ describe("a want's fields", () => {
     const tool = MCP_TOOLS.find((t) => t.name === 'want')
     expect('required' in (tool?.inputSchema ?? {})).toBe(false)
     expect(Object.keys(tool?.inputSchema.properties ?? {}).sort()).toEqual(
-      [...WANT_FIELDS, 'business_name', 'country', 'name', 'wait_seconds'].sort(),
+      [...WANT_FIELDS, 'business_name', 'country', 'name', 'asked_in_words', 'wait_seconds'].sort(),
     )
   })
 

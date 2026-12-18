@@ -1,5 +1,5 @@
 import { SERVICE_NAME_MAX } from './service.js'
-import { isPlainText, markedPieces } from './text.js'
+import { isPlainText, markedPieces, plainTextRule } from './text.js'
 
 /**
  * The most characters a business's name has when it registers with Avow. It is the most an offer
@@ -16,7 +16,7 @@ export const BUSINESS_NAME_MAX = SERVICE_NAME_MAX
 export const HELD_BUSINESS_NAME_MAX = 200
 
 /** What a business is told when the name it registers with doesn't fit `businessNameFits`. */
-export const BUSINESS_NAME_RULE = `A business's name has to be 1 to ${BUSINESS_NAME_MAX} characters on one line, with no space at either end, nothing that reads as a double quote, and no character that hides or changes how the text around it reads.`
+export const BUSINESS_NAME_RULE = `${plainTextRule("A business's name has to be", BUSINESS_NAME_MAX)}.`
 
 /**
  * Whether a new business may register under a name. Other businesses' agents read it in search

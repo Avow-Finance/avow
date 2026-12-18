@@ -80,7 +80,10 @@ export interface SetupApproval {
   account: Address
   legalName: string
   country: string
-  /** The request's `approvalTermsHash`: its kind, reason, and the terms and reasons proposed. */
+  /**
+   * The request's `approvalTermsHash`: its kind, reason, and the terms and reasons proposed, with
+   * the person's ask a want proposed it for, so a page that shows the ask shows what's signed.
+   */
   proposal: Hex
   /** The request's `approvalBasisHash`. */
   basis: Hex

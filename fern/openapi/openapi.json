@@ -9143,6 +9143,39 @@
                   "reserve"
                 ],
                 "additionalProperties": false
+              },
+              "asked": {
+                "type": "object",
+                "properties": {
+                  "what": {
+                    "type": "string",
+                    "description": "What your person wants is 1 to 200 characters on one line, with no space at either end, nothing that reads as a double quote, and no character that hides or changes how the text around it reads"
+                  },
+                  "quantity": {
+                    "type": "integer",
+                    "exclusiveMinimum": 0,
+                    "maximum": 9007199254740991
+                  },
+                  "deliverBy": {
+                    "type": "string",
+                    "pattern": "^(0|[1-9][0-9]*)$"
+                  },
+                  "maxTotal": {
+                    "type": "string",
+                    "pattern": "^(0|[1-9][0-9]*)$"
+                  },
+                  "words": {
+                    "type": "string",
+                    "description": "The person's request in your words is 1 to 160 characters on one line, with no space at either end, nothing that reads as a double quote, and no character that hides or changes how the text around it reads"
+                  }
+                },
+                "required": [
+                  "what",
+                  "quantity",
+                  "deliverBy",
+                  "maxTotal"
+                ],
+                "additionalProperties": false
               }
             },
             "required": [
@@ -16374,6 +16407,39 @@
                       "terms",
                       "termsHash",
                       "reserve"
+                    ],
+                    "additionalProperties": false
+                  },
+                  "asked": {
+                    "type": "object",
+                    "properties": {
+                      "what": {
+                        "type": "string",
+                        "description": "What your person wants is 1 to 200 characters on one line, with no space at either end, nothing that reads as a double quote, and no character that hides or changes how the text around it reads"
+                      },
+                      "quantity": {
+                        "type": "integer",
+                        "exclusiveMinimum": 0,
+                        "maximum": 9007199254740991
+                      },
+                      "deliverBy": {
+                        "type": "string",
+                        "pattern": "^(0|[1-9][0-9]*)$"
+                      },
+                      "maxTotal": {
+                        "type": "string",
+                        "pattern": "^(0|[1-9][0-9]*)$"
+                      },
+                      "words": {
+                        "type": "string",
+                        "description": "The person's request in your words is 1 to 160 characters on one line, with no space at either end, nothing that reads as a double quote, and no character that hides or changes how the text around it reads"
+                      }
+                    },
+                    "required": [
+                      "what",
+                      "quantity",
+                      "deliverBy",
+                      "maxTotal"
                     ],
                     "additionalProperties": false
                   }

@@ -78,10 +78,11 @@ function approvedLine(event: SetupEvent): string | null {
 }
 
 /** The flags a want with no business drafts its setup from, apart from the want's own. */
-const SETUP_FLAGS: Record<string, 'business_name' | 'country' | 'name'> = {
+const SETUP_FLAGS: Record<string, 'business_name' | 'country' | 'name' | 'asked_in_words'> = {
   '--business': 'business_name',
   '--country': 'country',
   '--name': 'name',
+  '--asked': 'asked_in_words',
 }
 
 /** `avow-sandbox want`'s arguments split into the want's flags and the setup's draft. */
@@ -118,7 +119,7 @@ async function setUpForWant(
   const reach = io.fetch ? { fetch: io.fetch } : {}
   if (args.business_name === undefined || args.country === undefined) {
     return [
-      'This folder has no agent, so want sets a business up first. Give --business <legal name> and --country <two letters>, and --name for this agent if you like.',
+      "This folder has no agent, so want sets a business up first. Give --business <legal name> and --country <two letters>, and --name for this agent and --asked with your person's request in one line if you like.",
     ]
   }
   const draft = readWantDraft(args)
@@ -246,7 +247,7 @@ async function resumeKeptSetup(io: WantCommandIo, want: Want): Promise<'none' | 
  * `avow-sandbox want --what <words> --quantity <n> --by <time> --max-total <dollars>`. Finds the
  * standing offers that fit, checks them against the agent's mandate and books the best that
  * passes, or says what needs approval. It approves nothing and asks for nothing. From a folder with
- * no agent it takes `--business`, `--country` and `--name`, proposes a setup built from the best
+ * no agent it takes `--business`, `--country`, `--name` and `--asked`, proposes a setup built from the best
  * test seller's fit, waits for the person's passkey to approve it, and then funds the one booking
  * the setup approved, or bargains for a fit whose setup approved none.
  */

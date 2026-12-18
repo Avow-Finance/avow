@@ -6,7 +6,9 @@ import {
   offerDeliveryAfter,
   quotedText,
   refusalSentence,
+  SETUP_ASKED_WHAT_RULE,
   type ServiceOrder,
+  setupAskedWhatFits,
 } from '@avow-finance/spec'
 import { cancellationTermsWords } from '../sandbox/cancellation.js'
 import { stopLink } from '../sandbox/connect.js'
@@ -70,7 +72,8 @@ const EXACT_TIME = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(:\d{2}(\.\d+)?)?(Z|[+-]\d{2}:
 /**
  * A want read from its fields at `now`, or why it can't be. A field left out is named, so the
  * agent asks its person for that one alone. The rest is held to the rules a search of Avow's
- * directory is held to, and the delivery has to be an exact time with its offset, after now.
+ * directory is held to, its words for what it wants to plain text by `setupAskedWhatFits`, and
+ * the delivery has to be an exact time with its offset, after now.
  */
 export function readWantInput(input: WantInput, now: bigint): Want | { error: string } {
   const missing = WANT_FIELDS.filter((f) => input[f] === undefined || input[f] === null)
@@ -82,6 +85,11 @@ export function readWantInput(input: WantInput, now: bigint): Want | { error: st
   const { what, deliver_by: deliverBy } = input
   if (typeof what !== 'string' || what.trim() === '') {
     return { error: 'what is the words for what your person wants, such as H100 hour.' }
+  }
+  // A setup's page shows these words as the agent's, so every want holds them to the one rule,
+  // whether or not this agent has a business yet.
+  if (!setupAskedWhatFits(what.trim())) {
+    return { error: `what can't be used. ${SETUP_ASKED_WHAT_RULE}.` }
   }
   if (typeof deliverBy !== 'string' || !EXACT_TIME.test(deliverBy)) {
     return {

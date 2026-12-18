@@ -10,7 +10,7 @@ import {
   sellerMandateTermsProblem,
 } from './seller-mandate.js'
 import { SERVICE_CATEGORY } from './service.js'
-import { isPlainText } from './text.js'
+import { isPlainText, plainTextRule } from './text.js'
 
 /**
  * The authority an agent proposes for itself, with a reason in its own words for each limit. A
@@ -24,7 +24,7 @@ import { isPlainText } from './text.js'
 export const SETUP_REASON_MAX = 160
 
 /** What a reason may hold, in the words an agent hears when one can't be used. */
-export const SETUP_REASON_RULE = `A reason is 1 to ${SETUP_REASON_MAX} characters on one line, with no space at either end, nothing that reads as a double quote, and no character that hides or changes how the text around it reads`
+export const SETUP_REASON_RULE = plainTextRule('A reason is', SETUP_REASON_MAX)
 
 /**
  * One reason, in the agent's own words. It is held to `isPlainText`, so it can't pose as a line a
