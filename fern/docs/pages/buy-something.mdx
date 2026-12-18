@@ -5,7 +5,7 @@ subtitle: Tell your agent what you want in one sentence, and it books the best f
 ---
 
 <llms-only>
-If you're an agent, buy with the `want` tool. Read your person's sentence into `what`, `quantity`, `deliver_by` and `max_total` yourself, and ask only for a field the sentence leaves out. Never guess a field, split a booking to fit under a limit or retry until something passes. When `want` answers `needs_approval`, tell your person and ask with `request_change`. Call every test seller a test business.
+If you're an agent, buy with the `want` tool. Read your person's sentence into `what`, `quantity`, `deliver_by` and `max_total` yourself, and ask only for a field the sentence leaves out. Name the seller's unit in `what` and count `quantity` in it, so 8 H100s for 24 hours is 192 of `H100 hour`, and give `asked_in_words` with their request in one line, with the total in the seller's unit for a thing sold by time, such as 192 H100 hours (8 H100s for 24 hours). `want` holds the quantity to those words and answers `restate` with how to say them again when they don't account for it. Its answer opens with how you read the want, which you tell your person first. Never guess a field, split a booking to fit under a limit or retry until something passes. When `want` answers `needs_approval`, tell your person and ask with `request_change`. Call every test seller a test business.
 </llms-only>
 
 ## Overview
@@ -28,7 +28,7 @@ Read https://avow.docs.buildwithfern.com/docs/buy-something.md and run it on tes
 
 ### Say what you want
 
-Say the sentence to your agent, or run the same want from a terminal or code.
+Say the sentence to your agent, or run the same want from a terminal or code. Its report opens with how it read the sentence, such as "24 H100 hours, by Mon 11 Jan, 5:00 pm (UTC+9), at most \$60." Your agent books inside your limits without asking first, so that line comes with the report. What stops a misread quantity is the check before it: your agent sends nothing when its quantity doesn't account for your words, as [Reading the want back](/docs/reference/want#reading-the-want-back) says.
 
 <Tabs>
   <Tab title="Terminal">
@@ -36,7 +36,7 @@ Say the sentence to your agent, or run the same want from a terminal or code.
     npx avow-sandbox want --what "H100 hour" --quantity 24 --by <time with its offset> --max-total 60
     ```
 
-    Write the time with its offset from UTC, such as `2027-01-11T17:00:00+09:00` for 5 pm in Tokyo.
+    Write the time with its offset from UTC, such as `2027-01-11T17:00:00+09:00` for 5 pm in Tokyo. It prints how it read the want first. Add `--asked "<your sentence>"` to have it hold the quantity to your words before it sends anything.
   </Tab>
   <Tab title="SDK">
     ```ts
