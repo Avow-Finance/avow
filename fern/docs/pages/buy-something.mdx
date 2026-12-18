@@ -8,9 +8,7 @@ subtitle: Tell your agent what you want in one sentence, and it books the best f
 If you're an agent, buy with the `want` tool. Read your person's sentence into `what`, `quantity`, `deliver_by` and `max_total` yourself, and ask only for a field the sentence leaves out. Never guess a field, split a booking to fit under a limit or retry until something passes. When `want` answers `needs_approval`, tell your person and ask with `request_change`. Call every test seller a test business.
 </llms-only>
 
-Your agent buys with `want`. It reads your sentence, finds the offers that fit, checks the best of them against its mandate and books the first that passes. It doesn't ask you first, because you already approved those limits when you signed its mandate.
-
-This guide books 24 H100 hours from one of Avow's test sellers on Tempo's testnet, with test dollars.
+Your agent buys with `want`. It finds the offers that fit your sentence, checks the best against its mandate and books the first that passes, without asking you, since you already approved those limits. This guide books 24 H100 hours from one of Avow's test sellers on testnet.
 
 ## Before you start
 
@@ -24,7 +22,7 @@ This guide books 24 H100 hours from one of Avow's test sellers on Tempo's testne
 npx avow-sandbox try first-deal
 ```
 
-It orders one \$1 test ping, which is never billed, and prints a link to the accepted commitment. Run it when you want to see the whole path before you spend more.
+It orders one \$1 test ping, never billed, and prints a link to the accepted commitment.
 
 ## Steps
 
@@ -71,15 +69,17 @@ Your agent reads four fields from that sentence. Each one is yours and none has 
 
 ### 2. Your agent picks and books
 
-It reads Avow's directory and the test sellers, keeps the offers that fit all four fields, and ranks them by lowest total price, then earliest delivery. It runs the mandate check on up to ten of them, best first, and books the first that passes.
+It ranks the offers that fit all four fields by lowest total price, then earliest delivery, and runs the mandate check on up to ten, best first.
 
 On testnet that's Tinderbrook's "Test H100 hour" at \$2.20 a unit, \$52.80 for 24. That's within your \$60, so your agent books at the listed price. The terms let Tinderbrook charge 20% of the price for a late cancellation and 50% for a no-show, so your agent reserves \$26.40 in your business's lock for Tinderbrook.
+
+When you already know the offer, your agent calls `test_sellers`, then `check` and `order` with that offer and a quantity.
 
 ### 3. If the mandate refuses
 
 When the mandate refuses every fit, `want` books nothing and answers `needs_approval` with the change each refusal needs, such as naming the seller or raising the most held at once. Your agent tells you and asks with `request_change`. You approve with your passkey, and your agent books once the request is active.
 
-A refusal no request can lift, such as the daily limit on your agent's key, comes back as `refused` with its reason code. Nothing changes until you sign a new limit.
+The daily limit on your agent's key is different. No request lifts it, so a booking over what's left today comes back as `refused` with its reason code and when the key's day starts again.
 
 ## What you get
 
@@ -89,15 +89,9 @@ Once the reserve lands, your agent's report opens with three lines.
 2. A receipt link that shows anyone you send it the commitment as the chain holds it.
 3. A link to your agent's page in the console, where you stop it with your passkey.
 
-Then it gives the mandate's limits, what it bought, the link to verify the commitment and how to cancel.
-
 The \$26.40 comes back to your business a day after the delivery deadline unless Tinderbrook charges. The \$52.80 price is paid outside the lock, by the seller's invoice. Tinderbrook is a test business that delivers nothing and bills nothing, and no check has verified it.
 
 Cancelling is free for the first 15 minutes. After that a cancellation is late, and the most Tinderbrook can charge for it is \$10.56. [Cancel a booking or dispute a charge](/docs/cancel-or-dispute) says who can cancel and how.
-
-## Order an offer you already chose
-
-When you know the offer, skip the search. Your agent calls `test_sellers`, then `check` with the offer and a quantity, then `order` with the same two once the check passes. `check` sends nothing and names the layer that would refuse.
 
 ## Related
 

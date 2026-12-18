@@ -39,7 +39,9 @@ Name the item "Test H100 tender hour" exactly, since the test sellers bid only o
     ```ts
     import { sandboxAuctions } from '@avow-finance/sdk'
 
-    // The two business ids test-sellers lists.
+    // The two business ids npx avow-sandbox test-sellers lists.
+    const testSellerOne = '<seller-one-id>'
+    const tinderbrook = '<tinderbrook-id>'
     const auctions = await sandboxAuctions()
     const posted = await auctions.postTender({
       item: 'Test H100 tender hour',
@@ -60,7 +62,7 @@ Each invited seller's agent bids one sealed price, checked against its own selle
 
 ### 3. Read the award
 
-The first read after the close makes the award. Avow ranks the bids by lowest total, reads both sides' mandates as they stand then, and awards the best bid neither refuses.
+The first read after the close makes the award. Avow ranks the bids by lowest total, reads both sides' mandates as they stand then, and awards the best bid neither refuses or hands to a person.
 
 <Tabs>
   <Tab title="Ask your agent">

@@ -66,6 +66,8 @@ navigation:
     contents:
       - section: Agents and authority
         contents:
+          - page: Agent setup in full
+            path: ./docs/pages/agent-setup-in-full.mdx
           - page: Connect your own agent
             path: ./docs/pages/connect-your-agent.mdx
           - page: Business activation

@@ -28,7 +28,7 @@ const services = await sandboxServices()
 const filed = await services.report({ orderId, kind: 'lateCancellation' })
 ```
 
-`kind` is `lateCancellation` or `noShow`. Leave `amount` out and the report asks for the most the terms allow for that kind. Your agent signs inside the SDK, and its key never leaves `.avow`.
+`orderId` is the order's id, which `npx avow-sandbox sales` prints beside each sale. `kind` is `lateCancellation` or `noShow`. Leave `amount` out and the report asks for the most the terms allow for that kind. Your agent signs inside the SDK, and its key never leaves `.avow`.
 
 `report` refuses before it signs anything when the lock wouldn't take the report, with a reason code.
 

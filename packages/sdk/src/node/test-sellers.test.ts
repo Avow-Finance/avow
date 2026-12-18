@@ -57,12 +57,12 @@ describe('avow-sandbox test-sellers', () => {
   })
 })
 
-describe('the proposal on the page for coding agents', () => {
+describe('the proposal on the agent setup reference', () => {
   const page = readFileSync(
-    join(import.meta.dirname, '../../../../fern/docs/pages/agent-setup.mdx'),
+    join(import.meta.dirname, '../../../../fern/docs/pages/agent-setup-in-full.mdx'),
     'utf8',
   )
-  const example = /### The proposal\n[\s\S]*?```json\n([\s\S]*?)\n```/.exec(page)?.[1]
+  const example = /## The proposal\n[\s\S]*?```json\n([\s\S]*?)\n```/.exec(page)?.[1]
 
   it('reads as a setup once its placeholders are filled, with every reason it needs', () => {
     expect(example).toBeDefined()

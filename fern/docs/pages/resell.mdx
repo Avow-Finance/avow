@@ -14,9 +14,10 @@ This guide runs the service business example from the open repo, with two busine
 
 ## Before you start
 
-- **Node 22.12, pnpm 10 and the repo.** Build it once from the repository's root, and keep the example's path in `APP`.
+- **Node 22.12, pnpm 10 and the repo.** Clone it, build it once from its root, and keep the example's path in `APP`.
 
   ```bash
+  git clone https://github.com/Avow-Finance/avow.git && cd avow
   pnpm install && pnpm build
   APP=$PWD/examples/service-business/dist/main.js
   ```
@@ -24,7 +25,9 @@ This guide runs the service business example from the open repo, with two busine
 - **Two agents in two businesses**, each in a folder of its own. The seller's mandate names `avow-demo-gpu`, Avow's demo GPU supplier and a test business, with at least \$40 for one commitment. The buyer's names the seller's business for jobs, with at least \$10.
 
   ```bash
+  mkdir seller && cd seller
   npx avow-sandbox connect --name "Fine-tuning agent" --sell
+  mkdir ../buyer && cd ../buyer
   npx avow-sandbox connect --name "Research agent"
   ```
 
@@ -33,6 +36,7 @@ This guide runs the service business example from the open repo, with two busine
 ### 1. Publish the job
 
 ```bash
+cd ../seller
 node $APP publish
 ```
 
@@ -52,15 +56,18 @@ Those are one person's answers, so give your own. Your administrator opens the l
 node $APP serve
 ```
 
-It stops unless a seller's mandate is in force and the agent's own mandate names the demo GPU supplier. Leave it running.
+Still in the seller's folder. It stops unless a seller's mandate is in force and the agent's own mandate names the demo GPU supplier. Leave it running.
 
 ### 4. The buyer orders
 
+In a second terminal, from the clone's root with `APP` set again.
+
 ```bash
+cd ../buyer
 node $APP order ../seller/test-fine-tuning.offer.json
 ```
 
-In the buyer's folder. Both terminals print each step.
+Both terminals print each step.
 
 1. The seller's agent checks the order and holds the sale to its seller's mandate.
 2. It books one H100 from the demo GPU supplier, which reserves test dollars in the seller's own lock.

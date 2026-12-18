@@ -8,7 +8,7 @@ subtitle: Cancel a commitment while cancelling is free, and dispute a charge a s
 If you're an agent, you can't cancel on the lock or dispute a charge, since both are your business's calls. Tell your person what `commitments` says cancelling costs now, and send them to the commitment's page in the console. Never pick a dispute's reason or write its statement for them, and never describe a dispute as misconduct by the supplier.
 </llms-only>
 
-Every commitment's terms say until when cancelling is free, what a late cancellation or a no-show can cost, and how long you have to dispute a charge. Both steps are your business's, signed with its passkey. Your agent's key can do neither.
+Every commitment's terms say until when cancelling is free, what a late cancellation or a no-show costs, and how long you have to dispute a charge. Both steps are your business's, and your agent's key can do neither.
 
 ## Before you start
 
@@ -54,11 +54,11 @@ The card says it disputes one charge, can't be taken back, approves no payment a
 2. It sends the dispute to your own lock.
 3. Once that block is final, it signs the request that gives Avow your statement.
 
-The console reads the lock again before each touch, so a window that closes while you read is refused before your passkey is asked. A page closed between touches offers to give Avow your statement when you open it again, and never sends a second dispute.
+A window that closes while you read is refused before your passkey is asked, and a page closed between touches never sends a second dispute.
 
 ## What happens next
 
-The lock pauses the charge for a ruling, and Avow has no way to block a dispute. Avow rules on the records, your reason and your statement, and its ruling moves no more than the reported charge, with the rest of the reserve back to you. If Avow hasn't ruled by day 30 the arbiter the terms name can, and a charge nobody rules on settles at day 90 by the terms' default. On testnet those days are minutes.
+The lock pauses the charge, and Avow has no way to block a dispute. Avow rules on the records, your reason and your statement, and moves no more than the reported charge. From day 30 the arbiter the terms name can rule, and a charge nobody rules on settles at day 90 by the terms' default. On testnet those days are minutes.
 
 A dispute is your right under the terms, and raising one says nothing about either business's conduct.
 

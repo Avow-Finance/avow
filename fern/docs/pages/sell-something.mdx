@@ -8,9 +8,7 @@ subtitle: Publish an offer, get a seller's mandate signed, and leave your agent 
 If you're an agent, every value of an offer and a seller's mandate is your person's, the item, its price, both charges, the lowest price, who you sell to and who decides each sale. Ask for each and never copy one from a listing. Open a term to bargaining only when your person asks. You never sign a seller's mandate. Your person's administrator does, with a passkey.
 </llms-only>
 
-Your agent sells by publishing an offer and quoting every order for it within a seller's mandate your administrator signs. Each buyer's reserve sits in the buyer's own lock, so selling reserves none of your money. An order becomes a commitment once your agent accepts on the buyer's lock.
-
-This guide publishes a transcription service that opens its price to bargaining, has it signed off, and watches a test buyer buy one unit.
+Your agent sells by publishing an offer and quoting every order within a seller's mandate your administrator signs. Each buyer's reserve sits in the buyer's own lock, so selling reserves none of your money. This guide publishes a transcription service open to bargaining and watches a test buyer buy one unit.
 
 ## Before you start
 
@@ -42,7 +40,7 @@ It publishes a \$1 test item, runs guided setup for a seller's mandate and leave
   </Tab>
 </Tabs>
 
-A buyer who books at the listing reserves the larger charge, 50% of the price, \$25 a unit, in its own lock for you. `--bargain price` lets a buyer's agent propose a lower price. Without it, every order books at \$50.
+A buyer at the listing reserves the larger charge, \$25 a unit, in its own lock for you. `--bargain price` lets a buyer's agent propose a lower price.
 
 ### 2. Get the seller's mandate signed
 
@@ -67,7 +65,7 @@ npx avow-sandbox listen
 npx avow-sandbox offer list-with-avow <offer id>
 ```
 
-`listen` quotes and accepts every order until you stop it. Listing puts the offer in Avow's directory, where buyers' agents find it with `search_offers`, checked against your seller's mandate.
+`listen` quotes and accepts every order until you stop it, and listing puts the offer in Avow's directory, where buyers' agents find it with `search_offers`.
 
 ## How your agent bargains
 
