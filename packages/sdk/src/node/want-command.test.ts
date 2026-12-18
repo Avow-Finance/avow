@@ -5,7 +5,7 @@ import { SANDBOX_PATHS, SERVICE_CATEGORY, type ServiceOfferVersion } from '@avow
 import { describe, expect, it, vi } from 'vitest'
 import type { SetUpOptions } from '../sandbox/setup-request.js'
 import { loadAgentItem, type SandboxStore } from '../sandbox/store.js'
-import { loadPendingWant } from '../sandbox/want-setup.js'
+import { loadPendingWant, savePendingWant } from '../sandbox/want-setup.js'
 import { folderWithAgent } from '../test/agent-folder.js'
 import { deployment, LOCK } from '../test/sandbox-business.js'
 import { avow, BUYER, h100, quotingSeller, TINDERBROOK } from '../test/want-setup-avow.js'
@@ -584,5 +584,33 @@ describe('avow-sandbox want --dry-run', () => {
     const bare = io(store, fake.fetch)
     expect(await runWant(wantFlags(by()).slice(0, 8), bare.io)).toBe(false)
     expect(bare.err.join('\n')).toContain('--business <legal name>')
+  })
+
+  it('reads a setup the folder already started from the folder alone, and asks Avow nothing', async () => {
+    forgetTold()
+    const dir = mkdtempSync(join(tmpdir(), 'avow-want-dry-kept-'))
+    const store = fileStore(join(dir, SANDBOX_DIR))
+    const deliverBy = by()
+    const want = {
+      what: 'H100 hour',
+      quantity: 192,
+      deliverBy: BigInt(Date.parse(deliverBy) / 1000),
+      maxTotal: 400_000_000n,
+    }
+    await savePendingWant(store, { want, offer: `0x${'cd'.repeat(32)}`, supplier: TINDERBROOK })
+    const fake = avow()
+    const seen = recording(fake)
+    const same = io(store, seen.fetch)
+    expect(await runWant(wantFlags(deliverBy), same.io)).toBe(true)
+    expect(told().result).toEqual({ status: 'setup_kept', sameWant: true })
+    expect(same.out.join('\n')).toContain('carries it on')
+    // Another want while that setup is kept sends nothing in a run, and the dry run says so.
+    forgetTold()
+    const other = io(store, seen.fetch)
+    expect(await runWant(wantFlags(deliverBy, 'A100 hour'), other.io)).toBe(false)
+    expect(told().result).toEqual({ status: 'setup_kept', sameWant: false })
+    // Reading a setup from Avow carries an approved one on, so the dry run asks Avow nothing.
+    expect(seen.paths).toEqual([])
+    expect(await loadPendingWant(store)).toMatchObject({ want: { what: 'H100 hour' } })
   })
 })

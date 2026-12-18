@@ -291,6 +291,17 @@ async function dryWant(
   const reach = io.fetch ? { fetch: io.fetch } : {}
   const now = BigInt(Math.floor(Date.now() / 1000))
   if (!(await loadAgentItem(io.store))) {
+    // A setup this folder already started is read from the folder alone, since reading one from
+    // Avow carries an approved setup on, which a dry run leaves to a run.
+    const kept = await loadPendingWant(io.store)
+    if (kept) {
+      const same = sameWant(kept.want, want)
+      tell({ status: 'setup_kept', sameWant: same })
+      const said = `This folder already keeps a setup it started for ${same ? 'this want' : `another want, ${quotedText(kept.want.what)}`}. A run reads where that setup stands first, and ${same ? 'carries it on, or proposes afresh once it has ended' : 'sends nothing for this want while it is open'}. npx avow-sandbox set-up status reads it. ${DRY_RUN_WORDS}`
+      if (!same) return fail(said)
+      io.out(said)
+      return true
+    }
     if (draft.business_name === undefined || draft.country === undefined) {
       return fail(
         'This folder has no agent, so want sets a business up first. Give --business <legal name> and --country <two letters> to see the setup it would propose.',
