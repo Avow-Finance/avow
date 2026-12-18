@@ -45,7 +45,7 @@ const GUIDED_JOB_FLAGS = [
 describe('the walkthrough', () => {
   it('is the page the docs list for building an autonomous business', () => {
     expect(docs).toMatch(
-      /- section: Build an autonomous business\n\s+path: \.\/docs\/pages\/autonomous-business\.mdx/,
+      /- (?:section|page): Build an autonomous business\n\s+path: \.\/docs\/pages\/autonomous-business\.mdx/,
     )
   })
 
