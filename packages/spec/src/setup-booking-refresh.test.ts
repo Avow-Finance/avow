@@ -12,11 +12,13 @@ import {
   type ServiceOfferVersion,
   serviceOfferTerms,
 } from './service.js'
+import { SERVICE_ORDER_CLOCK_SKEW } from './service-order.js'
 import type { SetupBooking } from './setup-booking.js'
 import {
   SETUP_BOOKING_REFRESH_HEADROOM,
   SETUP_BOOKING_REFRESH_READ,
   SETUP_BOOKING_REFRESHES_MAX,
+  setupBookingRefreshesFit,
   setupBookingRefreshHeard,
   setupBookingRefreshJson,
   setupBookingRefreshProblem,
@@ -201,6 +203,23 @@ describe('setupBookingRefreshProblem', () => {
     }
   })
 
+  it('refuses other units, another lead time and another category', async () => {
+    const next = await quotedAt(LATER, id('salt 1'))
+    const quote = next.quote
+    if (!quote) throw new Error('A refresh carries a quote')
+    const changed = (m: Partial<FirmQuote>): SetupBooking => ({
+      ...next,
+      quote: { ...quote, signed: { ...quote.signed, message: { ...quote.signed.message, ...m } } },
+    })
+    for (const swapped of [
+      changed({ quantity: 191 }),
+      changed({ leadTime: 2n * HOUR }),
+      { ...next, category: 'compute' },
+    ]) {
+      expect(setupBookingRefreshProblem(prev, swapped, at)?.code).toBe('setup.refresh_mismatch')
+    }
+  })
+
   it('refuses the same salt and a moment no later than the last', async () => {
     const sameSalt = await quotedAt(LATER, id('salt 0'))
     expect(setupBookingRefreshProblem(prev, sameSalt, at)?.code).toBe('setup.refresh_mismatch')
@@ -234,11 +253,27 @@ describe('setupBookingRefreshProblem', () => {
   })
 
   it("fits within the buyer's mandate a booking setup proposes, for every refresh in the setup's window", async () => {
-    // The setup was asked while the first quote stood, and lasts its lifetime from then, so the
-    // latest refresh builds its terms no later than that.
-    const latest = NOW + FIRM_QUOTE_LASTS + SETUP_LIFETIME
+    // The setup was asked while the first quote stood, and lasts its lifetime from then, and a
+    // quote may be built as far ahead of the clock as the skew allows, so the latest refresh builds
+    // its terms no later than all three.
+    const latest = NOW + FIRM_QUOTE_LASTS + SETUP_LIFETIME + SERVICE_ORDER_CLOCK_SKEW
     const moved = enforceableTerms((await quotedAt(latest, id('salt 1'))).terms).releaseDate
     expect(prev.buyer?.expiry).toBeGreaterThanOrEqual(moved)
+  })
+})
+
+describe('setupBookingRefreshesFit', () => {
+  it('holds for the mandate want proposes, and not for one cut back to the first release', async () => {
+    // Asked while the first quote stood, as a setup is.
+    const asked = { terms: prev, requestedAt: NOW + 60n }
+    expect(setupBookingRefreshesFit(asked)).toBe(true)
+    // It reads the same for a refreshed booking, since every time moved together.
+    const next = await quotedAt(LATER, id('salt 1'))
+    expect(setupBookingRefreshesFit({ ...asked, terms: { ...prev, booking: next } })).toBe(true)
+    const cut = { ...prev, buyer: prev.buyer && { ...prev.buyer, expiry: released } }
+    expect(setupBookingRefreshesFit({ ...asked, terms: cut })).toBe(false)
+    const { quote: _, ...plain } = first
+    expect(setupBookingRefreshesFit({ ...asked, terms: { ...prev, booking: plain } })).toBe(false)
   })
 })
 

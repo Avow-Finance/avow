@@ -303,7 +303,6 @@ export async function runWant(args: readonly string[], io: WantCommandIo): Promi
       onStep: (step) => io.out(stepLine(step)),
     })
     const told = approvedBookingAnswer(
-      kept.booked,
       ended,
       BigInt(Math.floor(Date.now() / 1000)),
       want.offsetMinutes,

@@ -25,6 +25,7 @@ import {
   type SetupTerms,
   setupAskJson,
   setupBookingAnswerJson,
+  setupBookingRefreshesFit,
   setupCeilingProblem,
   setupHash,
   setupSigningKeyDigest,
@@ -136,6 +137,12 @@ export type SetupEvent =
       link: string
       expiresAt: bigint
       earlierLink: EarlierLink
+      /**
+       * Whether the agent can get a fresh quote for the setup's booking while it waits: Avow says
+       * where the booking stands for refreshing, and the mandate covers every refresh, as
+       * `setupBookingRefreshes` reads it. Only then is a refresh promised or asked for.
+       */
+      bookingRefreshes: boolean
     }
   | { type: 'waiting'; expiresAt: bigint }
   /**
@@ -531,6 +538,7 @@ export async function setUpAvow(o: SetUpOptions): Promise<AgentItem> {
     expiresAt: request.expiresAt,
     earlierLink:
       held?.requestId == null ? 'none' : held.requestId === request.id ? 'unchanged' : 'replaced',
+    bookingRefreshes: setupBookingRefreshes(request),
   })
 
   let told = false
@@ -570,6 +578,14 @@ export async function setUpAvow(o: SetUpOptions): Promise<AgentItem> {
     signal: o.signal,
   })
 }
+
+/**
+ * Whether the agent can get a fresh quote for a setup's booking while it waits: Avow serves where
+ * the booking stands for refreshing, so it takes refreshes, and the buyer's mandate covers every
+ * refresh the setup could take, as `setupBookingRefreshesFit` reads it.
+ */
+export const setupBookingRefreshes = (request: SetupRequest): boolean =>
+  request.bookingRefresh !== undefined && setupBookingRefreshesFit(request)
 
 /**
  * The setup after giving `o.refreshBooking` its turn: the one Avow answered a refresh with, told as

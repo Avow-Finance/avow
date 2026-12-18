@@ -11,6 +11,7 @@ import {
   offerVersionId,
   proposedVersion,
   SERVICE_CATEGORY,
+  SETUP_BOOKING_REFRESH_HEADROOM,
   type ServiceOfferVersion,
   type SetupBookingRefresh,
   type SetupRequest,
@@ -25,6 +26,7 @@ import { describe, expect, it } from 'vitest'
 import { AvowApiError } from '../http.js'
 import { wantBookingRefresher } from './booking-refresh.js'
 import type { FirmQuoteAsker, FirmQuoteOutcome } from './firm-quote-buying.js'
+import { bookingAvowHolds } from './quoted-booking.js'
 import { memoryStore } from './store.js'
 import { type BookedWant, loadPendingWant, savePendingWant, wantSetupBuyer } from './want-setup.js'
 
@@ -68,7 +70,11 @@ const agent = privateKeyToAccount(generatePrivateKey())
 const PRICE = dollars(2)
 
 /** The seller's signed answer to `ask`, at the price it asked unless `price` says otherwise. */
-async function answer(ask: FirmQuoteAsk, price = ask.unitPrice): Promise<FirmQuoteOutcome> {
+async function answer(
+  ask: FirmQuoteAsk,
+  price = ask.unitPrice,
+  signer: typeof seller = seller,
+): Promise<FirmQuoteOutcome> {
   const version = proposedVersion(ask.offer, { unitPrice: price, leadTime: ask.leadTime })
   const terms = serviceOfferTerms(version, ask.quantity, ask.builtAt, SETTLEMENT)
   const message: FirmQuote = {
@@ -94,7 +100,7 @@ async function answer(ask: FirmQuoteAsk, price = ask.unitPrice): Promise<FirmQuo
       chainId: FACTORY.chainId,
       lock: FACTORY.verifyingContract,
       message,
-      signature: await seller.signTypedData(firmQuoteTypedData(message, FACTORY)),
+      signature: await signer.signTypedData(firmQuoteTypedData(message, FACTORY)),
     },
   }
 }
@@ -177,21 +183,35 @@ function setup(
 }
 
 /** A refresher over a fresh folder that kept the first booking, with its seller's asks counted. */
-async function world(o: { price?: bigint; now?: bigint } = {}) {
-  const store = memoryStore()
-  await savePendingWant(store, {
-    want: { what: 'H100', quantity: 192, deliverBy: NOW + 3n * HOUR, maxTotal: dollars(400) },
-    offer: offerVersionId(base),
-    supplier: SELLER,
-    booked: first,
-  })
+async function world(
+  o: {
+    price?: bigint
+    now?: bigint
+    /** Who signs the seller's answers, the seller's registered key unless another is named. */
+    signer?: typeof seller
+    /** The key Avow registered for the seller. */
+    registered?: Address
+    /** The folder, kept across a restart, or a fresh one. */
+    store?: ReturnType<typeof memoryStore>
+    /** What the seller's ask does, in place of answering. */
+    ask?: (ask: FirmQuoteAsk) => Promise<FirmQuoteOutcome>
+  } = {},
+) {
+  const store = o.store ?? memoryStore()
+  if (o.store === undefined)
+    await savePendingWant(store, {
+      want: { what: 'H100', quantity: 192, deliverBy: NOW + 3n * HOUR, maxTotal: dollars(400) },
+      offer: offerVersionId(base),
+      supplier: SELLER,
+      booked: first,
+    })
   const asks: FirmQuoteAsk[] = []
   const asker: FirmQuoteAsker = {
     buyerKey: agent.address,
     factory: FACTORY,
     ask: async (ask) => {
       asks.push(ask)
-      return answer(ask, o.price)
+      return o.ask ? o.ask(ask) : answer(ask, o.price, o.signer)
     },
   }
   let salt = 0
@@ -199,7 +219,7 @@ async function world(o: { price?: bigint; now?: bigint } = {}) {
     store,
     clock: () => o.now ?? NOW + 20n * 60n,
     firmQuote: async () => asker,
-    signingKeyOf: async () => seller.address,
+    signingKeyOf: async () => o.registered ?? seller.address,
     ceilings: async () => NO_SETUP_CEILINGS,
     random: () => `0x${(++salt).toString(16).padStart(64, '0')}` as Hex,
   })
@@ -324,6 +344,114 @@ describe("refreshing a want setup's booking", () => {
   })
 })
 
+describe('what a refresh never sends', () => {
+  it('sends nothing for a quote signed by another key, or by a key Avow never registered', async () => {
+    const stranger = privateKeyToAccount(generatePrivateKey())
+    const forged = await world({ signer: stranger })
+    expect(await forged.refresher(setup({ revision: 0, wanted: true }), forged.take)).toBeNull()
+    const unregistered = await world({ registered: stranger.address })
+    expect(
+      await unregistered.refresher(setup({ revision: 0, wanted: true }), unregistered.take),
+    ).toBeNull()
+    expect([...forged.asks, ...unregistered.asks]).toHaveLength(2)
+    expect([...forged.sent, ...unregistered.sent]).toHaveLength(0)
+  })
+
+  it("won't keep an answer for another setup", async () => {
+    const w = await world()
+    const elsewhere = async (r: SetupBookingRefresh) => ({
+      ...(await w.take(r)),
+      id: 'cd'.repeat(16),
+    })
+    await expect(w.refresher(setup({ revision: 0, wanted: true }), elsewhere)).rejects.toThrow(
+      /another setup/,
+    )
+  })
+
+  it("neither asks nor sends where the mandate was cut back and can't hold a refresh", async () => {
+    const w = await world()
+    const cut = setup({ revision: 0, wanted: true })
+    const buyer = cut.terms.buyer
+    if (!buyer) throw new Error('A booking setup proposes a buyer')
+    const release = enforceableTerms(first.booking.terms).releaseDate
+    const held = { ...cut, terms: { ...cut.terms, buyer: { ...buyer, expiry: release } } }
+    expect(await w.refresher(held as SetupRequest, w.take)).toBeNull()
+    expect(w.asks).toHaveLength(0)
+  })
+})
+
+describe('a refresh across a restart', () => {
+  it('asks nothing again for a revision a process asked for before it stopped', async () => {
+    const store = memoryStore()
+    await savePendingWant(store, {
+      want: { what: 'H100', quantity: 192, deliverBy: NOW + 3n * HOUR, maxTotal: usd(400) },
+      offer: offerVersionId(base),
+      supplier: SELLER,
+      booked: first,
+    })
+    // The process stops while the seller is asked, after it kept the revision it asked for.
+    const crashed = await world({
+      store,
+      ask: async () => {
+        throw new Error('The process stopped')
+      },
+    })
+    await expect(
+      crashed.refresher(setup({ revision: 0, wanted: true }), crashed.take),
+    ).rejects.toThrow(/stopped/)
+    expect((await loadPendingWant(store))?.refreshAsked).toBe(0)
+    // A new process over the same folder asks nothing for that revision.
+    const restarted = await world({ store })
+    expect(
+      await restarted.refresher(setup({ revision: 0, wanted: true }), restarted.take),
+    ).toBeNull()
+    expect(restarted.asks).toHaveLength(0)
+    // It asks once for the next revision the page asks for, from the booking Avow holds.
+    const refreshed = await bookedFor({
+      ...firstAsk,
+      builtAt: NOW + 10n * 60n,
+      salt: `0x${'54'.repeat(32)}`,
+    })
+    const next = await restarted.refresher(
+      setup({ revision: 1, wanted: true }, refreshed),
+      restarted.take,
+    )
+    expect(restarted.asks).toHaveLength(1)
+    expect(next?.bookingRefresh?.revision).toBe(2)
+  })
+
+  it('orders the refresh Avow holds once the person approved it, though the folder never heard', async () => {
+    const refreshed = await bookedFor({
+      ...firstAsk,
+      builtAt: NOW + 10n * 60n,
+      salt: `0x${'55'.repeat(32)}`,
+    })
+    const approved = setup({ revision: 1, wanted: false }, refreshed, {
+      state: 'active',
+      at: NOW + 12n * 60n,
+      transaction: `0x${'ab'.repeat(32)}`,
+    })
+    const checks = {
+      factory: async () => FACTORY,
+      signingKeyOf: async () => seller.address,
+      ceilings: async () => NO_SETUP_CEILINGS,
+    }
+    const ordered = await bookingAvowHolds(checks, approved, first)
+    expect(ordered?.booking.termsHash).toBe(refreshed.booking.termsHash)
+    expect(ordered?.builtAt).toBe(NOW + 10n * 60n)
+    // The same booking orders as kept, and one that's no refresh of it orders nothing.
+    expect(await bookingAvowHolds(checks, setup({ revision: 0, wanted: false }), first)).toBe(first)
+    const priced = await bookedFor({
+      ...firstAsk,
+      unitPrice: usd(1.5),
+      salt: `0x${'56'.repeat(32)}`,
+    })
+    expect(
+      await bookingAvowHolds(checks, setup({ revision: 1, wanted: false }, priced), first),
+    ).toBeNull()
+  })
+})
+
 describe("a booking setup's mandate", () => {
   it('ends late enough for every refresh in the setup window, only for a quoted booking', () => {
     const quoted = wantSetupBuyer(first.booking)
@@ -331,7 +459,7 @@ describe("a booking setup's mandate", () => {
     const listed = wantSetupBuyer(plain)
     const release = enforceableTerms(first.booking.terms).releaseDate
     expect(listed.expiry).toBe((release / DAY + 1n) * DAY - 1n)
-    expect(quoted.expiry).toBeGreaterThanOrEqual(release + 45n * 60n)
+    expect(quoted.expiry).toBeGreaterThanOrEqual(release + SETUP_BOOKING_REFRESH_HEADROOM)
   })
 
   it('drops the headroom only when it alone would pass the lifetime ceiling', () => {

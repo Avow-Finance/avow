@@ -2,8 +2,10 @@ import { type Address, isAddressEqual } from 'viem'
 import { z } from 'zod'
 import { canonicalJson } from './canonical.js'
 import { FIRM_QUOTE_LASTS } from './firm-quote.js'
+import { sameHex } from './json-fields.js'
 import { proposedVersion } from './negotiation.js'
 import { serviceOfferTerms } from './service.js'
+import { SERVICE_ORDER_CLOCK_SKEW } from './service-order.js'
 import { type SetupBooking, setupBookingJson } from './setup-booking.js'
 import {
   SETUP_LIFETIME,
@@ -12,6 +14,7 @@ import {
   type SetupTerms,
   setupTermsProblem,
 } from './setup-request.js'
+import { enforceableTerms } from './terms.js'
 import type { Terms } from './types.js'
 import { toWire } from './wire.js'
 
@@ -42,10 +45,12 @@ export const SETUP_BOOKING_REFRESHES_MAX = 3
  * How much later than its first booking's reserve is released a booking setup's buyer's mandate
  * ends, so a refresh never needs a longer mandate. A refresh can build its terms no later than the
  * setup's deadline, `SETUP_LIFETIME` after the setup was asked, and the setup was asked while the
- * first quote stood, which is at most `FIRM_QUOTE_LASTS` after the first terms were built. Every
- * time in the terms moves by the same amount, so the release moves by no more than both together.
+ * first quote stood, which is at most `FIRM_QUOTE_LASTS` after the first terms were built, and a
+ * quote may be built up to `SERVICE_ORDER_CLOCK_SKEW` ahead of the clock that judges it. Every time
+ * in the terms moves by the same amount, so the release moves by no more than all three together.
  */
-export const SETUP_BOOKING_REFRESH_HEADROOM = SETUP_LIFETIME + FIRM_QUOTE_LASTS
+export const SETUP_BOOKING_REFRESH_HEADROOM =
+  SETUP_LIFETIME + FIRM_QUOTE_LASTS + SERVICE_ORDER_CLOCK_SKEW
 
 /** A revision of a setup's booking: 0 as proposed, and one more for each refresh Avow took. */
 const revisionJson = z.number().int().min(0).max(SETUP_BOOKING_REFRESHES_MAX)
@@ -84,6 +89,26 @@ export const SETUP_BOOKING_REFRESH_READ = 'revision'
 /** Whether a request carrying `header` hears where its setup's booking stands for refreshing. */
 export const setupBookingRefreshHeard = (header: string | undefined): boolean =>
   header === SETUP_BOOKING_REFRESH_READ
+
+/**
+ * Whether every refresh a setup could take fits the buyer's mandate it proposes, so the agent may
+ * promise one and ask for one: the booking carries a seller's firm quote, and the mandate ends no
+ * earlier than the booking's reserve would be released if its terms were built at the latest moment
+ * a refresh can build them, the setup's deadline plus the clock skew a quote is allowed. Every time
+ * in the terms moves by the same amount, so this reads the same for every revision of the booking.
+ * A mandate `want` cut back to the first release to stay within the lifetime ceiling fails it.
+ */
+export function setupBookingRefreshesFit(r: {
+  terms: Pick<SetupTerms, 'buyer' | 'booking'>
+  requestedAt: bigint
+}): boolean {
+  const { buyer, booking } = r.terms
+  const quote = booking?.quote
+  if (!buyer || booking === undefined || quote === undefined) return false
+  const latest = r.requestedAt + SETUP_LIFETIME + SERVICE_ORDER_CLOCK_SKEW
+  const moved = latest - quote.signed.message.builtAt
+  return buyer.expiry >= enforceableTerms(booking.terms).releaseDate + (moved > 0n ? moved : 0n)
+}
 
 /**
  * Why `next` can't replace the booking of the setup whose terms are `prev`, at revision
@@ -129,12 +154,11 @@ export function setupBookingRefreshProblem(
   const no = (detail: string): SetupProblem => ({ code: 'setup.refresh_mismatch', detail })
   const newQuote = next.quote
   if (newQuote === undefined) return no("A refreshed booking carries the seller's fresh quote")
-  const same = (a: string, b: string) => a.toLowerCase() === b.toLowerCase()
   if (
     next.supplier !== old.supplier ||
     !isAddressEqual(next.payee, old.payee) ||
     next.category !== old.category ||
-    !same(next.commitmentId, old.commitmentId) ||
+    !sameHex(next.commitmentId, old.commitmentId) ||
     next.reserve !== old.reserve
   ) {
     return no("A refresh keeps the booking's supplier, payee, category, commitment and reserve")
@@ -143,7 +167,7 @@ export function setupBookingRefreshProblem(
   const now = newQuote.signed.message
   if (
     canonicalJson(toWire(newQuote.offer)) !== canonicalJson(toWire(oldQuote.offer)) ||
-    !same(now.baseOffer, was.baseOffer) ||
+    !sameHex(now.baseOffer, was.baseOffer) ||
     now.quantity !== was.quantity ||
     now.leadTime !== was.leadTime ||
     now.unitPrice !== was.unitPrice
@@ -151,7 +175,7 @@ export function setupBookingRefreshProblem(
     return no('A refresh keeps the offer version, units, lead time and unit price')
   }
   if (now.builtAt <= was.builtAt) return no('A refresh builds its terms later than the last')
-  if (same(next.salt, old.salt)) return no('A refresh fixes a salt of its own')
+  if (sameHex(next.salt, old.salt)) return no('A refresh fixes a salt of its own')
   let built: Terms
   try {
     built = serviceOfferTerms(proposedVersion(oldQuote.offer, was), was.quantity, now.builtAt, {

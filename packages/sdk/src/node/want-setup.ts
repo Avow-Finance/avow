@@ -249,13 +249,17 @@ export function firmQuoteLines(
 
 /**
  * When the person has to approve a setup that carries a booking, in their own time, and that it
- * lapses after that, since the supplier has to be able to accept the booking once it's funded. A
- * booking at a seller's firm quote can be quoted again at the same price while its setup waits,
- * which the page asks for when it's opened late, so that's said instead of asking again.
+ * lapses after that, since the supplier has to be able to accept the booking once it's funded.
+ * Where the agent can get a fresh quote while the setup waits, as `setupBookingRefreshes` reads
+ * it, that's said instead, and only as something it tries.
  */
-const approveByWords = (booking: SetupBooking, want: Pick<Want, 'offsetMinutes'>) =>
-  booking.quote
-    ? `Approve it by ${momentWords(setupBookingLapse(booking), want.offsetMinutes)} if you can, and if you open it later, this agent asks the seller for a fresh quote at the same price while the setup lasts.`
+const approveByWords = (
+  booking: SetupBooking,
+  want: Pick<Want, 'offsetMinutes'>,
+  refreshes: boolean,
+) =>
+  refreshes
+    ? `Approve it by ${momentWords(setupBookingLapse(booking), want.offsetMinutes)} if you can, and if you open it later, this agent tries to get a fresh quote from the seller at the same price while the setup lasts.`
     : `Approve it by ${momentWords(setupBookingLapse(booking), want.offsetMinutes)}, since the booking lapses after that and this agent has to ask again.`
 
 /**
@@ -283,7 +287,7 @@ export const nextSentences = (sentences: readonly string[]): string =>
 export function relayLines(
   choice: Extract<WantSetupChoice, { kind: 'propose' }>,
   want: Want,
-  s: { link: string; pairingCode: string },
+  s: { link: string; pairingCode: string; bookingRefreshes: boolean },
   opened = false,
 ): string[] {
   const { proposal, candidate } = choice
@@ -303,7 +307,7 @@ export function relayLines(
           `Then this agent bargains and books only at a price both agents agree within ${formatUsd(want.maxTotal)}, and reserves at most ${formatUsd(plannedQuote(want, candidate).reserve)} in your lock when it books.`,
         ]),
     paymentWords(candidate, priced),
-    ...(choice.booked ? [approveByWords(choice.booked.booking, want)] : []),
+    ...(choice.booked ? [approveByWords(choice.booked.booking, want, s.bookingRefreshes)] : []),
     opened
       ? `The page is open in your browser, so check it shows pairing code ${s.pairingCode}, then approve with your passkey, such as Touch ID.`
       : `Open ${s.link} and check it shows pairing code ${s.pairingCode}.`,
@@ -350,7 +354,7 @@ export function proposedLines(
           ]
         : []),
       pageWords(choice.booked !== null),
-      ...(choice.booked ? [bookingHoldsWords(choice.booked, want)] : []),
+      ...(choice.booked ? [bookingHoldsWords(choice.booked, want, s.bookingRefreshes)] : []),
       bookAfterWords(),
       setupLinkWaitsSentence(s.earlierLink, BigInt(s.expiresAt), want.offsetMinutes),
       SELLER_WORDS,
@@ -363,9 +367,9 @@ export function proposedLines(
  * When the booking's terms stop being approvable, since the setup approves exactly those terms and
  * the seller has to be able to accept them once they're funded.
  */
-const bookingHoldsWords = (booked: BookedWant, want: Want) =>
-  booked.booking.quote
-    ? `The setup approves this one booking on terms built now, which can be approved until ${momentWords(setupBookingLapse(booked.booking), want.offsetMinutes)}. If your person opens the page near or after then, the page asks for a fresh quote, and while this server keeps running this agent asks the seller again at the same price, at most ${SETUP_BOOKING_REFRESHES_MAX} times before the setup's own deadline, with nothing else changed. If the seller won't quote it again, call cancel_setup and want again to propose fresh terms.`
+const bookingHoldsWords = (booked: BookedWant, want: Want, refreshes: boolean) =>
+  refreshes
+    ? `The setup approves this one booking on terms built now, which can be approved until ${momentWords(setupBookingLapse(booked.booking), want.offsetMinutes)}. If your person opens the page near or after then, the page asks for a fresh quote, and while this server keeps running this agent tries to get one from the seller at the same price, at most ${SETUP_BOOKING_REFRESHES_MAX} times before the setup's own deadline, with nothing else changed. If the seller won't quote it again, call cancel_setup and want again to propose fresh terms.`
     : `The setup approves this one booking on terms built now, which can be approved until ${momentWords(setupBookingLapse(booked.booking), want.offsetMinutes)}. After that, call cancel_setup and want again to propose fresh terms.`
 
 /** What happens once the person approves, which every waiting answer says. */
@@ -379,7 +383,6 @@ const bookAfterWords = () =>
  * server's `want` answers with it and `avow-sandbox want` prints it.
  */
 export function approvedBookingAnswer(
-  booked: BookedWant,
   ended: ApprovedBookingOutcome,
   now: bigint,
   offsetMinutes?: number,
@@ -391,8 +394,8 @@ export function approvedBookingAnswer(
       isError: true,
     }
   }
+  const { booked, outcome } = ended
   const b = booked.booking
-  const { outcome } = ended
   const order = outcome.order
   const facts = {
     commitmentId: b.commitmentId,
@@ -518,7 +521,9 @@ function standingAnswer(s: SetupState, pending: PendingWant): ToolAnswer {
   const facts = { status: 'waiting_for_approval', offer: pending.offer, setup: s }
   if (s.at === 'waiting') {
     const resend = [
-      ...(pending.booked ? [approveByWords(pending.booked.booking, pending.want)] : []),
+      ...(pending.booked
+        ? [approveByWords(pending.booked.booking, pending.want, s.bookingRefreshes)]
+        : []),
       `Open ${s.link} and check it shows pairing code ${s.pairingCode}.`,
       'The link grants nothing by itself.',
     ]

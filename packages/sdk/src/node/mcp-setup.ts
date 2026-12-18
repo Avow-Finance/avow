@@ -10,6 +10,7 @@ import {
   type SetupStanding,
   savedSetup,
   setUpAvow,
+  setupBookingRefreshes,
   setupEndedSentence,
   setupLinkWaitsSentence,
   setupMoved,
@@ -96,6 +97,8 @@ export type SetupState =
       expiresAt: number
       /** What became of a link given before, which a setup read from Avow alone can't tell. */
       earlierLink: EarlierLink
+      /** Whether the agent can get a fresh quote for the setup's booking while it waits. */
+      bookingRefreshes: boolean
     }
   | { at: 'executing'; requestId: string }
   /** The person signed in to a business they already have, and the agent waits for its approval. */
@@ -130,6 +133,7 @@ function stateOf(s: SetupStanding): SetupState {
       link: s.link,
       expiresAt: Number(r.expiresAt),
       earlierLink: 'none',
+      bookingRefreshes: setupBookingRefreshes(r),
     }
   }
   return { at: 'executing', requestId: r.id }
@@ -232,6 +236,7 @@ export function mcpSetup(o: { store: SandboxStore; fetch?: typeof fetch; pollEve
               link: e.link,
               expiresAt: Number(e.expiresAt),
               earlierLink: e.earlierLink,
+              bookingRefreshes: e.bookingRefreshes,
             })
           } else if (e.type === 'executing' && latest?.at === 'waiting') {
             latest = { at: 'executing', requestId: latest.requestId }

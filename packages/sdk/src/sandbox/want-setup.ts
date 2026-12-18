@@ -1,8 +1,6 @@
 import {
   type DeclineReason,
   enforceableTerms,
-  type FirmQuote,
-  firmQuoteSignatureProblem,
   formatUsd,
   lengthOf,
   newSalt,
@@ -23,7 +21,8 @@ import {
   type SetupBuyerReasons,
   type SetupCeilings,
   type SetupProblem,
-  type Signed,
+  sameHex,
+  sameSetupBooking,
   serviceOfferTerms,
   serviceOfferVersionJson,
   setupAskedProblem,
@@ -39,6 +38,7 @@ import { sandboxAgent } from './agent.js'
 import { loadSandboxDeployment } from './deployment.js'
 import { type FirmQuoteAsker, sandboxFirmQuoteAsker } from './firm-quote-buying.js'
 import type { MandateLimits } from './mandate-limits.js'
+import { bookingAvowHolds, bookingFromQuote } from './quoted-booking.js'
 import { roundedUpLimit, roundedUpWithin } from './rounded-limit.js'
 import type { SandboxServices, ServiceBuyOutcome } from './services.js'
 import { SANDBOX_SCREEN_URL } from './session.js'
@@ -46,6 +46,7 @@ import {
   prepareSetupKey,
   readSetupBooking,
   readSetupCeilings,
+  readSetupStanding,
   type SetupCallOptions,
   type SetupProposal,
 } from './setup-request.js'
@@ -607,45 +608,22 @@ async function quotedSetup(
   })
   // Avow's answer couldn't be used, so nothing in it is trusted.
   if (answer.kind === 'unusable') return refused(answer.reason)
-  const signed: Signed<FirmQuote> = answer.quote
-  const q = signed.message
-  const signature = await firmQuoteSignatureProblem(signed, asker.factory)
-  if (signature) return refused(signature)
-  const registered = deps.signingKeyOf ? await deps.signingKeyOf(base.supplier) : null
-  if (!registered || registered.toLowerCase() !== q.signingKey.toLowerCase()) {
-    return refused('firm_quote.signature_invalid')
-  }
-  // The quote answers this ask: its units, moment, commitment and salt are the ones fixed here.
-  if (
-    q.quantity !== ask.quantity ||
-    q.builtAt !== ask.builtAt ||
-    q.commitmentId.toLowerCase() !== ask.commitmentId.toLowerCase() ||
-    q.salt.toLowerCase() !== ask.salt.toLowerCase()
-  ) {
-    return refused('firm_quote.mismatch')
-  }
-  let version: ServiceOfferVersion
-  try {
-    version = proposedVersion(base, q)
-  } catch {
-    return refused('terms.template_invalid')
-  }
-  const total = offerQuote(version, q.quantity).total
-  // The price the setup approves is never above the budget, nor above the budget's unit price.
-  if (total > want.maxTotal || q.unitPrice > budgetUnitPrice(base, want)) {
-    return { note: { outcome: 'over_budget', opening, quoted: total } }
-  }
-  const terms = serviceOfferTerms(version, q.quantity, q.builtAt, o.settlement)
-  const booking: SetupBooking = {
-    supplier: base.supplier,
+  const built = await bookingFromQuote(answer.quote, {
+    offer: base,
+    check: {
+      factory: asker.factory,
+      registeredKey: deps.signingKeyOf ? await deps.signingKeyOf(base.supplier) : null,
+    },
+    ask,
     payee: await deps.payeeOf(base.supplier),
-    category: SERVICE_CATEGORY,
-    commitmentId: ask.commitmentId,
-    salt: ask.salt,
-    terms,
-    termsHash: termsHash(terms, ask.salt),
-    reserve: enforceableTerms(terms).reserve,
-    quote: { offer: base, signed },
+    settlement: o.settlement,
+  })
+  if (!built.ok) return refused(built.reason)
+  const { booking } = built.booked
+  const total = offerQuote(built.booked.offer, built.booked.quantity).total
+  // The price the setup approves is never above the budget, nor above the budget's unit price.
+  if (total > want.maxTotal || answer.quote.message.unitPrice > budgetUnitPrice(base, want)) {
+    return { note: { outcome: 'over_budget', opening, quoted: total } }
   }
   const buyer = wantSetupBuyer(booking, { now: answeredAt, ceilings: o.ceilings })
   // The setup's own check, the quote's and the person's ask among it, and the key's one-time limit
@@ -657,8 +635,8 @@ async function quotedSetup(
     ) ?? setupDailyLimitProblem(booking.reserve, o.ceilings)
   if (problem) return refused(problem.code)
   return {
-    note: { outcome: 'agreed', opening, agreed: total, unitPrice: q.unitPrice },
-    booked: { offer: version, quantity: q.quantity, builtAt: q.builtAt, booking },
+    note: { outcome: 'agreed', opening, agreed: total, unitPrice: answer.quote.message.unitPrice },
+    booked: built.booked,
     buyer,
   }
 }
@@ -836,6 +814,8 @@ export type ApprovedBookingOutcome =
   | { kind: 'unapproved' }
   | {
       kind: 'ordered'
+      /** The booking ordered: the one the folder kept, or the refresh of it Avow holds. */
+      booked: BookedWant
       outcome: ServiceBuyOutcome
       seller: { name: string; testBusiness: boolean }
       authorized: MandateLimits
@@ -863,6 +843,12 @@ export async function bookSetupBooking(
     ...(read.screenUrl === undefined ? {} : { screenUrl: read.screenUrl }),
     ...(read.fetch ? { fetch: read.fetch } : {}),
   }
+  // When the person approved other terms than the folder kept, Avow may hold a refresh of the
+  // booking whose answer never reached this folder, so the folder orders that one once it checks
+  // as a refresh of its own.
+  const ordered = sameHex(approval.message.termsHash, booked.booking.termsHash)
+    ? booked
+    : await bookingToOrder(booked, read)
   const agent = await sandboxAgent({
     ...reach,
     ...(read.store ? { store: read.store } : {}),
@@ -870,7 +856,7 @@ export async function bookSetupBooking(
     log: () => {},
   })
   const authorized = await agent.limits()
-  const supplier = booked.offer.supplier
+  const supplier = ordered.offer.supplier
   // A setup books a test seller, named as the sandbox lists it, and one it no longer lists is
   // named by its id as a sandbox business no check has verified.
   const sellers = await sandboxTestSellers(reach)
@@ -879,14 +865,56 @@ export async function bookSetupBooking(
     ? { name: listed.name, testBusiness: true }
     : { name: supplier, testBusiness: false }
   const outcome = await services.buy({
-    offer: booked.offer,
-    quantity: booked.quantity,
-    builtAt: booked.builtAt,
-    fixed: { commitmentId: booked.booking.commitmentId, salt: booked.booking.salt },
+    offer: ordered.offer,
+    quantity: ordered.quantity,
+    builtAt: ordered.builtAt,
+    fixed: { commitmentId: ordered.booking.commitmentId, salt: ordered.booking.salt },
     humanApproval: approval,
     ...(onStep ? { onStep } : {}),
     ...(signal ? { signal } : {}),
     ...(pollEvery === undefined ? {} : { pollEvery }),
   })
-  return { kind: 'ordered', outcome, seller, authorized, agentKey: agent.mandate.message.agentKey }
+  return {
+    kind: 'ordered',
+    booked: ordered,
+    outcome,
+    seller,
+    authorized,
+    agentKey: agent.mandate.message.agentKey,
+  }
+}
+
+/**
+ * The booking to order for the folder's setup: `booked` when Avow holds the same, or Avow's when it
+ * checks as a refresh of it, by `bookingAvowHolds`. It throws when Avow holds another booking that
+ * doesn't, since ordering the kept one would be refused and nothing else is this folder's to order.
+ */
+async function bookingToOrder(booked: BookedWant, read: SetupCallOptions): Promise<BookedWant> {
+  const standing = await readSetupStanding(read)
+  const held = standing?.request.terms.booking
+  if (!standing || held === undefined || sameSetupBooking(held, booked.booking)) return booked
+  const send = read.fetch ?? ((input, init) => fetch(input, init))
+  const deployment = () => loadSandboxDeployment(read.screenUrl ?? SANDBOX_SCREEN_URL, send)
+  const taken = await bookingAvowHolds(
+    {
+      factory: async () => {
+        const d = await deployment()
+        return { chainId: d.chainId, verifyingContract: d.factory }
+      },
+      signingKeyOf: async (supplier) => {
+        const profile = await sandboxSupplierProfile((await deployment()).apiUrl, supplier, send)
+        if (!profile) throw new Error(`Avow has no sandbox supplier ${supplier}`)
+        return profile.signingKey
+      },
+      ceilings: async () => readSetupCeilings(await deployment(), send),
+    },
+    standing.request,
+    booked,
+  )
+  if (!taken) {
+    throw new Error(
+      "Avow holds another booking for this folder's setup than the one this folder kept, and it doesn't check as a fresh quote of it, so nothing was ordered.",
+    )
+  }
+  return taken
 }

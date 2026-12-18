@@ -1,36 +1,24 @@
 import {
   canonicalJson,
-  enforceableTerms,
-  type FirmQuote,
   type FirmQuoteAsk,
-  firmQuoteSignatureProblem,
   newSalt,
-  proposedVersion,
   SETUP_BOOKING_REFRESHES_MAX,
-  type SetupBooking,
   type SetupCeilings,
   type SetupRequest,
-  type Signed,
   sameSetupBooking,
-  serviceOfferTerms,
-  setupBookingRefreshProblem,
-  termsHash,
+  setupBookingRefreshesFit,
   toWire,
 } from '@avow-finance/spec'
 import type { Address, Hex } from 'viem'
 import { routeAbsent } from '../http.js'
 import { loadSandboxDeployment } from './deployment.js'
 import { type FirmQuoteAsker, sandboxFirmQuoteAsker } from './firm-quote-buying.js'
+import { bookingAvowHolds, checkedRefresh, type RefreshCheckDeps } from './quoted-booking.js'
 import { SANDBOX_SCREEN_URL } from './session.js'
 import { prepareSetupKey, readSetupCeilings, type SetupBookingRefresher } from './setup-request.js'
-import type { SandboxStore } from './store.js'
+import { type SandboxStore, whileSending } from './store.js'
 import { sandboxSupplierProfile } from './supplier-profile.js'
-import {
-  type BookedWant,
-  loadPendingWant,
-  type PendingWant,
-  savePendingWant,
-} from './want-setup.js'
+import { loadPendingWant, type PendingWant, savePendingWant } from './want-setup.js'
 
 /**
  * Refreshing the one booking a `want` setup approves while it waits. A booking's terms stop being
@@ -60,56 +48,6 @@ export interface BookingRefreshDeps {
   random?: () => Hex
 }
 
-/**
- * The booking a seller's signed quote fixes in place of `held`, the booking the setup holds, with
- * the order it makes once the setup is active, or null when the quote doesn't check: its signature
- * by the seller's registered signing key under the factory, and the booking it fixes as a refresh
- * of `held` at `revision` by `setupBookingRefreshProblem` at `now`, the whole setup check among it.
- */
-async function checkedRefresh(
-  deps: BookingRefreshDeps,
-  asker: FirmQuoteAsker,
-  prev: SetupRequest['terms'],
-  signed: Signed<FirmQuote>,
-  at: { revision: number; now: bigint },
-): Promise<BookedWant | null> {
-  const held = prev.booking
-  const quoted = held?.quote
-  if (held === undefined || quoted === undefined) return null
-  const q = signed.message
-  if (await firmQuoteSignatureProblem(signed, asker.factory)) return null
-  const registered = await deps.signingKeyOf(held.supplier)
-  if (registered.toLowerCase() !== q.signingKey.toLowerCase()) return null
-  let booking: SetupBooking
-  let offer: BookedWant['offer']
-  try {
-    offer = proposedVersion(quoted.offer, q)
-    const terms = serviceOfferTerms(offer, q.quantity, q.builtAt, {
-      arbiter: held.terms.resolution.arbiter,
-      day90SupplierShareBps: held.terms.resolution.day90SupplierShareBps,
-    })
-    booking = {
-      supplier: held.supplier,
-      payee: held.payee,
-      category: held.category,
-      commitmentId: held.commitmentId,
-      salt: q.salt,
-      terms,
-      termsHash: termsHash(terms, q.salt),
-      reserve: enforceableTerms(terms).reserve,
-      quote: { offer: quoted.offer, signed },
-    }
-  } catch {
-    return null
-  }
-  const problem = setupBookingRefreshProblem(prev, booking, {
-    ...at,
-    agentKey: asker.buyerKey,
-    ceilings: await deps.ceilings(),
-  })
-  return problem ? null : { offer, quantity: q.quantity, builtAt: q.builtAt, booking }
-}
-
 /** The setup's terms apart from its booking, in canonical form, which a refresh never changes. */
 const restOf = (terms: SetupRequest['terms']): string => {
   const { booking: _, ...rest } = terms
@@ -118,10 +56,13 @@ const restOf = (terms: SetupRequest['terms']): string => {
 
 /**
  * A refresher for `setUpAvow` that refreshes the booking of the folder's `want` setup when its page
- * asks. It does nothing for a setup with no kept want, a booking with no firm quote, or a
+ * asks. It does nothing for a setup with no kept want, a booking with no firm quote, a mandate that
+ * doesn't cover every refresh the setup could take, as `setupBookingRefreshesFit` reads it, or a
  * deployment that serves no word of refreshing. When Avow holds a booking other than the one the
  * folder kept, as after a refresh whose answer never reached the folder, it keeps Avow's only when
- * it checks as a refresh of the folder's, and otherwise sends nothing more.
+ * it checks as a refresh of the folder's, and otherwise sends nothing more. Each ask and send takes
+ * the folder's buying lock, as an order does, so two processes on one folder never ask for the
+ * same revision at once.
  */
 export function wantBookingRefresher(deps: BookingRefreshDeps): SetupBookingRefresher {
   // A deployment from before refreshes has no route for one, so it's sent none again.
@@ -131,75 +72,80 @@ export function wantBookingRefresher(deps: BookingRefreshDeps): SetupBookingRefr
     asker ??= deps.firmQuote()
     return asker
   }
+  const checks: RefreshCheckDeps = {
+    factory: async () => (await askerOnce()).factory,
+    signingKeyOf: deps.signingKeyOf,
+    ceilings: deps.ceilings,
+  }
   const random = deps.random ?? newSalt
-  return async (request, send) => {
+  return (request, send) => {
     const standing = request.bookingRefresh
     const held = request.terms.booking
-    if (absent || request.status.state !== 'waiting' || !standing || !held?.quote) return null
-    let pending: PendingWant | null = await loadPendingWant(deps.store)
-    if (!pending?.booked) return null
-    if (!sameSetupBooking(held, pending.booked.booking)) {
-      // The folder keeps Avow's booking only when it's a checked refresh of the one it kept, as
-      // it stood when its quote was built, since it may have lapsed since without ending the setup.
-      if (standing.revision === 0) return null
-      const adopted = await checkedRefresh(
-        deps,
-        await askerOnce(),
-        { ...request.terms, booking: pending.booked.booking },
-        held.quote.signed,
-        { revision: standing.revision - 1, now: held.quote.signed.message.builtAt },
-      )
-      if (!adopted || !sameSetupBooking(adopted.booking, held)) return null
-      pending = { ...pending, booked: adopted }
+    if (absent || request.status.state !== 'waiting' || !standing || !held?.quote) {
+      return Promise.resolve(null)
+    }
+    if (!setupBookingRefreshesFit(request)) return Promise.resolve(null)
+    return whileSending(deps.store, async () => {
+      let pending: PendingWant | null = await loadPendingWant(deps.store)
+      if (!pending?.booked) return null
+      const ours = await bookingAvowHolds(checks, request, pending.booked)
+      if (!ours) return null
+      if (ours !== pending.booked) {
+        pending = { ...pending, booked: ours }
+        await savePendingWant(deps.store, pending)
+      }
+      const { revision } = standing
+      if (!standing.wanted || revision >= SETUP_BOOKING_REFRESHES_MAX) return null
+      if (pending.refreshAsked !== undefined && pending.refreshAsked >= revision) return null
+      const now = deps.clock()
+      if (now >= request.expiresAt) return null
+      // Kept before the seller is asked, so each revision is asked for once, a restart among it.
+      pending = { ...pending, refreshAsked: revision }
       await savePendingWant(deps.store, pending)
-    }
-    const { revision } = standing
-    if (!standing.wanted || revision >= SETUP_BOOKING_REFRESHES_MAX) return null
-    if (pending.refreshAsked !== undefined && pending.refreshAsked >= revision) return null
-    const now = deps.clock()
-    if (now >= request.expiresAt) return null
-    // Kept before the seller is asked, so each revision is asked for once, a restart among it.
-    pending = { ...pending, refreshAsked: revision }
-    await savePendingWant(deps.store, pending)
-    const was = held.quote.signed.message
-    const ask: FirmQuoteAsk = {
-      offer: held.quote.offer,
-      quantity: was.quantity,
-      unitPrice: was.unitPrice,
-      leadTime: was.leadTime,
-      builtAt: now,
-      commitmentId: held.commitmentId,
-      salt: random(),
-    }
-    const quoter = await askerOnce()
-    const answer = await quoter.ask(ask)
-    if (answer.kind !== 'quoted') return null
-    const q = answer.quote.message
-    // The quote answers this ask: its moment and salt are the ones fixed here.
-    if (q.builtAt !== ask.builtAt || q.salt.toLowerCase() !== ask.salt.toLowerCase()) return null
-    const booked = await checkedRefresh(deps, quoter, request.terms, answer.quote, {
-      revision,
-      now: deps.clock(),
+      const was = held.quote?.signed.message
+      if (!was || !held.quote) return null
+      const ask: FirmQuoteAsk = {
+        offer: held.quote.offer,
+        quantity: was.quantity,
+        unitPrice: was.unitPrice,
+        leadTime: was.leadTime,
+        builtAt: now,
+        commitmentId: held.commitmentId,
+        salt: random(),
+      }
+      const quoter = await askerOnce()
+      const answer = await quoter.ask(ask)
+      if (answer.kind !== 'quoted') return null
+      const booked = await checkedRefresh(checks, request.terms, answer.quote, {
+        revision,
+        now: deps.clock(),
+        agentKey: quoter.buyerKey,
+        ask,
+      })
+      if (!booked) return null
+      let answered: SetupRequest
+      try {
+        answered = await send({ revision, booking: booked.booking })
+      } catch (error) {
+        if (routeAbsent(error)) absent = true
+        return null
+      }
+      // Avow's answer is this setup, holding exactly the booking sent at the next revision, with
+      // nothing else moved.
+      if (
+        answered.id !== request.id ||
+        !sameSetupBooking(answered.terms.booking, booked.booking) ||
+        answered.bookingRefresh?.revision !== revision + 1 ||
+        restOf(answered.terms) !== restOf(request.terms) ||
+        answered.expiresAt !== request.expiresAt
+      ) {
+        throw new Error(
+          'Avow answered the refresh with another setup than the one it was sent for.',
+        )
+      }
+      await savePendingWant(deps.store, { ...pending, booked })
+      return answered
     })
-    if (!booked) return null
-    let answered: SetupRequest
-    try {
-      answered = await send({ revision, booking: booked.booking })
-    } catch (error) {
-      if (routeAbsent(error)) absent = true
-      return null
-    }
-    // Avow's answer holds exactly the booking sent, at the next revision, and nothing else moved.
-    if (
-      !sameSetupBooking(answered.terms.booking, booked.booking) ||
-      answered.bookingRefresh?.revision !== revision + 1 ||
-      restOf(answered.terms) !== restOf(request.terms) ||
-      answered.expiresAt !== request.expiresAt
-    ) {
-      throw new Error('Avow answered the refresh with another setup than the one it was sent for.')
-    }
-    await savePendingWant(deps.store, { ...pending, booked })
-    return answered
   }
 }
 
