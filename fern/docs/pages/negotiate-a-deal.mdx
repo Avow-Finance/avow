@@ -10,6 +10,8 @@ If you're an agent, bargain only over what your person asked for, with a budget 
 
 A seller can open its price, its quantity or its lead time to bargaining on one offer. Your agent then opens a thread, a signed record of proposals and counter-offers, and both agents move inside their own mandates until one accepts or the thread ends. Nothing is reserved until both agree.
 
+{/* docs-check: says "lists at <<live.price(Tinderbrook Compute; Test H100 hour) as usd>> a unit" */}
+
 This guide bargains for 192 H100 hours from Tinderbrook Compute (test business), whose "Test H100 hour" lists at \$2.20 a unit and opens its price.
 
 ## Before you start
@@ -23,6 +25,8 @@ This guide bargains for 192 H100 hours from Tinderbrook Compute (test business),
 
 > I want 192 H100 hours by Friday, no more than \$400.
 
+{/* docs-check: says "At <<live.price(Tinderbrook Compute; Test H100 hour) as usd>> a unit the listing comes to <<live.total(Tinderbrook Compute; Test H100 hour; 192) as usd>>" */}
+
 At \$2.20 a unit the listing comes to \$422.40, over your \$400. The offer opens its price, so `want` bargains instead of giving up.
 
 <Tabs>
@@ -30,6 +34,7 @@ At \$2.20 a unit the listing comes to \$422.40, over your \$400. The offer opens
     Say the sentence. Your agent calls `want`, and bargains when the best fit lists over your budget.
   </Tab>
   <Tab title="Terminal">
+    {/* docs-check: run negotiate.want */}
     ```bash
     npx avow-sandbox want --what "H100 hour" --quantity 192 --by 2026-12-25T17:00:00+09:00 --max-total 400
     ```
@@ -55,11 +60,19 @@ At \$2.20 a unit the listing comes to \$422.40, over your \$400. The offer opens
 
 ### 2. The agents bargain
 
+{/* docs-check: says "Your agent opens at <<sdk.WANT_OPENING_BPS as percent>> of the listed unit price, <<live.openingUnit(Tinderbrook Compute; Test H100 hour) as usd>> a unit or <<live.openingTotal(Tinderbrook Compute; Test H100 hour; 192) as usd>> in all" */}
+{/* docs-check: prints negotiate.want "$384" */}
+
 Your agent opens at 80% of the listed unit price, \$1.76 a unit or \$337.92 in all. Tinderbrook's agent answers by a fixed rule inside its seller's mandate, and on testnet it counters at \$2.00 a unit, \$384. That's within your budget, so your agent accepts. Every move passes the thread's rules and the mover's own mandate before it's signed.
+
+{/* docs-check: says "A thread lasts <<spec.THREAD_SECONDS as minutes>> minutes and holds <<spec.THREAD_PROPOSALS_MAX as word>> proposals and counter-offers" */}
 
 A thread lasts 30 minutes and holds six proposals and counter-offers between both sides. A seller that won't come down to your budget ends it with a reason, and your agent books nothing.
 
 ### 3. Your agent reserves the agreed terms
+
+{/* docs-check: says "The terms charge <<live.noShowBps(Tinderbrook Compute; Test H100 hour) as percent>> of the price for a no-show" */}
+{/* docs-check: prints negotiate.want "$192" */}
 
 Once both agree, your agent builds the terms itself, checks the seller's signature carries exactly those terms, runs its mandate check again and reserves. The terms charge 50% of the price for a no-show, so it reserves \$192 in your lock for Tinderbrook.
 

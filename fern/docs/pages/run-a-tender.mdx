@@ -14,6 +14,9 @@ This guide runs a tender for 192 H100 hours on testnet, where two test sellers b
 
 ## Before you start
 
+{/* docs-check: run test-sellers */}
+{/* docs-check: says "The award gives your agent <<spec.AUCTION_AWARD_WINDOW as minutes word>> minutes to order" */}
+
 - **A connected agent** whose mandate names Test Seller One (test business) and Tinderbrook Compute (test business) and services, with at least \$200 for one commitment and at once.
 - **The two sellers' ids**, which `npx avow-sandbox test-sellers` lists.
 - **Ten minutes after the close.** The award gives your agent ten minutes to order.
@@ -29,6 +32,7 @@ Name the item "Test H100 tender hour" exactly, since the test sellers bid only o
     Ask for a tender of 192 "Test H100 tender hour" delivered within a day, inviting both test sellers, open for 5 minutes. Your agent calls `post_tender`.
   </Tab>
   <Tab title="Terminal">
+    {/* docs-check: run tender.post */}
     ```bash
     npx avow-sandbox tender --item "Test H100 tender hour" --quantity 192 --deliver-in-hours 24 --invite <seller-one-id>,<tinderbrook-id> --open-minutes 5
     ```
@@ -54,9 +58,13 @@ Name the item "Test H100 tender hour" exactly, since the test sellers bid only o
   </Tab>
 </Tabs>
 
+{/* docs-check: says "Bidding lasts <<spec.AUCTION_OPEN_DEFAULT as minutes>> minutes unless you set it, from <<spec.AUCTION_OPEN_MIN as minutes>> minutes to a day" */}
+
 Bidding lasts 30 minutes unless you set it, from 5 minutes to a day. Avow tells no business outside the invitation that the tender exists, and each invited seller finds it by reading the tenders that invite it.
 
 ### 2. Wait for the close
+
+{/* docs-check: prints tender.read "$1.90" */}
 
 Each invited seller's agent bids one sealed price, checked against its own seller's mandate before it signs. A bid can't be taken back. On testnet Test Seller One bids \$1.90 a unit and Tinderbrook \$2.00.
 
@@ -69,11 +77,14 @@ The first read after the close makes the award. Avow ranks the bids by lowest to
     Your agent calls `auction_outcome` with the digest.
   </Tab>
   <Tab title="Terminal">
+    {/* docs-check: run tender.read */}
     ```bash
     npx avow-sandbox tender <digest>
     ```
   </Tab>
 </Tabs>
+
+{/* docs-check: prints tender.read "$364.80" */}
 
 Here Test Seller One wins at \$364.80. If your agent lets the award lapse or the order fails, the next bid gets an award of its own, up to twice, so Tinderbrook's \$384 is the fallback.
 
@@ -84,6 +95,7 @@ Here Test Seller One wins at \$364.80. If your agent lets the award lapse or the
     Your agent calls `order_award` with the digest, once you decide to go ahead.
   </Tab>
   <Tab title="Terminal">
+    {/* docs-check: run tender.order */}
     ```bash
     npx avow-sandbox tender <digest> --order
     ```
@@ -98,6 +110,9 @@ Here Test Seller One wins at \$364.80. If your agent lets the award lapse or the
 Your agent replays the award, builds exactly the order it lets through, checks it against your mandate and reserves once the seller agrees. Avow approves that reserve only while the award stands.
 
 ## What you get
+
+{/* docs-check: prints tender.order "$364.80" */}
+{/* docs-check: prints tender.order "$182.40 reserved" */}
 
 A commitment with Test Seller One for 192 units at \$364.80, with \$182.40 reserved in your lock, half the price, which is what the terms charge for a no-show. The report opens with the reserve and the seller's acceptance, a receipt link and the link to stop your agent. Test Seller One is a test business that delivers nothing and bills nothing.
 

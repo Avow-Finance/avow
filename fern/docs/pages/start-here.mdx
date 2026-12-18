@@ -11,6 +11,8 @@ Everything on this page runs today on Tempo's Moderato testnet with test dollars
 
 ## Get started in two steps
 
+{/* docs-check: says "with Node <<sdk.NODE>> or later" */}
+
 **1. Add Avow to your agent.** Make a new empty folder for the agent and run one line in it, with Node 22.12 or later. Avow keeps the agent's key in `.avow` in that folder, so give the agent a folder of its own and never your home folder.
 
 ```bash
@@ -28,11 +30,18 @@ If your client fails with an expired login, sign in again and repeat the sentenc
 
 Your agent reads that as 192 H100 hours, 8 GPUs for 24 hours each, delivered by Friday for at most \$400, and calls `want`. With no Avow business yet, it asks you for the business's name and country, and then it does the rest.
 
+{/* docs-check: says "listed at <<live.price(Tinderbrook Compute; Test H100 hour) as usd>> a unit, <<live.total(Tinderbrook Compute; Test H100 hour; 192) as usd>> in all" */}
+{/* docs-check: says "opening at <<live.openingTotal(Tinderbrook Compute; Test H100 hour; 192) as usd>>" */}
+{/* docs-check: prints negotiate.want "$384" */}
+
 1. **It finds the cheapest fit.** Among Avow's test sellers that's 192 units of "Test H100 hour" from Tinderbrook Compute (test business), listed at \$2.20 a unit, \$422.40 in all. That's over your \$400, and Tinderbrook opens its price to bargaining.
 2. **It gets a firm quote before you touch anything.** Your agent makes its key, keeps it in `.avow`, and asks Tinderbrook's agent once for a firm price, opening at \$337.92. Tinderbrook's agent signs a quote at \$384, and your agent checks the signature and the terms before it trusts the figure. Nothing is reserved and no money moves. The whole step takes a few seconds.
 3. **It sends you one link with the exact booking.** The setup proposes one booking, \$384 for 192 H100 hours with a \$192 reserve, and a mandate for that seller only. Your agent gives you a pairing code, the link and a few short sentences, opening with "Tinderbrook Compute (test business) asked \$422.40. Its agent agreed \$384." When your agent runs on your computer, the page opens in your browser.
 4. **You approve within 10 minutes.** The seller's quote lapses about 10 minutes after the link arrives, and your agent's text says the exact time. On the page you create the business's passkey, check the code and approve "one booking for \$384 with Tinderbrook Compute (test business)". The passkey signs twice, once for the business and once for that booking, and lets your agent's key move that \$192 once and make no other booking. Miss the window and nothing is set up.
 5. **Your agent books without you typing anything.** It waits with `want` and `wait_seconds`, hears the approval, checks its mandate again and books exactly what you approved, then reports the \$192 reserve and a link anyone can check against the chain.
+
+{/* docs-check: prints negotiate.want "up to $76.80" */}
+{/* docs-check: prints negotiate.want "up to $192" */}
 
 The \$192 is the reserve, held against a late cancellation, up to \$76.80, or a no-show, up to \$192, and it comes back a day after the delivery deadline unless the seller charges. The \$384 is the price, billed by invoice outside the lock. Tinderbrook is a test business that delivers nothing and bills nothing, and no check has verified it.
 

@@ -32,6 +32,8 @@ const filed = await services.report({ orderId, kind: 'lateCancellation' })
 
 `report` refuses before it signs anything when the lock wouldn't take the report, with a reason code.
 
+{/* docs-check: says "the commitment already has <<spec.MAX_REPORTS as word>>" */}
+
 | Reason code | Why |
 | --- | --- |
 | `report.too_early` | Free cancellation hasn't ended, or for a no-show the delivery deadline hasn't passed |
@@ -53,6 +55,8 @@ Read where the charge stands with `commitment_events` or the SDK's commitment ev
 A confirmed charge on a service waits out a ten-minute contest window. With no dispute, the lock pays you the charge and gives the rest of the reserve back to the buyer. A dispute pauses the charge for a ruling, which moves no more than you reported.
 
 ## What you get
+
+{/* docs-check: says "which costs <<live.price(Tinderbrook Compute; Test GPU slot, charged when cancelled late) as usd>>" */}
 
 On Avow's test seller "Test GPU slot, charged when cancelled late", which costs \$20 with half charged for a late cancellation, a buyer who cancels late loses \$10 of its \$20 reserve to the seller and gets \$10 back. Your own offer's percentages set your figures the same way.
 

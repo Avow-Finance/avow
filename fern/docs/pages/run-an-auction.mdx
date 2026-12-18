@@ -34,6 +34,8 @@ An auction sells units of one offer you publish to whichever buyer bids highest.
   </Tab>
 </Tabs>
 
+{/* docs-check: says "Bidding lasts <<spec.AUCTION_OPEN_DEFAULT as minutes>> minutes unless you set it, from <<spec.AUCTION_OPEN_MIN as minutes>> minutes to a day" */}
+
 Bidding lasts 30 minutes unless you set it, from 5 minutes to a day. All the units go to one buyer.
 
 ### 2. Hand the digest to buyers
@@ -57,6 +59,8 @@ The first read after the close makes the award. Avow ranks the bids by highest p
 ```bash
 npx avow-sandbox auction <digest>
 ```
+
+{/* docs-check: says "The winner has <<spec.AUCTION_AWARD_WINDOW as minutes word>> minutes to order" */}
 
 The winner has ten minutes to order. If it declines or lets the award lapse, the next bid gets an award of its own, up to twice.
 

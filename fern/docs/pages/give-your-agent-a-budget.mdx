@@ -54,6 +54,8 @@ When a booking needs more than your agent holds, it asks.
   </Tab>
 </Tabs>
 
+{/* docs-check: says "<<live.ceiling(capPerCommitment) as usd>> for one commitment and <<live.ceiling(capOpenReserves) as usd>> at once on testnet today" */}
+
 You get a link. Open it, read the request and approve or decline with your passkey. Nothing widens until you approve, and a request nobody answers lapses after a day. A `mandate_change` request is held to the ceilings Avow publishes, \$3,000 for one commitment and \$10,000 at once on testnet today, for each value it widens. A `raise_limit` request isn't held to them, so read the figure it asks for before you approve.
 
 ## What you get
