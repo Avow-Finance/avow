@@ -10,6 +10,7 @@ import {
   type ServiceOfferVersion,
   type SetupCeilings,
   setupBookingJson,
+  setupBookingRefreshesFit,
   setupTermsProblem,
   toWire,
 } from '@avow-finance/spec'
@@ -238,7 +239,11 @@ const proposed = (c: WantSetupChoice) => {
   return c
 }
 
-const SETUP = { link: 'https://example.test/#setup-ab', pairingCode: 'ABCD-EFGH' }
+const SETUP = {
+  link: 'https://example.test/#setup-ab',
+  pairingCode: 'ABCD-EFGH',
+  bookingRefreshes: false,
+}
 
 describe('a firm quote before the passkey', () => {
   it('runs the demo: $2.20 listed, $1.76 opening, $2.00 quoted, $384, and one booking at those terms', async () => {
@@ -296,6 +301,21 @@ describe('a firm quote before the passkey', () => {
     ])
     expect(relay.join(' ')).toContain('books 192 H100 hours for $384 in total and holds $192')
     expect(relay.join(' ')).not.toContain('verified')
+    // A fresh quote is promised only where the agent can get one, and only as something it tries.
+    expect(relay.join(' ')).toContain('this agent has to ask again')
+    expect(relay.join(' ')).not.toContain('fresh quote')
+    const refreshing = relayLines(choice, want, { ...SETUP, bookingRefreshes: true }).join(' ')
+    expect(refreshing).toContain(
+      'this agent tries to get a fresh quote from the seller at the same price',
+    )
+    expect(refreshing).not.toContain('has to ask again')
+    // The mandate covers every refresh the setup could take, asked for at once.
+    expect(
+      setupBookingRefreshesFit({
+        terms: { buyer: choice.proposal.buyer, booking },
+        requestedAt: NOW,
+      }),
+    ).toBe(true)
   })
 
   it('keeps the quote, which quotes only the order of exactly that booking while it stands', async () => {

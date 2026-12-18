@@ -70,6 +70,7 @@ export {
   sandboxAuctions,
   type TenderDraft,
 } from './sandbox/auctions.js'
+export { sandboxBookingRefresher } from './sandbox/booking-refresh.js'
 export * from './sandbox/business.js'
 export * from './sandbox/business-check.js'
 export {
@@ -213,6 +214,7 @@ export {
   readSetupCeilings,
   readSetupStanding,
   type SetUpOptions,
+  type SetupBookingRefresher,
   type SetupCallOptions,
   type SetupEvent,
   type SetupProposal,

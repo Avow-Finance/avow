@@ -85,7 +85,7 @@ function relayFor(
   return relayLines(
     choice,
     want,
-    { link: 'https://example.test/#setup-x', pairingCode: 'AB-12' },
+    { link: 'https://example.test/#setup-x', pairingCode: 'AB-12', bookingRefreshes: false },
     opened,
   )
 }

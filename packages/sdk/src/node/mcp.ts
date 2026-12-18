@@ -2753,7 +2753,7 @@ export function mcpAgent(
       store,
       ...(options.fetch ? { fetch: options.fetch } : {}),
     })
-    return approvedBookingAnswer(booked, ended, clock(), offsetMinutes)
+    return approvedBookingAnswer(ended, clock(), offsetMinutes)
   }
 
   async function order(args: Record<string, unknown>): Promise<ToolAnswer> {

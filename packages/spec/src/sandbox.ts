@@ -206,6 +206,17 @@ export const SANDBOX_PATHS = {
    */
   setupBooking: (id: string) => `/v1/sandbox/setup-requests/${approvalRequestId(id)}/booking`,
   /**
+   * Where the same key refreshes the one booking its waiting setup approves, signed the same way,
+   * with a `SetupBookingRefresh`: the revision it replaces and the booking the seller's fresh firm
+   * quote fixes. Avow takes it only while the setup waits within its deadline, at the revision it
+   * holds, as `setupBookingRefreshProblem` passes it, and answers with the setup holding the new
+   * booking at the next revision. The deadline never moves, and a setup takes at most
+   * `SETUP_BOOKING_REFRESHES_MAX` refreshes. A deployment from before refreshes answers that it
+   * has no such route, and the SDK then refreshes nothing.
+   */
+  setupBookingRefresh: (id: string) =>
+    `/v1/sandbox/setup-requests/${approvalRequestId(id)}/booking-refresh`,
+  /**
    * Where an agent whose person has no business yet asks a seller once for a firm quote, signed by
    * its own key under the factory, with a `FirmQuoteAsk`. Avow answers with the ask as
    * `FirmQuoteAskStanding`, waiting. It reaches only a seller whose developer opted in to answer

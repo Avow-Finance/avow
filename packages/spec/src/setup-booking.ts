@@ -12,6 +12,7 @@ import { canonicalJson } from './canonical.js'
 import type { HumanApproval, Signed } from './eip712.js'
 import { type QuotedBooking, quotedBookingJson } from './firm-quote.js'
 import { firmQuoteAskProblem } from './firm-quote-ask.js'
+import { sameHex } from './json-fields.js'
 import { proposedVersion } from './negotiation.js'
 import { toTokenUnits } from './rail.js'
 import type { ReasonCode } from './reasons.js'
@@ -267,23 +268,22 @@ export function setupBookingReserveProblem(
 ): SetupBookingReserveProblem | null {
   const { booking, approval } = kept
   if (booking === undefined || approval === undefined) return 'setup.booking_missing'
-  const same = (a: string, b: string) => a.toLowerCase() === b.toLowerCase()
   const m = asked.approval.message
   const sameApproval =
     asked.approval.chainId === approval.chainId &&
-    same(asked.approval.lock, approval.lock) &&
-    same(asked.approval.signature, approval.signature) &&
+    sameHex(asked.approval.lock, approval.lock) &&
+    sameHex(asked.approval.signature, approval.signature) &&
     canonicalJson(toWire(m)) === canonicalJson(toWire(approval.message))
   if (
     !sameApproval ||
-    !same(m.mandateHash, asked.mandateHash) ||
-    !same(booking.commitmentId, asked.commitmentId) ||
-    !same(booking.termsHash, asked.termsHash) ||
+    !sameHex(m.mandateHash, asked.mandateHash) ||
+    !sameHex(booking.commitmentId, asked.commitmentId) ||
+    !sameHex(booking.termsHash, asked.termsHash) ||
     booking.supplier !== asked.supplier ||
     !isAddressEqual(booking.payee, asked.payee) ||
     booking.reserve !== asked.reserve ||
-    !same(m.commitmentId, booking.commitmentId) ||
-    !same(m.termsHash, booking.termsHash) ||
+    !sameHex(m.commitmentId, booking.commitmentId) ||
+    !sameHex(m.termsHash, booking.termsHash) ||
     m.amount !== booking.reserve
   ) {
     return 'setup.booking_mismatch'
@@ -323,7 +323,6 @@ export function firmQuoteProblem(
   if (carried === undefined) return null
   const { offer } = carried
   const q = carried.signed.message
-  const same = (a: string, b: string) => a.toLowerCase() === b.toLowerCase()
   if (soundOfferVersion(offer) === null) return 'firm_quote.mismatch'
   let baseId: Hex
   try {
@@ -332,13 +331,13 @@ export function firmQuoteProblem(
     return 'firm_quote.mismatch'
   }
   if (
-    !same(baseId, q.baseOffer) ||
+    !sameHex(baseId, q.baseOffer) ||
     offer.supplier !== q.seller ||
     booking.supplier !== q.seller ||
     !isAddressEqual(q.buyerKey, at.buyerKey) ||
-    !same(q.commitmentId, booking.commitmentId) ||
-    !same(q.salt, booking.salt) ||
-    !same(q.termsHash, booking.termsHash) ||
+    !sameHex(q.commitmentId, booking.commitmentId) ||
+    !sameHex(q.salt, booking.salt) ||
+    !sameHex(q.termsHash, booking.termsHash) ||
     booking.category !== SERVICE_CATEGORY
   ) {
     return 'firm_quote.mismatch'
@@ -357,7 +356,7 @@ export function firmQuoteProblem(
   }
   if (
     canonicalJson(toWire(built)) !== canonicalJson(toWire(booking.terms)) ||
-    !same(termsHash(built, q.salt), q.termsHash)
+    !sameHex(termsHash(built, q.salt), q.termsHash)
   ) {
     return 'firm_quote.mismatch'
   }

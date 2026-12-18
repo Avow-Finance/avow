@@ -374,6 +374,73 @@
         }
       }
     },
+    "/v1/sandbox/setup-requests/{requestId}/booking-refresh": {
+      "post": {
+        "operationId": "refreshSetupBooking",
+        "tags": [
+          "Agents"
+        ],
+        "summary": "Refresh a setup's booking",
+        "description": "Replaces the one booking a waiting setup approves with the same booking at new times, when its page asked for a fresh quote. The agent asks the same seller again at the same price and sends the booking the new firm quote fixes, with the revision it replaces. Avow takes it only while the setup waits within its deadline, at the revision it holds, as `setupBookingRefreshProblem` passes it, refusing an earlier revision as `setup.refresh_stale`, a fourth refresh as `setup.refresh_limit`, a booking that changes more than its times as `setup.refresh_mismatch`, and a setup with no quoted booking as `setup.refresh_unavailable`. The setup's deadline never moves. An approval the page made of an earlier revision is refused as `setup.proposal_refreshed`. Signed under the factory.\n\nSigned by the agent's key, under the factory's domain.",
+        "security": [
+          {
+            "AvowSignature": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "requestId",
+            "in": "path",
+            "required": true,
+            "description": "The request's id, 32 lower-case hex characters",
+            "schema": {
+              "type": "string"
+            },
+            "example": "7c1f0a9d3e5b48c2a6f1d0e9b8c7a654"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RefreshSetupBookingRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The setup, holding the refreshed booking at the next revision",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StartSetupAnswer"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Refusal400"
+          },
+          "401": {
+            "$ref": "#/components/responses/Refusal401"
+          },
+          "404": {
+            "$ref": "#/components/responses/Refusal404"
+          },
+          "409": {
+            "$ref": "#/components/responses/Refusal409"
+          },
+          "410": {
+            "$ref": "#/components/responses/Refusal410"
+          },
+          "503": {
+            "$ref": "#/components/responses/Refusal503"
+          }
+        }
+      }
+    },
     "/v1/enrollments": {
       "post": {
         "operationId": "enroll",
@@ -9650,6 +9717,11 @@
                           "setup.moved_to_connect",
                           "setup.move_unavailable",
                           "setup.proof_replaced",
+                          "setup.proposal_refreshed",
+                          "setup.refresh_limit",
+                          "setup.refresh_mismatch",
+                          "setup.refresh_unavailable",
+                          "setup.refresh_stale",
                           "passkey.required",
                           "passkey.type_invalid",
                           "passkey.challenge_mismatch",
@@ -10257,6 +10329,11 @@
                           "setup.moved_to_connect",
                           "setup.move_unavailable",
                           "setup.proof_replaced",
+                          "setup.proposal_refreshed",
+                          "setup.refresh_limit",
+                          "setup.refresh_mismatch",
+                          "setup.refresh_unavailable",
+                          "setup.refresh_stale",
                           "passkey.required",
                           "passkey.type_invalid",
                           "passkey.challenge_mismatch",
@@ -10858,6 +10935,11 @@
                           "setup.moved_to_connect",
                           "setup.move_unavailable",
                           "setup.proof_replaced",
+                          "setup.proposal_refreshed",
+                          "setup.refresh_limit",
+                          "setup.refresh_mismatch",
+                          "setup.refresh_unavailable",
+                          "setup.refresh_stale",
                           "passkey.required",
                           "passkey.type_invalid",
                           "passkey.challenge_mismatch",
@@ -11455,6 +11537,11 @@
                           "setup.moved_to_connect",
                           "setup.move_unavailable",
                           "setup.proof_replaced",
+                          "setup.proposal_refreshed",
+                          "setup.refresh_limit",
+                          "setup.refresh_mismatch",
+                          "setup.refresh_unavailable",
+                          "setup.refresh_stale",
                           "passkey.required",
                           "passkey.type_invalid",
                           "passkey.challenge_mismatch",
@@ -12262,6 +12349,11 @@
                           "setup.moved_to_connect",
                           "setup.move_unavailable",
                           "setup.proof_replaced",
+                          "setup.proposal_refreshed",
+                          "setup.refresh_limit",
+                          "setup.refresh_mismatch",
+                          "setup.refresh_unavailable",
+                          "setup.refresh_stale",
                           "passkey.required",
                           "passkey.type_invalid",
                           "passkey.challenge_mismatch",
@@ -12854,6 +12946,11 @@
                           "setup.moved_to_connect",
                           "setup.move_unavailable",
                           "setup.proof_replaced",
+                          "setup.proposal_refreshed",
+                          "setup.refresh_limit",
+                          "setup.refresh_mismatch",
+                          "setup.refresh_unavailable",
+                          "setup.refresh_stale",
                           "passkey.required",
                           "passkey.type_invalid",
                           "passkey.challenge_mismatch",
@@ -13619,6 +13716,11 @@
                           "setup.moved_to_connect",
                           "setup.move_unavailable",
                           "setup.proof_replaced",
+                          "setup.proposal_refreshed",
+                          "setup.refresh_limit",
+                          "setup.refresh_mismatch",
+                          "setup.refresh_unavailable",
+                          "setup.refresh_stale",
                           "passkey.required",
                           "passkey.type_invalid",
                           "passkey.challenge_mismatch",
@@ -14394,6 +14496,11 @@
                           "setup.moved_to_connect",
                           "setup.move_unavailable",
                           "setup.proof_replaced",
+                          "setup.proposal_refreshed",
+                          "setup.refresh_limit",
+                          "setup.refresh_mismatch",
+                          "setup.refresh_unavailable",
+                          "setup.refresh_stale",
                           "passkey.required",
                           "passkey.type_invalid",
                           "passkey.challenge_mismatch",
@@ -15062,6 +15169,11 @@
                           "setup.moved_to_connect",
                           "setup.move_unavailable",
                           "setup.proof_replaced",
+                          "setup.proposal_refreshed",
+                          "setup.refresh_limit",
+                          "setup.refresh_mismatch",
+                          "setup.refresh_unavailable",
+                          "setup.refresh_stale",
                           "passkey.required",
                           "passkey.type_invalid",
                           "passkey.challenge_mismatch",
@@ -16471,6 +16583,24 @@
                   "mandate"
                 ],
                 "additionalProperties": false
+              },
+              "bookingRefresh": {
+                "type": "object",
+                "properties": {
+                  "revision": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 3
+                  },
+                  "wanted": {
+                    "type": "boolean"
+                  }
+                },
+                "required": [
+                  "revision",
+                  "wanted"
+                ],
+                "additionalProperties": false
               }
             },
             "required": [
@@ -16488,6 +16618,885 @@
             "additionalProperties": false
           }
         ]
+      },
+      "RefreshSetupBookingRequest": {
+        "$id": "#/components/schemas/RefreshSetupBookingRequest",
+        "type": "object",
+        "properties": {
+          "revision": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 3
+          },
+          "booking": {
+            "type": "object",
+            "properties": {
+              "supplier": {
+                "type": "string",
+                "pattern": "^[A-Za-z0-9_-]{1,100}$"
+              },
+              "payee": {
+                "type": "string",
+                "pattern": "^0x[0-9a-fA-F]{40}$"
+              },
+              "category": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 200
+              },
+              "commitmentId": {
+                "type": "string",
+                "pattern": "^0x[0-9a-fA-F]{64}$"
+              },
+              "salt": {
+                "type": "string",
+                "pattern": "^0x[0-9a-fA-F]{64}$"
+              },
+              "terms": {
+                "oneOf": [
+                  {
+                    "type": "object",
+                    "properties": {
+                      "version": {
+                        "type": "number",
+                        "const": 2
+                      },
+                      "currency": {
+                        "type": "string",
+                        "enum": [
+                          "USD"
+                        ]
+                      },
+                      "amountDecimals": {
+                        "type": "number",
+                        "const": 6
+                      },
+                      "template": {
+                        "type": "string",
+                        "const": "gpu-reservation/1"
+                      },
+                      "subject": {
+                        "type": "object",
+                        "properties": {
+                          "resource": {
+                            "type": "object",
+                            "properties": {
+                              "gpu": {
+                                "type": "string",
+                                "minLength": 1
+                              },
+                              "count": {
+                                "type": "integer",
+                                "exclusiveMinimum": 0,
+                                "maximum": 9007199254740991
+                              },
+                              "region": {
+                                "type": "string",
+                                "minLength": 1
+                              },
+                              "sku": {
+                                "type": "string",
+                                "minLength": 1
+                              }
+                            },
+                            "required": [
+                              "gpu",
+                              "count",
+                              "region",
+                              "sku"
+                            ],
+                            "additionalProperties": false
+                          },
+                          "windowStart": {
+                            "type": "string",
+                            "pattern": "^(0|[1-9][0-9]*)$"
+                          },
+                          "windowDuration": {
+                            "type": "string",
+                            "pattern": "^(0|[1-9][0-9]*)$"
+                          }
+                        },
+                        "required": [
+                          "resource",
+                          "windowStart",
+                          "windowDuration"
+                        ],
+                        "additionalProperties": false
+                      },
+                      "consideration": {
+                        "oneOf": [
+                          {
+                            "type": "object",
+                            "properties": {
+                              "kind": {
+                                "type": "string",
+                                "const": "rate"
+                              },
+                              "amount": {
+                                "type": "string",
+                                "pattern": "^(0|[1-9][0-9]*)$"
+                              },
+                              "unit": {
+                                "type": "string",
+                                "minLength": 1
+                              }
+                            },
+                            "required": [
+                              "kind",
+                              "amount",
+                              "unit"
+                            ],
+                            "additionalProperties": false
+                          },
+                          {
+                            "type": "object",
+                            "properties": {
+                              "kind": {
+                                "type": "string",
+                                "const": "fixed"
+                              },
+                              "amount": {
+                                "type": "string",
+                                "pattern": "^(0|[1-9][0-9]*)$"
+                              }
+                            },
+                            "required": [
+                              "kind",
+                              "amount"
+                            ],
+                            "additionalProperties": false
+                          }
+                        ]
+                      },
+                      "remedies": {
+                        "type": "object",
+                        "properties": {
+                          "acceptBy": {
+                            "type": "string",
+                            "pattern": "^(0|[1-9][0-9]*)$"
+                          },
+                          "freeCancelBy": {
+                            "type": "string",
+                            "pattern": "^(0|[1-9][0-9]*)$"
+                          },
+                          "charges": {
+                            "minItems": 1,
+                            "maxItems": 4,
+                            "type": "array",
+                            "items": {
+                              "type": "object",
+                              "properties": {
+                                "kind": {
+                                  "type": "string",
+                                  "enum": [
+                                    "lateCancellation",
+                                    "noShow"
+                                  ]
+                                },
+                                "amount": {
+                                  "type": "string",
+                                  "pattern": "^(0|[1-9][0-9]*)$"
+                                },
+                                "earliest": {
+                                  "type": "string",
+                                  "pattern": "^(0|[1-9][0-9]*)$"
+                                }
+                              },
+                              "required": [
+                                "kind",
+                                "amount",
+                                "earliest"
+                              ],
+                              "additionalProperties": false
+                            }
+                          },
+                          "chargeDeadline": {
+                            "type": "string",
+                            "pattern": "^(0|[1-9][0-9]*)$"
+                          }
+                        },
+                        "required": [
+                          "acceptBy",
+                          "freeCancelBy",
+                          "charges",
+                          "chargeDeadline"
+                        ],
+                        "additionalProperties": false
+                      },
+                      "resolution": {
+                        "type": "object",
+                        "properties": {
+                          "contestWindow": {
+                            "type": "string",
+                            "pattern": "^(0|[1-9][0-9]*)$"
+                          },
+                          "arbiter": {
+                            "type": "string",
+                            "pattern": "^0x[0-9a-fA-F]{40}$"
+                          },
+                          "day90SupplierShareBps": {
+                            "type": "integer",
+                            "minimum": 0,
+                            "maximum": 10000
+                          }
+                        },
+                        "required": [
+                          "contestWindow",
+                          "arbiter",
+                          "day90SupplierShareBps"
+                        ],
+                        "additionalProperties": false
+                      },
+                      "backing": {
+                        "oneOf": [
+                          {
+                            "type": "object",
+                            "properties": {
+                              "kind": {
+                                "type": "string",
+                                "const": "reserve"
+                              },
+                              "side": {
+                                "type": "string",
+                                "const": "buyer"
+                              },
+                              "amount": {
+                                "type": "string",
+                                "pattern": "^(0|[1-9][0-9]*)$"
+                              },
+                              "releaseDate": {
+                                "type": "string",
+                                "pattern": "^(0|[1-9][0-9]*)$"
+                              }
+                            },
+                            "required": [
+                              "kind",
+                              "side",
+                              "amount",
+                              "releaseDate"
+                            ],
+                            "additionalProperties": false
+                          }
+                        ]
+                      }
+                    },
+                    "required": [
+                      "version",
+                      "currency",
+                      "amountDecimals",
+                      "template",
+                      "subject",
+                      "consideration",
+                      "remedies",
+                      "resolution",
+                      "backing"
+                    ],
+                    "additionalProperties": false
+                  },
+                  {
+                    "$ref": "#/components/schemas/JobTerms"
+                  },
+                  {
+                    "type": "object",
+                    "properties": {
+                      "version": {
+                        "type": "number",
+                        "const": 2
+                      },
+                      "currency": {
+                        "type": "string",
+                        "enum": [
+                          "USD"
+                        ]
+                      },
+                      "amountDecimals": {
+                        "type": "number",
+                        "const": 6
+                      },
+                      "template": {
+                        "type": "string",
+                        "const": "service/1"
+                      },
+                      "subject": {
+                        "type": "object",
+                        "properties": {
+                          "offer": {
+                            "type": "string",
+                            "pattern": "^0x[0-9a-fA-F]{64}$"
+                          },
+                          "item": {
+                            "type": "object",
+                            "properties": {
+                              "name": {
+                                "type": "string",
+                                "minLength": 1,
+                                "maxLength": 120
+                              },
+                              "summary": {
+                                "type": "string",
+                                "minLength": 1,
+                                "maxLength": 280
+                              }
+                            },
+                            "required": [
+                              "name",
+                              "summary"
+                            ],
+                            "additionalProperties": false
+                          },
+                          "quantity": {
+                            "type": "integer",
+                            "minimum": 1,
+                            "maximum": 1000000
+                          },
+                          "delivery": {
+                            "type": "object",
+                            "properties": {
+                              "by": {
+                                "type": "string",
+                                "pattern": "^(0|[1-9][0-9]*)$"
+                              },
+                              "evidence": {
+                                "type": "string",
+                                "minLength": 1,
+                                "maxLength": 280
+                              }
+                            },
+                            "required": [
+                              "by",
+                              "evidence"
+                            ],
+                            "additionalProperties": false
+                          },
+                          "payment": {
+                            "type": "object",
+                            "properties": {
+                              "route": {
+                                "type": "string",
+                                "enum": [
+                                  "transfer",
+                                  "invoice"
+                                ]
+                              },
+                              "dueBy": {
+                                "type": "string",
+                                "pattern": "^(0|[1-9][0-9]*)$"
+                              }
+                            },
+                            "required": [
+                              "route",
+                              "dueBy"
+                            ],
+                            "additionalProperties": false
+                          }
+                        },
+                        "required": [
+                          "offer",
+                          "item",
+                          "quantity",
+                          "delivery",
+                          "payment"
+                        ],
+                        "additionalProperties": false
+                      },
+                      "consideration": {
+                        "oneOf": [
+                          {
+                            "type": "object",
+                            "properties": {
+                              "kind": {
+                                "type": "string",
+                                "const": "rate"
+                              },
+                              "amount": {
+                                "type": "string",
+                                "pattern": "^(0|[1-9][0-9]*)$"
+                              },
+                              "unit": {
+                                "type": "string",
+                                "minLength": 1
+                              }
+                            },
+                            "required": [
+                              "kind",
+                              "amount",
+                              "unit"
+                            ],
+                            "additionalProperties": false
+                          },
+                          {
+                            "type": "object",
+                            "properties": {
+                              "kind": {
+                                "type": "string",
+                                "const": "fixed"
+                              },
+                              "amount": {
+                                "type": "string",
+                                "pattern": "^(0|[1-9][0-9]*)$"
+                              }
+                            },
+                            "required": [
+                              "kind",
+                              "amount"
+                            ],
+                            "additionalProperties": false
+                          }
+                        ]
+                      },
+                      "remedies": {
+                        "type": "object",
+                        "properties": {
+                          "acceptBy": {
+                            "type": "string",
+                            "pattern": "^(0|[1-9][0-9]*)$"
+                          },
+                          "freeCancelBy": {
+                            "type": "string",
+                            "pattern": "^(0|[1-9][0-9]*)$"
+                          },
+                          "charges": {
+                            "minItems": 1,
+                            "maxItems": 4,
+                            "type": "array",
+                            "items": {
+                              "type": "object",
+                              "properties": {
+                                "kind": {
+                                  "type": "string",
+                                  "enum": [
+                                    "lateCancellation",
+                                    "noShow"
+                                  ]
+                                },
+                                "amount": {
+                                  "type": "string",
+                                  "pattern": "^(0|[1-9][0-9]*)$"
+                                },
+                                "earliest": {
+                                  "type": "string",
+                                  "pattern": "^(0|[1-9][0-9]*)$"
+                                }
+                              },
+                              "required": [
+                                "kind",
+                                "amount",
+                                "earliest"
+                              ],
+                              "additionalProperties": false
+                            }
+                          },
+                          "chargeDeadline": {
+                            "type": "string",
+                            "pattern": "^(0|[1-9][0-9]*)$"
+                          }
+                        },
+                        "required": [
+                          "acceptBy",
+                          "freeCancelBy",
+                          "charges",
+                          "chargeDeadline"
+                        ],
+                        "additionalProperties": false
+                      },
+                      "resolution": {
+                        "type": "object",
+                        "properties": {
+                          "contestWindow": {
+                            "type": "string",
+                            "pattern": "^(0|[1-9][0-9]*)$"
+                          },
+                          "arbiter": {
+                            "type": "string",
+                            "pattern": "^0x[0-9a-fA-F]{40}$"
+                          },
+                          "day90SupplierShareBps": {
+                            "type": "integer",
+                            "minimum": 0,
+                            "maximum": 10000
+                          }
+                        },
+                        "required": [
+                          "contestWindow",
+                          "arbiter",
+                          "day90SupplierShareBps"
+                        ],
+                        "additionalProperties": false
+                      },
+                      "backing": {
+                        "oneOf": [
+                          {
+                            "type": "object",
+                            "properties": {
+                              "kind": {
+                                "type": "string",
+                                "const": "reserve"
+                              },
+                              "side": {
+                                "type": "string",
+                                "const": "buyer"
+                              },
+                              "amount": {
+                                "type": "string",
+                                "pattern": "^(0|[1-9][0-9]*)$"
+                              },
+                              "releaseDate": {
+                                "type": "string",
+                                "pattern": "^(0|[1-9][0-9]*)$"
+                              }
+                            },
+                            "required": [
+                              "kind",
+                              "side",
+                              "amount",
+                              "releaseDate"
+                            ],
+                            "additionalProperties": false
+                          }
+                        ]
+                      }
+                    },
+                    "required": [
+                      "version",
+                      "currency",
+                      "amountDecimals",
+                      "template",
+                      "subject",
+                      "consideration",
+                      "remedies",
+                      "resolution",
+                      "backing"
+                    ],
+                    "additionalProperties": false
+                  }
+                ]
+              },
+              "termsHash": {
+                "type": "string",
+                "pattern": "^0x[0-9a-fA-F]{64}$"
+              },
+              "reserve": {
+                "type": "string",
+                "pattern": "^(0|[1-9][0-9]*)$"
+              },
+              "quote": {
+                "type": "object",
+                "properties": {
+                  "offer": {
+                    "type": "object",
+                    "properties": {
+                      "supplier": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 100
+                      },
+                      "item": {
+                        "type": "object",
+                        "properties": {
+                          "name": {
+                            "type": "string",
+                            "minLength": 1,
+                            "maxLength": 120
+                          },
+                          "summary": {
+                            "type": "string",
+                            "minLength": 1,
+                            "maxLength": 280
+                          }
+                        },
+                        "required": [
+                          "name",
+                          "summary"
+                        ],
+                        "additionalProperties": false
+                      },
+                      "currency": {
+                        "type": "string",
+                        "enum": [
+                          "USD"
+                        ]
+                      },
+                      "unitPrice": {
+                        "type": "string",
+                        "pattern": "^(0|[1-9][0-9]*)$"
+                      },
+                      "rules": {
+                        "type": "object",
+                        "properties": {
+                          "evidence": {
+                            "type": "string",
+                            "minLength": 1,
+                            "maxLength": 280
+                          },
+                          "leadTime": {
+                            "type": "string",
+                            "pattern": "^(0|[1-9][0-9]*)$"
+                          },
+                          "maxPerBooking": {
+                            "type": "integer",
+                            "minimum": -9007199254740991,
+                            "maximum": 9007199254740991
+                          },
+                          "dailyCapacity": {
+                            "type": "integer",
+                            "minimum": -9007199254740991,
+                            "maximum": 9007199254740991
+                          },
+                          "freeCancelWindow": {
+                            "type": "string",
+                            "pattern": "^(0|[1-9][0-9]*)$"
+                          },
+                          "lateCancellationBps": {
+                            "type": "integer",
+                            "minimum": -9007199254740991,
+                            "maximum": 9007199254740991
+                          },
+                          "noShowBps": {
+                            "type": "integer",
+                            "minimum": -9007199254740991,
+                            "maximum": 9007199254740991
+                          },
+                          "payment": {
+                            "type": "object",
+                            "properties": {
+                              "route": {
+                                "type": "string",
+                                "enum": [
+                                  "transfer",
+                                  "invoice"
+                                ]
+                              },
+                              "dueAfterDelivery": {
+                                "type": "string",
+                                "pattern": "^(0|[1-9][0-9]*)$"
+                              }
+                            },
+                            "required": [
+                              "route",
+                              "dueAfterDelivery"
+                            ],
+                            "additionalProperties": false
+                          }
+                        },
+                        "required": [
+                          "evidence",
+                          "leadTime",
+                          "maxPerBooking",
+                          "dailyCapacity",
+                          "freeCancelWindow",
+                          "lateCancellationBps",
+                          "noShowBps",
+                          "payment"
+                        ],
+                        "additionalProperties": false
+                      },
+                      "negotiation": {
+                        "type": "object",
+                        "properties": {
+                          "open": {
+                            "maxItems": 3,
+                            "type": "array",
+                            "items": {
+                              "type": "string",
+                              "enum": [
+                                "unitPrice",
+                                "quantity",
+                                "leadTime"
+                              ]
+                            }
+                          },
+                          "leadTime": {
+                            "anyOf": [
+                              {
+                                "type": "object",
+                                "properties": {
+                                  "min": {
+                                    "type": "string",
+                                    "pattern": "^(0|[1-9][0-9]*)$"
+                                  },
+                                  "max": {
+                                    "type": "string",
+                                    "pattern": "^(0|[1-9][0-9]*)$"
+                                  }
+                                },
+                                "required": [
+                                  "min",
+                                  "max"
+                                ],
+                                "additionalProperties": false
+                              },
+                              {
+                                "type": "null"
+                              }
+                            ]
+                          }
+                        },
+                        "required": [
+                          "open",
+                          "leadTime"
+                        ],
+                        "additionalProperties": false
+                      },
+                      "spec": {
+                        "type": "object",
+                        "propertyNames": {
+                          "type": "string",
+                          "pattern": "^[a-z][a-z0-9._-]{0,63}$"
+                        },
+                        "additionalProperties": {
+                          "type": "string",
+                          "minLength": 1,
+                          "maxLength": 128
+                        },
+                        "minProperties": 1,
+                        "maxProperties": 32
+                      }
+                    },
+                    "required": [
+                      "supplier",
+                      "item",
+                      "currency",
+                      "unitPrice",
+                      "rules"
+                    ],
+                    "additionalProperties": false
+                  },
+                  "signed": {
+                    "type": "object",
+                    "properties": {
+                      "type": {
+                        "type": "string",
+                        "const": "FirmQuote"
+                      },
+                      "schemaVersion": {
+                        "type": "string",
+                        "const": "1"
+                      },
+                      "chainId": {
+                        "type": "integer",
+                        "exclusiveMinimum": 0,
+                        "maximum": 9007199254740991
+                      },
+                      "lock": {
+                        "type": "string",
+                        "pattern": "^0x[0-9a-fA-F]{40}$"
+                      },
+                      "message": {
+                        "type": "object",
+                        "properties": {
+                          "seller": {
+                            "type": "string",
+                            "minLength": 1,
+                            "maxLength": 100
+                          },
+                          "signingKey": {
+                            "type": "string",
+                            "pattern": "^0x[0-9a-fA-F]{40}$"
+                          },
+                          "baseOffer": {
+                            "type": "string",
+                            "pattern": "^0x[0-9a-fA-F]{64}$"
+                          },
+                          "buyerKey": {
+                            "type": "string",
+                            "pattern": "^0x[0-9a-fA-F]{40}$"
+                          },
+                          "quantity": {
+                            "type": "integer",
+                            "minimum": 1,
+                            "maximum": 1000000
+                          },
+                          "unitPrice": {
+                            "type": "string",
+                            "pattern": "^(0|[1-9][0-9]*)$"
+                          },
+                          "leadTime": {
+                            "type": "string",
+                            "pattern": "^(0|[1-9][0-9]*)$"
+                          },
+                          "builtAt": {
+                            "type": "string",
+                            "pattern": "^(0|[1-9][0-9]*)$"
+                          },
+                          "commitmentId": {
+                            "type": "string",
+                            "pattern": "^0x[0-9a-fA-F]{64}$"
+                          },
+                          "salt": {
+                            "type": "string",
+                            "pattern": "^0x[0-9a-fA-F]{64}$"
+                          },
+                          "termsHash": {
+                            "type": "string",
+                            "pattern": "^0x[0-9a-fA-F]{64}$"
+                          },
+                          "sellerMandate": {
+                            "type": "string",
+                            "pattern": "^0x[0-9a-fA-F]{64}$"
+                          },
+                          "expiry": {
+                            "type": "string",
+                            "pattern": "^(0|[1-9][0-9]*)$"
+                          }
+                        },
+                        "required": [
+                          "seller",
+                          "signingKey",
+                          "baseOffer",
+                          "buyerKey",
+                          "quantity",
+                          "unitPrice",
+                          "leadTime",
+                          "builtAt",
+                          "commitmentId",
+                          "salt",
+                          "termsHash",
+                          "sellerMandate",
+                          "expiry"
+                        ],
+                        "additionalProperties": false
+                      },
+                      "signature": {
+                        "type": "string",
+                        "pattern": "^0x([0-9a-fA-F]{2})*$"
+                      }
+                    },
+                    "required": [
+                      "type",
+                      "schemaVersion",
+                      "chainId",
+                      "lock",
+                      "message",
+                      "signature"
+                    ],
+                    "additionalProperties": false
+                  }
+                },
+                "required": [
+                  "offer",
+                  "signed"
+                ],
+                "additionalProperties": false
+              }
+            },
+            "required": [
+              "supplier",
+              "payee",
+              "category",
+              "commitmentId",
+              "salt",
+              "terms",
+              "termsHash",
+              "reserve"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "required": [
+          "revision",
+          "booking"
+        ],
+        "additionalProperties": false
       },
       "EnrollRequest": {
         "$id": "#/components/schemas/EnrollRequest",
@@ -16934,6 +17943,11 @@
                   "setup.moved_to_connect",
                   "setup.move_unavailable",
                   "setup.proof_replaced",
+                  "setup.proposal_refreshed",
+                  "setup.refresh_limit",
+                  "setup.refresh_mismatch",
+                  "setup.refresh_unavailable",
+                  "setup.refresh_stale",
                   "passkey.required",
                   "passkey.type_invalid",
                   "passkey.challenge_mismatch",
@@ -17306,6 +18320,11 @@
                   "setup.moved_to_connect",
                   "setup.move_unavailable",
                   "setup.proof_replaced",
+                  "setup.proposal_refreshed",
+                  "setup.refresh_limit",
+                  "setup.refresh_mismatch",
+                  "setup.refresh_unavailable",
+                  "setup.refresh_stale",
                   "passkey.required",
                   "passkey.type_invalid",
                   "passkey.challenge_mismatch",
@@ -17747,6 +18766,11 @@
                   "setup.moved_to_connect",
                   "setup.move_unavailable",
                   "setup.proof_replaced",
+                  "setup.proposal_refreshed",
+                  "setup.refresh_limit",
+                  "setup.refresh_mismatch",
+                  "setup.refresh_unavailable",
+                  "setup.refresh_stale",
                   "passkey.required",
                   "passkey.type_invalid",
                   "passkey.challenge_mismatch",
@@ -19712,6 +20736,11 @@
                   "setup.moved_to_connect",
                   "setup.move_unavailable",
                   "setup.proof_replaced",
+                  "setup.proposal_refreshed",
+                  "setup.refresh_limit",
+                  "setup.refresh_mismatch",
+                  "setup.refresh_unavailable",
+                  "setup.refresh_stale",
                   "passkey.required",
                   "passkey.type_invalid",
                   "passkey.challenge_mismatch",
