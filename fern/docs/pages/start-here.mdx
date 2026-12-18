@@ -57,8 +57,12 @@ The \$192 is held in your business's own [lock](/docs/concepts/reserve-and-lock)
 Your approval covered that one booking, and this agent can make no other. For the guides below, connect an agent with an ongoing budget from a new empty folder, and set its limits with the passkey you just made, as [Give your agent a budget](/docs/give-your-agent-a-budget) shows.
 
 ```bash
+mkdir avow-buyer && cd avow-buyer
 npx avow-sandbox connect --name "Buying agent"
+npx avow-sandbox mcp add claude-code
 ```
+
+The last line adds that agent to your client, as step one did, so "ask your agent" in the guides means this one.
 
 When the seller agrees no price, the setup differs, and [Wants](/docs/reference/want#when-the-person-has-no-business-yet) covers each case.
 

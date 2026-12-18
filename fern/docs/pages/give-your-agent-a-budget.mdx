@@ -42,9 +42,7 @@ Change any figure and approve. What you approve is what's signed. If your agent 
 
 A key set up to approve one booking, as [Start here](/docs/start-here) does, holds a one-time limit in place of a daily one, which never refills. The console never raises that key's limit, so connect a new agent for an ongoing budget.
 
-### Cap the price too
-
-Every money limit above counts the money held, the [reserve](/docs/concepts/reserve-and-lock). To cap what the agent agrees to pay, add a price limit for one commitment or a limit over a rolling period. The lock never reads a price, so only your agent's SDK and Avow's API hold it to those two.
+Every money limit above counts the money held, the [reserve](/docs/concepts/reserve-and-lock), so to cap what your agent agrees to pay, add a [price limit](/docs/reference/price-limits), which only your agent's SDK and Avow's API hold it to, since the lock never reads a price.
 
 ### Answer an ask for more
 
