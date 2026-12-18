@@ -25,7 +25,7 @@ const minutesOf = (words: string) => askedNumbers(words).lengths.map((l) => l.mi
 const kindsOf = (words: string) => askedNumbers(words).lengths.map((l) => l.kind)
 
 /** `pass`, or the reason the check refuses with. */
-type Verdict = 'pass' | 'want.unit_missing' | 'want.quantity_unaccounted'
+type Verdict = 'pass' | 'want.unit_missing' | 'want.length_unclear' | 'want.quantity_unaccounted'
 
 const verdict = (words: string, what: string, quantity: number): Verdict => {
   const read = readAskedQuantity({ what, quantity }, words)
@@ -95,6 +95,7 @@ const PHRASINGS: [words: string, what: string, quantity: number, says: Verdict][
   ['2 RTX 4090s for 10 hours', 'RTX 4090 hour', 20, 'pass'],
   ['1M tokens of Llama 3 70B inference', 'Llama 3 70B token', 1_000_000, 'pass'],
   ['1M tokens of Llama 3 70B inference', 'Llama 3 70B 1M tokens', 1, 'pass'],
+  ['10 RTX 4090 hours', 'RTX 4090 hour', 10, 'pass'],
   ['3 million tokens of Claude 3.5 Sonnet', 'Claude token', 3_000_000, 'pass'],
   ['500k tokens of GPT 4', 'GPT 4 token', 500_000, 'pass'],
   ['a Zeta 9 for 10 hours', 'Zeta 9 hour', 10, 'pass'],
@@ -112,23 +113,91 @@ const PHRASINGS: [words: string, what: string, quantity: number, says: Verdict][
   ['3 transcripts, no more than 400', 'transcript', 3, 'pass'],
   ['5 marketing emails and 2 decoders', 'email', 5, 'pass'],
   ['2026 tokens', 'token', 2026, 'pass'],
-  // Nothing to hold the quantity to.
+  // Nothing to hold the quantity to: no number, or a range that is a count or a length of use.
   ['some H100 time by Friday', 'H100 hour', 5, 'pass'],
   ['8 to 10 H100s for 24 hours', 'H100 hour', 240, 'pass'],
   ['an H100 for 2-3 days', 'H100 hour', 60, 'pass'],
-  // Known false refusals: a count it can't read, and a piece asked "for" a length.
+  ['8 H100s for 2 to 3 days', 'H100 hour', 480, 'pass'],
+  // A range that is a deadline, a date or a label holds nothing back.
+  ['8 H100s for 24 hours by 12-20, no more than $400', 'H100 hour', 8, 'want.quantity_unaccounted'],
+  ['8 H100s for 24 hours by 12-20, no more than $400', 'H100 hour', 192, 'pass'],
+  ['8 H100s for 24 hours, delivered within 2-3 days', 'H100 hour', 8, 'want.quantity_unaccounted'],
+  ['8 H100s for 24 hours, delivered in 2 to 3 days', 'H100 hour', 8, 'want.quantity_unaccounted'],
+  ['8 H100s for 24 hours, delivered in 2 to 3 days', 'H100 hour', 192, 'pass'],
+  ['8 H100s for 24 hours, 9-5 support', 'H100 hour', 8, 'want.quantity_unaccounted'],
+  ['8 H100s for 24 hours, 9-5 support', 'H100 hour', 192, 'pass'],
+  ['8 H100s for 24 hours on nodes 1-4', 'H100 hour', 8, 'want.quantity_unaccounted'],
+  ['8 H100s for 24 hours on nodes 1-4', 'H100 hour', 192, 'pass'],
+  // A unit missing from what is refused before a range or a crowd of numbers lets the words pass.
+  ['8 H100s for 24 hours by 12-20, no more than $400', 'H100', 8, 'want.unit_missing'],
+  ['8 to 10 H100s for 24 hours', 'H100', 8, 'want.unit_missing'],
+  ['8 H100s for 2 to 3 days', 'H100', 8, 'want.unit_missing'],
+  ['8 H100s for 24 hours on nodes 1-4', 'H100', 8, 'want.unit_missing'],
+  ['8 H100s for 24 hours, runs 1 2 3 4 5 6 7 8 9', 'H100', 8, 'want.unit_missing'],
+  // A length led by "for", or before a stretch of time, is a length of use however it's spelled.
+  ['8 H100s for 24 hour', 'H100', 8, 'want.unit_missing'],
+  ['8 H100s for 24 hour', 'H100 hour', 192, 'pass'],
+  ['8 H100s for about 24 hours', 'H100', 8, 'want.unit_missing'],
+  ['8 H100s for about 24 hours', 'H100 hour', 8, 'want.quantity_unaccounted'],
+  ['8 H100s for a total of 24 hours', 'H100', 8, 'want.unit_missing'],
+  ['8 H100s for a total of 24 hours', 'H100 hour', 192, 'pass'],
+  ['8 H100s, 24 hour rental', 'H100', 8, 'want.unit_missing'],
+  ['8 H100s, 24 hour rental', 'H100 hour', 192, 'pass'],
+  ['8 H100s, 24-hour run', 'H100', 8, 'want.unit_missing'],
+  ['8 H100s for 24-hour training', 'H100', 8, 'want.unit_missing'],
+  // A number and its size are one number.
+  ['1M tokens', 'token', 1_000_000, 'pass'],
+  ['1M tokens', 'token', 1, 'want.quantity_unaccounted'],
+  ['500k tokens', 'token', 500_000, 'pass'],
+  ['500k tokens', 'token', 500, 'want.quantity_unaccounted'],
+  ['2 million tokens', 'token', 2_000_000, 'pass'],
+  ['2 million tokens', 'token', 2, 'want.quantity_unaccounted'],
+  ['1.5k images', 'image', 1500, 'pass'],
+  ['a million tokens for under $2 million', 'token', 1_000_000, 'pass'],
+  // A word in capitals before a count doesn't swallow it.
+  ['On GCP 8 H100s for 24 hours', 'H100 hour', 192, 'pass'],
+  ['On GCP 8 H100s for 24 hours', 'H100 hour', 24, 'want.quantity_unaccounted'],
+  ['On GCP 8 H100s for 24 hours', 'H100 hour', 8, 'want.quantity_unaccounted'],
+  ['URGENT 8 H100s for 24 hours', 'H100 hour', 192, 'pass'],
+  ['URGENT 8 H100s for 24 hours', 'H100 hour', 24, 'want.quantity_unaccounted'],
+  ['URGENT 8 H100s for 24 hours', 'H100 hour', 8, 'want.quantity_unaccounted'],
+  // Seconds and fortnights count, and a month, a year and a night only against their own unit.
+  ['8 H100s for 90 seconds', 'H100 minute', 12, 'pass'],
+  ['8 H100s for 90 seconds', 'H100 minute', 8, 'want.quantity_unaccounted'],
+  ['8 H100s for a fortnight', 'H100 hour', 2688, 'pass'],
+  ['8 H100s for a fortnight', 'H100 hour', 8, 'want.quantity_unaccounted'],
+  ['8 H100s for 3 months', 'H100 month', 24, 'pass'],
+  ['8 H100s for 3 months', 'H100 month', 8, 'want.quantity_unaccounted'],
+  ['8 H100s for a month', 'H100 hour', 8, 'want.length_unclear'],
+  ['8 H100s for a month', 'H100 hour', 5760, 'want.length_unclear'],
+  ['8 H100s for a month', 'H100', 8, 'want.unit_missing'],
+  ['8 H100s for a year', 'H100 hour', 8, 'want.length_unclear'],
+  ['8 H100s overnight', 'H100 hour', 8, 'want.length_unclear'],
+  ['8 H100s overnight', 'H100', 8, 'want.unit_missing'],
+  ['3 transcripts with overnight delivery', 'transcript', 3, 'pass'],
+  ['3 transcripts within a month', 'transcript', 3, 'pass'],
+  // Extra counts multiply, and the quantity still has to be one of the products.
+  ['8 H100s for 24 hours, 2 runs', 'H100 hour', 384, 'pass'],
+  ['8 H100s for 24 hours, 2 runs', 'H100 hour', 192, 'pass'],
+  ['8 H100s for 24 hours, 2 runs', 'H100 hour', 8, 'want.quantity_unaccounted'],
+  // Known false refusals: a count it can't read, a piece asked "for" a length or by a stretch of
+  // time, and a unit of time that isn't the last word of what.
   ['a dozen H100s for 24 hours', 'H100 hour', 288, 'want.quantity_unaccounted'],
   ['H100s for 24 hours', 'H100 hour', 48, 'want.quantity_unaccounted'],
   ['an H100 on port 8080 for 24 hours', 'H100 hour', 24, 'want.quantity_unaccounted'],
   ['a consultant for 30 minutes', 'consulting call', 1, 'want.unit_missing'],
-  // Known misses: a describing length with no unit in what, and another product of the numbers.
-  ['8 H100s, 24-hour run', 'H100', 8, 'pass'],
+  ['a 2-hour run', 'training run', 1, 'want.unit_missing'],
+  ['8 H100s for 24 hours', 'hourly H100', 192, 'want.unit_missing'],
+  // Known misses: a describing length with no unit in what, a count for no length, and another
+  // product of the numbers.
+  ['8 H100s on a 24-hour schedule', 'H100', 8, 'pass'],
+  ['8 H100s by Friday', 'H100 hour', 8, 'pass'],
   ['2 nodes of 8 H100s for 24 hours', 'H100 hour', 48, 'pass'],
 ]
 
 describe('the check of a quantity against the words', () => {
   it('holds at least forty phrasings', () => {
-    expect(PHRASINGS.length).toBeGreaterThanOrEqual(40)
+    expect(PHRASINGS.length).toBeGreaterThanOrEqual(120)
   })
 
   it.each(PHRASINGS)('%j as %j × %d says %s', (words, what, quantity, says) => {
@@ -140,7 +209,7 @@ describe('askedNumbers', () => {
   it('reads the count and the length of use, and sets the money aside', () => {
     expect(askedNumbers(SENTENCE)).toEqual({
       counts: [8],
-      lengths: [{ amount: 24, minutes: 1440, words: '24 hours', kind: 'use' }],
+      lengths: [{ amount: 24, unit: 'hour', minutes: 1440, words: '24 hours', kind: 'use' }],
       range: false,
     })
   })
@@ -159,10 +228,15 @@ describe('askedNumbers', () => {
   it('marks a length that may only describe the thing, and keeps its number out of the counts', () => {
     expect(askedNumbers('one 30-minute call with a consultant')).toEqual({
       counts: [1],
-      lengths: [{ amount: 30, minutes: 30, words: '30-minute', kind: 'about' }],
+      lengths: [{ amount: 30, unit: 'minute', minutes: 30, words: '30-minute', kind: 'about' }],
       range: false,
     })
-    expect(kindsOf('a 24 hour run on 8 H100s')).toEqual(['about'])
+    expect(kindsOf('a 30 minute call')).toEqual(['about'])
+    // Before a stretch of time, or led by "for", it's the length of use.
+    expect(kindsOf('a 24 hour run on 8 H100s')).toEqual(['use'])
+    expect(kindsOf('8 H100s, 24-hour rental')).toEqual(['use'])
+    expect(kindsOf('8 H100s for 24 hour')).toEqual(['use'])
+    expect(kindsOf('8 H100s for a total of 24 hours')).toEqual(['use'])
     expect(kindsOf('3 files of 45 minutes each')).toEqual(['about'])
     expect(kindsOf('8 H100s for 24 hours')).toEqual(['use'])
     expect(kindsOf('an H100 for 1 hour')).toEqual(['use'])
@@ -195,6 +269,11 @@ describe('askedNumbers', () => {
     expect(askedNumbers('8 H100s and A100s').counts).toEqual([8])
     expect(askedNumbers('8xH100').counts).toEqual([8])
     expect(askedNumbers('an RTX 4090 and a Llama 3 70B').counts).toEqual([])
+    expect(askedNumbers('10 RTX 4090 hours')).toMatchObject({ counts: [10], lengths: [] })
+    // A word in capitals before a count of things is no model's name.
+    expect(askedNumbers('On GCP 8 H100s').counts).toEqual([8])
+    expect(askedNumbers('URGENT 8 H100s').counts).toEqual([8])
+    expect(askedNumbers('an XYZ 9000 for a day').counts).toEqual([])
     expect(askedNumbers('a Zeta 9', 'Zeta 9 hour').counts).toEqual([])
     expect(askedNumbers('a Zeta 9').counts).toEqual([9])
     // A count after a plain word in capitals still counts.
@@ -204,19 +283,55 @@ describe('askedNumbers', () => {
   it('reads number words, sizes of numbers and a range', () => {
     expect(askedNumbers('one hundred twenty tokens').counts).toEqual([120])
     expect(askedNumbers('eight twenty').counts).toEqual([8, 20])
-    expect(askedNumbers('1M tokens').counts).toEqual([1, 1_000_000])
-    expect(askedNumbers('3 million tokens').counts).toEqual([3, 1_000_000])
+    expect(askedNumbers('1M tokens').counts).toEqual([1_000_000])
+    expect(askedNumbers('500k and 1.5k').counts).toEqual([500_000, 1500])
+    expect(askedNumbers('3 million tokens').counts).toEqual([3_000_000])
+    expect(askedNumbers('a million tokens').counts).toEqual([1_000_000])
+    // A size what writes the same way is the thing's own.
+    expect(askedNumbers('1M tokens', 'Llama 1M tokens').counts).toEqual([])
+  })
+
+  it('reads a range only as a count of things or a length of use', () => {
     expect(askedNumbers('8 to 10 H100s').range).toBe(true)
+    expect(askedNumbers('an H100 for 2-3 days')).toMatchObject({
+      range: true,
+      lengths: [{ amount: 2, unit: 'day', words: '2-3 days', kind: 'use' }],
+    })
     expect(askedNumbers('a 30-minute call').range).toBe(false)
+    for (const words of [
+      '8 H100s by 12-20',
+      '8 H100s within 2-3 days',
+      '8 H100s in 2 to 3 days',
+      '8 H100s, 9-5 support',
+      '8 H100s on nodes 1-4',
+    ]) {
+      expect(askedNumbers(words), words).toEqual({ counts: [8], lengths: [], range: false })
+    }
+  })
+
+  it('reads seconds, fortnights, months and a night', () => {
+    expect(minutesOf('for 90 seconds')).toEqual([1.5])
+    expect(minutesOf('for a fortnight')).toEqual([20_160])
+    expect(askedNumbers('for 3 months').lengths).toEqual([
+      { amount: 3, unit: 'month', minutes: null, words: '3 months', kind: 'use' },
+    ])
+    expect(askedNumbers('8 H100s overnight').lengths).toEqual([
+      { amount: 1, unit: 'night', minutes: null, words: 'overnight', kind: 'use' },
+    ])
+    expect(askedNumbers('overnight delivery').lengths).toEqual([])
   })
 })
 
 describe('timeUnitOf', () => {
   it('reads the unit of time what ends in, and none for a bare model name', () => {
-    expect(timeUnitOf('H100 hour')).toBe(60)
-    expect(timeUnitOf('GPU-hour')).toBe(60)
-    expect(timeUnitOf('H100 hours')).toBe(60)
-    expect(timeUnitOf('A100 day')).toBe(1440)
+    expect(timeUnitOf('H100 hour')).toBe('hour')
+    expect(timeUnitOf('GPU-hour')).toBe('hour')
+    expect(timeUnitOf('H100 hours')).toBe('hour')
+    expect(timeUnitOf('A100 day')).toBe('day')
+    expect(timeUnitOf('H100 month')).toBe('month')
+    expect(timeUnitOf('GPU second')).toBe('second')
+    // Only at the end of what, so a unit said earlier names none.
+    expect(timeUnitOf('hourly H100')).toBeNull()
     expect(timeUnitOf('H100')).toBeNull()
     expect(timeUnitOf('transcript')).toBeNull()
     // A word that merely ends in the letters of a unit names none.
@@ -250,7 +365,7 @@ describe('readAskedQuantity', () => {
 
   it('splits a quantity only when the words gave a count and one length', () => {
     expect(readAskedQuantity({ what: 'H100 hour', quantity: 192 }, SENTENCE)).toEqual({
-      split: { count: 8, length: 24, unit: 60 },
+      split: { count: 8, length: 24, unit: 'hour' },
     })
     expect(readAskedQuantity({ what: 'H100 hour', quantity: 24 }, 'an H100 for 24 hours')).toEqual({
       split: null,
@@ -264,6 +379,23 @@ describe('readAskedQuantity', () => {
     expect(readAskedQuantity({ what: 'H100 hour', quantity: 100 }, '100 H100 hours')).toEqual({
       split: null,
     })
+  })
+
+  it("splits by no count the words didn't give", () => {
+    const words = '8 H100s for 24 hours, 2 runs'
+    // 16 × 24 is how 384 comes out, and the words say no 16.
+    expect(readAskedQuantity({ what: 'H100 hour', quantity: 384 }, words)).toEqual({ split: null })
+    expect(readAskedQuantity({ what: 'H100 hour', quantity: 192 }, words)).toEqual({
+      split: { count: 8, length: 24, unit: 'hour' },
+    })
+  })
+
+  it('asks for a length in hours or days when the words give one in months', () => {
+    const read = readAskedQuantity({ what: 'H100 hour', quantity: 5760 }, '8 H100s for a month')
+    if (!('problem' in read)) throw new Error('expected a problem')
+    expect(read.problem.code).toBe('want.length_unclear')
+    expect(read.problem.detail).toContain('a month, which is no fixed number of hours')
+    expect(read.problem.detail).toContain('in hours or days')
   })
 })
 
