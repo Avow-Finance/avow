@@ -478,6 +478,16 @@ export const REASON_CODES = {
     "The agent asked with an SDK that can't carry a setup on as connect, so the setup can't move to a business its person already has. Create the business's passkey on the setup page, or update the agent's SDK and ask again",
   'setup.proof_replaced':
     "The setup's transaction isn't the one named any more, since another replaced it first, so this changes nothing",
+  'setup.proposal_refreshed':
+    "The agent refreshed the setup's booking with a fresh quote after the page showed it, so this approval approves nothing. Review the booking as it stands now and approve again",
+  'setup.refresh_limit':
+    "The setup's booking was already refreshed as many times as a setup allows, so it keeps the terms it has. Start the setup again for fresh ones",
+  'setup.refresh_mismatch':
+    "The refreshed booking isn't the same booking at new times: its seller, payee, commitment, offer, units, lead time, price, salt or terms differ, so nothing changed",
+  'setup.refresh_unavailable':
+    "The setup's booking carries no seller's firm quote, or the setup no longer waits for its person, so its booking isn't refreshed",
+  'setup.refresh_stale':
+    "The refresh replaces a revision of the booking that isn't the one Avow holds now, so nothing changed. Read the setup and refresh the booking it holds",
   'passkey.required':
     "A setup is approved only with a passkey assertion made for Avow's site, so a bare key's signature approves nothing",
   'passkey.type_invalid': "The passkey's answer isn't a signature it made when asked to sign in",

@@ -4,6 +4,8 @@ import {
   NO_SETUP_CEILINGS,
   pairingCode,
   SANDBOX_PATHS,
+  SETUP_BOOKING_REFRESH_HEADER,
+  SETUP_BOOKING_REFRESH_READ,
   SETUP_CANCELLATION_HEADER,
   SETUP_MOVE_READ,
   type SetupCeilings,
@@ -107,6 +109,10 @@ function avow(
   let state: Record<string, unknown> = { state: 'waiting' }
   // What each signed request said in the header asking why a setup was cancelled.
   const heard: (string | undefined)[] = []
+  // What each signed request said in the header asking where a booking stands for refreshing.
+  const heardRefresh: (string | undefined)[] = []
+  // The refreshes sent, which a deployment from before them has no route for.
+  const refreshes: unknown[] = []
   const fetch = (async (input: string | URL | Request, init?: RequestInit) => {
     const url = new URL(String(input))
     const path = url.pathname
@@ -123,6 +129,9 @@ function avow(
     }
     if (!init?.body) return json({ error: { reason: 'request.invalid' } }, 404)
     heard.push((init.headers as Record<string, string>)[SETUP_CANCELLATION_HEADER])
+    if (path.startsWith(SANDBOX_PATHS.setupRequests)) {
+      heardRefresh.push((init.headers as Record<string, string>)[SETUP_BOOKING_REFRESH_HEADER])
+    }
     const body = JSON.parse(new TextDecoder().decode(init.body as Uint8Array))
     if (path === SANDBOX_PATHS.setupRequests) {
       const { signer, lock } = signed(path, init)
@@ -168,6 +177,11 @@ function avow(
       }
       const businessId = state.state === 'active' ? BUSINESS : null
       return json({ ...request, businessId, status: state })
+    }
+    if (request && path === SANDBOX_PATHS.setupBookingRefresh(request.id as string)) {
+      signed(path, init)
+      refreshes.push(body)
+      return json({ error: { reason: 'request.invalid', message: 'There is no such route' } }, 404)
     }
     if (request && path === SANDBOX_PATHS.setupCancel(request.id as string)) {
       signed(path, init)
@@ -227,7 +241,7 @@ function avow(
     }
     return json({ error: { reason: 'request.invalid' } }, 404)
   }) as typeof globalThis.fetch
-  return { fetch, asks, reads, heard, openAsks }
+  return { fetch, asks, reads, heard, heardRefresh, refreshes, openAsks }
 }
 
 describe("the deployment's ceilings", () => {
@@ -611,6 +625,65 @@ describe('setting a business up from the agent', () => {
     await expect(setUpAvow({ proposal, store, fetch: world.fetch })).rejects.toThrow(
       'already has an agent',
     )
+  })
+})
+
+describe("refreshing a waiting setup's booking", () => {
+  it('asks Avow where its booking stands, and gives the refresher each read while it waits', async () => {
+    const world = avow({ activeAfter: 3 })
+    const seen: string[] = []
+    let sent: unknown = null
+    await setUpAvow({
+      proposal,
+      store: memoryStore(),
+      fetch: world.fetch,
+      pollEvery: 1,
+      refreshBooking: async (request, send) => {
+        seen.push(request.status.state)
+        // A deployment from before refreshes has no route for one, which ends nothing.
+        sent = await send({ revision: 0, booking: {} as never }).catch((e: Error) => e.message)
+        return null
+      },
+    })
+    expect(seen).toEqual(['waiting', 'waiting', 'waiting'])
+    expect(sent).toMatch(/no such route/)
+    expect(world.refreshes).toHaveLength(3)
+    // Every setup route the agent calls asks, the ask and each read among them.
+    expect(world.heardRefresh.length).toBeGreaterThan(4)
+    expect(world.heardRefresh.every((h) => h === SETUP_BOOKING_REFRESH_READ)).toBe(true)
+  })
+
+  it('keeps waiting when the refresher fails, and tells a refresh Avow took', async () => {
+    const world = avow({ activeAfter: 2 })
+    const events: string[] = []
+    let calls = 0
+    const item = await setUpAvow({
+      proposal,
+      store: memoryStore(),
+      fetch: world.fetch,
+      pollEvery: 1,
+      onEvent: (e) =>
+        events.push(e.type === 'booking_refreshed' ? `refreshed ${e.revision}` : e.type),
+      refreshBooking: async (request) => {
+        calls += 1
+        if (calls === 1) throw new Error('The seller is away')
+        return {
+          ...request,
+          terms: { ...request.terms, booking: { reserve: 1n } as never },
+          bookingRefresh: { revision: 1, wanted: false },
+        }
+      },
+    })
+    expect(item.business.businessId).toBe(BUSINESS)
+    expect(events).toEqual([
+      'asked',
+      'waiting',
+      'waiting',
+      'refreshed 1',
+      'active',
+      'approved',
+      'enrolled',
+    ])
   })
 })
 

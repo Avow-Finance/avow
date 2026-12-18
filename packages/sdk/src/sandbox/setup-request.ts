@@ -8,12 +8,15 @@ import {
   parseSetupCeilings,
   SANDBOX_PATHS,
   type SandboxDeployment,
+  SETUP_BOOKING_REFRESH_HEADER,
+  SETUP_BOOKING_REFRESH_READ,
   SETUP_CANCELLATION_HEADER,
   SETUP_MOVE_READ,
   type SellerMandateTerms,
   type SetupAsked,
   type SetupBooking,
   type SetupBookingAnswer,
+  type SetupBookingRefresh,
   type SetupBusiness,
   type SetupBuyer,
   type SetupCeilings,
@@ -135,6 +138,12 @@ export type SetupEvent =
       earlierLink: EarlierLink
     }
   | { type: 'waiting'; expiresAt: bigint }
+  /**
+   * The setup page asked for a fresh quote, and Avow took the booking the seller's new quote fixes,
+   * at the same price, in place of the old one, at this revision. Only its times moved, and the
+   * setup's own deadline didn't.
+   */
+  | { type: 'booking_refreshed'; revision: number; booking: SetupBooking }
   /** The account's root key approved, and Avow is carrying the setup out. */
   | { type: 'executing' }
   | { type: 'active'; businessId: string }
@@ -163,7 +172,23 @@ export interface SetUpOptions {
    * run want again. A resume keeps what the folder held.
    */
   forWant?: boolean
+  /**
+   * Refreshes the booking of a setup that waits, when its page asked for a fresh quote. Called with
+   * each read of a waiting setup and a way to send a refresh, it answers the setup as Avow holds it
+   * once it sent one, or null when it sent nothing. Left out, a setup's booking is never refreshed.
+   */
+  refreshBooking?: SetupBookingRefresher
 }
+
+/**
+ * What refreshes a waiting setup's booking: given the setup as Avow last served it and a way to
+ * send Avow a refresh, it answers the setup Avow then holds, or null when it sent nothing. A
+ * refresher that fails leaves the setup waiting as it was.
+ */
+export type SetupBookingRefresher = (
+  request: SetupRequest,
+  send: (refresh: SetupBookingRefresh) => Promise<SetupRequest>,
+) => Promise<SetupRequest | null>
 
 /** The folder's setup: its keys, kept before anything is sent, and the request once Avow holds it. */
 interface SetupItem {
@@ -242,13 +267,17 @@ const readBookingAnswer = (json: unknown) => {
 
 function setupClient(deployment: SandboxDeployment, keyHex: Hex, send: typeof fetch) {
   const key = openRequestKey(keyHex)
-  // It reads why a setup was cancelled, so it asks Avow to say.
+  // It reads why a setup was cancelled and where its booking stands for refreshing, so it asks
+  // Avow to say both.
   const ask = avowRequests({
     baseUrl: deployment.apiUrl,
     key,
     retryFor: 60n,
     fetch: send,
-    headers: { [SETUP_CANCELLATION_HEADER]: SETUP_MOVE_READ },
+    headers: {
+      [SETUP_CANCELLATION_HEADER]: SETUP_MOVE_READ,
+      [SETUP_BOOKING_REFRESH_HEADER]: SETUP_BOOKING_REFRESH_READ,
+    },
   })
   const domain = { chainId: deployment.chainId, verifyingContract: deployment.factory }
   const read = readSetup(key.address)
@@ -257,6 +286,8 @@ function setupClient(deployment: SandboxDeployment, keyHex: Hex, send: typeof fe
     start: (body: object) => ask({ domain, path: SANDBOX_PATHS.setupRequests, body, read }),
     read: (id: string) => ask({ domain, path: SANDBOX_PATHS.setupRequest(id), body: {}, read }),
     cancel: (id: string) => ask({ domain, path: SANDBOX_PATHS.setupCancel(id), body: {}, read }),
+    refresh: (id: string, body: SetupBookingRefresh) =>
+      ask({ domain, path: SANDBOX_PATHS.setupBookingRefresh(id), body, read }),
     booking: (id: string) =>
       ask({ domain, path: SANDBOX_PATHS.setupBooking(id), body: {}, read: readBookingAnswer }),
   }
@@ -511,6 +542,7 @@ export async function setUpAvow(o: SetUpOptions): Promise<AgentItem> {
     if (ended) throw new Error(ended)
     if (request.status.state === 'waiting') {
       o.onEvent?.({ type: 'waiting', expiresAt: request.expiresAt })
+      request = await refreshed(request, client, o)
     } else if (!told) {
       told = true
       o.onEvent?.({ type: 'executing' })
@@ -537,6 +569,27 @@ export async function setUpAvow(o: SetUpOptions): Promise<AgentItem> {
     pollEvery: o.pollEvery,
     signal: o.signal,
   })
+}
+
+/**
+ * The setup after giving `o.refreshBooking` its turn: the one Avow answered a refresh with, told as
+ * an event, or `request` as it was when the refresher sent nothing or failed. A refresher that
+ * fails never ends the wait, since the setup still waits for its person either way.
+ */
+async function refreshed(
+  request: SetupRequest,
+  client: ReturnType<typeof setupClient>,
+  o: SetUpOptions,
+): Promise<SetupRequest> {
+  if (!o.refreshBooking) return request
+  const answered = await o
+    .refreshBooking(request, (body) => client.refresh(request.id, body))
+    .catch(() => null)
+  const booking = answered?.terms.booking
+  const revision = answered?.bookingRefresh?.revision
+  if (!answered || booking === undefined || revision === undefined) return answered ?? request
+  o.onEvent?.({ type: 'booking_refreshed', revision, booking })
+  return answered
 }
 
 /**

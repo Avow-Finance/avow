@@ -1,6 +1,7 @@
 import { readFileSync } from 'node:fs'
 import { quotedText } from '@avow-finance/spec'
 import { renderUnicodeCompact } from 'uqr'
+import { sandboxBookingRefresher } from '../sandbox/booking-refresh.js'
 import {
   cancelSetup,
   readSetupStanding,
@@ -17,6 +18,7 @@ import { momentWords } from '../sandbox/time-words.js'
 import { loadPendingWant, personOffset } from '../sandbox/want-setup.js'
 import { fileStore } from './platform.js'
 import { readSetupInput } from './setup-input.js'
+import { bookingRefreshedLine } from './want-setup.js'
 
 /** What `avow-sandbox set-up` does, read from its arguments, or why it can't run. */
 export function readSetUpArgs(
@@ -129,6 +131,8 @@ export async function setUpCommand(args: readonly string[]): Promise<void> {
     store,
     ...(read.proposal ? { proposal: read.proposal } : {}),
     signal: stop.signal,
+    // A want's setup carried on from here still refreshes its booking's quote when its page asks.
+    refreshBooking: sandboxBookingRefresher({ store }),
     onEvent: (event) => {
       if (event.type === 'asked') {
         console.log(
@@ -157,6 +161,8 @@ export async function setUpCommand(args: readonly string[]): Promise<void> {
         )
       } else if (event.type === 'active') {
         console.log(`Set up ${event.businessId}. Picking up the agent's authority.`)
+      } else if (event.type === 'booking_refreshed') {
+        console.log(bookingRefreshedLine(event.booking, offset))
       } else if (event.type === 'moved') {
         console.log(
           [

@@ -9,6 +9,7 @@ import {
   offerQuote,
   quotedText,
   SETUP_ASKED_WORDS_RULE,
+  SETUP_BOOKING_REFRESHES_MAX,
   type SetupBooking,
   type SetupBuyer,
   setupAskedWordsJson,
@@ -248,10 +249,21 @@ export function firmQuoteLines(
 
 /**
  * When the person has to approve a setup that carries a booking, in their own time, and that it
- * lapses after that, since the supplier has to be able to accept the booking once it's funded.
+ * lapses after that, since the supplier has to be able to accept the booking once it's funded. A
+ * booking at a seller's firm quote can be quoted again at the same price while its setup waits,
+ * which the page asks for when it's opened late, so that's said instead of asking again.
  */
 const approveByWords = (booking: SetupBooking, want: Pick<Want, 'offsetMinutes'>) =>
-  `Approve it by ${momentWords(setupBookingLapse(booking), want.offsetMinutes)}, since the booking lapses after that and this agent has to ask again.`
+  booking.quote
+    ? `Approve it by ${momentWords(setupBookingLapse(booking), want.offsetMinutes)} if you can, and if you open it later, this agent asks the seller for a fresh quote at the same price while the setup lasts.`
+    : `Approve it by ${momentWords(setupBookingLapse(booking), want.offsetMinutes)}, since the booking lapses after that and this agent has to ask again.`
+
+/**
+ * What the agent says once Avow took a refreshed booking in place of the one its page showed: the
+ * same booking at the same price with only its times moved, and when it can now be approved until.
+ */
+export const bookingRefreshedLine = (booking: SetupBooking, offsetMinutes?: number) =>
+  `The setup page asked for a fresh quote, and the seller quoted the same booking again at the same price, so only its times moved. It can now be approved until ${momentWords(setupBookingLapse(booking), offsetMinutes)}.`
 
 const COUNT_WORDS = ['no', 'one', 'two', 'three', 'four', 'five', 'six', 'seven', 'eight', 'nine']
 
@@ -352,7 +364,9 @@ export function proposedLines(
  * the seller has to be able to accept them once they're funded.
  */
 const bookingHoldsWords = (booked: BookedWant, want: Want) =>
-  `The setup approves this one booking on terms built now, which can be approved until ${momentWords(setupBookingLapse(booked.booking), want.offsetMinutes)}. After that, call cancel_setup and want again to propose fresh terms.`
+  booked.booking.quote
+    ? `The setup approves this one booking on terms built now, which can be approved until ${momentWords(setupBookingLapse(booked.booking), want.offsetMinutes)}. If your person opens the page near or after then, the page asks for a fresh quote, and while this server keeps running this agent asks the seller again at the same price, at most ${SETUP_BOOKING_REFRESHES_MAX} times before the setup's own deadline, with nothing else changed. If the seller won't quote it again, call cancel_setup and want again to propose fresh terms.`
+    : `The setup approves this one booking on terms built now, which can be approved until ${momentWords(setupBookingLapse(booked.booking), want.offsetMinutes)}. After that, call cancel_setup and want again to propose fresh terms.`
 
 /** What happens once the person approves, which every waiting answer says. */
 const bookAfterWords = () =>

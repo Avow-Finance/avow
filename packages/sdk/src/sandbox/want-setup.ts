@@ -13,6 +13,7 @@ import {
   type ReasonCode,
   SERVICE_CATEGORY,
   SERVICE_CHARGE_AFTER,
+  SETUP_BOOKING_REFRESH_HEADROOM,
   type ServiceOfferVersion,
   type ServiceSettlement,
   type SetupAsked,
@@ -230,16 +231,32 @@ export function bargainSetupBuyer(
  * exactly the booking's reserve for one commitment and at once, so the lock holds the agent to that
  * amount, and an end at the end of the UTC day the booking's reserve is released, since the reserve
  * check refuses a mandate that ends before.
+ *
+ * A booking at a seller's firm quote can be refreshed while its setup waits, which moves every time
+ * in its terms later, so its mandate ends `SETUP_BOOKING_REFRESH_HEADROOM` past the first release
+ * and a refresh never needs a longer one. Given the moment and the deployment's ceilings, a
+ * mandate that the headroom alone would carry past the lifetime ceiling ends at the first release
+ * instead, so the headroom never costs a fit, and a refresh that would then outlast it is refused
+ * before it's sent.
  */
-export function wantSetupBuyer(booking: SetupBooking): SetupBuyer {
-  return {
+export function wantSetupBuyer(
+  booking: SetupBooking,
+  fit?: { now: bigint; ceilings: SetupCeilings },
+): SetupBuyer {
+  const release = enforceableTerms(booking.terms).releaseDate
+  const buyer: SetupBuyer = {
     suppliers: [booking.supplier],
     categories: [SERVICE_CATEGORY],
     capPerCommitment: booking.reserve,
     capOpenReserves: booking.reserve,
     pricePeriodLimit: null,
-    expiry: endOfDay(enforceableTerms(booking.terms).releaseDate),
+    expiry: endOfDay(release),
   }
+  if (booking.quote === undefined) return buyer
+  const roomy = { ...buyer, expiry: endOfDay(release + SETUP_BOOKING_REFRESH_HEADROOM) }
+  if (fit === undefined) return roomy
+  const over = (b: SetupBuyer) => setupCeilingProblem({ buyer: b, seller: null }, fit) !== null
+  return over(roomy) && !over(buyer) ? buyer : roomy
 }
 
 const randomBytes = (): Hex => toHex(crypto.getRandomValues(new Uint8Array(32)))
@@ -630,7 +647,7 @@ async function quotedSetup(
     reserve: enforceableTerms(terms).reserve,
     quote: { offer: base, signed },
   }
-  const buyer = wantSetupBuyer(booking)
+  const buyer = wantSetupBuyer(booking, { now: answeredAt, ceilings: o.ceilings })
   // The setup's own check, the quote's and the person's ask among it, and the key's one-time limit
   // within the ceiling.
   const problem =
@@ -714,9 +731,15 @@ export interface PendingWant {
   item?: string
   /**
    * The one booking the setup approves, which the agent orders and funds once the setup is active.
-   * A folder kept by an earlier release has none, and books its want afresh.
+   * A folder kept by an earlier release has none, and books its want afresh. A refresh of the
+   * setup's booking replaces it with the booking Avow took.
    */
   booked?: BookedWant
+  /**
+   * The newest revision of the setup's booking this folder asked its seller to quote afresh for,
+   * so a revision is asked for once, across restarts too. Absent until the first refresh ask.
+   */
+  refreshAsked?: number
 }
 
 const DIGITS = /^[0-9]+$/
@@ -757,6 +780,9 @@ export async function loadPendingWant(store: SandboxStore): Promise<PendingWant 
     supplier: json.supplier,
     ...(typeof json.item === 'string' ? { item: json.item } : {}),
     ...(booked ? { booked } : {}),
+    ...(typeof json.refreshAsked === 'number' && Number.isSafeInteger(json.refreshAsked)
+      ? { refreshAsked: json.refreshAsked }
+      : {}),
   }
 }
 

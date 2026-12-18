@@ -30,6 +30,7 @@ import {
   sellerMandateTermsProblem,
 } from './seller-mandate.js'
 import { reasonCodeJson } from './session-fields.js'
+import { setupBookingRefreshStandingJson } from './setup-booking-refresh.js'
 import { SETUP_LIFETIME, setupTermsJson } from './setup-request.js'
 import type { Mandate, ReplacementMandate } from './types.js'
 import {
@@ -678,7 +679,18 @@ export const approvalRequestJson = z
         terms: KIND_FIELDS.setup.terms,
         reason: z.enum(reasonsFor('setup')),
         basis: KIND_FIELDS.setup.basis,
+        /**
+         * Where the setup's one booking stands for refreshing: the revision Avow holds and whether
+         * the setup page asked for a fresh quote for it. Avow serves it only for a setup that
+         * approves a booking, and only to a read that carries `SETUP_BOOKING_REFRESH_HEADER`, since
+         * an SDK from before it reads a setup strictly and would refuse the field.
+         */
+        bookingRefresh: setupBookingRefreshStandingJson.optional(),
       })
+      .refine(
+        (r) => r.bookingRefresh === undefined || r.terms.booking !== undefined,
+        'only a setup that approves a booking says where its booking stands for refreshing',
+      )
       // A setup makes its business, so it names one exactly once it's active, and never before.
       .refine(
         (r) => (r.status.state === 'active') === (r.businessId !== null),

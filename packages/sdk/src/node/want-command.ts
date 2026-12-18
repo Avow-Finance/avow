@@ -1,4 +1,5 @@
 import { quotedText } from '@avow-finance/spec'
+import { sandboxBookingRefresher } from '../sandbox/booking-refresh.js'
 import { type ServiceBuyStep, sandboxServices } from '../sandbox/services.js'
 import {
   readSetupStanding,
@@ -23,6 +24,7 @@ import { candidateWords, readWantArgs, wantOutcomeLines } from './want.js'
 import { bargainedLines, bargainReceipt, bargainStartWords } from './want-bargain.js'
 import {
   approvedBookingAnswer,
+  bookingRefreshedLine,
   nextSentences,
   pageWords,
   readWantDraft,
@@ -65,7 +67,7 @@ const stepLine = (step: ServiceBuyStep): string =>
  * What `avow-sandbox want` prints once the person approved, as the setup is carried out, or once
  * they moved it to a business they already have, whose administrator approves the agent instead.
  */
-function approvedLine(event: SetupEvent): string | null {
+function approvedLine(event: SetupEvent, offsetMinutes?: number): string | null {
   if (event.type === 'moved') {
     return `Your person signed in to a business they already have instead of setting up a new one, so nothing is set up and this agent's key asks that business for authority, with the same pairing code ${event.pairingCode}. Its administrator approves it in their console, and if your person closed the page before approving, send them this link, which grants nothing by itself. ${event.link}`
   }
@@ -74,6 +76,7 @@ function approvedLine(event: SetupEvent): string | null {
   }
   if (event.type === 'active')
     return `Set up ${event.businessId}. Picking up the agent's authority.`
+  if (event.type === 'booking_refreshed') return bookingRefreshedLine(event.booking, offsetMinutes)
   return null
 }
 
@@ -145,6 +148,7 @@ async function setUpForWant(
       forWant: true,
       signal,
       ...reach,
+      refreshBooking: sandboxBookingRefresher({ store, ...reach }),
       ...(io.pollEvery ? { pollEvery: io.pollEvery } : {}),
       onEvent: (event) => {
         if (event.type === 'asked') {
@@ -168,7 +172,7 @@ async function setUpForWant(
             ].join('\n'),
           )
         } else {
-          const line = approvedLine(event)
+          const line = approvedLine(event, want.offsetMinutes)
           if (line) io.out(line)
         }
       },
@@ -221,6 +225,7 @@ async function resumeKeptSetup(io: WantCommandIo, want: Want): Promise<'none' | 
     store,
     signal,
     ...reach,
+    refreshBooking: sandboxBookingRefresher({ store, ...reach }),
     ...(io.pollEvery ? { pollEvery: io.pollEvery } : {}),
     onEvent: (event) => {
       if (event.type === 'asked') {
@@ -236,7 +241,7 @@ async function resumeKeptSetup(io: WantCommandIo, want: Want): Promise<'none' | 
         }
         return
       }
-      const line = approvedLine(event)
+      const line = approvedLine(event, want.offsetMinutes)
       if (line) io.out(line)
     },
   })

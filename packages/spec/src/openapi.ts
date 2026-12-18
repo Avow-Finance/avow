@@ -44,6 +44,7 @@ import {
   sandboxRegistrationAnswerJson,
   supplierRegistrationBody,
 } from './sandbox-registration.js'
+import { setupBookingRefreshJson } from './setup-booking-refresh.js'
 import { setupAskJson } from './setup-request.js'
 import { supplierProfileJson } from './supplier-adapter.js'
 import { jobRequirementJson, quoteRequestJson } from './test-customer.js'
@@ -270,6 +271,25 @@ export const API_OPERATIONS: readonly ApiOperation[] = [
     params: [REQUEST_ID],
     refusals: [404, 409, 410],
     answer: { status: 200, description: 'The setup, cancelled', schema: approvalRequestJson },
+  },
+  {
+    method: 'post',
+    path: onRequest(SANDBOX_PATHS.setupBookingRefresh),
+    operationId: 'refreshSetupBooking',
+    tag: 'Agents',
+    summary: "Refresh a setup's booking",
+    description:
+      "Replaces the one booking a waiting setup approves with the same booking at new times, when its page asked for a fresh quote. The agent asks the same seller again at the same price and sends the booking the new firm quote fixes, with the revision it replaces. Avow takes it only while the setup waits within its deadline, at the revision it holds, as `setupBookingRefreshProblem` passes it, refusing an earlier revision as `setup.refresh_stale`, a fourth refresh as `setup.refresh_limit`, a booking that changes more than its times as `setup.refresh_mismatch`, and a setup with no quoted booking as `setup.refresh_unavailable`. The setup's deadline never moves. An approval the page made of an earlier revision is refused as `setup.proposal_refreshed`. Signed under the factory.",
+    signedBy: "The agent's key",
+    domain: 'factory',
+    params: [REQUEST_ID],
+    refusals: [404, 409, 410],
+    request: { schema: setupBookingRefreshJson },
+    answer: {
+      status: 200,
+      description: 'The setup, holding the refreshed booking at the next revision',
+      schema: approvalRequestJson,
+    },
   },
   {
     method: 'post',

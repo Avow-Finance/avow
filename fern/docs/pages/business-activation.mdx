@@ -98,7 +98,29 @@ Behind one Approve the page asks the business's passkey twice, first for the set
 
 Avow's reserve check takes that approval only as the booking the setup approved. A `HumanApproval` whose nonce names a setup counts only while the setup is active for the agent's own key and business, and only for exactly the booking kept with it, its terms hash, commitment, supplier, payee and reserve under the mandate the approval names, with the very approval the page signed. Avow records its use once, in the transaction that approves the reserve, and judges its expiry again by the time it holds the agent. It refuses a setup that approved no booking as `setup.booking_missing`, any other reserve as `setup.booking_mismatch`, a second reserve as `setup.booking_used` and an approval that has lapsed as `setup.booking_lapsed`. Every limit is checked as for any other reserve, so the approval gets no booking past one.
 
-A service's terms give the supplier 15 minutes from the moment they're built, so a setup's booking can be approved for about ten minutes from when the agent asks. The agent's words to its person and the setup page both say the time it has to be approved by, in the person's own time, and that it lapses after that. Then the setup approves nothing useful, and the agent cancels it and proposes fresh terms.
+A service's terms give the supplier 15 minutes from the moment they're built, so a setup's booking can be approved for about ten minutes from when the agent asks. The agent's words to its person and the setup page both say the time it has to be approved by, in the person's own time. A booking at a listed price lapses after that, and the agent cancels the setup and proposes fresh terms.
+
+### Refreshing a quoted booking
+
+A booking at a seller's firm quote can be quoted again while its setup waits, so a person who opens the link 20 minutes in still has something to approve. The setup's own 30 minutes never move. Only the booking's times do.
+
+1. **The page asks.** When the page is open and the booking is within a few minutes of its lapse, or past it, the page tells Avow a person wants a fresh quote. That grants nothing.
+2. **The agent's watcher hears it.** The SDK reads its setup with `SETUP_BOOKING_REFRESH_HEADER`, and Avow then serves `bookingRefresh` beside the setup, the revision it holds and whether the page asked for a fresh quote for that revision.
+3. **The agent asks the same seller again.** It signs one firm quote ask for the same offer version, units, lead time, commitment id and unit price, at a new moment and under a fresh salt. It asks once for each revision, keeps the revision it asked for in `.avow` before it asks, so a restart never asks twice, and spends one of the seller's firm quote asks each time.
+4. **It checks and sends.** It checks the quote's signature by the seller's registered signing key and holds the booking it fixes to `setupBookingRefreshProblem`, then sends `{ revision, booking }` to `SANDBOX_PATHS.setupBookingRefresh`, signed by its key under the factory. Avow runs the same check again and answers with the setup holding the new booking at the next revision.
+
+`setupBookingRefreshProblem` takes a refresh only when every field of the setup but the booking stays as the agent proposed it, the booking keeps its supplier, payee, category, commitment id, reserve, offer version, units, lead time and unit price, its terms are exactly what the offer builds at the new quote's moment under the same arbiter and day-90 share, and the whole of `setupTermsProblem` passes again, the person's deadline and the new quote among it.
+
+| Refusal | Reason |
+| --- | --- |
+| The setup took `SETUP_BOOKING_REFRESHES_MAX` (3) refreshes already | `setup.refresh_limit` |
+| The booking changes more than its times, any price among them | `setup.refresh_mismatch` |
+| The setup's booking has no firm quote, or the setup no longer waits | `setup.refresh_unavailable` |
+| The refresh replaces a revision Avow no longer holds | `setup.refresh_stale` |
+
+The price is the price the person was shown, never a lower one, since the mandate's caps and the key's one-time limit are exactly the reserve. So a refresh changes no limit. When `want` proposes a booking at a firm quote, it ends the buyer's mandate `SETUP_BOOKING_REFRESH_HEADROOM` after the first booking's release, the setup's 30 minutes plus the longest a quote stands, so every refresh in the window fits the same mandate. Where that alone would pass the deployment's lifetime ceiling, the mandate ends at the first release, and a refresh that would outlast it is refused before it's sent.
+
+What the person approves is still exactly what they saw. The `SetupApproval` names the hash of the setup's terms, the booking among them, so an approval of an earlier revision approves nothing, and Avow refuses it as `setup.proposal_refreshed` so the page shows the current booking for a fresh touch. When the seller declines, quotes another price, republished its offer, or the refreshed delivery would land after the person's deadline, nothing is sent and the setup keeps its lapsed booking until the agent proposes again. A refresh needs the agent's process running. An MCP server keeps it running, and `avow-sandbox want` and `avow-sandbox set-up` refresh while they wait in the terminal. An SDK from before refreshes, or a deployment without the route, refreshes nothing, and the setup behaves as it did before.
 
 The lock never reads the `HumanApproval`, so the exact terms are held by the SDK and Avow's API. The supplier and the amount are held by the lock and the keychain as well, so even a forged reserve approval moves no more than one reserve of that size, with that supplier. The mandate and the key stay in force until the booking's reserve is released, and they can move nothing more.
 

@@ -1,4 +1,5 @@
 import { quotedText } from '@avow-finance/spec'
+import { sandboxBookingRefresher } from '../sandbox/booking-refresh.js'
 import { loadSandboxDeployment } from '../sandbox/deployment.js'
 import { SANDBOX_SCREEN_URL } from '../sandbox/session.js'
 import {
@@ -218,6 +219,8 @@ export function mcpSetup(o: { store: SandboxStore; fetch?: typeof fetch; pollEve
         ...(proposal ? { proposal } : {}),
         ...(forWant ? { forWant } : {}),
         ...(o.pollEvery ? { pollEvery: o.pollEvery } : {}),
+        // A want's setup refreshes its booking's quote when its page asks, while this server runs.
+        refreshBooking: sandboxBookingRefresher(calls),
         onEvent: (e) => {
           if (e.type === 'asked') {
             tell({
