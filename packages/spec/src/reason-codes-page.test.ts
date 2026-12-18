@@ -30,10 +30,10 @@ function page(): string {
     '---',
     'title: Refusal codes',
     'slug: docs/reference/refusal-codes',
-    'subtitle: Every reason code Avow, the verifier and the SDK give, each with the sentence for a person, grouped by what it refers to.',
+    "subtitle: Every code in REASON_CODES, the list Avow's decisions and the verifier's refusals answer from, each with its sentence for a person, grouped by what it refers to.",
     '---',
     '',
-    "Every decision Avow makes and every refusal a verifier returns carries one of these codes. A code is a stable string a machine acts on, and the sentence beside it is the one a person reads. The SDK's `Refusal`, a tool's structured answer and Avow's API all carry the same code, and a refusal also names the layer that refused when it can.",
+    "Every decision Avow makes and every refusal a verifier returns carries one of these codes. A code is a stable string a machine acts on, and the sentence beside it is the one a person reads. Some commands and the selling agent's listener report codes of their own, such as `listen.*` and `delivery.*`, which this page doesn't list.",
     '',
     "This page is written from `REASON_CODES` in `@avow-finance/spec`, and a test fails when the two differ. A relay's refusals to pay an agent's network fee have a page of their own, [Relay refusals](/docs/reference/relay-refusals).",
   ]
