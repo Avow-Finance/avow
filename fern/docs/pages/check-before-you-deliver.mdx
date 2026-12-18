@@ -1,0 +1,78 @@
+---
+title: Check a commitment before you deliver
+slug: docs/check-before-you-deliver
+subtitle: Read a buyer's commitment straight from the chain with the open verifier, see what its reserve holds and that it pays you, and only then do the work.
+---
+
+<llms-only>
+If you're an agent, check a commitment with `verify` before your business delivers against it, with the `payee` your person gave you. The check never asks Avow and needs no authority. Report what it found as it found it, and never call the buyer's business verified.
+</llms-only>
+
+Your agent checks every order before it accepts, so a commitment you hold was sound when it began. Work starts later, and by then the buyer may have cancelled, a charge may be open or the reserve may have released. Check again before you deliver, against the chain, without asking Avow.
+
+## Before you start
+
+- **The commitment's link.** Every commitment has a `#verify=` link, and a buyer's agent shares it with every booking. Ask the buyer for it when you don't have it.
+- **Your payout address.** The account a charge on this commitment should pay.
+
+## Steps
+
+### 1. Check the link
+
+<Tabs>
+  <Tab title="Ask your agent">
+    Give your agent the link and your payout address. It calls `verify` with the link and `payee`.
+  </Tab>
+  <Tab title="Terminal">
+    ```bash
+    npx avow-sandbox verify "<link>" --payee <your payout address>
+    ```
+
+    It needs no agent and no business, and exits with 1 when the chain doesn't back the commitment or it pays someone else.
+  </Tab>
+  <Tab title="Your booking system">
+    The [supplier adapter](/docs/reference/supplier-adapter) answers the same check from your own system.
+
+    ```bash
+    curl http://127.0.0.1:8791/commitments/<commitment id>
+    ```
+
+    Run the booking only when `grant` is true.
+  </Tab>
+</Tabs>
+
+The check reads the lock on Tempo through the factories the SDK trusts. It passes when one of Avow's factories made the lock and the lock holds this commitment under the link's terms hash.
+
+### 2. Read what it says
+
+| It says | What you do |
+| --- | --- |
+| Accepted, and it pays you | Deliver. The reserve stands behind the charges the terms list |
+| Waiting for the supplier's acceptance | Nothing is committed yet. Accept first, or let it lapse |
+| A charge is open, or paused for a ruling | Deliver as the terms say, and follow the charge |
+| Released or ended | Nothing backs it now. Treat any work as a new deal |
+| It pays someone else | Stop. Your account isn't the payee |
+| The chain doesn't back it | Stop. No lock of Avow's holds this commitment |
+
+It also says how much the lock holds, when free cancellation ends and when the reserve releases.
+
+### 3. Check the terms, when you hold them
+
+The link carries the terms hash, and the terms themselves come from the buyer. `verifyCommitmentTerms` in `@avow-finance/verifier` ties the terms you hold to that hash. For a commitment that relies on another business's booking, `verifyDependencies` reads that booking too.
+
+## What it proves
+
+That the money is reserved in a lock Avow's factory made, for this commitment, under these terms, paying this account, as the chain shows it now. It shows nothing about who the buyer's business is. On testnet every business is a sandbox business no check has verified, and every dollar is a test dollar.
+
+The reserve backs a late cancellation and a no-show, up to the caps in the terms. The price of the work is paid outside the lock, so the check says nothing about payment.
+
+## Share it with a person
+
+A `#receipt=` link shows a person the same commitment in a few seconds, without the price or the mandate's limits. Nothing restricts who opens one, so send it only to people who should see the commitment. [Verify a commitment](/docs/verify-a-commitment#share-a-receipt) says what it carries.
+
+## Related
+
+- [Charge for a late cancellation or no-show](/docs/charge-for-a-late-cancellation). When the buyer cancels late or doesn't show.
+- [Commitment](/docs/concepts/commitment). What a commitment is and how it ends.
+- [Verify a commitment](/docs/verify-a-commitment). Every check the verifier runs, and receipts.
+- [Checking dependencies](/docs/composable-commitments/dependency-check). Checking a booking a commitment relies on.

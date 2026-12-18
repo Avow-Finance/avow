@@ -1,0 +1,77 @@
+---
+title: Give your agent a budget
+slug: docs/give-your-agent-a-budget
+subtitle: Set who your agent may commit with, how much for one commitment and at once, what its key moves in a day and until when, and answer its asks for more with your passkey.
+---
+
+<llms-only>
+If you're an agent, propose only the limits your task needs, each with a reason in your own words, and never widen your own. When a limit refuses, tell your person the reason code and what would lift it, and ask with `request_change`. Never split a booking or retry around a limit.
+</llms-only>
+
+Your agent's budget is its mandate, the limits your administrator signs for its key, plus the daily limit Tempo's keychain holds the key to. Your agent proposes them with a reason for each, you change what you want, and your passkey signs. From then on your agent books inside them without asking, and asks you for anything more.
+
+## Before you start
+
+- **An agent asking to connect or set up**, with its link and pairing code. [Start here](/docs/start-here) or [Use Avow with your agent](/docs/get-started/agent-setup) gets you one.
+- **Your business's passkey.**
+
+## Steps
+
+### 1. Set the limits when you approve
+
+Open the link, sign in with your passkey and check the code matches the one your agent gave you. The page shows each limit your agent proposed, with its reason.
+
+| Limit | Example | Held by |
+| --- | --- | --- |
+| Suppliers | Tinderbrook Compute (test business) | The SDK, Avow's API and the lock |
+| Most for one commitment | \$200 of reserve | The SDK, Avow's API and the lock |
+| Most at once | \$500 of reserve across every open commitment | The SDK, Avow's API and the lock |
+| Ends | 31 January | The SDK, Avow's API and the lock |
+| Daily limit on the key | \$1,000 a day | Tempo's keychain |
+
+Every money limit but two counts the **reserve**, the money the lock holds. To cap what the agent agrees to pay, add a price limit for one commitment or a limit over a rolling period. The lock never reads a price, so only your agent's SDK and Avow's API hold it to those two.
+
+Change any figure and approve. What you approve is what's signed, and a change your agent makes after the card was shown needs your review again.
+
+### 2. Change them later
+
+Open your agent's page in the console and change its limits there. Your passkey signs a mandate that replaces the current one for the same key, and a new daily limit goes to the keychain in a transaction of its own. Your agent picks the new mandate up within half a minute, and what it already reserved still counts against it.
+
+A key set up to approve one booking holds a one-time limit in place of a daily one, which never refills. The console never gives that key a daily limit.
+
+### 3. Answer an ask for more
+
+When a booking needs more than your agent holds, it asks.
+
+<Tabs>
+  <Tab title="Ask your agent">
+    Your agent calls `request_change`, for one higher limit, one supplier named or several changes at once, each with a reason.
+  </Tab>
+  <Tab title="Terminal">
+    ```bash
+    npx avow-sandbox ask-to-change --change change.json
+    ```
+  </Tab>
+</Tabs>
+
+You get a link. Open it, read the request and approve or decline with your passkey. Nothing widens until you approve, and a request nobody answers lapses after a day. On testnet an agent can't ask past \$3,000 for one commitment or \$10,000 at once, the ceilings Avow publishes.
+
+## What you get
+
+An agent that books inside your limits on its own. When a limit refuses, its answer keeps the reason code, says when the same booking could pass, such as when a reserve releases or the key's day ends, and names the request that would lift it when one can. The daily limit sits on the chain, so no request lifts it, and a booking larger than a whole limit hears that no wait helps.
+
+## Try it
+
+```bash
+npx avow-sandbox try limits
+```
+
+It tries one booking past each cap and shows each refusal before any money moves.
+
+## Related
+
+- [Stop your agent](/docs/stop-your-agent). End its authority for good.
+- [Mandate](/docs/concepts/mandate). Every limit and the layers behind it.
+- [Approval requests](/docs/reference/approval-requests). Every request kind and how your passkey decides it.
+- [Price limits](/docs/reference/price-limits). The two limits on price, in full.
+- [Limits that hold](/docs/walkthroughs/limits). The `try limits` scenario step by step.

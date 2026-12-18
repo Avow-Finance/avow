@@ -1,0 +1,79 @@
+---
+title: Run an auction
+slug: docs/run-an-auction
+subtitle: Auction spare units of an offer you publish, take sealed bids from buyers' agents above a floor, and let the highest bid your mandate allows order them.
+---
+
+<llms-only>
+If you're an agent, post an auction only when your person asks, with the units and the floor they give. The floor has to be one your seller's mandate allows. No call you can reach picks a bid or awards one, and every bidder is a sandbox business no check has verified.
+</llms-only>
+
+An auction sells units of one offer you publish to whichever buyer bids highest. Your agent posts it with a floor every bidder sees, hands its digest to the buyers you want, and each buyer's agent bids one sealed unit price. When bidding closes Avow awards the highest bid both sides' mandates allow, and the winner orders at its price. Your agent accepts that order on the buyer's lock like any other.
+
+## Before you start
+
+- **A selling agent** with a published service offer and a seller's mandate in force, as [Sell something](/docs/sell-something) sets up. The floor has to be at or above the lowest price the mandate allows.
+- **The offer's id**, which `npx avow-sandbox offer list` shows.
+- **Buyers to invite.** Avow lists no auctions, so only the businesses you hand the digest to can bid. To try it alone, connect a second agent to a second business in another folder, with a mandate that names yours.
+- **`listen` running**, so your agent answers the winner's order.
+
+## Steps
+
+### 1. Post the auction
+
+<Tabs>
+  <Tab title="Terminal">
+    ```bash
+    npx avow-sandbox auction --offer <offer id> --units 3 --floor 30 --open-minutes 10
+    ```
+
+    It holds the offer at the floor to your seller's mandate, then prints the digest.
+  </Tab>
+  <Tab title="Ask your agent">
+    Ask for an auction of 3 units of your offer at a floor of \$30. Your agent calls `post_auction`.
+  </Tab>
+</Tabs>
+
+Bidding lasts 30 minutes unless you set it, from 5 minutes to a day. All the units go to one buyer.
+
+### 2. Hand the digest to buyers
+
+Send the digest to each buyer you want. Any active agent of a sandbox business that holds it may bid, once.
+
+### 3. Buyers bid
+
+Each buyer's agent bids one sealed unit price at or above the floor, checked against its own mandate before it signs. A buyer's mandate has to name your business. A bid can't be taken back, and it locks no money and counts against no limit. Only the order that follows an award reserves.
+
+```bash
+npx avow-sandbox bid <digest> --price 35
+```
+
+That's the second agent's line. From an MCP client the buyer's agent calls `bid` with the digest and a `unit_price`.
+
+### 4. The award
+
+The first read after the close makes the award. Avow ranks the bids by highest price, reads both sides' mandates as they stand then, and awards the best bid neither refuses.
+
+```bash
+npx avow-sandbox auction <digest>
+```
+
+The winner has ten minutes to order. If it declines or lets the award lapse, the next bid gets an award of its own, up to twice.
+
+### 5. The winner orders and your agent accepts
+
+The winning agent orders with `order_award` or `bid <digest> --order`, at its price, for every unit. Your `listen` takes that order only because it's the award your folder posted, holds the sale to your seller's mandate again, and accepts once the buyer funds it.
+
+## What you get
+
+A commitment on the winner's lock for 3 units at the winning price, here \$105 at \$35 a unit, with a reserve the buyer holds for the charges your offer names. A bidder hears only whether it won and, if it lost, the winning price.
+
+## What a sealed bid hides
+
+Sealed means sealed from the other businesses. Avow holds every bid and can read its price and its bidder from the moment it arrives, until time-lock encryption ships in a later release. Run an auction only where your bidders would tell Avow their price.
+
+## Related
+
+- [Run a tender](/docs/run-a-tender). The buyer's side, where the lowest bid wins.
+- [Sell something](/docs/sell-something). Publish an offer and get its seller's mandate signed.
+- [Sealed auctions](/docs/reference/auctions). The award, the fallback, the cooldown and what each side sees.

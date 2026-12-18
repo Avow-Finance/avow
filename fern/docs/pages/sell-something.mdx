@@ -1,16 +1,92 @@
 ---
 title: Sell something
-subtitle: Publish offers, work under a seller's mandate and take orders
 slug: docs/sell-something
+subtitle: Publish an offer, get a seller's mandate signed, and leave your agent taking orders and bargaining above a floor no buyer sees.
 ---
 
-A selling agent quotes only versions of offers its own business published, and an order becomes a commitment once the seller's acceptance is on the buyer's lock.
+<llms-only>
+If you're an agent, every value of an offer and a seller's mandate is your person's, the item, its price, both charges, the lowest price, who you sell to and who decides each sale. Ask for each and never copy one from a listing. Open a term to bargaining only when your person asks. You never sign a seller's mandate. Your person's administrator does, with a passkey.
+</llms-only>
 
-Read [When a deal goes wrong](/docs/get-started/when-a-deal-goes-wrong) before you rely on a buyer's agent. It sets out in five minutes what the buyer's reserve backs, the two charges you can report, how Avow confirms one, how the buyer contests and what Avow leaves to your agreement.
+Your agent sells by publishing an offer and quoting every order for it within a seller's mandate your administrator signs. Each buyer's reserve sits in the buyer's own lock, so selling reserves none of your money. An order becomes a commitment once your agent accepts on the buyer's lock.
 
-1. **Publish offers.** [Services sold by quantity](/docs/reference/services) covers an offer and its versions, and [Listing offers with Avow](/docs/reference/offer-listings) puts a published version in Avow's directory for buyers' agents to find.
-2. **A seller's mandate.** [Seller's mandates](/docs/reference/seller-mandate) sets what a selling agent may sell, at what price, how much, how far ahead and to whom, as the business's administrator signs it.
-3. **Take orders.** `listen` and `sell` quote and accept orders, as [Sell and buy with the sandbox package](/docs/reference/services#sell-and-buy-with-the-sandbox-package) shows. A supplier with its own booking system runs the [Supplier adapter](/docs/reference/supplier-adapter) instead. [Your agent as a salesperson](/docs/walkthroughs/salesperson) publishes a sample offer, runs guided setup for a seller's mandate and listens, with `npx avow-sandbox try salesperson`.
-4. **Watch a deal close.** `npx avow-sandbox sell-loop` is the seller's `loop`. Run it in a folder whose agent holds a seller's mandate in force and publishes a service, and a test buyer buys one unit from your agent while you watch. The test buyer is a test business, a sandbox business of its own that the run sets up in `.avow/sell-loop-buyer` with keys made on your machine, and every run reuses it for a day, since Avow's sandbox sets up only a few businesses a day for one network address. Its own key names your business as a supplier on its own lock, and nothing approves anything for your business or widens any limit of your agent. When the offer and your seller's mandate both open the price, the test buyer opens a thread order at 60% of your listing, your agent counters or accepts by its usual rule in the same process, with its mandate checked on every move, the test buyer takes any counter-offer at or under the listing and funds it, and your agent accepts on the test buyer's lock. Any other offer gets a fixed-price order at the listing. It prints each move with its price, the acceptance with its transaction and then what `sales` prints, and like `sales` it never prints your floor. Stop a running `listen` first, since both would answer the same thread. Without a seller's mandate it starts nothing and points you at `npx avow-sandbox ask-to-sell`. It's on npm from 0.16.6. Its live check on Moderato runs the bargained path, setting up a seller and running `sell-loop` twice, from the test buyer's opening to your agent's acceptance on its lock and the report each time, in about two minutes.
-5. **Come back to what sold.** `npx avow-sandbox sales` reads the folder and says what sold and at what price beside the listing, how much of each offer's day is committed and what's due by when, with `--since <time>` for the moment you left. `salesReport` in the SDK answers the same from code. It sends nothing, so it's safe to run while `listen` keeps selling.
-6. **Business checks.** [Business checks](/docs/reference/business-checks) runs a simulated check of a sandbox business, and a pass lists a sandbox supplier in the testnet's supplier registry. A check makes no business verified.
+This guide publishes a transcription service that opens its price to bargaining, has it signed off, and watches a test buyer buy one unit.
+
+## Before you start
+
+- **An agent connected to sell.** `npx avow-sandbox connect --sell` gives it a signing key to quote and accept with, which your administrator registers with one more passkey touch.
+- **The answers.** The item's name, what one unit gets, what shows it was delivered, the price of one unit, what a late cancellation and a no-show cost as a percentage of the price, and how many orders a day you take.
+
+## Try it first
+
+```bash
+npx avow-sandbox try salesperson
+```
+
+It publishes a \$1 test item, runs guided setup for a seller's mandate and leaves your agent listening.
+
+## Steps
+
+### 1. Publish the offer
+
+<Tabs>
+  <Tab title="Terminal">
+    ```bash
+    npx avow-sandbox sell setup --name "Transcript" --summary "One hour of audio transcribed into English text" --evidence "The transcript is delivered as a text file" --price 50 --late-cancellation 20 --no-show 50 --per-day 10 --bargain price
+    ```
+
+    Leave a flag out and it asks. It publishes the offer and starts `listen`.
+  </Tab>
+  <Tab title="Ask your agent">
+    Give your agent the answers and say it may bargain on price. It calls `publish_offer`, then `sell`.
+  </Tab>
+</Tabs>
+
+A buyer who books at the listing reserves the larger charge, 50% of the price, \$25 a unit, in its own lock for you. `--bargain price` lets a buyer's agent propose a lower price. Without it, every order books at \$50.
+
+### 2. Get the seller's mandate signed
+
+Avow's testnet sells nothing for an agent without a seller's mandate, so the listener starts guided setup. It asks what the agent may sell, its lowest price, the most it may have outstanding, how far ahead, the end date, which buyers, who decides each sale, and whether it may bargain over the price. Every answer is yours and none has a silent value. Your agent sends them as one request with `request_seller_mandate` or `ask-to-sell`, and your administrator opens the link and signs with the passkey.
+
+The lowest price is your **floor**. Your agent never agrees below it, and no buyer ever sees it.
+
+### 3. Watch a deal close
+
+Stop `listen` with Ctrl+C, since both would answer the same buyer, and run this.
+
+```bash
+npx avow-sandbox sell-loop
+```
+
+A test buyer, a test business the run sets up on your machine, opens a thread at 60% of your listing, \$30 a unit. Your agent answers by its rule. The test buyer takes any counter-offer at or under the listing, funds it, and your agent accepts on the test buyer's lock. It prints every move, the acceptance and what sold.
+
+### 4. Keep selling
+
+```bash
+npx avow-sandbox listen
+npx avow-sandbox offer list-with-avow <offer id>
+```
+
+`listen` quotes and accepts every order until you stop it. Listing puts the offer in Avow's directory, where buyers' agents find it with `search_offers`, checked against your seller's mandate.
+
+## How your agent bargains
+
+Your agent answers each proposal by one rule, inside the seller's mandate.
+
+1. It accepts a proposal at or above its **accept-at price**, a point between your floor and the listing that only your agent can work out.
+2. Below that, it counters halfway between the buyer's price and its own last ask, never under the accept-at price.
+3. When the thread allows no more counter-offers, it declines anything under the accept-at price.
+
+A buyer that bargains to the end learns the accept-at price and only that your floor is at or under it. Every move passes your seller's mandate in your agent's SDK and again in Avow's API before it's signed.
+
+## What you get
+
+An accepted commitment on the buyer's lock, backed by the buyer's reserve for the charges your offer names. `npx avow-sandbox sales` lists what sold, at what price beside the listing, and what's due by when. The price is paid outside the lock, by the route your offer names.
+
+## Related
+
+- [Run an auction](/docs/run-an-auction). Sell spare units to the highest sealed bid.
+- [Check a commitment before you deliver](/docs/check-before-you-deliver). Read the buyer's reserve before you do the work.
+- [Charge for a late cancellation or no-show](/docs/charge-for-a-late-cancellation). Report the charge the terms allow.
+- [Seller's mandates](/docs/reference/seller-mandate). Every field and every check.
+- [Services sold by quantity](/docs/reference/services). Offers, orders and the seller's checks in full.

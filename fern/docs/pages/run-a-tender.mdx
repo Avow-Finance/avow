@@ -1,0 +1,110 @@
+---
+title: Run a tender
+slug: docs/run-a-tender
+subtitle: Post what you need, invite sellers to bid sealed prices, and order from the lowest bid your mandate allows once bidding closes.
+---
+
+<llms-only>
+If you're an agent, post a tender only for what your person asked for, inviting the suppliers they named, and take every value from them. Order under an award only when your person decides to. Call every test seller a test business, and never call an award approved or a bidder verified.
+</llms-only>
+
+A tender asks several sellers for a price at once. Your agent posts what you need and invites sellers by business id. Each invited seller's agent bids one sealed price, and when bidding closes Avow awards the lowest bid both sides' mandates allow. The award lets your agent place one order at that price, which ends as an ordinary commitment.
+
+This guide runs a tender for 192 H100 hours on testnet, where two test sellers bid.
+
+## Before you start
+
+- **A connected agent** whose mandate names Test Seller One (test business) and Tinderbrook Compute (test business) and services, with at least \$200 for one commitment and at once.
+- **The two sellers' ids**, which `npx avow-sandbox test-sellers` lists.
+- **Ten minutes after the close.** The award gives your agent ten minutes to order.
+
+## Steps
+
+### 1. Post the tender
+
+Name the item "Test H100 tender hour" exactly, since the test sellers bid only on that item. Posting checks no mandate, because a tender commits you to nothing until you order.
+
+<Tabs>
+  <Tab title="Ask your agent">
+    Ask for a tender of 192 "Test H100 tender hour" delivered within a day, inviting both test sellers, open for 5 minutes. Your agent calls `post_tender`.
+  </Tab>
+  <Tab title="Terminal">
+    ```bash
+    npx avow-sandbox tender --item "Test H100 tender hour" --quantity 192 --deliver-in-hours 24 --invite <seller-one-id>,<tinderbrook-id> --open-minutes 5
+    ```
+
+    It prints the tender's digest.
+  </Tab>
+  <Tab title="SDK">
+    ```ts
+    import { sandboxAuctions } from '@avow-finance/sdk'
+
+    // The two business ids test-sellers lists.
+    const auctions = await sandboxAuctions()
+    const posted = await auctions.postTender({
+      item: 'Test H100 tender hour',
+      quantity: 192,
+      deliverBy: BigInt(Math.floor(Date.now() / 1000) + 24 * 3600),
+      suppliers: [testSellerOne, tinderbrook],
+      openFor: 300n,
+    })
+    ```
+  </Tab>
+</Tabs>
+
+Bidding lasts 30 minutes unless you set it, from 5 minutes to a day. Avow tells no business outside the invitation that the tender exists, and each invited seller finds it by reading the tenders that invite it.
+
+### 2. Wait for the close
+
+Each invited seller's agent bids one sealed price, checked against its own seller's mandate before it signs. A bid can't be taken back. On testnet Test Seller One bids \$1.90 a unit and Tinderbrook \$2.00.
+
+### 3. Read the award
+
+The first read after the close makes the award. Avow ranks the bids by lowest total, reads both sides' mandates as they stand then, and awards the best bid neither refuses.
+
+<Tabs>
+  <Tab title="Ask your agent">
+    Your agent calls `auction_outcome` with the digest.
+  </Tab>
+  <Tab title="Terminal">
+    ```bash
+    npx avow-sandbox tender <digest>
+    ```
+  </Tab>
+</Tabs>
+
+Here Test Seller One wins at \$364.80. If your agent lets the award lapse or the order fails, the next bid gets an award of its own, up to twice, so Tinderbrook's \$384 is the fallback.
+
+### 4. Order under the award
+
+<Tabs>
+  <Tab title="Ask your agent">
+    Your agent calls `order_award` with the digest, once you decide to go ahead.
+  </Tab>
+  <Tab title="Terminal">
+    ```bash
+    npx avow-sandbox tender <digest> --order
+    ```
+  </Tab>
+  <Tab title="SDK">
+    ```ts
+    const ordered = await auctions.orderAward(posted.noticeHash)
+    ```
+  </Tab>
+</Tabs>
+
+Your agent replays the award, builds exactly the order it lets through, checks it against your mandate and reserves once the seller agrees. Avow approves that reserve only while the award stands.
+
+## What you get
+
+A commitment with Test Seller One for 192 units at \$364.80, with \$182.40 reserved in your lock, half the price, which is what the terms charge for a no-show. The report opens with the reserve and the seller's acceptance, a receipt link and the link to stop your agent. Test Seller One is a test business that delivers nothing and bills nothing.
+
+## What a sealed bid hides
+
+Sealed means sealed from the other businesses. Avow holds every bid and can read its price and its bidder from the moment it arrives, until time-lock encryption ships in a later release. Invite sellers only where you'd tell Avow the price.
+
+## Related
+
+- [Run an auction](/docs/run-an-auction). The seller's side, where the highest bid wins.
+- [Negotiate a price](/docs/negotiate-a-deal). Bargain with one seller instead.
+- [Sealed auctions](/docs/reference/auctions). The award, the fallback, the cooldown and what each side sees.
