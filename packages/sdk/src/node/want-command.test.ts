@@ -213,7 +213,7 @@ describe('avow-sandbox want from a folder with no agent', () => {
     const err: string[] = []
     const out: string[] = []
     expect(await runWant([...short, '--asked', words], io(out, err))).toBe(false)
-    expect(err.join('\n')).toContain('such as 192 H100 hours (8 for 24 hours)')
+    expect(err.join('\n')).toContain('such as 192 H100 hours (8 H100s for 24 hours)')
     expect(out).toEqual([])
     expect(fake.asks).toEqual([])
     expect(fake.searches).toEqual([])

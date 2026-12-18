@@ -444,7 +444,7 @@ describe('a want from an agent whose person has no business', () => {
       expect(bare.text, words).toMatch(
         /^The best fit, "Test H100 hour", is sold by the hour, and what names no unit of time, so name it in what, as "H100 hour", and count quantity in it\./,
       )
-      expect(bare.text, words).toContain("State the total in the seller's unit in asked_in_words")
+      expect(bare.text, words).toMatch(/state the total in the seller's unit in asked_in_words/i)
     }
     // Naming the unit and still asking for 8 is refused before any offer is read.
     const short = await agent.call('want', {
@@ -453,7 +453,7 @@ describe('a want from an agent whose person has no business', () => {
       asked_in_words: WORDS,
     })
     expect(short.structured).toEqual({ status: 'restate', reason: 'want.quantity_unaccounted' })
-    expect(short.text).toContain('such as 192 H100 hours (8 for 24 hours)')
+    expect(short.text).toContain('such as 192 H100 hours (8 H100s for 24 hours)')
     // A want with no words can't be checked, so it's refused and asked for them, and words a page
     // couldn't show are refused with how to write them.
     const unsaid = await agent.call('want', { ...founder, what: 'H100 hour', quantity: 192 })

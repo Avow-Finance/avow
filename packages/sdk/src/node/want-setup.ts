@@ -612,9 +612,17 @@ export function wantSetupTool(o: {
       await savePendingWant(store, null)
       // A setup that approved one booking books exactly that booking, and a want kept by an
       // earlier release books afresh through the one path.
-      const told = pending.booked
-        ? await o.bookApproved(pending.booked, pending.want.offsetMinutes)
-        : await o.book(pending.want)
+      let told: ToolAnswer
+      try {
+        told = pending.booked
+          ? await o.bookApproved(pending.booked, pending.want.offsetMinutes)
+          : await o.book(pending.want)
+      } catch (error) {
+        // A want booked afresh is held to its kept words against whatever fit it reads now.
+        const refused = refusedAnswer(error)
+        if (refused) return refused
+        throw error
+      }
       // The answer leads with what the booking says, the reserve first when it booked.
       return {
         ...told,
@@ -684,8 +692,8 @@ export function wantSetupTool(o: {
 
   /**
    * A new want, once its words were read: books it for an agent with authority, or proposes a
-   * setup for it. `want` is the four fields alone, which the folder keeps, and `worded` carries
-   * the person's words too, which the fits are held to.
+   * setup for it. `want` is the four fields alone, and `worded` carries the person's words too,
+   * which the fits are held to and the folder keeps.
    */
   async function proposeOrBook(
     args: Record<string, unknown>,
@@ -741,8 +749,9 @@ export function wantSetupTool(o: {
       )
     }
     // Kept before the setup is sent, so a restart still books this want once it's active.
+    // Kept with the person's words, so the booking once the setup is active is held to them too.
     await savePendingWant(store, {
-      want,
+      want: worded,
       offer: choice.candidate.id,
       supplier: choice.candidate.version.supplier,
       item: choice.candidate.version.item.name,

@@ -729,7 +729,7 @@ export async function loadPendingWant(store: SandboxStore): Promise<PendingWant 
   const json = readJson(text, 'want')
   const w = json.want
   if (typeof w !== 'object' || w === null) return null
-  const { what, quantity, deliverBy, maxTotal, offsetMinutes } = w as Record<string, unknown>
+  const { what, quantity, deliverBy, maxTotal, offsetMinutes, words } = w as Record<string, unknown>
   if (
     typeof what !== 'string' ||
     typeof quantity !== 'number' ||
@@ -753,6 +753,8 @@ export async function loadPendingWant(store: SandboxStore): Promise<PendingWant 
       deliverBy: BigInt(deliverBy),
       maxTotal: BigInt(maxTotal),
       ...(isUtcOffset(offsetMinutes) ? { offsetMinutes } : {}),
+      // Kept so the booking once the setup is active is held to the same words as the proposal.
+      ...(typeof words === 'string' ? { words } : {}),
     },
     offer: json.offer as Hex,
     supplier: json.supplier,
@@ -795,12 +797,7 @@ function bookedWantOf(json: unknown): BookedWant | null {
 
 /** Keeps the want a setup was started for, or forgets it with null. */
 export const savePendingWant = (store: SandboxStore, pending: PendingWant | null) =>
-  // The person's words are held against the fits when a want is asked, and aren't kept.
-  write(
-    store,
-    'want',
-    pending ? { ...pending, want: { ...pending.want, words: undefined } } : { want: null },
-  )
+  write(store, 'want', pending ? { ...pending } : { want: null })
 
 /** Whether two wants ask for the same thing. The zone a time was written in doesn't change it. */
 export const sameWant = (a: Want, b: Want): boolean =>

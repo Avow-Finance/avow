@@ -16,7 +16,8 @@ import type { Want } from './want.js'
  * when the offer the want would book does and `what` names none ("H100" against "Test H100
  * hour"). Its quantity passes only when
  * - the words state it as a total in the seller's unit, such as "192 H100 hours",
- * - it is a count from the words, or 1 when they give none, times a length of time they give, or
+ * - it is a count from the words, or 1 when they give none and state no total, times a length of
+ *   time they give, or
  * - the words hold no number at all.
  * A count with no length is refused, asking how long. So is a quantity that is a count alone, a
  * product of counts or a range of them when the words name a length longer than one unit, and one
@@ -29,7 +30,8 @@ import type { Want } from './want.js'
  *
  * So for a thing sold by time the check refuses a right reading whenever it can't read the
  * length, such as "all day", "for the weekend" and "for a quarter", when the quantity is also a
- * product of the counts in the words, and for a month, a year or "overnight" against another
+ * product of the counts in the words, when a total is said per day or per run with no count ("8
+ * GPU hours a day for 3 days" sent as 24), and for a month, a year or "overnight" against another
  * unit. Stating the total gets each through. A thing whose name ends in a unit of time and is
  * sold by the piece all the same reads as sold by time, and is refused until the total is stated
  * in that unit.
@@ -709,7 +711,7 @@ const spanWords = (s: Span) =>
  * A thing sold by time, which `what` says by ending in a unit of time or `sold` says of the offer
  * the want would book, fails closed. It passes only when the words state the quantity as a total
  * in the seller's unit ("192 H100 hours"), when the quantity is a count from the words, or 1 when
- * they give none, times a length they give, or when the words hold no number at all. A count with
+ * they give none and state no total, times a length they give, or when the words hold no number at all. A count with
  * no length is refused, and so is a quantity that is a count alone when the words name a length
  * longer than one unit.
  *
@@ -728,35 +730,71 @@ export function readAskedQuantity(
   if (unit === null) return pieceProblem(read, q) ?? { split: null }
   // The seller's unit as a total says it: "H100 hours" from "H100 hour", and from "H100" and hour.
   const item = named === null ? `${want.what} ${unit}` : want.what
-  const total = (n: number) => countOf(n, item)
-  const refuse = (code: WantWordsProblem['code'], why: string, example: string) => ({
+  // A total and a count read as the person would say them, "192 H100 hours" and "8 H100s", from
+  // "H100 hour", "hourly H100" and "H100" alike.
+  const thing = thingOf(want.what)
+  const total = (n: number) => countOf(n, thing === '' ? unit : `${thing} ${unit}`)
+  const pieces = (n: number) => countOf(n, thing === '' ? want.what : thing)
+  const refuse = (
+    code: WantWordsProblem['code'],
+    why: string,
+    example: string,
+    howLong = false,
+  ) => ({
     problem: {
       code: named === null ? ('want.unit_missing' as const) : code,
       detail: `${
         named === null && sold
           ? `The best fit, ${quotedText(sold.item)}, is sold by the ${unit}, and what names no unit of time, so name it in what, as ${quotedText(item)}, and count quantity in it. `
           : ''
-      }${why} State the total in the seller's unit in asked_in_words, such as ${example}, and give that total as quantity, or ask your person how long they want it for. ${NOTHING_SENT}`,
+      }${why} ${
+        howLong
+          ? `Ask your person how long they want it for, then state the total in the seller's unit in asked_in_words, such as ${example}, and give that total as quantity.`
+          : `State the total in the seller's unit in asked_in_words, such as ${example}, and give that total as quantity, or ask your person how long they want it for.`
+      } ${NOTHING_SENT}`,
     },
   })
-  const generic = `${total(192)} (8 for 24 hours)`
+  const generic = `${total(192)} (${pieces(8)} for 24 hours)`
   if (read.counts.length + read.lengths.length + read.totals.length === 0) return { split: null }
+  const stated: number[] = []
   for (const t of read.totals) {
-    const stated = t.unit === null ? t.amount : inUnitOf(t.amount, t.unit, unit)
-    if (stated !== null && near(stated, q)) return { split: null }
+    const inUnit = t.unit === null ? t.amount : inUnitOf(t.amount, t.unit, unit)
+    if (inUnit === null) continue
+    if (near(inUnit, q)) return { split: null }
+    stated.push(inUnit)
   }
-  // A total the words state in the seller's unit is no count of things.
+  // A total the words state in the seller's unit is no count of things, and the one to suggest.
+  // Beside a length it may be a total per day or per run, so the person is the one to say.
+  const statedExample =
+    stated[0] === undefined
+      ? null
+      : `${total(stated[0])}${read.lengths.length > 0 ? ' if that is all they want' : ''}`
   const counts = read.counts
   const said = counts.map(spanWords).join(' and ')
   const first = read.lengths[0]
   if (first === undefined) {
-    const stated = read.totals.map((t) => t.words).join(' and ')
+    return counts.length === 0
+      ? refuse(
+          'want.quantity_unaccounted',
+          `Your person's words state ${read.totals.map((t) => t.words).join(' and ')}, and quantity ${q} isn't that total.`,
+          statedExample ?? generic,
+        )
+      : refuse(
+          'want.quantity_unaccounted',
+          `Your person's words name ${said} and no length of time this check can read, so quantity ${q} of ${quotedText(item)} can't be told from them.`,
+          one(counts) === null
+            ? generic
+            : `${total((one(counts) as number) * 24)} if they mean ${pieces(one(counts) as number)} for 24 hours`,
+          true,
+        )
+  }
+  // With a total stated and no count, the total is what the person counted, and no length of use
+  // is taken to stand for it: "48 GPU hours over 3 days" is 48 and never 72.
+  if (counts.length === 0 && statedExample !== null) {
     return refuse(
       'want.quantity_unaccounted',
-      counts.length === 0
-        ? `Your person's words state ${stated}, and quantity ${q} isn't that total.`
-        : `Your person's words name ${said} and no length of time, so quantity ${q} of ${quotedText(item)} can't be told from them.`,
-      generic,
+      `Your person's words state ${read.totals.map((t) => t.words).join(' and ')}, and quantity ${q} isn't that total.`,
+      statedExample,
     )
   }
   if (counts.length > COUNTS_TRIED || read.lengths.length > LENGTHS_TRIED) {
@@ -782,18 +820,19 @@ export function readAskedQuantity(
   }
   // With no count in the words, the count is 1.
   const bare = counts.length === 0 ? [point(1)] : productsOf(counts)
-  const one = counts.length === 1 && isPoint(counts[0] as Span) ? (counts[0] as Span).low : null
+  const only = one(counts)
   const length =
     counted.length === 1 && isPoint((counted[0] as CountedLength).inUnit)
       ? (counted[0] as CountedLength).inUnit.low
       : null
   // What the words come to when they give one count, or none, and one length.
   const example =
-    length === null || (one === null && counts.length > 0)
+    statedExample ??
+    (length === null || (only === null && counts.length > 0)
       ? generic
-      : one === null
+      : only === null
         ? `${total(length)} (${first.words})`
-        : `${total(one * length)} (${numberWords(one)} for ${first.words})`
+        : `${total(only * length)} (${pieces(only)} for ${first.words})`)
   // A quantity that is a count alone leaves out a length longer than one unit.
   const long = counted.some((l) => l.inUnit.low > 1 + 1e-9)
   if (long && bare.some((b) => holds(b, q))) {
@@ -840,6 +879,23 @@ function pieceProblem(read: AskedNumbers, q: number): { problem: WantWordsProble
   }
 }
 
+/** The one count the words give as it stands, or null when they give none or more. */
+const one = (counts: Span[]): number | null =>
+  counts.length === 1 && isPoint(counts[0] as Span) ? (counts[0] as Span).low : null
+
+/**
+ * What `what` counts without its unit of time, "H100" for "H100 hour", "hourly H100" and "H100 per
+ * hour", or '' when it names nothing else.
+ */
+function thingOf(what: string): string {
+  return what
+    .replace(UNIT_AS_RATE, '')
+    .replace(/\b(?:hourly|daily|weekly|monthly|yearly)\b/gi, '')
+    .replace(UNIT_AT_END, '')
+    .replace(/\s+/g, ' ')
+    .trim()
+}
+
 const numberWords = (n: number) => (Number.isInteger(n) ? String(n) : String(+n.toFixed(4)))
 
 const plainUnit = (unit: TimeUnit, n: number) => `${unit}${near(n, 1) ? '' : 's'}`
@@ -866,7 +922,7 @@ const countOf = (n: number, what: string) =>
  */
 export function wantReading(want: Want, split: QuantitySplit | null): string {
   const total = countOf(want.quantity, want.what)
-  const thing = want.what.replace(UNIT_AT_END, '').trim()
+  const thing = thingOf(want.what)
   const counted = split && thing !== '' ? plainPlural(split.count, thing) : null
   const head =
     split && counted
