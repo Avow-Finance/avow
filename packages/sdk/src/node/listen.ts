@@ -17,6 +17,7 @@ import { type KeptJobSale, keptJobSales } from '../sandbox/seller-sales.js'
 import type { Quoted } from '../sandbox/service-quoted.js'
 import { SERVICE_ORDERS_UNSERVED, sandboxServices } from '../sandbox/services.js'
 import type { ThreadSellStep } from '../sandbox/thread-selling.js'
+import { tell, tellReason } from './cli-output.js'
 import { askLines, GUIDED_COMMAND, guidedSetup, soldCategory } from './guided-setup.js'
 import { type ListenLock, takeListenLock } from './listen-lock.js'
 import { fileStore, SANDBOX_DIR } from './platform.js'
@@ -780,5 +781,7 @@ export async function listenCommand(args: readonly string[] = []): Promise<void>
     signal: stop.signal,
     policy,
   })
+  tell({ stopped: ended.code, detail: ended.detail })
+  if (LISTEN_EXIT[ended.code] !== 0) tellReason(ended.code)
   process.exit(LISTEN_EXIT[ended.code])
 }

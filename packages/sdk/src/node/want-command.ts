@@ -18,10 +18,11 @@ import {
   sameWant,
   savePendingWant,
 } from '../sandbox/want-setup.js'
+import { DRY_RUN_WORDS, tell, tellReason, usd } from './cli-output.js'
 import { fileStore } from './platform.js'
-import { orderSentence } from './services.js'
-import { candidateWords, readWantArgs, wantOutcomeLines } from './want.js'
-import { bargainedLines, bargainReceipt, bargainStartWords } from './want-bargain.js'
+import { orderLink, orderReceipt, orderSentence } from './services.js'
+import { candidateWords, readWantArgs, unsentLines, wantFacts, wantOutcomeLines } from './want.js'
+import { bargainedLines, bargainFacts, bargainReceipt, bargainStartWords } from './want-bargain.js'
 import {
   approvedBookingAnswer,
   bookingRefreshedLine,
@@ -51,6 +52,8 @@ export interface WantCommandIo {
   signal: AbortSignal
   out: (text: string) => void
   err: (text: string) => void
+  /** Whether to find what the want would book and send nothing. */
+  dryRun?: boolean
 }
 
 /** What `avow-sandbox want` prints at each step of its order. */
@@ -153,6 +156,7 @@ async function setUpForWant(
       onEvent: (event) => {
         if (event.type === 'asked') {
           asked = true
+          tell({ setup: { link: event.link, pairingCode: event.pairingCode } })
           // A firm quote's outcome comes first in what the person hears, so the count follows it.
           const relay = relayLines(choice, want, event)
           io.out(
@@ -256,7 +260,7 @@ async function resumeKeptSetup(io: WantCommandIo, want: Want): Promise<'none' | 
  * test seller's fit, waits for the person's passkey to approve it, and then funds the one booking
  * the setup approved, or bargains for a fit whose setup approved none.
  */
-export async function wantCommand(args: readonly string[]): Promise<void> {
+export async function wantCommand(args: readonly string[], dryRun = false): Promise<void> {
   const stop = new AbortController()
   process.once('SIGINT', () => stop.abort(new Error('Stopped waiting')))
   const ok = await runWant(args, {
@@ -264,8 +268,80 @@ export async function wantCommand(args: readonly string[]): Promise<void> {
     signal: stop.signal,
     out: (text) => console.log(text),
     err: (text) => console.error(text),
+    dryRun,
   })
   if (!ok) process.exit(1)
+}
+
+/**
+ * A want's dry run: what it would book, bargain for or propose, found with the calls that send
+ * nothing, and true when a run would go on to send an order or a setup. With an agent it's the
+ * SDK's `findForWant`, which runs the mandate check on each fit. With none it's `proposeForWant`
+ * with no folder to keep a key in, so no key is made and no seller is asked for a firm quote.
+ */
+async function dryWant(
+  want: Want,
+  draft: Record<string, string>,
+  io: WantCommandIo,
+): Promise<boolean> {
+  const fail = (message: string) => {
+    io.err(message)
+    return false
+  }
+  const reach = io.fetch ? { fetch: io.fetch } : {}
+  const now = BigInt(Math.floor(Date.now() / 1000))
+  if (!(await loadAgentItem(io.store))) {
+    if (draft.business_name === undefined || draft.country === undefined) {
+      return fail(
+        'This folder has no agent, so want sets a business up first. Give --business <legal name> and --country <two letters> to see the setup it would propose.',
+      )
+    }
+    const read = readWantDraft(draft)
+    if ('ask' in read) return fail(read.ask)
+    if ('error' in read) return fail(read.error)
+    const choice = await proposeForWant(want, read, reach)
+    if (choice.kind !== 'propose') {
+      tell({ status: choice.kind })
+      return fail(unproposedLines(choice, want).join('\n'))
+    }
+    const { candidate, booked } = choice
+    tell({
+      status: 'would_propose_setup',
+      chosen: {
+        offer: candidate.id,
+        item: candidate.version.item.name,
+        supplier: candidate.version.supplier,
+        supplierName: candidate.supplier.name,
+        testBusiness: candidate.testBusiness,
+        price: usd(candidate.quote.total),
+        reserve: usd(candidate.quote.reserve),
+      },
+      approvesOneBooking: booked !== null,
+    })
+    io.out(
+      [
+        `The best fit is this. ${candidateWords(candidate, want)}`,
+        `A run would propose a setup built from it and print one link for your person's passkey, ${booked ? 'approving that one booking' : 'with ongoing authority to bargain for it within the budget, after asking the seller once for a firm quote'}.`,
+        DRY_RUN_WORDS,
+      ].join('\n'),
+    )
+    return true
+  }
+  const services = await sandboxServices({ store: io.store, ...reach })
+  const choice = await services.findForWant(want)
+  if (choice.kind === 'bargain') {
+    tell({ ...bargainFacts(choice, null, want, now, usd), status: 'would_bargain' })
+    io.out(`Would bargain. ${bargainStartWords(choice, want)}\n${DRY_RUN_WORDS}`)
+    return true
+  }
+  if (choice.kind === 'book') {
+    tell({ ...wantFacts(choice, null, now, usd), status: 'would_book' })
+    io.out(`Would book. ${candidateWords(choice.candidate, want)}\n${DRY_RUN_WORDS}`)
+    return true
+  }
+  tell(wantFacts(choice, null, now, usd))
+  if (choice.kind !== 'no_fit') tellReason(choice.best.refusal.code)
+  return fail([...unsentLines(choice, want), DRY_RUN_WORDS].join('\n'))
 }
 
 /** `avow-sandbox want` against the folder and printer given, true once it booked. */
@@ -278,6 +354,7 @@ export async function runWant(args: readonly string[], io: WantCommandIo): Promi
   if ('error' in split) return fail(split.error)
   const want = readWantArgs(split.rest, BigInt(Math.floor(Date.now() / 1000)))
   if ('error' in want) return fail(want.error)
+  if (io.dryRun) return dryWant(want, split.draft, io)
   const { store, signal } = io
   const reach = io.fetch ? { fetch: io.fetch } : {}
   // A folder with no agent sets a business up for the want first, then books it.
@@ -307,7 +384,23 @@ export async function runWant(args: readonly string[], io: WantCommandIo): Promi
       BigInt(Math.floor(Date.now() / 1000)),
       want.offsetMinutes,
     )
-    if (told.isError) return fail(told.text)
+    tell(
+      ended.kind === 'unapproved'
+        ? { status: 'booking_unapproved' }
+        : {
+            status: told.isError ? 'not_booked' : 'booked',
+            order: ended.outcome.order.orderId,
+            orderStatus: ended.outcome.order.status,
+            commitmentId: ended.booked.booking.commitmentId,
+            reserved: usd(ended.booked.booking.reserve),
+            link: orderLink(ended.outcome.order),
+            receipt: orderReceipt(ended.outcome.order),
+          },
+    )
+    if (told.isError) {
+      if (ended.kind !== 'unapproved' && !ended.outcome.ok) tellReason(ended.outcome.reason)
+      return fail(told.text)
+    }
     io.out(told.text)
     return true
   }
@@ -328,6 +421,7 @@ export async function runWant(args: readonly string[], io: WantCommandIo): Promi
   })
   const now = BigInt(Math.floor(Date.now() / 1000))
   if (outcome.kind === 'bargained') {
+    tell(bargainFacts(outcome.choice, outcome.outcome.order, want, now, usd))
     const said = bargainedLines(outcome.choice, outcome.outcome, want, now).join('\n')
     if (bargainReceipt(outcome.outcome.order, now)) {
       io.out(said)
@@ -336,6 +430,13 @@ export async function runWant(args: readonly string[], io: WantCommandIo): Promi
     return fail(said)
   }
   const lines = wantOutcomeLines(outcome, want, now)
+  if (outcome.kind === 'booked') {
+    tell(wantFacts(outcome.choice, outcome.outcome.order, now, usd))
+    if (!outcome.outcome.ok) tellReason(outcome.outcome.reason)
+  } else {
+    tell(wantFacts(outcome, null, now, usd))
+    if (outcome.kind !== 'no_fit') tellReason(outcome.best.refusal.code)
+  }
   if (outcome.kind === 'booked' && wantReceipt(outcome.outcome.order)) {
     io.out(lines.join('\n'))
     return true

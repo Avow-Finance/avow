@@ -16,6 +16,7 @@ import {
 import type { SandboxStore } from '../sandbox/store.js'
 import { momentWords } from '../sandbox/time-words.js'
 import { loadPendingWant, personOffset } from '../sandbox/want-setup.js'
+import { reasonOf, seconds, tell, tellReason } from './cli-output.js'
 import { fileStore } from './platform.js'
 import { readSetupInput } from './setup-input.js'
 import { bookingRefreshedLine } from './want-setup.js'
@@ -81,6 +82,15 @@ export function standingLines(s: SetupStanding, offsetMinutes?: number): string[
   ]
 }
 
+/** Where a setup stands as `--json` gives it, with the link and pairing code its person needs. */
+export const standingFacts = (s: SetupStanding): Record<string, unknown> => ({
+  status: s.request.status.state,
+  request: s.request.id,
+  link: s.link,
+  pairingCode: s.pairingCode,
+  expiresAt: seconds(s.request.expiresAt),
+})
+
 /** Whether `want` proposed this folder's setup, as the setup or the want it kept says. */
 async function startedByWant(store: SandboxStore): Promise<boolean> {
   if ((await savedSetup(store))?.forWant) return true
@@ -107,16 +117,20 @@ export async function setUpCommand(args: readonly string[]): Promise<void> {
   const store = fileStore()
   const offset = await personOffset(store)
   const fail = (error: unknown) => {
+    const code = reasonOf(error)
+    if (code) tellReason(code)
     console.error(error instanceof Error ? error.message : String(error))
     process.exit(1)
   }
   if (read.action === 'status') {
     const s = await readSetupStanding({ store }).catch(fail)
+    tell(s ? standingFacts(s) : { status: 'none' })
     console.log(s ? standingLines(s, offset).join('\n') : 'This folder has no setup.')
     return
   }
   if (read.action === 'cancel') {
     const s = await cancelSetup({ store }).catch(fail)
+    tell(standingFacts(s))
     console.log(
       s.request.status.state === 'cancelled'
         ? cancelledLine(await startedByWant(store))
@@ -135,6 +149,12 @@ export async function setUpCommand(args: readonly string[]): Promise<void> {
     refreshBooking: sandboxBookingRefresher({ store }),
     onEvent: (event) => {
       if (event.type === 'asked') {
+        tell({
+          status: 'waiting',
+          link: event.link,
+          pairingCode: event.pairingCode,
+          expiresAt: seconds(event.expiresAt),
+        })
         console.log(
           [
             `Asked to set up a business, with this agent as ${quotedText(event.label)}.`,
@@ -183,6 +203,12 @@ export async function setUpCommand(args: readonly string[]): Promise<void> {
     },
   }).catch(fail)
   const m = item.mandate.message
+  tell({
+    status: 'connected',
+    business: m.businessId,
+    agent: m.agentId,
+    mandateEndsAt: seconds(m.expiry),
+  })
   console.log(
     `Connected. This agent can commit for ${m.businessId} within the limits your person approved, until ${momentWords(m.expiry, offset)}.`,
   )

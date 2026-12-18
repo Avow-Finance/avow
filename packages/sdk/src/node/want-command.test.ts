@@ -1,7 +1,7 @@
-import { mkdtempSync } from 'node:fs'
+import { existsSync, mkdtempSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { SERVICE_CATEGORY, type ServiceOfferVersion } from '@avow-finance/spec'
+import { SANDBOX_PATHS, SERVICE_CATEGORY, type ServiceOfferVersion } from '@avow-finance/spec'
 import { describe, expect, it, vi } from 'vitest'
 import type { SetUpOptions } from '../sandbox/setup-request.js'
 import { loadAgentItem, type SandboxStore } from '../sandbox/store.js'
@@ -9,6 +9,7 @@ import { loadPendingWant } from '../sandbox/want-setup.js'
 import { folderWithAgent } from '../test/agent-folder.js'
 import { deployment, LOCK } from '../test/sandbox-business.js'
 import { avow, BUYER, h100, quotingSeller, TINDERBROOK } from '../test/want-setup-avow.js'
+import { forgetTold, told } from './cli-output.js'
 import { fileStore, SANDBOX_DIR } from './platform.js'
 import { readSharedOffer } from './services.js'
 
@@ -437,5 +438,151 @@ describe('avow-sandbox want from a folder with no agent', () => {
     expect(ok).toBe(false)
     expect(err.join('\n')).toMatch(/^The booking your person approved didn't go through/)
     expect(await loadPendingWant(store)).toBeNull()
+  })
+})
+
+describe('avow-sandbox want --dry-run', () => {
+  /** The stand-in for Avow with every path asked of it, so a test can show what a run sent. */
+  function recording(fake: ReturnType<typeof avow>) {
+    const paths: string[] = []
+    const fetch = ((input: string | URL | Request, init?: RequestInit) => {
+      paths.push(new URL(String(input)).pathname)
+      return fake.fetch(input, init)
+    }) as typeof globalThis.fetch
+    return { fetch, paths }
+  }
+  /** The paths that take an order, a setup or a firm quote ask, each of which changes state. */
+  const CHANGES: string[] = [
+    SANDBOX_PATHS.serviceOrders,
+    SANDBOX_PATHS.threadOrders,
+    SANDBOX_PATHS.setupRequests,
+    SANDBOX_PATHS.firmQuoteAsks,
+  ]
+  const io = (store: SandboxStore, fetch: typeof globalThis.fetch) => {
+    const out: string[] = []
+    const err: string[] = []
+    return {
+      out,
+      err,
+      io: {
+        store,
+        fetch,
+        dryRun: true,
+        signal: new AbortController().signal,
+        out: (text: string) => out.push(text),
+        err: (text: string) => err.push(text),
+      },
+    }
+  }
+
+  it('finds what an agent would book, checked against its mandate, and orders nothing', async () => {
+    forgetTold()
+    const made = await folderWithAgent(BUYER, {
+      suppliers: [TINDERBROOK],
+      categories: [SERVICE_CATEGORY],
+    })
+    const item = await loadAgentItem(made.store)
+    if (!item) throw new Error('the folder holds an agent')
+    const fake = avow()
+    fake.useMandate(item.mandateHash)
+    const seen = recording(fake)
+    const run = io(made.store, seen.fetch)
+    const ok = await runWant(wantFlags(by()).slice(0, 8), run.io)
+    expect(run.err).toEqual([])
+    expect(ok).toBe(true)
+    expect(run.out.join('\n')).toMatch(/^Would book\. /)
+    expect(run.out.join('\n')).toContain('nothing was signed, sent or reserved')
+    // Nothing that changes state reached Avow, and the folder keeps no order.
+    expect(fake.orders).toEqual([])
+    expect(fake.asks).toEqual([])
+    expect(fake.quoteAsks).toEqual([])
+    expect(seen.paths.filter((p) => CHANGES.includes(p))).toEqual([])
+    expect(await made.store.read('services')).toBeNull()
+    // The document's facts, with each amount a decimal string of dollars.
+    expect(told().result).toMatchObject({
+      status: 'would_book',
+      chosen: {
+        item: 'Test H100 hour',
+        supplier: TINDERBROOK,
+        testBusiness: true,
+        price: '384.00',
+        reserve: '192.00',
+      },
+      order: null,
+      reserved: null,
+      receipt: null,
+    })
+    expect(Object.keys(told().result).sort()).toEqual([
+      'acceptance',
+      'authorized',
+      'chosen',
+      'freeCancelBy',
+      'link',
+      'order',
+      'orderStatus',
+      'passedOver',
+      'price',
+      'receipt',
+      'reserved',
+      'seller',
+      'status',
+      'stop',
+    ])
+  })
+
+  it('says what a mandate refuses, with the reason code, and exits as the run would', async () => {
+    forgetTold()
+    // The mandate holds one commitment's price to $100, so the check refuses the $384 fit.
+    const made = await folderWithAgent(BUYER, {
+      suppliers: [TINDERBROOK],
+      categories: [SERVICE_CATEGORY],
+      priceCap: 100_000_000n,
+    })
+    const item = await loadAgentItem(made.store)
+    if (!item) throw new Error('the folder holds an agent')
+    const fake = avow()
+    fake.useMandate(item.mandateHash)
+    const run = io(made.store, fake.fetch)
+    const ok = await runWant(wantFlags(by()).slice(0, 8), run.io)
+    expect(ok).toBe(false)
+    expect(fake.orders).toEqual([])
+    expect(['needs_approval', 'refused']).toContain(told().result.status)
+    expect(told().code).toMatch(/^mandate\./)
+    expect(run.err.join('\n')).toContain('nothing was signed, sent or reserved')
+  })
+
+  it('says the setup a folder with no agent would propose, making no key and asking nobody', async () => {
+    forgetTold()
+    const dir = mkdtempSync(join(tmpdir(), 'avow-want-dry-'))
+    const store = fileStore(join(dir, SANDBOX_DIR))
+    const fake = avow()
+    const seen = recording(fake)
+    const run = io(store, seen.fetch)
+    const ok = await runWant(wantFlags(by()), run.io)
+    expect(run.err).toEqual([])
+    expect(ok).toBe(true)
+    expect(fake.asks).toEqual([])
+    expect(fake.quoteAsks).toEqual([])
+    expect(fake.orders).toEqual([])
+    expect(seen.paths.filter((p) => CHANGES.includes(p))).toEqual([])
+    // No key was made and no want was kept, so the next run starts from nothing.
+    expect(existsSync(join(dir, SANDBOX_DIR))).toBe(false)
+    expect(told().result).toEqual({
+      status: 'would_propose_setup',
+      chosen: {
+        offer: expect.stringMatching(/^0x[0-9a-f]{64}$/),
+        item: 'Test H100 hour',
+        supplier: TINDERBROOK,
+        supplierName: 'Tinderbrook Compute (test business)',
+        testBusiness: true,
+        price: '384.00',
+        reserve: '192.00',
+      },
+      approvesOneBooking: true,
+    })
+    // Without the business's name there is nothing to propose, and it says what to give.
+    const bare = io(store, fake.fetch)
+    expect(await runWant(wantFlags(by()).slice(0, 8), bare.io)).toBe(false)
+    expect(bare.err.join('\n')).toContain('--business <legal name>')
   })
 })

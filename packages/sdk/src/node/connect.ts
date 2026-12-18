@@ -3,6 +3,7 @@ import { renderUnicodeCompact } from 'uqr'
 import { approvalLink, connectToBusiness } from '../sandbox/connect.js'
 import { TRIAL_SENTENCE } from '../sandbox/trial.js'
 import { UNNAMED_AGENT } from './agent-name.js'
+import { reasonOf, seconds, tell, tellReason } from './cli-output.js'
 import { fileStore } from './platform.js'
 
 /** What `avow-sandbox connect` takes, read from its arguments, or why it can't run. */
@@ -66,6 +67,7 @@ export async function connectCommand(args: readonly string[]): Promise<void> {
     onEvent: (event) => {
       if (event.type === 'asked') {
         const link = approvalLink(event.agentKey)
+        tell({ status: 'asked', link, pairingCode: event.pairingCode })
         console.log(
           [
             event.businessId
@@ -106,10 +108,18 @@ export async function connectCommand(args: readonly string[]): Promise<void> {
       }
     },
   }).catch((error: unknown) => {
+    const code = reasonOf(error)
+    if (code) tellReason(code)
     console.error(error instanceof Error ? error.message : String(error))
     process.exit(1)
   })
   const m = item.mandate.message
+  tell({
+    status: 'connected',
+    business: m.businessId,
+    agent: m.agentId,
+    expiresAt: seconds(m.expiry),
+  })
   console.log(
     `Connected. This agent can commit for ${m.businessId} within the limits its administrator signed, until ${new Date(Number(m.expiry) * 1000).toISOString()}.`,
   )

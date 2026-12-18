@@ -1,6 +1,7 @@
 import { formatUsd } from '@avow-finance/spec'
 import { type SalesReport, salesReport } from '../sandbox/sales-report.js'
 import type { SandboxStore } from '../sandbox/store.js'
+import { seconds, tell, usd, usdOrNull } from './cli-output.js'
 import { fileStore, SANDBOX_DIR } from './platform.js'
 
 /**
@@ -83,6 +84,39 @@ export function salesLines(r: SalesReport): string[] {
   return lines
 }
 
+/** The sales report as `--json` gives it, with each amount a decimal string of dollars. */
+export function salesFacts(r: SalesReport): Record<string, unknown> {
+  return {
+    since: seconds(r.since),
+    reachesPastKept: r.reachesPastKept,
+    sales: r.sales.map((s) => ({
+      order: s.orderId,
+      item: s.item,
+      at: seconds(s.at),
+      units: s.units,
+      price: usd(s.price),
+      unitPrice: usd(s.unitPrice),
+      listedUnitPrice: usdOrNull(s.listedUnitPrice),
+      state: s.state,
+      deliverBy: seconds(s.deliverBy),
+    })),
+    offers: r.offers.map((o) => ({
+      item: o.item,
+      listedUnitPrice: usd(o.listedUnitPrice),
+      dailyCapacity: o.dailyCapacity,
+      committed: o.committed,
+      heldByQuotes: o.held,
+    })),
+    due: r.due.map((d) => ({
+      order: d.orderId,
+      item: d.item,
+      units: d.units,
+      price: usd(d.price),
+      deliverBy: seconds(d.deliverBy),
+    })),
+  }
+}
+
 /** Everything `sales` prints for a folder's store, which `sell-loop` prints too once it sells. */
 export async function salesOutput(
   store: SandboxStore,
@@ -102,5 +136,7 @@ export async function salesCommand(args: readonly string[]): Promise<void> {
     process.exit(1)
   }
   const now = BigInt(Math.floor(Date.now() / 1000))
-  for (const line of await salesOutput(fileStore(), now, read.since ?? undefined)) console.log(line)
+  const store = fileStore()
+  tell(salesFacts(await salesReport(store, now, read.since ?? undefined)))
+  for (const line of await salesOutput(store, now, read.since ?? undefined)) console.log(line)
 }

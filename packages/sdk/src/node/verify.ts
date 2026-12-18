@@ -1,4 +1,5 @@
-import { checkShared, isPayee, sharedSentences } from '../sandbox/shared.js'
+import { checkShared, isPayee, sharedJson, sharedSentences } from '../sandbox/shared.js'
+import { tell, tellProblem, tellReason, usd } from './cli-output.js'
 
 /**
  * `avow-sandbox verify <link> [--payee <address>]`. Checks a commitment someone shared against the
@@ -22,6 +23,11 @@ export async function verifyCommand(args: readonly string[]): Promise<void> {
     process.exit(1)
   }
   const checked = await checkShared(payee ? { link, payee } : { link })
-  for (const line of sharedSentences(checked)) console.log(line)
-  if (!checked.standing || checked.paysYou === false) process.exitCode = 1
+  tell(sharedJson(checked, usd))
+  const said = sharedSentences(checked)
+  for (const line of said) console.log(line)
+  if (checked.standing && checked.paysYou !== false) return
+  if (!checked.standing) tellReason(checked.reason)
+  tellProblem(said.join(' '))
+  process.exitCode = 1
 }

@@ -38,6 +38,7 @@ import {
 import { changeInputArgs } from './change-input.js'
 import { readSearchInput, STRANGERS_WORDS } from './offer-search.js'
 import { orderLink, orderReceipt, orderSentence, outcomeSentence } from './services.js'
+import { type AmountWriter, dollarsNumber } from './tool-answer.js'
 import { changeSaid } from './try-ask.js'
 
 /**
@@ -465,6 +466,7 @@ export function wantFacts(
   choice: Exclude<WantChoice, { kind: 'bargain' }>,
   order: ServiceOrder | null,
   now: bigint,
+  dollars: AmountWriter = dollarsNumber,
 ): Record<string, unknown> {
   const candidate = (c: WantCandidate) => ({
     offer: c.id,
@@ -472,8 +474,8 @@ export function wantFacts(
     supplier: c.version.supplier,
     supplierName: c.supplier.name,
     testBusiness: c.testBusiness,
-    price: Number(c.quote.total) / 1_000_000,
-    reserve: Number(c.quote.reserve) / 1_000_000,
+    price: dollars(c.quote.total),
+    reserve: dollars(c.quote.reserve),
     deliverBy: Number(c.deliverBy),
   })
   const change = (c: WantChange) => ({ ...c, ...('until' in c ? { until: Number(c.until) } : {}) })
@@ -519,18 +521,18 @@ export function wantFacts(
     passedOver: choice.passedOver.map(passed),
     order: order?.orderId ?? null,
     orderStatus: order?.status ?? null,
-    reserved: r && Number(r.reserve) / 1_000_000,
-    price: r && Number(r.price) / 1_000_000,
+    reserved: r && dollars(r.reserve),
+    price: r && dollars(r.price),
     freeCancelBy: r && Number(r.freeCancelBy),
     link: order ? orderLink(order) : null,
-    ...bookedFacts(order && wantBookedHead(choice, order, now)),
+    ...bookedFacts(order && wantBookedHead(choice, order, now), dollars),
   }
 }
 
 /** A booked head's facts, or each of them null before the reserve landed. */
-export const bookedFacts = (head: BookedHead | null) =>
+export const bookedFacts = (head: BookedHead | null, dollars: AmountWriter = dollarsNumber) =>
   head
-    ? bookedHeadFacts(head)
+    ? bookedHeadFacts(head, dollars)
     : { seller: null, acceptance: null, receipt: null, stop: null, authorized: null }
 
 /**

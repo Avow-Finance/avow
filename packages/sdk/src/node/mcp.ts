@@ -102,6 +102,7 @@ import {
   waitSentence,
 } from './carry-on.js'
 import { CHANGE_INPUT_PROPERTIES, readChangeInput } from './change-input.js'
+import { tell } from './cli-output.js'
 import { workerFolders } from './delegation.js'
 import { eventSentence } from './event-words.js'
 import { bargainAsk, bargainWayOut, ignoredWords, openedByAll } from './guided-bargain.js'
@@ -3464,7 +3465,9 @@ function add(client: string | undefined, dir: string, toolSets: readonly ToolSet
   const args = [server, '--dir', dir, ...(toolSets ? ['--tools', toolSets.join(',')] : [])]
   const launch = { name: SERVER.name, command: process.execPath, args }
   if (client === 'config') {
-    process.stdout.write(mcpServersJson(launch))
+    const config = mcpServersJson(launch)
+    tell({ client: 'config', config: JSON.parse(config) })
+    process.stdout.write(config)
     return 0
   }
   if (!isMcpClient(client)) {
@@ -3475,6 +3478,7 @@ function add(client: string | undefined, dir: string, toolSets: readonly ToolSet
   }
   const next = nextAfterAdd(existsSync(join(dir, SANDBOX_DIR, 'agent.json')))
   const added = addToClient(client, launch, { dir, next })
+  tell({ client, added: added.ok, toolSets: toolSets ?? ['buying'] })
   for (const line of addedLines(added, dir, homedir())) console.log(`\n${line}`)
   if (added.ok) console.log(`\n${toolSetsLine(toolSets)}`)
   return added.ok ? 0 : 1

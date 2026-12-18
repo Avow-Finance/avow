@@ -164,8 +164,14 @@ export function sharedSentences(c: SharedCheck): string[] {
   ]
 }
 
-/** The check as plain JSON, with amounts in dollars and times in seconds. */
-export function sharedJson(c: SharedCheck): Record<string, unknown> {
+/**
+ * The check as plain JSON, with amounts in dollars and times in seconds. A tool's answer writes an
+ * amount as a number, and `dollars` writes it another way, as the command line's decimal string.
+ */
+export function sharedJson(
+  c: SharedCheck,
+  dollars: (micros: bigint) => number | string = (micros) => Number(micros) / 1_000_000,
+): Record<string, unknown> {
   if (!c.standing) {
     return {
       standing: false,
@@ -174,7 +180,6 @@ export function sharedJson(c: SharedCheck): Record<string, unknown> {
       reference: c.reference ? toWire(c.reference) : null,
     }
   }
-  const dollars = (micros: bigint) => Number(micros) / 1_000_000
   return {
     standing: true,
     state: c.state,

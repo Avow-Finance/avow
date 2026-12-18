@@ -10,6 +10,7 @@ import {
   handsToPerson,
   isJobOfferVersion,
   type JobOfferVersion,
+  type NegotiationMove,
   type OfferListing,
   type OfferVersion,
   type OfferWithdrawal,
@@ -573,6 +574,19 @@ export interface SandboxServices {
    */
   acceptProposal(orderId: string): Promise<ThreadOrder>
   /**
+   * The counter-offer `counterOffer` would sign, after every check it runs, as either side: the
+   * thread's rules and this side's own mandate. It signs and sends nothing, a supplier's check
+   * leaves the offer's capacity as it was, and a refusal is the `ThreadMoveRefusal` the move
+   * itself would meet.
+   */
+  checkCounterOffer(orderId: string, change: CounterChange): Promise<NegotiationMove>
+  /**
+   * The acceptance `acceptProposal` would sign, after the same checks, with nothing signed or
+   * sent. A supplier's carries a stand-in terms hash, since its own agreement is signed only when
+   * the move is.
+   */
+  checkAcceptance(orderId: string): Promise<NegotiationMove>
+  /**
    * Ends a thread order with a decline. The supplier gives a reason its buyer may hear, and the
    * buyer's decline withdraws its order. No step is taken once the lock holds the reserve.
    */
@@ -603,6 +617,27 @@ export interface SandboxServices {
       signal?: AbortSignal
     },
   ): Promise<ThreadBuyOutcome>
+  /**
+   * The opening proposal `negotiate` would sign on an offer, after the checks it runs before it
+   * signs: the thread's rules and the agent's mandate on the terms the proposal builds. It signs
+   * nothing, keeps nothing in the folder and sends nothing, and a refusal is the
+   * `ThreadMoveRefusal` `negotiate` would throw.
+   */
+  checkProposal(o: {
+    offer: ServiceOfferVersion
+    quantity: number
+    terms?: ProposedTerms
+  }): Promise<NegotiationMove>
+  /**
+   * What `orderUnderAward` would do under an award, with nothing signed, kept or sent: the order
+   * this folder already opened under it, or the opening proposal it would sign, held to the award,
+   * the thread's rules and the agent's mandate first.
+   */
+  checkUnderAward(o: {
+    award: AuctionAward
+    awardHash: Hex
+    offer: ServiceOfferVersion
+  }): Promise<{ opened: string } | { proposal: NegotiationMove }>
   /**
    * Orders under an award `sandboxAuctions` read and replayed, and sees the order through as
    * `negotiate` does. It opens the one thread order the award lets through, at the award's terms
@@ -2375,8 +2410,12 @@ export async function sandboxServices(o: MailboxOptions = {}): Promise<SandboxSe
     readThread,
     counterOffer: moves.counterOffer,
     acceptProposal: moves.acceptProposal,
+    checkCounterOffer: moves.checkCounterOffer,
+    checkAcceptance: moves.checkAcceptance,
     declineThread,
     negotiate: buyingThreads.negotiate,
+    checkProposal: buyingThreads.checkOpening,
+    checkUnderAward: buyingThreads.checkAwarded,
     orderUnderAward,
     openThread: buyingThreads.openThread,
     threads: buyingThreads.threads,

@@ -26,7 +26,7 @@ Start here
 Also here: want, test-sellers, offer, order, negotiate, listen, sales, sell, sell-loop,
 ask-to-sell, ask-to-approve-sale, ask-to-change, decline, withdraw, thread, counter, accept,
 tender, auction, bid, job and fresh.
-avow-sandbox help --all describes each.
+avow-sandbox help --all describes each, and the --json and --dry-run flags scripts and agents use.
 
 It runs on Tempo's Moderato testnet with test dollars. Nothing here moves real money.`
 
@@ -162,6 +162,16 @@ export const HELP_ALL = `avow-sandbox [start | job | fresh] [--provider local|an
            tool sets listed beside buying, selling, negotiation, workers, auctions, advanced or all
   fresh    moves your business aside, keys and all, and sets up a fresh one
 
+  --json                 on any command, prints one JSON document on standard output as it exits,
+                         with the command, whether it exited with 0, its facts under result and,
+                         when it exited with 1, what went wrong with its reason code under error.
+                         Amounts are decimal strings of dollars and times are unix seconds. Every
+                         line for a person goes to standard error, and no key is ever printed.
+                         mcp with no add serves the MCP protocol there, so it takes no --json
+  --dry-run              on want, order, negotiate, counter, accept, tender, auction, bid, loop
+                         and sell-loop, runs every check the command runs before it signs, and
+                         signs, sends and reserves nothing. It exits with 1 when a check refuses.
+                         Any other command refuses it, as do reading a notice and bid --decline
   --provider local       a model Ollama runs on this machine, at no charge
   --provider anthropic   Claude, with ANTHROPIC_API_KEY from your environment, billed to that key
   --model id             the model to ask for, such as qwen3:8b

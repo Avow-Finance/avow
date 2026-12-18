@@ -4,6 +4,7 @@ import { agentContext, agentRequest, sandboxAgent } from '../sandbox/agent.js'
 import { demoSupplierId } from '../sandbox/loop.js'
 import { sandboxServices } from '../sandbox/services.js'
 import { sandboxTestSellers } from '../sandbox/test-sellers.js'
+import { tell, tellReason } from './cli-output.js'
 import { listenCommand } from './listen.js'
 import { readLoopArgs } from './loop.js'
 import { fileStore } from './platform.js'
@@ -101,7 +102,9 @@ export async function tryCommand(args: readonly string[]): Promise<void> {
     process.exit(1)
   }
   const end = await run(read)
+  tell({ scenario: read.scenario, finished: end.ok })
   if (!end.ok) {
+    if (end.reason) tellReason(end.reason)
     console.error(end.why)
     if (end.reason && !end.why.includes(end.reason)) {
       console.error(`The reason code is ${end.reason}.`)

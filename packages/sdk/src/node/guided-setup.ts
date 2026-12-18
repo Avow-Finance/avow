@@ -27,6 +27,7 @@ import {
 import { type SandboxServices, SellAskWaiting, sandboxServices } from '../sandbox/services.js'
 import { saidTerms } from '../sandbox/words.js'
 import { readOpenTerms } from './bargain.js'
+import { tell } from './cli-output.js'
 import { bargainAsk, ignoredWords, openedByAll } from './guided-bargain.js'
 import { fileStore } from './platform.js'
 import { amount, MOST } from './services.js'
@@ -726,5 +727,12 @@ export async function guidedCommand(args: readonly string[]): Promise<void> {
     byName: true,
     signal: stop.signal,
   }).finally(() => lines?.close())
+  const kept = await services.keptSellAsk()
+  tell({
+    inForce: ready,
+    request: kept?.asked?.request.id ?? null,
+    state: kept?.asked?.request.status.state ?? null,
+    link: kept?.asked?.link ?? null,
+  })
   process.exit(ready ? 0 : 1)
 }

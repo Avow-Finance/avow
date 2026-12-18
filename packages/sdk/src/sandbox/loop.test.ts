@@ -10,7 +10,7 @@ import {
   UnsettledCommitment,
 } from './agent.js'
 import type { LateChargeReport } from './late-charge.js'
-import { type LoopDeps, type LoopStep, LoopStopped, runLoop } from './loop.js'
+import { checkLoop, type LoopDeps, type LoopStep, LoopStopped, runLoop } from './loop.js'
 
 const SUPPLIER = 'avow-demo-gpu'
 const MANDATE_HASH = `0x${'4d'.repeat(32)}` as Hex
@@ -458,5 +458,32 @@ describe('runLoop', () => {
     expect((error as LoopStopped).message).toContain('120 seconds')
     expect((error as LoopStopped).held).toEqual([])
     expect(w.booked()).toBe(0)
+  })
+})
+
+describe('checkLoop', () => {
+  it('runs the checks a run makes before it books, and books, cancels and asks nothing', async () => {
+    const w = world()
+    const checked = await checkLoop(w.deps)
+    expect(checked).toMatchObject({ bookings: 2, booking: { supplier: SUPPLIER, reserve: 10 } })
+    expect(w.booked()).toBe(0)
+    expect(w.cancelAttempts()).toBe(0)
+    expect(w.asked).toEqual([])
+    expect(w.steps).toEqual([])
+  })
+
+  it('stops with the reason a run would stop with', async () => {
+    const short = world({ left: 15 })
+    await expect(checkLoop(short.deps)).rejects.toMatchObject({
+      name: 'LoopStopped',
+      reason: 'mandate.over_open_reserves_cap',
+    })
+    const unnamed = world({ suppliers: [] })
+    const real = await runLoop(unnamed.deps).catch((e: unknown) => e)
+    await expect(checkLoop(unnamed.deps)).rejects.toMatchObject({
+      reason: (real as LoopStopped).reason,
+      message: (real as LoopStopped).message,
+    })
+    expect(short.booked() + unnamed.booked()).toBe(0)
   })
 })

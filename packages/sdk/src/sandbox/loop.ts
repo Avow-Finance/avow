@@ -225,6 +225,25 @@ const PAYMENT_WITHIN = 300n
 
 /** Runs the loop, as the module's comment sets out. */
 export async function runLoop(d: LoopDeps): Promise<LoopOutcome> {
+  const { booking } = await checkLoop(d)
+  const held: LoopHeld[] = []
+  try {
+    return await bookAndFollow(d, d.shape ?? WHOLE_LOOP, booking, held)
+  } catch (error) {
+    throw stopWith(error, held)
+  }
+}
+
+/**
+ * Everything the loop reads before it books, so nothing is booked for a run that can't finish: the
+ * late window against the testnet's clock margin, the demo supplier and the right to cancel in the
+ * mandate, the mandate check on one booking, and room for every reserve at once and in the key's
+ * day. It throws the `LoopStopped` a run would stop with, and answers with the booking the run
+ * makes and how many of them. It signs and sends nothing, so it's also what a dry run reports.
+ */
+export async function checkLoop(
+  d: Omit<LoopDeps, 'cancel' | 'askForLateCharge' | 'backing' | 'now' | 'sleep' | 'onStep'>,
+): Promise<{ booking: SandboxBooking; bookings: number }> {
   const { agent, supplier } = d
   const shape = d.shape ?? WHOLE_LOOP
   const reserve = micros(d.reserve, 'reserve')
@@ -287,12 +306,7 @@ export async function runLoop(d: LoopDeps): Promise<LoopOutcome> {
     )
   }
 
-  const held: LoopHeld[] = []
-  try {
-    return await bookAndFollow(d, shape, booking, held)
-  } catch (error) {
-    throw stopWith(error, held)
-  }
+  return { booking, bookings: Number(count) }
 }
 
 /** Everything the run does once its checks pass, adding each booking to `held` as it's made. */
@@ -595,6 +609,21 @@ export async function demoSupplierId(
  * supplier the deployment names.
  */
 export async function sandboxLoop(options: SandboxLoopOptions = {}): Promise<LoopOutcome> {
+  return runLoop(await loopDeps(options))
+}
+
+/**
+ * The loop's checks alone, from the agent in the store, as `checkLoop` runs them. Nothing is
+ * booked, signed or sent.
+ */
+export async function checkSandboxLoop(
+  options: SandboxLoopOptions = {},
+): Promise<{ booking: SandboxBooking; bookings: number }> {
+  return checkLoop(await loopDeps(options))
+}
+
+/** What the loop stands on, built from the agent's folder. */
+async function loopDeps(options: SandboxLoopOptions): Promise<LoopDeps> {
   // The deployment is read once here and handed on, so the run fetches config.json once.
   const { send, deployment, agentKey, domain, store, screenUrl } = await agentContext(options)
   const supplierId = await demoSupplierId(deployment, send)
@@ -614,7 +643,7 @@ export async function sandboxLoop(options: SandboxLoopOptions = {}): Promise<Loo
     retryFor: 120n,
     fetch: send,
   }).records
-  return runLoop({
+  return {
     supplier: { id: supplierId, name: DEMO_SUPPLIER_NAME },
     reserve: options.reserve ?? LOOP_RESERVE,
     ...(options.shape ? { shape: options.shape } : {}),
@@ -634,5 +663,5 @@ export async function sandboxLoop(options: SandboxLoopOptions = {}): Promise<Loo
     now: () => BigInt(Math.floor(Date.now() / 1000)),
     sleep: (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
     onStep: options.onStep ?? (() => {}),
-  })
+  }
 }

@@ -44,3 +44,5 @@ Run each with `npx avow-sandbox <command>`. They need Node 22.12 or later. The A
 | `fresh` | Testnet | Moves the sample business aside, keys and all, and sets up a fresh one |
 
 `npx avow-sandbox help` prints the commands a developer starts with, and `npx avow-sandbox help --all` prints this whole list with every option.
+
+Every command takes `--json`, which prints one JSON document on standard output and every line for a person on standard error, and `want`, `order`, `negotiate`, `counter`, `accept`, `tender`, `auction`, `bid`, `loop` and `sell-loop` take `--dry-run`, which runs every check the command runs before it signs and signs, sends and reserves nothing.

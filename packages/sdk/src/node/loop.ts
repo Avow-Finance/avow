@@ -6,6 +6,7 @@ import {
   cancellationStanding,
 } from '../sandbox/cancellation.js'
 import {
+  checkSandboxLoop,
   LOOP_RESERVE,
   type LoopHeld,
   type LoopOutcome,
@@ -14,6 +15,7 @@ import {
   sandboxLoop,
 } from '../sandbox/loop.js'
 import { micros } from '../sandbox/terms.js'
+import { DRY_RUN_WORDS, seconds, tell, tellReason, usd } from './cli-output.js'
 import { fileStore } from './platform.js'
 
 const at = (unix: bigint) => new Date(Number(unix) * 1000).toISOString()
@@ -163,7 +165,7 @@ export function stoppedLines(stop: LoopStopped): string[] {
  * it, books twice with Avow's demo GPU supplier, keeps one booking and cancels the other late, and
  * prints what the lock and Avow did with each. It acts with only the agent's key.
  */
-export async function loopCommand(args: readonly string[]): Promise<void> {
+export async function loopCommand(args: readonly string[], dryRun = false): Promise<void> {
   const read = readLoopArgs(args)
   if ('error' in read) {
     console.error(read.error)
@@ -171,18 +173,68 @@ export async function loopCommand(args: readonly string[]): Promise<void> {
   }
   for (const line of introLines(read.reserve)) console.log(line)
   try {
+    if (dryRun) {
+      // The checks the run makes before it books, and nothing after them.
+      const checked = await checkSandboxLoop({ store: fileStore(), reserve: read.reserve })
+      const each = micros(read.reserve, 'reserve')
+      tell({
+        status: 'would_pass',
+        supplier: checked.booking.supplier,
+        bookings: checked.bookings,
+        reserveEach: usd(each),
+        lateCharge: usd(each / 2n),
+      })
+      console.log(
+        `Both bookings would pass your agent's mandate check now, with room for every reserve at once and in the key's day. The check can't know Avow's relay budget or the supplier's own answer. ${DRY_RUN_WORDS}`,
+      )
+      return
+    }
     const outcome = await sandboxLoop({
       store: fileStore(),
       reserve: read.reserve,
       onStep: (step) => console.log(stepLine(step)),
     })
+    tell(loopFacts(outcome))
     for (const line of outcomeLines(outcome)) console.log(line)
   } catch (error) {
     const lines =
       error instanceof LoopStopped
         ? stoppedLines(error)
         : [error instanceof Error ? error.message : String(error)]
+    if (error instanceof LoopStopped) {
+      tell({ status: 'stopped', held: error.held.map(heldFacts) })
+      if (error.reason) tellReason(error.reason)
+    }
     for (const line of lines) console.error(line)
     process.exitCode = 1
+  }
+}
+
+/** A reserve a stopped run left in the lock, as `--json` gives it. */
+const heldFacts = (h: LoopHeld): Record<string, unknown> => ({
+  role: h.role,
+  commitmentId: h.reference.commitmentId,
+  reserve: usd(h.reserve),
+  landed: h.landed,
+  releaseDate: seconds(h.releaseDate),
+  link: h.link,
+})
+
+/** How a finished run ended, as `--json` gives it: the kept booking and the cancelled one's charge. */
+export function loopFacts(o: LoopOutcome): Record<string, unknown> {
+  const c = o.cancelled.charge
+  return {
+    status: 'finished',
+    kept: o.kept && { state: o.kept.state, link: o.kept.link },
+    cancelled: {
+      reserve: usd(o.cancelled.reserve),
+      link: o.cancelled.link,
+      charge: {
+        outcome: c.outcome,
+        amount: usd(c.amount),
+        held: c.held === null ? null : usd(c.held),
+        paysAt: c.paysAt ? seconds(c.paysAt) : null,
+      },
+    },
   }
 }

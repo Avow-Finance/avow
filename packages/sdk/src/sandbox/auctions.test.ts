@@ -281,6 +281,9 @@ function folder(
   const sent: { side: AuctionSide; path: string }[] = []
   const buyerChecks: unknown[] = []
   const ordered: Parameters<AuctionDeps['orderUnderAward']>[0][] = []
+  /** Every digest either of the folder's keys signed, so a check can be shown to sign none. */
+  const signed: Hex[] = []
+  const checkedOrders: Parameters<AuctionDeps['checkUnderAward']>[0][] = []
   const deps: AuctionDeps = {
     businessId,
     store,
@@ -289,9 +292,18 @@ function folder(
     settlement,
     agentKey: {
       accessKeyAddress: agent.address,
-      sign: ({ hash }: { hash: Hex }) => agent.sign({ hash }),
+      sign: ({ hash }: { hash: Hex }) => {
+        signed.push(hash)
+        return agent.sign({ hash })
+      },
     } as never,
-    signing: () => ({ address: signing.address, sign: ({ hash }) => signing.sign({ hash }) }),
+    signing: () => ({
+      address: signing.address,
+      sign: ({ hash }) => {
+        signed.push(hash)
+        return signing.sign({ hash })
+      },
+    }),
     request: (side, path, body, read) => {
       sent.push({ side, path })
       return avow.request(businessId, path, body, read)
@@ -319,9 +331,27 @@ function folder(
         agentKey: agent.address,
       }
     },
+    // The services' check of an order under an award, which `thread-buying.test.ts` checks.
+    checkUnderAward: async (order) => {
+      checkedOrders.push(order)
+      return {
+        proposal: { quantity: order.award.quantity, unitPrice: order.award.unitPrice } as never,
+      }
+    },
     now: () => avow.state.clock,
   }
-  return { deps, calls: auctionCalls(deps), agent, signing, store, sent, buyerChecks, ordered }
+  return {
+    deps,
+    calls: auctionCalls(deps),
+    agent,
+    signing,
+    store,
+    sent,
+    buyerChecks,
+    ordered,
+    signed,
+    checkedOrders,
+  }
 }
 
 /** A seller's mandate in force for a business's signing key, with one service line at `minUnitPrice`. */
@@ -1182,5 +1212,112 @@ describe("the seller's side of an order under its auction's award", () => {
     expect(await awardedClearing(deps([]), orderOn(clearing))).toBeNull()
     avow.state.awardedState = 'lapsed'
     expect(await awardedClearing(deps(), orderOn(clearing))).toBeNull()
+  })
+})
+
+describe('checking without signing or sending', () => {
+  const NOTICE_READ = /^\/v1\/sandbox\/auctions\/notices\/0x[0-9a-f]{64}$/
+
+  it('checks a tender as posting does, and signs, keeps and sends nothing', async () => {
+    const avow = fakeAvow()
+    const buyer = folder(avow, 'buyer', 1)
+    const draft = { item: 'Transcript', quantity: 4, deliverBy: NOW + 3n * 24n * HOUR }
+    const notice = await buyer.calls.checkTender({ ...draft, suppliers: ['sup-b', 'sup-a'] })
+    expect(notice).toMatchObject({ item: 'Transcript', quantity: 4, suppliers: ['sup-a', 'sup-b'] })
+    await expect(buyer.calls.checkTender({ ...draft, suppliers: ['buyer'] })).rejects.toMatchObject(
+      {
+        name: 'AuctionRefusal',
+        reason: 'auction.own_notice',
+      },
+    )
+    expect(buyer.sent).toEqual([])
+    expect(buyer.signed).toEqual([])
+    expect(await buyer.calls.auctions()).toEqual([])
+    expect(avow.notices.size).toBe(0)
+  })
+
+  it("checks an auction against the seller's mandate, and signs, keeps and sends nothing", async () => {
+    const avow = fakeAvow()
+    const base = offerOf('seller', 40_000_000n)
+    const seller = folder(avow, 'seller', 1, { published: [base] })
+    // The mandate holds a unit to $35 at least, so a floor of $30 is refused and $36 passes.
+    seller.deps.sellerStanding = async () =>
+      sellerMandateOf('seller', seller.signing.address, 35_000_000n)
+    const calls = auctionCalls(seller.deps)
+    const draft = { offer: offerVersionId(base), units: 3 }
+    await expect(calls.checkAuction({ ...draft, floor: 30_000_000n })).rejects.toBeInstanceOf(
+      SellerMandateRefusal,
+    )
+    const notice = await calls.checkAuction({ ...draft, floor: 36_000_000n })
+    expect(notice).toMatchObject({ units: 3, floor: 36_000_000n, base: offerVersionId(base) })
+    expect(seller.sent).toEqual([])
+    expect(seller.signed).toEqual([])
+    expect(await calls.auctions()).toEqual([])
+    expect(avow.notices.size).toBe(0)
+  })
+
+  it('checks a bid as bidding does, reads the notice alone, and signs and keeps nothing', async () => {
+    const avow = fakeAvow()
+    const base = offerOf('seller', 40_000_000n)
+    const seller = folder(avow, 'seller', 1, { published: [base] })
+    const posted = await seller.calls.postAuction({
+      offer: offerVersionId(base),
+      units: 3,
+      floor: 30_000_000n,
+    })
+    const profiles = { seller: seller.signing.address }
+    const x = folder(avow, 'buyer-x', 2, { profiles })
+    const bid = { noticeHash: posted.noticeHash, unitPrice: 35_000_000n }
+    const checked = await x.calls.checkBid(bid)
+    expect(checked).toMatchObject({
+      kept: false,
+      bid: { unitPrice: 35_000_000n, bidder: 'buyer-x' },
+    })
+    expect(x.buyerChecks).toHaveLength(1)
+    expect(x.sent.map((s) => s.path)).toEqual([expect.stringMatching(NOTICE_READ)])
+    expect(x.signed).toEqual([])
+    expect(await x.calls.auctions()).toEqual([])
+    // The same refusals a bid meets, from the notice's rules and from the bidder's own mandate.
+    await expect(x.calls.checkBid({ ...bid, unitPrice: 1n })).rejects.toMatchObject({
+      name: 'AuctionRefusal',
+      by: 'notice',
+    })
+    const refused = folder(avow, 'buyer-y', 3, {
+      profiles,
+      buyerCheck: { passes: false, code: 'mandate.supplier_not_allowed', layer: 'sdk' },
+    })
+    await expect(refused.calls.checkBid(bid)).rejects.toMatchObject({
+      reason: 'mandate.supplier_not_allowed',
+      by: 'mandate',
+    })
+    expect(refused.signed).toEqual([])
+    // A bid the folder keeps is reported, and the check sends and signs nothing more.
+    await x.calls.bid(bid)
+    const after = { sent: x.sent.length, signed: x.signed.length }
+    expect(await x.calls.checkBid(bid)).toMatchObject({ kept: true, received: true })
+    expect({ sent: x.sent.length, signed: x.signed.length }).toEqual(after)
+  })
+
+  it('checks an order under an award with one read of the notice, and orders nothing', async () => {
+    const avow = fakeAvow()
+    const { buyer, a, posted } = await tenderWithBids(avow)
+    await expect(buyer.calls.checkAwardOrder(posted.noticeHash)).rejects.toMatchObject({
+      reason: 'auction.award_mismatch',
+    })
+    avow.state.clock = closeOf(posted)
+    const before = { sent: buyer.sent.length, signed: buyer.signed.length }
+    const checked = await buyer.calls.checkAwardOrder(posted.noticeHash)
+    expect(checked).toMatchObject({ noticeHash: posted.noticeHash, proposal: { quantity: 4 } })
+    expect(buyer.checkedOrders).toHaveLength(1)
+    expect(buyer.ordered).toEqual([])
+    expect(buyer.sent.slice(before.sent).map((s) => s.path)).toEqual([
+      expect.stringMatching(NOTICE_READ),
+    ])
+    expect(buyer.signed.length).toBe(before.signed)
+    // The award names the buyer's key, so a supplier's check orders nothing under it either.
+    await expect(a.calls.checkAwardOrder(posted.noticeHash)).rejects.toMatchObject({
+      reason: 'auction.award_mismatch',
+    })
+    expect(a.checkedOrders).toEqual([])
   })
 })

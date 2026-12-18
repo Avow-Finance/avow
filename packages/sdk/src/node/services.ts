@@ -10,6 +10,7 @@ import {
   formatUsd,
   isJobOfferVersion,
   type JobOfferVersion,
+  type NegotiationMove,
   type OfferListing,
   type OfferNegotiation,
   type OfferVersion,
@@ -32,10 +33,15 @@ import {
   serviceOfferQuote,
   supplierMayDecline,
   type ThreadOrder,
+  threadStateAt,
   toWire,
 } from '@avow-finance/spec'
 import type { Hex } from 'viem'
-import { sandboxAgent } from '../sandbox/agent.js'
+import {
+  SERVICE_PREFLIGHT_UNCHECKED,
+  type ServicePreflight,
+  sandboxAgent,
+} from '../sandbox/agent.js'
 import type { OfferSearchInput } from '../sandbox/offer-search.js'
 import { SELLER_MANDATE_HELD_BY, SIGNED_AND_UNSERVED } from '../sandbox/seller-mandate.js'
 import {
@@ -49,8 +55,9 @@ import {
 } from '../sandbox/services.js'
 import { receiptUrl, verifyUrl } from '../sandbox/session.js'
 import { HOW_TO_BARGAIN, openTermsSentence, readOpenTerms } from './bargain.js'
+import { DRY_RUN_WORDS, seconds, tell, tellReason, usd, usdOrNull } from './cli-output.js'
 import { bargainWayOut } from './guided-bargain.js'
-import { readSearchArgs, searchSentences } from './offer-search.js'
+import { readSearchArgs, searchFacts, searchSentences } from './offer-search.js'
 import { fileStore } from './platform.js'
 import { specSentence } from './spec-sentence.js'
 
@@ -348,6 +355,39 @@ export function threadReceipt(order: ThreadOrder): string | null {
   })
 }
 
+/** One move of a thread as `--json` gives it, with its price a decimal string of dollars. */
+export const moveFacts = (m: NegotiationMove): Record<string, unknown> => ({
+  seq: m.seq,
+  side: m.side,
+  kind: m.kind,
+  ...(m.kind === 'decline'
+    ? { reason: m.reason }
+    : {
+        quantity: m.quantity,
+        unitPrice: usd(m.unitPrice),
+        total: usd(m.unitPrice * BigInt(m.quantity)),
+        leadSeconds: seconds(m.leadTime),
+        expiresAt: seconds(m.expiry),
+      }),
+})
+
+/**
+ * A thread order as `--json` gives it: where it stands, whose turn it is while it's open, its
+ * moves and, once it's funded, the receipt link.
+ */
+export function threadFacts(order: ThreadOrder, now: bigint): Record<string, unknown> {
+  const state = threadStateAt(order.thread, now)
+  return {
+    order: order.orderId,
+    status: order.status,
+    turn: state.status === 'open' ? state.turn : null,
+    supplier: order.thread.base.supplier,
+    item: order.thread.base.item.name,
+    moves: order.thread.moves.map(({ move }) => moveFacts(move)),
+    receipt: threadReceipt(order),
+  }
+}
+
 /** The link anyone can open to check a funded order's commitment, or null before it's funded. */
 export const orderLink = (order: ServiceOrder): string | null =>
   order.status === 'reserved' || order.status === 'accepted'
@@ -365,6 +405,101 @@ const orderReference = (
   side: 'buyer',
   termsHash: order.quote.agreement.termsHash,
 })
+
+/**
+ * A service order as `--json` gives it: where it stands, what it buys at what price and reserve,
+ * and once it's funded the links to check it and to its receipt.
+ */
+export function orderFacts(order: ServiceOrder): Record<string, unknown> {
+  const quote = serviceOfferQuote(order.offer, order.quantity)
+  return {
+    order: order.orderId,
+    status: order.status,
+    supplier: order.offer.supplier,
+    item: order.offer.item.name,
+    quantity: order.quantity,
+    price: usd(quote.total),
+    reserve: usd(quote.reserve),
+    link: orderLink(order),
+    receipt: orderReceipt(order),
+    ...(order.status === 'declined'
+      ? {
+          decline: {
+            reason: order.decline.reason,
+            retryAt: order.decline.retryAt === null ? null : seconds(order.decline.retryAt),
+            available: order.decline.available,
+          },
+        }
+      : {}),
+  }
+}
+
+/** An offer version as `--json` gives it, with its id and the rules that set a booking's cost. */
+export function offerFacts(v: OfferVersion): Record<string, unknown> {
+  if (isJobOfferVersion(v)) {
+    return {
+      offer: offerIdOf(v),
+      kind: 'job',
+      supplier: v.supplier,
+      item: v.work.kind,
+      price: usd(v.price),
+    }
+  }
+  return {
+    offer: offerIdOf(v),
+    kind: 'service',
+    supplier: v.supplier,
+    item: v.item.name,
+    unitPrice: usd(v.unitPrice),
+    maxPerBooking: v.rules.maxPerBooking,
+    dailyCapacity: v.rules.dailyCapacity,
+    leadSeconds: seconds(v.rules.leadTime),
+    lateCancellationBps: v.rules.lateCancellationBps,
+    noShowBps: v.rules.noShowBps,
+    opens: v.negotiation?.open ?? [],
+  }
+}
+
+/**
+ * What a check of an order answers as `--json` gives it, from the SDK's `checkOrder`: whether the
+ * order would pass now, the price and the reserve it would take, and the refusal when it wouldn't.
+ */
+export function orderCheckFacts(
+  offer: ServiceOfferVersion,
+  quantity: number,
+  checked: ServicePreflight,
+): Record<string, unknown> {
+  return {
+    status: checked.passes ? 'would_pass' : 'would_be_refused',
+    supplier: offer.supplier,
+    item: offer.item.name,
+    quantity,
+    price: usdOrNull(checked.price),
+    reserve: usdOrNull(checked.amounts?.needed),
+    ...(checked.passes ? {} : { code: checked.code, layer: checked.layer }),
+    unchecked: [...SERVICE_PREFLIGHT_UNCHECKED],
+  }
+}
+
+/** What a check of an order says, in lines for a terminal. */
+export function orderCheckLines(
+  offer: ServiceOfferVersion,
+  quantity: number,
+  checked: ServicePreflight,
+): string[] {
+  const what = `${count(quantity, 'unit')} of ${offer.item.name} from ${offer.supplier}`
+  if (!checked.passes) {
+    return [
+      `Ordering ${what} wouldn't pass now. ${checked.layer === 'sdk' ? 'The SDK' : checked.layer} would refuse it with reason code ${checked.code}.`,
+      DRY_RUN_WORDS,
+    ]
+  }
+  return [
+    `Ordering ${what} would pass your agent's mandate check now. It would reserve ${formatUsd(checked.amounts.needed)}, which is what your mandate's reserve limits count, and the price is ${formatUsd(checked.price)}, paid outside the lock.`,
+    `The check can't know ${SERVICE_PREFLIGHT_UNCHECKED.join(', ')}, so the order can still be refused or lapse for any of those.`,
+    DRY_RUN_WORDS,
+  ]
+}
 
 /**
  * Where an order stands, in a sentence a person or a model can act on. With `quoted`, the item's
@@ -606,12 +741,14 @@ export async function offerCommand(args: readonly string[]): Promise<void> {
     // A search is the buyer's, signed by the agent's key under the mandate it holds.
     const agent = await sandboxAgent({ store: fileStore(), session: null })
     const outcome = await agent.searchOffers(ask.search)
+    tell(searchFacts(outcome))
     console.log(searchSentences(outcome).join('\n'))
     return
   }
   const services = await sandboxServices({ store: fileStore() })
   if (ask.verb === 'list') {
     const published = await services.published()
+    tell({ offers: published.map(offerFacts) })
     if (published.length === 0) console.log('This business has published no offers.')
     for (const version of published) {
       console.log(`${offerIdOf(version)}\n  ${offerSentences(version).join('\n  ')}`)
@@ -620,12 +757,23 @@ export async function offerCommand(args: readonly string[]): Promise<void> {
   }
   if (ask.verb === 'list-with-avow') {
     const listed = await services.listWithAvow(ask.id)
-    if (!listed.ok) return fail(listed.notice)
+    if (!listed.ok) {
+      tell({ listed: false })
+      tellReason(listed.reason)
+      return fail(listed.notice)
+    }
+    tell({
+      listed: true,
+      offer: listed.listing.id,
+      sellerMandate: listed.listing.sellerMandate,
+      replaced: listed.listing.replaced ?? null,
+    })
     console.log(listedLines(listed.listing).join('\n'))
     return
   }
   if (ask.verb === 'withdraw-from-avow') {
-    const { id } = await services.withdrawFromAvow(ask.id)
+    const { id, withdrawnAt } = await services.withdrawFromAvow(ask.id)
+    tell({ offer: id, withdrawnAt: seconds(withdrawnAt) })
     console.log(
       `Avow no longer lists ${id}. It stays published here, and a booking already accepted stands.`,
     )
@@ -633,6 +781,7 @@ export async function offerCommand(args: readonly string[]): Promise<void> {
   }
   if (ask.verb === 'listed-with-avow') {
     const listed = await services.listedWithAvow()
+    tell({ listings: listed.map(({ version }) => offerFacts(version)) })
     if (listed.length === 0) console.log('Avow lists no offers for this business.')
     for (const { id, version } of listed) {
       console.log(`${id}\n  ${offerSentences(version).join('\n  ')}`)
@@ -641,6 +790,7 @@ export async function offerCommand(args: readonly string[]): Promise<void> {
   }
   if (ask.verb === 'withdraw') {
     const gone = await services.withdraw(ask.id)
+    tell({ offer: ask.id, withdrawn: gone })
     console.log(
       gone
         ? 'Withdrawn. An order for it is no longer quoted, and a booking already accepted stands.'
@@ -655,9 +805,15 @@ export async function offerCommand(args: readonly string[]): Promise<void> {
     if (way) return fail(way)
     throw error
   })
+  const file = writeOfferFile(published.version)
+  tell({
+    ...offerFacts(published.version),
+    file,
+    sellerStanding: published.standing?.state ?? null,
+  })
   console.log(
     [
-      ...publishedLines(published, writeOfferFile(published.version)),
+      ...publishedLines(published, file),
       'Run npx avow-sandbox listen here to quote and accept the orders that come.',
     ].join('\n'),
   )
@@ -737,7 +893,7 @@ export function readServiceOrderArgs(
  * the agent's mandate and waits for the acceptance. An order for the same offer and quantity this
  * agent sent and didn't see through is picked up instead.
  */
-export async function orderServiceCommand(args: readonly string[]): Promise<void> {
+export async function orderServiceCommand(args: readonly string[], dryRun = false): Promise<void> {
   const read = readServiceOrderArgs(args)
   if ('error' in read) return fail(read.error)
   let text: string
@@ -748,6 +904,16 @@ export async function orderServiceCommand(args: readonly string[]): Promise<void
   }
   const offer = readSharedOffer(text)
   if (!offer) return fail(`${read.offer} doesn't hold an offer the service template takes.`)
+  if (dryRun) {
+    // The same check the MCP server's check tool runs, which sends the seller nothing.
+    const agent = await sandboxAgent({ store: fileStore(), session: null })
+    const checked = await agent.checkOrder({ offer, quantity: read.quantity })
+    tell(orderCheckFacts(offer, read.quantity, checked))
+    const lines = orderCheckLines(offer, read.quantity, checked).join('\n')
+    if (checked.passes) return console.log(lines)
+    tellReason(checked.code)
+    return fail(lines)
+  }
   const stop = new AbortController()
   process.once('SIGINT', () => stop.abort(new Error('Stopped waiting')))
   const services = await sandboxServices({ store: fileStore() })
@@ -766,7 +932,10 @@ export async function orderServiceCommand(args: readonly string[]): Promise<void
       else console.log('Accepted.')
     },
   })
-  if (!outcome.ok) fail(outcomeSentence(outcome))
+  tell({ ...orderFacts(outcome.order), committed: outcome.ok })
+  if (outcome.ok) return
+  tellReason(outcome.reason)
+  fail(outcomeSentence(outcome))
 }
 
 /** The terms file `ask-to-sell` names, or what's wrong with its arguments. */
@@ -835,10 +1004,12 @@ export async function askToSellCommand(
   const services = await deps.services()
   const outcome = await services.askToSell(terms.terms)
   if (!outcome.ok) {
+    tell({ asked: false, notice: outcome.notice })
     deps.log(outcome.notice)
     return
   }
   const { request, link } = outcome.asked
+  tell({ asked: true, request: request.id, state: request.status.state, link })
   deps.log(`Asked for a seller's mandate, request ${request.id}.`)
   deps.log(`Send your person this link to decide it with their passkey: ${link}`)
   deps.log('Waiting for the decision. Stop with Ctrl+C, and the request keeps waiting.')
@@ -850,9 +1021,11 @@ export async function askToSellCommand(
       last = r.status.state
     },
   })
+  tell({ state: settled.request.status.state })
   if (settled.request.status.state !== 'active') return
   // Only what Avow serves says a mandate is in force, so the standing is read after the request.
   const inForce = (await services.sellerStanding()).state === 'in_force'
+  tell({ inForce })
   deps.log(
     inForce
       ? `The seller's mandate is in force. This agent holds itself to it before it publishes, quotes or accepts. ${SELLER_MANDATE_HELD_BY}`
@@ -905,8 +1078,12 @@ export async function askToApproveSaleCommand(
     )
   }
   const outcome = await services.askToApproveSale(waiting)
-  if (!outcome.ok) return deps.log(outcome.notice)
+  if (!outcome.ok) {
+    tell({ order, asked: false, notice: outcome.notice })
+    return deps.log(outcome.notice)
+  }
   const { request, link } = outcome.asked
+  tell({ order, asked: true, request: request.id, state: request.status.state, link })
   deps.log(
     `Asked your administrator to approve this one sale, request ${request.id}. It's ${request.status.state}.`,
   )
@@ -1030,6 +1207,7 @@ export async function declineCommand(args: readonly string[]): Promise<void> {
   if ('error' in read) return fail(read.error)
   const declined = await declineWaiting(await sandboxServices({ store: fileStore() }), read)
   if (!declined.ok) return fail(declined.why)
+  tell(orderFacts(declined.order))
   console.log(orderSentence(declined.order))
 }
 
@@ -1038,11 +1216,15 @@ export async function withdrawCommand(args: readonly string[]): Promise<void> {
   const [order, ...rest] = args
   if (!order || rest.length > 0) return fail('withdraw takes <order>')
   const services = await sandboxServices({ store: fileStore() })
-  if (await services.withdrawThread(order)) {
+  const thread = await services.withdrawThread(order)
+  if (thread) {
+    tell({ order, kind: 'thread', status: thread.status })
     console.log(`Withdrew thread order ${order}. Nothing is reserved.`)
     return
   }
-  console.log(orderSentence(await services.withdrawOrder(order)))
+  const withdrawn = await services.withdrawOrder(order)
+  tell({ kind: 'service', ...orderFacts(withdrawn) })
+  console.log(orderSentence(withdrawn))
 }
 
 /** Reads a thread order and replays its moves, from a terminal. */
@@ -1051,6 +1233,8 @@ export async function threadCommand(args: readonly string[]): Promise<void> {
   if (!order || rest.length > 0) return fail('thread takes <order>')
   const services = await sandboxServices({ store: fileStore() })
   const { order: read, problem } = await services.readThread(order)
+  tell({ ...threadFacts(read, BigInt(Math.floor(Date.now() / 1000))), replays: problem === null })
+  if (problem) tellReason(problem)
   for (const { move } of read.thread.moves) {
     console.log(
       move.kind === 'decline'

@@ -2,6 +2,7 @@ import { readFileSync } from 'node:fs'
 import { sandboxAgent } from '../sandbox/agent.js'
 import { changeRowText, changeWords, type MandateChangeInput } from '../sandbox/requests.js'
 import { readChangeInput } from './change-input.js'
+import { reasonOf, tell, tellReason } from './cli-output.js'
 import { fileStore } from './platform.js'
 
 /** What `avow-sandbox ask-to-change` asks for, read from its arguments, or why it can't. */
@@ -42,8 +43,16 @@ export async function askToChangeCommand(args: readonly string[]): Promise<void>
   }
   const agent = await sandboxAgent({ store: fileStore(), session: null })
   const asked = await agent.askToChange(read.change).catch((error: unknown) => {
+    const code = reasonOf(error)
+    if (code) tellReason(code)
     console.error(error instanceof Error ? error.message : String(error))
     process.exit(1)
+  })
+  tell({
+    asked: true,
+    request: asked.request.id,
+    state: asked.request.status.state,
+    link: asked.link,
   })
   const words = changeWords(asked.request)
   console.log(
