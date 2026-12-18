@@ -10,10 +10,6 @@ navigation:
     contents:
       - page: For coding agents
         path: ./docs/pages/agent-setup.mdx
-      - page: Introduction
-        path: ./docs/pages/introduction.mdx
-      - page: Avow explained simply
-        path: ./docs/pages/avow-explained-simply.mdx
   # The guides lead with what someone wants their agent to do. Each page sets its own slug in its
   # frontmatter, so moving a page between sections here never changes its address.
   - section: What do you want to do?
@@ -28,6 +24,19 @@ navigation:
         path: ./docs/pages/govern-an-agent.mdx
       - page: Verify a commitment
         path: ./docs/pages/verify-a-commitment.mdx
+  - section: Concepts
+    path: ./docs/pages/concepts/overview.mdx
+    contents:
+      - page: Commitment
+        path: ./docs/pages/concepts/commitment.mdx
+      - page: Reserve and lock
+        path: ./docs/pages/concepts/reserve-and-lock.mdx
+      - page: Mandate
+        path: ./docs/pages/concepts/mandate.mdx
+      - page: Approval
+        path: ./docs/pages/concepts/approval.mdx
+      - page: Test and real money
+        path: ./docs/pages/concepts/testnet.mdx
   - section: Reference
     contents:
       - page: Tools and commands
@@ -126,6 +135,12 @@ navigation:
         path: ./docs/pages/walkthroughs/raise-a-limit.mdx
       - page: Your agent as a salesperson
         path: ./docs/pages/walkthroughs/salesperson.mdx
+# A retired page's address leads to the page that took its place, so no link to it breaks.
+redirects:
+  - source: /docs/get-started/introduction
+    destination: /docs/concepts/commitment
+  - source: /docs/get-started/avow-explained-simply
+    destination: /docs/concepts/commitment
 # Every page's Markdown, which an agent reads, opens with this line in place of Fern's own.
 agents:
   page-directive: >-

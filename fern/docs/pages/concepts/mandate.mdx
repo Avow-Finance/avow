@@ -1,0 +1,55 @@
+---
+title: Mandate
+slug: docs/concepts/mandate
+subtitle: A mandate is the authority a business signs for one agent's key, and three layers each refuse what it doesn't allow, while a seller's mandate has two.
+---
+
+A mandate is the authority a business's administrator signs, with the business's passkey, for one agent's key. The key lets an agent sign. The mandate says what that signature may commit the business to.
+
+An agent proposes its own limits when it connects, with a reason for each. The administrator changes any of them and approves. Nothing an agent can call widens its own mandate.
+
+## What a buyer's mandate holds
+
+| Limit | What it caps | Who holds the agent to it |
+| --- | --- | --- |
+| Suppliers | The businesses the agent may commit with | The SDK, Avow's API and the lock |
+| Most for one commitment | The reserve of any one commitment | The SDK, Avow's API and the lock |
+| Most at once | Everything the agent's commitments hold together | The SDK, Avow's API and the lock |
+| End date | When the authority ends | The SDK, Avow's API and the lock |
+| Price for one commitment | What one booking may cost, which the lock never reads | The SDK and Avow's API |
+| Over a period | What the agent commits in any rolling period | The SDK and Avow's API |
+| Daily limit | What the key can move in a day | Tempo's keychain |
+
+A mandate can also hand a booking to a person, every booking or each one with a reserve above an amount you set. Every limit is checked first, so an approval never gets a booking past one.
+
+## Three layers
+
+Each layer refuses on its own.
+
+1. **The mandate check.** The agent's SDK runs it before it signs anything, and Avow's API runs the same check before it approves a reserve.
+2. **The lock.** It takes a reserve only with Avow's approval of the exact terms, and only for a supplier the administrator approved on it.
+3. **The keychain.** Tempo refuses a transaction over the key's daily limit or past its expiry, whatever the agent's code does.
+
+An agent that skips its own check still meets the other two. A price limit and a limit over a period have only the first, since the lock never reads a price, and every page that shows one says so.
+
+## Changing it
+
+The administrator changes an agent's limits by signing a mandate that replaces the current one for the same key. The agent reads the new one within half a minute and counts what the earlier ones still hold against it. An agent that needs more asks with an approval request and waits.
+
+Revoking the key ends its authority for good. Tempo refuses everything it signs from then on, a revoked key is never authorized again, and every commitment it already made stays in force on its terms.
+
+## A seller's mandate
+
+A selling agent works under a seller's mandate. It names what the agent may sell, its lowest price, how much it may have outstanding, how far ahead, on what charges and to whom. Two layers hold an agent to it, the seller's SDK and Avow's API. No lock or keychain sits behind it. The SDK's layer holds only an agent that runs it, and Avow's API checks every sale on a deployment that keeps seller's mandates, as Avow's testnet does.
+
+## Workers
+
+An agent can hand a worker a slice of its own authority, which only narrows it. Every slice traces back to the mandate a person signed, and the agent can end any slice in its own tree of workers.
+
+## Related
+
+- [Approval](/docs/concepts/approval). How an agent asks and a person decides.
+- [Reserve and lock](/docs/concepts/reserve-and-lock). What the lock holds and pays.
+- [Price limits](/docs/reference/price-limits). The two limits on price, in full.
+- [Seller's mandates](/docs/reference/seller-mandate). Every field and every check of a seller's mandate.
+- [Slices for workers](/docs/reference/slices). Dividing authority among the agents an agent starts.
