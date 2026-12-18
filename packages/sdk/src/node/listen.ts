@@ -743,14 +743,22 @@ export function firmQuoteOptInSentence(step: FirmQuoteOptInStep | null): string 
 /** The flag that has `listen` answer firm quote asks, which only a developer turns on. */
 export const ANSWER_FIRM_QUOTES_FLAG = '--answer-firm-quotes'
 
-/** `avow-sandbox listen` from a terminal or a process manager, which exits with the stop's code. */
-export async function listenCommand(args: readonly string[] = []): Promise<void> {
+/** What `avow-sandbox listen` takes, read from its arguments, or why it can't run. */
+export function readListenArgs(args: readonly string[]): BargainPolicy | { error: string } {
   const unknown = args.filter((a) => a !== ANSWER_FIRM_QUOTES_FLAG)
   if (unknown.length > 0) {
-    console.error(`listen takes ${ANSWER_FIRM_QUOTES_FLAG} and nothing else.`)
+    return { error: `listen takes ${ANSWER_FIRM_QUOTES_FLAG} and nothing else.` }
+  }
+  return args.includes(ANSWER_FIRM_QUOTES_FLAG) ? { firmQuotes: true } : {}
+}
+
+/** `avow-sandbox listen` from a terminal or a process manager, which exits with the stop's code. */
+export async function listenCommand(args: readonly string[] = []): Promise<void> {
+  const policy = readListenArgs(args)
+  if ('error' in policy) {
+    console.error(policy.error)
     process.exit(1)
   }
-  const policy: BargainPolicy = args.includes(ANSWER_FIRM_QUOTES_FLAG) ? { firmQuotes: true } : {}
   const stop = new AbortController()
   for (const name of STOP_SIGNALS) process.once(name, () => stop.abort(name))
   const store = fileStore()

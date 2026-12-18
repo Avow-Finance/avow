@@ -89,7 +89,7 @@ const SETUP_FLAGS: Record<string, 'business_name' | 'country' | 'name' | 'asked_
 }
 
 /** `avow-sandbox want`'s arguments split into the want's flags and the setup's draft. */
-function splitSetupFlags(
+export function splitSetupFlags(
   args: readonly string[],
 ): { rest: string[]; draft: Record<string, string> } | { error: string } {
   const rest: string[] = []
