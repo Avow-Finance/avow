@@ -84,6 +84,8 @@ Start setup with the `set_up_avow` tool when your person has no Avow business ye
 
 When your person said in one sentence what they want, by a time and for a price, call `want` with the business's name and country instead, and it proposes the setup itself. When they only want to try Avow and gave you no limits, `connect` with `try` asks with Avow's trial proposal, and you invent none.
 
+When you can't tell whether your person has a business, call `connect` with no business ID, or run `npx avow-sandbox connect --name "<your name>"`. The link it gives lets them sign in to the business they have or set one up, and approve in the same place.
+
 Take the business's name and country from your person and every limit from them or the task, never a guess, with one line of your own for each saying why. Send your person the link and the pairing code, then call `setup_status` or `status` with `wait_seconds` until they approve. Until then every tool that commits refuses, and that's how it should be. [Agent setup in full](/docs/reference/agent-setup-in-full) has the proposal's fields and every option.
 
 ## 4. Do the task
