@@ -438,8 +438,8 @@ export const REASON_GUIDE: Record<ReasonCode, ReasonGuide> = {
   'mandate.invalid': {
     area: 'mandate',
     happened:
-      "The mandate isn't well formed. It names neither suppliers nor categories, permits no action, or holds a limit that is zero or that conflicts with another.",
-    next: "The business's administrator signs a mandate that names a supplier or a category, with a limit for one commitment no higher than the most reserved at once.",
+      "The mandate isn't well formed, or Avow can't take it. It names neither suppliers nor categories, permits no action, sets no payment limit, holds a limit that is zero or that conflicts with another, names another business, account or agent than the one it's for, or would replace a mandate in a chain already as long as a chain may be.",
+    next: "The business's administrator signs a mandate that names a supplier or a category, with a limit for one commitment no higher than the most reserved at once. When the agent's chain of mandates is full, the agent connects again from a new folder, which makes a new key, and the administrator approves it.",
   },
   'mandate.ap2_mismatch': {
     area: 'mandate',

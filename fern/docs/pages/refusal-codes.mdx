@@ -25,7 +25,7 @@ These are the refusals and errors a new developer meets first.
 | The setup link lapsed | A setup link is good for 30 minutes, and nobody approved in that time. Nothing was set up. | Start the setup again and send your person the new link. |
 | [`setup.over_ceiling`](#setupover_ceiling) | The setup, or the limits an agent proposed when it connected, asks for more than this deployment lets a setup propose or approve. | Propose limits within the ceilings, which the error names and `GET /v1/sandbox/setup-ceilings` lists. When the task needs more, the business's administrator signs a larger mandate in the console once the business exists. |
 | [`setup.booking_lapsed`](#setupbooking_lapsed) | The setup's approval of its one booking has lapsed, so it approves no reserve. | Tell your person the booking wasn't made. Booking again takes new authority from the business's administrator. |
-| The business is out of test dollars | The business's account holds too few test dollars to fund a reserve. A top-up changes no mandate and no limit. | Call `top_up` or run `npx avow-sandbox top-up`, which sends more once a day, or add test dollars in the console. |
+| The business is out of test dollars | The business's account holds too few test dollars to fund a reserve. A top-up changes no mandate and no limit. | Call `top_up`, run `npx avow-sandbox top-up` or add test dollars in the console. A business gets one top-up a day, whichever way it asks. |
 | [`request.signer_unknown`](#requestsigner_unknown) | The key that signed the request isn't one Avow knows for this business, supplier or commitment. | Sign with a key Avow holds for it. An agent's key counts once the business's administrator has approved it, which `status` shows, and it stays in the folder's `.avow`. |
 | `want` answers `needs_approval` | The mandate refuses the best fit, and the answer lists every change that would let it through. Nothing was booked and nothing was asked. | Pass the arguments it gives to `request_change` and tell your person. The business's administrator approves with the passkey, and the agent books once `request_status` says the request is active. |
 | [`mandate.supplier_not_allowed`](#mandatesupplier_not_allowed) | The supplier isn't among the suppliers the mandate lets the agent commit with. | Ask the business's administrator to add the supplier, with `request_change` or `npx avow-sandbox ask-to-change`. They approve with the passkey, and nothing changes until then. |
@@ -459,9 +459,9 @@ These are the refusals and errors a new developer meets first.
 
 ### `mandate.invalid`
 
-**What happened.** The mandate isn't well formed. It names neither suppliers nor categories, permits no action, or holds a limit that is zero or that conflicts with another.
+**What happened.** The mandate isn't well formed, or Avow can't take it. It names neither suppliers nor categories, permits no action, sets no payment limit, holds a limit that is zero or that conflicts with another, names another business, account or agent than the one it's for, or would replace a mandate in a chain already as long as a chain may be.
 
-**What to do.** The business's administrator signs a mandate that names a supplier or a category, with a limit for one commitment no higher than the most reserved at once.
+**What to do.** The business's administrator signs a mandate that names a supplier or a category, with a limit for one commitment no higher than the most reserved at once. When the agent's chain of mandates is full, the agent connects again from a new folder, which makes a new key, and the administrator approves it.
 
 ### `mandate.ap2_mismatch`
 

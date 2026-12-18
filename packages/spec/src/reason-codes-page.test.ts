@@ -69,7 +69,7 @@ const FIRST_MET: readonly FirstMet[] = [
     sees: 'The business is out of test dollars',
     happened:
       "The business's account holds too few test dollars to fund a reserve. A top-up changes no mandate and no limit.",
-    next: 'Call `top_up` or run `npx avow-sandbox top-up`, which sends more once a day, or add test dollars in the console.',
+    next: 'Call `top_up`, run `npx avow-sandbox top-up` or add test dollars in the console. A business gets one top-up a day, whichever way it asks.',
   },
   'request.signer_unknown',
   {
