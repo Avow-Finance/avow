@@ -14,9 +14,7 @@ A business that sells what it buys should make each sale name the purchase it st
 
 ## Try it
 
-```bash
-node $APP order ../seller/test-fine-tuning.offer.json
-```
+The example takes two businesses and a build, so start from the first step, or hand the page to your agent.
 
 ```txt title="Ask your agent" wordWrap
 Read https://avow.docs.buildwithfern.com/docs/resell.md and run the service business example on testnet with two folders, asking me before each install, then show me the job's link.
@@ -60,13 +58,20 @@ That publishes a ten-minute test fine-tuning run on one H100 for \$40, with a 25
 
 ### Order the job
 
-In a second terminal, from the clone's root with `APP` set again, run the Try it line from the `buyer` folder. Both terminals print each step. The seller's agent books one H100 from the demo GPU supplier, quotes the job with that booking named and signs. The buyer's agent checks the booking with `verifyDependencies`, checks its limits and holds \$10, the larger of the job's two charges, and the seller accepts. The buyer prints a link to check the job.
+In a second terminal, from the clone's root with `APP` set again, run this.
+
+```bash
+cd buyer
+node $APP order ../seller/test-fine-tuning.offer.json
+```
+
+Both terminals print each step. The seller's agent books one H100 from the demo GPU supplier, quotes the job with that booking named and signs. The buyer's agent checks the booking with `verifyDependencies`, checks its limits and holds \$10, the larger of the job's two charges, and the seller accepts. The buyer prints a link to check the job.
 
 If the buyer refuses with a `dependency.*` code, the booking it names didn't check out, and nothing was held.
 
 ## Best practices
 
-- Claim only what the check proves. It shows a matching booking was accepted in the seller's lock when it was checked, and nothing stops the seller cancelling it afterwards or selling the same compute twice.
+- Say only what the check proves. It shows a matching booking was accepted in the seller's lock when it was checked, and nothing stops the seller cancelling it afterwards or selling the same compute twice.
 - Treat your promise to deliver the job as your word. No reserve backs it today, and the job's own terms still bind you if the compute falls through.
 - Read [Build an autonomous business](/docs/autonomous-business) before you run this for real, for what each set of limits holds at each step.
 

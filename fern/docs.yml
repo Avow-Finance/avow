@@ -170,9 +170,9 @@ navigation:
 # A retired page's address leads to the page that took its place, so no link to it breaks.
 redirects:
   - source: /docs/get-started/introduction
-    destination: /docs/concepts/commitment
+    destination: /docs/concepts/what-is-a-commitment
   - source: /docs/get-started/avow-explained-simply
-    destination: /docs/concepts/commitment
+    destination: /docs/concepts/what-is-a-commitment
   - source: /welcome
     destination: /docs/start-here
   - source: /docs/govern-an-agent

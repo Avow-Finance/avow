@@ -22,13 +22,13 @@ npx avow-sandbox try limits
 Read https://avow.docs.buildwithfern.com/docs/give-your-agent-a-budget.md, then tell me the limits you hold now and propose any change you need with a reason for each.
 ```
 
-`try limits` tries one booking past each cap and shows each refusal before any money moves.
+`try limits` tries one booking past each cap and shows each refusal before any money moves. It needs an agent with an ongoing budget, which the first step below sets up.
 
 ## Steps
 
 ### Set the limits when you approve
 
-Open your agent's link, sign in with your passkey and check the code matches the one your agent gave you. The page shows each limit it proposed, with its reason.
+In a new empty folder, run `npx avow-sandbox connect --name "Buying agent"`, or ask an agent you added there to connect to your business. Open its link, sign in with your passkey and check the code matches the one your agent gave you. The page shows each limit it proposed, with its reason.
 
 | Limit | Example | Held by |
 | --- | --- | --- |
@@ -40,13 +40,15 @@ Open your agent's link, sign in with your passkey and check the code matches the
 
 Change any figure and approve. What you approve is what's signed. If your agent changes its proposal after the page showed it, the page asks you to review it again.
 
+A key set up to approve one booking, as [Start here](/docs/start-here) does, holds a one-time limit in place of a daily one, which never refills. The console never raises that key's limit, so connect a new agent for an ongoing budget.
+
 ### Cap the price too
 
 Every money limit above counts the money held, the [reserve](/docs/concepts/reserve-and-lock). To cap what the agent agrees to pay, add a price limit for one commitment or a limit over a rolling period. The lock never reads a price, so only your agent's SDK and Avow's API hold it to those two.
 
 ### Answer an ask for more
 
-When a booking needs more, your agent tells you the reason code and asks with `request_change`, or `npx avow-sandbox ask-to-change --change change.json` from a terminal. You get a link. Open it, read the request and approve or decline with your passkey. Your agent picks up the new limits within half a minute, and what it already holds still counts.
+When a booking needs more, your agent tells you the reason code and asks with `request_change`, or `npx avow-sandbox ask-to-change --change change.json` from a terminal, with the file in the shape [Changing a mandate in one request](/docs/reference/approval-requests#changing-a-mandate-in-one-request) sets out. You get a link. Open it, read the request and approve or decline with your passkey. Your agent picks up the new limits within half a minute, and what it already holds still counts.
 
 If the refusal came from the daily limit, no request lifts it. The answer says when the key's day starts again, and a booking larger than the whole limit hears that no wait helps.
 

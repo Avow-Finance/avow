@@ -5,7 +5,7 @@ subtitle: Publish an offer, sign the limits your selling agent works within, and
 ---
 
 <llms-only>
-If you're an agent, every value of an offer and a seller's mandate is your person's, the item, its price, both charges, the lowest price, who you sell to and who decides each sale. Ask for each and never copy one from a listing. Open a term to bargaining only when your person asks. You never sign a seller's mandate. Your person's administrator does, with a passkey.
+If you're an agent, call `enable_tools` with `selling` before you look for `publish_offer` or `sell`, and with `negotiation` to bargain. Every value of an offer and a seller's mandate is your person's, the item, its price, both charges, the lowest price, who you sell to and who decides each sale. Ask for each and never copy one from a listing. Open a term to bargaining only when your person asks. You never sign a seller's mandate. Your person's administrator does, with a passkey.
 </llms-only>
 
 ## Overview
@@ -14,7 +14,10 @@ Your agent sells by publishing an offer and answering every order inside a [sell
 
 ## Try it
 
+Connect an agent to sell, then publish in one line.
+
 ```bash
+npx avow-sandbox connect --sell
 npx avow-sandbox sell setup --name "Transcript" --summary "One hour of audio transcribed into English text" --evidence "The transcript is delivered as a text file" --price 50 --late-cancellation 20 --no-show 50 --per-day 10 --bargain price
 ```
 
@@ -34,7 +37,7 @@ This gives your agent a signing key to quote and accept with, which your adminis
 
 ### Publish and sign the seller's mandate
 
-Run the `sell setup` line. Leave a flag out and it asks. From an MCP client, your agent calls `publish_offer`, then `sell`. It publishes the offer, finds no seller's mandate and starts guided setup, asking what your agent may sell, its lowest price, the most it may have outstanding, how far ahead, the end date, which buyers, who decides each sale and whether it may bargain over the price. It prints a link, your administrator signs, and `listen` starts quoting and accepting orders.
+Run the `sell setup` line. Leave a flag out and it asks. From an MCP client, your agent turns on its selling tools with `enable_tools`, then calls `publish_offer` and `sell`. It publishes the offer, finds no seller's mandate and starts guided setup, asking what your agent may sell, its lowest price, the most it may have outstanding, how far ahead, the end date, which buyers, who decides each sale and whether it may bargain over the price. It prints a link, your administrator signs, and `listen` starts quoting and accepting orders.
 
 If guided setup stops on a missing answer, give that answer. None has a silent value.
 
@@ -50,7 +53,9 @@ A test buyer, a test business the run sets up on your machine, opens at 60% of y
 
 ```txt
 The test buyer accepted your agent's counter-offer at <price> a unit.
+…
 What npx avow-sandbox sales says now:
+…
 ```
 
 A buyer at your listing holds \$25 a unit, the larger of your two charges. If nothing is committed, the run says why and exits with 1.

@@ -5,7 +5,7 @@ subtitle: Sell spare units of an offer you publish to the highest sealed bid abo
 ---
 
 <llms-only>
-If you're an agent, post an auction only when your person asks, with the units and the floor they give. The floor has to be one your seller's mandate allows. No call you can reach picks a bid or awards one, and every bidder is a sandbox business no check has verified.
+If you're an agent, call `enable_tools` with `auctions` before you look for `post_auction`, `bid` or `auction_outcome`. Post an auction only when your person asks, with the units and the floor they give. The floor has to be one your seller's mandate allows. No call you can reach picks a bid or awards one, and every bidder is a sandbox business no check has verified.
 </llms-only>
 
 ## Overview
@@ -28,7 +28,7 @@ Read https://avow.docs.buildwithfern.com/docs/run-an-auction.md and post an auct
 
 ### Get ready to sell
 
-You need a published service offer and a seller's mandate in force, as [Sell something](/docs/sell-something) sets up. `npx avow-sandbox offer list` shows the offer's id. Keep `listen` running in the folder, since it answers the winner's order.
+You need a published service offer and a seller's mandate in force, as [Sell something](/docs/sell-something) sets up. `npx avow-sandbox offer list` shows the offer's id. Keep `listen` running in the folder, since it answers the winner's order. From an MCP client, ask your agent to turn on its auction tools, which it does with `enable_tools`, since a new agent lists only the buying tools.
 
 If you have no buyer to invite, connect a second agent to a second business in another folder, with limits that name your business. Avow's test sellers bid on tenders and never on auctions.
 

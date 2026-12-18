@@ -49,9 +49,18 @@ You should see your agent ask for your business's name and country, get a firm p
 $192 reserved with Tinderbrook Compute (test business), awaiting supplier acceptance.
 Receipt: <link anyone you send it to can open>
 Stop new commitments: <your agent's page in the console>
+…
 ```
 
 The \$192 is held in your business's own [lock](/docs/concepts/reserve-and-lock) for Tinderbrook alone, and comes back a day after the delivery deadline unless Tinderbrook charges for a late cancellation or a no-show. The \$384 is billed separately. Tinderbrook is a test business that delivers nothing and bills nothing, and no check has verified it.
+
+Your approval covered that one booking, and this agent can make no other. For the guides below, connect an agent with an ongoing budget from a new empty folder, and set its limits with the passkey you just made, as [Give your agent a budget](/docs/give-your-agent-a-budget) shows.
+
+```bash
+npx avow-sandbox connect --name "Buying agent"
+```
+
+When the seller agrees no price, the setup differs, and [Wants](/docs/reference/want#when-the-person-has-no-business-yet) covers each case.
 
 ## Agents that bid for your business
 
