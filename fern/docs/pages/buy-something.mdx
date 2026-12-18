@@ -28,7 +28,7 @@ Read https://avow.docs.buildwithfern.com/docs/buy-something.md and run it on tes
 
 ### Say what you want
 
-Say the sentence to your agent, or run the same want from a terminal or code. Its report opens with how it read the sentence, such as "24 H100 hours, by Mon 11 Jan, 5:00 pm (UTC+9), at most \$60." Your agent books inside your limits without asking first, so that line comes with the report. What stops a misread quantity is the check before it: your agent sends nothing when its quantity doesn't account for your words, as [Reading the want back](/docs/reference/want#reading-the-want-back) says.
+Say the sentence to your agent, or run the same want from a terminal or code. Its report opens with how it read the sentence, such as "24 H100 hours, by Mon 11 Jan, 5:00 pm (UTC+9), at most \$60." Your agent books inside your limits without asking first, so that line comes with the report. The check before it is what stops a misread quantity. Through the MCP `want` tool, with `--asked` on `avow-sandbox want` or with `words` on a want from code, your agent sends nothing when its quantity doesn't account for your words, as [Reading the want back](/docs/reference/want#reading-the-want-back) says. The terminal and code examples below pass neither, so add one to have the quantity held to your words.
 
 <Tabs>
   <Tab title="Terminal">
