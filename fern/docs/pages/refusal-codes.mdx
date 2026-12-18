@@ -17,21 +17,22 @@ These are the refusals and errors a new developer meets first.
 | --- | --- | --- |
 | `npm error code ETARGET` right after a release | This comes from npm and is no Avow code. A new version was published minutes ago, and npm isn't serving every package of it to you yet. | Wait a few minutes and run the same command again. Nothing was set up or changed. |
 | Your agent's client fails with an expired login or a 401 | The client itself, such as Claude Code or Codex, is signed out. It made no call to Avow. | Your person signs in to the client again and repeats the request in the same folder. A setup the agent started stays in `.avow` for 30 minutes, and the agent carries it on. |
-| Avow's tools don't appear in the client | The client hasn't loaded the MCP server yet. | Your person restarts the client. Until then, run the same step with `npx avow-sandbox` in the agent's folder. |
+| Avow's tools don't appear in the client | The client hasn't loaded the MCP server yet, or the tool is in a set the server doesn't list in this folder. | Your person restarts the client. For a tool in another set, call `enable_tools` with the set's name. Until then, run the same step with `npx avow-sandbox` in the agent's folder. |
 | [`sandbox.pool_empty`](#sandboxpool_empty) | The faucet's pool of test dollars can't pay another business or top-up for now, so nothing was registered or sent. | Try again later, since Avow refills the pool. Running the same command again picks up where it stopped, and a business you already have keeps its test dollars. |
-| [`sandbox.limit_reached`](#sandboxlimit_reached) | A sandbox limit on registering or topping up is reached, such as one top-up a day for a business or the businesses one network address sets up in a day. | Wait until the time the answer gives in `retryAt`, then send the same request. The error says which limit it was, and a business keeps the test dollars it already has. |
+| [`sandbox.limit_reached`](#sandboxlimit_reached) | A sandbox limit is reached, such as one top-up a day for a business, the businesses one network address sets up in a day, or the setups it has waiting for approval at once. | Wait until the time the answer gives in `retryAt`, then send the same request. The error says which limit it was, and a business keeps the test dollars it already has. |
 | [`sandbox.faucet_fees_low`](#sandboxfaucet_fees_low) | The faucet is short of its own network fees, so it sent nothing. | Try again in a few minutes. The fees usually refill by themselves. |
 | Every tool that commits refuses | Nobody has approved the agent yet, so it holds no authority. | Send your person the link and the pairing code, then call `setup_status` or `status` with `wait_seconds` and wait. |
 | The setup link lapsed | A setup link is good for 30 minutes, and nobody approved in that time. Nothing was set up. | Start the setup again and send your person the new link. |
 | [`setup.over_ceiling`](#setupover_ceiling) | The setup, or the limits an agent proposed when it connected, asks for more than this deployment lets a setup propose or approve. | Propose limits within the ceilings, which the error names and `GET /v1/sandbox/setup-ceilings` lists. When the task needs more, the business's administrator signs a larger mandate in the console once the business exists. |
 | [`setup.booking_lapsed`](#setupbooking_lapsed) | The setup's approval of its one booking has lapsed, so it approves no reserve. | Tell your person the booking wasn't made. Booking again takes new authority from the business's administrator. |
+| The business is out of test dollars | The business's account holds too few test dollars to fund a reserve. A top-up changes no mandate and no limit. | Call `top_up` or run `npx avow-sandbox top-up`, which sends more once a day, or add test dollars in the console. |
 | [`request.signer_unknown`](#requestsigner_unknown) | The key that signed the request isn't one Avow knows for this business, supplier or commitment. | Sign with a key Avow holds for it. An agent's key counts once the business's administrator has approved it, which `status` shows, and it stays in the folder's `.avow`. |
 | `want` answers `needs_approval` | The mandate refuses the best fit, and the answer lists every change that would let it through. Nothing was booked and nothing was asked. | Pass the arguments it gives to `request_change` and tell your person. The business's administrator approves with the passkey, and the agent books once `request_status` says the request is active. |
 | [`mandate.supplier_not_allowed`](#mandatesupplier_not_allowed) | The supplier isn't among the suppliers the mandate lets the agent commit with. | Ask the business's administrator to add the supplier, with `request_change` or `npx avow-sandbox ask-to-change`. They approve with the passkey, and nothing changes until then. |
 | [`mandate.over_commitment_cap`](#mandateover_commitment_cap) | The reserve is above the most the mandate allows for one commitment. | Ask the business's administrator to raise that limit, with `request_change` or `npx avow-sandbox ask-to-change`, and tell your person. Never split a booking to fit under a limit. |
 | [`mandate.over_open_reserves_cap`](#mandateover_open_reserves_cap) | The reserve would take what the agent holds reserved at once above the most the mandate allows. | Wait for held reserves to come back as bookings end, which the refusal's time says, or ask the business's administrator to raise the limit with `request_change`. |
 | [`mandate.over_price_limit`](#mandateover_price_limit) | The price is above the mandate's price limit for one commitment, which the SDK's check and Avow's API hold the agent to. | Tell your person. The business's administrator raises the price limit from the agent's page in the console, since `request_change` carries no field for it. Never split a booking to fit under a limit. |
-| [`approval.human_required`](#approvalhuman_required) | The mandate hands this reserve to the business's administrator, so the agent can't fund it by itself. | For a GPU booking, `confirm_booking` asks the administrator about this one booking and funds it once they approve. A service order can't be asked about yet, so the administrator changes the mandate's approval rule. When the other side declines with this code, it waits on its own person, so ask again later. |
+| [`approval.human_required`](#approvalhuman_required) | The mandate hands this reserve to the business's administrator, so the agent can't fund it by itself. | For a GPU booking, `confirm_booking` asks the administrator about this one booking and funds it once they approve. A service order can't be asked about yet, so tell your person, since only the business's administrator changes the mandate's approval rule. A selling agent whose mandate hands a sale to a person asks with `request_sale_approval`, which `sell` and `listen` do by themselves for a sale on the offer's listed terms. |
 | [`keychain.over_daily_limit`](#keychainover_daily_limit) | The reserve is more than the agent's key can still move today. The business set that daily limit on the chain, and no approval from Avow lifts it. | Wait until the key's day starts again, which the refusal's time says, or tell your person. The business's administrator sets a higher daily limit from the agent's page in the console, and no request lifts it. |
 | [`keychain.over_one_time_limit`](#keychainover_one_time_limit) | The agent's key has spent its one-time limit, or has less of it left than the reserve. The business set that limit on the chain, and it never refills. | Waiting or sending it again changes nothing. Tell your person, since another booking takes new authority from the business's administrator. |
 | [`approval_request.already_waiting`](#approval_requestalready_waiting) | The agent already has a different request of this kind waiting, which the answer names. | Wait for the waiting request to be decided or to lapse, then ask again. A setup that waits is cancelled first with `cancel_setup`. |
@@ -50,7 +51,7 @@ These are the refusals and errors a new developer meets first.
 
 ### `sandbox.limit_reached`
 
-**What happened.** A sandbox limit on registering or topping up is reached, such as one top-up a day for a business or the businesses one network address sets up in a day.
+**What happened.** A sandbox limit is reached, such as one top-up a day for a business, the businesses one network address sets up in a day, or the setups it has waiting for approval at once.
 
 **What to do.** Wait until the time the answer gives in `retryAt`, then send the same request. The error says which limit it was, and a business keeps the test dollars it already has.
 
@@ -458,7 +459,7 @@ These are the refusals and errors a new developer meets first.
 
 ### `mandate.invalid`
 
-**What happened.** The mandate isn't well formed. It names neither suppliers nor categories, or its limits conflict.
+**What happened.** The mandate isn't well formed. It names neither suppliers nor categories, permits no action, or holds a limit that is zero or that conflicts with another.
 
 **What to do.** The business's administrator signs a mandate that names a supplier or a category, with a limit for one commitment no higher than the most reserved at once.
 
@@ -484,7 +485,7 @@ These are the refusals and errors a new developer meets first.
 
 **What happened.** The mandate has passed its end date, so nothing new is committed under it.
 
-**What to do.** Tell your person. The business's administrator signs a mandate with a later end date in the console, and no agent extends its own.
+**What to do.** Tell your person. A mandate's end date never moves later for the same key, since the keychain holds the agent's key to the end its first mandate set. The agent connects again from a new folder, which makes a new key, and the business's administrator approves it with an end date that covers the work.
 
 ### `mandate.revoked`
 
@@ -556,7 +557,7 @@ These are the refusals and errors a new developer meets first.
 
 **What happened.** The mandate ends before the booking would, so it can back none of it.
 
-**What to do.** Tell your person. The business's administrator signs a mandate that lasts past the booking's release date in the console, and no agent extends its own.
+**What to do.** Tell your person. A mandate's end date never moves later for the same key, so a booking that runs past it takes a new key, connected from a new folder and approved by the business's administrator with a later end date. No agent extends its own.
 
 ### `mandate.replaces_mismatch`
 
@@ -574,7 +575,7 @@ These are the refusals and errors a new developer meets first.
 
 **What happened.** The mandate hands this reserve to the business's administrator, so the agent can't fund it by itself.
 
-**What to do.** For a GPU booking, `confirm_booking` asks the administrator about this one booking and funds it once they approve. A service order can't be asked about yet, so the administrator changes the mandate's approval rule. When the other side declines with this code, it waits on its own person, so ask again later.
+**What to do.** For a GPU booking, `confirm_booking` asks the administrator about this one booking and funds it once they approve. A service order can't be asked about yet, so tell your person, since only the business's administrator changes the mandate's approval rule. A selling agent whose mandate hands a sale to a person asks with `request_sale_approval`, which `sell` and `listen` do by themselves for a sale on the offer's listed terms.
 
 ### `approval.human_invalid`
 
@@ -682,15 +683,15 @@ These are the refusals and errors a new developer meets first.
 
 ### `order.limit_reached`
 
-**What happened.** The supplier already holds as many open orders as the test customer allows, or the test customer has reached its own total or daily limit.
+**What happened.** The buying business already has as many open orders waiting as one business may, or the test customer has reached a limit of its own on open, total or daily orders.
 
-**What to do.** See the open orders through or let them lapse, then ask the test customer again later.
+**What to do.** A buyer's agent withdraws an order it no longer needs with `withdraw_order`, or waits for one to lapse, then orders again. A seller asking the test customer sees its open orders through, then asks again later.
 
 ### `order.unknown`
 
-**What happened.** The test customer has no order with that id.
+**What happened.** No order has that id, or it isn't one this key may read. An order shows only to the buyer's agent that sent it and the seller it names, and the test customer answers the same for an order it doesn't hold.
 
-**What to do.** Check the order id, or ask the test customer for a new order.
+**What to do.** Check the order id. `orders` lists what waits on this agent.
 
 ### `order.already_open`
 
@@ -1268,7 +1269,7 @@ These are the refusals and errors a new developer meets first.
 
 **What happened.** Free cancellation hasn't ended, so Avow has nothing to record. The business cancels on its own lock and gets the whole reserve back.
 
-**What to do.** The business cancels on its lock while it is free, from the commitment's page in the console, or with `cancelSandboxCommitment` where its root key is a key in code. An agent's key cancels nothing.
+**What to do.** The business cancels on its own lock while cancelling is free. The console offers that on the page of a commitment whose agent the administrator has stopped, and a business whose root key is a key in code calls `cancelSandboxCommitment`. An agent's key cancels nothing on the lock.
 
 ### `commitment.cancel_closed`
 
@@ -1688,7 +1689,7 @@ These are the refusals and errors a new developer meets first.
 
 **What happened.** The agent's key isn't on the chain, is revoked, or expires before the commitment's release date.
 
-**What to do.** The supplier accepts nothing on it. The buyer's agent tells its person, since only the business's administrator puts a key on the account or approves one that lasts longer.
+**What to do.** The supplier accepts nothing on it. The buyer's agent tells its person, since a key that lasts past the release date is a new key, which only the business's administrator approves.
 
 ### `chain.mandate_mismatch`
 

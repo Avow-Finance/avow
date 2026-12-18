@@ -45,8 +45,9 @@ const FIRST_MET: readonly FirstMet[] = [
   },
   {
     sees: "Avow's tools don't appear in the client",
-    happened: "The client hasn't loaded the MCP server yet.",
-    next: "Your person restarts the client. Until then, run the same step with `npx avow-sandbox` in the agent's folder.",
+    happened:
+      "The client hasn't loaded the MCP server yet, or the tool is in a set the server doesn't list in this folder.",
+    next: "Your person restarts the client. For a tool in another set, call `enable_tools` with the set's name. Until then, run the same step with `npx avow-sandbox` in the agent's folder.",
   },
   'sandbox.pool_empty',
   'sandbox.limit_reached',
@@ -64,6 +65,12 @@ const FIRST_MET: readonly FirstMet[] = [
   },
   'setup.over_ceiling',
   'setup.booking_lapsed',
+  {
+    sees: 'The business is out of test dollars',
+    happened:
+      "The business's account holds too few test dollars to fund a reserve. A top-up changes no mandate and no limit.",
+    next: 'Call `top_up` or run `npx avow-sandbox top-up`, which sends more once a day, or add test dollars in the console.',
+  },
   'request.signer_unknown',
   {
     sees: '`want` answers `needs_approval`',
@@ -166,10 +173,16 @@ describe('the guide to the reason codes', () => {
     expect(lines.filter((line) => !line.endsWith('.'))).toEqual([])
   })
 
-  it('keeps to the words Avow uses', () => {
-    const lines = codes.flatMap((code) => [REASON_GUIDE[code].happened, REASON_GUIDE[code].next])
+  it('keeps to the words Avow uses, in the guide and in the rows that are no code', () => {
+    const lines = [
+      ...codes.flatMap((code) => [REASON_GUIDE[code].happened, REASON_GUIDE[code].next]),
+      ...FIRST_MET.flatMap((row) =>
+        typeof row === 'string' ? [] : [row.sees, row.happened, row.next],
+      ),
+    ]
     const banned = /\b(bond|coverage|premium|claim|guarantee)|\u2014|\bverified\b/i
     expect(lines.filter((line) => banned.test(line))).toEqual([])
+    expect(FIRST_MET.filter((row) => typeof row !== 'string').length).toBeGreaterThanOrEqual(6)
   })
 
   it('never tells anyone to split a booking or to try again to get past a limit', () => {
@@ -182,12 +195,51 @@ describe('the guide to the reason codes', () => {
     expect(
       steps.filter((step) => /\b(retry|work around|get around|get past)\b/i.test(step)),
     ).toEqual([])
-    // A refusal for a limit names who lifts it or when it lets the booking pass by itself.
-    const limits = codes.filter((code) => /^(mandate|keychain)\.over_/.test(code))
-    expect(limits.length).toBeGreaterThan(0)
+    const rows = FIRST_MET.flatMap((row) => (typeof row === 'string' ? [] : [row.next]))
     expect(
-      limits.filter((code) => !/administrator|Wait until/.test(REASON_GUIDE[code].next)),
+      rows.filter((step) => /\b(split|retry|work around|get around|get past)/i.test(step)),
     ).toEqual([])
+  })
+
+  it('says for every limit exactly how it lifts, and by whom', () => {
+    // How each limit lets a booking through: by waiting, by a request the administrator approves,
+    // or only by the administrator in the console. A new limit's code needs a line here.
+    const LIFTS: Partial<Record<ReasonCode, RegExp>> = {
+      'mandate.over_commitment_cap':
+        /^Ask the business's administrator to raise that limit, with `request_change`/,
+      'mandate.over_open_reserves_cap':
+        /^Wait for held reserves to come back .* or ask the business's administrator to raise the limit with `request_change`\.$/,
+      'mandate.over_price_period_limit':
+        /^Wait until earlier commitments leave the period, .* or ask the business's administrator to raise the limit with `request_change`\.$/,
+      // No request carries these, so only the administrator's own change in the console lifts them.
+      'mandate.over_price_limit':
+        /The business's administrator raises the price limit from the agent's page in the console, since `request_change` carries no field for it\./,
+      'mandate.over_payment_limit':
+        /The business's administrator changes the agent's limits from its page in the console, since no request lifts this one\./,
+      // The keychain's limits sit on the chain, where no request and no approval from Avow reach.
+      'keychain.over_daily_limit':
+        /^Wait until the key's day starts again, .* The business's administrator sets a higher daily limit from the agent's page in the console, and no request lifts it\.$/,
+      'keychain.over_one_time_limit':
+        /^Waiting or sending it again changes nothing\. .* another booking takes new authority from the business's administrator\.$/,
+    }
+    const limits = codes.filter((code) => /^(mandate|keychain)\.over_/.test(code))
+    expect(limits.sort()).toEqual(Object.keys(LIFTS).sort())
+    expect(limits.filter((code) => !LIFTS[code]?.test(REASON_GUIDE[code].next))).toEqual([])
+  })
+
+  it('never promises a later end date for the same key', () => {
+    // The keychain holds an agent's key to the end its first mandate set, so no mandate signed
+    // later for that key ends later. Any line about a later end has to say it takes a new key.
+    const later = /later end date|ends? later|lasts? (past|longer|until)|extend/i
+    const steps = codes.map((code) => REASON_GUIDE[code].next)
+    expect(steps.filter((step) => later.test(step) && !/new key/.test(step))).toEqual([])
+    for (const code of ['mandate.expired', 'mandate.ends_before_window'] as const) {
+      const { next } = REASON_GUIDE[code]
+      expect(next).toMatch(/A mandate's end date never moves later for the same key/)
+      expect(next).toMatch(/new key/)
+      expect(next).toMatch(/business's administrator/)
+      expect(next).not.toMatch(/in the console|`request_change`/)
+    }
   })
 
   it('gives every code an anchor of its own, in the form the docs site gives a heading', () => {

@@ -56,7 +56,7 @@ export const REASON_GUIDE: Record<ReasonCode, ReasonGuide> = {
   'sandbox.limit_reached': {
     area: 'sandbox',
     happened:
-      'A sandbox limit on registering or topping up is reached, such as one top-up a day for a business or the businesses one network address sets up in a day.',
+      'A sandbox limit is reached, such as one top-up a day for a business, the businesses one network address sets up in a day, or the setups it has waiting for approval at once.',
     next: 'Wait until the time the answer gives in `retryAt`, then send the same request. The error says which limit it was, and a business keeps the test dollars it already has.',
   },
   'sandbox.budget_spent': {
@@ -438,7 +438,7 @@ export const REASON_GUIDE: Record<ReasonCode, ReasonGuide> = {
   'mandate.invalid': {
     area: 'mandate',
     happened:
-      "The mandate isn't well formed. It names neither suppliers nor categories, or its limits conflict.",
+      "The mandate isn't well formed. It names neither suppliers nor categories, permits no action, or holds a limit that is zero or that conflicts with another.",
     next: "The business's administrator signs a mandate that names a supplier or a category, with a limit for one commitment no higher than the most reserved at once.",
   },
   'mandate.ap2_mismatch': {
@@ -461,7 +461,7 @@ export const REASON_GUIDE: Record<ReasonCode, ReasonGuide> = {
   'mandate.expired': {
     area: 'mandate',
     happened: 'The mandate has passed its end date, so nothing new is committed under it.',
-    next: "Tell your person. The business's administrator signs a mandate with a later end date in the console, and no agent extends its own.",
+    next: "Tell your person. A mandate's end date never moves later for the same key, since the keychain holds the agent's key to the end its first mandate set. The agent connects again from a new folder, which makes a new key, and the business's administrator approves it with an end date that covers the work.",
   },
   'mandate.revoked': {
     area: 'mandate',
@@ -525,7 +525,7 @@ export const REASON_GUIDE: Record<ReasonCode, ReasonGuide> = {
   'mandate.ends_before_window': {
     area: 'mandate',
     happened: 'The mandate ends before the booking would, so it can back none of it.',
-    next: "Tell your person. The business's administrator signs a mandate that lasts past the booking's release date in the console, and no agent extends its own.",
+    next: "Tell your person. A mandate's end date never moves later for the same key, so a booking that runs past it takes a new key, connected from a new folder and approved by the business's administrator with a later end date. No agent extends its own.",
   },
   'mandate.replaces_mismatch': {
     area: 'mandate',
@@ -543,7 +543,7 @@ export const REASON_GUIDE: Record<ReasonCode, ReasonGuide> = {
     area: 'mandate',
     happened:
       "The mandate hands this reserve to the business's administrator, so the agent can't fund it by itself.",
-    next: "For a GPU booking, `confirm_booking` asks the administrator about this one booking and funds it once they approve. A service order can't be asked about yet, so the administrator changes the mandate's approval rule. When the other side declines with this code, it waits on its own person, so ask again later.",
+    next: "For a GPU booking, `confirm_booking` asks the administrator about this one booking and funds it once they approve. A service order can't be asked about yet, so tell your person, since only the business's administrator changes the mandate's approval rule. A selling agent whose mandate hands a sale to a person asks with `request_sale_approval`, which `sell` and `listen` do by themselves for a sale on the offer's listed terms.",
   },
   'approval.human_invalid': {
     area: 'mandate',
@@ -640,13 +640,14 @@ export const REASON_GUIDE: Record<ReasonCode, ReasonGuide> = {
   'order.limit_reached': {
     area: 'booking',
     happened:
-      'The supplier already holds as many open orders as the test customer allows, or the test customer has reached its own total or daily limit.',
-    next: 'See the open orders through or let them lapse, then ask the test customer again later.',
+      'The buying business already has as many open orders waiting as one business may, or the test customer has reached a limit of its own on open, total or daily orders.',
+    next: "A buyer's agent withdraws an order it no longer needs with `withdraw_order`, or waits for one to lapse, then orders again. A seller asking the test customer sees its open orders through, then asks again later.",
   },
   'order.unknown': {
     area: 'booking',
-    happened: 'The test customer has no order with that id.',
-    next: 'Check the order id, or ask the test customer for a new order.',
+    happened:
+      "No order has that id, or it isn't one this key may read. An order shows only to the buyer's agent that sent it and the seller it names, and the test customer answers the same for an order it doesn't hold.",
+    next: 'Check the order id. `orders` lists what waits on this agent.',
   },
   'order.already_open': {
     area: 'booking',
@@ -1181,7 +1182,7 @@ export const REASON_GUIDE: Record<ReasonCode, ReasonGuide> = {
     area: 'disputes',
     happened:
       "Free cancellation hasn't ended, so Avow has nothing to record. The business cancels on its own lock and gets the whole reserve back.",
-    next: "The business cancels on its lock while it is free, from the commitment's page in the console, or with `cancelSandboxCommitment` where its root key is a key in code. An agent's key cancels nothing.",
+    next: "The business cancels on its own lock while cancelling is free. The console offers that on the page of a commitment whose agent the administrator has stopped, and a business whose root key is a key in code calls `cancelSandboxCommitment`. An agent's key cancels nothing on the lock.",
   },
   'commitment.cancel_closed': {
     area: 'disputes',
@@ -1566,7 +1567,7 @@ export const REASON_GUIDE: Record<ReasonCode, ReasonGuide> = {
     area: 'verifying',
     happened:
       "The agent's key isn't on the chain, is revoked, or expires before the commitment's release date.",
-    next: "The supplier accepts nothing on it. The buyer's agent tells its person, since only the business's administrator puts a key on the account or approves one that lasts longer.",
+    next: "The supplier accepts nothing on it. The buyer's agent tells its person, since a key that lasts past the release date is a new key, which only the business's administrator approves.",
   },
   'chain.mandate_mismatch': {
     area: 'verifying',
