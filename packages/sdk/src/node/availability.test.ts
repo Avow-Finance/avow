@@ -10,10 +10,10 @@ import {
 import { HELP_ALL } from './help.js'
 import { MCP_TOOLS } from './mcp.js'
 
-const PAGE = readFileSync(
-  join(import.meta.dirname, '../../../../fern/docs/pages/tools.mdx'),
-  'utf8',
-)
+const read = (page: string) =>
+  readFileSync(join(import.meta.dirname, `../../../../fern/docs/pages/${page}`), 'utf8')
+const TOOLS_PAGE = read('tools.mdx')
+const CLI_PAGE = read('cli.mdx')
 
 /** Every command the full help describes, by the first word of its line. */
 const COMMANDS = [...HELP_ALL.matchAll(/^ {2}([a-z][a-z-]*)\s/gm)].map((m) => m[1] as string)
@@ -22,10 +22,10 @@ const COMMANDS = [...HELP_ALL.matchAll(/^ {2}([a-z][a-z-]*)\s/gm)].map((m) => m[
  * The rows of the table under one heading, each as its first word in backticks and its cells. A
  * cell can hold an escaped pipe, which stays in the cell.
  */
-function rows(heading: string): Map<string, string[]> {
-  const start = PAGE.indexOf(`\n${heading}\n`)
+function rows(page: string, heading: string): Map<string, string[]> {
+  const start = page.indexOf(`\n${heading}\n`)
   expect(start, heading).toBeGreaterThanOrEqual(0)
-  const rest = PAGE.slice(start + heading.length + 2)
+  const rest = page.slice(start + heading.length + 2)
   const end = rest.search(/\n#{2,3} /)
   const table = new Map<string, string[]>()
   for (const line of (end < 0 ? rest : rest.slice(0, end)).split('\n')) {
@@ -42,8 +42,8 @@ function rows(heading: string): Map<string, string[]> {
 }
 
 /** Holds a table's Available column, its second, to the availability of each entry. */
-function expectColumn(heading: string, entries: Record<string, Availability>) {
-  const table = rows(heading)
+function expectColumn(page: string, heading: string, entries: Record<string, Availability>) {
+  const table = rows(page, heading)
   expect([...table.keys()].sort()).toEqual(Object.keys(entries).sort())
   for (const [name, cells] of table) {
     expect(cells[1], name).toBe(availabilityCell(entries[name] as Availability))
@@ -87,17 +87,17 @@ describe('availability', () => {
   })
 })
 
-describe('the tools reference', () => {
+describe('the tools and CLI references', () => {
   it('heads both tables with an Available column', () => {
-    expect(PAGE).toContain('| Tool | Available | Changes anything | What it does |')
-    expect(PAGE).toContain('| Command | Available | What it does |')
+    expect(TOOLS_PAGE).toContain('| Tool | Available | Changes anything | What it does |')
+    expect(CLI_PAGE).toContain('| Command | Available | What it does |')
   })
 
   it('shows each MCP tool as available where availability says', () => {
-    expectColumn('## MCP tools', TOOL_AVAILABILITY)
+    expectColumn(TOOLS_PAGE, '## MCP tools', TOOL_AVAILABILITY)
   })
 
   it('shows each command as available where availability says', () => {
-    expectColumn('## Terminal commands', COMMAND_AVAILABILITY)
+    expectColumn(CLI_PAGE, '## Terminal commands', COMMAND_AVAILABILITY)
   })
 })

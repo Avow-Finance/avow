@@ -55,9 +55,13 @@ navigation:
         path: ./docs/pages/concepts/testnet.mdx
   - section: Reference
     contents:
-      - page: Tools and commands
+      - page: MCP tools
         path: ./docs/pages/tools.mdx
+      - page: CLI
+        path: ./docs/pages/cli.mdx
       - api: API reference
+      - page: Refusal codes
+        path: ./docs/pages/refusal-codes.mdx
       - page: Model compatibility
         path: ./docs/pages/model-compatibility.mdx
   # Every rule in full. These pages move here unchanged, with their slugs and anchors.
