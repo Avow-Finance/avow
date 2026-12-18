@@ -14,7 +14,7 @@ A person tells their agent what they want in one sentence, such as "I want 8 H10
 | --- | --- |
 | `what` | Words every fitting item holds in its name or summary, in any case, such as `H100 hour`. They match the way a search of Avow's directory matches |
 | `quantity` | How many units |
-| `deliver_by` | The latest delivery the person accepts, as an exact time with its offset, such as `2026-12-11T17:00:00+09:00` |
+| `deliver_by` | The latest delivery the person accepts, as an exact time with its offset, such as `2099-12-11T17:00:00+09:00` |
 | `max_total` | The most the person pays for the whole booking, in dollars. It caps the price, and the reserve is no part of it |
 
 Each field is the person's, and none has a default. The MCP tool tells the model to read the sentence into the fields itself and to ask the person only for a field the sentence leaves out. A want with a field missing books nothing and names what to ask for.
@@ -23,9 +23,16 @@ Each field is the person's, and none has a default. The MCP tool tells the model
 
 The model calls `want` with the fields it read.
 
+{/* docs-check: tool want */}
 ```json
-{ "what": "H100 hour", "quantity": 192, "deliver_by": "2026-12-11T17:00:00+09:00", "max_total": 400 }
+{ "what": "H100 hour", "quantity": 192, "deliver_by": "2099-12-11T17:00:00+09:00", "max_total": 400 }
 ```
+
+{/* docs-check: says "listed at <<live.price(Tinderbrook Compute; Test H100 hour) as usd>> a unit, <<live.total(Tinderbrook Compute; Test H100 hour; 192) as usd>> in all" */}
+{/* docs-check: says "It opens at <<live.openingUnit(Tinderbrook Compute; Test H100 hour) as usd>> a unit, <<live.openingTotal(Tinderbrook Compute; Test H100 hour; 192) as usd>>" */}
+{/* docs-check: says "charges <<live.lateBps(Tinderbrook Compute; Test H100 hour) as percent>> of the price for a late cancellation and <<live.noShowBps(Tinderbrook Compute; Test H100 hour) as percent>> for a no-show" */}
+{/* docs-check: prints negotiate.want "$384" */}
+{/* docs-check: prints negotiate.want "$192" */}
 
 That's the sentence "I want 8 H100s for 24 hours by Friday, no more than \$400", since 8 GPUs for 24 hours each is 192 H100 hours. On testnet the best fit is 192 units of "Test H100 hour" from Tinderbrook Compute (test business), listed at \$2.20 a unit, \$422.40 in all. That's over the \$400 budget, and the offer opens its price to bargaining, so the agent bargains for it, as long as its mandate names Tinderbrook's business. It opens at \$1.76 a unit, \$337.92. Tinderbrook's agent runs the SDK's selling rule and counters at \$2 a unit, \$384, and the agent accepts, since \$384 is within the budget. Only then does it book. The H100 hour charges 20% of the price for a late cancellation and 50% for a no-show, so booking at \$384 reserves \$192 in the business's lock. The reserve is no part of the price. It comes back a day after the delivery deadline unless the seller charges. The price is billed by the seller's invoice, due 7 days after the delivery deadline, and it never passes through the lock. A test seller delivers nothing and bills nothing, and no test business is verified.
 
@@ -37,11 +44,12 @@ A person with no Avow business says one sentence to their agent.
 
 The agent reads it as 192 units of `H100 hour`, delivered by Friday at the time the person means in their zone, for at most \$400. It has no authority yet, so `want` proposes a setup built from the want and books once the person approves it.
 
+{/* docs-check: tool want */}
 ```json
 {
   "what": "H100 hour",
   "quantity": 192,
-  "deliver_by": "2026-12-11T17:00:00+09:00",
+  "deliver_by": "2099-12-11T17:00:00+09:00",
   "max_total": 400,
   "business_name": "Zushi Labs",
   "country": "JP",
@@ -114,11 +122,12 @@ An agent that already has a business but lacks authority for the best fit gets t
 
 ## From a terminal
 
+{/* docs-check: run negotiate.want */}
 ```bash
-npx avow-sandbox want --what "H100 hour" --quantity 192 --by 2026-12-11T17:00:00+09:00 --max-total 400
+npx avow-sandbox want --what "H100 hour" --quantity 192 --by <time with its offset> --max-total 400
 ```
 
-It prints each step of the order and then the report. For a fit it bargains for, it prints the seller's ask and its opening first, says when it has funded the agreed terms, and prints the report with the same opening lines as a fixed-price booking's and the moves after them. It exits with 1 when nothing was reserved, which includes a needs approval answer and a bargain that ended with no agreement.
+Give `--by` as an exact time with its offset, such as `2099-12-11T17:00:00+09:00`. It prints each step of the order and then the report. For a fit it bargains for, it prints the seller's ask and its opening first, says when it has funded the agreed terms, and prints the report with the same opening lines as a fixed-price booking's and the moves after them. It exits with 1 when nothing was reserved, which includes a needs approval answer and a bargain that ended with no agreement.
 
 ## From code
 
@@ -130,7 +139,7 @@ const services = await sandboxServices()
 const outcome = await services.want({
   what: 'H100 hour',
   quantity: 192,
-  deliverBy: BigInt(Date.parse('2026-12-11T17:00:00+09:00') / 1000),
+  deliverBy: BigInt(Date.parse('2099-12-11T17:00:00+09:00') / 1000),
   maxTotal: dollars(400),
 })
 if (outcome.kind === 'booked') console.log(wantReceipt(outcome.outcome.order))
@@ -146,11 +155,15 @@ A want reads two sources. One is Avow's directory of listed offers, searched und
 
 The fits are ranked by `rankOffers` in `@avow-finance/spec`, the ranking Avow's directory uses too. The lowest total price comes first, then the earliest delivery, then the offer's id so the order never depends on where an offer came from.
 
+{/* docs-check: says "at most <<sdk.WANT_CHECKS_MAX as word>> of them" */}
+
 From the best fit down, at most ten of them, the agent runs the mandate check `check` runs on an order, under the mandate it holds now and against what its lock holds. It holds the terms each check builds to the want again, since a deadline can slip between the search and the check. The first that passes is booked through the same order path as `order`, built at the moment it was checked, so the seller's quote has to carry exactly the terms that were checked against the want. That order is never sent again, since its deadlines are the person's. A fit to bargain for goes through a thread order instead, as the next section says.
 
 ## How it bargains
 
 A test seller's offer that opens its unit price to bargaining, and fits the want in everything but a listed total over `max_total`, is a fit to bargain for, ranked at its listed total. Avow's directory answers within the budget alone, so only a test seller's offer is found this way. The mandate check runs on the agent's opening, the terms it would sign first, and when that passes, `want` opens a thread order with the seller in place of an order. It bargains by three rules, and they read only the want and the thread.
+
+{/* docs-check: says "It opens at <<sdk.WANT_OPENING_BPS as percent>> of the listed unit price" */}
 
 1. It opens at 80% of the listed unit price, `OPENING_BPS`, and never above the budget's unit price.
 2. It accepts the seller's counter-offer once its terms fit the want, which means the quantity, the delivery and a total within the budget, at a unit price no higher than the budget's.

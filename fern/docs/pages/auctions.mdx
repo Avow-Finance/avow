@@ -31,6 +31,8 @@ A tender names the item, the quantity, the latest delivery and the suppliers it 
 avow-sandbox tender --item "Transcript" --quantity 4 --deliver-in-hours 72 --invite sandbox-0123,sandbox-4567 --ceiling 400
 ```
 
+{/* docs-check: says "Bidding lasts <<spec.AUCTION_OPEN_DEFAULT as minutes>> minutes unless `--open-minutes` says otherwise, from <<spec.AUCTION_OPEN_MIN as minutes word>> minutes to a day" */}
+
 Bidding lasts 30 minutes unless `--open-minutes` says otherwise, from five minutes to a day. The latest delivery has to leave room for an offer ordered at the notice's last moment to deliver in time, so a winner who orders late still delivers by it. Avow tells no business outside the invitation that a tender exists. An invited supplier's agent reads the open tenders that invite its business, signed by its enrolled key, so the agent posting the tender doesn't have to hand the digest on, though the command still prints it. Only an invited supplier's signing key may bid.
 
 ## Posting an auction
@@ -62,6 +64,8 @@ A bid holds until the notice's last award window ends and can't be taken back, s
 
 The first read of a notice after its close makes the award, so reading is all it takes and no worker has to run. Avow opens the bids, ranks them first-price and walks down the ranking, checking both sides' mandates on each bid as described above. The first bid that passes wins.
 
+{/* docs-check: says "An award gives its winner <<spec.AUCTION_AWARD_WINDOW as minutes word>> minutes to go ahead" */}
+
 - **Ranking.** A tender takes the lowest total and an auction the highest. A tie goes to the bid Avow received first, then to the lower bid digest, so everyone who replays the bids ranks them one way.
 - **The window.** An award gives its winner ten minutes to go ahead. Every notice states its times whole when it's posted, its close, the window and its last moment, three windows after the close, so no bidder works them out for itself.
 - **Fallback.** When an award ends with no order going ahead, the auction passes to the next-best bid, up to two times, each award with a window of its own and none past the notice's last moment. A winner's decline or a refused reserve makes the next award due at once, and an award left to lapse makes it due when its window ends. Each award lists every bid ranked above its winner, so a fallback passes over the earlier winners and everything they passed over.
@@ -88,6 +92,9 @@ The winner can decline its award, through Avow's decline path or by declining th
 
 The SDK places the order an award lets through with `orderAward` on `sandboxAuctions`, for the agent whose key the award names, which is the tender's buyer or the bidder that won an auction.
 
+{/* docs-check: given "import { sandboxAuctions as theAuctions } from '@avow-finance/sdk'" */}
+{/* docs-check: given "declare const auctions: Awaited<ReturnType<typeof theAuctions>>" */}
+{/* docs-check: given "declare const noticeHash: `0x${string}`" */}
 ```ts
 const ordered = await auctions.orderAward(noticeHash)
 ```

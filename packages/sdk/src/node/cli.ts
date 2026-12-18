@@ -53,6 +53,7 @@ import { salesCommand } from './sales.js'
 import { sellLoopCommand } from './sell-loop.js'
 import { sellCommand } from './sell-setup.js'
 import {
+  asksWithTerms,
   askToApproveSaleCommand,
   askToSellCommand,
   declineCommand,
@@ -170,7 +171,7 @@ async function main(args: readonly string[]): Promise<void> {
   if (args[0] === 'sell') return sellCommand(args.slice(1))
   // Terms written whole are asked for as they are, and anything else is guided setup.
   if (args[0] === 'ask-to-sell') {
-    return args.includes('--terms') ? askToSellCommand(args.slice(1)) : guidedCommand(args.slice(1))
+    return asksWithTerms(args) ? askToSellCommand(args.slice(1)) : guidedCommand(args.slice(1))
   }
   // Several changes to the agent's mandate in one request, asked for and never approved here.
   if (args[0] === 'ask-to-change') return askToChangeCommand(args.slice(1))

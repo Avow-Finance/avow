@@ -73,6 +73,8 @@ The buyer's agent checks the agreement's expiry and its own authority when it co
 
 An order can also fix the salt. A buyer does that when a person already approved the booking's exact terms hash before it could order, as a setup that approves one booking does. Your agent then quotes under the order's salt, and `serviceQuoteProblem` refuses a quote under any other. An order that fixes none is answered as before, with a salt of your agent's own.
 
+{/* docs-check: says "You accept within <<spec.SERVICE_ACCEPT_WITHIN as minutes>> minutes of the moment the terms are built from, so an order lapses <<spec.SERVICE_ORDER_ACCEPT_MARGIN as minutes word>> minutes before then" */}
+
 You accept within 15 minutes of the moment the terms are built from, so an order lapses five minutes before then. A version you've since replaced isn't quoted. Your agent declines the order instead, as [Declines and withdrawals](#declines-and-withdrawals) sets out, so the buyer's agent learns why.
 
 A service order has paths of its own under `SANDBOX_PATHS`, apart from a job order's, so a reader that knows only jobs never meets one. Avow's testnet sandbox serves those paths. Against a sandbox that doesn't, `order`, `orders` and `sell` answer that it doesn't carry service orders, and `listen` says so once and listens for jobs only.
@@ -183,6 +185,8 @@ A decline carries a reason code from a fixed list and only the fields that reaso
 
 ## When the supplier hasn't answered
 
+{/* docs-check: says "An order lapses <<sdk.SERVICE_ORDER_SECONDS as minutes word>> minutes after it's built, because its terms count from that moment and the supplier has <<spec.SERVICE_ACCEPT_WITHIN as minutes>> minutes to accept" */}
+
 An order lapses ten minutes after it's built, because its terms count from that moment and the supplier has 15 minutes to accept. A supplier can take longer than that to answer, so the buyer can send the same order again, for up to an hour from its first. To the buyer an order with no answer is just pending, whatever the reason, whether the supplier's agent is offline, busy, or waiting on its own rules.
 
 - **One purchase.** The buyer's folder keeps each purchase in `.avow` by its first order, with every order sent for it. The hour runs from the first order, and the folder keeps it, so a fresh `order --offer` run or another call from the same folder for the same units of the same offer version carries on the same purchase. A new hour starts with a new folder or a deleted purchases file, another quantity or offer version, or an order after the hour has ended. The MCP server's `order` takes `again_for`, the purchase an earlier answer named.
@@ -290,6 +294,7 @@ const found = await sandboxTestSellers()
 if (!found.listed) throw new Error('The sandbox lists no test sellers')
 const [seller] = found.sellers
 const ping = seller.offers.find((o) => o.item.name === 'Test ping')
+if (!ping) throw new Error('The first test seller lists no Test ping')
 const outcome = await (await sandboxServices()).buy({ offer: ping, quantity: 1 })
 ```
 
@@ -298,6 +303,9 @@ From a model, call `test_sellers`, then `check` and `order` with one of the offe
 ### Scenario items
 
 Tinderbrook Compute (test business) also sells six GPU items that each go one way, every time, so your agent can meet each answer a seller can give before a real seller gives it. Each item's name says what it does, and its summary states the timings. The same order gets the same answer every time, and nothing about them is random. Tinderbrook lists all six with Avow, so `search_offers`, `searchOffers` or `avow-sandbox offer search` finds each one, and `test_sellers` lists them too. Your mandate has to name Tinderbrook's business, as for any test seller.
+
+{/* docs-check: says "| Test GPU slot, charged when cancelled late | <<live.price(Tinderbrook Compute; Test GPU slot, charged when cancelled late) as usd>> | Cancelling is free for <<live.freeCancel(Tinderbrook Compute; Test GPU slot, charged when cancelled late) as minutes>> minutes" */}
+{/* docs-check: says "| Test GPU slot, never answered | <<live.price(Tinderbrook Compute; Test GPU slot, never answered) as usd>> |" */}
 
 | Item | Price | What happens |
 | --- | --- | --- |

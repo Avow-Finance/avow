@@ -709,6 +709,9 @@ export function publishedLines(published: Published<ServiceOfferVersion>, file: 
 /** Whether `order` orders from a service offer, which `--offer` names, or the demo job. */
 export const ordersService = (args: readonly string[]): boolean => args.includes('--offer')
 
+/** Whether `ask-to-sell` asks with terms written whole, which `--terms` names, or runs guided setup. */
+export const asksWithTerms = (args: readonly string[]): boolean => args.includes('--terms')
+
 /** What `order --offer` takes, read from its arguments, or why it can't run. */
 export function readServiceOrderArgs(
   args: readonly string[],

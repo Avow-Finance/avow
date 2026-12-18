@@ -122,6 +122,7 @@ import {
   addToClient,
   isMcpClient,
   MCP_CLIENTS,
+  type McpClient,
   mcpServersJson,
   nextAfterAdd,
 } from './mcp-clients.js'
@@ -3459,19 +3460,17 @@ export function serve(
  * Adds the server to one MCP client, or prints the block any other client reads, against this
  * folder's agent.
  */
-function add(client: string | undefined, dir: string, toolSets: readonly ToolSet[] | null): number {
+function add(
+  client: McpClient | 'config',
+  dir: string,
+  toolSets: readonly ToolSet[] | null,
+): number {
   const server = realpathSync(fileURLToPath(import.meta.url))
   const args = [server, '--dir', dir, ...(toolSets ? ['--tools', toolSets.join(',')] : [])]
   const launch = { name: SERVER.name, command: process.execPath, args }
   if (client === 'config') {
     process.stdout.write(mcpServersJson(launch))
     return 0
-  }
-  if (!isMcpClient(client)) {
-    console.error(
-      `Use avow-sandbox mcp add with one of ${MCP_CLIENTS.join(', ')}, or avow-sandbox mcp add config for the block any other MCP client reads.`,
-    )
-    return 1
   }
   const next = nextAfterAdd(existsSync(join(dir, SANDBOX_DIR, 'agent.json')))
   const added = addToClient(client, launch, { dir, next })
@@ -3496,6 +3495,28 @@ const isMain = (() => {
     return false
   }
 })()
+
+/**
+ * What `avow-sandbox mcp add` takes, read from the words after `add`, or why it can't run: the
+ * client first, and the tool sets `--tools` names wherever it stands. Any other word is left unread.
+ */
+export function readMcpAddArgs(
+  args: readonly string[],
+): { client: McpClient | 'config'; toolSets: ToolSet[] | null } | { error: string } {
+  const tools = args.indexOf('--tools')
+  const named = tools >= 0 ? readToolSets(args[tools + 1] ?? '') : null
+  if (named && named.unknown.length > 0) {
+    return { error: `There's no tool set named ${named.unknown.join(', ')}. ${TOOL_SETS_SENTENCE}` }
+  }
+  const [client] = args
+  if (client !== 'config' && !isMcpClient(client)) {
+    return {
+      error: `Use avow-sandbox mcp add with one of ${MCP_CLIENTS.join(', ')}, or avow-sandbox mcp add config for the block any other MCP client reads.`,
+    }
+  }
+  return { client, toolSets: named ? named.sets : null }
+}
+
 /**
  * `avow-sandbox-mcp [add <client> | add config | --dir <folder>] [--tools <sets>]`, which `avow-sandbox mcp` runs too, so npx
  * finds it with nothing installed first.
@@ -3504,12 +3525,13 @@ export function mcpCommand(argv: readonly string[]): void {
   const tools = argv.indexOf('--tools')
   const named = tools >= 0 ? readToolSets(argv[tools + 1] ?? '') : null
   if (argv[0] === 'add') {
-    if (named && named.unknown.length > 0) {
-      console.error(`There's no tool set named ${named.unknown.join(', ')}. ${TOOL_SETS_SENTENCE}`)
+    const read = readMcpAddArgs(argv.slice(1))
+    if ('error' in read) {
+      console.error(read.error)
       process.exitCode = 1
       return
     }
-    process.exitCode = add(argv[1], process.cwd(), named ? named.sets : null)
+    process.exitCode = add(read.client, process.cwd(), read.toolSets)
     return
   }
   const at = argv.indexOf('--dir')
