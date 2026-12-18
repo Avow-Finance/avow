@@ -1,0 +1,19 @@
+{
+  "name": "@avow-examples/guides",
+  "version": "0.0.0",
+  "private": true,
+  "description": "One runnable script for each guide in the docs, each run in the folder of an agent connected the way its guide says",
+  "license": "Apache-2.0",
+  "type": "module",
+  "scripts": {
+    "build": "tsc -p tsconfig.build.json",
+    "test": "vitest run",
+    "typecheck": "tsc -p tsconfig.json --noEmit"
+  },
+  "dependencies": {
+    "@avow-finance/sdk": "workspace:*",
+    "@avow-finance/spec": "workspace:*",
+    "@avow-finance/verifier": "workspace:*",
+    "viem": "2.57.11"
+  }
+}
