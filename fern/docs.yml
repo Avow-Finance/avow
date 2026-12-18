@@ -2,37 +2,66 @@ instances:
   - url: avow.docs.buildwithfern.com
 title: Avow | Documentation
 navigation:
-  - page: Start here
-    path: ./docs/pages/start-here.mdx
-  - page: Welcome
-    path: ./docs/pages/welcome.mdx
-  - section: Get started
+  - section: Start
     contents:
-      - page: For coding agents
+      - page: Start here
+        path: ./docs/pages/start-here.mdx
+      - page: Use Avow with your agent
         path: ./docs/pages/agent-setup.mdx
-      - page: Introduction
-        path: ./docs/pages/introduction.mdx
-      - page: Avow explained simply
-        path: ./docs/pages/avow-explained-simply.mdx
-  # The guides lead with what someone wants their agent to do. Each page sets its own slug in its
-  # frontmatter, so moving a page between sections here never changes its address.
+  # The guides lead with what someone wants their agent to do, one working path each. Each page
+  # sets its own slug in its frontmatter, so moving a page between sections never changes its address.
   - section: What do you want to do?
     contents:
-      - page: Buy something
-        path: ./docs/pages/buy-something.mdx
-      - page: Sell something
-        path: ./docs/pages/sell-something.mdx
-      - page: Negotiate a deal
-        path: ./docs/pages/negotiate-a-deal.mdx
-      - page: Govern an agent
-        path: ./docs/pages/govern-an-agent.mdx
-      - page: Verify a commitment
-        path: ./docs/pages/verify-a-commitment.mdx
+      - section: If you're buying
+        contents:
+          - page: Buy something
+            path: ./docs/pages/buy-something.mdx
+          - page: Negotiate a price
+            path: ./docs/pages/negotiate-a-deal.mdx
+          - page: Run a tender
+            path: ./docs/pages/run-a-tender.mdx
+          - page: Cancel a booking or dispute a charge
+            path: ./docs/pages/cancel-or-dispute.mdx
+      - section: If you're selling
+        contents:
+          - page: Sell something
+            path: ./docs/pages/sell-something.mdx
+          - page: Run an auction
+            path: ./docs/pages/run-an-auction.mdx
+          - page: Check a commitment before you deliver
+            path: ./docs/pages/check-before-you-deliver.mdx
+          - page: Charge for a late cancellation or no-show
+            path: ./docs/pages/charge-for-a-late-cancellation.mdx
+          - page: Resell what you buy
+            path: ./docs/pages/resell.mdx
+      - section: If you're in charge of the agent
+        contents:
+          - page: Give your agent a budget
+            path: ./docs/pages/give-your-agent-a-budget.mdx
+          - page: Stop your agent
+            path: ./docs/pages/stop-your-agent.mdx
+  - section: Concepts
+    path: ./docs/pages/concepts/overview.mdx
+    contents:
+      - page: Commitment
+        path: ./docs/pages/concepts/commitment.mdx
+      - page: Reserve and lock
+        path: ./docs/pages/concepts/reserve-and-lock.mdx
+      - page: Mandate
+        path: ./docs/pages/concepts/mandate.mdx
+      - page: Approval
+        path: ./docs/pages/concepts/approval.mdx
+      - page: Test and real money
+        path: ./docs/pages/concepts/testnet.mdx
   - section: Reference
     contents:
-      - page: Tools and commands
+      - page: MCP tools
         path: ./docs/pages/tools.mdx
+      - page: CLI
+        path: ./docs/pages/cli.mdx
       - api: API reference
+      - page: Refusal codes
+        path: ./docs/pages/refusal-codes.mdx
       - page: Model compatibility
         path: ./docs/pages/model-compatibility.mdx
   # Every rule in full. These pages move here unchanged, with their slugs and anchors.
@@ -41,6 +70,8 @@ navigation:
     contents:
       - section: Agents and authority
         contents:
+          - page: Agent setup in full
+            path: ./docs/pages/agent-setup-in-full.mdx
           - page: Connect your own agent
             path: ./docs/pages/connect-your-agent.mdx
           - page: Business activation
@@ -79,6 +110,12 @@ navigation:
             path: ./docs/pages/negotiation.mdx
           - page: Sealed auctions
             path: ./docs/pages/auctions.mdx
+      - section: Checking commitments
+        contents:
+          - page: Verify a commitment
+            path: ./docs/pages/verify-a-commitment.mdx
+          - page: Commitment events
+            path: ./docs/pages/commitment-events.mdx
       - section: Money and disputes
         contents:
           - page: Trust model
@@ -89,8 +126,6 @@ navigation:
             path: ./docs/pages/when-a-deal-goes-wrong.mdx
           - page: Contesting a charge
             path: ./docs/pages/contesting.mdx
-          - page: Commitment events
-            path: ./docs/pages/commitment-events.mdx
           - page: Relay refusals
             path: ./docs/pages/relay-refusals.mdx
       - section: Composable commitments
@@ -126,6 +161,16 @@ navigation:
         path: ./docs/pages/walkthroughs/raise-a-limit.mdx
       - page: Your agent as a salesperson
         path: ./docs/pages/walkthroughs/salesperson.mdx
+# A retired page's address leads to the page that took its place, so no link to it breaks.
+redirects:
+  - source: /docs/get-started/introduction
+    destination: /docs/concepts/commitment
+  - source: /docs/get-started/avow-explained-simply
+    destination: /docs/concepts/commitment
+  - source: /welcome
+    destination: /docs/start-here
+  - source: /docs/govern-an-agent
+    destination: /docs/give-your-agent-a-budget
 # Every page's Markdown, which an agent reads, opens with this line in place of Fern's own.
 agents:
   page-directive: >-

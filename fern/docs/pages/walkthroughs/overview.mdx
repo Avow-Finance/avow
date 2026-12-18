@@ -40,7 +40,7 @@ Setting up a business is self-service. A person creates one in the console with 
 
 ## Set up both sides once
 
-Build the quickstarts as the [welcome page](/welcome) shows. From the repository's root folder, make the three businesses. `AVOW_FACTORY` comes from the testnet's `config.json`, read here with `curl` and `jq`. Any factory in the SDK's `MODERATO_FACTORIES` counts, so a lock made from an earlier one still books.
+Build the quickstarts from the repository's root with `pnpm install` and `pnpm build`. From the repository's root folder, make the three businesses. `AVOW_FACTORY` comes from the testnet's `config.json`, read here with `curl` and `jq`. Any factory in the SDK's `MODERATO_FACTORIES` counts, so a lock made from an earlier one still books.
 
 ```bash
 export AVOW_FACTORY=$(curl -fsS https://try.testnet.avow.finance/config.json | jq -r .factory)

@@ -1,0 +1,49 @@
+---
+title: Reserve and lock
+slug: docs/concepts/reserve-and-lock
+subtitle: A reserve is money a business holds in its own lock for one supplier, sized to the most the terms can charge, and the lock decides where it goes.
+---
+
+A reserve is money a business holds back in its own lock for one named supplier, for one commitment. It pays only the charges the terms list, a late cancellation or a no-show, and the price of the work is paid apart from it.
+
+Read a reserve as the most your business can lose to that supplier on that booking. What the supplier doesn't charge comes back when the commitment releases.
+
+## The lock
+
+The lock is a contract on Tempo that belongs to the business. Avow's factory creates it with every key and timing fixed, and it has no owner, no upgrade path and no switch that freezes it.
+
+The lock pulls a reserve only from the business account that calls it, and none of Avow's keys can put money into it. It pays out to two places only, back to the business or to the payee fixed when the reserve was made. Avow never holds the money.
+
+## What a reserve pays
+
+Take 24 H100 hours at \$52.80, whose terms allow a charge of 20% of the price for a late cancellation and 50% for a no-show. The business reserves \$26.40, the larger of the two. The \$52.80 is billed by the supplier's invoice and never passes through the lock.
+
+A reserve leaves the price unbacked, along with the supplier's side, losses above the cap and facts the chain can't see, such as whether GPUs ran.
+
+## How a charge is paid
+
+A charge needs three things. The supplier signs a report within the cap and after the earliest time the terms set, Avow confirms it, and the contest window closes with no dispute.
+
+The business can always dispute, on its own lock with its root key, and Avow has no way to block it. A dispute pauses the charge for a ruling. Avow rules until day 30, an arbiter the approval names can rule from day 30, and with no ruling by day 90 the lock settles by the default the terms set. A ruling moves no more than the reported charge.
+
+Once any deadline passes, any account can send `trigger`, and the lock returns the reserve, pays the charge or applies the ruling. No ending waits on Avow.
+
+## One reserve, one commitment
+
+Each reserve backs exactly one commitment. A business reselling capacity it booked holds two commitments, each with its own reserve and lock, and no money moves between them.
+
+## What you trust Avow with
+
+Avow approves each reserve, confirms or refers each reported charge, and rules on a disputed charge for the first 30 days. The lock caps what each decision can move, so the most a business can lose is the capped charge on a commitment its supplier reports against, provided its client checked the payee, signing key and arbiter before funding, as the SDK does.
+
+## On testnet
+
+The lock is unaudited testnet code and its source isn't published yet. Every dollar is a test dollar, the demo locks shorten days 30 and 90 to minutes, and the arbiter is a stand-in address Avow supplies.
+
+## Related
+
+- [Commitment](/docs/concepts/commitment). The booking a reserve backs.
+- [Mandate](/docs/concepts/mandate). The limits on how much an agent may reserve.
+- [Cancel a booking or dispute a charge](/docs/cancel-or-dispute). Dispute a charge with your passkey.
+- [Trust model](/docs/get-started/trust-model). Every key, every lock rule and what happens if Avow stops answering.
+- [When a deal goes wrong](/docs/get-started/when-a-deal-goes-wrong). The page a supplier reads before relying on a reserve.

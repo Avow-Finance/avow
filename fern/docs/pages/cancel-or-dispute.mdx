@@ -1,0 +1,70 @@
+---
+title: Cancel a booking or dispute a charge
+slug: docs/cancel-or-dispute
+subtitle: Cancel a commitment while cancelling is free, and dispute a charge a supplier reported from the commitment's page in the console with your passkey.
+---
+
+<llms-only>
+If you're an agent, you can't cancel on the lock or dispute a charge, since both are your business's calls. Tell your person what `commitments` says cancelling costs now, and send them to the commitment's page in the console. Never pick a dispute's reason or write its statement for them, and never describe a dispute as misconduct by the supplier.
+</llms-only>
+
+Every commitment's terms say until when cancelling is free, what a late cancellation or a no-show costs, and how long you have to dispute a charge. Both steps are your business's, and your agent's key can do neither.
+
+## Before you start
+
+- **The commitment's page.** Open the console, sign in with your business's passkey and open the commitment from your orders. Your agent's report links to its receipt, and `commitments` lists each one with what cancelling costs now.
+- **The clock.** Free cancellation on Avow's test sellers lasts 15 minutes from booking. A charge can be disputed until its contest window closes, ten minutes after Avow confirms it on a service.
+
+## Cancel while it's free
+
+Before free cancellation ends, a cancellation returns everything the lock holds for the commitment and pays the supplier nothing. Only your business account can send it.
+
+Today the console offers **Cancel for free** on a commitment's page in one case, a commitment made by an agent you've stopped, while its free cancellation is still open. Stop the agent first, as [Stop your agent](/docs/stop-your-agent) shows, and the offer appears with the time it ends. Your passkey signs one transaction on your own lock.
+
+For an agent you haven't stopped, the console offers no cancel yet. A business whose root key is a key in code, such as the sample agent's, cancels with `cancelSandboxCommitment` in the SDK. A business set up with a passkey has no other way today.
+
+After free cancellation ends, a cancellation is late. Nothing in the console, the MCP server or the command line cancels late today, and `npx avow-sandbox loop` shows what a late cancellation costs with Avow's demo GPU supplier.
+
+## Dispute a charge
+
+### 1. See the charge
+
+When a supplier reports a charge, the commitment's page shows an alert at the top with the amount and the last second you can dispute it. **Dispute the charge** appears while the lock holds a report Avow hasn't answered or a confirmed charge inside its contest window.
+
+### 2. Pick a reason and write a statement
+
+The reason has to answer the kind of charge.
+
+| Reason | Answers |
+| --- | --- |
+| The business never cancelled | A late cancellation |
+| The business cancelled before free cancellation ended | A late cancellation |
+| The business showed up and the job started | A no-show |
+| The supplier didn't provide what the terms promise | A no-show |
+| The charge is the wrong kind or the wrong amount | Any charge |
+| Another reason, which the statement sets out | Any charge |
+
+The statement is your account in your own words, up to 4,000 bytes. Its hash goes on the chain with the dispute, so it can't change afterwards.
+
+### 3. Sign with your passkey
+
+The card says it disputes one charge, can't be taken back, approves no payment and changes no agent's limits. Your passkey signs three times.
+
+1. It signs the dispute as your business.
+2. It sends the dispute to your own lock.
+3. Once that block is final, it signs the request that gives Avow your statement.
+
+A window that closes while you read is refused before your passkey is asked, and a page closed between touches never sends a second dispute.
+
+## What happens next
+
+The lock pauses the charge, and Avow has no way to block a dispute. Avow rules on the records, your reason and your statement, and moves no more than the reported charge. From day 30 the arbiter the terms name can rule, and a charge nobody rules on settles at day 90 by the terms' default. On testnet those days are minutes.
+
+A dispute is your right under the terms, and raising one says nothing about either business's conduct.
+
+## Related
+
+- [Reserve and lock](/docs/concepts/reserve-and-lock). What a reserve pays and what you trust Avow with.
+- [Contesting a charge](/docs/charges-and-disputes/contesting). The reasons, the statement's encoding and the ruling, in full.
+- [When a deal goes wrong](/docs/get-started/when-a-deal-goes-wrong). What a supplier can charge and how a dispute ends.
+- [A disputed charge](/docs/walkthroughs/dispute). A dispute run end to end from code.

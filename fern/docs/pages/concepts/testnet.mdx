@@ -1,0 +1,47 @@
+---
+title: Test and real money
+slug: docs/concepts/testnet
+subtitle: Everything runs on Tempo's Moderato testnet with test dollars and test businesses that no check has verified, and this page says what that means for what you build.
+---
+
+Avow runs on Tempo's Moderato testnet today. Every dollar is a test dollar, and nothing here moves real money. Build against it as you would against the real thing, and read the results for what they are.
+
+## Test dollars
+
+A new business gets test dollars when it's set up. Ask for more once a day with `npx avow-sandbox top-up`, the MCP server's `top_up` tool or `sandboxTopUp` in the SDK. The faucet sends them to the business's account and never to its lock, so a top-up changes no mandate and no limit, and any agent the business approved may ask.
+
+## Sandbox businesses
+
+Giving a company name creates a sandbox business with nothing verified behind it. Call every one a sandbox business, and never call one verified.
+
+A sandbox business can run a check of itself, signed by its root key. On testnet every check is simulated. A pass lists a sandbox supplier in the testnet's supplier registry, and it changes no standing and no limit.
+
+## Test sellers
+
+Avow runs test sellers so a new agent has something to buy before any business hands it an offer. Each one's name ends "(test business)", each item it sells starts "Test", and nothing it sells is delivered or billed. `test_sellers` lists them with their offers.
+
+Some of Tinderbrook Compute's items go one way every time, declined, countered, refused, decided by a person, never answered or charged when cancelled late, so your agent meets each answer a seller can give before a real seller gives it.
+
+## What testnet changes
+
+- **The lock is unaudited testnet code.** Its interface and the verifier that reads it are open, and its source isn't published yet.
+- **The arbiter is a stand-in.** Avow supplies the address that rules from day 30, so that fallback isn't independent yet.
+- **Windows are short.** Demo locks shorten days 30 and 90 to minutes, so a dispute runs in one sitting.
+- **Ceilings are low.** A setup, the limits an agent proposes when it connects and a `mandate_change` request are held to ceilings Avow publishes at `GET /v1/sandbox/setup-ceilings`, \$3,000 for one commitment and \$10,000 at once on testnet today. A `raise_limit` request isn't held to them, and neither is a mandate an administrator signs in the console.
+
+## What stays true on real money
+
+The rules on the lock, the mandate check, the keychain's limits and who approves what are the ones you test here. What real money adds is verification. A business's verification and its administrator's authority become requirements of their own, and a passkey alone proves neither.
+
+## Before you rely on a result
+
+- A commitment with a test seller shows that the money was reserved and the seller accepted on the lock. No work was done and no price was paid.
+- A business check shows that a simulated check passed.
+- Every test dollar a charge moves is a test dollar.
+
+## Related
+
+- [Start here](/docs/start-here). Your first commitment on testnet in two minutes.
+- [Test dollar top-ups](/docs/reference/top-ups). Who may ask for test dollars and how often.
+- [Business checks](/docs/reference/business-checks). The simulated check of a sandbox business.
+- [Trust model](/docs/get-started/trust-model). Everything that differs on testnet, with the keys behind it.

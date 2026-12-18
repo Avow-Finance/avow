@@ -1,0 +1,52 @@
+---
+title: Approval
+slug: docs/concepts/approval
+subtitle: An agent asks and a person approves with a passkey, so no call an agent can reach approves a request, widens a limit or revokes another agent.
+---
+
+An approval is the administrator's passkey signature on one thing an agent asked for. The model proposes, Avow checks, and a person signs. That order holds everywhere, and nothing an agent can call reverses it.
+
+## What an agent can ask for
+
+| Request | What the person approves |
+| --- | --- |
+| Setup | A new business, its passkey and the agent's first limits, in one link |
+| Connection | An agent's key joining a business that exists, with the limits the person sets |
+| Change | More for one commitment, more at once, a supplier named, a category added, or several of these together |
+| Booking | One reserve the mandate hands to a person, inside every limit |
+| Seller's mandate | What a selling agent may sell, at what price and to whom |
+| Sale | One sale a seller's mandate hands to a person |
+
+An agent asks with the exact terms and a reason in its own words. Avow stores the request with what it read when the request arrived. When that changes before the person decides, the request goes stale and the agent asks again.
+
+## Two kinds of signature
+
+A signature card says which kind it is.
+
+- **Ongoing authority.** Approving a setup, a connection, a change or a seller's mandate grants authority under a mandate until its end date. It approves no single transaction, except that a setup can approve one booking beside it, which the card names.
+- **One transaction.** Approving a booking or a sale lets exactly that one through, once. It widens no limit, since every limit is checked before the person's approval is read.
+
+## What a link does
+
+An approval link names a request and grants nothing to whoever opens it. The page asks for the business's passkey, shows a pairing code that matches the one the agent gave, and binds the approval to the exact agent key and terms on the card. A change after the card was shown needs a fresh review.
+
+## What a passkey proves
+
+Avow takes a setup approval only as a passkey assertion made for Avow's site, checking its challenge, its origin, that it's the account's own key and the user verification the authenticator reports. That stops an approval made with a bare key, and an agent approving its own setup by accident. A software passkey built on purpose still passes every check, so a passkey shows that the account's key signed, and leaves who held it to the business. Verifying the business and the administrator's authority are separate steps, required before real money.
+
+## What no agent can do
+
+- Approve a request, its own or another agent's.
+- Widen a limit, or split a booking to fit under one.
+- Revoke another agent. An agent can end a slice in its own tree of workers, which only narrows what they hold.
+
+## When the answer is no
+
+A declined request changes nothing, and the agent stays inside its current authority. A refusal keeps its reason code, says when the same booking could pass, and names the request that would lift it when one can.
+
+## Related
+
+- [Mandate](/docs/concepts/mandate). What an approval grants.
+- [Give your agent a budget](/docs/give-your-agent-a-budget). Set and change an agent's limits.
+- [Approval requests](/docs/reference/approval-requests). Every request kind and how the root key decides it.
+- [Business activation](/docs/reference/business-activation). A setup from the agent's ask to the passkey.
