@@ -22,10 +22,13 @@ jobs:
     runs-on: ubuntu-24.04
     # The checks take about 5 minutes. Publishing then waits, three times over on the way from spec
     # to avow-sandbox, until npm serves a package's dependencies for install, which took 1 to 9
-    # minutes a package in the last two releases and is given up to 20, and 5 minutes more before
-    # avow-sandbox for every edge of the registry to serve the SDK. So a release takes about 15 to
-    # 25 minutes longer than its checks, and a slow registry can't stop one half published.
-    timeout-minutes: 80
+    # minutes a package in the last two releases, and 5 minutes more before avow-sandbox for every
+    # edge of the registry to serve the SDK. So a release takes about 15 to 25 minutes longer than
+    # its checks. The timeout fits the most the script allows: each wait asks 40 times, 30 seconds
+    # apart, and an ask may hang for 15 seconds, which is 29.5 minutes a wait and about 99 minutes
+    # with the checks and the last 5. A slow registry then stops a release between packages, by
+    # the script, and never part way through one, by the clock.
+    timeout-minutes: 105
     environment: npm
     permissions:
       contents: read
