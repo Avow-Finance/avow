@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { dependenciesAmong, installable, publicPackages, publishedAt } from './packages.mjs'
-import { publishAll, SETTLE } from './publish.mjs'
+import { publishAll, SETTLE, SETTLES } from './publish.mjs'
 
 const pkg = (name, deps = []) => ({
   manifest: {
@@ -46,6 +46,7 @@ function registry(lag) {
       tries: 10,
       wait: 0,
       settle: SETTLE,
+      settles: (m) => SETTLES.has(m.name),
       log: () => {},
       now: () => now,
       sleep: async (ms) => {
@@ -106,20 +107,22 @@ test('publishes each package only once npm serves what it depends on for install
   ])
 })
 
-test('each package goes out a full settle after the dependencies this run published were seen', async () => {
+test('only avow-sandbox waits out the settle, after the SDK this run published was seen', async () => {
   const r = registry(0)
   await publishAll(RELEASE, r.o)
-  // Nothing waits on a package with no dependency in the release.
-  assert.equal(r.at('@avow-finance/spec'), 0)
-  assert.equal(r.at('@avow-finance/terminal'), 0)
-  // Each link of the chain from spec to avow-sandbox waits the document's max-age once.
-  assert.equal(r.at('@avow-finance/verifier'), SETTLE)
-  assert.equal(r.at('@avow-finance/sdk'), 2 * SETTLE)
-  assert.equal(r.at('avow-sandbox'), 3 * SETTLE)
+  // Every other package goes out as soon as its dependencies install.
+  for (const p of RELEASE.slice(0, 4)) assert.equal(r.at(p.manifest.name), 0, p.manifest.name)
+  // avow-sandbox waits the document's max-age once, so every edge serves the SDK by then.
+  assert.equal(r.at('avow-sandbox'), SETTLE)
+  assert.deepEqual(
+    r.events.filter((e) => e.startsWith('wait ')),
+    [`wait ${SETTLE}`],
+  )
   assert.equal(SETTLE, 300_000)
+  assert.deepEqual([...SETTLES], ['avow-sandbox'])
 })
 
-test('a run again settles from when npm took a dependency, and from now when npm does not say', async () => {
+test('a run again settles from when npm made a dependency visible, and from now when npm does not say', async () => {
   const sdk = '@avow-finance/sdk'
   const before = (name, ago) => {
     const r = registry(0)
@@ -139,7 +142,7 @@ test('a run again settles from when npm took a dependency, and from now when npm
     `wait ${SETTLE - 60_000}`,
     'publish avow-sandbox',
   ])
-  // npm doesn't say when it took the SDK, so the whole settle is waited.
+  // npm doesn't say when it made the SDK visible, so the whole settle is waited.
   const unknown = before(sdk, 3_600_000)
   unknown.o.publishedAt = async () => null
   await publishAll(RELEASE, unknown.o)
@@ -204,7 +207,7 @@ test('an ask of the registry that hangs ends at its timeout and reads as not ser
   assert.ok(Date.now() - started < 5_000)
 })
 
-test('reads when npm took a version from the full document', async () => {
+test('reads when npm made a version visible from the full document', async () => {
   const seen = []
   const fetchImpl = async (url, init) => {
     seen.push([url, init.headers.accept])

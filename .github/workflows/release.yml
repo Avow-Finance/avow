@@ -21,10 +21,11 @@ jobs:
     name: Publish to npm
     runs-on: ubuntu-24.04
     # The checks take about 5 minutes. Publishing then waits, three times over on the way from spec
-    # to avow-sandbox, up to 20 minutes for npm to serve a package's dependencies for install and 5
-    # more for every edge of the registry to serve them, so a release takes about 20 minutes and a
-    # slow registry can't stop one half published.
-    timeout-minutes: 90
+    # to avow-sandbox, until npm serves a package's dependencies for install, which took 1 to 9
+    # minutes a package in the last two releases and is given up to 20, and 5 minutes more before
+    # avow-sandbox for every edge of the registry to serve the SDK. So a release takes about 15 to
+    # 25 minutes longer than its checks, and a slow registry can't stop one half published.
+    timeout-minutes: 80
     environment: npm
     permissions:
       contents: read
@@ -61,8 +62,8 @@ jobs:
       - name: Install them into an empty project and run them
         run: node scripts/release/check.mjs packed
 
-      # In dependency order, avow-sandbox last, each 5 minutes after npm serves what it depends on
-      # for install.
+      # In dependency order, each once npm serves what it depends on for install, and avow-sandbox
+      # last, 5 minutes after that.
       - name: Publish what npm doesn't have yet
         run: node scripts/release/publish.mjs packed
         env:

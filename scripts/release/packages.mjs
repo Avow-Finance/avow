@@ -79,7 +79,8 @@ export async function installable(manifest, o) {
 }
 
 /**
- * When npm took this exact version, in milliseconds, or null when the registry doesn't say. A
+ * When npm made this exact version visible, in milliseconds, as the full document's `time` says
+ * it, or null when the registry doesn't say. A
  * release run again reads it to tell a dependency that has been out for a while from one an
  * earlier run published a minute ago.
  */

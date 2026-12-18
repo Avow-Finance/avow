@@ -14,21 +14,30 @@ import { unserved } from './served.mjs'
 
 /**
  * How long the registry's edges may keep serving a package's document from before a publish, the
- * document's max-age. The check for a dependency sees only the edge nearest this run, so a package
- * goes out this long after its dependencies were seen, by when every edge serves them.
+ * document's max-age. The check for a dependency sees only the edge nearest this run, so
+ * avow-sandbox goes out this long after its dependencies were seen, by when every edge serves
+ * them.
  */
 export const SETTLE = 300_000
+
+/**
+ * The packages that wait out `SETTLE` before they go out. avow-sandbox is the one `npx` resolves
+ * afresh every time, from whichever edge is nearest the person, so it's the one whose dependencies
+ * every edge has to serve. The others go out as soon as this run sees theirs install, which keeps
+ * a release from waiting three times over.
+ */
+export const SETTLES = new Set(['avow-sandbox'])
 
 /**
  * Publishes each package npm doesn't have yet, in the order `publicPackages` gives, dependencies
  * first, so spec, terminal and verifier go out before the SDK and avow-sandbox goes out last. Before
  * each package it waits until npm serves every package it depends on for install, since a version
- * npm took can take minutes to install, and a package published before then installs with
- * ETARGET. It then waits `settle` more, counted from when this run saw a dependency it published
- * itself, or from when npm took one an earlier run published. A dependency npm still won't serve
- * after the last try stops the run with nothing more published, and a run again picks up where it
- * stopped. npm signs each package with this workflow's identity, which is what the provenance on
- * the package page points to.
+ * npm holds can take minutes to install, and a package published before then installs with
+ * ETARGET. A package `settles` names then waits `settle` more, counted from when this run saw a
+ * dependency it published itself, or from when npm made visible one an earlier run published. A
+ * dependency npm still won't serve after the last try stops the run with nothing more published,
+ * and a run again picks up where it stopped. npm signs each package with this workflow's identity,
+ * which is what the provenance on the package page points to.
  */
 export async function publishAll(packages, o) {
   const manifests = packages.map((p) => p.manifest)
@@ -52,17 +61,21 @@ export async function publishAll(packages, o) {
       const names = missing.map((m) => `${m.name}@${m.version}`).join(', ')
       throw new Error(`npm doesn't serve ${names} for install yet, so ${id} wasn't published`)
     }
-    let settledAt = 0
-    for (const dep of needs) {
-      // A dependency an earlier run published settles from when npm took it, and from now when
-      // npm doesn't say when that was.
-      const from = mine.has(dep.name) ? seen.get(dep.name) : ((await o.publishedAt(dep)) ?? o.now())
-      settledAt = Math.max(settledAt, from + o.settle)
-    }
-    const left = settledAt - o.now()
-    if (left > 0) {
-      o.log(`Waiting ${Math.ceil(left / 1000)}s for npm to serve ${id}'s dependencies everywhere`)
-      await o.sleep(left)
+    if (o.settles(manifest)) {
+      let settledAt = 0
+      for (const dep of needs) {
+        // A dependency an earlier run published settles from when npm made it visible, and from
+        // now when npm doesn't say when that was.
+        const from = mine.has(dep.name)
+          ? seen.get(dep.name)
+          : ((await o.publishedAt(dep)) ?? o.now())
+        settledAt = Math.max(settledAt, from + o.settle)
+      }
+      const left = settledAt - o.now()
+      if (left > 0) {
+        o.log(`Waiting ${Math.ceil(left / 1000)}s for npm to serve ${id}'s dependencies everywhere`)
+        await o.sleep(left)
+      }
     }
     o.publish(manifest)
     mine.add(manifest.name)
@@ -76,10 +89,11 @@ if (import.meta.url === pathToFileURL(process.argv[1] ?? '').href) {
     published: onNpm,
     ready: installable,
     publishedAt,
-    // Up to 20 minutes for each dependency, since npm took 11 to serve one package on 13 Dec.
+    // Up to 20 minutes for each dependency, since npm needed 11 to serve one package on 13 Dec.
     tries: 40,
     wait: 30_000,
     settle: SETTLE,
+    settles: (manifest) => SETTLES.has(manifest.name),
     now: Date.now,
     sleep,
     publish: (manifest) =>
