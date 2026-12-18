@@ -48,25 +48,45 @@ export function onNpm(manifest) {
   return seen.status === 0 && seen.stdout.trim() === manifest.version
 }
 
+/** How long one ask of the registry may take, so a connection that hangs can't hold a release. */
+const ASK_TIMEOUT = 15_000
+
+/** A package's document on the registry, the abbreviated one install reads or the full one. */
+async function registryDocument(name, accept, { fetchImpl = fetch, timeout = ASK_TIMEOUT } = {}) {
+  const url = `https://registry.npmjs.org/${name.replace('/', '%2f')}`
+  try {
+    const res = await fetchImpl(url, {
+      headers: { accept },
+      signal: AbortSignal.timeout(timeout),
+    })
+    return res.ok ? await res.json() : null
+  } catch {
+    return null
+  }
+}
+
 /**
  * Whether `npm install` can resolve this exact version now. Install reads the registry's
  * abbreviated document for a package, which can lag the full one `npm view` reads, so a version
  * `onNpm` sees can still fail to install with ETARGET for a few minutes. On 18 Dec avow-sandbox
  * 0.16.11 went out a second after @avow-finance/sdk 0.16.11, and `npx avow-sandbox@latest` failed
- * until npm served the SDK for install.
+ * until npm served the SDK for install. An ask that fails or hangs answers false, and the caller
+ * asks again.
  */
-export async function installable(manifest, fetchImpl = fetch) {
-  const url = `https://registry.npmjs.org/${manifest.name.replace('/', '%2f')}`
-  try {
-    const res = await fetchImpl(url, {
-      headers: { accept: 'application/vnd.npm.install-v1+json' },
-    })
-    if (!res.ok) return false
-    const doc = await res.json()
-    return Object.hasOwn(doc.versions ?? {}, manifest.version)
-  } catch {
-    return false
-  }
+export async function installable(manifest, o) {
+  const doc = await registryDocument(manifest.name, 'application/vnd.npm.install-v1+json', o)
+  return Object.hasOwn(doc?.versions ?? {}, manifest.version)
+}
+
+/**
+ * When npm took this exact version, in milliseconds, or null when the registry doesn't say. A
+ * release run again reads it to tell a dependency that has been out for a while from one an
+ * earlier run published a minute ago.
+ */
+export async function publishedAt(manifest, o) {
+  const doc = await registryDocument(manifest.name, 'application/json', o)
+  const at = Date.parse(doc?.time?.[manifest.version] ?? '')
+  return Number.isNaN(at) ? null : at
 }
 
 /** The packages among `packages` that `manifest` depends on, as their manifests. */
