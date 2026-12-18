@@ -273,6 +273,12 @@ export {
 } from './sandbox/want-bargain.js'
 export { budgetUnitPrice, OPENING_BPS, openingPrice, opensPrice } from './sandbox/want-opening.js'
 export {
+  readAskedQuantity,
+  type SoldBy,
+  type WantWordsProblem,
+  WantWordsRefused,
+} from './sandbox/want-reading.js'
+export {
   bargainSetupBuyer,
   chooseForSetup,
   type FirmQuoteNote,

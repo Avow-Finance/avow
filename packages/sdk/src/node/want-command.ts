@@ -32,7 +32,7 @@ import {
   relayLines,
   unproposedLines,
 } from './want-setup.js'
-import { readWantWords } from './want-words.js'
+import { readWantWords, refusedAnswer } from './want-words.js'
 
 /**
  * `avow-sandbox want` from a terminal. It reads the want from flags, sets a business up first from
@@ -278,13 +278,33 @@ export async function runWant(args: readonly string[], io: WantCommandIo): Promi
   }
   const split = splitSetupFlags(args)
   if ('error' in split) return fail(split.error)
-  const want = readWantArgs(split.rest, BigInt(Math.floor(Date.now() / 1000)))
-  if ('error' in want) return fail(want.error)
+  const read = readWantArgs(split.rest, BigInt(Math.floor(Date.now() / 1000)))
+  if ('error' in read) return fail(read.error)
   // The person's request in words, when given, is checked against the quantity before anything
   // is sent, and the run opens with how it read the want either way.
-  const words = readWantWords(want, split.draft.asked_in_words, false)
+  const words = readWantWords(read, split.draft.asked_in_words, false)
   if (!words.ok) return fail(words.answer.text)
   io.out(words.reading)
+  try {
+    return await runRead(words.want, split.draft, io)
+  } catch (error) {
+    // The words don't account for the quantity against what the best fit is sold by.
+    const refused = refusedAnswer(error)
+    if (refused) return fail(refused.text)
+    throw error
+  }
+}
+
+/** `runWant` once the want and its words were read. */
+async function runRead(
+  want: Want,
+  draft: Record<string, string>,
+  io: WantCommandIo,
+): Promise<boolean> {
+  const fail = (message: string) => {
+    io.err(message)
+    return false
+  }
   const { store, signal } = io
   const reach = io.fetch ? { fetch: io.fetch } : {}
   // A folder with no agent sets a business up for the want first, then books it.
@@ -292,7 +312,7 @@ export async function runWant(args: readonly string[], io: WantCommandIo): Promi
   // never proposed again.
   if (!(await loadAgentItem(store))) {
     const resumed = await resumeKeptSetup(io, want)
-    const ready = resumed === 'none' ? await setUpForWant(io, want, split.draft) : resumed
+    const ready = resumed === 'none' ? await setUpForWant(io, want, draft) : resumed
     if (ready !== true) return fail(ready.join('\n'))
   }
   const services = await sandboxServices({ store, ...reach })

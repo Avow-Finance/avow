@@ -47,6 +47,10 @@ describe("a buying tool's description", () => {
     const want = tool('want')
     expect(want.guidance).toContain('8 H100s for 24 hours is quantity 192 of H100 hour, never 8')
     expect(want.guidance).toContain('Give asked_in_words with every new want')
+    expect(want.guidance).toContain('refuses a count alone')
+    expect(want.guidance).toContain('such as 192 H100 hours (8 H100s for 24 hours)')
+    // The reading line comes with what the want did for an agent with authority.
+    expect(want.guidance).toContain('so it stops nothing by itself')
     expect(want.guidance).toContain('Pairing code: ZGNH-9X6V. Check the page shows the same code.')
     const {
       what,

@@ -36,6 +36,7 @@ import { roundedUpLimit, roundedUpWithin } from './rounded-limit.js'
 import { fromDollars, toDollars } from './terms.js'
 import type { SandboxTestSellers } from './test-sellers.js'
 import { budgetVersion, openingPrice, opensPrice } from './want-opening.js'
+import { readAskedQuantity, timeUnitOf, WantWordsRefused } from './want-reading.js'
 
 /**
  * A want: what a person asked their agent for in one sentence, such as "8 H100s for 24 hours by
@@ -60,6 +61,13 @@ export interface Want {
    * their own time. Only words read it, and an answer says UTC without it.
    */
   offsetMinutes?: number
+  /**
+   * The person's request in one line of the agent's words, such as "8 H100s for 24 hours by
+   * Friday". When a want carries it, the quantity is held to it before anything is ordered,
+   * proposed or bargained for, as `want-reading.ts` says, and a quantity it doesn't account for
+   * is refused with `WantWordsRefused`. A want without it is held to nothing.
+   */
+  words?: string
 }
 
 /**
@@ -299,6 +307,12 @@ export async function discoverForWant(
   want: Want,
   now: bigint,
 ): Promise<{ candidates: WantCandidate[]; listed: boolean; testSellers: boolean }> {
+  // A want that names its unit of time is held to its words before anything is read.
+  const named = timeUnitOf(want.what) !== null
+  if (want.words !== undefined && named) {
+    const read = readAskedQuantity(want, want.words)
+    if ('problem' in read) throw new WantWordsRefused(read.problem)
+  }
   const search = wantSearch(want)
   const [found, sellers] = await Promise.all([
     deps.search(wantSearchInput(want)),
@@ -347,11 +361,32 @@ export async function discoverForWant(
       }
     }
   }
+  const ranked = rankOffers([...byId.values()])
   return {
-    candidates: rankOffers([...byId.values()]),
+    candidates:
+      want.words === undefined || named ? ranked : accountedFits(want, want.words, ranked),
     listed: found.ok,
     testSellers: sellers.listed,
   }
+}
+
+/**
+ * The fits a want that names no unit of time may go on to, each held to the want's words by what
+ * its own item is sold by, so "H100" against "Test H100 hour" is checked as a thing sold by the
+ * hour and against a thing sold by the piece as a count. This is the one place every path to an
+ * order, a setup or a bargain reads its fits from. When the best fit doesn't account for the
+ * words, the want is refused, since that's the one it would act on, and a lower fit that doesn't
+ * is left out.
+ */
+function accountedFits(want: Want, words: string, ranked: WantCandidate[]): WantCandidate[] {
+  return ranked.filter((candidate, i) => {
+    const item = candidate.version.item.name
+    const unit = timeUnitOf(item)
+    const read = readAskedQuantity(want, words, unit === null ? null : { unit, item })
+    if (!('problem' in read)) return true
+    if (i === 0) throw new WantWordsRefused(read.problem)
+    return false
+  })
 }
 
 /**

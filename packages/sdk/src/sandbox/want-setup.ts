@@ -795,7 +795,12 @@ function bookedWantOf(json: unknown): BookedWant | null {
 
 /** Keeps the want a setup was started for, or forgets it with null. */
 export const savePendingWant = (store: SandboxStore, pending: PendingWant | null) =>
-  write(store, 'want', pending ? { ...pending } : { want: null })
+  // The person's words are held against the fits when a want is asked, and aren't kept.
+  write(
+    store,
+    'want',
+    pending ? { ...pending, want: { ...pending.want, words: undefined } } : { want: null },
+  )
 
 /** Whether two wants ask for the same thing. The zone a time was written in doesn't change it. */
 export const sameWant = (a: Want, b: Want): boolean =>

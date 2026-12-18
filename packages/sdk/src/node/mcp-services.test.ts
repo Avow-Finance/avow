@@ -1556,6 +1556,20 @@ describe("the MCP server's order, when the supplier hasn't answered", () => {
     expect(booked.text).toMatch(/lapsed with nothing reserved\. It isn't sent again/)
     expect(booked.text).not.toMatch(/card/)
 
+    // An agent with authority is held to its person's words where its fits are read, before
+    // anything is ordered. The best fit is sold by the piece, so the quantity is a count.
+    const misread = await buyer.call('want', {
+      what: 'transcript',
+      quantity: 3,
+      deliver_by: by,
+      max_total: 150,
+      asked_in_words: '2 transcripts within 2 days',
+    })
+    expect(misread.isError).toBe(true)
+    expect(misread.structured).toEqual({ status: 'restate', reason: 'want.quantity_unaccounted' })
+    expect(misread.text).toContain('State the count outright in asked_in_words')
+    expect(orders).toHaveLength(1)
+
     // Only the test seller's ping fits, and the mandate doesn't name its business.
     const asked = await buyer.call('want', {
       what: 'ping',

@@ -3,47 +3,46 @@ import { momentWords } from './time-words.js'
 import type { Want } from './want.js'
 
 /**
- * How an agent read its person's want, said back in one plain line before anything is sent, and a
- * light check that the units it asks for account for the counts and the length of time in the
- * person's own words. A seller sells compute by the hour, so "8 H100s for 24 hours" is 192 H100
- * hours, and a want that asks for 8 of them would book a twenty-fourth of what the person meant.
+ * How an agent read its person's want, said back in one plain line, and the check that holds a
+ * want's quantity to the person's own words before anything is ordered, proposed in a setup or
+ * bargained for. A seller sells compute by the hour, so "8 H100s for 24 hours" is 192 H100 hours,
+ * and a want that asks for 8 of them would book a twenty-fourth of what the person meant.
  *
- * The check reads the agent's one-line phrasing of the request, which the agent writes from the
- * person's sentence. It looks only for numbers, never for meaning. A count is a bare number. A
- * length of use is a number with a unit of time, such as "for 24 hours". Money, clock times,
- * dates, sizes, deadlines ("within 24 hours"), rates ("a day") and the numbers in a model's name
- * are set aside first. The quantity then has to be a count from the words, or 1 when they give
- * none, times a length in the unit `what` names. Several counts may multiply, and so may several
- * lengths ("2 hours a day for 5 days"). Words with no number pass. So do words whose count or
- * length of use is a range ("8 to 10 H100s", "for 2 to 3 days") and words with more numbers than
- * it tries, once `what` names a unit of time for any length of use in them.
+ * The check reads the agent's one-line phrasing of the request. It reads numbers and never
+ * meaning, so it can't place every phrasing, and what it does with one it can't place depends on
+ * what the thing is sold by.
  *
- * It is a heuristic, and it errs both ways. The reading line is what lets the person catch what
- * it lets through, and a refusal costs the agent one more call with the words said plainly.
+ * A thing sold by time fails closed. It is one when `what` names a unit of time ("H100 hour"), or
+ * when the offer the want would book does and `what` names none ("H100" against "Test H100
+ * hour"). Its quantity passes only when
+ * - the words state it as a total in the seller's unit, such as "192 H100 hours",
+ * - it is a count from the words, or 1 when they give none, times a length of time they give, or
+ * - the words hold no number at all.
+ * A count with no length is refused, asking how long. So is a quantity that is a count alone, a
+ * product of counts or a range of them when the words name a length longer than one unit, and one
+ * outside the ends of a range. Everything else is refused too, and the refusal says to state the
+ * total in the seller's unit.
  *
- * It refuses these wants even when they were read right:
- * - A count it can't read beside a length of use, such as "a dozen H100s for 24 hours", a number
- *   word of a thousand or more, or a plural with no number ("H100s for 24 hours" meant as
- *   several). It then takes the count for 1.
- * - A number that describes the thing and isn't a count, when no real count stands beside it,
- *   such as "an H100 on port 8080 for 24 hours", or a model's number after a name it doesn't know
- *   that `what` doesn't hold either.
- * - A thing sold by the piece asked for "for" a length, or with a length before a word for a
- *   booked stretch of time, such as "a consultant for 30 minutes" bought as 1 "consulting call"
- *   or "a 2-hour run" bought as 1 "training run", since `what` then names no unit of time.
- * - A `what` whose unit of time isn't its last word, such as "hourly H100" or "H100 hour, on
- *   demand", which reads as naming none.
- * - A length in months or years, or "overnight", against a `what` in another unit, since neither
- *   is a fixed number of hours. The refusal asks for the length in hours or days.
+ * A thing sold by the piece stays easy. Its quantity passes as a count from the words, as 1 when
+ * a determiner leads the thing ("a translation of my 12-page contract"), and when the words hold
+ * no count. Lengths of time describe it or say how long it's wanted, and count nothing.
  *
- * It passes these misreadings:
- * - A length that describes the thing ("a 30 minute call", "files of 45 minutes") when `what`
- *   names no unit of time, so "8 H100s on a 24-hour schedule" as 8 of "H100" goes through. The
- *   guidance tells the model to name the unit, and then the same words are checked.
- * - A count for no length at all, such as "8 H100s by Friday" as 8 of "H100 hour", where the
- *   words give nothing to hold the quantity to.
- * - A quantity that happens to be another product of the numbers in the words, and any quantity
- *   beside a range.
+ * So for a thing sold by time the check refuses a right reading whenever it can't read the
+ * length, such as "all day", "for the weekend" and "for a quarter", when the quantity is also a
+ * product of the counts in the words, and for a month, a year or "overnight" against another
+ * unit. Stating the total gets each through. A thing whose name ends in a unit of time and is
+ * sold by the piece all the same reads as sold by time, and is refused until the total is stated
+ * in that unit.
+ *
+ * It still passes these misreadings:
+ * - A want with no words. Only the MCP tool requires them, so `avow-sandbox want` without
+ *   `--asked` and `want` called from code are held to nothing.
+ * - Words with no number, such as "H100s for the weekend", for any quantity.
+ * - A count for a thing sold by the piece that should have been sold by time, when no offer the
+ *   want finds is sold by time and `what` names no unit.
+ * - A quantity that is a different count from the words than the person meant, or another product
+ *   of a count and a length in them, such as 72 for "8 H100s for 24 hours and 3 runs".
+ * - A number its seller's unit follows by chance, as in "8 GPU hours a day for 3 days" sent as 8.
  */
 
 /** The units of time the check reads, by the word a reading says each with. */
@@ -84,6 +83,7 @@ const UNIT_NAMES: Record<string, TimeUnit> = {
   hr: 'hour',
   h: 'hour',
   day: 'day',
+  d: 'day',
   week: 'week',
   wk: 'week',
   fortnight: 'fortnight',
@@ -95,16 +95,50 @@ const UNIT_NAMES: Record<string, TimeUnit> = {
 const UNIT_WORDS =
   'seconds?|secs?|minutes?|mins?|hours?|hrs?|days?|weeks?|wks?|fortnights?|months?|years?|yrs?'
 
-/** The unit of time `what` sells by, at its end, such as the "hour" in "H100 hour". */
-const UNIT_AT_END = new RegExp(`(?:^|[\\s-])(${UNIT_WORDS})$`, 'i')
+/** A unit of time at the end of a thing's name, or just before a comma or a bracket in it. */
+const UNIT_AT_END = new RegExp(`(?:^|[\\s-])(${UNIT_WORDS})(?=\\s*(?:$|[,(]))`, 'i')
+
+/** A rate in a thing's name, such as "per hour" and "/day". */
+const UNIT_AS_RATE = new RegExp(`(?:\\bper|\\/)\\s*(${UNIT_WORDS})\\b`, 'i')
+
+const RATE_WORDS: Record<string, TimeUnit> = {
+  hourly: 'hour',
+  daily: 'day',
+  weekly: 'week',
+  monthly: 'month',
+  yearly: 'year',
+}
+
+/** Words before a unit of time the thing isn't sold by: "next day", "half hour", "two days". */
+const NOT_SOLD_BY =
+  /\b(?:next|same|all|every|one|two|three|four|five|six|seven|eight|nine|ten|half|a|an)[\s-]*$/i
+
+/** A number standing by itself just before a unit of time. */
+const NUMBER_BEFORE = /(?<![\w.])(\d+(?:\.\d+)?)[\s-]*$/
 
 const unitNamed = (unit: string): TimeUnit | null =>
   UNIT_NAMES[unit.toLowerCase().replace(/s$/, '')] ?? null
 
-/** The unit of time what a want asks for is sold by, such as hour for "H100 hour". */
+/**
+ * The unit of time a thing is sold by, read from its name: hour for "H100 hour", "H100 hour (on
+ * demand)", "H100 per hour" and "hourly H100". A length that describes the thing names none, so
+ * "Call of 30 minutes" and "Translation, next day" are sold by the piece.
+ */
 export function timeUnitOf(what: string): TimeUnit | null {
-  const m = UNIT_AT_END.exec(what.trim())
-  return m ? unitNamed(m[1] as string) : null
+  const name = what.trim()
+  const rate = /\b(hourly|daily|weekly|monthly|yearly)\b/i.exec(name)?.[1]
+  if (rate !== undefined) return RATE_WORDS[rate.toLowerCase()] ?? null
+  const per = UNIT_AS_RATE.exec(name)?.[1]
+  if (per !== undefined) return unitNamed(per)
+  const end = UNIT_AT_END.exec(name)
+  if (!end) return null
+  const unit = end[1] as string
+  const before = name.slice(0, end.index + 1)
+  if (NOT_SOLD_BY.test(before)) return null
+  // "30 minutes" and "1 hour" are a length, and the 4090 in "RTX 4090 hour" is a model's number.
+  const n = NUMBER_BEFORE.exec(before)?.[1]
+  if (n !== undefined && (/s$/i.test(unit) || Number(n) === 1)) return null
+  return unitNamed(unit)
 }
 
 const ONES: Record<string, number> = {
@@ -152,10 +186,11 @@ interface Folding {
 
 /**
  * Number words up to 999 written as digits, so "twenty-four" and "one hundred twenty" read as 24
- * and 120. Words that don't make one number, such as "eight twenty", stay two numbers.
+ * and 120. Words that don't make one number, such as "eight twenty", stay two numbers. A dozen, a
+ * couple and "and a half" are read too.
  */
 function numberWordsAsDigits(text: string): string {
-  return text.replace(NUMBER_WORDS, (run) => {
+  const digits = text.replace(NUMBER_WORDS, (run) => {
     const out: number[] = []
     let cur: Folding | null = null
     for (const word of run.toLowerCase().split(/[\s-]+/)) {
@@ -183,6 +218,16 @@ function numberWordsAsDigits(text: string): string {
     if (cur) out.push(cur.value)
     return out.join(' ')
   })
+  // "2 dozen" is 24, "a couple of days" is 2 days, and "2 and a half days" and "a day and a
+  // half" are 2.5 days and 1.5 days.
+  return digits
+    .replace(/\bhalf\s+a\s+dozen\b/gi, '6')
+    .replace(/(?:(?<![\w.])(\d+(?:\.\d+)?)|\ban?)\s+dozen\b/gi, (_, n: string | undefined) =>
+      String((n === undefined ? 1 : Number(n)) * 12),
+    )
+    .replace(/\b(?:a\s+)?couple\s+(?:of\s+)?/gi, '2 ')
+    .replace(/(?<![\w.])(\d+)\s+and\s+a\s+half\b/gi, '$1.5')
+    .replace(new RegExp(`\\ban?\\s+(${UNIT_WORDS})\\s+and\\s+a\\s+half\\b`, 'gi'), '1.5 $1s')
 }
 
 const MONTH =
@@ -230,7 +275,7 @@ const MODEL_NAMES = new Set(
  * and a length before one describes no thing.
  */
 const FUNCTION_WORDS = new Set(
-  'a an and as at by each for from in no not of on or over per plus the then to under until till with within before after x max total starting delivered please'.split(
+  'a an and as at by each every all for from in is are no not of on or over per plus the this that next last then to under until till with within before after than more less x max total starting delivered please'.split(
     ' ',
   ),
 )
@@ -313,67 +358,115 @@ function sizesAsNumbers(text: string, what: string): string {
 const DEADLINE_BEFORE =
   /\b(?:within|in|by|on|after|before|than|every|per|each|from|until|till)\s+(?:the\s+)?(?:next\s+)?$/i
 
-/** Words just after a length of time that make it a deadline. */
+/** Words just after a length of time that make it a deadline whatever leads it. */
 const DEADLINE_AFTER =
-  /^\s*(?:from\s+now|later|ahead|away|out|ago|before|notice|turnaround|deadline|delivery|shipping|lead\s+time|sla|response)\b/i
+  /^[\s-]*(?:notice|turnaround|deadline|delivery|shipping|lead\s+time|sla|response)\b/i
+
+/** Words just after a length of time that make it a deadline unless "for" leads it. */
+const LATER_AFTER = /^\s*(?:from\s+now|later|ahead|away|out|ago|before)\b/i
 
 /** What stands just before "a day" when it's a rate, as in "2 hours a day" or "$5 a day". */
 const RATE_BEFORE = new RegExp(`(?:§|\\d|\\btimes|\\bonce|\\btwice|\\b${UNIT})\\s*$`, 'i')
 
 /** "for", with the words that may stand between it and a length of use, and no article. */
 const FOR_BEFORE =
-  /\bfor\s+(?:(?:about|around|roughly|approximately|nearly|almost|exactly|just|only|up\s+to|at\s+least|a\s+total\s+of)\s+)*$/i
+  /\bfor\s+(?:(?:about|around|roughly|approximately|nearly|almost|exactly|just|only|over|under|up\s+to|at\s+least|at\s+most|more\s+than|less\s+than|no\s+more\s+than|no\s+less\s+than|a\s+total\s+of|another|the\s+next)\s+)*$/i
 
 /** Words for a booked stretch of time, which a length before one is the length of. */
 const STRETCH_WORDS = new Set(
-  'rental rentals run runs lease booking reservation period stint burst stretch term usage allocation'.split(
+  'rental rentals run runs lease booking reservation period stint burst stretch term usage allocation job jobs window slot block session'.split(
     ' ',
   ),
 )
 
+/** Words that may stand between a number and its unit of time, as in "24 straight hours". */
+const LENGTH_WORDS =
+  'straight|full|whole|consecutive|continuous|solid|entire|uninterrupted|total|wall-clock|clock|calendar|business|working|more|extra|additional'
+
 /** A unit of time written whole and in the singular, as it is before a thing: "30 minute call". */
 const WHOLE_UNIT = /^(?:second|minute|hour|day|week|fortnight|month|year)$/i
 
-/** A length of time, with "half a day", "an hour", "1.5 days" and "24-hour" read as written. */
+/**
+ * A length of time, with "half a day", "an hour", "1.5 days", "24-hour", "24 straight hours",
+ * "24H" and "2d" read as written.
+ */
 const LENGTH = new RegExp(
-  `(?<![\\w.])(half\\s+an?|an?|${NUMERAL})(\\s*-\\s*|\\s*)(${UNIT})\\b`,
+  `(?<![\\w.])(half\\s+an?|an?|${NUMERAL})(\\s*-\\s*|\\s*)(?:(?:${LENGTH_WORDS})(?:\\s+|-))?(${UNIT}|H|d)\\b`,
+  'g',
+)
+
+/**
+ * Two numbers written as a range, such as "2 to 3" and "8-10", with the unit of time after them
+ * when there is one, as in "2 to 3 days" and "2-3 full days".
+ */
+const RANGE = new RegExp(
+  `(?<![\\w.])(${NUMERAL})\\s*(?:-|–|to)\\s*(${NUMERAL})(?:\\s*-?\\s*(?:(?:${LENGTH_WORDS})(?:\\s+|-))?(${UNIT_WORDS}|h)\\b|(?![\\w.]))`,
   'gi',
 )
 
-/** Two numbers written as a range, such as "2 to 3" and "8-10". */
-const RANGE = new RegExp(`(?<![\\w.])(${NUMERAL})\\s*(?:-|–|to)\\s*(${NUMERAL})(?![\\w.])`, 'gi')
+/**
+ * A number, the thing it counts and a unit of time, such as "192 H100 hours" and "48 GPU-hours",
+ * which states a total in a seller's unit.
+ */
+const TOTAL = new RegExp(
+  `(?<![\\w.§])(${NUMERAL})\\s+((?:(?:[A-Za-z]\\w*|§)(?:\\s+|-)+){1,3}?)(${UNIT_WORDS})\\b`,
+  'gi',
+)
+
+/** A number the words call the total, as in "192 in total" and "192 total". */
+const BARE_TOTAL = new RegExp(
+  `(?<![\\w.#])(${NUMERAL})\\s+(?:in\\s+total|total|altogether|in\\s+all)\\b`,
+  'gi',
+)
+
+/** A number or a range of them, from its low end to its high end. */
+export interface Span {
+  low: number
+  high: number
+}
+
+const point = (n: number): Span => ({ low: n, high: n })
+const times = (a: Span, b: Span): Span => ({ low: a.low * b.low, high: a.high * b.high })
+const near = (a: number, b: number) => Math.abs(a - b) <= 1e-9 * Math.max(1, Math.abs(a))
+const holds = (s: Span, q: number) => (q > s.low && q < s.high) || near(q, s.low) || near(q, s.high)
+const isPoint = (s: Span) => near(s.low, s.high)
 
 /** A length of time a request names. */
 export interface AskedLength {
-  /** The number as written, such as 5 for "5 days". */
-  amount: number
+  /** The number as written, such as 5 for "5 days", or both ends of "2 to 3 days". */
+  amount: Span
   unit: TimeUnit
-  /** The length in minutes, or null in a unit that is no fixed number of them. */
-  minutes: number | null
   /** The words the request wrote it in, such as "24 hours". */
   words: string
   /**
    * `use` for a length of use, such as "for 24 hours" and "a 24-hour rental". `about` for one that
    * may only describe a thing: written with a hyphen or with its unit in the singular before the
    * thing ("30-minute call", "30 minute call"), or after a plural and "of" ("files of 45
-   * minutes"). One that describes counts as a length of use only when `what` names a unit of
-   * time.
+   * minutes"). Only what a thing sold by time is checked against reads the difference, and there
+   * both are lengths.
    */
   kind: 'use' | 'about'
 }
 
-/** The counts and the lengths of time that a request's words name. */
-export interface AskedNumbers {
-  counts: number[]
-  lengths: AskedLength[]
-  /**
-   * Whether a count or a length of use is a range, such as "8 to 10 H100s" and "for 2 to 3 days",
-   * which no one quantity can be held to. A length that is one is in `lengths` at its low end.
-   */
-  range: boolean
+/** A total the words state in a seller's unit, such as "192 H100 hours". */
+export interface AskedTotal {
+  amount: number
+  /** The unit the words state it in, or null for "192 in total", which is in the seller's own. */
+  unit: TimeUnit | null
+  words: string
 }
 
-/** Reads the counts and the lengths of time out of a person's request, as the comment above says. */
+/** The numbers a request's words name, each read as one kind of thing. */
+export interface AskedNumbers {
+  /** Counts of things, a range among them as its two ends. */
+  counts: Span[]
+  lengths: AskedLength[]
+  totals: AskedTotal[]
+  /** Whether a determiner such as "a", "my" or "the" comes before any number: "a 12-page contract". */
+  articleLed: boolean
+}
+
+/** Reads the counts, lengths of time and stated totals out of a person's request. */
 export function askedNumbers(words: string, what = ''): AskedNumbers {
   let text = ` ${words} `
     .replace(/×/g, ' x ')
@@ -381,46 +474,57 @@ export function askedNumbers(words: string, what = ''): AskedNumbers {
     .replace(/(\d),(?=\d{3}\b)/g, '$1')
     .replace(/(\d)\s*x\s*(?=\d)/gi, '$1 ')
     .replace(/(?<![\w.])(\d+(?:\.\d+)?)\s*x\s*(?=[a-z])/gi, '$1 ')
-  text = withoutModelNumbers(numberWordsAsDigits(text), what)
+  text = numberWordsAsDigits(text)
+  const determiner = text.search(/\b(?:an?|my|our|the|this|that)\b/i)
+  const digit = text.search(/\d/)
+  const articleLed = determiner !== -1 && (digit === -1 || determiner < digit)
+  text = withoutModelNumbers(text, what)
   for (const pattern of SET_ASIDE) text = text.replace(pattern, ASIDE)
   text = sizesAsNumbers(text, what)
   const lengths: AskedLength[] = []
-  let range = false
+  const totals: AskedTotal[] = []
+  const counts: Span[] = []
+  const context = (whole: string, at: number, length: number) => ({
+    before: whole.slice(Math.max(0, at - 40), at),
+    after: whole.slice(at + length),
+  })
   // A range is one only as a count of things or a length of use. After "within", "in", "by" or
   // "on" it's a deadline or a date, and running down, or with no thing after it, it's a label,
   // such as "9-5 support" and "nodes 1-4". Those count nothing.
-  text = text.replace(RANGE, (match, low: string, high: string, at: number, whole: string) => {
-    const before = whole.slice(Math.max(0, at - 24), at)
-    const after = whole.slice(at + match.length)
-    if (DEADLINE_BEFORE.test(before) || Number(low) >= Number(high)) return ASIDE
-    const unit = new RegExp(`^\\s*-?\\s*(${UNIT})\\b`, 'i').exec(after)?.[1]
-    const named = unit === undefined ? null : unitNamed(unit)
-    if (named !== null) {
-      const minutes = MINUTES[named]
-      lengths.push({
-        amount: Number(low),
-        unit: named,
-        minutes: minutes === null ? null : Number(low) * minutes,
-        words: `${match.trim()} ${unit}`,
-        kind: 'use',
-      })
-      range = true
-    } else if (thingAfter(after)) range = true
-    return ASIDE
-  })
+  text = text.replace(
+    RANGE,
+    (match, low: string, high: string, unit: string | undefined, at: number, whole: string) => {
+      const { before, after } = context(whole, at, match.length)
+      if (Number(low) >= Number(high)) return ASIDE
+      const span = { low: Number(low), high: Number(high) }
+      const named = unit === undefined ? null : unitNamed(unit)
+      if (named !== null) {
+        const led = FOR_BEFORE.test(before)
+        if (DEADLINE_AFTER.test(after) || (!led && DEADLINE_BEFORE.test(before))) return ASIDE
+        lengths.push({ amount: span, unit: named, words: match.trim(), kind: 'use' })
+        return ASIDE
+      }
+      if (DEADLINE_BEFORE.test(before) || !thingAfter(after)) return ASIDE
+      counts.push(span)
+      return ASIDE
+    },
+  )
   text = text.replace(
     LENGTH,
     (match, amount: string, joint: string, unit: string, at: number, whole: string) => {
       const named = unitNamed(unit)
       const article = /^an?$/i.test(amount)
-      // A bare "h" is a unit only in lower case after a number, so "a h" and the H in "4 H 100
-      // cards" are none.
-      if (named === null || (/^h$/i.test(unit) && !(unit === 'h' && /^\d/.test(amount)))) {
+      // A unit of one letter is one only right after a number, so "a h", "2 d" and the H in "4 H
+      // 100 cards" are none. A lower-case "h" may stand apart, as in "24 h".
+      const short = /^[hd]$/i.test(unit)
+      const attached = joint === '' && /^\d/.test(amount) && unit !== 'D'
+      if (named === null || (short && !attached && !(unit === 'h' && /^\d/.test(amount)))) {
         return match
       }
-      const before = whole.slice(Math.max(0, at - 32), at)
-      const after = whole.slice(at + match.length)
-      if (DEADLINE_BEFORE.test(before) || DEADLINE_AFTER.test(after)) return ASIDE
+      const { before, after } = context(whole, at, match.length)
+      const led = FOR_BEFORE.test(before)
+      if (DEADLINE_AFTER.test(after)) return ASIDE
+      if (!led && (DEADLINE_BEFORE.test(before) || LATER_AFTER.test(after))) return ASIDE
       if (article && RATE_BEFORE.test(before)) return ASIDE
       const n = /^half/i.test(amount) ? 0.5 : article ? 1 : Number(amount)
       const next = wordAfter(after)
@@ -428,16 +532,14 @@ export function askedNumbers(words: string, what = ''): AskedNumbers {
       // the thing is a stretch of time, as in "for 24 hour" and "a 24 hour rental".
       const beforeThing =
         (joint.includes('-') || (!article && n !== 1 && WHOLE_UNIT.test(unit))) &&
-        !FOR_BEFORE.test(before) &&
+        !led &&
         next !== null &&
         !FUNCTION_WORDS.has(next) &&
         !STRETCH_WORDS.has(next)
       const describes = beforeThing || /\b[a-z]+s\s+of\s+$/i.test(before)
-      const minutes = MINUTES[named]
       lengths.push({
-        amount: n,
+        amount: point(n),
         unit: named,
-        minutes: minutes === null ? null : n * minutes,
         words: match.trim(),
         kind: describes ? 'about' : 'use',
       })
@@ -447,53 +549,91 @@ export function askedNumbers(words: string, what = ''): AskedNumbers {
   // "Overnight" is a length of use of no fixed length, unless it says how soon something comes.
   text = text.replace(/\bovernight\b/gi, (match, at: number, whole: string) => {
     if (DEADLINE_AFTER.test(whole.slice(at + match.length))) return ASIDE
-    lengths.push({ amount: 1, unit: 'night', minutes: null, words: 'overnight', kind: 'use' })
+    lengths.push({ amount: point(1), unit: 'night', words: 'overnight', kind: 'use' })
     return ASIDE
   })
-  const counts: number[] = []
+  // A number, a thing and a unit of time is a total in that unit, unless "for" leads it, when
+  // it's a length with a word of its own in it, as in "for 24 glorious hours".
+  text = text.replace(
+    TOTAL,
+    (match, amount: string, things: string, unit: string, at: number, whole: string) => {
+      const named = unitNamed(unit)
+      // A model's number set aside inside the thing's name, as in "10 RTX 4090 hours", is no word.
+      const between = things
+        .toLowerCase()
+        .split(/[\s§-]+/)
+        .filter((w) => w !== '')
+      if (named === null || between.some((w) => FUNCTION_WORDS.has(w) || unitNamed(w) !== null)) {
+        return match
+      }
+      const { before, after } = context(whole, at, match.length)
+      const led = FOR_BEFORE.test(before)
+      if (DEADLINE_AFTER.test(after) || (!led && DEADLINE_BEFORE.test(before))) return ASIDE
+      if (led) {
+        lengths.push({
+          amount: point(Number(amount)),
+          unit: named,
+          words: match.trim(),
+          kind: 'use',
+        })
+        return ASIDE
+      }
+      totals.push({ amount: Number(amount), unit: named, words: match.trim() })
+      return ASIDE
+    },
+  )
+  // A number said to be the total, after the first number in the words, which is the count:
+  // "8 H100s for 24 hours, 192 in total".
+  const firstNumber = text.search(/(?<![\w.#])\d/)
+  text = text.replace(BARE_TOTAL, (match, lone: string, at: number) => {
+    if (at <= firstNumber) return match
+    totals.push({ amount: Number(lone), unit: null, words: match.trim() })
+    return ASIDE
+  })
   for (const m of text.matchAll(/(?<![\w.#])(\d+(?:\.\d+)?)(?![\w%]|\.\d)/g)) {
     const n = Number(m[1])
-    if (Number.isFinite(n) && n > 0) counts.push(n)
+    if (Number.isFinite(n) && n > 0) counts.push(point(n))
   }
-  return { counts, lengths, range }
+  return { counts, lengths, totals, articleLed }
 }
 
 /** The most counts and lengths whose products the check tries, so long words can't make it slow. */
-const COUNTS_TRIED = 8
+const COUNTS_TRIED = 10
 const LENGTHS_TRIED = 4
 
 /** Every product of a non-empty set of `counts`. */
-function productsOf(counts: number[]): number[] {
-  const out = new Set<number>()
+function productsOf(counts: Span[]): Span[] {
+  const out: Span[] = []
   for (let mask = 1; mask < 1 << counts.length; mask++) {
-    let p = 1
-    for (let i = 0; i < counts.length; i++) if (mask & (1 << i)) p *= counts[i] as number
-    out.add(p)
+    let p = point(1)
+    for (let i = 0; i < counts.length; i++) if (mask & (1 << i)) p = times(p, counts[i] as Span)
+    out.push(p)
   }
-  return [...out]
+  return out
 }
 
-/** A length of time with how many of the unit `what` names it is. */
+/** A length of time with how many of the seller's unit it is. */
 interface CountedLength {
   /** The number as written, such as 5 for "5 days". */
-  amount: number
-  /** The length in the unit `what` names, such as 120 for "5 days" against an hour. */
-  inUnit: number
+  amount: Span
+  /** The length in the seller's unit, such as 120 for "5 days" against an hour. */
+  inUnit: Span
 }
 
 /**
- * How many of `unit` a length is, or null when no fixed rule says, as for a month against an
- * hour. A length in the same unit counts as written.
+ * How many of `unit` an amount of `from` is, or null when no fixed rule says, as for a month
+ * against an hour. An amount in the same unit counts as written.
  */
-function lengthIn(length: AskedLength, unit: TimeUnit): number | null {
-  if (length.unit === unit) return length.amount
+function inUnitOf(amount: number, from: TimeUnit, unit: TimeUnit): number | null {
+  if (from === unit) return amount
   const one = MINUTES[unit]
-  return length.minutes === null || one === null ? null : length.minutes / one
+  const each = MINUTES[from]
+  return each === null || one === null ? null : (amount * each) / one
 }
 
 /** One way some lengths multiply, and the length itself when it's one length alone. */
 interface LengthReading {
-  product: number
+  product: Span
   one: CountedLength | null
 }
 
@@ -506,21 +646,19 @@ interface LengthReading {
 function lengthReadings(lengths: CountedLength[]): LengthReading[] {
   const out: LengthReading[] = []
   // Each length is left out, taken as its length in the unit or taken as its bare number.
-  const pick = (i: number, product: number, taken: CountedLength[], asLength: boolean) => {
+  const pick = (i: number, product: Span, taken: CountedLength[], asLength: boolean) => {
     const l = lengths[i]
     if (l === undefined) {
       if (asLength) out.push({ product, one: taken.length === 1 ? (taken[0] ?? null) : null })
       return
     }
     pick(i + 1, product, taken, asLength)
-    pick(i + 1, product * l.inUnit, [...taken, l], true)
-    pick(i + 1, product * l.amount, [...taken, l], asLength)
+    pick(i + 1, times(product, l.inUnit), [...taken, l], true)
+    pick(i + 1, times(product, l.amount), [...taken, l], asLength)
   }
-  pick(0, 1, [], false)
+  pick(0, point(1), [], false)
   return out.sort((a, b) => Number(b.one !== null) - Number(a.one !== null))
 }
-
-const near = (a: number, b: number) => Math.abs(a - b) <= 1e-9 * Math.max(1, Math.abs(a))
 
 /** How a quantity splits into a count of things and a length of time, as a reading says it. */
 export interface QuantitySplit {
@@ -538,88 +676,166 @@ export interface WantWordsProblem {
   detail: string
 }
 
-const RESTATE =
-  "Read your person's words again, then call want with quantity in the seller's unit and asked_in_words saying what they asked, or ask your person if you can't tell. Nothing was booked or sent."
+/**
+ * What the check holds a want to beyond its own words: the offer it would book, when `what` names
+ * no unit of time and the offer's item does, as "H100" against "Test H100 hour".
+ */
+export interface SoldBy {
+  unit: TimeUnit
+  /** The offer's item, by its name, which is its seller's own words. */
+  item: string
+}
+
+/** A refusal that a want's words don't account for its quantity, which nothing was sent before. */
+export class WantWordsRefused extends Error {
+  readonly problem: WantWordsProblem
+
+  constructor(problem: WantWordsProblem) {
+    super(problem.detail)
+    this.name = 'WantWordsRefused'
+    this.problem = problem
+  }
+}
+
+const NOTHING_SENT = 'Nothing was booked or sent.'
+
+const spanWords = (s: Span) =>
+  isPoint(s) ? numberWords(s.low) : `${numberWords(s.low)} to ${numberWords(s.high)}`
 
 /**
- * Whether `want`'s quantity accounts for the counts and the lengths of time in `words`, and how
- * it splits when the quantity is one count the words gave times one length. A length of use needs
- * `what` to name a unit of time, which is checked before anything lets the words pass, and the
- * quantity to be a count from the words, or 1 when they give none, times that length in that
- * unit. Counts alone need the quantity to be one of them or a product of some.
+ * Whether `want`'s quantity accounts for its person's `words`, and how it splits when the
+ * quantity is one count the words gave times one length.
+ *
+ * A thing sold by time, which `what` says by ending in a unit of time or `sold` says of the offer
+ * the want would book, fails closed. It passes only when the words state the quantity as a total
+ * in the seller's unit ("192 H100 hours"), when the quantity is a count from the words, or 1 when
+ * they give none, times a length they give, or when the words hold no number at all. A count with
+ * no length is refused, and so is a quantity that is a count alone when the words name a length
+ * longer than one unit.
+ *
+ * A thing sold by the piece passes with a count from the words, with 1 when a determiner leads
+ * the thing ("a translation of my 12-page contract"), and when the words hold no count.
  */
 export function readAskedQuantity(
   want: Pick<Want, 'what' | 'quantity'>,
   words: string,
+  sold: SoldBy | null = null,
 ): { split: QuantitySplit | null } | { problem: WantWordsProblem } {
-  const { counts, lengths: all, range } = askedNumbers(words, want.what)
+  const read = askedNumbers(words, want.what)
   const q = want.quantity
-  const unit = timeUnitOf(want.what)
-  // A length that only describes the thing is a length of use once `what` sells by time.
-  const lengths = unit === null ? all.filter((l) => l.kind === 'use') : all
-  const said = counts.map(numberWords).join(' and ')
-  const first = lengths[0]
-  if (unit === null && first !== undefined) {
-    const count = counts.length === 1 && lengths.length === 1 && !range ? (counts[0] ?? null) : null
-    const example =
-      count === null || first.minutes === null
-        ? 'such as 8 H100s for 24 hours as quantity 192 of "H100 hour"'
-        : `${numberWords(count)} for ${first.words} is quantity ${numberWords((count * first.minutes) / 60)} of ${quotedText(`${want.what} hour`)}`
-    return {
-      problem: {
-        code: 'want.unit_missing',
-        detail: `Your person's words name a length of time, ${first.words}, and what names no unit of time, so this would book ${q} of something for no length of time. Sellers sell compute by the hour, so name the unit in what and give quantity in that unit, ${example}. ${RESTATE}`,
-      },
-    }
+  const named = timeUnitOf(want.what)
+  const unit = named ?? sold?.unit ?? null
+  if (unit === null) return pieceProblem(read, q) ?? { split: null }
+  // The seller's unit as a total says it: "H100 hours" from "H100 hour", and from "H100" and hour.
+  const item = named === null ? `${want.what} ${unit}` : want.what
+  const total = (n: number) => countOf(n, item)
+  const refuse = (code: WantWordsProblem['code'], why: string, example: string) => ({
+    problem: {
+      code: named === null ? ('want.unit_missing' as const) : code,
+      detail: `${
+        named === null && sold
+          ? `The best fit, ${quotedText(sold.item)}, is sold by the ${unit}, and what names no unit of time, so name it in what, as ${quotedText(item)}, and count quantity in it. `
+          : ''
+      }${why} State the total in the seller's unit in asked_in_words, such as ${example}, and give that total as quantity, or ask your person how long they want it for. ${NOTHING_SENT}`,
+    },
+  })
+  const generic = `${total(192)} (8 for 24 hours)`
+  if (read.counts.length + read.lengths.length + read.totals.length === 0) return { split: null }
+  for (const t of read.totals) {
+    const stated = t.unit === null ? t.amount : inUnitOf(t.amount, t.unit, unit)
+    if (stated !== null && near(stated, q)) return { split: null }
   }
-  if (range || counts.length > COUNTS_TRIED || lengths.length > LENGTHS_TRIED) {
-    return { split: null }
+  // A total the words state in the seller's unit is no count of things.
+  const counts = read.counts
+  const said = counts.map(spanWords).join(' and ')
+  const first = read.lengths[0]
+  if (first === undefined) {
+    const stated = read.totals.map((t) => t.words).join(' and ')
+    return refuse(
+      'want.quantity_unaccounted',
+      counts.length === 0
+        ? `Your person's words state ${stated}, and quantity ${q} isn't that total.`
+        : `Your person's words name ${said} and no length of time, so quantity ${q} of ${quotedText(item)} can't be told from them.`,
+      generic,
+    )
   }
-  if (unit === null || first === undefined) {
-    if (counts.length === 0 || productsOf(counts).some((p) => near(p, q))) return { split: null }
-    return {
-      problem: {
-        code: 'want.quantity_unaccounted',
-        detail: `Your person's words name ${said}, and quantity ${q} is none of them. ${RESTATE}`,
-      },
-    }
+  if (counts.length > COUNTS_TRIED || read.lengths.length > LENGTHS_TRIED) {
+    return refuse(
+      'want.quantity_unaccounted',
+      `Your person's words hold more numbers than this check reads against a quantity.`,
+      generic,
+    )
   }
   const counted: CountedLength[] = []
-  for (const l of lengths) {
-    const inUnit = lengthIn(l, unit)
-    if (inUnit === null) {
+  for (const l of read.lengths) {
+    const low = inUnitOf(l.amount.low, l.unit, unit)
+    const high = inUnitOf(l.amount.high, l.unit, unit)
+    if (low === null || high === null) {
       return {
         problem: {
-          code: 'want.length_unclear',
-          detail: `Your person's words name a length of time, ${l.words}, which is no fixed number of ${unit}s, so quantity ${q} of ${quotedText(want.what)} can't be checked against it. Ask your person how long they mean in hours or days if you can't tell, then call want with asked_in_words saying the length that way and quantity counted from it. Nothing was booked or sent.`,
+          code: named === null ? 'want.unit_missing' : 'want.length_unclear',
+          detail: `Your person's words name a length of time, ${l.words}, which is no fixed number of ${unit}s, so quantity ${q} of ${quotedText(item)} can't be checked against it. State the total in the seller's unit in asked_in_words, such as ${generic}, and give that total as quantity, or ask your person how long they mean in hours or days. ${NOTHING_SENT}`,
         },
       }
     }
-    counted.push({ amount: l.amount, inUnit })
+    counted.push({ amount: l.amount, inUnit: { low, high } })
   }
   // With no count in the words, the count is 1.
-  const products = counts.length === 0 ? [1] : productsOf(counts)
+  const bare = counts.length === 0 ? [point(1)] : productsOf(counts)
+  const one = counts.length === 1 && isPoint(counts[0] as Span) ? (counts[0] as Span).low : null
+  const length =
+    counted.length === 1 && isPoint((counted[0] as CountedLength).inUnit)
+      ? (counted[0] as CountedLength).inUnit.low
+      : null
+  // What the words come to when they give one count, or none, and one length.
+  const example =
+    length === null || (one === null && counts.length > 0)
+      ? generic
+      : one === null
+        ? `${total(length)} (${first.words})`
+        : `${total(one * length)} (${numberWords(one)} for ${first.words})`
+  // A quantity that is a count alone leaves out a length longer than one unit.
+  const long = counted.some((l) => l.inUnit.low > 1 + 1e-9)
+  if (long && bare.some((b) => holds(b, q))) {
+    return refuse(
+      'want.quantity_unaccounted',
+      `${counts.length === 0 ? `Quantity ${q} counts one thing alone` : `Quantity ${q} is a count from your person's words alone`}, and the words name a length of time, ${first.words}, which quantity has to count too, since it counts ${quotedText(item)}.`,
+      example,
+    )
+  }
   for (const reading of lengthReadings(counted)) {
-    for (const count of products) {
-      if (!near(count * reading.product, q)) continue
+    for (const count of bare) {
+      if (!holds(times(count, reading.product), q)) continue
       // Said back as a count times a length only for a count the words gave as it stands.
+      const given = isPoint(count) && counts.some((c) => isPoint(c) && near(c.low, count.low))
       const split =
-        reading.one && counts.includes(count) ? { count, length: reading.one.inUnit, unit } : null
+        reading.one && given && isPoint(reading.one.inUnit)
+          ? { count: count.low, length: reading.one.inUnit.low, unit }
+          : null
       return { split }
     }
   }
-  const length = (counted[0] as CountedLength).inUnit
-  const one = counts[0]
-  const expected =
-    lengths.length > 1 || counts.length > 1
-      ? ''
-      : one === undefined
-        ? ` ${first.words} with no count is ${countOf(length, want.what)}, so when your person wants more than one, say how many in asked_in_words.`
-        : ` ${said} for ${first.words} is ${said} × ${numberWords(length)} ${plainUnit(unit, length)} = ${countOf(one * length, want.what)}.`
+  return refuse(
+    'want.quantity_unaccounted',
+    `Your person's words name ${counts.length === 0 ? 'no count and ' : `${said} and `}a length of time, ${first.words}, and quantity ${q} of ${quotedText(item)} doesn't account for them.`,
+    example,
+  )
+}
+
+/**
+ * Why a quantity of a thing sold by the piece doesn't account for the words, or null when it
+ * does. Lengths of time describe such a thing or say how long it's wanted, and count nothing.
+ */
+function pieceProblem(read: AskedNumbers, q: number): { problem: WantWordsProblem } | null {
+  // A total in a unit of time is a count here, as in "5 meeting minutes".
+  const counts = [...read.counts, ...read.totals.map((t) => point(t.amount))]
+  if (counts.length === 0 || counts.length > COUNTS_TRIED) return null
+  if (productsOf(counts).some((p) => holds(p, q))) return null
+  if (q === 1 && read.articleLed) return null
   return {
     problem: {
       code: 'want.quantity_unaccounted',
-      detail: `Your person's words name ${counts.length === 0 ? 'no count and ' : `${said} and `}a length of time, ${first.words}, and quantity ${q} doesn't account for them, since quantity counts the seller's unit, ${quotedText(want.what)}.${expected} ${RESTATE}`,
+      detail: `Your person's words name ${counts.map(spanWords).join(' and ')}, and quantity ${q} is none of them. State the count outright in asked_in_words, such as one translation of a 12-page contract, and give that count as quantity, or ask your person how many they want. ${NOTHING_SENT}`,
     },
   }
 }

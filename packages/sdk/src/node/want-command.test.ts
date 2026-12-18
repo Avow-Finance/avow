@@ -213,10 +213,19 @@ describe('avow-sandbox want from a folder with no agent', () => {
     const err: string[] = []
     const out: string[] = []
     expect(await runWant([...short, '--asked', words], io(out, err))).toBe(false)
-    expect(err.join('\n')).toContain('8 for 24 hours is 8 × 24 hours = 192 H100 hours.')
+    expect(err.join('\n')).toContain('such as 192 H100 hours (8 for 24 hours)')
     expect(out).toEqual([])
     expect(fake.asks).toEqual([])
     expect(fake.searches).toEqual([])
+    expect(await loadPendingWant(store)).toBeNull()
+    // A bare model name with the count as its quantity is refused once its best fit, which is
+    // sold by the hour, is read, and nothing is proposed.
+    const bare = [...wantFlags(by(), 'H100')]
+    bare[bare.indexOf('192')] = '8'
+    const refused: string[] = []
+    expect(await runWant([...bare, '--asked', words], io([], refused))).toBe(false)
+    expect(refused.join('\n')).toMatch(/^The best fit, "Test H100 hour", is sold by the hour/)
+    expect(fake.asks).toEqual([])
     expect(await loadPendingWant(store)).toBeNull()
     // Read right, the run opens with how it read the want. With no business named it then stops,
     // having sent nothing.

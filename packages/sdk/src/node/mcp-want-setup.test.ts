@@ -415,7 +415,7 @@ describe('a want from an agent whose person has no business', () => {
     expect(setupAskJson.safeParse(fake.asks[0]).success).toBe(true)
   })
 
-  it("refuses the founder's misreading and a want with no words, before anything is sent", async () => {
+  it("refuses the founder's run whatever its words say, and a want with no words, with nothing sent", async () => {
     const dir = mkdtempSync(join(tmpdir(), 'avow-mcp-want-setup-'))
     const fake = avow()
     const agent = mcpAgent(dir, { fetch: fake.fetch })
@@ -427,24 +427,47 @@ describe('a want from an agent whose person has no business', () => {
       business_name: "Shaun's Company",
       country: 'JP',
     }
-    // 8 H100s for 24 hours read as 8 of a bare model name.
-    const bare = await agent.call('want', { ...founder, asked_in_words: WORDS })
-    expect(bare.isError).toBe(true)
-    expect(bare.structured).toEqual({ status: 'restate', reason: 'want.unit_missing' })
-    expect(bare.text).toContain('8 for 24 hours is quantity 192 of "H100 hour"')
-    // Naming the unit and still asking for 8 is refused too, with the 192 it meant.
+    // 8 H100s for 24 hours read as 8 of a bare model name. The best fit, "Test H100 hour", is
+    // sold by the hour, so the count alone is refused however the length was said.
+    for (const words of [
+      WORDS,
+      '8 H100s, 24h, by Friday',
+      'a 24-hour job on 8 H100s',
+      '8 H100s for a 24-hour window',
+      '8 H100s for 24 straight hours',
+      'twenty-four hours of 8 H100s',
+      '8 H100s by Friday',
+    ]) {
+      const bare = await agent.call('want', { ...founder, asked_in_words: words })
+      expect(bare.isError, words).toBe(true)
+      expect(bare.structured, words).toEqual({ status: 'restate', reason: 'want.unit_missing' })
+      expect(bare.text, words).toMatch(
+        /^The best fit, "Test H100 hour", is sold by the hour, and what names no unit of time, so name it in what, as "H100 hour", and count quantity in it\./,
+      )
+      expect(bare.text, words).toContain("State the total in the seller's unit in asked_in_words")
+    }
+    // Naming the unit and still asking for 8 is refused before any offer is read.
     const short = await agent.call('want', {
       ...founder,
       what: 'H100 hour',
       asked_in_words: WORDS,
     })
     expect(short.structured).toEqual({ status: 'restate', reason: 'want.quantity_unaccounted' })
-    expect(short.text).toContain('8 for 24 hours is 8 × 24 hours = 192 H100 hours.')
-    // A want with no words can't be checked, so it's refused and asked for them.
+    expect(short.text).toContain('such as 192 H100 hours (8 for 24 hours)')
+    // A want with no words can't be checked, so it's refused and asked for them, and words a page
+    // couldn't show are refused with how to write them.
     const unsaid = await agent.call('want', { ...founder, what: 'H100 hour', quantity: 192 })
     expect(unsaid.structured).toEqual({ status: 'restate', reason: 'want.words_missing' })
     expect(unsaid.text).toMatch(/^Give asked_in_words/)
-    // None of them read an offer, asked a seller or kept a want.
+    const unreadable = await agent.call('want', {
+      ...founder,
+      what: 'H100 hour',
+      quantity: 192,
+      asked_in_words: '8 H100s\nfor 24 hours',
+    })
+    expect(unreadable.structured).toEqual({ status: 'restate', reason: 'want.words_unreadable' })
+    expect(unreadable.text).toContain("Write your person's request again in one plain line")
+    // None of them asked a seller, proposed a setup or kept a want.
     expect(fake.asks).toEqual([])
     expect(fake.quoteAsks).toEqual([])
     expect(await loadPendingWant(fileStore(join(dir, SANDBOX_DIR)))).toBeNull()

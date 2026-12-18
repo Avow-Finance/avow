@@ -54,7 +54,7 @@ import {
   sellerWords,
   type WantInput,
 } from './want.js'
-import { readWantWords, withReading } from './want-words.js'
+import { readWantWords, refusedAnswer, withReading } from './want-words.js'
 
 /**
  * What `want` says and does for an agent whose person has no Avow business yet. It finds the best
@@ -656,81 +656,14 @@ export function wantSetupTool(o: {
       const words = readWantWords(want, args.asked_in_words, true)
       if (!words.ok) return words.answer
       const { reading } = words
-      const s = await setup.status(0)
-      if (s.at === 'connected') {
-        // A different want once the agent holds authority books on its own, and the kept one is
-        // let go, since the person asked for something else.
-        if (pending) await savePendingWant(store, null)
-        return withReading(await o.book(want), reading)
-      }
-      if (s.at === 'waiting' || s.at === 'executing' || s.at === 'moved') {
-        throw new Error(
-          pending
-            ? `A setup for an earlier want, ${quotedText(pending.want.what)}, waits for your person. Call want with no arguments to carry it on, or cancel_setup first to propose afresh for this one.`
-            : 'This agent is setting up a business already. Call setup_status, or cancel_setup first to propose a setup for this want.',
-        )
-      }
-      const draft = readWantDraft(args, (o.unnamed ?? (() => UNNAMED_AGENT))())
-      // Asking the person for the business is the want's next step, so it answers without an error.
-      if ('ask' in draft) {
-        return withReading(
-          {
-            text: draft.ask,
-            structured: { status: 'needs_business', fields: ['business_name', 'country'] },
-            isError: false,
-          },
-          reading,
-        )
-      }
-      if ('error' in draft) throw new RangeError(draft.error)
-      const choice = await proposeForWant(want, draft, {
-        store,
-        clock: o.clock,
-        ...(o.fetch ? { fetch: o.fetch } : {}),
-        ...(o.screenUrl ? { screenUrl: o.screenUrl } : {}),
-      })
-      if (choice.kind !== 'propose') {
-        return withReading(
-          {
-            text: unproposedLines(choice, want).join(' '),
-            structured:
-              choice.kind === 'no_fit'
-                ? { status: 'no_fit', listed: false, testSellers: choice.testSellers }
-                : { status: 'over_ceiling', offer: choice.best.id, reason: choice.problem.code },
-            isError: false,
-          },
-          reading,
-        )
-      }
-      // Kept before the setup is sent, so a restart still books this want once it's active.
-      await savePendingWant(store, {
-        want,
-        offer: choice.candidate.id,
-        supplier: choice.candidate.version.supplier,
-        item: choice.candidate.version.item.name,
-        ...(choice.booked ? { booked: choice.booked } : {}),
-      })
-      const before = await savedSetup(store)
-      let started: SetupState
       try {
-        started = await setup.start(choice.proposal, { forWant: true })
+        return await proposeOrBook(args, want, words.want, reading, pending)
       } catch (error) {
-        await savePendingWant(store, null)
+        // The want's fits were read and its words don't account for the quantity against what
+        // the best one is sold by. Nothing was ordered, proposed or bargained for.
+        const refused = refusedAnswer(error)
+        if (refused) return refused
         throw error
-      }
-      if (started.at !== 'waiting') {
-        return withReading(standingAnswer(started, await keptOrThrow()), reading)
-      }
-      const opened = await openNewSetup(opener, before, started)
-      return {
-        text: proposedLines(choice, want, started, { opened, reading }).join('\n\n'),
-        structured: {
-          ...proposedFacts(choice, started),
-          opened,
-          reading,
-          ...(opened ? { sayFirst: pairingHeadline(started.pairingCode) } : {}),
-        },
-        isError: false,
       }
     },
     /**
@@ -747,6 +680,96 @@ export function wantSetupTool(o: {
     async pending(): Promise<boolean> {
       return (await loadPendingWant(store)) !== null
     },
+  }
+
+  /**
+   * A new want, once its words were read: books it for an agent with authority, or proposes a
+   * setup for it. `want` is the four fields alone, which the folder keeps, and `worded` carries
+   * the person's words too, which the fits are held to.
+   */
+  async function proposeOrBook(
+    args: Record<string, unknown>,
+    want: Want,
+    worded: Want,
+    reading: string,
+    pending: PendingWant | null,
+  ): Promise<ToolAnswer> {
+    const s = await setup.status(0)
+    if (s.at === 'connected') {
+      // A different want once the agent holds authority books on its own, and the kept one is
+      // let go, since the person asked for something else.
+      if (pending) await savePendingWant(store, null)
+      return withReading(await o.book(worded), reading)
+    }
+    if (s.at === 'waiting' || s.at === 'executing' || s.at === 'moved') {
+      throw new Error(
+        pending
+          ? `A setup for an earlier want, ${quotedText(pending.want.what)}, waits for your person. Call want with no arguments to carry it on, or cancel_setup first to propose afresh for this one.`
+          : 'This agent is setting up a business already. Call setup_status, or cancel_setup first to propose a setup for this want.',
+      )
+    }
+    const draft = readWantDraft(args, (o.unnamed ?? (() => UNNAMED_AGENT))())
+    // Asking the person for the business is the want's next step, so it answers without an error.
+    if ('ask' in draft) {
+      return withReading(
+        {
+          text: draft.ask,
+          structured: { status: 'needs_business', fields: ['business_name', 'country'] },
+          isError: false,
+        },
+        reading,
+      )
+    }
+    if ('error' in draft) throw new RangeError(draft.error)
+    const choice = await proposeForWant(worded, draft, {
+      store,
+      clock: o.clock,
+      ...(o.fetch ? { fetch: o.fetch } : {}),
+      ...(o.screenUrl ? { screenUrl: o.screenUrl } : {}),
+    })
+    if (choice.kind !== 'propose') {
+      return withReading(
+        {
+          text: unproposedLines(choice, want).join(' '),
+          structured:
+            choice.kind === 'no_fit'
+              ? { status: 'no_fit', listed: false, testSellers: choice.testSellers }
+              : { status: 'over_ceiling', offer: choice.best.id, reason: choice.problem.code },
+          isError: false,
+        },
+        reading,
+      )
+    }
+    // Kept before the setup is sent, so a restart still books this want once it's active.
+    await savePendingWant(store, {
+      want,
+      offer: choice.candidate.id,
+      supplier: choice.candidate.version.supplier,
+      item: choice.candidate.version.item.name,
+      ...(choice.booked ? { booked: choice.booked } : {}),
+    })
+    const before = await savedSetup(store)
+    let started: SetupState
+    try {
+      started = await setup.start(choice.proposal, { forWant: true })
+    } catch (error) {
+      await savePendingWant(store, null)
+      throw error
+    }
+    if (started.at !== 'waiting') {
+      return withReading(standingAnswer(started, await keptOrThrow()), reading)
+    }
+    const opened = await openNewSetup(opener, before, started)
+    return {
+      text: proposedLines(choice, want, started, { opened, reading }).join('\n\n'),
+      structured: {
+        ...proposedFacts(choice, started),
+        opened,
+        reading,
+        ...(opened ? { sayFirst: pairingHeadline(started.pairingCode) } : {}),
+      },
+      isError: false,
+    }
   }
 
   async function keptOrThrow(): Promise<PendingWant> {

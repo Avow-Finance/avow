@@ -21,48 +21,61 @@ Each field is the person's, and none has a default. The MCP tool tells the model
 
 ## Reading the want back
 
-Sellers sell compute by the hour, so the easiest misreading is a count taken for the quantity. "8 H100s for 24 hours" read as 8 books a twenty-fourth of what the person meant. Two things stop that before anything is sent.
+Sellers sell compute by the hour, so the easiest misreading is a count taken for the quantity. "8 H100s for 24 hours" read as 8 books a twenty-fourth of what the person meant. The SDK holds the quantity to the person's own words before it orders, proposes a setup or bargains, and it says back how it read the want.
 
-The MCP tool takes a fifth field with every new want, `asked_in_words`, the person's request in one line of the agent's words with every count and length of time they said. A want without it is refused with status `restate` and reason `want.words_missing`. The SDK reads the numbers in those words and refuses a quantity they don't account for, with status `restate` and one of three reasons.
+### The check
+
+The MCP tool takes a fifth field with every new want, `asked_in_words`, the person's request in one line of the agent's words with every count and length of time they said. The SDK reads the numbers in those words where it reads the want's fits, the one place `want` from the MCP server, `avow-sandbox want`, `want` on `sandboxServices` and `findForWant` all go through. It refuses with status `restate`, a reason and exactly how to say the words again.
 
 | Reason | When |
 | --- | --- |
-| `want.unit_missing` | The words name a length of use, such as "for 24 hours", and `what` names no unit of time at its end, such as `H100` |
-| `want.length_unclear` | The words name a length in months or years, or "overnight", and `what` is sold in another unit, so no fixed rule turns one into the other. The refusal asks for the length in hours or days |
-| `want.quantity_unaccounted` | The quantity isn't a count from the words, or 1 when they give none, times a length of time in the unit `what` names. With no length of time, the quantity is none of the counts or their products |
+| `want.words_missing` | The MCP tool got a new want with no `asked_in_words` |
+| `want.words_unreadable` | `asked_in_words` isn't plain text on one line of at most 160 characters. The refusal says to write the request again in one plain line |
+| `want.unit_missing` | `what` names no unit of time, the best offer is sold by one, and the quantity doesn't account for the words in that unit. This is "H100" with quantity 8 against "Test H100 hour" |
+| `want.length_unclear` | The words name a length in months or years, or "overnight", against another unit, so no fixed rule turns one into the other |
+| `want.quantity_unaccounted` | The quantity doesn't account for the words, by the rules below |
 
-The refusal says the quantity it expected where it can, such as "8 for 24 hours is 8 × 24 hours = 192 H100 hours", and tells the model to read the words again or ask its person. Nothing was sent, so a refusal costs the agent one more call.
+What a thing is sold by decides how strict the check is. It's sold by time when `what` names a unit of time, such as `H100 hour`, `H100 per hour` or `hourly H100`, or when the offer the want would book does and `what` names none.
 
-The check reads numbers and never meaning.
+**Sold by time, the check fails closed.** The quantity passes only when one of these holds.
 
-- **What it sets aside.** Money, clock times, dates, sizes such as 80GB and percentages. A length or a range after "within", "in", "by" or "on" is a deadline or a date, so "3 transcripts within 24 hours" is 3 transcripts. "A day" after another length is a rate. A range that runs down or has nothing after it is a label, as in "9-5 support" and "nodes 1-4".
-- **Model names.** A number in a model's name counts nothing when it follows a name the SDK knows or the same word it follows in `what`, so "an RTX 4090 for 10 hours" is 10 of `RTX 4090 hour`. After any other word in capitals it counts nothing unless a thing follows it, so "On GCP 8 H100s" still counts 8.
-- **Sizes.** A number and its size are one number, so "1M", "500k", "1.5k" and "2 million" are 1,000,000, 500,000, 1,500 and 2,000,000.
-- **What multiplies.** Several counts may multiply, as in "2 nodes of 8 H100s", and so may several lengths, so "8 H100s for 2 hours a day for 5 days" is 80 H100 hours.
-- **No count is one.** A length with no count beside it is a count of 1, so "an H100 for 24 hours" is 24 and never 192.
-- **Units.** Seconds, minutes, hours, days, weeks and fortnights turn into each other. A month, a year and a night count only against a `what` in the same unit.
-- **A length that describes the thing.** "A 30-minute call", "a 30 minute call" and "files of 45 minutes" may only describe what's bought, so they're a length of use only when `what` names a unit of time. A length led by "for" or standing before a stretch of time, as in "for 24 hour" and "a 24 hour rental", is always a length of use.
-- **What it leaves alone.** Words with no number pass. So do words whose count or length of use is a range, such as "8 to 10 H100s" and "for 2 to 3 days", and words with more than 8 counts or 4 lengths. A unit missing from `what` is refused first, range or not.
+- The words state it as a total in the seller's unit, such as "192 H100 hours" or "48 GPU-hours".
+- It is a count from the words, or 1 when they give none, times a length of time they give, so "8 H100s for 24 hours" is 192 and "an H100 for 24 hours" is 24.
+- The words hold no number at all.
 
-It's a heuristic, and it's wrong both ways. It refuses these wants even when they were read right, and saying the words more plainly gets them through.
+Everything else is refused, and the refusal says to state the total in the seller's unit, such as "192 H100 hours (8 H100s for 24 hours)", or to ask the person how long. A count with no length, "8 H100s by Friday" for an hourly item, is refused asking how long. When the words name a length longer than one unit, a quantity that is a count alone, a product of counts or inside a range of counts is refused, whatever else the words hold. Beside a range, as in "8 to 10 H100s for 24 hours", the quantity has to lie between the range's ends, 192 to 240.
 
-- A count it can't read beside a length of use, such as "a dozen H100s for 24 hours", a number word of a thousand or more, or a plural with no number, "H100s for 24 hours", meant as several.
-- A number that describes the thing when no real count stands beside it, such as "an H100 on port 8080 for 24 hours", or a model's number after a name the SDK doesn't know that `what` doesn't hold either.
-- A thing sold by the piece asked for "for" a length or by a stretch of time, such as "a consultant for 30 minutes" bought as 1 `consulting call`, or "a 2-hour run" bought as 1 `training run`.
-- A `what` whose unit of time isn't its last word, such as `hourly H100`, which reads as naming none.
-- A length in months, years or "overnight" against a `what` in hours, even when the quantity is what the person meant.
+**Sold by the piece, it stays easy.** The quantity passes as a count from the words, as 1 when "a", "my" or another determiner leads the thing, as in "a translation of my 12-page contract", and when the words hold no count. A length of time describes the thing or says how long it's wanted and counts nothing, so "20 seats for 3 months" is 20 of a seat and 60 of a seat month. A refusal says to state the count outright.
 
-It passes these misreadings, and the reading line is what's left to catch them.
+The check reads numbers and never meaning. It sets aside money, clock times, dates, sizes such as 80GB, percentages, deadlines after "within", "in", "by" or "on", rates such as "a day" after another length, and the numbers in a model's name. It reads "24h", "24H", "2d", "24 straight hours", "a couple of days", "two and a half days", "2 dozen", "1M" and "500k", and it turns seconds, minutes, hours, days, weeks and fortnights into each other.
 
-- A describing length when `what` names no unit of time, so "8 H100s on a 24-hour schedule" sent as 8 of `H100` goes through.
-- A count for no length at all, such as "8 H100s by Friday" sent as 8 of `H100 hour`, where the words give nothing to hold the quantity to.
-- A quantity that happens to be another product of the numbers in the words, and any quantity beside a range.
+### What it gets wrong
 
-Every answer to a new want opens with that reading line, which the agent tells its person first, as it is.
+It refuses these wants even when they were read right. Stating the total in the seller's unit gets each one through.
+
+- A length it can't read, such as "all day", "for the weekend" or "for a quarter", for a thing sold by time. Of 64 ordinary wants in the SDK's tests, each read right, it refuses 2, both for this reason.
+- A quantity that is also a product of the counts in the words, such as 192 for "8 H100s for 24 hours on nodes 1, 2, 3, 4, 5, 6, 7 and 9".
+- A length with no "for" followed by "before", as in "8 H100s, 24 hours before 12/20", which reads as a deadline.
+- A length in months, years or "overnight" against a `what` in hours.
+- A thing sold by the piece whose name ends in a unit of time, which reads as sold by time.
+
+It still passes these misreadings.
+
+- A want with no words. Only the MCP tool requires them, so `avow-sandbox want` without `--asked` and `want` called from code are held to nothing.
+- Words with no number, such as "H100s for the weekend", for any quantity.
+- A count for a thing that should have been sold by time, when `what` names no unit and no offer the want finds is sold by one.
+- A quantity that is a different count from the words than the person meant, or another product of a count and a length in them, such as 72 for "8 H100s for 24 hours and 3 runs".
+- A number the seller's unit follows by chance, as in "8 GPU hours a day for 3 days" sent as 8.
+
+### The reading line
+
+Every answer to a new want opens with one line saying how the agent read it, which the agent tells its person first, as it is.
 
 > 8 H100s × 24 hours = 192 H100 hours, by Fri 18 Dec, 11:59 pm (UTC+9), at most \$400.
 
-It splits the quantity into a count and a length only when the quantity is one count the words gave, as they gave it, times one length. Otherwise it says the units alone, such as "100 H100 hours, by ..." or "3 transcripts, by ...". `avow-sandbox want` prints the same line first, and checks the quantity against `--asked <words>` when you give it.
+When it reaches the person depends on whether the agent holds authority. With no business yet, the line comes with the setup link, after the setup request went to Avow and before the person approves, so they can leave a misread want unapproved. With authority, `want` books inside the mandate without asking, so the line comes with the booked report and stops nothing by itself. There the check above is what stands between a misreading and a booking.
+
+It splits the quantity into a count and a length only when the quantity is one count the words gave, as they gave it, times one length. Otherwise it says the units alone, such as "100 H100 hours, by ..." or "3 transcripts, by ...". `avow-sandbox want` prints the same line first, and holds the quantity to `--asked <words>` when you give it.
 
 ## From an MCP client
 
@@ -192,6 +205,8 @@ if (outcome.kind === 'booked') console.log(wantReceipt(outcome.outcome.order))
 else if (outcome.kind === 'bargained') console.log(bargainSteps(outcome.outcome.order.thread))
 else console.log(outcome.kind)
 ```
+
+Add `words` to the want, the person's request in one line, and both calls hold the quantity to it as [Reading the want back](#reading-the-want-back) says, throwing `WantWordsRefused` with the reason and how to restate. A want without `words` is held to nothing.
 
 `findForWant` takes the same want and sends nothing, so an agent can see what `want` would book or bargain for, or why it would stop. A bargain comes back as `bargained`, with the thread's signed moves, which `bargainSteps` reads oldest first.
 

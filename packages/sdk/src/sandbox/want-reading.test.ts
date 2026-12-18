@@ -4,7 +4,9 @@ import {
   askedNumbers,
   plainPlural,
   readAskedQuantity,
+  type SoldBy,
   timeUnitOf,
+  WantWordsRefused,
   wantReading,
 } from './want-reading.js'
 
@@ -21,283 +23,840 @@ const want = (what: string, quantity: number): Want => ({
   offsetMinutes: 540,
 })
 
-const minutesOf = (words: string) => askedNumbers(words).lengths.map((l) => l.minutes)
-const kindsOf = (words: string) => askedNumbers(words).lengths.map((l) => l.kind)
-
 /** `pass`, or the reason the check refuses with. */
 type Verdict = 'pass' | 'want.unit_missing' | 'want.length_unclear' | 'want.quantity_unaccounted'
 
-const verdict = (words: string, what: string, quantity: number): Verdict => {
-  const read = readAskedQuantity({ what, quantity }, words)
+/** What the offer a want would book is sold by, from its item's name, as the SDK reads it. */
+const soldBy = (item: string | null): SoldBy | null => {
+  const unit = item === null ? null : timeUnitOf(item)
+  return item === null || unit === null ? null : { unit, item }
+}
+
+const verdict = (words: string, what: string, item: string | null, quantity: number): Verdict => {
+  const read = readAskedQuantity({ what, quantity }, words, soldBy(item))
   return 'problem' in read ? read.problem.code : 'pass'
 }
 
+/** One way of asking, the item and quantity an agent might send, and what the check says. */
+type Row = [words: string, what: string, item: string | null, quantity: number, says: Verdict]
+
 /**
- * Ways a person asks, each with the item and quantity an agent might send and what the check says.
- * A right reading passes and the misreading beside it is refused, except in the rows marked as a
- * known false refusal or a known miss, which pin where the heuristic is wrong on purpose.
+ * Ways a person asks, each with what an agent might send and the offer's item it would book where
+ * `what` names no unit of time. Every row a review found is here, the wrong readings it passed
+ * and the right ones it refused.
  */
-const PHRASINGS: [words: string, what: string, quantity: number, says: Verdict][] = [
-  // The founder's run, and the same want read right.
-  [SENTENCE, 'H100', 8, 'want.unit_missing'],
-  [SENTENCE, 'H100 hour', 8, 'want.quantity_unaccounted'],
-  [SENTENCE, 'H100 hour', 192, 'pass'],
-  ['8 H100s for 24 hours', 'H100 hour', 24, 'want.quantity_unaccounted'],
-  // A count for a length, written other ways.
-  ['8 GPUs for 24h', 'GPU hour', 192, 'pass'],
-  ['8 GPUs for a day', 'GPU hour', 192, 'pass'],
-  ['8 GPUs for a day', 'GPU hour', 8, 'want.quantity_unaccounted'],
-  ['8 GPUs for half a day', 'GPU hour', 96, 'pass'],
-  ['8 GPUs for 1.5 days', 'GPU hour', 288, 'pass'],
-  ['8 x H100 × 2 weeks', 'H100 hour', 2688, 'pass'],
-  ['8xH100 for 24 hours', 'H100 hour', 192, 'pass'],
-  ['eight H100s for the next 24 hours', 'H100 hour', 192, 'pass'],
-  ['sixteen H100s for twenty-four hours', 'H100 hour', 384, 'pass'],
-  ['sixteen H100s for twenty-four hours', 'H100 hour', 16, 'want.quantity_unaccounted'],
-  ['24 hours of 8 H100s', 'H100 hour', 192, 'pass'],
-  ['192 H100 hours by Friday', 'H100 hour', 192, 'pass'],
-  ['192 H100 hours (8 H100s for 24 hours) by Friday', 'H100 hour', 192, 'pass'],
-  ['8 H100s for 90 minutes', 'H100 hour', 12, 'pass'],
-  ['8 H100s for 2 days', 'H100 hour', 384, 'pass'],
-  ['8 H100s for 2 days', 'H100 hour', 16, 'want.quantity_unaccounted'],
-  ['8 H100s for 2 days', 'H100 day', 16, 'pass'],
-  ['8 H100s for 2 days', 'H100 day', 8, 'want.quantity_unaccounted'],
-  ['2 nodes of 8 H100s for 24 hours', 'H100 hour', 384, 'pass'],
-  ['2x8 H100s for 24 hours', 'H100 hour', 384, 'pass'],
-  ['an 8-GPU node for 24 hours', 'GPU hour', 192, 'pass'],
-  // No count beside a length is a count of 1.
-  ['an H100 for 24 hours', 'H100 hour', 24, 'pass'],
-  ['an H100 for 24 hours', 'H100 hour', 192, 'want.quantity_unaccounted'],
-  ['one H100 for 24 hours', 'H100 hour', 24, 'pass'],
-  ['24 hours of H100 time', 'H100 hour', 24, 'pass'],
-  ['an hour of H100 time', 'H100 hour', 1, 'pass'],
-  ['an H100 for 24 hours, 80GB, max 400 total', 'H100 hour', 24, 'pass'],
-  // Lengths that multiply.
-  ['8 H100s for 2 hours a day for 5 days', 'H100 hour', 80, 'pass'],
-  ['8 H100s for 2 hours a day for 5 days', 'H100 hour', 8, 'want.quantity_unaccounted'],
-  ['3 files of 45 minutes each', 'transcription minute', 135, 'pass'],
-  ['3 files of 45 minutes each', 'transcription minute', 3, 'want.quantity_unaccounted'],
-  ['3 files of 45 minutes each', 'transcript', 3, 'pass'],
-  ['4 hours of H100 time over 2 days', 'H100 hour', 4, 'pass'],
-  // A length that describes the thing bought.
-  ['a 30-minute call', 'consulting call', 1, 'pass'],
-  ['a 30-minute consulting call by Friday', 'consulting call', 1, 'pass'],
-  ['one 30-minute call with a consultant', 'consulting call', 1, 'pass'],
-  ['a 30 minute call', 'call', 1, 'pass'],
-  ['two 30-minute calls', 'consulting call', 2, 'pass'],
-  ['two 30-minute calls', 'consulting call', 30, 'want.quantity_unaccounted'],
-  ['a 24-hour run on 8 H100s', 'H100 hour', 192, 'pass'],
-  ['a 24-hour run on 8 H100s', 'H100 hour', 8, 'want.quantity_unaccounted'],
-  ['a 24 hour run on 8 H100s', 'H100 hour', 192, 'pass'],
-  // Numbers in a model's name count nothing.
-  ['an RTX 4090 for 10 hours', 'RTX 4090 hour', 10, 'pass'],
-  ['an RTX 4090 for 10 hours', 'RTX 4090 hour', 4090, 'want.quantity_unaccounted'],
-  ['2 RTX 4090s for 10 hours', 'RTX 4090 hour', 20, 'pass'],
-  ['1M tokens of Llama 3 70B inference', 'Llama 3 70B token', 1_000_000, 'pass'],
-  ['1M tokens of Llama 3 70B inference', 'Llama 3 70B 1M tokens', 1, 'pass'],
-  ['10 RTX 4090 hours', 'RTX 4090 hour', 10, 'pass'],
-  ['3 million tokens of Claude 3.5 Sonnet', 'Claude token', 3_000_000, 'pass'],
-  ['500k tokens of GPT 4', 'GPT 4 token', 500_000, 'pass'],
-  ['a Zeta 9 for 10 hours', 'Zeta 9 hour', 10, 'pass'],
-  ['8 A100 80GB for 3 hours', 'A100 hour', 24, 'pass'],
-  ['4 H 100 cards for 6 hours', 'H100 hour', 24, 'pass'],
-  // Deadlines, dates, clock times and money count nothing.
-  ['3 transcripts within 24 hours, under $20', 'transcript', 3, 'pass'],
-  ['3 transcripts within 24 hours, under $20', 'transcript', 2, 'want.quantity_unaccounted'],
-  ['3 transcripts in 2 days', 'transcript', 3, 'pass'],
-  ['3 transcripts, 48 hours notice', 'transcript', 3, 'pass'],
-  ['3 transcripts with a 24-hour turnaround', 'transcript', 3, 'pass'],
-  ['2 GPUs for 6 hours by 5pm on 18 Dec 2026, ¥50,000 max', 'GPU hour', 12, 'pass'],
-  ['8 H100s for 24 hours at $2 an hour', 'H100 hour', 192, 'pass'],
-  ['8 H100s for 24 hours by 2026-12-18T23:59:00+09:00', 'H100 hour', 192, 'pass'],
-  ['3 transcripts, no more than 400', 'transcript', 3, 'pass'],
-  ['5 marketing emails and 2 decoders', 'email', 5, 'pass'],
-  ['2026 tokens', 'token', 2026, 'pass'],
-  // Nothing to hold the quantity to: no number, or a range that is a count or a length of use.
-  ['some H100 time by Friday', 'H100 hour', 5, 'pass'],
-  ['8 to 10 H100s for 24 hours', 'H100 hour', 240, 'pass'],
-  ['an H100 for 2-3 days', 'H100 hour', 60, 'pass'],
-  ['8 H100s for 2 to 3 days', 'H100 hour', 480, 'pass'],
-  // A range that is a deadline, a date or a label holds nothing back.
-  ['8 H100s for 24 hours by 12-20, no more than $400', 'H100 hour', 8, 'want.quantity_unaccounted'],
-  ['8 H100s for 24 hours by 12-20, no more than $400', 'H100 hour', 192, 'pass'],
-  ['8 H100s for 24 hours, delivered within 2-3 days', 'H100 hour', 8, 'want.quantity_unaccounted'],
-  ['8 H100s for 24 hours, delivered in 2 to 3 days', 'H100 hour', 8, 'want.quantity_unaccounted'],
-  ['8 H100s for 24 hours, delivered in 2 to 3 days', 'H100 hour', 192, 'pass'],
-  ['8 H100s for 24 hours, 9-5 support', 'H100 hour', 8, 'want.quantity_unaccounted'],
-  ['8 H100s for 24 hours, 9-5 support', 'H100 hour', 192, 'pass'],
-  ['8 H100s for 24 hours on nodes 1-4', 'H100 hour', 8, 'want.quantity_unaccounted'],
-  ['8 H100s for 24 hours on nodes 1-4', 'H100 hour', 192, 'pass'],
-  // A unit missing from what is refused before a range or a crowd of numbers lets the words pass.
-  ['8 H100s for 24 hours by 12-20, no more than $400', 'H100', 8, 'want.unit_missing'],
-  ['8 to 10 H100s for 24 hours', 'H100', 8, 'want.unit_missing'],
-  ['8 H100s for 2 to 3 days', 'H100', 8, 'want.unit_missing'],
-  ['8 H100s for 24 hours on nodes 1-4', 'H100', 8, 'want.unit_missing'],
-  ['8 H100s for 24 hours, runs 1 2 3 4 5 6 7 8 9', 'H100', 8, 'want.unit_missing'],
-  // A length led by "for", or before a stretch of time, is a length of use however it's spelled.
-  ['8 H100s for 24 hour', 'H100', 8, 'want.unit_missing'],
-  ['8 H100s for 24 hour', 'H100 hour', 192, 'pass'],
-  ['8 H100s for about 24 hours', 'H100', 8, 'want.unit_missing'],
-  ['8 H100s for about 24 hours', 'H100 hour', 8, 'want.quantity_unaccounted'],
-  ['8 H100s for a total of 24 hours', 'H100', 8, 'want.unit_missing'],
-  ['8 H100s for a total of 24 hours', 'H100 hour', 192, 'pass'],
-  ['8 H100s, 24 hour rental', 'H100', 8, 'want.unit_missing'],
-  ['8 H100s, 24 hour rental', 'H100 hour', 192, 'pass'],
-  ['8 H100s, 24-hour run', 'H100', 8, 'want.unit_missing'],
-  ['8 H100s for 24-hour training', 'H100', 8, 'want.unit_missing'],
-  // A number and its size are one number.
-  ['1M tokens', 'token', 1_000_000, 'pass'],
-  ['1M tokens', 'token', 1, 'want.quantity_unaccounted'],
-  ['500k tokens', 'token', 500_000, 'pass'],
-  ['500k tokens', 'token', 500, 'want.quantity_unaccounted'],
-  ['2 million tokens', 'token', 2_000_000, 'pass'],
-  ['2 million tokens', 'token', 2, 'want.quantity_unaccounted'],
-  ['1.5k images', 'image', 1500, 'pass'],
-  ['a million tokens for under $2 million', 'token', 1_000_000, 'pass'],
-  // A word in capitals before a count doesn't swallow it.
-  ['On GCP 8 H100s for 24 hours', 'H100 hour', 192, 'pass'],
-  ['On GCP 8 H100s for 24 hours', 'H100 hour', 24, 'want.quantity_unaccounted'],
-  ['On GCP 8 H100s for 24 hours', 'H100 hour', 8, 'want.quantity_unaccounted'],
-  ['URGENT 8 H100s for 24 hours', 'H100 hour', 192, 'pass'],
-  ['URGENT 8 H100s for 24 hours', 'H100 hour', 24, 'want.quantity_unaccounted'],
-  ['URGENT 8 H100s for 24 hours', 'H100 hour', 8, 'want.quantity_unaccounted'],
-  // Seconds and fortnights count, and a month, a year and a night only against their own unit.
-  ['8 H100s for 90 seconds', 'H100 minute', 12, 'pass'],
-  ['8 H100s for 90 seconds', 'H100 minute', 8, 'want.quantity_unaccounted'],
-  ['8 H100s for a fortnight', 'H100 hour', 2688, 'pass'],
-  ['8 H100s for a fortnight', 'H100 hour', 8, 'want.quantity_unaccounted'],
-  ['8 H100s for 3 months', 'H100 month', 24, 'pass'],
-  ['8 H100s for 3 months', 'H100 month', 8, 'want.quantity_unaccounted'],
-  ['8 H100s for a month', 'H100 hour', 8, 'want.length_unclear'],
-  ['8 H100s for a month', 'H100 hour', 5760, 'want.length_unclear'],
-  ['8 H100s for a month', 'H100', 8, 'want.unit_missing'],
-  ['8 H100s for a year', 'H100 hour', 8, 'want.length_unclear'],
-  ['8 H100s overnight', 'H100 hour', 8, 'want.length_unclear'],
-  ['8 H100s overnight', 'H100', 8, 'want.unit_missing'],
-  ['3 transcripts with overnight delivery', 'transcript', 3, 'pass'],
-  ['3 transcripts within a month', 'transcript', 3, 'pass'],
-  // Extra counts multiply, and the quantity still has to be one of the products.
-  ['8 H100s for 24 hours, 2 runs', 'H100 hour', 384, 'pass'],
-  ['8 H100s for 24 hours, 2 runs', 'H100 hour', 192, 'pass'],
-  ['8 H100s for 24 hours, 2 runs', 'H100 hour', 8, 'want.quantity_unaccounted'],
-  // Known false refusals: a count it can't read, a piece asked "for" a length or by a stretch of
-  // time, and a unit of time that isn't the last word of what.
-  ['a dozen H100s for 24 hours', 'H100 hour', 288, 'want.quantity_unaccounted'],
-  ['H100s for 24 hours', 'H100 hour', 48, 'want.quantity_unaccounted'],
-  ['an H100 on port 8080 for 24 hours', 'H100 hour', 24, 'want.quantity_unaccounted'],
-  ['a consultant for 30 minutes', 'consulting call', 1, 'want.unit_missing'],
-  ['a 2-hour run', 'training run', 1, 'want.unit_missing'],
-  ['8 H100s for 24 hours', 'hourly H100', 192, 'want.unit_missing'],
-  // Known misses: a describing length with no unit in what, a count for no length, and another
-  // product of the numbers.
-  ['8 H100s on a 24-hour schedule', 'H100', 8, 'pass'],
-  ['8 H100s by Friday', 'H100 hour', 8, 'pass'],
-  ['2 nodes of 8 H100s for 24 hours', 'H100 hour', 48, 'pass'],
+const PHRASINGS: Row[] = [
+  // The founder's run, whatever the words say, against the offer it would have booked.
+  [
+    '8 H100s for 24 hours by Friday, no more than $400',
+    'H100',
+    'Test H100 hour',
+    8,
+    'want.unit_missing',
+  ],
+  ['8 H100s for 24 hours', 'H100', 'Test H100 hour', 8, 'want.unit_missing'],
+  ['8 H100s, 24h', 'H100', 'Test H100 hour', 8, 'want.unit_missing'],
+  ['a 24-hour job on 8 H100s', 'H100', 'Test H100 hour', 8, 'want.unit_missing'],
+  ['8 H100s for a 24-hour window', 'H100', 'Test H100 hour', 8, 'want.unit_missing'],
+  ['8 H100s on a 24-hour schedule', 'H100', 'Test H100 hour', 8, 'want.unit_missing'],
+  ['8 H100s for 24 straight hours', 'H100', 'Test H100 hour', 8, 'want.unit_missing'],
+  ['8 H100s round the clock for 24 hrs', 'H100', 'Test H100 hour', 8, 'want.unit_missing'],
+  ['8 H100s (24 hours)', 'H100', 'Test H100 hour', 8, 'want.unit_missing'],
+  ['twenty-four hours of 8 H100s', 'H100', 'Test H100 hour', 8, 'want.unit_missing'],
+  ['8 H100s, one day', 'H100', 'Test H100 hour', 8, 'want.unit_missing'],
+  ['8 H100s for 24H', 'H100', 'Test H100 hour', 8, 'want.unit_missing'],
+  ['8 H100s 24hr', 'H100', 'Test H100 hour', 8, 'want.unit_missing'],
+  ['8 H100s x 24h', 'H100', 'Test H100 hour', 8, 'want.unit_missing'],
+  ['8 H100s for 24 hours by Friday, no more than $400', 'H100', 'Test H100 hour', 192, 'pass'],
+  ['192 H100 hours by Friday', 'H100', 'Test H100 hour', 192, 'pass'],
+  ['192 H100 hours (8 H100s for 24 hours)', 'H100', 'Test H100 hour', 192, 'pass'],
+  ['8 H100s by Friday', 'H100', 'Test H100 hour', 8, 'want.unit_missing'],
+  ['some H100s by Friday', 'H100', 'Test H100 hour', 8, 'pass'],
+  // The same want with the unit named: only the total passes.
+  [
+    '8 H100s for 24 hours by Friday, no more than $400',
+    'H100 hour',
+    null,
+    8,
+    'want.quantity_unaccounted',
+  ],
+  [
+    '8 H100s for 24 hours by Friday, no more than $400',
+    'H100 hour',
+    null,
+    24,
+    'want.quantity_unaccounted',
+  ],
+  ['8 H100s for 24 hours by Friday, no more than $400', 'H100 hour', null, 192, 'pass'],
+  ['192 H100 hours by Friday', 'H100 hour', null, 192, 'pass'],
+  ['192 H100 hours (8 H100s for 24 hours)', 'H100 hour', null, 192, 'pass'],
+  ['192 H100 hours (8 H100s for 24 hours)', 'H100 hour', null, 8, 'want.quantity_unaccounted'],
+  // A count with no length, for a thing sold by time, is refused asking how long.
+  ['8 H100s by Friday', 'H100 hour', null, 8, 'want.quantity_unaccounted'],
+  ['8 H100s by Friday', 'H100 hour', null, 192, 'want.quantity_unaccounted'],
+  ['8 H100s within 24 hours', 'H100 hour', null, 8, 'want.quantity_unaccounted'],
+  ['8 H100 hours by Friday', 'H100 hour', null, 8, 'pass'],
+  // A length taken for a deadline.
+  ['8 H100s for 24 hours before Friday', 'H100 hour', null, 8, 'want.quantity_unaccounted'],
+  ['8 H100s for 24 hours before Friday', 'H100 hour', null, 192, 'pass'],
+  ['8 H100s for more than 24 hours', 'H100 hour', null, 8, 'want.quantity_unaccounted'],
+  ['8 H100s for more than 24 hours', 'H100 hour', null, 192, 'pass'],
+  ['8 H100s, each 24 hours by Friday', 'H100 hour', null, 8, 'want.quantity_unaccounted'],
+  ['8 H100s, each 24 hours by Friday', 'H100 hour', null, 192, 'want.quantity_unaccounted'],
+  ['8 H100s for 24 hours from now', 'H100 hour', null, 8, 'want.quantity_unaccounted'],
+  ['8 H100s for 24 hours from now', 'H100 hour', null, 192, 'pass'],
+  ['8 H100s for at least 24 hours', 'H100 hour', null, 8, 'want.quantity_unaccounted'],
+  ['8 H100s for at least 24 hours', 'H100 hour', null, 192, 'pass'],
+  ['8 H100s for no more than 24 hours', 'H100 hour', null, 8, 'want.quantity_unaccounted'],
+  ['8 H100s for no more than 24 hours', 'H100 hour', null, 192, 'pass'],
+  ['8 H100s every 24 hours', 'H100 hour', null, 8, 'want.quantity_unaccounted'],
+  ['8 H100s every 24 hours', 'H100 hour', null, 192, 'want.quantity_unaccounted'],
+  // A word between the number and its unit.
+  ['8 H100s for 24 straight hours', 'H100 hour', null, 8, 'want.quantity_unaccounted'],
+  ['8 H100s for 24 straight hours', 'H100 hour', null, 192, 'pass'],
+  ['8 H100s for 24 full hours', 'H100 hour', null, 8, 'want.quantity_unaccounted'],
+  ['8 H100s for 24 full hours', 'H100 hour', null, 192, 'pass'],
+  ['8 H100s for 2 full days', 'H100 hour', null, 8, 'want.quantity_unaccounted'],
+  ['8 H100s for 2 full days', 'H100 hour', null, 384, 'pass'],
+  ['8 H100s for 24 wall-clock hours', 'H100 hour', null, 8, 'want.quantity_unaccounted'],
+  ['8 H100s for 24 wall-clock hours', 'H100 hour', null, 192, 'pass'],
+  ['8 H100s, 24 consecutive hours', 'H100 hour', null, 8, 'want.quantity_unaccounted'],
+  ['8 H100s, 24 consecutive hours', 'H100 hour', null, 192, 'pass'],
+  ['8 H100s for 24 glorious hours', 'H100 hour', null, 8, 'want.quantity_unaccounted'],
+  ['8 H100s for 24 glorious hours', 'H100 hour', null, 192, 'pass'],
+  ['8 H100s, 24 solid hours each', 'H100 hour', null, 8, 'want.quantity_unaccounted'],
+  ['8 H100s, 24 solid hours each', 'H100 hour', null, 192, 'pass'],
+  ['8 H100s for a full day', 'H100 hour', null, 8, 'want.quantity_unaccounted'],
+  ['8 H100s for a full day', 'H100 hour', null, 192, 'pass'],
+  // Units written other ways, and ones it doesn't read.
+  ['8 H100s for 24H', 'H100 hour', null, 8, 'want.quantity_unaccounted'],
+  ['8 H100s for 24H', 'H100 hour', null, 192, 'pass'],
+  ['8 H100s for 2d', 'H100 hour', null, 8, 'want.quantity_unaccounted'],
+  ['8 H100s for 2d', 'H100 hour', null, 384, 'pass'],
+  ['8 H100s for 24hrs', 'H100 hour', null, 8, 'want.quantity_unaccounted'],
+  ['8 H100s for 24hrs', 'H100 hour', null, 192, 'pass'],
+  ['8 H100s for a couple of days', 'H100 hour', null, 8, 'want.quantity_unaccounted'],
+  ['8 H100s for a couple of days', 'H100 hour', null, 384, 'pass'],
+  ['8 H100s for two and a half days', 'H100 hour', null, 8, 'want.quantity_unaccounted'],
+  ['8 H100s for two and a half days', 'H100 hour', null, 480, 'pass'],
+  ['8 H100s for a day and a half', 'H100 hour', null, 8, 'want.quantity_unaccounted'],
+  ['8 H100s for a day and a half', 'H100 hour', null, 288, 'pass'],
+  ['8 H100s for the weekend', 'H100 hour', null, 8, 'want.quantity_unaccounted'],
+  ['8 H100s for the weekend', 'H100 hour', null, 384, 'want.quantity_unaccounted'],
+  ['8 H100s for a quarter', 'H100 hour', null, 8, 'want.quantity_unaccounted'],
+  ['8 H100s for a quarter', 'H100 hour', null, 17_280, 'want.quantity_unaccounted'],
+  ['8 H100s all day', 'H100 hour', null, 8, 'want.quantity_unaccounted'],
+  ['8 H100s all day', 'H100 hour', null, 192, 'want.quantity_unaccounted'],
+  ['8 H100s around the clock', 'H100 hour', null, 8, 'want.quantity_unaccounted'],
+  ['8 H100s around the clock', 'H100 hour', null, 192, 'want.quantity_unaccounted'],
+  // A length with no "for", then "before": a deadline that far ahead, or a length of use.
+  ['8 H100s, 24 hours before 12/20', 'H100 hour', null, 8, 'want.quantity_unaccounted'],
+  ['8 H100s, 24 hours before 12/20', 'H100 hour', null, 192, 'want.quantity_unaccounted'],
+  ['8 H100s, 24 hours, before 12/20', 'H100 hour', null, 192, 'pass'],
+  // A second length of one unit.
+  ['8 H100s for 24 hours, 1 hour minimum', 'H100 hour', null, 8, 'want.quantity_unaccounted'],
+  ['8 H100s for 24 hours, 1 hour minimum', 'H100 hour', null, 192, 'pass'],
+  ['8 H100s for 24 hours plus an hour of setup', 'H100 hour', null, 8, 'want.quantity_unaccounted'],
+  ['8 H100s for 24 hours plus an hour of setup', 'H100 hour', null, 192, 'pass'],
+  ['8 H100s for 24 hours, billed by the hour', 'H100 hour', null, 8, 'want.quantity_unaccounted'],
+  ['8 H100s for 24 hours, billed by the hour', 'H100 hour', null, 192, 'pass'],
+  ['8 H100s for 24 hours in 1 hour blocks', 'H100 hour', null, 8, 'want.quantity_unaccounted'],
+  ['8 H100s for 24 hours in 1 hour blocks', 'H100 hour', null, 192, 'pass'],
+  [
+    '8 H100s for 24 hours, checkpoint every hour',
+    'H100 hour',
+    null,
+    8,
+    'want.quantity_unaccounted',
+  ],
+  ['8 H100s for 24 hours, checkpoint every hour', 'H100 hour', null, 192, 'pass'],
+  // A second range, or many numbers.
+  [
+    '8 H100s for 24 hours, 2-3 day turnaround is fine',
+    'H100 hour',
+    null,
+    8,
+    'want.quantity_unaccounted',
+  ],
+  ['8 H100s for 24 hours, 2-3 day turnaround is fine', 'H100 hour', null, 192, 'pass'],
+  ['8 H100s for 24 hours with 2-4 vCPUs each', 'H100 hour', null, 8, 'want.quantity_unaccounted'],
+  ['8 H100s for 24 hours with 2-4 vCPUs each', 'H100 hour', null, 192, 'pass'],
+  [
+    '8 H100s for 24 hours on nodes 1, 2, 3, 4, 5, 6, 7 and 9',
+    'H100 hour',
+    null,
+    8,
+    'want.quantity_unaccounted',
+  ],
+  [
+    '8 H100s for 24 hours on nodes 1, 2, 3, 4, 5, 6, 7 and 9',
+    'H100 hour',
+    null,
+    192,
+    'want.quantity_unaccounted',
+  ],
+  [
+    '8 H100s for 24 hours, 2 to 3 retries allowed',
+    'H100 hour',
+    null,
+    8,
+    'want.quantity_unaccounted',
+  ],
+  ['8 H100s for 24 hours, 2 to 3 retries allowed', 'H100 hour', null, 192, 'pass'],
+  ['8 H100s for 24 hours, ports 8000-8100 open', 'H100 hour', null, 8, 'want.quantity_unaccounted'],
+  ['8 H100s for 24 hours, ports 8000-8100 open', 'H100 hour', null, 192, 'pass'],
+  [
+    '8 H100s for 24 hours, 1 2 3 4 5 6 7 8 9 10 11 12',
+    'H100 hour',
+    null,
+    8,
+    'want.quantity_unaccounted',
+  ],
+  [
+    '8 H100s for 24 hours, 1 2 3 4 5 6 7 8 9 10 11 12',
+    'H100 hour',
+    null,
+    192,
+    'want.quantity_unaccounted',
+  ],
+  // A range holds the quantity between its ends, and never at a count alone.
+  ['8 to 10 H100s for 24 hours', 'H100 hour', null, 8, 'want.quantity_unaccounted'],
+  ['8 to 10 H100s for 24 hours', 'H100 hour', null, 9, 'want.quantity_unaccounted'],
+  ['8 to 10 H100s for 24 hours', 'H100 hour', null, 10, 'want.quantity_unaccounted'],
+  ['8 to 10 H100s for 24 hours', 'H100 hour', null, 192, 'pass'],
+  ['8 to 10 H100s for 24 hours', 'H100 hour', null, 200, 'pass'],
+  ['8 to 10 H100s for 24 hours', 'H100 hour', null, 240, 'pass'],
+  ['8 to 10 H100s for 24 hours', 'H100 hour', null, 241, 'want.quantity_unaccounted'],
+  ['8 H100s for 2 to 3 days', 'H100 hour', null, 8, 'want.quantity_unaccounted'],
+  ['8 H100s for 2 to 3 days', 'H100 hour', null, 384, 'pass'],
+  ['8 H100s for 2 to 3 days', 'H100 hour', null, 500, 'pass'],
+  ['8 H100s for 2 to 3 days', 'H100 hour', null, 576, 'pass'],
+  ['8 H100s for 2 to 3 days', 'H100 hour', null, 600, 'want.quantity_unaccounted'],
+  ['an H100 for 2-3 days', 'H100 hour', null, 60, 'pass'],
+  ['an H100 for 2-3 days', 'H100 hour', null, 2, 'want.quantity_unaccounted'],
+  // A total stated in the seller's unit passes, and its number is never taken for a count.
+  ['48 GPU hours over 2 days', 'GPU hour', null, 48, 'pass'],
+  ['48 GPU hours over 2 days', 'GPU hour', null, 2304, 'want.quantity_unaccounted'],
+  ['48 GPU hours over 2 days', 'GPU hour', null, 96, 'want.quantity_unaccounted'],
+  ['2 GPU days', 'GPU hour', null, 48, 'pass'],
+  ['2 GPU days', 'GPU hour', null, 2, 'want.quantity_unaccounted'],
+  ['10 RTX 4090 hours', 'RTX 4090 hour', null, 10, 'pass'],
+  ['8 H100s for 24 hours, 192 in total', 'H100 hour', null, 192, 'pass'],
+  ['8 H100s in total for 24 hours', 'H100 hour', null, 8, 'want.quantity_unaccounted'],
+  ['192 GPU-hours', 'GPU hour', null, 192, 'pass'],
+  // Things sold by the piece stay easy.
+  ['a translation of my 12-page contract', 'translation', null, 1, 'pass'],
+  ['a translation of my 12-page contract', 'translation', null, 2, 'want.quantity_unaccounted'],
+  ['a 90-minute workshop for 12 people', 'workshop', null, 1, 'pass'],
+  ['a 90-minute workshop for 12 people', 'workshop', null, 90, 'want.quantity_unaccounted'],
+  ['run my eval job on 4 A100s', 'eval job', null, 1, 'pass'],
+  ['run my eval job on 4 A100s', 'eval job', null, 2, 'want.quantity_unaccounted'],
+  ['a data-labelling job of 5,000 rows', 'labelling job', null, 1, 'pass'],
+  ['a data-labelling job of 5,000 rows', 'labelling job', null, 5, 'want.quantity_unaccounted'],
+  ['2 dozen stickers', 'sticker', null, 24, 'pass'],
+  ['2 dozen stickers', 'sticker', null, 2, 'want.quantity_unaccounted'],
+  ['20 seats for 3 months', 'seat', null, 20, 'pass'],
+  ['20 seats for 3 months', 'seat', null, 60, 'want.quantity_unaccounted'],
+  ['translate 12 pages', 'translation', null, 12, 'pass'],
+  ['translate 12 pages', 'translation', null, 1, 'want.quantity_unaccounted'],
+  ['a consultant for 30 minutes', 'consulting call', null, 1, 'pass'],
+  ['a 2-hour run', 'training run', null, 1, 'pass'],
+  ['3 files of 45 minutes each', 'transcript', null, 3, 'pass'],
+  ['3 files of 45 minutes each', 'transcript', null, 45, 'want.quantity_unaccounted'],
+  ['20 seats for 3 months', 'seat month', null, 60, 'pass'],
+  ['20 seats for 3 months', 'seat month', null, 20, 'want.quantity_unaccounted'],
+  ['20 seats for 3 months', 'seat', 'Team seat month', 60, 'pass'],
+  ['20 seats for 3 months', 'seat', 'Team seat month', 20, 'want.unit_missing'],
+  ['20 seats for 3 months', 'seat', 'Team seat', 20, 'pass'],
+  // Rows from the first two reviews.
+  ['8 H100s for 24 hours', 'H100 hour', null, 24, 'want.quantity_unaccounted'],
+  ['8 GPUs for 24h', 'GPU hour', null, 192, 'pass'],
+  ['8 GPUs for a day', 'GPU hour', null, 192, 'pass'],
+  ['8 GPUs for a day', 'GPU hour', null, 8, 'want.quantity_unaccounted'],
+  ['8 GPUs for half a day', 'GPU hour', null, 96, 'pass'],
+  ['8 GPUs for 1.5 days', 'GPU hour', null, 288, 'pass'],
+  ['8 x H100 × 2 weeks', 'H100 hour', null, 2688, 'pass'],
+  ['8xH100 for 24 hours', 'H100 hour', null, 192, 'pass'],
+  ['eight H100s for the next 24 hours', 'H100 hour', null, 192, 'pass'],
+  ['sixteen H100s for twenty-four hours', 'H100 hour', null, 384, 'pass'],
+  ['sixteen H100s for twenty-four hours', 'H100 hour', null, 16, 'want.quantity_unaccounted'],
+  ['24 hours of 8 H100s', 'H100 hour', null, 192, 'pass'],
+  ['192 H100 hours (8 H100s for 24 hours) by Friday', 'H100 hour', null, 192, 'pass'],
+  ['8 H100s for 90 minutes', 'H100 hour', null, 12, 'pass'],
+  ['8 H100s for 2 days', 'H100 hour', null, 384, 'pass'],
+  ['8 H100s for 2 days', 'H100 hour', null, 16, 'want.quantity_unaccounted'],
+  ['8 H100s for 2 days', 'H100 day', null, 16, 'pass'],
+  ['8 H100s for 2 days', 'H100 day', null, 8, 'want.quantity_unaccounted'],
+  ['2 nodes of 8 H100s for 24 hours', 'H100 hour', null, 384, 'pass'],
+  ['2x8 H100s for 24 hours', 'H100 hour', null, 384, 'pass'],
+  ['an 8-GPU node for 24 hours', 'GPU hour', null, 192, 'pass'],
+  ['an H100 for 24 hours', 'H100 hour', null, 24, 'pass'],
+  ['an H100 for 24 hours', 'H100 hour', null, 192, 'want.quantity_unaccounted'],
+  ['one H100 for 24 hours', 'H100 hour', null, 24, 'pass'],
+  ['24 hours of H100 time', 'H100 hour', null, 24, 'pass'],
+  ['an hour of H100 time', 'H100 hour', null, 1, 'pass'],
+  ['an H100 for 24 hours, 80GB, max 400 total', 'H100 hour', null, 24, 'pass'],
+  ['8 H100s for 2 hours a day for 5 days', 'H100 hour', null, 80, 'pass'],
+  ['8 H100s for 2 hours a day for 5 days', 'H100 hour', null, 8, 'want.quantity_unaccounted'],
+  ['3 files of 45 minutes each', 'transcription minute', null, 135, 'pass'],
+  ['3 files of 45 minutes each', 'transcription minute', null, 3, 'want.quantity_unaccounted'],
+  ['4 hours of H100 time over 2 days', 'H100 hour', null, 4, 'pass'],
+  ['a 30-minute call', 'consulting call', null, 1, 'pass'],
+  ['a 30-minute consulting call by Friday', 'consulting call', null, 1, 'pass'],
+  ['one 30-minute call with a consultant', 'consulting call', null, 1, 'pass'],
+  ['a 30 minute call', 'call', null, 1, 'pass'],
+  ['two 30-minute calls', 'consulting call', null, 2, 'pass'],
+  ['two 30-minute calls', 'consulting call', null, 30, 'want.quantity_unaccounted'],
+  ['a 24-hour run on 8 H100s', 'H100 hour', null, 192, 'pass'],
+  ['a 24-hour run on 8 H100s', 'H100 hour', null, 8, 'want.quantity_unaccounted'],
+  ['a 24 hour run on 8 H100s', 'H100 hour', null, 192, 'pass'],
+  ['an RTX 4090 for 10 hours', 'RTX 4090 hour', null, 10, 'pass'],
+  ['an RTX 4090 for 10 hours', 'RTX 4090 hour', null, 4090, 'want.quantity_unaccounted'],
+  ['2 RTX 4090s for 10 hours', 'RTX 4090 hour', null, 20, 'pass'],
+  ['1M tokens of Llama 3 70B inference', 'Llama 3 70B token', null, 1_000_000, 'pass'],
+  ['1M tokens of Llama 3 70B inference', 'Llama 3 70B 1M tokens', null, 1, 'pass'],
+  ['3 million tokens of Claude 3.5 Sonnet', 'Claude token', null, 3_000_000, 'pass'],
+  ['500k tokens of GPT 4', 'GPT 4 token', null, 500_000, 'pass'],
+  ['a Zeta 9 for 10 hours', 'Zeta 9 hour', null, 10, 'pass'],
+  ['8 A100 80GB for 3 hours', 'A100 hour', null, 24, 'pass'],
+  ['4 H 100 cards for 6 hours', 'H100 hour', null, 24, 'pass'],
+  ['3 transcripts within 24 hours, under $20', 'transcript', null, 3, 'pass'],
+  ['3 transcripts within 24 hours, under $20', 'transcript', null, 2, 'want.quantity_unaccounted'],
+  ['3 transcripts in 2 days', 'transcript', null, 3, 'pass'],
+  ['3 transcripts, 48 hours notice', 'transcript', null, 3, 'pass'],
+  ['3 transcripts with a 24-hour turnaround', 'transcript', null, 3, 'pass'],
+  ['2 GPUs for 6 hours by 5pm on 18 Dec 2026, ¥50,000 max', 'GPU hour', null, 12, 'pass'],
+  ['8 H100s for 24 hours at $2 an hour', 'H100 hour', null, 192, 'pass'],
+  ['8 H100s for 24 hours by 2026-12-18T23:59:00+09:00', 'H100 hour', null, 192, 'pass'],
+  ['3 transcripts, no more than 400', 'transcript', null, 3, 'pass'],
+  ['5 marketing emails and 2 decoders', 'email', null, 5, 'pass'],
+  ['2026 tokens', 'token', null, 2026, 'pass'],
+  ['some H100 time by Friday', 'H100 hour', null, 5, 'pass'],
+  ['8 H100s for 2 to 3 days', 'H100 hour', null, 480, 'pass'],
+  [
+    '8 H100s for 24 hours by 12-20, no more than $400',
+    'H100 hour',
+    null,
+    8,
+    'want.quantity_unaccounted',
+  ],
+  ['8 H100s for 24 hours by 12-20, no more than $400', 'H100 hour', null, 192, 'pass'],
+  [
+    '8 H100s for 24 hours, delivered within 2-3 days',
+    'H100 hour',
+    null,
+    8,
+    'want.quantity_unaccounted',
+  ],
+  [
+    '8 H100s for 24 hours, delivered in 2 to 3 days',
+    'H100 hour',
+    null,
+    8,
+    'want.quantity_unaccounted',
+  ],
+  ['8 H100s for 24 hours, delivered in 2 to 3 days', 'H100 hour', null, 192, 'pass'],
+  ['8 H100s for 24 hours, 9-5 support', 'H100 hour', null, 8, 'want.quantity_unaccounted'],
+  ['8 H100s for 24 hours, 9-5 support', 'H100 hour', null, 192, 'pass'],
+  ['8 H100s for 24 hours on nodes 1-4', 'H100 hour', null, 8, 'want.quantity_unaccounted'],
+  ['8 H100s for 24 hours on nodes 1-4', 'H100 hour', null, 192, 'pass'],
+  [
+    '8 H100s for 24 hours by 12-20, no more than $400',
+    'H100',
+    'Test H100 hour',
+    8,
+    'want.unit_missing',
+  ],
+  ['8 to 10 H100s for 24 hours', 'H100', 'Test H100 hour', 8, 'want.unit_missing'],
+  ['8 H100s for 2 to 3 days', 'H100', 'Test H100 hour', 8, 'want.unit_missing'],
+  ['8 H100s for 24 hours on nodes 1-4', 'H100', 'Test H100 hour', 8, 'want.unit_missing'],
+  [
+    '8 H100s for 24 hours, runs 1 2 3 4 5 6 7 8 9',
+    'H100',
+    'Test H100 hour',
+    8,
+    'want.unit_missing',
+  ],
+  ['8 H100s for 24 hour', 'H100', 'Test H100 hour', 8, 'want.unit_missing'],
+  ['8 H100s for 24 hour', 'H100 hour', null, 192, 'pass'],
+  ['8 H100s for about 24 hours', 'H100', 'Test H100 hour', 8, 'want.unit_missing'],
+  ['8 H100s for about 24 hours', 'H100 hour', null, 8, 'want.quantity_unaccounted'],
+  ['8 H100s for a total of 24 hours', 'H100', 'Test H100 hour', 8, 'want.unit_missing'],
+  ['8 H100s for a total of 24 hours', 'H100 hour', null, 192, 'pass'],
+  ['8 H100s, 24 hour rental', 'H100', 'Test H100 hour', 8, 'want.unit_missing'],
+  ['8 H100s, 24 hour rental', 'H100 hour', null, 192, 'pass'],
+  ['8 H100s, 24-hour run', 'H100', 'Test H100 hour', 8, 'want.unit_missing'],
+  ['8 H100s for 24-hour training', 'H100', 'Test H100 hour', 8, 'want.unit_missing'],
+  ['1M tokens', 'token', null, 1_000_000, 'pass'],
+  ['1M tokens', 'token', null, 1, 'want.quantity_unaccounted'],
+  ['500k tokens', 'token', null, 500_000, 'pass'],
+  ['500k tokens', 'token', null, 500, 'want.quantity_unaccounted'],
+  ['2 million tokens', 'token', null, 2_000_000, 'pass'],
+  ['2 million tokens', 'token', null, 2, 'want.quantity_unaccounted'],
+  ['1.5k images', 'image', null, 1500, 'pass'],
+  ['a million tokens for under $2 million', 'token', null, 1_000_000, 'pass'],
+  ['On GCP 8 H100s for 24 hours', 'H100 hour', null, 192, 'pass'],
+  ['On GCP 8 H100s for 24 hours', 'H100 hour', null, 24, 'want.quantity_unaccounted'],
+  ['On GCP 8 H100s for 24 hours', 'H100 hour', null, 8, 'want.quantity_unaccounted'],
+  ['URGENT 8 H100s for 24 hours', 'H100 hour', null, 192, 'pass'],
+  ['URGENT 8 H100s for 24 hours', 'H100 hour', null, 24, 'want.quantity_unaccounted'],
+  ['URGENT 8 H100s for 24 hours', 'H100 hour', null, 8, 'want.quantity_unaccounted'],
+  ['8 H100s for 90 seconds', 'H100 minute', null, 12, 'pass'],
+  ['8 H100s for 90 seconds', 'H100 minute', null, 8, 'want.quantity_unaccounted'],
+  ['8 H100s for a fortnight', 'H100 hour', null, 2688, 'pass'],
+  ['8 H100s for a fortnight', 'H100 hour', null, 8, 'want.quantity_unaccounted'],
+  ['8 H100s for 3 months', 'H100 month', null, 24, 'pass'],
+  ['8 H100s for 3 months', 'H100 month', null, 8, 'want.quantity_unaccounted'],
+  ['8 H100s for a month', 'H100 hour', null, 8, 'want.length_unclear'],
+  ['8 H100s for a month', 'H100 hour', null, 5760, 'want.length_unclear'],
+  ['8 H100s for a month', 'H100', 'Test H100 hour', 8, 'want.unit_missing'],
+  ['8 H100s for a year', 'H100 hour', null, 8, 'want.length_unclear'],
+  ['8 H100s overnight', 'H100 hour', null, 8, 'want.length_unclear'],
+  ['8 H100s overnight', 'H100', 'Test H100 hour', 8, 'want.unit_missing'],
+  ['3 transcripts with overnight delivery', 'transcript', null, 3, 'pass'],
+  ['3 transcripts within a month', 'transcript', null, 3, 'pass'],
+  ['8 H100s for 24 hours, 2 runs', 'H100 hour', null, 384, 'pass'],
+  ['8 H100s for 24 hours, 2 runs', 'H100 hour', null, 192, 'pass'],
+  ['8 H100s for 24 hours, 2 runs', 'H100 hour', null, 8, 'want.quantity_unaccounted'],
+  ['a dozen H100s for 24 hours', 'H100 hour', null, 288, 'pass'],
+  ['H100s for 24 hours', 'H100 hour', null, 48, 'want.quantity_unaccounted'],
+  ['an H100 on port 8080 for 24 hours', 'H100 hour', null, 24, 'want.quantity_unaccounted'],
+  ['8 H100s for 24 hours', 'hourly H100', null, 192, 'pass'],
+  ['2 nodes of 8 H100s for 24 hours', 'H100 hour', null, 48, 'pass'],
+]
+
+/**
+ * Ordinary wants, each read right: the quantity is what the person meant. The refusals among them
+ * are what the check costs, and the test below pins how many there are.
+ */
+const ORDINARY: Row[] = [
+  ['8 H100s for 24 hours by Friday, no more than $400', 'H100 hour', null, 192, 'pass'],
+  ['192 H100 hours by Friday, at most $400', 'H100 hour', null, 192, 'pass'],
+  ['4 A100s for 3 days, under $900', 'A100 hour', null, 288, 'pass'],
+  ['one H100 for a week', 'H100 hour', null, 168, 'pass'],
+  ['an H100 for 48 hours starting Monday', 'H100 hour', null, 48, 'pass'],
+  ['2 H100s for 12 hours each, by 5pm tomorrow', 'H100 hour', null, 24, 'pass'],
+  ['16 GPU hours this week', 'GPU hour', null, 16, 'pass'],
+  ['100 hours of H100 time before the end of the month', 'H100 hour', null, 100, 'pass'],
+  ['8 H100s for 24 hours on GCP, max $400', 'H100 hour', null, 192, 'pass'],
+  ['2 nodes of 8 H100s for 24 hours', 'H100 hour', null, 384, 'pass'],
+  ['8 H100s for 2 hours a day for 5 days', 'H100 hour', null, 80, 'pass'],
+  ['8 H100s for 90 minutes', 'H100 hour', null, 12, 'pass'],
+  ['a single H100 for half a day', 'H100 hour', null, 12, 'pass'],
+  ['4 RTX 4090s for 10 hours', 'RTX 4090 hour', null, 40, 'pass'],
+  ['8 H100s for 24 hours, delivered within 2 days', 'H100 hour', null, 192, 'pass'],
+  ['8 H100s for 24 hours at $2 an hour', 'H100 hour', null, 192, 'pass'],
+  ['3 H100s for 2 days, 80GB each', 'H100 hour', null, 144, 'pass'],
+  ['8 H100s for 24 straight hours', 'H100 hour', null, 192, 'pass'],
+  ['8 H100s for a full day', 'H100 hour', null, 192, 'pass'],
+  ['24 hours on 8 H100s, by Friday', 'H100 hour', null, 192, 'pass'],
+  ['8 H100s, 24 hours, $400', 'H100 hour', null, 192, 'pass'],
+  ['8x H100 for 24h', 'H100 hour', null, 192, 'pass'],
+  ['about 8 H100s for roughly 24 hours', 'H100 hour', null, 192, 'pass'],
+  ['8 H100s for the next 24 hours', 'H100 hour', null, 192, 'pass'],
+  ['8 H100s for 24 hours, 192 H100 hours in all', 'H100 hour', null, 192, 'pass'],
+  ['I need eight H100s for twenty-four hours', 'H100 hour', null, 192, 'pass'],
+  ['10 H100 days', 'H100 day', null, 10, 'pass'],
+  ['8 H100s for 3 days', 'H100 day', null, 24, 'pass'],
+  ['20 seats for 3 months', 'seat month', null, 60, 'pass'],
+  ['500 GPU minutes', 'GPU minute', null, 500, 'pass'],
+  ['8 H100s over the weekend, 48 hours', 'H100 hour', null, 384, 'pass'],
+  ['8 H100s from Friday 6pm for 24 hours', 'H100 hour', null, 192, 'pass'],
+  ['an H100 for a month', 'H100 month', null, 1, 'pass'],
+  ['8 H100s all day tomorrow', 'H100 hour', null, 192, 'want.quantity_unaccounted'],
+  ['8 H100s for the weekend', 'H100 hour', null, 384, 'want.quantity_unaccounted'],
+  ['8 H100s for 24 hours, 1 hour minimum', 'H100 hour', null, 192, 'pass'],
+  ['8 H100s for a day', 'H100 hour', null, 192, 'pass'],
+  ['8 H100s for 24 hours each', 'H100 hour', null, 192, 'pass'],
+  ['8 H100s for 24 hours, starting at 9', 'H100 hour', null, 192, 'pass'],
+  ['8 H100s for 24 hours, 2 runs', 'H100 hour', null, 384, 'pass'],
+  ['192 H100 hours by Friday', 'H100', 'Test H100 hour', 192, 'pass'],
+  ['8 H100s for 24 hours by Friday', 'H100', 'Test H100 hour', 192, 'pass'],
+  ['3 transcripts within 24 hours, under $20', 'transcript', null, 3, 'pass'],
+  ['a translation of my 12-page contract', 'translation', null, 1, 'pass'],
+  ['a 90-minute workshop for 12 people', 'workshop', null, 1, 'pass'],
+  ['run my eval job on 4 A100s', 'eval job', null, 1, 'pass'],
+  ['a data-labelling job of 5,000 rows', 'labelling job', null, 1, 'pass'],
+  ['2 dozen stickers', 'sticker', null, 24, 'pass'],
+  ['20 seats for 3 months', 'seat', null, 20, 'pass'],
+  ['one logo design by Friday, max $200', 'logo design', null, 1, 'pass'],
+  ['5 blog posts of 800 words each', 'blog post', null, 5, 'pass'],
+  ['1M tokens of Llama 3 70B inference', 'Llama 3 70B token', null, 1_000_000, 'pass'],
+  ['500k tokens', 'token', null, 500_000, 'pass'],
+  ['a consultant for 30 minutes', 'consulting call', null, 1, 'pass'],
+  ['two 30-minute calls', 'consulting call', null, 2, 'pass'],
+  ['an audit of our 3 smart contracts', 'audit', null, 1, 'pass'],
+  ['one ping, at most $5', 'ping', null, 1, 'pass'],
+  ['10 images, 1024px each', 'image', null, 10, 'pass'],
+  ['3 rounds of review on a 20-page report', 'review round', null, 3, 'pass'],
+  ['a 2-hour run', 'training run', null, 1, 'pass'],
+  ['50 labelled images by Monday', 'labelled image', null, 50, 'pass'],
+  ['transcribe 3 files of 45 minutes each', 'transcript', null, 3, 'pass'],
+  ['45 minutes of transcription', 'transcription minute', null, 45, 'pass'],
+  ['3 files of 45 minutes each', 'transcription minute', null, 135, 'pass'],
 ]
 
 describe('the check of a quantity against the words', () => {
-  it('holds at least forty phrasings', () => {
-    expect(PHRASINGS.length).toBeGreaterThanOrEqual(120)
+  it('holds every row the three reviews named', () => {
+    expect(PHRASINGS.length).toBeGreaterThanOrEqual(260)
   })
 
-  it.each(PHRASINGS)('%j as %j × %d says %s', (words, what, quantity, says) => {
-    expect(verdict(words, what, quantity)).toBe(says)
+  it.each(PHRASINGS)('%j as %j against %j × %d says %s', (words, what, item, quantity, says) => {
+    expect(verdict(words, what, item, quantity)).toBe(says)
+  })
+
+  it.each(ORDINARY)(
+    'an ordinary want, %j as %j against %j × %d, says %s',
+    (words, what, item, quantity, says) => {
+      expect(verdict(words, what, item, quantity)).toBe(says)
+    },
+  )
+
+  it('refuses 2 of 64 ordinary wants read right, each a length said with no number', () => {
+    const refused = ORDINARY.filter(([, , , , says]) => says !== 'pass')
+    expect(ORDINARY).toHaveLength(64)
+    expect(refused.map(([words]) => words)).toEqual([
+      '8 H100s all day tomorrow',
+      '8 H100s for the weekend',
+    ])
   })
 })
+
+/** A small generator with a seed, so every run makes the same phrasings. */
+function seeded(seed: number) {
+  let a = seed
+  const next = () => {
+    a = (a + 0x6d2b79f5) | 0
+    let t = Math.imul(a ^ (a >>> 15), 1 | a)
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296
+  }
+  return <T>(from: readonly T[]): T => from[Math.floor(next() * from.length)] as T
+}
+
+/** Counts, as digits and as the words for them. */
+const COUNTS: [number, string[]][] = [
+  [2, ['2', 'two']],
+  [3, ['3', 'three']],
+  [8, ['8', 'eight']],
+  [12, ['12', 'twelve']],
+  [16, ['16', 'sixteen']],
+  [100, ['100', 'one hundred']],
+]
+const NOUNS = ['H100s', 'H100 GPUs', 'GPUs']
+/** Lengths of use, each longer than an hour, with how many hours it is. */
+const LENGTHS: [hours: number, words: string][] = [
+  [24, ' for 24 hours'],
+  [24, ' for 24h'],
+  [24, ' for 24H'],
+  [24, ' for 24 hrs'],
+  [24, ' for a day'],
+  [24, ' for one day'],
+  [48, ' for 2 days'],
+  [48, ' for 2d'],
+  [48, ' for a couple of days'],
+  [24, ' for 24 straight hours'],
+  [24, ' for 24 full hours'],
+  [48, ' for 2 full days'],
+  [168, ' for a week'],
+  [336, ' for a fortnight'],
+  [12, ' for half a day'],
+  [36, ' for 36 hours'],
+  [36, ' for a day and a half'],
+  [60, ' for two and a half days'],
+  [24, ' for the next 24 hours'],
+  [24, ' for about 24 hours'],
+  [24, ' for at least 24 hours'],
+  [24, ' for 24 hours each'],
+  [24, ', 24 hours'],
+  [24, ' x 24h'],
+  [24, ' for a 24-hour run'],
+  [24, ' for a 24 hour rental'],
+  [24, ' over 24 hours'],
+]
+const DEADLINES = [
+  '',
+  ' by Friday',
+  ' within 2 days',
+  ' in 3 days',
+  ' by 5pm',
+  ', before 12/20',
+  ', delivered in 2 to 3 days',
+  ' by 2026-12-20T17:00:00+09:00',
+  ', 48 hours notice',
+  ' by the 20th',
+  ' by 20 Dec',
+]
+const PRICES = [
+  '',
+  ', no more than $400',
+  ', under 400 USD',
+  ', max $1.5k',
+  ', at $2 an hour',
+  ', budget of 400 total',
+]
+/** Numbers that label or describe, and count nothing. */
+const LABELS = [
+  '',
+  ', 9-5 support',
+  ' on nodes 1-4',
+  ', 2-3 day turnaround',
+  ', 80GB each',
+  ', 99% uptime',
+  ', 10 Gbps',
+  ', RTX 4090 class',
+]
+const PREFIXES = ['', 'I want ', 'Please get me ', 'URGENT ', 'On GCP ', 'We need ']
+
+describe('a thing sold by time, over phrasings made from a small grammar', () => {
+  const pick = seeded(306)
+  const made = Array.from({ length: 4000 }, () => {
+    const [count, spellings] = pick(COUNTS)
+    const [hours, length] = pick(LENGTHS)
+    const tail = `${pick(DEADLINES)}${pick(PRICES)}${pick(LABELS)}`
+    const thing = `${pick(spellings)} ${pick(NOUNS)}`
+    return { count, total: count * hours, prefix: pick(PREFIXES), thing, length, tail }
+  })
+  const tally = (says: (m: (typeof made)[number]) => boolean) => made.filter(says).length
+
+  it('uses every part of the grammar', () => {
+    for (const [, length] of LENGTHS) expect(made.some((m) => m.length === length)).toBe(true)
+    for (const [count] of COUNTS) expect(made.some((m) => m.count === count)).toBe(true)
+  })
+
+  it('never passes the bare count, with the unit named or read from the offer', () => {
+    const words = (m: (typeof made)[number]) => `${m.prefix}${m.thing}${m.length}${m.tail}`
+    expect(
+      tally((m) => verdict(words(m), 'H100 hour', null, m.count) === 'want.quantity_unaccounted'),
+    ).toBe(4000)
+    expect(
+      tally((m) => verdict(words(m), 'H100', 'Test H100 hour', m.count) === 'want.unit_missing'),
+    ).toBe(4000)
+  })
+
+  it('always passes the count times the length', () => {
+    const words = (m: (typeof made)[number]) => `${m.prefix}${m.thing}${m.length}${m.tail}`
+    expect(tally((m) => verdict(words(m), 'H100 hour', null, m.total) === 'pass')).toBe(4000)
+    expect(tally((m) => verdict(words(m), 'H100', 'Test H100 hour', m.total) === 'pass')).toBe(4000)
+  })
+
+  it("always passes the total stated in the seller's unit, alone and beside the words", () => {
+    const alone = (m: (typeof made)[number]) => `${m.prefix}${m.total} H100 hours${m.tail}`
+    const beside = (m: (typeof made)[number]) =>
+      `${m.prefix}${m.total} H100 hours (${m.thing}${m.length})${m.tail}`
+    expect(tally((m) => verdict(alone(m), 'H100 hour', null, m.total) === 'pass')).toBe(4000)
+    expect(tally((m) => verdict(alone(m), 'H100', 'Test H100 hour', m.total) === 'pass')).toBe(4000)
+    expect(tally((m) => verdict(beside(m), 'H100 hour', null, m.total) === 'pass')).toBe(4000)
+    // Beside a stated total, the bare count is still refused.
+    expect(tally((m) => verdict(beside(m), 'H100 hour', null, m.count) !== 'pass')).toBe(4000)
+  })
+
+  it('never passes a count with no length, which it refuses asking how long', () => {
+    const words = (m: (typeof made)[number]) => `${m.prefix}${m.thing}${m.tail}`
+    expect(tally((m) => verdict(words(m), 'H100 hour', null, m.count) !== 'pass')).toBe(4000)
+    expect(tally((m) => verdict(words(m), 'H100', 'Test H100 hour', m.count) !== 'pass')).toBe(4000)
+    const read = readAskedQuantity({ what: 'H100 hour', quantity: 8 }, '8 H100s by Friday')
+    if (!('problem' in read)) throw new Error('expected a problem')
+    expect(read.problem.detail).toContain('no length of time')
+    expect(read.problem.detail).toContain('ask your person how long they want it for')
+  })
+})
+
+/** Things sold by the piece, in the singular and the plural. */
+const THINGS: [one: string, many: string][] = [
+  ['transcript', 'transcripts'],
+  ['logo design', 'logo designs'],
+  ['sticker', 'stickers'],
+  ['blog post', 'blog posts'],
+  ['image', 'images'],
+]
+const PIECE_COUNTS = [2, 3, 5, 12, 24, 50, 500]
+/** What may follow a count of pieces, each with numbers that describe and count nothing more. */
+const AFTER_MANY = [
+  '',
+  ' for 3 months',
+  ' for a 30-minute meeting',
+  ', 1024px each',
+  ' within 24 hours',
+]
+/** What may follow one piece, each with a number that describes it. */
+const AFTER_ONE = [
+  '',
+  ' of my 12-page contract',
+  ' for 12 people',
+  ' on 4 A100s',
+  ' of 5,000 rows',
+  ' for 30 minutes',
+  ' in 3 colours',
+]
+
+describe('a thing sold by the piece, over phrasings made from a small grammar', () => {
+  const pick = seeded(332)
+  const made = Array.from({ length: 2000 }, () => {
+    const [one, many] = pick(THINGS)
+    const tail = `${pick(DEADLINES)}${pick(PRICES)}`
+    return { one, many, count: pick(PIECE_COUNTS), prefix: pick(PREFIXES), tail }
+  })
+
+  it('always passes a plain count of pieces', () => {
+    const passed = made.filter(
+      (m) =>
+        verdict(
+          `${m.prefix}${m.count} ${m.many}${pick(AFTER_MANY)}${m.tail}`,
+          m.one,
+          null,
+          m.count,
+        ) === 'pass',
+    )
+    expect(passed).toHaveLength(2000)
+  })
+
+  it('always passes one piece led by "a", whatever number describes it', () => {
+    const passed = made.filter(
+      (m) => verdict(`${m.prefix}a ${m.one}${pick(AFTER_ONE)}${m.tail}`, m.one, null, 1) === 'pass',
+    )
+    expect(passed).toHaveLength(2000)
+  })
+
+  it('still refuses a quantity that is none of the counts', () => {
+    const refused = made.filter(
+      (m) =>
+        verdict(`${m.prefix}${m.count} ${m.many}${m.tail}`, m.one, null, m.count + 1) !== 'pass',
+    )
+    expect(refused).toHaveLength(2000)
+  })
+})
+
+const counts = (words: string, what = '') => askedNumbers(words, what).counts.map((c) => c.low)
+const hours = (words: string) =>
+  askedNumbers(words).lengths.map((l) =>
+    l.unit === 'day' ? l.amount.low * 24 : l.unit === 'minute' ? l.amount.low / 60 : l.amount.low,
+  )
+const kinds = (words: string) => askedNumbers(words).lengths.map((l) => l.kind)
 
 describe('askedNumbers', () => {
   it('reads the count and the length of use, and sets the money aside', () => {
     expect(askedNumbers(SENTENCE)).toEqual({
-      counts: [8],
-      lengths: [{ amount: 24, unit: 'hour', minutes: 1440, words: '24 hours', kind: 'use' }],
-      range: false,
+      counts: [{ low: 8, high: 8 }],
+      lengths: [{ amount: { low: 24, high: 24 }, unit: 'hour', words: '24 hours', kind: 'use' }],
+      totals: [],
+      articleLed: false,
     })
   })
 
   it('reads lengths written every common way', () => {
-    expect(minutesOf('8 GPUs for 24h')).toEqual([1440])
-    expect(minutesOf('8 GPUs for a day')).toEqual([1440])
-    expect(minutesOf('8 GPUs for half a day')).toEqual([720])
-    expect(minutesOf('8 GPUs for 1.5 days')).toEqual([2160])
-    expect(minutesOf('24 hours of 8 H100s')).toEqual([1440])
-    expect(minutesOf('8 x H100 × 2 weeks')).toEqual([20_160])
-    expect(minutesOf('two A100s for an hour')).toEqual([60])
-    expect(askedNumbers('eight H100s for the next 24 hours').counts).toEqual([8])
+    for (const words of [
+      '8 GPUs for 24h',
+      '8 GPUs for 24H',
+      '8 GPUs for 24 hrs',
+      '8 GPUs for a day',
+      '8 GPUs for 24 straight hours',
+      '8 GPUs for 24 wall-clock hours',
+      '24 hours of 8 H100s',
+    ]) {
+      expect(hours(words), words).toEqual([24])
+    }
+    expect(hours('8 GPUs for half a day')).toEqual([12])
+    expect(hours('8 GPUs for 1.5 days')).toEqual([36])
+    expect(hours('8 GPUs for a day and a half')).toEqual([36])
+    expect(hours('8 GPUs for two and a half days')).toEqual([60])
+    expect(hours('8 GPUs for a couple of days')).toEqual([48])
+    expect(hours('8 GPUs for 2d')).toEqual([48])
+    expect(counts('eight H100s for the next 24 hours')).toEqual([8])
+    // The H in a model's name, apart from its number, is no hour.
+    expect(askedNumbers('4 H 100 cards')).toMatchObject({ lengths: [] })
+  })
+
+  it('reads a length led by "for" as a length of use, whatever follows or stands in it', () => {
+    for (const words of [
+      '8 H100s for 24 hours before Friday',
+      '8 H100s for more than 24 hours',
+      '8 H100s for at least 24 hours',
+      '8 H100s for 24 hours from now',
+      '8 H100s for 24 glorious hours',
+      '8 H100s for 24 hour',
+    ]) {
+      expect(askedNumbers(words), words).toMatchObject({
+        counts: [{ low: 8, high: 8 }],
+        lengths: [{ amount: { low: 24, high: 24 }, unit: 'hour', kind: 'use' }],
+        totals: [],
+      })
+    }
   })
 
   it('marks a length that may only describe the thing, and keeps its number out of the counts', () => {
-    expect(askedNumbers('one 30-minute call with a consultant')).toEqual({
-      counts: [1],
-      lengths: [{ amount: 30, unit: 'minute', minutes: 30, words: '30-minute', kind: 'about' }],
-      range: false,
+    expect(askedNumbers('one 30-minute call with a consultant')).toMatchObject({
+      counts: [{ low: 1, high: 1 }],
+      lengths: [
+        { amount: { low: 30, high: 30 }, unit: 'minute', words: '30-minute', kind: 'about' },
+      ],
     })
-    expect(kindsOf('a 30 minute call')).toEqual(['about'])
-    // Before a stretch of time, or led by "for", it's the length of use.
-    expect(kindsOf('a 24 hour run on 8 H100s')).toEqual(['use'])
-    expect(kindsOf('8 H100s, 24-hour rental')).toEqual(['use'])
-    expect(kindsOf('8 H100s for 24 hour')).toEqual(['use'])
-    expect(kindsOf('8 H100s for a total of 24 hours')).toEqual(['use'])
-    expect(kindsOf('3 files of 45 minutes each')).toEqual(['about'])
-    expect(kindsOf('8 H100s for 24 hours')).toEqual(['use'])
-    expect(kindsOf('an H100 for 1 hour')).toEqual(['use'])
+    expect(kinds('a 30 minute call')).toEqual(['about'])
+    expect(kinds('3 files of 45 minutes each')).toEqual(['about'])
+    // Before a stretch of time it's the length of use.
+    expect(kinds('a 24 hour run on 8 H100s')).toEqual(['use'])
+    expect(kinds('8 H100s, 24-hour rental')).toEqual(['use'])
+    expect(kinds('8 H100s for 24 hours')).toEqual(['use'])
   })
 
   it('reads a deadline and a rate as no length of use', () => {
-    expect(minutesOf('3 transcripts within 24 hours')).toEqual([])
-    expect(minutesOf('3 transcripts in 2 days')).toEqual([])
-    expect(minutesOf('3 transcripts delivered 2 days from now')).toEqual([])
-    expect(minutesOf('3 transcripts, 48 hours notice')).toEqual([])
-    expect(minutesOf('3 transcripts with a 24-hour turnaround')).toEqual([])
-    expect(minutesOf('one GPU hour per day')).toEqual([])
-    expect(minutesOf('2 hours a day for 5 days')).toEqual([120, 7200])
-    expect(minutesOf('H100 time at $2 an hour')).toEqual([])
+    for (const words of [
+      '3 transcripts within 24 hours',
+      '3 transcripts in 2 days',
+      '3 transcripts delivered 2 days from now',
+      '3 transcripts, 48 hours notice',
+      '3 transcripts with a 24-hour turnaround',
+      '3 transcripts, 2-3 day turnaround',
+      'one GPU hour per day',
+      'H100 time at $2 an hour',
+    ]) {
+      expect(askedNumbers(words).lengths, words).toEqual([])
+    }
+    expect(hours('2 hours a day for 5 days')).toEqual([2, 120])
     // The deadline's number counts nothing either.
-    expect(askedNumbers('3 transcripts within 24 hours').counts).toEqual([3])
+    expect(counts('3 transcripts within 24 hours')).toEqual([3])
   })
 
   it('sets aside money, clock times, dates, sizes and percentages', () => {
     const read = askedNumbers(
       '2 GPUs with 80 GB by 5pm on 18 Dec 2026, or Dec 19 at 17:30, ¥50,000 max, 400 USD, 10% off, the 3rd',
     )
-    expect(read).toEqual({ counts: [2], lengths: [], range: false })
-    expect(askedNumbers('by 2026-12-18T23:59:00+09:00 or 12/19').counts).toEqual([])
+    expect(read).toMatchObject({ counts: [{ low: 2, high: 2 }], lengths: [], totals: [] })
+    expect(counts('by 2026-12-18T23:59:00+09:00 or 12/19')).toEqual([])
     // A word that only starts like a month is no date.
-    expect(askedNumbers('5 marketing emails and 2 decoders').counts).toEqual([5, 2])
+    expect(counts('5 marketing emails and 2 decoders')).toEqual([5, 2])
   })
 
   it("never reads the digits of a model's name as a count", () => {
-    expect(askedNumbers('8 H100s and A100s').counts).toEqual([8])
-    expect(askedNumbers('8xH100').counts).toEqual([8])
-    expect(askedNumbers('an RTX 4090 and a Llama 3 70B').counts).toEqual([])
-    expect(askedNumbers('10 RTX 4090 hours')).toMatchObject({ counts: [10], lengths: [] })
+    expect(counts('8 H100s and A100s')).toEqual([8])
+    expect(counts('8xH100')).toEqual([8])
+    expect(counts('an RTX 4090 and a Llama 3 70B')).toEqual([])
+    expect(counts('a Zeta 9', 'Zeta 9 hour')).toEqual([])
+    expect(counts('a Zeta 9')).toEqual([9])
     // A word in capitals before a count of things is no model's name.
-    expect(askedNumbers('On GCP 8 H100s').counts).toEqual([8])
-    expect(askedNumbers('URGENT 8 H100s').counts).toEqual([8])
-    expect(askedNumbers('an XYZ 9000 for a day').counts).toEqual([])
-    expect(askedNumbers('a Zeta 9', 'Zeta 9 hour').counts).toEqual([])
-    expect(askedNumbers('a Zeta 9').counts).toEqual([9])
-    // A count after a plain word in capitals still counts.
-    expect(askedNumbers('GPU 8 of them').counts).toEqual([8])
+    expect(counts('On GCP 8 H100s')).toEqual([8])
+    expect(counts('URGENT 8 H100s')).toEqual([8])
+    expect(counts('GPU 8 of them')).toEqual([8])
+    expect(counts('an XYZ 9000 for a day')).toEqual([])
   })
 
-  it('reads number words, sizes of numbers and a range', () => {
-    expect(askedNumbers('one hundred twenty tokens').counts).toEqual([120])
-    expect(askedNumbers('eight twenty').counts).toEqual([8, 20])
-    expect(askedNumbers('1M tokens').counts).toEqual([1_000_000])
-    expect(askedNumbers('500k and 1.5k').counts).toEqual([500_000, 1500])
-    expect(askedNumbers('3 million tokens').counts).toEqual([3_000_000])
-    expect(askedNumbers('a million tokens').counts).toEqual([1_000_000])
+  it('reads number words, a dozen and the size of a number', () => {
+    expect(counts('one hundred twenty tokens')).toEqual([120])
+    expect(counts('eight twenty')).toEqual([8, 20])
+    expect(counts('2 dozen stickers')).toEqual([24])
+    expect(counts('half a dozen stickers')).toEqual([6])
+    expect(counts('1M tokens')).toEqual([1_000_000])
+    expect(counts('500k and 1.5k')).toEqual([500_000, 1500])
+    expect(counts('3 million tokens')).toEqual([3_000_000])
     // A size what writes the same way is the thing's own.
-    expect(askedNumbers('1M tokens', 'Llama 1M tokens').counts).toEqual([])
+    expect(counts('1M tokens', 'Llama 1M tokens')).toEqual([])
   })
 
   it('reads a range only as a count of things or a length of use', () => {
-    expect(askedNumbers('8 to 10 H100s').range).toBe(true)
-    expect(askedNumbers('an H100 for 2-3 days')).toMatchObject({
-      range: true,
-      lengths: [{ amount: 2, unit: 'day', words: '2-3 days', kind: 'use' }],
-    })
-    expect(askedNumbers('a 30-minute call').range).toBe(false)
+    expect(askedNumbers('8 to 10 H100s').counts).toEqual([{ low: 8, high: 10 }])
+    expect(askedNumbers('an H100 for 2-3 days').lengths).toEqual([
+      { amount: { low: 2, high: 3 }, unit: 'day', words: '2-3 days', kind: 'use' },
+    ])
     for (const words of [
       '8 H100s by 12-20',
       '8 H100s within 2-3 days',
@@ -305,65 +864,138 @@ describe('askedNumbers', () => {
       '8 H100s, 9-5 support',
       '8 H100s on nodes 1-4',
     ]) {
-      expect(askedNumbers(words), words).toEqual({ counts: [8], lengths: [], range: false })
+      expect(askedNumbers(words), words).toMatchObject({
+        counts: [{ low: 8, high: 8 }],
+        lengths: [],
+        totals: [],
+      })
     }
   })
 
+  it("reads a total stated in a seller's unit, and keeps its number out of the counts", () => {
+    expect(askedNumbers('192 H100 hours (8 H100s for 24 hours)')).toMatchObject({
+      counts: [{ low: 8, high: 8 }],
+      totals: [{ amount: 192, unit: 'hour', words: '192 H100 hours' }],
+    })
+    expect(askedNumbers('48 GPU-hours over 2 days').totals).toEqual([
+      { amount: 48, unit: 'hour', words: '48 GPU-hours' },
+    ])
+    expect(askedNumbers('10 RTX 4090 hours').totals).toMatchObject([{ amount: 10, unit: 'hour' }])
+    // "In total" after the first number states a total in the seller's own unit.
+    expect(askedNumbers('8 H100s for 24 hours, 192 in total').totals).toEqual([
+      { amount: 192, unit: null, words: '192 in total' },
+    ])
+    expect(askedNumbers('8 in total for 24 hours').totals).toEqual([])
+  })
+
+  it('says whether a determiner leads the thing', () => {
+    expect(askedNumbers('a translation of my 12-page contract').articleLed).toBe(true)
+    expect(askedNumbers('run my eval job on 4 A100s').articleLed).toBe(true)
+    expect(askedNumbers('3 copies of the report').articleLed).toBe(false)
+  })
+
   it('reads seconds, fortnights, months and a night', () => {
-    expect(minutesOf('for 90 seconds')).toEqual([1.5])
-    expect(minutesOf('for a fortnight')).toEqual([20_160])
-    expect(askedNumbers('for 3 months').lengths).toEqual([
-      { amount: 3, unit: 'month', minutes: null, words: '3 months', kind: 'use' },
+    expect(askedNumbers('for 90 seconds').lengths).toMatchObject([{ unit: 'second' }])
+    expect(askedNumbers('for a fortnight').lengths).toMatchObject([{ unit: 'fortnight' }])
+    expect(askedNumbers('for 3 months').lengths).toMatchObject([
+      { amount: { low: 3, high: 3 }, unit: 'month' },
     ])
-    expect(askedNumbers('8 H100s overnight').lengths).toEqual([
-      { amount: 1, unit: 'night', minutes: null, words: 'overnight', kind: 'use' },
-    ])
+    expect(askedNumbers('8 H100s overnight').lengths).toMatchObject([{ unit: 'night' }])
     expect(askedNumbers('overnight delivery').lengths).toEqual([])
   })
 })
 
 describe('timeUnitOf', () => {
-  it('reads the unit of time what ends in, and none for a bare model name', () => {
+  it('reads the unit of time a thing is sold by from its name', () => {
     expect(timeUnitOf('H100 hour')).toBe('hour')
+    expect(timeUnitOf('Test H100 hour')).toBe('hour')
     expect(timeUnitOf('GPU-hour')).toBe('hour')
     expect(timeUnitOf('H100 hours')).toBe('hour')
+    expect(timeUnitOf('RTX 4090 hour')).toBe('hour')
     expect(timeUnitOf('A100 day')).toBe('day')
     expect(timeUnitOf('H100 month')).toBe('month')
     expect(timeUnitOf('GPU second')).toBe('second')
-    // Only at the end of what, so a unit said earlier names none.
-    expect(timeUnitOf('hourly H100')).toBeNull()
+    expect(timeUnitOf('H100 hour (on demand)')).toBe('hour')
+    expect(timeUnitOf('H100 hour, reserved')).toBe('hour')
+    expect(timeUnitOf('H100 per hour')).toBe('hour')
+    expect(timeUnitOf('hourly H100')).toBe('hour')
+  })
+
+  it('reads none for a thing sold by the piece, a length in its name among them', () => {
     expect(timeUnitOf('H100')).toBeNull()
     expect(timeUnitOf('transcript')).toBeNull()
-    // A word that merely ends in the letters of a unit names none.
     expect(timeUnitOf('Thursday')).toBeNull()
+    expect(timeUnitOf('Call of 30 minutes')).toBeNull()
+    expect(timeUnitOf('Block of 1 hour')).toBeNull()
+    expect(timeUnitOf('Translation, next day')).toBeNull()
+    expect(timeUnitOf('24 hour support plan')).toBeNull()
   })
 })
 
-describe('readAskedQuantity', () => {
-  it("says what the founder's run should have asked for", () => {
-    const read = readAskedQuantity({ what: 'H100', quantity: 8 }, SENTENCE)
-    if (!('problem' in read)) throw new Error('expected a problem')
-    expect(read.problem.code).toBe('want.unit_missing')
-    expect(read.problem.detail).toContain('8 for 24 hours is quantity 192 of "H100 hour"')
-    expect(read.problem.detail).toContain('Nothing was booked or sent.')
+describe('what a refusal says', () => {
+  const detail = (words: string, what: string, quantity: number, item: string | null = null) => {
+    const read = readAskedQuantity({ what, quantity }, words, soldBy(item))
+    if (!('problem' in read)) throw new Error(`${words} passed`)
+    return read.problem.detail
+  }
+
+  it("names the offer and the unit for the founder's run, and the total to state", () => {
+    const said = detail(SENTENCE, 'H100', 8, 'Test H100 hour')
+    expect(said).toMatch(
+      /^The best fit, "Test H100 hour", is sold by the hour, and what names no unit of time, so name it in what, as "H100 hour", and count quantity in it\./,
+    )
+    expect(said).toContain(
+      "State the total in the seller's unit in asked_in_words, such as 192 H100 hours (8 for 24 hours), and give that total as quantity, or ask your person how long they want it for.",
+    )
+    expect(said).toMatch(/Nothing was booked or sent\.$/)
   })
 
-  it('says the 192 that 8 H100s for 24 hours meant', () => {
-    const read = readAskedQuantity({ what: 'H100 hour', quantity: 8 }, SENTENCE)
-    if (!('problem' in read)) throw new Error('expected a problem')
-    expect(read.problem.code).toBe('want.quantity_unaccounted')
-    expect(read.problem.detail).toContain('8 for 24 hours is 8 × 24 hours = 192 H100 hours.')
-  })
-
-  it('asks for the count when the words give a length and none', () => {
-    const read = readAskedQuantity({ what: 'H100 hour', quantity: 192 }, 'an H100 for 24 hours')
-    if (!('problem' in read)) throw new Error('expected a problem')
-    expect(read.problem.detail).toContain(
-      '24 hours with no count is 24 H100 hours, so when your person wants more than one, say how many in asked_in_words.',
+  it('says the total 8 H100s for 24 hours come to', () => {
+    expect(detail(SENTENCE, 'H100 hour', 8)).toContain('such as 192 H100 hours (8 for 24 hours)')
+    expect(detail('an H100 for 24 hours', 'H100 hour', 192)).toContain(
+      'such as 24 H100 hours (24 hours)',
     )
   })
 
-  it('splits a quantity only when the words gave a count and one length', () => {
+  it("never suggests a count times a length for a count the words gave in the seller's unit", () => {
+    const said = detail('48 GPU hours over 2 days', 'GPU hour', 96)
+    expect(said).not.toContain('2304')
+    expect(said).toContain('such as 48 GPU hours (2 days)')
+  })
+
+  it('asks how long for a count with no length', () => {
+    expect(detail('8 H100s by Friday', 'H100 hour', 8)).toMatch(
+      /^Your person's words name 8 and no length of time, so quantity 8 of "H100 hour" can't be told from them\./,
+    )
+  })
+
+  it('asks for hours or days when the words give a month against an hour', () => {
+    const read = readAskedQuantity({ what: 'H100 hour', quantity: 5760 }, '8 H100s for a month')
+    if (!('problem' in read)) throw new Error('expected a problem')
+    expect(read.problem.code).toBe('want.length_unclear')
+    expect(read.problem.detail).toContain('a month, which is no fixed number of hours')
+    expect(read.problem.detail).toContain('how long they mean in hours or days')
+  })
+
+  it('asks for the count outright for a thing sold by the piece, with no word of hours', () => {
+    const said = detail('translate 12 pages', 'translation', 1)
+    expect(said).toBe(
+      "Your person's words name 12, and quantity 1 is none of them. State the count outright in asked_in_words, such as one translation of a 12-page contract, and give that count as quantity, or ask your person how many they want. Nothing was booked or sent.",
+    )
+    expect(said).not.toMatch(/hour/)
+  })
+
+  it('carries the problem in the error thrown where the fits are read', () => {
+    const read = readAskedQuantity({ what: 'H100 hour', quantity: 8 }, SENTENCE)
+    if (!('problem' in read)) throw new Error('expected a problem')
+    const error = new WantWordsRefused(read.problem)
+    expect(error.message).toBe(read.problem.detail)
+    expect(error.problem.code).toBe('want.quantity_unaccounted')
+  })
+})
+
+describe('how a quantity splits', () => {
+  it('splits only by one count the words gave times one length', () => {
     expect(readAskedQuantity({ what: 'H100 hour', quantity: 192 }, SENTENCE)).toEqual({
       split: { count: 8, length: 24, unit: 'hour' },
     })
@@ -388,14 +1020,6 @@ describe('readAskedQuantity', () => {
     expect(readAskedQuantity({ what: 'H100 hour', quantity: 192 }, words)).toEqual({
       split: { count: 8, length: 24, unit: 'hour' },
     })
-  })
-
-  it('asks for a length in hours or days when the words give one in months', () => {
-    const read = readAskedQuantity({ what: 'H100 hour', quantity: 5760 }, '8 H100s for a month')
-    if (!('problem' in read)) throw new Error('expected a problem')
-    expect(read.problem.code).toBe('want.length_unclear')
-    expect(read.problem.detail).toContain('a month, which is no fixed number of hours')
-    expect(read.problem.detail).toContain('in hours or days')
   })
 })
 
