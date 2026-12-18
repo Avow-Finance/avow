@@ -14,27 +14,102 @@ navigation:
         path: ./docs/pages/introduction.mdx
       - page: Avow explained simply
         path: ./docs/pages/avow-explained-simply.mdx
-      - page: Trust model
-        path: ./docs/pages/trust-model.mdx
-      - page: A commitment's lifecycle
-        path: ./docs/pages/commitment-lifecycle.mdx
-      - page: When a deal goes wrong
-        path: ./docs/pages/when-a-deal-goes-wrong.mdx
-      - page: Connect your own agent
-        path: ./docs/pages/connect-your-agent.mdx
+  # The guides lead with what someone wants their agent to do. Each page sets its own slug in its
+  # frontmatter, so moving a page between sections here never changes its address.
+  - section: What do you want to do?
+    contents:
+      - page: Buy something
+        path: ./docs/pages/buy-something.mdx
+      - page: Sell something
+        path: ./docs/pages/sell-something.mdx
+      - page: Negotiate a deal
+        path: ./docs/pages/negotiate-a-deal.mdx
+      - page: Govern an agent
+        path: ./docs/pages/govern-an-agent.mdx
+      - page: Verify a commitment
+        path: ./docs/pages/verify-a-commitment.mdx
+  - section: Reference
+    contents:
+      - page: Tools and commands
+        path: ./docs/pages/tools.mdx
+      - api: API reference
       - page: Model compatibility
         path: ./docs/pages/model-compatibility.mdx
+  # Every rule in full. These pages move here unchanged, with their slugs and anchors.
+  - section: Specifications
+    collapsed: true
+    contents:
+      - section: Agents and authority
+        contents:
+          - page: Connect your own agent
+            path: ./docs/pages/connect-your-agent.mdx
+          - page: Business activation
+            path: ./docs/pages/business-activation.mdx
+          - page: Approval requests
+            path: ./docs/pages/approval-requests.mdx
+          - page: Price limits
+            path: ./docs/pages/price-limits.mdx
+          - page: Slices for workers
+            path: ./docs/pages/slices.mdx
+          - page: Embeds
+            path: ./docs/pages/embeds.mdx
+          - page: Test dollar top-ups
+            path: ./docs/pages/top-ups.mdx
+          - page: Business checks
+            path: ./docs/pages/business-check.mdx
+      - section: Buying
+        contents:
+          - page: Wants
+            path: ./docs/pages/want.mdx
+          - page: Bookings a person confirms
+            path: ./docs/pages/confirmed-bookings.mdx
+          - page: Services sold by quantity
+            path: ./docs/pages/services.mdx
+      - section: Selling
+        contents:
+          - page: Seller's mandates
+            path: ./docs/pages/seller-mandate.mdx
+          - page: Listing offers with Avow
+            path: ./docs/pages/offer-listings.mdx
+          - page: Supplier adapter
+            path: ./docs/pages/supplier-adapter.mdx
+      - section: Bargaining
+        contents:
+          - page: Negotiation threads
+            path: ./docs/pages/negotiation.mdx
+          - page: Sealed auctions
+            path: ./docs/pages/auctions.mdx
+      - section: Money and disputes
+        contents:
+          - page: Trust model
+            path: ./docs/pages/trust-model.mdx
+          - page: A commitment's lifecycle
+            path: ./docs/pages/commitment-lifecycle.mdx
+          - page: When a deal goes wrong
+            path: ./docs/pages/when-a-deal-goes-wrong.mdx
+          - page: Contesting a charge
+            path: ./docs/pages/contesting.mdx
+          - page: Commitment events
+            path: ./docs/pages/commitment-events.mdx
+          - page: Relay refusals
+            path: ./docs/pages/relay-refusals.mdx
+      - section: Composable commitments
+        contents:
+          - page: Version 3 terms
+            path: ./docs/pages/terms-v3.mdx
+          - page: Checking dependencies
+            path: ./docs/pages/dependency-check.mdx
+          - page: Jobs
+            path: ./docs/pages/jobs.mdx
+          - page: Committing to a quote
+            path: ./docs/pages/commit-to-quote.mdx
+          - page: Build an autonomous business
+            path: ./docs/pages/autonomous-business.mdx
+  - section: Walkthroughs
+    collapsed: true
+    contents:
       - page: Run all four in an hour
         path: ./docs/pages/walkthroughs/overview.mdx
-  # The outcome sections lead with what someone wants their agent to do. Each page sets its own
-  # slug in its frontmatter, so moving a page between sections here never changes its address.
-  - section: Buy something
-    path: ./docs/pages/buy-something.mdx
-    contents:
-      - page: Bookings a person confirms
-        path: ./docs/pages/confirmed-bookings.mdx
-      - page: Test dollar top-ups
-        path: ./docs/pages/top-ups.mdx
       - page: Your agent's first deal
         path: ./docs/pages/walkthroughs/first-deal.mdx
       - page: A kept booking
@@ -45,72 +120,20 @@ navigation:
         path: ./docs/pages/walkthroughs/dispute.mdx
       - page: A deal that goes wrong
         path: ./docs/pages/walkthroughs/deal-goes-wrong.mdx
-      - page: Contesting a charge
-        path: ./docs/pages/contesting.mdx
-  - section: Sell something
-    path: ./docs/pages/sell-something.mdx
-    contents:
-      - page: Services sold by quantity
-        path: ./docs/pages/services.mdx
-      - page: Wants
-        path: ./docs/pages/want.mdx
-      - page: Listing offers with Avow
-        path: ./docs/pages/offer-listings.mdx
-      - page: Seller's mandates
-        path: ./docs/pages/seller-mandate.mdx
-      - page: Your agent as a salesperson
-        path: ./docs/pages/walkthroughs/salesperson.mdx
-      - page: Supplier adapter
-        path: ./docs/pages/supplier-adapter.mdx
-      - page: Business checks
-        path: ./docs/pages/business-check.mdx
-  - section: Negotiate a deal
-    path: ./docs/pages/negotiate-a-deal.mdx
-    contents:
-      - page: Negotiation threads
-        path: ./docs/pages/negotiation.mdx
-      - page: Sealed auctions
-        path: ./docs/pages/auctions.mdx
-  - section: Govern an agent
-    path: ./docs/pages/govern-an-agent.mdx
-    contents:
-      - page: Approval requests
-        path: ./docs/pages/approval-requests.mdx
-      - page: Business activation
-        path: ./docs/pages/business-activation.mdx
-      - page: Price limits
-        path: ./docs/pages/price-limits.mdx
-      - page: Slices for workers
-        path: ./docs/pages/slices.mdx
       - page: Limits that hold
         path: ./docs/pages/walkthroughs/limits.mdx
       - page: A limit raised on approval
         path: ./docs/pages/walkthroughs/raise-a-limit.mdx
-      - page: Embeds
-        path: ./docs/pages/embeds.mdx
-  - section: Verify a commitment
-    path: ./docs/pages/verify-a-commitment.mdx
-    contents:
-      - page: Checking dependencies
-        path: ./docs/pages/dependency-check.mdx
-      - page: Commitment events
-        path: ./docs/pages/commitment-events.mdx
-  - section: Build an autonomous business
-    path: ./docs/pages/autonomous-business.mdx
-    contents:
-      - page: Jobs
-        path: ./docs/pages/jobs.mdx
-      - page: Committing to a quote
-        path: ./docs/pages/commit-to-quote.mdx
-  - section: Reference
-    contents:
-      - page: Tools and commands
-        path: ./docs/pages/tools.mdx
-      - page: Version 3 terms
-        path: ./docs/pages/terms-v3.mdx
-      - page: Relay refusals
-        path: ./docs/pages/relay-refusals.mdx
-      - api: API reference
+      - page: Your agent as a salesperson
+        path: ./docs/pages/walkthroughs/salesperson.mdx
+# Every page's Markdown, which an agent reads, opens with this line in place of Fern's own.
+agents:
+  page-directive: >-
+    Avow's docs, for agents. Add .md to any page's address for its Markdown, and read
+    https://avow.docs.buildwithfern.com/llms.txt for every page. Search these docs with the MCP
+    server at https://avow.docs.buildwithfern.com/_mcp/server. To act on Avow, follow
+    https://avow.docs.buildwithfern.com/docs/get-started/agent-setup.md and ask your person before
+    you install anything.
 # Light follows avow.finance's white and violet, and dark keeps the black and white it had.
 colors:
   accentPrimary:
