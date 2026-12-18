@@ -1,7 +1,7 @@
 ---
 title: Approval request
 slug: docs/concepts/approval-request
-subtitle: An approval request is one ask an agent makes for authority it doesn't hold, stored with its exact terms, which only the business's passkey decides.
+subtitle: What an agent can ask for, what a request records, how the passkey decides it, and the limits on asking.
 ---
 
 An approval request is one ask an agent makes for authority it doesn't hold, stored with its exact terms, which only the business's passkey decides. An agent allowed \$200 for one commitment that needs to hold \$250 asks to raise that limit to \$300, the request waits up to a day, and the agent can hold \$250 only once the request is active.
@@ -13,6 +13,7 @@ An approval request is one ask an agent makes for authority it doesn't hold, sto
 | Authority for a new agent | Puts the agent's key on the business's account under limits the administrator sets |
 | A higher limit | Raises the most for one commitment or the most held at once |
 | A supplier | Names one more supplier the agent may commit with |
+| Listed suppliers, up to a cap | Lets the lock hold reserves with every supplier the testnet's registry lists, up to a cap for the whole business |
 | Several changes at once | Replaces the mandate with one carrying every change asked for |
 | One booking | Lets one reserve through that the mandate hands to a person, and widens nothing |
 | A seller's mandate, or one sale | Signs limits for a selling agent, or lets one sale through once within a day |
@@ -22,7 +23,7 @@ An approval request is one ask an agent makes for authority it doesn't hold, sto
 
 Each request carries its kind, the exact terms, a reason and when it expires. Beside them Avow stores the basis, which is the state the request was made against, such as the mandate the agent held when it asked.
 
-The reason for a raise is a code from a fixed list, and Avow shows its own words for it. An agent writes no free text into a raise, so a request can't carry instructions to whoever reads it.
+The reason for a raise is a code from a fixed list, and Avow shows its own words for it. An agent writes no free text into a raise, so a raise can't carry instructions to whoever reads it. A request for several changes carries the agent's reason for each, held to rules of its own.
 
 ## Deciding
 
@@ -46,9 +47,7 @@ A request is never a way to wear a person down.
 - After a decline, the agent waits a day before asking the same again.
 - A change waits a day for a decision, and a new agent's request waits an hour.
 
-## Ceilings
-
-On testnet a request for several changes at once is held to ceilings Avow publishes, \$3,000 for one commitment and \$10,000 at once, for each value it widens. A request for one higher limit isn't held to them, so read its figure before you approve.
+On testnet some asks are also held to ceilings Avow publishes, which [Test and real money](/docs/concepts/testnet#what-testnet-changes) lists.
 
 ## Related
 

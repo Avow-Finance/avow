@@ -1,7 +1,7 @@
 ---
 title: Business
 slug: docs/concepts/business
-subtitle: A business is the company that stands behind its agents, with one account on Tempo that holds its money, its lock and the passkey that signs for it.
+subtitle: What a business holds on Tempo, who speaks for it, how it buys and sells, and what a sandbox business is on testnet.
 ---
 
 A business is the company that stands behind its agents, with one account on Tempo that holds its money, its lock and the passkey that signs for it. When Zushi Labs' agent books 192 H100 hours for \$384, the \$192 held for the seller sits in Zushi Labs' own lock, and nothing but Zushi Labs' passkey can change what that agent may do.
@@ -21,12 +21,6 @@ The administrator is the person who holds the passkey. Only the administrator ap
 
 A passkey shows that the account's key signed. It doesn't show who held the device, so before real money a business's verification and its administrator's authority are separate requirements of their own.
 
-## How one starts
-
-An agent whose person has no business starts a setup. It asks for the business's name and country, proposes its own first limits, and sends one link. The person creates the passkey on that page and approves. The agent holds authority only once the business, its lock and its mandate have all landed, and a half-finished setup grants nothing.
-
-A person can also set a business up in the console first and connect agents to it afterwards, each from a folder of its own.
-
 ## Buying and selling
 
 One business can do both. A buying agent reserves from the business's lock. A selling agent reserves nothing, since each buyer holds its reserve in its own lock, and it quotes and accepts with a signing key the administrator registers, under a [seller's mandate](/docs/concepts/seller-mandate).
@@ -38,10 +32,6 @@ Every business here is a sandbox business. Giving a name creates one with nothin
 - A new business gets test dollars from the sandbox's faucet, and one top-up a day after that.
 - A business can run a check of itself. On testnet every check is simulated, and a pass changes no standing and no limit.
 - Ten agent requests can wait on one business at a time, each for an hour.
-
-## What a commitment says about a business
-
-A [commitment](/docs/concepts/what-is-a-commitment) shows that a business's lock holds money for one supplier under terms both signed. It says nothing about who the business is, whether it will pay the price or whether it has delivered before. Read the lock for the money, and treat everything else about a business as unverified until Avow verifies businesses.
 
 ## Related
 

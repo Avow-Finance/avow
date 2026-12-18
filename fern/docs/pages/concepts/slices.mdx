@@ -1,7 +1,7 @@
 ---
-title: Slices for workers
+title: Slice
 slug: docs/concepts/slices
-subtitle: A slice is a narrower piece of its own authority that an agent hands a worker it starts, so a person signs once for the agent and never for each worker.
+subtitle: How an agent hands a worker a narrower piece of its own authority, what a slice may hold and who holds a worker to it.
 ---
 
 A slice is a narrower piece of its own authority that an agent hands a worker it starts, so a person signs once for the agent and never for each worker. An agent that may hold \$1,000 at once hands two workers \$600 each, and when the first holds \$600 the second can hold only \$400, since together they never pass the agent's \$1,000.
@@ -36,10 +36,6 @@ A worker has a key of its own, which signs its requests to Avow so Avow knows wh
 
 An agent can narrow or end any slice in its own tree of workers. Ending is for good, and a worker's key that was ended never holds a slice again. An agent can revoke no other agent and nothing outside its own tree. Stopping the agent itself is the administrator's step, with the passkey, and since the agent's key funds every worker's reserve, its workers can fund nothing after that.
 
-## From an agent
-
-The MCP server's `delegate` tool hands out a slice, `slices` lists them with what each holds, and `end_slice` ends one. An agent turns them on with `enable_tools`, naming the set `workers`. From code, `delegationOnThisMachine` in `@avow-finance/sdk/slices` does the same.
-
 ## What it doesn't do yet
 
 A worker runs only on its agent's machine, in the agent's process or another process beside it. A worker on another machine can't reach the agent's key, so it needs a mandate of its own that a person signs.
@@ -48,4 +44,4 @@ A worker runs only on its agent's machine, in the agent's process or another pro
 
 - [Mandate](/docs/concepts/mandate), what a slice divides
 - [Agent's key](/docs/concepts/agent-key), the key that funds a worker's reserves
-- [Slices for workers](/docs/reference/slices), every message and check in full
+- [Slices for workers](/docs/reference/slices), the tools, the calls and every check in full

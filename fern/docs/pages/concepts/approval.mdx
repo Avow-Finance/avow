@@ -1,7 +1,7 @@
 ---
 title: Approval
 slug: docs/concepts/approval
-subtitle: An agent asks and a person approves with a passkey, so no call an agent can reach approves a request, widens a limit or revokes another agent.
+subtitle: What a person's passkey signature grants, the two kinds of signature, what a link and a pairing code do, and what no agent can do.
 ---
 
 An approval is the administrator's passkey signature on one thing an agent asked for. An agent allowed \$200 for one commitment asks to raise it to \$500, nothing changes while the request waits, and once the administrator approves and the change is active, the agent can reserve up to \$500 for one commitment.
@@ -10,14 +10,7 @@ The model proposes, Avow checks, and a person signs. That order holds everywhere
 
 ## What an agent can ask for
 
-| Request | What the person approves |
-| --- | --- |
-| Setup | A new business, its passkey and the agent's first limits, in one link |
-| Connection | An agent's key joining a business that exists, with the limits the person sets |
-| Change | More for one commitment, more at once, a supplier named, a category added, or several of these together |
-| Booking | One reserve the mandate hands to a person, inside every limit |
-| Seller's mandate | What a selling agent may sell, at what price and to whom |
-| Sale | One sale a seller's mandate hands to a person |
+An agent asks for a setup, a connection to a business that exists, a change to its limits, one booking, a seller's mandate or one sale. [Approval request](/docs/concepts/approval-request#what-an-agent-can-ask-for) lists each ask and what approving it does.
 
 An agent asks with the exact terms and a reason in its own words. Avow stores the request with what it read when the request arrived. When that changes before the person decides, the request goes stale and the agent asks again.
 
@@ -31,6 +24,8 @@ A signature card says which kind it is.
 ## What a link does
 
 An approval link names a request and grants nothing to whoever opens it. The page asks for the business's passkey, shows a pairing code that matches the one the agent gave, and binds the approval to the exact agent key and terms on the card. A change after the card was shown needs a fresh review.
+
+The pairing code, such as `7KQ2-MX4P`, is eight characters worked out from the agent's key. The agent shows it when it asks, and the approval page works the same code out from the key in the request, so matching codes mean the request on your screen came from the agent in your terminal.
 
 ## What a passkey proves
 

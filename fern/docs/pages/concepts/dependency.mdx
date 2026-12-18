@@ -1,7 +1,7 @@
 ---
 title: Dependency
 slug: docs/concepts/dependency
-subtitle: A dependency is another business's booking that a commitment names as what it relies on, which the buyer checks on the chain before it funds.
+subtitle: How a commitment names a booking it relies on, the five tests of that booking, and what a pass proves and leaves out.
 ---
 
 A dependency is another business's booking that a commitment names as what it relies on. A reseller sells a \$40 fine-tuning job and books one H100 for it, the job's terms name that booking, and the customer's agent reads the booking on the chain before it holds \$10 for the job, the larger of the job's two charges.
@@ -28,7 +28,7 @@ The check reads the reseller's lock and runs five tests on each booking named.
 | Terms | The lock holds it under the terms hash the sale names |
 | Fit | The sale asks for the same GPU and region, no more of them, inside the booking's window |
 
-Three parties run it, each reading the lock for itself. The customer runs it before it funds, Avow's API before it approves the reserve, and the reseller's own verifier before it accepts.
+Where the terms show the customer the bookings relied on, three parties run it, each reading the lock for itself. The customer runs it before it funds, Avow's API before it approves the reserve, and the reseller's own verifier before it accepts. Where the terms leave that check to Avow, the customer relies on Avow's and checks only that Avow's approval names the terms it holds.
 
 ## Two locks, two reserves
 

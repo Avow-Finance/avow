@@ -1,7 +1,7 @@
 ---
 title: Agent's key
 slug: docs/concepts/agent-key
-subtitle: An agent's key is the key an agent makes and keeps in its own folder, which funds its reserves inside a daily limit that Tempo enforces.
+subtitle: Where an agent's key lives, what Tempo's keychain holds it to, what a key for one booking can do, and how the other keys differ.
 ---
 
 An agent's key is the key an agent makes for itself and keeps in `.avow` in its own folder, which funds every reserve it makes inside a daily limit Tempo enforces. With a daily limit of \$1,000, a key that funds a \$192 reserve has \$808 left that day, and a \$900 reserve is refused as `keychain.over_daily_limit` until its day starts again.
@@ -14,17 +14,13 @@ The agent's entry points and the MCP server load no code that holds the business
 
 ## What holds it
 
-The business's passkey puts the key on the business account's keychain when it approves the agent. From then on Tempo itself refuses what the key isn't allowed.
+The business's passkey puts the key on the business account's keychain when the administrator approves the agent, having matched the [pairing code](/docs/concepts/approval#what-a-link-does) the agent showed. From then on Tempo itself refuses what the key isn't allowed.
 
 - **A daily limit.** The most the key moves in a day. The setup page starts it at \$1,000, and a setup can't set it above \$5,000 on testnet.
 - **An expiry.** The key stops signing when its authority ends.
 - **One call.** The key can fund a reserve on the business's [lock](/docs/concepts/reserve-and-lock#the-lock) and call nothing else there. It can't cancel, dispute or move money out.
 
 The [mandate](/docs/concepts/mandate) is bound to the same key. The agent's SDK and Avow's API check each booking against it, and the lock takes a reserve only with Avow's approval. An agent that skipped its own check would still meet Avow, the lock and the keychain.
-
-## The pairing code
-
-When an agent asks for authority it shows a pairing code such as `7KQ2-MX4P`, eight characters worked out from its key. The approval page works the same code out from the key in the request. Matching codes mean the request on your screen came from the agent in your terminal.
 
 ## A key for one booking
 
@@ -37,7 +33,7 @@ The administrator revokes a key with the passkey. Tempo then refuses everything 
 ## Other keys
 
 - **A signing key** is what a selling agent quotes, accepts and reports charges with. It moves no money, so no keychain limit applies to it, and a [seller's mandate](/docs/concepts/seller-mandate) binds it.
-- **A worker's key** signs a worker's requests to Avow and goes on no keychain. The agent's own key funds what its workers book, as [Slices for workers](/docs/concepts/slices) explains.
+- **A worker's key** signs a worker's requests to Avow and goes on no keychain. The agent's own key funds what its workers book, as [Slice](/docs/concepts/slices) explains.
 
 ## Related
 

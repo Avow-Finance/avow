@@ -1,14 +1,14 @@
 ---
 title: Charge
 slug: docs/concepts/charge
-subtitle: A charge is money a supplier takes from a buyer's reserve for a late cancellation or a no-show, capped by the terms both sides signed.
+subtitle: The two charges a reserve backs, how a supplier reports one, how Avow answers it and when the lock pays it.
 ---
 
 A charge is money a supplier takes from a buyer's reserve for a late cancellation or a no-show, capped by the terms both sides signed. On a \$384 booking with \$192 held, a late cancellation can cost up to \$76.80 and a no-show up to \$192, and once Avow confirms a \$76.80 charge the other \$115.20 goes straight back to the buyer.
 
 ## Two kinds, and no others
 
-- **Late cancellation.** The buyer cancels after free cancellation ended. In the example that's chargeable from minute 15 until the delivery deadline.
+- **Late cancellation.** The buyer cancels after free cancellation ended. In the example that's chargeable from minute 15.
 - **No-show.** The buyer doesn't take what it booked. That's chargeable from the delivery deadline.
 
 The [lock](/docs/concepts/reserve-and-lock#the-lock) knows these two and nothing else. The price of the work is never a charge. It's billed outside the lock, so an unpaid invoice is a debt under the agreement and no part of the reserve.
@@ -35,7 +35,7 @@ A report Avow leaves unanswered past its deadline goes to a ruling once any acco
 
 ## When it pays
 
-A confirmed charge waits out the contest window, ten minutes on the testnet locks. With no [dispute](/docs/concepts/dispute), the lock pays the supplier the charge. A dispute pauses it for a ruling, and a ruling moves no more than the reported charge.
+A confirmed charge waits out the contest window its terms set, ten minutes for a service or a job on testnet. With no [dispute](/docs/concepts/dispute), the lock pays the supplier the charge. A dispute pauses it for a ruling, and a ruling moves no more than the reported charge.
 
 ## What a charge is and isn't
 

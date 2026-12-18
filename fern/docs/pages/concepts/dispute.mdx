@@ -1,10 +1,10 @@
 ---
 title: Dispute
 slug: docs/concepts/dispute
-subtitle: A dispute is a business contesting a charge on its own lock with its passkey, which pauses the charge until someone rules on it.
+subtitle: Who can dispute a charge and when, what the reason and the statement are, and who rules on it.
 ---
 
-A dispute is a business contesting a charge on its own lock, which pauses the charge until someone rules on it. A disputed \$76.80 charge that Avow had confirmed and nobody rules on by day 90 pays the supplier \$38.40 and returns \$38.40 to the buyer, and one Avow never confirmed returns all \$76.80.
+A dispute is a business contesting a charge on its own lock, which pauses the charge until someone rules on it. When a supplier reports a \$76.80 late-cancellation charge on a \$384 booking and the buyer disputes it, the lock holds that \$76.80 where it is, and the ruling that follows gives the supplier at most \$76.80.
 
 ## Who can dispute
 
@@ -14,7 +14,7 @@ Only the business, with its root key, which for a business set up in the console
 
 The lock takes one dispute for each commitment, in two cases.
 
-- **A confirmed charge**, until its contest window closes. On the testnet locks that's ten minutes from Avow's confirmation.
+- **A confirmed charge**, until the contest window its terms set closes. That's ten minutes from Avow's confirmation for a service or a job on testnet.
 - **A report Avow hasn't yet confirmed or referred**, at any time.
 
 A dispute can't be taken back, and its reason stays on the chain.
@@ -23,24 +23,17 @@ A dispute can't be taken back, and its reason stays on the chain.
 
 Every dispute names one of six reasons, and the reason has to answer the kind of [charge](/docs/concepts/charge).
 
-| Reason | Answers |
-| --- | --- |
-| The business never cancelled | A late cancellation |
-| The business cancelled before free cancellation ended | A late cancellation |
-| The business showed up and the job started | A no-show |
-| The supplier didn't provide what the terms promise | A no-show |
-| The charge is the wrong kind or the wrong amount | Any charge |
-| Another reason, which the statement sets out | Any charge |
+A no-show can't have been a late cancellation, so the business never cancelling answers only a late cancellation, and the job having started answers only a no-show. Two reasons answer any charge, that it's the wrong kind or amount, and another reason the statement sets out. [Contesting a charge](/docs/charges-and-disputes/contesting#the-six-reasons) lists all six.
 
 The statement is the business's account in its own words, up to 4,000 bytes. Its hash goes on the chain with the dispute, so it can't change afterwards, and the text goes to Avow once that block is final.
 
 ## Who rules
 
-- **Avow**, until day 30 from the pause, on the records, the reason and the statement.
-- **The arbiter the terms name**, from day 30 until day 90.
-- **The terms' default**, at day 90 with no ruling. Any account can then send `trigger` and the lock settles. A charge Avow confirmed pays the supplier the terms' day-90 share, half on the demo deployment, and one it never confirmed goes back to the buyer in full.
+Avow rules first. It rules on the records, the reason and the statement until day 30, counted from the pause, and a ruling gives the supplier at most the reported charge. The supplier can also give the reserve back at any point before a ruling is posted.
 
-A ruling gives the supplier at most the reported charge. The supplier can also give the whole reserve back at any point before a ruling is posted.
+From day 30 until day 90, the arbiter the terms name can rule instead.
+
+With no ruling by day 90, the terms' default settles it, and any account can send `trigger` to make the lock apply it. A charge Avow confirmed pays the supplier the terms' day-90 share, half on the demo deployment, so the \$76.80 above pays \$38.40 each way. A charge Avow never confirmed goes back to the buyer in full.
 
 ## What a dispute means
 

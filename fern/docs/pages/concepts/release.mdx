@@ -1,19 +1,19 @@
 ---
 title: Release
 slug: docs/concepts/release
-subtitle: Release is a reserve, less any charge, going back to the business that held it, on a date the terms fix and without waiting on Avow.
+subtitle: When a reserve goes back to the business that held it, who can make the lock return it, and what release leaves unsettled.
 ---
 
-Release is a reserve, less any charge, going back to the business that held it. The \$192 held for a \$384 booking comes back whole a day after the delivery deadline when the booking is kept, comes back at once when the buyer cancels within the first 15 minutes, and comes back as \$115.20 when a \$76.80 late-cancellation charge is confirmed.
+Release is a reserve, less any charge, going back to the business that held it. The \$192 held for a \$384 booking comes back a day after the delivery deadline when the booking is kept, comes back at once when the buyer cancels within the first 15 minutes, and comes back as \$115.20 when a \$76.80 late-cancellation charge is confirmed.
 
 ## When a reserve comes back
 
 | What happened | When the money returns |
 | --- | --- |
 | The supplier never accepted | At the acceptance deadline, 15 minutes after a service's terms were built |
-| The buyer cancelled while cancelling was free | At once, the whole reserve |
+| The buyer cancelled while cancelling was free | At once, whatever the lock still holds |
 | The booking was kept and nothing was reported | At the release date, a day after the delivery deadline |
-| The supplier gave it back | At once, the whole reserve |
+| The supplier gave it back | At once, whatever the lock still holds |
 | A charge was confirmed or referred | Everything above the charge at once, and the charge itself by how that charge ends |
 | The buyer's agent was revoked before acceptance | Avow returns it, and the lock returns it at the acceptance deadline at the latest |
 
@@ -35,14 +35,7 @@ It doesn't refill the key's daily limit, which counts what the key moved that da
 - **Whether the work was done.** The lock can't see GPUs running or a file delivered. It sees dates and signatures.
 - **The record.** The commitment stays readable on the chain after it ends, with how it ended.
 
-## The four endings
-
-Release is one of four ways a [commitment](/docs/concepts/commitment) ends.
-
-- **Released.** The whole reserve went back.
-- **Charged.** A [charge](/docs/concepts/charge) went to the supplier and the rest went back.
-- **Resolved.** A [dispute](/docs/concepts/dispute) was ruled on or settled by the day-90 default.
-- **Expired.** It lapsed before anything was reserved.
+Release is one of four ways a commitment ends, and [Commitment](/docs/concepts/commitment#how-it-ends) lists all four.
 
 ## On testnet
 

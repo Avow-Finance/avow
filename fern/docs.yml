@@ -63,7 +63,7 @@ navigation:
             path: ./docs/pages/concepts/approval.mdx
           - page: Approval request
             path: ./docs/pages/concepts/approval-request.mdx
-          - page: Slices for workers
+          - page: Slice
             path: ./docs/pages/concepts/slices.mdx
       - section: How agents reach terms
         contents:
