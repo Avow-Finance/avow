@@ -123,3 +123,45 @@ describe('nodePlatform', () => {
     expect(nodePlatform.session?.()).toBeNull()
   })
 })
+
+describe('the store a command opens by default', () => {
+  const saved = {
+    home: process.env.HOME,
+    profile: process.env.USERPROFILE,
+    agent: process.env.AVOW_AGENT,
+  }
+  afterEach(() => {
+    for (const [name, value] of [
+      ['HOME', saved.home],
+      ['USERPROFILE', saved.profile],
+      ['AVOW_AGENT', saved.agent],
+    ] as const) {
+      if (value === undefined) delete process.env[name]
+      else process.env[name] = value
+    }
+  })
+
+  it('keeps a named agent in the home folder, only its user can open, from any working folder', async () => {
+    const home = mkdtempSync(join(tmpdir(), 'avow-home-'))
+    process.env.HOME = home
+    process.env.USERPROFILE = home
+    process.env.AVOW_AGENT = 'buyer'
+    const store = fileStore()
+    const dir = join(home, '.avow', 'agents', 'buyer')
+    expect(store.place).toBe(dir)
+    await store.write('agent', '{}')
+    expect(readFileSync(join(dir, 'agent.json'), 'utf8')).toBe('{}')
+    expect(readFileSync(join(dir, '.gitignore'), 'utf8')).toContain('*')
+    if (process.platform !== 'win32') {
+      expect(statSync(join(dir, 'agent.json')).mode & 0o777).toBe(0o600)
+      for (const d of [dir, join(home, '.avow'), join(home, '.avow', 'agents')]) {
+        expect(statSync(d).mode & 0o777, d).toBe(0o700)
+      }
+    }
+  })
+
+  it("keeps the working folder's .avow when no agent is named", () => {
+    delete process.env.AVOW_AGENT
+    expect(fileStore().place).toBe(join(process.cwd(), '.avow'))
+  })
+})

@@ -90,7 +90,7 @@ export async function salesOutput(
   since?: bigint,
 ): Promise<string[]> {
   return [
-    `From ${SANDBOX_DIR} in this folder. Buyers aren't named, since the folder doesn't keep them.`,
+    `From ${store.place ?? `${SANDBOX_DIR} in this folder`}. Buyers aren't named, since the agent's records don't keep them.`,
     ...salesLines(await salesReport(store, now, since)),
   ]
 }

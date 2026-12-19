@@ -1,6 +1,7 @@
 import { REASON_GUIDE } from '@avow-finance/spec'
 import { CONNECT_FIRST } from '../sandbox/mailbox-context.js'
 import { ASK_FOR_SELLER_MANDATE } from '../sandbox/seller-mandate.js'
+import { type AgentPlace, folderAgent } from './agent-home.js'
 import { COMMAND_AVAILABILITY } from './availability.js'
 import { TERMS_COMMAND } from './guided-bargain.js'
 import { PUBLISH_FIRST } from './guided-setup.js'
@@ -9,11 +10,19 @@ import { ASK_CHANGE_FROM_FILE } from './want.js'
 
 /**
  * An MCP client can start the server from any folder, while every `avow-sandbox` command acts on
- * the folder it runs in. So each command line the server gives a model names the agent's folder,
- * and the server's instructions say which folder that is.
+ * the folder it runs in unless it names an agent. So each command line the server gives a model
+ * names its agent, by `--agent` for a named agent and by a `cd` into the folder for a folder agent,
+ * and the server's instructions say which agent that is. A string is a folder agent's folder.
  */
 
+const placeOf = (where: AgentPlace | string): AgentPlace =>
+  typeof where === 'string' ? folderAgent(where) : where
+
+/** Commands that act on no one agent, which pick or name their agent themselves. */
+const NOT_ONE_AGENT = new Set(['init', 'agent'])
+
 const COMMANDS = Object.keys(COMMAND_AVAILABILITY)
+  .filter((c) => !NOT_ONE_AGENT.has(c))
   .map((c) => c.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'))
   .join('|')
 
@@ -27,29 +36,34 @@ const COMMAND_LINE = new RegExp(
 )
 
 /**
- * The text with each command line it gives starting in the agent's folder, as
- * `cd <dir> && npx avow-sandbox ...`, so it acts on that agent wherever the model's shell is.
+ * The text with each command line it gives acting on the agent wherever the model's shell is, as
+ * `npx avow-sandbox --agent <name> ...` for a named agent and `cd <dir> && npx avow-sandbox ...`
+ * for a folder agent.
  */
-export function inAgentFolder(dir: string, text: string): string {
-  return text.replace(
-    COMMAND_LINE,
-    (_whole, version: string | undefined) =>
-      `cd ${shellWord(dir)} && npx avow-sandbox${version ?? ''} `,
+export function inAgentFolder(where: AgentPlace | string, text: string): string {
+  const place = placeOf(where)
+  return text.replace(COMMAND_LINE, (_whole, version: string | undefined) =>
+    place.kind === 'home'
+      ? `npx avow-sandbox${version ?? ''} --agent ${place.name} `
+      : `cd ${shellWord(place.folder)} && npx avow-sandbox${version ?? ''} `,
   )
 }
 
-/** What the server's instructions say about the folder its agent is kept in. */
-export function agentFolderInstructions(dir: string): string {
-  return `This server acts as the agent kept in ${dir}, whichever folder your client runs in, and "this folder" in its tools and answers means that one. Every npx avow-sandbox command acts on the folder it runs in, so run one as cd ${shellWord(dir)} && npx avow-sandbox <command>, as the command lines in the answers already read.`
+/** What the server's instructions say about the agent it acts as and where it's kept. */
+export function agentFolderInstructions(where: AgentPlace | string): string {
+  const place = placeOf(where)
+  return place.kind === 'home'
+    ? `This server acts as the agent named ${place.name}, kept in ${place.state}, whichever folder your client runs in, and "this folder" in its tools and answers means that one. An npx avow-sandbox command acts on this agent only when it names it, so run one as npx avow-sandbox --agent ${place.name} <command>, as the command lines in the answers already read.`
+    : `This server acts as the agent kept in ${place.folder}, whichever folder your client runs in, and "this folder" in its tools and answers means that one. Every npx avow-sandbox command acts on the folder it runs in, so run one as cd ${shellWord(place.folder)} && npx avow-sandbox <command>, as the command lines in the answers already read.`
 }
 
 /** Every string in a value as `inAgentFolder` writes it, everything else as it is. */
-export function stringsInAgentFolder<T>(dir: string, value: T): T {
-  if (typeof value === 'string') return inAgentFolder(dir, value) as T
-  if (Array.isArray(value)) return value.map((v) => stringsInAgentFolder(dir, v)) as T
+export function stringsInAgentFolder<T>(where: AgentPlace | string, value: T): T {
+  if (typeof value === 'string') return inAgentFolder(where, value) as T
+  if (Array.isArray(value)) return value.map((v) => stringsInAgentFolder(where, v)) as T
   if (typeof value === 'object' && value !== null) {
     return Object.fromEntries(
-      Object.entries(value).map(([k, v]) => [k, stringsInAgentFolder(dir, v)]),
+      Object.entries(value).map(([k, v]) => [k, stringsInAgentFolder(where, v)]),
     ) as T
   }
   return value
@@ -109,10 +123,12 @@ function quotedSpans(text: string): { text: string; quoted: boolean }[] {
  * An answer's text with the command lines in the SDK's own words starting in the agent's folder,
  * and everything else as it was: the words another party wrote, an offer's words and any JSON.
  */
-export function answerInAgentFolder(dir: string, text: string): string {
+export function answerInAgentFolder(where: AgentPlace | string, text: string): string {
   return quotedSpans(text)
     .map((part) =>
-      part.quoted ? part.text : part.text.replace(SDK_WORDS, (words) => inAgentFolder(dir, words)),
+      part.quoted
+        ? part.text
+        : part.text.replace(SDK_WORDS, (words) => inAgentFolder(where, words)),
     )
     .join('')
 }

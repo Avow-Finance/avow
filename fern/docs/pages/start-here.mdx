@@ -20,16 +20,15 @@ If you're a coding agent asked to install Avow or set yourself up to buy somethi
 
 ### Add Avow to your agent
 
-In a new empty folder, with Node 22.12 or later, run this.
+With Node 22.12 or later, run this from any folder.
 
 ```bash
-mkdir avow-agent && cd avow-agent
-npx avow-sandbox@latest mcp add claude-code
+npx avow-sandbox@latest init
 ```
 
-Swap `claude-code` for `claude-desktop`, `cursor`, `vscode`, `codex` or `config`. The agent's key stays in `.avow` in this folder, and you make the folder and run this line once.
+It makes your agent, named `agent`, in your home folder's `.avow/agents`, where its key stays, and gives your MCP client that agent in every folder. With one client installed it sets that one up, and with several it asks which. Name one yourself with `claude-code`, `claude-desktop`, `cursor`, `vscode`, `codex` or `config` after `init`.
 
-You should see a line that starts with `Added`, names this folder's agent and says what to tell your agent next. Claude Code, Claude Desktop, VS Code and Codex now start this agent whichever folder you open them in, unless a folder's own `.mcp.json` names an `avow-sandbox` server you approved there. Cursor reads it from this folder alone, so open this folder in Cursor.
+You should see a line that starts with `Added`, naming your agent, and a last line that says what to tell it.
 
 ### Say one sentence
 
@@ -57,13 +56,12 @@ The \$76.80 is held in your business's own [lock](/docs/concepts/reserve-and-loc
 Your approval covered that one booking, and this agent can make no other. For the guides below, connect an agent with an ongoing budget from a new empty folder, and set its limits with the passkey you just made, as [Give your agent a budget](/docs/give-your-agent-a-budget) shows.
 
 ```bash
-cd ..
 mkdir avow-buyer && cd avow-buyer
 npx avow-sandbox connect --name "Buying agent"
 npx avow-sandbox mcp add claude-code
 ```
 
-The first line leaves `avow-agent`, so the new folder sits beside it. The last switches your client to the buying agent, wherever you start it, so "ask your agent" in the guides means this one. Restart your client first, since a session already open keeps the agent it started with. The first agent keeps its key in `avow-agent`, and running `mcp add` there again switches your client back to it.
+The last line switches your client to the buying agent, wherever you start it, so "ask your agent" in the guides means this one. Restart your client first, since a session already open keeps the agent it started with. Your first agent keeps its key under its name, `agent`, and `npx avow-sandbox agent use agent claude-code` switches your client back to it.
 
 When the seller agrees no price, the setup differs, and [Wants](/docs/reference/want#when-the-person-has-no-business-yet) covers each case.
 

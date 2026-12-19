@@ -10,6 +10,7 @@ import {
   type ServiceOfferDraft,
   sandboxServices,
 } from '../sandbox/services.js'
+import { agentPlaceOf } from './agent-home.js'
 import { bargainWayOut } from './guided-bargain.js'
 import { listenCommand } from './listen.js'
 import { fileStore } from './platform.js'
@@ -422,7 +423,15 @@ export async function sellCommand(args: readonly string[]): Promise<void> {
       console.error(read.error)
       process.exit(1)
     }
-    console.log(keepRunningText(read.manager, thisRunnable(process.cwd())).join('\n'))
+    const place = agentPlaceOf()
+    if (place.kind === 'home') {
+      // A unit runs in a folder, and a named agent has none to run in, so it isn't written yet.
+      console.error(
+        `sell keep-running writes a process manager's lines for an agent kept in a folder only. Run npx avow-sandbox --agent ${place.name} listen under your process manager yourself.`,
+      )
+      process.exit(1)
+    }
+    console.log(keepRunningText(read.manager, thisRunnable(place.folder)).join('\n'))
     return
   }
   if (verb !== 'setup') {

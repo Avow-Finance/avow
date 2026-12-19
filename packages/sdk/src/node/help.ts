@@ -8,22 +8,22 @@
 export const HELP = `avow-sandbox <command>
 
 Start here
-  connect   connects the agent in this folder to a business. It prints a link and a pairing
-            code, and you approve on any device that has your passkey
-  set-up    sets up a new business from this folder's agent, with --proposal <file> holding a
-            buyer's mandate. It prints one link where your person creates the passkey and approves
-  mcp add   gives claude-code, claude-desktop, cursor, vscode or codex this folder's agent in
-            every folder (cursor in this one), and running it in another agent's folder switches.
+  init      makes your agent, named agent unless --name names it, kept in your home folder, and
+            gives claude-code, claude-desktop, cursor, vscode or codex that agent in every folder
+  agent     list shows which agent each client starts, use <name> <client> switches one, and
+            --agent <name> before any command acts on that named agent from any folder
+  connect   connects this agent to a business. It prints a link and a pairing code, and you
+            approve on any device that has your passkey
+  mcp add   gives a client the agent kept in this folder's .avow instead, as before init.
             add config prints the block any other MCP client reads, --tools all lists every tool
   loop      books twice with Avow's demo GPU supplier, a test business, within the limits you
             approved, keeps one booking and cancels the other late, in about ten minutes
-  try       runs one of four scenarios, first-deal, limits, deal-goes-wrong or salesperson,
-            each saying first what it spends and what you'll be asked to approve
+  try       runs first-deal, limits, deal-goes-wrong or salesperson, saying first what it spends
   verify    checks a commitment someone shared, from its link, against the chain
   top-up    asks the faucet for more test dollars for this agent's business, once a day
   start     sets up and runs the sample agent in a folder create-avow-agent made
 
-Also here: want, test-sellers, offer, order, negotiate, listen, sales, sell, sell-loop,
+Also here: set-up, want, test-sellers, offer, order, negotiate, listen, sales, sell, sell-loop,
 ask-to-sell, ask-to-approve-sale, ask-to-change, decline, withdraw, thread, counter, accept,
 tender, auction, bid, job and fresh.
 avow-sandbox help --all describes each.
@@ -33,6 +33,15 @@ It runs on Tempo's Moderato testnet with test dollars. Nothing here moves real m
 /** What `avow-sandbox help --all` prints. */
 export const HELP_ALL = `avow-sandbox [start | job | fresh] [--provider local|anthropic] [--model id] [--scripted]
 
+  init     makes a named agent in your home folder's .avow/agents, or picks it when it's there,
+           and gives an MCP client that agent in every folder, Claude Code at its user scope and
+           Cursor in its global file. --name names it, agent by default, and --tools names the
+           tool sets listed. With no client named it sets up the one installed, and asks which
+           when several are. config prints the block any other client reads
+  agent    list shows your named agents and which agent each client starts. use <name> <client>
+           switches a client to a named agent. adopt <name> moves this folder's .avow to a named
+           agent, deleting nothing, and refuses a name already taken or a folder that keeps a
+           business's key
   start    sets up your business, opens your screen, and runs your agent session when the folder
            has service.ts, or agent.ts each time you press Enter when it doesn't
   job      sets up when it's needed, then runs one job with no input
@@ -173,6 +182,9 @@ export const HELP_ALL = `avow-sandbox [start | job | fresh] [--provider local|an
            workers, auctions, advanced or all
   fresh    moves your business aside, keys and all, and sets up a fresh one
 
+  --agent <name>         before a command, acts on that named agent from any folder, as
+                         AVOW_AGENT does. Without it a command acts on the agent in this folder's
+                         .avow, made there when it's missing. start, job and fresh take none
   --provider local       a model Ollama runs on this machine, at no charge
   --provider anthropic   Claude, with ANTHROPIC_API_KEY from your environment, billed to that key
   --model id             the model to ask for, such as qwen3:8b

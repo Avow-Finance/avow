@@ -2,6 +2,7 @@
 import { spawn } from 'node:child_process'
 import { existsSync, renameSync } from 'node:fs'
 import { join, resolve } from 'node:path'
+import { createInterface } from 'node:readline/promises'
 import { formatUsd, JOB_CATEGORY, type SandboxDeployment } from '@avow-finance/spec'
 import {
   banner,
@@ -29,6 +30,8 @@ import {
 import { loadAgentItem } from '../sandbox/store.js'
 import { sandboxTestBusinesses } from '../sandbox/test-sellers.js'
 import { MIN_PASSPHRASE } from '../sandbox/vault.js'
+import { agentCommand, initCommand, machineDeps } from './agent-commands.js'
+import { AGENT_ENV, agentNameOf, agentNameProblem, agentPlaceOf } from './agent-home.js'
 import { askToChangeCommand } from './ask-to-change.js'
 import { auctionCommand, bidCommand, tenderCommand } from './auction-commands.js'
 import { connectCommand } from './connect.js'
@@ -115,7 +118,64 @@ function openInBrowser(url: string): boolean {
   return true
 }
 
-async function main(args: readonly string[]): Promise<void> {
+/**
+ * The command line with a leading `--agent <name>` taken off, once it has set `AVOW_AGENT` for this
+ * process and everything it starts, so each command and the SDK find that agent from any folder.
+ * Without one, a command acts on the agent `AVOW_AGENT` names, or else on the working folder's.
+ */
+function chooseAgent(args: readonly string[]): { args: readonly string[] } | { error: string } {
+  if (args[0] === '--agent') {
+    const given = args[1] ?? ''
+    if (agentNameOf(given) === null) {
+      return {
+        error: `--agent ${JSON.stringify(given)} can't name an agent. ${agentNameProblem(given)}`,
+      }
+    }
+    if (args[2] === 'init' || args[2] === 'agent') {
+      return {
+        error: `${args[2]} takes the agent's name itself, so give it without --agent first.`,
+      }
+    }
+    if (args[2] === 'mcp' && args[3] === 'add') {
+      return {
+        error: `mcp add gives a client the agent in this folder. For a named agent, run npx avow-sandbox agent use ${given} <client>.`,
+      }
+    }
+    process.env[AGENT_ENV] = given
+    return { args: args.slice(2) }
+  }
+  try {
+    agentPlaceOf()
+  } catch (error) {
+    return { error: error instanceof Error ? error.message : String(error) }
+  }
+  return { args }
+}
+
+async function main(given: readonly string[]): Promise<void> {
+  const chosen = chooseAgent(given)
+  if ('error' in chosen) {
+    console.error(chosen.error)
+    process.exit(1)
+  }
+  const args = chosen.args
+  // Making a named agent, listing which agent each client starts, switching one and moving a
+  // folder's agent under a name. None of these reads an agent's key.
+  if (args[0] === 'init' || args[0] === 'agent') {
+    const ask = process.stdin.isTTY
+      ? async (question: string) => {
+          const lines = createInterface({ input: process.stdin, output: process.stdout })
+          try {
+            return await lines.question(question)
+          } finally {
+            lines.close()
+          }
+        }
+      : null
+    const run = args[0] === 'init' ? initCommand : agentCommand
+    process.exitCode = await run(args.slice(1), machineDeps(ask))
+    return
+  }
   // An agent connecting to a business it doesn't hold the key of, from any folder, or setting up a
   // new business for its person, who approves from one link. Either can carry on into the job it
   // was started for once it holds its authority.
@@ -205,6 +265,13 @@ async function main(args: readonly string[]): Promise<void> {
   }
   if (command !== 'start' && command !== 'fresh' && command !== 'job') {
     console.error(`There's no command ${command} here.\n\n${HELP}`)
+    process.exit(1)
+  }
+  // The runner keeps a business and its agent together in the folder it runs in.
+  if (agentPlaceOf().kind === 'home') {
+    console.error(
+      `avow-sandbox ${command} runs the business and agent kept in the folder it runs in, so it takes no named agent. Run it without --agent, with ${AGENT_ENV} unset.`,
+    )
     process.exit(1)
   }
   // The job chapter runs when the folder has service.ts, and `job` needs it.
