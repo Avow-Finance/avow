@@ -90,7 +90,7 @@ function recordingOpener() {
 }
 
 /** A folder on disk whose agent is connected under a mandate naming one test seller's services. */
-async function connectedFolder(o: { demoGpu: boolean }) {
+async function connectedFolder(o: { demoGpu: boolean; otherAdapter?: boolean }) {
   const made = await folderWithAgent('sandbox-buyer', {
     suppliers: [SELLER],
     categories: [SERVICE_CATEGORY],
@@ -100,7 +100,10 @@ async function connectedFolder(o: { demoGpu: boolean }) {
   const item = await loadAgentItem(made.store)
   if (!item) throw new Error('no agent')
   // The fixture reaches Avow's demo GPU supplier, which a mandate naming only a test seller doesn't.
-  await saveAgentItem(store, o.demoGpu ? item : { ...item, suppliers: [] })
+  // A folder npm start set up can keep an adapter for a GPU supplier of the developer's own.
+  const other = { id: 'sandbox-gpu', url: 'https://gpu.example.test' }
+  const suppliers = [...(o.demoGpu ? item.suppliers : []), ...(o.otherAdapter ? [other] : [])]
+  await saveAgentItem(store, { ...item, suppliers })
   return dir
 }
 
@@ -181,6 +184,19 @@ describe('a capable model takes want for a purchase from any state', () => {
     expect(listed[0]).toBe('want')
     // Once connected, a mandate that reaches no GPU adapter lists no book.
     expect(listed).not.toContain('book')
+  })
+
+  it('says want alone where the folder keeps an adapter for some other GPU supplier', async () => {
+    const { fetch } = avow()
+    const other = mcpAgent(await connectedFolder({ demoGpu: false, otherAdapter: true }), {
+      fetch,
+    })
+    const told = await other.call('status', {})
+    expect(told.text).toContain(buyWith(false))
+    expect(told.text).not.toContain(buyWith(true))
+    expect(told.text).not.toContain(DEMO_GPU_SUPPLIER)
+    // book still reaches that adapter, so it stays listed.
+    expect((await other.listed()).map((t) => t.name)).toContain('book')
   })
 
   it("says book for Avow's demo GPU supplier and want for the rest, where the folder names it", async () => {

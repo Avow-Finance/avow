@@ -1,6 +1,6 @@
 import { DEMO_GPU_SUPPLIER } from '@avow-finance/spec'
 import { loadRequestItem } from '../sandbox/connect.js'
-import { loadAgentItem, reachesGpuAdapter, type SandboxStore } from '../sandbox/store.js'
+import { loadAgentItem, type SandboxStore } from '../sandbox/store.js'
 
 /**
  * What every answer an agent reads before it holds authority says about a purchase, so a model
@@ -31,7 +31,8 @@ export const namesDemoGpu = (suppliers: readonly string[] | null | undefined): b
   suppliers?.includes(DEMO_GPU_SUPPLIER) ?? false
 
 /**
- * Whether the folder's newest mandate reaches Avow's demo GPU supplier, or, before it holds one,
+ * Whether the folder's agent keeps an adapter for Avow's demo GPU supplier, by that supplier's id,
+ * which it does only while its newest mandate names it, or, before it holds a mandate,
  * whether its connect ask names that supplier, as Avow's trial does. A file that can't be read
  * names nothing, so the answer falls back to want, which never books anything a mandate doesn't
  * allow.
@@ -39,7 +40,7 @@ export const namesDemoGpu = (suppliers: readonly string[] | null | undefined): b
 export async function folderNamesDemoGpu(store: SandboxStore): Promise<boolean> {
   try {
     const item = await loadAgentItem(store)
-    if (item) return reachesGpuAdapter(item)
+    if (item) return item.suppliers.some((supplier) => supplier.id === DEMO_GPU_SUPPLIER)
     const asked = await loadRequestItem(store)
     return asked?.trial === true || namesDemoGpu(asked?.proposal?.buyer?.suppliers)
   } catch {

@@ -224,9 +224,10 @@ export async function loadAgentItem(store: SandboxStore): Promise<AgentItem | nu
 export const saveAgentItem = (store: SandboxStore, item: AgentItem) => write(store, 'agent', item)
 
 /**
- * Whether the agent's mandate reaches a GPU adapter, which `book` alone books through. Every way
- * the SDK saves an agent keeps the deployment's adapter, its demo GPU supplier, exactly when the
- * mandate names that supplier, so an item that holds one reaches it.
+ * Whether the agent item keeps a GPU adapter, which `book` alone books through. The item keeps
+ * only adapters for suppliers its mandate names: connecting keeps the deployment's demo GPU
+ * supplier when the mandate names it, and `npm start` keeps the suppliers its config lists. Which
+ * supplier an adapter is for is its id, so this says nothing about Avow's demo GPU supplier itself.
  */
 export const reachesGpuAdapter = (item: AgentItem): boolean => item.suppliers.length > 0
 
