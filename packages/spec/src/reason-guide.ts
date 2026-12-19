@@ -648,7 +648,7 @@ export const REASON_GUIDE: Record<ReasonCode, ReasonGuide> = {
   'want.unit_missing': {
     area: 'want',
     happened:
-      'The offer the want would book is sold by a unit of time, such as an H100 hour, and `what` named none, so the quantity counted something other than what the seller counts. Nothing was booked or sent.',
+      'The offer the want would book is sold by a unit of time, such as an H100 hour, and `what` named none, so the quantity may count something other than what the seller counts. Nothing was booked or sent.',
     next: "Name the seller's unit in `what`, state the total in that unit in `asked_in_words`, such as 192 H100 hours (8 H100s for 24 hours), and give that total as `quantity`. Ask your person how long they mean when their words don't say.",
   },
   'want.length_unclear': {
@@ -660,7 +660,7 @@ export const REASON_GUIDE: Record<ReasonCode, ReasonGuide> = {
   'want.quantity_unaccounted': {
     area: 'want',
     happened:
-      "The want's quantity is none of the counts, totals or counts times a length the person's words give, so it may not be what they asked for. Nothing was booked or sent.",
+      "The want's quantity doesn't account for the person's words. It's none of their counts or totals, or it leaves out a length of time or a count they gave. Nothing was booked or sent.",
     next: "Ask your person how many they want, and for how long when the seller counts time, then state that in `asked_in_words` and give the total as `quantity`, as the refusal's own example shows.",
   },
   'order.supplier_mismatch': {

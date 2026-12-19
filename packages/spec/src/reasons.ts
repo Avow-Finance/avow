@@ -525,11 +525,11 @@ export const REASON_CODES = {
   'want.words_unreadable':
     "The person's request in words isn't plain text on one line of at most 160 characters",
   'want.unit_missing':
-    'The offer is sold by a unit of time and the want names none, so its quantity counts something other than the seller counts',
+    'The offer is sold by a unit of time and the want names none, so its quantity may count something other than the seller counts',
   'want.length_unclear':
     "The person's words name a length of time that can't be turned into the seller's unit",
   'want.quantity_unaccounted':
-    "The want's quantity is none of the counts, totals or counts times a length the person's words give",
+    "The want's quantity doesn't account for the person's words. It's none of their counts or totals, or it leaves out a length of time or a count they gave",
 } as const
 
 export type ReasonCode = keyof typeof REASON_CODES
