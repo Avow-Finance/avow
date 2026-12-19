@@ -45,24 +45,20 @@ const gpuHour = (supplier: string, price: number, name = 'Test GPU hour'): Servi
   },
 })
 
-/** Each seller's standing hour, and the fixed-price tender hour it bids with on tenders for it. */
-const tenderOffers = (id: string, price: number) => [
-  { tendersFor: 'Test GPU hour', offer: toWire(gpuHour(id, price, 'Test GPU tender hour')) },
-]
 const sellers = [
-  {
-    businessId: ONE,
-    name: 'Example One (test business)',
-    offers: [toWire(gpuHour(ONE, 2))],
-    tenderOffers: tenderOffers(ONE, 2),
-  },
-  {
-    businessId: TWO,
-    name: 'Example Two (test business)',
-    offers: [toWire(gpuHour(TWO, 3))],
-    tenderOffers: tenderOffers(TWO, 3),
-  },
+  { businessId: ONE, name: 'Example One (test business)', offers: [toWire(gpuHour(ONE, 2))] },
+  { businessId: TWO, name: 'Example Two (test business)', offers: [toWire(gpuHour(TWO, 3))] },
 ]
+
+/**
+ * The fixed-price tender hour each seller bids with on tenders for its standing hour, under the
+ * file's own key beside the sellers, where an SDK from before them never looks.
+ */
+const testSellerTenderOffers = [ONE, TWO].map((id, i) => ({
+  businessId: id,
+  tendersFor: 'Test GPU hour',
+  offer: toWire(gpuHour(id, 2 + i, 'Test GPU tender hour')),
+}))
 
 const settlement = {
   arbiter: deployment.arbiter,
@@ -162,7 +158,8 @@ async function buyer(wrap: (store: SandboxStore) => SandboxStore = (s) => s) {
   })
   const fetch = (async (input: string | URL | Request) => {
     const path = new URL(String(input)).pathname
-    if (path === '/config.json') return json({ ...wire(deployment), testSellers: sellers })
+    if (path === '/config.json')
+      return json({ ...wire(deployment), testSellers: sellers, testSellerTenderOffers })
     return json({ error: { reason: 'request.invalid', message: 'No such route' } }, 404)
   }) as typeof globalThis.fetch
   const held = wrap(store)

@@ -92,11 +92,18 @@ const sellers = (...list: Seller[]): SandboxTestSellers => ({
     businessId: s.id,
     name: `Seller ${i} (test business)`,
     offers: s.standing ?? [h100(s.id, 500, 'Test ping hour')],
-    tenderOffers: (s.tenders ?? []).map((t) => ({
-      tendersFor: t.tendersFor ?? 'Test H100 hour',
-      offer: t.offer,
-    })),
   })),
+  // Listed apart from the sellers, as the deployment file's own key lists them.
+  tenderOffers: {
+    ok: true,
+    value: list.flatMap((s) =>
+      (s.tenders ?? []).map((t) => ({
+        businessId: s.id,
+        tendersFor: t.tendersFor ?? 'Test H100 hour',
+        offer: t.offer,
+      })),
+    ),
+  },
 })
 
 /** Tinderbrook with its standing hour, and every other seller bidding a tender hour alone. */
@@ -147,6 +154,17 @@ describe('whom a want tenders among', () => {
     expect(plan?.item).toBe('Test H100 tender hour')
     expect(plan?.invited.map((c) => c.version.supplier)).toEqual([sellerId(2), sellerId(1)])
     expect(plan?.invited.every((c) => c.testBusiness)).toBe(true)
+  })
+
+  it("refuses a tender, and leaves a plain want as it is, when the tender offers can't be read", async () => {
+    const list: SandboxTestSellers = {
+      ...(market([1, 200], [2, 190]) as Extract<SandboxTestSellers, { listed: true }>),
+      tenderOffers: { ok: false, reason: 'message.invalid' },
+    }
+    const { deps: d, checked } = deps(list)
+    await expect(planWantTender(d, want)).rejects.toThrow("can't read the sandbox's list")
+    expect(checked).toEqual([])
+    expect((await discoverForWant(d, want, NOW)).candidates).toHaveLength(1)
   })
 
   it('never shows a plain want a tender offer', async () => {

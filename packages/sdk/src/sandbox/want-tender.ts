@@ -34,8 +34,8 @@ import { timeUnitOf } from './want-numbers.js'
  * award lets through, placed with `orderAward`. It adds no message and no route.
  *
  * A bid on a tender is a whole fixed-price version of exactly the tender's item, so a seller that
- * bargains over its standing item bids with another version, its tender offer, whose `tendersFor`
- * names that standing item. A want for the standing item maps to the tender item that way. Only
+ * bargains over its standing item bids with another version, its tender offer, which the sandbox
+ * lists under its own key beside the test sellers, naming that standing item in `tendersFor`. A want for the standing item maps to the tender item that way. Only
  * tender offers the mandate check passes are invited, and only those of one item by exactly one
  * name. Each is checked at
  * `ceilingUnitPrice`, the top unit price a bid within the ceiling can name, since a seller may bid
@@ -74,8 +74,9 @@ export interface WantTenderPlan {
 }
 
 /**
- * The tender offers that answer a want: each test seller's fixed-price versions it bids with on
- * tenders whose `tendersFor` names the item of one of the want's standing fits, sold by the same
+ * The tender offers that answer a want: the fixed-price versions the test sellers bid with on
+ * tenders, listed apart from their standing offers, whose `tendersFor` names the item of one of
+ * the want's standing fits, sold by the same
  * unit of time, and that fit the want's units, delivery and budget, ranked by `rankOffers`. A
  * plain want never reads them.
  */
@@ -86,21 +87,27 @@ export function tenderFitsFor(
   now: bigint,
 ): WantCandidate[] {
   if (!sellers.listed) return []
+  const read = sellers.tenderOffers ?? { ok: true, value: [] }
+  if (!read.ok) {
+    throw new Error(
+      "The SDK can't read the sandbox's list of test sellers' tender offers, so no tender was posted.",
+    )
+  }
+  const names = new Map(sellers.sellers.map((s) => [s.businessId, s.name] as const))
   const named = new Set(standing.map((c) => c.version.item.name))
   // The tender offer's own name stands in for the want's words, which named the standing item.
   const search = { ...wantSearch(want), query: null }
   const fits: WantCandidate[] = []
-  for (const seller of sellers.sellers) {
-    for (const t of seller.tenderOffers ?? []) {
-      const v = t.offer
-      if (!named.has(t.tendersFor)) continue
-      if (timeUnitOf(v.item.name) !== timeUnitOf(t.tendersFor)) continue
-      if (!offerFits(search, v, now)) continue
-      try {
-        fits.push({ ...offerMatch(search, v, seller.name, now), version: v, testBusiness: true })
-      } catch {
-        // A version that doesn't price for the want is left out, as a standing one is.
-      }
+  for (const t of read.value) {
+    const v = t.offer
+    const seller = names.get(t.businessId)
+    if (seller === undefined || !named.has(t.tendersFor)) continue
+    if (timeUnitOf(v.item.name) !== timeUnitOf(t.tendersFor)) continue
+    if (!offerFits(search, v, now)) continue
+    try {
+      fits.push({ ...offerMatch(search, v, seller, now), version: v, testBusiness: true })
+    } catch {
+      // A version that doesn't price for the want is left out, as a standing one is.
     }
   }
   return rankOffers(fits)

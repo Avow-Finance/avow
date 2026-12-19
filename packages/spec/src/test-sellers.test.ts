@@ -2,7 +2,10 @@ import { describe, expect, it } from 'vitest'
 import { dollars } from './demo.js'
 import type { ServiceOfferVersion } from './service.js'
 import {
+  parseTenderOffers,
   parseTestSellers,
+  TENDER_OFFERS_KEY,
+  TENDER_OFFERS_MAX,
   TEST_BUSINESS_SUFFIX,
   TEST_SELLER_OFFERS_MAX,
   TEST_SELLERS_MAX,
@@ -164,7 +167,7 @@ describe("the deployment's list of test sellers", () => {
   })
 })
 
-describe("a test seller's tender offers", () => {
+describe("the deployment's tender offers", () => {
   const tenderHour: ServiceOfferVersion = {
     ...ping,
     item: {
@@ -174,62 +177,65 @@ describe("a test seller's tender offers", () => {
     unitPrice: 1_900_000n,
     rules: { ...ping.rules, maxPerBooking: 200, dailyCapacity: 200 },
   }
-  const withTenders = (tenderOffers: unknown) => [{ ...seller, tenderOffers }]
-
-  it('reads none from a list that leaves the field out', () => {
+  const sellers = (() => {
     const read = parseTestSellers([seller])
-    expect(read.ok && read.value[0]?.tenderOffers).toBeUndefined()
+    if (!read.ok) throw new Error('the seller list should read')
+    return read.value
+  })()
+  const entry = (over: Record<string, unknown> = {}) => ({
+    businessId: SELLER,
+    tendersFor: 'Test H100 hour',
+    offer: toWire(tenderHour),
+    ...over,
   })
 
-  it('reads each fixed-price version with the standing item a want names for it', () => {
-    const read = parseTestSellers(
-      withTenders([{ tendersFor: 'Test H100 hour', offer: toWire(tenderHour) }]),
-    )
-    expect(read).toEqual({
+  it('leaves the seller list as an SDK before them reads it, from a file holding them', () => {
+    const file = { testSellers: [seller], [TENDER_OFFERS_KEY]: [entry()] }
+    // The seller parser every published SDK runs reads testSellers alone, unchanged.
+    expect(parseTestSellers(file.testSellers)).toEqual({
       ok: true,
-      value: [
-        {
-          businessId: SELLER,
-          name: 'Test Seller One (test business)',
-          offers: [ping],
-          tenderOffers: [{ tendersFor: 'Test H100 hour', offer: tenderHour }],
-        },
-      ],
+      value: [{ businessId: SELLER, name: 'Test Seller One (test business)', offers: [ping] }],
+    })
+    expect(TENDER_OFFERS_KEY).toBe('testSellerTenderOffers')
+  })
+
+  it('reads none from a file that leaves the key out', () => {
+    expect(parseTenderOffers(undefined, sellers)).toEqual({ ok: true, value: [] })
+  })
+
+  it('reads each fixed-price version with its seller and the standing item a want names', () => {
+    expect(parseTenderOffers([entry()], sellers)).toEqual({
+      ok: true,
+      value: [{ businessId: SELLER, tendersFor: 'Test H100 hour', offer: tenderHour }],
     })
   })
 
-  it('refuses the whole list for a tender offer that breaks a rule', () => {
-    const bad = [
-      [],
-      [{ tendersFor: 'H100 hour', offer: toWire(tenderHour) }],
-      [{ tendersFor: 'Test verified hour', offer: toWire(tenderHour) }],
+  it('refuses the whole list for an entry that breaks a rule', () => {
+    const other = `sandbox-${'b2'.repeat(20)}`
+    const bad: unknown[] = [
+      null,
+      {},
+      [entry({ businessId: other, offer: toWire({ ...tenderHour, supplier: other }) })],
+      [entry({ offer: toWire({ ...tenderHour, supplier: other }) })],
+      [entry({ tendersFor: 'H100 hour' })],
+      [entry({ tendersFor: 'Test verified hour' })],
       [
-        {
-          tendersFor: 'Test H100 hour',
-          offer: toWire({ ...tenderHour, supplier: `sandbox-${'b2'.repeat(20)}` }),
-        },
-      ],
-      [
-        {
-          tendersFor: 'Test H100 hour',
+        entry({
           offer: toWire({ ...tenderHour, item: { ...tenderHour.item, name: 'H100 tender hour' } }),
-        },
+        }),
       ],
       [
-        {
-          tendersFor: 'Test H100 hour',
+        entry({
           offer: toWire({ ...tenderHour, negotiation: { open: ['unitPrice'], leadTime: null } }),
-        },
+        }),
       ],
-      [
-        { tendersFor: 'Test H100 hour', offer: toWire(tenderHour) },
-        { tendersFor: 'Test A100 hour', offer: toWire(tenderHour) },
-      ],
-      [{ tendersFor: 'Test H100 hour', offer: toWire(tenderHour), extra: 1 }],
-      [{ tendersFor: 'Test H100 hour' }],
+      [entry(), entry({ tendersFor: 'Test A100 hour' })],
+      [entry({ extra: 1 })],
+      [{ businessId: SELLER, tendersFor: 'Test H100 hour' }],
+      Array.from({ length: TENDER_OFFERS_MAX + 1 }, () => entry()),
     ]
-    for (const tenderOffers of bad) {
-      expect(parseTestSellers(withTenders(tenderOffers)), JSON.stringify(tenderOffers)).toEqual({
+    for (const list of bad) {
+      expect(parseTenderOffers(list, sellers), JSON.stringify(list)?.slice(0, 80)).toEqual({
         ok: false,
         reason: 'message.invalid',
       })
