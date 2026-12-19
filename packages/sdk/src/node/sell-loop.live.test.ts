@@ -18,9 +18,8 @@ import { loadCommitments } from '../sandbox/store.js'
 import { trustedChainReader } from '../sandbox/trusted-readers.js'
 import { rootOf } from '../test/live-buyer.js'
 import { signSellerMandate } from '../test/live-seller.js'
-import { fileStore, SANDBOX_DIR } from './platform.js'
+import { fileStore, SANDBOX_DIR, TEST_BUYER_FOLDER } from './platform.js'
 import { sellLoop } from './sell-loop.js'
-import { TEST_BUYER_FOLDER } from './sell-loop-buyer.js'
 
 /**
  * `avow-sandbox sell-loop` end to end on Moderato through Avow's testnet API. The test registers a
@@ -137,7 +136,9 @@ describe.skipIf(!live)('avow-sandbox sell-loop on Moderato', () => {
 
       // The first run sets the test buyer up and sells.
       const first: string[] = []
-      expect(await sellLoop({ folder, offer: null, log: (l) => first.push(l) })).toEqual({
+      expect(
+        await sellLoop({ avowDir: join(folder, '.avow'), offer: null, log: (l) => first.push(l) }),
+      ).toEqual({
         ok: true,
       })
       lap('first sell-loop, test buyer set up')
@@ -171,7 +172,13 @@ describe.skipIf(!live)('avow-sandbox sell-loop on Moderato', () => {
 
       // A second run the same day reuses the test buyer, registering and signing nothing new.
       const second: string[] = []
-      expect(await sellLoop({ folder, offer: offerId, log: (l) => second.push(l) })).toEqual({
+      expect(
+        await sellLoop({
+          avowDir: join(folder, '.avow'),
+          offer: offerId,
+          log: (l) => second.push(l),
+        }),
+      ).toEqual({
         ok: true,
       })
       lap('second sell-loop, test buyer reused')

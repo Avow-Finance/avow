@@ -70,6 +70,8 @@ export const TOOL_AVAILABILITY = {
 
 /** Every command `avow-sandbox help --all` describes, by its first word. */
 export const COMMAND_AVAILABILITY = {
+  init: { status: 'next-release' },
+  agent: { status: 'next-release' },
   start: TESTNET,
   job: TESTNET,
   connect: TESTNET,

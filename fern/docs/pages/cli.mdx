@@ -12,15 +12,17 @@ The `avow-sandbox` command connects an agent, buys, sells, bids and checks commi
 npx avow-sandbox@latest help
 ```
 
-`npx` fetches the command each time, so there's nothing to install beyond Node 22.12 or later. Run each command in the agent's folder, where `.avow` keeps its key.
+`npx` fetches the command each time, so there's nothing to install beyond Node 22.12 or later. `npx avow-sandbox@latest init` makes your agent, named `agent`, in your home folder and gives your MCP client that agent. Name it in any command with `--agent <name>` before the command, from any folder. A command with no name acts on the agent in the working folder's `.avow`, as before names, and the [CLI reference](/docs/reference/cli-reference#which-agent-a-command-acts-on) gives the order in full.
 
 ## Commands
 
 ### Set up
 
-- `connect`: Connects this folder's agent to a business through a link your administrator approves.
-- `set-up`: Sets up a new business from this folder's agent, with one link for you to approve.
-- `mcp add <client>`: Adds this folder's agent to Claude Code, Claude Desktop, Cursor, VS Code or Codex, which then start it in every folder, Cursor apart, which reads it in this folder alone.
+- `init`: Makes your named agent in your home folder and gives your MCP client that agent in every folder.
+- `agent`: Lists which agent each client starts, makes one with `create`, switches a client with `use`, and moves a folder's agent under a name with `adopt`.
+- `connect`: Connects this agent to a business through a link your administrator approves.
+- `set-up`: Sets up a new business from this agent, with one link for you to approve.
+- `mcp add <client>`: Adds the agent in this folder's `.avow`, as before `init`, to Claude Code, Claude Desktop, Cursor, VS Code or Codex, which then start it in every folder, Cursor apart, which reads it in this folder alone.
 - `top-up`: Gets the business more test dollars, once a day.
 - `test-sellers`: Lists Avow's test sellers, each a test business, and what they sell.
 
