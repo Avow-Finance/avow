@@ -17,11 +17,11 @@ A coding agent can do this page's setup itself. Tell it to install Avow, and it 
 
 ## Let your agent connect itself
 
-An agent in any MCP client can ask for its own authority through Avow's MCP server. Run the line for your client in your agent's folder, since the client starts the server against that folder's agent and a second agent needs a folder of its own.
+An agent in any MCP client can ask for its own authority through Avow's MCP server. Run the line for your client once in your agent's folder, since the client starts the server against that folder's agent and a second agent needs a folder of its own. Claude Code, Claude Desktop, VS Code and Codex keep that one server for every folder, so they start this agent wherever you open them, and running the line in a second agent's folder switches them to it. Cursor keeps it in the project's own file.
 
-| Where your agent runs | Run in your agent's folder |
+| Where your agent runs | Run once in your agent's folder |
 | --- | --- |
-| Claude Code | `npx avow-sandbox mcp add claude-code` |
+| Claude Code | `npx avow-sandbox mcp add claude-code`, which adds it at Claude Code's user scope |
 | Claude Desktop | Install the extension below, or run `npx avow-sandbox mcp add claude-desktop` |
 | Cursor | `npx avow-sandbox mcp add cursor`, which adds the server to the folder's `.cursor/mcp.json` |
 | VS Code with Copilot | `npx avow-sandbox mcp add vscode`, which adds it through `code --add-mcp` |

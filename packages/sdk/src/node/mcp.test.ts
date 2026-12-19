@@ -1,5 +1,12 @@
 import { spawnSync } from 'node:child_process'
-import { chmodSync, existsSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
+import {
+  chmodSync,
+  existsSync,
+  mkdtempSync,
+  readFileSync,
+  realpathSync,
+  writeFileSync,
+} from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -295,23 +302,38 @@ describe('avow-sandbox-mcp', () => {
   }, 30_000)
 
   it.skipIf(process.platform === 'win32')(
-    'replaces an entry an earlier version added, so adding again picks up this one',
+    "adds to Claude Code's user scope, replacing the entries an earlier version added",
     () => {
-      // A stand-in for the claude command, which records each call it gets.
+      // A stand-in for the claude command, which records each call it gets and where it ran.
       const bin = mkdtempSync(join(tmpdir(), 'avow-claude-'))
       const log = join(bin, 'calls')
-      writeFileSync(join(bin, 'claude'), `#!/bin/sh\necho "$@" >> "${log}"\n`)
+      writeFileSync(join(bin, 'claude'), `#!/bin/sh\necho "$(pwd -P) $@" >> "${log}"\n`)
       chmodSync(join(bin, 'claude'), 0o755)
-      const dir = mkdtempSync(join(tmpdir(), 'avow-mcp-'))
+      const home = realpathSync(mkdtempSync(join(tmpdir(), 'avow-home-')))
+      const old = realpathSync(mkdtempSync(join(tmpdir(), 'avow-old-agent-')))
+      const entry = { 'avow-sandbox': { command: 'node' } }
+      writeFileSync(
+        join(home, '.claude.json'),
+        JSON.stringify({ projects: { [old]: { mcpServers: entry } } }),
+      )
+      const dir = realpathSync(mkdtempSync(join(tmpdir(), 'avow-mcp-')))
+      const { CLAUDE_CONFIG_DIR: _moved, ...env } = process.env
       const run = spawnSync(process.execPath, [SERVER, 'add', 'claude-code'], {
         cwd: dir,
-        env: { ...process.env, PATH: `${bin}:${process.env.PATH}` },
+        env: { ...env, HOME: home, USERPROFILE: home, PATH: `${bin}:${process.env.PATH}` },
         encoding: 'utf8',
       })
       expect(run.status).toBe(0)
       const calls = readFileSync(log, 'utf8').trim().split('\n')
-      expect(calls[0]).toBe('mcp remove avow-sandbox')
-      expect(calls[1]).toMatch(/^mcp add avow-sandbox -- .+ --dir /)
+      expect(calls.slice(0, 3)).toEqual([
+        `${old} mcp remove --scope local avow-sandbox`,
+        `${dir} mcp remove --scope local avow-sandbox`,
+        `${dir} mcp remove --scope user avow-sandbox`,
+      ])
+      expect(calls[3]).toMatch(/ mcp add --scope user avow-sandbox -- .+ --dir /)
+      expect(calls[3]).toContain(`--dir ${dir}`)
+      expect(run.stdout).toContain(`Claude Code now uses the agent in ${dir}`)
+      expect(run.stdout).toContain(`older Avow entry for ${old}`)
     },
   )
 })
