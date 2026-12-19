@@ -1,6 +1,7 @@
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
+import { folderAgent } from './agent-home.js'
 import {
   addedLines,
   addToClient,
@@ -25,7 +26,7 @@ const launch: ServerLaunch = {
   command: '/usr/bin/node',
   args: ['/srv/dist/node/mcp.js', '--dir', '/work/agent'],
 }
-const r = { dir: '/work/agent', next: nextAfterAdd(false) }
+const r = { place: folderAgent('/work/agent'), next: nextAfterAdd(false) }
 
 /** A machine in memory, which records the commands run and the files written. */
 function machineWith(
@@ -55,6 +56,8 @@ function machineWith(
     platform: 'linux',
     appData: undefined,
     claudeConfigDir: undefined,
+    codexHome: undefined,
+    onPath: () => false,
   }
   return { deps, ran, quiet, inFolder, written, backedUp }
 }
@@ -458,9 +461,9 @@ describe('what mcp add says to ask the agent next', () => {
 })
 
 describe('the folder mcp add runs in', () => {
-  it('sends a person who ran it in their home folder to a new empty folder', () => {
+  it('sends a person who ran it in their home folder to init or a new empty folder', () => {
     expect(folderNote('/Users/someone', '/Users/someone')).toContain(
-      'Make a new empty folder for the agent and run this command there instead.',
+      'Run npx avow-sandbox init instead, which keeps a named agent apart in .avow/agents, or make a new empty folder for the agent and run this command there.',
     )
     expect(folderNote('/Users/someone/', '/Users/someone')).not.toBeNull()
     expect(folderNote('/Users/someone/avow-agent', '/Users/someone')).toBeNull()

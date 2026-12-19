@@ -6,7 +6,7 @@ One command makes a folder holding `business.ts`, `agent.ts`, `service.ts`, `byp
 npx https://try.testnet.avow.finance/create-avow-agent.tgz my-agent
 ```
 
-You need Node 20 or later. Later, `npm start` in the folder picks the business up again.
+You need Node 20 or later. Later, `npm start` in the folder picks the business up again. The starter keeps its business and its agent together in the folder's `.avow`, so `npm start` acts on that folder whatever agent `npx avow-sandbox init` made in your home folder, and refuses `--agent` and `AVOW_AGENT`.
 
 ## How it fits together
 

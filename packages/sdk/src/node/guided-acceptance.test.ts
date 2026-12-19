@@ -269,7 +269,7 @@ async function attempt(o: { routeAbsent?: boolean; answers?: Partial<typeof ANSW
         sandboxServices({ store, fetch }),
       ])
       return runListener({
-        folder: '/srv/seller',
+        agent: '/srv/seller',
         open: async () => ({
           mailbox: { ...mailbox, listen: (p) => mailbox.listen(fast(p)) },
           services: {

@@ -1,0 +1,107 @@
+import { homedir } from 'node:os'
+import { join, resolve } from 'node:path'
+
+/**
+ * Where an agent's records live. An agent is a name its person owns, kept in their home folder
+ * under `.avow/agents/<name>`, and found by that name from any working folder. An agent made before
+ * names existed lives in the `.avow` folder of the folder it was made in, and works as it always
+ * did when a command runs there.
+ *
+ * Which agent a command acts on, in order: the agent `--agent <name>` or `AVOW_AGENT` names, then
+ * the `.avow` folder of the working folder, made there when it's missing, as before names.
+ */
+
+/** The variable that names a home agent. `--agent` sets it for the command and what it starts. */
+export const AGENT_ENV = 'AVOW_AGENT'
+
+/** The name `init` gives an agent when the person names none. */
+export const DEFAULT_AGENT = 'agent'
+
+/** The folder in a working folder where an agent made there keeps its records. */
+export const SANDBOX_DIR = '.avow'
+
+/** The rule for an agent's name, as a sentence. */
+export const AGENT_NAME_RULE =
+  "An agent's name is 1 to 40 lowercase letters, digits and hyphens, starting with a letter or digit"
+
+/** An agent's name that passed `agentNameProblem`, so it is safe as one folder's name anywhere. */
+export type AgentName = string & { readonly __agentName: true }
+
+/** Names Windows keeps for devices, which no folder can take there. */
+const RESERVED = /^(con|prn|aux|nul|com[1-9]|lpt[1-9])$/
+
+/** Why a name can't name an agent, or null when it can. */
+export function agentNameProblem(name: string): string | null {
+  if (!/^[a-z0-9][a-z0-9-]{0,39}$/.test(name)) return `${AGENT_NAME_RULE}.`
+  if (RESERVED.test(name)) return `${name} is a name Windows keeps for a device.`
+  return null
+}
+
+/** The name as an agent's name, or null when `agentNameProblem` refuses it. */
+export function agentNameOf(name: string): AgentName | null {
+  return agentNameProblem(name) === null ? (name as AgentName) : null
+}
+
+/** The folder in the home folder that holds every named agent. */
+export const agentsRoot = (home: string = homedir()): string => join(home, SANDBOX_DIR, 'agents')
+
+/** The folder a named agent keeps its records in. */
+export const homeAgentDir = (name: AgentName, home: string = homedir()): string =>
+  join(agentsRoot(home), name)
+
+/**
+ * Where one agent lives. `state` is the folder its records are in, which holds what `.avow` holds:
+ * a folder agent's `.avow`, or a named agent's folder in the home folder.
+ */
+export type AgentPlace =
+  | { readonly kind: 'folder'; readonly folder: string; readonly state: string }
+  | { readonly kind: 'home'; readonly name: AgentName; readonly state: string }
+
+/** The agent kept in a working folder's `.avow`. */
+export function folderAgent(folder: string): AgentPlace {
+  const full = resolve(folder)
+  return { kind: 'folder', folder: full, state: join(full, SANDBOX_DIR) }
+}
+
+/** The agent kept in the home folder under its name. */
+export function homeAgent(name: AgentName, home: string = homedir()): AgentPlace {
+  return { kind: 'home', name, state: homeAgentDir(name, home) }
+}
+
+/**
+ * The agent a command acts on: the one `AVOW_AGENT` names, else the working folder's. A name that
+ * breaks the rule is refused here, before anything reads or writes.
+ */
+export function agentPlaceOf(
+  env: NodeJS.ProcessEnv = process.env,
+  cwd: string = process.cwd(),
+  home: string = homedir(),
+): AgentPlace {
+  const named = env[AGENT_ENV]
+  if (named === undefined || named === '') return folderAgent(cwd)
+  const name = agentNameOf(named)
+  if (name === null) {
+    throw new RangeError(`${AGENT_ENV} is ${JSON.stringify(named)}. ${agentNameProblem(named)}`)
+  }
+  return homeAgent(name, home)
+}
+
+/** How a person refers to the agent in a sentence. */
+export function agentWords(place: AgentPlace): string {
+  return place.kind === 'home'
+    ? `your agent named ${place.name}, kept in ${place.state}`
+    : `the agent in ${place.folder}`
+}
+
+/**
+ * A command line of `npx avow-sandbox` as a sentence that runs it on this agent: with
+ * `--agent <name>` for a named agent, which runs from any folder, and in its folder for a folder
+ * agent, such as "npx avow-sandbox listen in /srv/seller".
+ */
+export function runOn(place: AgentPlace, command: string): string {
+  const prefix = 'npx avow-sandbox '
+  if (place.kind === 'folder') return `${command} in ${place.folder}`
+  return command.startsWith(prefix)
+    ? `${prefix}--agent ${place.name} ${command.slice(prefix.length)}`
+    : command
+}

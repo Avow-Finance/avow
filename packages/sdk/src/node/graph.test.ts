@@ -94,6 +94,24 @@ describe("the agent's side of the SDK", () => {
     }
   })
 
+  it('keeps the commands that make, list, switch and move named agents away from every key', () => {
+    // init and agent make and move folders and write the clients' settings. They load neither the
+    // business's key nor the agent's, so nothing they print can carry one.
+    for (const entry of ['node/agent-commands.js', 'node/client-agents.js', 'node/agent-home.js']) {
+      const loaded = graph(entry)
+      expect(
+        BUSINESS_SIDE.filter((m) => loaded.has(m)),
+        entry,
+      ).toEqual([])
+      for (const m of ['sandbox/agent.js', 'agent-key.js', 'sandbox/connect.js']) {
+        expect(loaded.has(m), `${entry} loads ${m}`).toBe(false)
+      }
+    }
+    // The server finds a named agent through the same module every command does.
+    expect(graph('node/mcp.js').has('node/agent-home.js')).toBe(true)
+    expect(graph('node/mcp.js').has('node/agent-commands.js')).toBe(false)
+  })
+
   it("keeps sell-loop to the test buyer's own key, and never the developer's business key", () => {
     // sell-loop sets up a test buyer, a business of its own, whose root key registers it, puts its
     // buying agent's key on and names the seller on its own lock. Those modules load only through

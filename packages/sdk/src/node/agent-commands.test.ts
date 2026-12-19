@@ -1,0 +1,363 @@
+import { spawnSync } from 'node:child_process'
+import {
+  chmodSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  realpathSync,
+  statSync,
+  writeFileSync,
+} from 'node:fs'
+import { tmpdir } from 'node:os'
+import { dirname, join } from 'node:path'
+import { fileURLToPath } from 'node:url'
+import { describe, expect, it } from 'vitest'
+import {
+  type AgentCommandDeps,
+  agentCommand,
+  holdsFolderAgent,
+  homeAgentNames,
+  initCommand,
+  SAY_NEXT,
+} from './agent-commands.js'
+import { type AgentPlace, agentsRoot } from './agent-home.js'
+import { claudeCodeConfig, type McpClient, serverLaunch } from './mcp-clients.js'
+
+const DIST = join(dirname(fileURLToPath(import.meta.url)), '..', '..', 'dist', 'node')
+
+/** A home folder of its own, so no test touches the real one. */
+const tempHome = () => realpathSync(mkdtempSync(join(tmpdir(), 'avow-home-')))
+
+/**
+ * Commands over a temporary home folder, with the clients this machine has, the commands run and
+ * the files written kept in memory, and the answers a person at the terminal types.
+ */
+function world(
+  o: {
+    installed?: readonly McpClient[]
+    answers?: readonly string[] | null
+    files?: Record<string, string>
+    cwd?: string
+  } = {},
+) {
+  const home = tempHome()
+  const printed: string[] = []
+  const ran: string[][] = []
+  const written: Record<string, string> = {}
+  const answers = o.answers === undefined ? [] : o.answers === null ? null : [...o.answers]
+  const onPath: Record<string, McpClient> = {
+    claude: 'claude-code',
+    cursor: 'cursor',
+    code: 'vscode',
+    codex: 'codex',
+  }
+  const deps: AgentCommandDeps = {
+    home,
+    cwd: o.cwd ?? home,
+    print: (line) => printed.push(line),
+    ask:
+      answers === null
+        ? null
+        : async (q) => {
+            printed.push(q)
+            return answers.shift() ?? null
+          },
+    launch: (place: AgentPlace, sets) => serverLaunch(place, sets, '/srv/dist/node/mcp.js'),
+    clients: {
+      run(command, args) {
+        ran.push([command, ...args])
+        return true
+      },
+      read: (file) => written[file] ?? o.files?.[file] ?? null,
+      write(file, text) {
+        written[file] = text
+      },
+      backup: () => {},
+      isDir: (path) =>
+        (o.installed ?? []).includes('claude-desktop') && path === join(home, '.config', 'Claude'),
+      home,
+      platform: 'linux',
+      appData: undefined,
+      claudeConfigDir: undefined,
+      codexHome: undefined,
+      onPath: (command) => (o.installed ?? []).includes(onPath[command] as McpClient),
+    },
+  }
+  return { deps, home, printed, ran, written, text: () => printed.join('\n') }
+}
+
+const mode = (path: string) => statSync(path).mode & 0o777
+
+describe('init', () => {
+  it('makes the agent named agent in the home folder, only its user can open, kept out of git', async () => {
+    const w = world({ installed: ['claude-code'] })
+    expect(await initCommand([], w.deps)).toBe(0)
+    const dir = join(w.home, '.avow', 'agents', 'agent')
+    expect(existsSync(dir)).toBe(true)
+    if (process.platform !== 'win32') {
+      expect(mode(dir)).toBe(0o700)
+      expect(mode(join(w.home, '.avow'))).toBe(0o700)
+      expect(mode(agentsRoot(w.home))).toBe(0o700)
+    }
+    expect(readFileSync(join(dir, '.gitignore'), 'utf8')).toContain('*')
+    expect(w.text()).toContain(`Made your agent named agent, kept in ${dir}.`)
+    expect(w.printed.at(-1)).toBe(SAY_NEXT)
+  })
+
+  it('gives Claude Code the agent by name at user scope, never a working folder', async () => {
+    const w = world({ installed: ['claude-code'] })
+    expect(await initCommand(['--name', 'buyer'], w.deps)).toBe(0)
+    expect(w.ran.at(-1)).toEqual([
+      'claude',
+      'mcp',
+      'add',
+      '--scope',
+      'user',
+      'avow-sandbox',
+      '--',
+      process.execPath,
+      '/srv/dist/node/mcp.js',
+      '--agent',
+      'buyer',
+    ])
+    expect(w.text()).toContain('Claude Code now uses your agent named buyer')
+    expect(w.text()).toContain('agent use <name> claude-code')
+  })
+
+  it('picks the agent when it exists, and makes nothing new', async () => {
+    const w = world({ installed: ['codex'] })
+    await initCommand([], w.deps)
+    w.printed.length = 0
+    expect(await initCommand(['codex'], w.deps)).toBe(0)
+    expect(w.printed[0]).toMatch(/^Using your agent named agent/)
+  })
+
+  it("writes Cursor's global file for a named agent", async () => {
+    const w = world({ installed: ['cursor'] })
+    expect(await initCommand(['cursor'], w.deps)).toBe(0)
+    const file = join(w.home, '.cursor', 'mcp.json')
+    expect(JSON.parse(w.written[file] as string).mcpServers['avow-sandbox'].args).toEqual([
+      '/srv/dist/node/mcp.js',
+      '--agent',
+      'agent',
+    ])
+  })
+
+  it('asks which client when several are installed, and sets up the one picked', async () => {
+    const w = world({ installed: ['claude-code', 'codex'], answers: ['2'] })
+    expect(await initCommand([], w.deps)).toBe(0)
+    expect(w.text()).toContain('1. Claude Code (claude-code)')
+    expect(w.ran.some((c) => c[0] === 'codex' && c[2] === 'add')).toBe(true)
+    expect(w.ran.some((c) => c[0] === 'claude')).toBe(false)
+  })
+
+  it('names the clients to choose from where nobody can type, and makes nothing', async () => {
+    const w = world({ installed: ['claude-code', 'vscode'], answers: null })
+    expect(await initCommand(['--name', 'seller'], w.deps)).toBe(1)
+    expect(w.text()).toContain('npx avow-sandbox@latest init --name seller <client>')
+    expect(existsSync(join(w.home, '.avow'))).toBe(false)
+    expect(w.ran).toEqual([])
+  })
+
+  it('says so when no client is installed, and offers config', async () => {
+    const w = world()
+    expect(await initCommand([], w.deps)).toBe(1)
+    expect(w.text()).toContain('or config')
+  })
+
+  it('prints the block any other client reads with config', async () => {
+    const w = world()
+    expect(await initCommand(['config'], w.deps)).toBe(0)
+    expect(w.text()).toContain('"--agent",\n        "agent"')
+  })
+
+  it('refuses a name that breaks the rule, an unknown client and an unknown flag', async () => {
+    for (const argv of [['--name', '../x'], ['claude'], ['--home', '/x'], ['a', 'b']]) {
+      const w = world({ installed: ['claude-code'] })
+      expect(await initCommand(argv, w.deps), argv.join(' ')).toBe(1)
+      expect(w.ran).toEqual([])
+    }
+  })
+})
+
+describe('agent list and agent use', () => {
+  it('shows each named agent with the clients that start it, and never reads a key', async () => {
+    const w = world({ installed: ['claude-code', 'codex'] })
+    await initCommand(['claude-code'], w.deps)
+    await initCommand(['--name', 'seller', 'codex'], w.deps)
+    // A key-shaped value in the agent's records, which listing never opens.
+    const secret = 'ab'.repeat(32)
+    writeFileSync(join(agentsRoot(w.home), 'agent', 'agent.json'), JSON.stringify({ k: secret }))
+    const settings = {
+      [claudeCodeConfig({ home: w.home, claudeConfigDir: undefined })]: JSON.stringify({
+        mcpServers: {
+          'avow-sandbox': { command: 'node', args: ['/x/node/mcp.js', '--agent', 'agent'] },
+        },
+      }),
+      [join(w.home, '.codex', 'config.toml')]:
+        '[mcp_servers.avow-sandbox]\ncommand = "node"\nargs = ["/x/node/mcp.js", "--dir", "/work/old"]\n',
+      [join(w.home, '.config', 'Claude', 'claude_desktop_config.json')]: JSON.stringify({
+        mcpServers: {
+          'avow-sandbox': { command: 'node', args: ['/x/node/mcp.js', '--agent', 'gone'] },
+        },
+      }),
+    }
+    w.deps.clients.read = (file) => settings[file] ?? null
+    w.printed.length = 0
+    expect(await agentCommand(['list'], w.deps)).toBe(0)
+    const text = w.text()
+    expect(text).toMatch(/ {2}agent {3}Claude Code starts it/)
+    expect(text).toMatch(/ {2}seller {2}no client starts it/)
+    expect(text).toContain('Codex starts the agent kept in /work/old.')
+    expect(text).toContain(
+      "Claude Desktop starts an agent named gone, which this machine doesn't keep",
+    )
+    expect(text).not.toContain(secret)
+    expect(homeAgentNames(w.home)).toEqual(['agent', 'seller'])
+  })
+
+  it('switches a client to a named agent that exists, and refuses one that does not', async () => {
+    const w = world({ installed: ['codex'] })
+    await initCommand(['--name', 'seller'], w.deps)
+    w.ran.length = 0
+    expect(await agentCommand(['use', 'seller', 'codex'], w.deps)).toBe(0)
+    expect(w.ran.at(-1)?.slice(-2)).toEqual(['--agent', 'seller'])
+    expect(await agentCommand(['use', 'nobody', 'codex'], w.deps)).toBe(1)
+    expect(w.text()).toContain('init --name nobody')
+  })
+})
+
+describe('agent adopt', () => {
+  /** A project folder with an agent kept in its `.avow`. */
+  const project = (files: Record<string, string> = { 'agent.json': '{}' }) => {
+    const dir = realpathSync(mkdtempSync(join(tmpdir(), 'avow-project-')))
+    mkdirSync(join(dir, '.avow'), { mode: 0o700 })
+    for (const [name, text] of Object.entries(files)) {
+      mkdirSync(dirname(join(dir, '.avow', name)), { recursive: true })
+      writeFileSync(join(dir, '.avow', name), text, { mode: 0o600 })
+    }
+    return dir
+  }
+
+  it('moves the folder agent under a name, whole, and names each client still starting the folder', async () => {
+    const dir = project({ 'agent.json': '{"a":1}', 'workers/abc/worker.json': '{}' })
+    const w = world({ cwd: dir })
+    const settings = {
+      [claudeCodeConfig({ home: w.home, claudeConfigDir: undefined })]: JSON.stringify({
+        mcpServers: { 'avow-sandbox': { command: 'node', args: ['/x/node/mcp.js', '--dir', dir] } },
+      }),
+    }
+    w.deps.clients.read = (file) => settings[file] ?? null
+    expect(await agentCommand(['adopt', 'buyer'], w.deps)).toBe(0)
+    const target = join(agentsRoot(w.home), 'buyer')
+    expect(readFileSync(join(target, 'agent.json'), 'utf8')).toBe('{"a":1}')
+    expect(existsSync(join(target, 'workers', 'abc', 'worker.json'))).toBe(true)
+    expect(existsSync(join(dir, '.avow'))).toBe(false)
+    if (process.platform !== 'win32') expect(mode(target)).toBe(0o700)
+    expect(w.text()).toContain('npx avow-sandbox agent use buyer claude-code')
+    expect(w.text()).toContain('npx avow-sandbox --agent buyer <command>')
+  })
+
+  it('refuses a name already taken, and moves nothing', async () => {
+    const dir = project()
+    const w = world({ cwd: dir, installed: ['codex'] })
+    await initCommand(['--name', 'buyer'], w.deps)
+    expect(await agentCommand(['adopt', 'buyer'], w.deps)).toBe(1)
+    expect(existsSync(join(dir, '.avow', 'agent.json'))).toBe(true)
+    expect(w.text()).toContain('You already have an agent named buyer')
+  })
+
+  it("leaves a folder that keeps the business's sealed key", async () => {
+    const dir = project({ 'agent.json': '{}', 'business.json': '{}' })
+    const w = world({ cwd: dir })
+    expect(await agentCommand(['adopt', 'buyer'], w.deps)).toBe(1)
+    expect(existsSync(join(dir, '.avow', 'business.json'))).toBe(true)
+    expect(existsSync(join(agentsRoot(w.home), 'buyer'))).toBe(false)
+  })
+
+  it('leaves a folder a listener or an order is using', async () => {
+    const dir = project({ 'agent.json': '{}', 'listen.lock': '{}' })
+    const w = world({ cwd: dir })
+    expect(await agentCommand(['adopt', 'buyer'], w.deps)).toBe(1)
+    expect(existsSync(join(dir, '.avow', 'agent.json'))).toBe(true)
+  })
+
+  it('refuses a folder with no agent', async () => {
+    const w = world({ cwd: realpathSync(mkdtempSync(join(tmpdir(), 'avow-empty-'))) })
+    expect(await agentCommand(['adopt', 'buyer'], w.deps)).toBe(1)
+  })
+
+  it("moves an agent kept in the home folder's own .avow, leaving the named agents where they are", async () => {
+    const w = world({ installed: ['codex'] })
+    await initCommand(['--name', 'seller'], w.deps)
+    writeFileSync(join(w.home, '.avow', 'agent.json'), '{"home":1}')
+    expect(holdsFolderAgent(w.home, w.home)).toBe(true)
+    expect(await agentCommand(['adopt', 'buyer'], w.deps)).toBe(0)
+    expect(readFileSync(join(agentsRoot(w.home), 'buyer', 'agent.json'), 'utf8')).toBe('{"home":1}')
+    expect(existsSync(join(agentsRoot(w.home), 'seller'))).toBe(true)
+    expect(holdsFolderAgent(w.home, w.home)).toBe(false)
+  })
+})
+
+describe('the command line', () => {
+  const CLI = join(DIST, 'cli.js')
+  /** Runs the built command with a home folder of its own and the PATH given. */
+  const run = (args: string[], o: { home: string; cwd: string; path?: string }) =>
+    spawnSync(process.execPath, [CLI, ...args], {
+      cwd: o.cwd,
+      env: {
+        ...process.env,
+        HOME: o.home,
+        USERPROFILE: o.home,
+        PATH: o.path ?? process.env.PATH,
+        AVOW_AGENT: '',
+        CLAUDE_CONFIG_DIR: '',
+      },
+      encoding: 'utf8',
+    })
+
+  it.skipIf(process.platform === 'win32')(
+    'init gives the one installed client the named agent and ends with what to say',
+    () => {
+      const bin = mkdtempSync(join(tmpdir(), 'avow-bin-'))
+      const log = join(bin, 'calls')
+      writeFileSync(join(bin, 'claude'), `#!/bin/sh\necho "$@" >> "${log}"\n`)
+      chmodSync(join(bin, 'claude'), 0o755)
+      const home = tempHome()
+      const done = run(['init'], { home, cwd: home, path: `${bin}:/usr/bin:/bin` })
+      expect(done.status, done.stderr).toBe(0)
+      expect(readFileSync(log, 'utf8')).toMatch(
+        /mcp add --scope user avow-sandbox -- .+ --agent agent\n$/,
+      )
+      expect(done.stdout.trim().split('\n').at(-1)).toBe(SAY_NEXT)
+      expect(existsSync(join(home, '.avow', 'agents', 'agent', '.gitignore'))).toBe(true)
+    },
+  )
+
+  it('refuses a bad --agent name and a named agent for the runner', () => {
+    const home = tempHome()
+    const bad = run(['--agent', 'Bad Name', 'top-up'], { home, cwd: home })
+    expect(bad.status).toBe(1)
+    expect(bad.stderr).toContain("can't name an agent")
+    const runner = run(['--agent', 'agent', 'start'], { home, cwd: home })
+    expect(runner.status).toBe(1)
+    expect(runner.stderr).toContain('takes no named agent')
+  })
+
+  it('serves MCP for a named agent, found in the home folder from any working folder', () => {
+    const home = tempHome()
+    const elsewhere = realpathSync(mkdtempSync(join(tmpdir(), 'avow-cwd-')))
+    const served = spawnSync(process.execPath, [join(DIST, 'mcp.js'), '--agent', 'buyer'], {
+      cwd: elsewhere,
+      env: { ...process.env, HOME: home, USERPROFILE: home, AVOW_AGENT: '' },
+      input: `${JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'initialize', params: {} })}\n`,
+      encoding: 'utf8',
+    })
+    const first = JSON.parse(served.stdout.split('\n')[0] as string)
+    expect(first.result.instructions).toContain(
+      `the agent named buyer, kept in ${join(home, '.avow', 'agents', 'buyer')}`,
+    )
+    expect(existsSync(join(elsewhere, '.avow'))).toBe(false)
+  })
+})
