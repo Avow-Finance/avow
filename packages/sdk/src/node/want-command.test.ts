@@ -90,7 +90,7 @@ async function approveSetup(fake: ReturnType<typeof avow>, store: SandboxStore):
       termsHash: proposed.termsHash,
       supplier: TINDERBROOK,
       payee: proposed.payee,
-      amount: '192000000',
+      amount: '76800000',
       nonce: BigInt(`0x${'ab'.repeat(16)}`).toString(),
       expiry: String(Math.floor(Date.now() / 1000) + 600),
     },
@@ -413,14 +413,14 @@ describe('avow-sandbox want from a folder with no agent', () => {
       quantity: 192,
       buyerKey: fake.quoteAsks[0]?.buyerKey,
     })
-    expect(proposed.reserve).toBe('192000000')
+    expect(proposed.reserve).toBe('76800000')
 
     // The person hears the quote first, and the count of sentences follows it, as the MCP server's.
     expect(said).toContain('Send your person the next eight sentences as they are')
     expect(said).toMatch(
       /Tinderbrook Compute \(test business\) asked \$422\.40\.\n {2}Its agent agreed \$384\.\n {2}One approval with a new passkey/,
     )
-    expect(said).toContain('Then it books 192 H100 hours for $384 in total and holds $192')
+    expect(said).toContain('Then it books 192 H100 hours for $384 in total and holds $76.80')
     expect(said).not.toMatch(/verified/)
 
     // The setup's booking is funded through the one path, at the quoted price under its fixed id

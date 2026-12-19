@@ -62,7 +62,7 @@ const listed: ServiceOfferVersion = {
     dailyCapacity: 3,
     freeCancelWindow: 900n,
     lateCancellationBps: 2_000,
-    noShowBps: 5_000,
+    noShowBps: 2_000,
     payment: { route: 'invoice', dueAfterDelivery: 7n * DAY },
   },
   negotiation: { open: ['unitPrice'], leadTime: null },
@@ -112,7 +112,7 @@ function sellerMandate(floor = usd(1.8), change: Partial<SellerMandate> = {}): S
     maxOutstanding: dollars(10_000),
     maxDeliveryHorizon: 7n * DAY,
     minLateCancellationBps: 2000,
-    minNoShowBps: 5000,
+    minNoShowBps: 2000,
     maxFreeCancelWindow: DAY,
     buyers: [],
     excludedBuyers: [],
@@ -271,13 +271,13 @@ describe('a firm quote before the passkey', () => {
     const booked = choice.booked
     if (!booked) throw new Error('expected a booking')
     const { booking } = booked
-    expect(booking.reserve).toBe(dollars(192))
+    expect(booking.reserve).toBe(usd(76.8))
     expect(booking.quote?.signed.message.termsHash).toBe(booking.termsHash)
     expect(choice.proposal.booking).toBe(booking)
     // The setup is the single booking's: that seller alone, its reserve, and the quote checks.
     expect(choice.proposal.buyer.suppliers).toEqual([TINDERBROOK])
-    expect(choice.proposal.buyer.capPerCommitment).toBe(dollars(192))
-    expect(choice.proposal.buyer.capOpenReserves).toBe(dollars(192))
+    expect(choice.proposal.buyer.capPerCommitment).toBe(usd(76.8))
+    expect(choice.proposal.buyer.capOpenReserves).toBe(usd(76.8))
     expect(
       setupTermsProblem(
         { buyer: choice.proposal.buyer, seller: null, booking },
@@ -299,7 +299,7 @@ describe('a firm quote before the passkey', () => {
       'Tinderbrook Compute (test business) asked $422.40.',
       'Its agent agreed $384.',
     ])
-    expect(relay.join(' ')).toContain('books 192 H100 hours for $384 in total and holds $192')
+    expect(relay.join(' ')).toContain('books 192 H100 hours for $384 in total and holds $76.80')
     expect(relay.join(' ')).not.toContain('verified')
     // A fresh quote is promised only where the agent can get one, and only as something it tries.
     expect(relay.join(' ')).toContain('this agent has to ask again')

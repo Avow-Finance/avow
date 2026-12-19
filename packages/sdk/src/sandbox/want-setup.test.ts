@@ -53,7 +53,7 @@ function h100(supplier: string, price: number, o: { most?: number; lead?: bigint
       dailyCapacity: 3,
       freeCancelWindow: 900n,
       lateCancellationBps: 2_000,
-      noShowBps: 5_000,
+      noShowBps: 2_000,
       payment: { route: 'invoice', dueAfterDelivery: 7n * DAY },
     },
   } satisfies ServiceOfferVersion
@@ -121,6 +121,7 @@ describe('a limit rounded up from a reserve', () => {
     expect(roundedUpLimit(usd(76.8))).toBe(dollars(77))
     expect(roundedUpLimit(usd(99.01))).toBe(dollars(100))
     expect(roundedUpLimit(dollars(192))).toBe(dollars(200))
+    expect(roundedUpLimit(usd(79.872))).toBe(dollars(80))
     expect(roundedUpLimit(dollars(384))).toBe(dollars(390))
     expect(roundedUpLimit(dollars(1234))).toBe(dollars(1300))
     expect(roundedUpLimit(dollars(200))).toBe(dollars(200))
@@ -137,7 +138,7 @@ describe('a want with no business', () => {
     const choice = await chooseForSetup(deps([tinderbrook([h100(TINDERBROOK, 2)])]), want, draft)
     if (choice.kind !== 'propose') throw new Error(`expected a proposal, got ${choice.kind}`)
     expect(choice.candidate.quote.total).toBe(dollars(384))
-    expect(choice.candidate.quote.reserve).toBe(dollars(192))
+    expect(choice.candidate.quote.reserve).toBe(usd(76.8))
     expect(choice.candidate.testBusiness).toBe(true)
     const { buyer, reasons, business, label, seller } = choice.proposal
     expect({ business, label, seller }).toEqual({ ...draft, seller: null })
@@ -145,8 +146,8 @@ describe('a want with no business', () => {
       suppliers: [TINDERBROOK],
       categories: ['service'],
       // Exactly the one booking's reserve, so the lock holds the agent to that amount.
-      capPerCommitment: dollars(192),
-      capOpenReserves: dollars(192),
+      capPerCommitment: usd(76.8),
+      capOpenReserves: usd(76.8),
       pricePeriodLimit: null,
       // Booked now and delivered an hour on, the reserve released a day later, on the 16th.
       expiry: BigInt(Date.parse('2027-01-16T23:59:59Z') / 1000),
@@ -158,8 +159,8 @@ describe('a want with no business', () => {
         categories:
           'The booking is an order of a service, so the mandate commits to services alone',
         capPerCommitment:
-          'Booking 192 H100 hours from Tinderbrook Compute (test business) reserves $192',
-        capOpenReserves: 'This one booking is all the mandate holds at once, its $192 reserve',
+          'Booking 192 H100 hours from Tinderbrook Compute (test business) reserves $76.80',
+        capOpenReserves: 'This one booking is all the mandate holds at once, its $76.80 reserve',
         expiry:
           'Needed by Sun 17 Jan, 5:00 pm (UTC+9). Delivered 1 hour after booking, reserve back a day later, so the mandate runs until Sun 17 Jan, 8:59 am (UTC+9)',
       },
@@ -184,23 +185,23 @@ describe('a want with no business', () => {
     // authority, while a fit booked at its listing approves one booking.
     expect(choice.booked).toBeNull()
     expect(choice.proposal.booking).toBeUndefined()
-    // $2.08 a unit is the most within $400, which reserves $199.68, rounded up to $200. The caps
-    // hold the reserve to that, so the listed price's $211.20 reserve can't be taken.
+    // $2.08 a unit is the most within $400, which reserves $79.872, rounded up to $80. The caps
+    // hold the reserve to that, so the listed price's $84.48 reserve can't be taken.
     expect(plannedQuote(want, choice.candidate)).toMatchObject({
       total: usd(399.36),
-      reserve: usd(199.68),
+      reserve: usd(79.872),
     })
     expect(choice.proposal.buyer).toMatchObject({
       suppliers: [TINDERBROOK],
-      capPerCommitment: dollars(200),
-      capOpenReserves: dollars(200),
+      capPerCommitment: dollars(80),
+      capOpenReserves: dollars(80),
     })
     const reasons = choice.proposal.reasons.buyer
     expect(reasons?.suppliers).toBe(
       'Tinderbrook Compute (test business) asks $422.40 for 192 H100 hours, over the $400 budget, so this agent bargains within it before booking',
     )
     expect(reasons?.capPerCommitment).toBe(
-      'Booking 192 H100 hours from Tinderbrook Compute (test business) within $400 reserves at most $199.68, rounded up to $200',
+      'Booking 192 H100 hours from Tinderbrook Compute (test business) within $400 reserves at most $79.872, rounded up to $80',
     )
     for (const line of Object.values(reasons ?? {})) {
       expect(setupReasonJson.safeParse(line).success, line).toBe(true)
@@ -243,7 +244,7 @@ describe('a want with no business', () => {
       salt: `0x${'01'.repeat(32)}`,
       terms,
       termsHash: termsHash(terms, `0x${'01'.repeat(32)}`),
-      reserve: dollars(192),
+      reserve: usd(76.8),
     })
     expect(choice.booked).toEqual({
       offer: choice.candidate.version,
@@ -265,7 +266,7 @@ describe('a want with no business', () => {
   })
 
   it("passes over a fit whose reserve the key's daily ceiling can't hold once", async () => {
-    const low = { ...TESTNET, dailyLimit: dollars(150) }
+    const low = { ...TESTNET, dailyLimit: dollars(70) }
     const none = await chooseForSetup(deps([tinderbrook([h100(TINDERBROOK, 2)])], low), want, draft)
     expect(none).toMatchObject({ kind: 'over_ceiling', problem: { code: 'setup.over_ceiling' } })
   })
@@ -288,7 +289,7 @@ describe('a want with no business', () => {
     expect(passed.overCeiling.map((c) => c.version.supplier)).toEqual([OTHER])
 
     const none = await chooseForSetup(
-      deps([tinderbrook([h100(TINDERBROOK, 2)])], { ...TESTNET, capPerCommitment: dollars(100) }),
+      deps([tinderbrook([h100(TINDERBROOK, 2)])], { ...TESTNET, capPerCommitment: dollars(70) }),
       want,
       draft,
     )
@@ -296,7 +297,7 @@ describe('a want with no business', () => {
       kind: 'over_ceiling',
       problem: { code: 'setup.over_ceiling' },
     })
-    if (none.kind === 'over_ceiling') expect(none.problem.detail).toContain('$100')
+    if (none.kind === 'over_ceiling') expect(none.problem.detail).toContain('$70')
 
     const short = await chooseForSetup(
       deps([tinderbrook([h100(TINDERBROOK, 2)])], { ...TESTNET, lifetime: 1n }),

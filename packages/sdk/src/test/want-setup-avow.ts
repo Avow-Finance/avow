@@ -28,7 +28,7 @@ import { deployment, LOCK } from './sandbox-business.js'
 export const TINDERBROOK = `sandbox-${'7a'.repeat(20)}`
 export const BUYER = 'sandbox-zushi'
 
-/** Tinderbrook's test H100 hour, $2 a unit with half the price charged for a no-show. */
+/** Tinderbrook's test H100 hour, $2 a unit with a fifth of the price charged for a no-show. */
 export const h100: ServiceOfferVersion = {
   supplier: TINDERBROOK,
   item: {
@@ -45,7 +45,7 @@ export const h100: ServiceOfferVersion = {
     dailyCapacity: 3,
     freeCancelWindow: 900n,
     lateCancellationBps: 2_000,
-    noShowBps: 5_000,
+    noShowBps: 2_000,
     payment: { route: 'invoice', dueAfterDelivery: 604_800n },
   },
 }
@@ -262,7 +262,7 @@ function sellerMandateFor(signingKey: string): SellerMandate {
     maxOutstanding: dollars(10_000),
     maxDeliveryHorizon: 7n * 86_400n,
     minLateCancellationBps: 2000,
-    minNoShowBps: 5000,
+    minNoShowBps: 2000,
     maxFreeCancelWindow: 86_400n,
     buyers: [],
     excludedBuyers: [],

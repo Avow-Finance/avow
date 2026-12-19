@@ -2,7 +2,7 @@
 
 The script behind [Negotiate a price](https://avow.docs.buildwithfern.com/docs/negotiate-a-deal). The agent in the folder wants 192 test H100 hours for at most $400, under the listing, so `want` bargains with the test seller's agent and reserves only once both agree.
 
-It needs an agent connected with `npx avow-sandbox connect`, whose mandate names Tinderbrook Compute (test business) and services and allows $200 for one commitment and at once.
+It needs an agent connected with `npx avow-sandbox connect`, whose mandate names Tinderbrook Compute (test business) and services and allows $80 for one commitment and at once.
 
 ```sh
 pnpm install && pnpm build   # once, from the repository's root

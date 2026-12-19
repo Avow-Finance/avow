@@ -318,7 +318,7 @@ describe("a bargained commitment's receipt", () => {
       },
       requestedAt: 1_900_000_000n,
       status,
-      reserve: { fundedIn: example.link.fundedIn, amount: 192_000_000n, acceptBy: 1_900_000_900n },
+      reserve: { fundedIn: example.link.fundedIn, amount: 76_800_000n, acceptBy: 1_900_000_900n },
       acceptedIn: null,
     }) as ThreadOrder
 

@@ -20,7 +20,7 @@ import { budgetUnitPrice, openingPrice } from './want-opening.js'
  * key, opened with the run's passphrase, stands in for the administrator who names Tinderbrook in the
  * agent's mandate. From there the agent acts with its own key alone: it opens at $337.92,
  * Tinderbrook's agent, running the SDK's own selling rule on testnet, counters at $384, and the
- * agent accepts, funds a $192 reserve and waits for Tinderbrook to accept on the lock. It spends
+ * agent accepts, funds a $76.80 reserve and waits for Tinderbrook to accept on the lock. It spends
  * the business's test dollars. Runs when AVOW_LIVE_TEMPO=1.
  */
 const live = process.env.AVOW_LIVE_TEMPO === '1'
@@ -52,9 +52,9 @@ describe.skipIf(!live)('the first buy on Moderato', () => {
         session: null,
         log: () => {},
       })
-      // The $200 cap a setup proposes for this want, which no booking over $400 fits under.
+      // The $80 cap a setup proposes for this want, which no booking over $400 fits under.
       await letBuyFrom(store, tinderbrook.businessId, {
-        cap: dollars(200),
+        cap: dollars(80),
         dailyLimit: dollars(500),
       })
 

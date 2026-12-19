@@ -39,7 +39,7 @@ const booked: BookedWant = {
     commitmentId: `0x${'cd'.repeat(32)}`,
     salt: `0x${'11'.repeat(32)}`,
     termsHash: `0x${'22'.repeat(32)}`,
-    reserve: dollars(192),
+    reserve: 76_800_000n,
   } as unknown as SetupBooking,
 }
 
@@ -60,7 +60,7 @@ const reserved = {
   },
   requestedAt: NOW,
   status: 'reserved',
-  reserve: { fundedIn: `0x${'33'.repeat(32)}`, amount: dollars(192), acceptBy: NOW + 300n },
+  reserve: { fundedIn: `0x${'33'.repeat(32)}`, amount: 76_800_000n, acceptBy: NOW + 300n },
   acceptedIn: null,
   quote: {
     terms,
@@ -80,8 +80,8 @@ const ordered = (
   outcome: ok ? { ok: true, order } : { ok: false, reason, order },
   seller: { name: 'Tinderbrook Compute (test business)', testBusiness: true },
   authorized: {
-    perCommitment: dollars(192),
-    atOnce: dollars(192),
+    perCommitment: 76_800_000n,
+    atOnce: 76_800_000n,
     suppliers: [EXAMPLE_SELLER_ID],
     until: NOW + 3n * 86_400n,
   },
@@ -93,11 +93,11 @@ describe("the report of a setup's one approved booking", () => {
     const told = approvedBookingAnswer(ordered(reserved, false), NOW, 540)
     const [lead, receipt, stop] = told.text.split(/(?<=\.) (?=Receipt: |Stop new commitments: )/)
     expect(lead).toBe(
-      '$192 reserved with Tinderbrook Compute (test business), awaiting supplier acceptance.',
+      '$76.80 reserved with Tinderbrook Compute (test business), awaiting supplier acceptance.',
     )
     expect(receipt).toMatch(/^Receipt: \S+#receipt=/)
     expect(stop).toMatch(/^Stop new commitments: \S+ Your person opens it/)
-    expect(told.text).toContain('This agent can hold at most $192 at once, only with Tinderbrook')
+    expect(told.text).toContain('This agent can hold at most $76.80 at once, only with Tinderbrook')
     expect(told.text).toContain("It's the one booking your person approved with the setup.")
     expect(told.text).not.toMatch(/^Booked/)
     expect(told.isError).toBe(false)
@@ -106,7 +106,7 @@ describe("the report of a setup's one approved booking", () => {
       acceptance: 'awaited',
       commitmentId: booked.booking.commitmentId,
       order: reserved.orderId,
-      reserved: 192,
+      reserved: 76.8,
       seller: 'Tinderbrook Compute (test business)',
     })
     // The item's name is quoted as the seller's own words, as every other want report says.
@@ -118,7 +118,7 @@ describe("the report of a setup's one approved booking", () => {
     const accepted = { ...reserved, status: 'accepted' } as unknown as ServiceOrder
     const told = approvedBookingAnswer(ordered(accepted, true), NOW, 540)
     expect(told.text).toMatch(
-      /^Booked with Tinderbrook Compute \(test business\)\. \$192 reserved\./,
+      /^Booked with Tinderbrook Compute \(test business\)\. \$76\.80 reserved\./,
     )
     expect(told.text).toContain('The seller accepted on the lock, so the commitment stands.')
     expect(told.structured).toMatchObject({ status: 'booked', acceptance: 'accepted' })
@@ -126,7 +126,7 @@ describe("the report of a setup's one approved booking", () => {
 
   it('says the seller missed its deadline once it passes with no acceptance', () => {
     const told = approvedBookingAnswer(ordered(reserved, false), NOW + 301n, 540)
-    expect(told.text).toMatch(/^\$192 reserved with .+, which didn't accept in time/)
+    expect(told.text).toMatch(/^\$76\.80 reserved with .+, which didn't accept in time/)
     expect(told.structured).toMatchObject({ acceptance: 'missed' })
   })
 

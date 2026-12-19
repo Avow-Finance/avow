@@ -2,7 +2,7 @@
 
 The script behind [Run a tender](https://avow.docs.buildwithfern.com/docs/run-a-tender). The agent in the folder posts a tender for 192 "Test H100 tender hour", invites every test seller the sandbox lists, waits five minutes for the close, reads the award and orders under it.
 
-It needs an agent connected with `npx avow-sandbox connect`, whose mandate names both test sellers and services and allows $200 for one commitment and at once.
+It needs an agent connected with `npx avow-sandbox connect`, whose mandate names both test sellers and services and allows $80 for one commitment and at once.
 
 ```sh
 pnpm install && pnpm build   # once, from the repository's root

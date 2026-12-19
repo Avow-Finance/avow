@@ -19,7 +19,7 @@ import { discloseSection, termsHash } from './terms.js'
  * The one booking every receipt example, test and page of copy uses: 8 H100s for 24 hours, which
  * is 192 GPU-hours, bargained on a test business's H100 hour. The buyer's agent opened at $1.76 an
  * hour ($337.92), against Tinderbrook's listed $2.20 ($422.40), the seller's agent countered at $2
- * and the buyer's agent accepted, so $384, with $192 held in the buyer's lock for the seller. The
+ * and the buyer's agent accepted, so $384, with $76.80 held in the buyer's lock for the seller. The
  * thread is what the buyer's agent reports to its own person, and the receipt link leaves it out,
  * with the price and the terms' salt. It is an example: its signatures are placeholders and no
  * chain holds it, so it never stands for a real commitment.
@@ -49,7 +49,7 @@ export const EXAMPLE_OFFER: ServiceOfferVersion = {
     dailyCapacity: 192,
     freeCancelWindow: 900n,
     lateCancellationBps: 2_000,
-    noShowBps: 5_000,
+    noShowBps: 2_000,
     payment: { route: 'invoice', dueAfterDelivery: 7n * 24n * HOUR },
   },
   negotiation: { open: ['unitPrice'], leadTime: null },

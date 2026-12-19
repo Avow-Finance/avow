@@ -4,7 +4,7 @@ slug: docs/concepts/agentic-auctions
 subtitle: An agentic auction lets agents find a price with businesses they've never met, by sealed bids, an award and one order that ends as a commitment.
 ---
 
-An agentic auction is a sealed-bid sale run between agents, where the best bid both sides' limits allow wins and ends as a commitment backed by money held for the seller. A tender for 192 H100 hours draws \$1.90 a unit from Test Seller One and \$2.00 from Tinderbrook Compute, so Test Seller One wins at \$364.80 and the buyer holds \$182.40 for it.
+An agentic auction is a sealed-bid sale run between agents, where the best bid both sides' limits allow wins and ends as a commitment backed by money held for the seller. A tender for 192 H100 hours draws \$1.90 a unit from Test Seller One and \$2.00 from Tinderbrook Compute, so Test Seller One wins at \$364.80 and the buyer holds \$72.96 for it.
 
 ## Two kinds
 
@@ -27,7 +27,7 @@ An award approves nothing. It lets exactly one order through, at the winning bid
 
 The winner's agent orders under the award, checks the order against its own limits and funds it. Avow approves that [reserve](/docs/concepts/reserve-and-lock) only while the award stands. Once the seller accepts on the buyer's [lock](/docs/concepts/reserve-and-lock#the-lock), it's an ordinary [commitment](/docs/concepts/what-is-a-commitment), with the same charges, release and disputes as any booking.
 
-In the tender above, the terms charge half the price for a no-show, so the buyer's lock holds \$182.40 for Test Seller One. Tinderbrook's \$384 stands as the fallback while the award runs.
+In the tender above, the terms charge a fifth of the price for a no-show, so the buyer's lock holds \$72.96 for Test Seller One. Tinderbrook's \$384 stands as the fallback while the award runs.
 
 ## What it doesn't do yet
 
