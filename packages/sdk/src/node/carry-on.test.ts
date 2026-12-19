@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import {
-  CARRY_ON,
+  carryOn,
   readWait,
   STATUS_WAIT_MAX,
   WAIT_INPUT,
@@ -44,14 +44,14 @@ describe('a status call that waits', () => {
 
   it('tells the model to wait in one call, then carry on only within what the person signed', () => {
     expect(waitSentence('status')).toContain(`call status with wait_seconds ${STATUS_WAIT_MAX}`)
-    expect(CARRY_ON).toContain('carry on with the task they gave you')
-    expect(CARRY_ON).toContain('only within the limits they signed')
-    expect(CARRY_ON).toContain('request_change')
+    expect(carryOn(false)).toContain('carry on with the task they gave you')
+    expect(carryOn(false)).toContain('only within the limits they signed')
+    expect(carryOn(false)).toContain('request_change')
     // A model connected with no task beyond connecting asks its person, and books nothing.
-    expect(CARRY_ON).toContain(
+    expect(carryOn(false)).toContain(
       "If they gave you no task beyond connecting, tell them you're connected",
     )
-    expect(CARRY_ON).toContain('waits for their approval')
+    expect(carryOn(false)).toContain('waits for their approval')
   })
 })
 

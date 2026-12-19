@@ -1,5 +1,6 @@
 import { DEMO_GPU_SUPPLIER } from '@avow-finance/spec'
-import { loadAgentItem, readJson, type SandboxStore } from '../sandbox/store.js'
+import { loadRequestItem } from '../sandbox/connect.js'
+import { loadAgentItem, reachesGpuAdapter, type SandboxStore } from '../sandbox/store.js'
 
 /**
  * What every answer an agent reads before it holds authority says about a purchase, so a model
@@ -25,30 +26,22 @@ export const onceConnected = (demoGpu: boolean): string =>
     ? `Once connected, call book for Avow's demo GPU supplier (${DEMO_GPU_SUPPLIER}), and want with your person's words for anything else they want to buy.`
     : "Once connected, call want with your person's words for anything they want to buy."
 
-/** The same, for a folder that names nothing about the demo supplier. */
-export const ONCE_CONNECTED = onceConnected(false)
-
 /** Whether a list of suppliers names Avow's demo GPU supplier. */
 export const namesDemoGpu = (suppliers: readonly string[] | null | undefined): boolean =>
   suppliers?.includes(DEMO_GPU_SUPPLIER) ?? false
 
 /**
- * Whether the folder's newest mandate reaches Avow's demo GPU supplier, which the agent item
- * keeps an adapter for exactly then, or, before it holds one, whether its connect ask names that
- * supplier, as Avow's trial does. A file that can't be read names nothing, so the answer falls
- * back to want, which never books anything a mandate doesn't allow.
+ * Whether the folder's newest mandate reaches Avow's demo GPU supplier, or, before it holds one,
+ * whether its connect ask names that supplier, as Avow's trial does. A file that can't be read
+ * names nothing, so the answer falls back to want, which never books anything a mandate doesn't
+ * allow.
  */
 export async function folderNamesDemoGpu(store: SandboxStore): Promise<boolean> {
   try {
     const item = await loadAgentItem(store)
-    if (item) return item.suppliers.length > 0
-    const text = await store.read('request')
-    if (text === null) return false
-    const json = readJson(text, 'request')
-    if (json.trial === true) return true
-    const proposal = json.proposal as { buyer?: { suppliers?: unknown } | null } | undefined
-    const suppliers = proposal?.buyer?.suppliers
-    return Array.isArray(suppliers) && suppliers.includes(DEMO_GPU_SUPPLIER)
+    if (item) return reachesGpuAdapter(item)
+    const asked = await loadRequestItem(store)
+    return asked?.trial === true || namesDemoGpu(asked?.proposal?.buyer?.suppliers)
   } catch {
     return false
   }

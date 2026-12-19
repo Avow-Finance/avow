@@ -224,6 +224,13 @@ export async function loadAgentItem(store: SandboxStore): Promise<AgentItem | nu
 export const saveAgentItem = (store: SandboxStore, item: AgentItem) => write(store, 'agent', item)
 
 /**
+ * Whether the agent's mandate reaches a GPU adapter, which `book` alone books through. Every way
+ * the SDK saves an agent keeps the deployment's adapter, its demo GPU supplier, exactly when the
+ * mandate names that supplier, so an item that holds one reaches it.
+ */
+export const reachesGpuAdapter = (item: AgentItem): boolean => item.suppliers.length > 0
+
+/**
  * A worker's item, in the worker's own folder under the agent's: the worker's own key, which signs
  * its requests to Avow and nothing on the chain, the business, the agent's key by its addresses
  * only, the agent's mandate the slice traces back to, the slice's id and the agent's suppliers.

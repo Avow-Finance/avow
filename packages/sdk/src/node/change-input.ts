@@ -96,7 +96,8 @@ const NUMBER_FIELDS = [
  * `request_change`'s arguments read as the tool's schema writes them. Some models send a list or an
  * object as JSON text, or a number as text, and each reads as the value it spells. A missing `kind`
  * is read from the fields given when only one kind takes them all, other than `open_mode`, which is
- * always named, and refused with exactly what to send when it can't be. Nothing here picks a value: every one read is one the call gave.
+ * always named, and refused with exactly what to send when it can't be. Nothing here picks a
+ * value, so every value read is one the call gave.
  */
 export function readChangeArgs(given: Record<string, unknown>): Record<string, unknown> & {
   kind: ChangeKind

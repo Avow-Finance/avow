@@ -1,6 +1,6 @@
 import { isJobOfferVersion, type OfferVersion } from '@avow-finance/spec'
 import { publishedOffers } from '../sandbox/published-offers.js'
-import { loadAgentItem, type SandboxStore } from '../sandbox/store.js'
+import { loadAgentItem, reachesGpuAdapter, type SandboxStore } from '../sandbox/store.js'
 import type { McpToolName } from './availability.js'
 import type { ToolAnswer } from './tool-answer.js'
 
@@ -251,7 +251,7 @@ export async function toolSetsInUse(
     // the demo supplier and some clients list only what the server showed when they started.
     gpu_demo: anyOf(async () => {
       const item = await loadAgentItem(store)
-      return item === null || item.suppliers.length > 0
+      return item === null || reachesGpuAdapter(item)
     }, has('bookings')),
   }
   const used: ToolSet[] = []

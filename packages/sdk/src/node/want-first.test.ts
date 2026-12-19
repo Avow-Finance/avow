@@ -14,6 +14,7 @@ import { folderWithAgent, json, wire } from '../test/agent-folder.js'
 import { deployment, LOCK } from '../test/sandbox-business.js'
 import { SELLER, testSellersList } from '../test/test-sellers.js'
 import { fileStore, SANDBOX_DIR } from './platform.js'
+import { readSetupInput } from './setup-input.js'
 
 vi.mock('../moderato.js', async (original) => ({
   ...(await original<typeof import('../moderato.js')>()),
@@ -26,14 +27,8 @@ vi.mock('../moderato.js', async (original) => ({
 
 const { mcpAgent } = await import('./mcp.js')
 const { approvalOpener } = await import('./open-approval.js')
-const {
-  buyWith,
-  folderNamesDemoGpu,
-  ONCE_CONNECTED,
-  onceConnected,
-  SETUP_BOOKS_NOTHING,
-  WANT_FIRST,
-} = await import('./want-first.js')
+const { buyWith, folderNamesDemoGpu, onceConnected, SETUP_BOOKS_NOTHING, WANT_FIRST } =
+  await import('./want-first.js')
 const { TOOL_SET_OF } = await import('./tool-sets.js')
 
 /** The phrase every answer and description before authority uses to send a purchase to want. */
@@ -109,6 +104,23 @@ async function connectedFolder(o: { demoGpu: boolean }) {
   return dir
 }
 
+/** A connect ask's proposal naming one supplier, as the folder keeps it. */
+function proposalNaming(supplier: string) {
+  const p = readSetupInput({
+    businessName: 'Acme Robotics',
+    country: 'JP',
+    name: 'Research agent',
+    buyer: {
+      suppliers: [supplier],
+      perCommitment: 200,
+      atOnce: 200,
+      ends: '2099-12-31',
+      reasons: { suppliers: 'a', perCommitment: 'b', atOnce: 'c', ends: 'd' },
+    },
+  })
+  return { buyer: p.buyer, seller: null, reasons: { buyer: p.reasons.buyer, seller: null } }
+}
+
 describe('a capable model takes want for a purchase from any state', () => {
   it('reads want first, and nothing before authority sends a purchase anywhere else', async () => {
     const dir = mkdtempSync(join(tmpdir(), 'avow-want-first-'))
@@ -155,10 +167,10 @@ describe('a capable model takes want for a purchase from any state', () => {
     const { fetch } = avow()
     const agent = mcpAgent(dir, { fetch, pollEvery: 20 })
     const waiting = await agent.call('connect', {})
-    expect(waiting.structured).toMatchObject({ at: 'waiting', next: ONCE_CONNECTED })
-    expect(waiting.text).toContain(ONCE_CONNECTED)
+    expect(waiting.structured).toMatchObject({ at: 'waiting', next: onceConnected(false) })
+    expect(waiting.text).toContain(onceConnected(false))
     const status = await agent.call('status', {})
-    expect(status.text).toContain(ONCE_CONNECTED)
+    expect(status.text).toContain(onceConnected(false))
 
     const connected = mcpAgent(await connectedFolder({ demoGpu: false }), { fetch })
     const told = await connected.call('status', {})
@@ -189,13 +201,20 @@ describe('a capable model takes want for a purchase from any state', () => {
     await write(store, 'request', {
       agentKey: `0x${'1'.repeat(64)}`,
       businessId: null,
-      proposal: { buyer: { suppliers: [DEMO_GPU_SUPPLIER] } },
+      proposal: proposalNaming(DEMO_GPU_SUPPLIER),
     })
     expect(await folderNamesDemoGpu(store)).toBe(true)
     await write(store, 'request', {
       agentKey: `0x${'1'.repeat(64)}`,
       businessId: null,
-      proposal: { buyer: { suppliers: [SELLER] } },
+      proposal: proposalNaming(SELLER),
+    })
+    expect(await folderNamesDemoGpu(store)).toBe(false)
+    // A request file that doesn't read as one names nothing.
+    await write(store, 'request', {
+      agentKey: `0x${'1'.repeat(64)}`,
+      businessId: null,
+      proposal: { buyer: { suppliers: [DEMO_GPU_SUPPLIER] } },
     })
     expect(await folderNamesDemoGpu(store)).toBe(false)
     expect(onceConnected(true)).toContain(

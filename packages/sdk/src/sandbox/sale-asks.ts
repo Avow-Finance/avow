@@ -122,12 +122,14 @@ function readKept(v: unknown): KeptSaleAsk | null {
  *   is declined.
  */
 export type SaleWait =
+  /** This call sent the request, so it always has one to read and a link for it. */
+  | { at: 'waiting'; asked: AskedChange; link: string; first: boolean; askedNow: true }
   | {
       at: 'waiting'
       asked: AskedChange | null
       link: string | null
       first: boolean
-      askedNow: boolean
+      askedNow: false
     }
   | { at: 'ended'; refusal: ReasonCode; asked: AskedChange | null }
 
