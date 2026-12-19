@@ -64,8 +64,8 @@ describe('a want from an agent whose person has no business', () => {
     expect(terms.buyer).toMatchObject({
       suppliers: [TINDERBROOK],
       categories: [SERVICE_CATEGORY],
-      capPerCommitment: '192000000',
-      capOpenReserves: '192000000',
+      capPerCommitment: '76800000',
+      capOpenReserves: '76800000',
       pricePeriodLimit: null,
     })
     // The setup approves one booking, fixed now: this seller, these units, its reserve.
@@ -73,16 +73,16 @@ describe('a want from an agent whose person has no business', () => {
     expect(proposedBooking).toMatchObject({
       supplier: TINDERBROOK,
       category: SERVICE_CATEGORY,
-      reserve: '192000000',
+      reserve: '76800000',
     })
     expect(terms.reasons?.buyer).toMatchObject({
       capPerCommitment:
-        'Booking 192 H100 hours from Tinderbrook Compute (test business) reserves $192',
+        'Booking 192 H100 hours from Tinderbrook Compute (test business) reserves $76.80',
     })
     expect(asked.structured).toMatchObject({
       status: 'waiting_for_approval',
-      chosen: { supplier: TINDERBROOK, testBusiness: true, price: 384, reserve: 192 },
-      proposed: { perCommitment: 192, atOnce: 192, categories: ['service'] },
+      chosen: { supplier: TINDERBROOK, testBusiness: true, price: 384, reserve: 76.8 },
+      proposed: { perCommitment: 76.8, atOnce: 76.8, categories: ['service'] },
       setup: { at: 'waiting' },
     })
     expect(asked.text).toMatch(/^Waiting for your person's approval to set up a business/)
@@ -93,7 +93,7 @@ describe('a want from an agent whose person has no business', () => {
     // grants nothing.
     const relay = asked.text.split('\n\n')[1] ?? ''
     expect(relay).toMatch(
-      /^One approval with a new passkey sets up "Zushi Labs" and lets your agent commit only with Tinderbrook Compute \(test business\), only for services, holding at most \$192 at once, until \w{3} \d+ \w{3}, 8:59 am \(UTC\+9\)\. Then it books 192 H100 hours for \$384 in total and holds \$192 in your lock now, and the page sets this agent's key to move that \$192 once, so it makes this one booking and no other\. The \$384 is due 7 days after the delivery deadline, by the seller's invoice, and the \$192 held comes back unless the seller charges a late cancellation or a no-show, and a test business bills nothing\. Approve it by \w{3} \d+ \w{3}, \d+:\d{2} [ap]m \(UTC\+9\), since the booking lapses after that and this agent has to ask again\. Open https:\/\/testnet\.avow\.finance\/#setup-\S+ and check it shows pairing code [A-Z0-9-]+\. The link grants nothing by itself\.$/,
+      /^One approval with a new passkey sets up "Zushi Labs" and lets your agent commit only with Tinderbrook Compute \(test business\), only for services, holding at most \$76\.80 at once, until \w{3} \d+ \w{3}, 8:59 am \(UTC\+9\)\. Then it books 192 H100 hours for \$384 in total and holds \$76\.80 in your lock now, and the page sets this agent's key to move that \$76\.80 once, so it makes this one booking and no other\. The \$384 is due 7 days after the delivery deadline, by the seller's invoice, and the \$76\.80 held comes back unless the seller charges a late cancellation or a no-show, and a test business bills nothing\. Approve it by \w{3} \d+ \w{3}, \d+:\d{2} [ap]m \(UTC\+9\), since the booking lapses after that and this agent has to ask again\. Open https:\/\/testnet\.avow\.finance\/#setup-\S+ and check it shows pairing code [A-Z0-9-]+\. The link grants nothing by itself\.$/,
     )
     expect(relay).not.toMatch(/in total, up to|spend up to|balance|a day/)
     expect(relay.length).toBeLessThan(900)
@@ -105,7 +105,7 @@ describe('a want from an agent whose person has no business', () => {
     const needed = /Needed by (.+?)\. /.exec(reasons.expiry ?? '')?.[1] ?? 'missing'
     expect(asked.text).toContain(`your person needs it by ${needed}.`)
     expect(asked.text).toContain(
-      `192 units of "Test H100 hour" from Tinderbrook Compute (test business) (${TINDERBROOK}) costs $384 and reserves $192`,
+      `192 units of "Test H100 hour" from Tinderbrook Compute (test business) (${TINDERBROOK}) costs $384 and reserves $76.80`,
     )
     expect(asked.text).toContain('The approval moves no money by itself')
     expect(asked.text).toMatch(/Call want with wait_seconds 50 and no other arguments/)
@@ -161,7 +161,7 @@ describe('a want from an agent whose person has no business', () => {
         termsHash: proposedBooking.termsHash,
         supplier: TINDERBROOK,
         payee: proposedBooking.payee,
-        amount: '192000000',
+        amount: '76800000',
         nonce: BigInt(`0x${'ab'.repeat(16)}`).toString(),
         expiry: String(Math.floor(Date.now() / 1000) + 600),
       },
@@ -248,7 +248,7 @@ describe('a want from an agent whose person has no business', () => {
     // The fit is fixed-price, so the setup approves exactly one booking, fixed now.
     const terms = fake.asks[0]?.terms as Record<string, unknown>
     const proposedBooking = terms.booking as Record<string, string>
-    expect(proposedBooking).toMatchObject({ supplier: TINDERBROOK, reserve: '192000000' })
+    expect(proposedBooking).toMatchObject({ supplier: TINDERBROOK, reserve: '76800000' })
 
     // Reading the setup again never opens the page again.
     await agent.call('status', {})
@@ -275,7 +275,7 @@ describe('a want from an agent whose person has no business', () => {
         termsHash: proposedBooking.termsHash,
         supplier: TINDERBROOK,
         payee: proposedBooking.payee,
-        amount: '192000000',
+        amount: '76800000',
         nonce: BigInt(`0x${'cd'.repeat(16)}`).toString(),
         expiry: String(Math.floor(Date.now() / 1000) + 600),
       },
@@ -453,17 +453,17 @@ describe('a want from an agent whose person has no business', () => {
       quantity: 192,
       buyerKey: fake.quoteAsks[0]?.buyerKey,
     })
-    expect(booking.reserve).toBe('192000000')
-    expect(terms.buyer).toMatchObject({ capPerCommitment: '192000000' })
+    expect(booking.reserve).toBe('76800000')
+    expect(terms.buyer).toMatchObject({ capPerCommitment: '76800000' })
     expect(asked.structured).toMatchObject({
-      firmQuote: { outcome: 'agreed', opening: 337.92, agreed: 384, reserve: 192 },
+      firmQuote: { outcome: 'agreed', opening: 337.92, agreed: 384, reserve: 76.8 },
     })
     expect(asked.text).toMatch(/Send your person the next eight sentences as they are\./)
     const relay = asked.text.split('\n\n')[1] ?? ''
     expect(relay).toMatch(
       /^Tinderbrook Compute \(test business\) asked \$422\.40\. Its agent agreed \$384\. One approval with a new passkey/,
     )
-    expect(relay).toContain('Then it books 192 H100 hours for $384 in total and holds $192')
+    expect(relay).toContain('Then it books 192 H100 hours for $384 in total and holds $76.80')
     expect(asked.text).toContain(
       "The seller's agent signed a firm quote for these exact terms at $384",
     )

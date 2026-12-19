@@ -10,7 +10,11 @@ import { checkSectionDisclosure, discloseSection, termsHash } from './terms.js'
 const SALT = `0x${'44'.repeat(32)}` as const
 const START = 1_900_000_000n
 const HOUR = 3_600n
-/** The one example: 8 H100s for 24 hours, 192 GPU-hours at $2, so $384, with $192 held. */
+/**
+ * An arbitrary GPU reservation whose token is pinned below and on the page that reads receipts: 8
+ * H100s for 24 hours, 192 GPU-hours at $2, so $384, with up to $96 for a late cancellation and $192
+ * for a no-show.
+ */
 const terms = gpuReservationTerms({
   resource: { gpu: 'H100', count: 8, region: 'demo', sku: 'demo-h100x8' },
   currency: 'USD',

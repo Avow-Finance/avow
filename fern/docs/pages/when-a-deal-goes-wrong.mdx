@@ -16,17 +16,17 @@ The figures below come from the booking on [Start here](/docs/start-here). A buy
 | Term | Value |
 | --- | --- |
 | Price | \$384, billed by the seller's invoice and paid outside the lock |
-| Reserve | \$192, held in the buyer's lock for Tinderbrook |
+| Reserve | \$76.80, held in the buyer's lock for Tinderbrook |
 | Free cancellation | 15 minutes from booking |
 | Late cancellation | Up to \$76.80, from the end of free cancellation until the delivery deadline |
-| No-show | Up to \$192, from the delivery deadline |
+| No-show | Up to \$76.80, from the delivery deadline |
 | Release | The whole reserve goes back a day after the delivery deadline, unless a charge is reported first |
 
 ## What backs a commitment
 
 Money in the buyer's own lock backs it, reserved for one named supplier. The buyer's agent funds the reserve with its own key, after Avow checked its mandate and approved the terms, and the commitment exists once the supplier's signing key accepts it on the lock. From then on the lock can send that money only back to the buyer's business or to the payout address in the commitment, and nothing can move it anywhere else.
 
-The reserve is a ceiling. The most the supplier can ever collect through the lock is the reserve, and for each kind of charge it's the cap the terms set, never more than the reserve. In the example that's \$192. The \$384 price never touches the lock, so an unpaid invoice is a debt under the agreement, collected the way any invoice is.
+The reserve is a ceiling. The most the supplier can ever collect through the lock is the reserve, and for each kind of charge it's the cap the terms set, never more than the reserve. In the example that's \$76.80. The \$384 price never touches the lock, so an unpaid invoice is a debt under the agreement, collected the way any invoice is.
 
 Before you accept, check the commitment against the chain with the verifier, without asking Avow. [Verify a commitment](/docs/verify-a-commitment) shows how, and the [supplier adapter](/docs/reference/supplier-adapter) runs that check before it accepts.
 
@@ -35,7 +35,7 @@ Before you accept, check the commitment against the chain with the verifier, wit
 The lock knows two charges and no others.
 
 - **Late cancellation.** The buyer cancels after free cancellation ended. In the example that's up to \$76.80, chargeable from minute 15 until the delivery deadline.
-- **No-show.** The buyer doesn't take what it booked. In the example that's up to \$192, chargeable from the delivery deadline.
+- **No-show.** The buyer doesn't take what it booked. In the example that's up to \$76.80, chargeable from the delivery deadline.
 
 Only the supplier asks for a charge, by a report its signing key signs, and anyone can send that report to the lock. The lock takes it only for a kind the terms list, no earlier than that kind's start, before the charge deadline, and at or under that kind's cap. A commitment takes at most two reports, one at a time, and the supplier account can withdraw a report before Avow answers it.
 
@@ -48,7 +48,7 @@ Avow's settlement key does one of two things before the report's deadline.
 
 A report Avow leaves unanswered past its deadline goes to a ruling once anyone sends `trigger`, so a supplier never waits on Avow forever.
 
-In the example, a confirmed late cancellation holds \$76.80 and sends \$115.20 back to the buyer.
+In the example, both charges are 20% of the price, so the reserve is the late-cancellation cap itself, and a confirmed late cancellation holds all \$76.80 and sends nothing back to the buyer. A charge under the cap sends the difference back.
 
 ## How the buyer contests
 

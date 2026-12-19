@@ -33,8 +33,8 @@ const held = (payee: string) => ({
   info: { account: '0x00000000000000000000000000000000000000A1' },
   held: {
     state: 'accepted',
-    amount: 26_400_000n,
-    held: 26_400_000n,
+    amount: 10_560_000n,
+    held: 10_560_000n,
     payee,
     freeCancelBy: 1_800_000_900n,
     releaseDate: 1_800_090_000n,
@@ -59,7 +59,7 @@ describe('the check a commitment before you deliver guide', () => {
     ])
     expect(ran.lines).toEqual([
       "It stands accepted, in a lock Avow's factory made for business account 0x00000000000000000000000000000000000000A1.",
-      'The lock holds $26.40 of a $26.40 reserve.',
+      'The lock holds $10.56 of a $10.56 reserve.',
       'Free cancellation ends 2027-01-15T08:15:00.000Z, and the reserve releases 2027-01-16T09:00:00.000Z.',
       `It pays ${PAYEE}, the address you gave.`,
     ])

@@ -679,7 +679,7 @@ describe('ordering under an award and declining one', () => {
       },
       requestedAt: AT,
       status,
-      reserve: { fundedIn: example.link.fundedIn, amount: 192_000_000n, acceptBy: AT + 900n },
+      reserve: { fundedIn: example.link.fundedIn, amount: 76_800_000n, acceptBy: AT + 900n },
       acceptedIn: null,
     }) as ThreadOrder
   const ordered = (o: Partial<AwardOrdered>): AwardOrdered =>

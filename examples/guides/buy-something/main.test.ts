@@ -55,7 +55,7 @@ describe('the buy something guide', () => {
       { what: 'H100 hour', quantity: 24, deliverBy: expect.any(BigInt), maxTotal: dollars(60) },
     ])
     expect(ran.lines).toEqual([
-      '$26.40 reserved with Tinderbrook Compute (test business), awaiting supplier acceptance.',
+      '$10.56 reserved with Tinderbrook Compute (test business), awaiting supplier acceptance.',
       '24 of Test H100 hour for $52.80, paid outside the lock.',
       expect.stringMatching(/^Anyone can check it against the chain at https:\/\/.+#verify=/),
       expect.stringMatching(/^Your person stops new commitments at https:\/\//),
@@ -63,7 +63,7 @@ describe('the buy something guide', () => {
     expect(ran.exitCode).toBe(0)
     // The figures are the ones the terms hold, read by the SDK's own receipt.
     expect(wantReceipt(order('reserved') as never)).toMatchObject({
-      reserve: 26_400_000n,
+      reserve: 10_560_000n,
       price: 52_800_000n,
     })
   })
@@ -71,7 +71,7 @@ describe('the buy something guide', () => {
   it('says booked only once the seller accepted on the lock', async () => {
     sdk.outcome = booked('accepted')
     const ran = await runScript(() => import('./main.js'))
-    expect(ran.lines[0]).toBe('$26.40 reserved with Tinderbrook Compute (test business), booked.')
+    expect(ran.lines[0]).toBe('$10.56 reserved with Tinderbrook Compute (test business), booked.')
     expect(ran.exitCode).toBe(0)
   })
 

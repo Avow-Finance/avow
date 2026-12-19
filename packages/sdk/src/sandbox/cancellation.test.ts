@@ -12,16 +12,16 @@ const T = 1_800_000_000n
 const MINUTE = 60n
 const HOUR = 3_600n
 
-/** The demo booking: $384 for 192 H100 hours, a $192 reserve and 15 minutes free. */
+/** The demo booking: $384 for 192 H100 hours, a $76.80 reserve and 15 minutes free. */
 const DEMO: CancellationTerms = {
-  amount: 192_000_000n,
+  amount: 76_800_000n,
   freeCancelBy: T + 15n * MINUTE,
   chargeDeadline: T + 25n * HOUR,
   releaseDate: T + 25n * HOUR,
   contestWindow: 10n * MINUTE,
   charges: [
     { kind: 'lateCancellation', most: 76_800_000n, earliest: T + 15n * MINUTE },
-    { kind: 'noShow', most: 192_000_000n, earliest: T + HOUR },
+    { kind: 'noShow', most: 76_800_000n, earliest: T + HOUR },
   ],
 }
 const at = (unix: bigint) => `T+${(unix - T) / MINUTE}m`
@@ -40,7 +40,7 @@ describe('what cancelling costs', () => {
     expect(s).toMatchObject({ kind: 'free', until: T + 15n * MINUTE })
     const words = beforeCancelWords(s, at)
     expect(words).toContain('free until T+15m')
-    expect(words).toContain('the whole $192 reserve comes back')
+    expect(words).toContain('the whole $76.80 reserve comes back')
     expect(words).toContain("Your agent's key can't cancel on the lock")
     // A booking the seller hasn't accepted yet is free to cancel too.
     expect(cancellationStanding({ ...accepted, state: 'reserved' }, T).kind).toBe('free')
@@ -52,7 +52,7 @@ describe('what cancelling costs', () => {
     const words = beforeCancelWords(s, at) ?? ''
     expect(words).toContain('cancelling now is late and can cost up to $76.80')
     expect(words).toContain('late-cancellation charge the terms let the seller report')
-    expect(words).toContain('$192 reserve')
+    expect(words).toContain('$76.80 reserve')
     expect(words).toContain('counts as late until T+60m')
   })
 
@@ -65,11 +65,11 @@ describe('what cancelling costs', () => {
 
   it('says a cancellation after the delivery deadline no longer changes the charge', () => {
     const s = cancellationStanding(accepted, T + 2n * HOUR)
-    expect(s).toMatchObject({ kind: 'too_late', noShow: 192_000_000n })
+    expect(s).toMatchObject({ kind: 'too_late', noShow: 76_800_000n })
     const words = beforeCancelWords(s, at) ?? ''
     expect(words).toContain('A no-show could be reported from T+60m')
     expect(words).toContain('no longer changes what can be charged')
-    expect(words).toContain('no-show of up to $192 until T+1500m')
+    expect(words).toContain('no-show of up to $76.80 until T+1500m')
     // A GPU booking's no-show opens after its grace period, which is no delivery deadline.
     expect(words).not.toContain('delivery deadline')
   })
@@ -95,8 +95,8 @@ describe('after a late cancellation', () => {
   it('says the reserve stays in the lock and comes back whole if nothing is reported', () => {
     expect(words).toContain('recorded your business')
     expect(words).toContain('counts as late')
-    expect(words).toContain('$192 reserve stays in your business')
-    expect(words).toContain('the whole $192 comes back at T+1500m')
+    expect(words).toContain('$76.80 reserve stays in your business')
+    expect(words).toContain('the whole $76.80 comes back at T+1500m')
   })
 
   it('says only the seller can ask for a charge, how much and until when', () => {
@@ -123,11 +123,11 @@ describe('after a late cancellation', () => {
 describe('the terms as a booking tells them', () => {
   it('names who cancels, the late charge, who may ask for it, and the contest window', () => {
     const words = cancellationTermsWords(DEMO, at).join(' ')
-    expect(words).toContain('before T+15m and the whole $192 reserve comes back')
+    expect(words).toContain('before T+15m and the whole $76.80 reserve comes back')
     expect(words).toContain('From then until T+60m a cancellation is late')
     expect(words).toContain('only the seller can ask for a charge')
     expect(words).toContain('up to $76.80 of the reserve and until T+1500m')
-    expect(words).toContain('a no-show of up to $192')
+    expect(words).toContain('a no-show of up to $76.80')
     expect(words).toContain('within 10 minutes of Avow confirming it')
     expect(words).toContain('before Avow answers the report')
     expect(words).toContain('comes back at T+1500m')

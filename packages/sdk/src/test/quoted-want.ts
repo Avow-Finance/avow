@@ -52,7 +52,7 @@ export const base: ServiceOfferVersion = {
     dailyCapacity: 3,
     freeCancelWindow: 900n,
     lateCancellationBps: 2_000,
-    noShowBps: 5_000,
+    noShowBps: 2_000,
     payment: { route: 'invoice', dueAfterDelivery: 7n * DAY },
   },
   negotiation: { open: ['unitPrice'], leadTime: null },
