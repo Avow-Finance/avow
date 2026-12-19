@@ -15,7 +15,7 @@ import type { KeptAuction } from './auction-kept.js'
 import type { AuctionOutcome } from './auction-reading.js'
 import type { AwardOrdered, TenderDraft } from './auctions.js'
 import type { SandboxStore } from './store.js'
-import { loadWantTender, loadWantTenderRecord } from './want-tender.js'
+import { loadWantTender, loadWantTenderRecord, saveWantTender } from './want-tender.js'
 
 /**
  * A want's tender through `sandboxServices`, against a stand-in for Avow's auction calls: the
@@ -113,6 +113,7 @@ vi.mock('./auctions.js', async (original) => ({
         deliverBy: t.deliverBy,
         suppliers: [...new Set(t.suppliers)].sort(),
         ceiling: t.ceiling ?? null,
+        postedAt: now(),
         closesAt: now() - 1n,
       }
       const kept = {
@@ -221,6 +222,29 @@ describe('a want with a tender, through sandboxServices', () => {
         return s.write(item, text)
       },
     }))
+    // An identical tender this folder posted earlier, for an earlier want, which a resumed
+    // posting never takes for its own.
+    const earlier = {
+      role: 'poster',
+      noticeHash: `0x${'ee'.repeat(32)}`,
+      notice: {
+        kind: 'tender',
+        spec: null,
+        notice: {
+          message: {
+            buyer: BUYER,
+            item: 'Test GPU hour',
+            quantity: want.quantity,
+            deliverBy: want.deliverBy,
+            suppliers: [ONE, TWO].sort(),
+            ceiling: want.maxTotal,
+            postedAt: now() - 600n,
+            closesAt: now() - 300n,
+          },
+        },
+      },
+    }
+    stand.notices.push(earlier)
     await expect(services.tenderForWant(want)).rejects.toThrow('stopped')
     // What it kept before posting says a tender was being posted for this want.
     expect(await loadWantTenderRecord(store)).toMatchObject({ item: 'Test GPU hour' })
@@ -230,10 +254,50 @@ describe('a want with a tender, through sandboxServices', () => {
       'was being posted',
     )
     const resumed = await services.tenderForWant(want)
-    const hash = (stand.notices[0] as KeptAuction).noticeHash
+    const hash = (stand.notices[1] as KeptAuction).noticeHash
+    expect(hash).not.toBe(earlier.noticeHash)
     expect(stand.posts).toBe(1)
     expect(stand.again).toEqual([hash])
     expect(resumed).toMatchObject({ carried: true, tender: { noticeHash: hash } })
     expect((await loadWantTender(store))?.noticeHash).toBe(hash)
+  })
+
+  it('posts afresh when the only matching notice was posted before this posting started', async () => {
+    const { services, store } = await buyer()
+    stand.notices.push({
+      role: 'poster',
+      noticeHash: `0x${'ee'.repeat(32)}`,
+      notice: {
+        kind: 'tender',
+        spec: null,
+        notice: {
+          message: {
+            buyer: BUYER,
+            item: 'Test GPU hour',
+            quantity: want.quantity,
+            deliverBy: want.deliverBy,
+            suppliers: [ONE, TWO].sort(),
+            ceiling: want.maxTotal,
+            postedAt: now() - 600n,
+            closesAt: now() - 300n,
+          },
+        },
+      },
+    })
+    // A posting this folder started, which stopped before anything was signed.
+    await saveWantTender(store, {
+      want,
+      item: 'Test GPU hour',
+      invited: [
+        { businessId: ONE, name: 'Example One (test business)', testBusiness: true },
+        { businessId: TWO, name: 'Example Two (test business)', testBusiness: true },
+      ],
+      startedAt: now(),
+    })
+    const started = await services.tenderForWant(want)
+    expect(stand.again).toEqual([])
+    expect(stand.posts).toBe(1)
+    expect(started?.carried).toBe(false)
+    expect(started?.tender.noticeHash).not.toBe(`0x${'ee'.repeat(32)}`)
   })
 })

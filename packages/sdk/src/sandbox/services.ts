@@ -144,9 +144,9 @@ import {
   isPosted,
   type KeptWantTender,
   loadWantTenderRecord,
+  noticePostedFor,
   type PostingWantTender,
   planWantTender,
-  postedFor,
   runWantTender,
   STUCK_TENDER_WORDS,
   saveWantTender,
@@ -2020,9 +2020,7 @@ export async function sandboxServices(o: MailboxOptions = {}): Promise<SandboxSe
       if (earlier) {
         // A run stopped between posting and keeping what it posted: the notice the folder kept
         // for this want is sent again unchanged, which Avow answers with the one it holds.
-        const kept = (await calls.auctions()).find(
-          (k) => k.role === 'poster' && postedFor(earlier, k.notice),
-        )
+        const kept = noticePostedFor(earlier, await calls.auctions())
         if (kept) {
           const again = await calls.postAgain(kept.noticeHash)
           return { tender: await keepPosted(earlier, again), carried: true }
@@ -2033,7 +2031,12 @@ export async function sandboxServices(o: MailboxOptions = {}): Promise<SandboxSe
         if (earlier) await saveWantTender(store, null)
         return null
       }
-      const posting = { want: w, item: plan.item, invited: plan.invited.map(inviteeOf) }
+      const posting: PostingWantTender = {
+        want: w,
+        item: plan.item,
+        invited: plan.invited.map(inviteeOf),
+        startedAt: systemClock(),
+      }
       await saveWantTender(store, posting)
       let posted: KeptAuction
       try {

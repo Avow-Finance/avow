@@ -17,6 +17,7 @@ import type { SandboxTestSellers } from './test-sellers.js'
 import type { Want, WantDeps } from './want.js'
 import { WantWordsRefused } from './want-quantity.js'
 import {
+  ceilingUnitPrice,
   type KeptWantTender,
   loadWantTender,
   loadWantTenderRecord,
@@ -110,7 +111,7 @@ describe('whom a want tenders among', () => {
     const a = h100(sellerId(1), 190)
     const b = h100(sellerId(2), 180)
     const refused = h100(sellerId(3), 150)
-    const { deps: d } = deps(sellers(a, b, refused), (o) => o === refused)
+    const { deps: d } = deps(sellers(a, b, refused), (o) => o.supplier === refused.supplier)
     const plan = await planWantTender(d, want)
     expect(plan?.item).toBe('Test H100 hour')
     expect(plan?.invited.map((c) => c.version)).toEqual([b, a])
@@ -130,7 +131,7 @@ describe('whom a want tenders among', () => {
   it('posts nothing when fewer than two sellers pass, so the want books as it would', async () => {
     const a = h100(sellerId(1), 190)
     const b = h100(sellerId(2), 180)
-    const { deps: d } = deps(sellers(a, b), (o) => o === b)
+    const { deps: d } = deps(sellers(a, b), (o) => o.supplier === b.supplier)
     expect(await planWantTender(d, want)).toBeNull()
   })
 
@@ -141,7 +142,7 @@ describe('whom a want tenders among', () => {
     expect(plan?.invited).toHaveLength(WANT_TENDER_INVITES_MAX)
   })
 
-  it('invites a fit that opens its price over the budget, checked at the budget unit price', async () => {
+  it('invites a fit that opens its price over the budget, checked at the ceiling unit price', async () => {
     const dear: ServiceOfferVersion = {
       ...h100(sellerId(1), 300),
       negotiation: { open: ['unitPrice'], leadTime: null },
@@ -150,12 +151,30 @@ describe('whom a want tenders among', () => {
     const { deps: d, checked } = deps(sellers(dear, a))
     const plan = await planWantTender(d, want)
     expect(checked).not.toContain(dear)
-    // $400 over 192 units is $2.08 a unit, rounded down to the cent.
-    expect(checked.map((o) => [o.supplier, o.unitPrice])).toContainEqual([sellerId(1), 2_080_000n])
+    // Every fit is checked at the top unit price a bid within $400 for 192 units can name.
+    expect(checked.map((o) => o.unitPrice)).toEqual([2_083_333n, 2_083_333n])
     expect(plan?.invited.map((c) => c.version)).toEqual([a, dear])
   })
 
-  it('leaves out a fit that opens its price when the mandate refuses it at the budget', async () => {
+  it('checks each fit at the top price the ceiling allows, so a cap just under it refuses', async () => {
+    // A mandate that lets one commitment's price reach $399.50: past $399.36, which $2.08 a unit
+    // for 192 units comes to, and short of the $399.999936 a bid at the ceiling can reach.
+    const cap = 399_500_000n
+    const a = h100(sellerId(1), 190)
+    const b = h100(sellerId(2), 200)
+    const { deps: d, checked } = deps(
+      sellers(a, b),
+      (o) => o.unitPrice * BigInt(want.quantity) > cap,
+    )
+    expect(await planWantTender(d, want)).toBeNull()
+    expect(checked.map((o) => o.unitPrice * BigInt(want.quantity))).toEqual([
+      399_999_936n,
+      399_999_936n,
+    ])
+    expect(ceilingUnitPrice(want) * 192n).toBeLessThanOrEqual(want.maxTotal)
+  })
+
+  it('leaves out a fit that opens its price when the mandate refuses it at the ceiling', async () => {
     const dear: ServiceOfferVersion = {
       ...h100(sellerId(1), 300),
       negotiation: { open: ['unitPrice'], leadTime: null },
@@ -194,6 +213,7 @@ const kept: KeptWantTender = {
   want: { ...want, offsetMinutes: 540, words: '192 H100 hours' },
   noticeHash: NOTICE,
   item: 'Test H100 hour',
+  startedAt: NOW,
   closesAt: NOW + 300n,
   invited: [{ businessId: sellerId(1), name: 'Seller 0 (test business)', testBusiness: true }],
 }
@@ -232,6 +252,7 @@ describe('the tender a folder keeps for a want', () => {
           message: {
             item: kept.item,
             quantity: kept.want.quantity,
+            postedAt: NOW,
             deliverBy: kept.want.deliverBy,
             ceiling: kept.want.maxTotal,
             suppliers: [sellerId(1)],
@@ -240,6 +261,8 @@ describe('the tender a folder keeps for a want', () => {
         },
       }) as unknown as SignedNotice
     expect(postedFor(kept, notice())).toBe(true)
+    // An identical tender posted before this posting started was another want's.
+    expect(postedFor(kept, notice({ postedAt: NOW - 1n }))).toBe(false)
     expect(postedFor(kept, notice({ quantity: 1 }))).toBe(false)
     expect(postedFor(kept, notice({ ceiling: null }))).toBe(false)
     expect(postedFor(kept, notice({ suppliers: [sellerId(1), sellerId(2)] }))).toBe(false)

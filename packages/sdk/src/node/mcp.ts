@@ -186,7 +186,7 @@ import {
   WANT_SETUP_PROPERTIES,
   wantSetupTool,
 } from './want-setup.js'
-import { WANT_TENDER_PROPERTY, wantTenderTool } from './want-tender.js'
+import { WANT_TENDER_PROPERTY, wantTenderTool, withTenderDeferred } from './want-tender.js'
 import { WANT_WORDS_PROPERTY, type WantReadingFor, withReading } from './want-words.js'
 
 /**
@@ -3319,8 +3319,9 @@ export function mcpAgent(
             if (waiting) return waiting
           }
           const tendered = await wantTender.call(args, c.at === 'connected')
-          if (tendered) return await announced(tendered)
-          return await announced(await wantSetup.call(args))
+          if (tendered && !('deferred' in tendered)) return await announced(tendered)
+          const told = await wantSetup.call(args)
+          return await announced(tendered ? withTenderDeferred(told) : told)
         }
         if (name === 'verify') return await verify(args)
         if (name === 'test_sellers') return await testSellers()

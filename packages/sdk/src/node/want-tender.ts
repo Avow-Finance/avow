@@ -143,6 +143,22 @@ export const WANT_TENDER_PROPERTY = {
 export const TENDER_NEEDS_MANDATE =
   "A tender runs only for an agent that already holds a buyer's mandate. With no business yet, want sets one up from the want as it would without a tender, so call want again without tender. Nothing was posted."
 
+/** What a want that asked for a tender hears when the folder's setup want went first. */
+export const TENDER_AFTER_SETUP =
+  'The want kept for the setup your person approved is carried on first, so this call ran no tender. Ask for the tender again after it, if your person still wants one.'
+
+/** A want whose tender waits for the folder's setup want, which `wantSetup` answers. */
+export interface TenderDeferred {
+  deferred: typeof TENDER_AFTER_SETUP
+}
+
+/** An answer from `wantSetup`, led by the sentence saying the tender wasn't run. */
+export const withTenderDeferred = (answer: ToolAnswer): ToolAnswer => ({
+  ...answer,
+  text: `${TENDER_AFTER_SETUP} ${answer.text}`,
+  structured: { ...answer.structured, tender: 'deferred' },
+})
+
 /** What the model does once a tender is posted or still takes bids. */
 const CARRY_ON_TOOL = `Call want with wait_seconds and no other arguments to wait for the close, then read Avow's award and order under it. Tell your person the tender is open first.`
 
@@ -284,9 +300,14 @@ export function wantTenderTool(deps: WantTenderToolDeps) {
   return {
     /**
      * A want that asks for a tender, or that carries on the tender this folder keeps, or null for
-     * any other want. `connected` says whether the agent holds a buyer's mandate.
+     * any other want. `connected` says whether the agent holds a buyer's mandate. While the folder
+     * keeps a want for an approved setup, `wantSetup` answers, and a want that asked for a tender
+     * hears `TENDER_AFTER_SETUP` through `withTenderDeferred`.
      */
-    async call(args: Record<string, unknown>, connected: boolean): Promise<ToolAnswer | null> {
+    async call(
+      args: Record<string, unknown>,
+      connected: boolean,
+    ): Promise<ToolAnswer | TenderDeferred | null> {
       const given = Object.values(fields(args)).some((v) => v !== undefined)
       if (args.tender !== undefined && typeof args.tender !== 'boolean') {
         throw new RangeError('tender is true or false')
@@ -294,7 +315,9 @@ export function wantTenderTool(deps: WantTenderToolDeps) {
       if (args.tender === true && !connected) throw new RangeError(TENDER_NEEDS_MANDATE)
       if (!connected) return null
       // A want kept for a setup the person approved books that setup's own booking first.
-      if (await deps.pendingSetup()) return null
+      if (await deps.pendingSetup()) {
+        return args.tender === true ? { deferred: TENDER_AFTER_SETUP } : null
+      }
       const kept = await loadWantTenderRecord(deps.store)
       if (kept && !given) {
         if (isPosted(kept)) return carryOn(kept, readWait(args))

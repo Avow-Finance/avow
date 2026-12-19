@@ -11,10 +11,12 @@ import { AWARD_APPROVES_NOTHING, AWARD_COMMANDS } from './auction-words.js'
 import { sandboxBusiness } from './business-words.js'
 import type { ToolAnswer } from './tool-answer.js'
 import {
+  TENDER_AFTER_SETUP,
   TENDER_NEEDS_MANDATE,
   tenderEndLines,
   tenderPostedLines,
   wantTenderTool,
+  withTenderDeferred,
 } from './want-tender.js'
 
 const NOW = BigInt(Math.floor(Date.now() / 1000))
@@ -44,6 +46,7 @@ const tender: KeptWantTender = {
   want,
   noticeHash: NOTICE,
   item: 'Test H100 hour',
+  startedAt: NOW,
   closesAt: NOW + 300n,
   invited: [
     { businessId: ONE, name: 'Test Seller One (test business)', testBusiness: true },
@@ -71,7 +74,7 @@ function tool(o: {
     async () => o.order ?? answer('Ordered.', { status: 'booked', orderStatus: 'accepted' }),
   )
   const reads = [...(o.reads ?? [])]
-  const t = wantTenderTool({
+  const raw = wantTenderTool({
     store,
     clock: () => NOW,
     services: async () => ({ tenderForWant }) as unknown as SandboxServices,
@@ -90,6 +93,11 @@ function tool(o: {
       ]),
     pollEvery: 1,
   })
+  // Every call here but the one beside a setup answers itself, so the tests read it as an answer.
+  const t = {
+    call: async (a: Record<string, unknown>, connected: boolean) =>
+      (await raw.call(a, connected)) as ToolAnswer | null,
+  }
   return { t, store, tenderForWant, book, orderAward }
 }
 
@@ -249,8 +257,17 @@ describe("want's tender beside a setup", () => {
   it("leaves a want kept for an approved setup to book that setup's own booking", async () => {
     const { t, store, tenderForWant, orderAward } = tool({ pendingSetup: true })
     await saveWantTender(store, tender)
-    expect(await t.call({ ...args, tender: true }, true)).toBeNull()
+    expect(await t.call({ ...args, tender: true }, true)).toEqual({ deferred: TENDER_AFTER_SETUP })
     expect(await t.call({}, true)).toBeNull()
+    expect(await t.call(args, true)).toBeNull()
+    // The setup's answer then leads with why no tender ran.
+    const told = withTenderDeferred({
+      text: 'Booked.',
+      structured: { status: 'booked' },
+      isError: false,
+    })
+    expect(told.text).toBe(`${TENDER_AFTER_SETUP} Booked.`)
+    expect(told.structured).toEqual({ status: 'booked', tender: 'deferred' })
     expect(tenderForWant).not.toHaveBeenCalled()
     expect(orderAward).not.toHaveBeenCalled()
   })

@@ -170,6 +170,7 @@ describe('a want from code', () => {
       want: { ...want, what: 'another thing' },
       noticeHash: `0x${'ab'.repeat(32)}`,
       item: 'Test ping',
+      startedAt: now(),
       closesAt: now() + 300n,
       invited: [],
     })

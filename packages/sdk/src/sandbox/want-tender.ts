@@ -1,4 +1,9 @@
-import { AUCTION_OPEN_MIN, bookingRequestMismatch, type SignedNotice } from '@avow-finance/spec'
+import {
+  AUCTION_OPEN_MIN,
+  bookingRequestMismatch,
+  clearingVersion,
+  type SignedNotice,
+} from '@avow-finance/spec'
 import type { Hex } from 'viem'
 import type { AuctionOutcome } from './auction-reading.js'
 import type { AwardOrdered, TenderDraft } from './auctions.js'
@@ -13,7 +18,6 @@ import {
   type WantDeps,
   wantRequest,
 } from './want.js'
-import { budgetVersion } from './want-opening.js'
 
 /**
  * A want carried out by a sealed tender among the sellers that fit it, for an agent that already
@@ -23,9 +27,9 @@ import { budgetVersion } from './want-opening.js'
  * an award lets through, placed with `orderAward`. It adds no message and no route.
  *
  * Only fits the mandate check passes are invited, and only fits that sell one item by exactly one
- * name, since a winning bid names the tender's item exactly. A fit at its listed terms is checked
- * at them, and a test seller's fit that lists over the budget but opens its price is checked at the
- * budget's unit price, the most a bid within the ceiling can ask. The tender's
+ * name, since a winning bid names the tender's item exactly. Each fit is checked at
+ * `ceilingUnitPrice`, the top unit price a bid within the ceiling can name, since a seller may bid
+ * any price up to it, and a mandate that passes that price passes every lower one. The tender's
  * ceiling is the person's `maxTotal`, so a bid over it is refused when it arrives, and it takes
  * bids for `WANT_TENDER_OPEN`, the shortest time the spec allows. Avow ranks the bids at the
  * close, checks both sides' mandates as they stand then and awards the best bid neither refuses.
@@ -39,13 +43,20 @@ export const WANT_TENDER_INVITES_MAX = 5
 /** How long a want's tender takes bids, the shortest the spec allows. */
 export const WANT_TENDER_OPEN = AUCTION_OPEN_MIN
 
+/**
+ * The top unit price a bid on a want's tender can name, in micros: the ceiling, `maxTotal`, over
+ * the units, rounded down, so the units at it total no more than the ceiling.
+ */
+export const ceilingUnitPrice = (want: Pick<Want, 'maxTotal' | 'quantity'>): bigint =>
+  want.maxTotal / BigInt(want.quantity)
+
 /** The sellers a want's tender invites, and the item every bid has to name. */
 export interface WantTenderPlan {
   /** The item's name, exactly as each invited seller's offer names it. */
   item: string
   /**
-   * One fit for each seller invited, best first, each passed by the mandate check at its listed
-   * terms, or at the budget's unit price for a fit that opens its price. A seller bids a version it
+   * One fit for each seller invited, best first, each passed by the mandate check at
+   * `ceilingUnitPrice` with its other terms as listed. A seller bids a version it
    * publishes, which can differ from the one checked here, and Avow checks the buyer's mandate on
    * each bid again at the close.
    */
@@ -57,9 +68,7 @@ export interface WantTenderPlan {
  * check, since a tender with one seller finds nothing booking that seller's fit wouldn't. It reads
  * the fits `discoverForWant` finds, which holds the quantity to the person's words first and
  * throws `WantWordsRefused` before anything is checked or sent. It checks at most
- * `WANT_CHECKS_MAX` of them from the best down, and sends nothing. A fit it would bargain for
- * lists over the budget, so it's checked at the budget's unit price, since the ceiling holds its
- * bid to the budget.
+ * `WANT_CHECKS_MAX` of them from the best down, each at `ceilingUnitPrice`, and sends nothing.
  */
 export async function planWantTender(deps: WantDeps, want: Want): Promise<WantTenderPlan | null> {
   const found = await discoverForWant(deps, want, deps.clock())
@@ -67,7 +76,7 @@ export async function planWantTender(deps: WantDeps, want: Want): Promise<WantTe
   const passed: WantCandidate[] = []
   for (const candidate of found.candidates.slice(0, WANT_CHECKS_MAX)) {
     const checked = await deps.check({
-      offer: candidate.bargain ? budgetVersion(candidate.version, want) : candidate.version,
+      offer: clearingVersion(candidate.version, ceilingUnitPrice(want)),
       quantity: want.quantity,
       builtAt: deps.clock(),
     })
@@ -116,6 +125,11 @@ export interface PostingWantTender {
   want: Want
   item: string
   invited: TenderInvitee[]
+  /**
+   * When this posting started, in unix seconds by the agent's clock, which the notice's `postedAt`
+   * is read by too. Only a notice posted at or after it can be this posting's.
+   */
+  startedAt: bigint
 }
 
 /** The tender a folder posted for a want, kept so the next call carries it on. */
@@ -182,6 +196,8 @@ export async function loadWantTenderRecord(store: SandboxStore): Promise<WantTen
     typeof maxTotal !== 'string' ||
     !DIGITS.test(maxTotal) ||
     typeof t.item !== 'string' ||
+    typeof t.startedAt !== 'string' ||
+    !DIGITS.test(t.startedAt) ||
     !invited ||
     !invited.every(
       (i) =>
@@ -208,6 +224,7 @@ export async function loadWantTenderRecord(store: SandboxStore): Promise<WantTen
       ...(typeof words === 'string' ? { words } : {}),
     },
     item: t.item,
+    startedAt: BigInt(t.startedAt),
     invited: (invited as TenderInvitee[]).map(({ businessId, name, testBusiness }) => ({
       businessId,
       name,
@@ -227,13 +244,15 @@ export async function loadWantTender(store: SandboxStore): Promise<KeptWantTende
 
 /**
  * Whether a tender this folder posted is one `posting` started, read from the notice it keeps: a
- * tender with the same item, units, delivery, ceiling and invited sellers.
+ * tender posted at or after the posting started, with the same item, units, delivery, ceiling and
+ * invited sellers. An identical tender posted before it was another want's.
  */
 export function postedFor(posting: PostingWantTender, notice: SignedNotice): boolean {
   if (notice.kind !== 'tender') return false
   const n = notice.notice.message
   const invited = [...new Set(posting.invited.map((i) => i.businessId))].sort()
   return (
+    n.postedAt >= posting.startedAt &&
     n.item === posting.item &&
     n.quantity === posting.want.quantity &&
     n.deliverBy === posting.want.deliverBy &&
@@ -241,6 +260,24 @@ export function postedFor(posting: PostingWantTender, notice: SignedNotice): boo
     n.suppliers.length === invited.length &&
     n.suppliers.every((s, i) => s === invited[i])
   )
+}
+
+/**
+ * The notice `posting` posted, among those the folder keeps, or null when none is: the newest of
+ * the tenders `postedFor` takes, so a run that stopped twice resumes the one it posted last.
+ */
+export function noticePostedFor<K extends { role: string; notice: SignedNotice }>(
+  posting: PostingWantTender,
+  kept: readonly K[],
+): K | null {
+  let newest: K | null = null
+  for (const k of kept) {
+    if (k.role !== 'poster' || !postedFor(posting, k.notice)) continue
+    if (!newest || k.notice.notice.message.postedAt >= newest.notice.notice.message.postedAt) {
+      newest = k
+    }
+  }
+  return newest
 }
 
 /**
