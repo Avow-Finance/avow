@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 import { spawn } from 'node:child_process'
 import { existsSync, renameSync } from 'node:fs'
+import { homedir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { createInterface } from 'node:readline/promises'
 import { formatUsd, JOB_CATEGORY, type SandboxDeployment } from '@avow-finance/spec'
@@ -31,7 +32,14 @@ import { loadAgentItem } from '../sandbox/store.js'
 import { sandboxTestBusinesses } from '../sandbox/test-sellers.js'
 import { MIN_PASSPHRASE } from '../sandbox/vault.js'
 import { agentCommand, initCommand, machineDeps } from './agent-commands.js'
-import { AGENT_ENV, agentNameOf, agentNameProblem, agentPlaceOf } from './agent-home.js'
+import { linesForAgent } from './agent-folder.js'
+import {
+  AGENT_ENV,
+  type AgentPlace,
+  agentPlaceOf,
+  existingHomeAgent,
+  isFolder,
+} from './agent-home.js'
 import { askToChangeCommand } from './ask-to-change.js'
 import { auctionCommand, bidCommand, tenderCommand } from './auction-commands.js'
 import { connectCommand } from './connect.js'
@@ -118,19 +126,36 @@ function openInBrowser(url: string): boolean {
   return true
 }
 
+/** Before the command, the folder whose agent a command acts on, whatever AVOW_AGENT names. */
+const DIR_FLAG = '--dir'
+
 /**
- * The command line with a leading `--agent <name>` taken off, once it has set `AVOW_AGENT` for this
+ * The command line with a leading `--agent <name>` or `--dir <folder>` taken off, once it has set `AVOW_AGENT` for this
  * process and everything it starts, so each command and the SDK find that agent from any folder.
  * Without one, a command acts on the agent `AVOW_AGENT` names, or else on the working folder's.
  */
 function chooseAgent(args: readonly string[]): { args: readonly string[] } | { error: string } {
+  // Only the first word names the agent, so one anywhere else would be read as nothing at all.
+  // The MCP server takes its own `--agent`, which a client's settings pass after `mcp`.
+  const later = args.indexOf('--agent', 1)
+  if (later >= 0 && !(args[0] === 'mcp' || (args[0] === DIR_FLAG && args[2] === 'mcp'))) {
+    return {
+      error: `--agent goes before the command, as in npx avow-sandbox --agent <name> ${args[0] === '--agent' ? (args[2] ?? '<command>') : (args[0] ?? '<command>')}, and nowhere else.`,
+    }
+  }
+  const [first] = args
+  if (first === DIR_FLAG) {
+    // The agent kept in that folder's `.avow`, whatever AVOW_AGENT names, as if run there.
+    const folder = resolve(args[1] ?? '')
+    if (args[1] === undefined || !isFolder(folder)) {
+      return { error: `--dir names a folder that holds an agent, and ${folder} isn't a folder.` }
+    }
+    process.chdir(folder)
+    delete process.env[AGENT_ENV]
+    return { args: args.slice(2) }
+  }
   if (args[0] === '--agent') {
     const given = args[1] ?? ''
-    if (agentNameOf(given) === null) {
-      return {
-        error: `--agent ${JSON.stringify(given)} can't name an agent. ${agentNameProblem(given)}`,
-      }
-    }
     if (args[2] === 'init' || args[2] === 'agent') {
       return {
         error: `${args[2]} takes the agent's name itself, so give it without --agent first.`,
@@ -141,15 +166,34 @@ function chooseAgent(args: readonly string[]): { args: readonly string[] } | { e
         error: `mcp add gives a client the agent in this folder. For a named agent, run npx avow-sandbox agent use ${given} <client>.`,
       }
     }
+    // A name that names no agent made yet is refused, so a typo never makes a key.
+    const found = existingHomeAgent(given)
+    if ('error' in found) return { error: `--agent ${given}. ${found.error}` }
     process.env[AGENT_ENV] = given
+    sayForAgent(found.place)
     return { args: args.slice(2) }
   }
+  // init and agent pick their agent themselves, so AVOW_AGENT naming one not made yet is no bar.
+  if (args[0] === 'init' || args[0] === 'agent') return { args }
   try {
-    agentPlaceOf()
+    const place = agentPlaceOf()
+    if (place.kind === 'home') sayForAgent(place)
   } catch (error) {
     return { error: error instanceof Error ? error.message : String(error) }
   }
   return { args }
+}
+
+/**
+ * Has every line the command prints name the agent in each command line it gives, so a person
+ * who runs one acts on the same agent from any folder.
+ */
+function sayForAgent(place: AgentPlace): void {
+  for (const stream of ['log', 'error'] as const) {
+    const write = console[stream].bind(console)
+    console[stream] = (...items: unknown[]) =>
+      write(...items.map((item) => (typeof item === 'string' ? linesForAgent(place, item) : item)))
+  }
 }
 
 async function main(given: readonly string[]): Promise<void> {
@@ -265,6 +309,13 @@ async function main(given: readonly string[]): Promise<void> {
   }
   if (command !== 'start' && command !== 'fresh' && command !== 'job') {
     console.error(`There's no command ${command} here.\n\n${HELP}`)
+    process.exit(1)
+  }
+  // fresh moves the folder's `.avow` aside, and in the home folder that holds every named agent.
+  if (command === 'fresh' && resolve(process.cwd()) === resolve(homedir())) {
+    console.error(
+      `avow-sandbox fresh moves this folder's ${SANDBOX_DIR} aside, and in your home folder that holds your named agents, so it runs only in a folder create-avow-agent made.`,
+    )
     process.exit(1)
   }
   // The runner keeps a business and its agent together in the folder it runs in.

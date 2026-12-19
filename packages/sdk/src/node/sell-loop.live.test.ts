@@ -18,9 +18,8 @@ import { loadCommitments } from '../sandbox/store.js'
 import { trustedChainReader } from '../sandbox/trusted-readers.js'
 import { rootOf } from '../test/live-buyer.js'
 import { signSellerMandate } from '../test/live-seller.js'
-import { fileStore, SANDBOX_DIR } from './platform.js'
+import { fileStore, SANDBOX_DIR, TEST_BUYER_FOLDER } from './platform.js'
 import { sellLoop } from './sell-loop.js'
-import { TEST_BUYER_FOLDER } from './sell-loop-buyer.js'
 
 /**
  * `avow-sandbox sell-loop` end to end on Moderato through Avow's testnet API. The test registers a

@@ -17,7 +17,7 @@ import { type KeptJobSale, keptJobSales } from '../sandbox/seller-sales.js'
 import type { Quoted } from '../sandbox/service-quoted.js'
 import { SERVICE_ORDERS_UNSERVED, sandboxServices } from '../sandbox/services.js'
 import type { ThreadSellStep } from '../sandbox/thread-selling.js'
-import { type AgentPlace, agentPlaceOf, folderAgent, runOn } from './agent-home.js'
+import { type AgentPlace, agentPlaceOf, placeOf, runOn } from './agent-home.js'
 import { askLines, GUIDED_COMMAND, guidedSetup, soldCategory } from './guided-setup.js'
 import { type ListenLock, takeListenLock } from './listen-lock.js'
 import { fileStore } from './platform.js'
@@ -198,7 +198,7 @@ export function stopLines(
   outstanding: Outstanding | { unread: string } | null,
   agent: AgentPlace | string,
 ): string[] {
-  const place = typeof agent === 'string' ? folderAgent(agent) : agent
+  const place = placeOf(agent)
   const lines = [`The listener stopped with reason code ${stop.code}. ${stop.detail}`]
   if (outstanding && 'unread' in outstanding) {
     lines.push(
@@ -464,9 +464,7 @@ export async function runListener(deps: ListenDeps): Promise<ListenStop> {
   }
   let lock: ListenLock
   try {
-    lock = await (deps.lock ?? takeListenLock)(
-      (typeof deps.agent === 'string' ? folderAgent(deps.agent) : deps.agent).state,
-    )
+    lock = await (deps.lock ?? takeListenLock)(placeOf(deps.agent).state)
   } catch (error) {
     return say(
       { code: 'listen.failed', detail: `It couldn't take the folder's lock. ${message(error)}` },

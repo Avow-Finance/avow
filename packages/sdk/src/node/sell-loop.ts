@@ -22,12 +22,11 @@ import type { ThreadSellStep } from '../sandbox/thread-selling.js'
 import { agentPlaceOf } from './agent-home.js'
 import { GUIDED_COMMAND } from './guided-setup.js'
 import { takeListenLock } from './listen-lock.js'
-import { fileStore, SANDBOX_DIR } from './platform.js'
+import { fileStore, SANDBOX_DIR, TEST_BUYER_FOLDER } from './platform.js'
 import { salesOutput } from './sales.js'
 import {
   fundTestBuyer,
   readyTestBuyer,
-  TEST_BUYER_FOLDER,
   TestBuyerLimit,
   type TestBuyerNeeds,
   TestBuyerShort,

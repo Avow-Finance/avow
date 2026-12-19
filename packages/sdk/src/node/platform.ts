@@ -9,6 +9,12 @@ import { BUYING_LOCK, type LockFacts, machineFacts, takeListenLock } from './lis
 
 export { SANDBOX_DIR }
 
+/**
+ * The folder inside `.avow` that holds sell-loop's test buyer, a business of its own whose root key
+ * is kept there unsealed, and nothing else.
+ */
+export const TEST_BUYER_FOLDER = 'sell-loop-buyer'
+
 /** What a folder that keeps keys tells git, so nothing in it ever reaches a commit. */
 const IGNORE_ALL = '# Keys are kept here. Never commit them.\n*\n'
 

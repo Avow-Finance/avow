@@ -1,3 +1,4 @@
+import { statSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { join, resolve } from 'node:path'
 
@@ -8,7 +9,8 @@ import { join, resolve } from 'node:path'
  * did when a command runs there.
  *
  * Which agent a command acts on, in order: the agent `--agent <name>` or `AVOW_AGENT` names, then
- * the `.avow` folder of the working folder, made there when it's missing, as before names.
+ * the `.avow` folder of the working folder, made there when it's missing, as before names. A name
+ * that names no agent kept in the home folder is refused, so a mistyped name never makes a key.
  */
 
 /** The variable that names a home agent. `--agent` sets it for the command and what it starts. */
@@ -63,6 +65,39 @@ export function folderAgent(folder: string): AgentPlace {
   return { kind: 'folder', folder: full, state: join(full, SANDBOX_DIR) }
 }
 
+/** A folder agent's working folder, or a place already read, as one place. */
+export const placeOf = (where: AgentPlace | string): AgentPlace =>
+  typeof where === 'string' ? folderAgent(where) : where
+
+/** What a command says when a name names no agent, with the two commands that make one. */
+export const noAgentWords = (name: string): string =>
+  `There's no agent called ${name}. Run npx avow-sandbox init --name ${name} or npx avow-sandbox agent create ${name} to make it.`
+
+/** Whether a path is a folder, following no link at the end of it. */
+export function isFolder(path: string): boolean {
+  try {
+    return statSync(path).isDirectory()
+  } catch {
+    return false
+  }
+}
+
+/**
+ * The named agent kept in the home folder, or why not: a name that breaks the rule, or one that
+ * names no agent made there yet, which only `init` and `agent create` make.
+ */
+export function existingHomeAgent(
+  given: string,
+  home: string = homedir(),
+): { place: AgentPlace } | { error: string } {
+  const name = agentNameOf(given)
+  if (name === null) {
+    return { error: `${JSON.stringify(given)} can't name an agent. ${agentNameProblem(given)}` }
+  }
+  const place = homeAgent(name, home)
+  return isFolder(place.state) ? { place } : { error: noAgentWords(name) }
+}
+
 /** The agent kept in the home folder under its name. */
 export function homeAgent(name: AgentName, home: string = homedir()): AgentPlace {
   return { kind: 'home', name, state: homeAgentDir(name, home) }
@@ -70,7 +105,7 @@ export function homeAgent(name: AgentName, home: string = homedir()): AgentPlace
 
 /**
  * The agent a command acts on: the one `AVOW_AGENT` names, else the working folder's. A name that
- * breaks the rule is refused here, before anything reads or writes.
+ * breaks the rule, or names no agent made yet, is refused here, before anything reads or writes.
  */
 export function agentPlaceOf(
   env: NodeJS.ProcessEnv = process.env,
@@ -79,11 +114,10 @@ export function agentPlaceOf(
 ): AgentPlace {
   const named = env[AGENT_ENV]
   if (named === undefined || named === '') return folderAgent(cwd)
-  const name = agentNameOf(named)
-  if (name === null) {
-    throw new RangeError(`${AGENT_ENV} is ${JSON.stringify(named)}. ${agentNameProblem(named)}`)
-  }
-  return homeAgent(name, home)
+  const found = existingHomeAgent(named, home)
+  if ('error' in found)
+    throw new RangeError(`${AGENT_ENV} is ${JSON.stringify(named)}. ${found.error}`)
+  return found.place
 }
 
 /** How a person refers to the agent in a sentence. */

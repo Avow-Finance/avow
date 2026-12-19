@@ -7,18 +7,26 @@ import {
   mkdirSync,
   readFileSync,
   realpathSync,
-  statSync,
   writeFileSync,
 } from 'node:fs'
 import { homedir } from 'node:os'
 import { delimiter, dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { type AgentPlace, agentWords } from './agent-home.js'
+import { type AgentName, type AgentPlace, agentNameOf, agentWords, isFolder } from './agent-home.js'
 import { inFolder, shellLine } from './shell-words.js'
 
 /** The MCP clients `avow-sandbox mcp add` sets up itself. Any other takes `mcp config`. */
 export const MCP_CLIENTS = ['claude-code', 'claude-desktop', 'cursor', 'vscode', 'codex'] as const
 export type McpClient = (typeof MCP_CLIENTS)[number]
+
+/** Each client as a person reads its name, in every sentence that names one. */
+export const CLIENT_NAMES: Record<McpClient, string> = {
+  'claude-code': 'Claude Code',
+  'claude-desktop': 'Claude Desktop',
+  cursor: 'Cursor',
+  vscode: 'VS Code',
+  codex: 'Codex',
+}
 
 export const isMcpClient = (name: string | undefined): name is McpClient =>
   (MCP_CLIENTS as readonly string[]).includes(name ?? '')
@@ -85,13 +93,7 @@ export const machine: ClientDeps = {
     writeFileSync(file, text)
   },
   backup: (file) => copyFileSync(file, `${file}.bak`),
-  isDir(path) {
-    try {
-      return statSync(path).isDirectory()
-    } catch {
-      return false
-    }
-  },
+  isDir: isFolder,
   home: homedir(),
   platform: process.platform,
   appData: process.env.APPDATA,
@@ -217,8 +219,11 @@ export function isAvowServer(
   return serverAgentOf(entry.server.args) !== null
 }
 
-/** The agent an Avow server's arguments name, or null for arguments that start no Avow server. */
-export type ServerAgent = { kind: 'folder'; folder: string } | { kind: 'home'; name: string }
+/**
+ * The agent an Avow server's arguments name. A name is held to the rule for names as it's read, so
+ * an entry naming one that breaks it starts no agent this command knows.
+ */
+export type ServerAgent = { kind: 'folder'; folder: string } | { kind: 'home'; name: AgentName }
 
 /** The agent the arguments of an Avow server entry name, in either shape `isAvowServer` reads. */
 export function serverAgentOf(args: readonly string[]): ServerAgent | null {
@@ -230,9 +235,9 @@ export function serverAgentOf(args: readonly string[]): ServerAgent | null {
     (a, i) => i + 1 < flag && /^avow-sandbox(@\S+)?$/.test(a) && args[i + 1] === 'mcp',
   )
   if (!ownScript && !listing) return null
-  return args[flag] === '--agent'
-    ? { kind: 'home', name: value }
-    : { kind: 'folder', folder: value }
+  if (args[flag] === '--dir') return { kind: 'folder', folder: value }
+  const name = agentNameOf(value)
+  return name === null ? null : { kind: 'home', name }
 }
 
 /**
@@ -271,18 +276,14 @@ const envNames = (entry: ClaudeCodeEntry): string[] =>
  * What a client that keeps one server for every folder says once it holds an agent: which agent it
  * now starts wherever it runs, and how to switch it to another.
  */
-export function everywhereLine(
-  client: string,
-  id: McpClient,
-  place: AgentPlace,
-  folders = true,
-): string {
+export function everywhereLine(client: McpClient, place: AgentPlace, folders = true): string {
+  const name = CLIENT_NAMES[client]
   const where = folders ? ', whichever folder you start it in' : ''
   const switching =
     place.kind === 'home'
-      ? `npx avow-sandbox agent use <name> ${id} switches ${client} to another agent`
-      : `Running this command in another agent's folder switches ${client} to that agent`
-  return `${client} now uses ${agentWords(place)}${where}. ${switching}, and a session already open keeps the agent it started with until you restart ${client}.`
+      ? `npx avow-sandbox agent use <name> ${client} switches ${name} to another agent`
+      : `Running this command in another agent's folder switches ${name} to that agent`
+  return `${name} now uses ${agentWords(place)}${where}. ${switching}, and a session already open keeps the agent it started with until you restart ${name}.`
 }
 
 /**
@@ -316,26 +317,50 @@ export function mcpServersJson(launch: ServerLaunch): string {
   return `${JSON.stringify({ mcpServers: { [launch.name]: entry } }, null, 2)}\n`
 }
 
+/** Whether a value is a plain JSON object, never null or a list. */
+const isPlainObject = (v: unknown): v is Record<string, unknown> =>
+  typeof v === 'object' && v !== null && !Array.isArray(v)
+
 /**
  * Adds the server to a JSON file of `mcpServers`, keeping every other server there and a copy of
- * the file as it was. A file that isn't JSON is left alone, and the answer says so.
+ * the file as it was. A file that isn't a JSON object, or whose `mcpServers` isn't one, is left
+ * alone, and the answer says so. So is an entry under the server's name that starts no Avow agent
+ * or sets environment variables, as Claude Code's is, since replacing it would lose what it holds.
  */
 function addToFile(file: string, launch: ServerLaunch, deps: ClientDeps): string | null {
   const before = deps.read(file)
-  let config: { mcpServers?: Record<string, unknown> } = {}
+  const yourself = `Add this to it yourself:\n\n${mcpServersJson(launch)}`
+  let config: unknown = {}
   if (before !== null) {
     try {
-      config = JSON.parse(before) as typeof config
+      config = JSON.parse(before)
     } catch {
-      return `${file} isn't JSON, so it was left as it is. Add this to it yourself:\n\n${mcpServersJson(launch)}`
+      return `${file} isn't JSON, so it was left as it is. ${yourself}`
     }
-    deps.backup(file)
+    if (!isPlainObject(config)) {
+      return `${file} doesn't hold a JSON object, so it was left as it is. ${yourself}`
+    }
   }
-  config.mcpServers = {
-    ...(config.mcpServers ?? {}),
-    [launch.name]: { command: launch.command, args: [...launch.args] },
+  const held = config as Record<string, unknown>
+  const servers = Object.hasOwn(held, 'mcpServers') ? held.mcpServers : {}
+  if (!isPlainObject(servers)) {
+    return `mcpServers in ${file} isn't a JSON object, so the file was left as it is. ${yourself}`
   }
-  deps.write(file, `${JSON.stringify(config, null, 2)}\n`)
+  if (Object.hasOwn(servers, launch.name)) {
+    const entry = entryOf(servers[launch.name])
+    if (!isAvowServer(entry) || envNames(entry).length > 0) {
+      const why = !isAvowServer(entry)
+        ? "that doesn't start an Avow agent"
+        : `that sets environment variables (${envNames(entry).join(', ')}), which this command never sets`
+      return `${file} already holds a server named ${launch.name} ${why}, so it was left as it is and nothing was added. Remove that entry yourself and run this command again to use this agent.`
+    }
+  }
+  if (before !== null) deps.backup(file)
+  const next = {
+    ...held,
+    mcpServers: { ...servers, [launch.name]: { command: launch.command, args: [...launch.args] } },
+  }
+  deps.write(file, `${JSON.stringify(next, null, 2)}\n`)
   return null
 }
 
@@ -409,7 +434,7 @@ export function addToClient(
       return deps.run(line[0] as string, line.slice(1))
         ? {
             ok: true,
-            message: `Added. ${everywhereLine('Codex', 'codex', r.place)} Start Codex in any folder, then ${r.next}.`,
+            message: `Added. ${everywhereLine('codex', r.place)} Start Codex in any folder, then ${r.next}.`,
           }
         : { ok: false, message: `Codex ${fallback(line)}` }
     }
@@ -424,7 +449,7 @@ export function addToClient(
       return deps.run(line[0] as string, line.slice(1))
         ? {
             ok: true,
-            message: `Added to VS Code. ${everywhereLine('VS Code', 'vscode', r.place, false)} Open Copilot Chat in agent mode and ${r.next}.`,
+            message: `Added to VS Code. ${everywhereLine('vscode', r.place, false)} Open Copilot Chat in agent mode and ${r.next}.`,
           }
         : { ok: false, message: `VS Code ${fallback(line)}` }
     }
@@ -436,7 +461,7 @@ export function addToClient(
           ? { ok: false, message: problem }
           : {
               ok: true,
-              message: `Added to ${file}. ${everywhereLine('Cursor', 'cursor', r.place)} A project whose own .cursor/mcp.json names an avow-sandbox server starts that one there instead. Restart Cursor and ${r.next}.`,
+              message: `Added to ${file}. ${everywhereLine('cursor', r.place)} A project whose own .cursor/mcp.json names an avow-sandbox server starts that one there instead. Restart Cursor and ${r.next}.`,
             }
       }
       // The project's own file, so the server reaches this folder's agent in this project only.
@@ -458,7 +483,7 @@ export function addToClient(
         ? { ok: false, message: problem }
         : {
             ok: true,
-            message: `Added to ${file}. ${everywhereLine('Claude Desktop', 'claude-desktop', r.place, false)} Restart Claude Desktop and ${r.next}.`,
+            message: `Added to ${file}. ${everywhereLine('claude-desktop', r.place, false)} Restart Claude Desktop and ${r.next}.`,
           }
     }
   }
@@ -580,7 +605,7 @@ function addToClaudeCode(
     }
   }
   const lines = [
-    `Added. ${everywhereLine('Claude Code', 'claude-code', r.place)} ${PROJECT_FILE_NOTE} Start Claude Code in any folder by running claude, then ${r.next}.`,
+    `Added. ${everywhereLine('claude-code', r.place)} ${PROJECT_FILE_NOTE} Start Claude Code in any folder by running claude, then ${r.next}.`,
     ...notes,
     ...removedLines(removed),
   ]
@@ -618,6 +643,6 @@ function removedLines(removed: readonly Removed[]): string[] {
 }
 
 /** Names joined the way a sentence lists them. */
-function listed(names: readonly string[]): string {
+export function listed(names: readonly string[]): string {
   return names.length <= 1 ? names.join('') : `${names.slice(0, -1).join(', ')} and ${names.at(-1)}`
 }

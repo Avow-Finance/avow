@@ -158,7 +158,7 @@ export function sliceTools(place: AgentPlace, options: { fetch?: typeof fetch } 
     const handed = await (await delegation()).delegate(ask)
     const s = handed.slice.message
     return {
-      text: `Handed worker ${handed.id}${label ? ` ("${label}")` : ''} a slice: up to ${toDollars(s.capPerCommitment)} dollars a commitment and ${toDollars(s.capOpenReserves)} dollars at once, until ${new Date(Number(s.expiry) * 1000).toISOString()}. Start it on this machine with sandboxWorkerOnThisMachine('${handed.id}')${place.kind === 'home' ? `, with ${AGENT_ENV}=${place.name} set so it finds this agent` : ` from ${place.folder}`}, and keep this server running so its bookings can be signed. ${HELD_BY}`,
+      text: `Handed worker ${handed.id}${label ? ` ("${label}")` : ''} a slice: up to ${toDollars(s.capPerCommitment)} dollars a commitment and ${toDollars(s.capOpenReserves)} dollars at once, until ${new Date(Number(s.expiry) * 1000).toISOString()}. Start it on this machine with ${place.kind === 'home' ? `sandboxWorkerOnThisMachine('${handed.id}'), with ${AGENT_ENV}=${place.name} set so it finds this agent` : `sandboxWorkerOnThisMachine('${handed.id}', ${JSON.stringify(place.folder)}), which names this agent's folder whatever ${AGENT_ENV} says`}, and keep this server running so its bookings can be signed. ${HELD_BY}`,
       structured: {
         id: handed.id,
         subKey: handed.subKey,

@@ -716,7 +716,7 @@ export async function agentContext(
   const item = await loadAgentItem(store)
   if (!item) {
     throw new Error(
-      "This folder has no agent yet. Run npm start, which sets up your business and asks you before it signs your agent's mandate.",
+      "This agent has no authority yet. Connect it with avow-sandbox connect, or in a folder create-avow-agent made run npm start, which sets up your business and asks you before it signs your agent's mandate.",
     )
   }
   const screenUrl = options.screenUrl ?? SANDBOX_SCREEN_URL

@@ -242,6 +242,6 @@ describe('sandboxAgent', () => {
   it('needs a store, and an agent its business enrolled', async () => {
     setSandboxPlatform({})
     await expect(sandboxAgent()).rejects.toThrow(/folder its business set up/)
-    await expect(sandboxAgent({ store: memoryStore() })).rejects.toThrow(/no agent yet/)
+    await expect(sandboxAgent({ store: memoryStore() })).rejects.toThrow(/no authority yet/)
   })
 })

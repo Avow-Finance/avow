@@ -108,7 +108,7 @@ export async function mailboxContext(o: MailboxOptions = {}): Promise<MailboxCon
   if (!maybeStore) throw new Error('Pass a store, outside Node.')
   const store: SandboxStore = maybeStore
   const found = await loadAgentItem(store)
-  if (!found) throw new Error(`This folder has no agent. ${CONNECT_FIRST}`)
+  if (!found) throw new Error(`This agent isn't connected to a business yet. ${CONNECT_FIRST}`)
   const item: AgentItem = found
   const deployment: SandboxDeployment = await loadSandboxDeployment(
     o.screenUrl ?? SANDBOX_SCREEN_URL,
