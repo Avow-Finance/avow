@@ -6870,6 +6870,10 @@
                         "type": "string",
                         "pattern": "^(0|[1-9][0-9]*)$"
                       },
+                      "priceLimit": {
+                        "type": "string",
+                        "pattern": "^(0|[1-9][0-9]*)$"
+                      },
                       "pricePeriodLimit": {
                         "anyOf": [
                           {
@@ -7125,6 +7129,10 @@
                             "description": "A reason is 1 to 160 characters on one line, with no space at either end, nothing that reads as a double quote, and no character that hides or changes how the text around it reads"
                           },
                           "capOpenReserves": {
+                            "type": "string",
+                            "description": "A reason is 1 to 160 characters on one line, with no space at either end, nothing that reads as a double quote, and no character that hides or changes how the text around it reads"
+                          },
+                          "priceLimit": {
                             "type": "string",
                             "description": "A reason is 1 to 160 characters on one line, with no space at either end, nothing that reads as a double quote, and no character that hides or changes how the text around it reads"
                           },
@@ -7485,6 +7493,10 @@
                         "type": "string",
                         "pattern": "^(0|[1-9][0-9]*)$"
                       },
+                      "priceLimit": {
+                        "type": "string",
+                        "pattern": "^(0|[1-9][0-9]*)$"
+                      },
                       "pricePeriodLimit": {
                         "anyOf": [
                           {
@@ -7740,6 +7752,10 @@
                             "description": "A reason is 1 to 160 characters on one line, with no space at either end, nothing that reads as a double quote, and no character that hides or changes how the text around it reads"
                           },
                           "capOpenReserves": {
+                            "type": "string",
+                            "description": "A reason is 1 to 160 characters on one line, with no space at either end, nothing that reads as a double quote, and no character that hides or changes how the text around it reads"
+                          },
+                          "priceLimit": {
                             "type": "string",
                             "description": "A reason is 1 to 160 characters on one line, with no space at either end, nothing that reads as a double quote, and no character that hides or changes how the text around it reads"
                           },
@@ -8041,6 +8057,10 @@
                         "type": "string",
                         "pattern": "^(0|[1-9][0-9]*)$"
                       },
+                      "priceLimit": {
+                        "type": "string",
+                        "pattern": "^(0|[1-9][0-9]*)$"
+                      },
                       "pricePeriodLimit": {
                         "anyOf": [
                           {
@@ -8296,6 +8316,10 @@
                             "description": "A reason is 1 to 160 characters on one line, with no space at either end, nothing that reads as a double quote, and no character that hides or changes how the text around it reads"
                           },
                           "capOpenReserves": {
+                            "type": "string",
+                            "description": "A reason is 1 to 160 characters on one line, with no space at either end, nothing that reads as a double quote, and no character that hides or changes how the text around it reads"
+                          },
+                          "priceLimit": {
                             "type": "string",
                             "description": "A reason is 1 to 160 characters on one line, with no space at either end, nothing that reads as a double quote, and no character that hides or changes how the text around it reads"
                           },
@@ -9241,6 +9265,34 @@
                   "quantity",
                   "deliverBy",
                   "maxTotal"
+                ],
+                "additionalProperties": false
+              },
+              "budget": {
+                "type": "object",
+                "properties": {
+                  "amount": {
+                    "type": "string",
+                    "pattern": "^(0|[1-9][0-9]*)$"
+                  },
+                  "suppliers": {
+                    "minItems": 1,
+                    "maxItems": 20,
+                    "type": "array",
+                    "items": {
+                      "type": "string",
+                      "pattern": "^[A-Za-z0-9_-]{1,100}$"
+                    }
+                  },
+                  "expiry": {
+                    "type": "string",
+                    "pattern": "^(0|[1-9][0-9]*)$"
+                  }
+                },
+                "required": [
+                  "amount",
+                  "suppliers",
+                  "expiry"
                 ],
                 "additionalProperties": false
               }
@@ -15397,6 +15449,10 @@
                             "type": "string",
                             "pattern": "^(0|[1-9][0-9]*)$"
                           },
+                          "priceLimit": {
+                            "type": "string",
+                            "pattern": "^(0|[1-9][0-9]*)$"
+                          },
                           "pricePeriodLimit": {
                             "anyOf": [
                               {
@@ -15652,6 +15708,10 @@
                                 "description": "A reason is 1 to 160 characters on one line, with no space at either end, nothing that reads as a double quote, and no character that hides or changes how the text around it reads"
                               },
                               "capOpenReserves": {
+                                "type": "string",
+                                "description": "A reason is 1 to 160 characters on one line, with no space at either end, nothing that reads as a double quote, and no character that hides or changes how the text around it reads"
+                              },
+                              "priceLimit": {
                                 "type": "string",
                                 "description": "A reason is 1 to 160 characters on one line, with no space at either end, nothing that reads as a double quote, and no character that hides or changes how the text around it reads"
                               },
@@ -16597,6 +16657,34 @@
                       "quantity",
                       "deliverBy",
                       "maxTotal"
+                    ],
+                    "additionalProperties": false
+                  },
+                  "budget": {
+                    "type": "object",
+                    "properties": {
+                      "amount": {
+                        "type": "string",
+                        "pattern": "^(0|[1-9][0-9]*)$"
+                      },
+                      "suppliers": {
+                        "minItems": 1,
+                        "maxItems": 20,
+                        "type": "array",
+                        "items": {
+                          "type": "string",
+                          "pattern": "^[A-Za-z0-9_-]{1,100}$"
+                        }
+                      },
+                      "expiry": {
+                        "type": "string",
+                        "pattern": "^(0|[1-9][0-9]*)$"
+                      }
+                    },
+                    "required": [
+                      "amount",
+                      "suppliers",
+                      "expiry"
                     ],
                     "additionalProperties": false
                   }
