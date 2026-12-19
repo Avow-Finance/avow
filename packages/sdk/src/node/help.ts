@@ -12,9 +12,9 @@ Start here
             code, and you approve on any device that has your passkey
   set-up    sets up a new business from this folder's agent, with --proposal <file> holding a
             buyer's mandate. It prints one link where your person creates the passkey and approves
-  mcp add   gives a model in claude-code, claude-desktop, cursor, vscode or codex this folder's
-            agent, with tools to connect and commit. add config prints the block any other MCP
-            client reads, and --tools all lists every tool rather than the buying set
+  mcp add   gives claude-code, claude-desktop, cursor, vscode or codex this folder's agent in
+            every folder (cursor in this one), and running it in another agent's folder switches.
+            add config prints the block any other MCP client reads, --tools all lists every tool
   loop      books twice with Avow's demo GPU supplier, a test business, within the limits you
             approved, keeps one booking and cancels the other late, in about ten minutes
   try       runs one of four scenarios, first-deal, limits, deal-goes-wrong or salesperson,
@@ -167,8 +167,10 @@ export const HELP_ALL = `avow-sandbox [start | job | fresh] [--provider local|an
            folder, sent to its account and never its lock, once a day
   mcp      add claude-code, claude-desktop, cursor, vscode or codex gives a model there this
            folder's agent, with tools to connect it to a business and commit within the limits
-           approved. add config prints the block any other MCP client reads. --tools names the
-           tool sets listed beside buying, selling, negotiation, workers, auctions, advanced or all
+           approved, in every folder (cursor in this one alone). Running it in another agent's
+           folder switches the client to that agent. add config prints the block any other MCP
+           client reads. --tools names the tool sets listed beside buying, selling, negotiation,
+           workers, auctions, advanced or all
   fresh    moves your business aside, keys and all, and sets up a fresh one
 
   --provider local       a model Ollama runs on this machine, at no charge

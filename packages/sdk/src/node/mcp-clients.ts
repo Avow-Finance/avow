@@ -1,7 +1,8 @@
 import { spawnSync } from 'node:child_process'
-import { copyFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { copyFileSync, existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
+import { inFolder, shellLine } from './shell-words.js'
 
 /** The MCP clients `avow-sandbox mcp add` sets up itself. Any other takes `mcp config`. */
 export const MCP_CLIENTS = ['claude-code', 'claude-desktop', 'cursor', 'vscode', 'codex'] as const
@@ -21,22 +22,27 @@ export interface ServerLaunch {
 export interface ClientDeps {
   /**
    * Runs a client's own command and says whether it succeeded. Its output reaches the terminal
-   * unless `quiet`, for a step whose failure is expected and says nothing the person needs.
+   * unless `quiet`, for a step whose failure is expected and says nothing the person needs. `cwd`
+   * runs it in another folder, for a client whose command acts on the folder it runs in.
    */
-  run(command: string, args: readonly string[], quiet?: boolean): boolean
+  run(command: string, args: readonly string[], opts?: { quiet?: boolean; cwd?: string }): boolean
   read(file: string): string | null
   write(file: string, text: string): void
   backup(file: string): void
+  isDir(path: string): boolean
   home: string
   platform: NodeJS.Platform
   appData: string | undefined
+  /** Where Claude Code keeps its settings when the person moved them, from `CLAUDE_CONFIG_DIR`. */
+  claudeConfigDir: string | undefined
 }
 
 export const machine: ClientDeps = {
-  run(command, args, quiet = false) {
+  run(command, args, { quiet = false, cwd }: { quiet?: boolean; cwd?: string } = {}) {
     const result = spawnSync(command, [...args], {
       stdio: quiet ? 'ignore' : 'inherit',
       shell: process.platform === 'win32',
+      cwd,
     })
     return !result.error && result.status === 0
   },
@@ -46,10 +52,157 @@ export const machine: ClientDeps = {
     writeFileSync(file, text)
   },
   backup: (file) => copyFileSync(file, `${file}.bak`),
+  isDir(path) {
+    try {
+      return statSync(path).isDirectory()
+    } catch {
+      return false
+    }
+  },
   home: homedir(),
   platform: process.platform,
   appData: process.env.APPDATA,
+  claudeConfigDir: process.env.CLAUDE_CONFIG_DIR,
 }
+
+/** The file where Claude Code keeps its user-scope servers and each folder's local-scope ones. */
+export function claudeCodeConfig(deps: Pick<ClientDeps, 'home' | 'claudeConfigDir'>) {
+  return join(deps.claudeConfigDir ?? deps.home, '.claude.json')
+}
+
+/** A stdio server as Claude Code keeps it in its settings file. */
+export interface ClaudeCodeServer {
+  command: string
+  args: string[]
+  env: Record<string, string>
+}
+
+/** One entry, read as a stdio server where it is one, and left as `other` where it isn't. */
+export type ClaudeCodeEntry = { kind: 'stdio'; server: ClaudeCodeServer } | { kind: 'other' }
+
+/** What Claude Code's settings file holds under one server name. */
+export interface ClaudeCodeEntries {
+  /** The user-scope entry, or null for none. */
+  user: ClaudeCodeEntry | null
+  /** Each folder's local-scope entry, sorted by folder. */
+  local: { folder: string; entry: ClaudeCodeEntry }[]
+}
+
+const isStrings = (v: unknown): v is string[] =>
+  Array.isArray(v) && v.every((s) => typeof s === 'string')
+
+function entryOf(value: unknown): ClaudeCodeEntry {
+  if (typeof value !== 'object' || value === null) return { kind: 'other' }
+  const e = value as { type?: unknown; command?: unknown; args?: unknown; env?: unknown }
+  if (e.type !== undefined && e.type !== 'stdio') return { kind: 'other' }
+  if (typeof e.command !== 'string') return { kind: 'other' }
+  const args = e.args ?? []
+  const env = e.env ?? {}
+  if (!isStrings(args) || typeof env !== 'object' || env === null) return { kind: 'other' }
+  if (!Object.values(env).every((v) => typeof v === 'string')) return { kind: 'other' }
+  return { kind: 'stdio', server: { command: e.command, args, env: env as Record<string, string> } }
+}
+
+/**
+ * The entries Claude Code holds under `name`, read from its settings file: the user-scope one and
+ * every folder's local-scope one. Claude Code reads a folder's local entry ahead of the user-scope
+ * one. A file that isn't JSON names none.
+ */
+export function claudeCodeEntries(text: string, name: string): ClaudeCodeEntries {
+  let config: unknown
+  try {
+    config = JSON.parse(text)
+  } catch {
+    return { user: null, local: [] }
+  }
+  const named = (holder: unknown): { value: unknown } | null => {
+    const servers = (holder as { mcpServers?: unknown } | null)?.mcpServers
+    return typeof servers === 'object' && servers !== null && Object.hasOwn(servers, name)
+      ? { value: (servers as Record<string, unknown>)[name] }
+      : null
+  }
+  const top = named(config)
+  const projects = (config as { projects?: unknown } | null)?.projects
+  const local =
+    typeof projects === 'object' && projects !== null
+      ? Object.entries(projects as Record<string, unknown>).flatMap(([folder, project]) => {
+          const held = named(project)
+          return held ? [{ folder, entry: entryOf(held.value) }] : []
+        })
+      : []
+  return {
+    user: top ? entryOf(top.value) : null,
+    local: local.sort((a, b) => (a.folder < b.folder ? -1 : a.folder > b.folder ? 1 : 0)),
+  }
+}
+
+/**
+ * Whether an entry starts Avow's MCP server against an agent's folder, in either shape it's added
+ * in: node running the package's `node/mcp.js` with `--dir <folder>` right after it, as `mcp add`
+ * writes it, or `avow-sandbox mcp` with `--dir <folder>`, as the registry's listing runs it.
+ * Anything else under the same name is someone's own, and `mcp add` leaves it alone.
+ */
+export function isAvowServer(
+  entry: ClaudeCodeEntry,
+): entry is Extract<ClaudeCodeEntry, { kind: 'stdio' }> {
+  if (entry.kind !== 'stdio') return false
+  const { args } = entry.server
+  const dir = args.indexOf('--dir')
+  if (dir < 0 || !args[dir + 1]) return false
+  const ownScript = dir === 1 && /[\\/]node[\\/]mcp\.js$/.test(args[0] ?? '')
+  const listing = args.some(
+    (a, i) => i + 1 < dir && /^avow-sandbox(@\S+)?$/.test(a) && args[i + 1] === 'mcp',
+  )
+  return ownScript || listing
+}
+
+/**
+ * The line that puts an entry back as Claude Code held it, in its folder or for every folder. It
+ * takes only the command and its arguments, since `mcp add` removes no entry that sets environment
+ * variables, which can hold a secret no line should print. The user-scope line removes the entry
+ * `mcp add` put there first, since Claude Code refuses to add over one.
+ */
+export function restoreLine(
+  name: string,
+  server: Pick<ClaudeCodeServer, 'command' | 'args'>,
+  folder: string | null,
+): string {
+  const add = (scope: string) =>
+    shellLine([
+      'claude',
+      'mcp',
+      'add',
+      '--scope',
+      scope,
+      name,
+      '--',
+      server.command,
+      ...server.args,
+    ])
+  return folder === null
+    ? `${shellLine(['claude', 'mcp', 'remove', '--scope', 'user', name])} && ${add('user')}`
+    : inFolder(folder, add('local'))
+}
+
+/** The names of the environment variables an entry sets, which `mcp add` never sets itself. */
+const envNames = (entry: ClaudeCodeEntry): string[] =>
+  entry.kind === 'stdio' ? Object.keys(entry.server.env).sort() : []
+
+/**
+ * What a client that keeps one server for every folder says once it holds this folder's agent:
+ * which agent it now starts wherever it runs, and how to switch it to another.
+ */
+export function everywhereLine(client: string, dir: string, folders = true): string {
+  const where = folders ? ', whichever folder you start it in' : ''
+  return `${client} now uses the agent in ${dir}${where}. Running this command in another agent's folder switches ${client} to that agent, and a session already open keeps the agent it started with until you restart ${client}.`
+}
+
+/**
+ * Claude Code starts a server a folder's own `.mcp.json` names, once the person approved it there,
+ * ahead of the user-scope one, and this command never writes or removes one.
+ */
+export const PROJECT_FILE_NOTE =
+  'A folder whose own .mcp.json names an avow-sandbox server you approved there starts that server in place of this agent, and this command leaves .mcp.json files alone.'
 
 /** Where Claude Desktop keeps its MCP servers on this platform. */
 export function claudeDesktopConfig(deps: Pick<ClientDeps, 'home' | 'platform' | 'appData'>) {
@@ -150,26 +303,20 @@ export function addToClient(
   deps: ClientDeps = machine,
 ): Added {
   const fallback = (line: readonly string[]) =>
-    `didn't take it. Run this in this folder yourself:\n\n  ${line.map((a) => JSON.stringify(a)).join(' ')}\n`
+    `didn't take it. Run this yourself:\n\n  ${line.map((a) => JSON.stringify(a)).join(' ')}\n`
   switch (client) {
-    case 'claude-code': {
-      // An entry an earlier version added for this folder would stop the new one, so it goes
-      // first. On a first add there's none, and the client's "No MCP server named" would read
-      // as a failure, so this step runs with its output silenced.
-      deps.run('claude', ['mcp', 'remove', launch.name], true)
-      const line = ['claude', 'mcp', 'add', launch.name, '--', launch.command, ...launch.args]
+    case 'claude-code':
+      return addToClaudeCode(launch, r, deps, fallback)
+    case 'codex': {
+      // Codex keeps one list of servers for every folder, so this replaces the entry any agent's
+      // folder added before.
+      deps.run('codex', ['mcp', 'remove', launch.name], { quiet: true })
+      const line = ['codex', 'mcp', 'add', launch.name, '--', launch.command, ...launch.args]
       return deps.run(line[0] as string, line.slice(1))
         ? {
             ok: true,
-            message: `Added. Start Claude Code in this folder by running claude, then ${r.next}.`,
+            message: `Added. ${everywhereLine('Codex', r.dir)} Start Codex in any folder, then ${r.next}.`,
           }
-        : { ok: false, message: `Claude Code ${fallback(line)}` }
-    }
-    case 'codex': {
-      deps.run('codex', ['mcp', 'remove', launch.name], true)
-      const line = ['codex', 'mcp', 'add', launch.name, '--', launch.command, ...launch.args]
-      return deps.run(line[0] as string, line.slice(1))
-        ? { ok: true, message: `Added. Start Codex in this folder, then ${r.next}.` }
         : { ok: false, message: `Codex ${fallback(line)}` }
     }
     case 'vscode': {
@@ -181,23 +328,192 @@ export function addToClient(
       })
       const line = ['code', '--add-mcp', spec]
       return deps.run(line[0] as string, line.slice(1))
-        ? { ok: true, message: `Added to VS Code. Open Copilot Chat in agent mode and ${r.next}.` }
+        ? {
+            ok: true,
+            message: `Added to VS Code. ${everywhereLine('VS Code', r.dir, false)} Open Copilot Chat in agent mode and ${r.next}.`,
+          }
         : { ok: false, message: `VS Code ${fallback(line)}` }
     }
     case 'cursor': {
       // The project's own file, so the server reaches this folder's agent in this project only.
+      // Cursor opens one project at a time, and the person opens the agent's folder to work with
+      // it, so a second agent's folder keeps its own agent there with nothing to switch.
       const file = join(r.dir, '.cursor', 'mcp.json')
       const problem = addToFile(file, launch, deps)
       return problem
         ? { ok: false, message: problem }
-        : { ok: true, message: `Added to ${file}. Open this folder in Cursor and ${r.next}.` }
+        : {
+            ok: true,
+            message: `Added to ${file}. Cursor reads it in this folder only, so open this folder in Cursor and ${r.next}.`,
+          }
     }
     case 'claude-desktop': {
       const file = claudeDesktopConfig(deps)
       const problem = addToFile(file, launch, deps)
       return problem
         ? { ok: false, message: problem }
-        : { ok: true, message: `Added to ${file}. Restart Claude Desktop and ${r.next}.` }
+        : {
+            ok: true,
+            message: `Added to ${file}. ${everywhereLine('Claude Desktop', r.dir, false)} Restart Claude Desktop and ${r.next}.`,
+          }
     }
   }
+}
+
+/** What reading Claude Code's settings file found: its text, none, or why it couldn't be read. */
+function readClaudeCodeSettings(
+  file: string,
+  deps: ClientDeps,
+): { text: string | null } | { failed: string } {
+  try {
+    return { text: deps.read(file) }
+  } catch (error) {
+    const code = (error as { code?: unknown } | null)?.code
+    return { failed: typeof code === 'string' ? code : String(error) }
+  }
+}
+
+/**
+ * Whether an entry starts exactly the server this command adds, so removing it loses nothing and
+ * needs no line to put it back.
+ */
+const startsThis = (server: ClaudeCodeServer, launch: ServerLaunch): boolean =>
+  server.command === launch.command && shellLine(server.args) === shellLine(launch.args)
+
+/** An entry this command removed, and the line that puts it back. */
+interface Removed {
+  /** The folder whose local entry it was, or null for the user-scope one. */
+  folder: string | null
+  restore: string
+}
+
+/**
+ * Adds the server at Claude Code's user scope, so Claude Code starts this folder's agent in every
+ * folder. Claude Code reads a folder's local-scope entry ahead of the user-scope one, so each local
+ * `avow-sandbox` entry that starts an Avow server goes first, removed by Claude Code's own command
+ * run in its folder, and the answer gives the line that puts each back. An entry under the name
+ * that starts something else is left alone and named. A removal that finds nothing would read as
+ * a failure, so it runs silenced.
+ */
+function addToClaudeCode(
+  launch: ServerLaunch,
+  r: { dir: string; next: string },
+  deps: ClientDeps,
+  fallback: (line: readonly string[]) => string,
+): Added {
+  const file = claudeCodeConfig(deps)
+  const read = readClaudeCodeSettings(file, deps)
+  const held =
+    'text' in read && read.text !== null
+      ? claudeCodeEntries(read.text, launch.name)
+      : { user: null, local: [] }
+  const notes: string[] = []
+  if ('failed' in read) {
+    notes.push(
+      `Claude Code's settings at ${file} couldn't be read (${read.failed}), so this command found no older Avow entries to remove. An older entry Claude Code keeps for one folder still starts that folder's agent there.`,
+    )
+  }
+  if (held.user !== null && (!isAvowServer(held.user) || envNames(held.user).length > 0)) {
+    const why = !isAvowServer(held.user)
+      ? "that doesn't start an Avow agent"
+      : `that sets environment variables (${envNames(held.user).join(', ')}), which this command never sets`
+    return {
+      ok: false,
+      message: [
+        `Claude Code already holds a user-scope server named ${launch.name} ${why}, so it was left as it is and nothing was added or removed. Run claude mcp get ${launch.name} to see it. To use this agent, remove it yourself with claude mcp remove --scope user ${launch.name} and run this command again.`,
+        ...notes,
+      ].join('\n\n'),
+    }
+  }
+  const removed: Removed[] = []
+  const stuck: string[] = []
+  const leftAlone: string[] = []
+  const withEnv: { folder: string; names: string[] }[] = []
+  for (const { folder, entry } of held.local) {
+    if (!isAvowServer(entry)) {
+      leftAlone.push(folder)
+      continue
+    }
+    // An entry that sets environment variables was set up by hand, and they can hold a secret
+    // that removing the entry would lose, so it stays.
+    if (envNames(entry).length > 0) {
+      withEnv.push({ folder, names: envNames(entry) })
+      continue
+    }
+    if (!deps.isDir(folder)) continue
+    const gone = deps.run('claude', ['mcp', 'remove', '--scope', 'local', launch.name], {
+      quiet: true,
+      cwd: folder,
+    })
+    if (!gone) stuck.push(folder)
+    else if (!startsThis(entry.server, launch)) {
+      removed.push({ folder, restore: restoreLine(launch.name, entry.server, folder) })
+    }
+  }
+  if (held.user !== null) {
+    const was = held.user.server
+    if (deps.run('claude', ['mcp', 'remove', '--scope', 'user', launch.name], { quiet: true })) {
+      if (!startsThis(was, launch)) {
+        removed.push({ folder: null, restore: restoreLine(launch.name, was, null) })
+      }
+    }
+  }
+  const line = [
+    'claude',
+    'mcp',
+    'add',
+    '--scope',
+    'user',
+    launch.name,
+    '--',
+    launch.command,
+    ...launch.args,
+  ]
+  if (!deps.run(line[0] as string, line.slice(1))) {
+    return {
+      ok: false,
+      message: [`Claude Code ${fallback(line)}`, ...notes, ...removedLines(removed)].join('\n\n'),
+    }
+  }
+  const lines = [
+    `Added. ${everywhereLine('Claude Code', r.dir)} ${PROJECT_FILE_NOTE} Start Claude Code in any folder by running claude, then ${r.next}.`,
+    ...notes,
+    ...removedLines(removed),
+  ]
+  for (const folder of stuck) {
+    lines.push(
+      `Claude Code still keeps an older Avow entry for ${folder}, and starts that folder's agent there in place of this one. Run ${inFolder(folder, `claude mcp remove --scope local ${launch.name}`)} to use this agent there too.`,
+    )
+  }
+  for (const { folder, names } of withEnv) {
+    lines.push(
+      `Claude Code keeps an Avow entry for ${folder} that sets environment variables (${names.join(', ')}), which this command never sets, so it was left as it is in case it holds something you set on purpose, and Claude Code starts that one in ${folder} in place of this agent. Run ${inFolder(folder, `claude mcp get ${launch.name}`)} to see it, and ${inFolder(folder, `claude mcp remove --scope local ${launch.name}`)} to use this agent there.`,
+    )
+  }
+  for (const folder of leftAlone) {
+    lines.push(
+      `Claude Code keeps an entry named ${launch.name} for ${folder} that doesn't start an Avow agent, so it was left as it is, and Claude Code starts that one in ${folder} in place of this agent.`,
+    )
+  }
+  return { ok: true, message: lines.join('\n\n') }
+}
+
+/** What `mcp add` says about the entries it removed, with the line that puts each back. */
+function removedLines(removed: readonly Removed[]): string[] {
+  if (removed.length === 0) return []
+  const where = listed(removed.map((x) => x.folder ?? 'every folder'))
+  return removed.length === 1
+    ? [
+        `This command removed the older Avow entry Claude Code kept for ${where}, which it would have started in place of this agent. That agent keeps its key in its own .avow. To put the entry back, run this:`,
+        `  ${removed[0]?.restore}`,
+      ]
+    : [
+        `This command removed the older Avow entries Claude Code kept for ${where}, which it would have started in place of this agent. Each of those agents keeps its key in its own .avow. To put one back, run its line:`,
+        removed.map((x) => `  ${x.restore}`).join('\n'),
+      ]
+}
+
+/** Names joined the way a sentence lists them. */
+function listed(names: readonly string[]): string {
+  return names.length <= 1 ? names.join('') : `${names.slice(0, -1).join(', ')} and ${names.at(-1)}`
 }

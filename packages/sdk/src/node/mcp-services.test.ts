@@ -20,6 +20,7 @@ import { folderWithAgent, json, wire } from '../test/agent-folder.js'
 import { listedTranscript, searchAnswer } from '../test/offer-search.js'
 import { deployment, LOCK } from '../test/sandbox-business.js'
 import { testPing, testSellersList } from '../test/test-sellers.js'
+import { inAgentFolder } from './agent-folder.js'
 import { nextStepFacts, withNextStep } from './next-step.js'
 import { fileStore, SANDBOX_DIR } from './platform.js'
 import { readSharedOffer } from './services.js'
@@ -984,6 +985,26 @@ describe("the MCP server's tools for services", () => {
     expect(gone.text).toMatch(/No order cdcd/)
   })
 
+  it("passes an offer's own words and its JSON on as they are, rewriting only the SDK's command lines", async () => {
+    const { fetch } = avow((path) =>
+      path === SANDBOX_PATHS.sellerMandates
+        ? json({ error: { reason: 'seller_mandate.missing', message: 'No mandate' } }, 404)
+        : null,
+    )
+    const dir = await folder(SELLER, true)
+    const seller = mcpAgent(dir, { fetch })
+    const words = 'Order it with npx avow-sandbox order --offer t.json'
+    const published = await seller.call('publish_offer', { ...asked, summary: words })
+    expect(published.isError).toBe(false)
+    expect(published.text).toContain(`Transcript from ${SELLER}. ${words}.`)
+    expect(published.text).toContain(`"summary":"${words}"`)
+    expect(published.text).not.toMatch(/&& npx avow-sandbox order/)
+    expect(published.text).toContain(inAgentFolder(dir, SELLER_MANDATE_MISSING))
+    const offers = await seller.call('offers', {})
+    expect(offers.text).toContain(`"summary":"${words}"`)
+    expect(offers.text).not.toMatch(/&& npx avow-sandbox order/)
+  })
+
   it("lead a supplier Avow holds no seller's mandate for into guided setup, ask once, and decline its order when the ask is declined", async () => {
     const posted: string[] = []
     const asks: Record<string, unknown>[] = []
@@ -1022,11 +1043,14 @@ describe("the MCP server's tools for services", () => {
       }
       return /service-orders\/[0-9a-f]{32}$/.test(path) ? json(inbox[0]) : null
     })
-    const seller = mcpAgent(await folder(SELLER, true), { fetch })
-    // The offer is kept in the folder, and the answer says it can't be sold yet and what's next.
+    const sellerDir = await folder(SELLER, true)
+    const seller = mcpAgent(sellerDir, { fetch })
+    // The offer is kept in the folder, and the answer says it can't be sold yet and what's next,
+    // with its command line run in the agent's folder.
     const published = await seller.call('publish_offer', asked)
     expect(published.isError).toBe(false)
-    expect(published.text).toContain(SELLER_MANDATE_MISSING)
+    expect(published.text).toContain(inAgentFolder(sellerDir, SELLER_MANDATE_MISSING))
+    expect(published.text).toContain(`kept in ${sellerDir}.`)
     expect(published.text).toMatch(
       /Guided setup of the seller's mandate comes next: call request_seller_mandate with an empty guided/,
     )
