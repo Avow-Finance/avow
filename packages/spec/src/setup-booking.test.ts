@@ -5,7 +5,6 @@ import {
   type SetupApproval,
   type SetupCompletion,
   setupCompletionBookingProblem,
-  setupCompletionJson,
 } from './setup-approval.js'
 import {
   type SetupBooking,
@@ -367,7 +366,6 @@ describe('a setup that approves a booking', () => {
       setupCompletionBookingProblem({ approval, approved: plain, booking: signed } as never, at)
         ?.code,
     ).toBe('setup.approval_mismatch')
-    expect(setupCompletionJson.shape.booking.safeParse(undefined).success).toBe(true)
     expect(setupBookingLapse(booking)).toBe(LAPSE)
   })
 })

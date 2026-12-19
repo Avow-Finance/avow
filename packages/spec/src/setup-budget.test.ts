@@ -1,6 +1,7 @@
 import { zeroHash } from 'viem'
 import { describe, expect, it } from 'vitest'
 import { approvalBasisHash, approvalTermsHash } from './approval-request.js'
+import { defaultBusinessName } from './business-name.js'
 import { digestOf, humanApprovalTypedData, mandateHash } from './eip712.js'
 import { termsPrice } from './price.js'
 import {
@@ -8,6 +9,7 @@ import {
   SETUP_APPROVAL_BOOKING_TYPES,
   SETUP_APPROVAL_TYPES,
   type SetupApproval,
+  type SetupBookingProof,
   type SetupCompletion,
   type SetupRequest,
   setupApprovalDigest,
@@ -15,7 +17,6 @@ import {
   setupApprovalProblem,
   setupApprovalRuleKind,
   setupApprovalTypedData,
-  setupApprovalVersion,
   setupBookingApprovalDigest,
   setupCompletionBookingProblem,
   setupCompletionJson,
@@ -25,6 +26,7 @@ import {
   setupBookingApprovalExpiry,
   setupBookingApprovalOf,
   setupBookingLapse,
+  setupBookingProblem,
 } from './setup-booking.js'
 import {
   budgetBuyer,
@@ -43,7 +45,6 @@ import {
 } from './setup-budget.js'
 import { reasonsFit, type SetupBuyer, TRIAL_CATEGORIES } from './setup-proposal.js'
 import {
-  defaultBusinessName,
   NO_SETUP_CEILINGS,
   SETUP_LIFETIME,
   type SetupApproved,
@@ -68,7 +69,8 @@ import {
   SALT,
   TOKEN,
 } from './test-helpers.js'
-import type { Mandate } from './types.js'
+import { CHAINED_TERMS_VERSION, type Mandate } from './types.js'
+import { endOfUtcDay, DAY as UTC_DAY } from './utc-day.js'
 import { isSupportedMessageVersion, SETUP_APPROVAL_BOOKING_VERSION } from './version.js'
 import { toWire } from './wire.js'
 
@@ -264,6 +266,22 @@ describe('a budget beside its booking', () => {
     ],
   ])('refuses %s', (_, b, amount, bk, now, detail) => {
     expect(setupBudgetProblem(b, amount, bk, now)).toEqual({ code: 'setup.terms_invalid', detail })
+  })
+
+  it('refuses a booking that relies on another commitment, even GPU time', () => {
+    const chained = {
+      ...booking,
+      terms: {
+        ...booking.terms,
+        version: CHAINED_TERMS_VERSION,
+        dependencyCheck: 'buyer',
+        dependencies: [],
+      },
+    } as unknown as SetupBooking
+    expect(setupBudgetProblem(budget, LEAST, chained, NOW)).toEqual({
+      code: 'setup.terms_invalid',
+      detail: 'The budget books nothing that relies on another commitment',
+    })
   })
 
   it('takes bounds from the price, the reserve and the lowest ceiling', () => {
@@ -514,7 +532,7 @@ describe('the mandate a choice lands', () => {
       setupBudgetMandateProblem({ ...base, approvalRule: { kind: 'always' } }, LEAST, TOKEN),
     ).toBe('The mandate lets the agent book within the budget without asking')
     const key = "The agent's key holds one limit of the budget a day"
-    const limit = base.paymentLimits[0]!
+    const limit = { token: TOKEN.token, amount: LEAST, period: DAY }
     for (const paymentLimits of [
       [],
       [limit, limit],
@@ -594,8 +612,6 @@ describe("a setup's approval that binds its booking's approval", () => {
     expect(two.types).toBe(SETUP_APPROVAL_BOOKING_TYPES)
     expect(two.types.SetupApproval.at(-1)).toEqual({ name: 'bookingApproval', type: 'bytes32' })
     expect(two.types.SetupApproval.slice(0, -1)).toEqual(SETUP_APPROVAL_TYPES.SetupApproval)
-    expect(setupApprovalVersion(approval)).toBe('1')
-    expect(setupApprovalVersion(binding)).toBe('2')
     expect(isSupportedMessageVersion('SetupApproval', '1')).toBe(true)
     expect(isSupportedMessageVersion('SetupApproval', '2')).toBe(true)
     expect(isSupportedMessageVersion('SetupApproval', '3')).toBe(false)
@@ -651,7 +667,7 @@ describe("a setup's approval that binds its booking's approval", () => {
 
   describe('in a completion', () => {
     const at = { requestId: REQUEST_ID, domain: DOMAIN, now: NOW }
-    type Kept = Pick<SetupCompletion, 'approval' | 'approved' | 'booking' | 'boundBooking'>
+    type Kept = Pick<SetupCompletion, 'approval' | 'approved'> & SetupBookingProof
     const kept: Kept = { approval: binding, approved, boundBooking: human }
     const signed = {
       type: 'HumanApproval' as const,
@@ -693,7 +709,9 @@ describe("a setup's approval that binds its booking's approval", () => {
         "A booking's approval is bound only by an approval that names it",
       ],
     ])('refuses %s', (_, c, detail) => {
-      expect(setupCompletionBookingProblem(c as Kept, at)).toEqual({
+      // Some of these are states the type can't hold, so they're cast, to show the check refuses
+      // them too where a caller's type is looser.
+      expect(setupCompletionBookingProblem(c as never, at)).toEqual({
         code: 'setup.approval_mismatch',
         detail,
       })
@@ -704,9 +722,9 @@ describe("a setup's approval that binds its booking's approval", () => {
         { ...source, mandateHash: id('other mandate') },
         human.expiry,
       )
-      const c = {
-        ...kept,
+      const c: Kept = {
         approval: { ...binding, bookingApproval: setupBookingApprovalDigest(other, DOMAIN) },
+        approved,
         boundBooking: other,
       }
       expect(setupCompletionBookingProblem(c, at)?.code).toBe('setup.approval_mismatch')
@@ -730,11 +748,41 @@ describe("a setup's approval that binds its booking's approval", () => {
         buyer: null,
         seller: null,
       }
-      const parse = (extra: object) =>
-        setupCompletionJson.safeParse({ ...body, ...extra }).error?.issues.map((i) => i.message)
-      expect(parse({ boundBooking: wire(human), booking: wire(signed) })).toContain(
-        "a booking's approval is either signed on its own or bound, never both",
-      )
+      const reads = (extra: object) => setupCompletionJson.safeParse({ ...body, ...extra }).success
+      expect(reads({})).toBe(true)
+      expect(reads({ boundBooking: wire(human) })).toBe(true)
+      expect(reads({ booking: wire(signed) })).toBe(true)
+      expect(reads({ boundBooking: wire(human), booking: wire(signed) })).toBe(false)
+      const read = setupCompletionJson.parse({ ...body, boundBooking: wire(human) })
+      expect(read.boundBooking).toEqual(human)
+      expect(read.booking).toBeUndefined()
+    })
+  })
+})
+
+describe('the end of a UTC day', () => {
+  it('is the last second of the day a moment falls on, the same for every moment in it', () => {
+    const midnight = 20_000n * UTC_DAY
+    expect(endOfUtcDay(midnight)).toBe(midnight + UTC_DAY - 1n)
+    expect(endOfUtcDay(midnight + UTC_DAY - 1n)).toBe(midnight + UTC_DAY - 1n)
+    expect(endOfUtcDay(midnight + UTC_DAY)).toBe(midnight + 2n * UTC_DAY - 1n)
+  })
+})
+
+describe('a booking beside a mandate with a price limit', () => {
+  it("is refused when its price is over the limit, so nobody approves what can't be funded", () => {
+    expect(
+      setupBookingProblem(booking, { buyer: { ...once, priceLimit: PRICE }, seller: null }, NOW),
+    ).toBeNull()
+    expect(
+      setupBookingProblem(
+        booking,
+        { buyer: { ...once, priceLimit: PRICE - 1n }, seller: null },
+        NOW,
+      ),
+    ).toEqual({
+      code: 'setup.terms_invalid',
+      detail: "The booking's price is within the buyer's mandate's price limit",
     })
   })
 })

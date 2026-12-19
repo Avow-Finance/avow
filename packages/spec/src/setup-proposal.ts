@@ -11,6 +11,7 @@ import {
 } from './seller-mandate.js'
 import { SERVICE_CATEGORY } from './service.js'
 import { isPlainText, plainTextRule } from './text.js'
+import { DAY, endOfUtcDay } from './utc-day.js'
 
 /**
  * The authority an agent proposes for itself, with a reason in its own words for each limit. A
@@ -201,10 +202,8 @@ export const TRIAL_BUYER_REASONS = {
   expiry: 'A week to try Avow, after which the authority ends by itself',
 } as const satisfies SetupBuyerReasons
 
-const DAY = 86_400n
-
 /** When the trial's mandate ends if it's proposed at `now`: the last second of the seventh day on, in UTC. */
-export const trialExpiry = (now: bigint): bigint => ((now + TRIAL_DAYS * DAY) / DAY + 1n) * DAY - 1n
+export const trialExpiry = (now: bigint): bigint => endOfUtcDay(now + TRIAL_DAYS * DAY)
 
 /**
  * Avow's trial proposal for a buyer, naming `suppliers`, which are Avow's test businesses as the

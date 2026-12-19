@@ -35,6 +35,7 @@ import {
   setupBuyerJson,
   setupSellerJson,
 } from './setup-proposal.js'
+import { DAY, endOfUtcDay } from './utc-day.js'
 import { MESSAGE_VERSIONS } from './version.js'
 import type { Parsed } from './wire.js'
 
@@ -236,8 +237,6 @@ export type SetupProblem = { code: ReasonCode; detail: string }
 const over = (value: bigint, ceiling: bigint | null): ceiling is bigint =>
   ceiling !== null && value > ceiling
 
-const DAY = 86_400n
-
 /** A ceiling on how long a mandate runs, in the words a refusal names it with. */
 const days = (seconds: bigint) =>
   seconds === DAY ? '1 day' : seconds % DAY === 0n ? `${seconds / DAY} days` : formatPeriod(seconds)
@@ -249,7 +248,7 @@ const days = (seconds: bigint) =>
  * stands whatever the time of day it's checked.
  */
 const runsPast = (expiry: bigint, now: bigint, lifetime: bigint | null): lifetime is bigint =>
-  lifetime !== null && expiry > ((now + lifetime) / DAY + 1n) * DAY - 1n
+  lifetime !== null && expiry > endOfUtcDay(now + lifetime)
 
 /**
  * Why values for a buyer's mandate ask for more than the ceilings allow at `now`, or null when they
@@ -534,16 +533,6 @@ export function setupApprovedProblem(
   }
   const budget = approved.allowed?.kind === 'budget' ? proposed.budget : undefined
   return setupTermsProblem({ ...approved, asked: proposed.asked, budget }, c)
-}
-
-/**
- * The name a setup's business takes when the person keeps the one the page offers: "Test business"
- * and the first four characters of the setup's request id, in capitals. It's known before the
- * passkey exists, so the page shows it before the person approves, and they can rename it later.
- */
-export function defaultBusinessName(requestId: string): string {
-  if (!/^[0-9a-f]{32}$/.test(requestId)) throw new RangeError(`${requestId} isn't a request id`)
-  return `Test business ${requestId.slice(0, 4).toUpperCase()}`
 }
 
 /** The types of the message a selling agent's signing key signs to prove it holds itself. */

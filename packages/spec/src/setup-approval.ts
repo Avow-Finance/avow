@@ -125,6 +125,14 @@ export interface SetupApproval {
   bookingApproval?: Hex
 }
 
+/**
+ * Whether a hash can name a booking's approval in a setup's approval: a digest in lower case, and
+ * never the zero hash, which would bind an approval nobody built. The reader of an approval and
+ * its typed data both hold `bookingApproval` to this.
+ */
+export const isBookingApprovalDigest = (h: string): h is Hex =>
+  /^0x[0-9a-f]{64}$/.test(h) && h !== zeroHash
+
 export const setupApprovalJson = z.strictObject({
   requestId: z
     .string()
@@ -143,15 +151,15 @@ export const setupApprovalJson = z.strictObject({
   session: bytes32,
   expiry: u64,
   bookingApproval: bytes32
-    .refine((h) => h !== zeroHash, "a booking's approval is named by its digest")
+    .refine(isBookingApprovalDigest, "a booking's approval is named by its digest")
     .optional(),
 })
 
 /**
  * The typed data of a setup's approval, under the new business's lock. One that binds no booking's
  * approval signs at version 1 under `SETUP_APPROVAL_TYPES`, exactly as before, and one that binds
- * it at `SETUP_APPROVAL_BOOKING_VERSION` with `bookingApproval` as its last field. The zero hash is
- * refused, since it would bind an approval nobody built.
+ * it at `SETUP_APPROVAL_BOOKING_VERSION` with `bookingApproval` as its last field, which
+ * `isBookingApprovalDigest` has to pass.
  */
 export function setupApprovalTypedData(a: SetupApproval, d: AvowDomain) {
   const { bookingApproval, ...fields } = a
@@ -163,7 +171,7 @@ export function setupApprovalTypedData(a: SetupApproval, d: AvowDomain) {
       message: fields,
     }
   }
-  if (!/^0x[0-9a-f]{64}$/.test(bookingApproval) || bookingApproval === zeroHash) {
+  if (!isBookingApprovalDigest(bookingApproval)) {
     throw new RangeError("An approval binds a booking's approval by its digest, in lower case")
   }
   return {
@@ -173,10 +181,6 @@ export function setupApprovalTypedData(a: SetupApproval, d: AvowDomain) {
     message: { ...fields, bookingApproval },
   }
 }
-
-/** The domain version a setup's approval signs at, which `bookingApproval` decides. */
-export const setupApprovalVersion = (a: Pick<SetupApproval, 'bookingApproval'>): string =>
-  a.bookingApproval === undefined ? MESSAGE_VERSIONS.SetupApproval : SETUP_APPROVAL_BOOKING_VERSION
 
 /** A setup's approval's typed data, under either table. */
 export type SetupApprovalTypedData = ReturnType<typeof setupApprovalTypedData>
@@ -249,32 +253,50 @@ export const setupSellerMandateJson = z
   )
   .transform((m) => m as Signed<SellerMandate>)
 
+/** What every completion carries, whichever way it proves a booking's approval. */
+const completionFields = {
+  approval: setupApprovalJson,
+  proof: rootProofJson,
+  approved: setupApprovedJson,
+  buyer: setupBuyerMandateJson.nullable(),
+  seller: setupSellerMandateJson.nullable(),
+}
+
+/**
+ * How a completion proves its booking's approval: signed on its own as `booking`, or, when the
+ * setup's approval binds it by its digest, as `boundBooking`, which the one proof of that approval
+ * proves, so it carries no signature of its own. A completion carries one or the other or, with no
+ * booking, neither, and the type has no place for both.
+ */
+export type SetupBookingProof =
+  | { booking?: Signed<HumanApproval>; boundBooking?: never }
+  | { boundBooking: HumanApproval; booking?: never }
+
+/**
+ * A completion that proves its booking's approval with a signature of its own, or has no booking.
+ * It reads and hashes as completions did before an approval could bind one.
+ */
+const signedCompletionJson = z.strictObject({
+  ...completionFields,
+  booking: signedHumanApprovalJson.transform((h) => h as Signed<HumanApproval>).optional(),
+})
+
+/** A completion whose setup's approval binds the booking's approval. */
+const boundCompletionJson = z.strictObject({
+  ...completionFields,
+  boundBooking: humanApprovalJson.transform((h) => h as HumanApproval),
+})
+
 /**
  * What the setup page sends Avow once the person approves: the approval, its proof, the limits
- * the person approved, and the mandates that carry them out, each read here at the boundary. A
- * setup that approves one booking also carries the `HumanApproval` the same passkey signed for it,
- * which is absent otherwise, so a completion without one reads and hashes as before.
+ * the person approved, the mandates that carry them out and, for a setup that approves one
+ * booking, the proof of that booking's approval, each read here at the boundary.
  */
+export type SetupCompletion = z.infer<typeof signedCompletionJson> & SetupBookingProof
+
 export const setupCompletionJson = z
-  .strictObject({
-    approval: setupApprovalJson,
-    proof: rootProofJson,
-    approved: setupApprovedJson,
-    buyer: setupBuyerMandateJson.nullable(),
-    seller: setupSellerMandateJson.nullable(),
-    booking: signedHumanApprovalJson.transform((h) => h as Signed<HumanApproval>).optional(),
-    /**
-     * The booking's `HumanApproval` when the setup's approval binds it by its digest, so the one proof
-     * of the approval proves it and it carries no signature of its own. Absent otherwise, and never
-     * beside a signed `booking`, so a completion without it reads and hashes as before.
-     */
-    boundBooking: humanApprovalJson.transform((h) => h as HumanApproval).optional(),
-  })
-  .refine(
-    (c) => c.booking === undefined || c.boundBooking === undefined,
-    "a booking's approval is either signed on its own or bound, never both",
-  )
-export type SetupCompletion = z.infer<typeof setupCompletionJson>
+  .union([signedCompletionJson, boundCompletionJson])
+  .transform((c) => c as SetupCompletion)
 
 /**
  * The buyer's mandate a completion carries once `transaction` put the agent's key on: the mandate
@@ -435,7 +457,7 @@ export function setupIdOf(hash: string): string | null {
  * `boundBooking`, its digest has to be the one bound, and the setup's own proof is its proof.
  */
 export function setupCompletionBookingProblem(
-  c: Pick<SetupCompletion, 'approval' | 'approved' | 'booking' | 'boundBooking'>,
+  c: Pick<SetupCompletion, 'approval' | 'approved'> & SetupBookingProof,
   at: { requestId: string; domain: AvowDomain; now: bigint },
 ): SetupBookingProblem | null {
   const no = (detail: string): SetupBookingProblem => ({ code: 'setup.approval_mismatch', detail })

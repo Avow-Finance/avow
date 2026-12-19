@@ -1,6 +1,7 @@
 import { isAddressEqual } from 'viem'
 import { z } from 'zod'
 import { canonicalJson } from './canonical.js'
+import { isChainedTerms } from './dependencies.js'
 import { u64, u256 } from './json-fields.js'
 import { termsPrice } from './price.js'
 import { toTokenUnits } from './rail.js'
@@ -19,13 +20,14 @@ import {
 } from './setup-proposal.js'
 import { enforceableTerms } from './terms.js'
 import type { Mandate } from './types.js'
+import { DAY, endOfUtcDay } from './utc-day.js'
 import { toWire } from './wire.js'
 
 /**
  * A budget a setup offers beside its one booking. The person who reviews a setup that approves a
  * booking chooses between two things. Allow once approves that booking and nothing more, with the
  * narrow buyer's mandate `setupBookingProblem` reads. Allow a budget approves the same booking and
- * an ongoing buyer's mandate beside it: any of the test sellers the agent named, services and GPU
+ * an ongoing buyer's mandate beside it: any of the suppliers the agent named, services and GPU
  * time, up to one amount a booking, for about a week. The agent proposes both and never picks. The
  * person picks, may change the amount first, and the approval names their choice.
  *
@@ -46,18 +48,17 @@ export const SETUP_BUDGET_DEFAULT = 100_000_000n
 
 /**
  * What a budget may book: services and GPU time. A job relies on the compute it runs on, so it is
- * left out, and no booking that relies on another commitment is made under a budget.
+ * left out, and `setupBudgetProblem` refuses a first booking whose terms rely on another
+ * commitment. The budget's mandate names these categories, which hold every later booking to them.
+ * A mandate has no field that refuses version 3 GPU terms, so this file claims that only of the
+ * first booking.
  */
 export const SETUP_BUDGET_CATEGORIES: readonly SetupCategory[] = TRIAL_CATEGORIES
 
-const DAY = 86_400n
-
-/** The last second of the UTC day `t` falls on. */
-const endOfDay = (t: bigint) => (t / DAY + 1n) * DAY - 1n
-
 /**
- * The budget an agent proposes: its amount, the test sellers it may book with, and when it ends.
- * Its categories are always `SETUP_BUDGET_CATEGORIES`, so the agent names none.
+ * The budget an agent proposes: its amount, the suppliers it may book with, and when it ends. Its
+ * categories are always `SETUP_BUDGET_CATEGORIES`, so the agent names none. Nothing here checks who
+ * the suppliers are, and the SDK names the deployment's test sellers.
  */
 export const setupBudgetJson = z.strictObject({
   amount: u256,
@@ -82,8 +83,8 @@ export type SetupAllowed = z.infer<typeof setupAllowedJson>
  * mandate lasts until its reserve is released.
  */
 export function setupBudgetEnd(booking: Pick<SetupBooking, 'terms'>, now: bigint): bigint {
-  const week = endOfDay(now + SETUP_BUDGET_DAYS * DAY)
-  const release = endOfDay(enforceableTerms(booking.terms).releaseDate)
+  const week = endOfUtcDay(now + SETUP_BUDGET_DAYS * DAY)
+  const release = endOfUtcDay(enforceableTerms(booking.terms).releaseDate)
   return release > week ? release : week
 }
 
@@ -111,8 +112,8 @@ export const isBudgetBuyer = (b: SetupBuyer | null, budget: SetupBudget, amount:
 /**
  * Why a budget at `amount` can't stand beside a setup's booking at `now`, or null when it can. The
  * amount is above zero and at least the booking's price and its reserve, so the booking fits the
- * budget's own limits. The booking is with one of the budget's suppliers and in one of its
- * categories. The budget lasts until the booking's reserve is released, ends after `now` and no
+ * budget's own limits. The booking is with one of the budget's suppliers, in one of its categories,
+ * and relies on no other commitment. The budget lasts until the booking's reserve is released, ends after `now` and no
  * later than `setupBudgetEnd` allows, and the booking can still be approved. The ceilings are
  * `setupTermsProblem`'s to read.
  */
@@ -129,6 +130,9 @@ export function setupBudgetProblem(
   }
   if (!(SETUP_BUDGET_CATEGORIES as readonly string[]).includes(booking.category)) {
     return no('The budget covers services and GPU time, and the booking is neither')
+  }
+  if (isChainedTerms(booking.terms)) {
+    return no('The budget books nothing that relies on another commitment')
   }
   if (amount < termsPrice(booking.terms)) return no("The budget is at least the booking's price")
   if (amount < booking.reserve) return no("The budget holds at least the booking's reserve")
