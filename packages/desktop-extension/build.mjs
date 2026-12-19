@@ -15,7 +15,7 @@ const output = here('dist/avow-sandbox.mcpb')
 const server = here('../sdk/dist/node/mcp.js')
 const { version } = JSON.parse(readFileSync(here('../sdk/package.json'), 'utf8'))
 const { MCP_TOOLS } = await import(server)
-const { TOOL_SET_OF } = await import(here('../sdk/dist/node/tool-sets.js'))
+const { toolsIn } = await import(here('../sdk/dist/node/tool-sets.js'))
 
 rmSync(here('dist'), { recursive: true, force: true })
 mkdirSync(`${bundle}server`, { recursive: true })
@@ -58,10 +58,11 @@ const manifest = {
     },
   },
   // The manifest names the tools a new folder lists. The agent turns on more with enable_tools, so
-  // the server's list changes at run time.
-  tools: MCP_TOOLS.filter(({ name }) => TOOL_SET_OF[name] === 'buying').map(
-    ({ name, description }) => ({ name, description }),
-  ),
+  // the server's list changes at run time. They come in the order the server lists them, want first.
+  tools: toolsIn([]).map((name) => {
+    const { description } = MCP_TOOLS.find((t) => t.name === name)
+    return { name, description }
+  }),
   tools_generated: true,
   keywords: ['avow', 'agents', 'commitments', 'tempo', 'testnet'],
   license: 'Apache-2.0',

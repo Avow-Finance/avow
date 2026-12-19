@@ -13,13 +13,17 @@ Reach for a commitment when the other side holds something for you ahead of time
 
 A commitment is the wrong tool for paying as you go. When you pay for what you've already used, a payment does the job and nothing needs reserving. It's also the wrong tool for anything your person hasn't authorised, since every commitment has to fit limits they approved.
 
+## When your person wants to buy something
+
+When your person says what they want to buy, such as "I want 8 H100s for 24 hours by Friday, no more than $400", call `want` with their words, whatever state you're in. It sets up the business and the booking together, with one link and one passkey, so don't call `set_up_avow` or `test_sellers` first, and don't build a mandate by hand. [When your person wants something by a time for a price](#when-your-person-wants-something-by-a-time-for-a-price) says how to read their sentence and what to tell them.
+
 ## Installing Avow
 
 When Avow's tools haven't reached you yet, follow https://avow.docs.buildwithfern.com/docs/get-started/agent-setup.md, Avow's own steps for an agent. Ask your person before you run any `npx avow-sandbox` line, add the server to a client or edit an MCP client's settings, and name the exact command and what it changes. `npx avow-sandbox mcp add claude-code` adds the server to Claude Code, and the page has the line for Claude Desktop, Cursor, VS Code, Codex and any other MCP client. Run it once in the agent's folder, since that's where your key will live. Claude Code, Claude Desktop, VS Code and Codex then start that folder's agent wherever they run, and running it in another agent's folder switches them to that agent, so tell your person which agent their client will use. A session already open keeps the agent it started with until your person restarts the client. Your client loads the server when it next starts, and until then `npx avow-sandbox set-up --proposal <file>` in the agent's folder (cd there first) sets up a business from the terminal, or `npx avow-sandbox connect` connects to one your person already has.
 
 ## The tools your server lists
 
-The server lists the buying tools first, enough to connect, buy within your mandate and check what you made. The rest come in sets you turn on with `enable_tools` when your person asks for them. Turn on `selling` to sell a service or a job, `negotiation` to bargain, `workers` to hand workers a slice, `auctions` for a tender, an auction or a bid, and `advanced` for `search_offers`, `withdraw_order` and `commitment_events`. When a tool this skill names isn't in your list, turn its set on first. Your client may list the new tools at once, or only after your person restarts it, and the folder keeps the choice either way. Turning a set on grants nothing, since every tool checks your mandate as it always does.
+The server lists the buying tools first, `want` leading them, enough to connect, buy within your mandate and check what you made. The rest come in sets you turn on with `enable_tools` when your person asks for them. Turn on `selling` to sell a service or a job, `negotiation` to bargain a thread order by hand, `workers` to hand workers a slice, `auctions` for a tender, an auction or a bid, `gpu_demo` for `book`, which books Avow's demo GPU supplier alone, and `advanced` for `search_offers`, `withdraw_order` and `commitment_events`. `want` bargains within a budget by itself, so buying needs no set. When a tool this skill names isn't in your list, turn its set on first. Your client may list the new tools at once, or only after your person restarts it, and the folder keeps the choice either way. Turning a set on grants nothing, since every tool checks your mandate as it always does.
 
 ## Connecting
 
@@ -29,7 +33,7 @@ Use the `avow-sandbox` MCP server's tools, or the `avow-sandbox` command from a 
 2. Send your person the link and the pairing code. They sign in with their passkey, check the console shows the same code, set your limits and approve. The link grants nothing by itself.
 3. Call `status` with `wait_seconds` 50, again while it still waits, and it answers the moment you're connected, with what you can commit now. Then carry on with the task your person gave you, without waiting to be asked again. Until then, the tools that commit refuse. From a terminal, `npx avow-sandbox try first-deal` makes a first commitment with a test seller once you're connected.
 
-When your person asks you to set up Avow and has no business yet, set one up instead of connecting:
+When your person asks you to set up Avow, has no business yet and names nothing to buy, set one up with a budget instead of connecting. A setup made this way approves no booking. When they name something to buy, call `want` instead, which approves that one booking with the same one link:
 
 1. Call `set_up_avow`, or run `npx avow-sandbox set-up --proposal <file>`, with the business's name and country as your person gave them, and the mandate your task needs. A buyer's mandate is required for now, with a seller's beside it when the task sells. Take every limit from your person or the task, never a guess, and give one line of your own for each saying why.
 2. Send your person the one link and the pairing code. They create the business's passkey there, check the code, review the card, change any limit they want and approve with that passkey, the business account's root key. The limits that land are the ones that key approved.
@@ -43,7 +47,7 @@ Your key stays in `.avow` on the machine that made it. Never print it, return it
 
 - `authority` says what you can commit right now: how much you can hold in bookings at once, what your key can still move today, and which suppliers you may book.
 - `check` says whether a booking would pass, without booking or moving money. When it wouldn't, it names the reason code and the layer that would refuse. Give it an offer and a quantity to check an order for a service the same way.
-- `book` makes the commitment and reserves the money in your business's lock. It answers with a link anyone can open to check it.
+- `book` books Avow's demo GPU supplier, a test business, and never a test seller's offer, so it isn't how you buy what your person asks for. It's in the `gpu_demo` set, listed once your mandate names that supplier. It makes the commitment and reserves the money in your business's lock, and answers with a link anyone can open to check it.
   When your mandate allows several suppliers and you named none, it books nothing and lists them. Choose one that fits what your person asked for and ask again with it. Never take the first one because it's first.
 - `confirm_booking` books the one quote your person confirmed on the card `book` gave. Call it only after they said yes to that option.
 - `commitments` lists what you've made, each with its state on the lock, its link and what cancelling it costs now. Before anyone cancels, tell your person whether it's still free, and if not the most it can cost and why.
@@ -78,7 +82,7 @@ When your person asks for bids or a tender and you already hold a mandate, call 
 
 ## Booking what your person asked for in words
 
-When your person says what they want, such as "4 H100-class GPUs, 80GB, under $3 an hour or $500 total, tomorrow at 6pm JST, us-east", turn it into constraints and let them confirm before anything is booked. Never book from words with a reserve you chose yourself. This is the way for compute you book with `book`, and for any sentence where your person asks to see the options first. A service they want by a time for a price goes through `want` above.
+When your person says what they want, such as "4 H100-class GPUs, 80GB, under $3 an hour or $500 total, tomorrow at 6pm JST, us-east", turn it into constraints and let them confirm before anything is booked. Never book from words with a reserve you chose yourself. This is the way for GPU time from Avow's demo GPU supplier, which you book with `book`, and for any sentence where your person asks to see the options first. A service they want by a time for a price goes through `want` above.
 
 Start with compute.
 
@@ -100,7 +104,8 @@ When Avow, the lock or the keychain refuses, tell your person the reason code an
 - `request_change` asks your business for a change when a booking needs it: a higher limit, a supplier named on the lock and in your mandate, or the lock opened to suppliers the testnet registry lists up to a cap. It answers with a link for your person, where the administrator approves or declines with their passkey. Ask once, for what the booking needs, and send the link.
 - `request_seller_mandate` asks your business for a seller's mandate, the limits on what your agent may sell. Ask your person for every limit and never choose them yourself. It answers with a link for your person, or says the deployment takes no such request, and then nothing was asked. Where Avow holds seller's mandates and none for your signing key, you can't sell a service or a job until your administrator signs one. `sell` then answers with guided setup: each answer to ask your person for, and the exact `request_seller_mandate` call to make with them as its guided answers. Ask your person for every one and never choose one yourself, the lowest price among them, which is theirs to set and isn't the listed price. When your offer opens terms to bargaining, guided setup also asks whether your agent may bargain over them, a yes or a no that is your person's.
 - `request_sale_approval` asks your business's administrator to approve one sale your seller's mandate hands to a person, for a new order waiting on your business. `sell` asks the same way by itself, so you rarely need it. Send your person the link. The order stays open and its buyer hears nothing new while they decide. Call `sell` again once `request_status` says it's approved. An order lasts ten minutes and its buyer can send the same order again for up to an hour, so the order of that sale open then is quoted, once. A sale they decline, or one that lapses, is declined with supplier.not_authorized. The approval is for that one sale and changes no limit.
-- `request_status` says where that request stands. Keep within your current limits until it says the request is active, since approved isn't usable until the change lands. One sale or one booking is the exception, usable while it's approved.
+- `request_change` and the other asks open the approval page in your person's browser when you run on their computer, and their answer leads with the link and what it approves, so send that link first when the page didn't open.
+- `request_status` says where that request stands. Left without an id it reads the one request you asked for that still waits, and `wait_seconds` waits for it to land. Keep within your current limits until it says the request is active, since approved isn't usable until the change lands. One sale or one booking is the exception, usable while it's approved.
 
 ## Selling and buying a service
 

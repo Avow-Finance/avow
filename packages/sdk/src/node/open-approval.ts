@@ -1,7 +1,7 @@
 import { spawn as nodeSpawn } from 'node:child_process'
 import { join } from 'node:path'
 import type { Address } from 'viem'
-import { approvalLink } from '../sandbox/connect.js'
+import { approvalLink, approvalRequestLink } from '../sandbox/connect.js'
 import { setupLink } from '../sandbox/setup-request.js'
 import { knownClient } from './agent-name.js'
 
@@ -25,10 +25,20 @@ export const NO_BROWSER_ENV = 'AVOW_NO_BROWSER'
 export type ApprovalTarget =
   | { kind: 'setup'; requestId: string }
   | { kind: 'connect'; agentKey: Address }
+  /** A request for a change, a seller's mandate, one sale or one booking, on its signing page. */
+  | { kind: 'request'; requestId: string }
 
 /** The approval page's link for a request, always on Avow's own console. */
-export const approvalTargetLink = (target: ApprovalTarget): string =>
-  target.kind === 'setup' ? setupLink(target.requestId) : approvalLink(target.agentKey)
+export function approvalTargetLink(target: ApprovalTarget): string {
+  switch (target.kind) {
+    case 'setup':
+      return setupLink(target.requestId)
+    case 'connect':
+      return approvalLink(target.agentKey)
+    case 'request':
+      return approvalRequestLink(target.requestId)
+  }
+}
 
 /** What the opener reads about where it runs. */
 export interface BrowserPlace {
@@ -62,7 +72,8 @@ export function browserProblem(place: BrowserPlace): string | null {
  * Avow's console links hold only these characters, so a link that passes can't carry a quote, a
  * space or anything an opener reads as another option.
  */
-const PLAIN_LINK = /^https:\/\/[a-z0-9.-]+\/#(setup-[0-9a-f]{32}|approve-0x[0-9a-f]{40})$/
+const PLAIN_LINK =
+  /^https:\/\/[a-z0-9.-]+\/#(setup-[0-9a-f]{32}|sign-[0-9a-f]{32}|approve-0x[0-9a-f]{40})$/
 
 /** The system's own command that opens a link in the default browser, with the link as one argument. */
 export function openCommand(

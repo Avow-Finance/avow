@@ -19,7 +19,7 @@ export const WAIT_INPUT = {
       type: 'integer',
       minimum: 0,
       maximum: STATUS_WAIT_MAX,
-      description: `Wait up to this many seconds, at most ${STATUS_WAIT_MAX}, and answer as soon as your person approves and this agent holds its authority, or the request ends. Leave it out to answer at once.`,
+      description: `A whole number of seconds from 0 to ${STATUS_WAIT_MAX} to wait, answering as soon as your person approves and this agent holds its authority, or the request ends. ${STATUS_WAIT_MAX} is the most one call waits, so call again while it still waits. Leave it out to answer at once.`,
     },
   },
   additionalProperties: false,
@@ -27,10 +27,14 @@ export const WAIT_INPUT = {
 
 /** The milliseconds a status call waits, read from its arguments, or why it can't. */
 export function readWait(args: Record<string, unknown>): number {
-  const v = args.wait_seconds
-  if (v === undefined) return 0
+  const given = args.wait_seconds ?? undefined
+  if (given === undefined) return 0
+  // Some clients send a number as text, such as "50", which reads as the number it spells.
+  const v = typeof given === 'string' && /^\s*\d+\s*$/.test(given) ? Number(given) : given
   if (typeof v !== 'number' || !Number.isInteger(v) || v < 0 || v > STATUS_WAIT_MAX) {
-    throw new RangeError(`wait_seconds is a whole number of seconds, from 0 to ${STATUS_WAIT_MAX}`)
+    throw new RangeError(
+      `wait_seconds is a whole number of seconds, from 0 to ${STATUS_WAIT_MAX}. For a longer wait, call with ${STATUS_WAIT_MAX} and again while it still waits.`,
+    )
   }
   return v * 1000
 }
@@ -74,4 +78,4 @@ export const approvedFirst = <T extends { text: string }>(answer: T): T => ({
 
 /** What the model hears once the agent holds its authority. */
 export const CARRY_ON =
-  "Your person approved, so carry on with the task they gave you now, without waiting to be asked again, and only within the limits they signed, which authority reads. If they gave you no task beyond connecting, tell them you're connected and ask what they want done. A booking the mandate hands to your person waits for their approval. A booking outside the limits needs a change your person approves, so ask with request_change, and never work around a refusal."
+  "Your person approved, so carry on with the task they gave you now, without waiting to be asked again, and only within the limits they signed, which authority reads. To buy what they asked for, call want with their words, which finds the seller and books within these limits. If they gave you no task beyond connecting, tell them you're connected and ask what they want done. A booking the mandate hands to your person waits for their approval. A booking outside the limits needs a change your person approves, so ask with request_change, and never work around a refusal."

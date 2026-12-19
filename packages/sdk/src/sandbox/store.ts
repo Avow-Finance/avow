@@ -35,7 +35,10 @@ import { type Address, type Hex, isAddress } from 'viem'
  * own bid. `award-orders` holds the order the agent opened under each award it won, so from one
  * folder an award is ordered once, and an order whose send had no answer is carried on rather than
  * opened again. `tool-sets` holds the MCP server's tool sets the agent or its developer turned on, so
- * a client that doesn't refresh its list mid-session lists them once it starts again. `test-buyer`
+ * a client that doesn't refresh its list mid-session lists them once it starts again.
+ * `asked-requests` holds the ids of the approval requests the MCP server's tools asked for, newest
+ * last, so `request_status` with no id reads the one that waits, and a page opens only for a
+ * request the call just made. `test-buyer`
  * holds the root key of the test business `avow-sandbox sell-loop` buys with, and only ever in that
  * test buyer's own folder inside `.avow`, never beside a business's own items.
  */
@@ -63,6 +66,7 @@ export type SandboxStoreItem =
   | 'firm-quotes'
   | 'firm-quote-opt-in'
   | 'award-orders'
+  | 'asked-requests'
   | 'test-buyer'
 
 /**

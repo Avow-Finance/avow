@@ -62,7 +62,7 @@ npx avow-sandbox mcp add config
 
 It prints the `mcpServers` block to paste into any other client's settings. Without an MCP client, run `npm install @avow-finance/sdk` and call `setUpAvow` or `connectToBusiness`.
 
-`enable_tools` turns on selling, bargaining, workers or auctions beside the buying tools, and `npx skills add Avow-Finance/avow` adds Avow's Agent Skill.
+`enable_tools` turns on selling, bargaining, workers, auctions or the demo GPU supplier's `book` beside the buying tools, and `npx skills add Avow-Finance/avow` adds Avow's Agent Skill.
 
 ## Try it
 
@@ -107,7 +107,7 @@ Get your person's yes before each of these, naming the exact command and what it
 - Change your limits, split a booking or retry around a refusal. Ask with `request_change`.
 - Call a sandbox business verified, or a test seller anything but a test business.
 
-Start setup with the `set_up_avow` tool when your person has no Avow business yet, or with the `connect` tool and the business ID they gave you when they have one. For a one-sentence want with a time and a price, call `want` instead. Take every limit from your person, send the link and pairing code, and wait with `setup_status` or `status` and `wait_seconds`. [Agent setup in full](/docs/reference/agent-setup-in-full) has every option.
+When your person says what they want to buy, call the `want` tool with their words, which sets up the business and that booking together behind one link, and don't call `set_up_avow` or `test_sellers` first. Start setup with the `set_up_avow` tool when your person has no Avow business yet and names nothing to buy, or with the `connect` tool and the business ID they gave you when they have one. Take every limit from your person, send the link and pairing code, and wait with `setup_status` or `status` and `wait_seconds`. [Agent setup in full](/docs/reference/agent-setup-in-full) has every option.
 </llms-only>
 
 ## Related

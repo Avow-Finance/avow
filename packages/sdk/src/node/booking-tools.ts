@@ -61,6 +61,11 @@ export function bookingTools(deps: {
   /** Carries an order on and sees it through, as `order` with an order's id does. */
   carryOn: (orderId: string) => Promise<ToolAnswer>
   screen: () => string | null
+  /**
+   * How an answer about a booking just put to the administrator opens, with its link, and whether
+   * its page opened in the person's browser.
+   */
+  askLead: (asked: AwaitingAdministrator['asked']) => Promise<{ lead: string; opened: boolean }>
 }) {
   const { clock, open, screen } = deps
   const held = pendingBookings(clock)
@@ -268,10 +273,12 @@ export function bookingTools(deps: {
     } catch (error) {
       if (error instanceof AwaitingAdministrator) {
         const { request, link } = error.asked
+        const { lead, opened } = await deps.askLead(error.asked)
         return {
-          text: awaitingSentence(link, request.id),
+          text: `${lead}\n\n${awaitingSentence(link, request.id)}`,
           structured: {
             status: 'needs_administrator',
+            opened,
             ...extra,
             request: request.id,
             state: request.status.state,

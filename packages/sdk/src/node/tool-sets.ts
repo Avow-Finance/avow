@@ -1,6 +1,6 @@
 import { isJobOfferVersion, type OfferVersion } from '@avow-finance/spec'
 import { publishedOffers } from '../sandbox/published-offers.js'
-import type { SandboxStore } from '../sandbox/store.js'
+import { loadAgentItem, type SandboxStore } from '../sandbox/store.js'
 import type { McpToolName } from './availability.js'
 import type { ToolAnswer } from './tool-answer.js'
 
@@ -18,6 +18,7 @@ export const TOOL_SETS = [
   'negotiation',
   'workers',
   'auctions',
+  'gpu_demo',
   'advanced',
 ] as const
 export type ToolSet = (typeof TOOL_SETS)[number]
@@ -29,35 +30,60 @@ export const isToolSet = (word: string): word is ToolSet =>
   (TOOL_SETS as readonly string[]).includes(word)
 
 /**
+ * Words a model reaches for in place of a set's name, each read as the set it plainly means.
+ * Turning a set on grants nothing, so reading a near word as its set can't widen what an agent may
+ * do, and it saves a model a refusal and a second call.
+ */
+const SET_WORDS: Readonly<Record<string, ToolSet>> = {
+  buy: 'buying',
+  sell: 'selling',
+  seller: 'selling',
+  bargain: 'negotiation',
+  bargaining: 'negotiation',
+  negotiate: 'negotiation',
+  worker: 'workers',
+  auction: 'auctions',
+  tender: 'auctions',
+  tenders: 'auctions',
+  bids: 'auctions',
+  gpu: 'gpu_demo',
+  demo: 'gpu_demo',
+}
+
+/**
  * The set each tool belongs to, exactly one each. A tool missing here is a compile error, so a new
- * tool can't reach the server without someone choosing where it's listed.
+ * tool can't reach the server without someone choosing where it's listed. The server lists tools
+ * in this order, so `want` leads the list a new folder shows.
  *
  * `buying` holds the smallest set that takes a first buy from no authority to a checked
- * commitment: connecting or setting a business up and reading where that stands, reading the
- * authority, the test sellers to buy from, `want`, `check`, `book` and `order` with the card
+ * commitment: `want` first, which carries a person's stated need from no business to a booking,
+ * then reading where the agent stands, connecting or setting a business up with no particular
+ * purchase, reading the authority, the test sellers, `check` and `order` with the card
  * `confirm_booking` books, `request_change` and `request_status` for the change or the one booking
  * a refusal sends the agent to its person for, `commitments` and `verify` to see and check what it
- * made, `top_up` for test dollars, and `enable_tools` to reach the rest.
+ * made, `top_up` for test dollars, and `enable_tools` to reach the rest. `book` sits apart in
+ * `gpu_demo`, since it books only a supplier that runs Avow's GPU adapter, which on testnet is
+ * Avow's demo GPU supplier, and a model reading tool names took it for the general way to buy.
  */
 export const TOOL_SET_OF = {
-  connect: 'buying',
+  want: 'buying',
   status: 'buying',
+  connect: 'buying',
   set_up_avow: 'buying',
   setup_status: 'buying',
   cancel_setup: 'buying',
   authority: 'buying',
-  want: 'buying',
   test_sellers: 'buying',
   check: 'buying',
-  book: 'buying',
-  confirm_booking: 'buying',
   order: 'buying',
+  confirm_booking: 'buying',
   request_change: 'buying',
   request_status: 'buying',
   commitments: 'buying',
   verify: 'buying',
   top_up: 'buying',
   enable_tools: 'buying',
+  book: 'gpu_demo',
   publish_offer: 'selling',
   offers: 'selling',
   list_offer: 'selling',
@@ -96,6 +122,7 @@ export const TOOL_SET_PURPOSE = {
   negotiation: 'bargaining in a thread order, for a buyer or a seller',
   workers: "handing workers on this machine a slice of the agent's authority, and ending one",
   auctions: 'tenders, auctions and sealed bids',
+  gpu_demo: "booking Avow's demo GPU supplier, a test business, with book, which Avow's trial uses",
   advanced:
     "searching Avow's directory of offers, withdrawing an order before it's funded, and reading a lock's events",
 } as const satisfies Record<ToolSet, string>
@@ -124,6 +151,7 @@ export function readToolSets(words: string | readonly string[]): {
   for (const word of list) {
     if (word === ALL_TOOL_SETS) for (const s of TOOL_SETS) sets.add(s)
     else if (isToolSet(word)) sets.add(word)
+    else if (SET_WORDS[word] !== undefined) sets.add(SET_WORDS[word])
     else unknown.push(word)
   }
   return { sets: TOOL_SETS.filter((s) => sets.has(s)), unknown }
@@ -131,6 +159,10 @@ export function readToolSets(words: string | readonly string[]): {
 
 /** The sentence that names the words a person or a model can use, for a refusal. */
 export const TOOL_SETS_SENTENCE = `The sets are ${TOOL_SETS.join(', ')}, or ${ALL_TOOL_SETS} for every one.`
+
+/** Where a model that reached for a set to buy something goes instead. */
+export const WANT_NEEDS_NO_SET =
+  'To buy what your person asked for, call want with their words. It is listed already, and it finds the seller, bargains within their budget and books, so it needs no set.'
 
 /** The sets a kept file names. A file that doesn't read as one names none. */
 function setsInFile(text: string | null): ToolSet[] {
@@ -211,6 +243,13 @@ export async function toolSetsInUse(
     negotiation: anyOf(has('threads'), async () => (await publishedOffers(store)).some(opensTerms)),
     workers: async () => (await workerIds()).length > 0,
     auctions: has('auctions'),
+    // book reaches only a supplier the agent holds an adapter for, which the folder keeps once its
+    // mandate names Avow's demo GPU supplier, and a GPU booking waiting on a person is one only
+    // book makes.
+    gpu_demo: anyOf(
+      async () => ((await loadAgentItem(store))?.suppliers.length ?? 0) > 0,
+      has('bookings'),
+    ),
   }
   const used: ToolSet[] = []
   for (const set of TOOL_SETS) {
@@ -232,9 +271,8 @@ export const NEGOTIATE_NEEDS_SET =
   'negotiate is in the negotiation tool set, so call enable_tools with ["negotiation"] first, and only when your person asks you to bargain.'
 
 /** One sentence per set, naming what it's for. */
-const TOOL_SET_SENTENCES = TOOL_SETS.filter((s) => s !== 'buying')
-  .map((s) => `${s} is for ${TOOL_SET_PURPOSE[s]}.`)
-  .map((s) => s.charAt(0).toUpperCase() + s.slice(1))
+export const TOOL_SET_SENTENCES = TOOL_SETS.filter((s) => s !== 'buying')
+  .map((s) => `The ${s} set is for ${TOOL_SET_PURPOSE[s]}.`)
   .join(' ')
 
 /** The tool that turns sets on, which needs no connection and grants nothing. */
@@ -253,7 +291,7 @@ export const TOOL_SET_TOOL_DEFS = [
     },
     description:
       "Lists more of Avow's tools here, such as selling or bargaining. It grants nothing, since every tool still checks this agent's limits.",
-    guidance: `Lists more of Avow's tools in this server. The buying tools are always listed. Turn on selling when your person asks you to sell a service or a job, negotiation when they ask you to bargain, workers when you start agents to share your authority, auctions when they ask for a tender, an auction or a bid, and advanced to search Avow's directory, withdraw an order or read a lock's events. ${TOOL_SET_SENTENCES} Call it with no sets to hear which are on. It grants nothing, since every tool checks your mandate as it always does, and it needs no connection. This folder keeps the choice, so a client that doesn't refresh its list now lists the tools once your person restarts it.`,
+    guidance: `Lists more of Avow's tools in this server. The buying tools are always listed, want among them. When your person says what they want to buy, call want with their words, which finds the seller, bargains within their budget and books, so no set is needed for that. Turn on selling when your person asks you to sell a service or a job, negotiation when they ask you to bargain a thread order by hand, workers when you start agents to share your authority, auctions when they ask for a tender, an auction or a bid, gpu_demo to book Avow's demo GPU supplier with book, and advanced to search Avow's directory, withdraw an order or read a lock's events. ${TOOL_SET_SENTENCES} Call it with no sets to hear which are on. It grants nothing, since every tool checks your mandate as it always does, and it needs no connection. This folder keeps the choice, so a client that doesn't refresh its list now lists the tools once your person restarts it.`,
     inputSchema: {
       type: 'object',
       properties: {

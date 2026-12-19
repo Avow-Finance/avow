@@ -28,19 +28,19 @@ const PAGE = readFileSync(
 )
 
 /** The tools a first buy needs, which every server lists. */
+/** The buying tools in the order a new folder lists them, want first. */
 const BUYING = [
-  'connect',
+  'want',
   'status',
+  'connect',
   'set_up_avow',
   'setup_status',
   'cancel_setup',
   'authority',
-  'want',
   'test_sellers',
   'check',
-  'book',
-  'confirm_booking',
   'order',
+  'confirm_booking',
   'request_change',
   'request_status',
   'commitments',
@@ -89,6 +89,11 @@ describe('the tool sets', () => {
     expect(readToolSets(['ALL']).sets).toEqual([...TOOL_SETS])
     expect(readToolSets('')).toEqual({ sets: [], unknown: [] })
     expect(readToolSets('selling,shopping')).toEqual({ sets: ['selling'], unknown: ['shopping'] })
+    // A word a model reaches for reads as the set it plainly means, which grants nothing.
+    expect(readToolSets(['bargain', 'sell'])).toEqual({
+      sets: ['selling', 'negotiation'],
+      unknown: [],
+    })
   })
 
   it('keep the sets turned on in the folder, adding to what it kept', async () => {
@@ -110,6 +115,10 @@ describe('the tool sets', () => {
     await store.write('threads', '{"threads":[]}')
     await store.write('auctions', '{"auctions":[]}')
     expect(await toolSetsInUse(store, none)).toEqual(['selling', 'negotiation', 'auctions'])
+    // A GPU booking waiting on its administrator is one only book makes.
+    const gpu = memoryStore()
+    await gpu.write('bookings', '{"bookings":[]}')
+    expect(await toolSetsInUse(gpu, none)).toEqual(['gpu_demo'])
     expect(await toolSetsInUse(memoryStore(), async () => ['0123456789ab'])).toEqual(['workers'])
     // A record that can't be read counts as one there.
     const broken = memoryStore()
@@ -138,6 +147,8 @@ describe('the MCP server with tool sets', () => {
   it('lists the buying tools in a new folder, and still answers a tool it does not list', async () => {
     const c = await start(mkdtempSync(join(tmpdir(), 'avow-sets-')))
     expect(await names(c)).toEqual([...BUYING].sort())
+    // A new folder's list leads with want, and leaves out book, which books the demo GPU supplier.
+    expect((await c.listTools()).tools.map((t) => t.name)).toEqual(BUYING)
     expect(c.getServerCapabilities()?.tools?.listChanged).toBe(true)
     expect(c.getInstructions()).toContain('call enable_tools with that set')
     // A tool from a set that's off answers as it always did, here refusing until the agent connects.
@@ -167,7 +178,12 @@ describe('the MCP server with tool sets', () => {
     await c.callTool({ name: 'enable_tools', arguments: { sets: ['selling'] } })
     const refused = await c.callTool({ name: 'enable_tools', arguments: { sets: ['shopping'] } })
     expect(refused.isError).toBe(true)
-    expect((refused.content as { text: string }[])[0]?.text).toContain('Nothing was turned on')
+    const refusal = (refused.content as { text: string }[])[0]?.text ?? ''
+    expect(refusal).toContain('Nothing was turned on')
+    // The refusal names every set and what it's for, and sends a purchase to want.
+    for (const set of TOOL_SETS) expect(refusal).toContain(set)
+    expect(refusal).toContain('call want with their words')
+    expect(refused.structuredContent).toMatchObject({ unknown: ['shopping'], added: [] })
     expect(told).toBe(1)
     await c.close()
     const again = await start(dir)

@@ -1,4 +1,10 @@
-import { quotedText, type ReasonCode } from '@avow-finance/spec'
+import {
+  offerItemOf,
+  quotedText,
+  type ReasonCode,
+  type SetupBuyer,
+  type TestSeller,
+} from '@avow-finance/spec'
 import { sandboxBookingRefresher } from '../sandbox/booking-refresh.js'
 import { loadSandboxDeployment } from '../sandbox/deployment.js'
 import { SANDBOX_SCREEN_URL } from '../sandbox/session.js'
@@ -17,6 +23,7 @@ import {
   setupMoved,
 } from '../sandbox/setup-request.js'
 import { loadAgentItem, type SandboxStore } from '../sandbox/store.js'
+import { sandboxTestSellers } from '../sandbox/test-sellers.js'
 import { momentWords } from '../sandbox/time-words.js'
 import { readTrialProposal } from '../sandbox/trial.js'
 import { personOffset } from '../sandbox/want-setup.js'
@@ -31,6 +38,7 @@ import {
 } from './open-approval.js'
 import { readSetupInput, SETUP_INPUT_SHAPE } from './setup-input.js'
 import type { ToolAnswer } from './tool-answer.js'
+import { SETUP_BOOKS_NOTHING, WANT_FIRST } from './want-first.js'
 
 /**
  * The tools that set a business up from the agent's side. `set_up_avow` starts or resumes a setup
@@ -55,9 +63,8 @@ export const SETUP_TOOL_DEFS = [
       openWorldHint: true,
     },
     description:
-      'Sets up a new Avow business on testnet, with one link for you to approve with a passkey. Nothing is granted until you approve.',
-    guidance:
-      "Sets up a new business on Avow's testnet for your person, when they ask you to set up Avow and have no business yet. It makes this agent's key and keeps it on this machine, drafts the business from what your person told you, and proposes the mandate your task needs: a buyer's mandate is required for now, with a seller's beside it when the task sells. Take the business's name and country from your person, ask them for either they haven't told you, and never make one up or use a placeholder. Give one line of your own for each limit saying why, and take every limit from your person or the task, never a guess. Avow refuses a setup that asks for more than its ceilings allow, and this tool checks them before it sends, naming the ceiling a limit passed. Propose what the task needs, since the card warns your person about a limit that looks large for it. It answers with one link and a pairing code for your person, who creates the business's passkey there, checks the code, reviews the card, changes what they want and approves with that passkey, the business account's root key. Nothing is granted until that key approves, and the limits that land are the ones it approved. It keeps waiting in the background, and setup_status says where it stands. Call it with no arguments to resume this folder's setup. To change a proposal that waits, call cancel_setup first. For a business you know exists, call connect instead. If your person's business has Avow already, the page lets them sign in to it instead, and this agent then asks that business for authority with the same key, so nothing makes a second business.",
+      'Sets up a new Avow business with a budget and no particular purchase, behind one link your person approves with a passkey. For something your person wants to buy, call want with their words instead.',
+    guidance: `${WANT_FIRST} set_up_avow is for a budget with no particular purchase. It sets up a new business on Avow's testnet when your person asks you to set up Avow, has no business yet and names nothing to buy, and the setup approves no booking. It makes this agent's key and keeps it on this machine, drafts the business from what your person told you, and proposes the mandate your task needs: a buyer's mandate is required for now, with a seller's beside it when the task sells. Take the business's name and country from your person, ask them for either they haven't told you, and never make one up or use a placeholder. Give one line of your own for each limit saying why, and take every limit from your person or the task, never a guess. Avow refuses a setup that asks for more than its ceilings allow, and this tool checks them before it sends, naming the ceiling a limit passed. Propose what the task needs, since the card warns your person about a limit that looks large for it. It answers with one link and a pairing code for your person, who creates the business's passkey there, checks the code, reviews the card, changes what they want and approves with that passkey, the business account's root key. Nothing is granted until that key approves, and the limits that land are the ones it approved. It keeps waiting in the background, and setup_status says where it stands. Call it with no arguments to resume this folder's setup. To change a proposal that waits, call cancel_setup first. For a business you know exists, call connect instead. If your person's business has Avow already, the page lets them sign in to it instead, and this agent then asks that business for authority with the same key, so nothing makes a second business.`,
     inputSchema: SETUP_INPUT_SHAPE,
   },
   {
@@ -160,13 +167,15 @@ export function setupAnswer(s: SetupState, opened = false, offsetMinutes?: numbe
     structured:
       s.at === 'waiting'
         ? { ...s, opened, ...(opened ? { sayFirst: pairingHeadline(s.pairingCode) } : {}) }
-        : { ...s },
+        : s.at === 'none'
+          ? { ...s, next: WANT_FIRST }
+          : { ...s },
     isError,
   })
   switch (s.at) {
     case 'none':
       return answer(
-        'This folder has no setup. Call set_up_avow with what your person told you about the business and what the task needs.',
+        `This folder has no setup. ${WANT_FIRST} Call set_up_avow only for a budget with no particular purchase, with what your person told you about the business and the limits they set.`,
       )
     case 'saved':
       return answer(
@@ -373,6 +382,28 @@ export async function openNewSetup(
   return (await opener.open({ kind: 'setup', requestId: s.requestId }, s.link)).opened
 }
 
+/**
+ * Why a buyer's mandate could never book with a test seller it names, or null. A test seller sells
+ * only what its offers list, each a service or a job, so a mandate whose categories hold none of a
+ * named test seller's would approve a supplier it can't book. A seller the sandbox doesn't list is
+ * one this agent can't read, so it's left to Avow and the mandate check, as before.
+ */
+export function testSellerCategoryProblem(
+  buyer: Pick<SetupBuyer, 'suppliers' | 'categories'>,
+  sellers: readonly TestSeller[],
+): string | null {
+  const categories = buyer.categories
+  if (categories === undefined) return null
+  for (const id of buyer.suppliers) {
+    const seller = sellers.find((s) => s.businessId === id)
+    if (!seller || seller.offers.length === 0) continue
+    const sold = [...new Set(seller.offers.map((v) => offerItemOf(v).category))]
+    if (sold.some((c) => (categories as readonly string[]).includes(c))) continue
+    return `buyer.categories names ${categories.join(', ')}, and ${quotedText(seller.name)}, the test business ${id}, sells only ${sold.join(' and ')}, so this mandate could never book with it. compute books a GPU through Avow's GPU adapter alone, and every test seller's offer is a service or a job, H100 hours among them. Name ${sold.join(' and ')} in categories, or leave categories out for your person to choose on the setup page. ${WANT_FIRST} Nothing was sent.`
+  }
+  return null
+}
+
 /** The tools' handler, for the MCP server of one folder. */
 export function setupTools(o: {
   store: SandboxStore
@@ -405,9 +436,24 @@ export function setupTools(o: {
       // The trial names the deployment's test businesses, so it's read before the proposal is.
       const trial = args.try === true && args.buyer === undefined ? await trialOf() : undefined
       const proposal = Object.keys(args).length === 0 ? null : readSetupInput(args, trial)
+      if (proposal && trial === undefined) {
+        // A list that can't be read checks nothing here, and Avow and the mandate check still hold.
+        const listed = await sandboxTestSellers({
+          ...(o.screenUrl ? { screenUrl: o.screenUrl } : {}),
+          fetch: send,
+        }).catch(() => null)
+        const problem = listed?.listed
+          ? testSellerCategoryProblem(proposal.buyer, listed.sellers)
+          : null
+        if (problem) throw new RangeError(problem)
+      }
       const before = await savedSetup(o.store)
       const s = await setup.start(proposal)
-      return setupAnswer(s, await openNewSetup(opener, before, s), offset)
+      const answered = setupAnswer(s, await openNewSetup(opener, before, s), offset)
+      // A setup proposed here approves no booking, which want would have, so it says so.
+      return proposal && s.at === 'waiting'
+        ? { ...answered, text: `${answered.text} ${SETUP_BOOKS_NOTHING}` }
+        : answered
     },
   }
 }

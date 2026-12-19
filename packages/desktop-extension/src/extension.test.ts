@@ -6,11 +6,10 @@ import { fileURLToPath } from 'node:url'
 import { unpackExtension } from '@anthropic-ai/mcpb'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 // The server the extension bundles, read from the SDK's build in this repo.
-import { MCP_TOOLS } from '../../sdk/dist/node/mcp.js'
-import { TOOL_SET_OF } from '../../sdk/dist/node/tool-sets.js'
+import { toolsIn } from '../../sdk/dist/node/tool-sets.js'
 
-/** The tools a new agent folder lists, the buying set. */
-const BUYING = MCP_TOOLS.map((t) => t.name).filter((name) => TOOL_SET_OF[name] === 'buying')
+/** The tools a new agent folder lists, the buying set, in the order the server lists them. */
+const BUYING = toolsIn([])
 
 // The build runs before the tests, so the packed extension is there to open.
 const PACKED = fileURLToPath(new URL('../dist/avow-sandbox.mcpb', import.meta.url))

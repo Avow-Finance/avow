@@ -14,9 +14,14 @@ describe('a status call that waits', () => {
     expect(readWait({})).toBe(0)
     expect(readWait({ wait_seconds: 0 })).toBe(0)
     expect(readWait({ wait_seconds: STATUS_WAIT_MAX })).toBe(STATUS_WAIT_MAX * 1000)
-    for (const bad of [-1, 1.5, STATUS_WAIT_MAX + 1, '10', null]) {
-      expect(() => readWait({ wait_seconds: bad })).toThrow('wait_seconds')
+    // A whole number sent as text reads as that number, and null as left out, as some clients send.
+    expect(readWait({ wait_seconds: '10' })).toBe(10_000)
+    expect(readWait({ wait_seconds: ' 50 ' })).toBe(50_000)
+    expect(readWait({ wait_seconds: null })).toBe(0)
+    for (const bad of [-1, 1.5, STATUS_WAIT_MAX + 1, '120', '1.5', 'ten', '-1', true]) {
+      expect(() => readWait({ wait_seconds: bad })).toThrow(`from 0 to ${STATUS_WAIT_MAX}`)
     }
+    expect(WAIT_INPUT.properties.wait_seconds.minimum).toBe(0)
     expect(WAIT_INPUT.properties.wait_seconds.maximum).toBe(STATUS_WAIT_MAX)
   })
 

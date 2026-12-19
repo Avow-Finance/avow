@@ -22,7 +22,7 @@ export const CHANGE_INPUT_PROPERTIES = {
   categories: {
     type: 'array',
     items: { type: 'string', enum: [...SETUP_CATEGORIES] },
-    description: `For change: every category your mandate should commit to, each once in the order ${SETUP_CATEGORIES.join(', ')}. compute books GPUs, compute-job runs jobs, service orders services`,
+    description: `For change: every category your mandate should commit to, each once in the order ${SETUP_CATEGORIES.join(', ')}. compute books a GPU through Avow's GPU adapter alone, compute-job runs jobs, and service orders services, which is what every test seller sells`,
   },
   per_commitment: {
     type: 'number',
@@ -53,6 +53,92 @@ export const CHANGE_INPUT_PROPERTIES = {
 } as const
 
 const DAY = 86_400
+
+/** Each kind of change `request_change` takes, with the fields only that kind reads. */
+const KIND_FIELDS = {
+  raise_limit: ['limit', 'to'],
+  name_supplier: ['supplier'],
+  open_mode: ['cap'],
+  change: [
+    'add_suppliers',
+    'remove_suppliers',
+    'categories',
+    'per_commitment',
+    'at_once',
+    'in_period',
+    'period_days',
+    'drop_period',
+    'ends',
+    'reasons',
+  ],
+} as const
+export type ChangeKind = keyof typeof KIND_FIELDS
+const KINDS = Object.keys(KIND_FIELDS) as ChangeKind[]
+
+/** What each kind takes, in the words a refusal uses to say exactly what to send. */
+export const KINDS_SENTENCE =
+  'Send kind change with any of add_suppliers, remove_suppliers, categories, per_commitment, at_once, in_period with period_days, drop_period and ends, and reasons with one line for each; kind raise_limit with limit and to; kind name_supplier with supplier; or kind open_mode with cap.'
+
+/** The fields a model may send as JSON text in place of the list or object itself. */
+const JSON_FIELDS = ['add_suppliers', 'remove_suppliers', 'categories', 'reasons'] as const
+
+/** The fields a model may send as a number spelled in text, such as "400". */
+const NUMBER_FIELDS = [
+  'to',
+  'cap',
+  'per_commitment',
+  'at_once',
+  'in_period',
+  'period_days',
+] as const
+
+/**
+ * `request_change`'s arguments read as the tool's schema writes them. Some models send a list or an
+ * object as JSON text, or a number as text, and each reads as the value it spells. A missing `kind`
+ * is read from the fields given when only one kind takes them all, and refused with exactly what to
+ * send when it can't be. Nothing here picks a value: every one read is one the call gave.
+ */
+export function readChangeArgs(given: Record<string, unknown>): Record<string, unknown> & {
+  kind: ChangeKind
+} {
+  const args: Record<string, unknown> = { ...given }
+  for (const key of JSON_FIELDS) {
+    const v = args[key]
+    if (typeof v !== 'string' || !/^\s*[[{]/.test(v)) continue
+    try {
+      args[key] = JSON.parse(v)
+    } catch {
+      throw new RangeError(
+        `${key} reads as neither a list nor an object. Send it as ${key === 'reasons' ? 'an object, such as {"suppliers": "why"}' : 'a list, such as ["service"]'}.`,
+      )
+    }
+  }
+  for (const key of NUMBER_FIELDS) {
+    const v = args[key]
+    if (typeof v === 'string' && /^\s*\d+(\.\d+)?\s*$/.test(v)) args[key] = Number(v)
+  }
+  const kind = args.kind ?? undefined
+  if (kind !== undefined) {
+    if (typeof kind !== 'string' || !(KINDS as string[]).includes(kind)) {
+      throw new RangeError(
+        `kind is raise_limit, name_supplier, open_mode or change. ${KINDS_SENTENCE}`,
+      )
+    }
+    return { ...args, kind: kind as ChangeKind }
+  }
+  const fits = KINDS.filter((k) =>
+    (KIND_FIELDS[k] as readonly string[]).some((f) => args[f] !== undefined),
+  )
+  const only = fits.length === 1 ? fits[0] : undefined
+  if (only === undefined) {
+    throw new RangeError(
+      fits.length === 0
+        ? `kind is missing, and no field says which change this is. ${KINDS_SENTENCE}`
+        : `kind is missing, and the fields given belong to ${fits.join(' and ')}, so send one kind at a time. ${KINDS_SENTENCE}`,
+    )
+  }
+  return { ...args, kind: only }
+}
 
 const ids = (value: unknown, what: string): string[] => {
   if (!Array.isArray(value) || value.some((s) => typeof s !== 'string' || s.trim() === '')) {

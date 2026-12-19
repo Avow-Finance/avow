@@ -9,6 +9,7 @@ import { generatePrivateKey, privateKeyToAccount } from 'viem/accounts'
 import { describe, expect, it, vi } from 'vitest'
 import { memoryStore } from '../sandbox/store.js'
 import { deployment, LOCK, supplier } from '../test/sandbox-business.js'
+import { SELLER, testPing, testSellersList } from '../test/test-sellers.js'
 import { approvalOpener, PAIRING_LEADS } from './open-approval.js'
 import { cancelledLine, readSetUpArgs } from './set-up.js'
 import { readSetupInput } from './setup-input.js'
@@ -18,7 +19,9 @@ vi.mock('../moderato.js', async (original) => ({
   moderatoClient: () => ({ readContract: async () => LOCK, getCode: async () => '0x6080' }),
 }))
 
-const { mcpSetup, setupAnswer, setupTools, SETUP_TOOL_DEFS } = await import('./mcp-setup.js')
+const { mcpSetup, setupAnswer, setupTools, SETUP_TOOL_DEFS, testSellerCategoryProblem } =
+  await import('./mcp-setup.js')
+const { SETUP_BOOKS_NOTHING, WANT_FIRST } = await import('./want-first.js')
 
 const NOW = Math.floor(Date.now() / 1000)
 const json = (body: unknown, status = 200) =>
@@ -214,6 +217,43 @@ describe("a setup's categories and trial", () => {
     expect(sent.terms.buyer.suppliers).toEqual([supplier.id])
     expect(sent.terms.buyer.categories).toEqual(['compute', 'service'])
     expect(sent.terms.reasons.buyer).toEqual(TRIAL_BUYER_REASONS)
+  })
+})
+
+describe('a setup set_up_avow proposes, beside want', () => {
+  it('says it approves no booking, which want would have, only where it proposed one', async () => {
+    const avow = waitingAvow()
+    const tools = setupTools({ store: memoryStore(), fetch: avow.fetch })
+    const started = await tools.call('set_up_avow', input)
+    expect(started.isError).toBe(false)
+    expect(started.text.endsWith(SETUP_BOOKS_NOTHING)).toBe(true)
+    // Reading where it stands proposes nothing, so it adds nothing.
+    const read = await tools.call('setup_status', {})
+    expect(read.structured).toMatchObject({ at: 'waiting' })
+    expect(read.text).not.toContain(SETUP_BOOKS_NOTHING)
+  })
+
+  it('refuses categories that hold none of what a named test seller sells, and only those', () => {
+    const service = testSellersList[0]
+    if (!service) throw new Error('no test seller')
+    const sellers = [{ ...service, offers: [testPing] }]
+    const problem = testSellerCategoryProblem(
+      { suppliers: [SELLER], categories: ['compute'] },
+      sellers,
+    )
+    expect(problem).toContain('sells only service')
+    expect(problem).toContain(WANT_FIRST)
+    // A category it sells, no categories at all, or a supplier the sandbox doesn't list, pass.
+    expect(
+      testSellerCategoryProblem(
+        { suppliers: [SELLER], categories: ['compute', 'service'] },
+        sellers,
+      ),
+    ).toBeNull()
+    expect(testSellerCategoryProblem({ suppliers: [SELLER] }, sellers)).toBeNull()
+    expect(
+      testSellerCategoryProblem({ suppliers: ['sandbox-gpu'], categories: ['compute'] }, sellers),
+    ).toBeNull()
   })
 })
 

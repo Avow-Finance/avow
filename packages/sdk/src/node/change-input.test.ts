@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { readAskToChangeArgs } from './ask-to-change.js'
-import { readChangeInput } from './change-input.js'
+import { readChangeArgs, readChangeInput } from './change-input.js'
 
 describe('a change as a model or a file writes it', () => {
   it('reads dollars, days and every change with its reason', () => {
@@ -71,5 +71,41 @@ describe('a change as a model or a file writes it', () => {
     expect(readAskToChangeArgs(['--change', 'x'], () => 'not json')).toEqual({
       error: "x isn't a JSON file ask-to-change can read",
     })
+  })
+})
+
+describe("request_change's arguments as a model sends them", () => {
+  it('reads lists and objects sent as JSON text, and numbers sent as text', () => {
+    const args = readChangeArgs({
+      kind: 'change',
+      categories: '["service"]',
+      add_suppliers: '["sandbox-gpu"]',
+      per_commitment: '384',
+      reasons:
+        '{"categories": "The seller sells services", "suppliers": "The seller", "per_commitment": "The quote"}',
+    })
+    expect(args.categories).toEqual(['service'])
+    expect(args.add_suppliers).toEqual(['sandbox-gpu'])
+    expect(args.per_commitment).toBe(384)
+    expect(readChangeInput(args).categories).toEqual(['service'])
+    // all_test_sellers stays the one word it is.
+    expect(readChangeArgs({ add_suppliers: 'all_test_sellers', reasons: {} }).add_suppliers).toBe(
+      'all_test_sellers',
+    )
+    expect(() => readChangeArgs({ kind: 'change', categories: '[service' })).toThrow(
+      'categories reads as neither a list nor an object',
+    )
+  })
+
+  it('reads a missing kind from the fields when one kind takes them, and says what to send otherwise', () => {
+    expect(readChangeArgs({ categories: ['service'], reasons: {} }).kind).toBe('change')
+    expect(readChangeArgs({ limit: 'per_commitment', to: 500 }).kind).toBe('raise_limit')
+    expect(readChangeArgs({ supplier: 'sandbox-gpu' }).kind).toBe('name_supplier')
+    expect(readChangeArgs({ cap: 100 }).kind).toBe('open_mode')
+    expect(() => readChangeArgs({})).toThrow('kind is missing, and no field says which change')
+    expect(() => readChangeArgs({ to: 5, per_commitment: 5 })).toThrow(
+      'belong to raise_limit and change',
+    )
+    expect(() => readChangeArgs({ kind: 'raise' })).toThrow('Send kind change with')
   })
 })
