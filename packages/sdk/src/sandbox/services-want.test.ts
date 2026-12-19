@@ -10,6 +10,7 @@ import { describe, expect, it, vi } from 'vitest'
 import { folderWithAgent, json, wire } from '../test/agent-folder.js'
 import { deployment, LOCK } from '../test/sandbox-business.js'
 import { testPing, testSellersList } from '../test/test-sellers.js'
+import { saveWantTender } from './want-tender.js'
 
 const checks = vi.fn()
 
@@ -98,7 +99,7 @@ async function buyer() {
     }
     return json({ error: { reason: 'request.invalid', message: 'No such route' } }, 404)
   }) as typeof globalThis.fetch
-  return { services: await sandboxServices({ store, fetch }), sent }
+  return { services: await sandboxServices({ store, fetch }), sent, store }
 }
 
 describe('a want from code', () => {
@@ -139,6 +140,44 @@ describe('a want from code', () => {
       kind: 'booked',
       outcome: { ok: false, reason: 'proposal.unacceptable' },
     })
+  })
+
+  it('books the one fit as it would when a tender is asked for and one seller fits', async () => {
+    checks.mockReset()
+    checks.mockImplementation(async (o) => ({
+      passes: true,
+      authorized: { perCommitment: dollars(5), atOnce: dollars(50), suppliers: [], until: 0n },
+      price: dollars(1),
+      amounts: null,
+      terms: serviceOfferTerms(o.offer, o.quantity, o.builtAt, settlement),
+    }))
+    const { services, sent } = await buyer()
+    const tendered: unknown[] = []
+    const outcome = await services.want(want, {
+      tender: true,
+      pollEvery: 10,
+      onTender: (t) => tendered.push(t),
+    })
+    expect(tendered).toEqual([])
+    expect(sent).toHaveLength(1)
+    expect(outcome).toMatchObject({ kind: 'booked' })
+  })
+
+  it('posts no tender for another want while one is kept, and refuses it', async () => {
+    checks.mockReset()
+    const { services, sent, store } = await buyer()
+    await saveWantTender(store, {
+      want: { ...want, what: 'another thing' },
+      noticeHash: `0x${'ab'.repeat(32)}`,
+      item: 'Test ping',
+      closesAt: now() + 300n,
+      invited: [],
+    })
+    await expect(services.want(want, { tender: true })).rejects.toThrow(
+      'A tender for an earlier want, "another thing", is still open',
+    )
+    expect(checks).not.toHaveBeenCalled()
+    expect(sent).toEqual([])
   })
 
   it('sends nothing when the mandate refuses every fit, and says what would have to change', async () => {

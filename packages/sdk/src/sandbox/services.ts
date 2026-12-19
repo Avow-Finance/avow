@@ -31,6 +31,7 @@ import {
   proposalTerms,
   proposedVersion,
   publishedOffer,
+  quotedText,
   type ReasonCode,
   SANDBOX_PATHS,
   type SaleContent,
@@ -60,6 +61,7 @@ import { type Address, type Hex, isAddressEqual, toHex } from 'viem'
 import { AvowApiError, routeAbsent, signingRequestKey } from '../http.js'
 import { quoteService } from '../service/quote.js'
 import { type SandboxAgent, sandboxAgent } from './agent.js'
+import type { SandboxAuctions } from './auctions.js'
 import { awardedClearing } from './awarded-sale.js'
 import { pause } from './connect.js'
 import { firmQuotedVersion, keepFirmQuote } from './firm-quote-kept.js'
@@ -133,8 +135,19 @@ import {
 } from './thread-buying.js'
 import { type CounterChange, threadMoves } from './thread-moves.js'
 import { type ThreadSellStep, threadSelling } from './thread-selling.js'
-import { chooseForWant, type Want, type WantChoice } from './want.js'
+import { chooseForWant, type Want, type WantChoice, type WantDeps } from './want.js'
 import { bargainForWant, type WantBargainOutcome } from './want-bargain.js'
+import { sameWant } from './want-setup.js'
+import {
+  inviteeOf,
+  type KeptWantTender,
+  loadWantTender,
+  planWantTender,
+  runWantTender,
+  saveWantTender,
+  type WantTenderEnd,
+  wantTenderDraft,
+} from './want-tender.js'
 
 /**
  * Services through the sandbox mailbox, from an agent's side. A supplier's agent publishes offers
@@ -194,7 +207,18 @@ export type WantOutcome =
       choice: Extract<WantChoice, { kind: 'bargain' }>
       outcome: WantBargainOutcome
     }
+  /** A tender among the sellers that fit, which the person asked for, run to its end. */
+  | { kind: 'tendered'; tender: KeptWantTender; end: WantTenderEnd }
   | Exclude<WantChoice, { kind: 'book' | 'bargain' }>
+
+/**
+ * The tender a want posted, or the one this folder already posted for the same want, which
+ * `carried` says and which nothing posts again.
+ */
+export interface WantTenderStarted {
+  tender: KeptWantTender
+  carried: boolean
+}
 
 /**
  * How buying ended when the order lapsed with no answer from the supplier, and `buy` didn't send
@@ -788,6 +812,15 @@ export interface SandboxServices {
   want(
     want: Want,
     o?: {
+      /**
+       * Runs a sealed tender among the sellers that fit, as `tenderForWant` posts it, and orders
+       * under the award, instead of booking the first fit. With fewer than two sellers of one item
+       * passing the mandate check, the want books as it would without it. The want never runs a
+       * tender unless asked.
+       */
+      tender?: boolean
+      /** The tender, once it's posted or carried on, before bidding closes. */
+      onTender?: (started: WantTenderStarted) => void
       onChoice?: (choice: Extract<WantChoice, { kind: 'book' | 'bargain' }>) => void
       /** Each thread move of a bargain as it stands on the agent's turn. */
       onMove?: (order: ThreadOrder) => void
@@ -797,6 +830,16 @@ export interface SandboxServices {
       signal?: AbortSignal
     },
   ): Promise<WantOutcome>
+  /**
+   * Posts a sealed tender for a want and sends nothing else: it invites the sellers of one item
+   * whose fits pass the mandate check, at most `WANT_TENDER_INVITES_MAX`, with the person's
+   * `maxTotal` as the ceiling, open for `WANT_TENDER_OPEN`, and keeps it in `.avow`. It answers
+   * null, having sent nothing, when fewer than two sellers of one item pass. The folder keeps one
+   * want's tender at a time, so the same want carries it on and another want is refused until it
+   * ends. Posting checks no mandate beyond choosing whom to invite, since a tender commits the
+   * business to nothing until its order is funded.
+   */
+  tenderForWant(want: Want): Promise<WantTenderStarted | null>
   /**
    * Reads the inbox every few seconds and takes each order's next step, until the signal stops it.
    * An order the handler turns away is left to lapse, and `sell` declines the ones it won't quote.
@@ -1924,23 +1967,47 @@ export async function sandboxServices(o: MailboxOptions = {}): Promise<SandboxSe
 
   // A want, which reads the same offers a search and the test sellers give, checks them with the
   // buyer's mandate check and books through `buy`, the one order path.
-  const findForWant = (w: Want) =>
-    chooseForWant(
-      {
-        clock: systemClock,
-        search: async (input) => (await buyerAgent()).searchOffers(input),
-        testSellers: () =>
-          sandboxTestSellers({
-            ...(o.screenUrl === undefined ? {} : { screenUrl: o.screenUrl }),
-            fetch: context.send,
-          }),
-        check: checkBuyer,
-        mandate: async () => (await buyerAgent()).mandate.message,
-        ceilings: () => readSetupCeilings(deployment, context.send),
-        agentKey: async () => (await buyerAgent()).mandate.message.agentKey,
-      },
-      w,
-    )
+  const wantDeps: WantDeps = {
+    clock: systemClock,
+    search: async (input) => (await buyerAgent()).searchOffers(input),
+    testSellers: () =>
+      sandboxTestSellers({
+        ...(o.screenUrl === undefined ? {} : { screenUrl: o.screenUrl }),
+        fetch: context.send,
+      }),
+    check: checkBuyer,
+    mandate: async () => (await buyerAgent()).mandate.message,
+    ceilings: () => readSetupCeilings(deployment, context.send),
+    agentKey: async () => (await buyerAgent()).mandate.message.agentKey,
+  }
+  const findForWant = (w: Want) => chooseForWant(wantDeps, w)
+
+  // The auction calls load this module themselves, so they're reached once a tender is asked for.
+  let auctionsHere: Promise<SandboxAuctions> | undefined
+  const auctions = () =>
+    (auctionsHere ??= import('./auctions.js').then((m) => m.sandboxAuctions(o)))
+
+  async function tenderForWant(w: Want): Promise<WantTenderStarted | null> {
+    const earlier = await loadWantTender(store)
+    if (earlier) {
+      if (sameWant(earlier.want, w)) return { tender: earlier, carried: true }
+      throw new Error(
+        `A tender for an earlier want, ${quotedText(earlier.want.what)}, is still open as ${earlier.noticeHash}. Carry it on to its end first. Nothing was posted.`,
+      )
+    }
+    const plan = await planWantTender(wantDeps, w)
+    if (!plan) return null
+    const posted = await (await auctions()).postTender(wantTenderDraft(plan, w))
+    const tender: KeptWantTender = {
+      want: w,
+      noticeHash: posted.noticeHash,
+      item: plan.item,
+      closesAt: posted.notice.notice.message.closesAt,
+      invited: plan.invited.map(inviteeOf),
+    }
+    await saveWantTender(store, tender)
+    return { tender, carried: false }
+  }
   const bargain: SandboxServices['bargain'] = (choice, w, p = {}) =>
     bargainForWant(
       {
@@ -1963,6 +2030,25 @@ export async function sandboxServices(o: MailboxOptions = {}): Promise<SandboxSe
     w: Want,
     p: Parameters<SandboxServices['want']>[1] = {},
   ): Promise<WantOutcome> {
+    if (p.tender) {
+      const started = await tenderForWant(w)
+      if (started) {
+        p.onTender?.(started)
+        const calls = await auctions()
+        const { onThreadStep, pollEvery, signal } = p
+        const end = await runWantTender(
+          { outcome: calls.outcome, orderAward: calls.orderAward, now: systemClock, sleep: pause },
+          store,
+          started.tender,
+          {
+            ...(onThreadStep ? { onStep: onThreadStep } : {}),
+            ...(pollEvery === undefined ? {} : { pollEvery }),
+            ...(signal ? { signal } : {}),
+          },
+        )
+        return { kind: 'tendered', tender: started.tender, end }
+      }
+    }
     const choice = await findForWant(w)
     if (choice.kind === 'bargain') {
       p.onChoice?.(choice)
@@ -2370,6 +2456,7 @@ export async function sandboxServices(o: MailboxOptions = {}): Promise<SandboxSe
     buy,
     withdrawOrder,
     findForWant,
+    tenderForWant,
     bargain,
     want,
     readThread,

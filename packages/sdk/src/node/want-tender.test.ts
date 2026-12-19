@@ -1,0 +1,174 @@
+import { dollars } from '@avow-finance/spec'
+import type { Hex } from 'viem'
+import { describe, expect, it, vi } from 'vitest'
+import type { AuctionOutcome } from '../sandbox/auction-reading.js'
+import type { SandboxServices, WantTenderStarted } from '../sandbox/services.js'
+import { memoryStore } from '../sandbox/store.js'
+import type { Want } from '../sandbox/want.js'
+import { type KeptWantTender, loadWantTender, saveWantTender } from '../sandbox/want-tender.js'
+import type { ToolAnswer } from './tool-answer.js'
+import { TENDER_NEEDS_MANDATE, tenderPostedLines, wantTenderTool } from './want-tender.js'
+
+const NOW = BigInt(Math.floor(Date.now() / 1000))
+const DELIVER_BY = NOW + 2n * 86_400n
+const NOTICE = `0x${'ab'.repeat(32)}` as Hex
+const ONE = `sandbox-${'a1'.repeat(20)}`
+const TWO = `sandbox-${'b2'.repeat(20)}`
+
+const args = {
+  what: 'H100 hour',
+  quantity: 192,
+  deliver_by: new Date(Number(DELIVER_BY) * 1000).toISOString().replace('.000Z', 'Z'),
+  max_total: 400,
+  asked_in_words: '192 H100 hours',
+}
+
+const want: Want = {
+  what: 'H100 hour',
+  quantity: 192,
+  deliverBy: DELIVER_BY,
+  maxTotal: dollars(400),
+  offsetMinutes: 0,
+  words: '192 H100 hours',
+}
+
+const tender: KeptWantTender = {
+  want,
+  noticeHash: NOTICE,
+  item: 'Test H100 tender hour',
+  closesAt: NOW + 300n,
+  invited: [
+    { businessId: ONE, name: 'Test Seller One (test business)', testBusiness: true },
+    { businessId: TWO, name: 'Tinderbrook Compute (test business)', testBusiness: true },
+  ],
+}
+
+const answer = (text: string, structured: Record<string, unknown> = {}): ToolAnswer => ({
+  text,
+  structured,
+  isError: false,
+})
+
+/** The tool over a memory folder, posting `posted` and reading `reads` in turn. */
+function tool(o: {
+  posted?: WantTenderStarted | null
+  reads?: AuctionOutcome[]
+  order?: ToolAnswer
+}) {
+  const store = memoryStore()
+  const tenderForWant = vi.fn(async (_w: Want) => o.posted ?? null)
+  const book = vi.fn(async () => answer('Booked at the listed price.', { status: 'booked' }))
+  const orderAward = vi.fn(async () => o.order ?? answer('Ordered.', { status: 'booked' }))
+  const reads = [...(o.reads ?? [])]
+  const t = wantTenderTool({
+    store,
+    clock: () => NOW,
+    services: async () => ({ tenderForWant }) as unknown as SandboxServices,
+    outcome: async () => {
+      const next = reads.shift()
+      if (!next) throw new Error('read too often')
+      return next
+    },
+    orderAward,
+    book,
+    testBusinesses: async () =>
+      new Map([
+        [ONE, 'Test Seller One (test business)'],
+        [TWO, 'Tinderbrook Compute (test business)'],
+      ]),
+    pollEvery: 1,
+  })
+  return { t, store, tenderForWant, book, orderAward }
+}
+
+describe("want's tender", () => {
+  it('runs no tender and starts no setup for an agent with no business', async () => {
+    const { t, tenderForWant, book } = tool({})
+    await expect(t.call({ ...args, tender: true }, false)).rejects.toThrow(TENDER_NEEDS_MANDATE)
+    expect(tenderForWant).not.toHaveBeenCalled()
+    expect(book).not.toHaveBeenCalled()
+  })
+
+  it('leaves every want that asks for no tender to book as it always has', async () => {
+    const { t, tenderForWant } = tool({})
+    expect(await t.call(args, true)).toBeNull()
+    expect(await t.call(args, false)).toBeNull()
+    expect(tenderForWant).not.toHaveBeenCalled()
+  })
+
+  it('holds the quantity to the words before anything is posted', async () => {
+    const { t, tenderForWant } = tool({})
+    const told = await t.call({ ...args, tender: true, asked_in_words: '8 H100s' }, true)
+    expect(told?.structured.status).toBe('restate')
+    expect(tenderForWant).not.toHaveBeenCalled()
+  })
+
+  it('posts and answers at once, naming each seller a test business and who reads a bid', async () => {
+    const { t } = tool({ posted: { tender, carried: false } })
+    const told = await t.call({ ...args, tender: true }, true)
+    expect(told?.structured).toMatchObject({
+      status: 'tendering',
+      tender: { notice: NOTICE, ceiling: 400, item: 'Test H100 tender hour' },
+    })
+    expect(told?.text).toContain('"Test Seller One" (test business')
+    expect(told?.text).toContain('"Tinderbrook Compute" (test business')
+    expect(told?.text).toContain('Avow holds every sealed bid itself and can read it')
+    expect(told?.text).toContain('Nothing is reserved yet.')
+    expect(told?.text).toContain('Call want with wait_seconds and no other arguments')
+    expect(told?.text).not.toMatch(/verified (seller|supplier)|guarantee|bond/)
+  })
+
+  it('books the best fit as it would when fewer than two sellers pass', async () => {
+    const { t, book } = tool({ posted: null })
+    const told = await t.call({ ...args, tender: true }, true)
+    expect(book).toHaveBeenCalledOnce()
+    expect(told?.text).toMatch(/^Fewer than two sellers of one item passed your mandate check/)
+    expect(told?.structured).toMatchObject({ status: 'booked', tender: null })
+  })
+
+  it('says the tender still takes bids while the wait runs out before the close', async () => {
+    const { t, store, orderAward } = tool({ reads: [{ state: 'bidding', bidding: 'open' }] })
+    await saveWantTender(store, tender)
+    const told = await t.call({}, true)
+    expect(told?.structured.status).toBe('tendering')
+    expect(told?.text).toContain('nothing is shown or reserved before then')
+    expect(orderAward).not.toHaveBeenCalled()
+  })
+
+  it('orders under the award, through order_award, and forgets the tender once booked', async () => {
+    const reads = [{ state: 'awarded', forYou: {} } as unknown as AuctionOutcome]
+    const { t, store, orderAward } = tool({ reads })
+    await saveWantTender(store, tender)
+    const told = await t.call({ wait_seconds: 1 }, true)
+    expect(orderAward).toHaveBeenCalledWith(NOTICE)
+    expect(told?.structured).toMatchObject({ status: 'booked', tender: NOTICE })
+    expect(await loadWantTender(store)).toBeNull()
+  })
+
+  it('keeps the tender while the order under the award funded nothing, for the fallback', async () => {
+    const reads = [{ state: 'awarded', forYou: {} } as unknown as AuctionOutcome]
+    const { t, store } = tool({ reads, order: answer('Ended.', { status: 'ended' }) })
+    await saveWantTender(store, tender)
+    // The same want carries the kept tender on, and posts nothing new.
+    await t.call({ ...args, tender: true }, true)
+    expect(await loadWantTender(store)).toEqual(tender)
+  })
+
+  it('says nothing was reserved when no bid could be awarded, and forgets the tender', async () => {
+    const { t, store, orderAward } = tool({ reads: [{ state: 'unawarded' } as AuctionOutcome] })
+    await saveWantTender(store, tender)
+    const told = await t.call({}, true)
+    expect(told?.structured.status).toBe('tender_unawarded')
+    expect(told?.text).toContain('each bid was over your person')
+    expect(told?.text).toContain('Nothing was ordered or reserved.')
+    expect(told?.text).toContain('An award approves nothing')
+    expect(orderAward).not.toHaveBeenCalled()
+    expect(await loadWantTender(store)).toBeNull()
+  })
+
+  it('says a tender carried on from an earlier call was posted already', () => {
+    expect(tenderPostedLines({ tender, carried: true })[0]).toMatch(
+      /^This folder already posted a tender for this want/,
+    )
+  })
+})

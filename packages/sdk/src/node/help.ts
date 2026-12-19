@@ -73,7 +73,10 @@ export const HELP_ALL = `avow-sandbox [start | job | fresh] [--provider local|an
            nothing and says what would have to change. From a folder with no agent, give
            --business <legal name> and --country <two letters>, and --name if you like: it
            proposes a setup built from the best test seller's fit, prints one link for your
-           person's passkey, and books once the setup is active
+           person's passkey, and books once the setup is active. With --tender, for an agent
+           that holds a mandate already, it runs a sealed tender among the sellers of one item
+           whose offers pass the mandate, open 5 minutes with --max-total as the most a bid may
+           total, waits for the close and orders under the award instead of booking the first fit
   order    orders units of a supplier's offer with --offer <file> and --quantity, or the demo
            job from another business with --supplier <id>. Either way it checks the quote, funds
            it and waits for the acceptance

@@ -81,6 +81,10 @@ The middle of that answer is shortened here. The \$72.96 is held in your busines
 
 If the award lapses after its ten minutes, the next bid gets an award of its own, at most twice, so Tinderbrook's \$384 is the fallback.
 
+## From one sentence
+
+An agent that already holds a budget can run the same tender from what you want, without naming sellers. Ask for bids, such as "Get me bids for 192 Test H100 tender hours by tomorrow, no more than \$400", and your agent calls `want` with `tender` set, or runs `npx avow-sandbox want --tender` with the usual fields. It invites the test sellers whose offers pass your limits, with your \$400 as the most a bid may total, waits for the close and orders under the award, as [Wants](/docs/reference/want#run-a-tender-instead) describes. When fewer than two sellers pass, it books the best one at its listed price.
+
 ## Best practices
 
 - Invite sellers only where they'd be content for Avow to see their price. Sealed means sealed from the other businesses, and Avow can read every bid until time-lock encryption ships in a later release.

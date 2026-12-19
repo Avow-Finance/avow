@@ -194,6 +194,28 @@ describe('avow-sandbox want from a folder with no agent', () => {
     expect(await loadPendingWant(store)).toBeNull()
   })
 
+  it('runs no tender and proposes no setup from a folder with no agent', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'avow-want-command-'))
+    const store = fileStore(join(dir, SANDBOX_DIR))
+    const fake = avow()
+    const err: string[] = []
+    const ok = await runWant([...wantFlags(by()), '--tender'], {
+      store,
+      fetch: fake.fetch,
+      pollEvery: 20,
+      signal: new AbortController().signal,
+      out: () => undefined,
+      err: (text) => err.push(text),
+    })
+    expect(ok).toBe(false)
+    expect(err.join('\n')).toMatch(
+      /^A tender runs only for an agent that already holds a buyer's mandate/,
+    )
+    expect(fake.asks).toEqual([])
+    expect(fake.searches).toEqual([])
+    expect(await loadPendingWant(store)).toBeNull()
+  })
+
   it('refuses a quantity the --asked words do not account for, and prints the reading first', async () => {
     const dir = mkdtempSync(join(tmpdir(), 'avow-want-command-'))
     const store = fileStore(join(dir, SANDBOX_DIR))
