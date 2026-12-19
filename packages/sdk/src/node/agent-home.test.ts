@@ -1,3 +1,5 @@
+import { mkdirSync, mkdtempSync } from 'node:fs'
+import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
 import { agentFolderInstructions, inAgentFolder } from './agent-folder.js'
@@ -46,8 +48,16 @@ describe('which agent a command acts on', () => {
   })
 
   it('takes the agent AVOW_AGENT names ahead of the working folder', () => {
-    expect(agentPlaceOf({ [AGENT_ENV]: 'buyer' }, '/work/x', home)).toEqual(
-      homeAgent(named('buyer'), home),
+    const made = mkdtempSync(join(tmpdir(), 'avow-home-'))
+    mkdirSync(join(made, '.avow', 'agents', 'buyer'), { recursive: true })
+    expect(agentPlaceOf({ [AGENT_ENV]: 'buyer' }, '/work/x', made)).toEqual(
+      homeAgent(named('buyer'), made),
+    )
+  })
+
+  it('refuses a name no agent was made under, naming the two commands that make one', () => {
+    expect(() => agentPlaceOf({ [AGENT_ENV]: 'buyer' }, '/work/x', home)).toThrow(
+      "There's no agent called buyer. Run npx avow-sandbox init --name buyer or npx avow-sandbox agent create buyer to make it.",
     )
   })
 
@@ -93,7 +103,7 @@ describe('command lines for a named agent', () => {
     const words = agentFolderInstructions(place)
     expect(words).toContain(`the agent named buyer, kept in ${place.state}`)
     expect(words).toContain('npx avow-sandbox --agent buyer <command>')
-    expect(agentFolderInstructions('/work/x')).toContain('cd /work/x && npx avow-sandbox')
+    expect(agentFolderInstructions('/work/x')).toContain('npx avow-sandbox --dir /work/x <command>')
   })
 
   it('run a command on the agent in words', () => {

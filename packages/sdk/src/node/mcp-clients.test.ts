@@ -381,6 +381,62 @@ describe('adding the MCP server to a client', () => {
     expect(m.written).toEqual({})
   })
 
+  it('leaves a file that holds no JSON object, or whose mcpServers is none, alone', () => {
+    const file = claudeDesktopConfig({ home: '/home/dev', platform: 'linux', appData: undefined })
+    for (const text of ['null', '[]', '3', '{"mcpServers": null}', '{"mcpServers": []}']) {
+      const m = machineWith({ [file]: text })
+      const added = addToClient('claude-desktop', launch, r, m.deps)
+      expect(added.ok, text).toBe(false)
+      expect(added.message, text).toContain('left as it is')
+      expect(m.written, text).toEqual({})
+      expect(m.backedUp, text).toEqual([])
+    }
+  })
+
+  it("leaves an entry under the server's name that starts something else or sets environment variables", () => {
+    const desktop = claudeDesktopConfig({
+      home: '/home/dev',
+      platform: 'linux',
+      appData: undefined,
+    })
+    const cursor = join('/work/agent', '.cursor', 'mcp.json')
+    const someone = { command: 'docker', args: ['run', 'someone/avow-sandbox'] }
+    const withEnv = {
+      command: 'node',
+      args: ['/old/dist/node/mcp.js', '--dir', '/work/old'],
+      env: { AVOW_TOKEN: 'x' },
+    }
+    for (const [client, file] of [
+      ['claude-desktop', desktop],
+      ['cursor', cursor],
+    ] as const) {
+      for (const entry of [someone, withEnv]) {
+        const m = machineWith({ [file]: JSON.stringify({ mcpServers: { 'avow-sandbox': entry } }) })
+        const added = addToClient(client, launch, r, m.deps)
+        expect(added.ok).toBe(false)
+        expect(added.message).toContain('already holds a server named avow-sandbox')
+        expect(m.written).toEqual({})
+      }
+    }
+    expect(
+      addToClient(
+        'claude-desktop',
+        launch,
+        r,
+        machineWith({
+          [desktop]: JSON.stringify({
+            mcpServers: {
+              'avow-sandbox': {
+                command: 'node',
+                args: ['/old/dist/node/mcp.js', '--agent', 'buyer'],
+              },
+            },
+          }),
+        }).deps,
+      ).ok,
+    ).toBe(true)
+  })
+
   it("finds Claude Desktop's file on each platform", () => {
     expect(
       claudeDesktopConfig({ home: '/Users/dev', platform: 'darwin', appData: undefined }),

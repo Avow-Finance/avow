@@ -1,7 +1,7 @@
 import { REASON_GUIDE } from '@avow-finance/spec'
 import { CONNECT_FIRST } from '../sandbox/mailbox-context.js'
 import { ASK_FOR_SELLER_MANDATE } from '../sandbox/seller-mandate.js'
-import { type AgentPlace, folderAgent } from './agent-home.js'
+import { type AgentPlace, placeOf } from './agent-home.js'
 import { COMMAND_AVAILABILITY } from './availability.js'
 import { TERMS_COMMAND } from './guided-bargain.js'
 import { PUBLISH_FIRST } from './guided-setup.js'
@@ -14,9 +14,6 @@ import { ASK_CHANGE_FROM_FILE } from './want.js'
  * names its agent, by `--agent` for a named agent and by a `cd` into the folder for a folder agent,
  * and the server's instructions say which agent that is. A string is a folder agent's folder.
  */
-
-const placeOf = (where: AgentPlace | string): AgentPlace =>
-  typeof where === 'string' ? folderAgent(where) : where
 
 /** Commands that act on no one agent, which pick or name their agent themselves. */
 const NOT_ONE_AGENT = new Set(['init', 'agent'])
@@ -45,8 +42,18 @@ export function inAgentFolder(where: AgentPlace | string, text: string): string 
   return text.replace(COMMAND_LINE, (_whole, version: string | undefined) =>
     place.kind === 'home'
       ? `npx avow-sandbox${version ?? ''} --agent ${place.name} `
-      : `cd ${shellWord(place.folder)} && npx avow-sandbox${version ?? ''} `,
+      : `npx avow-sandbox${version ?? ''} --dir ${shellWord(place.folder)} `,
   )
+}
+
+/**
+ * Text the command prints, with each command line in it outside double quotes naming the agent,
+ * and the words another party wrote, which reach it in double quotes, as they are.
+ */
+export function linesForAgent(where: AgentPlace | string, text: string): string {
+  return quotedSpans(text)
+    .map((part) => (part.quoted ? part.text : inAgentFolder(where, part.text)))
+    .join('')
 }
 
 /** What the server's instructions say about the agent it acts as and where it's kept. */
@@ -54,7 +61,7 @@ export function agentFolderInstructions(where: AgentPlace | string): string {
   const place = placeOf(where)
   return place.kind === 'home'
     ? `This server acts as the agent named ${place.name}, kept in ${place.state}, whichever folder your client runs in, and "this folder" in its tools and answers means that one. An npx avow-sandbox command acts on this agent only when it names it, so run one as npx avow-sandbox --agent ${place.name} <command>, as the command lines in the answers already read.`
-    : `This server acts as the agent kept in ${place.folder}, whichever folder your client runs in, and "this folder" in its tools and answers means that one. Every npx avow-sandbox command acts on the folder it runs in, so run one as cd ${shellWord(place.folder)} && npx avow-sandbox <command>, as the command lines in the answers already read.`
+    : `This server acts as the agent kept in ${place.folder}, whichever folder your client runs in, and "this folder" in its tools and answers means that one. An npx avow-sandbox command acts on this agent only when it names its folder, whatever AVOW_AGENT says, so run one as npx avow-sandbox --dir ${shellWord(place.folder)} <command>, as the command lines in the answers already read.`
 }
 
 /** Every string in a value as `inAgentFolder` writes it, everything else as it is. */

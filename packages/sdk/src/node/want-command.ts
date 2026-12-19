@@ -141,7 +141,7 @@ async function setUpForWant(
   const reach = io.fetch ? { fetch: io.fetch } : {}
   if (args.business_name === undefined || args.country === undefined) {
     return [
-      "This folder has no agent, so want sets a business up first. Give --business <legal name> and --country <two letters>, and --name for this agent and --asked with your person's request in one line if you like, which the quantity is checked against.",
+      "This agent isn't connected to a business yet, so want sets a business up first. Give --business <legal name> and --country <two letters>, and --name for this agent and --asked with your person's request in one line if you like, which the quantity is checked against.",
     ]
   }
   const draft = readWantDraft(args)

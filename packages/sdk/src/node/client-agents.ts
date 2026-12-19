@@ -18,15 +18,6 @@ import {
  * drift from what a client really starts.
  */
 
-/** Each client as a person reads its name. */
-export const CLIENT_NAMES: Record<McpClient, string> = {
-  'claude-code': 'Claude Code',
-  'claude-desktop': 'Claude Desktop',
-  cursor: 'Cursor',
-  vscode: 'VS Code',
-  codex: 'Codex',
-}
-
 /**
  * The clients that look installed: a command of their own on the `PATH`, or the folder their app
  * keeps its settings in.
@@ -89,40 +80,81 @@ function fromJson(file: string, key: string, deps: ClientDeps): ClientAgent {
     return { at: 'unread', file }
   }
   if (text === null) return { at: 'none' }
+  let config: unknown
   try {
-    const servers = (JSON.parse(text) as Record<string, unknown> | null)?.[key]
-    if (typeof servers !== 'object' || servers === null) return { at: 'none' }
-    return startsOf(
-      Object.hasOwn(servers, SERVER_NAME)
-        ? (servers as Record<string, unknown>)[SERVER_NAME]
-        : undefined,
-    )
+    config = JSON.parse(text)
   } catch {
     return { at: 'unread', file }
+  }
+  // A file or a list of servers that isn't a plain object is one this command can't read.
+  const plain = (v: unknown): v is Record<string, unknown> =>
+    typeof v === 'object' && v !== null && !Array.isArray(v)
+  if (!plain(config)) return { at: 'unread', file }
+  const servers = config[key]
+  if (servers === undefined) return { at: 'none' }
+  if (!plain(servers)) return { at: 'unread', file }
+  return startsOf(Object.hasOwn(servers, SERVER_NAME) ? servers[SERVER_NAME] : undefined)
+}
+
+/**
+ * The words of a TOML list of strings, from just after its `[` up to its `]`, across lines, with
+ * basic strings in double quotes and literal strings in single quotes, or null for anything else.
+ */
+function tomlStrings(text: string): string[] | null {
+  const words: string[] = []
+  let i = 0
+  const skip = () => {
+    for (;;) {
+      while (i < text.length && /[\s,]/.test(text[i] as string)) i++
+      if (text[i] !== '#') return
+      while (i < text.length && text[i] !== '\n') i++
+    }
+  }
+  for (;;) {
+    skip()
+    const c = text[i]
+    if (c === ']') return words
+    if (c === "'") {
+      const end = text.indexOf("'", i + 1)
+      if (end < 0 || text.slice(i + 1, end).includes('\n')) return null
+      words.push(text.slice(i + 1, end))
+      i = end + 1
+    } else if (c === '"') {
+      let end = i + 1
+      while (end < text.length && text[end] !== '"' && text[end] !== '\n') {
+        end += text[end] === '\\' ? 2 : 1
+      }
+      if (text[end] !== '"') return null
+      try {
+        words.push(JSON.parse(text.slice(i, end + 1)) as string)
+      } catch {
+        return null
+      }
+      i = end + 1
+    } else {
+      return null
+    }
   }
 }
 
 /**
- * The entry Codex's TOML settings hold for the server, read from its table's `args`, which Codex
- * writes as a list of quoted strings that read as JSON.
+ * What Codex's TOML settings start under the server's name, read from its table's `args`: a list of
+ * strings on one line or several, quoted either way TOML allows. A form this doesn't read, such as
+ * the server written as an inline table, answers `unread` with the file named, never a guess.
  */
-export function codexAgentOf(text: string): ClientAgent {
-  const lines = text.split(/\r?\n/)
-  const table = lines.findIndex((l) =>
-    new RegExp(`^\\s*\\[mcp_servers\\.(?:"${SERVER_NAME}"|${SERVER_NAME})\\]\\s*$`).test(l),
+export function codexAgentOf(text: string, file: string): ClientAgent {
+  const header = new RegExp(
+    `^\\s*\\[mcp_servers\\.(?:"${SERVER_NAME}"|'${SERVER_NAME}'|${SERVER_NAME})\\]\\s*(#.*)?$`,
   )
-  if (table < 0) return { at: 'none' }
-  for (const line of lines.slice(table + 1)) {
-    if (/^\s*\[/.test(line)) break
-    const args = /^\s*args\s*=\s*(\[.*\])\s*$/.exec(line)?.[1]
-    if (args === undefined) continue
-    try {
-      return startsOf({ args: JSON.parse(args) as unknown })
-    } catch {
-      return { at: 'other' }
-    }
-  }
-  return { at: 'other' }
+  const lines = text.split(/\r?\n/)
+  const table = lines.findIndex((l) => header.test(l))
+  if (table < 0) return text.includes(SERVER_NAME) ? { at: 'unread', file } : { at: 'none' }
+  const end = lines.findIndex((l, n) => n > table && /^\s*\[/.test(l))
+  const body = lines.slice(table + 1, end < 0 ? undefined : end).join('\n')
+  const args = /^\s*args\s*=\s*\[/m.exec(body)
+  if (args === null) return { at: 'other' }
+  const words = tomlStrings(body.slice(args.index + args[0].length))
+  return words === null ? { at: 'unread', file } : startsOf({ args: words })
 }
 
 /** What each client starts under Avow's server name in every folder. */
@@ -143,7 +175,7 @@ export function clientAgents(deps: ClientDeps): Record<McpClient, ClientAgent> {
     const file = join(codexHome(deps), 'config.toml')
     try {
       const text = deps.read(file)
-      return text === null ? { at: 'none' } : codexAgentOf(text)
+      return text === null ? { at: 'none' } : codexAgentOf(text, file)
     } catch {
       return { at: 'unread', file }
     }

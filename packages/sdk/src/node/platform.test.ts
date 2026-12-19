@@ -1,5 +1,5 @@
 import { execFileSync } from 'node:child_process'
-import { mkdirSync, mkdtempSync, readFileSync, statSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, statSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { newSessionId } from '@avow-finance/spec'
@@ -146,8 +146,10 @@ describe('the store a command opens by default', () => {
     process.env.HOME = home
     process.env.USERPROFILE = home
     process.env.AVOW_AGENT = 'buyer'
-    const store = fileStore()
     const dir = join(home, '.avow', 'agents', 'buyer')
+    // Only init and agent create make a named agent's folder, and the store opens it.
+    mkdirSync(dir, { recursive: true, mode: 0o700 })
+    const store = fileStore()
     expect(store.place).toBe(dir)
     await store.write('agent', '{}')
     expect(readFileSync(join(dir, 'agent.json'), 'utf8')).toBe('{}')
@@ -158,6 +160,15 @@ describe('the store a command opens by default', () => {
         expect(statSync(d).mode & 0o777, d).toBe(0o700)
       }
     }
+  })
+
+  it('refuses a name no agent was made under, before anything is written', () => {
+    const home = mkdtempSync(join(tmpdir(), 'avow-home-'))
+    process.env.HOME = home
+    process.env.USERPROFILE = home
+    process.env.AVOW_AGENT = 'buyr'
+    expect(() => fileStore()).toThrow("There's no agent called buyr.")
+    expect(existsSync(join(home, '.avow'))).toBe(false)
   })
 
   it("keeps the working folder's .avow when no agent is named", () => {

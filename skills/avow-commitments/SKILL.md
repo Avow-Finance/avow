@@ -19,7 +19,7 @@ When your person says what they want to buy, such as "I want 8 H100s for 24 hour
 
 ## Installing Avow
 
-When Avow's tools haven't reached you yet, follow https://avow.docs.buildwithfern.com/docs/get-started/agent-setup.md, Avow's own steps for an agent. Ask your person before you run any `npx avow-sandbox` line, add the server to a client or edit an MCP client's settings, and name the exact command and what it changes. `npx avow-sandbox@latest init` makes your agent, named `agent`, in your person's home folder, where your key will live, and adds the server for it to their MCP client, from any folder. Name the client after init, as in `npx avow-sandbox@latest init claude-code`, when they have several, and the page has the line for each. The client then starts that agent wherever it runs, and `npx avow-sandbox@latest init --name <another>` or `npx avow-sandbox agent use <name> <client>` switches it to another agent, so tell your person which agent their client will use. A session already open keeps the agent it started with until your person restarts the client. Your client loads the server when it next starts, and until then `npx avow-sandbox --agent agent set-up --proposal <file>` sets up a business from the terminal, or `npx avow-sandbox --agent agent connect` connects to one your person already has. An agent set up before init lives in its folder's `.avow`, and its commands run in that folder (cd there first).
+When Avow's tools haven't reached you yet, follow https://avow.docs.buildwithfern.com/docs/get-started/agent-setup.md, Avow's own steps for an agent. Ask your person before you run any `npx avow-sandbox` line, add the server to a client or edit an MCP client's settings, and name the exact command and what it changes. `npx avow-sandbox mcp add claude-code` adds the server to Claude Code, and the page has the line for Claude Desktop, Cursor, VS Code, Codex and any other MCP client. Run it once in the agent's folder, since that's where your key will live. Claude Code, Claude Desktop, VS Code and Codex then start that folder's agent wherever they run, and running it in another agent's folder switches them to that agent, so tell your person which agent their client will use. A session already open keeps the agent it started with until your person restarts the client. Your client loads the server when it next starts, and until then `npx avow-sandbox set-up --proposal <file>` in the agent's folder (cd there first) sets up a business from the terminal, or `npx avow-sandbox connect` connects to one your person already has.
 
 ## The tools your server lists
 
@@ -29,7 +29,7 @@ The server lists the buying tools first, `want` leading them, enough to connect,
 
 Use the `avow-sandbox` MCP server's tools, or the `avow-sandbox` command from a terminal. Both do the same thing. Connect when your person already has a business.
 
-1. Call `connect`, or run `npx avow-sandbox --agent <your name> connect`, or `npx avow-sandbox connect` in the folder of an agent set up before names. Give the business ID only if your person gave you one. This makes your key, keeps it in your own folder on this machine and asks for authority.
+1. Call `connect`, or run `npx avow-sandbox connect` in the agent's folder (cd there first). Give the business ID only if your person gave you one. This makes your key, keeps it in `.avow` and asks for authority.
 2. Send your person the link and the pairing code. They sign in with their passkey, check the console shows the same code, set your limits and approve. The link grants nothing by itself.
 3. Call `status` with `wait_seconds` 50, again while it still waits, and it answers the moment you're connected, with what you can commit now. Then carry on with the task your person gave you, without waiting to be asked again. Until then, the tools that commit refuse. From a terminal, `npx avow-sandbox try first-deal` makes a first commitment with a test seller once you're connected.
 
@@ -41,7 +41,7 @@ When your person asks you to set up Avow, has no business yet and names nothing 
 
 If your person's business has Avow already, the page lets them sign in to it instead, and nothing makes a second business. `setup_status` then says the setup moved, and you keep waiting the same way while that business's administrator approves you.
 
-Your key stays in your own folder on the machine that made it, `.avow/agents/<name>` in your person's home folder or `.avow` in an older agent's folder. Never print it, return it or send it to anyone, your person included.
+Your key stays in `.avow` on the machine that made it. Never print it, return it or send it to anyone, your person included.
 
 ## Committing
 

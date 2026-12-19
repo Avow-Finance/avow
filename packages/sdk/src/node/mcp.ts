@@ -94,11 +94,10 @@ import {
 } from './agent-folder.js'
 import {
   type AgentPlace,
-  agentNameOf,
-  agentNameProblem,
   agentPlaceOf,
+  existingHomeAgent,
   folderAgent,
-  homeAgent,
+  placeOf,
 } from './agent-home.js'
 import { unnamedAgentIn } from './agent-name.js'
 import { APPROVAL_CARD_MIME, APPROVAL_CARD_URI, approvalCardHtml } from './approval-card.js'
@@ -1524,7 +1523,7 @@ export function mcpAgent(
     approval.told = true
     return approvedFirst(answer)
   }
-  const place = typeof where === 'string' ? folderAgent(where) : where
+  const place = placeOf(where)
   const store = fileStore(place.state)
   /**
    * Where the agent is kept, in full, as answers name it to a model whose shell may be anywhere:
@@ -3754,24 +3753,19 @@ export function serverPlace(
   argv: readonly string[],
   env: NodeJS.ProcessEnv = process.env,
   cwd: string = process.cwd(),
+  home: string = homedir(),
 ): { place: AgentPlace } | { error: string } {
   const dir = argv.indexOf('--dir')
   const named = argv.indexOf('--agent')
   if (dir >= 0 && named >= 0) {
     return { error: 'Give --agent <name> or --dir <folder>, not both.' }
   }
-  if (named >= 0) {
-    const given = argv[named + 1] ?? ''
-    const name = agentNameOf(given)
-    return name === null
-      ? {
-          error: `--agent ${JSON.stringify(given)} can't name an agent. ${agentNameProblem(given)}`,
-        }
-      : { place: homeAgent(name) }
-  }
+  // A name that names no agent made yet is refused, so a mistyped name in a client's settings
+  // never makes a fresh key.
+  if (named >= 0) return existingHomeAgent(argv[named + 1] ?? '', home)
   if (dir >= 0) return { place: folderAgent(resolve(argv[dir + 1] ?? '.')) }
   try {
-    return { place: agentPlaceOf(env, cwd) }
+    return { place: agentPlaceOf(env, cwd, home) }
   } catch (error) {
     return { error: error instanceof Error ? error.message : String(error) }
   }

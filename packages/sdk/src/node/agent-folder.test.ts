@@ -5,27 +5,29 @@ import {
   agentFolderInstructions,
   answerInAgentFolder,
   inAgentFolder,
+  linesForAgent,
   SDK_COMMAND_WORDS,
   stringsInAgentFolder,
 } from './agent-folder.js'
+import { agentNameOf, homeAgent } from './agent-home.js'
 
 describe("command lines in the agent's folder", () => {
-  it('starts each command line the server gives with a cd to the agent folder', () => {
+  it('names the agent folder in each command line the server gives, whatever AVOW_AGENT says', () => {
     expect(inAgentFolder('/work/agent', 'Run npx avow-sandbox ask-to-sell for guided setup.')).toBe(
-      'Run cd /work/agent && npx avow-sandbox ask-to-sell for guided setup.',
+      'Run npx avow-sandbox --dir /work/agent ask-to-sell for guided setup.',
     )
     // A line written without npx gets it, since the command runs through npx.
     expect(
       inAgentFolder('/work/agent', 'or save them for avow-sandbox ask-to-change --change'),
-    ).toBe('or save them for cd /work/agent && npx avow-sandbox ask-to-change --change')
+    ).toBe('or save them for npx avow-sandbox --dir /work/agent ask-to-change --change')
     expect(inAgentFolder('/w', 'npx avow-sandbox@0.16.13 listen')).toBe(
-      'cd /w && npx avow-sandbox@0.16.13 listen',
+      'npx avow-sandbox@0.16.13 --dir /w listen',
     )
   })
 
-  it('quotes a folder the shell would split, and adds no second cd', () => {
+  it('quotes a folder the shell would split, and names it once', () => {
     const once = inAgentFolder("/Users/me/my agent's", 'Run `npx avow-sandbox connect --sell`.')
-    expect(once).toBe("Run `cd '/Users/me/my agent'\\''s' && npx avow-sandbox connect --sell`.")
+    expect(once).toBe("Run `npx avow-sandbox --dir '/Users/me/my agent'\\''s' connect --sell`.")
     expect(inAgentFolder("/Users/me/my agent's", once)).toBe(once)
   })
 
@@ -48,8 +50,8 @@ describe("command lines in the agent's folder", () => {
         c: null,
       }),
     ).toEqual({
-      a: 'cd /w && npx avow-sandbox listen',
-      b: [1, 'cd /w && npx avow-sandbox want'],
+      a: 'npx avow-sandbox --dir /w listen',
+      b: [1, 'npx avow-sandbox --dir /w want'],
       c: null,
     })
   })
@@ -57,7 +59,7 @@ describe("command lines in the agent's folder", () => {
   it("names the agent's folder in the server's instructions", () => {
     const said = agentFolderInstructions('/work/agent')
     expect(said).toContain('the agent kept in /work/agent, whichever folder your client runs in')
-    expect(said).toContain('cd /work/agent && npx avow-sandbox <command>')
+    expect(said).toContain('npx avow-sandbox --dir /work/agent <command>')
   })
 
   it("rewrites only the SDK's own words in an answer, never an offer, its JSON or a quoted name", () => {
@@ -90,5 +92,21 @@ describe("command lines in the agent's folder", () => {
       expect(inAgentFolder('/w', words)).not.toBe(words)
       expect(words).not.toContain('"')
     }
+  })
+})
+
+describe('what a command prints for a named agent', () => {
+  it('names the agent in each command line, and leaves quoted words another party wrote', () => {
+    const name = agentNameOf('buyer')
+    if (name === null) throw new Error('buyer')
+    const place = homeAgent(name, '/home/dev')
+    expect(
+      linesForAgent(
+        place,
+        'This agent isn\'t connected to a business yet. Run avow-sandbox connect first. A seller named "npx avow-sandbox want".',
+      ),
+    ).toBe(
+      'This agent isn\'t connected to a business yet. Run npx avow-sandbox --agent buyer connect first. A seller named "npx avow-sandbox want".',
+    )
   })
 })

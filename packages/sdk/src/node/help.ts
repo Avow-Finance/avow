@@ -38,10 +38,10 @@ export const HELP_ALL = `avow-sandbox [start | job | fresh] [--provider local|an
            Cursor in its global file. --name names it, agent by default, and --tools names the
            tool sets listed. With no client named it sets up the one installed, and asks which
            when several are. config prints the block any other client reads
-  agent    list shows your named agents and which agent each client starts. use <name> <client>
-           switches a client to a named agent. adopt <name> moves this folder's .avow to a named
-           agent, deleting nothing, and refuses a name already taken or a folder that keeps a
-           business's key
+  agent    list shows your named agents and which agent each client starts. create <name> makes
+           one without giving a client it. use <name> <client> switches a client to a named
+           agent. adopt <name> moves this folder's .avow to a named agent, deleting nothing, and
+           refuses a name already taken or a folder that keeps a business's key
   start    sets up your business, opens your screen, and runs your agent session when the folder
            has service.ts, or agent.ts each time you press Enter when it doesn't
   job      sets up when it's needed, then runs one job with no input
@@ -185,6 +185,8 @@ export const HELP_ALL = `avow-sandbox [start | job | fresh] [--provider local|an
   --agent <name>         before a command, acts on that named agent from any folder, as
                          AVOW_AGENT does. Without it a command acts on the agent in this folder's
                          .avow, made there when it's missing. start, job and fresh take none
+  --dir <folder>         before a command, acts on the agent in that folder's .avow, as if run
+                         there, whatever AVOW_AGENT names
   --provider local       a model Ollama runs on this machine, at no charge
   --provider anthropic   Claude, with ANTHROPIC_API_KEY from your environment, billed to that key
   --model id             the model to ask for, such as qwen3:8b

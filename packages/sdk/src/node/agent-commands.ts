@@ -6,10 +6,9 @@ import {
   mkdirSync,
   readdirSync,
   renameSync,
-  statSync,
 } from 'node:fs'
 import { homedir } from 'node:os'
-import { join, resolve } from 'node:path'
+import { join, relative, resolve } from 'node:path'
 import {
   type AgentName,
   type AgentPlace,
@@ -18,14 +17,17 @@ import {
   agentsRoot,
   DEFAULT_AGENT,
   homeAgent,
+  isFolder,
   SANDBOX_DIR,
 } from './agent-home.js'
-import { CLIENT_NAMES, type ClientAgent, clientAgents, installedClients } from './client-agents.js'
+import { type ClientAgent, clientAgents, installedClients } from './client-agents.js'
 import { BUYING_LOCK, LISTEN_LOCK } from './listen-lock.js'
 import {
   addToClient,
+  CLIENT_NAMES,
   type ClientDeps,
   isMcpClient,
+  listed,
   MCP_CLIENTS,
   type McpClient,
   machine,
@@ -34,8 +36,9 @@ import {
   serverLaunch,
   WANT_EXAMPLE,
 } from './mcp-clients.js'
-import { keepOutOfGit, makeAgentFolder } from './platform.js'
+import { keepOutOfGit, makeAgentFolder, TEST_BUYER_FOLDER } from './platform.js'
 import { readToolSets, TOOL_SETS_SENTENCE } from './tool-sets.js'
+import { workerSocketPath } from './worker-socket.js'
 
 /**
  * `avow-sandbox init`, `agent list`, `agent use` and `agent adopt`: the commands that make a named
@@ -177,15 +180,6 @@ function register(
   return added.ok
 }
 
-/** The named agent's folder, if it exists. */
-const isAgentFolder = (path: string): boolean => {
-  try {
-    return statSync(path).isDirectory()
-  } catch {
-    return false
-  }
-}
-
 /**
  * `avow-sandbox init [--name <name>] [--tools <sets>] [<client>]`. It makes the named agent in the
  * home folder, or picks it when it's there, then gives the client that agent as `mcp add` does,
@@ -215,18 +209,19 @@ export async function initCommand(
   return 0
 }
 
-/** `avow-sandbox agent list | use <name> <client> | adopt <name>`. */
+/** `avow-sandbox agent list | create <name> | use <name> <client> | adopt <name>`. */
 export async function agentCommand(
   argv: readonly string[],
   deps: AgentCommandDeps,
 ): Promise<number> {
   const [verb, ...rest] = argv
   if (verb === 'list' && rest.length === 0) return listAgents(deps)
+  if (verb === 'create') return createAgent(rest, deps)
   if (verb === 'use') return useAgent(rest, deps)
   if (verb === 'adopt') return adoptAgent(rest, deps)
   return fail(
     deps,
-    "agent takes list, use <name> <client> to switch a client to a named agent, or adopt <name> to move this folder's agent under a name.",
+    "agent takes list, create <name> to make a named agent, use <name> <client> to switch a client to one, or adopt <name> to move this folder's agent under a name.",
   )
 }
 
@@ -244,7 +239,7 @@ export function homeAgentNames(home: string): AgentName[] {
     return []
   }
   return entries
-    .filter((e) => isAgentFolder(join(agentsRoot(home), e)))
+    .filter((e) => isFolder(join(agentsRoot(home), e)))
     .flatMap((e) => {
       const name = agentNameOf(e)
       return name === null ? [] : [name]
@@ -258,14 +253,10 @@ export function homeAgentNames(home: string): AgentName[] {
  */
 export function holdsFolderAgent(cwd: string, home: string): boolean {
   const dir = join(cwd, SANDBOX_DIR)
-  if (!isAgentFolder(dir)) return false
+  if (!isFolder(dir)) return false
   if (resolve(cwd) !== resolve(home)) return true
   return readdirSync(dir).some((e) => e !== 'agents' && e !== '.gitignore')
 }
-
-/** Names joined as a sentence lists them. */
-const listed = (names: readonly string[]) =>
-  names.length <= 1 ? names.join('') : `${names.slice(0, -1).join(', ')} and ${names.at(-1)}`
 
 /** Where a client's entry points that isn't one of the named agents, in a sentence. */
 function elsewhere(client: McpClient, held: ClientAgent, names: readonly string[]): string | null {
@@ -335,7 +326,7 @@ async function useAgent(argv: readonly string[], deps: AgentCommandDeps): Promis
   const named = nameFrom(given)
   if ('error' in named) return fail(deps, named.error)
   const place = homeAgent(named.name, deps.home)
-  if (!isAgentFolder(place.state)) {
+  if (!isFolder(place.state)) {
     return fail(
       deps,
       `There's no agent named ${named.name}. Run npx avow-sandbox@latest init --name ${named.name} to make it.`,
@@ -348,9 +339,36 @@ async function useAgent(argv: readonly string[], deps: AgentCommandDeps): Promis
   return register(client.client, place, tools.sets, deps) ? 0 : 1
 }
 
+/**
+ * `agent create <name>`: makes a named agent's folder in the home folder, and gives no client it.
+ * Its key is made there when it first connects or sets up.
+ */
+function createAgent(argv: readonly string[], deps: AgentCommandDeps): number {
+  if (argv.length !== 1)
+    return fail(deps, 'agent create takes one name, such as agent create buyer.')
+  const named = nameFrom(argv[0] as string)
+  if ('error' in named) return fail(deps, named.error)
+  const place = homeAgent(named.name, deps.home)
+  if (existsSync(place.state)) {
+    return fail(deps, `You already have an agent named ${named.name}, in ${place.state}.`)
+  }
+  makeAgentFolder(place.state)
+  deps.print(
+    `Made your agent named ${named.name}, kept in ${place.state}. Name it in a command with npx avow-sandbox --agent ${named.name} <command>, and give a client it with npx avow-sandbox agent use ${named.name} <client>.`,
+  )
+  return 0
+}
+
 /** Files in an agent's records that say a process is using them now. */
 const IN_USE = [LISTEN_LOCK, BUYING_LOCK]
 
+/** Every file under a folder, as paths from it, sorted. */
+function filesUnder(dir: string): string[] {
+  return readdirSync(dir, { recursive: true, withFileTypes: true })
+    .filter((e) => !e.isDirectory())
+    .map((e) => relative(dir, join(e.parentPath, e.name)))
+    .sort()
+}
 /**
  * `agent adopt <name>`: moves the working folder's `.avow` to a named agent in the home folder,
  * whole, so the same key and records answer to the name from any folder. It deletes nothing,
@@ -363,6 +381,14 @@ function adoptAgent(argv: readonly string[], deps: AgentCommandDeps): number {
   if ('error' in named) return fail(deps, named.error)
   const source = join(resolve(deps.cwd), SANDBOX_DIR)
   const inHome = resolve(deps.cwd) === resolve(deps.home)
+  // A link would move the link and leave the records where it points, or the reverse, so the
+  // person moves the real folder.
+  if (existsSync(source) && lstatSync(source).isSymbolicLink()) {
+    return fail(
+      deps,
+      `${source} is a link to another folder, so nothing moved. Run this in the folder it points to.`,
+    )
+  }
   if (!holdsFolderAgent(deps.cwd, deps.home)) {
     return fail(deps, `There's no agent kept in ${source}, so there's nothing to adopt.`)
   }
@@ -379,11 +405,27 @@ function adoptAgent(argv: readonly string[], deps: AgentCommandDeps): number {
       `${source} also keeps your business's sealed key, which avow-sandbox start reads in this folder, so it stays here and nothing moved.`,
     )
   }
+  // sell-loop's test buyer is a business of its own, whose root key is kept there unsealed, and
+  // that key goes nowhere a named agent's records go.
+  if (existsSync(join(source, TEST_BUYER_FOLDER))) {
+    return fail(
+      deps,
+      `${join(source, TEST_BUYER_FOLDER)} keeps sell-loop's test buyer, a business of its own with its root key, so it stays here and nothing moved. Once you no longer need that test buyer, move that folder out of ${source} yourself and adopt again.`,
+    )
+  }
   const busy = IN_USE.filter((f) => existsSync(join(source, f)))
   if (busy.length > 0) {
     return fail(
       deps,
       `${listed(busy.map((f) => join(source, f)))} says a listener or an order may be running on this agent, so nothing moved. Stop it first, and once you're sure none runs, remove the file and adopt again.`,
+    )
+  }
+  // The workers' signer keeps its socket while a server running this agent serves it.
+  const socket = workerSocketPath(source)
+  if (existsSync(socket)) {
+    return fail(
+      deps,
+      `${socket} says an MCP server may be running this agent and serving its workers, so nothing moved. Close every client running it, and once you're sure none runs, remove the file and adopt again.`,
     )
   }
   mkdirSync(agentsRoot(deps.home), { recursive: true, mode: 0o700 })
@@ -418,8 +460,9 @@ function adoptAgent(argv: readonly string[], deps: AgentCommandDeps): number {
   )
   if (copiedFrom !== null) {
     deps.print(
-      `It's on another disk, so its records were copied and the folder's own were renamed to ${copiedFrom}, which still holds a copy of the agent's key. Remove that folder yourself once the agent works under its name.`,
+      `It's on another disk, so its records were copied and the folder's own were renamed to ${copiedFrom}, which still holds a copy of every one of them, the agent's key among them. Remove that folder yourself once the agent works under its name. It holds these files:`,
     )
+    for (const file of filesUnder(copiedFrom)) deps.print(`  ${file}`)
   }
   const held = clientAgents(deps.clients)
   const stale = MCP_CLIENTS.filter((c) => {
