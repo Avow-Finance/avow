@@ -1,6 +1,10 @@
 import { quotedText } from '@avow-finance/spec'
 import { sandboxBookingRefresher } from '../sandbox/booking-refresh.js'
-import { type ServiceBuyStep, sandboxServices } from '../sandbox/services.js'
+import {
+  type ServiceBuyStep,
+  sandboxServices,
+  type WantTenderStarted,
+} from '../sandbox/services.js'
 import {
   readSetupStanding,
   type SetupEvent,
@@ -10,6 +14,7 @@ import {
   setupMoved,
 } from '../sandbox/setup-request.js'
 import { loadAgentItem, type SandboxStore } from '../sandbox/store.js'
+import { sandboxTestBusinesses } from '../sandbox/test-sellers.js'
 import { type Want, wantReceipt } from '../sandbox/want.js'
 import {
   bookSetupBooking,
@@ -18,6 +23,8 @@ import {
   sameWant,
   savePendingWant,
 } from '../sandbox/want-setup.js'
+import { AWARD_COMMANDS, awardBookedHead } from './auction-words.js'
+import { namerFrom } from './business-words.js'
 import { withNextStep } from './next-step.js'
 import { fileStore } from './platform.js'
 import { orderSentence } from './services.js'
@@ -32,6 +39,7 @@ import {
   relayLines,
   unproposedLines,
 } from './want-setup.js'
+import { tenderEndLines, tenderPostedLines } from './want-tender.js'
 import { readWantWords, restateFor } from './want-words.js'
 
 /**
@@ -43,6 +51,14 @@ import { readWantWords, restateFor } from './want-words.js'
  * same want, which carries that setup on. The words it prints come from `want.ts` and `want-setup.ts`, and this file only wires them
  * to the terminal.
  */
+
+/** Why `avow-sandbox want --tender` runs no tender from a folder with no agent. */
+const TENDER_NEEDS_MANDATE_COMMAND =
+  "A tender runs only for an agent that already holds a buyer's mandate. With no business yet, want sets one up from the want as it would without a tender, so run it again without --tender. Nothing was posted."
+
+/** What a person can do once a tender ended with nothing ordered. */
+const AGAIN_COMMAND =
+  'Running want again without --tender books or bargains for the best fit as it would without a tender, if your person still wants it.'
 
 /** Where `avow-sandbox want` keeps its folder, reaches Avow and prints, which a test replaces. */
 export interface WantCommandIo {
@@ -278,7 +294,9 @@ export async function runWant(args: readonly string[], io: WantCommandIo): Promi
     io.err(message)
     return false
   }
-  const split = splitSetupFlags(args)
+  // --tender takes no value, so it's read apart from the flags that do.
+  const tender = args.includes('--tender')
+  const split = splitSetupFlags(args.filter((a) => a !== '--tender'))
   if ('error' in split) return fail(split.error)
   const read = readWantArgs(split.rest, BigInt(Math.floor(Date.now() / 1000)))
   if ('error' in read) return fail(read.error)
@@ -294,7 +312,7 @@ export async function runWant(args: readonly string[], io: WantCommandIo): Promi
     if (first === null) io.out(words.reading(fit))
   }
   try {
-    return await runRead(words.want, split.draft, io, sayReading)
+    return await runRead(words.want, split.draft, io, sayReading, tender)
   } catch (error) {
     // The words don't account for the quantity against what the best fit is sold by.
     const refused = restateFor(error)
@@ -309,12 +327,15 @@ async function runRead(
   draft: Record<string, string>,
   io: WantCommandIo,
   sayReading: (fit: string) => void,
+  tender: boolean,
 ): Promise<boolean> {
   const fail = (message: string) => {
     io.err(message)
     return false
   }
   const { store, signal } = io
+  // A tender is for an agent that already holds a buyer's mandate, and never starts a setup.
+  if (tender && !(await loadAgentItem(store))) return fail(TENDER_NEEDS_MANDATE_COMMAND)
   const reach = io.fetch ? { fetch: io.fetch } : {}
   // A folder with no agent sets a business up for the want first, then books it.
   // A setup this folder started for the same want is carried on, so one the person approved is
@@ -349,6 +370,17 @@ async function runRead(
   }
   const outcome = await services.want(want, {
     signal,
+    ...(tender
+      ? {
+          tender,
+          onTender: (started: WantTenderStarted) => {
+            sayReading(started.tender.item)
+            io.out(
+              `${tenderPostedLines(started).join(' ')} Waiting for the close, then ordering under the award.`,
+            )
+          },
+        }
+      : {}),
     ...(io.pollEvery ? { pollEvery: io.pollEvery } : {}),
     onChoice: (choice) => {
       sayReading(choice.candidate.version.item.name)
@@ -368,6 +400,19 @@ async function runRead(
   if (outcome.kind === 'bargained') {
     const said = bargainedLines(outcome.choice, outcome.outcome, want, now).join('\n')
     if (bargainReceipt(outcome.outcome.order, now)) {
+      io.out(said)
+      return true
+    }
+    return fail(said)
+  }
+  if (outcome.kind === 'tendered') {
+    const { name, words } = await namerFrom(() => sandboxTestBusinesses(reach))
+    const { end } = outcome
+    const said = [
+      ...tenderEndLines(outcome.tender, end, now, name, AWARD_COMMANDS, AGAIN_COMMAND),
+      ...words(),
+    ].join('\n')
+    if (end.kind === 'ordered' && awardBookedHead(end.ordered, now, name)) {
       io.out(said)
       return true
     }

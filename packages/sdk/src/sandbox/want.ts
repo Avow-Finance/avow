@@ -307,7 +307,13 @@ export async function discoverForWant(
   deps: Pick<WantDeps, 'search' | 'testSellers'>,
   want: Want,
   now: bigint,
-): Promise<{ candidates: WantCandidate[]; listed: boolean; testSellers: boolean }> {
+): Promise<{
+  candidates: WantCandidate[]
+  listed: boolean
+  testSellers: boolean
+  /** The test sellers as the sandbox listed them, which a want's tender reads its tender offers from. */
+  sellers: SandboxTestSellers
+}> {
   // A want that names its unit of time is held to its words before anything is read.
   const unit = timeUnitOf(want.what)
   const named = unit !== null
@@ -374,6 +380,7 @@ export async function discoverForWant(
       want.words === undefined || named ? ranked : accountedFits(want, want.words, ranked),
     listed: found.ok,
     testSellers: sellers.listed,
+    sellers,
   }
 }
 

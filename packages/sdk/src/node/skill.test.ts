@@ -24,6 +24,7 @@ const ARGUMENTS = new Set<string>([
   'payee',
   'wait_seconds',
   'asked_in_words',
+  'tender',
   'try',
   'proposal',
   'buyer',

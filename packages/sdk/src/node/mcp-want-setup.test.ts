@@ -416,6 +416,29 @@ describe('a want from an agent whose person has no business', () => {
     expect(setupAskJson.safeParse(fake.asks[0]).success).toBe(true)
   })
 
+  it('runs no tender from the setup path, and proposes no setup when one is asked for', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'avow-mcp-want-setup-'))
+    const store = fileStore(join(dir, SANDBOX_DIR))
+    const fake = avow()
+    const agent = mcpAgent(dir, { fetch: fake.fetch })
+    const told = await agent.call('want', {
+      what: 'H100 hour',
+      quantity: 192,
+      deliver_by: by(),
+      max_total: 400,
+      asked_in_words: '192 H100 hours',
+      business_name: 'Zushi Labs',
+      country: 'JP',
+      tender: true,
+    })
+    expect(told.isError).toBe(true)
+    expect(told.text).toMatch(
+      /A tender runs only for an agent that already holds a buyer's mandate/,
+    )
+    expect(fake.asks).toEqual([])
+    expect(await loadPendingWant(store)).toBeNull()
+  })
+
   it("refuses the founder's run whatever its words say, and a want with no words, with nothing sent", async () => {
     const dir = mkdtempSync(join(tmpdir(), 'avow-mcp-want-setup-'))
     const fake = avow()
