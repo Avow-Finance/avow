@@ -207,9 +207,37 @@ export type WantOutcome =
       choice: Extract<WantChoice, { kind: 'bargain' }>
       outcome: WantBargainOutcome
     }
-  /** A tender among the sellers that fit, which the person asked for, run to its end. */
-  | { kind: 'tendered'; tender: KeptWantTender; end: WantTenderEnd }
   | Exclude<WantChoice, { kind: 'book' | 'bargain' }>
+
+/**
+ * A tender among the sellers that fit, which the person asked for, run to its end. Only a want
+ * asked with `tender` ends this way, so a want that asks for none keeps `WantOutcome` alone.
+ */
+export interface WantTendered {
+  kind: 'tendered'
+  tender: KeptWantTender
+  end: WantTenderEnd
+}
+
+/** How a want ran, as `want` on `sandboxServices` takes it. */
+export interface WantOptions {
+  /**
+   * Runs a sealed tender among the sellers that fit, as `tenderForWant` posts it, and orders under
+   * the award, instead of booking the first fit. With fewer than two sellers of one item passing
+   * the mandate check, the want books as it would without it. The want never runs a tender unless
+   * asked.
+   */
+  tender?: boolean
+  /** The tender, once it's posted or carried on, before bidding closes. */
+  onTender?: (started: WantTenderStarted) => void
+  onChoice?: (choice: Extract<WantChoice, { kind: 'book' | 'bargain' }>) => void
+  /** Each thread move of a bargain as it stands on the agent's turn. */
+  onMove?: (order: ThreadOrder) => void
+  onThreadStep?: (step: ThreadBuyStep) => void
+  onStep?: (step: ServiceBuyStep) => void
+  pollEvery?: number
+  signal?: AbortSignal
+}
 
 /**
  * The tender a want posted, or the one this folder already posted for the same want, which
@@ -809,27 +837,9 @@ export interface SandboxServices {
    * agreed terms once they pass the mandate again. Anything that didn't pass comes back as
    * `findForWant` gave it, with nothing sent.
    */
-  want(
-    want: Want,
-    o?: {
-      /**
-       * Runs a sealed tender among the sellers that fit, as `tenderForWant` posts it, and orders
-       * under the award, instead of booking the first fit. With fewer than two sellers of one item
-       * passing the mandate check, the want books as it would without it. The want never runs a
-       * tender unless asked.
-       */
-      tender?: boolean
-      /** The tender, once it's posted or carried on, before bidding closes. */
-      onTender?: (started: WantTenderStarted) => void
-      onChoice?: (choice: Extract<WantChoice, { kind: 'book' | 'bargain' }>) => void
-      /** Each thread move of a bargain as it stands on the agent's turn. */
-      onMove?: (order: ThreadOrder) => void
-      onThreadStep?: (step: ThreadBuyStep) => void
-      onStep?: (step: ServiceBuyStep) => void
-      pollEvery?: number
-      signal?: AbortSignal
-    },
-  ): Promise<WantOutcome>
+  want(want: Want, o?: WantOptions & { tender?: false }): Promise<WantOutcome>
+  /** The same, with a tender when `tender` is true, which can end as `WantTendered`. */
+  want(want: Want, o: WantOptions): Promise<WantOutcome | WantTendered>
   /**
    * Posts a sealed tender for a want and sends nothing else: it invites the sellers of one item
    * whose fits pass the mandate check, at most `WANT_TENDER_INVITES_MAX`, with the person's
@@ -2026,10 +2036,9 @@ export async function sandboxServices(o: MailboxOptions = {}): Promise<SandboxSe
         ...(p.signal ? { signal: p.signal } : {}),
       },
     )
-  async function want(
-    w: Want,
-    p: Parameters<SandboxServices['want']>[1] = {},
-  ): Promise<WantOutcome> {
+  function want(w: Want, p?: WantOptions & { tender?: false }): Promise<WantOutcome>
+  function want(w: Want, p: WantOptions): Promise<WantOutcome | WantTendered>
+  async function want(w: Want, p: WantOptions = {}): Promise<WantOutcome | WantTendered> {
     if (p.tender) {
       const started = await tenderForWant(w)
       if (started) {

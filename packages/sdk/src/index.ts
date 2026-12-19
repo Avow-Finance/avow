@@ -197,7 +197,10 @@ export {
   type ServiceSellStep,
   sandboxServices,
   type UnansweredLapse,
+  type WantOptions,
   type WantOutcome,
+  type WantTendered,
+  type WantTenderStarted,
 } from './sandbox/services.js'
 export * from './sandbox/session.js'
 export {
@@ -295,6 +298,15 @@ export {
   wantSetupBuyer,
   wantSetupReasons,
 } from './sandbox/want-setup.js'
+export {
+  type KeptWantTender,
+  planWantTender,
+  type TenderInvitee,
+  WANT_TENDER_INVITES_MAX,
+  WANT_TENDER_OPEN,
+  type WantTenderEnd,
+  type WantTenderPlan,
+} from './sandbox/want-tender.js'
 export * from './send.js'
 export * from './service/quote.js'
 export * from './sign.js'

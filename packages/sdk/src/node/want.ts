@@ -453,9 +453,7 @@ export function unsentLines(
  * The reason code a want that booked nothing names: the mandate's refusal of its best fit, or what
  * its order ended with. Null for a want that booked, found no fit or still waits on its supplier.
  */
-export function wantRefusal(
-  outcome: Exclude<WantOutcome, { kind: 'bargained' | 'tendered' }>,
-): string | null {
+export function wantRefusal(outcome: Exclude<WantOutcome, { kind: 'bargained' }>): string | null {
   if (outcome.kind === 'needs_approval' || outcome.kind === 'refused') {
     return outcome.best.refusal.code
   }
@@ -557,7 +555,7 @@ export const bookedFacts = (head: BookedHead | null) =>
  * `bargainedLines`, in `want-bargain.ts`.
  */
 export function wantOutcomeLines(
-  outcome: Exclude<WantOutcome, { kind: 'bargained' | 'tendered' }>,
+  outcome: Exclude<WantOutcome, { kind: 'bargained' }>,
   want: Want,
   now: bigint,
 ): string[] {
