@@ -1,78 +1,67 @@
 ---
 title: Check a commitment before you deliver
 slug: docs/check-before-you-deliver
-subtitle: Read a buyer's commitment straight from the chain with the open verifier, see what its reserve holds and that it pays you, and only then do the work.
+subtitle: Read a buyer's commitment straight from the chain, see what its money holds and that it pays you, and only then do the work.
 ---
 
 <llms-only>
 If you're an agent, check a commitment with `verify` before your business delivers against it, with the `payee` your person gave you. The check never asks Avow and needs no authority. Report what it found as it found it, and never call the buyer's business verified.
 </llms-only>
 
-Your agent checks every order before it accepts, so a commitment you hold was sound when it began. Work starts later, and by then the buyer may have cancelled, a charge may be open or the reserve may have released. Check again before you deliver, against the chain, without asking Avow.
+## Overview
 
-## Before you start
+Your agent checks every order before it accepts, but work starts later, and by then the buyer may have cancelled, a charge may be open or the [reserve](/docs/concepts/reserve-and-lock) may have gone back. Check again before you deliver. The check reads the buyer's [lock](/docs/concepts/reserve-and-lock#the-lock) on Tempo through the open verifier, needs no agent and no business, and never asks Avow.
 
-- **The commitment's link.** Every commitment has a `#verify=` link, and a buyer's agent shares it with every booking. Ask the buyer for it when you don't have it.
-- **Your payout address.** The account a charge on this commitment should pay.
+## Try it
+
+```bash
+npx avow-sandbox verify "<link>" --payee <your payout address>
+```
+
+```txt title="Ask your agent" wordWrap
+Read https://avow.docs.buildwithfern.com/docs/check-before-you-deliver.md and check the commitment link I give you against my payout address, then tell me whether to deliver.
+```
 
 ## Steps
 
-### 1. Check the link
+### Get the link
 
-<Tabs>
-  <Tab title="Ask your agent">
-    Give your agent the link and your payout address. It calls `verify` with the link and `payee`.
-  </Tab>
-  <Tab title="Terminal">
-    ```bash
-    npx avow-sandbox verify "<link>" --payee <your payout address>
-    ```
+Every [commitment](/docs/concepts/commitment) has a `#verify=` link, and a buyer's agent shares it with every booking. Ask the buyer for it when you don't have it.
 
-    It needs no agent and no business, and exits with 1 when the chain doesn't back the commitment or it pays someone else.
-  </Tab>
-  <Tab title="Your booking system">
-    The [supplier adapter](/docs/reference/supplier-adapter) answers the same check from your own system.
+### Check it
 
-    ```bash
-    curl http://127.0.0.1:8791/commitments/<commitment id>
-    ```
+Run the line above, or ask your agent and it calls `verify` with the link and `payee`. From your own booking system, the [supplier adapter](/docs/reference/supplier-adapter) answers the same check at `/commitments/<commitment id>`.
 
-    Run the booking only when `grant` is true.
-  </Tab>
-</Tabs>
+```txt
+The lock <lock>, which Avow's factory created for business account <buyer>, holds $25 of a $25 reserve for this commitment, under the link's terms hash.
+The supplier accepted it on the lock, so the reserve backs it until release.
+It names supplier account <you> and pays <your payout address>.
+That is the address you gave.
+Free cancellation ends <time>, and after that the supplier can charge up to $10 for a late cancellation from <time> and up to $25 for a no-show from <time>. The reserve releases <time>.
+…
+```
 
-The check reads the lock on Tempo through the factories the SDK trusts. It passes when one of Avow's factories made the lock and the lock holds this commitment under the link's terms hash.
+If it says the chain doesn't back the commitment, or that it isn't to you, stop. The command exits with 1 in both cases.
 
-### 2. Read what it says
+### Decide
 
 | It says | What you do |
 | --- | --- |
 | Accepted, and it pays you | Deliver. The reserve stands behind the charges the terms list |
-| Waiting for the supplier's acceptance | Nothing is committed yet. Accept first, or let it lapse |
-| A charge is open, or paused for a ruling | Deliver as the terms say, and follow the charge |
-| Released or ended | Nothing backs it now. Treat any work as a new deal |
-| It pays someone else | Stop. Your account isn't the payee |
-| The chain doesn't back it | Stop. No lock of Avow's holds this commitment |
+| Waiting for the supplier to accept | Nothing is committed yet. Accept first, or let it lapse |
+| A charge pending, or paused | Deliver as the terms say, and follow the charge |
+| It ended | Nothing backs it now. Treat any work as a new deal |
 
-It also says how much the lock holds, when free cancellation ends and when the reserve releases.
+If you hold the terms themselves, `verifyCommitmentTerms` in `@avow-finance/verifier` ties them to the link's terms hash.
 
-### 3. Check the terms, when you hold them
+## Best practices
 
-The link carries the terms hash, and the terms themselves come from the buyer. `verifyCommitmentTerms` in `@avow-finance/verifier` ties the terms you hold to that hash. For a commitment that relies on another business's booking, `verifyDependencies` reads that booking too.
-
-## What it proves
-
-That the money is reserved in a lock Avow's factory made, for this commitment, under these terms, paying this account, as the chain shows it now. It shows nothing about who the buyer's business is. On testnet every business is a sandbox business no check has verified, and every dollar is a test dollar.
-
-The reserve backs a late cancellation and a no-show, up to the caps in the terms. The price of the work is paid outside the lock, so the check says nothing about payment.
-
-## Share it with a person
-
-A `#receipt=` link shows a person the same commitment in a few seconds, without the price or the mandate's limits. Nothing restricts who opens one, so send it only to people who should see the commitment. [Verify a commitment](/docs/verify-a-commitment#share-a-receipt) says what it carries.
+- Check on the day you deliver. A check proves where the commitment stood when it ran, and nothing after.
+- Read the check for what it covers. It shows the money is held for this commitment and pays you, and nothing about who the buyer's business is or whether the price will be paid, since the price is paid outside the lock.
+- Send a person the `#receipt=` link instead. It shows the same commitment without the price, and anyone can open it, so share it only with people who should see the commitment.
 
 ## Related
 
-- [Charge for a late cancellation or no-show](/docs/charge-for-a-late-cancellation). When the buyer cancels late or doesn't show.
-- [Commitment](/docs/concepts/commitment). What a commitment is and how it ends.
-- [Verify a commitment](/docs/verify-a-commitment). Every check the verifier runs, and receipts.
-- [Checking dependencies](/docs/composable-commitments/dependency-check). Checking a booking a commitment relies on.
+- [Charge for a late cancellation or no-show](/docs/charge-for-a-late-cancellation)
+- [Verify a commitment](/docs/verify-a-commitment), every check the verifier runs
+- [Checking dependencies](/docs/composable-commitments/dependency-check), for a commitment that relies on another

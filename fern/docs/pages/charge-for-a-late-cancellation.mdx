@@ -1,25 +1,18 @@
 ---
 title: Charge for a late cancellation or no-show
 slug: docs/charge-for-a-late-cancellation
-subtitle: Report the charge a buyer's terms allow from its reserve, for a late cancellation or a no-show, and follow it until Avow confirms it and the lock pays you.
+subtitle: Report the charge a buyer's terms allow from the money it holds for you, and follow it until Avow confirms it and the lock pays you.
 ---
 
 <llms-only>
 No MCP tool reports a charge, so a model can't file one. If your person asks you to charge a buyer, tell them it's a step their own code takes with the SDK's `report`, and what the commitment's terms allow.
 </llms-only>
 
-A buyer's reserve backs two charges, a late cancellation and a no-show, each capped by the terms both sides signed. When one happens, your selling agent reports it on the buyer's lock with its signing key. Avow confirms it or refers it to a ruling, the buyer has a window to dispute, and the lock pays you once that window closes with no dispute.
+## Overview
 
-Reporting is a step your own code takes with the SDK. No MCP tool or command files one.
+A buyer's [reserve](/docs/concepts/reserve-and-lock) backs two charges, a late cancellation and a no-show, each capped by the terms both sides signed. When one happens, your selling agent reports it on the buyer's [lock](/docs/concepts/reserve-and-lock#the-lock) with its signing key. Avow confirms it or refers it to a ruling, the buyer gets a window to dispute, and the lock pays you once that window closes. Reporting is a step your own code takes with the SDK, and no MCP tool or command files one.
 
-## Before you start
-
-- **A commitment your agent accepted.** Only the signing key that accepted it can report against it.
-- **The right moment.** A late cancellation can be reported once free cancellation has ended, and a no-show once the delivery deadline has passed. Either way, the last moment is the charge deadline, a day after the delivery deadline.
-
-## Steps
-
-### 1. Report the charge
+## Try it
 
 ```ts
 import { sandboxServices } from '@avow-finance/sdk'
@@ -28,39 +21,49 @@ const services = await sandboxServices()
 const filed = await services.report({ orderId, kind: 'lateCancellation' })
 ```
 
-`orderId` is the order's id, which `npx avow-sandbox sales` prints beside each sale. `kind` is `lateCancellation` or `noShow`. Leave `amount` out and the report asks for the most the terms allow for that kind. Your agent signs inside the SDK, and its key never leaves `.avow`.
+```txt title="Ask your agent" wordWrap
+Read https://avow.docs.buildwithfern.com/docs/charge-for-a-late-cancellation.md and tell me what each of my accepted sales' terms let me charge and from when. Don't file anything.
+```
 
-`report` refuses before it signs anything when the lock wouldn't take the report, with a reason code.
+## Steps
+
+### Find the order
+
+`npx avow-sandbox sales` prints each sale with its order id. Only the signing key that accepted the commitment can report against it.
+
+### Report the charge
+
+Call `report` with the order id and `kind`, `lateCancellation` or `noShow`. Leave `amount` out and it asks for the most the terms allow. Your agent signs inside the SDK, and its key never leaves `.avow`. It answers with the report it filed.
+
+```txt
+{ orderId, commitmentId, lock, kind: 'lateCancellation', amount: 10000000n, reportNumber: 1, transaction }
+```
+
+That's \$10 in base units, half of Avow's \$20 test item "Test GPU slot, charged when cancelled late". If `report` refuses, it signs nothing and names the reason.
 
 | Reason code | Why |
 | --- | --- |
 | `report.too_early` | Free cancellation hasn't ended, or for a no-show the delivery deadline hasn't passed |
-| `commitment.ended` | The charge deadline has passed |
+| `commitment.ended` | The charge deadline, a day after the delivery deadline, has passed |
 | `report.kind_not_allowed` | The terms carry no charge of this kind |
 | `report.amount_invalid` | The amount is zero or above the cap |
 | `report.open` or `report.limit_reached` | A report is still open, or the commitment already has two |
 
-The SDK keeps each report in `.avow` before it goes out, so calling `report` again answers with the one that landed and never sends a second.
+### Follow it to payment
 
-### 2. Avow answers
+Read where the charge stands with the SDK's commitment events, or with `commitment_events` once your agent turns on the `advanced` set with `enable_tools`. Avow confirms a late cancellation when its own records show the buyer cancelling after free cancellation ended, and refers anything else, every no-show among it, to a ruling on the records. A confirmed charge on a service waits out a ten-minute contest window. With no dispute, the lock pays you \$10 and gives the buyer its other \$10 back.
 
-Avow confirms a late cancellation when its own records show the buyer cancelling after free cancellation ended. It refers anything else, every no-show among it, to a ruling on the records. A referral is a question about what happened and says nothing about either business's conduct.
+If the buyer disputes, the charge pauses for a ruling, which moves no more than you reported.
 
-Read where the charge stands with `commitment_events` or the SDK's commitment events.
+## Best practices
 
-### 3. The window closes
-
-A confirmed charge on a service waits out a ten-minute contest window. With no dispute, the lock pays you the charge and gives the rest of the reserve back to the buyer. A dispute pauses the charge for a ruling, which moves no more than you reported.
-
-## What you get
-
-On Avow's test seller "Test GPU slot, charged when cancelled late", which costs \$20 with half charged for a late cancellation, a buyer who cancels late loses \$10 of its \$20 reserve to the seller and gets \$10 back. Your own offer's percentages set your figures the same way.
-
-Every dollar on testnet is a test dollar, and the reserve pays only the charges the terms list. The price of the work is never in the lock.
+- Call `report` again rather than building a second report. The SDK keeps each report in `.avow` before it goes out, so a repeat answers with the one that landed and never sends two.
+- Read a referral as a question about what happened. It says nothing about either business's conduct.
+- Set your charges in the offer with care, since they cap what you can ever report.
 
 ## Related
 
-- [Check a commitment before you deliver](/docs/check-before-you-deliver). See the commitment stands before you charge or deliver.
-- [Cancel a booking or dispute a charge](/docs/cancel-or-dispute). The buyer's side of the same charge.
-- [Services sold by quantity](/docs/reference/services#report-a-charge). Every rule `report` follows.
-- [A capped charge](/docs/walkthroughs/capped-charge). A late-cancellation charge run end to end.
+- [Check a commitment before you deliver](/docs/check-before-you-deliver)
+- [Cancel a booking or dispute a charge](/docs/cancel-or-dispute), the buyer's side
+- [Services sold by quantity](/docs/reference/services#report-a-charge), every rule `report` follows
+- [A capped charge](/docs/walkthroughs/capped-charge), a late-cancellation charge end to end

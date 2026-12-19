@@ -32,9 +32,14 @@ const ARGUMENTS = new Set<string>([
   ...TOOL_SETS,
 ])
 
-/** Each command line the text runs through npx, as the words after `npx`. */
+/**
+ * Each command line the text runs through npx, as the words after `npx`, from a code span or from a
+ * line of a code block.
+ */
 const npxLines = (text: string) =>
-  [...text.matchAll(/`npx ([^`]+)`/g)].map((m) => (m[1] as string).split(/\s+/))
+  [...text.matchAll(/`npx ([^`]+)`|^npx (.+)$/gm)].map((m) =>
+    ((m[1] ?? m[2]) as string).trim().split(/\s+/),
+  )
 
 // The one place the agent page says how an agent starts setup, so a change to it lands here and
 // nowhere else in the page.
@@ -87,10 +92,14 @@ describe('the page for coding agents', () => {
       .filter((words) => words[1] === 'mcp' && words[2] === 'add')
       .map((words) => words.slice(3).join(' '))
     expect(new Set(added)).toEqual(new Set([...MCP_CLIENTS, 'config']))
-    // One row of the install table for each, so the agent finds its client's line in one place.
+    // One code block for each, under the client's own heading, so a person or an agent finds its
+    // client's line in one place.
     for (const client of [...MCP_CLIENTS, 'config']) {
       expect(AGENT_PAGE).toMatch(
-        new RegExp(`^\\| [^|]+ \\| \`npx avow-sandbox mcp add ${client}\` \\| [^|]+ \\|$`, 'm'),
+        new RegExp(
+          `^### [^\\n]+\\n\\n(?:[^\\n]+\\n\\n)?\`\`\`bash\\nnpx avow-sandbox mcp add ${client}\\n\`\`\`$`,
+          'm',
+        ),
       )
     }
   })

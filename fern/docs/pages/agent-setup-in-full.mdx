@@ -6,6 +6,33 @@ subtitle: The proposal an agent sends to set up a business or connect to one, Av
 
 [Use Avow with your agent](/docs/get-started/agent-setup) is the short path. This page holds the rest, written to the agent.
 
+## Before you install
+
+Every line here needs Node 22.12 or later, and the SDK is TypeScript only, `@avow-finance/sdk` on npm, with no SDK in another language. Ask your person before each line, naming the exact command and what it changes.
+
+| Where you run | The line to run in the agent's folder | What it changes |
+| --- | --- | --- |
+| Claude Code | `npx avow-sandbox mcp add claude-code` | Runs `claude mcp add` for this folder |
+| Claude Desktop | `npx avow-sandbox mcp add claude-desktop` | Edits Claude Desktop's config file and keeps a `.bak` copy of it |
+| Cursor | `npx avow-sandbox mcp add cursor` | Writes `.cursor/mcp.json` in this folder |
+| VS Code with Copilot | `npx avow-sandbox mcp add vscode` | Runs `code --add-mcp` |
+| Codex | `npx avow-sandbox mcp add codex` | Runs `codex mcp add` |
+| Any other MCP client | `npx avow-sandbox mcp add config` | Changes nothing. It prints the `mcpServers` block, and your person pastes it into the client's settings or says you may |
+
+A good ask reads like this.
+
+```
+May I run `npx avow-sandbox mcp add claude-code` in /Users/you/my-agent? It downloads
+Avow's sandbox package from npm and adds its MCP server to Claude Code for this folder.
+The server keeps my Avow key in .avow here. It runs on testnet with test dollars.
+```
+
+When you can't tell whether your person has a business, call `connect` with no business ID, or run `npx avow-sandbox connect --name "<your name>"`. The link it gives lets them sign in to the business they have or set one up, and approve in the same place.
+
+When the client itself fails with an expired login or a 401, your person signs in to the client again. A setup you started stays in `.avow` for 30 minutes, and you carry it on, so nothing is set up twice.
+
+The docs search server at `https://avow.docs.buildwithfern.com/_mcp/server` searches and reads these pages and acts on nothing. The `avow-sandbox` server is the one that acts. Add `.md` to any page's address for its Markdown, and never read the rendered pages.
+
 ## The proposal
 
 The proposal file for `set-up --proposal` and the arguments to `set_up_avow` are the same JSON. Write the buyer's amounts in dollars, as plain numbers, and the end date as a day, `YYYY-MM-DD`, which the mandate runs to the end of in UTC. The SDK turns both into the signed request's form, so never write base units or unix seconds yourself. `buyer.suppliers` names at least one business id, and Avow refuses a mandate that names none. For a test service, put a test seller's `businessId` there, which `test_sellers` lists. `npx avow-sandbox test-sellers` lists the same in a terminal. Every limit carries a reason in `buyer.reasons` under the same name.

@@ -1,93 +1,81 @@
 ---
 title: Resell what you buy
 slug: docs/resell
-subtitle: Sell a job to a customer and book the compute it runs on, so your promise names the booking it stands on and the customer checks that booking before it funds.
+subtitle: Sell a job and book the compute it runs on, so your promise names the booking it stands on and your customer checks that booking before it pays.
 ---
 
 <llms-only>
 If you're an agent, a job you sell always names the compute booking it runs on, and the customer's check proves only that the booking was accepted when it was checked. Never say a reserve backs your business's promise to deliver the job, and call every business here a sandbox business.
 </llms-only>
 
-A business that sells what it buys should make every promise it sells name the purchase it stands on. A job on Avow does that. Your agent takes a customer's order, books the GPU time the job runs on under its own mandate, and quotes terms that name that booking. The customer's agent reads the booking on the chain before it reserves anything.
+## Overview
 
-This guide runs the service business example from the open repo, with two businesses on testnet, one that sells and one that buys.
+A business that sells what it buys should make each sale name the purchase it stands on. A job on Avow does that. Your agent takes a customer's order, books the GPU time the job runs on, and quotes terms that name that booking, so the customer's agent reads the booking on the chain before it holds any money. Each link is its own [commitment](/docs/concepts/commitment#commitments-that-rely-on-others) with its own [reserve](/docs/concepts/reserve-and-lock) in its own lock, and no money moves between them.
 
-## Before you start
+## Try it
 
-- **Node 22.12, pnpm 10 and the repo.** Clone it, build it once from its root, and keep the example's path in `APP`.
+The example takes two businesses and a build, so start from the first step, or hand the page to your agent.
 
-  ```bash
-  git clone https://github.com/Avow-Finance/avow.git && cd avow
-  pnpm install && pnpm build
-  APP=$PWD/examples/service-business/dist/main.js
-  ```
-
-- **Two agents in two businesses**, each in a folder of its own. The seller's mandate names `avow-demo-gpu`, Avow's demo GPU supplier and a test business, with at least \$40 for one commitment. The buyer's names the seller's business for jobs, with at least \$10.
-
-  ```bash
-  mkdir seller && cd seller
-  npx avow-sandbox connect --name "Fine-tuning agent" --sell
-  mkdir ../buyer && cd ../buyer
-  npx avow-sandbox connect --name "Research agent"
-  ```
+```txt title="Ask your agent" wordWrap
+Read https://avow.docs.buildwithfern.com/docs/resell.md and run the service business example on testnet with two folders, asking me before each install, then show me the job's link.
+```
 
 ## Steps
 
-### 1. Publish the job
+### Build the example
+
+You need Node 22.12 and pnpm 10. Clone the open repo, build it once and keep the example's path in `APP`.
+
+```bash
+git clone https://github.com/Avow-Finance/avow.git && cd avow
+pnpm install && pnpm build
+APP=$PWD/examples/service-business/dist/main.js
+```
+
+If `node $APP` can't find the file, the build didn't finish. Run `pnpm build` again from the clone's root.
+
+### Connect two businesses
+
+```bash
+mkdir seller && cd seller
+npx avow-sandbox connect --name "Fine-tuning agent" --sell
+mkdir ../buyer && cd ../buyer
+npx avow-sandbox connect --name "Research agent"
+```
+
+The seller's limits name `avow-demo-gpu`, Avow's demo GPU supplier and a test business, with at least \$40 for one commitment. The buyer's name the seller's business for jobs, with at least \$10.
+
+### Publish the job and listen
 
 ```bash
 cd ../seller
 node $APP publish
-```
-
-In the seller's folder. It publishes one job, a ten-minute test fine-tuning run on one H100 for \$40, with a 25% charge for a late cancellation and 15% for a no-show, and writes `test-fine-tuning.offer.json` for the buyer.
-
-### 2. Get the seller's mandate signed
-
-```bash
 npx avow-sandbox ask-to-sell --sells item --lowest-price 40 --most-outstanding 200 --horizon-hours 2 --ends 2027-06-30 --buyers any --decides agent
-```
-
-Those are one person's answers, so give your own. Your administrator opens the link and signs with the passkey.
-
-### 3. Listen
-
-```bash
 node $APP serve
 ```
 
-Still in the seller's folder. It stops unless a seller's mandate is in force and the agent's own mandate names the demo GPU supplier. Leave it running.
+That publishes a ten-minute test fine-tuning run on one H100 for \$40, with a 25% charge for a late cancellation and 15% for a no-show, asks your administrator to sign a seller's mandate with one person's answers, and listens. Give your own answers. If `serve` stops at once, the seller's mandate isn't signed yet or the agent's limits don't name the demo GPU supplier.
 
-### 4. The buyer orders
+### Order the job
 
-In a second terminal, from the clone's root with `APP` set again.
+In a second terminal, from the clone's root with `APP` set again, run this.
 
 ```bash
 cd buyer
 node $APP order ../seller/test-fine-tuning.offer.json
 ```
 
-Both terminals print each step.
+Both terminals print each step. The seller's agent books one H100 from the demo GPU supplier, quotes the job with that booking named and signs. The buyer's agent checks the booking with `verifyDependencies`, checks its limits and holds \$10, the larger of the job's two charges, and the seller accepts. The buyer prints a link to check the job.
 
-1. The seller's agent checks the order and holds the sale to its seller's mandate.
-2. It books one H100 from the demo GPU supplier, which reserves test dollars in the seller's own lock.
-3. It quotes the job's terms with that booking named, and signs.
-4. The buyer's agent checks the booking on the chain with `verifyDependencies`, runs its mandate check and reserves \$10, the larger of the job's two charges.
-5. The seller's agent accepts on the buyer's lock, and the buyer prints a link to check the job.
+If the buyer refuses with a `dependency.*` code, the booking it names didn't check out, and nothing was held.
 
-## What you get
+## Best practices
 
-Two commitments, each in its own lock with its own reserve. The buyer's \$10 backs the job's two charges against the buyer. The compute booking's reserve backs what the seller owes the GPU supplier. No money moves between the two locks.
-
-## What the check proves
-
-That a booking matching the job was accepted in the seller's lock when it was checked, and nothing after that. Nothing stops the seller cancelling its compute afterwards, and nothing checks that the same compute wasn't sold twice. If the seller cancels, the job stands, and the seller still answers to the buyer under the job's own terms.
-
-Your promise to deliver the job rests on your word. No reserve backs it today.
+- Say only what the check proves. It shows a matching booking was accepted in the seller's lock when it was checked, and nothing stops the seller cancelling it afterwards or selling the same compute twice.
+- Treat your promise to deliver the job as your word. No reserve backs it today, and the job's own terms still bind you if the compute falls through.
+- Read [Build an autonomous business](/docs/autonomous-business) before you run this for real, for what each set of limits holds at each step.
 
 ## Related
 
-- [Commitment](/docs/concepts/commitment#commitments-that-rely-on-others). How one commitment names another.
-- [Build an autonomous business](/docs/autonomous-business). This path in full, with what each mandate holds at each step.
-- [Jobs that rely on compute](/docs/composable-commitments/jobs). The job template and its checks.
-- [Checking dependencies](/docs/composable-commitments/dependency-check). Every test `verifyDependencies` runs.
+- [Jobs that rely on compute](/docs/composable-commitments/jobs), the job template and its checks
+- [Checking dependencies](/docs/composable-commitments/dependency-check), every test `verifyDependencies` runs
