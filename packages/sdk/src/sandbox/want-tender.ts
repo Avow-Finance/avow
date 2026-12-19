@@ -1,4 +1,4 @@
-import { AUCTION_OPEN_MIN, bookingRequestMismatch } from '@avow-finance/spec'
+import { AUCTION_OPEN_MIN, bookingRequestMismatch, type SignedNotice } from '@avow-finance/spec'
 import type { Hex } from 'viem'
 import type { AuctionOutcome } from './auction-reading.js'
 import type { AwardOrdered, TenderDraft } from './auctions.js'
@@ -103,14 +103,27 @@ export interface TenderInvitee {
   testBusiness: boolean
 }
 
-/** The tender a folder posted for a want, kept so the next call carries it on. */
-export interface KeptWantTender {
+/**
+ * A tender a want started to post: kept before anything is signed, so a run stopped between
+ * posting and keeping what it posted finds the notice again by these fields and never posts a
+ * second for the same want.
+ */
+export interface PostingWantTender {
   want: Want
-  noticeHash: Hex
   item: string
-  closesAt: bigint
   invited: TenderInvitee[]
 }
+
+/** The tender a folder posted for a want, kept so the next call carries it on. */
+export interface KeptWantTender extends PostingWantTender {
+  noticeHash: Hex
+  closesAt: bigint
+}
+
+/** What the folder keeps for a want's tender: one posting, one posted, or none. */
+export type WantTenderRecord = PostingWantTender | KeptWantTender
+
+export const isPosted = (r: WantTenderRecord): r is KeptWantTender => 'noticeHash' in r
 
 export const inviteeOf = (c: WantCandidate): TenderInvitee => ({
   businessId: c.version.supplier,
@@ -118,21 +131,44 @@ export const inviteeOf = (c: WantCandidate): TenderInvitee => ({
   testBusiness: c.testBusiness,
 })
 
-/** Keeps the tender a want posted, or forgets it with null. */
-export const saveWantTender = (store: SandboxStore, kept: KeptWantTender | null) =>
-  write(store, 'want-tender', kept ? { ...kept } : { tender: null })
+/** Keeps the tender a want is posting or posted, or forgets it with null. */
+export const saveWantTender = (store: SandboxStore, kept: WantTenderRecord | null) =>
+  write(store, 'want-tender', { tender: kept ? { ...kept } : null })
+
+/**
+ * What to tell a person when the kept tender can't be read or carried on. Moving the file aside
+ * forgets the tender in this folder alone, and changes nothing Avow holds.
+ */
+export const STUCK_TENDER_WORDS =
+  'If reading it keeps failing, move .avow/want-tender.json aside, which forgets the tender in this folder and changes nothing Avow holds, and the notice stays in .avow/auctions.json.'
 
 const DIGITS = /^[0-9]+$/
+const HASH = /^0x[0-9a-f]{64}$/
 
-/** The tender this folder posted for a want and hasn't seen end, or null when it keeps none. */
-export async function loadWantTender(store: SandboxStore): Promise<KeptWantTender | null> {
+const unreadable = () =>
+  new Error(`The sandbox's want-tender file isn't readable. ${STUCK_TENDER_WORDS}`)
+
+/**
+ * The tender this folder keeps for a want, posting or posted, or null when it keeps none. Anything
+ * but a tender it can read or an explicit `{ tender: null }` throws, so a file that lost its shape
+ * never reads as no tender and lets a second one post.
+ */
+export async function loadWantTenderRecord(store: SandboxStore): Promise<WantTenderRecord | null> {
   const text = await store.read('want-tender')
   if (text === null) return null
-  const json = readJson(text, 'want-tender')
-  const w = json.want
-  if (!isRecord(w)) return null
-  const { what, quantity, deliverBy, maxTotal, offsetMinutes, words } = w
-  const invited = Array.isArray(json.invited) ? json.invited : null
+  let json: Record<string, unknown>
+  try {
+    json = readJson(text, 'want-tender')
+  } catch {
+    throw unreadable()
+  }
+  if (!('tender' in json)) throw unreadable()
+  const t = json.tender
+  if (t === null) return null
+  if (!isRecord(t) || !isRecord(t.want)) throw unreadable()
+  const { what, quantity, deliverBy, maxTotal, offsetMinutes, words } = t.want
+  const invited = Array.isArray(t.invited) ? t.invited : null
+  const posted = t.noticeHash !== undefined || t.closesAt !== undefined
   if (
     typeof what !== 'string' ||
     typeof quantity !== 'number' ||
@@ -141,11 +177,7 @@ export async function loadWantTender(store: SandboxStore): Promise<KeptWantTende
     !DIGITS.test(deliverBy) ||
     typeof maxTotal !== 'string' ||
     !DIGITS.test(maxTotal) ||
-    typeof json.noticeHash !== 'string' ||
-    !/^0x[0-9a-f]{64}$/.test(json.noticeHash) ||
-    typeof json.item !== 'string' ||
-    typeof json.closesAt !== 'string' ||
-    !DIGITS.test(json.closesAt) ||
+    typeof t.item !== 'string' ||
     !invited ||
     !invited.every(
       (i) =>
@@ -153,13 +185,16 @@ export async function loadWantTender(store: SandboxStore): Promise<KeptWantTende
         typeof i.businessId === 'string' &&
         typeof i.name === 'string' &&
         typeof i.testBusiness === 'boolean',
-    )
+    ) ||
+    (posted &&
+      (typeof t.noticeHash !== 'string' ||
+        !HASH.test(t.noticeHash) ||
+        typeof t.closesAt !== 'string' ||
+        !DIGITS.test(t.closesAt)))
   ) {
-    throw new Error(
-      "The sandbox's want-tender file isn't readable. Move the .avow folder aside to start over.",
-    )
+    throw unreadable()
   }
-  return {
+  const posting: PostingWantTender = {
     want: {
       what,
       quantity,
@@ -168,16 +203,48 @@ export async function loadWantTender(store: SandboxStore): Promise<KeptWantTende
       ...(isUtcOffset(offsetMinutes) ? { offsetMinutes } : {}),
       ...(typeof words === 'string' ? { words } : {}),
     },
-    noticeHash: json.noticeHash as Hex,
-    item: json.item,
-    closesAt: BigInt(json.closesAt),
+    item: t.item,
     invited: (invited as TenderInvitee[]).map(({ businessId, name, testBusiness }) => ({
       businessId,
       name,
       testBusiness,
     })),
   }
+  return posted
+    ? { ...posting, noticeHash: t.noticeHash as Hex, closesAt: BigInt(t.closesAt as string) }
+    : posting
 }
+
+/** The tender this folder posted for a want, or null when it keeps none or one still posting. */
+export async function loadWantTender(store: SandboxStore): Promise<KeptWantTender | null> {
+  const record = await loadWantTenderRecord(store)
+  return record && isPosted(record) ? record : null
+}
+
+/**
+ * Whether a tender this folder posted is one `posting` started, read from the notice it keeps: a
+ * tender with the same item, units, delivery, ceiling and invited sellers.
+ */
+export function postedFor(posting: PostingWantTender, notice: SignedNotice): boolean {
+  if (notice.kind !== 'tender') return false
+  const n = notice.notice.message
+  const invited = [...new Set(posting.invited.map((i) => i.businessId))].sort()
+  return (
+    n.item === posting.item &&
+    n.quantity === posting.want.quantity &&
+    n.deliverBy === posting.want.deliverBy &&
+    n.ceiling === posting.want.maxTotal &&
+    n.suppliers.length === invited.length &&
+    n.suppliers.every((s, i) => s === invited[i])
+  )
+}
+
+/**
+ * Whether an order under a want's award is funded, its reserve on the lock, which is when the want
+ * forgets its tender. The SDK's run and the MCP server's both read it here.
+ */
+export const tenderOrderFunded = (status: unknown): boolean =>
+  status === 'reserved' || status === 'accepted'
 
 /**
  * What a want's tender asks of the agent next, read from the outcome as `outcome` checked it.
@@ -262,9 +329,7 @@ export async function runWantTender(
         pollEvery: every,
         ...(p.signal ? { signal: p.signal } : {}),
       })
-      if (ordered.order.status === 'reserved' || ordered.order.status === 'accepted') {
-        await saveWantTender(store, null)
-      }
+      if (tenderOrderFunded(ordered.order.status)) await saveWantTender(store, null)
       return { kind: 'ordered', ordered }
     }
     await calls.sleep(every, p.signal)

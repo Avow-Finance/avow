@@ -3242,6 +3242,7 @@ export function mcpAgent(
         await sandboxAuctions({ store, ...(options.fetch ? { fetch: options.fetch } : {}) })
       ).outcome(notice),
     orderAward: (notice) => auctions.call('order_award', { notice }),
+    pendingSetup: () => wantSetup.pending(),
     book: (w, reading) => bookWant(w, reading),
     testBusinesses: () => sandboxTestBusinesses(options.fetch ? { fetch: options.fetch } : {}),
   })

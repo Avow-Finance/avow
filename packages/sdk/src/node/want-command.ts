@@ -54,11 +54,11 @@ import { readWantWords, restateFor } from './want-words.js'
 
 /** Why `avow-sandbox want --tender` runs no tender from a folder with no agent. */
 const TENDER_NEEDS_MANDATE_COMMAND =
-  "A tender runs only for an agent that already holds a buyer's mandate. With no business yet, want sets one up for one booking at its listed price, so run it again without --tender. Nothing was posted."
+  "A tender runs only for an agent that already holds a buyer's mandate. With no business yet, want sets one up from the want as it would without a tender, so run it again without --tender. Nothing was posted."
 
 /** What a person can do once a tender ended with nothing ordered. */
 const AGAIN_COMMAND =
-  'Running want again without --tender books the best fit at its listed price, if your person still wants it.'
+  'Running want again without --tender books or bargains for the best fit as it would without a tender, if your person still wants it.'
 
 /** Where `avow-sandbox want` keeps its folder, reaches Avow and prints, which a test replaces. */
 export interface WantCommandIo {

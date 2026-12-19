@@ -3,6 +3,7 @@ import {
   dollars,
   NO_SETUP_CEILINGS,
   type ServiceOfferVersion,
+  type SignedNotice,
   serviceOfferTerms,
 } from '@avow-finance/spec'
 import type { Hex } from 'viem'
@@ -18,9 +19,13 @@ import { WantWordsRefused } from './want-quantity.js'
 import {
   type KeptWantTender,
   loadWantTender,
+  loadWantTenderRecord,
   planWantTender,
+  postedFor,
   runWantTender,
+  STUCK_TENDER_WORDS,
   saveWantTender,
+  tenderOrderFunded,
   tenderStep,
   WANT_TENDER_INVITES_MAX,
   WANT_TENDER_OPEN,
@@ -36,11 +41,7 @@ const settlement = {
 const sellerId = (n: number) => `sandbox-${n.toString(16).padStart(2, '0').repeat(20)}`
 
 /** An H100 hour from `supplier` at `cents` a unit, named `name`. */
-function h100(
-  supplier: string,
-  cents: number,
-  name = 'Test H100 tender hour',
-): ServiceOfferVersion {
+function h100(supplier: string, cents: number, name = 'Test H100 hour'): ServiceOfferVersion {
   return {
     supplier,
     item: { name, summary: 'A test hour of H100 time from a test business. Nothing is billed.' },
@@ -111,18 +112,18 @@ describe('whom a want tenders among', () => {
     const refused = h100(sellerId(3), 150)
     const { deps: d } = deps(sellers(a, b, refused), (o) => o === refused)
     const plan = await planWantTender(d, want)
-    expect(plan?.item).toBe('Test H100 tender hour')
+    expect(plan?.item).toBe('Test H100 hour')
     expect(plan?.invited.map((c) => c.version)).toEqual([b, a])
     expect(plan?.invited.every((c) => c.testBusiness)).toBe(true)
   })
 
   it('tenders for the best item two sellers sell, leaving out one sold by a single seller', async () => {
-    const lone = h100(sellerId(1), 100, 'Test H100 hour')
+    const lone = h100(sellerId(1), 100, 'Test H100 spot hour')
     const a = h100(sellerId(2), 190)
     const b = h100(sellerId(3), 200)
     const { deps: d } = deps(sellers(lone, a, b))
     const plan = await planWantTender(d, want)
-    expect(plan?.item).toBe('Test H100 tender hour')
+    expect(plan?.item).toBe('Test H100 hour')
     expect(plan?.invited.map((c) => c.version.supplier)).toEqual([sellerId(2), sellerId(3)])
   })
 
@@ -167,7 +168,7 @@ describe('whom a want tenders among', () => {
     if (!plan) throw new Error('expected a plan')
     expect(WANT_TENDER_OPEN).toBe(AUCTION_OPEN_MIN)
     expect(wantTenderDraft(plan, want)).toEqual({
-      item: 'Test H100 tender hour',
+      item: 'Test H100 hour',
       quantity: 192,
       deliverBy: want.deliverBy,
       suppliers: [sellerId(2), sellerId(1)],
@@ -181,7 +182,7 @@ const NOTICE = `0x${'ab'.repeat(32)}` as Hex
 const kept: KeptWantTender = {
   want: { ...want, offsetMinutes: 540, words: '192 H100 hours' },
   noticeHash: NOTICE,
-  item: 'Test H100 tender hour',
+  item: 'Test H100 hour',
   closesAt: NOW + 300n,
   invited: [{ businessId: sellerId(1), name: 'Seller 0 (test business)', testBusiness: true }],
 }
@@ -193,6 +194,55 @@ describe('the tender a folder keeps for a want', () => {
     expect(await loadWantTender(store)).toEqual(kept)
     await saveWantTender(store, null)
     expect(await loadWantTender(store)).toBeNull()
+    expect(await store.read('want-tender')).toContain('"tender": null')
+  })
+
+  it('reads a tender still posting apart from one posted, and neither as no tender', async () => {
+    const store = memoryStore()
+    const { noticeHash: _, closesAt: __, ...posting } = kept
+    await saveWantTender(store, posting)
+    expect(await loadWantTenderRecord(store)).toEqual(posting)
+    expect(await loadWantTender(store)).toBeNull()
+  })
+
+  it('throws on anything but a tender it can read or an explicit null, saying how to clear it', async () => {
+    for (const text of ['{}', '{"want": null}', '{"tender": {"want": {}}}', 'not json']) {
+      const store = memoryStore()
+      await store.write('want-tender', text)
+      await expect(loadWantTenderRecord(store), text).rejects.toThrow(STUCK_TENDER_WORDS)
+    }
+  })
+
+  it('finds the notice a posting started by its item, units, delivery, ceiling and sellers', () => {
+    const notice = (over: Record<string, unknown> = {}) =>
+      ({
+        kind: 'tender',
+        notice: {
+          message: {
+            item: kept.item,
+            quantity: kept.want.quantity,
+            deliverBy: kept.want.deliverBy,
+            ceiling: kept.want.maxTotal,
+            suppliers: [sellerId(1)],
+            ...over,
+          },
+        },
+      }) as unknown as SignedNotice
+    expect(postedFor(kept, notice())).toBe(true)
+    expect(postedFor(kept, notice({ quantity: 1 }))).toBe(false)
+    expect(postedFor(kept, notice({ ceiling: null }))).toBe(false)
+    expect(postedFor(kept, notice({ suppliers: [sellerId(1), sellerId(2)] }))).toBe(false)
+    expect(postedFor(kept, { kind: 'auction' } as SignedNotice)).toBe(false)
+  })
+
+  it('counts an order funded once its reserve is on the lock', () => {
+    expect(['reserved', 'accepted'].map(tenderOrderFunded)).toEqual([true, true])
+    expect(['open', 'agreed', 'closed', undefined].map(tenderOrderFunded)).toEqual([
+      false,
+      false,
+      false,
+      false,
+    ])
   })
 })
 

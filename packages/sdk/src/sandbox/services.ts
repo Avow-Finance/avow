@@ -61,6 +61,7 @@ import { type Address, type Hex, isAddressEqual, toHex } from 'viem'
 import { AvowApiError, routeAbsent, signingRequestKey } from '../http.js'
 import { quoteService } from '../service/quote.js'
 import { type SandboxAgent, sandboxAgent } from './agent.js'
+import type { KeptAuction } from './auction-kept.js'
 import type { SandboxAuctions } from './auctions.js'
 import { awardedClearing } from './awarded-sale.js'
 import { pause } from './connect.js'
@@ -140,10 +141,14 @@ import { bargainForWant, type WantBargainOutcome } from './want-bargain.js'
 import { sameWant } from './want-setup.js'
 import {
   inviteeOf,
+  isPosted,
   type KeptWantTender,
-  loadWantTender,
+  loadWantTenderRecord,
+  type PostingWantTender,
   planWantTender,
+  postedFor,
   runWantTender,
+  STUCK_TENDER_WORDS,
   saveWantTender,
   type WantTenderEnd,
   wantTenderDraft,
@@ -1997,26 +2002,57 @@ export async function sandboxServices(o: MailboxOptions = {}): Promise<SandboxSe
   const auctions = () =>
     (auctionsHere ??= import('./auctions.js').then((m) => m.sandboxAuctions(o)))
 
-  async function tenderForWant(w: Want): Promise<WantTenderStarted | null> {
-    const earlier = await loadWantTender(store)
-    if (earlier) {
-      if (sameWant(earlier.want, w)) return { tender: earlier, carried: true }
-      throw new Error(
-        `A tender for an earlier want, ${quotedText(earlier.want.what)}, is still open as ${earlier.noticeHash}. Carry it on to its end first. Nothing was posted.`,
-      )
-    }
-    const plan = await planWantTender(wantDeps, w)
-    if (!plan) return null
-    const posted = await (await auctions()).postTender(wantTenderDraft(plan, w))
+  // One want's tender at a time from a folder: the record is read, the notice posted and the
+  // record kept under the folder's buying lock, and the record is kept before anything is signed.
+  const tenderForWant = (w: Want): Promise<WantTenderStarted | null> =>
+    whileSending(store, async () => {
+      const earlier = await loadWantTenderRecord(store)
+      if (earlier && !sameWant(earlier.want, w)) {
+        const which = isPosted(earlier)
+          ? `is still open as ${earlier.noticeHash}`
+          : 'was being posted'
+        throw new Error(
+          `A tender for an earlier want, ${quotedText(earlier.want.what)}, ${which}. Carry it on to its end first, by asking for the same want again. ${STUCK_TENDER_WORDS} Nothing was posted.`,
+        )
+      }
+      if (earlier && isPosted(earlier)) return { tender: earlier, carried: true }
+      const calls = await auctions()
+      if (earlier) {
+        // A run stopped between posting and keeping what it posted: the notice the folder kept
+        // for this want is sent again unchanged, which Avow answers with the one it holds.
+        const kept = (await calls.auctions()).find(
+          (k) => k.role === 'poster' && postedFor(earlier, k.notice),
+        )
+        if (kept) {
+          const again = await calls.postAgain(kept.noticeHash)
+          return { tender: await keepPosted(earlier, again), carried: true }
+        }
+      }
+      const plan = await planWantTender(wantDeps, w)
+      if (!plan) {
+        if (earlier) await saveWantTender(store, null)
+        return null
+      }
+      const posting = { want: w, item: plan.item, invited: plan.invited.map(inviteeOf) }
+      await saveWantTender(store, posting)
+      let posted: KeptAuction
+      try {
+        posted = await calls.postTender(wantTenderDraft(plan, w))
+      } catch (error) {
+        // A notice Avow refused outright was forgotten, so nothing waits to be found again.
+        if (!(error instanceof AvowApiError) || error.definite) await saveWantTender(store, null)
+        throw error
+      }
+      return { tender: await keepPosted(posting, posted), carried: false }
+    })
+  async function keepPosted(posting: PostingWantTender, posted: KeptAuction) {
     const tender: KeptWantTender = {
-      want: w,
+      ...posting,
       noticeHash: posted.noticeHash,
-      item: plan.item,
       closesAt: posted.notice.notice.message.closesAt,
-      invited: plan.invited.map(inviteeOf),
     }
     await saveWantTender(store, tender)
-    return { tender, carried: false }
+    return tender
   }
   const bargain: SandboxServices['bargain'] = (choice, w, p = {}) =>
     bargainForWant(

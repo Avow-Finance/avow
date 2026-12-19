@@ -83,7 +83,7 @@ If the award lapses after its ten minutes, the next bid gets an award of its own
 
 ## From one sentence
 
-An agent that already holds a budget can run the same tender from what you want, without naming sellers. Ask for bids, such as "Get me bids for 192 Test H100 tender hours by tomorrow, no more than \$400", and your agent calls `want` with `tender` set, or runs `npx avow-sandbox want --tender` with the usual fields. It invites the test sellers whose offers pass your limits, with your \$400 as the most a bid may total, waits for the close and orders under the award, as [Wants](/docs/reference/want#run-a-tender-instead) describes. When fewer than two sellers pass, it books the best one at its listed price.
+An agent that already holds a budget can run the same tender from what you want, without naming sellers. Ask for bids, such as "Get me bids for 192 Test H100 tender hours by tomorrow, no more than \$400", and your agent calls `want` with `tender` set, or runs `npx avow-sandbox want --tender` with the usual fields. It invites the test sellers whose offers pass your limits, with your \$400 as the most a bid may total, waits for the close and orders under the award, as [Wants](/docs/reference/want#run-a-tender-instead) describes. When fewer than two sellers pass, it books or bargains for the best fit as it would without a tender.
 
 ## Best practices
 

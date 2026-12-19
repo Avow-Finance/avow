@@ -7,10 +7,13 @@ import { momentWords } from '../sandbox/time-words.js'
 import type { Want } from '../sandbox/want.js'
 import { sameWant } from '../sandbox/want-setup.js'
 import {
+  isPosted,
   type KeptWantTender,
-  loadWantTender,
+  loadWantTenderRecord,
+  STUCK_TENDER_WORDS,
   saveWantTender,
   type TenderInvitee,
+  tenderOrderFunded,
   tenderStep,
   type WantTenderEnd,
 } from '../sandbox/want-tender.js'
@@ -59,6 +62,7 @@ export function tenderPostedLines(started: WantTenderStarted): string[] {
     `${started.carried ? 'This folder already posted a tender for this want' : 'Posted a sealed tender'}, ${t.noticeHash}, for ${w.quantity} of ${quotedText(t.item)} delivered by ${momentWords(w.deliverBy, w.offsetMinutes)}, inviting ${listed(t.invited.map(inviteeWords))}, the sellers whose offers passed your mandate check.`,
     `Bidding closes ${momentWords(t.closesAt, w.offsetMinutes)}, and a bid over your person's ${formatUsd(w.maxTotal)} in all is refused when it arrives.`,
     "At the close Avow awards the lowest bid both sides' mandates allow, and the award lets your agent place one order at that price, held to your mandate again before it's signed. Nothing is reserved yet.",
+    AWARD_APPROVES_NOTHING,
     AUCTION_SEALED,
   ]
 }
@@ -68,6 +72,8 @@ export function tenderWaitingLines(t: KeptWantTender, how: string): string[] {
   return [
     `Tender ${t.noticeHash} for ${t.want.quantity} of ${quotedText(t.item)} takes bids until ${momentWords(t.closesAt, t.want.offsetMinutes)}, and nothing is shown or reserved before then.`,
     how,
+    AWARD_APPROVES_NOTHING,
+    AUCTION_SEALED,
   ]
 }
 
@@ -80,19 +86,23 @@ export function tenderEndLines(
   how: AwardSteps,
   again: string,
 ): string[] {
-  if (end.kind === 'ordered') return awardOrderedLines(end.ordered, now, named, how)
+  if (end.kind === 'ordered') {
+    return [...awardOrderedLines(end.ordered, now, named, how), AUCTION_SEALED]
+  }
   const nothing = `Nothing was ordered or reserved. ${again}`
   if (end.kind === 'unawarded') {
     return [
       `Tender ${t.noticeHash} closed with no bid Avow could award. Either no invited seller bid, each bid was over your person's ${formatUsd(t.want.maxTotal)}, or a mandate refused it at the close.`,
       nothing,
       AWARD_APPROVES_NOTHING,
+      AUCTION_SEALED,
     ]
   }
   return [
     `Each award on tender ${t.noticeHash} ended with no order, and Avow has no further bid to fall back to.`,
     nothing,
     AWARD_APPROVES_NOTHING,
+    AUCTION_SEALED,
   ]
 }
 
@@ -125,20 +135,20 @@ export const WANT_TENDER_PROPERTY = {
   tender: {
     type: 'boolean',
     description:
-      'Only when your person asks for bids, such as "get me quotes" or "run a tender", and only with authority already approved: true runs a sealed tender among the sellers of one item whose offers pass your mandate check, at most 5, with max_total as the most any bid may total, open 5 minutes, instead of booking the first fit. It posts and answers at once. Then call want with wait_seconds and no other arguments until it ends: after the close it orders under Avow\'s award, held to your mandate, and answers as a booking does. With fewer than two such sellers it books the best fit as it would without a tender. Never set it with no business yet, and never on your own',
+      'Only when your person asks for bids, such as "get me quotes" or "run a tender", and only with authority already approved: true runs a sealed tender among the sellers of one item whose offers pass your mandate check, at most 5, with max_total as the most any bid may total, open 5 minutes, instead of booking the first fit. It posts and answers at once. Then call want with wait_seconds and no other arguments until it ends: after the close it orders under Avow\'s award, held to your mandate, and answers as a booking does. With fewer than two such sellers it books or bargains for the best fit as it would without a tender. Never set it with no business yet, and never on your own',
   },
 } as const
 
 /** Why a want can't run a tender for an agent with no business yet. */
 export const TENDER_NEEDS_MANDATE =
-  "A tender runs only for an agent that already holds a buyer's mandate. With no business yet, want sets one up for one booking at its listed price, so call want again without tender. Nothing was posted."
+  "A tender runs only for an agent that already holds a buyer's mandate. With no business yet, want sets one up from the want as it would without a tender, so call want again without tender. Nothing was posted."
 
 /** What the model does once a tender is posted or still takes bids. */
 const CARRY_ON_TOOL = `Call want with wait_seconds and no other arguments to wait for the close, then read Avow's award and order under it. Tell your person the tender is open first.`
 
 /** What the model can do once a tender ended with nothing ordered. */
 const AGAIN_TOOL =
-  'Calling want again without tender books the best fit at its listed price, if your person still wants it.'
+  'Calling want again without tender books or bargains for the best fit as it would without a tender, if your person still wants it.'
 
 /** What the `want` tool reaches for a tender, which the server hands in and a test replaces. */
 export interface WantTenderToolDeps {
@@ -149,6 +159,8 @@ export interface WantTenderToolDeps {
   outcome: (noticeHash: KeptWantTender['noticeHash']) => Promise<AuctionOutcome>
   /** Orders under the award and answers as the `order_award` tool does. */
   orderAward: (noticeHash: KeptWantTender['noticeHash']) => Promise<ToolAnswer>
+  /** Whether the folder keeps a want a setup was started for, which `wantSetup` carries on. */
+  pendingSetup: () => Promise<boolean>
   /** Books a want as it would without a tender. */
   book: (want: Want, reading?: WantReadingFor) => Promise<ToolAnswer>
   testBusinesses: () => Promise<TestBusinesses>
@@ -181,7 +193,7 @@ export function wantTenderTool(deps: WantTenderToolDeps) {
         const told = await deps.book(words.want, words.reading)
         return {
           ...told,
-          text: `Fewer than two sellers of one item passed your mandate check, so there was no one to tender among, and this want books the best fit as it would without a tender. ${told.text}`,
+          text: `Fewer than two sellers of one item passed your mandate check, so there was no one to tender among, and this want books or bargains for the best fit as it would without a tender. ${told.text}`,
           structured: { ...told.structured, tender: null },
         }
       }
@@ -207,13 +219,28 @@ export function wantTenderTool(deps: WantTenderToolDeps) {
     }
   }
 
+  /** The kept tender's outcome, or an error that says how to clear a tender stuck on its read. */
+  async function readOutcome(t: KeptWantTender): Promise<AuctionOutcome> {
+    try {
+      return await deps.outcome(t.noticeHash)
+    } catch (error) {
+      if (!(error instanceof Error)) throw error
+      throw new Error(
+        `Tender ${t.noticeHash} couldn't be read. ${error.message} ${STUCK_TENDER_WORDS}`,
+        {
+          cause: error,
+        },
+      )
+    }
+  }
+
   /** Reads the kept tender, waiting up to `waitMs` while it takes bids, and acts on its outcome. */
   async function carryOn(t: KeptWantTender, waitMs: number): Promise<ToolAnswer> {
     const until = Date.now() + waitMs
     const every = deps.pollEvery ?? 2_000
     const { name, words } = await namerFrom(deps.testBusinesses)
     for (;;) {
-      const step = tenderStep(await deps.outcome(t.noticeHash))
+      const step = tenderStep(await readOutcome(t))
       if (step === 'unawarded' || step === 'lapsed') {
         await saveWantTender(deps.store, null)
         const now = deps.clock()
@@ -229,8 +256,12 @@ export function wantTenderTool(deps: WantTenderToolDeps) {
       }
       if (step === 'order') {
         const told = await deps.orderAward(t.noticeHash)
-        if (told.structured.status === 'booked') await saveWantTender(deps.store, null)
-        return { ...told, structured: { ...told.structured, tender: t.noticeHash } }
+        if (tenderOrderFunded(told.structured.orderStatus)) await saveWantTender(deps.store, null)
+        return {
+          ...told,
+          text: `${told.text} ${AUCTION_SEALED}`,
+          structured: { ...told.structured, tender: t.noticeHash },
+        }
       }
       const left = until - Date.now()
       if (left <= 0) {
@@ -262,11 +293,20 @@ export function wantTenderTool(deps: WantTenderToolDeps) {
       }
       if (args.tender === true && !connected) throw new RangeError(TENDER_NEEDS_MANDATE)
       if (!connected) return null
-      const kept = await loadWantTender(deps.store)
-      if (kept && !given) return carryOn(kept, readWait(args))
+      // A want kept for a setup the person approved books that setup's own booking first.
+      if (await deps.pendingSetup()) return null
+      const kept = await loadWantTenderRecord(deps.store)
+      if (kept && !given) {
+        if (isPosted(kept)) return carryOn(kept, readWait(args))
+        throw new Error(
+          `A tender for ${quotedText(kept.want.what)} was being posted when this agent last stopped. Call want again with the same fields and tender to finish posting it, which never posts a second. Nothing was posted now.`,
+        )
+      }
       if (kept) {
         const read = readWantInput(fields(args), deps.clock())
-        if (!('error' in read) && sameWant(kept.want, read)) return carryOn(kept, readWait(args))
+        if (!('error' in read) && sameWant(kept.want, read)) {
+          return isPosted(kept) ? carryOn(kept, readWait(args)) : post(args)
+        }
       }
       return args.tender === true ? post(args) : null
     },
