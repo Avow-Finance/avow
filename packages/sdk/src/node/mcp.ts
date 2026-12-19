@@ -103,7 +103,7 @@ import { retryFacts } from './booking-words.js'
 import { type Namer, namerFrom } from './business-words.js'
 import {
   approvedFirst,
-  CARRY_ON,
+  carryOn,
   readWait,
   STATUS_WAIT_MAX,
   WAIT_INPUT,
@@ -191,7 +191,7 @@ import {
 } from './tool-sets.js'
 import { bookedLines, sellerWords, unsentLines, wantFacts, wantRefusal } from './want.js'
 import { bargainedLines, bargainFacts, bargainingLines, bargainStartWords } from './want-bargain.js'
-import { ONCE_CONNECTED, WANT_FIRST } from './want-first.js'
+import { folderNamesDemoGpu, onceConnected, WANT_FIRST } from './want-first.js'
 import {
   approvedBookingAnswer,
   BOOK_PENDING_WANT,
@@ -789,7 +789,7 @@ export const MCP_TOOLS = [
           type: 'string',
           enum: ['raise_limit', 'name_supplier', 'open_mode', 'change'],
           description:
-            'raise_limit for a higher limit, name_supplier for one supplier, open_mode for every supplier the testnet registry lists, up to a cap, or change for several changes to your mandate at once, each with a reason. Left out, it is read from the fields you give when only one kind takes them. A list or an object sent as JSON text reads as the value it spells',
+            'raise_limit for a higher limit, name_supplier for one supplier, open_mode for every supplier the testnet registry lists, up to a cap, or change for several changes to your mandate at once, each with a reason. Left out, it is read from the fields you give when only one kind takes them, except open_mode, which you always name. A list or an object sent as JSON text reads as the value it spells',
         },
         limit: {
           type: 'string',
@@ -1392,7 +1392,12 @@ export const NOT_CONNECTED = `This agent isn't connected to a business yet. ${WA
  * What the model hears about the agent's connection. `asked` is the business a connect call named,
  * so a folder already connected elsewhere says so.
  */
-function connectionAnswer(c: Connection, asked?: string, opened = false): ToolAnswer {
+function connectionAnswer(
+  c: Connection,
+  asked?: string,
+  opened = false,
+  demoGpu = false,
+): ToolAnswer {
   // A card shows the name as `quotedText` gives it, so a name Avow held from before the rule for
   // new names can't hide or reorder what the card says.
   // A page that opened by itself leads with its pairing code, on a line of its own.
@@ -1406,7 +1411,7 @@ function connectionAnswer(c: Connection, asked?: string, opened = false): ToolAn
             shownLabel: quotedText(c.label),
             opened,
             ...(opened ? { sayFirst: pairingHeadline(c.pairingCode) } : {}),
-            next: ONCE_CONNECTED,
+            next: onceConnected(demoGpu),
           }
         : // A client that hands the model the structured answer alone still points it at want.
           c.at === 'none'
@@ -1441,7 +1446,7 @@ function connectionAnswer(c: Connection, asked?: string, opened = false): ToolAn
             ]),
         `Avow holds the request until ${when(c.expiresAt)}.`,
         waitSentence('status', opened),
-        ONCE_CONNECTED,
+        onceConnected(demoGpu),
         'Your key stays in .avow on this machine. Never print it or send it to anyone, your person included.',
       ])
     case 'enrolling':
@@ -1452,7 +1457,7 @@ function connectionAnswer(c: Connection, asked?: string, opened = false): ToolAn
       return answer(
         asked !== undefined && asked !== c.businessId
           ? `This folder's agent is already connected to ${c.businessId} as ${c.agentId}. Connect an agent for ${asked} from a fresh folder.`
-          : `Connected to ${c.businessId} as ${c.agentId}, under a mandate that runs until ${when(c.expiry)} unless the business revokes it first. ${CARRY_ON}`,
+          : `Connected to ${c.businessId} as ${c.agentId}, under a mandate that runs until ${when(c.expiry)} unless the business revokes it first. ${carryOn(demoGpu)}`,
       )
     case 'revoked':
       return refusedAnswer(answer(REVOKED_KEY_LEAD, true), 'agent.revoked')
@@ -1573,7 +1578,7 @@ export function mcpAgent(
       fresh &&
       c.at === 'waiting' &&
       (await opener.open({ kind: 'connect', agentKey: c.agentKey }, c.link)).opened
-    return connectionAnswer(c, business ?? undefined, opened)
+    return connectionAnswer(c, business ?? undefined, opened, await folderNamesDemoGpu(store))
   }
 
   /** The tool sets on now, as `toolSets` on the agent describes them. */
@@ -1626,7 +1631,7 @@ export function mcpAgent(
   async function unready(): Promise<ToolAnswer | null> {
     const c = await connection.state()
     if (c.at === 'connected') return null
-    const told = connectionAnswer(c)
+    const told = connectionAnswer(c, undefined, false, await folderNamesDemoGpu(store))
     return {
       ...told,
       text: c.at === 'none' ? told.text : `This agent has no authority yet. ${told.text}`,
@@ -2369,7 +2374,8 @@ export function mcpAgent(
       )
     }
     const facts = requestFacts(outcome.asked)
-    const { lead, opened } = await askLead(outcome.asked)
+    // A sale already waiting on a person keeps its link, and its page opens only for a fresh ask.
+    const { lead, opened } = await askLead(outcome.asked, outcome.askedNow)
     return {
       text: `${lead}\n\n${saleWaitSentence(orderId, outcome.asked)} ${requestSentence(outcome.asked)}`,
       structured: { order: orderId, asked: true, ...facts, opened },
@@ -3438,7 +3444,8 @@ export function mcpAgent(
             const forWant = await wantSetup.status(wait)
             if (forWant) return await announced(forWant)
           }
-          const told = connectionAnswer(await connection.status(wait))
+          const now = await connection.status(wait)
+          const told = connectionAnswer(now, undefined, false, await folderNamesDemoGpu(store))
           const answered = wait > 0 ? await withAuthority(told) : told
           return await announced(await withPendingWant(answered))
         }
@@ -3531,7 +3538,7 @@ export interface ServeIo {
 }
 
 /** What the server tells every client about its tools, after the agent's folder. */
-const INSTRUCTIONS = `These tools act as one business's agent on Avow's sandbox, on Tempo's testnet, with test dollars. ${WANT_FIRST} With no business yet, want proposes the setup and that one booking behind one link, and with a business it books within the mandate. Otherwise, until the agent is connected, connect asks a business your person already has for authority, or set_up_avow sets a new business up with a budget and no particular purchase, and either gives a link for the person to approve on their phone, or opens that page in their browser when this server runs on the computer they're at. Only they approve, and the agent's key never leaves this machine. The server lists the buying tools first. When your person asks you to sell, to bargain, to start workers, to run an auction or for the advanced tools, call enable_tools with that set before you look for a tool. book books Avow's demo GPU supplier alone, so it isn't listed until enable_tools turns on gpu_demo. Call status or setup_status with wait_seconds to hear the moment the approval lands, then carry on with the task you were given, within the mandate, without waiting to be asked again. Once connected, the agent commits the business only within the mandate the business signed. A refusal comes from the SDK checking the mandate on this machine, from Avow, from Avow's relay, from the lock or from the account's keychain. It names which, gives the reason code and the amounts, and says when the same booking could pass. A reserve that never landed with no reason given comes back as a failure, and the same booking might pass on another try.`
+const INSTRUCTIONS = `These tools act as one business's agent on Avow's sandbox, on Tempo's testnet, with test dollars. ${WANT_FIRST} With no business yet, want proposes the setup and that one booking behind one link, and with a business it books within the mandate. Otherwise, until the agent is connected, connect asks a business your person already has for authority, or set_up_avow sets a new business up with a budget and no particular purchase, and either gives a link for the person to approve on their phone, or opens that page in their browser when this server runs on the computer they're at. Only they approve, and the agent's key never leaves this machine. The server lists the buying tools first. When your person asks you to sell, to bargain, to start workers, to run an auction or for the advanced tools, call enable_tools with that set before you look for a tool. book books Avow's demo GPU supplier, avow-demo-gpu, alone, so call book when your person asks for that supplier by name and want for anything else. book is listed until the folder connects, then where its mandate names that supplier or a GPU booking waits on a person, and enable_tools with gpu_demo lists it otherwise. Call status or setup_status with wait_seconds to hear the moment the approval lands, then carry on with the task you were given, within the mandate, without waiting to be asked again. Once connected, the agent commits the business only within the mandate the business signed. A refusal comes from the SDK checking the mandate on this machine, from Avow, from Avow's relay, from the lock or from the account's keychain. It names which, gives the reason code and the amounts, and says when the same booking could pass. A reserve that never landed with no reason given comes back as a failure, and the same booking might pass on another try.`
 
 /**
  * Serves MCP over stdio, a JSON-RPC message per line, for the agent in `dir`. When the client

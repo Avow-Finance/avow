@@ -1,9 +1,15 @@
 import { mkdtempSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { pairingCode, SANDBOX_PATHS, SERVICE_CATEGORY, verifyApiRequest } from '@avow-finance/spec'
+import {
+  DEMO_GPU_SUPPLIER,
+  pairingCode,
+  SANDBOX_PATHS,
+  SERVICE_CATEGORY,
+  verifyApiRequest,
+} from '@avow-finance/spec'
 import { describe, expect, it, vi } from 'vitest'
-import { loadAgentItem, saveAgentItem } from '../sandbox/store.js'
+import { loadAgentItem, memoryStore, saveAgentItem, write } from '../sandbox/store.js'
 import { folderWithAgent, json, wire } from '../test/agent-folder.js'
 import { deployment, LOCK } from '../test/sandbox-business.js'
 import { SELLER, testSellersList } from '../test/test-sellers.js'
@@ -20,7 +26,14 @@ vi.mock('../moderato.js', async (original) => ({
 
 const { mcpAgent } = await import('./mcp.js')
 const { approvalOpener } = await import('./open-approval.js')
-const { ONCE_CONNECTED, SETUP_BOOKS_NOTHING, WANT_FIRST } = await import('./want-first.js')
+const {
+  buyWith,
+  folderNamesDemoGpu,
+  ONCE_CONNECTED,
+  onceConnected,
+  SETUP_BOOKS_NOTHING,
+  WANT_FIRST,
+} = await import('./want-first.js')
 const { TOOL_SET_OF } = await import('./tool-sets.js')
 
 /** The phrase every answer and description before authority uses to send a purchase to want. */
@@ -102,12 +115,15 @@ describe('a capable model takes want for a purchase from any state', () => {
     const { fetch } = avow()
     const agent = mcpAgent(dir, { fetch, pollEvery: 20 })
     const listed = (await agent.listed()) as Listed[]
-    // The list a new folder shows leads with want, and leaves out book.
+    // The list a new folder shows leads with want, and holds book after the buying tools, since
+    // Avow's quickstart prompt books the demo GPU supplier before the folder connects.
     expect(listed[0]?.name).toBe('want')
-    expect(listed.map((t) => t.name)).not.toContain('book')
-    expect(listed.every((t) => TOOL_SET_OF[t.name as keyof typeof TOOL_SET_OF] === 'buying')).toBe(
-      true,
-    )
+    expect(listed.at(-1)?.name).toBe('book')
+    expect(
+      listed
+        .slice(0, -1)
+        .every((t) => TOOL_SET_OF[t.name as keyof typeof TOOL_SET_OF] === 'buying'),
+    ).toBe(true)
     // Each tool a model could take for a way in names want for a purchase, in what it reads.
     for (const name of ['status', 'connect', 'set_up_avow', 'test_sellers', 'enable_tools']) {
       const t = listed.find((l) => l.name === name)
@@ -148,10 +164,44 @@ describe('a capable model takes want for a purchase from any state', () => {
     const told = await connected.call('status', {})
     expect(told.structured).toMatchObject({ at: 'connected' })
     expect(told.text).toMatch(SENDS_TO_WANT)
+    expect(told.text).not.toContain('call book')
     const listed = (await connected.listed()).map((t) => t.name)
     expect(listed[0]).toBe('want')
-    // A mandate that reaches no GPU adapter lists no book.
+    // Once connected, a mandate that reaches no GPU adapter lists no book.
     expect(listed).not.toContain('book')
+  })
+
+  it("says book for Avow's demo GPU supplier and want for the rest, where the folder names it", async () => {
+    const { fetch } = avow()
+    const demo = mcpAgent(await connectedFolder({ demoGpu: true }), { fetch })
+    const told = await demo.call('status', {})
+    expect(told.text).toContain(buyWith(true))
+    expect(told.text).not.toContain(buyWith(false))
+    // Before it connects, the folder's connect ask is what names the supplier.
+    const store = memoryStore()
+    expect(await folderNamesDemoGpu(store)).toBe(false)
+    await write(store, 'request', {
+      agentKey: `0x${'1'.repeat(64)}`,
+      businessId: null,
+      trial: true,
+    })
+    expect(await folderNamesDemoGpu(store)).toBe(true)
+    await write(store, 'request', {
+      agentKey: `0x${'1'.repeat(64)}`,
+      businessId: null,
+      proposal: { buyer: { suppliers: [DEMO_GPU_SUPPLIER] } },
+    })
+    expect(await folderNamesDemoGpu(store)).toBe(true)
+    await write(store, 'request', {
+      agentKey: `0x${'1'.repeat(64)}`,
+      businessId: null,
+      proposal: { buyer: { suppliers: [SELLER] } },
+    })
+    expect(await folderNamesDemoGpu(store)).toBe(false)
+    expect(onceConnected(true)).toContain(
+      `call book for Avow's demo GPU supplier (${DEMO_GPU_SUPPLIER})`,
+    )
+    expect(WANT_FIRST).toContain(`${DEMO_GPU_SUPPLIER}, which only book reaches`)
   })
 
   it("keeps book apart, as Avow's demo GPU supplier's alone, listed where the mandate reaches it", async () => {
@@ -292,8 +342,12 @@ describe('a request an agent asks for', () => {
     expect(empty.isError).toBe(true)
     expect(empty.text).toContain('kind is missing')
     expect(empty.text).toContain('Send kind change with')
-    const mixed = await agent.call('request_change', { supplier: 'x', cap: 5 })
-    expect(mixed.text).toContain('belong to name_supplier and open_mode')
+    const mixed = await agent.call('request_change', { supplier: 'x', per_commitment: 5 })
+    expect(mixed.text).toContain('belong to name_supplier and change')
+    // A cap alone never opens the lock to every listed supplier.
+    const cap = await agent.call('request_change', { cap: '400' })
+    expect(cap.isError).toBe(true)
+    expect(cap.text).toContain('Send kind open_mode with cap')
     expect(api.asks).toEqual([])
   })
 })

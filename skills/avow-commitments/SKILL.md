@@ -15,7 +15,7 @@ A commitment is the wrong tool for paying as you go. When you pay for what you'v
 
 ## When your person wants to buy something
 
-When your person says what they want to buy, such as "I want 8 H100s for 24 hours by Friday, no more than $400", call `want` with their words, whatever state you're in. It sets up the business and the booking together, with one link and one passkey, so don't call `set_up_avow` or `test_sellers` first, and don't build a mandate by hand. [When your person wants something by a time for a price](#when-your-person-wants-something-by-a-time-for-a-price) says how to read their sentence and what to tell them.
+When your person says what they want to buy, such as "I want 8 H100s for 24 hours by Friday, no more than $400", call `want` with their words, whatever state you're in. It sets up the business and the booking together, with one link and one passkey, so don't call `set_up_avow` or `test_sellers` first, and don't build a mandate by hand. The one exception is Avow's demo GPU supplier, `avow-demo-gpu`, which only `book` reaches. When your person asks for it by name, set up with `set_up_avow` naming that supplier, then call `book`. [When your person wants something by a time for a price](#when-your-person-wants-something-by-a-time-for-a-price) says how to read their sentence and what to tell them.
 
 ## Installing Avow
 
@@ -23,7 +23,7 @@ When Avow's tools haven't reached you yet, follow https://avow.docs.buildwithfer
 
 ## The tools your server lists
 
-The server lists the buying tools first, `want` leading them, enough to connect, buy within your mandate and check what you made. The rest come in sets you turn on with `enable_tools` when your person asks for them. Turn on `selling` to sell a service or a job, `negotiation` to bargain a thread order by hand, `workers` to hand workers a slice, `auctions` for a tender, an auction or a bid, `gpu_demo` for `book`, which books Avow's demo GPU supplier alone, and `advanced` for `search_offers`, `withdraw_order` and `commitment_events`. `want` bargains within a budget by itself, so buying needs no set. When a tool this skill names isn't in your list, turn its set on first. Your client may list the new tools at once, or only after your person restarts it, and the folder keeps the choice either way. Turning a set on grants nothing, since every tool checks your mandate as it always does.
+The server lists the buying tools first, `want` leading them, enough to connect, buy within your mandate and check what you made. The rest come in sets you turn on with `enable_tools` when your person asks for them. Turn on `selling` to sell a service or a job, `negotiation` to bargain a thread order by hand, `workers` to hand workers a slice, `auctions` for a tender, an auction or a bid, `gpu_demo` for `book`, which books Avow's demo GPU supplier alone and is listed until you connect, and `advanced` for `search_offers`, `withdraw_order` and `commitment_events`. `want` bargains within a budget by itself, so buying needs no set. When a tool this skill names isn't in your list, turn its set on first. Your client may list the new tools at once, or only after your person restarts it, and the folder keeps the choice either way. Turning a set on grants nothing, since every tool checks your mandate as it always does.
 
 ## Connecting
 
@@ -47,7 +47,7 @@ Your key stays in `.avow` on the machine that made it. Never print it, return it
 
 - `authority` says what you can commit right now: how much you can hold in bookings at once, what your key can still move today, and which suppliers you may book.
 - `check` says whether a booking would pass, without booking or moving money. When it wouldn't, it names the reason code and the layer that would refuse. Give it an offer and a quantity to check an order for a service the same way.
-- `book` books Avow's demo GPU supplier, a test business, and never a test seller's offer, so it isn't how you buy what your person asks for. It's in the `gpu_demo` set, listed once your mandate names that supplier. It makes the commitment and reserves the money in your business's lock, and answers with a link anyone can open to check it.
+- `book` books Avow's demo GPU supplier, a test business, and never a test seller's offer, so it isn't how you buy what your person asks for. It's in the `gpu_demo` set, listed until you connect and then while your mandate names that supplier. When your person asks for the demo GPU supplier by name, as Avow's quickstart prompt does, use `book`, and use `want` for anything else. It makes the commitment and reserves the money in your business's lock, and answers with a link anyone can open to check it.
   When your mandate allows several suppliers and you named none, it books nothing and lists them. Choose one that fits what your person asked for and ask again with it. Never take the first one because it's first.
 - `confirm_booking` books the one quote your person confirmed on the card `book` gave. Call it only after they said yes to that option.
 - `commitments` lists what you've made, each with its state on the lock, its link and what cancelling it costs now. Before anyone cancels, tell your person whether it's still free, and if not the most it can cost and why.

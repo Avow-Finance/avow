@@ -1,3 +1,4 @@
+import { buyWith } from './want-first.js'
 /**
  * How an agent learns its person approved and carries on with its task. A status tool can wait for
  * the approval to land, so the model hears it the moment it does, and the answer that says the
@@ -76,6 +77,9 @@ export const approvedFirst = <T extends { text: string }>(answer: T): T => ({
   text: `${APPROVED} Tell your person "${APPROVED}" first, then carry on. ${answer.text}`,
 })
 
-/** What the model hears once the agent holds its authority. */
-export const CARRY_ON =
-  "Your person approved, so carry on with the task they gave you now, without waiting to be asked again, and only within the limits they signed, which authority reads. To buy what they asked for, call want with their words, which finds the seller and books within these limits. If they gave you no task beyond connecting, tell them you're connected and ask what they want done. A booking the mandate hands to your person waits for their approval. A booking outside the limits needs a change your person approves, so ask with request_change, and never work around a refusal."
+/** What the model hears once the agent holds its authority, with where a purchase goes. */
+export const carryOn = (demoGpu = false): string =>
+  `Your person approved, so carry on with the task they gave you now, without waiting to be asked again, and only within the limits they signed, which authority reads. ${buyWith(demoGpu)} If they gave you no task beyond connecting, tell them you're connected and ask what they want done. A booking the mandate hands to your person waits for their approval. A booking outside the limits needs a change your person approves, so ask with request_change, and never work around a refusal.`
+
+/** The same, for a folder whose mandate doesn't name Avow's demo GPU supplier. */
+export const CARRY_ON = carryOn()

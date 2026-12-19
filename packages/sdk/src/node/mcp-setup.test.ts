@@ -1,4 +1,5 @@
 import {
+  DEMO_GPU_SUPPLIER,
   encodeApiBody,
   SANDBOX_PATHS,
   TRIAL_BUYER_REASONS,
@@ -21,7 +22,7 @@ vi.mock('../moderato.js', async (original) => ({
 
 const { mcpSetup, setupAnswer, setupTools, SETUP_TOOL_DEFS, testSellerCategoryProblem } =
   await import('./mcp-setup.js')
-const { SETUP_BOOKS_NOTHING, WANT_FIRST } = await import('./want-first.js')
+const { onceConnected, SETUP_BOOKS_NOTHING, WANT_FIRST } = await import('./want-first.js')
 
 const NOW = Math.floor(Date.now() / 1000)
 const json = (body: unknown, status = 200) =>
@@ -231,6 +232,21 @@ describe('a setup set_up_avow proposes, beside want', () => {
     const read = await tools.call('setup_status', {})
     expect(read.structured).toMatchObject({ at: 'waiting' })
     expect(read.text).not.toContain(SETUP_BOOKS_NOTHING)
+  })
+
+  it("names book for Avow's demo GPU supplier when the setup names it, and want for the rest", async () => {
+    const avow = waitingAvow()
+    const tools = setupTools({ store: memoryStore(), fetch: avow.fetch })
+    const started = await tools.call('set_up_avow', {
+      ...input,
+      buyer: { ...input.buyer, suppliers: [DEMO_GPU_SUPPLIER] },
+    })
+    expect(started.structured).toMatchObject({ at: 'waiting', demoGpu: true })
+    expect(started.text).toContain(onceConnected(true))
+    // The quickstart's setup books the demo supplier with book, so want isn't offered in its place.
+    expect(started.text).not.toContain(SETUP_BOOKS_NOTHING)
+    const read = await tools.call('setup_status', {})
+    expect(read.text).toContain(onceConnected(true))
   })
 
   it('refuses categories that hold none of what a named test seller sells, and only those', () => {

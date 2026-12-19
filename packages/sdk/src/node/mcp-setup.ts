@@ -27,7 +27,7 @@ import { sandboxTestSellers } from '../sandbox/test-sellers.js'
 import { momentWords } from '../sandbox/time-words.js'
 import { readTrialProposal } from '../sandbox/trial.js'
 import { personOffset } from '../sandbox/want-setup.js'
-import { CARRY_ON, readWait, WAIT_INPUT, waitFor, waitSentence } from './carry-on.js'
+import { carryOn, readWait, WAIT_INPUT, waitFor, waitSentence } from './carry-on.js'
 import { refusalCodeOf, refusedAnswer } from './next-step.js'
 import {
   type ApprovalOpener,
@@ -38,7 +38,13 @@ import {
 } from './open-approval.js'
 import { readSetupInput, SETUP_INPUT_SHAPE } from './setup-input.js'
 import type { ToolAnswer } from './tool-answer.js'
-import { SETUP_BOOKS_NOTHING, WANT_FIRST } from './want-first.js'
+import {
+  folderNamesDemoGpu,
+  namesDemoGpu,
+  onceConnected,
+  SETUP_BOOKS_NOTHING,
+  WANT_FIRST,
+} from './want-first.js'
 
 /**
  * The tools that set a business up from the agent's side. `set_up_avow` starts or resumes a setup
@@ -114,6 +120,8 @@ export type SetupState =
       earlierLink: EarlierLink
       /** Whether the agent can get a fresh quote for the setup's booking while it waits. */
       bookingRefreshes: boolean
+      /** Whether the proposed buyer's mandate names Avow's demo GPU supplier, which only book reaches. */
+      demoGpu: boolean
     }
   | { at: 'executing'; requestId: string }
   /** The person signed in to a business they already have, and the agent waits for its approval. */
@@ -149,6 +157,7 @@ function stateOf(s: SetupStanding): SetupState {
       expiresAt: Number(r.expiresAt),
       earlierLink: 'none',
       bookingRefreshes: setupBookingRefreshes(r),
+      demoGpu: namesDemoGpu(r.terms.buyer?.suppliers),
     }
   }
   return { at: 'executing', requestId: r.id }
@@ -158,7 +167,13 @@ function stateOf(s: SetupStanding): SetupState {
  * What the model hears about the folder's setup, with every time in the person's own offset when
  * a want gave one, as `momentWords` says it everywhere else.
  */
-export function setupAnswer(s: SetupState, opened = false, offsetMinutes?: number): ToolAnswer {
+export function setupAnswer(
+  s: SetupState,
+  opened = false,
+  offsetMinutes?: number,
+  /** Whether the folder's mandate reaches Avow's demo GPU supplier, for a setup now connected. */
+  demoGpu = false,
+): ToolAnswer {
   const when = (seconds: number) => momentWords(BigInt(seconds), offsetMinutes)
   // A page that opened by itself leads with its pairing code, on a line of its own.
   const lead = s.at === 'waiting' && opened ? `${openedLead(s.pairingCode)}\n\n` : ''
@@ -190,6 +205,7 @@ export function setupAnswer(s: SetupState, opened = false, offsetMinutes?: numbe
         "The link grants nothing by itself. Only the business account's root key approves, as a passkey on Avow's site, and they may change any limit before it does.",
         setupLinkWaitsSentence(s.earlierLink, BigInt(s.expiresAt), offsetMinutes),
         waitSentence('setup_status', opened),
+        onceConnected(s.demoGpu),
         KEY_STAYS,
       ])
     case 'executing':
@@ -205,7 +221,7 @@ export function setupAnswer(s: SetupState, opened = false, offsetMinutes?: numbe
       ])
     case 'connected':
       return answer(
-        `Set up and connected to ${s.businessId} as ${s.agentId}, under a mandate that runs until ${when(s.expiry)} unless the business revokes it first. ${CARRY_ON}`,
+        `Set up and connected to ${s.businessId} as ${s.agentId}, under a mandate that runs until ${when(s.expiry)} unless the business revokes it first. ${carryOn(demoGpu)}`,
       )
     case 'ended':
       // A cancel that worked, a decline or a lapse says where the setup stands, so it's no error.
@@ -259,6 +275,7 @@ export function mcpSetup(o: { store: SandboxStore; fetch?: typeof fetch; pollEve
               expiresAt: Number(e.expiresAt),
               earlierLink: e.earlierLink,
               bookingRefreshes: e.bookingRefreshes,
+              demoGpu: namesDemoGpu(proposal?.buyer?.suppliers),
             })
           } else if (e.type === 'executing' && latest?.at === 'waiting') {
             latest = { at: 'executing', requestId: latest.requestId }
@@ -430,7 +447,8 @@ export function setupTools(o: {
       // Read before a cancel can take the kept want away with the setup.
       const offset = await personOffset(o.store)
       if (name === 'setup_status') {
-        return setupAnswer(await setup.status(readWait(args)), false, offset)
+        const s = await setup.status(readWait(args))
+        return setupAnswer(s, false, offset, await folderNamesDemoGpu(o.store))
       }
       if (name === 'cancel_setup') return setupAnswer(await setup.cancel(), false, offset)
       // The trial names the deployment's test businesses, so it's read before the proposal is.
@@ -449,9 +467,15 @@ export function setupTools(o: {
       }
       const before = await savedSetup(o.store)
       const s = await setup.start(proposal)
-      const answered = setupAnswer(s, await openNewSetup(opener, before, s), offset)
-      // A setup proposed here approves no booking, which want would have, so it says so.
-      return proposal && s.at === 'waiting'
+      const answered = setupAnswer(
+        s,
+        await openNewSetup(opener, before, s),
+        offset,
+        await folderNamesDemoGpu(o.store),
+      )
+      // A setup proposed here approves no booking, which want would have, so it says so, unless it
+      // names Avow's demo GPU supplier, which only book reaches and want never would.
+      return proposal && s.at === 'waiting' && !s.demoGpu
         ? { ...answered, text: `${answered.text} ${SETUP_BOOKS_NOTHING}` }
         : answered
     },

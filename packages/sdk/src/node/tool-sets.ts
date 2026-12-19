@@ -64,6 +64,8 @@ const SET_WORDS: Readonly<Record<string, ToolSet>> = {
  * made, `top_up` for test dollars, and `enable_tools` to reach the rest. `book` sits apart in
  * `gpu_demo`, since it books only a supplier that runs Avow's GPU adapter, which on testnet is
  * Avow's demo GPU supplier, and a model reading tool names took it for the general way to buy.
+ * It's listed after the buying tools until the folder connects, and from then on only where
+ * its mandate names that supplier.
  */
 export const TOOL_SET_OF = {
   want: 'buying',
@@ -245,11 +247,12 @@ export async function toolSetsInUse(
     auctions: has('auctions'),
     // book reaches only a supplier the agent holds an adapter for, which the folder keeps once its
     // mandate names Avow's demo GPU supplier, and a GPU booking waiting on a person is one only
-    // book makes.
-    gpu_demo: anyOf(
-      async () => ((await loadAgentItem(store))?.suppliers.length ?? 0) > 0,
-      has('bookings'),
-    ),
+    // book makes. Before the folder connects it's listed too, since Avow's quickstart prompt books
+    // the demo supplier and some clients list only what the server showed when they started.
+    gpu_demo: anyOf(async () => {
+      const item = await loadAgentItem(store)
+      return item === null || item.suppliers.length > 0
+    }, has('bookings')),
   }
   const used: ToolSet[] = []
   for (const set of TOOL_SETS) {

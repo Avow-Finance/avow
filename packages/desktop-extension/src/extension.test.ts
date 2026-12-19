@@ -8,8 +8,8 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 // The server the extension bundles, read from the SDK's build in this repo.
 import { toolsIn } from '../../sdk/dist/node/tool-sets.js'
 
-/** The tools a new agent folder lists, the buying set, in the order the server lists them. */
-const BUYING = toolsIn([])
+/** The tools a new agent folder lists, the buying set and book, in the order the server lists them. */
+const BUYING = toolsIn(['gpu_demo'])
 
 // The build runs before the tests, so the packed extension is there to open.
 const PACKED = fileURLToPath(new URL('../dist/avow-sandbox.mcpb', import.meta.url))

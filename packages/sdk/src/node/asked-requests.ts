@@ -24,7 +24,10 @@ export async function askedRequests(store: SandboxStore): Promise<string[]> {
 
 /**
  * Keeps a request's id, and answers whether the folder held it before, so a page opens only for a
- * request the call just made.
+ * request the call just made. `inTurn` holds changes in one line within this process only, so two
+ * processes serving one folder at once can each write over the other and drop an id. The worst
+ * that comes of it is a page opening once more for a request, or `request_status` with no id
+ * not finding one it would have read, and no request or approval is touched.
  */
 export function keepAsked(store: SandboxStore, id: string): Promise<boolean> {
   return inTurn(store, async () => {

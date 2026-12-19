@@ -7,7 +7,8 @@ import { Client } from '@modelcontextprotocol/sdk/client/index.js'
 import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js'
 import { ToolListChangedNotificationSchema } from '@modelcontextprotocol/sdk/types.js'
 import { afterEach, describe, expect, it } from 'vitest'
-import { memoryStore } from '../sandbox/store.js'
+import { loadAgentItem, memoryStore, saveAgentItem } from '../sandbox/store.js'
+import { folderWithAgent } from '../test/agent-folder.js'
 import { MCP_TOOLS, toolSetsLine } from './mcp.js'
 import { fileStore, SANDBOX_DIR } from './platform.js'
 import {
@@ -109,19 +110,35 @@ describe('the tool sets', () => {
 
   it('turn on what a folder already uses, so an existing setup keeps its tools', async () => {
     const none = async () => [] as string[]
-    const store = memoryStore()
+    /** A folder connected under a mandate that reaches no GPU adapter, so book isn't listed. */
+    const connected = async () => {
+      const made = await folderWithAgent('sandbox-buyer', { suppliers: ['x'], categories: [] })
+      const item = await loadAgentItem(made.store)
+      if (!item) throw new Error('no agent')
+      const store = memoryStore()
+      await saveAgentItem(store, { ...item, suppliers: [] })
+      return store
+    }
+    // A folder that hasn't connected lists book, which Avow's quickstart prompt books.
+    expect(await toolSetsInUse(memoryStore(), none)).toEqual(['gpu_demo'])
+    const store = await connected()
     expect(await toolSetsInUse(store, none)).toEqual([])
     await store.write('seller-ask', '{}')
     await store.write('threads', '{"threads":[]}')
     await store.write('auctions', '{"auctions":[]}')
     expect(await toolSetsInUse(store, none)).toEqual(['selling', 'negotiation', 'auctions'])
     // A GPU booking waiting on its administrator is one only book makes.
-    const gpu = memoryStore()
+    const gpu = await connected()
     await gpu.write('bookings', '{"bookings":[]}')
     expect(await toolSetsInUse(gpu, none)).toEqual(['gpu_demo'])
-    expect(await toolSetsInUse(memoryStore(), async () => ['0123456789ab'])).toEqual(['workers'])
+    // A mandate that reaches the demo GPU supplier keeps an adapter for it, so book stays listed.
+    const demo = await folderWithAgent('sandbox-buyer', { suppliers: ['x'], categories: [] })
+    expect(await toolSetsInUse(demo.store, none)).toEqual(['gpu_demo'])
+    expect(await toolSetsInUse(await connected(), async () => ['0123456789ab'])).toEqual([
+      'workers',
+    ])
     // A record that can't be read counts as one there.
-    const broken = memoryStore()
+    const broken = await connected()
     await broken.write('services', 'not json')
     expect(await toolSetsInUse(broken, none)).toEqual(['selling', 'negotiation'])
   })
@@ -146,9 +163,8 @@ describe('the tool sets', () => {
 describe('the MCP server with tool sets', () => {
   it('lists the buying tools in a new folder, and still answers a tool it does not list', async () => {
     const c = await start(mkdtempSync(join(tmpdir(), 'avow-sets-')))
-    expect(await names(c)).toEqual([...BUYING].sort())
-    // A new folder's list leads with want, and leaves out book, which books the demo GPU supplier.
-    expect((await c.listTools()).tools.map((t) => t.name)).toEqual(BUYING)
+    // A new folder's list leads with want, and holds book after the buying tools until it connects.
+    expect((await c.listTools()).tools.map((t) => t.name)).toEqual([...BUYING, 'book'])
     expect(c.getServerCapabilities()?.tools?.listChanged).toBe(true)
     expect(c.getInstructions()).toContain('call enable_tools with that set')
     // A tool from a set that's off answers as it always did, here refusing until the agent connects.
@@ -168,8 +184,9 @@ describe('the MCP server with tool sets', () => {
     })
     const asked = await c.callTool({ name: 'enable_tools', arguments: { sets: ['selling'] } })
     expect(asked.isError).toBe(false)
+    // A folder that hasn't connected lists book as well, in gpu_demo.
     expect(asked.structuredContent).toMatchObject({
-      sets: ['buying', 'selling'],
+      sets: ['buying', 'selling', 'gpu_demo'],
       added: ['selling'],
     })
     await expect.poll(() => told).toBe(1)
@@ -190,6 +207,7 @@ describe('the MCP server with tool sets', () => {
     expect(await names(again)).toEqual(
       [
         ...BUYING,
+        'book',
         ...Object.keys(TOOL_SET_OF).filter(
           (t) => TOOL_SET_OF[t as keyof typeof TOOL_SET_OF] === 'selling',
         ),

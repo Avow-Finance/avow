@@ -95,8 +95,8 @@ const NUMBER_FIELDS = [
 /**
  * `request_change`'s arguments read as the tool's schema writes them. Some models send a list or an
  * object as JSON text, or a number as text, and each reads as the value it spells. A missing `kind`
- * is read from the fields given when only one kind takes them all, and refused with exactly what to
- * send when it can't be. Nothing here picks a value: every one read is one the call gave.
+ * is read from the fields given when only one kind takes them all, other than `open_mode`, which is
+ * always named, and refused with exactly what to send when it can't be. Nothing here picks a value: every one read is one the call gave.
  */
 export function readChangeArgs(given: Record<string, unknown>): Record<string, unknown> & {
   kind: ChangeKind
@@ -129,6 +129,13 @@ export function readChangeArgs(given: Record<string, unknown>): Record<string, u
   const fits = KINDS.filter((k) =>
     (KIND_FIELDS[k] as readonly string[]).some((f) => args[f] !== undefined),
   )
+  // Opening the lock to every listed supplier is the broadest change an agent can ask for, so it's
+  // never read from a cap alone.
+  if (fits.includes('open_mode')) {
+    throw new RangeError(
+      'kind is missing, and a cap alone is never read as open_mode, which opens the lock to every supplier the registry lists. Send kind open_mode with cap when that is what your person wants.',
+    )
+  }
   const only = fits.length === 1 ? fits[0] : undefined
   if (only === undefined) {
     throw new RangeError(

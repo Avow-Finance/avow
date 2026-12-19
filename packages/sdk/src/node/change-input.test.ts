@@ -101,7 +101,13 @@ describe("request_change's arguments as a model sends them", () => {
     expect(readChangeArgs({ categories: ['service'], reasons: {} }).kind).toBe('change')
     expect(readChangeArgs({ limit: 'per_commitment', to: 500 }).kind).toBe('raise_limit')
     expect(readChangeArgs({ supplier: 'sandbox-gpu' }).kind).toBe('name_supplier')
-    expect(readChangeArgs({ cap: 100 }).kind).toBe('open_mode')
+    // The broadest change is never read from a cap alone, as a number or as text.
+    expect(() => readChangeArgs({ cap: 100 })).toThrow('Send kind open_mode with cap')
+    expect(() => readChangeArgs({ cap: '400' })).toThrow('never read as open_mode')
+    expect(readChangeArgs({ kind: 'open_mode', cap: '400' })).toMatchObject({
+      kind: 'open_mode',
+      cap: 400,
+    })
     expect(() => readChangeArgs({})).toThrow('kind is missing, and no field says which change')
     expect(() => readChangeArgs({ to: 5, per_commitment: 5 })).toThrow(
       'belong to raise_limit and change',

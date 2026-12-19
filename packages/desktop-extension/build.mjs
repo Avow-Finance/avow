@@ -58,8 +58,9 @@ const manifest = {
     },
   },
   // The manifest names the tools a new folder lists. The agent turns on more with enable_tools, so
-  // the server's list changes at run time. They come in the order the server lists them, want first.
-  tools: toolsIn([]).map((name) => {
+  // the server's list changes at run time. They come in the order the server lists them, want first,
+  // with book, which a new folder lists until it connects.
+  tools: toolsIn(['gpu_demo']).map((name) => {
     const { description } = MCP_TOOLS.find((t) => t.name === name)
     return { name, description }
   }),
