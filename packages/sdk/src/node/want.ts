@@ -289,6 +289,9 @@ const lowerFirst = (line: string) => line.charAt(0).toLowerCase() + line.slice(1
 const addedWords = (id: string, candidate: WantCandidate) =>
   id === candidate.version.supplier ? sellerWords(candidate) : id
 
+/** The command line that asks for a mandate change from a file of `request_change`'s arguments. */
+export const ASK_CHANGE_FROM_FILE = 'save them to a file for avow-sandbox ask-to-change --change'
+
 /**
  * Every change a want found as one sentence each, with the agent's reason for it, from the one
  * request that asks for all of them, in the order a card shows them.
@@ -335,7 +338,7 @@ function liftLines(lift: WantLift, candidate: WantCandidate, offsetMinutes?: num
   return [
     `To book it, your business's administrator would approve ${one ? 'this change' : `these ${lift.changes.length} changes together`} in one request.`,
     ...liftSentences(lift, candidate),
-    `Nothing was booked and nothing was asked. To ask for ${one ? 'it' : 'all of them'} in one request, call request_change with these arguments, or save them to a file for avow-sandbox ask-to-change --change, then tell your person. ${JSON.stringify(changeInputArgs(lift.request))}`,
+    `Nothing was booked and nothing was asked. To ask for ${one ? 'it' : 'all of them'} in one request, call request_change with these arguments, or ${ASK_CHANGE_FROM_FILE}, then tell your person. ${JSON.stringify(changeInputArgs(lift.request))}`,
   ]
 }
 
