@@ -1,4 +1,4 @@
-import { statSync } from 'node:fs'
+import { lstatSync, statSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { join, resolve } from 'node:path'
 
@@ -73,10 +73,22 @@ export const placeOf = (where: AgentPlace | string): AgentPlace =>
 export const noAgentWords = (name: string): string =>
   `There's no agent called ${name}. Run npx avow-sandbox init --name ${name} or npx avow-sandbox agent create ${name} to make it.`
 
-/** Whether a path is a folder, following no link at the end of it. */
+/** Whether a path is a folder, following a link at the end of it to the folder it names. */
 export function isFolder(path: string): boolean {
   try {
     return statSync(path).isDirectory()
+  } catch {
+    return false
+  }
+}
+
+/**
+ * Whether a path is a named agent's own folder: a folder itself, never a link to one, so a link
+ * placed under `.avow/agents` is never listed or used as an agent and its key never read there.
+ */
+export function isAgentFolder(path: string): boolean {
+  try {
+    return lstatSync(path).isDirectory()
   } catch {
     return false
   }
@@ -95,7 +107,7 @@ export function existingHomeAgent(
     return { error: `${JSON.stringify(given)} can't name an agent. ${agentNameProblem(given)}` }
   }
   const place = homeAgent(name, home)
-  return isFolder(place.state) ? { place } : { error: noAgentWords(name) }
+  return isAgentFolder(place.state) ? { place } : { error: noAgentWords(name) }
 }
 
 /** The agent kept in the home folder under its name. */

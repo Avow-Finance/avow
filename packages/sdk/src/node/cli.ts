@@ -38,6 +38,7 @@ import {
   type AgentPlace,
   agentPlaceOf,
   existingHomeAgent,
+  folderAgent,
   isFolder,
 } from './agent-home.js'
 import { askToChangeCommand } from './ask-to-change.js'
@@ -152,6 +153,9 @@ function chooseAgent(args: readonly string[]): { args: readonly string[] } | { e
     }
     process.chdir(folder)
     delete process.env[AGENT_ENV]
+    // Each command line it prints names the folder too, so a person running one from elsewhere
+    // acts on the same agent, never one made in the folder they're in.
+    sayForAgent(folderAgent(folder))
     return { args: args.slice(2) }
   }
   if (args[0] === '--agent') {
