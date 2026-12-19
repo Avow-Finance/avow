@@ -99,13 +99,16 @@ export interface MailboxContext {
   reporting(): ReportChain
 }
 
+/** What a folder with no agent runs first. */
+export const CONNECT_FIRST = 'Run avow-sandbox connect first.'
+
 export async function mailboxContext(o: MailboxOptions = {}): Promise<MailboxContext> {
   const send = o.fetch ?? ((input, init) => fetch(input, init))
   const maybeStore = o.store ?? platformStore()
   if (!maybeStore) throw new Error('Pass a store, outside Node.')
   const store: SandboxStore = maybeStore
   const found = await loadAgentItem(store)
-  if (!found) throw new Error('This folder has no agent. Run avow-sandbox connect first.')
+  if (!found) throw new Error(`This folder has no agent. ${CONNECT_FIRST}`)
   const item: AgentItem = found
   const deployment: SandboxDeployment = await loadSandboxDeployment(
     o.screenUrl ?? SANDBOX_SCREEN_URL,

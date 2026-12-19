@@ -985,6 +985,26 @@ describe("the MCP server's tools for services", () => {
     expect(gone.text).toMatch(/No order cdcd/)
   })
 
+  it("passes an offer's own words and its JSON on as they are, rewriting only the SDK's command lines", async () => {
+    const { fetch } = avow((path) =>
+      path === SANDBOX_PATHS.sellerMandates
+        ? json({ error: { reason: 'seller_mandate.missing', message: 'No mandate' } }, 404)
+        : null,
+    )
+    const dir = await folder(SELLER, true)
+    const seller = mcpAgent(dir, { fetch })
+    const words = 'Order it with npx avow-sandbox order --offer t.json'
+    const published = await seller.call('publish_offer', { ...asked, summary: words })
+    expect(published.isError).toBe(false)
+    expect(published.text).toContain(`Transcript from ${SELLER}. ${words}.`)
+    expect(published.text).toContain(`"summary":"${words}"`)
+    expect(published.text).not.toMatch(/&& npx avow-sandbox order/)
+    expect(published.text).toContain(inAgentFolder(dir, SELLER_MANDATE_MISSING))
+    const offers = await seller.call('offers', {})
+    expect(offers.text).toContain(`"summary":"${words}"`)
+    expect(offers.text).not.toMatch(/&& npx avow-sandbox order/)
+  })
+
   it("lead a supplier Avow holds no seller's mandate for into guided setup, ask once, and decline its order when the ask is declined", async () => {
     const posted: string[] = []
     const asks: Record<string, unknown>[] = []

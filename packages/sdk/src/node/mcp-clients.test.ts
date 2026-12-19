@@ -170,8 +170,8 @@ describe("adding the MCP server to Claude Code's user scope", () => {
     const added = addToClient('claude-code', launch, r, m.deps)
     expect(added.ok).toBe(false)
     expect(m.ran).toEqual([])
-    expect(added.message).toMatch(
-      /doesn't start an Avow agent, so it was left as it is and nothing was added or removed/,
+    expect(added.message).toContain(
+      "Claude Code already holds a user-scope server named avow-sandbox that doesn't start an Avow agent, so it was left as it is and nothing was added or removed.",
     )
   })
 
@@ -180,8 +180,9 @@ describe("adding the MCP server to Claude Code's user scope", () => {
     const added = addToClient('claude-code', launch, r, m.deps)
     expect(m.ran).toEqual([removeUser, addUser])
     expect(added.message).toContain('kept for every folder')
+    // Claude Code refuses to add over the entry this command put there, so the line removes it first.
     expect(added.message).toContain(
-      '  claude mcp add --scope user avow-sandbox -- /usr/bin/node /old/node_modules/@avow-finance/sdk/dist/node/mcp.js --dir /work/before',
+      '  claude mcp remove --scope user avow-sandbox && claude mcp add --scope user avow-sandbox -- /usr/bin/node /old/node_modules/@avow-finance/sdk/dist/node/mcp.js --dir /work/before',
     )
   })
 
@@ -279,16 +280,43 @@ describe("adding the MCP server to Claude Code's user scope", () => {
     ).toBe(false)
   })
 
-  it('writes a restore line the shell reads back word for word, environment included', () => {
+  it('writes a restore line the shell reads back word for word', () => {
     expect(
       restoreLine(
         'avow-sandbox',
-        { command: 'node', args: ["/it's here/mcp.js", '--dir', '/a b'], env: { K: 'v w' } },
+        { command: 'node', args: ["/it's here/mcp.js", '--dir', '/a b'] },
         '/a b',
       ),
     ).toBe(
-      "cd '/a b' && claude mcp add --scope local avow-sandbox -e 'K=v w' -- node '/it'\\''s here/mcp.js' --dir '/a b'",
+      "cd '/a b' && claude mcp add --scope local avow-sandbox -- node '/it'\\''s here/mcp.js' --dir '/a b'",
     )
+  })
+
+  it('leaves an Avow entry that sets environment variables alone, never printing their values', () => {
+    const secret = { ...avowEntry('/work/env'), env: { API_TOKEN: 'sk-very-secret', MODE: 'x' } }
+    const m = machineWith(settings({ '/work/env': secret }), true, ['/work/env'])
+    const added = addToClient('claude-code', launch, r, m.deps)
+    expect(added.ok).toBe(true)
+    expect(m.inFolder).toEqual({})
+    expect(m.ran).toEqual([addUser])
+    expect(added.message).toContain(
+      'Claude Code keeps an Avow entry for /work/env that sets environment variables (API_TOKEN, MODE), which this command never sets, so it was left as it is',
+    )
+    expect(added.message).toContain('Run cd /work/env && claude mcp get avow-sandbox to see it')
+    expect(added.message).not.toContain('sk-very-secret')
+  })
+
+  it('adds nothing over a user-scope Avow entry that sets environment variables', () => {
+    const m = machineWith(
+      settings({}, { ...avowEntry('/work/u'), env: { API_TOKEN: 'sk-secret' } }),
+    )
+    const added = addToClient('claude-code', launch, r, m.deps)
+    expect(added.ok).toBe(false)
+    expect(m.ran).toEqual([])
+    expect(added.message).toContain(
+      'Claude Code already holds a user-scope server named avow-sandbox that sets environment variables (API_TOKEN)',
+    )
+    expect(added.message).not.toContain('sk-secret')
   })
 })
 

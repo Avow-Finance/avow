@@ -85,7 +85,11 @@ import { TRIAL_SENTENCE } from '../sandbox/trial.js'
 import { fitOf, type Want, type WantChoice, wantReceipt } from '../sandbox/want.js'
 import { type BookedWant, bookSetupBooking } from '../sandbox/want-setup.js'
 import { listed } from '../sandbox/words.js'
-import { agentFolderInstructions, inAgentFolder, stringsInAgentFolder } from './agent-folder.js'
+import {
+  agentFolderInstructions,
+  answerInAgentFolder,
+  stringsInAgentFolder,
+} from './agent-folder.js'
 import { unnamedAgentIn } from './agent-name.js'
 import { APPROVAL_CARD_MIME, APPROVAL_CARD_URI, approvalCardHtml } from './approval-card.js'
 import { bookedHeadFacts, bookedHeadLines, commitmentHead } from './booked-report.js'
@@ -3275,7 +3279,7 @@ export function mcpAgent(
       const next = answer.structured.nextStep
       return {
         ...answer,
-        text: inAgentFolder(folder, answer.text),
+        text: answerInAgentFolder(folder, answer.text),
         structured:
           next === undefined
             ? answer.structured

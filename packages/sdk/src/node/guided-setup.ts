@@ -27,7 +27,7 @@ import {
 import { type SandboxServices, SellAskWaiting, sandboxServices } from '../sandbox/services.js'
 import { saidTerms } from '../sandbox/words.js'
 import { readOpenTerms } from './bargain.js'
-import { bargainAsk, ignoredWords, openedByAll } from './guided-bargain.js'
+import { bargainAsk, ignoredWords, openedByAll, TERMS_COMMAND } from './guided-bargain.js'
 import { fileStore } from './platform.js'
 import { amount, MOST } from './services.js'
 
@@ -385,7 +385,10 @@ export function guidedNeeds(input: GuidedInput, selling: Selling, missing: reado
   }
 }
 
-const WRITTEN_WHOLE = `write the terms whole and run ${GUIDED_COMMAND} --terms <file>`
+const WRITTEN_WHOLE = `write the terms whole and run ${TERMS_COMMAND}`
+
+/** What to do in a folder that publishes no offer yet. */
+export const PUBLISH_FIRST = 'Publish one first, with npx avow-sandbox offer publish or sell setup.'
 
 /** Why the answers build no terms, in words the person who gave them can act on. */
 export function problemWords(p: SellerTermsProblem): string {
@@ -393,7 +396,7 @@ export function problemWords(p: SellerTermsProblem): string {
     case 'several_offers':
       return `Guided setup covers a folder that sells one thing, and this one publishes more. To ask for a mandate that covers them, ${WRITTEN_WHOLE}.`
     case 'no_offer':
-      return 'This folder publishes no offer, so there is nothing a mandate would let the agent sell. Publish one first, with npx avow-sandbox offer publish or sell setup.'
+      return `This folder publishes no offer, so there is nothing a mandate would let the agent sell. ${PUBLISH_FIRST}`
     case 'unlisted_unanswered':
       return 'A job sold from no offer needs how many a day, the most one may cost and both charge floors.'
     case 'bargain_unanswered':
@@ -544,10 +547,7 @@ export async function guidedSetup(deps: GuidedDeps): Promise<GuidedEnd> {
     const ignored = (Object.keys(deps.input) as Key[]).filter(
       (key) => key !== 'may_bargain' && deps.input[key] !== undefined,
     )
-    const unused = ignoredWords(
-      ignored.map(flagOf),
-      `write the terms whole and run ${GUIDED_COMMAND} --terms <file>`,
-    )
+    const unused = ignoredWords(ignored.map(flagOf), WRITTEN_WHOLE)
     if (unused) log(unused)
     const asked = bargainAsk(
       standing.chain.current.signed.message,

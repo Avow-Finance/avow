@@ -156,23 +156,37 @@ export function isAvowServer(
   return ownScript || listing
 }
 
-/** The line that puts an entry back as Claude Code held it, in its folder or for every folder. */
-export function restoreLine(name: string, server: ClaudeCodeServer, folder: string | null): string {
-  const env = Object.entries(server.env).flatMap(([k, v]) => ['-e', `${k}=${v}`])
-  const line = shellLine([
-    'claude',
-    'mcp',
-    'add',
-    '--scope',
-    folder === null ? 'user' : 'local',
-    name,
-    ...env,
-    '--',
-    server.command,
-    ...server.args,
-  ])
-  return folder === null ? line : inFolder(folder, line)
+/**
+ * The line that puts an entry back as Claude Code held it, in its folder or for every folder. It
+ * takes only the command and its arguments, since `mcp add` removes no entry that sets environment
+ * variables, which can hold a secret no line should print. The user-scope line removes the entry
+ * `mcp add` put there first, since Claude Code refuses to add over one.
+ */
+export function restoreLine(
+  name: string,
+  server: Pick<ClaudeCodeServer, 'command' | 'args'>,
+  folder: string | null,
+): string {
+  const add = (scope: string) =>
+    shellLine([
+      'claude',
+      'mcp',
+      'add',
+      '--scope',
+      scope,
+      name,
+      '--',
+      server.command,
+      ...server.args,
+    ])
+  return folder === null
+    ? `${shellLine(['claude', 'mcp', 'remove', '--scope', 'user', name])} && ${add('user')}`
+    : inFolder(folder, add('local'))
 }
+
+/** The names of the environment variables an entry sets, which `mcp add` never sets itself. */
+const envNames = (entry: ClaudeCodeEntry): string[] =>
+  entry.kind === 'stdio' ? Object.keys(entry.server.env).sort() : []
 
 /**
  * What a client that keeps one server for every folder says once it holds this folder's agent:
@@ -364,9 +378,7 @@ function readClaudeCodeSettings(
  * needs no line to put it back.
  */
 const startsThis = (server: ClaudeCodeServer, launch: ServerLaunch): boolean =>
-  server.command === launch.command &&
-  shellLine(server.args) === shellLine(launch.args) &&
-  Object.keys(server.env).length === 0
+  server.command === launch.command && shellLine(server.args) === shellLine(launch.args)
 
 /** An entry this command removed, and the line that puts it back. */
 interface Removed {
@@ -401,11 +413,14 @@ function addToClaudeCode(
       `Claude Code's settings at ${file} couldn't be read (${read.failed}), so this command found no older Avow entries to remove. An older entry Claude Code keeps for one folder still starts that folder's agent there.`,
     )
   }
-  if (held.user !== null && !isAvowServer(held.user)) {
+  if (held.user !== null && (!isAvowServer(held.user) || envNames(held.user).length > 0)) {
+    const why = !isAvowServer(held.user)
+      ? "that doesn't start an Avow agent"
+      : `that sets environment variables (${envNames(held.user).join(', ')}), which this command never sets`
     return {
       ok: false,
       message: [
-        `Claude Code already holds a server named ${launch.name} for every folder that doesn't start an Avow agent, so it was left as it is and nothing was added or removed. To use this agent, remove it yourself with claude mcp remove --scope user ${launch.name} and run this command again.`,
+        `Claude Code already holds a user-scope server named ${launch.name} ${why}, so it was left as it is and nothing was added or removed. Run claude mcp get ${launch.name} to see it. To use this agent, remove it yourself with claude mcp remove --scope user ${launch.name} and run this command again.`,
         ...notes,
       ].join('\n\n'),
     }
@@ -413,9 +428,16 @@ function addToClaudeCode(
   const removed: Removed[] = []
   const stuck: string[] = []
   const leftAlone: string[] = []
+  const withEnv: { folder: string; names: string[] }[] = []
   for (const { folder, entry } of held.local) {
     if (!isAvowServer(entry)) {
       leftAlone.push(folder)
+      continue
+    }
+    // An entry that sets environment variables was set up by hand, and they can hold a secret
+    // that removing the entry would lose, so it stays.
+    if (envNames(entry).length > 0) {
+      withEnv.push({ folder, names: envNames(entry) })
       continue
     }
     if (!deps.isDir(folder)) continue
@@ -461,6 +483,11 @@ function addToClaudeCode(
   for (const folder of stuck) {
     lines.push(
       `Claude Code still keeps an older Avow entry for ${folder}, and starts that folder's agent there in place of this one. Run ${inFolder(folder, `claude mcp remove --scope local ${launch.name}`)} to use this agent there too.`,
+    )
+  }
+  for (const { folder, names } of withEnv) {
+    lines.push(
+      `Claude Code keeps an Avow entry for ${folder} that sets environment variables (${names.join(', ')}), which this command never sets, so it was left as it is in case it holds something you set on purpose, and Claude Code starts that one in ${folder} in place of this agent. Run ${inFolder(folder, `claude mcp get ${launch.name}`)} to see it, and ${inFolder(folder, `claude mcp remove --scope local ${launch.name}`)} to use this agent there.`,
     )
   }
   for (const folder of leftAlone) {

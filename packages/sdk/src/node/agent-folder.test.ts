@@ -1,5 +1,13 @@
+import { REASON_GUIDE } from '@avow-finance/spec'
 import { describe, expect, it } from 'vitest'
-import { agentFolderInstructions, inAgentFolder, stringsInAgentFolder } from './agent-folder.js'
+import { ASK_FOR_SELLER_MANDATE } from '../sandbox/seller-mandate.js'
+import {
+  agentFolderInstructions,
+  answerInAgentFolder,
+  inAgentFolder,
+  SDK_COMMAND_WORDS,
+  stringsInAgentFolder,
+} from './agent-folder.js'
 
 describe("command lines in the agent's folder", () => {
   it('starts each command line the server gives with a cd to the agent folder', () => {
@@ -50,5 +58,37 @@ describe("command lines in the agent's folder", () => {
     const said = agentFolderInstructions('/work/agent')
     expect(said).toContain('the agent kept in /work/agent, whichever folder your client runs in')
     expect(said).toContain('cd /work/agent && npx avow-sandbox <command>')
+  })
+
+  it("rewrites only the SDK's own words in an answer, never an offer, its JSON or a quoted name", () => {
+    const foreign = 'Order it with npx avow-sandbox order --offer t.json'
+    const offerJson = JSON.stringify({ item: { name: 'X', summary: foreign } })
+    const text = [
+      `Transcript from sandbox-seller. ${foreign}.`,
+      ASK_FOR_SELLER_MANDATE,
+      `A name "${foreign}" another business chose.`,
+      offerJson,
+    ].join(' ')
+    const said = answerInAgentFolder('C:\\Users\\me\\agent', text)
+    expect(said).toContain(`Transcript from sandbox-seller. ${foreign}.`)
+    expect(said).toContain(`"${foreign}"`)
+    expect(said).toContain(offerJson)
+    expect(JSON.parse(said.slice(said.indexOf('{')))).toEqual(JSON.parse(offerJson))
+    expect(said).toContain(inAgentFolder('C:\\Users\\me\\agent', ASK_FOR_SELLER_MANDATE))
+  })
+
+  it('rewrites a next step from the guide once, whole', () => {
+    const next = REASON_GUIDE['mandate.over_commitment_cap'].next
+    const once = answerInAgentFolder('/w', `Refused.\n\n${next}`)
+    expect(once).toBe(`Refused.\n\n${inAgentFolder('/w', next)}`)
+    expect(answerInAgentFolder('/w', once)).toBe(once)
+  })
+
+  it('lists only words that hold a command line, and none with a double quote', () => {
+    expect(SDK_COMMAND_WORDS.length).toBeGreaterThan(5)
+    for (const words of SDK_COMMAND_WORDS) {
+      expect(inAgentFolder('/w', words)).not.toBe(words)
+      expect(words).not.toContain('"')
+    }
   })
 })
