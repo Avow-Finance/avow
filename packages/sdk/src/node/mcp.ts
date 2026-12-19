@@ -59,6 +59,7 @@ import {
 import { sandboxAuctions } from '../sandbox/auctions.js'
 import { beforeCancelWords, type CancellationStanding } from '../sandbox/cancellation.js'
 import { sandboxCommitmentEvents } from '../sandbox/commitment-events.js'
+import { REVOKED_KEY_LEAD } from '../sandbox/key-standing.js'
 import {
   type AskedChange,
   changeRowText,
@@ -1434,6 +1435,8 @@ function connectionAnswer(c: Connection, asked?: string, opened = false): ToolAn
           ? `This folder's agent is already connected to ${c.businessId} as ${c.agentId}. Connect an agent for ${asked} from a fresh folder.`
           : `Connected to ${c.businessId} as ${c.agentId}, under a mandate that runs until ${when(c.expiry)} unless the business revokes it first. ${CARRY_ON}`,
       )
+    case 'revoked':
+      return refusedAnswer(answer(REVOKED_KEY_LEAD, true), 'agent.revoked')
     case 'failed':
       return answer(
         `Connecting${c.businessId ? ` to ${c.businessId}` : ''} failed. ${c.reason} Call connect to try again.`,
@@ -1476,7 +1479,8 @@ export function mcpAgent(
    */
   const approval = { unconnected: false, told: false }
   const noteStanding = (at: string) => {
-    if (at !== 'connected') approval.unconnected = true
+    // A revoked key held authority once and never will again, so no approval is on its way.
+    if (at !== 'connected' && at !== 'revoked') approval.unconnected = true
   }
   /** The answer, led by the approval when it landed since this server last saw none, once. */
   async function announced(answer: ToolAnswer): Promise<ToolAnswer> {
@@ -3296,8 +3300,10 @@ export function mcpAgent(
         // the want books through the same path as any other.
         // An agent that is still connecting hears where that stands, and books nothing.
         if (name === 'want') {
-          const c = await connection.state()
+          // A folder whose key was revoked hears so before the want reads any seller.
+          const c = await connection.checked()
           noteStanding(c.at)
+          if (c.at === 'revoked') return connectionAnswer(c)
           if (c.at !== 'none' && c.at !== 'connected') {
             const waiting = await unready()
             if (waiting) return waiting

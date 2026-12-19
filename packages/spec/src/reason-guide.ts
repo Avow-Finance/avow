@@ -429,7 +429,7 @@ export const REASON_GUIDE: Record<ReasonCode, ReasonGuide> = {
     area: 'mandate',
     happened:
       "The agent's key is revoked, so it makes no new commitment. A revoked key is never authorized again.",
-    next: "Tell your person. When they want the agent back, it connects from a new folder, which makes a new key, and the business's administrator approves it.",
+    next: "Tell your person this folder's key was stopped for good. A stopped key never comes back, so calling `connect` again from this folder can't help. When they want the agent back, they make a new folder and connect a new agent from there, which makes a new key, and the business's administrator approves it. Commitments the agent already made keep their terms.",
   },
   'agent.key_mismatch': {
     area: 'mandate',

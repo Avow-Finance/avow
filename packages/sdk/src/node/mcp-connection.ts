@@ -1,5 +1,6 @@
 import type { Address } from 'viem'
 import { approvalLink, connectToBusiness, savedRequest } from '../sandbox/connect.js'
+import { folderKeyStanding, type KeyStanding } from '../sandbox/key-standing.js'
 import { type AgentItem, loadAgentItem, type SandboxStore } from '../sandbox/store.js'
 import { UNNAMED_AGENT } from './agent-name.js'
 import { waitFor } from './carry-on.js'
@@ -27,6 +28,11 @@ export type Connection =
   /** Approved, and picking up its authority from Avow. */
   | { at: 'enrolling'; businessId: string; agentId: string }
   | { at: 'connected'; businessId: string; agentId: string; expiry: number }
+  /**
+   * The folder holds an agent whose key the chain shows its business revoked, which stops it for
+   * good, so this folder can never connect again.
+   */
+  | { at: 'revoked'; businessId: string; agentId: string }
   | { at: 'failed'; businessId: string | null; reason: string }
 
 export interface ConnectAsk {
@@ -58,10 +64,33 @@ export function mcpConnection(o: {
   /** The name it asks under when the model gives none, read when it asks. */
   unnamed?: () => string
   connect?: typeof connectToBusiness
+  /** Reads where the folder's agent key stands on the chain, which a test replaces. */
+  keyStanding?: (item: AgentItem) => Promise<KeyStanding>
   fetch?: typeof fetch
   pollEvery?: number
 }) {
   const connect = o.connect ?? connectToBusiness
+  const standingOf =
+    o.keyStanding ??
+    ((item: AgentItem) => folderKeyStanding(item, o.fetch ? { fetch: o.fetch } : {}))
+  /** The key last read as revoked, which stays so, since a revoked key never comes back. */
+  let revokedKey: string | null = null
+
+  /**
+   * A connected answer checked against the chain, so a folder whose key was revoked hears that in
+   * place of connected. A read that fails leaves the answer as it was.
+   */
+  async function checked(c: Connection): Promise<Connection> {
+    if (c.at !== 'connected') return c
+    const item = await loadAgentItem(o.store)
+    if (!item) return c
+    const key = item.mandate.message.agentKey.toLowerCase()
+    if (revokedKey !== key) {
+      if ((await standingOf(item).catch(() => 'unread' as const)) !== 'revoked') return c
+      revokedKey = key
+    }
+    return { at: 'revoked', businessId: c.businessId, agentId: c.agentId }
+  }
   let run: {
     businessId: string | null
     started: Promise<Connection>
@@ -151,6 +180,8 @@ export function mcpConnection(o: {
 
   return {
     state,
+    /** Where the agent stands, with a connected agent's key checked against the chain. */
+    checked: async () => checked(await state()),
     /**
      * Where the agent stands, picking up a request saved in the folder that nothing in this server
      * is waiting on, such as one made before a restart or by another copy of the server. It asks
@@ -171,9 +202,11 @@ export function mcpConnection(o: {
           trial: saved.trial,
         }).catch(() => state())
       }
-      if (waitMs <= 0 || !run || (now.at !== 'waiting' && now.at !== 'enrolling')) return now
+      if (waitMs <= 0 || !run || (now.at !== 'waiting' && now.at !== 'enrolling')) {
+        return checked(now)
+      }
       await waitFor(run.finished, until)
-      return state()
+      return checked(await state())
     },
     /**
      * Asks the business, or answers with the request already running. It rejects when the ask
@@ -183,7 +216,7 @@ export function mcpConnection(o: {
       // Checked before any await, so two calls at once never ask with two keys.
       if (run && latest?.at !== 'failed') {
         if (latest?.at === 'connected' || run.businessId === ask.businessId) {
-          return latest?.at === 'connected' ? latest : run.started
+          return checked(latest?.at === 'connected' ? latest : await run.started)
         }
         throw new Error(
           run.businessId
@@ -193,7 +226,7 @@ export function mcpConnection(o: {
       }
       latest = null
       run = { businessId: ask.businessId, ...begin(ask) }
-      return run.started
+      return checked(await run.started)
     },
   }
 }

@@ -56,14 +56,15 @@ export const MODERATO_FEE_TOKEN: Address = '0x20C0000000000000000000000000000000
 /**
  * A client for Moderato that pays fees in pathUSD, as `createAgent`, `sendOwn` and the
  * verifier's `tempoChainReader` take it. It reads through `rpcUrl`, the public RPC by default, and
- * tries a failed request three more times.
+ * tries a failed request three more times, or `retryCount` more for a read that can do without.
  */
 export function moderatoClient(
   rpcUrl: string = MODERATO_RPC_URL,
+  { retryCount = 3 }: { retryCount?: number } = {},
 ): PublicClient<HttpTransport, Chain> {
   // Tempo's formatters and serializers travel on the chain object, whatever its static type.
   const chain: Chain = tempoModerato.extend({ feeToken: MODERATO_FEE_TOKEN })
-  return createClient({ chain, transport: http(rpcUrl, { retryCount: 3 }) }).extend(publicActions)
+  return createClient({ chain, transport: http(rpcUrl, { retryCount }) }).extend(publicActions)
 }
 
 /**
