@@ -13,6 +13,7 @@ import {
   type WantDeps,
   wantRequest,
 } from './want.js'
+import { budgetVersion } from './want-opening.js'
 
 /**
  * A want carried out by a sealed tender among the sellers that fit it, for an agent that already
@@ -21,8 +22,10 @@ import {
  * check `check` runs, a tender posted with `postTender`, the outcome Avow serves and the one order
  * an award lets through, placed with `orderAward`. It adds no message and no route.
  *
- * Only fits the mandate check passes at their listed terms are invited, and only fits that sell
- * one item by exactly one name, since a winning bid names the tender's item exactly. The tender's
+ * Only fits the mandate check passes are invited, and only fits that sell one item by exactly one
+ * name, since a winning bid names the tender's item exactly. A fit at its listed terms is checked
+ * at them, and a test seller's fit that lists over the budget but opens its price is checked at the
+ * budget's unit price, the most a bid within the ceiling can ask. The tender's
  * ceiling is the person's `maxTotal`, so a bid over it is refused when it arrives, and it takes
  * bids for `WANT_TENDER_OPEN`, the shortest time the spec allows. Avow ranks the bids at the
  * close, checks both sides' mandates as they stand then and awards the best bid neither refuses.
@@ -42,8 +45,9 @@ export interface WantTenderPlan {
   item: string
   /**
    * One fit for each seller invited, best first, each passed by the mandate check at its listed
-   * terms. A seller bids a version it publishes, which can differ from the one checked here, and
-   * Avow checks the buyer's mandate on each bid again at the close.
+   * terms, or at the budget's unit price for a fit that opens its price. A seller bids a version it
+   * publishes, which can differ from the one checked here, and Avow checks the buyer's mandate on
+   * each bid again at the close.
    */
   invited: WantCandidate[]
 }
@@ -53,17 +57,17 @@ export interface WantTenderPlan {
  * check, since a tender with one seller finds nothing booking that seller's fit wouldn't. It reads
  * the fits `discoverForWant` finds, which holds the quantity to the person's words first and
  * throws `WantWordsRefused` before anything is checked or sent. It checks at most
- * `WANT_CHECKS_MAX` of them from the best down, leaves out a fit it would bargain for, since its
- * listed total is over the budget a tender's ceiling holds every bid to, and sends nothing.
+ * `WANT_CHECKS_MAX` of them from the best down, and sends nothing. A fit it would bargain for
+ * lists over the budget, so it's checked at the budget's unit price, since the ceiling holds its
+ * bid to the budget.
  */
 export async function planWantTender(deps: WantDeps, want: Want): Promise<WantTenderPlan | null> {
   const found = await discoverForWant(deps, want, deps.clock())
   const request = wantRequest(want)
   const passed: WantCandidate[] = []
   for (const candidate of found.candidates.slice(0, WANT_CHECKS_MAX)) {
-    if (candidate.bargain) continue
     const checked = await deps.check({
-      offer: candidate.version,
+      offer: candidate.bargain ? budgetVersion(candidate.version, want) : candidate.version,
       quantity: want.quantity,
       builtAt: deps.clock(),
     })

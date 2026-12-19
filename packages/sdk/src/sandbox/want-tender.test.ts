@@ -141,17 +141,28 @@ describe('whom a want tenders among', () => {
     expect(plan?.invited).toHaveLength(WANT_TENDER_INVITES_MAX)
   })
 
-  it('leaves out a fit listed over the budget, since the ceiling would refuse its bid', async () => {
+  it('invites a fit that opens its price over the budget, checked at the budget unit price', async () => {
     const dear: ServiceOfferVersion = {
       ...h100(sellerId(1), 300),
       negotiation: { open: ['unitPrice'], leadTime: null },
     }
     const a = h100(sellerId(2), 190)
-    const b = h100(sellerId(3), 200)
-    const { deps: d, checked } = deps(sellers(dear, a, b))
+    const { deps: d, checked } = deps(sellers(dear, a))
     const plan = await planWantTender(d, want)
     expect(checked).not.toContain(dear)
-    expect(plan?.invited.map((c) => c.version)).toEqual([a, b])
+    // $400 over 192 units is $2.08 a unit, rounded down to the cent.
+    expect(checked.map((o) => [o.supplier, o.unitPrice])).toContainEqual([sellerId(1), 2_080_000n])
+    expect(plan?.invited.map((c) => c.version)).toEqual([a, dear])
+  })
+
+  it('leaves out a fit that opens its price when the mandate refuses it at the budget', async () => {
+    const dear: ServiceOfferVersion = {
+      ...h100(sellerId(1), 300),
+      negotiation: { open: ['unitPrice'], leadTime: null },
+    }
+    const a = h100(sellerId(2), 190)
+    const { deps: d } = deps(sellers(dear, a), (o) => o.supplier === sellerId(1))
+    expect(await planWantTender(d, want)).toBeNull()
   })
 
   it("holds the quantity to the person's words before anything is checked", async () => {
