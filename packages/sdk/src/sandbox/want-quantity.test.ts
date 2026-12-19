@@ -39,6 +39,39 @@ const PHRASINGS: Row[] = [
   ['label 5,000 rows', 'labelling job', null, 1, 'pass'],
   ['summarise 40k words', 'summary', null, 1, 'pass'],
   ['transcribe 5 interviews', 'transcription', null, 5, 'pass'],
+  // The sixth review. A determiner right before a count leads no thing, so the count counts it.
+  ['review my 3 PRs', 'code review', null, 1, 'want.quantity_unaccounted'],
+  ['review my 3 PRs', 'code review', null, 3, 'pass'],
+  ['transcribe the 5 interviews', 'transcription', null, 1, 'want.quantity_unaccounted'],
+  ['transcribe the 5 interviews', 'transcription', null, 5, 'pass'],
+  ['translate our 2 contracts', 'translation', null, 1, 'want.quantity_unaccounted'],
+  ['write the 5 blog posts', 'article', null, 1, 'want.quantity_unaccounted'],
+  ['please review the 3 PRs in our repo', 'code review', null, 1, 'want.quantity_unaccounted'],
+  ['run evals on my 3 models', 'eval run', null, 1, 'want.quantity_unaccounted'],
+  ['design logos for our 3 brands', 'logo design', null, 1, 'want.quantity_unaccounted'],
+  ['design logos for our 3 brands', 'logo design', null, 3, 'pass'],
+  ['a translation of my 12-page contract', 'translation', null, 1, 'pass'],
+  ['run my eval job on 4 A100s', 'eval job', null, 1, 'pass'],
+  // A pair of a thing that comes in pairs is one thing, and a pair of H100s is two.
+  ['a pair of headphones', 'headphones', null, 1, 'pass'],
+  ['a pair of headphones', 'headphones', null, 2, 'want.quantity_unaccounted'],
+  ['a pair of noise-cancelling headphones', 'headphones', null, 1, 'pass'],
+  ['a pair of running shoes', 'running shoes', null, 1, 'pass'],
+  ['a pair of gloves by Friday', 'gloves', null, 1, 'pass'],
+  ['a pair of scissors', 'scissors', null, 1, 'pass'],
+  ['a pair of trousers', 'trousers', null, 2, 'want.quantity_unaccounted'],
+  ['a pair of widgets', 'widgets', null, 1, 'pass'],
+  ['2 pairs of headphones', 'headphones', null, 2, 'pass'],
+  ['a pair of H100s for 24 hours', 'H100', 'Test H100 hour', 48, 'pass'],
+  ['a pair of H100s for 24 hours', 'H100', 'Test H100 hour', 2, 'want.unit_missing'],
+  ['a pair of H100s for 24 hours', 'H100s', 'Test H100 hour', 48, 'pass'],
+  ['a pair of GPUs for 24 hours', 'GPUs', 'Test H100 hour', 48, 'pass'],
+  ['a pair of GPUs for 24 hours', 'GPUs', 'Test H100 hour', 24, 'want.unit_missing'],
+  // A dash breaks an item's name as a comma does, and a pass is sold by its unit.
+  ['8 H100s for 24 hours', 'H100', 'Test H100 hour – weekly reserved', 192, 'pass'],
+  ['8 H100s for 24 hours', 'H100', 'Test H100 hour – weekly reserved', 8, 'want.unit_missing'],
+  ['8 H100s for 3 days', 'H100', 'Test H100 day pass, billed hourly', 24, 'pass'],
+  ['8 H100s for 3 days', 'H100', 'Test H100 day pass, billed hourly', 576, 'want.unit_missing'],
   // Lengths joined by a comma, a space or nothing.
   ['8 H100s for 2 days, 6 hours', 'H100 hour', null, 432, 'pass'],
   ['8 H100s for 2 days, 6 hours', 'H100 hour', null, 384, 'want.quantity_unaccounted'],
@@ -879,7 +912,14 @@ describe('a thing sold by time, over phrasings made from a small grammar', () =>
     const [hours, length] = pick(LENGTHS)
     const tail = `${pick(DEADLINES)}${pick(PRICES)}${pick(LABELS)}`
     const thing = `${pick(spellings)} ${pick(NOUNS)}`
-    return { count, total: count * hours, prefix: pick(PREFIXES), thing, length, tail }
+    return {
+      count,
+      total: count * hours,
+      prefix: pick(PREFIXES),
+      thing,
+      length,
+      tail,
+    }
   })
   const tally = (says: (m: (typeof made)[number]) => boolean) => made.filter(says).length
 
@@ -953,7 +993,10 @@ describe('counts said in words and sizes, over phrasings made from a small gramm
   const many = Array.from({ length: 2000 }, () => {
     const [hours, length] = pick(LENGTHS)
     const tail = `${pick(DEADLINES)}${pick(PRICES)}`
-    return { hours, words: `${pick(PREFIXES)}${pick(MANY)}${pick(NOUNS)}${length}${tail}` }
+    return {
+      hours,
+      words: `${pick(PREFIXES)}${pick(MANY)}${pick(NOUNS)}${length}${tail}`,
+    }
   })
   const sized = Array.from({ length: 2000 }, () => {
     const [amount, size, unit] = pick(SIZES)
@@ -1023,7 +1066,13 @@ describe('a thing sold by the piece, over phrasings made from a small grammar', 
   const made = Array.from({ length: 2000 }, () => {
     const [one, many] = pick(THINGS)
     const tail = `${pick(DEADLINES)}${pick(PRICES)}`
-    return { one, many, count: pick(PIECE_COUNTS), prefix: pick(PREFIXES), tail }
+    return {
+      one,
+      many,
+      count: pick(PIECE_COUNTS),
+      prefix: pick(PREFIXES),
+      tail,
+    }
   })
 
   it('always passes a plain count of pieces', () => {

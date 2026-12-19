@@ -57,8 +57,17 @@ const UNIT_NAMES: Record<string, TimeUnit> = {
 export const UNIT_WORDS =
   'seconds?|secs?|minutes?|mins?|hours?|hrs?|days?|weeks?|wks?|fortnights?|months?|years?|yrs?'
 
-/** A unit of time at the end of a thing's name, or just before a comma or a bracket in it. */
-export const UNIT_AT_END = new RegExp(`(?:^|[\\s-])(${UNIT_WORDS})(?=\\s*(?:$|[,(]))`, 'i')
+/** A unit of time at the end of a thing's name, or just before a comma, a bracket or a dash in it. */
+export const UNIT_AT_END = new RegExp(`(?:^|[\\s-])(${UNIT_WORDS})(?=\\s*(?:$|[,(–—]|-\\s))`, 'i')
+
+/**
+ * A unit of time right after the thing and before a word for what the seller sells by it, as in
+ * "H100 day pass, billed hourly", where the pass is a day's.
+ */
+const UNIT_BEFORE_PASS = new RegExp(
+  `(?:^|[\\s-])(${UNIT_WORDS})[\\s-]+(?:pass|passes|rental|block|slot|reservation|lease|ticket|bundle|package)(?=\\s*(?:$|[,(–—]|-\\s))`,
+  'i',
+)
 
 /** A rate in a thing's name, such as "per hour" and "/day". */
 export const UNIT_AS_RATE = new RegExp(`(?:\\bper|\\/)\\s*(${UNIT_WORDS})\\b`, 'i')
@@ -88,8 +97,9 @@ export const unitNamed = (unit: string): TimeUnit | null =>
  */
 export function timeUnitOf(what: string): TimeUnit | null {
   const name = what.trim()
-  // The unit right after the thing comes first, so "H100 hour (billed per minute)" is an hour.
-  const end = endUnitOf(name)
+  // The unit right after the thing comes first, so "H100 hour (billed per minute)" is an hour and
+  // "H100 day pass, billed hourly" a day.
+  const end = endUnitOf(name, UNIT_AT_END) ?? passUnitOf(name)
   if (end !== null) return end
   const per = UNIT_AS_RATE.exec(name)?.[1]
   if (per !== undefined) return unitNamed(per)
@@ -97,9 +107,9 @@ export function timeUnitOf(what: string): TimeUnit | null {
   return rate === undefined ? null : (RATE_WORDS[rate.toLowerCase()] ?? null)
 }
 
-/** The unit of time at the end of a thing's name, or before a comma or a bracket in it, or null. */
-function endUnitOf(name: string): TimeUnit | null {
-  const end = UNIT_AT_END.exec(name)
+/** The unit of time `at` finds right after the thing in its name, or null. */
+function endUnitOf(name: string, at: RegExp): TimeUnit | null {
+  const end = at.exec(name)
   if (!end) return null
   const unit = end[1] as string
   const before = name.slice(0, end.index + 1)
@@ -108,6 +118,18 @@ function endUnitOf(name: string): TimeUnit | null {
   const n = NUMBER_BEFORE.exec(before)?.[1]
   if (n !== undefined && (/s$/i.test(unit) || Number(n) === 1)) return null
   return unitNamed(unit)
+}
+
+/**
+ * The unit of time of a pass, a rental or a slot right after the thing, or null. One with a number
+ * before it, as in "30 minute slot", is a length the piece lasts.
+ */
+function passUnitOf(name: string): TimeUnit | null {
+  const pass = UNIT_BEFORE_PASS.exec(name)
+  if (!pass) return null
+  const before = name.slice(0, pass.index + 1)
+  if (NOT_SOLD_BY.test(before) || NUMBER_BEFORE.test(before)) return null
+  return unitNamed(pass[1] as string)
 }
 
 const ONES: Record<string, number> = {
@@ -158,7 +180,7 @@ interface Folding {
  * and 120. Words that don't make one number, such as "eight twenty", stay two numbers. A dozen, a
  * couple and "and a half" are read too.
  */
-function numberWordsAsDigits(text: string): string {
+function numberWordsAsDigits(text: string, what: string): string {
   const digits = text.replace(NUMBER_WORDS, (run) => {
     const out: number[] = []
     let cur: Folding | null = null
@@ -169,17 +191,29 @@ function numberWordsAsDigits(text: string): string {
       if (word === 'hundred') {
         // "three hundred" is one number, and a bare "hundred" is 100.
         const joins = cur !== null && cur.value < 10
-        next = { value: joins && cur ? cur.value * 100 : 100, tens: false, ones: false }
+        next = {
+          value: joins && cur ? cur.value * 100 : 100,
+          tens: false,
+          ones: false,
+        }
         if (!joins && cur) out.push(cur.value)
       } else if (tens !== undefined) {
         const joins = cur !== null && !cur.tens && !cur.ones
-        next = { value: (joins && cur ? cur.value : 0) + tens, tens: true, ones: false }
+        next = {
+          value: (joins && cur ? cur.value : 0) + tens,
+          tens: true,
+          ones: false,
+        }
         if (!joins && cur) out.push(cur.value)
       } else {
         const n = ones as number
         // "twenty four" is one number, "one hundred twelve" too, and "twenty twelve" is two.
         const joins = cur !== null && !cur.ones && !(cur.tens && n > 9)
-        next = { value: (joins && cur ? cur.value : 0) + n, tens: true, ones: true }
+        next = {
+          value: (joins && cur ? cur.value : 0) + n,
+          tens: true,
+          ones: true,
+        }
         if (!joins && cur) out.push(cur.value)
       }
       cur = next
@@ -195,9 +229,41 @@ function numberWordsAsDigits(text: string): string {
       String((n === undefined ? 1 : Number(n)) * 12),
     )
     .replace(/\b(?:a\s+)?couple\s+(?:of\s+)?/gi, '2 ')
-    .replace(/\ba\s+pair\s+of\s+/gi, '2 ')
+    .replace(/\ba\s+pair\s+of\s+(?=([a-z][\w-]*(?:\s+[a-z][\w-]*){0,2}))/gi, (_, words: string) =>
+      onePair(words, what, TIMED.test(digits)) ? '1 pair of ' : '2 ',
+    )
     .replace(/(?<![\w.])(\d+)\s+and\s+a\s+half\b/gi, '$1.5')
     .replace(new RegExp(`\\ban?\\s+(${UNIT_WORDS})\\s+and\\s+a\\s+half\\b`, 'gi'), '1.5 $1s')
+}
+
+/** Things one of which is a pair, so "a pair of headphones" is one pair and never two. */
+const PAIR_NOUNS = new Set(
+  'headphones earphones earbuds shoes sneakers trainers boots sandals slippers socks gloves mittens scissors shears pliers tongs tweezers trousers pants jeans shorts leggings tights glasses spectacles goggles sunglasses binoculars earrings skis skates chopsticks'.split(
+    ' ',
+  ),
+)
+
+/** A length of time anywhere in the words. */
+const TIMED = new RegExp(`\\b(?:${UNIT_WORDS})\\b|\\d\\s*[hd]\\b`, 'i')
+
+/**
+ * Whether "a pair of" before the next few words names one thing: they hold a noun that comes as a
+ * pair, as in "a pair of running shoes", or `what` names the pair, or names the noun as written in
+ * words with no length of time, since "a pair of GPUs for 24 hours" is two GPUs whatever `what`
+ * says. Words with a digit in them name a model, as in "a pair of H100s", which is two of them.
+ */
+function onePair(next: string, what: string, timed: boolean): boolean {
+  const words: string[] = []
+  for (const word of next.toLowerCase().split(/\s+/)) {
+    if (FUNCTION_WORDS.has(word)) break
+    words.push(word)
+  }
+  if (words.length === 0 || words.some((word) => /\d/.test(word))) return false
+  const w = what.trim().toLowerCase()
+  const noun = w.split(/\s+/).pop() ?? ''
+  return (
+    words.some((word) => PAIR_NOUNS.has(word) || (!timed && word === noun)) || /\bpairs?\b/.test(w)
+  )
 }
 
 const MONTH =
@@ -302,7 +368,11 @@ function withoutModelNumbers(text: string, what: string): string {
 /** A number written with its size, such as 1M, 500k and 1.5k. */
 const SIZED = /(?<![\w.])(\d+(?:\.\d+)?)(k|K|M)\b/g
 
-const SIZES: Record<string, number> = { thousand: 1e3, million: 1e6, billion: 1e9 }
+const SIZES: Record<string, number> = {
+  thousand: 1e3,
+  million: 1e6,
+  billion: 1e9,
+}
 
 /**
  * Numbers with a size written as one number, so "1M" and "1 million" are 1000000 and "1.5k" is
@@ -396,7 +466,10 @@ export interface Span {
 }
 
 export const point = (n: number): Span => ({ low: n, high: n })
-export const times = (a: Span, b: Span): Span => ({ low: a.low * b.low, high: a.high * b.high })
+export const times = (a: Span, b: Span): Span => ({
+  low: a.low * b.low,
+  high: a.high * b.high,
+})
 export const near = (a: number, b: number) => Math.abs(a - b) <= 1e-9 * Math.max(1, Math.abs(a))
 export const holds = (s: Span, q: number) =>
   (q > s.low && q < s.high) || near(q, s.low) || near(q, s.high)
@@ -466,7 +539,11 @@ export interface AskedNumbers {
   counts: AskedCount[]
   lengths: AskedLength[]
   totals: AskedTotal[]
-  /** Whether a determiner such as "a", "my" or "the" comes before any number: "a 12-page contract". */
+  /**
+   * Whether a determiner such as "a", "my" or "the" leads the thing, standing before any number and
+   * isn't right before a number that counts, so "a translation of my 12-page contract" is led by
+   * "a" and "review my 3 PRs" by none.
+   */
   articleLed: boolean
   /**
    * Whether the words say there is one thing when they give no count: "a", "an" or "single" stands
@@ -561,13 +638,11 @@ export function askedNumbers(
     .replace(/(\d),(?=\d{3}\b)/g, '$1')
     .replace(/(\d)\s*x\s*(?=\d)/gi, '$1 ')
     .replace(/(?<![\w.])(\d+(?:\.\d+)?)\s*x\s*(?=[a-z])/gi, '$1 ')
-  text = joinedLengths(numberWordsAsDigits(text))
+  text = joinedLengths(numberWordsAsDigits(text, what))
   // Whether the words say there may be more than one thing, before any count is read.
   const many = MANY_WORDS.test(text)
   const nested = NESTED.test(text)
-  const determiner = text.search(/\b(?:an?|my|our|the|this|that)\b/i)
-  const digit = text.search(/\d/)
-  const articleLed = determiner !== -1 && (digit === -1 || determiner < digit)
+  const articleLed = determinerLeads(text)
   text = withoutModelNumbers(text, what)
   const scaled = scaledIn(text)
   const measured = (n: number, next: string | null) =>
@@ -599,7 +674,12 @@ export function askedNumbers(
       if (named !== null) {
         const led = FOR_BEFORE.test(before)
         if (DEADLINE_AFTER.test(after) || (!led && DEADLINE_BEFORE.test(before))) return ASIDE
-        lengths.push({ amount: span, unit: named, words: match.trim(), kind: 'use' })
+        lengths.push({
+          amount: span,
+          unit: named,
+          words: match.trim(),
+          kind: 'use',
+        })
         return ASIDE
       }
       if (DEADLINE_BEFORE.test(before) || !thingAfter(after)) return ASIDE
@@ -648,7 +728,12 @@ export function askedNumbers(
   // "Overnight" is a length of use of no fixed length, unless it says how soon something comes.
   text = text.replace(/\bovernight\b/gi, (match, at: number, whole: string) => {
     if (DEADLINE_AFTER.test(whole.slice(at + match.length))) return ASIDE
-    lengths.push({ amount: point(1), unit: 'night', words: 'overnight', kind: 'use' })
+    lengths.push({
+      amount: point(1),
+      unit: 'night',
+      words: 'overnight',
+      kind: 'use',
+    })
     return ASIDE
   })
   // A number, a thing and a unit of time is a total in that unit, unless "for" leads it, when
@@ -702,6 +787,33 @@ export function askedNumbers(
     oneImplied: oneImplied(text, what, many),
     nested,
   }
+}
+
+const DETERMINER = /\b(?:an?|my|our|your|their|his|her|its|the|this|these|those|that)\b/gi
+
+/**
+ * A number right after a determiner that counts the thing, as the 3 in "my 3 PRs". One joined to a
+ * word by a hyphen describes it, as in "a 3-day workshop" and "my 12-page contract", and so does a
+ * date, a time or a length of time.
+ */
+const COUNT_AFTER_DETERMINER = new RegExp(
+  `^\\s+\\d+(?:\\.\\d+)?(?![\\w.%:/-])(?!\\s*(?:${UNIT_WORDS})\\b)`,
+  'i',
+)
+
+/**
+ * Whether a determiner leads the thing, as "a" leads "translation" in "a translation of my 12-page
+ * contract": one stands before the first number and no number that counts comes right after it.
+ * "my" in "review my 3 PRs" leads the 3 and no thing, so those words count the PRs.
+ */
+function determinerLeads(text: string): boolean {
+  const digit = text.search(/\d/)
+  for (const m of text.matchAll(DETERMINER)) {
+    const at = m.index as number
+    if (digit !== -1 && at > digit) break
+    if (!COUNT_AFTER_DETERMINER.test(text.slice(at + m[0].length))) return true
+  }
+  return false
 }
 
 /**

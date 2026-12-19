@@ -14,7 +14,14 @@ describe('askedNumbers', () => {
   it('reads the count and the length of use, and sets the money aside', () => {
     expect(askedNumbers(SENTENCE)).toEqual({
       counts: [{ low: 8, high: 8, next: 'h100s', measure: false }],
-      lengths: [{ amount: { low: 24, high: 24 }, unit: 'hour', words: '24 hours', kind: 'use' }],
+      lengths: [
+        {
+          amount: { low: 24, high: 24 },
+          unit: 'hour',
+          words: '24 hours',
+          kind: 'use',
+        },
+      ],
       totals: [],
       articleLed: false,
       oneImplied: false,
@@ -66,7 +73,12 @@ describe('askedNumbers', () => {
     expect(askedNumbers('one 30-minute call with a consultant')).toMatchObject({
       counts: [{ low: 1, high: 1 }],
       lengths: [
-        { amount: { low: 30, high: 30 }, unit: 'minute', words: '30-minute', kind: 'about' },
+        {
+          amount: { low: 30, high: 30 },
+          unit: 'minute',
+          words: '30-minute',
+          kind: 'about',
+        },
       ],
     })
     expect(kinds('a 30 minute call')).toEqual(['about'])
@@ -99,7 +111,11 @@ describe('askedNumbers', () => {
     const read = askedNumbers(
       '2 GPUs with 80 GB by 5pm on 18 Dec 2026, or Dec 19 at 17:30, ¥50,000 max, 400 USD, 10% off, the 3rd',
     )
-    expect(read).toMatchObject({ counts: [{ low: 2, high: 2 }], lengths: [], totals: [] })
+    expect(read).toMatchObject({
+      counts: [{ low: 2, high: 2 }],
+      lengths: [],
+      totals: [],
+    })
     expect(counts('by 2026-12-18T23:59:00+09:00 or 12/19')).toEqual([])
     // A word that only starts like a month is no date.
     expect(counts('5 marketing emails and 2 decoders')).toEqual([5, 2])
@@ -135,7 +151,12 @@ describe('askedNumbers', () => {
       { low: 8, high: 10, next: 'h100s', measure: false },
     ])
     expect(askedNumbers('an H100 for 2-3 days').lengths).toEqual([
-      { amount: { low: 2, high: 3 }, unit: 'day', words: '2-3 days', kind: 'use' },
+      {
+        amount: { low: 2, high: 3 },
+        unit: 'day',
+        words: '2-3 days',
+        kind: 'use',
+      },
     ])
     for (const words of [
       '8 H100s by 12-20',
@@ -172,6 +193,41 @@ describe('askedNumbers', () => {
     expect(askedNumbers('a translation of my 12-page contract').articleLed).toBe(true)
     expect(askedNumbers('run my eval job on 4 A100s').articleLed).toBe(true)
     expect(askedNumbers('3 copies of the report').articleLed).toBe(false)
+    expect(askedNumbers('a 3-day workshop for our team of 10').articleLed).toBe(true)
+    expect(askedNumbers('an audit of our 3 smart contracts').articleLed).toBe(true)
+  })
+
+  it('reads no determiner right before a count as leading the thing', () => {
+    for (const words of [
+      'review my 3 PRs',
+      'transcribe the 5 interviews',
+      'translate our 2 contracts',
+      'write the 5 blog posts',
+      'please review the 3 PRs in our repo',
+      'run evals on my 3 models',
+      'design logos for our 3 brands',
+      'transcribe the five interviews',
+    ]) {
+      expect(askedNumbers(words).articleLed, words).toBe(false)
+    }
+  })
+
+  it('reads a pair of a thing that comes in pairs as one pair', () => {
+    expect(askedNumbers('a pair of headphones').counts).toMatchObject([{ low: 1, high: 1 }])
+    expect(askedNumbers('a pair of trail shoes', 'trail shoes').counts).toMatchObject([
+      { low: 1, high: 1 },
+    ])
+    expect(askedNumbers('a pair of widgets', 'pair of widgets').counts).toMatchObject([
+      { low: 1, high: 1 },
+    ])
+    expect(askedNumbers('a pair of widgets', 'widgets').counts).toMatchObject([{ low: 1, high: 1 }])
+    expect(askedNumbers('a pair of H100s for 24 hours', 'H100s').counts).toMatchObject([
+      { low: 2, high: 2 },
+    ])
+    expect(askedNumbers('a pair of nodes with 8 H100s each').counts).toMatchObject([
+      { low: 2, high: 2 },
+      { low: 8, high: 8 },
+    ])
   })
 
   it('reads seconds, fortnights, months and a night', () => {
@@ -191,6 +247,20 @@ describe('timeUnitOf', () => {
     expect(timeUnitOf('Test H100 hour, billed daily')).toBe('hour')
     expect(timeUnitOf('hourly H100')).toBe('hour')
     expect(timeUnitOf('H100 per hour')).toBe('hour')
+  })
+
+  it('reads a dash as a break in the name, as a comma is', () => {
+    expect(timeUnitOf('H100 hour – weekly reserved')).toBe('hour')
+    expect(timeUnitOf('H100 hour — weekly reserved')).toBe('hour')
+    expect(timeUnitOf('H100 hour - weekly reserved')).toBe('hour')
+    expect(timeUnitOf('A100 day – billed hourly')).toBe('day')
+  })
+
+  it('reads a pass, a rental or a slot by the unit right before it', () => {
+    expect(timeUnitOf('H100 day pass, billed hourly')).toBe('day')
+    expect(timeUnitOf('H100 week rental (billed daily)')).toBe('week')
+    expect(timeUnitOf('Consultation 30 minute slot')).toBeNull()
+    expect(timeUnitOf('Next day slot')).toBeNull()
   })
 
   it('reads the unit of time a thing is sold by from its name', () => {
