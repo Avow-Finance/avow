@@ -14,6 +14,7 @@ import { Script } from 'node:vm'
 import { Client } from '@modelcontextprotocol/sdk/client/index.js'
 import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js'
 import { afterEach, describe, expect, it } from 'vitest'
+import { WANT_FIRST } from './want-first.js'
 
 // The server as Claude Code and Claude Desktop start it, from the build.
 const SERVER = join(dirname(fileURLToPath(import.meta.url)), '..', '..', 'dist', 'node', 'mcp.js')
@@ -53,37 +54,42 @@ describe('avow-sandbox-mcp', () => {
     const c = await connect(mkdtempSync(join(tmpdir(), 'avow-mcp-')), ['--tools', 'all'])
     expect(c.getServerVersion()?.name).toBe('avow-sandbox')
     const { tools } = await c.listTools()
+    // Listed in the order the tool sets give, so want leads.
     expect(tools.map((t) => t.name)).toEqual([
-      'connect',
+      'want',
       'status',
+      'connect',
+      'set_up_avow',
+      'setup_status',
+      'cancel_setup',
       'authority',
+      'test_sellers',
       'check',
-      'book',
+      'order',
       'confirm_booking',
-      'verify',
-      'commitments',
-      'commitment_events',
-      'top_up',
       'request_change',
-      'request_seller_mandate',
-      'request_sale_approval',
       'request_status',
+      'commitments',
+      'verify',
+      'top_up',
+      'enable_tools',
+      'book',
       'publish_offer',
       'offers',
       'list_offer',
       'withdraw_listing',
-      'search_offers',
-      'test_sellers',
-      'want',
-      'order',
       'orders',
       'sell',
       'decline',
-      'withdraw_order',
-      'thread',
+      'request_seller_mandate',
+      'request_sale_approval',
       'negotiate',
       'counter_offer',
       'accept_proposal',
+      'thread',
+      'delegate',
+      'slices',
+      'end_slice',
       'post_tender',
       'post_auction',
       'bid',
@@ -92,13 +98,9 @@ describe('avow-sandbox-mcp', () => {
       'tender_invites',
       'order_award',
       'decline_award',
-      'delegate',
-      'slices',
-      'end_slice',
-      'set_up_avow',
-      'setup_status',
-      'cancel_setup',
-      'enable_tools',
+      'search_offers',
+      'withdraw_order',
+      'commitment_events',
     ])
     // An agent can ask without knowing its business.
     expect(tools.find((t) => t.name === 'verify')?.inputSchema.required).toEqual(['link'])
@@ -123,54 +125,54 @@ describe('avow-sandbox-mcp', () => {
     // cancelling a setup, since a cancelled setup's link approves nothing again.
     for (const t of tools) expect(t.title).toBeTruthy()
     expect(tools.filter((t) => t.annotations?.destructiveHint).map((t) => t.name)).toEqual([
+      'cancel_setup',
       'withdraw_listing',
       'decline',
-      'withdraw_order',
-      'decline_award',
       'end_slice',
-      'cancel_setup',
+      'decline_award',
+      'withdraw_order',
     ])
     expect(tools.filter((t) => !t.annotations?.openWorldHint).map((t) => t.name)).toEqual([
+      'enable_tools',
       'publish_offer',
       'offers',
-      'enable_tools',
     ])
     expect(tools.filter((t) => !t.annotations?.readOnlyHint).map((t) => t.name)).toEqual([
+      'want',
       'connect',
-      'book',
+      'set_up_avow',
+      'cancel_setup',
+      'order',
       'confirm_booking',
-      'top_up',
       'request_change',
-      'request_seller_mandate',
-      'request_sale_approval',
+      'top_up',
+      'enable_tools',
+      'book',
       'publish_offer',
       'list_offer',
       'withdraw_listing',
-      'want',
-      'order',
       'sell',
       'decline',
-      'withdraw_order',
+      'request_seller_mandate',
+      'request_sale_approval',
       'negotiate',
       'counter_offer',
       'accept_proposal',
+      'delegate',
+      'end_slice',
       'post_tender',
       'post_auction',
       'bid',
       'auction_outcome',
       'order_award',
       'decline_award',
-      'delegate',
-      'end_slice',
-      'set_up_avow',
-      'cancel_setup',
-      'enable_tools',
+      'withdraw_order',
     ])
     // A counter-offer names its thread, and an acceptance names nothing else.
     expect(tools.find((t) => t.name === 'counter_offer')?.inputSchema.required).toEqual(['order'])
     expect(tools.find((t) => t.name === 'accept_proposal')?.inputSchema.required).toEqual(['order'])
-    // A change names its kind and values, and nothing an agent writes in its own words.
-    expect(tools.find((t) => t.name === 'request_change')?.inputSchema.required).toEqual(['kind'])
+    // A change names its values, and its kind is read from them when only one kind takes them.
+    expect(tools.find((t) => t.name === 'request_change')?.inputSchema.required).toBeUndefined()
     // An ask about one sale names the order, and the sale is read from it and the folder's offer.
     expect(tools.find((t) => t.name === 'request_sale_approval')?.inputSchema.required).toEqual([
       'order',
@@ -194,12 +196,12 @@ describe('avow-sandbox-mcp', () => {
     // Only the tools that ask or book name a card, so no other answer turns into one.
     expect(tools.filter((t) => t._meta?.ui).map((t) => [t.name, t._meta?.ui])).toEqual([
       ['connect', { resourceUri: 'ui://avow-sandbox/approval' }],
-      ['book', { resourceUri: 'ui://avow-sandbox/booking' }],
+      ['order', { resourceUri: 'ui://avow-sandbox/booking' }],
       ['confirm_booking', { resourceUri: 'ui://avow-sandbox/booking' }],
       ['request_change', { resourceUri: 'ui://avow-sandbox/approval' }],
+      ['book', { resourceUri: 'ui://avow-sandbox/booking' }],
       ['request_seller_mandate', { resourceUri: 'ui://avow-sandbox/approval' }],
       ['request_sale_approval', { resourceUri: 'ui://avow-sandbox/approval' }],
-      ['order', { resourceUri: 'ui://avow-sandbox/booking' }],
     ])
     const { resources } = await c.listResources()
     expect(resources).toEqual([
@@ -246,8 +248,9 @@ describe('avow-sandbox-mcp', () => {
     const c = await connect(mkdtempSync(join(tmpdir(), 'avow-mcp-')))
     const status = await c.callTool({ name: 'status', arguments: {} })
     expect(status.isError).toBe(false)
-    expect(status.structuredContent).toEqual({ at: 'none' })
-    expect(JSON.stringify(status.content)).toMatch(/call connect/)
+    // A client that hands the model the structured answer alone still points it at want.
+    expect(status.structuredContent).toEqual({ at: 'none', next: WANT_FIRST })
+    expect(JSON.stringify(status.content)).toContain('call want with their words')
     for (const name of [
       'authority',
       'commitments',
@@ -266,12 +269,12 @@ describe('avow-sandbox-mcp', () => {
       expect(answer.isError).toBe(true)
       expect(JSON.stringify(answer.content)).toMatch(/isn't connected to a business yet/)
       // Start here sets a business up through want, so that's named first, after a cancelled
-      // setup too, with set_up_avow for a setup that books nothing.
+      // setup too, with set_up_avow for a budget that books nothing.
       expect(JSON.stringify(answer.content)).toContain(
-        "call want with what they want, their business's name and country",
+        "Give want their sentence, their business's name and country",
       )
       expect(JSON.stringify(answer.content)).toContain(
-        'or call set_up_avow to set one up without booking',
+        'Call set_up_avow only for a budget with no particular purchase',
       )
     }
     const unknown = await c.callTool({ name: 'pay', arguments: {} })

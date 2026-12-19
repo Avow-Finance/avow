@@ -116,12 +116,21 @@ function readKept(v: unknown): KeptSaleAsk | null {
  * - `waiting`: it waits on a request a person decides. `asked` is that request when this agent
  *   can read it, and `link` opens it for the person, or is null where Avow named no request.
  *   `first` says whether this is the first time this order was found waiting, so its person is
- *   told once.
+ *   told once. `askedNow` says whether this call sent the request that waits, so a page for it
+ *   opens only for the call that made it.
  * - `ended`: no approval will come for it, for the agent's own reason in `refusal`, so the order
  *   is declined.
  */
 export type SaleWait =
-  | { at: 'waiting'; asked: AskedChange | null; link: string | null; first: boolean }
+  /** This call sent the request, so it always has one to read and a link for it. */
+  | { at: 'waiting'; asked: AskedChange; link: string; first: boolean; askedNow: true }
+  | {
+      at: 'waiting'
+      asked: AskedChange | null
+      link: string | null
+      first: boolean
+      askedNow: false
+    }
   | { at: 'ended'; refusal: ReasonCode; asked: AskedChange | null }
 
 /** The agent's own reason an ask ended with no approval, by where its request ended. */
@@ -318,7 +327,7 @@ export function saleAsks(
     if (!held || clock() >= held.until) return null
     const first = !told.has(orderId)
     told.add(orderId)
-    return { at: 'waiting', asked: null, link: held.link, first }
+    return { at: 'waiting', asked: null, link: held.link, first, askedNow: false }
   }
 
   async function ask(kept: KeptSaleAsk, orderId: string, first: boolean): Promise<SaleWait> {
@@ -342,7 +351,7 @@ export function saleAsks(
     }
     const state = request.status.state
     await inTurn(store, () => put({ ...kept, requestId: request.id, state }))
-    return { at: 'waiting', asked, link: asked.link, first }
+    return { at: 'waiting', asked, link: asked.link, first, askedNow: true }
   }
 
   /**
@@ -357,7 +366,7 @@ export function saleAsks(
         const sale = mine.request.terms as SaleContent
         const state = mine.request.status.state
         await inTurn(store, () => put({ ...kept, sale, requestId: id, state }))
-        return { at: 'waiting', asked: mine, link: mine.link, first: true }
+        return { at: 'waiting', asked: mine, link: mine.link, first: true, askedNow: false }
       }
     }
     const link = id ? approvalRequestLink(id) : null
@@ -384,7 +393,9 @@ export function saleAsks(
       const asked = await read({ ...mine, requestId: mine.requestId })
       const { request } = asked
       const state = request.status.state
-      if (state === 'waiting') return { at: 'waiting', asked, link: asked.link, first: false }
+      if (state === 'waiting') {
+        return { at: 'waiting', asked, link: asked.link, first: false, askedNow: false }
+      }
       // Declined, lapsed or stale. The order ends, and nothing asks for it again.
       if (state === 'declined' || state === 'expired' || state === 'stale') {
         return { at: 'ended', refusal: endedAs(request), asked }
@@ -402,7 +413,13 @@ export function saleAsks(
       }
       const asked = await read({ ...kept, requestId: kept.requestId })
       if (asked.request.status.state !== 'waiting') continue
-      return { at: 'waiting', asked, link: asked.link, first: await attach(kept.key, orderId) }
+      return {
+        at: 'waiting',
+        asked,
+        link: asked.link,
+        first: await attach(kept.key, orderId),
+        askedNow: false,
+      }
     }
     return waitsElsewhere(sale, orderId) ?? ask(newAsk(sale, orderId), orderId, true)
   }

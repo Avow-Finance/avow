@@ -35,7 +35,10 @@ import { type Address, type Hex, isAddress } from 'viem'
  * own bid. `award-orders` holds the order the agent opened under each award it won, so from one
  * folder an award is ordered once, and an order whose send had no answer is carried on rather than
  * opened again. `tool-sets` holds the MCP server's tool sets the agent or its developer turned on, so
- * a client that doesn't refresh its list mid-session lists them once it starts again. `test-buyer`
+ * a client that doesn't refresh its list mid-session lists them once it starts again.
+ * `asked-requests` holds the ids of the approval requests the MCP server's tools asked for, newest
+ * last, so `request_status` with no id reads the one that waits, and a page opens only for a
+ * request the call just made. `test-buyer`
  * holds the root key of the test business `avow-sandbox sell-loop` buys with, and only ever in that
  * test buyer's own folder inside `.avow`, never beside a business's own items.
  */
@@ -63,6 +66,7 @@ export type SandboxStoreItem =
   | 'firm-quotes'
   | 'firm-quote-opt-in'
   | 'award-orders'
+  | 'asked-requests'
   | 'test-buyer'
 
 /**
@@ -218,6 +222,14 @@ export async function loadAgentItem(store: SandboxStore): Promise<AgentItem | nu
 }
 
 export const saveAgentItem = (store: SandboxStore, item: AgentItem) => write(store, 'agent', item)
+
+/**
+ * Whether the agent item keeps a GPU adapter, which `book` alone books through. The item keeps
+ * only adapters for suppliers its mandate names: connecting keeps the deployment's demo GPU
+ * supplier when the mandate names it, and `npm start` keeps the suppliers its config lists. Which
+ * supplier an adapter is for is its id, so this says nothing about Avow's demo GPU supplier itself.
+ */
+export const reachesGpuAdapter = (item: AgentItem): boolean => item.suppliers.length > 0
 
 /**
  * A worker's item, in the worker's own folder under the agent's: the worker's own key, which signs

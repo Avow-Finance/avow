@@ -36,7 +36,7 @@ export const SETUP_INPUT_SHAPE = {
     name: { type: 'string', description: 'The name your person sees for this agent' },
     buyer: {
       type: 'object',
-      description: `The buyer's mandate to propose, which a setup needs for now: suppliers (a list of at least one business id; for a test service, a test seller's businessId from test_sellers or npx avow-sandbox test-sellers), optional categories it commits to (any of ${SETUP_CATEGORIES.join(', ')}, each once in that order; compute books GPUs, compute-job runs jobs, service orders services), perCommitment and atOnce in dollars, an optional inPeriod in dollars over periodDays, ends as YYYY-MM-DD, and reasons with one line of your own for each of suppliers, categories when you give them, perCommitment, atOnce, inPeriod when you give it, and ends. Leave it out when you set try`,
+      description: `The buyer's mandate to propose, which a setup needs for now: suppliers (a list of at least one business id; for a test service, a test seller's businessId from test_sellers or npx avow-sandbox test-sellers), optional categories it commits to (any of ${SETUP_CATEGORIES.join(', ')}, each once in that order; compute books a GPU through Avow's GPU adapter alone, such as Avow's demo GPU supplier, compute-job runs jobs, and service orders services, which is what every test seller sells, H100 hours among them; left out, your person chooses them on the setup page), perCommitment and atOnce in dollars, an optional inPeriod in dollars over periodDays, ends as YYYY-MM-DD, and reasons with one line of your own for each of suppliers, categories when you give them, perCommitment, atOnce, inPeriod when you give it, and ends. Leave it out when you set try`,
     },
     seller: {
       type: 'object',

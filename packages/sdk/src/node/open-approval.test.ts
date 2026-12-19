@@ -73,6 +73,17 @@ describe("opening the approval page for this agent's request", () => {
     expect(await opener.open(SETUP, link)).toMatchObject({ opened: false, why: /once already/ })
     expect(launched).toEqual([{ command: '/usr/bin/open', args: [link] }])
 
+    // A request for a change, a seller's mandate, a sale or a booking opens on its signing page.
+    const request = approvalTargetLink({ kind: 'request', requestId: 'cd'.repeat(16) })
+    expect(request).toBe(`https://testnet.avow.finance/#sign-${'cd'.repeat(16)}`)
+    expect(await opener.open({ kind: 'request', requestId: 'cd'.repeat(16) }, request)).toEqual({
+      opened: true,
+    })
+    expect(await opener.open({ kind: 'request', requestId: 'not an id' }, request)).toMatchObject({
+      opened: false,
+    })
+    launched.pop()
+
     const connect = approvalTargetLink(CONNECT)
     expect(connect).toBe(`https://testnet.avow.finance/#approve-${AGENT.toLowerCase()}`)
     expect(await opener.open(CONNECT, connect)).toEqual({ opened: true })
