@@ -45,7 +45,7 @@ const want: Want = {
 const tender: KeptWantTender = {
   want,
   noticeHash: NOTICE,
-  item: 'Test H100 hour',
+  item: 'Test H100 tender hour',
   startedAt: NOW,
   closesAt: NOW + 300n,
   invited: [
@@ -128,7 +128,7 @@ describe("want's tender", () => {
     const told = await t.call({ ...args, tender: true }, true)
     expect(told?.structured).toMatchObject({
       status: 'tendering',
-      tender: { notice: NOTICE, ceiling: 400, item: 'Test H100 hour' },
+      tender: { notice: NOTICE, ceiling: 400, item: 'Test H100 tender hour' },
     })
     expect(told?.text).toContain('"Test Seller One" (test business')
     expect(told?.text).toContain('"Tinderbrook Compute" (test business')
@@ -143,7 +143,7 @@ describe("want's tender", () => {
     const told = await t.call({ ...args, tender: true }, true)
     expect(book).toHaveBeenCalledOnce()
     expect(told?.text).toMatch(
-      /^Fewer than two sellers of one item passed your mandate check.*books or bargains for the best fit as it would without a tender/,
+      /^Fewer than two sellers' tender offers for this item passed your mandate check.*books or bargains for the best fit as it would without a tender/,
     )
     expect(told?.structured).toMatchObject({ status: 'booked', tender: null })
   })
@@ -237,7 +237,7 @@ describe("what a want's tender says", () => {
       orderId: 'order-1',
       outcome: null,
       order: { status: 'closed' },
-      version: { item: { name: 'Test H100 hour' } },
+      version: { item: { name: 'Test H100 tender hour' } },
       award: { message: { round: 0, quantity: 192, unitPrice: dollars(2), supplier: ONE } },
     } as unknown as AwardOrdered
     const lines = tenderEndLines(

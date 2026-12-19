@@ -302,6 +302,7 @@ export {
   type KeptWantTender,
   planWantTender,
   type TenderInvitee,
+  tenderFitsFor,
   WANT_TENDER_INVITES_MAX,
   WANT_TENDER_OPEN,
   type WantTenderEnd,

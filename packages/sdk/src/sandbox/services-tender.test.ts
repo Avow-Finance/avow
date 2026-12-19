@@ -28,9 +28,9 @@ const TWO = `sandbox-${'b2'.repeat(20)}`
 const BUYER = 'sandbox-buyer'
 
 /** A fixed-price GPU hour from `supplier`, as a stand-in test seller lists one. */
-const gpuHour = (supplier: string, price: number): ServiceOfferVersion => ({
+const gpuHour = (supplier: string, price: number, name = 'Test GPU hour'): ServiceOfferVersion => ({
   supplier,
-  item: { name: 'Test GPU hour', summary: 'An example hour of GPU time. Nothing is billed.' },
+  item: { name, summary: 'An example hour of GPU time. Nothing is billed.' },
   currency: 'USD',
   unitPrice: dollars(price),
   rules: {
@@ -45,9 +45,23 @@ const gpuHour = (supplier: string, price: number): ServiceOfferVersion => ({
   },
 })
 
+/** Each seller's standing hour, and the fixed-price tender hour it bids with on tenders for it. */
+const tenderOffers = (id: string, price: number) => [
+  { tendersFor: 'Test GPU hour', offer: toWire(gpuHour(id, price, 'Test GPU tender hour')) },
+]
 const sellers = [
-  { businessId: ONE, name: 'Example One (test business)', offers: [toWire(gpuHour(ONE, 2))] },
-  { businessId: TWO, name: 'Example Two (test business)', offers: [toWire(gpuHour(TWO, 3))] },
+  {
+    businessId: ONE,
+    name: 'Example One (test business)',
+    offers: [toWire(gpuHour(ONE, 2))],
+    tenderOffers: tenderOffers(ONE, 2),
+  },
+  {
+    businessId: TWO,
+    name: 'Example Two (test business)',
+    offers: [toWire(gpuHour(TWO, 3))],
+    tenderOffers: tenderOffers(TWO, 3),
+  },
 ]
 
 const settlement = {
@@ -177,11 +191,16 @@ describe('a want with a tender, through sandboxServices', () => {
     expect(posted).toMatchObject([
       {
         carried: false,
-        tender: { item: 'Test GPU hour', invited: [{ businessId: ONE }, { businessId: TWO }] },
+        tender: {
+          item: 'Test GPU tender hour',
+          invited: [{ businessId: ONE }, { businessId: TWO }],
+        },
       },
     ])
     const notice = (stand.notices[0] as KeptAuction).notice.notice.message as TenderNotice
+    // The tender names the tender offers' item exactly, which no plain want reads.
     expect(notice).toMatchObject({
+      item: 'Test GPU tender hour',
       suppliers: [ONE, TWO].sort(),
       ceiling: dollars(20),
       quantity: 4,
@@ -233,7 +252,7 @@ describe('a want with a tender, through sandboxServices', () => {
         notice: {
           message: {
             buyer: BUYER,
-            item: 'Test GPU hour',
+            item: 'Test GPU tender hour',
             quantity: want.quantity,
             deliverBy: want.deliverBy,
             suppliers: [ONE, TWO].sort(),
@@ -247,7 +266,7 @@ describe('a want with a tender, through sandboxServices', () => {
     stand.notices.push(earlier)
     await expect(services.tenderForWant(want)).rejects.toThrow('stopped')
     // What it kept before posting says a tender was being posted for this want.
-    expect(await loadWantTenderRecord(store)).toMatchObject({ item: 'Test GPU hour' })
+    expect(await loadWantTenderRecord(store)).toMatchObject({ item: 'Test GPU tender hour' })
     expect(await loadWantTender(store)).toBeNull()
     // Another want is refused while it's unresolved.
     await expect(services.tenderForWant({ ...want, quantity: 3 })).rejects.toThrow(
@@ -273,7 +292,7 @@ describe('a want with a tender, through sandboxServices', () => {
         notice: {
           message: {
             buyer: BUYER,
-            item: 'Test GPU hour',
+            item: 'Test GPU tender hour',
             quantity: want.quantity,
             deliverBy: want.deliverBy,
             suppliers: [ONE, TWO].sort(),
@@ -287,7 +306,7 @@ describe('a want with a tender, through sandboxServices', () => {
     // A posting this folder started, which stopped before anything was signed.
     await saveWantTender(store, {
       want,
-      item: 'Test GPU hour',
+      item: 'Test GPU tender hour',
       invited: [
         { businessId: ONE, name: 'Example One (test business)', testBusiness: true },
         { businessId: TWO, name: 'Example Two (test business)', testBusiness: true },

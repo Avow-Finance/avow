@@ -135,7 +135,7 @@ export const WANT_TENDER_PROPERTY = {
   tender: {
     type: 'boolean',
     description:
-      'Only when your person asks for bids, such as "get me quotes" or "run a tender", and only with authority already approved: true runs a sealed tender among the sellers of one item whose offers pass your mandate check, at most 5, with max_total as the most any bid may total, open 5 minutes, instead of booking the first fit. It posts and answers at once. Then call want with wait_seconds and no other arguments until it ends: after the close it orders under Avow\'s award, held to your mandate, and answers as a booking does. With fewer than two such sellers it books or bargains for the best fit as it would without a tender. Never set it with no business yet, and never on your own',
+      'Only when your person asks for bids, such as "get me quotes" or "run a tender", and only with authority already approved: true runs a sealed tender among the test sellers whose tender offers for that item pass your mandate check, at most 5, for the tender item they name, with max_total as the most any bid may total, open 5 minutes, instead of booking the first fit. It posts and answers at once. Then call want with wait_seconds and no other arguments until it ends: after the close it orders under Avow\'s award, held to your mandate, and answers as a booking does. With fewer than two such sellers it books or bargains for the best fit as it would without a tender. Never set it with no business yet, and never on your own',
   },
 } as const
 
@@ -209,7 +209,7 @@ export function wantTenderTool(deps: WantTenderToolDeps) {
         const told = await deps.book(words.want, words.reading)
         return {
           ...told,
-          text: `Fewer than two sellers of one item passed your mandate check, so there was no one to tender among, and this want books or bargains for the best fit as it would without a tender. ${told.text}`,
+          text: `Fewer than two sellers' tender offers for this item passed your mandate check, so there was no one to tender among, and this want books or bargains for the best fit as it would without a tender. ${told.text}`,
           structured: { ...told.structured, tender: null },
         }
       }

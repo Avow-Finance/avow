@@ -163,3 +163,76 @@ describe("the deployment's list of test sellers", () => {
     expect(parseTestSellers([{ ...seller, offers: [...offers, toWire(ping)] }]).ok).toBe(false)
   })
 })
+
+describe("a test seller's tender offers", () => {
+  const tenderHour: ServiceOfferVersion = {
+    ...ping,
+    item: {
+      name: 'Test H100 tender hour',
+      summary: 'A test hour bid on tenders. Nothing is billed.',
+    },
+    unitPrice: 1_900_000n,
+    rules: { ...ping.rules, maxPerBooking: 200, dailyCapacity: 200 },
+  }
+  const withTenders = (tenderOffers: unknown) => [{ ...seller, tenderOffers }]
+
+  it('reads none from a list that leaves the field out', () => {
+    const read = parseTestSellers([seller])
+    expect(read.ok && read.value[0]?.tenderOffers).toBeUndefined()
+  })
+
+  it('reads each fixed-price version with the standing item a want names for it', () => {
+    const read = parseTestSellers(
+      withTenders([{ tendersFor: 'Test H100 hour', offer: toWire(tenderHour) }]),
+    )
+    expect(read).toEqual({
+      ok: true,
+      value: [
+        {
+          businessId: SELLER,
+          name: 'Test Seller One (test business)',
+          offers: [ping],
+          tenderOffers: [{ tendersFor: 'Test H100 hour', offer: tenderHour }],
+        },
+      ],
+    })
+  })
+
+  it('refuses the whole list for a tender offer that breaks a rule', () => {
+    const bad = [
+      [],
+      [{ tendersFor: 'H100 hour', offer: toWire(tenderHour) }],
+      [{ tendersFor: 'Test verified hour', offer: toWire(tenderHour) }],
+      [
+        {
+          tendersFor: 'Test H100 hour',
+          offer: toWire({ ...tenderHour, supplier: `sandbox-${'b2'.repeat(20)}` }),
+        },
+      ],
+      [
+        {
+          tendersFor: 'Test H100 hour',
+          offer: toWire({ ...tenderHour, item: { ...tenderHour.item, name: 'H100 tender hour' } }),
+        },
+      ],
+      [
+        {
+          tendersFor: 'Test H100 hour',
+          offer: toWire({ ...tenderHour, negotiation: { open: ['unitPrice'], leadTime: null } }),
+        },
+      ],
+      [
+        { tendersFor: 'Test H100 hour', offer: toWire(tenderHour) },
+        { tendersFor: 'Test A100 hour', offer: toWire(tenderHour) },
+      ],
+      [{ tendersFor: 'Test H100 hour', offer: toWire(tenderHour), extra: 1 }],
+      [{ tendersFor: 'Test H100 hour' }],
+    ]
+    for (const tenderOffers of bad) {
+      expect(parseTestSellers(withTenders(tenderOffers)), JSON.stringify(tenderOffers)).toEqual({
+        ok: false,
+        reason: 'message.invalid',
+      })
+    }
+  })
+})

@@ -14,7 +14,7 @@ import type { AuctionOutcome } from './auction-reading.js'
 import type { AwardOrdered } from './auctions.js'
 import { memoryStore } from './store.js'
 import type { SandboxTestSellers } from './test-sellers.js'
-import type { Want, WantDeps } from './want.js'
+import { discoverForWant, type Want, type WantDeps } from './want.js'
 import { WantWordsRefused } from './want-quantity.js'
 import {
   ceilingUnitPrice,
@@ -69,14 +69,45 @@ const want: Want = {
   maxTotal: dollars(400),
 }
 
-const sellers = (...offers: ServiceOfferVersion[]): SandboxTestSellers => ({
+/** Tinderbrook's kind of standing H100 hour: over the $400 budget, opening its price. */
+const standing = (supplier: string): ServiceOfferVersion => ({
+  ...h100(supplier, 220),
+  negotiation: { open: ['unitPrice'], leadTime: null },
+})
+
+/** A fixed-price tender H100 hour from `supplier` at `cents` a unit. */
+const tenderHour = (supplier: string, cents: number, name = 'Test H100 tender hour') =>
+  h100(supplier, cents, name)
+
+/** One test seller with its standing offers and the tender offers it bids with. */
+interface Seller {
+  id: string
+  standing?: ServiceOfferVersion[]
+  tenders?: { offer: ServiceOfferVersion; tendersFor?: string }[]
+}
+
+const sellers = (...list: Seller[]): SandboxTestSellers => ({
   listed: true,
-  sellers: [...new Set(offers.map((o) => o.supplier))].map((id, i) => ({
-    businessId: id,
+  sellers: list.map((s, i) => ({
+    businessId: s.id,
     name: `Seller ${i} (test business)`,
-    offers: offers.filter((o) => o.supplier === id),
+    offers: s.standing ?? [h100(s.id, 500, 'Test ping hour')],
+    tenderOffers: (s.tenders ?? []).map((t) => ({
+      tendersFor: t.tendersFor ?? 'Test H100 hour',
+      offer: t.offer,
+    })),
   })),
 })
+
+/** Tinderbrook with its standing hour, and every other seller bidding a tender hour alone. */
+const market = (...bids: [number, number][]) =>
+  sellers(
+    ...bids.map(([n, cents], i) => ({
+      id: sellerId(n),
+      ...(i === 0 ? { standing: [standing(sellerId(n))] } : {}),
+      tenders: [{ offer: tenderHour(sellerId(n), cents) }],
+    })),
+  )
 
 /** A want's dependencies over the test sellers given, the mandate refusing what `refuse` names. */
 function deps(
@@ -107,98 +138,98 @@ function deps(
 }
 
 describe('whom a want tenders among', () => {
-  it('invites each seller of one item whose fit passes the mandate, best first', async () => {
-    const a = h100(sellerId(1), 190)
-    const b = h100(sellerId(2), 180)
-    const refused = h100(sellerId(3), 150)
-    const { deps: d } = deps(sellers(a, b, refused), (o) => o.supplier === refused.supplier)
+  it('maps the standing item to the tender item and invites each seller that passes', async () => {
+    const { deps: d } = deps(
+      market([1, 200], [2, 190], [3, 150]),
+      (o) => o.supplier === sellerId(3),
+    )
     const plan = await planWantTender(d, want)
-    expect(plan?.item).toBe('Test H100 hour')
-    expect(plan?.invited.map((c) => c.version)).toEqual([b, a])
+    expect(plan?.item).toBe('Test H100 tender hour')
+    expect(plan?.invited.map((c) => c.version.supplier)).toEqual([sellerId(2), sellerId(1)])
     expect(plan?.invited.every((c) => c.testBusiness)).toBe(true)
   })
 
-  it('tenders for the best item two sellers sell, leaving out one sold by a single seller', async () => {
-    const lone = h100(sellerId(1), 100, 'Test H100 spot hour')
-    const a = h100(sellerId(2), 190)
-    const b = h100(sellerId(3), 200)
-    const { deps: d } = deps(sellers(lone, a, b))
-    const plan = await planWantTender(d, want)
-    expect(plan?.item).toBe('Test H100 hour')
-    expect(plan?.invited.map((c) => c.version.supplier)).toEqual([sellerId(2), sellerId(3)])
+  it('never shows a plain want a tender offer', async () => {
+    const { deps: d } = deps(market([1, 200], [2, 190]))
+    const { candidates } = await discoverForWant(d, want, NOW)
+    expect(candidates.map((c) => c.version.item.name)).toEqual(['Test H100 hour'])
+  })
+
+  it("reads no tender offer for an item none of the want's standing fits sells", async () => {
+    const list = sellers(
+      { id: sellerId(1), standing: [standing(sellerId(1))] },
+      {
+        id: sellerId(2),
+        tenders: [{ offer: tenderHour(sellerId(2), 190), tendersFor: 'Test A100 hour' }],
+      },
+      {
+        id: sellerId(3),
+        tenders: [{ offer: tenderHour(sellerId(3), 180), tendersFor: 'Test A100 hour' }],
+      },
+    )
+    const { deps: d, checked } = deps(list)
+    expect(await planWantTender(d, want)).toBeNull()
+    expect(checked).toEqual([])
+  })
+
+  it('leaves out a tender offer sold by another unit of time, or over the budget', async () => {
+    const list = sellers(
+      {
+        id: sellerId(1),
+        standing: [standing(sellerId(1))],
+        tenders: [{ offer: tenderHour(sellerId(1), 190, 'Test H100 tender day') }],
+      },
+      { id: sellerId(2), tenders: [{ offer: tenderHour(sellerId(2), 220) }] },
+      { id: sellerId(3), tenders: [{ offer: tenderHour(sellerId(3), 180) }] },
+    )
+    const { deps: d, checked } = deps(list)
+    expect(await planWantTender(d, want)).toBeNull()
+    expect(checked.map((o) => o.supplier)).toEqual([sellerId(3)])
   })
 
   it('posts nothing when fewer than two sellers pass, so the want books as it would', async () => {
-    const a = h100(sellerId(1), 190)
-    const b = h100(sellerId(2), 180)
-    const { deps: d } = deps(sellers(a, b), (o) => o.supplier === b.supplier)
+    const { deps: d } = deps(market([1, 200], [2, 190]), (o) => o.supplier === sellerId(2))
     expect(await planWantTender(d, want)).toBeNull()
   })
 
   it('invites at most WANT_TENDER_INVITES_MAX sellers', async () => {
-    const offers = Array.from({ length: 8 }, (_, i) => h100(sellerId(i + 1), 100 + i * 10))
-    const { deps: d } = deps(sellers(...offers))
+    const bids = Array.from({ length: 8 }, (_, i) => [i + 1, 100 + i * 10] as [number, number])
+    const { deps: d } = deps(market(...bids))
     const plan = await planWantTender(d, want)
     expect(plan?.invited).toHaveLength(WANT_TENDER_INVITES_MAX)
   })
 
-  it('invites a fit that opens its price over the budget, checked at the ceiling unit price', async () => {
-    const dear: ServiceOfferVersion = {
-      ...h100(sellerId(1), 300),
-      negotiation: { open: ['unitPrice'], leadTime: null },
-    }
-    const a = h100(sellerId(2), 190)
-    const { deps: d, checked } = deps(sellers(dear, a))
-    const plan = await planWantTender(d, want)
-    expect(checked).not.toContain(dear)
-    // Every fit is checked at the top unit price a bid within $400 for 192 units can name.
-    expect(checked.map((o) => o.unitPrice)).toEqual([2_083_333n, 2_083_333n])
-    expect(plan?.invited.map((c) => c.version)).toEqual([a, dear])
-  })
-
-  it('checks each fit at the top price the ceiling allows, so a cap just under it refuses', async () => {
+  it('checks each tender offer at the top price the ceiling allows, so a cap just under it refuses', async () => {
     // A mandate that lets one commitment's price reach $399.50: past $399.36, which $2.08 a unit
     // for 192 units comes to, and short of the $399.999936 a bid at the ceiling can reach.
     const cap = 399_500_000n
-    const a = h100(sellerId(1), 190)
-    const b = h100(sellerId(2), 200)
     const { deps: d, checked } = deps(
-      sellers(a, b),
+      market([1, 200], [2, 190]),
       (o) => o.unitPrice * BigInt(want.quantity) > cap,
     )
     expect(await planWantTender(d, want)).toBeNull()
-    expect(checked.map((o) => o.unitPrice * BigInt(want.quantity))).toEqual([
-      399_999_936n,
-      399_999_936n,
+    expect(checked.map((o) => [o.item.name, o.unitPrice])).toEqual([
+      ['Test H100 tender hour', 2_083_333n],
+      ['Test H100 tender hour', 2_083_333n],
     ])
     expect(ceilingUnitPrice(want) * 192n).toBeLessThanOrEqual(want.maxTotal)
   })
 
-  it('leaves out a fit that opens its price when the mandate refuses it at the ceiling', async () => {
-    const dear: ServiceOfferVersion = {
-      ...h100(sellerId(1), 300),
-      negotiation: { open: ['unitPrice'], leadTime: null },
-    }
-    const a = h100(sellerId(2), 190)
-    const { deps: d } = deps(sellers(dear, a), (o) => o.supplier === sellerId(1))
-    expect(await planWantTender(d, want)).toBeNull()
-  })
-
   it("holds the quantity to the person's words before anything is checked", async () => {
-    const { deps: d, checked } = deps(sellers(h100(sellerId(1), 190), h100(sellerId(2), 180)))
+    const { deps: d, checked } = deps(market([1, 200], [2, 190]))
     await expect(planWantTender(d, { ...want, words: '8 H100s' })).rejects.toBeInstanceOf(
       WantWordsRefused,
     )
     expect(checked).toEqual([])
   })
 
-  it("posts the want's units and delivery, its budget as the ceiling, open the spec's minimum", async () => {
-    const { deps: d } = deps(sellers(h100(sellerId(1), 190), h100(sellerId(2), 180)))
+  it("posts the tender item's exact name, the want's units and delivery, its budget as the ceiling", async () => {
+    const { deps: d } = deps(market([1, 200], [2, 190]))
     const plan = await planWantTender(d, want)
     if (!plan) throw new Error('expected a plan')
     expect(WANT_TENDER_OPEN).toBe(AUCTION_OPEN_MIN)
     expect(wantTenderDraft(plan, want)).toEqual({
-      item: 'Test H100 hour',
+      item: 'Test H100 tender hour',
       quantity: 192,
       deliverBy: want.deliverBy,
       suppliers: [sellerId(2), sellerId(1)],

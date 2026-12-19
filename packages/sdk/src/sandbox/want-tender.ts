@@ -2,12 +2,16 @@ import {
   AUCTION_OPEN_MIN,
   bookingRequestMismatch,
   clearingVersion,
+  offerFits,
+  offerMatch,
+  rankOffers,
   type SignedNotice,
 } from '@avow-finance/spec'
 import type { Hex } from 'viem'
 import type { AuctionOutcome } from './auction-reading.js'
 import type { AwardOrdered, TenderDraft } from './auctions.js'
 import { isRecord, readJson, type SandboxStore, write } from './store.js'
+import type { SandboxTestSellers } from './test-sellers.js'
 import type { ThreadBuyStep } from './thread-buying.js'
 import { isUtcOffset } from './time-words.js'
 import {
@@ -17,17 +21,23 @@ import {
   type WantCandidate,
   type WantDeps,
   wantRequest,
+  wantSearch,
 } from './want.js'
+import { timeUnitOf } from './want-numbers.js'
 
 /**
- * A want carried out by a sealed tender among the sellers that fit it, for an agent that already
- * holds a buyer's mandate. The person asks for it by name, with `tender`, and `want` never picks
- * a tender by itself. It joins pieces that exist: the fits `discoverForWant` finds, the mandate
- * check `check` runs, a tender posted with `postTender`, the outcome Avow serves and the one order
- * an award lets through, placed with `orderAward`. It adds no message and no route.
+ * A want carried out by a sealed tender among the sellers that bid on one, for an agent that
+ * already holds a buyer's mandate. The person asks for it by name, with `tender`, and `want` never
+ * picks a tender by itself. It joins pieces that exist: the standing fits `discoverForWant` finds,
+ * the tender offers the sandbox lists beside each test seller's standing offers, the mandate check
+ * `check` runs, a tender posted with `postTender`, the outcome Avow serves and the one order an
+ * award lets through, placed with `orderAward`. It adds no message and no route.
  *
- * Only fits the mandate check passes are invited, and only fits that sell one item by exactly one
- * name, since a winning bid names the tender's item exactly. Each fit is checked at
+ * A bid on a tender is a whole fixed-price version of exactly the tender's item, so a seller that
+ * bargains over its standing item bids with another version, its tender offer, whose `tendersFor`
+ * names that standing item. A want for the standing item maps to the tender item that way. Only
+ * tender offers the mandate check passes are invited, and only those of one item by exactly one
+ * name. Each is checked at
  * `ceilingUnitPrice`, the top unit price a bid within the ceiling can name, since a seller may bid
  * any price up to it, and a mandate that passes that price passes every lower one. The tender's
  * ceiling is the person's `maxTotal`, so a bid over it is refused when it arrives, and it takes
@@ -64,17 +74,54 @@ export interface WantTenderPlan {
 }
 
 /**
- * The tender a want would run, or null when fewer than two sellers of one item pass the mandate
- * check, since a tender with one seller finds nothing booking that seller's fit wouldn't. It reads
- * the fits `discoverForWant` finds, which holds the quantity to the person's words first and
- * throws `WantWordsRefused` before anything is checked or sent. It checks at most
- * `WANT_CHECKS_MAX` of them from the best down, each at `ceilingUnitPrice`, and sends nothing.
+ * The tender offers that answer a want: each test seller's fixed-price versions it bids with on
+ * tenders whose `tendersFor` names the item of one of the want's standing fits, sold by the same
+ * unit of time, and that fit the want's units, delivery and budget, ranked by `rankOffers`. A
+ * plain want never reads them.
+ */
+export function tenderFitsFor(
+  want: Want,
+  standing: readonly WantCandidate[],
+  sellers: SandboxTestSellers,
+  now: bigint,
+): WantCandidate[] {
+  if (!sellers.listed) return []
+  const named = new Set(standing.map((c) => c.version.item.name))
+  // The tender offer's own name stands in for the want's words, which named the standing item.
+  const search = { ...wantSearch(want), query: null }
+  const fits: WantCandidate[] = []
+  for (const seller of sellers.sellers) {
+    for (const t of seller.tenderOffers ?? []) {
+      const v = t.offer
+      if (!named.has(t.tendersFor)) continue
+      if (timeUnitOf(v.item.name) !== timeUnitOf(t.tendersFor)) continue
+      if (!offerFits(search, v, now)) continue
+      try {
+        fits.push({ ...offerMatch(search, v, seller.name, now), version: v, testBusiness: true })
+      } catch {
+        // A version that doesn't price for the want is left out, as a standing one is.
+      }
+    }
+  }
+  return rankOffers(fits)
+}
+
+/**
+ * The tender a want would run, or null when fewer than two sellers of one tender item pass the
+ * mandate check, since a tender with one seller finds nothing booking that seller's fit wouldn't.
+ * It reads the want's standing fits with `discoverForWant`, which holds the quantity to the
+ * person's words first and throws `WantWordsRefused` before anything is checked or sent, maps their
+ * items to the tender offers `tenderFitsFor` finds, checks at most `WANT_CHECKS_MAX` of those from
+ * the best down, each at `ceilingUnitPrice`, and sends nothing. The tender names the tender
+ * offers' item exactly and the want's units.
  */
 export async function planWantTender(deps: WantDeps, want: Want): Promise<WantTenderPlan | null> {
-  const found = await discoverForWant(deps, want, deps.clock())
+  const now = deps.clock()
+  const found = await discoverForWant(deps, want, now)
+  const fits = tenderFitsFor(want, found.candidates, found.sellers, now)
   const request = wantRequest(want)
   const passed: WantCandidate[] = []
-  for (const candidate of found.candidates.slice(0, WANT_CHECKS_MAX)) {
+  for (const candidate of fits.slice(0, WANT_CHECKS_MAX)) {
     const checked = await deps.check({
       offer: clearingVersion(candidate.version, ceilingUnitPrice(want)),
       quantity: want.quantity,
@@ -84,8 +131,8 @@ export async function planWantTender(deps: WantDeps, want: Want): Promise<WantTe
       passed.push(candidate)
     }
   }
-  // Fits of one item, by the best fit of each, so the tender asks for the item ranked first among
-  // those two or more sellers sell.
+  // Tender offers of one item, by the best of each seller, so the tender asks for the item ranked
+  // first among those two or more sellers bid with.
   const byItem = new Map<string, WantCandidate[]>()
   for (const c of passed) {
     const name = c.version.item.name

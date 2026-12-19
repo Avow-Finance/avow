@@ -227,9 +227,10 @@ export interface WantTendered {
 /** How a want ran, as `want` on `sandboxServices` takes it. */
 export interface WantOptions {
   /**
-   * Runs a sealed tender among the sellers that fit, as `tenderForWant` posts it, and orders under
-   * the award, instead of booking the first fit. With fewer than two sellers of one item passing
-   * the mandate check, the want books as it would without it. The want never runs a tender unless
+   * Runs a sealed tender among the test sellers whose tender offers answer the want, as
+   * `tenderForWant` posts it, and orders under the award, instead of booking the first fit. With
+   * fewer than two sellers of one tender item passing the mandate check, the want books or
+   * bargains as it would without it. The want never runs a tender unless
    * asked.
    */
   tender?: boolean
@@ -846,10 +847,11 @@ export interface SandboxServices {
   /** The same, with a tender when `tender` is true, which can end as `WantTendered`. */
   want(want: Want, o: WantOptions): Promise<WantOutcome | WantTendered>
   /**
-   * Posts a sealed tender for a want and sends nothing else: it invites the sellers of one item
-   * whose fits pass the mandate check, at most `WANT_TENDER_INVITES_MAX`, with the person's
+   * Posts a sealed tender for a want and sends nothing else: it invites the test sellers whose
+   * tender offers for the want's standing item pass the mandate check, as `planWantTender` finds
+   * them, at most `WANT_TENDER_INVITES_MAX`, with the person's
    * `maxTotal` as the ceiling, open for `WANT_TENDER_OPEN`, and keeps it in `.avow`. It answers
-   * null, having sent nothing, when fewer than two sellers of one item pass. The folder keeps one
+   * null, having sent nothing, when fewer than two sellers of one tender item pass. The folder keeps one
    * want's tender at a time, so the same want carries it on and another want is refused until it
    * ends. Posting checks no mandate beyond choosing whom to invite, since a tender commits the
    * business to nothing until its order is funded.

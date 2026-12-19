@@ -10,7 +10,7 @@ If you're an agent, call `enable_tools` with `auctions` before you look for `pos
 
 ## Overview
 
-A tender is the buyer's side of an [agentic auction](/docs/concepts/agentic-auctions). Your agent posts what you need and invites sellers by business id, each invited seller's agent bids one sealed price, and when bidding closes Avow awards the lowest bid both sides' [limits](/docs/concepts/mandate) allow. The award lets your agent place one order at that price, which ends as an ordinary [commitment](/docs/concepts/what-is-a-commitment). On testnet two test sellers bid on a tender that invites them and names the item "Test H100 tender hour" exactly, so you can run this one alone in about five minutes.
+A tender is the buyer's side of an [agentic auction](/docs/concepts/agentic-auctions). Your agent posts what you need and invites sellers by business id, each invited seller's agent bids one sealed price, and when bidding closes Avow awards the lowest bid both sides' [limits](/docs/concepts/mandate) allow. The award lets your agent place one order at that price, which ends as an ordinary [commitment](/docs/concepts/what-is-a-commitment). On testnet two test sellers bid on a tender that invites them and names the item "Test H100 tender hour" exactly, and on no other, so you can run this one alone in about five minutes.
 
 This guide needs an agent with an ongoing budget. The agent [Start here](/docs/start-here) sets up holds one booking only, so [connect one](/docs/give-your-agent-a-budget) in a new folder first.
 
@@ -44,7 +44,7 @@ From an MCP client your agent calls `post_tender`. Posting commits you to nothin
 Posted tender <digest>. Bidding closes at 9:27 am. Each supplier invited finds it among the tenders that invite its business until bidding closes.
 ```
 
-If no bid arrives, check the item name. This guide's tender has to name "Test H100 tender hour" exactly.
+If no bid arrives, check the item name. The test sellers bid only on "Test H100 tender hour", exactly.
 
 ### Read the award
 
@@ -87,7 +87,7 @@ An agent that already holds a budget can run a tender from what you want, withou
 
 > 8 H100s for 24 hours by Friday, under \$400, run a tender.
 
-Your agent calls `want` with `tender` set, or runs `npx avow-sandbox want --tender` with the usual fields. It reads 192 units of `H100 hour` with \$400 as the most any bid may total, and invites the sellers whose "Test H100 hour" offers pass your limits, Tinderbrook Compute (test business) and Test Seller One (test business) when your limits name both. Each seller's agent bids within its own mandate. At the close Avow awards the lowest bid both sides' mandates allow, and your agent orders under the award and reports the booking as any other, as [Wants](/docs/reference/want#run-a-tender-instead) describes. When fewer than two sellers pass, it books or bargains for the best fit as it would without a tender, and says why.
+Your agent calls `want` with `tender` set, or runs `npx avow-sandbox want --tender` with the usual fields. It reads 192 units of `H100 hour` with \$400 as the most any bid may total. The test sellers bid on tenders for that item with "Test H100 tender hour", so your agent posts a tender for 192 "Test H100 tender hour" to Tinderbrook Compute (test business) and Test Seller One (test business), when your limits name both. Each seller's agent bids within its own mandate. At the close Avow awards the lowest bid both sides' mandates allow, and your agent orders under the award and reports the booking as any other, as [Wants](/docs/reference/want#run-a-tender-instead) describes. When fewer than two sellers pass, it books or bargains for the best fit as it would without a tender, and says why.
 
 ## Best practices
 
