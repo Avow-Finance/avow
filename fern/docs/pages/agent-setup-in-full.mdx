@@ -12,7 +12,7 @@ Every line here needs Node 22.12 or later, and the SDK is TypeScript only, `@avo
 
 | Where you run | The line to run once in the agent's folder | What it changes |
 | --- | --- | --- |
-| Claude Code | `npx avow-sandbox mcp add claude-code` | Runs `claude mcp add --scope user`, so Claude Code starts this folder's agent in every folder, after removing the `avow-sandbox` entries it replaces |
+| Claude Code | `npx avow-sandbox mcp add claude-code` | Runs `claude mcp add --scope user`, so Claude Code starts this folder's agent in every folder. It first removes each older Avow entry under `avow-sandbox` that would start another agent ahead of it, and prints the line that puts each back |
 | Claude Desktop | `npx avow-sandbox mcp add claude-desktop` | Edits Claude Desktop's config file and keeps a `.bak` copy of it, replacing any `avow-sandbox` entry there |
 | Cursor | `npx avow-sandbox mcp add cursor` | Writes `.cursor/mcp.json` in this folder |
 | VS Code with Copilot | `npx avow-sandbox mcp add vscode` | Runs `code --add-mcp`, which adds it for every workspace |
@@ -28,7 +28,7 @@ replacing any Avow server Claude Code already has. The server keeps my Avow key 
 here. It runs on testnet with test dollars.
 ```
 
-The clients that keep one server for every folder then start this folder's agent wherever they run. Running the line in another agent's folder switches them to that agent, so tell your person which agent their client will use before you run it.
+The clients that keep one server for every folder then start this folder's agent wherever they run. Running the line in another agent's folder switches them to that agent, so tell your person which agent their client will use before you run it, and that a session already open keeps its agent until they restart the client. Your shell may sit in any folder while the server acts for this one, so run each `npx avow-sandbox` command as `cd <the agent's folder> && npx avow-sandbox ...`, as the server's own answers write it.
 
 When you can't tell whether your person has a business, call `connect` with no business ID, or run `npx avow-sandbox connect --name "<your name>"`. The link it gives lets them sign in to the business they have or set one up, and approve in the same place.
 

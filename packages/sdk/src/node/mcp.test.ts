@@ -37,6 +37,18 @@ async function connect(dir: string, extra: readonly string[] = []): Promise<Clie
 }
 
 describe('avow-sandbox-mcp', () => {
+  it("names the agent's folder in its instructions and in the command lines its tools give", async () => {
+    const dir = realpathSync(mkdtempSync(join(tmpdir(), 'avow-mcp-')))
+    const c = await connect(dir, ['--tools', 'all'])
+    expect(c.getInstructions()).toContain(
+      `the agent kept in ${dir}, whichever folder your client runs in`,
+    )
+    const { tools } = await c.listTools()
+    const said = JSON.stringify(tools)
+    expect(said).toContain(`cd ${dir} && npx avow-sandbox test-sellers`)
+    expect(said).not.toMatch(/(?<!&& )npx avow-sandbox (?:test-sellers|ask-to-sell|ask-to-change)/)
+  }, 30_000)
+
   it('speaks MCP to the official client, with every tool under --tools all and no others', async () => {
     const c = await connect(mkdtempSync(join(tmpdir(), 'avow-mcp-')), ['--tools', 'all'])
     expect(c.getServerVersion()?.name).toBe('avow-sandbox')
@@ -311,7 +323,14 @@ describe('avow-sandbox-mcp', () => {
       chmodSync(join(bin, 'claude'), 0o755)
       const home = realpathSync(mkdtempSync(join(tmpdir(), 'avow-home-')))
       const old = realpathSync(mkdtempSync(join(tmpdir(), 'avow-old-agent-')))
-      const entry = { 'avow-sandbox': { command: 'node' } }
+      const entry = {
+        'avow-sandbox': {
+          type: 'stdio',
+          command: 'node',
+          args: ['/old/dist/node/mcp.js', '--dir', old],
+          env: {},
+        },
+      }
       writeFileSync(
         join(home, '.claude.json'),
         JSON.stringify({ projects: { [old]: { mcpServers: entry } } }),
@@ -325,15 +344,15 @@ describe('avow-sandbox-mcp', () => {
       })
       expect(run.status).toBe(0)
       const calls = readFileSync(log, 'utf8').trim().split('\n')
-      expect(calls.slice(0, 3)).toEqual([
-        `${old} mcp remove --scope local avow-sandbox`,
-        `${dir} mcp remove --scope local avow-sandbox`,
-        `${dir} mcp remove --scope user avow-sandbox`,
-      ])
-      expect(calls[3]).toMatch(/ mcp add --scope user avow-sandbox -- .+ --dir /)
-      expect(calls[3]).toContain(`--dir ${dir}`)
+      expect(calls[0]).toBe(`${old} mcp remove --scope local avow-sandbox`)
+      expect(calls[1]).toMatch(/ mcp add --scope user avow-sandbox -- .+ --dir /)
+      expect(calls[1]).toContain(`--dir ${dir}`)
+      expect(calls).toHaveLength(2)
       expect(run.stdout).toContain(`Claude Code now uses the agent in ${dir}`)
-      expect(run.stdout).toContain(`older Avow entry for ${old}`)
+      expect(run.stdout).toContain(`older Avow entry Claude Code kept for ${old}`)
+      expect(run.stdout).toContain(
+        `cd ${old} && claude mcp add --scope local avow-sandbox -- node /old/dist/node/mcp.js --dir ${old}`,
+      )
     },
   )
 })

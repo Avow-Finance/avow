@@ -4,14 +4,18 @@ import { describe, expect, it } from 'vitest'
 import {
   addedLines,
   addToClient,
+  type ClaudeCodeEntry,
   type ClientDeps,
   claudeCodeConfig,
-  claudeCodeLocalEntries,
+  claudeCodeEntries,
   claudeDesktopConfig,
   folderNote,
+  isAvowServer,
   isMcpClient,
   mcpServersJson,
   nextAfterAdd,
+  PROJECT_FILE_NOTE,
+  restoreLine,
   type ServerLaunch,
   WANT_EXAMPLE,
 } from './mcp-clients.js'
@@ -19,7 +23,7 @@ import {
 const launch: ServerLaunch = {
   name: 'avow-sandbox',
   command: '/usr/bin/node',
-  args: ['/srv/mcp.js', '--dir', '/work/agent'],
+  args: ['/srv/dist/node/mcp.js', '--dir', '/work/agent'],
 }
 const r = { dir: '/work/agent', next: nextAfterAdd(false) }
 
@@ -55,89 +59,240 @@ function machineWith(
   return { deps, ran, quiet, inFolder, written, backedUp }
 }
 
-const addLine = ['/usr/bin/node', '/srv/mcp.js', '--dir', '/work/agent']
+const addLine = ['/usr/bin/node', '/srv/dist/node/mcp.js', '--dir', '/work/agent']
 
-describe('adding the MCP server to a client', () => {
-  it("adds to Claude Code's user scope, so it starts this folder's agent in every folder", () => {
+const CONFIG = claudeCodeConfig({ home: '/home/dev', claudeConfigDir: undefined })
+const removeLocal = ['claude', 'mcp', 'remove', '--scope', 'local', 'avow-sandbox']
+const removeUser = ['claude', 'mcp', 'remove', '--scope', 'user', 'avow-sandbox']
+const addUser = ['claude', 'mcp', 'add', '--scope', 'user', 'avow-sandbox', '--', ...addLine]
+
+/** An Avow entry as an earlier `mcp add` left it, for the agent in `dir`. */
+const avowEntry = (dir: string) => ({
+  type: 'stdio',
+  command: '/usr/bin/node',
+  args: ['/old/node_modules/@avow-finance/sdk/dist/node/mcp.js', '--dir', dir],
+  env: {},
+})
+
+/** Claude Code's settings file holding these local entries, and this user-scope one. */
+const settings = (local: Record<string, unknown>, user?: unknown) => ({
+  [CONFIG]: JSON.stringify({
+    ...(user === undefined ? {} : { mcpServers: { 'avow-sandbox': user } }),
+    projects: Object.fromEntries(
+      Object.entries(local).map(([folder, entry]) => [
+        folder,
+        { mcpServers: { 'avow-sandbox': entry } },
+      ]),
+    ),
+  }),
+})
+
+describe("adding the MCP server to Claude Code's user scope", () => {
+  it("adds for every folder, so Claude Code starts this folder's agent wherever it runs", () => {
     const m = machineWith()
     const added = addToClient('claude-code', launch, r, m.deps)
     expect(added.ok).toBe(true)
-    expect(m.ran).toEqual([
-      ['claude', 'mcp', 'remove', '--scope', 'local', 'avow-sandbox'],
-      ['claude', 'mcp', 'remove', '--scope', 'user', 'avow-sandbox'],
-      ['claude', 'mcp', 'add', '--scope', 'user', 'avow-sandbox', '--', ...addLine],
-    ])
-    // A first add has nothing to remove, and the client's complaint about that would read as a
-    // failure, so only the remove steps run silenced.
-    expect(m.quiet).toEqual(m.ran.slice(0, 2))
+    // With no entry to replace, it removes nothing and adds once.
+    expect(m.ran).toEqual([addUser])
     expect(added.message).toContain(
-      "Claude Code now uses the agent in /work/agent, whichever folder you start it in. Running this command in another agent's folder switches Claude Code to that agent.",
+      "Claude Code now uses the agent in /work/agent, whichever folder you start it in. Running this command in another agent's folder switches Claude Code to that agent, and a session already open keeps the agent it started with until you restart Claude Code.",
+    )
+    expect(added.message).toContain(PROJECT_FILE_NOTE)
+  })
+
+  it("removes another folder's Avow entry, which would shadow this one, with the line that puts it back", () => {
+    const m = machineWith(settings({ '/work/old agent': avowEntry('/work/old agent') }), true, [
+      '/work/old agent',
+    ])
+    const added = addToClient('claude-code', launch, r, m.deps)
+    expect(added.ok).toBe(true)
+    // The removal runs in the entry's own folder, since that's the folder Claude Code's local
+    // scope reads, silenced, since a first add has nothing there.
+    expect(m.inFolder).toEqual({ '/work/old agent': [removeLocal] })
+    expect(m.quiet).toEqual([removeLocal])
+    expect(m.ran.at(-1)).toEqual(addUser)
+    expect(added.message).toContain(
+      'This command removed the older Avow entry Claude Code kept for /work/old agent, which it would have started in place of this agent.',
+    )
+    expect(added.message).toContain(
+      "  cd '/work/old agent' && claude mcp add --scope local avow-sandbox -- /usr/bin/node /old/node_modules/@avow-finance/sdk/dist/node/mcp.js --dir '/work/old agent'",
     )
   })
 
-  it('removes the local entry an earlier version left in any folder, which would shadow this one', () => {
-    const config = claudeCodeConfig({ home: '/home/dev', claudeConfigDir: undefined })
-    const servers = { 'avow-sandbox': { command: 'node' } }
+  it('names every folder whose entry it removed, with a line for each', () => {
+    const folders = ['/work/a', '/work/b', '/work/c']
     const m = machineWith(
-      {
-        [config]: JSON.stringify({
-          mcpServers: servers,
-          projects: {
-            '/work/old-agent': { mcpServers: servers },
-            '/work/agent': { mcpServers: servers },
-            '/work/gone': { mcpServers: servers },
-            '/work/stuck': { mcpServers: servers },
-            '/work/other': { mcpServers: { other: { command: 'x' } } },
-          },
-        }),
-      },
-      (args, cwd) => !(cwd === '/work/stuck' && args[1] === 'remove'),
-      ['/work/old-agent', '/work/agent', '/work/stuck'],
+      settings(Object.fromEntries(folders.map((f) => [f, avowEntry(f)]))),
+      true,
+      folders,
+    )
+    const added = addToClient('claude-code', launch, r, m.deps)
+    expect(added.message).toContain(
+      'This command removed the older Avow entries Claude Code kept for /work/a, /work/b and /work/c, which it would have started in place of this agent.',
+    )
+    for (const f of folders) {
+      expect(added.message).toContain(
+        `  cd ${f} && claude mcp add --scope local avow-sandbox -- /usr/bin/node /old/node_modules/@avow-finance/sdk/dist/node/mcp.js --dir ${f}`,
+      )
+    }
+    expect(added.message).not.toMatch(/that entry is gone/)
+  })
+
+  it('leaves an entry under the name that starts something else alone, and says so', () => {
+    const own = { type: 'stdio', command: 'python', args: ['my_server.py'], env: {} }
+    const remote = { type: 'http', url: 'https://example.com/mcp' }
+    const noDir = { type: 'stdio', command: '/usr/bin/node', args: ['/x/node/mcp.js'], env: {} }
+    const m = machineWith(
+      settings({ '/work/mine': own, '/work/http': remote, '/work/nodir': noDir }),
+      true,
+      ['/work/mine', '/work/http', '/work/nodir'],
     )
     const added = addToClient('claude-code', launch, r, m.deps)
     expect(added.ok).toBe(true)
-    const removeLocal = ['claude', 'mcp', 'remove', '--scope', 'local', 'avow-sandbox']
-    // Each removal runs in its own folder, since that's the folder Claude Code's local scope
-    // reads, and a folder that's gone is left alone.
-    expect(m.inFolder).toEqual({
-      '/work/agent': [removeLocal],
-      '/work/old-agent': [removeLocal],
-      '/work/stuck': [removeLocal],
-    })
-    expect(m.ran.at(-1)).toEqual([
-      'claude',
-      'mcp',
-      'add',
-      '--scope',
-      'user',
-      'avow-sandbox',
-      '--',
-      ...addLine,
-    ])
-    expect(added.message).toContain(
-      'Claude Code also kept an older Avow entry for /work/old-agent, which it would have started there in place of this agent, so that entry is gone.',
+    expect(m.inFolder).toEqual({})
+    expect(m.ran).toEqual([addUser])
+    for (const f of ['/work/mine', '/work/http', '/work/nodir']) {
+      expect(added.message).toContain(
+        `Claude Code keeps an entry named avow-sandbox for ${f} that doesn't start an Avow agent, so it was left as it is`,
+      )
+    }
+  })
+
+  it("adds nothing over a user-scope entry under the name that isn't Avow's, and removes nothing", () => {
+    const m = machineWith(
+      settings(
+        { '/work/old': avowEntry('/work/old') },
+        { type: 'stdio', command: 'python', args: ['mine.py'], env: {} },
+      ),
+      true,
+      ['/work/old'],
     )
-    expect(added.message).not.toContain('older Avow entry for /work/agent')
-    expect(added.message).toContain(
-      "Claude Code still keeps an older Avow entry for /work/stuck, and starts that folder's agent there in place of this one. Run claude mcp remove --scope local avow-sandbox in that folder",
+    const added = addToClient('claude-code', launch, r, m.deps)
+    expect(added.ok).toBe(false)
+    expect(m.ran).toEqual([])
+    expect(added.message).toMatch(
+      /doesn't start an Avow agent, so it was left as it is and nothing was added or removed/,
     )
   })
 
-  it("reads Claude Code's settings where the person moved them, and finds no entry in a file it can't read", () => {
+  it('replaces the user-scope Avow entry for another agent, with the line that puts it back', () => {
+    const m = machineWith(settings({}, avowEntry('/work/before')))
+    const added = addToClient('claude-code', launch, r, m.deps)
+    expect(m.ran).toEqual([removeUser, addUser])
+    expect(added.message).toContain('kept for every folder')
+    expect(added.message).toContain(
+      '  claude mcp add --scope user avow-sandbox -- /usr/bin/node /old/node_modules/@avow-finance/sdk/dist/node/mcp.js --dir /work/before',
+    )
+  })
+
+  it('says nothing to put back for an entry that starts exactly this agent', () => {
+    const same = { type: 'stdio', command: launch.command, args: [...launch.args], env: {} }
+    const m = machineWith(settings({ '/work/agent': same }, same), true, ['/work/agent'])
+    const added = addToClient('claude-code', launch, r, m.deps)
+    expect(m.ran).toEqual([removeLocal, removeUser, addUser])
+    expect(added.message).not.toMatch(/This command removed/)
+  })
+
+  it('names what it removed and how to put it back when the final add fails', () => {
+    const m = machineWith(
+      settings({ '/work/old': avowEntry('/work/old') }),
+      (args) => args[1] !== 'add',
+      ['/work/old'],
+    )
+    const added = addToClient('claude-code', launch, r, m.deps)
+    expect(added.ok).toBe(false)
+    expect(added.message).toContain('"claude" "mcp" "add" "--scope" "user" "avow-sandbox"')
+    expect(added.message).toContain(
+      'This command removed the older Avow entry Claude Code kept for /work/old',
+    )
+    expect(added.message).toContain(
+      '  cd /work/old && claude mcp add --scope local avow-sandbox -- /usr/bin/node /old/node_modules/@avow-finance/sdk/dist/node/mcp.js --dir /work/old',
+    )
+  })
+
+  it('names a folder whose entry it could not remove, and skips one that is gone', () => {
+    const m = machineWith(
+      settings({ '/work/stuck': avowEntry('/work/stuck'), '/work/gone': avowEntry('/work/gone') }),
+      (args, cwd) => !(cwd === '/work/stuck' && args[1] === 'remove'),
+      ['/work/stuck'],
+    )
+    const added = addToClient('claude-code', launch, r, m.deps)
+    expect(added.ok).toBe(true)
+    expect(m.inFolder).toEqual({ '/work/stuck': [removeLocal] })
+    expect(added.message).toContain(
+      "Claude Code still keeps an older Avow entry for /work/stuck, and starts that folder's agent there in place of this one. Run cd /work/stuck && claude mcp remove --scope local avow-sandbox",
+    )
+    expect(added.message).not.toContain('/work/gone')
+  })
+
+  it("still adds when Claude Code's settings can't be read, and says it looked for no older entries", () => {
+    for (const code of ['EISDIR', 'EACCES']) {
+      const m = machineWith()
+      m.deps.read = () => {
+        throw Object.assign(new Error(`${code}: cannot read`), { code })
+      }
+      const added = addToClient('claude-code', launch, r, m.deps)
+      expect(added.ok).toBe(true)
+      expect(m.ran).toEqual([addUser])
+      expect(added.message).toContain(
+        `Claude Code's settings at ${CONFIG} couldn't be read (${code}), so this command found no older Avow entries to remove.`,
+      )
+    }
+  })
+
+  it("reads Claude Code's settings where the person moved them, and each entry's shape", () => {
     expect(claudeCodeConfig({ home: '/home/dev', claudeConfigDir: '/cfg' })).toBe(
       '/cfg/.claude.json',
     )
-    expect(claudeCodeLocalEntries(null, 'avow-sandbox')).toEqual([])
-    expect(claudeCodeLocalEntries('not json', 'avow-sandbox')).toEqual([])
-    expect(claudeCodeLocalEntries('{"projects":null}', 'avow-sandbox')).toEqual([])
+    expect(claudeCodeEntries('not json', 'avow-sandbox')).toEqual({ user: null, local: [] })
+    expect(claudeCodeEntries('{"projects":null}', 'avow-sandbox')).toEqual({
+      user: null,
+      local: [],
+    })
+    const read = claudeCodeEntries(
+      JSON.stringify({
+        projects: {
+          '/b': { mcpServers: { 'avow-sandbox': avowEntry('/b') } },
+          '/a': { mcpServers: { 'avow-sandbox': { type: 'sse', url: 'x' } } },
+          '/c': {},
+        },
+      }),
+      'avow-sandbox',
+    )
+    expect(read.local.map((l) => l.folder)).toEqual(['/a', '/b'])
+    expect(read.local.map((l) => isAvowServer(l.entry))).toEqual([false, true])
+    // The registry listing's shape, which runs the package through npx.
+    const listing = {
+      kind: 'stdio',
+      server: {
+        command: 'npx',
+        args: ['-y', 'avow-sandbox@0.16.13', 'mcp', '--dir', '/x'],
+        env: {},
+      },
+    } satisfies ClaudeCodeEntry
+    expect(isAvowServer(listing)).toBe(true)
     expect(
-      claudeCodeLocalEntries(
-        '{"projects":{"/b":{"mcpServers":{"avow-sandbox":{}}},"/a":{"mcpServers":{"avow-sandbox":{}}},"/c":{}}}',
-        'avow-sandbox',
-      ),
-    ).toEqual(['/a', '/b'])
+      isAvowServer({
+        kind: 'stdio',
+        server: { ...listing.server, args: ['-y', 'avow-sandbox', 'mcp'] },
+      }),
+    ).toBe(false)
   })
 
+  it('writes a restore line the shell reads back word for word, environment included', () => {
+    expect(
+      restoreLine(
+        'avow-sandbox',
+        { command: 'node', args: ["/it's here/mcp.js", '--dir', '/a b'], env: { K: 'v w' } },
+        '/a b',
+      ),
+    ).toBe(
+      "cd '/a b' && claude mcp add --scope local avow-sandbox -e 'K=v w' -- node '/it'\\''s here/mcp.js' --dir '/a b'",
+    )
+  })
+})
+
+describe('adding the MCP server to a client', () => {
   it("runs Codex's own command, which keeps one server for every folder", () => {
     const m = machineWith()
     const added = addToClient('codex', launch, r, m.deps)
@@ -159,7 +314,7 @@ describe('adding the MCP server to a client', () => {
       name: 'avow-sandbox',
       type: 'stdio',
       command: '/usr/bin/node',
-      args: ['/srv/mcp.js', '--dir', '/work/agent'],
+      args: ['/srv/dist/node/mcp.js', '--dir', '/work/agent'],
     })
   })
 
@@ -177,7 +332,10 @@ describe('adding the MCP server to a client', () => {
     expect(JSON.parse(m.written[file] ?? '')).toEqual({
       mcpServers: {
         other: { command: 'x' },
-        'avow-sandbox': { command: '/usr/bin/node', args: ['/srv/mcp.js', '--dir', '/work/agent'] },
+        'avow-sandbox': {
+          command: '/usr/bin/node',
+          args: ['/srv/dist/node/mcp.js', '--dir', '/work/agent'],
+        },
       },
     })
     expect(m.backedUp).toEqual([file])
@@ -204,7 +362,10 @@ describe('adding the MCP server to a client', () => {
   it('prints the block any other client reads, and knows only the clients it sets up', () => {
     expect(JSON.parse(mcpServersJson(launch))).toEqual({
       mcpServers: {
-        'avow-sandbox': { command: '/usr/bin/node', args: ['/srv/mcp.js', '--dir', '/work/agent'] },
+        'avow-sandbox': {
+          command: '/usr/bin/node',
+          args: ['/srv/dist/node/mcp.js', '--dir', '/work/agent'],
+        },
       },
     })
     expect(isMcpClient('cursor')).toBe(true)
@@ -232,7 +393,7 @@ describe('what mcp add says to ask the agent next', () => {
     const m = machineWith()
     const added = addToClient('claude-code', launch, r, m.deps)
     expect(added.message).toBe(
-      `Added. Claude Code now uses the agent in /work/agent, whichever folder you start it in. Running this command in another agent's folder switches Claude Code to that agent. Start Claude Code in any folder by running claude, then tell it what you want in one sentence, such as "${WANT_EXAMPLE}" It sets up your Avow business with one link for you to approve. If you already have an Avow business, ask it to connect to that business instead.`,
+      `Added. Claude Code now uses the agent in /work/agent, whichever folder you start it in. Running this command in another agent's folder switches Claude Code to that agent, and a session already open keeps the agent it started with until you restart Claude Code. ${PROJECT_FILE_NOTE} Start Claude Code in any folder by running claude, then tell it what you want in one sentence, such as "${WANT_EXAMPLE}" It sets up your Avow business with one link for you to approve. If you already have an Avow business, ask it to connect to that business instead.`,
     )
   })
 

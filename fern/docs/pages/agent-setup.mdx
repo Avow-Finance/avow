@@ -20,7 +20,7 @@ Make a folder for the agent and run your client's line there once, with Node 22.
 npx avow-sandbox mcp add claude-code
 ```
 
-Start Claude Code in any folder. It adds Avow at Claude Code's user scope and removes the older entries an earlier version added for single folders, since Claude Code would start those folders' agents there instead.
+Start Claude Code in any folder, and restart a session that was already open, since it keeps the agent it started with. The line adds Avow at Claude Code's user scope. Claude Code starts a folder's own entry ahead of that one, so the line removes each older `avow-sandbox` entry an earlier version added for one folder and prints the command that puts it back, and leaves any entry under that name that starts something else. A folder whose own `.mcp.json` names an `avow-sandbox` server you approved there starts that server instead, and the line leaves `.mcp.json` files alone.
 
 ### Claude Desktop
 

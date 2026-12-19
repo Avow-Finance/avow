@@ -85,6 +85,7 @@ import { TRIAL_SENTENCE } from '../sandbox/trial.js'
 import { fitOf, type Want, type WantChoice, wantReceipt } from '../sandbox/want.js'
 import { type BookedWant, bookSetupBooking } from '../sandbox/want-setup.js'
 import { listed } from '../sandbox/words.js'
+import { agentFolderInstructions, inAgentFolder, stringsInAgentFolder } from './agent-folder.js'
 import { unnamedAgentIn } from './agent-name.js'
 import { APPROVAL_CARD_MIME, APPROVAL_CARD_URI, approvalCardHtml } from './approval-card.js'
 import { bookedHeadFacts, bookedHeadLines, commitmentHead } from './booked-report.js'
@@ -1486,6 +1487,8 @@ export function mcpAgent(
     return approvedFirst(answer)
   }
   const store = fileStore(join(dir, SANDBOX_DIR))
+  /** The agent's folder in full, as answers name it to a model whose shell may be anywhere. */
+  const folder = resolve(dir)
   const launchSets = options.toolSets ?? []
   const clock = options.now ?? (() => BigInt(Math.floor(Date.now() / 1000)))
   const log = (line: string) => process.stderr.write(`${line}\n`)
@@ -2421,7 +2424,7 @@ export function mcpAgent(
     })
     return {
       text: [
-        `Published offer ${id}, kept in this folder. The offer wasn't sent to Avow, and list_offer lists it there.`,
+        `Published offer ${id}, kept in ${folder}. The offer wasn't sent to Avow, and list_offer lists it there.`,
         ...(standing ? [standing.notice] : []),
         ...offerSentences(version),
         `${
@@ -2441,7 +2444,7 @@ export function mcpAgent(
     return {
       text:
         published.length === 0
-          ? 'Your business has published no offers from this folder. Call publish_offer to make one.'
+          ? `Your business has published no offers from ${folder}. Call publish_offer to make one.`
           : published
               .map((v) =>
                 [`Offer ${offerIdOf(v)}.`, ...offerSentences(v), JSON.stringify(toWire(v))].join(
@@ -2493,7 +2496,7 @@ export function mcpAgent(
   async function withdrawListing(args: Record<string, unknown>): Promise<ToolAnswer> {
     const { id, withdrawnAt } = await (await services()).withdrawFromAvow(versionIdOf(args))
     return {
-      text: `Avow no longer lists offer ${id}. It stays published in this folder, and a booking already accepted stands.`,
+      text: `Avow no longer lists offer ${id}. It stays published in ${folder}, and a booking already accepted stands.`,
       structured: toWire({ id, withdrawnAt }) as Record<string, unknown>,
       isError: false,
     }
@@ -3259,9 +3262,28 @@ export function mcpAgent(
      */
     async listed() {
       const names = new Set<string>(toolsIn(await agentSets()))
-      return MCP_TOOLS.filter((t) => names.has(t.name)).map(listedTool)
+      return MCP_TOOLS.filter((t) => names.has(t.name)).map((t) =>
+        stringsInAgentFolder(folder, listedTool(t)),
+      )
     },
+    /**
+     * Answers one tool call, with every command line in the answer starting in the agent's folder,
+     * since the client may run the model's shell anywhere.
+     */
     async call(name: string, args: Record<string, unknown>): Promise<ToolAnswer> {
+      const answer = await this.answerHere(name, args)
+      const next = answer.structured.nextStep
+      return {
+        ...answer,
+        text: inAgentFolder(folder, answer.text),
+        structured:
+          next === undefined
+            ? answer.structured
+            : { ...answer.structured, nextStep: stringsInAgentFolder(folder, next) },
+      }
+    },
+    /** Answers one tool call, with command lines as the tools word them. */
+    async answerHere(name: string, args: Record<string, unknown>): Promise<ToolAnswer> {
       try {
         if (name === 'connect') return await connect(args)
         if (name === ('enable_tools' satisfies ToolSetTool)) return await enableTools(args)
@@ -3375,6 +3397,10 @@ export interface ServeIo {
   exit?: () => void
 }
 
+/** What the server tells every client about its tools, after the agent's folder. */
+const INSTRUCTIONS =
+  "These tools act as one business's agent on Avow's sandbox, on Tempo's testnet, with test dollars. Until the agent is connected, connect asks the business for authority, or set_up_avow sets a new business up, and either gives a link for the person to approve on their phone, or opens that page in their browser when this server runs on the computer they're at. Only they approve, and the agent's key never leaves this machine. The server lists the buying tools first. When your person asks you to sell, to bargain, to start workers, to run an auction or for the advanced tools, call enable_tools with that set before you look for a tool. Call status or setup_status with wait_seconds to hear the moment the approval lands, then carry on with the task you were given, within the mandate, without waiting to be asked again. Once connected, the agent commits the business only within the mandate the business signed. A refusal comes from the SDK checking the mandate on this machine, from Avow, from Avow's relay, from the lock or from the account's keychain. It names which, gives the reason code and the amounts, and says when the same booking could pass. A reserve that never landed with no reason given comes back as a failure, and the same booking might pass on another try."
+
 /**
  * Serves MCP over stdio, a JSON-RPC message per line, for the agent in `dir`. When the client
  * closes its input, the server lets every call in flight finish, stops each buy it sees through at
@@ -3452,8 +3478,7 @@ export function serve(
               typeof asked === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(asked) ? asked : PROTOCOL,
             capabilities: { tools: { listChanged: true }, resources: { listChanged: false } },
             serverInfo: SERVER,
-            instructions:
-              "These tools act as one business's agent on Avow's sandbox, on Tempo's testnet, with test dollars. Until the agent is connected, connect asks the business for authority, or set_up_avow sets a new business up, and either gives a link for the person to approve on their phone, or opens that page in their browser when this server runs on the computer they're at. Only they approve, and the agent's key never leaves this machine. The server lists the buying tools first. When your person asks you to sell, to bargain, to start workers, to run an auction or for the advanced tools, call enable_tools with that set before you look for a tool. Call status or setup_status with wait_seconds to hear the moment the approval lands, then carry on with the task you were given, within the mandate, without waiting to be asked again. Once connected, the agent commits the business only within the mandate the business signed. A refusal comes from the SDK checking the mandate on this machine, from Avow, from Avow's relay, from the lock or from the account's keychain. It names which, gives the reason code and the amounts, and says when the same booking could pass. A reserve that never landed with no reason given comes back as a failure, and the same booking might pass on another try.",
+            instructions: `${agentFolderInstructions(resolve(dir))} ${INSTRUCTIONS}`,
           },
         })
         return

@@ -29,7 +29,7 @@ npx avow-sandbox@latest mcp add claude-code
 
 Swap `claude-code` for `claude-desktop`, `cursor`, `vscode`, `codex` or `config`. The agent's key stays in `.avow` in this folder, and you make the folder and run this line once.
 
-You should see a line that starts with `Added`, names this folder's agent and says what to tell your agent next. Claude Code, Claude Desktop, VS Code and Codex now start this agent whichever folder you open them in. Cursor reads it from this folder alone, so open this folder in Cursor.
+You should see a line that starts with `Added`, names this folder's agent and says what to tell your agent next. Claude Code, Claude Desktop, VS Code and Codex now start this agent whichever folder you open them in, unless a folder's own `.mcp.json` names an `avow-sandbox` server you approved there. Cursor reads it from this folder alone, so open this folder in Cursor.
 
 ### Say one sentence
 
@@ -63,7 +63,7 @@ npx avow-sandbox connect --name "Buying agent"
 npx avow-sandbox mcp add claude-code
 ```
 
-The first line leaves `avow-agent`, so the new folder sits beside it. The last switches your client to the buying agent, wherever you start it, so "ask your agent" in the guides means this one. The first agent keeps its key in `avow-agent`, and running `mcp add` there again switches your client back to it.
+The first line leaves `avow-agent`, so the new folder sits beside it. The last switches your client to the buying agent, wherever you start it, so "ask your agent" in the guides means this one. Restart your client first, since a session already open keeps the agent it started with. The first agent keeps its key in `avow-agent`, and running `mcp add` there again switches your client back to it.
 
 When the seller agrees no price, the setup differs, and [Wants](/docs/reference/want#when-the-person-has-no-business-yet) covers each case.
 
