@@ -11,6 +11,7 @@ import {
 } from './seller-mandate.js'
 import { SERVICE_CATEGORY } from './service.js'
 import { isPlainText, plainTextRule } from './text.js'
+import { DAY, endOfUtcDay } from './utc-day.js'
 
 /**
  * The authority an agent proposes for itself, with a reason in its own words for each limit. A
@@ -74,6 +75,11 @@ export const setupCategoriesJson = z
  * typed data is unchanged. The mandate that carries categories out already has them at its own
  * version. And every reader of a new proposal is strict, so a server built before the field refuses
  * a proposal that carries it, and none reads one while leaving its categories out.
+ *
+ * `priceLimit` joined the same way, and for the same reasons hashes as before when it's absent. It
+ * is the most one commitment's price may come to, in micros, which the mandate carries as its
+ * `priceCapPerCommitment`. The lock never reads a price, so the SDK's check and Avow's API are the
+ * two layers that hold an agent to it.
  */
 export const setupBuyerJson = z.strictObject({
   suppliers: z
@@ -85,6 +91,8 @@ export const setupBuyerJson = z.strictObject({
   categories: setupCategoriesJson.optional(),
   capPerCommitment: u256,
   capOpenReserves: u256,
+  /** Left out, the mandate puts no limit on one commitment's price, as before the field existed. */
+  priceLimit: u256.optional(),
   pricePeriodLimit: z.strictObject({ amount: u256, period: u64 }).nullable(),
   expiry: u64,
 })
@@ -103,6 +111,8 @@ export const setupBuyerReasonsJson = z.strictObject({
   categories: setupReasonJson.optional(),
   capPerCommitment: setupReasonJson,
   capOpenReserves: setupReasonJson,
+  /** Present exactly when the proposal limits one commitment's price. */
+  priceLimit: setupReasonJson.optional(),
   /** Present exactly when the proposal holds a limit over a period. */
   pricePeriodLimit: setupReasonJson.optional(),
   expiry: setupReasonJson,
@@ -139,6 +149,8 @@ export function reasonsFit(t: {
     if (period !== (t.reasons.buyer.pricePeriodLimit !== undefined)) return false
     const categories = t.buyer.categories !== undefined
     if (categories !== (t.reasons.buyer.categories !== undefined)) return false
+    const price = t.buyer.priceLimit !== undefined
+    if (price !== (t.reasons.buyer.priceLimit !== undefined)) return false
   }
   return true
 }
@@ -190,10 +202,8 @@ export const TRIAL_BUYER_REASONS = {
   expiry: 'A week to try Avow, after which the authority ends by itself',
 } as const satisfies SetupBuyerReasons
 
-const DAY = 86_400n
-
 /** When the trial's mandate ends if it's proposed at `now`: the last second of the seventh day on, in UTC. */
-export const trialExpiry = (now: bigint): bigint => ((now + TRIAL_DAYS * DAY) / DAY + 1n) * DAY - 1n
+export const trialExpiry = (now: bigint): bigint => endOfUtcDay(now + TRIAL_DAYS * DAY)
 
 /**
  * Avow's trial proposal for a buyer, naming `suppliers`, which are Avow's test businesses as the

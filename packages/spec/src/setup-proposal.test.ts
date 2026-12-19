@@ -153,12 +153,12 @@ describe("a proposed buyer's categories", () => {
       capOpenReserves: buyer.capOpenReserves,
       expiry: buyer.expiry,
     }
-    expect(mandateCarriesSetupBuyer({ ...m, categories: ['service', 'compute'] }, approved)).toBe(
-      true,
-    )
-    expect(mandateCarriesSetupBuyer({ ...m, categories: ['compute'] }, approved)).toBe(false)
+    expect(
+      mandateCarriesSetupBuyer({ ...m, categories: ['service', 'compute'] }, approved, {}),
+    ).toBe(true)
+    expect(mandateCarriesSetupBuyer({ ...m, categories: ['compute'] }, approved, {})).toBe(false)
     // An approval that names no categories leaves them to the page, as before.
-    expect(mandateCarriesSetupBuyer({ ...m, categories: ['compute'] }, buyer)).toBe(true)
+    expect(mandateCarriesSetupBuyer({ ...m, categories: ['compute'] }, buyer, {})).toBe(true)
   })
 })
 
