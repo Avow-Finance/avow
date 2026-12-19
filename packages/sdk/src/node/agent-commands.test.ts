@@ -6,12 +6,13 @@ import {
   mkdtempSync,
   readFileSync,
   realpathSync,
+  renameSync,
   statSync,
   symlinkSync,
   writeFileSync,
 } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { dirname, join } from 'node:path'
+import { dirname, join, sep } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { describe, expect, it } from 'vitest'
 import {
@@ -22,7 +23,7 @@ import {
   initCommand,
   SAY_NEXT,
 } from './agent-commands.js'
-import { type AgentPlace, agentsRoot } from './agent-home.js'
+import { type AgentPlace, agentsRoot, existingHomeAgent } from './agent-home.js'
 import { claudeCodeConfig, type McpClient, serverLaunch } from './mcp-clients.js'
 
 const DIST = join(dirname(fileURLToPath(import.meta.url)), '..', '..', 'dist', 'node')
@@ -40,6 +41,8 @@ function world(
     answers?: readonly string[] | null
     files?: Record<string, string>
     cwd?: string
+    /** Fails the first rename of the source folder as moving to another disk does. */
+    otherDisk?: boolean
   } = {},
 ) {
   const home = tempHome()
@@ -57,6 +60,12 @@ function world(
     home,
     cwd: o.cwd ?? home,
     print: (line) => printed.push(line),
+    rename(from, to) {
+      if (o.otherDisk && from.endsWith(`${sep}.avow`) && to.includes(`${sep}agents${sep}`)) {
+        throw Object.assign(new Error('cross-device link not permitted'), { code: 'EXDEV' })
+      }
+      renameSync(from, to)
+    },
     ask:
       answers === null
         ? null
@@ -231,6 +240,36 @@ describe('agent list and agent use', () => {
     expect(homeAgentNames(w.home)).toEqual(['agent', 'seller'])
   })
 
+  it.skipIf(process.platform === 'win32')(
+    'never lists or uses a link under .avow/agents as an agent',
+    async () => {
+      const w = world({ installed: ['codex'] })
+      await initCommand(['--name', 'real'], w.deps)
+      const elsewhere = realpathSync(mkdtempSync(join(tmpdir(), 'avow-elsewhere-')))
+      symlinkSync(elsewhere, join(agentsRoot(w.home), 'linked'))
+      expect(homeAgentNames(w.home)).toEqual(['real'])
+      expect(await agentCommand(['use', 'linked', 'codex'], w.deps)).toBe(1)
+      expect(existingHomeAgent('linked', w.home)).toHaveProperty('error')
+      expect(existingHomeAgent('real', w.home)).toHaveProperty('place')
+    },
+  )
+
+  it("says a client naming an agent this machine lacks won't start until it is made", async () => {
+    const w = world()
+    w.deps.clients.read = (file) =>
+      file === join(w.home, '.config', 'Claude', 'claude_desktop_config.json')
+        ? JSON.stringify({
+            mcpServers: {
+              'avow-sandbox': { command: 'node', args: ['/x/node/mcp.js', '--agent', 'gone'] },
+            },
+          })
+        : null
+    expect(await agentCommand(['list'], w.deps)).toBe(0)
+    expect(w.text()).toContain(
+      "Claude Desktop starts an agent named gone, which this machine doesn't keep, so its server won't start until that name is made with npx avow-sandbox init --name gone or npx avow-sandbox agent create gone.",
+    )
+  })
+
   it('switches a client to a named agent that exists, and refuses one that does not', async () => {
     const w = world({ installed: ['codex'] })
     await initCommand(['--name', 'seller'], w.deps)
@@ -271,6 +310,23 @@ describe('agent adopt', () => {
     if (process.platform !== 'win32') expect(mode(target)).toBe(0o700)
     expect(w.text()).toContain('npx avow-sandbox agent use buyer claude-code')
     expect(w.text()).toContain('npx avow-sandbox --agent buyer <command>')
+  })
+
+  it('copies to another disk, sets the folder aside, and names every file the copy still holds', async () => {
+    const dir = project({ 'agent.json': '{"a":1}', 'workers/abc/worker.json': '{}' })
+    const w = world({ cwd: dir, otherDisk: true })
+    expect(await agentCommand(['adopt', 'buyer'], w.deps)).toBe(0)
+    const target = join(agentsRoot(w.home), 'buyer')
+    const aside = join(dir, '.avow-moved-to-buyer')
+    expect(readFileSync(join(target, 'agent.json'), 'utf8')).toBe('{"a":1}')
+    expect(existsSync(join(dir, '.avow'))).toBe(false)
+    expect(readFileSync(join(aside, 'agent.json'), 'utf8')).toBe('{"a":1}')
+    const text = w.text()
+    expect(text).toContain(`renamed to ${aside}`)
+    expect(text).toContain("the agent's key among them")
+    for (const file of ['agent.json', join('workers', 'abc', 'worker.json')]) {
+      expect(w.printed).toContain(`  ${file}`)
+    }
   })
 
   it('refuses a name already taken, and moves nothing', async () => {
@@ -402,6 +458,22 @@ describe('the command line', () => {
     const late = run(['top-up', '--agent', 'agent'], { home, cwd: home })
     expect(late.status).toBe(1)
     expect(late.stderr).toContain('--agent goes before the command')
+  })
+
+  it('names the --dir folder in each command line a folder agent prints', () => {
+    const home = tempHome()
+    const folder = realpathSync(mkdtempSync(join(tmpdir(), 'avow-folder-')))
+    const done = spawnSync(
+      process.execPath,
+      [CLI, '--dir', folder, 'order', '--supplier', 'biz_x'],
+      {
+        cwd: home,
+        env: { ...process.env, HOME: home, USERPROFILE: home, AVOW_AGENT: '' },
+        encoding: 'utf8',
+      },
+    )
+    expect(done.status).toBe(1)
+    expect(done.stderr).toContain(`Run npx avow-sandbox --dir ${folder} connect first.`)
   })
 
   it('acts on the agent in the folder --dir names, whatever AVOW_AGENT says', () => {

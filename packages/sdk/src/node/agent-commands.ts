@@ -17,6 +17,7 @@ import {
   agentsRoot,
   DEFAULT_AGENT,
   homeAgent,
+  isAgentFolder,
   isFolder,
   SANDBOX_DIR,
 } from './agent-home.js'
@@ -54,6 +55,8 @@ export interface AgentCommandDeps {
   home: string
   cwd: string
   print(line: string): void
+  /** Renames a file or folder, which fails with EXDEV between disks. */
+  rename(from: string, to: string): void
   /** Asks one question at a terminal, or null where nobody can type. */
   ask: ((question: string) => Promise<string | null>) | null
   /** How a client starts the server for one agent. */
@@ -67,6 +70,7 @@ export function machineDeps(ask: AgentCommandDeps['ask']): AgentCommandDeps {
     home: homedir(),
     cwd: process.cwd(),
     print: (line) => console.log(line),
+    rename: renameSync,
     ask,
     launch: (place, toolSets) => serverLaunch(place, toolSets),
   }
@@ -239,7 +243,7 @@ export function homeAgentNames(home: string): AgentName[] {
     return []
   }
   return entries
-    .filter((e) => isFolder(join(agentsRoot(home), e)))
+    .filter((e) => isAgentFolder(join(agentsRoot(home), e)))
     .flatMap((e) => {
       const name = agentNameOf(e)
       return name === null ? [] : [name]
@@ -274,7 +278,7 @@ function elsewhere(client: McpClient, held: ClientAgent, names: readonly string[
       }
       return names.includes(held.agent.name)
         ? null
-        : `${who} starts an agent named ${held.agent.name}, which this machine doesn't keep, so it makes a fresh one there when it starts.`
+        : `${who} starts an agent named ${held.agent.name}, which this machine doesn't keep, so its server won't start until that name is made with npx avow-sandbox init --name ${held.agent.name} or npx avow-sandbox agent create ${held.agent.name}.`
   }
 }
 
@@ -326,7 +330,7 @@ async function useAgent(argv: readonly string[], deps: AgentCommandDeps): Promis
   const named = nameFrom(given)
   if ('error' in named) return fail(deps, named.error)
   const place = homeAgent(named.name, deps.home)
-  if (!isFolder(place.state)) {
+  if (!isAgentFolder(place.state)) {
     return fail(
       deps,
       `There's no agent named ${named.name}. Run npx avow-sandbox@latest init --name ${named.name} to make it.`,
@@ -436,11 +440,11 @@ function adoptAgent(argv: readonly string[], deps: AgentCommandDeps): number {
     for (const entry of readdirSync(source)) {
       if (entry === 'agents') continue
       if (entry === '.gitignore') continue
-      renameSync(join(source, entry), join(target.state, entry))
+      deps.rename(join(source, entry), join(target.state, entry))
     }
   } else {
     try {
-      renameSync(source, target.state)
+      deps.rename(source, target.state)
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code !== 'EXDEV') throw error
       // Another disk can't take a rename, so the records are copied, and the folder's `.avow` is
@@ -450,7 +454,7 @@ function adoptAgent(argv: readonly string[], deps: AgentCommandDeps): number {
         filter: (from) => !lstatSync(from).isSocket(),
       })
       copiedFrom = `${source}-moved-to-${named.name}`
-      renameSync(source, copiedFrom)
+      deps.rename(source, copiedFrom)
     }
   }
   chmodSync(target.state, 0o700)
