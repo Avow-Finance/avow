@@ -44,8 +44,8 @@ const choice = {
     quote: {
       total: 422_400_000n,
       lateCancellation: 84_480_000n,
-      noShow: 211_200_000n,
-      reserve: 211_200_000n,
+      noShow: 84_480_000n,
+      reserve: 84_480_000n,
     },
     deliverBy: NOW + HOUR,
     testBusiness: true,

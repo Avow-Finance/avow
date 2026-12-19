@@ -11,9 +11,9 @@ const SALT = `0x${'44'.repeat(32)}` as const
 const START = 1_900_000_000n
 const HOUR = 3_600n
 /**
- * A GPU reservation of 8 H100s for 24 hours, 192 GPU-hours at $2, so $384, charging up to $192 for
- * a no-show. Its token is pinned below and on the page that reads receipts, so its figures stay as
- * they were when the test sellers charged half the price for a no-show.
+ * An arbitrary GPU reservation whose token is pinned below and on the page that reads receipts: 8
+ * H100s for 24 hours, 192 GPU-hours at $2, so $384, with up to $96 for a late cancellation and $192
+ * for a no-show.
  */
 const terms = gpuReservationTerms({
   resource: { gpu: 'H100', count: 8, region: 'demo', sku: 'demo-h100x8' },
