@@ -2,7 +2,9 @@ import { pairingCode } from '@avow-finance/spec'
 import { generatePrivateKey, privateKeyToAccount } from 'viem/accounts'
 import { describe, expect, it } from 'vitest'
 import { approvalLink, type ConnectOptions } from '../sandbox/connect.js'
+import type { KeyStanding } from '../sandbox/key-standing.js'
 import { type AgentItem, memoryStore, write } from '../sandbox/store.js'
+import { enrolledBusiness } from '../test/sandbox-business.js'
 import { mcpConnection } from './mcp-connection.js'
 
 const BUSINESS = 'sandbox-9df2eec2a472a1819d20fba1f8a6f70a232f6447'
@@ -252,5 +254,47 @@ describe('the MCP connection', () => {
     const connection = mcpConnection({ store: memoryStore(), connect: fake.connect })
     await connection.start({ businessId: BUSINESS, label: null, sell: false })
     expect(fake.asks[0]?.label).toBe('your agent')
+  })
+
+  it('says a folder whose key its business revoked is stopped, wherever it would say connected', async () => {
+    const { store, agentKey } = await enrolledBusiness()
+    const fake = fakeConnect()
+    const read: string[] = []
+    let standing: KeyStanding = 'revoked'
+    const connection = mcpConnection({
+      store,
+      connect: fake.connect,
+      keyStanding: async (item) => {
+        read.push(item.mandate.message.agentKey)
+        return standing
+      },
+    })
+    const stopped = { at: 'revoked', businessId: 'sandbox-business', agentId: 'agt_test' }
+    // The folder's own record still reads as connected, and only the chain says otherwise.
+    expect(await connection.state()).toMatchObject({ at: 'connected' })
+    expect(await connection.start({ businessId: null, label: null, sell: false })).toEqual(stopped)
+    expect(await connection.status()).toEqual(stopped)
+    expect(await connection.checked()).toEqual(stopped)
+    // It asked nobody with the revoked key, and read the chain once, since a revoked key stays so.
+    expect(fake.asks).toEqual([])
+    standing = 'live'
+    expect(await connection.checked()).toEqual(stopped)
+    expect(read).toEqual([agentKey])
+  })
+
+  it('says connected when the chain shows the key live, or when the read fails', async () => {
+    for (const standing of ['live', 'unread'] as const) {
+      const { store } = await enrolledBusiness()
+      const connection = mcpConnection({ store, keyStanding: async () => standing })
+      expect(await connection.status()).toMatchObject({ at: 'connected', agentId: 'agt_test' })
+    }
+    const { store } = await enrolledBusiness()
+    const throwing = mcpConnection({
+      store,
+      keyStanding: async () => {
+        throw new Error('no chain')
+      },
+    })
+    expect(await throwing.checked()).toMatchObject({ at: 'connected' })
   })
 })
