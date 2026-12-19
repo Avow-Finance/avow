@@ -1,0 +1,113 @@
+import { SETUP_ASKED_WORDS_RULE, setupAskedWordsJson, type WantReason } from '@avow-finance/spec'
+import type { Want } from '../sandbox/want.js'
+import { timeUnitOf } from '../sandbox/want-numbers.js'
+import { readAskedQuantity, WantWordsRefused } from '../sandbox/want-quantity.js'
+import { wantReading } from '../sandbox/want-reading.js'
+import { refusedAnswer } from './next-step.js'
+import type { ToolAnswer } from './tool-answer.js'
+
+/**
+ * How the MCP server's `want` and `avow-sandbox want` take the person's request in the agent's own
+ * words, check that the want's quantity accounts for its counts and length of time, and say back
+ * how the agent read it before anything is sent.
+ */
+
+/** The field `want` takes the person's request in, for every new want. */
+export const WANT_WORDS_PROPERTY = {
+  asked_in_words: {
+    type: 'string',
+    description:
+      "Your person's request in one short line of your own words, with every count and length of time they said, such as 8 H100s for 24 hours by Friday, no more than $400. For a thing sold by time, say the total in the seller's unit too, such as 192 H100 hours (8 H100s for 24 hours). Give it with every new want. The quantity is held to it before anything is sent, and when your person has no Avow business yet their setup page opens with it in quotes as your words, beside the seller's terms, so say what they asked and nothing else. Plain text on one line, at most 160 characters",
+  },
+} as const
+
+/**
+ * What the model does with the reading line, said right after it. For an agent with authority the
+ * line comes with what the want did, so it stops nothing by itself, and for a setup it comes
+ * before the person approves.
+ */
+export const READING_SAYS =
+  "The line above is how this agent read your person's want. Tell it to them as it is, before the rest, so they see what was asked for in their name."
+
+/** What a want with no words for the person's request hears, since its quantity can't be checked. */
+export const ASK_FOR_WORDS =
+  "Give asked_in_words with your person's request in one short line, such as 8 H100s for 24 hours by Friday, no more than $400, so this agent can check the quantity against it. Nothing was booked or sent."
+
+/**
+ * The line saying how the agent read a want, given the item of the offer it was checked against,
+ * or null when no offer was read. A `what` that names no unit of time is said in its fit's unit,
+ * so with no fit there's no line for it, since "192 H100s" would say what nobody asked for.
+ */
+export interface WantReadingFor {
+  (fit: string): string
+  (fit: string | null): string | null
+}
+
+/** `WantReadingFor` for `want`. */
+function readingFor(want: Want): WantReadingFor {
+  function say(fit: string): string
+  function say(fit: string | null): string | null
+  function say(fit: string | null): string | null {
+    return fit === null && timeUnitOf(want.what) === null ? null : wantReading(want, fit)
+  }
+  return say
+}
+
+/** A want's words, read and checked, with the line saying how the agent read the want. */
+export type WantWords =
+  | { ok: true; reading: WantReadingFor; want: Want }
+  | { ok: false; answer: ToolAnswer }
+
+/**
+ * The answer a want hears when its words don't account for its quantity, or can't be read, with
+ * the next step for its reason after its text and beside its facts, as every refusal carries it.
+ */
+export const restateAnswer = (text: string, reason: WantReason): ToolAnswer =>
+  refusedAnswer({ text, structured: { status: 'restate', reason }, isError: true }, reason)
+
+/** `restateAnswer` for a refusal thrown where the want's fits were read, and null for any other error. */
+export const restateFor = (error: unknown): ToolAnswer | null =>
+  error instanceof WantWordsRefused ? restateAnswer(error.problem.detail, error.problem.code) : null
+
+/**
+ * Reads `words`, the agent's one-line phrasing of the person's request, against `want`, and
+ * answers the want carrying them, so whatever finds its fits holds each to the words too. Where
+ * the words are `required`, a want without them is refused, so a model can't leave the check out.
+ * A want that names its unit of time is checked here, before anything is read. A want that names
+ * none is checked once its best fit says what it's sold by, and its reading says that fit's unit.
+ */
+export function readWantWords(want: Want, words: unknown, required: boolean): WantWords {
+  if (words === undefined || words === null) {
+    return required
+      ? { ok: false, answer: restateAnswer(ASK_FOR_WORDS, 'want.words_missing') }
+      : { ok: true, reading: readingFor(want), want }
+  }
+  const parsed = setupAskedWordsJson.safeParse(words)
+  if (!parsed.success) {
+    return {
+      ok: false,
+      answer: restateAnswer(
+        `asked_in_words can't be used. ${SETUP_ASKED_WORDS_RULE}. Write your person's request again in one plain line and call want with it. Nothing was booked or sent.`,
+        'want.words_unreadable',
+      ),
+    }
+  }
+  const carried = { ...want, words: parsed.data }
+  if (timeUnitOf(want.what) !== null) {
+    const read = readAskedQuantity(want, parsed.data)
+    if ('problem' in read) {
+      return { ok: false, answer: restateAnswer(read.problem.detail, read.problem.code) }
+    }
+  }
+  return { ok: true, reading: readingFor(carried), want: carried }
+}
+
+/** An answer led by the reading line and what the model does with it, or as it is with no line. */
+export const withReading = (answer: ToolAnswer, reading: string | null): ToolAnswer =>
+  reading === null
+    ? answer
+    : {
+        ...answer,
+        text: `${reading}\n\n${READING_SAYS}\n\n${answer.text}`,
+        structured: { ...answer.structured, reading },
+      }

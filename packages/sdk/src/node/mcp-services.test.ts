@@ -1533,8 +1533,12 @@ describe("the MCP server's order, when the supplier hasn't answered", () => {
       quantity: 2,
       deliver_by: by,
       max_total: 150,
+      asked_in_words: '2 transcripts within 2 days, at most $150',
     })
     expect(booked.isError).toBe(false)
+    // The answer opens with how the agent read the want, which the model says first.
+    expect(booked.text).toMatch(/^2 transcripts, by .+, at most \$150\.\n\nThe line above is how/)
+    expect(booked.structured.reading).toMatch(/^2 transcripts, by /)
     expect(searches[0]).toMatchObject({ category: 'service', needingApproval: true })
     // The one order goes through the order path, built at the moment the want checked it.
     expect(orders).toHaveLength(1)
@@ -1552,12 +1556,33 @@ describe("the MCP server's order, when the supplier hasn't answered", () => {
     expect(booked.text).toMatch(/lapsed with nothing reserved\. It isn't sent again/)
     expect(booked.text).not.toMatch(/card/)
 
+    // An agent with authority is held to its person's words where its fits are read, before
+    // anything is ordered. The best fit is sold by the piece, so the quantity is a count.
+    const misread = await buyer.call('want', {
+      what: 'transcript',
+      quantity: 3,
+      deliver_by: by,
+      max_total: 150,
+      asked_in_words: '2 transcripts within 2 days',
+    })
+    expect(misread.isError).toBe(true)
+    expect(misread.structured).toEqual({
+      status: 'restate',
+      reason: 'want.quantity_unaccounted',
+      nextStep: nextStepFacts('want.quantity_unaccounted'),
+    })
+    expect(misread.text).toContain(
+      'state the count outright in asked_in_words, such as 2 transcripts',
+    )
+    expect(orders).toHaveLength(1)
+
     // Only the test seller's ping fits, and the mandate doesn't name its business.
     const asked = await buyer.call('want', {
       what: 'ping',
       quantity: 1,
       deliver_by: by,
       max_total: 5,
+      asked_in_words: 'one ping, at most $5',
     })
     expect(asked.isError).toBe(false)
     expect(asked.structured).toMatchObject({
@@ -1571,7 +1596,7 @@ describe("the MCP server's order, when the supplier hasn't answered", () => {
       changes: [{ kind: 'name_supplier', supplier: testPing.supplier }],
       request: { kind: 'change', add_suppliers: [testPing.supplier] },
     })
-    expect(asked.text).toMatch(/^Needs approval\./)
+    expect(asked.text).toMatch(/^1 ping, by .+\n\nThe line above .+\n\nNeeds approval\./s)
     expect(asked.text).toContain('call request_change with these arguments')
     expect(asked.text).toContain('Test Seller One (test business)')
     expect(asked.text).toMatch(/Nothing was booked and nothing was asked/)

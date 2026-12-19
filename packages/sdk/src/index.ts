@@ -15,6 +15,8 @@ export {
   keychainV2Hash,
   readKeychainEnvelope,
   signForAccount,
+  WANT_REASONS,
+  type WantReason,
   wrapKeychainV2,
 } from '@avow-finance/spec'
 export * from './agent.js'
@@ -272,6 +274,14 @@ export {
   type WantBargainOutcome,
 } from './sandbox/want-bargain.js'
 export { budgetUnitPrice, OPENING_BPS, openingPrice, opensPrice } from './sandbox/want-opening.js'
+export {
+  readAskedQuantity,
+  type SoldBy,
+  soldByOf,
+  type WantWordsProblem,
+  WantWordsRefused,
+} from './sandbox/want-quantity.js'
+export { wantReading } from './sandbox/want-reading.js'
 export {
   bargainSetupBuyer,
   chooseForSetup,

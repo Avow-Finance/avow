@@ -154,12 +154,30 @@ export function approvalOpener(o: { place: () => BrowserPlace; launch?: Launch }
 export type ApprovalOpener = ReturnType<typeof approvalOpener>
 
 /**
- * What the model hears once the page opened, in place of the request to send the link. The pairing
- * code stays, since the page shows it and the person checks it, and so does the link, in case the
- * window opened somewhere they can't see.
+ * The line a person reads first when the approval page opened by itself, so the pairing code
+ * isn't lost in a paragraph while their eyes are on the page. They check the page shows it.
  */
-export const openedSentence = (pairingCode: string, link: string): string =>
-  `Opened the approval page in the default browser on this computer. Tell your person it's open, to check it shows pairing code ${pairingCode}, and to approve with their passkey, such as Touch ID. If they don't see it, send them this link, which grants nothing by itself: ${link}`
+export const pairingHeadline = (pairingCode: string): string =>
+  `Pairing code: ${pairingCode}. Check the page shows the same code.`
+
+/**
+ * What the model does with `pairingHeadline`, said right after it. Every answer for a page that
+ * opened by itself leads with the two, through `openedLead`.
+ */
+export const PAIRING_LEADS =
+  "The approval page opened by itself on your person's screen, so start your message to them with the pairing code line above, on its own line and large, as a heading where your client shows Markdown, before anything else."
+
+/** How an answer opens when the approval page opened by itself, a paragraph of its own. */
+export const openedLead = (pairingCode: string): string =>
+  `${pairingHeadline(pairingCode)}\n\n${PAIRING_LEADS}`
+
+/**
+ * What the model hears once the page opened, in place of the request to send the link. The code
+ * leads the answer in `openedLead`, and the link stays, in case the window opened somewhere they
+ * can't see.
+ */
+export const openedSentence = (link: string): string =>
+  `Opened the approval page in the default browser on this computer. Tell your person it's open and to approve with their passkey, such as Touch ID, once the code matches. If they don't see it, send them this link, which grants nothing by itself: ${link}`
 
 /** An opener that never opens anything, for a server that takes no browser at all. */
 export const NO_OPENER: ApprovalOpener = {

@@ -379,6 +379,14 @@ describe('the want a setup was started for', () => {
     expect(await loadPendingWant(store)).toBeNull()
   })
 
+  it("keeps the person's words, so the booking once the setup is active is held to them too", async () => {
+    const store = memoryStore()
+    const offer = `0x${'ab'.repeat(32)}` as const
+    const worded = { ...want, words: '8 H100s for 24 hours by Friday' }
+    await savePendingWant(store, { want: worded, offer, supplier: TINDERBROOK })
+    expect((await loadPendingWant(store))?.want.words).toBe('8 H100s for 24 hours by Friday')
+  })
+
   it('keeps the booking a setup approves, and refuses one that reads back altered', async () => {
     const store = memoryStore()
     const choice = await chooseForSetup(deps([tinderbrook([h100(TINDERBROOK, 2)])]), want, draft)

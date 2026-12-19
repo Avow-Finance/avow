@@ -22,7 +22,13 @@ import { readTrialProposal } from '../sandbox/trial.js'
 import { personOffset } from '../sandbox/want-setup.js'
 import { CARRY_ON, readWait, WAIT_INPUT, waitFor, waitSentence } from './carry-on.js'
 import { refusalCodeOf, refusedAnswer } from './next-step.js'
-import { type ApprovalOpener, NO_OPENER, openedSentence } from './open-approval.js'
+import {
+  type ApprovalOpener,
+  NO_OPENER,
+  openedLead,
+  openedSentence,
+  pairingHeadline,
+} from './open-approval.js'
 import { readSetupInput, SETUP_INPUT_SHAPE } from './setup-input.js'
 import type { ToolAnswer } from './tool-answer.js'
 
@@ -147,9 +153,14 @@ function stateOf(s: SetupStanding): SetupState {
  */
 export function setupAnswer(s: SetupState, opened = false, offsetMinutes?: number): ToolAnswer {
   const when = (seconds: number) => momentWords(BigInt(seconds), offsetMinutes)
+  // A page that opened by itself leads with its pairing code, on a line of its own.
+  const lead = s.at === 'waiting' && opened ? `${openedLead(s.pairingCode)}\n\n` : ''
   const answer = (text: string | string[], isError = false): ToolAnswer => ({
-    text: Array.isArray(text) ? text.join(' ') : text,
-    structured: s.at === 'waiting' ? { ...s, opened } : { ...s },
+    text: lead + (Array.isArray(text) ? text.join(' ') : text),
+    structured:
+      s.at === 'waiting'
+        ? { ...s, opened, ...(opened ? { sayFirst: pairingHeadline(s.pairingCode) } : {}) }
+        : { ...s },
     isError,
   })
   switch (s.at) {
@@ -165,7 +176,7 @@ export function setupAnswer(s: SetupState, opened = false, offsetMinutes?: numbe
       return answer([
         `Proposed setting up ${quotedText(s.businessName)}, with this agent as ${quotedText(s.label)} and pairing code ${s.pairingCode}.`,
         opened
-          ? `${openedSentence(s.pairingCode, s.link)} They create the business's passkey there, check the code, review the card and approve.`
+          ? `${openedSentence(s.link)} They create the business's passkey there, check the code, review the card and approve.`
           : `Send your person this link, on their phone or anywhere else. They create the business's passkey there, check the code, review the card and approve: ${s.link}`,
         "The link grants nothing by itself. Only the business account's root key approves, as a passkey on Avow's site, and they may change any limit before it does.",
         setupLinkWaitsSentence(s.earlierLink, BigInt(s.expiresAt), offsetMinutes),

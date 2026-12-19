@@ -137,7 +137,7 @@ describe('the relay for a want the agent bargains for', () => {
 
 describe('the relay once the page is open on this computer', () => {
   const OPENED =
-    'The page is open in your browser, so check it shows pairing code AB-12, then approve with your passkey, such as Touch ID.'
+    'The page is open in your browser, so check it shows that pairing code, then approve with your passkey, such as Touch ID.'
 
   it('keeps all six sentences of a fixed fit, the approve-by time among them, and swaps the link for the open page', () => {
     const sent = relayFor(h100({}), true)

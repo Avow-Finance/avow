@@ -32,6 +32,7 @@ import {
   relayLines,
   unproposedLines,
 } from './want-setup.js'
+import { readWantWords, restateFor } from './want-words.js'
 
 /**
  * `avow-sandbox want` from a terminal. It reads the want from flags, sets a business up first from
@@ -118,12 +119,13 @@ async function setUpForWant(
   io: WantCommandIo,
   want: Want,
   args: Record<string, string>,
+  sayReading: (fit: string) => void,
 ): Promise<true | string[]> {
   const { store, signal } = io
   const reach = io.fetch ? { fetch: io.fetch } : {}
   if (args.business_name === undefined || args.country === undefined) {
     return [
-      "This folder has no agent, so want sets a business up first. Give --business <legal name> and --country <two letters>, and --name for this agent and --asked with your person's request in one line if you like.",
+      "This folder has no agent, so want sets a business up first. Give --business <legal name> and --country <two letters>, and --name for this agent and --asked with your person's request in one line if you like, which the quantity is checked against.",
     ]
   }
   const draft = readWantDraft(args)
@@ -131,6 +133,7 @@ async function setUpForWant(
   if ('error' in draft) return [draft.error]
   const choice = await proposeForWant(want, draft, { store, ...reach })
   if (choice.kind !== 'propose') return unproposedLines(choice, want)
+  sayReading(choice.candidate.version.item.name)
   io.out(`The best fit is this. ${candidateWords(choice.candidate, want)}`)
   // Kept before the setup is sent, as the MCP server keeps it, so the booking a setup approves is
   // funded exactly once it's active, by this run or by the next want for the same thing.
@@ -277,8 +280,40 @@ export async function runWant(args: readonly string[], io: WantCommandIo): Promi
   }
   const split = splitSetupFlags(args)
   if ('error' in split) return fail(split.error)
-  const want = readWantArgs(split.rest, BigInt(Math.floor(Date.now() / 1000)))
-  if ('error' in want) return fail(want.error)
+  const read = readWantArgs(split.rest, BigInt(Math.floor(Date.now() / 1000)))
+  if ('error' in read) return fail(read.error)
+  // The person's request in words, when given, is checked against the quantity before anything
+  // is sent, and the run opens with how it read the want either way.
+  const words = readWantWords(read, split.draft.asked_in_words, false)
+  if (!words.ok) return fail(words.answer.text)
+  // A want that names its unit of time is read back at once, and one that names none once its
+  // best fit says the unit it's sold by.
+  const first = words.reading(null)
+  if (first !== null) io.out(first)
+  const sayReading = (fit: string) => {
+    if (first === null) io.out(words.reading(fit))
+  }
+  try {
+    return await runRead(words.want, split.draft, io, sayReading)
+  } catch (error) {
+    // The words don't account for the quantity against what the best fit is sold by.
+    const refused = restateFor(error)
+    if (refused) return fail(refused.text)
+    throw error
+  }
+}
+
+/** `runWant` once the want and its words were read. */
+async function runRead(
+  want: Want,
+  draft: Record<string, string>,
+  io: WantCommandIo,
+  sayReading: (fit: string) => void,
+): Promise<boolean> {
+  const fail = (message: string) => {
+    io.err(message)
+    return false
+  }
   const { store, signal } = io
   const reach = io.fetch ? { fetch: io.fetch } : {}
   // A folder with no agent sets a business up for the want first, then books it.
@@ -286,7 +321,7 @@ export async function runWant(args: readonly string[], io: WantCommandIo): Promi
   // never proposed again.
   if (!(await loadAgentItem(store))) {
     const resumed = await resumeKeptSetup(io, want)
-    const ready = resumed === 'none' ? await setUpForWant(io, want, split.draft) : resumed
+    const ready = resumed === 'none' ? await setUpForWant(io, want, draft, sayReading) : resumed
     if (ready !== true) return fail(ready.join('\n'))
   }
   const services = await sandboxServices({ store, ...reach })
@@ -315,12 +350,14 @@ export async function runWant(args: readonly string[], io: WantCommandIo): Promi
   const outcome = await services.want(want, {
     signal,
     ...(io.pollEvery ? { pollEvery: io.pollEvery } : {}),
-    onChoice: (choice) =>
+    onChoice: (choice) => {
+      sayReading(choice.candidate.version.item.name)
       io.out(
         choice.kind === 'bargain'
           ? `Bargaining. ${bargainStartWords(choice, want)}`
           : `Booking. ${candidateWords(choice.candidate, want)}`,
-      ),
+      )
+    },
     onThreadStep: (step) => {
       if (step.step === 'reserved')
         io.out('Funded the agreed terms. Waiting for the seller to accept.')

@@ -26,6 +26,7 @@ import {
   wantChange,
   wantSearch,
 } from './want.js'
+import { WantWordsRefused } from './want-quantity.js'
 
 const HOUR = 3600n
 const NOW = 1_800_000_000n
@@ -285,6 +286,103 @@ describe('what a want finds', () => {
     }
     const { candidates } = await discoverForWant(withJob, { ...want, quantity: 1 }, NOW)
     expect(candidates).toEqual([])
+  })
+})
+
+describe('a want held to its words where its fits are read', () => {
+  const hourly = gpuHour(sellerId(1), 3)
+  /** The same offer sold by the piece, at a lower price, so it ranks first. */
+  const pass: ServiceOfferVersion = {
+    ...gpuHour(sellerId(2), 2),
+    item: { ...hourly.item, name: 'Test GPU pass' },
+  }
+  const refusal = async (found: Promise<unknown>) => {
+    const error = await found.then(
+      () => null,
+      (e: unknown) => e,
+    )
+    return error instanceof WantWordsRefused ? error.problem.code : error
+  }
+
+  it('refuses a count sent as the quantity of an offer sold by the hour, whatever the words say', async () => {
+    const { deps: d } = deps({ listed: [hourly] })
+    for (const words of [
+      '2 GPUs for 2 hours by tomorrow, no more than $20',
+      '2 GPUs, 2h',
+      'a 2-hour job on 2 GPUs',
+      '2 GPUs for a 2-hour window',
+      '2 GPUs for 2 straight hours',
+      'two hours of 2 GPUs',
+      '2 GPUs by tomorrow',
+    ]) {
+      const asked = { ...want, what: 'gpu', quantity: 2, words }
+      expect(await refusal(discoverForWant(d, asked, NOW)), words).toBe('want.unit_missing')
+      // The same refusal reaches whatever would order, propose or bargain.
+      expect(await refusal(chooseForWant(d, asked)), words).toBe('want.unit_missing')
+    }
+  })
+
+  it('finds the fits once the quantity is the total, counted or stated', async () => {
+    const { deps: d } = deps({ listed: [hourly] })
+    for (const words of ['2 GPUs for 2 hours', '4 GPU hours by tomorrow']) {
+      const found = await discoverForWant(d, { ...want, what: 'gpu', quantity: 4, words }, NOW)
+      expect(
+        found.candidates.map((c) => c.version),
+        words,
+      ).toEqual([hourly])
+    }
+  })
+
+  it('refuses a want that names its unit before anything is read', async () => {
+    const { deps: d } = deps({ listed: [hourly] })
+    let searched = 0
+    const counting = {
+      ...d,
+      search: (input: Parameters<typeof d.search>[0]) => {
+        searched++
+        return d.search(input)
+      },
+    }
+    const asked = { ...want, quantity: 2, words: '2 GPUs for 2 hours' }
+    expect(await refusal(discoverForWant(counting, asked, NOW))).toBe('want.quantity_unaccounted')
+    expect(searched).toBe(0)
+  })
+
+  it('holds a thing sold by the piece to its count alone', async () => {
+    const { deps: d } = deps({ listed: [pass] })
+    const asked = { ...want, what: 'gpu', quantity: 2 }
+    const held = await discoverForWant(d, { ...asked, words: '2 GPU passes for 6 hours' }, NOW)
+    expect(held.candidates.map((c) => c.version)).toEqual([pass])
+    expect(await refusal(discoverForWant(d, { ...asked, words: '3 GPU passes' }, NOW))).toBe(
+      'want.quantity_unaccounted',
+    )
+  })
+
+  it('leaves out a lower fit the words do not account for, and refuses on the best alone', async () => {
+    const { deps: d } = deps({ listed: [hourly, pass] })
+    const asked = { ...want, what: 'gpu', quantity: 2, words: '2 GPU passes for 6 hours' }
+    // The pass ranks first and takes 2 as a count. The hourly offer would need 12.
+    const found = await discoverForWant(d, asked, NOW)
+    expect(found.candidates.map((c) => c.version)).toEqual([pass])
+  })
+
+  it('leaves out a fit sold by another unit of time than the one what names', async () => {
+    const daily: ServiceOfferVersion = {
+      ...gpuHour(sellerId(3), 1),
+      item: { ...hourly.item, name: 'Test GPU day' },
+    }
+    const { deps: d } = deps({ listed: [daily, hourly] })
+    const found = await discoverForWant(d, { ...want, what: 'GPU hour', quantity: 4 }, NOW)
+    expect(found.candidates.map((c) => c.version)).toEqual([hourly])
+    // A what that names no unit keeps both, and holds each to its own unit once words come.
+    const bare = await discoverForWant(d, { ...want, what: 'GPU', quantity: 4 }, NOW)
+    expect(bare.candidates.map((c) => c.version)).toEqual([daily, hourly])
+  })
+
+  it('holds a want that carries no words to nothing', async () => {
+    const { deps: d } = deps({ listed: [hourly] })
+    const found = await discoverForWant(d, { ...want, what: 'gpu', quantity: 2 }, NOW)
+    expect(found.candidates.map((c) => c.version)).toEqual([hourly])
   })
 })
 

@@ -55,6 +55,7 @@ import { sandboxSupplierProfile } from './supplier-profile.js'
 import { type SandboxTestSellers, sandboxTestSellers } from './test-sellers.js'
 import { isUtcOffset, momentWords } from './time-words.js'
 import { discoverForWant, type Want, type WantCandidate } from './want.js'
+import { plainPlural } from './want-numbers.js'
 import { budgetUnitPrice, budgetVersion, openingPrice } from './want-opening.js'
 
 /**
@@ -314,9 +315,8 @@ export function wantQuantityWords(want: Want, itemName: string): string | null {
   const name = itemName.trim().toLowerCase()
   const words = what.toLowerCase()
   if (name !== words && !name.endsWith(` ${words}`)) return null
-  if (want.quantity === 1) return `1 ${what}`
   // Only a plain "s" is added, so words that would take "es" or "ies" aren't echoed.
-  return /(s|x|z|ch|sh|[^aeiou]y)$/i.test(what) ? null : `${want.quantity} ${what}s`
+  return plainPlural(want.quantity, what)
 }
 
 /**
@@ -729,7 +729,7 @@ export async function loadPendingWant(store: SandboxStore): Promise<PendingWant 
   const json = readJson(text, 'want')
   const w = json.want
   if (typeof w !== 'object' || w === null) return null
-  const { what, quantity, deliverBy, maxTotal, offsetMinutes } = w as Record<string, unknown>
+  const { what, quantity, deliverBy, maxTotal, offsetMinutes, words } = w as Record<string, unknown>
   if (
     typeof what !== 'string' ||
     typeof quantity !== 'number' ||
@@ -753,6 +753,8 @@ export async function loadPendingWant(store: SandboxStore): Promise<PendingWant 
       deliverBy: BigInt(deliverBy),
       maxTotal: BigInt(maxTotal),
       ...(isUtcOffset(offsetMinutes) ? { offsetMinutes } : {}),
+      // Kept so the booking once the setup is active is held to the same words as the proposal.
+      ...(typeof words === 'string' ? { words } : {}),
     },
     offer: json.offer as Hex,
     supplier: json.supplier,
