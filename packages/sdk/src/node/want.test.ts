@@ -27,6 +27,7 @@ import {
   WANT_FIELDS,
   wantChangeSaid,
   wantFacts,
+  wantRefusal,
 } from './want.js'
 
 const HOUR = 3600n
@@ -349,6 +350,14 @@ describe('what a want says when nothing was sent', () => {
     )
     expect(text).toMatch(/can't look past a change only a new mandate makes/)
     expect(text).toMatch(/Nothing was booked and nothing was asked/)
+    // The refusal's code is the one the answer adds the next step for.
+    expect(wantRefusal({ kind: 'needs_approval', best, lift, passedOver: [best] })).toBe(
+      'mandate.supplier_not_allowed',
+    )
+    expect(wantRefusal({ kind: 'refused', best, blocked: null, passedOver: [best] })).toBe(
+      'mandate.supplier_not_allowed',
+    )
+    expect(wantRefusal({ kind: 'no_fit', listed: true, testSellers: true })).toBeNull()
     expect(
       wantFacts({ kind: 'needs_approval', best, lift, passedOver: [best] }, null, NOW),
     ).toMatchObject({

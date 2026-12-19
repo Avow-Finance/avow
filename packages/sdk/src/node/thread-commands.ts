@@ -1,6 +1,7 @@
 import type { ServiceOfferVersion } from '@avow-finance/spec'
 import type { SandboxServices } from '../sandbox/services.js'
 import type { ThreadBuyOutcome, ThreadBuyStep } from '../sandbox/thread-buying.js'
+import { withNextStep } from './next-step.js'
 import {
   type MoveNames,
   readProposalArgs,
@@ -8,6 +9,7 @@ import {
   stands,
   threadMoveTools,
   threadOutcomeSentence,
+  threadRefusal,
 } from './thread-tools.js'
 import type { ToolAnswer } from './tool-answer.js'
 
@@ -147,5 +149,5 @@ export async function negotiateCommand(
     console.log(`${said} Then run negotiate ${outcome.order.orderId} to carry it on.`)
     return
   }
-  print({ text: said, structured: {}, isError: !outcome.ok })
+  print({ text: withNextStep(said, threadRefusal(outcome)), structured: {}, isError: !outcome.ok })
 }

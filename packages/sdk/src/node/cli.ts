@@ -40,6 +40,7 @@ import { listenCommand } from './listen.js'
 import { loopCommand } from './loop.js'
 import { orderCommand } from './mailbox.js'
 import { mcpCommand } from './mcp.js'
+import { refusalCodeOf, withNextStep } from './next-step.js'
 import { fileStore, latestRun, SANDBOX_DIR, takeRun } from './platform.js'
 import {
   checkTerminal,
@@ -342,7 +343,7 @@ async function main(args: readonly string[]): Promise<void> {
       )
     }
   } catch (error) {
-    rail.fail(error instanceof Error ? error.message : String(error))
+    rail.fail(failureWords(error))
     rail.close(jobs ? 'Fix that and run it again.' : 'Fix that and press Enter to try again.')
   }
   // The link takes a line of its own, so the terminal never breaks it.
@@ -423,7 +424,7 @@ async function main(args: readonly string[]): Promise<void> {
       // business.ts is read again for each run, so an edit to it takes effect at the next Enter.
       await prepare(await readBusinessConfig(BUSINESS_FILE))
     } catch (error) {
-      rail.fail(error instanceof Error ? error.message : String(error))
+      rail.fail(failureWords(error))
       continue
     }
     rail.settle()
@@ -433,6 +434,14 @@ async function main(args: readonly string[]): Promise<void> {
   }
   process.exit(0)
 }
+
+/**
+ * What a failure says on the terminal: the error's own words, then what to do next when it carries
+ * a reason code. A supplier's or a relay's own words can end up in an error, so they're cleaned
+ * like any outside text.
+ */
+const failureWords = (error: unknown): string =>
+  withNextStep(clean(error instanceof Error ? error.message : String(error)), refusalCodeOf(error))
 
 /** What the agent's key can still move today, and a fresh business when that runs low. */
 async function showKeyLeft(
@@ -462,7 +471,6 @@ async function showKeyLeft(
 // The business's console shows the agent as run from the terminal.
 setRequestClient('Terminal')
 main(process.argv.slice(2)).catch((error: unknown) => {
-  // A supplier's or a relay's own words can end up in an error, so they're cleaned like any outside text.
-  console.error(clean(error instanceof Error ? error.message : String(error)))
+  console.error(failureWords(error))
   process.exit(1)
 })

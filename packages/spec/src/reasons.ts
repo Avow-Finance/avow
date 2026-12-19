@@ -524,6 +524,9 @@ export const REASON_CODES = {
 
 export type ReasonCode = keyof typeof REASON_CODES
 
+/** Whether a string is one of the reason codes, such as one read from an answer or an error. */
+export const isReasonCode = (code: string): code is ReasonCode => Object.hasOwn(REASON_CODES, code)
+
 export function describeReason(code: ReasonCode): string {
   return REASON_CODES[code]
 }

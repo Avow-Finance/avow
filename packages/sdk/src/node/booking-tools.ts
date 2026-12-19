@@ -35,6 +35,7 @@ import {
   refuserOf,
   retryFacts,
 } from './booking-words.js'
+import { refusedAnswer } from './next-step.js'
 import { type Claim, pendingBookings } from './pending-bookings.js'
 import { readSharedOffer } from './services.js'
 import type { ToolAnswer } from './tool-answer.js'
@@ -195,18 +196,21 @@ export function bookingTools(deps: {
     }) => {
       const kept = held.restore(p)
       const sentence = refusalWords(r)
-      return {
-        text: `Refused by ${r.layer === 'sdk' ? 'the SDK' : r.layer}, with reason code ${r.code}. ${sentence} Nothing was sent${kept ? ', and the card stands until it lapses' : ', so call order again for a new card'}.`,
-        structured: {
-          status: 'refused',
-          cardStands: kept,
-          pending: p.id,
-          code: r.code,
-          layer: r.layer,
-          sentence,
+      return refusedAnswer(
+        {
+          text: `Refused by ${r.layer === 'sdk' ? 'the SDK' : r.layer}, with reason code ${r.code}. ${sentence} Nothing was sent${kept ? ', and the card stands until it lapses' : ', so call order again for a new card'}.`,
+          structured: {
+            status: 'refused',
+            cardStands: kept,
+            pending: p.id,
+            code: r.code,
+            layer: r.layer,
+            sentence,
+          },
+          isError: false,
         },
-        isError: false,
-      }
+        r.code,
+      )
     }
     if (!quote.preflight.passes) return refuse(quote.preflight)
     // The mandate is checked again now, on the terms the offer builds at the card's moment, which
@@ -370,20 +374,23 @@ export function bookingTools(deps: {
       error.code === 'approval.human_required'
         ? refusalWords({ ...error, amounts: error.amounts })
         : error.message
-    return {
-      text: `${failed ? 'The booking failed' : `Refused by ${error.layer === 'sdk' ? 'the SDK' : error.layer}`}, with reason code ${error.code}. ${sentence} ${kept ? 'Nothing was signed, so the card stands until it lapses.' : 'Nothing on this card can be booked again, so call book for a new one.'}`,
-      structured: {
-        status: failed ? 'failed' : 'refused',
-        cardStands: kept,
-        ...extra,
-        code: error.code,
-        layer: error.layer,
-        sentence,
-        ...retryFacts(error, error.resumesAt),
-        screen: screen(),
+    return refusedAnswer(
+      {
+        text: `${failed ? 'The booking failed' : `Refused by ${error.layer === 'sdk' ? 'the SDK' : error.layer}`}, with reason code ${error.code}. ${sentence} ${kept ? 'Nothing was signed, so the card stands until it lapses.' : 'Nothing on this card can be booked again, so call book for a new one.'}`,
+        structured: {
+          status: failed ? 'failed' : 'refused',
+          cardStands: kept,
+          ...extra,
+          code: error.code,
+          layer: error.layer,
+          sentence,
+          ...retryFacts(error, error.resumesAt),
+          screen: screen(),
+        },
+        isError: false,
       },
-      isError: false,
-    }
+      error.code,
+    )
   }
 
   return { quoteGpu, quoteOrder, confirm }

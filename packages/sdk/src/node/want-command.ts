@@ -18,9 +18,10 @@ import {
   sameWant,
   savePendingWant,
 } from '../sandbox/want-setup.js'
+import { withNextStep } from './next-step.js'
 import { fileStore } from './platform.js'
 import { orderSentence } from './services.js'
-import { candidateWords, readWantArgs, wantOutcomeLines } from './want.js'
+import { candidateWords, readWantArgs, wantOutcomeLines, wantRefusal } from './want.js'
 import { bargainedLines, bargainReceipt, bargainStartWords } from './want-bargain.js'
 import {
   approvedBookingAnswer,
@@ -340,5 +341,5 @@ export async function runWant(args: readonly string[], io: WantCommandIo): Promi
     io.out(lines.join('\n'))
     return true
   }
-  return fail(lines.join('\n'))
+  return fail(withNextStep(lines.join('\n'), wantRefusal(outcome)))
 }

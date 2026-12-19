@@ -1,3 +1,4 @@
+import { refusalNextStep } from '@avow-finance/spec'
 import type { Hex } from 'viem'
 import { describe, expect, it } from 'vitest'
 import type { AuctionOutcome } from '../sandbox/auction-reading.js'
@@ -134,6 +135,8 @@ describe('the auction commands', () => {
     await bidCommand([HASH, '--price', '1'], refused.io)
     expect(refused.failed[0]).toContain('auction.below_floor')
     expect(refused.failed[0]).toContain('Nothing was signed or sent')
+    // The refusal ends with what to do next and where the docs describe its code.
+    expect(refused.failed[0]?.endsWith(refusalNextStep('auction.below_floor') as string)).toBe(true)
 
     const cooling = io({
       bid: async () => {
@@ -142,6 +145,7 @@ describe('the auction commands', () => {
     })
     await bidCommand([HASH, '--price', '40'], cooling.io)
     expect(cooling.failed[0]).toMatch(/takes bids from this key again/)
+    expect(cooling.failed[0]).toContain(refusalNextStep('auction.bidder_cooldown'))
     expect(cooling.failed[0]).not.toMatch(NEUTRAL)
   })
 

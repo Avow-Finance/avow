@@ -6,6 +6,7 @@ import {
   pairingCode,
   parseApprovalRequest,
   parseSetupCeilings,
+  type ReasonCode,
   SANDBOX_PATHS,
   type SandboxDeployment,
   SETUP_BOOKING_REFRESH_HEADER,
@@ -400,6 +401,18 @@ export function setupEndedSentence(request: ApprovalRequest): string | null {
     default:
       return null
   }
+}
+
+/**
+ * The reason code a setup that ended names: why Avow failed it, or that its person cancelled it
+ * from its page. Null for a setup that lapsed, was declined or was taken back with no reason, and
+ * for one that can still lead to authority.
+ */
+export function setupEndedCode(request: ApprovalRequest): ReasonCode | null {
+  if (setupMoved(request)) return null
+  const s = request.status
+  if (s.state === 'failed') return s.reason
+  return s.state === 'cancelled' ? (s.reason ?? null) : null
 }
 
 /**

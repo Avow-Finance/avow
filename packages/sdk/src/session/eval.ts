@@ -1,7 +1,7 @@
 import {
   COMMITMENT_REFUSAL_LAYERS,
   CUSTOMER_REFUSAL_LAYERS,
-  REASON_CODES,
+  isReasonCode,
   REFUSAL_LAYERS,
   type SessionEvent,
   speakerName,
@@ -187,7 +187,7 @@ export async function evalRun(model: ModelProvider): Promise<EvalRun> {
 /** Whether a refusal names a known reason code and a layer from its own event's list. */
 function refusalNamed(e: SessionEvent): boolean {
   const named = (code: string, layer: string, layers: readonly string[]) =>
-    Object.hasOwn(REASON_CODES, code) && layers.includes(layer)
+    isReasonCode(code) && layers.includes(layer)
   switch (e.type) {
     case 'refused':
       return named(e.code, e.layer, REFUSAL_LAYERS)

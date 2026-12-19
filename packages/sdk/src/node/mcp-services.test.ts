@@ -20,6 +20,7 @@ import { folderWithAgent, json, wire } from '../test/agent-folder.js'
 import { listedTranscript, searchAnswer } from '../test/offer-search.js'
 import { deployment, LOCK } from '../test/sandbox-business.js'
 import { testPing, testSellersList } from '../test/test-sellers.js'
+import { nextStepFacts, withNextStep } from './next-step.js'
 import { fileStore, SANDBOX_DIR } from './platform.js'
 import { readSharedOffer } from './services.js'
 import { NEGOTIATE_NEEDS_SET } from './tool-sets.js'
@@ -375,7 +376,8 @@ describe("the MCP server's tools for services", () => {
     unavailable = true
     const none = await buyer.call('search_offers', { budget: 200 })
     expect(none).toMatchObject({ isError: false, structured: { listed: false } })
-    expect(none.text).toBe(OFFER_SEARCH_UNSERVED)
+    expect(none.text).toBe(withNextStep(OFFER_SEARCH_UNSERVED, 'offer.listing_unavailable'))
+    expect(none.structured.nextStep).toEqual(nextStepFacts('offer.listing_unavailable'))
     // A budget it would have to guess at sends nothing.
     const before = paths.filter((p) => p === SANDBOX_PATHS.offerSearch).length
     expect((await buyer.call('search_offers', { budget: 'lots' })).isError).toBe(true)
@@ -853,7 +855,12 @@ describe("the MCP server's tools for services", () => {
     // This deployment holds no seller's mandates, so nothing is asked, and the answer says so.
     const off = await seller.call('request_sale_approval', { order: request.orderId })
     expect(off.isError).toBe(false)
-    expect(off.text).toBe(`${SALE_ASKS_UNTAKEN} ${SELLER_MANDATES_OFF}`)
+    expect(off.text).toBe(
+      withNextStep(
+        `${SALE_ASKS_UNTAKEN} ${SELLER_MANDATES_OFF}`,
+        'approval_request.kind_unavailable',
+      ),
+    )
     expect(off.structured).toMatchObject({
       asked: false,
       reason: 'approval_request.kind_unavailable',
@@ -1341,11 +1348,12 @@ describe("the MCP server's ask for a seller's mandate", () => {
     const answer = await seller.call('request_seller_mandate', { terms: await termsIn(dir) })
     expect(answer.isError).toBe(false)
     const notice = `${SELLER_MANDATE_ASKS_UNTAKEN} ${SELLER_MANDATES_OFF}`
-    expect(answer.text).toBe(notice)
+    expect(answer.text).toBe(withNextStep(notice, 'approval_request.kind_unavailable'))
     expect(answer.structured).toEqual({
       asked: false,
       reason: 'approval_request.kind_unavailable',
       notice,
+      nextStep: nextStepFacts('approval_request.kind_unavailable'),
     })
     expect(asks).toHaveLength(1)
     expect(asks[0]).toMatchObject({ kind: 'seller_mandate', reason: 'new_seller' })

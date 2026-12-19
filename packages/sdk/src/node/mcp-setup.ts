@@ -1,4 +1,4 @@
-import { quotedText } from '@avow-finance/spec'
+import { quotedText, type ReasonCode } from '@avow-finance/spec'
 import { sandboxBookingRefresher } from '../sandbox/booking-refresh.js'
 import { loadSandboxDeployment } from '../sandbox/deployment.js'
 import { SANDBOX_SCREEN_URL } from '../sandbox/session.js'
@@ -11,6 +11,7 @@ import {
   savedSetup,
   setUpAvow,
   setupBookingRefreshes,
+  setupEndedCode,
   setupEndedSentence,
   setupLinkWaitsSentence,
   setupMoved,
@@ -20,6 +21,7 @@ import { momentWords } from '../sandbox/time-words.js'
 import { readTrialProposal } from '../sandbox/trial.js'
 import { personOffset } from '../sandbox/want-setup.js'
 import { CARRY_ON, readWait, WAIT_INPUT, waitFor, waitSentence } from './carry-on.js'
+import { refusalCodeOf, refusedAnswer } from './next-step.js'
 import { type ApprovalOpener, NO_OPENER, openedSentence } from './open-approval.js'
 import { readSetupInput, SETUP_INPUT_SHAPE } from './setup-input.js'
 import type { ToolAnswer } from './tool-answer.js'
@@ -105,8 +107,8 @@ export type SetupState =
   | { at: 'moved'; requestId: string; pairingCode: string; link: string }
   | { at: 'connected'; businessId: string; agentId: string; expiry: number }
   /** `failed` when Avow failed the setup or it can never apply, rather than a cancel, decline or lapse. */
-  | { at: 'ended'; requestId: string; reason: string; failed: boolean }
-  | { at: 'failed'; reason: string }
+  | { at: 'ended'; requestId: string; reason: string; failed: boolean; code: ReasonCode | null }
+  | { at: 'failed'; reason: string; code: ReasonCode | null }
 
 function stateOf(s: SetupStanding): SetupState {
   const r = s.request
@@ -121,7 +123,7 @@ function stateOf(s: SetupStanding): SetupState {
   const ended = setupEndedSentence(r)
   if (ended) {
     const failed = r.status.state === 'failed' || r.status.state === 'stale'
-    return { at: 'ended', requestId: r.id, reason: ended, failed }
+    return { at: 'ended', requestId: r.id, reason: ended, failed, code: setupEndedCode(r) }
   }
   if (r.status.state === 'waiting') {
     return {
@@ -188,9 +190,9 @@ export function setupAnswer(s: SetupState, opened = false, offsetMinutes?: numbe
     case 'ended':
       // A cancel that worked, a decline or a lapse says where the setup stands, so it's no error.
       // A setup Avow failed, or one that can never apply, still is.
-      return answer(s.reason, s.failed)
+      return refusedAnswer(answer(s.reason, s.failed), s.code)
     case 'failed':
-      return answer(`The setup didn't go through. ${s.reason}`, true)
+      return refusedAnswer(answer(`The setup didn't go through. ${s.reason}`, true), s.code)
   }
 }
 
@@ -261,7 +263,7 @@ export function mcpSetup(o: { store: SandboxStore; fetch?: typeof fetch; pollEve
         })
         .catch((error: unknown) => {
           const reason = error instanceof Error ? error.message : String(error)
-          latest = { at: 'failed', reason }
+          latest = { at: 'failed', reason, code: refusalCodeOf(error) }
           running = null
           if (!answered) {
             answered = true
