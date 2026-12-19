@@ -190,11 +190,19 @@ describe('askedNumbers', () => {
   })
 
   it('says whether a determiner leads the thing', () => {
-    expect(askedNumbers('a translation of my 12-page contract').articleLed).toBe(true)
-    expect(askedNumbers('run my eval job on 4 A100s').articleLed).toBe(true)
-    expect(askedNumbers('3 copies of the report').articleLed).toBe(false)
-    expect(askedNumbers('a 3-day workshop for our team of 10').articleLed).toBe(true)
-    expect(askedNumbers('an audit of our 3 smart contracts').articleLed).toBe(true)
+    const led = (words: string, what: string) => askedNumbers(words, what).articleLed
+    expect(led('a translation of my 12-page contract', 'translation')).toBe(true)
+    expect(led('run my eval job on 4 A100s', 'eval job')).toBe(true)
+    expect(led('3 copies of the report', 'report copy')).toBe(false)
+    expect(led('a 3-day workshop for our team of 10', 'workshop')).toBe(true)
+    expect(led('an audit of our 3 smart contracts', 'security audit')).toBe(true)
+    expect(led('a fine-tuning run on 8 H100s', 'fine-tuning run')).toBe(true)
+  })
+
+  it('reads a determiner before a word what names nothing of as leading no thing', () => {
+    expect(askedNumbers('My boss wants 5 logos', 'logo design').articleLed).toBe(false)
+    expect(askedNumbers('The client needs 4 landing pages', 'landing page').articleLed).toBe(false)
+    expect(askedNumbers('a translation of my 12-page contract', 'proofread').articleLed).toBe(false)
   })
 
   it('reads no determiner right before a count as leading the thing', () => {

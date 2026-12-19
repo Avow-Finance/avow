@@ -540,9 +540,10 @@ export interface AskedNumbers {
   lengths: AskedLength[]
   totals: AskedTotal[]
   /**
-   * Whether a determiner such as "a", "my" or "the" leads the thing, standing before any number and
-   * isn't right before a number that counts, so "a translation of my 12-page contract" is led by
-   * "a" and "review my 3 PRs" by none.
+   * Whether a determiner such as "a", "my" or "the" leads the thing, standing before any number,
+   * right before no number that counts and right before a word that names what `what` names, so
+   * "a translation of my 12-page contract" against `translation` is led by "a", and "review my 3
+   * PRs" and "My boss wants 5 logos" by none.
    */
   articleLed: boolean
   /**
@@ -642,7 +643,7 @@ export function askedNumbers(
   // Whether the words say there may be more than one thing, before any count is read.
   const many = MANY_WORDS.test(text)
   const nested = NESTED.test(text)
-  const articleLed = determinerLeads(text)
+  const articleLed = determinerLeads(text, what)
   text = withoutModelNumbers(text, what)
   const scaled = scaledIn(text)
   const measured = (n: number, next: string | null) =>
@@ -801,17 +802,48 @@ const COUNT_AFTER_DETERMINER = new RegExp(
   'i',
 )
 
+/** The word after a determiner, past any number joined to a word that describes it: "12-page". */
+const LED_WORD = /^\s+(?:\d+(?:\.\d+)?-[a-z]+\s+)*([a-z][a-z-]*)/i
+
+/** A word with a plural's or a verb's ending taken off, so "audits" and "audit" read as one. */
+const stem = (word: string) => word.toLowerCase().replace(/(?:es|s|ing|ed)$/, '')
+
+/** The words in a name, in lower case, with a hyphen splitting them as a space does. */
+const partsOf = (name: string) =>
+  name
+    .toLowerCase()
+    .split(/[^a-z]+/)
+    .filter((p) => p.length >= 2)
+
+/** Whether two words are one word by their stems, or share their first five letters. */
+const sameWord = (a: string, b: string) =>
+  stem(a) === stem(b) || (a.length >= 5 && b.length >= 5 && a.slice(0, 5) === b.slice(0, 5))
+
+/**
+ * Whether `word` names what `what` names, whole, by its stem or by a part of it joined by a hyphen,
+ * as "translation" names `translation` and "fine-tuning" names `fine-tuning run`.
+ */
+function inWhat(word: string, what: string): boolean {
+  const named = partsOf(what)
+  return partsOf(word).some((w) => named.some((n) => sameWord(w, n)))
+}
+
 /**
  * Whether a determiner leads the thing, as "a" leads "translation" in "a translation of my 12-page
- * contract": one stands before the first number and no number that counts comes right after it.
- * "my" in "review my 3 PRs" leads the 3 and no thing, so those words count the PRs.
+ * contract" against `translation`. One does when it stands before the first number, no number
+ * that counts comes right after it, and the word after it names what `what` names. "my" in "review
+ * my 3 PRs" leads the 3, and "My" in "My boss wants 5 logos" leads the boss, so those words count
+ * the thing.
  */
-function determinerLeads(text: string): boolean {
+function determinerLeads(text: string, what: string): boolean {
   const digit = text.search(/\d/)
   for (const m of text.matchAll(DETERMINER)) {
     const at = m.index as number
     if (digit !== -1 && at > digit) break
-    if (!COUNT_AFTER_DETERMINER.test(text.slice(at + m[0].length))) return true
+    const after = text.slice(at + m[0].length)
+    if (COUNT_AFTER_DETERMINER.test(after)) continue
+    const word = LED_WORD.exec(after)?.[1]
+    if (word !== undefined && inWhat(word, what)) return true
   }
   return false
 }

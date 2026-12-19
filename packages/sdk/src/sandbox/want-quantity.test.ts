@@ -52,6 +52,16 @@ const PHRASINGS: Row[] = [
   ['design logos for our 3 brands', 'logo design', null, 3, 'pass'],
   ['a translation of my 12-page contract', 'translation', null, 1, 'pass'],
   ['run my eval job on 4 A100s', 'eval job', null, 1, 'pass'],
+  // The review of the sixth round. A determiner leads the thing only before a word `what` names.
+  ['an audit of our 3 smart contracts', 'security audit', null, 1, 'pass'],
+  ['My boss wants 5 logos', 'logo design', null, 1, 'want.quantity_unaccounted'],
+  ['My boss wants 5 logos', 'logo design', null, 5, 'pass'],
+  ['The client needs 4 landing pages', 'landing page', null, 1, 'want.quantity_unaccounted'],
+  ['The client needs 4 landing pages', 'landing page', null, 4, 'pass'],
+  ['our team needs 10 user interviews', 'user interview', null, 1, 'want.quantity_unaccounted'],
+  ['my team needs the 3 PRs reviewed', 'code review', null, 1, 'want.quantity_unaccounted'],
+  ['the boss wants your 3 decks redone', 'deck redesign', null, 1, 'want.quantity_unaccounted'],
+  ['this 5-page doc proofread', 'proofread', null, 1, 'pass'],
   // A pair of a thing that comes in pairs is one thing, and a pair of H100s is two.
   ['a pair of headphones', 'headphones', null, 1, 'pass'],
   ['a pair of headphones', 'headphones', null, 2, 'want.quantity_unaccounted'],
@@ -643,7 +653,8 @@ const ORDINARY_SECOND: Row[] = [
   ['a 60-minute strategy call', 'strategy call', null, 1, 'pass'],
   ['transcribe a 2-hour podcast episode', 'transcript', null, 1, 'pass'],
   ['4 blog posts, 1,200 words each', 'blog post', null, 4, 'pass'],
-  ['a security audit of 2 contracts', 'audit', null, 1, 'pass'],
+  // Refused since "security", the word after "a", names nothing `audit` names.
+  ['a security audit of 2 contracts', 'audit', null, 1, 'want.quantity_unaccounted'],
   ['100 labelled images', 'labelled image', null, 100, 'pass'],
   ['a dozen mugs', 'mug', null, 12, 'pass'],
   ['three voiceovers of 30 seconds', 'voiceover', null, 3, 'pass'],
@@ -799,11 +810,13 @@ describe('the check of a quantity against the words', () => {
     },
   )
 
-  it('refuses none of the second set of 40 ordinary wants', () => {
+  it('refuses 1 of the second set of 40 ordinary wants, a determiner before a word what lacks', () => {
     expect(ORDINARY_SECOND).toHaveLength(40)
     expect(
-      ORDINARY_SECOND.filter(([w, what, item, q]) => verdict(w, what, item, q) !== 'pass'),
-    ).toEqual([])
+      ORDINARY_SECOND.filter(([w, what, item, q]) => verdict(w, what, item, q) !== 'pass').map(
+        ([w]) => w,
+      ),
+    ).toEqual(['a security audit of 2 contracts'])
   })
 
   it('refuses 2 of 64 ordinary wants read right, each a length said with no number', () => {
@@ -1110,6 +1123,14 @@ describe('what a refusal says', () => {
     if (!('problem' in read)) throw new Error(`${words} passed`)
     return read.problem.detail
   }
+
+  it('says how to restate one piece a determiner no longer leads, and the restated words pass', () => {
+    const said = detail('a security audit of 2 contracts', 'audit', 1)
+    expect(said).toContain('Ask your person how many they want')
+    expect(said).toContain('such as 1 audit, and give that count as quantity')
+    expect(verdict('1 audit', 'audit', null, 1)).toBe('pass')
+    expect(detail('My boss wants 5 logos', 'logo design', 1)).toContain('such as 5 logo designs')
+  })
 
   it("names the offer and the unit for the founder's run, and the total to state", () => {
     const said = detail(SENTENCE, 'H100', 8, 'Test H100 hour')
