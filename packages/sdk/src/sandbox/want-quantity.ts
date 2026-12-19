@@ -1,4 +1,4 @@
-import { quotedText } from '@avow-finance/spec'
+import { quotedText, type WantReason } from '@avow-finance/spec'
 import type { Want } from './want.js'
 import {
   type AskedCount,
@@ -69,20 +69,9 @@ import {
  * - A quantity that is a different count from the words than the person meant, or another product
  *   of a count and a length in them, such as 72 for "8 H100s for 24 hours and 3 runs".
  * - A number its seller's unit follows by chance, as in "8 GPU hours a day for 3 days" sent as 8.
- * - 1 of a thing sold by the piece when a determiner leads the words and they meant more, as in
- *   "a batch of 5 interviews" sent as 1 transcription.
+ * - 1 of a thing sold by the piece when a determiner leads a word `what` names and they meant
+ *   more, as in "an interview transcription for 5 founders" sent as 1 interview transcription.
  */
-
-/** Every reason `want` refuses a want's words with, each answered as status `restate`. */
-export const WANT_REASONS = [
-  'want.words_missing',
-  'want.words_unreadable',
-  'want.unit_missing',
-  'want.length_unclear',
-  'want.quantity_unaccounted',
-] as const
-
-export type WantReason = (typeof WANT_REASONS)[number]
 
 /** Why a want's quantity doesn't account for its person's words, said to the agent. */
 export interface WantWordsProblem {
@@ -182,11 +171,14 @@ export interface SoldBy {
 /** A refusal that a want's words don't account for its quantity, which nothing was sent before. */
 export class WantWordsRefused extends Error {
   readonly problem: WantWordsProblem
+  /** The reason code, where every refusal carries one, so the next step for it can be read. */
+  readonly reason: WantWordsProblem['code']
 
   constructor(problem: WantWordsProblem) {
     super(problem.detail)
     this.name = 'WantWordsRefused'
     this.problem = problem
+    this.reason = problem.code
   }
 }
 

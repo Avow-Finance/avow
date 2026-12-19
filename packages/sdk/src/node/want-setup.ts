@@ -54,7 +54,7 @@ import {
   sellerWords,
   type WantInput,
 } from './want.js'
-import { readWantWords, refusedAnswer, type WantReadingFor, withReading } from './want-words.js'
+import { readWantWords, restateFor, type WantReadingFor, withReading } from './want-words.js'
 
 /**
  * What `want` says and does for an agent whose person has no Avow business yet. It finds the best
@@ -623,7 +623,7 @@ export function wantSetupTool(o: {
           : await o.book(pending.want)
       } catch (error) {
         // A want booked afresh is held to its kept words against whatever fit it reads now.
-        const refused = refusedAnswer(error)
+        const refused = restateFor(error)
         if (refused) return refused
         throw error
       }
@@ -673,7 +673,7 @@ export function wantSetupTool(o: {
       } catch (error) {
         // The want's fits were read and its words don't account for the quantity against what
         // the best one is sold by. Nothing was ordered, proposed or bargained for.
-        const refused = refusedAnswer(error)
+        const refused = restateFor(error)
         if (refused) return refused
         throw error
       }

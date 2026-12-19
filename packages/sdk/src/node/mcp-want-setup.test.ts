@@ -8,6 +8,7 @@ import { loadPendingWant } from '../sandbox/want-setup.js'
 import { folderWithAgent } from '../test/agent-folder.js'
 import { deployment, LOCK } from '../test/sandbox-business.js'
 import { avow, BUYER, h100, quotingSeller, TINDERBROOK } from '../test/want-setup-avow.js'
+import { nextStepFacts } from './next-step.js'
 import { approvalOpener } from './open-approval.js'
 import { fileStore, SANDBOX_DIR } from './platform.js'
 import { readSharedOffer } from './services.js'
@@ -440,7 +441,11 @@ describe('a want from an agent whose person has no business', () => {
     ]) {
       const bare = await agent.call('want', { ...founder, asked_in_words: words })
       expect(bare.isError, words).toBe(true)
-      expect(bare.structured, words).toEqual({ status: 'restate', reason: 'want.unit_missing' })
+      expect(bare.structured, words).toEqual({
+        status: 'restate',
+        reason: 'want.unit_missing',
+        nextStep: nextStepFacts('want.unit_missing'),
+      })
       expect(bare.text, words).toMatch(
         /^The best fit, "Test H100 hour", is sold by the hour, and what names no unit of time, so name it in what, as "H100 hour", and count quantity in it\./,
       )
@@ -452,12 +457,23 @@ describe('a want from an agent whose person has no business', () => {
       what: 'H100 hour',
       asked_in_words: WORDS,
     })
-    expect(short.structured).toEqual({ status: 'restate', reason: 'want.quantity_unaccounted' })
+    expect(short.structured).toEqual({
+      status: 'restate',
+      reason: 'want.quantity_unaccounted',
+      nextStep: nextStepFacts('want.quantity_unaccounted'),
+    })
     expect(short.text).toContain('such as 192 H100 hours (8 H100s for 24 hours)')
     // A want with no words can't be checked, so it's refused and asked for them, and words a page
     // couldn't show are refused with how to write them.
     const unsaid = await agent.call('want', { ...founder, what: 'H100 hour', quantity: 192 })
-    expect(unsaid.structured).toEqual({ status: 'restate', reason: 'want.words_missing' })
+    expect(unsaid.text).toContain(
+      "What to do next. Call `want` with `asked_in_words` holding your person's request",
+    )
+    expect(unsaid.structured).toEqual({
+      status: 'restate',
+      reason: 'want.words_missing',
+      nextStep: nextStepFacts('want.words_missing'),
+    })
     expect(unsaid.text).toMatch(/^Give asked_in_words/)
     const unreadable = await agent.call('want', {
       ...founder,
@@ -465,7 +481,11 @@ describe('a want from an agent whose person has no business', () => {
       quantity: 192,
       asked_in_words: '8 H100s\nfor 24 hours',
     })
-    expect(unreadable.structured).toEqual({ status: 'restate', reason: 'want.words_unreadable' })
+    expect(unreadable.structured).toEqual({
+      status: 'restate',
+      reason: 'want.words_unreadable',
+      nextStep: nextStepFacts('want.words_unreadable'),
+    })
     expect(unreadable.text).toContain("Write your person's request again in one plain line")
     // None of them asked a seller, proposed a setup or kept a want.
     expect(fake.asks).toEqual([])

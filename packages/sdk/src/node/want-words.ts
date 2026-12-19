@@ -1,8 +1,9 @@
-import { SETUP_ASKED_WORDS_RULE, setupAskedWordsJson } from '@avow-finance/spec'
+import { SETUP_ASKED_WORDS_RULE, setupAskedWordsJson, type WantReason } from '@avow-finance/spec'
 import type { Want } from '../sandbox/want.js'
 import { timeUnitOf } from '../sandbox/want-numbers.js'
-import { readAskedQuantity, type WantReason, WantWordsRefused } from '../sandbox/want-quantity.js'
+import { readAskedQuantity, WantWordsRefused } from '../sandbox/want-quantity.js'
 import { wantReading } from '../sandbox/want-reading.js'
+import { refusedAnswer } from './next-step.js'
 import type { ToolAnswer } from './tool-answer.js'
 
 /**
@@ -57,15 +58,15 @@ export type WantWords =
   | { ok: true; reading: WantReadingFor; want: Want }
   | { ok: false; answer: ToolAnswer }
 
-/** The answer a want hears when its words don't account for its quantity, or can't be read. */
-export const restateAnswer = (text: string, reason: WantReason): ToolAnswer => ({
-  text,
-  structured: { status: 'restate', reason },
-  isError: true,
-})
+/**
+ * The answer a want hears when its words don't account for its quantity, or can't be read, with
+ * the next step for its reason after its text and beside its facts, as every refusal carries it.
+ */
+export const restateAnswer = (text: string, reason: WantReason): ToolAnswer =>
+  refusedAnswer({ text, structured: { status: 'restate', reason }, isError: true }, reason)
 
 /** `restateAnswer` for a refusal thrown where the want's fits were read, and null for any other error. */
-export const refusedAnswer = (error: unknown): ToolAnswer | null =>
+export const restateFor = (error: unknown): ToolAnswer | null =>
   error instanceof WantWordsRefused ? restateAnswer(error.problem.detail, error.problem.code) : null
 
 /**

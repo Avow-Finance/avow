@@ -35,6 +35,8 @@ The MCP tool takes a fifth field with every new want, `asked_in_words`, the pers
 | `want.length_unclear` | The words name a length in months or years, or "overnight", against another unit, so no fixed rule turns one into the other |
 | `want.quantity_unaccounted` | The quantity doesn't account for the words, by the rules below |
 
+Each refusal ends with the next step for its reason and carries it as `nextStep` beside the reason, as every refusal from the MCP server and `avow-sandbox` does. [Refusal codes](/docs/reference/refusal-codes#reading-a-persons-want) lists the five with what to do about each.
+
 What a thing is sold by decides how strict the check is. It's sold by time when `what` names a unit of time, such as `H100 hour`, `H100 per hour` or `hourly H100`, or when the offer the want would book does and `what` names none. An offer's unit is the one right after the thing, at the end of its name or before a comma, a bracket, a dash or a word such as pass, rental or slot. So "H100 hour (billed per minute)" and "H100 hour – weekly reserved" are sold by the hour and "H100 day pass, billed hourly" by the day. Where none stands there, a rate in the name decides, as in "hourly H100" or "H100 per hour". When `what` names a unit, an offer sold by another unit of time is left out, so 192 of `H100 hour` never books 192 days of an "H100 day".
 
 **Sold by time, the check fails closed.** The quantity passes only when one of these holds.

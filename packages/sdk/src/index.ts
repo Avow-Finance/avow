@@ -15,6 +15,8 @@ export {
   keychainV2Hash,
   readKeychainEnvelope,
   signForAccount,
+  WANT_REASONS,
+  type WantReason,
   wrapKeychainV2,
 } from '@avow-finance/spec'
 export * from './agent.js'
@@ -276,8 +278,6 @@ export {
   readAskedQuantity,
   type SoldBy,
   soldByOf,
-  WANT_REASONS,
-  type WantReason,
   type WantWordsProblem,
   WantWordsRefused,
 } from './sandbox/want-quantity.js'

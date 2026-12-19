@@ -14,6 +14,7 @@ export const REASON_AREAS = {
   setup: 'Setting up a business',
   requests: 'Asking for authority',
   mandate: "Buyer's mandate",
+  want: "Reading a person's want",
   booking: 'Bookings and orders',
   keychain: 'Keychain and relay',
   seller: "Seller's mandate",
@@ -630,6 +631,37 @@ export const REASON_GUIDE: Record<ReasonCode, ReasonGuide> = {
     area: 'booking',
     happened: 'The terms the offer builds now differ from the ones the card showed.',
     next: 'Show your person a new card with the terms as they stand, and book only the one they confirm.',
+  },
+  // Reading a person's want
+  'want.words_missing': {
+    area: 'want',
+    happened:
+      "The `want` call came without `asked_in_words`, so its quantity couldn't be checked against what the person said. Nothing was booked or sent.",
+    next: "Call `want` with `asked_in_words` holding your person's request in one short line, with every count and length of time they said.",
+  },
+  'want.words_unreadable': {
+    area: 'want',
+    happened:
+      "`asked_in_words` was no plain line of text of at most 160 characters, so it couldn't be read. Nothing was booked or sent.",
+    next: "Write your person's request as one plain line and call `want` with it.",
+  },
+  'want.unit_missing': {
+    area: 'want',
+    happened:
+      'The offer the want would book is sold by a unit of time, such as an H100 hour, and `what` named none, so the quantity counted something other than what the seller counts. Nothing was booked or sent.',
+    next: "Name the seller's unit in `what`, state the total in that unit in `asked_in_words`, such as 192 H100 hours (8 H100s for 24 hours), and give that total as `quantity`. Ask your person how long they mean when their words don't say.",
+  },
+  'want.length_unclear': {
+    area: 'want',
+    happened:
+      "The person's words name a length of time that can't be turned into the seller's unit, such as months against hours. Nothing was booked or sent.",
+    next: "Ask your person how long they mean in the seller's unit, then state the total in that unit in `asked_in_words` and give it as `quantity`.",
+  },
+  'want.quantity_unaccounted': {
+    area: 'want',
+    happened:
+      "The want's quantity is none of the counts, totals or counts times a length the person's words give, so it may not be what they asked for. Nothing was booked or sent.",
+    next: "Ask your person how many they want, and for how long when the seller counts time, then state that in `asked_in_words` and give the total as `quantity`, as the refusal's own example shows.",
   },
   'order.supplier_mismatch': {
     area: 'booking',

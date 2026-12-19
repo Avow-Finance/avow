@@ -32,7 +32,7 @@ import {
   relayLines,
   unproposedLines,
 } from './want-setup.js'
-import { readWantWords, refusedAnswer } from './want-words.js'
+import { readWantWords, restateFor } from './want-words.js'
 
 /**
  * `avow-sandbox want` from a terminal. It reads the want from flags, sets a business up first from
@@ -297,7 +297,7 @@ export async function runWant(args: readonly string[], io: WantCommandIo): Promi
     return await runRead(words.want, split.draft, io, sayReading)
   } catch (error) {
     // The words don't account for the quantity against what the best fit is sold by.
-    const refused = refusedAnswer(error)
+    const refused = restateFor(error)
     if (refused) return fail(refused.text)
     throw error
   }

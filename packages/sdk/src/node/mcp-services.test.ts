@@ -1566,7 +1566,11 @@ describe("the MCP server's order, when the supplier hasn't answered", () => {
       asked_in_words: '2 transcripts within 2 days',
     })
     expect(misread.isError).toBe(true)
-    expect(misread.structured).toEqual({ status: 'restate', reason: 'want.quantity_unaccounted' })
+    expect(misread.structured).toEqual({
+      status: 'restate',
+      reason: 'want.quantity_unaccounted',
+      nextStep: nextStepFacts('want.quantity_unaccounted'),
+    })
     expect(misread.text).toContain(
       'state the count outright in asked_in_words, such as 2 transcripts',
     )

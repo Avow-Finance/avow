@@ -1,3 +1,4 @@
+import { REASON_GUIDE, refusalNextStep, WANT_REASONS } from '@avow-finance/spec'
 import { describe, expect, it } from 'vitest'
 import {
   readAskedQuantity,
@@ -772,6 +773,22 @@ const ORDINARY_THIRD: Row[] = [
   ['15 social posts for next month', 'social post', null, 15, 'pass'],
   ['a 2-day onsite workshop', 'workshop', null, 1, 'pass'],
 ]
+
+describe('the reasons a want is refused with', () => {
+  it("are the spec's five want codes, each with a next step under its own area", () => {
+    expect(WANT_REASONS).toEqual([
+      'want.words_missing',
+      'want.words_unreadable',
+      'want.unit_missing',
+      'want.length_unclear',
+      'want.quantity_unaccounted',
+    ])
+    for (const code of WANT_REASONS) {
+      expect(REASON_GUIDE[code].area).toBe('want')
+      expect(refusalNextStep(code)).toMatch(/^What to do next\. /)
+    }
+  })
+})
 
 describe('the check of a quantity against the words', () => {
   it('holds every row the three reviews named', () => {

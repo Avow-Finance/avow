@@ -520,9 +520,27 @@ export const REASON_CODES = {
   'booking.over_total': "The quote's whole price is above what the person said they'd pay",
   'booking.terms_changed':
     'The terms the offer builds now differ from the ones the card showed, so the person needs a new card',
+  'want.words_missing':
+    "The want came without the person's request in words, so its quantity can't be checked against them",
+  'want.words_unreadable':
+    "The person's request in words isn't plain text on one line of at most 160 characters",
+  'want.unit_missing':
+    'The offer is sold by a unit of time and the want names none, so its quantity counts something other than the seller counts',
+  'want.length_unclear':
+    "The person's words name a length of time that can't be turned into the seller's unit",
+  'want.quantity_unaccounted':
+    "The want's quantity is none of the counts, totals or counts times a length the person's words give",
 } as const
 
 export type ReasonCode = keyof typeof REASON_CODES
+
+/** A reason `want` refuses a want's words with, which the SDK answers as status `restate`. */
+export type WantReason = Extract<ReasonCode, `want.${string}`>
+
+/** Every reason `want` refuses a want's words with, read from `REASON_CODES`. */
+export const WANT_REASONS: readonly WantReason[] = (
+  Object.keys(REASON_CODES) as ReasonCode[]
+).filter((code): code is WantReason => code.startsWith('want.'))
 
 /** Whether a string is one of the reason codes, such as one read from an answer or an error. */
 export const isReasonCode = (code: string): code is ReasonCode => Object.hasOwn(REASON_CODES, code)
