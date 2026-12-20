@@ -1,9 +1,11 @@
 import { zeroHash } from 'viem'
 import { describe, expect, it } from 'vitest'
 import { z } from 'zod'
+import { formatUsd } from './amount-words.js'
 import { approvalBasisHash, approvalTermsHash } from './approval-request.js'
 import { defaultBusinessName } from './business-name.js'
 import { digestOf, humanApprovalTypedData, mandateHash } from './eip712.js'
+import { periodLimitProblem, validateMandate } from './mandate.js'
 import { termsPrice } from './price.js'
 import { SERVICE_ORDER_CLOCK_SKEW } from './service-order.js'
 import {
@@ -38,14 +40,21 @@ import {
   SETUP_BUDGET_CATEGORIES,
   SETUP_BUDGET_DAYS,
   SETUP_BUDGET_DEFAULT,
+  SETUP_BUDGET_WEEK,
+  SETUP_BUDGET_WEEKLY_BOOKINGS,
+  SETUP_BUDGET_WEEKLY_MOST_BOOKINGS,
   type SetupBudget,
+  type SetupBudgetChoice,
   setupAllowedJson,
   setupBudgetBounds,
   setupBudgetEnd,
   setupBudgetJson,
   setupBudgetMandateProblem,
   setupBudgetProblem,
+  setupBudgetWeeklyDefault,
+  setupBudgetWeeklyMost,
   setupChoiceMandateProblem,
+  setupWeeklyTotalBounds,
 } from './setup-budget.js'
 import { reasonsFit, type SetupBuyer, TRIAL_CATEGORIES } from './setup-proposal.js'
 import {
@@ -110,8 +119,13 @@ const once: SetupBuyer = {
   pricePeriodLimit: null,
   expiry: endOfDay(enforced.releaseDate),
 }
+/** A budget set to `amount`, with the total for the week left at its default. */
+const pick = (amount: bigint): SetupBudgetChoice => ({
+  amount,
+  weeklyTotal: setupBudgetWeeklyDefault(amount),
+})
 const budget: SetupBudget = {
-  amount: LEAST * 2n,
+  ...pick(LEAST * 2n),
   suppliers: [booking.supplier, 'biz_other_seller'],
   expiry: setupBudgetEnd(NOW),
 }
@@ -155,12 +169,21 @@ describe("a budget's shape", () => {
     ).toBe(false)
     expect(setupBudgetJson.safeParse({ ...wire(budget), suppliers: [] }).success).toBe(false)
     expect(setupBudgetJson.safeParse({ ...wire(budget), amount: '-1' }).success).toBe(false)
+    const { weeklyTotal: _w, ...untotalled } = wire(budget)
+    expect(setupBudgetJson.safeParse(untotalled).success).toBe(false)
   })
 
   it('reads a choice as once, or a budget with its amount', () => {
     expect(setupAllowedJson.safeParse({ kind: 'once' }).success).toBe(true)
-    expect(setupAllowedJson.safeParse({ kind: 'budget', amount: '400000000' }).success).toBe(true)
+    expect(
+      setupAllowedJson.safeParse({
+        kind: 'budget',
+        amount: '400000000',
+        weeklyTotal: '1200000000',
+      }).success,
+    ).toBe(true)
     expect(setupAllowedJson.safeParse({ kind: 'budget' }).success).toBe(false)
+    expect(setupAllowedJson.safeParse({ kind: 'budget', amount: '400000000' }).success).toBe(false)
     expect(setupAllowedJson.safeParse({ kind: 'once', amount: '1' }).success).toBe(false)
     expect(setupAllowedJson.safeParse({ kind: 'always' }).success).toBe(false)
   })
@@ -174,33 +197,33 @@ describe("a budget's shape", () => {
   })
 
   it('grants one mandate at an amount, the same price and reserve figure', () => {
-    const b = budgetBuyer(budget, 400_000_000n)
+    const b = budgetBuyer(budget, pick(400_000_000n))
     expect(b).toEqual({
       suppliers: budget.suppliers,
       categories: [...SETUP_BUDGET_CATEGORIES],
       capPerCommitment: 400_000_000n,
       capOpenReserves: 400_000_000n,
       priceLimit: 400_000_000n,
-      pricePeriodLimit: null,
+      pricePeriodLimit: { amount: 1_200_000_000n, period: SETUP_BUDGET_WEEK },
       expiry: budget.expiry,
     })
-    expect(isBudgetBuyer(b, budget, 400_000_000n)).toBe(true)
-    expect(isBudgetBuyer(b, budget, 500_000_000n)).toBe(false)
+    expect(isBudgetBuyer(b, budget, pick(400_000_000n))).toBe(true)
+    expect(isBudgetBuyer(b, budget, pick(500_000_000n))).toBe(false)
     expect(
       isBudgetBuyer(
         { ...b, categories: ['compute', 'compute-job', 'service'] },
         budget,
-        400_000_000n,
+        pick(400_000_000n),
       ),
     ).toBe(false)
-    expect(isBudgetBuyer(null, budget, 400_000_000n)).toBe(false)
+    expect(isBudgetBuyer(null, budget, pick(400_000_000n))).toBe(false)
   })
 })
 
 describe('a budget beside its booking', () => {
   it('stands at any amount from the booking price up', () => {
-    expect(setupBudgetProblem(budget, budget.amount, booking, NOW)).toBeNull()
-    expect(setupBudgetProblem(budget, LEAST, booking, NOW)).toBeNull()
+    expect(setupBudgetProblem(budget, budget, booking, NOW)).toBeNull()
+    expect(setupBudgetProblem(budget, pick(LEAST), booking, NOW)).toBeNull()
   })
 
   it.each([
@@ -278,7 +301,10 @@ describe('a budget beside its booking', () => {
       "The booking's terms can no longer be accepted",
     ],
   ])('refuses %s', (_, b, amount, bk, now, detail) => {
-    expect(setupBudgetProblem(b, amount, bk, now)).toEqual({ code: 'setup.terms_invalid', detail })
+    expect(setupBudgetProblem(b, pick(amount), bk, now)).toEqual({
+      code: 'setup.terms_invalid',
+      detail,
+    })
   })
 
   it('refuses a booking that relies on another commitment, even GPU time', () => {
@@ -291,7 +317,7 @@ describe('a budget beside its booking', () => {
         dependencies: [],
       },
     } as unknown as SetupBooking
-    expect(setupBudgetProblem(budget, LEAST, chained, NOW)).toEqual({
+    expect(setupBudgetProblem(budget, pick(LEAST), chained, NOW)).toEqual({
       code: 'setup.terms_invalid',
       detail: 'The budget books nothing that relies on another commitment',
     })
@@ -345,12 +371,14 @@ describe('a booking released right at the end of the week', () => {
 
   it('can carry a budget when released at the last second of the seventh day', () => {
     expect(end).toBe(endOfUtcDay(now + 7n * UTC_DAY))
-    expect(setupBudgetProblem({ ...budget, expiry: end }, LEAST, releasedAt(end), now)).toBeNull()
+    expect(
+      setupBudgetProblem({ ...budget, expiry: end }, pick(LEAST), releasedAt(end), now),
+    ).toBeNull()
   })
 
   it('is allowed once only when released one second later', () => {
     expect(
-      setupBudgetProblem({ ...budget, expiry: end }, LEAST, releasedAt(end + 1n), now)?.code,
+      setupBudgetProblem({ ...budget, expiry: end }, pick(LEAST), releasedAt(end + 1n), now)?.code,
     ).toBe('setup.budget_past_week')
   })
 })
@@ -370,13 +398,13 @@ describe('a booking released past the week', () => {
 
   it('can carry a budget when it is released on day 6', () => {
     const now = daysBefore(6n)
-    expect(setupBudgetProblem(budgetAt(now), LEAST, booking, now)).toBeNull()
+    expect(setupBudgetProblem(budgetAt(now), pick(LEAST), booking, now)).toBeNull()
     expect(setupTermsProblem(termsAt(now), at(now))).toBeNull()
   })
 
   it("can't carry one when it is released on day 8, so the SDK never offers it", () => {
     const now = daysBefore(8n)
-    expect(setupBudgetProblem(budgetAt(now), LEAST, booking, now)).toEqual(pastWeek)
+    expect(setupBudgetProblem(budgetAt(now), pick(LEAST), booking, now)).toEqual(pastWeek)
     expect(setupTermsProblem(termsAt(now), at(now))).toEqual(pastWeek)
   })
 
@@ -393,8 +421,8 @@ describe('a booking released past the week', () => {
     expect(setupApprovedProblem(offeredNone, allowedOnce, at(now))).toBeNull()
     const chosen: SetupApproved = {
       ...allowedOnce,
-      buyer: budgetBuyer(budgetAt(now), LEAST),
-      allowed: { kind: 'budget', amount: LEAST },
+      buyer: budgetBuyer(budgetAt(now), pick(LEAST)),
+      allowed: { kind: 'budget', ...pick(LEAST) },
     }
     expect(setupApprovedProblem(termsAt(now), chosen, at(now))).toEqual(pastWeek)
   })
@@ -421,7 +449,7 @@ describe("a setup's terms with a budget", () => {
 
   it('refuse a budget that could not carry the booking', () => {
     expect(
-      setupTermsProblem({ ...terms, budget: { ...budget, amount: PRICE - 1n } }, checks),
+      setupTermsProblem({ ...terms, budget: { ...budget, ...pick(PRICE - 1n) } }, checks),
     ).toEqual({ code: 'setup.terms_invalid', detail: "The budget is at least the booking's price" })
   })
 
@@ -462,12 +490,15 @@ describe('what the person approves for a booking with a budget', () => {
     booking,
     allowed: { kind: 'once' },
   }
-  const approvedBudget = (amount: bigint): SetupApproved => ({
+  const approvedBudget = (
+    amount: bigint,
+    weeklyTotal = setupBudgetWeeklyDefault(amount),
+  ): SetupApproved => ({
     business: terms.business,
-    buyer: budgetBuyer(budget, amount),
+    buyer: budgetBuyer(budget, { amount, weeklyTotal }),
     seller: null,
     booking,
-    allowed: { kind: 'budget', amount },
+    allowed: { kind: 'budget', amount, weeklyTotal },
   })
 
   it('allows the booking once with its narrow mandate, as an approval from before choices did', () => {
@@ -490,17 +521,18 @@ describe('what the person approves for a booking with a budget', () => {
   })
 
   it('refuses a mandate other than the budget at the chosen amount', () => {
-    const shifted = { ...approvedBudget(LEAST), buyer: budgetBuyer(budget, LEAST * 2n) }
+    const shifted = { ...approvedBudget(LEAST), buyer: budgetBuyer(budget, pick(LEAST * 2n)) }
     expect(setupApprovedProblem(terms, shifted, checks)).toEqual({
       code: 'setup.approval_mismatch',
-      detail: "The buyer's mandate is the budget the person chose, at their amount",
+      detail:
+        "The buyer's mandate is the budget the person chose, at their amount and total for the week",
     })
     const wider = {
       ...approvedBudget(LEAST),
-      buyer: { ...budgetBuyer(budget, LEAST), suppliers: ['biz_anyone'] },
+      buyer: { ...budgetBuyer(budget, pick(LEAST)), suppliers: ['biz_anyone'] },
     }
     expect(setupApprovedProblem(terms, wider, checks)?.code).toBe('setup.approval_mismatch')
-    const narrowOnce = { ...approvedOnce, buyer: budgetBuyer(budget, LEAST) }
+    const narrowOnce = { ...approvedOnce, buyer: budgetBuyer(budget, pick(LEAST)) }
     expect(setupApprovedProblem(terms, narrowOnce, checks)?.code).toBe('setup.terms_invalid')
   })
 
@@ -581,11 +613,12 @@ describe('the mandate a choice lands', () => {
     capPerCommitment: LEAST,
     capOpenReserves: LEAST,
     priceCapPerCommitment: LEAST,
+    pricePeriodLimit: { amount: setupBudgetWeeklyDefault(LEAST), period: SETUP_BUDGET_WEEK },
     approvalRule: { kind: 'never' },
     paymentLimits: [{ token: TOKEN.token, amount: LEAST, period: DAY }],
     expiry: budget.expiry,
   }
-  const chosen = { booking, allowed: { kind: 'budget' as const, amount: LEAST } }
+  const chosen = { booking, allowed: { kind: 'budget' as const, ...pick(LEAST) } }
 
   it('takes its approval rule from the choice', () => {
     expect(setupApprovalRuleKind({})).toBeNull()
@@ -595,7 +628,7 @@ describe('the mandate a choice lands', () => {
   })
 
   it('carries out the budget only with its price limit and rule', () => {
-    const b = budgetBuyer(budget, LEAST)
+    const b = budgetBuyer(budget, pick(LEAST))
     expect(mandateCarriesSetupBuyer(base, b, chosen)).toBe(true)
     expect(
       mandateCarriesSetupBuyer({ ...base, priceCapPerCommitment: LEAST + 1n }, b, chosen),
@@ -611,8 +644,9 @@ describe('the mandate a choice lands', () => {
   })
 
   it('carries out Allow once only with every reserve handed to a person', () => {
+    const { pricePeriodLimit: _week, ...unlimited } = base
     const narrow: Mandate = {
-      ...base,
+      ...unlimited,
       suppliers: once.suppliers,
       capPerCommitment: once.capPerCommitment,
       capOpenReserves: once.capOpenReserves,
@@ -933,5 +967,212 @@ describe("a default business's name", () => {
       signingKeyProof: null,
     }
     expect(setupAskJson.safeParse(ask).success).toBe(true)
+  })
+})
+
+describe("a budget's total for the week", () => {
+  const AMOUNT = 400_000_000n
+  const weekly = (weeklyTotal: bigint): SetupBudget => ({ ...budget, weeklyTotal })
+  const approved = (amount: bigint, weeklyTotal: bigint): SetupApproved => ({
+    business: terms.business,
+    buyer: budgetBuyer(budget, { amount, weeklyTotal }),
+    seller: null,
+    booking,
+    allowed: { kind: 'budget', amount, weeklyTotal },
+  })
+
+  it('defaults to three bookings at the amount, counted over a rolling seven days', () => {
+    expect(SETUP_BUDGET_WEEKLY_BOOKINGS).toBe(3n)
+    expect(setupBudgetWeeklyDefault(AMOUNT)).toBe(1_200_000_000n)
+    expect(SETUP_BUDGET_WEEK).toBe(7n * DAY)
+    expect(budget.weeklyTotal).toBe(budget.amount * 3n)
+  })
+
+  it('is the limit over a period of the mandate budgetBuyer builds', () => {
+    const b = budgetBuyer(budget, { amount: AMOUNT, weeklyTotal: 2_000_000_000n })
+    expect(b.pricePeriodLimit).toEqual({ amount: 2_000_000_000n, period: SETUP_BUDGET_WEEK })
+    expect(isBudgetBuyer(b, budget, { amount: AMOUNT, weeklyTotal: 2_000_000_000n })).toBe(true)
+    expect(isBudgetBuyer(b, budget, pick(AMOUNT))).toBe(false)
+    expect(isBudgetBuyer({ ...b, pricePeriodLimit: null }, budget, pick(AMOUNT))).toBe(false)
+  })
+
+  it('stops the fourth booking at the amount within a week, in the SDK and Avow alike', () => {
+    const week = budgetBuyer(budget, pick(PRICE)).pricePeriodLimit
+    if (week === null) throw new Error('A budget holds a total for the week')
+    const m = { pricePeriodLimit: week }
+    expect(periodLimitProblem(m, booking.terms, 2n * PRICE)).toBeNull()
+    expect(periodLimitProblem(m, booking.terms, 3n * PRICE)).toBe('mandate.over_price_period_limit')
+    // A supplier's verifier holds no count, so the week's total is the SDK's and Avow's to hold.
+    expect(periodLimitProblem(m, booking.terms, 'not_counted')).toBeNull()
+  })
+
+  it('stands from the amount up, and never under it', () => {
+    expect(
+      setupBudgetProblem(budget, { ...pick(LEAST), weeklyTotal: LEAST }, booking, NOW),
+    ).toBeNull()
+    expect(
+      setupBudgetProblem(budget, { amount: LEAST, weeklyTotal: LEAST * 7n }, booking, NOW),
+    ).toBeNull()
+    expect(
+      setupBudgetProblem(budget, { amount: LEAST, weeklyTotal: LEAST - 1n }, booking, NOW),
+    ).toEqual({
+      code: 'setup.terms_invalid',
+      detail: "The week's total is at least the budget for one booking",
+    })
+  })
+
+  it('reads no total under the amount, in a budget or a choice', () => {
+    expect(setupBudgetJson.safeParse(wire(weekly(budget.amount))).success).toBe(true)
+    expect(setupBudgetJson.safeParse(wire(weekly(budget.amount - 1n))).success).toBe(false)
+    const choice = (weeklyTotal: bigint) => ({
+      kind: 'budget',
+      amount: String(LEAST),
+      weeklyTotal: String(weeklyTotal),
+    })
+    expect(setupAllowedJson.safeParse(choice(LEAST)).success).toBe(true)
+    expect(setupAllowedJson.safeParse(choice(LEAST - 1n)).success).toBe(false)
+    expect(setupTermsJson.safeParse(wire({ ...terms, budget: weekly(1n) })).success).toBe(false)
+  })
+
+  it('takes from the agent only the default total, so only the person changes it', () => {
+    const own = {
+      code: 'setup.terms_invalid',
+      detail: "The agent proposes the week's total as three bookings at the budget's amount",
+    }
+    expect(setupTermsProblem({ ...terms, budget: weekly(budget.amount * 3n) }, checks)).toBeNull()
+    expect(
+      setupTermsProblem({ ...terms, budget: weekly(budget.amount * 3n + 1n) }, checks),
+    ).toEqual(own)
+    expect(setupTermsProblem({ ...terms, budget: weekly(budget.amount * 2n) }, checks)).toEqual(own)
+    expect(setupTermsProblem({ ...terms, budget: weekly(budget.amount - 1n) }, checks)).toEqual(own)
+    // An approval of a budget the agent proposed with its own total is refused too.
+    const proposedOwn = { ...terms, budget: weekly(budget.amount * 5n) }
+    expect(setupApprovedProblem(proposedOwn, approved(LEAST, LEAST * 3n), checks)).toEqual(own)
+  })
+
+  it('goes up to seven bookings at the amount, one a day, and no further', () => {
+    expect(SETUP_BUDGET_WEEKLY_MOST_BOOKINGS).toBe(7n)
+    expect(setupBudgetWeeklyMost(AMOUNT)).toBe(2_800_000_000n)
+    const most = setupBudgetWeeklyMost(LEAST)
+    const over = {
+      code: 'setup.terms_invalid',
+      detail: `The week's total is at most 7 bookings at the budget's amount, one a day, ${formatUsd(most)} here`,
+    }
+    expect(
+      setupBudgetProblem(budget, { amount: LEAST, weeklyTotal: most }, booking, NOW),
+    ).toBeNull()
+    expect(
+      setupBudgetProblem(budget, { amount: LEAST, weeklyTotal: most + 1n }, booking, NOW),
+    ).toEqual(over)
+    expect(setupApprovedProblem(terms, approved(LEAST, most), checks)).toBeNull()
+    expect(setupApprovedProblem(terms, approved(LEAST, most + 1n), checks)).toEqual(over)
+    // Neither reader takes a total above it.
+    const choice = (weeklyTotal: bigint) => ({
+      kind: 'budget',
+      amount: String(LEAST),
+      weeklyTotal: String(weeklyTotal),
+    })
+    expect(setupAllowedJson.safeParse(choice(most)).success).toBe(true)
+    expect(setupAllowedJson.safeParse(choice(most + 1n)).success).toBe(false)
+    const at = (weeklyTotal: bigint) => wire({ ...budget, weeklyTotal })
+    expect(setupBudgetJson.safeParse(at(setupBudgetWeeklyMost(budget.amount))).success).toBe(true)
+    expect(setupBudgetJson.safeParse(at(setupBudgetWeeklyMost(budget.amount) + 1n)).success).toBe(
+      false,
+    )
+  })
+
+  it('refuses a malformed amount or total without throwing', () => {
+    const malformed: [string, unknown][] = [
+      ['amount', '-1'],
+      ['amount', 'abc'],
+      ['amount', 12],
+      ['amount', null],
+      ['weeklyTotal', '-1'],
+      ['weeklyTotal', '1.5'],
+      ['weeklyTotal', {}],
+    ]
+    for (const [field, value] of malformed) {
+      const budgetJson = { ...wire(budget), [field]: value }
+      expect(() => setupBudgetJson.safeParse(budgetJson)).not.toThrow()
+      expect(setupBudgetJson.safeParse(budgetJson).success).toBe(false)
+      const choiceJson = { kind: 'budget', amount: '400000000', weeklyTotal: '1200000000' }
+      const bad = { ...choiceJson, [field]: value }
+      expect(() => setupAllowedJson.safeParse(bad)).not.toThrow()
+      expect(setupAllowedJson.safeParse(bad).success).toBe(false)
+    }
+  })
+
+  it('gives the page its least, its most and the default that follows the amount', () => {
+    expect(setupWeeklyTotalBounds(AMOUNT)).toEqual({
+      least: AMOUNT,
+      most: 2_800_000_000n,
+      default: 1_200_000_000n,
+    })
+    expect(setupWeeklyTotalBounds(500_000_000n).default).toBe(1_500_000_000n)
+  })
+
+  it('takes the total the person changed it to, and holds the mandate to it', () => {
+    expect(setupApprovedProblem(terms, approved(LEAST, LEAST), checks)).toBeNull()
+    expect(setupApprovedProblem(terms, approved(LEAST, LEAST * 7n), checks)).toBeNull()
+    expect(setupApprovedProblem(terms, approved(LEAST, LEAST - 1n), checks)).toEqual({
+      code: 'setup.terms_invalid',
+      detail: "The week's total is at least the budget for one booking",
+    })
+    const drifted = { ...approved(LEAST, LEAST * 2n), buyer: budgetBuyer(budget, pick(LEAST)) }
+    expect(setupApprovedProblem(terms, drifted, checks)?.code).toBe('setup.approval_mismatch')
+  })
+
+  it('meets no deployment ceiling up to its most, since every ceiling on money counts reserves', () => {
+    const tight = ceilings({
+      capPerCommitment: LEAST,
+      capOpenReserves: LEAST,
+      dailyLimit: LEAST,
+    })
+    expect(setupApprovedProblem(terms, approved(LEAST, LEAST * 7n), tight)).toBeNull()
+  })
+
+  it("runs no longer than the lifetime ceiling, as the budget's own end is held", () => {
+    const short = ceilings({ lifetime: 6n * DAY })
+    expect(setupApprovedProblem(terms, approved(LEAST, LEAST * 3n), short)?.code).toBe(
+      'setup.over_ceiling',
+    )
+    expect(setupTermsProblem(terms, short)?.code).toBe('setup.over_ceiling')
+    const week = ceilings({ lifetime: 7n * DAY })
+    expect(setupApprovedProblem(terms, approved(LEAST, LEAST * 3n), week)).toBeNull()
+  })
+
+  it('makes a mandate that stands, and a lander must carry the total exactly', () => {
+    const b = budgetBuyer(budget, pick(LEAST))
+    const m: Mandate = {
+      ...demoMandate(account.address, agent.address),
+      suppliers: budget.suppliers,
+      categories: [...SETUP_BUDGET_CATEGORIES],
+      capPerCommitment: LEAST,
+      capOpenReserves: LEAST,
+      priceCapPerCommitment: LEAST,
+      pricePeriodLimit: { amount: setupBudgetWeeklyDefault(LEAST), period: SETUP_BUDGET_WEEK },
+      approvalRule: { kind: 'never' },
+      paymentLimits: [{ token: TOKEN.token, amount: LEAST, period: DAY }],
+      expiry: budget.expiry,
+    }
+    const chosen = { booking, allowed: { kind: 'budget' as const, ...pick(LEAST) } }
+    expect(validateMandate(m)).toBeNull()
+    expect(mandateCarriesSetupBuyer(m, b, chosen)).toBe(true)
+    const { pricePeriodLimit: _p, ...unlimited } = m
+    expect(mandateCarriesSetupBuyer(unlimited, b, chosen)).toBe(false)
+    expect(
+      mandateCarriesSetupBuyer(
+        { ...m, pricePeriodLimit: { amount: LEAST * 4n, period: SETUP_BUDGET_WEEK } },
+        b,
+        chosen,
+      ),
+    ).toBe(false)
+    expect(
+      mandateCarriesSetupBuyer(
+        { ...m, pricePeriodLimit: { amount: LEAST * 3n, period: DAY } },
+        b,
+        chosen,
+      ),
+    ).toBe(false)
   })
 })

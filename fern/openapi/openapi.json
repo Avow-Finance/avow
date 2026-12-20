@@ -9275,6 +9275,10 @@
                     "type": "string",
                     "pattern": "^(0|[1-9][0-9]*)$"
                   },
+                  "weeklyTotal": {
+                    "type": "string",
+                    "pattern": "^(0|[1-9][0-9]*)$"
+                  },
                   "suppliers": {
                     "minItems": 1,
                     "maxItems": 20,
@@ -9291,6 +9295,7 @@
                 },
                 "required": [
                   "amount",
+                  "weeklyTotal",
                   "suppliers",
                   "expiry"
                 ],
@@ -16676,6 +16681,10 @@
                         "type": "string",
                         "pattern": "^(0|[1-9][0-9]*)$"
                       },
+                      "weeklyTotal": {
+                        "type": "string",
+                        "pattern": "^(0|[1-9][0-9]*)$"
+                      },
                       "suppliers": {
                         "minItems": 1,
                         "maxItems": 20,
@@ -16692,6 +16701,7 @@
                     },
                     "required": [
                       "amount",
+                      "weeklyTotal",
                       "suppliers",
                       "expiry"
                     ],

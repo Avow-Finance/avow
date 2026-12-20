@@ -23,9 +23,11 @@ import {
   isBudgetBuyer,
   type SetupAllowed,
   type SetupBudget,
+  type SetupBudgetChoice,
   setupAllowedJson,
   setupBudgetJson,
   setupBudgetProblem,
+  setupBudgetWeeklyDefault,
 } from './setup-budget.js'
 import { SETUP_LIFETIME } from './setup-lifetime.js'
 import {
@@ -412,12 +414,13 @@ export interface SetupTermsToCheck {
  * `setupAskedProblem` reads it, refused with its `booking.*` code. Then each is held to the
  * ceilings by `setupCeilingProblem`. It reads only what's in front of it.
  *
- * A budget offered beside the booking stands at its own amount as `setupBudgetProblem` reads it,
- * and its mandate and amount a day are held to the ceilings too, so an agent can't offer a choice
- * nobody could approve. When the person chose the budget, the buyer's mandate is exactly the one
- * `budgetBuyer` builds at the amount they chose, which stands beside the booking in place of the
- * narrow mandate Allow once approves. A choice for Allow once, or none, is held to
- * `setupBookingProblem` as before.
+ * A budget offered beside the booking proposes its total for the week at exactly
+ * `setupBudgetWeeklyDefault` of its amount, since only the person changes the total. It stands at
+ * its own amount and total as `setupBudgetProblem` reads it, and its mandate and amount a day are
+ * held to the ceilings too, so an agent can't offer a choice nobody could approve. When the person
+ * chose the budget, the buyer's mandate is exactly the one `budgetBuyer` builds at the amount and
+ * total they chose, which stands beside the booking in place of the narrow mandate Allow once
+ * approves. A choice for Allow once, or none, is held to `setupBookingProblem` as before.
  */
 export function setupTermsProblem(
   t: SetupTermsToCheck,
@@ -451,8 +454,15 @@ export function setupTermsProblem(
   if (t.allowed !== undefined && t.booking === undefined) {
     return no('A choice comes with a booking')
   }
+  // The agent proposes the week's total at its default, and only the person changes it on the page.
+  if (
+    t.budget !== undefined &&
+    t.budget.weeklyTotal !== setupBudgetWeeklyDefault(t.budget.amount)
+  ) {
+    return no("The agent proposes the week's total as three bookings at the budget's amount")
+  }
   if (t.booking !== undefined) {
-    const chosen = t.allowed?.kind === 'budget' ? t.allowed.amount : null
+    const chosen: SetupBudgetChoice | null = t.allowed?.kind === 'budget' ? t.allowed : null
     if (chosen !== null) {
       const mismatch = (detail: string): SetupProblem => ({
         code: 'setup.approval_mismatch',
@@ -461,20 +471,22 @@ export function setupTermsProblem(
       if (t.budget === undefined) return mismatch('The agent offered no budget')
       if (t.seller !== null) return no("A setup with a booking proposes no seller's mandate")
       if (!isBudgetBuyer(t.buyer, t.budget, chosen)) {
-        return mismatch("The buyer's mandate is the budget the person chose, at their amount")
+        return mismatch(
+          "The buyer's mandate is the budget the person chose, at their amount and total for the week",
+        )
       }
       const budgeted = setupBudgetProblem(t.budget, chosen, t.booking, c.now)
       if (budgeted) return budgeted
-      const daily = setupDailyLimitProblem(chosen, c.ceilings)
+      const daily = setupDailyLimitProblem(chosen.amount, c.ceilings)
       if (daily) return daily
     } else {
       const booked = setupBookingProblem(t.booking, t, c.now)
       if (booked) return booked
       if (t.budget !== undefined) {
-        const offered = setupBudgetProblem(t.budget, t.budget.amount, t.booking, c.now)
+        const offered = setupBudgetProblem(t.budget, t.budget, t.booking, c.now)
         if (offered) return offered
         const over = setupCeilingProblem(
-          { buyer: budgetBuyer(t.budget, t.budget.amount), seller: null },
+          { buyer: budgetBuyer(t.budget, t.budget), seller: null },
           c,
         )
         if (over) return over
