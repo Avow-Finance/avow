@@ -1081,6 +1081,27 @@ describe("a budget's total for the week", () => {
     )
   })
 
+  it('refuses a malformed amount or total without throwing', () => {
+    const malformed: [string, unknown][] = [
+      ['amount', '-1'],
+      ['amount', 'abc'],
+      ['amount', 12],
+      ['amount', null],
+      ['weeklyTotal', '-1'],
+      ['weeklyTotal', '1.5'],
+      ['weeklyTotal', {}],
+    ]
+    for (const [field, value] of malformed) {
+      const budgetJson = { ...wire(budget), [field]: value }
+      expect(() => setupBudgetJson.safeParse(budgetJson)).not.toThrow()
+      expect(setupBudgetJson.safeParse(budgetJson).success).toBe(false)
+      const choiceJson = { kind: 'budget', amount: '400000000', weeklyTotal: '1200000000' }
+      const bad = { ...choiceJson, [field]: value }
+      expect(() => setupAllowedJson.safeParse(bad)).not.toThrow()
+      expect(setupAllowedJson.safeParse(bad).success).toBe(false)
+    }
+  })
+
   it('gives the page its least, its most and the default that follows the amount', () => {
     expect(setupWeeklyTotalBounds(AMOUNT)).toEqual({
       least: AMOUNT,

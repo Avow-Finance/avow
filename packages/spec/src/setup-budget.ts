@@ -46,7 +46,10 @@ import { toWire } from './wire.js'
  * is strict, so a server built before the field refuses a setup that carries one.
  */
 
-/** How many days a budget runs, to the end of that day in UTC, unless the booking's reserve is released later. */
+/**
+ * How many days a budget runs, to the end of that day in UTC, unless the booking's reserve is
+ * released later.
+ */
 export const SETUP_BUDGET_DAYS = 7n
 
 /** The budget an agent proposes when the person named none, $100 a booking in micros. */
@@ -58,7 +61,10 @@ export const SETUP_BUDGET_DEFAULT = 100_000_000n
  */
 export const SETUP_BUDGET_WEEK = SETUP_BUDGET_DAYS * DAY
 
-/** How many bookings at the budget's amount its total for the week comes to unless the person changes it. */
+/**
+ * How many bookings at the budget's amount its total for the week comes to unless the person
+ * changes it.
+ */
 export const SETUP_BUDGET_WEEKLY_BOOKINGS = 3n
 
 /**
@@ -68,7 +74,9 @@ export const SETUP_BUDGET_WEEKLY_BOOKINGS = 3n
 export const setupBudgetWeeklyDefault = (amount: bigint): bigint =>
   amount * SETUP_BUDGET_WEEKLY_BOOKINGS
 
-/** How many bookings at the budget's amount its total for the week may come to at most, one a day. */
+/**
+ * How many bookings at the budget's amount its total for the week may come to at most, one a day.
+ */
 export const SETUP_BUDGET_WEEKLY_MOST_BOOKINGS = 7n
 
 /**
@@ -123,7 +131,7 @@ const totalInBounds = (b: { amount: unknown; weeklyTotal: unknown }) =>
 export const setupBudgetJson = z
   .strictObject({
     amount: u256,
-    /** The most the agent's bookings may come to in any seven days, in micros, at least `amount`. */
+    /** The most the agent's bookings may come to in any seven days, in micros. */
     weeklyTotal: u256,
     suppliers: setupBuyerJson.shape.suppliers,
     expiry: u64,
@@ -209,13 +217,13 @@ export const isBudgetBuyer = (
 /**
  * Why a budget set to `choice` can't stand beside a setup's booking at `now`, or null when it can.
  * The amount is above zero and at least the booking's price and its reserve, so the booking fits
- * the budget's own limits, and the total for the week is at least the amount, so one booking at
- * the amount fits in it, and at most `setupBudgetWeeklyMost` of it, one booking a day. The booking is with one of the budget's suppliers, in one of its categories,
- * and relies on no other commitment. Its reserve is released within the week `setupBudgetEnd`
- * gives, or the booking can be allowed once only, refused as `setup.budget_past_week`. The budget
- * lasts until the booking's reserve is released, ends after `now` exactly a week on, as
- * `isWeeklyBudgetEnd` reads it, and the booking can still be approved. The ceilings are `setupTermsProblem`'s
- * to read.
+ * the budget's own limits, and the total for the week is at least the amount, so one booking at the
+ * amount fits in it, and at most `setupBudgetWeeklyMost` of it, one booking a day. The booking is
+ * with one of the budget's suppliers, in one of its categories, and relies on no other commitment.
+ * Its reserve is released within the week `setupBudgetEnd` gives, or the booking can be allowed
+ * once only, refused as `setup.budget_past_week`. The budget lasts until the booking's reserve is
+ * released, ends after `now` exactly a week on, as `isWeeklyBudgetEnd` reads it, and the booking
+ * can still be approved. The ceilings are `setupTermsProblem`'s to read.
  */
 export function setupBudgetProblem(
   budget: SetupBudget,

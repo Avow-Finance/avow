@@ -454,7 +454,7 @@ export function setupTermsProblem(
   if (t.allowed !== undefined && t.booking === undefined) {
     return no('A choice comes with a booking')
   }
-  // The agent proposes the week's total at its default, and only the person changes it, on the page.
+  // The agent proposes the week's total at its default, and only the person changes it on the page.
   if (
     t.budget !== undefined &&
     t.budget.weeklyTotal !== setupBudgetWeeklyDefault(t.budget.amount)
