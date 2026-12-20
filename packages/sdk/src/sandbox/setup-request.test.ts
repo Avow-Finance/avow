@@ -1,6 +1,7 @@
 import {
   dollars,
   encodeApiBody,
+  enforceableTerms,
   NO_SETUP_CEILINGS,
   pairingCode,
   SANDBOX_PATHS,
@@ -8,10 +9,15 @@ import {
   SETUP_BOOKING_REFRESH_READ,
   SETUP_CANCELLATION_HEADER,
   SETUP_MOVE_READ,
+  type ServiceOfferVersion,
+  type SetupBooking,
   type SetupCeilings,
   sandboxBusinessId,
+  serviceOfferTerms,
   setupAskJson,
+  setupBudgetEnd,
   setupSigningKeyDigest,
+  termsHash,
   verifyApiRequest,
 } from '@avow-finance/spec'
 import { isAddressEqual, recoverAddress } from 'viem'
@@ -275,6 +281,78 @@ describe("the deployment's ceilings", () => {
     const world = avow({ ceilings })
     await setUpAvow({ proposal, store: memoryStore(), fetch: world.fetch, pollEvery: 1 })
     expect(world.asks).toHaveLength(1)
+  })
+
+  describe('with a budget offered beside a booking', () => {
+    const offer: ServiceOfferVersion = {
+      supplier: supplier.id,
+      item: { name: 'Test hour', summary: 'A test hour from a test business.' },
+      currency: 'USD',
+      unitPrice: dollars(2),
+      rules: {
+        evidence: 'None. This is a test item and nothing is delivered.',
+        leadTime: 3600n,
+        maxPerBooking: 20,
+        dailyCapacity: 3,
+        freeCancelWindow: 900n,
+        lateCancellationBps: 2_000,
+        noShowBps: 2_000,
+        payment: { route: 'invoice', dueAfterDelivery: 7n * 86_400n },
+      },
+    }
+    const salt = `0x${'5a'.repeat(32)}` as const
+    const terms = serviceOfferTerms(offer, 10, NOW, {
+      arbiter: deployment.arbiter,
+      day90SupplierShareBps: deployment.day90SupplierShareBps,
+    })
+    const reserve = enforceableTerms(terms).reserve
+    const booking: SetupBooking = {
+      supplier: supplier.id,
+      payee: '0x000000000000000000000000000000000000beef',
+      category: 'service',
+      commitmentId: `0x${'c0'.repeat(32)}`,
+      salt,
+      terms,
+      termsHash: termsHash(terms, salt),
+      reserve,
+    }
+    const booked = (amount: bigint) => ({
+      ...proposal,
+      buyer: {
+        ...proposal.buyer,
+        categories: ['service' as const],
+        capPerCommitment: reserve,
+        capOpenReserves: reserve,
+      },
+      reasons: {
+        ...proposal.reasons,
+        buyer: { ...proposal.reasons.buyer, categories: 'Services alone' },
+      },
+      booking,
+      budget: {
+        amount,
+        weeklyTotal: amount * 3n,
+        suppliers: [supplier.id],
+        expiry: setupBudgetEnd(NOW),
+      },
+    })
+
+    it('refuses a budget over the ceilings before it sends anything, naming the ceiling', async () => {
+      const store = memoryStore()
+      const world = avow({ ceilings })
+      const refused = setUpAvow({ proposal: booked(dollars(150)), store, fetch: world.fetch })
+      await expect(refused).rejects.toBeInstanceOf(SetupProposalRefused)
+      await expect(refused).rejects.toThrow(/the \$100 a setup may allow here/)
+      expect(world.asks).toHaveLength(0)
+    })
+
+    it('sends a budget within them, its total for the week beside its amount', async () => {
+      const world = avow({ ceilings })
+      const store = memoryStore()
+      await setUpAvow({ proposal: booked(dollars(50)), store, fetch: world.fetch, pollEvery: 1 })
+      const sent = world.asks[0]?.body as { terms: { budget: unknown } }
+      expect(sent.terms.budget).toMatchObject({ amount: '50000000', weeklyTotal: '150000000' })
+    })
   })
 })
 

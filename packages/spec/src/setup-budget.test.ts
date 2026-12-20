@@ -21,6 +21,7 @@ import {
   setupApprovalProblem,
   setupApprovalRuleKind,
   setupApprovalTypedData,
+  setupBookingAnswerJson,
   setupBookingApprovalDigest,
   setupCompletionBookingProblem,
   setupCompletionJson,
@@ -35,7 +36,9 @@ import {
 } from './setup-booking.js'
 import {
   budgetBuyer,
+  budgetDependenciesProblem,
   isBudgetBuyer,
+  isSetupBudgetMandate,
   isWeeklyBudgetEnd,
   SETUP_BUDGET_CATEGORIES,
   SETUP_BUDGET_DAYS,
@@ -1174,5 +1177,66 @@ describe("a budget's total for the week", () => {
         chosen,
       ),
     ).toBe(false)
+  })
+})
+
+describe('a mandate that is a weekly budget', () => {
+  const m: Mandate = {
+    ...demoMandate(account.address, agent.address),
+    suppliers: budget.suppliers,
+    categories: [...SETUP_BUDGET_CATEGORIES],
+    capPerCommitment: LEAST,
+    capOpenReserves: LEAST,
+    priceCapPerCommitment: LEAST,
+    pricePeriodLimit: { amount: setupBudgetWeeklyDefault(LEAST), period: SETUP_BUDGET_WEEK },
+    approvalRule: { kind: 'never' },
+    paymentLimits: [{ token: TOKEN.token, amount: LEAST, period: DAY }],
+    expiry: budget.expiry,
+  }
+  const chained = {
+    ...booking.terms,
+    version: CHAINED_TERMS_VERSION,
+    dependencyCheck: 'buyer',
+    dependencies: [],
+  }
+
+  it('reads as one exactly when it has the shape budgetBuyer builds', () => {
+    expect(isSetupBudgetMandate(m)).toBe(true)
+    expect(isSetupBudgetMandate({ ...m, categories: ['service', 'compute'] })).toBe(true)
+    expect(isSetupBudgetMandate({ ...m, approvalRule: { kind: 'always' } })).toBe(false)
+    expect(isSetupBudgetMandate({ ...m, categories: ['service'] })).toBe(false)
+    expect(isSetupBudgetMandate({ ...m, capOpenReserves: LEAST * 2n })).toBe(false)
+    expect(isSetupBudgetMandate({ ...m, replaces: id('earlier') })).toBe(false)
+    const { pricePeriodLimit: _p, ...unlimited } = m
+    expect(isSetupBudgetMandate(unlimited)).toBe(false)
+    const { priceCapPerCommitment: _c, ...unpriced } = m
+    expect(isSetupBudgetMandate(unpriced)).toBe(false)
+  })
+
+  it('books nothing that relies on another commitment, and plain terms as before', () => {
+    expect(budgetDependenciesProblem(m, chained)).toBe('mandate.budget_dependencies')
+    expect(budgetDependenciesProblem(m, booking.terms)).toBeNull()
+    expect(
+      budgetDependenciesProblem({ ...m, approvalRule: { kind: 'always' } }, chained),
+    ).toBeNull()
+  })
+})
+
+describe("a setup's booking approval as Avow serves it", () => {
+  const approval = setupBookingApprovalOf(
+    { requestId: REQUEST_ID, booking, mandateHash: id('mandate') },
+    setupBookingApprovalExpiry(booking, NOW),
+  )
+
+  it('reads a signed one, none, or a bound one alone', () => {
+    expect(setupBookingAnswerJson.safeParse({ booking: null }).success).toBe(true)
+    const bound = setupBookingAnswerJson.safeParse({ boundBooking: wire(approval) })
+    expect(bound.success && 'boundBooking' in bound.data && bound.data.boundBooking).toEqual(
+      approval,
+    )
+    expect(
+      setupBookingAnswerJson.safeParse({ booking: null, boundBooking: wire(approval) }).success,
+    ).toBe(false)
+    expect(setupBookingAnswerJson.safeParse({ boundBooking: null }).success).toBe(false)
   })
 })

@@ -2,6 +2,7 @@ import {
   type DeclineReason,
   enforceableTerms,
   formatUsd,
+  heldApprovalMessage,
   lengthOf,
   newSalt,
   type OfferQuote,
@@ -12,10 +13,12 @@ import {
   SERVICE_CATEGORY,
   SERVICE_CHARGE_AFTER,
   SETUP_BOOKING_REFRESH_HEADROOM,
+  SETUP_SUPPLIERS_MAX,
   type ServiceOfferVersion,
   type ServiceSettlement,
   type SetupAsked,
   type SetupBooking,
+  type SetupBudget,
   type SetupBusiness,
   type SetupBuyer,
   type SetupBuyerReasons,
@@ -27,8 +30,12 @@ import {
   serviceOfferVersionJson,
   setupAskedProblem,
   setupBookingJson,
+  setupBudgetBounds,
+  setupBudgetEnd,
+  setupBudgetWeeklyDefault,
   setupCeilingProblem,
   setupDailyLimitProblem,
+  setupOfferedBudgetProblem,
   setupReasonJson,
   setupTermsProblem,
   termsHash,
@@ -84,6 +91,12 @@ import { budgetUnitPrice, budgetVersion, openingPrice } from './want-opening.js'
  * agent bargains once the setup is active, before it reserves anything. The mandate's caps then hold
  * the reserve to what a booking within the budget takes. `firmQuote` on the choice says which.
  *
+ * Beside a booking the setup offers a budget, which `wantBudget` builds: up to the want's
+ * `max_total` a booking, three bookings' worth in any seven days, with any of the test sellers,
+ * for a week. The person chooses on the page between allowing the booking once and allowing the
+ * budget, and the agent never picks. A booking whose reserve is released after the week, or a
+ * budget the ceilings refuse, gets no budget, so the page offers Allow once alone.
+ *
  * The proposal grants nothing. The person creates the business's passkey on the setup page and
  * approves the setup and that one booking with it. Once the setup is active, the agent orders
  * exactly that booking, under the salt it fixed, and funds it with the approval the page signed,
@@ -118,11 +131,12 @@ export type WantSetupChoice =
       firmQuote: FirmQuoteNote | null
     } & (
       | {
+          /** A budget rides only beside a booking, as `budget` on the proposal when one is offered. */
           proposal: SetupProposal & { booking: SetupBooking }
           /** The booking's order, which the agent sends once the setup is active. */
           booked: BookedWant
         }
-      | { proposal: SetupProposal & { booking?: undefined }; booked: null }
+      | { proposal: SetupProposal & { booking?: undefined; budget?: undefined }; booked: null }
     ))
   /** Offers fit, and the ceilings refuse a setup for every one, the best named with why. */
   | { kind: 'over_ceiling'; best: WantCandidate; problem: SetupProblem }
@@ -260,6 +274,36 @@ export function wantSetupBuyer(
   const over = (b: SetupBuyer) => setupCeilingProblem({ buyer: b, seller: null }, fit) !== null
   return over(roomy) && !over(buyer) ? buyer : roomy
 }
+
+/**
+ * The budget a setup offers beside `booking` at `now`, or null when none can stand: the want's
+ * `max_total` a booking, held at the lowest ceiling `setupBudgetBounds` gives, three bookings'
+ * worth in any seven days, the booking's supplier and the other test sellers the sandbox lists,
+ * and the week `setupBudgetEnd` gives. It's checked with `setupOfferedBudgetProblem`, the check
+ * Avow runs, so a booking released after the week gets none and the page offers Allow once alone.
+ * The suppliers are test businesses, and nothing here checks who they are.
+ */
+export function wantBudget(
+  want: Pick<Want, 'maxTotal'>,
+  booking: SetupBooking,
+  c: { now: bigint; ceilings: SetupCeilings; testSellers: readonly string[] },
+): SetupBudget | null {
+  const { least, most } = setupBudgetBounds(booking, c.ceilings)
+  const amount = most !== null && want.maxTotal > most ? most : want.maxTotal
+  if (amount < least) return null
+  const suppliers = [...new Set([booking.supplier, ...c.testSellers])].slice(0, SETUP_SUPPLIERS_MAX)
+  const budget: SetupBudget = {
+    amount,
+    weeklyTotal: setupBudgetWeeklyDefault(amount),
+    suppliers,
+    expiry: setupBudgetEnd(c.now),
+  }
+  return setupOfferedBudgetProblem(budget, booking, c) ? null : budget
+}
+
+/** The business ids of the test sellers the sandbox lists, or none when it lists none. */
+const sellerIds = (t: SandboxTestSellers): string[] =>
+  t.listed ? t.sellers.map((s) => s.businessId) : []
 
 const randomBytes = (): Hex => toHex(crypto.getRandomValues(new Uint8Array(32)))
 
@@ -426,6 +470,12 @@ export async function chooseForSetup(
 ): Promise<WantSetupChoice> {
   const asked = wantAsked(want, draft.words)
   const now = deps.clock()
+  // Read once, for the fits and for the budget's suppliers alike.
+  let read: Promise<SandboxTestSellers> | null = null
+  const testSellers = () => {
+    read ??= deps.testSellers()
+    return read
+  }
   const found = await discoverForWant(
     {
       // Only an enrolled key signs a search of Avow's directory, so an agent with no business reads
@@ -435,7 +485,7 @@ export async function chooseForSetup(
         reason: 'offer.listing_unavailable',
         notice: WANT_DIRECTORY_NEEDS_AUTHORITY,
       }),
-      testSellers: deps.testSellers,
+      testSellers,
     },
     want,
     now,
@@ -468,6 +518,11 @@ export async function chooseForSetup(
           })
         : null
       if (quoted?.booked) {
+        const budget = wantBudget(want, quoted.booked.booking, {
+          now: quoted.at,
+          ceilings,
+          testSellers: sellerIds(await testSellers()),
+        })
         return {
           kind: 'propose',
           candidate,
@@ -485,6 +540,7 @@ export async function chooseForSetup(
             },
             booking: quoted.booked.booking,
             asked,
+            ...(budget ? { budget } : {}),
           },
         }
       }
@@ -526,6 +582,11 @@ export async function chooseForSetup(
       overCeiling.push(candidate)
       continue
     }
+    const budget = wantBudget(want, booked.booking, {
+      now,
+      ceilings,
+      testSellers: sellerIds(await testSellers()),
+    })
     return {
       kind: 'propose',
       candidate,
@@ -540,6 +601,7 @@ export async function chooseForSetup(
         reasons: { buyer: wantSetupReasons(want, candidate, buyer), seller: null },
         booking: booked.booking,
         asked,
+        ...(budget ? { budget } : {}),
       },
     }
   }
@@ -552,7 +614,7 @@ export async function chooseForSetup(
 
 /** A firm quote's booking and the setup it needs, or only what came of asking. */
 type QuotedSetup =
-  | { note: FirmQuoteNote; booked: BookedWant; buyer: SetupBuyer }
+  | { note: FirmQuoteNote; booked: BookedWant; buyer: SetupBuyer; at: bigint }
   | { note: FirmQuoteNote; booked?: undefined }
 
 /**
@@ -638,6 +700,7 @@ async function quotedSetup(
     note: { outcome: 'agreed', opening, agreed: total, unitPrice: answer.quote.message.unitPrice },
     booked: built.booked,
     buyer,
+    at: answeredAt,
   }
 }
 
@@ -848,9 +911,10 @@ export async function bookSetupBooking(
   // When the person approved other terms than the folder kept, Avow may hold a refresh of the
   // booking whose answer never reached this folder, so the folder orders that one once it checks
   // as a refresh of its own.
-  const ordered = sameHex(approval.message.termsHash, booked.booking.termsHash)
+  const approved = heldApprovalMessage(approval).termsHash
+  const ordered = sameHex(approved, booked.booking.termsHash)
     ? booked
-    : await bookingToOrder(booked, read, approval.message.termsHash)
+    : await bookingToOrder(booked, read, approved)
   const agent = await sandboxAgent({
     ...reach,
     ...(read.store ? { store: read.store } : {}),

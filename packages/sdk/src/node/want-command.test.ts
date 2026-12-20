@@ -142,9 +142,9 @@ describe('avow-sandbox want from a folder with no agent', () => {
     })
     const said = out.join('\n')
 
-    // The fit is fixed-price, so the person hears the same six sentences the MCP server relays, and
-    // never that they can change the limits of a setup that approves one booking.
-    expect(said).toContain('Send your person the next six sentences as they are')
+    // The fit is fixed-price, so the person hears the same seven sentences the MCP server relays, the budget
+    // offered beside the booking among them, and never that they can change the limits of a setup that approves one booking.
+    expect(said).toContain('Send your person the next seven sentences as they are')
     expect(said).toMatch(
       /One approval with a new passkey sets up "Zushi Labs" [^\n]+\n {2}Then it books 192 H100 hours for \$384 in total [^\n]+ so it makes this one booking and no other\./,
     )
@@ -393,7 +393,7 @@ describe('avow-sandbox want from a folder with no agent', () => {
     expect(said).toContain(
       'The setup lapsed before anyone approved it, so nothing was set up. Start it again for a new link. Proposing a fresh setup for this want.',
     )
-    expect(said).toContain('Send your person the next six sentences')
+    expect(said).toContain('Send your person the next seven sentences')
     expect(fake.asks).toHaveLength(2)
     // Only the booking the new setup approved is ordered, under its own fixed id.
     const terms = fake.asks[1]?.terms as { booking: { commitmentId: string } }
@@ -482,7 +482,7 @@ describe('avow-sandbox want from a folder with no agent', () => {
     expect(proposed.reserve).toBe('76800000')
 
     // The person hears the quote first, and the count of sentences follows it, as the MCP server's.
-    expect(said).toContain('Send your person the next eight sentences as they are')
+    expect(said).toContain('Send your person the next nine sentences as they are')
     expect(said).toMatch(
       /Tinderbrook Compute \(test business\) asked \$422\.40\.\n {2}Its agent agreed \$384\.\n {2}One approval with a new passkey/,
     )

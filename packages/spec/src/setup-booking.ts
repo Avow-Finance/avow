@@ -243,6 +243,45 @@ export function setupBookingApprovalProblem(
   return null
 }
 
+/**
+ * A booking's `HumanApproval` that the setup's approval binds by its digest, so the setup's one
+ * proof proves it and it carries no signature of its own. Only a setup's booking comes this way,
+ * and only Avow's record of the setup's completion makes it count.
+ */
+export interface BoundBookingApproval {
+  bound: HumanApproval
+}
+
+/** A setup's booking approval, signed on its own or bound by the setup's approval. */
+export type SetupBookingApprovalHeld = Signed<HumanApproval> | BoundBookingApproval
+
+/** Whether a setup's booking approval is bound by the setup's approval. */
+export const isBoundBookingApproval = (h: SetupBookingApprovalHeld): h is BoundBookingApproval =>
+  'bound' in h
+
+/** The `HumanApproval` a setup's booking approval carries, however it's proven. */
+export const heldApprovalMessage = (h: SetupBookingApprovalHeld): HumanApproval =>
+  isBoundBookingApproval(h) ? h.bound : h.message
+
+/**
+ * Whether two of a setup's booking approvals are the same one, proven the same way: both signed,
+ * with the same chain, lock, signature and message, or both bound, with the same message. A bound
+ * approval never stands for a signed one, nor a signed one for a bound one.
+ */
+function sameHeldApproval(a: SetupBookingApprovalHeld, b: SetupBookingApprovalHeld): boolean {
+  const sameMessage =
+    canonicalJson(toWire(heldApprovalMessage(a))) === canonicalJson(toWire(heldApprovalMessage(b)))
+  if (isBoundBookingApproval(a) || isBoundBookingApproval(b)) {
+    return isBoundBookingApproval(a) && isBoundBookingApproval(b) && sameMessage
+  }
+  return (
+    a.chainId === b.chainId &&
+    sameHex(a.lock, b.lock) &&
+    sameHex(a.signature, b.signature) &&
+    sameMessage
+  )
+}
+
 /** Why a reserve asked with a setup's booking approval isn't that booking, as Avow refuses it. */
 export type SetupBookingReserveProblem =
   | 'setup.booking_missing'
@@ -252,17 +291,17 @@ export type SetupBookingReserveProblem =
 /**
  * Why a reserve asked with a `HumanApproval` whose nonce names a setup isn't the one booking that
  * setup approved, or null when it is. `kept` is what Avow kept when the setup landed: the booking
- * the person approved and the approval the page signed for it, both absent for a setup that
- * approved no booking. The approval asked with has to be exactly the kept one, signature and all,
- * and the reserve has to be exactly the booking: its commitment, terms hash, supplier, payee and
+ * the person approved and the approval the page signed for it, or the one the setup's approval
+ * bound, both absent for a setup that approved no booking. The approval asked with has to be
+ * exactly the kept one, proven the same way, signature and all for a signed one, and the reserve has to be exactly the booking: its commitment, terms hash, supplier, payee and
  * reserve, under the mandate the approval names. `now` is checked against the approval's expiry,
  * and a caller that reads its clock again later runs this again then. Whose agent and business
  * the setup was for are the caller's to compare, since only it holds the setup's record.
  */
 export function setupBookingReserveProblem(
-  kept: { booking: SetupBooking | undefined; approval: Signed<HumanApproval> | undefined },
+  kept: { booking: SetupBooking | undefined; approval: SetupBookingApprovalHeld | undefined },
   asked: {
-    approval: Signed<HumanApproval>
+    approval: SetupBookingApprovalHeld
     mandateHash: Hex
     commitmentId: Hex
     termsHash: Hex
@@ -274,12 +313,8 @@ export function setupBookingReserveProblem(
 ): SetupBookingReserveProblem | null {
   const { booking, approval } = kept
   if (booking === undefined || approval === undefined) return 'setup.booking_missing'
-  const m = asked.approval.message
-  const sameApproval =
-    asked.approval.chainId === approval.chainId &&
-    sameHex(asked.approval.lock, approval.lock) &&
-    sameHex(asked.approval.signature, approval.signature) &&
-    canonicalJson(toWire(m)) === canonicalJson(toWire(approval.message))
+  const m = heldApprovalMessage(asked.approval)
+  const sameApproval = sameHeldApproval(asked.approval, approval)
   if (
     !sameApproval ||
     !sameHex(m.mandateHash, asked.mandateHash) ||

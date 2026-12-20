@@ -335,12 +335,18 @@ export function setupBuyerIn(
 }
 
 /**
- * What Avow answers when a setup's agent reads its booking's approval: the `HumanApproval` the
- * setup page signed, once the setup is active and approved a booking, or null.
+ * What Avow answers when a setup's agent reads its booking's approval, once the setup is active and
+ * approved a booking: the `HumanApproval` the setup page signed, as `booking`, or the one the
+ * setup's approval bound, as `boundBooking`, which the setup's one proof proves and so carries no
+ * signature. Otherwise `booking` is null. Each shape is strict, so a reader from before bound
+ * approvals refuses an answer that carries one and funds nothing.
  */
-export const setupBookingAnswerJson = z.strictObject({
-  booking: signedHumanApprovalJson.transform((h) => h as Signed<HumanApproval>).nullable(),
-})
+export const setupBookingAnswerJson = z.union([
+  z.strictObject({
+    booking: signedHumanApprovalJson.transform((h) => h as Signed<HumanApproval>).nullable(),
+  }),
+  z.strictObject({ boundBooking: humanApprovalJson.transform((h) => h as HumanApproval) }),
+])
 export type SetupBookingAnswer = z.infer<typeof setupBookingAnswerJson>
 
 export function parseSetupCompletion(json: unknown): Parsed<SetupCompletion> {

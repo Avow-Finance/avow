@@ -529,6 +529,12 @@ export const REASON_GUIDE: Record<ReasonCode, ReasonGuide> = {
       "The price is above the mandate's price limit for one commitment, which the SDK's check and Avow's API hold the agent to.",
     next: "Tell your person. The business's administrator raises the price limit from the agent's page in the console, since `request_change` carries no field for it. Never split a booking to fit under a limit.",
   },
+  'mandate.budget_dependencies': {
+    area: 'mandate',
+    happened:
+      "The booking relies on another commitment, and the agent's mandate is a setup's weekly budget, which books none, as the SDK's check and Avow's API hold the agent to.",
+    next: "Tell your person. Book a plain service or GPU booking under the budget, or ask the business's administrator for a mandate that allows it. Never call the refusal a fault of the seller.",
+  },
   'mandate.ends_before_window': {
     area: 'mandate',
     happened: 'The mandate ends before the booking would, so it can back none of it.',

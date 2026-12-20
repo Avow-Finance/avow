@@ -56,16 +56,29 @@ export const API_PATHS = {
  * the agent, the supplier and the mandate from its own records, and the open reserves from the
  * lock, so the request carries only what the agent and the supplier agreed.
  */
-export interface ReserveApprovalRequest {
+export type ReserveApprovalRequest = {
   request: ReserveRequest
   /** The commitment's salt. Avow passes it to the supplier in its authorization. */
   salt: Hex
   agreement: SignedAgreement
   /** Which key funds the reserve, the agent's or the administrator's. */
   fundedBy: 'agent' | 'administrator'
-  /** The administrator's approval, when the mandate asks for one. */
-  humanApproval?: Signed<HumanApproval>
-}
+} & (
+  | {
+      /** The administrator's approval, when the mandate asks for one. */
+      humanApproval?: Signed<HumanApproval>
+      boundBooking?: never
+    }
+  | {
+      /**
+       * The approval of a setup's one booking that the setup's approval bound by its digest, so
+       * it carries no signature and the setup's proof proves it. Avow takes it only for exactly
+       * the booking its record of that setup holds, once.
+       */
+      boundBooking: HumanApproval
+      humanApproval?: never
+    }
+)
 
 /** Avow's answer to a reserve request, with the id of the decision Avow recorded either way. */
 export type ReserveApproval =
@@ -262,6 +275,11 @@ export const reserveApprovalRequestJson = z.strictObject({
   humanApproval: signedJson(
     "The administrator's approval of this reserve, as a signed HumanApproval, when the mandate asks for one",
   ).optional(),
+  boundBooking: objectJson
+    .describe(
+      "The HumanApproval of a setup's one booking that the setup's approval bound by its digest, unsigned, in place of humanApproval",
+    )
+    .optional(),
 })
 
 export const reserveApprovalJson = z.union([
@@ -360,6 +378,10 @@ export function parseReserveApprovalRequest(
 ): Parsed<ReserveApprovalRequest> {
   const outer = reserveApprovalRequestJson.safeParse(json)
   if (!outer.success) return { ok: false, reason: 'message.invalid' }
+  // A reserve carries a person's approval one way at most.
+  if (outer.data.humanApproval !== undefined && outer.data.boundBooking !== undefined) {
+    return { ok: false, reason: 'message.invalid' }
+  }
   const request = reserveRequestJson.safeParse(outer.data.request)
   if (!request.success) return { ok: false, reason: 'message.invalid' }
   const agreement = parseSignedAgreement(outer.data.agreement, expected)
@@ -375,16 +397,18 @@ export function parseReserveApprovalRequest(
     if (!parsed.ok) return parsed
     humanApproval = parsed.value
   }
-  return {
-    ok: true,
-    value: {
-      request: request.data,
-      salt: outer.data.salt,
-      agreement: agreement.value,
-      fundedBy: outer.data.fundedBy,
-      ...(humanApproval ? { humanApproval } : {}),
-    },
+  const base = {
+    request: request.data,
+    salt: outer.data.salt,
+    agreement: agreement.value,
+    fundedBy: outer.data.fundedBy,
   }
+  if (outer.data.boundBooking !== undefined) {
+    const bound = humanApprovalJson.safeParse(outer.data.boundBooking)
+    if (!bound.success) return { ok: false, reason: 'message.invalid' }
+    return { ok: true, value: { ...base, boundBooking: bound.data as HumanApproval } }
+  }
+  return { ok: true, value: { ...base, ...(humanApproval ? { humanApproval } : {}) } }
 }
 
 /** Parses Avow's answer to a reserve request. An approval has to be for this chain and lock. */

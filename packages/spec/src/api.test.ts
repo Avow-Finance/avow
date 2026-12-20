@@ -123,6 +123,27 @@ describe('reserve approval requests', () => {
     expect(withHuman.ok && withHuman.value.humanApproval?.message.amount).toBe(500_000_000n)
   })
 
+  it("read a setup booking's bound approval, unsigned, and never beside a signed one", () => {
+    const here = { chainId: CHAIN_ID, lock: LOCK }
+    const bound = parseReserveApprovalRequest(roundTrip({ ...request, boundBooking: human }), here)
+    expect(bound.ok && bound.value.boundBooking).toEqual(human)
+    expect(bound.ok && bound.value.humanApproval).toBeUndefined()
+    const both = roundTrip({
+      ...request,
+      boundBooking: human,
+      humanApproval: envelope('HumanApproval', human),
+    })
+    expect(parseReserveApprovalRequest(both, here)).toEqual({
+      ok: false,
+      reason: 'message.invalid',
+    })
+    const unread = roundTrip({ ...request, boundBooking: { ...human, extra: 1 } })
+    expect(parseReserveApprovalRequest(unread, here)).toEqual({
+      ok: false,
+      reason: 'message.invalid',
+    })
+  })
+
   it('refuses another chain or lock, an unknown field, a bad salt or a wrong funder', () => {
     const json = roundTrip(request)
     const here = { chainId: CHAIN_ID, lock: LOCK }

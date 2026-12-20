@@ -17,7 +17,9 @@ import {
   type SetupAsked,
   type SetupBooking,
   type SetupBookingAnswer,
+  type SetupBookingApprovalHeld,
   type SetupBookingRefresh,
+  type SetupBudget,
   type SetupBusiness,
   type SetupBuyer,
   type SetupCeilings,
@@ -29,6 +31,7 @@ import {
   setupBookingRefreshesFit,
   setupCeilingProblem,
   setupHash,
+  setupOfferedBudgetProblem,
   setupSigningKeyDigest,
   toWire,
 } from '@avow-finance/spec'
@@ -99,6 +102,11 @@ export interface SetupProposal {
    * page opens with it, and the approval binds it through the proposal's hash.
    */
   asked?: SetupAsked
+  /**
+   * A budget the person may choose on the page instead of allowing the booking once, beside a
+   * booking only, as `wantBudget` builds it. The agent offers it and never picks.
+   */
+  budget?: SetupBudget
 }
 
 /**
@@ -330,6 +338,7 @@ async function askOf(
       reasons: proposal.reasons,
       ...(proposal.booking ? { booking: proposal.booking } : {}),
       ...(proposal.asked ? { asked: proposal.asked } : {}),
+      ...(proposal.budget ? { budget: proposal.budget } : {}),
     },
     reason: 'new_business',
     signingKeyProof: proof,
@@ -492,7 +501,13 @@ export async function setUpAvow(o: SetUpOptions): Promise<AgentItem> {
     const { buyer, seller } = o.proposal
     // The seller's signing key isn't made yet, and no ceiling reads it.
     const terms = { buyer, seller: seller ? { ...seller, signingKey: zeroAddress } : null }
-    const problem = setupCeilingProblem(terms, { now, ceilings })
+    const problem =
+      setupCeilingProblem(terms, { now, ceilings }) ??
+      // A budget offered beside the booking is held to the same ceilings, its week's total among
+      // them, so the page never offers a choice nobody could approve.
+      (o.proposal.budget && o.proposal.booking
+        ? setupOfferedBudgetProblem(o.proposal.budget, o.proposal.booking, { now, ceilings })
+        : null)
     if (problem) throw new SetupProposalRefused(problem)
   }
   const sells = o.proposal ? o.proposal.seller !== null : held?.signingKey !== undefined
@@ -708,13 +723,20 @@ export async function cancelSetup(o: SetupCallOptions = {}): Promise<SetupStandi
 }
 
 /**
- * The approval of the one booking the folder's setup approved, as the setup page signed it, or
- * null when the folder's setup approved none or isn't active yet. It approves that booking alone,
- * once, and Avow's reserve check reads it again with every limit when the agent funds it.
+ * The approval of the one booking the folder's setup approved, or null when the folder's setup
+ * approved none or isn't active yet: signed on its own by the setup page, or bound by the setup's
+ * approval, which one passkey touch signed with the setup. It approves that booking alone, once,
+ * and Avow's reserve check reads it again with every limit when the agent funds it, a bound one
+ * against Avow's own record of the setup.
  */
 export async function readSetupBooking(
   o: SetupCallOptions = {},
-): Promise<SetupBookingAnswer['booking']> {
+): Promise<SetupBookingApprovalHeld | null> {
   const held = await folderSetup(o)
-  return held ? (await held.client.booking(held.requestId)).booking : null
+  if (!held) return null
+  return heldBookingApproval(await held.client.booking(held.requestId))
 }
+
+/** The booking approval an answer names, however it's proven, or null when it names none. */
+export const heldBookingApproval = (a: SetupBookingAnswer): SetupBookingApprovalHeld | null =>
+  'boundBooking' in a ? { bound: a.boundBooking } : a.booking

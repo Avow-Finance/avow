@@ -120,6 +120,8 @@ export const REASON_CODES = {
   'mandate.over_price_limit':
     "The commitment's price is above the mandate's price limit, which the SDK and Avow hold an agent to",
   'mandate.ends_before_window': 'The mandate expires before the booking window ends',
+  'mandate.budget_dependencies':
+    "The mandate is a setup's weekly budget, which books nothing that relies on another commitment, as the SDK and Avow hold an agent to",
   'mandate.replaces_mismatch':
     "The new mandate doesn't name the agent's current mandate as the one it replaces, or one in the agent's chain of mandates doesn't name the one before it",
   'mandate.change_pending':

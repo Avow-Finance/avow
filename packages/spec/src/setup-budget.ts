@@ -272,6 +272,53 @@ export function setupBudgetProblem(
 }
 
 /**
+ * Whether a buyer's mandate is shaped as `budgetBuyer` builds one: a first mandate, replacing
+ * none, that hands no booking to a person, names exactly `SETUP_BUDGET_CATEGORIES`, holds one
+ * figure as its price limit, its most for one commitment and its most held at once, and counts a
+ * total over `SETUP_BUDGET_WEEK`. It reads the mandate alone, so the SDK, which holds nothing of
+ * the setup but the mandate, reads it the same way anywhere. A mandate an administrator signed
+ * by hand in that exact shape reads as a budget too, which only refuses more.
+ */
+export function isSetupBudgetMandate(
+  m: Pick<
+    Mandate,
+    | 'approvalRule'
+    | 'categories'
+    | 'capPerCommitment'
+    | 'capOpenReserves'
+    | 'priceCapPerCommitment'
+    | 'pricePeriodLimit'
+  > & { replaces?: unknown },
+): boolean {
+  const categories = [...m.categories].sort()
+  const budget = [...SETUP_BUDGET_CATEGORIES].sort()
+  return (
+    m.replaces === undefined &&
+    m.approvalRule.kind === 'never' &&
+    categories.length === budget.length &&
+    categories.every((c, i) => c === budget[i]) &&
+    m.priceCapPerCommitment !== undefined &&
+    m.priceCapPerCommitment === m.capPerCommitment &&
+    m.capPerCommitment === m.capOpenReserves &&
+    m.pricePeriodLimit?.period === SETUP_BUDGET_WEEK
+  )
+}
+
+/**
+ * Why terms can't be booked under a buyer's mandate because it's a setup's weekly budget, or null
+ * when they can. In beta a budget books nothing that relies on another commitment, GPU time from a
+ * reseller among it, refused as `mandate.budget_dependencies`. The mandate check doesn't read it,
+ * so the SDK's check runs it before it signs anything and Avow's API runs it before it approves,
+ * and those two are the layers that hold an agent to it.
+ */
+export function budgetDependenciesProblem(
+  m: Parameters<typeof isSetupBudgetMandate>[0],
+  terms: unknown,
+): 'mandate.budget_dependencies' | null {
+  return isSetupBudgetMandate(m) && isChainedTerms(terms) ? 'mandate.budget_dependencies' : null
+}
+
+/**
  * Why the buyer's mandate a budget lands doesn't hold the agent to it, or null when it does. Beside
  * the limits `mandateCarriesSetupBuyer` checks, the mandate lets the agent book within them without
  * asking, and the agent's key holds one payment limit, in the token, of `amount` a day. Whether
