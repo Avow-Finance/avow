@@ -46,7 +46,7 @@ const npxLines = (text: string) =>
 // The one place the agent page says how an agent starts setup, so a change to it lands here and
 // nowhere else in the page.
 const START_SETUP =
-  'Start setup with the `set_up_avow` tool when your person has no Avow business yet, or with the `connect` tool and the business ID they gave you when they have one.'
+  'Start setup with the `set_up_avow` tool when your person has no Avow business yet and names nothing to buy, or with the `connect` tool and the business ID they gave you when they have one.'
 
 describe('the agent skill', () => {
   it('names every tool the MCP server has, and none it lacks', () => {

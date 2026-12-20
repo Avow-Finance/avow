@@ -129,7 +129,7 @@ export interface ConnectOptions {
 }
 
 /** The agent's waiting request, kept so asking again after a restart uses the same key. */
-interface RequestItem {
+export interface RequestItem {
   agentKey: Hex
   /** The business it asked, or null for a request that named none and isn't bound yet. */
   businessId: string | null
@@ -146,7 +146,8 @@ interface RequestItem {
   proposal?: AgentProposal
 }
 
-async function loadRequestItem(store: SandboxStore): Promise<RequestItem | null> {
+/** The folder's kept connect request, read and checked here alone, or null when it holds none. */
+export async function loadRequestItem(store: SandboxStore): Promise<RequestItem | null> {
   const text = await store.read('request')
   if (text === null) return null
   const json = readJson(text, 'request')

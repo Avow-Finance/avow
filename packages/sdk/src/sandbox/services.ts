@@ -341,9 +341,12 @@ export type SellAskOutcome =
 export const SELLER_MANDATE_ASKS_UNTAKEN =
   "This Avow deployment doesn't take seller's mandate requests, so nothing was asked."
 
-/** What asking a person to approve one sale came to. */
+/**
+ * What asking a person to approve one sale came to. `askedNow` says whether this ask sent the
+ * request, rather than finding one already waiting for the same sale.
+ */
 export type SaleAskOutcome =
-  | { ok: true; asked: AskedChange }
+  | { ok: true; asked: AskedChange; askedNow: boolean }
   | { ok: false; reason: ReasonCode; notice: string }
 
 /** What an agent is told when the deployment holds no seller's mandates, so no sale waits on a person. */
@@ -1957,7 +1960,7 @@ export async function sandboxServices(o: MailboxOptions = {}): Promise<SandboxSe
           : SALE_ASK_ELSEWHERE
         return { ok: false, reason: 'approval_request.already_waiting', notice }
       }
-      return { ok: true, asked: wait.asked }
+      return { ok: true, asked: wait.asked, askedNow: wait.askedNow }
     }
     throw new RangeError(
       "The seller's mandate doesn't hand this sale to a person, so there's nothing to approve. Quote it with sell.",
