@@ -15,14 +15,14 @@ import { tmpdir } from 'node:os'
 import { dirname, join, sep } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { describe, expect, it } from 'vitest'
+import { type AgentCommandDeps, agentCommand, initCommand, SAY_NEXT } from './agent-commands.js'
 import {
-  type AgentCommandDeps,
-  agentCommand,
+  type AgentPlace,
+  agentsRoot,
+  existingHomeAgent,
+  folderHoldsAgent,
   homeAgentNames,
-  initCommand,
-  SAY_NEXT,
-} from './agent-commands.js'
-import { type AgentPlace, agentsRoot, existingHomeAgent, folderHoldsAgent } from './agent-home.js'
+} from './agent-home.js'
 import { claudeCodeConfig, type McpClient, serverLaunch } from './mcp-clients.js'
 
 const DIST = join(dirname(fileURLToPath(import.meta.url)), '..', '..', 'dist', 'node')

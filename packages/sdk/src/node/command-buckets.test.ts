@@ -3,6 +3,7 @@ import {
   existsSync,
   mkdirSync,
   mkdtempSync,
+  readdirSync,
   readFileSync,
   realpathSync,
   symlinkSync,
@@ -13,7 +14,13 @@ import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { describe, expect, it } from 'vitest'
 import { folderHoldsAgent } from './agent-home.js'
-import { addRefusal, bucketOf, COMMAND_BUCKETS, noAgentChosen } from './command-buckets.js'
+import {
+  addRefusal,
+  bucketOf,
+  COMMAND_BUCKETS,
+  noAgentChosen,
+  onlyReads,
+} from './command-buckets.js'
 import { serverPlace } from './mcp.js'
 
 const DIST = join(dirname(fileURLToPath(import.meta.url)), '..', '..', 'dist', 'node')
@@ -135,6 +142,50 @@ describe('a command that acts with nothing choosing its agent', () => {
     }
   })
 
+  it('says the read forms of offer, tender, auction and bid have no agent to read', () => {
+    const work = temp('avow-work-')
+    const reads = [
+      ['offer', 'list'],
+      ['offer', 'listed-with-avow'],
+      ['offer', 'search', '--budget', '10'],
+      ['tender', '0xabc'],
+      ['auction', '0xabc'],
+      ['bid', '0xabc'],
+    ]
+    for (const args of reads) {
+      expect(onlyReads(args), args.join(' ')).toBe(true)
+      expect(noAgentChosen(args, {}, work, homeWith()), args.join(' ')).toContain(
+        `so ${args[0]} has no agent to read.`,
+      )
+    }
+    const acts = [
+      ['offer', 'publish'],
+      ['tender', '--quantity', '1'],
+      ['tender', '0xabc', '--order'],
+      ['bid', '0xabc', '--price', '1'],
+      ['bid', '0xabc', '--decline'],
+      ['auction', '--units', '1'],
+      ['loop'],
+    ]
+    for (const args of acts) {
+      expect(onlyReads(args), args.join(' ')).toBe(false)
+      expect(noAgentChosen(args, {}, work, homeWith()), args.join(' ')).toContain(
+        'stops before it makes one',
+      )
+    }
+  })
+
+  it('tells a folder create-avow-agent made to run npm start first', () => {
+    const work = temp('avow-work-')
+    writeFileSync(join(work, 'business.ts'), 'export default {}')
+    writeFileSync(join(work, 'agent.ts'), '')
+    const words = noAgentChosen(['loop'], {}, work, homeWith('agent')) as string
+    expect(words.split('\n')).toEqual([
+      `No agent is named and ${work} keeps none in .avow, so loop stops before it makes one.`,
+      "Run npm start here first, which sets up this folder's business and its agent, then run npx avow-sandbox loop again.",
+    ])
+  })
+
   it('points to the main agent only when it exists', () => {
     const words = noAgentChosen(
       ['offer', 'search', '--query', 'H100 hours'],
@@ -194,6 +245,60 @@ describe('a command that acts with nothing choosing its agent', () => {
       'start',
     ]) {
       expect(noAgentChosen([command], {}, work, home), command).toBeNull()
+    }
+  })
+})
+
+/** The home folder as given, and the same folder reached through a link, as HOME may name it. */
+function bothHomes(...names: string[]): { real: string; given: string }[] {
+  const real = homeWith(...names)
+  const given = join(temp('avow-link-'), 'home')
+  symlinkSync(real, given)
+  return [
+    { real, given: real },
+    { real, given },
+  ]
+}
+
+describe('connect and set-up in the home folder', () => {
+  it('stop with no agent named, under a plain and a linked HOME, and point to init', () => {
+    for (const { real, given } of bothHomes()) {
+      for (const command of ['connect', 'set-up']) {
+        const words = noAgentChosen([command], {}, real, given) as string
+        expect(words, `${command} ${given}`).toContain('this is your home folder')
+        expect(words).toContain(
+          `Run npx avow-sandbox init to make your main agent, then npx avow-sandbox --agent agent ${command}.`,
+        )
+      }
+    }
+  })
+
+  it('point to the named agent to connect, the main one first', () => {
+    for (const { real, given } of bothHomes('agent', 'buyer')) {
+      const words = noAgentChosen(['connect', '--name', 'Buying agent'], {}, real, given) as string
+      expect(words).toContain(
+        "Run npx avow-sandbox --agent agent connect --name 'Buying agent', or name another of agent, buyer.",
+      )
+      expect(words).not.toContain('init')
+    }
+    const [{ real }] = bothHomes('buyer') as [{ real: string; given: string }]
+    expect(noAgentChosen(['set-up'], {}, real, real)).toContain(
+      'Run npx avow-sandbox --agent buyer set-up.',
+    )
+  })
+
+  it('stop even where the home folder keeps an agent made there before names', () => {
+    const home = homeWith('agent')
+    writeFileSync(join(home, '.avow', 'agent.json'), '{}')
+    expect(noAgentChosen(['connect'], {}, home, home)).toContain('this is your home folder')
+  })
+
+  it('go on with AVOW_AGENT naming an agent, and in any other folder', () => {
+    for (const { real, given } of bothHomes('agent')) {
+      expect(noAgentChosen(['connect'], { AVOW_AGENT: 'agent' }, real, given)).toBeNull()
+      expect(noAgentChosen(['connect'], {}, temp('avow-work-'), given)).toBeNull()
+      expect(noAgentChosen(['init'], {}, real, given)).toBeNull()
+      expect(noAgentChosen(['agent', 'list'], {}, real, given)).toBeNull()
     }
   })
 })
@@ -335,6 +440,26 @@ describe('the built command line in a folder with no agent', () => {
     const work = temp('avow-work-')
     const done = run(CLI, ['--dir', work, 'sales'], home, home)
     expect(done.status, done.stderr).toBe(0)
+  })
+
+  it('stops connect and set-up in the home folder under a plain and a linked HOME, writing nothing', () => {
+    for (const { real, given } of bothHomes('agent')) {
+      for (const args of [
+        ['connect', '--name', 'x'],
+        ['set-up', 'status'],
+      ]) {
+        const done = run(CLI, args, given, real)
+        expect(done.status, `${args[0]} ${given}`).toBe(1)
+        expect(done.stderr).toContain('this is your home folder')
+        expect(done.stderr).toContain(`npx avow-sandbox --agent agent ${args.join(' ')}`)
+        expect(readdirSync(join(real, '.avow'))).toEqual(['agents'])
+        expect(readdirSync(join(real, '.avow', 'agents', 'agent'))).toEqual([])
+      }
+      // A leading --dir chooses the home folder on purpose, and set-up status only reads.
+      const chosen = run(CLI, ['--dir', real, 'set-up', 'status'], given, real)
+      expect(chosen.status, chosen.stderr).toBe(0)
+      expect(chosen.stdout).toContain('no setup')
+    }
   })
 
   it('starts no MCP server where nothing chose an agent, and makes none', () => {

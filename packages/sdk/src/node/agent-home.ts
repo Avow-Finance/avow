@@ -1,4 +1,4 @@
-import { lstatSync, realpathSync, statSync } from 'node:fs'
+import { lstatSync, readdirSync, realpathSync, statSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { KEY_ITEMS, storeItemFile } from '../sandbox/store.js'
@@ -111,6 +111,23 @@ export function existingHomeAgent(
   }
   const place = homeAgent(name, home)
   return isAgentFolder(place.state) ? { place } : { error: noAgentWords(name) }
+}
+
+/** The names of the agents kept in the home folder, sorted. */
+export function homeAgentNames(home: string = homedir()): AgentName[] {
+  let entries: string[]
+  try {
+    entries = readdirSync(agentsRoot(home))
+  } catch {
+    return []
+  }
+  return entries
+    .filter((e) => isAgentFolder(join(agentsRoot(home), e)))
+    .flatMap((e) => {
+      const name = agentNameOf(e)
+      return name === null ? [] : [name]
+    })
+    .sort()
 }
 
 /** The agent kept in the home folder under its name. */

@@ -2,9 +2,12 @@ import { existsSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
 import {
+  AGENT_ENV,
   chosenAgentPlace,
   DEFAULT_AGENT,
   folderHoldsAgent,
+  homeAgentNames,
+  isHomeFolder,
   noAgentChosenLines,
 } from './agent-home.js'
 import { shellLine } from './shell-words.js'
@@ -83,12 +86,46 @@ export function bucketOf(args: readonly string[]): CommandBucket | 'unknown' {
 /** The buckets that go on with no agent chosen. Every other one stops, `unknown` among them. */
 const GOES_ON: ReadonlySet<CommandBucket | 'unknown'> = new Set(['creates', 'free', 'own'])
 
+/** The commands that make an agent in the folder they run in, which never runs in the home folder. */
+const MAKES_HERE: ReadonlySet<string> = new Set(['connect', 'set-up'])
+
+/** Flags that make a notice command act, posting, bidding, ordering or declining. */
+const NOTICE_ACTS: ReadonlySet<string> = new Set(['--price', '--offer', '--order', '--decline'])
+
+/**
+ * Whether a command line only reads: `sales` and `thread`, `offer list`, `offer listed-with-avow`
+ * and `offer search`, and `tender`, `auction` or `bid` given a notice and nothing that acts on it.
+ */
+export function onlyReads(args: readonly string[]): boolean {
+  const [word, next] = args
+  if (word === undefined) return false
+  if (bucketOf(args) === 'reads') return true
+  if (word === 'offer') return next === 'list' || next === 'listed-with-avow' || next === 'search'
+  if (word === 'tender' || word === 'auction' || word === 'bid') {
+    return next !== undefined && !next.startsWith('--') && !args.some((a) => NOTICE_ACTS.has(a))
+  }
+  return false
+}
+
+/** The files create-avow-agent puts in the folder it makes, which its own `npm start` sets up. */
+const SAMPLE_FILES = ['business.ts', 'agent.ts'] as const
+
+/** Whether a folder is one create-avow-agent made, whose own `npm start` sets up its agent. */
+export const isSampleFolder = (cwd: string): boolean =>
+  SAMPLE_FILES.every((file) => existsSync(join(cwd, file)))
+
+/** What a folder create-avow-agent made says before `npm start` has set up its agent. */
+const runNpmStartFirst = (command: string): string =>
+  `Run npm start here first, which sets up this folder's business and its agent, then run ${command} again.`
+
 /**
  * Why a command line given no `--agent` and no `--dir` stops, or null when it goes on. It goes on
  * for a command that makes an agent, needs none or chooses for itself, and for any other once
  * `chosenAgentPlace` finds an agent, so the two read one rule. Only the working folder is read,
  * never one above it, and the `.avow` in the home folder counts only as `folderHoldsAgent` says.
- * A name in `AVOW_AGENT` that names no agent throws, as `chosenAgentPlace` does.
+ * `connect` and `set-up` make their agent in the folder they run in, so in the home folder, whose
+ * `.avow` holds the named agents, they stop too unless `AVOW_AGENT` names one. A name in
+ * `AVOW_AGENT` that names no agent throws, as `chosenAgentPlace` does.
  */
 export function noAgentChosen(
   args: readonly string[],
@@ -97,11 +134,17 @@ export function noAgentChosen(
   home: string = homedir(),
 ): string | null {
   const bucket = bucketOf(args)
-  if (GOES_ON.has(bucket) || chosenAgentPlace(env, cwd, home) !== null) return null
   const command = shellLine(args)
-  const why = bucket === 'reads' ? 'has no agent to read' : 'stops before it makes one'
+  if (MAKES_HERE.has(args[0] ?? '') && isHomeFolder(cwd, home)) {
+    const named = env[AGENT_ENV]
+    return named !== undefined && named !== '' ? null : inHomeWords(args, command, home)
+  }
+  if (GOES_ON.has(bucket) || chosenAgentPlace(env, cwd, home) !== null) return null
+  const why = onlyReads(args) ? 'has no agent to read' : 'stops before it makes one'
+  const first = `No agent is named and ${cwd} keeps none in .avow, so ${args[0]} ${why}.`
+  if (isSampleFolder(cwd)) return `${first}\n${runNpmStartFirst(`npx avow-sandbox ${command}`)}`
   return [
-    `No agent is named and ${cwd} keeps none in .avow, so ${args[0]} ${why}.`,
+    first,
     ...noAgentChosenLines(
       {
         useMain: `npx avow-sandbox --agent ${DEFAULT_AGENT} ${command}`,
@@ -110,6 +153,24 @@ export function noAgentChosen(
       },
       home,
     ),
+  ].join('\n')
+}
+
+/**
+ * What `connect` or `set-up` says in the home folder with no agent named: the named agent to run
+ * it as, the main one first, or `init` when there's none yet.
+ */
+function inHomeWords(args: readonly string[], command: string, home: string): string {
+  const names = homeAgentNames(home)
+  const pick = names.includes(DEFAULT_AGENT as (typeof names)[number])
+    ? DEFAULT_AGENT
+    : (names[0] ?? null)
+  return [
+    `${args[0]} makes its agent in the folder it runs in, and this is your home folder, where .avow keeps your named agents, so it stops and makes nothing.`,
+    pick === null
+      ? `Run npx avow-sandbox init to make your main agent, then npx avow-sandbox --agent ${DEFAULT_AGENT} ${command}.`
+      : `Run npx avow-sandbox --agent ${pick} ${command}${names.length > 1 ? `, or name another of ${names.join(', ')}` : ''}.`,
+    `For an agent just for one project, run ${args[0]} in that project's folder.`,
   ].join('\n')
 }
 
@@ -136,9 +197,6 @@ export function serverNoAgentWords(cwd: string, home: string = homedir()): strin
   ].join('\n')
 }
 
-/** The files create-avow-agent puts in the folder it makes, which its own `npm start` sets up. */
-const SAMPLE_FILES = ['business.ts', 'agent.ts'] as const
-
 /**
  * Why `mcp add` gives a client no agent, or null when it goes on: the working folder keeps no
  * agent in `.avow` and no leading `--dir` chose it, so the client would make one wherever it ran.
@@ -151,8 +209,8 @@ export function addRefusal(
   folderChosen = false,
 ): string | null {
   if (folderChosen || folderHoldsAgent(cwd, home)) return null
-  if (SAMPLE_FILES.every((file) => existsSync(join(cwd, file)))) {
-    return `mcp add gives a client the agent kept in this folder's .avow, and ${cwd} has none yet, so it adds nothing. Run npm start here first, which sets up this folder's business and its agent, then run mcp add ${client} again.`
+  if (isSampleFolder(cwd)) {
+    return `mcp add gives a client the agent kept in this folder's .avow, and ${cwd} has none yet, so it adds nothing. ${runNpmStartFirst(`mcp add ${client}`)}`
   }
   return [
     `mcp add gives a client the agent kept in this folder's .avow, and ${cwd} keeps none, so it adds nothing.`,

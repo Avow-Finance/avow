@@ -19,6 +19,7 @@ import {
   folderHoldsAgent,
   HOME_STATE_OWN,
   homeAgent,
+  homeAgentNames,
   isAgentFolder,
   isHomeFolder,
   SANDBOX_DIR,
@@ -234,23 +235,6 @@ export async function agentCommand(
 function fail(deps: AgentCommandDeps, line: string): number {
   deps.print(line)
   return 1
-}
-
-/** The names of the agents kept in the home folder, sorted. */
-export function homeAgentNames(home: string): AgentName[] {
-  let entries: string[]
-  try {
-    entries = readdirSync(agentsRoot(home))
-  } catch {
-    return []
-  }
-  return entries
-    .filter((e) => isAgentFolder(join(agentsRoot(home), e)))
-    .flatMap((e) => {
-      const name = agentNameOf(e)
-      return name === null ? [] : [name]
-    })
-    .sort()
 }
 
 /** Where a client's entry points that isn't one of the named agents, in a sentence. */
