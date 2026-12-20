@@ -1,5 +1,6 @@
 import { zeroHash } from 'viem'
 import { describe, expect, it } from 'vitest'
+import { z } from 'zod'
 import { approvalBasisHash, approvalTermsHash } from './approval-request.js'
 import { defaultBusinessName } from './business-name.js'
 import { digestOf, humanApprovalTypedData, mandateHash } from './eip712.js'
@@ -20,6 +21,7 @@ import {
   setupBookingApprovalDigest,
   setupCompletionBookingProblem,
   setupCompletionJson,
+  setupCompletionJsonWith,
 } from './setup-approval.js'
 import {
   type SetupBooking,
@@ -753,6 +755,20 @@ describe("a setup's approval that binds its booking's approval", () => {
       expect(reads({ boundBooking: wire(human) })).toBe(true)
       expect(reads({ booking: wire(signed) })).toBe(true)
       expect(reads({ boundBooking: wire(human), booking: wire(signed) })).toBe(false)
+      const withSession = setupCompletionJsonWith({ session: z.string() })
+      expect(withSession.safeParse({ ...body, session: 's' }).success).toBe(true)
+      expect(withSession.safeParse(body).success).toBe(false)
+      expect(
+        withSession.safeParse({
+          ...body,
+          session: 's',
+          boundBooking: wire(human),
+          booking: wire(signed),
+        }).success,
+      ).toBe(false)
+      expect(withSession.parse({ ...body, session: 's', boundBooking: wire(human) }).session).toBe(
+        's',
+      )
       const read = setupCompletionJson.parse({ ...body, boundBooking: wire(human) })
       expect(read.boundBooking).toEqual(human)
       expect(read.booking).toBeUndefined()

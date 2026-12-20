@@ -294,9 +294,19 @@ const boundCompletionJson = z.strictObject({
  */
 export type SetupCompletion = z.infer<typeof signedCompletionJson> & SetupBookingProof
 
-export const setupCompletionJson = z
-  .union([signedCompletionJson, boundCompletionJson])
-  .transform((c) => c as SetupCompletion)
+/**
+ * A reader of a completion with `extra` fields beside it, such as the console session a server
+ * reads with one, built from the same two shapes so no reader copies them. Each shape stays
+ * strict, so a body that carries both a signed and a bound booking approval is refused.
+ */
+export function setupCompletionJsonWith<E extends z.ZodRawShape>(extra: E) {
+  return z
+    .union([signedCompletionJson.extend(extra), boundCompletionJson.extend(extra)])
+    .transform((c) => c as unknown as SetupCompletion & z.output<z.ZodObject<E>>)
+}
+
+/** A completion, read at the boundary. */
+export const setupCompletionJson = setupCompletionJsonWith({})
 
 /**
  * The buyer's mandate a completion carries once `transaction` put the agent's key on: the mandate

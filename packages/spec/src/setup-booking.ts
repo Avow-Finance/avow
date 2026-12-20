@@ -95,8 +95,8 @@ export const setupBookingLapse = (b: Pick<SetupBooking, 'terms'>): bigint =>
  * booking's reserve, so the lock holds the agent to that amount, and the mandate lasts until the
  * booking's reserve is released, since the reserve check refuses a mandate that ends before. A price
  * limit the mandate holds is at least the booking's price, so nobody approves a booking the agent
- * could never fund. The
- * booking has to be approvable still, with time left for the supplier to accept once it's funded.
+ * could never fund. The booking has to be approvable still, with time left for the supplier to
+ * accept once it's funded.
  */
 export function setupBookingProblem(
   booking: SetupBooking,
