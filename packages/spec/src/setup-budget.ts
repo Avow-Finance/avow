@@ -89,9 +89,12 @@ export const setupBudgetEnd = (now: bigint): bigint => endOfUtcDay(now + SETUP_B
  * Whether a budget's end is the one a weekly budget has at `now`: `setupBudgetEnd(now)`, or the
  * end a budget proposed a little earlier has, when midnight in UTC fell in between. A budget is
  * checked when the agent proposes it and again when the person approves, up to `SETUP_LIFETIME`
- * later, and the agent's clock may run `SERVICE_ORDER_CLOCK_SKEW` ahead of Avow's, so the end a
- * budget proposed that much earlier still stands. No other end does, so a budget is never shorter
- * than a week.
+ * later, so the end it had when it was proposed still stands then. The grace also covers an agent
+ * whose clock runs up to `SERVICE_ORDER_CLOCK_SKEW` behind Avow's, which builds the end of the day
+ * before when Avow has passed midnight. An agent whose clock runs ahead and proposes in the last
+ * minute before midnight builds the next day's end, which Avow refuses, the safe direction, since
+ * that budget would run longer than a week. No other end stands, so a budget is never shorter than
+ * a week.
  */
 export function isWeeklyBudgetEnd(expiry: bigint, now: bigint): boolean {
   const grace = SETUP_LIFETIME + SERVICE_ORDER_CLOCK_SKEW
