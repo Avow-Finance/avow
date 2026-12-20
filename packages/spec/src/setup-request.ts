@@ -21,13 +21,13 @@ import {
 import {
   budgetBuyer,
   isBudgetBuyer,
-  SETUP_BUDGET_WEEK,
   type SetupAllowed,
   type SetupBudget,
   type SetupBudgetChoice,
   setupAllowedJson,
   setupBudgetJson,
   setupBudgetProblem,
+  setupBudgetWeeklyDefault,
 } from './setup-budget.js'
 import { SETUP_LIFETIME } from './setup-lifetime.js'
 import {
@@ -174,9 +174,7 @@ export const setupApprovedHash = (approved: SetupApproved): Hex =>
  *
  * A limit over a period has no ceiling of its own. Leaving it out is always allowed, and one that's
  * there only narrows what the mandate allows, so a ceiling on it would refuse a tighter mandate and
- * pass a looser one. The key's daily limit is what holds what an agent moves over time. A budget's
- * total for the week is such a limit, and only its window is held to a ceiling, the lifetime one,
- * by `setupBudgetCeilingProblem`.
+ * pass a looser one. The key's daily limit is what holds what an agent moves over time.
  */
 export interface SetupCeilings {
   /** The most a buyer's mandate may allow for one commitment, in base units. */
@@ -336,30 +334,6 @@ export function setupDailyLimitProblem(
 }
 
 /**
- * Why a budget set to `choice` asks for more than the ceilings allow at `now`, beside what
- * `setupCeilingProblem` reads of the mandate `budgetBuyer` builds, or null when it doesn't. The
- * agent's key moves up to the amount a day, so the amount is held to the daily ceiling. The total
- * for the week counts prices, which no ceiling on money measures, so its amount has no ceiling, and
- * the seven days it counts back over are held within the lifetime ceiling, read as a buyer's
- * mandate's lifetime is, to the end of the UTC day it falls on.
- */
-export function setupBudgetCeilingProblem(
-  choice: SetupBudgetChoice,
-  c: { now: bigint; ceilings: SetupCeilings },
-): SetupProblem | null {
-  const daily = setupDailyLimitProblem(choice.amount, c.ceilings)
-  if (daily) return daily
-  const lifetime = c.ceilings.lifetime
-  if (runsPast(c.now + SETUP_BUDGET_WEEK, c.now, lifetime)) {
-    return {
-      code: 'setup.over_ceiling',
-      detail: `The budget's total for the week counts back over ${days(SETUP_BUDGET_WEEK)}, longer than the ${days(lifetime)} a setup may allow here`,
-    }
-  }
-  return null
-}
-
-/**
  * Why the payment limits a setup's buyer's mandate gives the agent's key ask for more than the
  * ceilings allow, or null when they don't. The setup page sets them, not the agent, so they're
  * outside a setup's terms and are read from the mandate that carries them out. Each limit holds no
@@ -440,12 +414,13 @@ export interface SetupTermsToCheck {
  * `setupAskedProblem` reads it, refused with its `booking.*` code. Then each is held to the
  * ceilings by `setupCeilingProblem`. It reads only what's in front of it.
  *
- * A budget offered beside the booking stands at its own amount and total for the week as
- * `setupBudgetProblem` reads it, and its mandate, amount a day and week are held to the ceilings
- * too, so an agent can't offer a choice nobody could approve. When the person chose the budget, the
- * buyer's mandate is exactly the one `budgetBuyer` builds at the amount and total they chose, which
- * stands beside the booking in place of the narrow mandate Allow once approves. A choice for Allow once, or none, is held to
- * `setupBookingProblem` as before.
+ * A budget offered beside the booking proposes its total for the week at exactly
+ * `setupBudgetWeeklyDefault` of its amount, since only the person changes the total. It stands at
+ * its own amount and total as `setupBudgetProblem` reads it, and its mandate and amount a day are
+ * held to the ceilings too, so an agent can't offer a choice nobody could approve. When the person
+ * chose the budget, the buyer's mandate is exactly the one `budgetBuyer` builds at the amount and
+ * total they chose, which stands beside the booking in place of the narrow mandate Allow once
+ * approves. A choice for Allow once, or none, is held to `setupBookingProblem` as before.
  */
 export function setupTermsProblem(
   t: SetupTermsToCheck,
@@ -479,6 +454,13 @@ export function setupTermsProblem(
   if (t.allowed !== undefined && t.booking === undefined) {
     return no('A choice comes with a booking')
   }
+  // The agent proposes the week's total at its default, and only the person changes it, on the page.
+  if (
+    t.budget !== undefined &&
+    t.budget.weeklyTotal !== setupBudgetWeeklyDefault(t.budget.amount)
+  ) {
+    return no("The agent proposes the week's total as three bookings at the budget's amount")
+  }
   if (t.booking !== undefined) {
     const chosen: SetupBudgetChoice | null = t.allowed?.kind === 'budget' ? t.allowed : null
     if (chosen !== null) {
@@ -495,8 +477,8 @@ export function setupTermsProblem(
       }
       const budgeted = setupBudgetProblem(t.budget, chosen, t.booking, c.now)
       if (budgeted) return budgeted
-      const over = setupBudgetCeilingProblem(chosen, c)
-      if (over) return over
+      const daily = setupDailyLimitProblem(chosen.amount, c.ceilings)
+      if (daily) return daily
     } else {
       const booked = setupBookingProblem(t.booking, t, c.now)
       if (booked) return booked
@@ -508,8 +490,8 @@ export function setupTermsProblem(
           c,
         )
         if (over) return over
-        const overBudget = setupBudgetCeilingProblem(t.budget, c)
-        if (overBudget) return overBudget
+        const daily = setupDailyLimitProblem(t.budget.amount, c.ceilings)
+        if (daily) return daily
       }
     }
     // The page opens with what the person asked for, so the booking beside it has to carry it out.

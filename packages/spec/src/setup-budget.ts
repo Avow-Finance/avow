@@ -60,7 +60,10 @@ export const SETUP_BUDGET_WEEK = SETUP_BUDGET_DAYS * DAY
 /** How many bookings at the budget's amount its total for the week comes to unless the person changes it. */
 export const SETUP_BUDGET_WEEKLY_BOOKINGS = 3n
 
-/** The total for the week an agent proposes beside a budget of `amount`: three bookings' worth. */
+/**
+ * The total for the week beside a budget of `amount`: three bookings' worth. An agent proposes
+ * exactly this, and only the person changes it, on the page.
+ */
 export const setupBudgetWeeklyDefault = (amount: bigint): bigint =>
   amount * SETUP_BUDGET_WEEKLY_BOOKINGS
 
@@ -73,21 +76,30 @@ export const setupBudgetWeeklyDefault = (amount: bigint): bigint =>
  */
 export const SETUP_BUDGET_CATEGORIES: readonly SetupCategory[] = TRIAL_CATEGORIES
 
+/** What a total for the week holds, in the words a reader hears when one doesn't. */
+const WEEKLY_TOTAL_RULE = "a week's total of at least the budget for one booking"
+
+/** Whether a total for the week holds at least one booking at the amount. */
+const totalHoldsAmount = (b: { amount: bigint; weeklyTotal: bigint }) => b.weeklyTotal >= b.amount
+
 /**
  * The budget an agent proposes: its amount, its total for the week, the suppliers it may book
  * with, and when it ends. Its categories are always `SETUP_BUDGET_CATEGORIES`, so the agent names
  * none. Nothing here checks who the suppliers are, and the SDK names the deployment's test sellers.
  *
  * `weeklyTotal` is required. It joined after budgets did, before any reader took a budget, so no
- * setup or approval anyone signed carries a budget without it.
+ * setup or approval anyone signed carries a budget without it. It's at least the amount where it
+ * enters, and `setupTermsProblem` holds a proposed one to `setupBudgetWeeklyDefault`.
  */
-export const setupBudgetJson = z.strictObject({
-  amount: u256,
-  /** The most the agent's bookings may come to in any seven days, in micros, at least `amount`. */
-  weeklyTotal: u256,
-  suppliers: setupBuyerJson.shape.suppliers,
-  expiry: u64,
-})
+export const setupBudgetJson = z
+  .strictObject({
+    amount: u256,
+    /** The most the agent's bookings may come to in any seven days, in micros, at least `amount`. */
+    weeklyTotal: u256,
+    suppliers: setupBuyerJson.shape.suppliers,
+    expiry: u64,
+  })
+  .refine(totalHoldsAmount, WEEKLY_TOTAL_RULE)
 export type SetupBudget = z.infer<typeof setupBudgetJson>
 
 /**
@@ -104,7 +116,9 @@ export type SetupBudgetChoice = Pick<SetupBudget, 'amount' | 'weeklyTotal'>
  */
 export const setupAllowedJson = z.discriminatedUnion('kind', [
   z.strictObject({ kind: z.literal('once') }),
-  z.strictObject({ kind: z.literal('budget'), amount: u256, weeklyTotal: u256 }),
+  z
+    .strictObject({ kind: z.literal('budget'), amount: u256, weeklyTotal: u256 })
+    .refine(totalHoldsAmount, WEEKLY_TOTAL_RULE),
 ])
 export type SetupAllowed = z.infer<typeof setupAllowedJson>
 
@@ -265,11 +279,8 @@ export function setupChoiceMandateProblem(
  * and a day, or null for no upper bound. The setup page holds its field to them, and
  * `setupTermsProblem` refuses an amount outside them.
  *
- * The total for the week is at least the amount, and no ceiling bounds it from above. Each of a
- * deployment's ceilings on money counts reserves, one commitment's, those held at once or those the
- * key moves in a day, and the total counts prices, so none of them measures it. The total only ever
- * narrows the budget's mandate, which would otherwise have no limit over a period, and the window
- * it counts over is held within the lifetime ceiling by `setupBudgetCeilingProblem`.
+ * The bounds of the total for the week are read from the amount the person sets, with
+ * `setupWeeklyTotalBounds`.
  */
 export function setupBudgetBounds(
   booking: SetupBooking,
@@ -285,4 +296,16 @@ export function setupBudgetBounds(
     bigint | null
   >((low, c) => (c === null ? low : low === null || c < low ? c : low), null)
   return { least, most }
+}
+
+/**
+ * The bounds a person may set a budget's total for the week to, at `amount`: at least the amount,
+ * and the default the page shows, three bookings at the amount, which the total follows while the
+ * person hasn't changed it. No ceiling bounds it from above. Each of a deployment's ceilings on
+ * money counts reserves, one commitment's, those held at once or those the key moves in a day, and
+ * the total counts prices, so none of them measures it. The total only ever narrows the budget's
+ * mandate, which would otherwise have no limit over a period.
+ */
+export function setupWeeklyTotalBounds(amount: bigint): { least: bigint; default: bigint } {
+  return { least: amount, default: setupBudgetWeeklyDefault(amount) }
 }

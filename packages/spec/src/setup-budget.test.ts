@@ -51,6 +51,7 @@ import {
   setupBudgetProblem,
   setupBudgetWeeklyDefault,
   setupChoiceMandateProblem,
+  setupWeeklyTotalBounds,
 } from './setup-budget.js'
 import { reasonsFit, type SetupBuyer, TRIAL_CATEGORIES } from './setup-proposal.js'
 import {
@@ -445,7 +446,7 @@ describe("a setup's terms with a budget", () => {
 
   it('refuse a budget that could not carry the booking', () => {
     expect(
-      setupTermsProblem({ ...terms, budget: { ...budget, amount: PRICE - 1n } }, checks),
+      setupTermsProblem({ ...terms, budget: { ...budget, ...pick(PRICE - 1n) } }, checks),
     ).toEqual({ code: 'setup.terms_invalid', detail: "The budget is at least the booking's price" })
   })
 
@@ -1017,11 +1018,38 @@ describe("a budget's total for the week", () => {
     })
   })
 
-  it('refuses an offered total under the amount', () => {
-    expect(setupTermsProblem({ ...terms, budget: weekly(budget.amount - 1n) }, checks)).toEqual({
-      code: 'setup.terms_invalid',
-      detail: "The week's total is at least the budget for one booking",
+  it('reads no total under the amount, in a budget or a choice', () => {
+    expect(setupBudgetJson.safeParse(wire(weekly(budget.amount))).success).toBe(true)
+    expect(setupBudgetJson.safeParse(wire(weekly(budget.amount - 1n))).success).toBe(false)
+    const choice = (weeklyTotal: bigint) => ({
+      kind: 'budget',
+      amount: String(LEAST),
+      weeklyTotal: String(weeklyTotal),
     })
+    expect(setupAllowedJson.safeParse(choice(LEAST)).success).toBe(true)
+    expect(setupAllowedJson.safeParse(choice(LEAST - 1n)).success).toBe(false)
+    expect(setupTermsJson.safeParse(wire({ ...terms, budget: weekly(1n) })).success).toBe(false)
+  })
+
+  it('takes from the agent only the default total, so only the person changes it', () => {
+    const own = {
+      code: 'setup.terms_invalid',
+      detail: "The agent proposes the week's total as three bookings at the budget's amount",
+    }
+    expect(setupTermsProblem({ ...terms, budget: weekly(budget.amount * 3n) }, checks)).toBeNull()
+    expect(
+      setupTermsProblem({ ...terms, budget: weekly(budget.amount * 3n + 1n) }, checks),
+    ).toEqual(own)
+    expect(setupTermsProblem({ ...terms, budget: weekly(budget.amount * 2n) }, checks)).toEqual(own)
+    expect(setupTermsProblem({ ...terms, budget: weekly(budget.amount - 1n) }, checks)).toEqual(own)
+    // An approval of a budget the agent proposed with its own total is refused too.
+    const proposedOwn = { ...terms, budget: weekly(budget.amount * 10n) }
+    expect(setupApprovedProblem(proposedOwn, approved(LEAST, LEAST * 3n), checks)).toEqual(own)
+  })
+
+  it('gives the page its least and the default that follows the amount', () => {
+    expect(setupWeeklyTotalBounds(AMOUNT)).toEqual({ least: AMOUNT, default: 1_200_000_000n })
+    expect(setupWeeklyTotalBounds(500_000_000n).default).toBe(1_500_000_000n)
   })
 
   it('takes the total the person changed it to, and holds the mandate to it', () => {
@@ -1044,13 +1072,11 @@ describe("a budget's total for the week", () => {
     expect(setupApprovedProblem(terms, approved(LEAST, LEAST * 1_000n), tight)).toBeNull()
   })
 
-  it('counts back over a window held within the lifetime ceiling', () => {
+  it("runs no longer than the lifetime ceiling, as the budget's own end is held", () => {
     const short = ceilings({ lifetime: 6n * DAY })
-    expect(setupApprovedProblem(terms, approved(LEAST, LEAST * 3n), short)).toEqual({
-      code: 'setup.over_ceiling',
-      detail:
-        "The budget's total for the week counts back over 7 days, longer than the 6 days a setup may allow here",
-    })
+    expect(setupApprovedProblem(terms, approved(LEAST, LEAST * 3n), short)?.code).toBe(
+      'setup.over_ceiling',
+    )
     expect(setupTermsProblem(terms, short)?.code).toBe('setup.over_ceiling')
     const week = ceilings({ lifetime: 7n * DAY })
     expect(setupApprovedProblem(terms, approved(LEAST, LEAST * 3n), week)).toBeNull()
