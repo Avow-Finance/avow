@@ -17,9 +17,7 @@ import {
   digestOf,
   enforceableTerms,
   type HumanApproval,
-  heldApprovalMessage,
   humanApprovalFits,
-  isBoundBookingApproval,
   isChainedTerms,
   isKeySignature,
   isTermsV1,
@@ -37,7 +35,6 @@ import {
   type ReasonCode,
   type RefusalLayer,
   type ReserveRequest,
-  type SetupBookingApprovalHeld,
   type Signed,
   type SignedAgreement,
   type StartReceipt,
@@ -286,28 +283,13 @@ export interface SignedQuote {
   disclosed?: readonly unknown[]
   /**
    * The administrator's approval of exactly this booking, as a setup that approved one booking
-   * carries it, signed on its own or bound by the setup's approval. Where the mandate hands the
-   * reserve to a person it's read only after every limit has passed, so it lifts none, and Avow's
-   * reserve check reads it again, a bound one against Avow's record of the setup.
+   * carries it. One the setup's approval bound comes with `BOUND_SIGNATURE` and goes to Avow
+   * unchanged. Where the mandate hands the reserve to a person it's read only after every limit has
+   * passed, so it lifts none, and Avow's reserve check reads it again, a bound one against Avow's
+   * record of the setup.
    */
-  humanApproval?: SetupBookingApprovalHeld
+  humanApproval?: Signed<HumanApproval>
 }
-
-/**
- * How a reserve request carries a person's approval: a signed one as `humanApproval`, a setup's
- * bound one as `boundBooking`, or neither.
- */
-const personOf = (
-  h: SetupBookingApprovalHeld | undefined,
-):
-  | { humanApproval: Signed<HumanApproval> }
-  | { boundBooking: HumanApproval }
-  | Record<never, never> =>
-  h === undefined
-    ? {}
-    : isBoundBookingApproval(h)
-      ? { boundBooking: h.bound }
-      : { humanApproval: h }
 
 /**
  * A booking whose funding failed after Avow approved it. The agent has already read the lock
@@ -724,24 +706,23 @@ export function createAgent<A extends AvowApi>(config: AgentConfig<A>): Agent<A>
    */
   async function mandateCheck(
     request: MandateCheckInput['request'],
-    person?: { approval: SetupBookingApprovalHeld; termsHash: Hex },
+    person?: { approval: Signed<HumanApproval>; termsHash: Hex },
   ): Promise<ReasonCode | null> {
     const allowed = await mandateResult(request)
     if (allowed.result === 'approved') return null
     if (allowed.result === 'denied' || !person || isChainedTerms(request.terms)) {
       return allowed.reason
     }
-    // A bound approval carries no envelope, since the setup's own proof proves it, which Avow
-    // checked when the setup landed and checks again against its record when it approves.
-    const envelope = isBoundBookingApproval(person.approval)
-      ? null
-      : checkEnvelope(person.approval, {
-          type: 'HumanApproval',
-          chainId: d.chainId,
-          lock: d.verifyingContract,
-        })
+    // The SDK reads no signature here, so a setup's bound approval, served with `BOUND_SIGNATURE`,
+    // reads as any other. Avow's reserve check takes a bound one only against its record of the
+    // setup, whose one proof proves it.
+    const envelope = checkEnvelope(person.approval, {
+      type: 'HumanApproval',
+      chainId: d.chainId,
+      lock: d.verifyingContract,
+    })
     const fits = humanApprovalFits(
-      heldApprovalMessage(person.approval),
+      person.approval.message,
       {
         mandateHash: mHash,
         commitmentId: request.commitmentId,
@@ -810,7 +791,7 @@ export function createAgent<A extends AvowApi>(config: AgentConfig<A>): Agent<A>
     agreement: TermsAgreement
     supplierSignature: Hex
     disclosed?: readonly unknown[]
-    humanApproval?: SetupBookingApprovalHeld
+    humanApproval?: Signed<HumanApproval>
   }): Promise<QuoteResult> {
     // Version 3 terms meet the whole mandate check only once Avow's approval names the owner of
     // each booking they rely on. The limits on the price read no lock, so they're held here, before
@@ -839,7 +820,7 @@ export function createAgent<A extends AvowApi>(config: AgentConfig<A>): Agent<A>
     salt: Hex
     signed: SignedAgreement
     disclosed?: readonly unknown[]
-    humanApproval?: SetupBookingApprovalHeld
+    humanApproval?: Signed<HumanApproval>
   }): Promise<QuoteResult> {
     const { supplier, terms, salt, signed } = a
     const agreement = signed.message
@@ -850,7 +831,8 @@ export function createAgent<A extends AvowApi>(config: AgentConfig<A>): Agent<A>
       salt,
       agreement: signed,
       fundedBy: 'agent',
-      ...personOf(a.humanApproval),
+      // A bound approval goes back exactly as Avow served it, with its empty signature.
+      ...(a.humanApproval ? { humanApproval: a.humanApproval } : {}),
     })
     if (!answer.ok) {
       return { ok: false, reason: answer.reason, layer: 'avow', decisionId: answer.decisionId }

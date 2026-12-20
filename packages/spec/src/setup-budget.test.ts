@@ -28,6 +28,8 @@ import {
   setupCompletionJsonWith,
 } from './setup-approval.js'
 import {
+  BOUND_SIGNATURE,
+  isBoundBookingApproval,
   type SetupBooking,
   setupBookingApprovalExpiry,
   setupBookingApprovalOf,
@@ -782,6 +784,15 @@ describe("a setup's approval that binds its booking's approval", () => {
     expect(setupApprovalJson.safeParse({ ...json, bookingApproval: zeroHash }).success).toBe(false)
   })
 
+  it('reads as a SetupApproval, so a parsed one goes straight to its digest', () => {
+    const read: SetupApproval = setupApprovalJson.parse(wire(binding))
+    expect(setupApprovalDigest(read, DOMAIN)).toBe(setupApprovalDigest(binding, DOMAIN))
+    // One that binds no booking leaves the field out, and keeps its version 1 digest.
+    const plain: SetupApproval = setupApprovalJson.parse(wire(approval))
+    expect(Object.keys(plain)).not.toContain('bookingApproval')
+    expect(setupApprovalDigest(plain, DOMAIN)).toBe(setupApprovalDigest(approval, DOMAIN))
+  })
+
   it('binds a booking approval only when it approves a booking', () => {
     const c = { now: NOW, ceilings: NO_SETUP_CEILINGS }
     const held = { ...request, terms: { ...terms } }
@@ -1228,15 +1239,23 @@ describe("a setup's booking approval as Avow serves it", () => {
     setupBookingApprovalExpiry(booking, NOW),
   )
 
-  it('reads a signed one, none, or a bound one alone', () => {
+  it('reads a bound one in its envelope with the empty signature, unchanged', () => {
     expect(setupBookingAnswerJson.safeParse({ booking: null }).success).toBe(true)
-    const bound = setupBookingAnswerJson.safeParse({ boundBooking: wire(approval) })
-    expect(bound.success && 'boundBooking' in bound.data && bound.data.boundBooking).toEqual(
-      approval,
+    const envelope = {
+      type: 'HumanApproval' as const,
+      schemaVersion: '1',
+      chainId: DOMAIN.chainId,
+      lock: DOMAIN.verifyingContract,
+      message: approval,
+      signature: BOUND_SIGNATURE,
+    }
+    const read = setupBookingAnswerJson.safeParse({ booking: wire(envelope) })
+    expect(read.success && read.data.booking).toEqual(envelope)
+    expect(read.success && read.data.booking && isBoundBookingApproval(read.data.booking)).toBe(
+      true,
     )
-    expect(
-      setupBookingAnswerJson.safeParse({ booking: null, boundBooking: wire(approval) }).success,
-    ).toBe(false)
-    expect(setupBookingAnswerJson.safeParse({ boundBooking: null }).success).toBe(false)
+    expect(isBoundBookingApproval({ signature: '0xabcdef' })).toBe(false)
+    // An answer in any other shape is refused, so nothing funds from it.
+    expect(setupBookingAnswerJson.safeParse({ boundBooking: wire(approval) }).success).toBe(false)
   })
 })

@@ -1,6 +1,7 @@
 import {
   type Approval,
   approvalTypedData,
+  BOUND_SIGNATURE,
   chainedJobTerms,
   chainedTerms,
   digestOf,
@@ -1257,7 +1258,7 @@ describe('a booking the mandate hands to a person', () => {
     expect(s.requests.at(-1)?.humanApproval).toEqual(approval)
   })
 
-  it("funds a setup's one booking with the approval its setup bound, sent unsigned as boundBooking", async () => {
+  it("funds a setup's one booking with the approval its setup bound, sent back unchanged", async () => {
     const s = await setup(always)
     const quote = await quoteFor(s, { terms: gpuReservationTerms(gpuBooking()) })
     const signed = personApproves(s, {
@@ -1265,18 +1266,20 @@ describe('a booking the mandate hands to a person', () => {
       supplier: quote.supplier,
       terms: quote.terms,
     } as unknown as PreparedBooking)
+    const bound = { ...signed, signature: BOUND_SIGNATURE }
     // A bound approval for other terms is refused before Avow is asked, as a signed one is.
-    const swapped = { bound: { ...signed.message, termsHash: id('swapped terms') } }
+    const swapped = { ...bound, message: { ...bound.message, termsHash: id('swapped terms') } }
     expect(await s.agent.commitToQuote({ ...quote, humanApproval: swapped })).toMatchObject({
       ok: false,
       reason: 'approval.human_invalid',
       layer: 'sdk',
     })
     expect(s.calls).toEqual([])
-    const done = await s.agent.commitToQuote({ ...quote, humanApproval: { bound: signed.message } })
+    const done = await s.agent.commitToQuote({ ...quote, humanApproval: bound })
     if (!done.ok) throw new Error(done.reason)
-    expect(s.requests.at(-1)?.boundBooking).toEqual(signed.message)
-    expect(s.requests.at(-1)?.humanApproval).toBeUndefined()
+    // Avow gets exactly the envelope it served, empty signature and all.
+    expect(s.requests.at(-1)?.humanApproval).toEqual(bound)
+    expect(s.requests.at(-1)?.humanApproval?.signature).toBe('0x')
   })
 
   // Every limit the mandate check reads before the approval rule, each broken by a booking the

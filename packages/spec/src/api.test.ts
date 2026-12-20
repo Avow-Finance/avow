@@ -26,6 +26,7 @@ import type {
   TermsAgreement,
   Timestamp,
 } from './eip712.js'
+import { BOUND_SIGNATURE } from './setup-booking.js'
 import { lockTerms, termsHash } from './terms.js'
 import {
   ARBITER,
@@ -123,25 +124,13 @@ describe('reserve approval requests', () => {
     expect(withHuman.ok && withHuman.value.humanApproval?.message.amount).toBe(500_000_000n)
   })
 
-  it("read a setup booking's bound approval, unsigned, and never beside a signed one", () => {
-    const here = { chainId: CHAIN_ID, lock: LOCK }
-    const bound = parseReserveApprovalRequest(roundTrip({ ...request, boundBooking: human }), here)
-    expect(bound.ok && bound.value.boundBooking).toEqual(human)
-    expect(bound.ok && bound.value.humanApproval).toBeUndefined()
-    const both = roundTrip({
-      ...request,
-      boundBooking: human,
-      humanApproval: envelope('HumanApproval', human),
+  it("carry a setup booking's bound approval back unchanged, with its empty signature", () => {
+    const bound = { ...envelope('HumanApproval', human), signature: BOUND_SIGNATURE }
+    const parsed = parseReserveApprovalRequest(roundTrip({ ...request, humanApproval: bound }), {
+      chainId: CHAIN_ID,
+      lock: LOCK,
     })
-    expect(parseReserveApprovalRequest(both, here)).toEqual({
-      ok: false,
-      reason: 'message.invalid',
-    })
-    const unread = roundTrip({ ...request, boundBooking: { ...human, extra: 1 } })
-    expect(parseReserveApprovalRequest(unread, here)).toEqual({
-      ok: false,
-      reason: 'message.invalid',
-    })
+    expect(parsed.ok && parsed.value.humanApproval).toEqual(bound)
   })
 
   it('refuses another chain or lock, an unknown field, a bad salt or a wrong funder', () => {

@@ -83,7 +83,6 @@ export function avow(
   let request: Record<string, unknown> | null = null
   let mandate = `0x${'00'.repeat(32)}`
   let booking: unknown = null
-  let bound: unknown = null
   const account = '0x00000000000000000000000000000000000000c3'
   const now = () => Math.floor(Date.now() / 1000)
   const fetch = (async (input: string | URL | Request, init?: RequestInit) => {
@@ -135,7 +134,7 @@ export function avow(
     }
     if (request && path === SANDBOX_PATHS.setupRequest(request.id as string)) return json(request)
     if (request && path === SANDBOX_PATHS.setupBooking(request.id as string)) {
-      return json(bound === null ? { booking } : { boundBooking: bound })
+      return json({ booking })
     }
     if (path === SANDBOX_PATHS.offerSearch) {
       searches.push(body)
@@ -224,10 +223,6 @@ export function avow(
     /** The approval Avow serves for the setup's booking once the page signed it. */
     useBooking: (signed: unknown) => {
       booking = signed
-    },
-    /** The booking approval the setup's approval bound, which Avow serves unsigned. */
-    useBoundBooking: (message: unknown) => {
-      bound = message
     },
   }
 }

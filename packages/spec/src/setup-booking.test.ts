@@ -7,7 +7,7 @@ import {
   setupCompletionBookingProblem,
 } from './setup-approval.js'
 import {
-  heldApprovalMessage,
+  BOUND_SIGNATURE,
   type SetupBooking,
   sameSetupBooking,
   setupBookingApprovalExpiry,
@@ -437,12 +437,12 @@ describe("a reserve asked with a setup's booking approval", () => {
     expect(setupBookingReserveProblem(kept, asked, expiry)).toBe('setup.booking_lapsed')
   })
 
-  describe('bound by the setup approval, with no signature of its own', () => {
-    const bound = { bound: signed.message }
+  describe('bound by the setup approval, sent with the empty signature', () => {
+    const bound = { ...signed, signature: BOUND_SIGNATURE }
     const keptBound = { booking, approval: bound }
 
-    it('passes exactly the kept bound approval, read as its message', () => {
-      expect(heldApprovalMessage(bound)).toEqual(signed.message)
+    it('passes exactly the kept bound approval, sent back unchanged', () => {
+      expect(BOUND_SIGNATURE).toBe('0x')
       expect(setupBookingReserveProblem(keptBound, { ...asked, approval: bound }, NOW)).toBeNull()
     })
 
@@ -453,14 +453,17 @@ describe("a reserve asked with a setup's booking approval", () => {
       )
     })
 
-    it('refuses another message, and lapses at its expiry', () => {
-      const other = { bound: { ...signed.message, expiry: expiry - 1n } }
-      expect(setupBookingReserveProblem(keptBound, { ...asked, approval: other }, NOW)).toBe(
-        'setup.booking_mismatch',
-      )
-      expect(
-        setupBookingReserveProblem(keptBound, { ...asked, approval: bound, reserve: 1n }, NOW),
-      ).toBe('setup.booking_mismatch')
+    it('refuses another message, lock or reserve, and lapses at its expiry', () => {
+      const other = { ...bound, message: { ...bound.message, expiry: expiry - 1n } }
+      for (const change of [
+        { approval: other },
+        { approval: { ...bound, lock: OTHER_LOCK } },
+        { approval: bound, reserve: 1n },
+      ]) {
+        expect(setupBookingReserveProblem(keptBound, { ...asked, ...change }, NOW)).toBe(
+          'setup.booking_mismatch',
+        )
+      }
       expect(setupBookingReserveProblem(keptBound, { ...asked, approval: bound }, expiry)).toBe(
         'setup.booking_lapsed',
       )

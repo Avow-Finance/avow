@@ -6,6 +6,7 @@ import {
   type FirmQuoteAskStanding,
   firmQuoteInboxJson,
   firmQuoteOptInStandingJson,
+  type HumanApproval,
   handsToPerson,
   isJobOfferVersion,
   type JobOfferVersion,
@@ -43,7 +44,7 @@ import {
   type ServiceOrder,
   type ServiceOrderRequest,
   type ServiceQuote,
-  type SetupBookingApprovalHeld,
+  type Signed,
   saleContentOf,
   saleFacts,
   serviceOfferTerms,
@@ -595,11 +596,10 @@ export interface SandboxServices {
       | { resume: string }
     ) & {
       /**
-       * The administrator's approval of exactly the booking a fixed order makes, as a setup that
-       * approved one booking holds it, signed on its own or bound by the setup's approval. It lifts
-       * no limit, and Avow's reserve check takes it once.
+       * The administrator's approval of exactly the booking a fixed order makes, which the mandate
+       * hands to a person. It lifts no limit, and Avow's reserve check takes it once.
        */
-      humanApproval?: SetupBookingApprovalHeld
+      humanApproval?: Signed<HumanApproval>
       expiresIn?: bigint
       onStep?: (step: ServiceBuyStep) => void
       pollEvery?: number
@@ -1536,7 +1536,7 @@ export async function sandboxServices(o: MailboxOptions = {}): Promise<SandboxSe
     commitmentId: Hex
     supplier: string
     quote: ServiceQuote
-    humanApproval?: SetupBookingApprovalHeld
+    humanApproval?: Signed<HumanApproval>
   }): Promise<{ ok: true; fundedIn: Hex | null } | { ok: false; reason: ReasonCode }> {
     const { commitmentId, supplier, quote } = o
     let fundedIn: Hex | null = null

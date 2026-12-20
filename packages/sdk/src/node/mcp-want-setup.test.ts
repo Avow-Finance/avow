@@ -2,6 +2,7 @@ import { mkdtempSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import {
+  BOUND_SIGNATURE,
   SERVICE_CATEGORY,
   SETUP_BUDGET_WEEK,
   type ServiceOfferVersion,
@@ -270,16 +271,24 @@ describe('a want from an agent whose person has no business', () => {
       const item = await loadAgentItem(made.store)
       if (!item) throw new Error('the folder holds an agent')
       fake.useMandate(item.mandateHash)
-      // One touch signed the setup and bound the booking's approval, so Avow serves it unsigned.
-      fake.useBoundBooking({
-        mandateHash: item.mandateHash,
-        commitmentId: proposed.commitmentId,
-        termsHash: proposed.termsHash,
-        supplier: TINDERBROOK,
-        payee: proposed.payee,
-        amount: '76800000',
-        nonce: BigInt(`0x${'ab'.repeat(16)}`).toString(),
-        expiry: String(Math.floor(Date.now() / 1000) + 600),
+      // One touch signed the setup and bound the booking's approval, so Avow serves it with the empty
+      // signature.
+      fake.useBooking({
+        type: 'HumanApproval',
+        schemaVersion: '1',
+        chainId: deployment.chainId,
+        lock: LOCK,
+        message: {
+          mandateHash: item.mandateHash,
+          commitmentId: proposed.commitmentId,
+          termsHash: proposed.termsHash,
+          supplier: TINDERBROOK,
+          payee: proposed.payee,
+          amount: '76800000',
+          nonce: BigInt(`0x${'ab'.repeat(16)}`).toString(),
+          expiry: String(Math.floor(Date.now() / 1000) + 600),
+        },
+        signature: BOUND_SIGNATURE,
       })
       await store.write('agent', (await made.store.read('agent')) as string)
       fake.end()

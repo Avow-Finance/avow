@@ -17762,15 +17762,7 @@
               "type": "string"
             },
             "additionalProperties": {},
-            "description": "The administrator's approval of this reserve, as a signed HumanApproval, when the mandate asks for one"
-          },
-          "boundBooking": {
-            "type": "object",
-            "propertyNames": {
-              "type": "string"
-            },
-            "additionalProperties": {},
-            "description": "The HumanApproval of a setup's one booking that the setup's approval bound by its digest, unsigned, in place of humanApproval"
+            "description": "The administrator's approval of this reserve, as a signed HumanApproval, when the mandate asks for one. A setup's booking approval that the setup's approval bound comes back exactly as Avow served it, with the empty signature 0x, BOUND_SIGNATURE"
           }
         },
         "required": [

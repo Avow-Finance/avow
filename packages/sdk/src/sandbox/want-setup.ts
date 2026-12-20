@@ -2,7 +2,6 @@ import {
   type DeclineReason,
   enforceableTerms,
   formatUsd,
-  heldApprovalMessage,
   lengthOf,
   newSalt,
   type OfferQuote,
@@ -911,7 +910,7 @@ export async function bookSetupBooking(
   // When the person approved other terms than the folder kept, Avow may hold a refresh of the
   // booking whose answer never reached this folder, so the folder orders that one once it checks
   // as a refresh of its own.
-  const approved = heldApprovalMessage(approval).termsHash
+  const approved = approval.message.termsHash
   const ordered = sameHex(approved, booked.booking.termsHash)
     ? booked
     : await bookingToOrder(booked, read, approved)

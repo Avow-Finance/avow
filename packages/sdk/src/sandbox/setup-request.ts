@@ -17,7 +17,6 @@ import {
   type SetupAsked,
   type SetupBooking,
   type SetupBookingAnswer,
-  type SetupBookingApprovalHeld,
   type SetupBookingRefresh,
   type SetupBudget,
   type SetupBusiness,
@@ -724,19 +723,14 @@ export async function cancelSetup(o: SetupCallOptions = {}): Promise<SetupStandi
 
 /**
  * The approval of the one booking the folder's setup approved, or null when the folder's setup
- * approved none or isn't active yet: signed on its own by the setup page, or bound by the setup's
- * approval, which one passkey touch signed with the setup. It approves that booking alone, once,
- * and Avow's reserve check reads it again with every limit when the agent funds it, a bound one
- * against Avow's own record of the setup.
+ * approved none or isn't active yet: signed by the setup page, or bound by the setup's approval,
+ * which one passkey touch signed with the setup, and served with `BOUND_SIGNATURE`. Either goes back
+ * to Avow unchanged. It approves that booking alone, once, and Avow's reserve check reads it again
+ * with every limit when the agent funds it, a bound one against Avow's own record of the setup.
  */
 export async function readSetupBooking(
   o: SetupCallOptions = {},
-): Promise<SetupBookingApprovalHeld | null> {
+): Promise<SetupBookingAnswer['booking']> {
   const held = await folderSetup(o)
-  if (!held) return null
-  return heldBookingApproval(await held.client.booking(held.requestId))
+  return held ? (await held.client.booking(held.requestId)).booking : null
 }
-
-/** The booking approval an answer names, however it's proven, or null when it names none. */
-export const heldBookingApproval = (a: SetupBookingAnswer): SetupBookingApprovalHeld | null =>
-  'boundBooking' in a ? { bound: a.boundBooking } : a.booking
