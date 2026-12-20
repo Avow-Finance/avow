@@ -1,3 +1,4 @@
+import { isApprovalRequestId } from './request-id.js'
 import { SERVICE_NAME_MAX } from './service.js'
 import { isPlainText, markedPieces, plainTextRule } from './text.js'
 
@@ -48,4 +49,15 @@ export function shownBusinessName(name: string): string {
     kept += piece
   }
   return `${kept.trimEnd()}${ELLIPSIS}`
+}
+
+/**
+ * The name a setup's business takes when the person keeps the one the setup page offers: "Test
+ * business" and the first four characters of the setup's request id, in capitals. It's known before
+ * the passkey exists, so the page shows it before the person approves. Renaming a business once it
+ * exists is coming to the console, and until then the name stays as set up.
+ */
+export function defaultBusinessName(requestId: string): string {
+  if (!isApprovalRequestId(requestId)) throw new RangeError(`${requestId} isn't a request id`)
+  return `Test business ${requestId.slice(0, 4).toUpperCase()}`
 }

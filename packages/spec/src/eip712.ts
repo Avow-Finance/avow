@@ -36,8 +36,9 @@ import type {
   sellerMandateTypedData,
 } from './seller-mandate.js'
 import type {
-  SETUP_APPROVAL_TYPES,
+  SETUP_APPROVAL_BOOKING_TYPES,
   SetupApproval,
+  SetupApprovalTypedData,
   setupApprovalTypedData,
 } from './setup-approval.js'
 import type { SETUP_SIGNING_KEY_TYPES, setupSigningKeyTypedData } from './setup-request.js'
@@ -869,6 +870,19 @@ function hashAgreementTypedData(td: TermsAgreementTypedData): Hex {
   return namesSellerMandate(td) ? hashTypedData(td) : hashTypedData(td)
 }
 
+/**
+ * The digest of a setup's approval's typed data under whichever table it signs with, the one that
+ * binds a booking's approval or the one from before it, the same way as an agreement's.
+ */
+function hashSetupApprovalTypedData(td: SetupApprovalTypedData): Hex {
+  return bindsBookingApproval(td) ? hashTypedData(td) : hashTypedData(td)
+}
+
+const bindsBookingApproval = (
+  td: SetupApprovalTypedData,
+): td is Extract<SetupApprovalTypedData, { types: typeof SETUP_APPROVAL_BOOKING_TYPES }> =>
+  'bookingApproval' in td.message
+
 /** Whether an agreement's typed data names a seller's mandate, which says which table it is. */
 const namesSellerMandate = (
   td: TermsAgreementTypedData,
@@ -1204,7 +1218,7 @@ interface InterfacesMatchTables {
   >
   SetupApproval: SameFields<
     keyof SetupApproval,
-    FieldNames<typeof SETUP_APPROVAL_TYPES.SetupApproval>
+    FieldNames<typeof SETUP_APPROVAL_BOOKING_TYPES.SetupApproval>
   >
   SetupSigningKey: SameFields<
     keyof ReturnType<typeof setupSigningKeyTypedData>['message'],
@@ -1382,7 +1396,7 @@ export function digestOf(td: AvowTypedData): Hex {
     case 'SliceRevocation':
       return hashTypedData(td)
     case 'SetupApproval':
-      return hashTypedData(td)
+      return hashSetupApprovalTypedData(td)
     case 'SetupSigningKey':
       return hashTypedData(td)
     case 'TenderNotice':

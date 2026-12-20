@@ -19,6 +19,16 @@ import {
   setupBookingProblem,
 } from './setup-booking.js'
 import {
+  budgetBuyer,
+  isBudgetBuyer,
+  type SetupAllowed,
+  type SetupBudget,
+  setupAllowedJson,
+  setupBudgetJson,
+  setupBudgetProblem,
+} from './setup-budget.js'
+import { SETUP_LIFETIME } from './setup-lifetime.js'
+import {
   proposalShape,
   proposes,
   reasonsFit,
@@ -26,6 +36,7 @@ import {
   setupBuyerJson,
   setupSellerJson,
 } from './setup-proposal.js'
+import { DAY, endOfUtcDay } from './utc-day.js'
 import { MESSAGE_VERSIONS } from './version.js'
 import type { Parsed } from './wire.js'
 
@@ -45,11 +56,7 @@ import type { Parsed } from './wire.js'
  * person approved, which may differ from the ones asked for.
  */
 
-/**
- * How long a setup waits for its person, in seconds. It is short, since its link is the one way in
- * and should not sit in a chat for days, and an agent that still needs it asks again.
- */
-export const SETUP_LIFETIME = 30n * 60n
+export { SETUP_LIFETIME }
 
 /** The business the agent drafts: its name and its country, as ISO 3166-1 alpha-2. */
 export const setupBusinessJson = z.strictObject({
@@ -80,7 +87,17 @@ const proposalFields = {
    * booking, the booking carries it out, as `setupAskedProblem` reads it.
    */
   asked: setupAskedJson.optional(),
+  /**
+   * A budget the person may choose instead of allowing the booking once, or absent for a setup that
+   * offers none. It comes only beside a booking, and an absent field leaves the terms hashing as
+   * before. `setup-budget.ts` describes the two choices.
+   */
+  budget: setupBudgetJson.optional(),
 }
+
+/** Whether a budget comes only beside the booking it's offered with. */
+const budgetBesideBooking = (t: { booking?: unknown; budget?: unknown }) =>
+  t.budget === undefined || t.booking !== undefined
 
 /**
  * The terms of a setup as Avow holds them: the business drafted, the agent's name, the network,
@@ -95,6 +112,7 @@ export const setupTermsJson = z
   })
   .refine(proposes, 'a setup proposes a mandate')
   .refine(reasonsFit, 'one reason for each limit proposed')
+  .refine(budgetBesideBooking, 'a budget comes only beside a booking')
 export type SetupTerms = z.infer<typeof setupTermsJson>
 
 /**
@@ -108,7 +126,8 @@ export const setupAskJson = z
     terms: z
       .strictObject({ business: setupBusinessJson, label: agentLabelJson, ...proposalFields })
       .refine(proposes, 'a setup proposes a mandate')
-      .refine(reasonsFit, 'one reason for each limit proposed'),
+      .refine(reasonsFit, 'one reason for each limit proposed')
+      .refine(budgetBesideBooking, 'a budget comes only beside a booking'),
     reason: z.literal('new_business'),
     signingKeyProof: hexBytes.nullable(),
   })
@@ -126,8 +145,17 @@ export const setupApprovedJson = z
     seller: setupSellerJson.nullable(),
     /** The booking the agent proposed, exactly, when it proposed one. The person can't change it. */
     booking: setupBookingJson.optional(),
+    /**
+     * Which choice the person made for the booking, or absent for an approval from before choices,
+     * which reads as allowing it once. An absent field leaves the hash as before.
+     */
+    allowed: setupAllowedJson.optional(),
   })
   .refine(proposes, 'an approval approves a mandate')
+  .refine(
+    (a) => a.allowed === undefined || a.booking !== undefined,
+    'a choice comes only with a booking',
+  )
 export type SetupApproved = z.infer<typeof setupApprovedJson>
 
 /** The hash of what the person approved, which their `SetupApproval` names. */
@@ -206,8 +234,6 @@ export type SetupProblem = { code: ReasonCode; detail: string }
 const over = (value: bigint, ceiling: bigint | null): ceiling is bigint =>
   ceiling !== null && value > ceiling
 
-const DAY = 86_400n
-
 /** A ceiling on how long a mandate runs, in the words a refusal names it with. */
 const days = (seconds: bigint) =>
   seconds === DAY ? '1 day' : seconds % DAY === 0n ? `${seconds / DAY} days` : formatPeriod(seconds)
@@ -219,7 +245,7 @@ const days = (seconds: bigint) =>
  * stands whatever the time of day it's checked.
  */
 const runsPast = (expiry: bigint, now: bigint, lifetime: bigint | null): lifetime is bigint =>
-  lifetime !== null && expiry > ((now + lifetime) / DAY + 1n) * DAY - 1n
+  lifetime !== null && expiry > endOfUtcDay(now + lifetime)
 
 /**
  * Why values for a buyer's mandate ask for more than the ceilings allow at `now`, or null when they
@@ -365,6 +391,14 @@ export interface SetupTermsToCheck {
   booking?: SetupBooking | undefined
   /** What the person asked for, which only a setup `want` proposed carries. */
   asked?: SetupAsked | undefined
+  /**
+   * The budget offered beside the booking. A proposal passes the one it offers, and an approval
+   * passes it only when the person chose it, so a budget left unchosen isn't held to ceilings that
+   * fell after the ask.
+   */
+  budget?: SetupBudget | undefined
+  /** The person's choice for the booking, which only an approval carries. */
+  allowed?: SetupAllowed | undefined
 }
 
 /**
@@ -377,6 +411,13 @@ export interface SetupTermsToCheck {
  * `terms.*` code. A booking proposed beside the person's ask carries the ask out, as
  * `setupAskedProblem` reads it, refused with its `booking.*` code. Then each is held to the
  * ceilings by `setupCeilingProblem`. It reads only what's in front of it.
+ *
+ * A budget offered beside the booking stands at its own amount as `setupBudgetProblem` reads it,
+ * and its mandate and amount a day are held to the ceilings too, so an agent can't offer a choice
+ * nobody could approve. When the person chose the budget, the buyer's mandate is exactly the one
+ * `budgetBuyer` builds at the amount they chose, which stands beside the booking in place of the
+ * narrow mandate Allow once approves. A choice for Allow once, or none, is held to
+ * `setupBookingProblem` as before.
  */
 export function setupTermsProblem(
   t: SetupTermsToCheck,
@@ -387,6 +428,9 @@ export function setupTermsProblem(
   const b = t.buyer
   if (b) {
     if (b.capPerCommitment <= 0n) return no('The most for one commitment is above zero')
+    if (b.priceLimit !== undefined && b.priceLimit <= 0n) {
+      return no("The most for one commitment's price is above zero")
+    }
     if (b.capPerCommitment > b.capOpenReserves) {
       return no('The most for one commitment is no more than the most held at once')
     }
@@ -403,9 +447,41 @@ export function setupTermsProblem(
     }
     if (s.expiry <= c.now) return no("The seller's mandate ends after now")
   }
+  if (t.budget !== undefined && t.booking === undefined) return no('A budget comes with a booking')
+  if (t.allowed !== undefined && t.booking === undefined) {
+    return no('A choice comes with a booking')
+  }
   if (t.booking !== undefined) {
-    const booked = setupBookingProblem(t.booking, t, c.now)
-    if (booked) return booked
+    const chosen = t.allowed?.kind === 'budget' ? t.allowed.amount : null
+    if (chosen !== null) {
+      const mismatch = (detail: string): SetupProblem => ({
+        code: 'setup.approval_mismatch',
+        detail,
+      })
+      if (t.budget === undefined) return mismatch('The agent offered no budget')
+      if (t.seller !== null) return no("A setup with a booking proposes no seller's mandate")
+      if (!isBudgetBuyer(t.buyer, t.budget, chosen)) {
+        return mismatch("The buyer's mandate is the budget the person chose, at their amount")
+      }
+      const budgeted = setupBudgetProblem(t.budget, chosen, t.booking, c.now)
+      if (budgeted) return budgeted
+      const daily = setupDailyLimitProblem(chosen, c.ceilings)
+      if (daily) return daily
+    } else {
+      const booked = setupBookingProblem(t.booking, t, c.now)
+      if (booked) return booked
+      if (t.budget !== undefined) {
+        const offered = setupBudgetProblem(t.budget, t.budget.amount, t.booking, c.now)
+        if (offered) return offered
+        const over = setupCeilingProblem(
+          { buyer: budgetBuyer(t.budget, t.budget.amount), seller: null },
+          c,
+        )
+        if (over) return over
+        const daily = setupDailyLimitProblem(t.budget.amount, c.ceilings)
+        if (daily) return daily
+      }
+    }
     // The page opens with what the person asked for, so the booking beside it has to carry it out.
     const unasked = t.asked === undefined ? null : setupAskedProblem(t.asked, t.booking)
     if (unasked) return unasked
@@ -428,7 +504,7 @@ export function setupTermsProblem(
  * person can't change.
  */
 export function setupApprovedProblem(
-  proposed: Pick<SetupTerms, 'buyer' | 'seller' | 'booking' | 'asked'>,
+  proposed: Pick<SetupTerms, 'buyer' | 'seller' | 'booking' | 'asked' | 'budget'>,
   approved: SetupApproved,
   c: { agentKey: Address; now: bigint; ceilings: SetupCeilings },
 ): SetupProblem | null {
@@ -449,7 +525,11 @@ export function setupApprovedProblem(
   if (!sameSetupBooking(approved.booking, proposed.booking)) {
     return no('A setup approves exactly the booking the agent proposed, or none was proposed')
   }
-  return setupTermsProblem({ ...approved, asked: proposed.asked }, c)
+  if (approved.allowed?.kind === 'budget' && proposed.budget === undefined) {
+    return no('The agent offered no budget')
+  }
+  const budget = approved.allowed?.kind === 'budget' ? proposed.budget : undefined
+  return setupTermsProblem({ ...approved, asked: proposed.asked, budget }, c)
 }
 
 /** The types of the message a selling agent's signing key signs to prove it holds itself. */

@@ -428,6 +428,8 @@ export const REASON_CODES = {
   'setup.over_ceiling': 'The setup asks for more than a setup on this deployment may allow',
   'setup.approval_mismatch':
     "The approval doesn't approve this setup as it was shown, so nothing was set up",
+  'setup.budget_past_week':
+    "The booking's reserve is released after a week, so a weekly budget can't carry it and the booking can be allowed once only",
   'setup.business_exists':
     'The account already has a business, and a setup only ever makes a new one, so nothing was set up',
   'setup.buyer_required':

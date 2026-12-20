@@ -14,6 +14,7 @@ import { type QuotedBooking, quotedBookingJson } from './firm-quote.js'
 import { firmQuoteAskProblem } from './firm-quote-ask.js'
 import { sameHex } from './json-fields.js'
 import { proposedVersion } from './negotiation.js'
+import { termsPrice } from './price.js'
 import { toTokenUnits } from './rail.js'
 import type { ReasonCode } from './reasons.js'
 import {
@@ -92,8 +93,10 @@ export const setupBookingLapse = (b: Pick<SetupBooking, 'terms'>): bigint =>
  * it can. A booking comes with a buyer's mandate and no seller's, names exactly the booking's
  * supplier and, where the mandate names categories, exactly its category. Both caps are the
  * booking's reserve, so the lock holds the agent to that amount, and the mandate lasts until the
- * booking's reserve is released, since the reserve check refuses a mandate that ends before. The
- * booking has to be approvable still, with time left for the supplier to accept once it's funded.
+ * booking's reserve is released, since the reserve check refuses a mandate that ends before. A price
+ * limit the mandate holds is at least the booking's price, so nobody approves a booking the agent
+ * could never fund. The booking has to be approvable still, with time left for the supplier to
+ * accept once it's funded.
  */
 export function setupBookingProblem(
   booking: SetupBooking,
@@ -120,6 +123,9 @@ export function setupBookingProblem(
   }
   if (b.expiry < enforceableTerms(booking.terms).releaseDate) {
     return no("The buyer's mandate lasts until the booking's reserve is released")
+  }
+  if (b.priceLimit !== undefined && termsPrice(booking.terms) > b.priceLimit) {
+    return no("The booking's price is within the buyer's mandate's price limit")
   }
   if (setupBookingLapse(booking) <= now) return no("The booking's terms can no longer be accepted")
   return null

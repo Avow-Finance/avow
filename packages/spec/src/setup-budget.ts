@@ -1,0 +1,242 @@
+import { isAddressEqual } from 'viem'
+import { z } from 'zod'
+import { canonicalJson } from './canonical.js'
+import { isChainedTerms } from './dependencies.js'
+import { u64, u256 } from './json-fields.js'
+import { termsPrice } from './price.js'
+import { toTokenUnits } from './rail.js'
+import { SERVICE_ORDER_CLOCK_SKEW } from './service-order.js'
+import {
+  type SetupBooking,
+  type SetupBookingToken,
+  setupBookingLapse,
+  setupBookingMandateProblem,
+} from './setup-booking.js'
+import { SETUP_LIFETIME } from './setup-lifetime.js'
+import {
+  type SetupBuyer,
+  type SetupCategory,
+  setupBuyerJson,
+  TRIAL_CATEGORIES,
+} from './setup-proposal.js'
+import { enforceableTerms } from './terms.js'
+import type { Mandate } from './types.js'
+import { DAY, endOfUtcDay } from './utc-day.js'
+import { toWire } from './wire.js'
+
+/**
+ * A budget a setup offers beside its one booking. The person who reviews a setup that approves a
+ * booking chooses between two things. Allow once approves that booking and nothing more, with the
+ * narrow buyer's mandate `setupBookingProblem` reads. Allow a budget approves the same booking and
+ * an ongoing buyer's mandate beside it: any of the suppliers the agent named, services and GPU
+ * time, up to one amount a booking, for about a week. The agent proposes both and never picks. The
+ * person picks, may change the amount first, and the approval names their choice.
+ *
+ * The amount is a price, the most one booking may come to, and the same figure is the most reserved
+ * for one commitment and at once. `budgetBuyer` builds the mandate from it, so the page, the SDK and
+ * Avow's API build the same one, and a person's edit can move only the amount.
+ *
+ * The field rides in a setup's terms without a new version, as `booking` did: canonical JSON leaves
+ * out an absent field, so a setup with no budget hashes byte for byte as before, and every reader
+ * is strict, so a server built before the field refuses a setup that carries one.
+ */
+
+/** How many days a budget runs, to the end of that day in UTC, unless the booking's reserve is released later. */
+export const SETUP_BUDGET_DAYS = 7n
+
+/** The budget an agent proposes when the person named none, $100 a booking in micros. */
+export const SETUP_BUDGET_DEFAULT = 100_000_000n
+
+/**
+ * What a budget may book: services and GPU time. A job relies on the compute it runs on, so it is
+ * left out, and `setupBudgetProblem` refuses a first booking whose terms rely on another
+ * commitment. The budget's mandate names these categories, which hold every later booking to them.
+ * A mandate has no field that refuses version 3 GPU terms, so this file claims that only of the
+ * first booking.
+ */
+export const SETUP_BUDGET_CATEGORIES: readonly SetupCategory[] = TRIAL_CATEGORIES
+
+/**
+ * The budget an agent proposes: its amount, the suppliers it may book with, and when it ends. Its
+ * categories are always `SETUP_BUDGET_CATEGORIES`, so the agent names none. Nothing here checks who
+ * the suppliers are, and the SDK names the deployment's test sellers.
+ */
+export const setupBudgetJson = z.strictObject({
+  amount: u256,
+  suppliers: setupBuyerJson.shape.suppliers,
+  expiry: u64,
+})
+export type SetupBudget = z.infer<typeof setupBudgetJson>
+
+/**
+ * Which of a setup's two choices the person approved. Allow once approves the booking alone, and
+ * a budget approves it with the budget's mandate at the amount the person left it at.
+ */
+export const setupAllowedJson = z.discriminatedUnion('kind', [
+  z.strictObject({ kind: z.literal('once') }),
+  z.strictObject({ kind: z.literal('budget'), amount: u256 }),
+])
+export type SetupAllowed = z.infer<typeof setupAllowedJson>
+
+/**
+ * When a budget proposed at `now` ends: the last second of the seventh day on, in UTC. A weekly
+ * budget always means seven days, so a booking whose reserve is released later can be allowed
+ * once only, as `setupBudgetProblem` refuses it.
+ */
+export const setupBudgetEnd = (now: bigint): bigint => endOfUtcDay(now + SETUP_BUDGET_DAYS * DAY)
+
+/**
+ * Whether a budget's end is the one a weekly budget has at `now`: `setupBudgetEnd(now)`, or the
+ * end a budget proposed a little earlier has, when midnight in UTC fell in between. A budget is
+ * checked when the agent proposes it and again when the person approves, up to `SETUP_LIFETIME`
+ * later, so the end it had when it was proposed still stands then. The grace also covers an agent
+ * whose clock runs up to `SERVICE_ORDER_CLOCK_SKEW` behind Avow's, which builds the end of the day
+ * before when Avow has passed midnight. An agent whose clock runs ahead and proposes in the last
+ * minute before midnight builds the next day's end, which Avow refuses, the safe direction, since
+ * that budget would run longer than a week. No other end stands, so a budget is never shorter than
+ * a week.
+ */
+export function isWeeklyBudgetEnd(expiry: bigint, now: bigint): boolean {
+  const grace = SETUP_LIFETIME + SERVICE_ORDER_CLOCK_SKEW
+  return expiry === setupBudgetEnd(now) || expiry === setupBudgetEnd(now - grace)
+}
+
+/** Why a budget can't stand beside a setup's booking, with the words for it. */
+export interface SetupBudgetProblem {
+  code: 'setup.terms_invalid' | 'setup.budget_past_week'
+  detail: string
+}
+
+/**
+ * The buyer's mandate a budget grants at `amount`: its suppliers, services and GPU time, `amount`
+ * as the most for one commitment, the most held at once and the most one commitment's price may
+ * come to, no limit over a period, and its end.
+ */
+export function budgetBuyer(budget: SetupBudget, amount: bigint): SetupBuyer {
+  return {
+    suppliers: [...budget.suppliers],
+    categories: [...SETUP_BUDGET_CATEGORIES],
+    capPerCommitment: amount,
+    capOpenReserves: amount,
+    priceLimit: amount,
+    pricePeriodLimit: null,
+    expiry: budget.expiry,
+  }
+}
+
+/** Whether a buyer's mandate is exactly the one a budget grants at `amount`. */
+export const isBudgetBuyer = (b: SetupBuyer | null, budget: SetupBudget, amount: bigint) =>
+  b !== null && canonicalJson(toWire(b)) === canonicalJson(toWire(budgetBuyer(budget, amount)))
+
+/**
+ * Why a budget at `amount` can't stand beside a setup's booking at `now`, or null when it can. The
+ * amount is above zero and at least the booking's price and its reserve, so the booking fits the
+ * budget's own limits. The booking is with one of the budget's suppliers, in one of its categories,
+ * and relies on no other commitment. Its reserve is released within the week `setupBudgetEnd`
+ * gives, or the booking can be allowed once only, refused as `setup.budget_past_week`. The budget
+ * lasts until the booking's reserve is released, ends after `now` exactly a week on, as
+ * `isWeeklyBudgetEnd` reads it, and the booking can still be approved. The ceilings are `setupTermsProblem`'s
+ * to read.
+ */
+export function setupBudgetProblem(
+  budget: SetupBudget,
+  amount: bigint,
+  booking: SetupBooking,
+  now: bigint,
+): SetupBudgetProblem | null {
+  const no = (detail: string): SetupBudgetProblem => ({ code: 'setup.terms_invalid', detail })
+  if (amount <= 0n) return no('The budget is above zero')
+  if (!budget.suppliers.includes(booking.supplier)) {
+    return no("The budget names the booking's supplier")
+  }
+  if (!(SETUP_BUDGET_CATEGORIES as readonly string[]).includes(booking.category)) {
+    return no('The budget covers services and GPU time, and the booking is neither')
+  }
+  if (isChainedTerms(booking.terms)) {
+    return no('The budget books nothing that relies on another commitment')
+  }
+  const release = enforceableTerms(booking.terms).releaseDate
+  if (release > setupBudgetEnd(now)) {
+    return {
+      code: 'setup.budget_past_week',
+      detail: `The booking's reserve is released after the budget's ${SETUP_BUDGET_DAYS} days, so it can be allowed once only`,
+    }
+  }
+  if (amount < termsPrice(booking.terms)) return no("The budget is at least the booking's price")
+  if (amount < booking.reserve) return no("The budget holds at least the booking's reserve")
+  if (budget.expiry <= now) return no('The budget ends after now')
+  if (budget.expiry < release) {
+    return no("The budget lasts until the booking's reserve is released")
+  }
+  if (!isWeeklyBudgetEnd(budget.expiry, now)) {
+    return no(`The budget runs ${SETUP_BUDGET_DAYS} days, to the end of that UTC day`)
+  }
+  if (setupBookingLapse(booking) <= now) return no("The booking's terms can no longer be accepted")
+  return null
+}
+
+/**
+ * Why the buyer's mandate a budget lands doesn't hold the agent to it, or null when it does. Beside
+ * the limits `mandateCarriesSetupBuyer` checks, the mandate lets the agent book within them without
+ * asking, and the agent's key holds one payment limit, in the token, of `amount` a day. Whether
+ * that daily limit fits the deployment's ceiling is `setupKeyLimitProblem`'s to read.
+ */
+export function setupBudgetMandateProblem(
+  m: Pick<Mandate, 'approvalRule' | 'paymentLimits'>,
+  amount: bigint,
+  token: SetupBookingToken,
+): string | null {
+  if (m.approvalRule.kind !== 'never') {
+    return 'The mandate lets the agent book within the budget without asking'
+  }
+  const [limit, ...more] = m.paymentLimits
+  if (
+    limit === undefined ||
+    more.length > 0 ||
+    !isAddressEqual(limit.token, token.token) ||
+    limit.period !== DAY ||
+    limit.amount !== toTokenUnits(amount, token.decimals)
+  ) {
+    return "The agent's key holds one limit of the budget a day"
+  }
+  return null
+}
+
+/**
+ * Why the buyer's mandate a setup lands doesn't carry out the person's choice for its booking, or
+ * null when it does: the narrow mandate and one-time limit of `setupBookingMandateProblem` for
+ * Allow once, or a choice left out by an approval from before choices, and the budget's for a
+ * budget. A setup with no booking has no choice to carry out.
+ */
+export function setupChoiceMandateProblem(
+  m: Pick<Mandate, 'approvalRule' | 'paymentLimits'>,
+  approved: { booking?: SetupBooking | undefined; allowed?: SetupAllowed | undefined },
+  token: SetupBookingToken,
+): string | null {
+  if (approved.booking === undefined) return null
+  return approved.allowed?.kind === 'budget'
+    ? setupBudgetMandateProblem(m, approved.allowed.amount, token)
+    : setupBookingMandateProblem(m, approved.booking, token)
+}
+
+/**
+ * The bounds a person may set a budget to beside `booking`: at least the booking's price and its
+ * reserve, and at most the lowest of the deployment's ceilings for one commitment, at once and a
+ * day, or null for no upper bound. The setup page holds its field to them, and `setupTermsProblem`
+ * refuses an amount outside them.
+ */
+export function setupBudgetBounds(
+  booking: SetupBooking,
+  ceilings: {
+    capPerCommitment: bigint | null
+    capOpenReserves: bigint | null
+    dailyLimit: bigint | null
+  },
+): { least: bigint; most: bigint | null } {
+  const price = termsPrice(booking.terms)
+  const least = price > booking.reserve ? price : booking.reserve
+  const most = [ceilings.capPerCommitment, ceilings.capOpenReserves, ceilings.dailyLimit].reduce<
+    bigint | null
+  >((low, c) => (c === null ? low : low === null || c < low ? c : low), null)
+  return { least, most }
+}
