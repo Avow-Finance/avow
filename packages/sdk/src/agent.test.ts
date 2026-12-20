@@ -2,6 +2,7 @@ import {
   type Approval,
   approvalTypedData,
   BOUND_SIGNATURE,
+  budgetBuyer,
   chainedJobTerms,
   chainedTerms,
   digestOf,
@@ -15,7 +16,6 @@ import {
   PRODUCTION_PROFILE,
   parseTerms,
   type ReasonCode,
-  SETUP_BUDGET_WEEK,
   type Signed,
   TESTNET_DEMO_PROFILE,
   type Terms,
@@ -556,6 +556,27 @@ async function quoting(record: Partial<DependencyRecord> = {}) {
   return { ...s, agent: createAgent({ ...s.config, dependencies: { readers: [reader] } }) }
 }
 
+/** The limits of the mandate a setup's budget of $1,500 lands, as budgetBuyer builds them. */
+const budgetMandate = (() => {
+  const b = budgetBuyer(
+    {
+      amount: dollars(1500),
+      weeklyTotal: dollars(4500),
+      suppliers: ['biz_supplier'],
+      expiry: NOW + 7n * 86_400n,
+    },
+    { amount: dollars(1500), weeklyTotal: dollars(4500) },
+  )
+  return {
+    categories: [...(b.categories ?? [])],
+    capPerCommitment: b.capPerCommitment,
+    capOpenReserves: b.capOpenReserves,
+    ...(b.priceLimit === undefined ? {} : { priceCapPerCommitment: b.priceLimit }),
+    ...(b.pricePeriodLimit ? { pricePeriodLimit: b.pricePeriodLimit } : {}),
+    approvalRule: { kind: 'never' as const },
+  }
+})()
+
 describe('committing to a quote the supplier signed', () => {
   it('checks the compute on Avow’s approval, then funds, and says which block it read', async () => {
     const s = await quoting()
@@ -669,15 +690,7 @@ describe('committing to a quote the supplier signed', () => {
   })
 
   it("refuses a reseller's GPU booking under a setup's weekly budget before it signs or asks Avow", async () => {
-    // The mandate a setup's budget lands, as budgetBuyer builds it.
-    const budget = {
-      categories: ['compute', 'service'],
-      capPerCommitment: dollars(1500),
-      capOpenReserves: dollars(1500),
-      priceCapPerCommitment: dollars(1500),
-      pricePeriodLimit: { amount: dollars(4500), period: SETUP_BUDGET_WEEK },
-      approvalRule: { kind: 'never' as const },
-    }
+    const budget = budgetMandate
     const b = await setup({ mandate: budget })
     const agent = createAgent({
       ...b.config,
@@ -704,6 +717,36 @@ describe('committing to a quote the supplier signed', () => {
       dependencies: { readers: [computeReader(other.supplier.account)] },
     })
     const tried = await reseller.commitToQuote(await quoteFor(other, { terms: resold }))
+    expect(tried.ok || tried.reason !== 'mandate.budget_dependencies').toBe(true)
+  })
+
+  it('keeps the rule once a mandate replaces the budget the key began under', async () => {
+    // The administrator replaced the budget with a mandate that no longer has its shape, such as
+    // after a harmless change. The key began under the budget, so the rule still holds.
+    const now = await setup({
+      mandate: {
+        categories: ['compute', 'service'],
+        approvalRule: { kind: 'above', amount: dollars(1500) },
+      },
+    })
+    const first = {
+      ...now.config.mandate.message,
+      ...budgetMandate,
+    }
+    const resold = chainedTerms(gpuReservationTerms(gpuBooking()), [
+      { on: COMPUTE, condition: 'accepted', disclosed: 'subject' },
+    ])
+    const deps = { readers: [computeReader(now.supplier.account)] }
+    const began = createAgent({ ...now.config, keyMandate: first, dependencies: deps })
+    expect(await began.commitToQuote(await quoteFor(now, { terms: resold }))).toEqual({
+      ok: false,
+      reason: 'mandate.budget_dependencies',
+      layer: 'sdk',
+    })
+    expect(now.calls).toEqual([])
+    // The same replacement for a key that began some other way books it.
+    const other = createAgent({ ...now.config, dependencies: deps })
+    const tried = await other.commitToQuote(await quoteFor(now, { terms: resold }))
     expect(tried.ok || tried.reason !== 'mandate.budget_dependencies').toBe(true)
   })
 

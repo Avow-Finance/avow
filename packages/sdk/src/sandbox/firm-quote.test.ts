@@ -243,6 +243,7 @@ const SETUP = {
   link: 'https://example.test/#setup-ab',
   pairingCode: 'ABCD-EFGH',
   bookingRefreshes: false,
+  budget: null,
 }
 
 describe('a firm quote before the passkey', () => {

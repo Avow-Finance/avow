@@ -532,8 +532,8 @@ export const REASON_GUIDE: Record<ReasonCode, ReasonGuide> = {
   'mandate.budget_dependencies': {
     area: 'mandate',
     happened:
-      "The booking relies on another commitment, and the agent's mandate is a setup's weekly budget, which books none, as the SDK's check and Avow's API hold the agent to.",
-    next: "Tell your person. Book a plain service or GPU booking under the budget, or ask the business's administrator for a mandate that allows it. Never call the refusal a fault of the seller.",
+      "The booking relies on another commitment, and the agent's key began under a setup's weekly budget, which in beta books none for as long as the key's authority runs, as the SDK's check holds the agent to and Avow's API will once it takes budgets.",
+    next: "Tell your person. Book a plain service or GPU booking instead. A replaced mandate doesn't lift this, so a booking that relies on another commitment takes an agent whose key began some other way, connected and approved by the business's administrator. Never call the refusal a fault of the seller.",
   },
   'mandate.ends_before_window': {
     area: 'mandate',

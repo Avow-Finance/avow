@@ -22,6 +22,7 @@ import {
   type SetupBuyer,
   type SetupBuyerReasons,
   type SetupCeilings,
+  type SetupChoices,
   type SetupProblem,
   sameHex,
   sameSetupBooking,
@@ -52,13 +53,14 @@ import {
   prepareSetupKey,
   readSetupBooking,
   readSetupCeilings,
+  readSetupChoices,
   readSetupStanding,
   type SetupCallOptions,
   type SetupProposal,
 } from './setup-request.js'
 import { readJson, type SandboxStore, write } from './store.js'
 import { sandboxSupplierProfile } from './supplier-profile.js'
-import { type SandboxTestSellers, sandboxTestSellers } from './test-sellers.js'
+import { type SandboxTestSellers, sandboxTestSellers, testSellerIds } from './test-sellers.js'
 import { isUtcOffset, momentWords } from './time-words.js'
 import { discoverForWant, type Want, type WantCandidate } from './want.js'
 import { plainPlural } from './want-numbers.js'
@@ -90,7 +92,8 @@ import { budgetUnitPrice, budgetVersion, openingPrice } from './want-opening.js'
  * agent bargains once the setup is active, before it reserves anything. The mandate's caps then hold
  * the reserve to what a booking within the budget takes. `firmQuote` on the choice says which.
  *
- * Beside a booking the setup offers a budget, which `wantBudget` builds: up to the want's
+ * Beside a booking, where the deployment says it takes one, the setup offers a budget, which
+ * `wantBudget` builds: up to the want's
  * `max_total` a booking, three bookings' worth in any seven days, with any of the test sellers,
  * for a week. The person chooses on the page between allowing the booking once and allowing the
  * budget, and the agent never picks. A booking whose reserve is released after the week, or a
@@ -183,6 +186,11 @@ export interface WantSetupDeps {
   firmQuote?: () => Promise<FirmQuoteAsker>
   /** The signing key Avow registered for a supplier, which a firm quote has to be signed by. */
   signingKeyOf?: (supplier: string) => Promise<Address>
+  /**
+   * Which choices the deployment's setups may offer beside a booking, as Avow publishes them. Left
+   * out, or where Avow takes no budget, a setup offers Allow once alone.
+   */
+  choices?: () => Promise<SetupChoices>
 }
 
 /**
@@ -299,10 +307,6 @@ export function wantBudget(
   }
   return setupOfferedBudgetProblem(budget, booking, c) ? null : budget
 }
-
-/** The business ids of the test sellers the sandbox lists, or none when it lists none. */
-const sellerIds = (t: SandboxTestSellers): string[] =>
-  t.listed ? t.sellers.map((s) => s.businessId) : []
 
 const randomBytes = (): Hex => toHex(crypto.getRandomValues(new Uint8Array(32)))
 
@@ -475,6 +479,17 @@ export async function chooseForSetup(
     read ??= deps.testSellers()
     return read
   }
+  // A budget is offered only where Avow says it takes one, read once when a booking needs it.
+  let offered: Promise<boolean> | null = null
+  const budgetFor = async (booking: SetupBooking, at: bigint): Promise<SetupBudget | null> => {
+    offered ??= deps.choices ? deps.choices().then((c) => c.budget) : Promise.resolve(false)
+    if (!(await offered)) return null
+    return wantBudget(want, booking, {
+      now: at,
+      ceilings,
+      testSellers: testSellerIds(await testSellers()),
+    })
+  }
   const found = await discoverForWant(
     {
       // Only an enrolled key signs a search of Avow's directory, so an agent with no business reads
@@ -517,11 +532,7 @@ export async function chooseForSetup(
           })
         : null
       if (quoted?.booked) {
-        const budget = wantBudget(want, quoted.booked.booking, {
-          now: quoted.at,
-          ceilings,
-          testSellers: sellerIds(await testSellers()),
-        })
+        const budget = await budgetFor(quoted.booked.booking, quoted.at)
         return {
           kind: 'propose',
           candidate,
@@ -581,11 +592,7 @@ export async function chooseForSetup(
       overCeiling.push(candidate)
       continue
     }
-    const budget = wantBudget(want, booked.booking, {
-      now,
-      ceilings,
-      testSellers: sellerIds(await testSellers()),
-    })
+    const budget = await budgetFor(booked.booking, now)
     return {
       kind: 'propose',
       candidate,
@@ -746,6 +753,7 @@ export async function proposeForWant(
       },
       payeeOf: async (supplier) => (await profileOf(supplier)).payee,
       signingKeyOf: async (supplier) => (await profileOf(supplier)).signingKey,
+      choices: async () => readSetupChoices(await deployment(), send),
       ...(store
         ? {
             firmQuote: async () => {

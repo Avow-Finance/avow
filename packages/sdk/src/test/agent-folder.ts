@@ -28,6 +28,8 @@ export async function folderWithAgent(
     /** The mandate's limit over a period, none when left out. */
     period?: { amount: bigint; period: bigint }
     approvalRule?: ApprovalRule
+    /** The most for one commitment and held at once, $500 and $1,000 when left out. */
+    caps?: { perCommitment: bigint; atOnce: bigint }
   },
 ) {
   const store = memoryStore()
@@ -41,8 +43,8 @@ export async function folderWithAgent(
     suppliers: [...o.suppliers],
     categories: [...o.categories],
     token: TOKEN,
-    capPerCommitment: dollars(500),
-    capOpenReserves: dollars(1000),
+    capPerCommitment: o.caps?.perCommitment ?? dollars(500),
+    capOpenReserves: o.caps?.atOnce ?? dollars(1000),
     ...(o.priceCap === undefined ? {} : { priceCapPerCommitment: o.priceCap }),
     ...(o.period === undefined ? {} : { pricePeriodLimit: o.period }),
     expiry: 1_900_000_000n,

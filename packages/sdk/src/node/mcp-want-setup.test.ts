@@ -3,10 +3,13 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import {
   BOUND_SIGNATURE,
+  budgetBuyer,
+  isSetupBudgetMandate,
   SERVICE_CATEGORY,
-  SETUP_BUDGET_WEEK,
   type ServiceOfferVersion,
+  type SetupBudget,
   setupAskJson,
+  setupBudgetJson,
 } from '@avow-finance/spec'
 import { describe, expect, it, vi } from 'vitest'
 import { loadAgentItem } from '../sandbox/store.js'
@@ -230,22 +233,33 @@ describe('a want from an agent whose person has no business', () => {
     expect(await loadPendingWant(store)).toBeNull()
   })
 
+  /** The mandate each choice lands, as folder options, from the budget the setup offered. */
+  const allowOnce = () => ({
+    suppliers: [TINDERBROOK],
+    categories: [SERVICE_CATEGORY],
+    approvalRule: { kind: 'always' as const },
+  })
+  const theBudget = (offered: SetupBudget) => {
+    const b = budgetBuyer(offered, offered)
+    return {
+      suppliers: b.suppliers,
+      categories: b.categories ?? [],
+      caps: { perCommitment: b.capPerCommitment, atOnce: b.capOpenReserves },
+      ...(b.priceLimit === undefined ? {} : { priceCap: b.priceLimit }),
+      ...(b.pricePeriodLimit ? { period: b.pricePeriodLimit } : {}),
+      approvalRule: { kind: 'never' as const },
+    }
+  }
+
   it.each([
-    ['Allow once', { approvalRule: { kind: 'always' as const } }],
-    [
-      'the budget',
-      {
-        approvalRule: { kind: 'never' as const },
-        priceCap: 400_000_000n,
-        period: { amount: 1_200_000_000n, period: SETUP_BUDGET_WEEK },
-      },
-    ],
-  ])(
+    ['Allow once', allowOnce, false],
+    ['the budget', theBudget, true],
+  ] as const)(
     'funds the booking through the setup booking path with the approval its setup bound, for %s',
     {
       timeout: 20_000,
     },
-    async (_, chosen) => {
+    async (_, chosen, budgetShaped) => {
       const dir = mkdtempSync(join(tmpdir(), 'avow-mcp-want-setup-'))
       const store = fileStore(join(dir, SANDBOX_DIR))
       const fake = avow()
@@ -261,15 +275,13 @@ describe('a want from an agent whose person has no business', () => {
       })
       const terms = fake.asks[0]?.terms as Record<string, Record<string, string>>
       const proposed = terms.booking ?? {}
-      expect(terms.budget).toBeDefined()
-      // The person chose on the page, and the agent picks up the mandate their choice landed.
-      const made = await folderWithAgent(BUYER, {
-        suppliers: [TINDERBROOK],
-        categories: [SERVICE_CATEGORY],
-        ...chosen,
-      })
+      const offered = setupBudgetJson.parse(terms.budget)
+      // The person chose on the page, and the agent picks up the mandate their choice landed,
+      // built for the budget as budgetBuyer builds it, so the SDK reads it as a budget's.
+      const made = await folderWithAgent(BUYER, chosen(offered))
       const item = await loadAgentItem(made.store)
       if (!item) throw new Error('the folder holds an agent')
+      expect(isSetupBudgetMandate(item.mandate.message)).toBe(budgetShaped)
       fake.useMandate(item.mandateHash)
       // One touch signed the setup and bound the booking's approval, so Avow serves it with the empty
       // signature.
@@ -304,6 +316,32 @@ describe('a want from an agent whose person has no business', () => {
       })
     },
   )
+
+  it('offers Allow once alone where Avow takes no budget, so the setup is never refused for one', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'avow-mcp-want-setup-'))
+    const fake = avow({ budgets: false })
+    const agent = mcpAgent(dir, { fetch: fake.fetch, pollEvery: 20 })
+    const asked = await agent.call('want', {
+      what: 'H100 hour',
+      quantity: 192,
+      deliver_by: by(),
+      max_total: 400,
+      asked_in_words: WORDS,
+      business_name: 'Zushi Labs',
+      country: 'JP',
+    })
+    expect(asked.isError).toBe(false)
+    expect(fake.asks).toHaveLength(1)
+    const terms = fake.asks[0]?.terms as Record<string, unknown>
+    // The setup approves the one booking, and offers no budget the deployment would refuse.
+    expect(terms.booking).toBeDefined()
+    expect(terms.budget).toBeUndefined()
+    expect(setupAskJson.safeParse(fake.asks[0]).success).toBe(true)
+    expect(asked.text).toContain('then the next six sentences as they are')
+    expect(asked.text).toContain('so it makes this one booking and no other')
+    expect(asked.text).not.toMatch(/Or the page lets you|any seven days/)
+    fake.end()
+  })
 
   it('opens the page it just asked for on this computer, and books the moment the approval lands', {
     timeout: 20_000,

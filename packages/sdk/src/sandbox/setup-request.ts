@@ -3,9 +3,11 @@ import {
   approvalTermsHash,
   describeReason,
   NO_SETUP_CEILINGS,
+  NO_SETUP_CHOICES,
   pairingCode,
   parseApprovalRequest,
   parseSetupCeilings,
+  parseSetupChoices,
   type ReasonCode,
   SANDBOX_PATHS,
   type SandboxDeployment,
@@ -22,6 +24,7 @@ import {
   type SetupBusiness,
   type SetupBuyer,
   type SetupCeilings,
+  type SetupChoices,
   type SetupProblem,
   type SetupRequest,
   type SetupTerms,
@@ -151,6 +154,11 @@ export type SetupEvent =
        * `setupBookingRefreshes` reads it. Only then is a refresh promised or asked for.
        */
       bookingRefreshes: boolean
+      /**
+       * The budget the setup offers beside its booking, as Avow took it, or null when it offers
+       * none, so what an agent tells its person matches what the page shows.
+       */
+      budget: SetupBudget | null
     }
   | { type: 'waiting'; expiresAt: bigint }
   /**
@@ -367,6 +375,51 @@ export async function readSetupCeilings(
   }
 }
 
+/**
+ * Which choices a setup's booking may offer on the deployment, as Avow publishes them, or
+ * `NO_SETUP_CHOICES` when it publishes none, as a deployment from before budgets does, or the
+ * answer can't be read. Only a deployment that says it takes a budget is offered one, so an SDK
+ * never sends a setup that Avow would refuse for carrying one.
+ */
+export async function readSetupChoices(
+  deployment: Pick<SandboxDeployment, 'apiUrl'>,
+  send: typeof fetch = (input, init) => fetch(input, init),
+): Promise<SetupChoices> {
+  try {
+    const response = await send(`${deployment.apiUrl}${SANDBOX_PATHS.setupChoices}`, {
+      signal: AbortSignal.timeout(15_000),
+    })
+    if (!response.ok) return NO_SETUP_CHOICES
+    return parseSetupChoices(await response.json())
+  } catch {
+    return NO_SETUP_CHOICES
+  }
+}
+
+/**
+ * The proposal to send, with its budget only where the deployment takes one and the budget still
+ * stands against the ceilings read just now. Otherwise the budget is dropped and the booking goes
+ * as Allow once alone, so a budget never costs the person the booking.
+ */
+async function withBudgetIfTaken(
+  proposal: SetupProposal,
+  c: {
+    deployment: Pick<SandboxDeployment, 'apiUrl'>
+    send: typeof fetch
+    now: bigint
+    ceilings: SetupCeilings
+  },
+): Promise<SetupProposal> {
+  const { budget, booking, ...rest } = proposal
+  if (!budget) return proposal
+  const taken =
+    booking !== undefined &&
+    (await readSetupChoices(c.deployment, c.send)).budget &&
+    setupOfferedBudgetProblem(budget, booking, c) === null
+  if (taken) return proposal
+  return booking === undefined ? rest : { ...rest, booking }
+}
+
 /** A proposal the SDK refused before sending, since Avow would refuse it for the same reason. */
 export class SetupProposalRefused extends Error {
   readonly reason: SetupProblem['code']
@@ -494,20 +547,16 @@ export async function setUpAvow(o: SetUpOptions): Promise<AgentItem> {
     throw new Error('This folder has no setup to resume. Start one with what the business needs.')
   }
   // A proposal over the deployment's ceilings stops before any key is made or anything is sent.
-  if (o.proposal) {
+  let proposal = o.proposal
+  if (proposal) {
     const ceilings = await readSetupCeilings(deployment, send)
     const now = BigInt(Math.floor(Date.now() / 1000))
-    const { buyer, seller } = o.proposal
+    const { buyer, seller } = proposal
     // The seller's signing key isn't made yet, and no ceiling reads it.
     const terms = { buyer, seller: seller ? { ...seller, signingKey: zeroAddress } : null }
-    const problem =
-      setupCeilingProblem(terms, { now, ceilings }) ??
-      // A budget offered beside the booking is held to the same ceilings, its week's total among
-      // them, so the page never offers a choice nobody could approve.
-      (o.proposal.budget && o.proposal.booking
-        ? setupOfferedBudgetProblem(o.proposal.budget, o.proposal.booking, { now, ceilings })
-        : null)
+    const problem = setupCeilingProblem(terms, { now, ceilings })
     if (problem) throw new SetupProposalRefused(problem)
+    proposal = await withBudgetIfTaken(proposal, { deployment, send, now, ceilings })
   }
   const sells = o.proposal ? o.proposal.seller !== null : held?.signingKey !== undefined
   // A key kept from an earlier setup is reused, so the pairing code and the folder stay the same,
@@ -527,9 +576,9 @@ export async function setUpAvow(o: SetUpOptions): Promise<AgentItem> {
   const client = setupClient(deployment, item.agentKey, send)
 
   let request: SetupRequest
-  if (o.proposal) {
+  if (proposal) {
     const body = await askOf(
-      o.proposal,
+      proposal,
       { agentKey: client.agentKey, signingHex: item.signingKey },
       deployment,
     )
@@ -566,6 +615,7 @@ export async function setUpAvow(o: SetUpOptions): Promise<AgentItem> {
     earlierLink:
       held?.requestId == null ? 'none' : held.requestId === request.id ? 'unchanged' : 'replaced',
     bookingRefreshes: setupBookingRefreshes(request),
+    budget: request.terms.budget ?? null,
   })
 
   let told = false

@@ -1,5 +1,6 @@
 import {
   type AuthorityLimits,
+  isSetupBudgetMandate,
   type Mandate,
   type MandateChain,
   type PricePeriodLimit,
@@ -177,6 +178,7 @@ export async function agentDelegation(
   })
 
   const signer: ParentSigner = createParentSigner({
+    beganAsBudget: isSetupBudgetMandate(item.mandate.message),
     key: agentKey,
     domain,
     token,

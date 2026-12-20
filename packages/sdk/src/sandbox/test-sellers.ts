@@ -33,6 +33,10 @@ export type SandboxTestSellers =
   /** The sandbox lists none, which a deployment does until it hosts its test sellers. */
   | { listed: false }
 
+/** The business ids of the test sellers the sandbox lists, or none when it lists none. */
+export const testSellerIds = (t: SandboxTestSellers): string[] =>
+  t.listed ? t.sellers.map((s) => s.businessId) : []
+
 export async function sandboxTestSellers(
   o: { screenUrl?: string; fetch?: typeof fetch } = {},
 ): Promise<SandboxTestSellers> {

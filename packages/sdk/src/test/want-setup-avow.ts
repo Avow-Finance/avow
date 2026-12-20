@@ -74,6 +74,11 @@ export function avow(
     quote?: (ask: FirmQuoteAsk, buyerKey: string) => Promise<FirmQuoteAskStanding>
     /** Refuses every firm quote ask with this reason, as Avow refuses one before any seller sees it. */
     refuseQuoteAsks?: { status: number; reason: string; message: string }
+    /**
+     * Whether Avow takes a setup that offers a budget, as its setup choices say. Left out, it does.
+     * False answers as a deployment from before budgets, with no such route.
+     */
+    budgets?: boolean
   } = {},
 ) {
   const quoteAsks: { ask: FirmQuoteAsk; buyerKey: string }[] = []
@@ -100,6 +105,11 @@ export function avow(
       })
     }
     if (path === SANDBOX_PATHS.setupCeilings) return json(CEILINGS)
+    if (path === SANDBOX_PATHS.setupChoices) {
+      return o.budgets === false
+        ? json({ error: { reason: 'request.invalid', message: 'No such route' } }, 404)
+        : json({ budget: true })
+    }
     const body = init?.body ? JSON.parse(new TextDecoder().decode(init.body as Uint8Array)) : {}
     if (path === SANDBOX_PATHS.firmQuoteAsks && o.refuseQuoteAsks) {
       const { status, reason, message } = o.refuseQuoteAsks

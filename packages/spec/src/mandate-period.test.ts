@@ -65,6 +65,7 @@ const input = (mandate: Mandate, committedInPeriod: MandateCheckInput['committed
   token: TOKEN,
   openReserves: 0n,
   committedInPeriod,
+  beganAsBudget: false,
   revoked: false,
   now: NOW,
   profile: TESTNET_DEMO_PROFILE,

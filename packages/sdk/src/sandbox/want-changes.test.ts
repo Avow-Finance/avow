@@ -145,6 +145,7 @@ function mandateDeps(o: {
         token: TOKEN,
         openReserves: o.open,
         committedInPeriod: 'not_counted',
+        beganAsBudget: false,
         revoked: false,
         now: builtAt,
         profile: TESTNET_DEMO_PROFILE,

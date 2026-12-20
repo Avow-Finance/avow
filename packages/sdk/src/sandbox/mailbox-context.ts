@@ -169,6 +169,8 @@ export async function mailboxContext(o: MailboxOptions = {}): Promise<MailboxCon
       client,
       key: agentKey,
       mandate,
+      // The folder's mandate is the one the key was put on with, first in its chain.
+      keyMandate: item.mandate.message,
       token: moderatoUsdToken(deployment.token),
       profile: TESTNET_DEMO_PROFILE,
       avow,

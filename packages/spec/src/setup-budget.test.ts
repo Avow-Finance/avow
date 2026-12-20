@@ -5,7 +5,7 @@ import { formatUsd } from './amount-words.js'
 import { approvalBasisHash, approvalTermsHash } from './approval-request.js'
 import { defaultBusinessName } from './business-name.js'
 import { digestOf, humanApprovalTypedData, mandateHash } from './eip712.js'
-import { periodLimitProblem, validateMandate } from './mandate.js'
+import { budgetDependenciesProblem, periodLimitProblem, validateMandate } from './mandate.js'
 import { termsPrice } from './price.js'
 import { SERVICE_ORDER_CLOCK_SKEW } from './service-order.js'
 import {
@@ -38,10 +38,11 @@ import {
 } from './setup-booking.js'
 import {
   budgetBuyer,
-  budgetDependenciesProblem,
   isBudgetBuyer,
   isSetupBudgetMandate,
   isWeeklyBudgetEnd,
+  NO_SETUP_CHOICES,
+  parseSetupChoices,
   SETUP_BUDGET_CATEGORIES,
   SETUP_BUDGET_DAYS,
   SETUP_BUDGET_DEFAULT,
@@ -1225,11 +1226,21 @@ describe('a mandate that is a weekly budget', () => {
   })
 
   it('books nothing that relies on another commitment, and plain terms as before', () => {
-    expect(budgetDependenciesProblem(m, chained)).toBe('mandate.budget_dependencies')
-    expect(budgetDependenciesProblem(m, booking.terms)).toBeNull()
-    expect(
-      budgetDependenciesProblem({ ...m, approvalRule: { kind: 'always' } }, chained),
-    ).toBeNull()
+    expect(budgetDependenciesProblem(isSetupBudgetMandate(m), chained)).toBe(
+      'mandate.budget_dependencies',
+    )
+    expect(budgetDependenciesProblem(isSetupBudgetMandate(m), booking.terms)).toBeNull()
+    expect(budgetDependenciesProblem(false, chained)).toBeNull()
+  })
+
+  it('reads only on the first mandate, so a replacement never lifts the rule', () => {
+    // A replacement names what it replaces, so it never reads as a budget itself, and the rule
+    // goes by the first mandate in the key's chain.
+    const replaced = { ...m, replaces: id('the first mandate'), approvalRule: { kind: 'always' } }
+    expect(isSetupBudgetMandate(replaced as Mandate)).toBe(false)
+    expect(budgetDependenciesProblem(isSetupBudgetMandate(m), chained)).toBe(
+      'mandate.budget_dependencies',
+    )
   })
 })
 
@@ -1257,5 +1268,22 @@ describe("a setup's booking approval as Avow serves it", () => {
     expect(isBoundBookingApproval({ signature: '0xabcdef' })).toBe(false)
     // An answer in any other shape is refused, so nothing funds from it.
     expect(setupBookingAnswerJson.safeParse({ boundBooking: wire(approval) }).success).toBe(false)
+  })
+})
+
+describe('the setup choices a deployment publishes', () => {
+  it('reads budget true or false, ignoring fields it does not know', () => {
+    expect(parseSetupChoices({ budget: true })).toEqual({ budget: true })
+    expect(parseSetupChoices({ budget: false })).toEqual({ budget: false })
+    expect(parseSetupChoices({ budget: true, later: 'a choice from a newer deployment' })).toEqual({
+      budget: true,
+    })
+  })
+
+  it('reads anything else as no budgets, so a setup is offered as Allow once alone', () => {
+    for (const json of [null, {}, { budget: 'yes' }, [], 'true']) {
+      expect(parseSetupChoices(json)).toEqual(NO_SETUP_CHOICES)
+    }
+    expect(NO_SETUP_CHOICES).toEqual({ budget: false })
   })
 })

@@ -284,7 +284,13 @@ export const nextSentences = (sentences: readonly string[]): string =>
 export function relayLines(
   choice: Extract<WantSetupChoice, { kind: 'propose' }>,
   want: Want,
-  s: { link: string; pairingCode: string; bookingRefreshes: boolean },
+  s: {
+    link: string
+    pairingCode: string
+    bookingRefreshes: boolean
+    /** The budget the setup offers, as Avow took it, so the words match the page. */
+    budget: SetupBudget | null
+  },
   opened = false,
 ): string[] {
   const { proposal, candidate } = choice
@@ -296,7 +302,7 @@ export function relayLines(
       ? [
           `One approval with a new passkey sets up ${quotedText(proposal.business.legalName)} and lets ${agentAloud(proposal.label)} commit only with ${sellerAloud(candidate)}, only for services, ${capsWords(b)}, until ${momentWords(b.expiry, want.offsetMinutes)}.`,
           `Then it books ${bookingWords(want, candidate.version.item.name)} for ${formatUsd(priced.total)} in total and holds ${formatUsd(priced.reserve)} in your lock now, and the page sets this agent's key to move that ${formatUsd(priced.reserve)} once, so it makes this one booking and no other.`,
-          ...(proposal.budget ? [budgetWords(proposal.budget, want)] : []),
+          ...(s.budget ? [budgetWords(s.budget, want)] : []),
         ]
       : [
           // A fit the agent bargains for fixes no booking, so its key keeps the daily limit.

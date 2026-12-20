@@ -20,6 +20,7 @@ import {
   humanApprovalFits,
   isChainedTerms,
   isKeySignature,
+  isSetupBudgetMandate,
   isTermsV1,
   lockTerms,
   type Mandate,
@@ -132,6 +133,13 @@ interface AgentConfigFields<A extends AvowApi = AvowApi> {
    * transaction that put the agent's key on. It names the chain and lock.
    */
   mandate: MandateProof
+  /**
+   * The mandate the agent's key was put on with, first in its chain, when `mandate` replaced it.
+   * Left out, `mandate` is that first one. A key that began under a setup's weekly budget, as
+   * `isSetupBudgetMandate` reads this, books nothing that relies on another commitment for as long
+   * as its chain runs, so a replacement never lifts the rule.
+   */
+  keyMandate?: Mandate
   /** The token the business's lock holds reserves in, on the mandate's chain. */
   token: RailToken
   /** The rules the terms have to meet, the profile Avow and the supplier check them under. */
@@ -456,6 +464,9 @@ export function createAgent<A extends AvowApi>(config: AgentConfig<A>): Agent<A>
     throw new Error("The token isn't on the mandate's chain or in its currency")
   }
   const mHash = mandateHash(mandate, d)
+  // Read on the first mandate in the key's chain, so a replacement never lifts what the key began
+  // under.
+  const beganAsBudget = isSetupBudgetMandate(config.keyMandate ?? mandate)
   const now = config.now ?? systemClock
   const offerValidity = config.offerValidity ?? 600n
   const maxApprovalValidity = config.maxApprovalValidity ?? 300n
@@ -693,6 +704,7 @@ export function createAgent<A extends AvowApi>(config: AgentConfig<A>): Agent<A>
       token,
       openReserves: 0n,
       committedInPeriod: committed,
+      beganAsBudget,
       revoked: false,
       now: now(),
       profile: config.profile,
@@ -795,10 +807,11 @@ export function createAgent<A extends AvowApi>(config: AgentConfig<A>): Agent<A>
   }): Promise<QuoteResult> {
     // Version 3 terms meet the whole mandate check only once Avow's approval names the owner of
     // each booking they rely on. The limits on the price read no lock, so they're held here, before
-    // the agent signs anything or asks Avow, and so is the beta rule that a setup's weekly budget
-    // books nothing that relies on another commitment, which Avow's API holds too.
+    // the agent signs anything or asks Avow, and so is the beta rule that a key that began under a
+    // setup's weekly budget books nothing that relies on another commitment, which `checkMandate`
+    // reads too.
     const overPrice =
-      budgetDependenciesProblem(mandate, a.terms) ??
+      budgetDependenciesProblem(beganAsBudget, a.terms) ??
       priceLimitProblem(mandate, a.terms) ??
       periodLimitProblem(mandate, a.terms, await committedFor(mandate))
     if (overPrice) return { ok: false, reason: overPrice, layer: 'sdk' }

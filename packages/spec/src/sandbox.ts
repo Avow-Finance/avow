@@ -186,6 +186,14 @@ export const SANDBOX_PATHS = {
    */
   setupCeilings: '/v1/sandbox/setup-ceilings',
   /**
+   * Where anyone reads which choices a setup's booking may offer on this deployment, with a plain
+   * GET and no signature, in the form `setupChoicesJson` reads. An agent's SDK offers a budget
+   * beside a booking only where this says `budget: true`. A deployment from before budgets answers
+   * that it has no such route, which reads as no budgets, so a setup there is offered as Allow
+   * once alone.
+   */
+  setupChoices: '/v1/sandbox/setup-choices',
+  /**
    * Where the same key reads its setup, signed the same way with an empty object, as an
    * `ApprovalRequest`. Reading a setup whose approval waits on its transaction carries it on, so
    * an agent that keeps reading finishes a setup the page left part way. Another key's setup is

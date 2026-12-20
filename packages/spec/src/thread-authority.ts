@@ -89,6 +89,9 @@ export function buyerMoveCheck(input: BuyerMoveInput): MandateCheck {
       token: input.token,
       openReserves: input.openReserves,
       committedInPeriod: input.committedInPeriod,
+      // A thread agrees a service's version 2 terms, which rely on no other commitment, so the rule
+      // for a key that began under a weekly budget can't refuse them here.
+      beganAsBudget: false,
       revoked: input.revoked,
       now: input.now,
       profile: input.profile,
