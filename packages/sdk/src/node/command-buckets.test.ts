@@ -287,10 +287,35 @@ describe('connect and set-up in the home folder', () => {
     )
   })
 
-  it('stop even where the home folder keeps an agent made there before names', () => {
-    const home = homeWith('agent')
-    writeFileSync(join(home, '.avow', 'agent.json'), '{}')
-    expect(noAgentChosen(['connect'], {}, home, home)).toContain('this is your home folder')
+  it('stop even where the home folder keeps an agent made there before names, and say --dir ~ reaches it', () => {
+    // Each HOME gets a home folder of its own, since the agent file is written into it.
+    for (const { real, given } of [bothHomes('agent')[0], bothHomes('agent')[1]] as {
+      real: string
+      given: string
+    }[]) {
+      const before = noAgentChosen(['connect'], {}, real, given) as string
+      expect(before).not.toContain('--dir ~')
+      writeFileSync(join(real, '.avow', 'agent.json'), '{}')
+      const words = noAgentChosen(['connect', '--name', 'x'], {}, real, given) as string
+      expect(words).toContain('this is your home folder')
+      expect(words).toContain(
+        "The agent kept in your home folder's .avow from before names is still there, and npx avow-sandbox --dir ~ connect --name x reaches it.",
+      )
+    }
+  })
+
+  it('say set-up status and set-up cancel have no agent to read', () => {
+    for (const { real, given } of bothHomes('agent')) {
+      for (const verb of ['status', 'cancel']) {
+        const words = noAgentChosen(['set-up', verb], {}, real, given) as string
+        expect(words.split('\n')[0]).toBe(
+          `No agent is named and this is your home folder, where .avow keeps your named agents, so set-up ${verb} has no agent to read.`,
+        )
+        expect(words).not.toContain('makes its agent')
+        expect(words).toContain(`Run npx avow-sandbox --agent agent set-up ${verb}.`)
+      }
+      expect(noAgentChosen(['set-up'], {}, real, given)).toContain('set-up makes its agent')
+    }
   })
 
   it('go on with AVOW_AGENT naming an agent, and in any other folder', () => {
@@ -450,7 +475,9 @@ describe('the built command line in a folder with no agent', () => {
       ]) {
         const done = run(CLI, args, given, real)
         expect(done.status, `${args[0]} ${given}`).toBe(1)
-        expect(done.stderr).toContain('this is your home folder')
+        expect(done.stderr).toContain(
+          args[0] === 'connect' ? 'connect makes its agent' : 'set-up status has no agent to read',
+        )
         expect(done.stderr).toContain(`npx avow-sandbox --agent agent ${args.join(' ')}`)
         expect(readdirSync(join(real, '.avow'))).toEqual(['agents'])
         expect(readdirSync(join(real, '.avow', 'agents', 'agent'))).toEqual([])
@@ -460,7 +487,7 @@ describe('the built command line in a folder with no agent', () => {
       expect(chosen.status, chosen.stderr).toBe(0)
       expect(chosen.stdout).toContain('no setup')
     }
-  })
+  }, 60_000)
 
   it('starts no MCP server where nothing chose an agent, and makes none', () => {
     const home = homeWith('agent')

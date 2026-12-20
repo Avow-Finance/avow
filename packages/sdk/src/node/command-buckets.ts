@@ -94,13 +94,15 @@ const NOTICE_ACTS: ReadonlySet<string> = new Set(['--price', '--offer', '--order
 
 /**
  * Whether a command line only reads: `sales` and `thread`, `offer list`, `offer listed-with-avow`
- * and `offer search`, and `tender`, `auction` or `bid` given a notice and nothing that acts on it.
+ * and `offer search`, `set-up status` and `set-up cancel`, which read or take back a setup the
+ * folder already has, and `tender`, `auction` or `bid` given a notice and nothing that acts on it.
  */
 export function onlyReads(args: readonly string[]): boolean {
   const [word, next] = args
   if (word === undefined) return false
   if (bucketOf(args) === 'reads') return true
   if (word === 'offer') return next === 'list' || next === 'listed-with-avow' || next === 'search'
+  if (word === 'set-up') return next === 'status' || next === 'cancel'
   if (word === 'tender' || word === 'auction' || word === 'bid') {
     return next !== undefined && !next.startsWith('--') && !args.some((a) => NOTICE_ACTS.has(a))
   }
@@ -165,11 +167,20 @@ function inHomeWords(args: readonly string[], command: string, home: string): st
   const pick = names.includes(DEFAULT_AGENT as (typeof names)[number])
     ? DEFAULT_AGENT
     : (names[0] ?? null)
+  const first = onlyReads(args)
+    ? `No agent is named and this is your home folder, where .avow keeps your named agents, so ${args[0]} ${args[1]} has no agent to read.`
+    : `${args[0]} makes its agent in the folder it runs in, and this is your home folder, where .avow keeps your named agents, so it stops and makes nothing.`
   return [
-    `${args[0]} makes its agent in the folder it runs in, and this is your home folder, where .avow keeps your named agents, so it stops and makes nothing.`,
+    first,
     pick === null
       ? `Run npx avow-sandbox init to make your main agent, then npx avow-sandbox --agent ${DEFAULT_AGENT} ${command}.`
       : `Run npx avow-sandbox --agent ${pick} ${command}${names.length > 1 ? `, or name another of ${names.join(', ')}` : ''}.`,
+    // An agent made in the home folder before names stays where it is, and a leading --dir reaches it.
+    ...(folderHoldsAgent(home, home)
+      ? [
+          `The agent kept in your home folder's .avow from before names is still there, and npx avow-sandbox --dir ~ ${command} reaches it.`,
+        ]
+      : []),
     `For an agent just for one project, run ${args[0]} in that project's folder.`,
   ].join('\n')
 }

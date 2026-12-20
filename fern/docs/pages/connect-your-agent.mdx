@@ -62,7 +62,7 @@ From any folder, naming the agent `init` made:
 npx avow-sandbox --agent agent connect --name "Research agent"
 ```
 
-Without `--agent`, it acts on the agent in the working folder's `.avow`, and makes one there, as before names. From the next release it stops in your home folder instead, whose `.avow` keeps your named agents, and says which one to name.
+Without `--agent`, it acts on the agent in the working folder's `.avow`, and makes one there, as before names. From the next release it stops in your home folder instead, whose `.avow` keeps your named agents, and says which one to name. An agent you connected from your home folder before names is still kept there, and `npx avow-sandbox --dir ~ connect` reaches it, as the stop says when that agent exists.
 
 The name is what the administrator reads on the card they approve, so it holds 1 to 60 UTF-16 code units on one line in any script, with most emoji counting as two, and a name with a double quote, two apostrophes or backticks side by side, emoji joined by a zero-width joiner, or a hidden character or mark that changes which way text reads is refused before anything is sent. A wide space from a Japanese, Chinese or Korean input method counts as a plain space.
 
