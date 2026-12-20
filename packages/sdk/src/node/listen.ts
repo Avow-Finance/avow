@@ -17,9 +17,10 @@ import { type KeptJobSale, keptJobSales } from '../sandbox/seller-sales.js'
 import type { Quoted } from '../sandbox/service-quoted.js'
 import { SERVICE_ORDERS_UNSERVED, sandboxServices } from '../sandbox/services.js'
 import type { ThreadSellStep } from '../sandbox/thread-selling.js'
+import { type AgentPlace, agentPlaceOf, placeOf, runOn } from './agent-home.js'
 import { askLines, GUIDED_COMMAND, guidedSetup, soldCategory } from './guided-setup.js'
 import { type ListenLock, takeListenLock } from './listen-lock.js'
-import { fileStore, SANDBOX_DIR } from './platform.js'
+import { fileStore } from './platform.js'
 import { declineSentence } from './services.js'
 import { threadSellSentence } from './thread-selling-words.js'
 
@@ -195,8 +196,9 @@ const plural = (n: number, one: string, many: string) => (n === 1 ? one : many)
 export function stopLines(
   stop: ListenStop,
   outstanding: Outstanding | { unread: string } | null,
-  folder: string,
+  agent: AgentPlace | string,
 ): string[] {
+  const place = placeOf(agent)
   const lines = [`The listener stopped with reason code ${stop.code}. ${stop.detail}`]
   if (outstanding && 'unread' in outstanding) {
     lines.push(
@@ -241,15 +243,15 @@ export function stopLines(
     )
   } else if (stop.code === 'listen.no_mandate') {
     lines.push(
-      `Run ${GUIDED_COMMAND} in ${folder} for guided setup of the seller's mandate. Once your administrator has signed it, start the listener again.`,
+      `Run ${runOn(place, GUIDED_COMMAND)} for guided setup of the seller's mandate. Once your administrator has signed it, start the listener again.`,
     )
   } else if (stop.code === 'listen.already_running') {
     lines.push(
-      `Stop the other listener first. Once you're sure none runs on this folder, remove ${stop.lockFile ?? join(folder, SANDBOX_DIR, 'listen.lock')} and start again.`,
+      `Stop the other listener first. Once you're sure none runs on this agent, remove ${stop.lockFile ?? join(place.state, 'listen.lock')} and start again.`,
     )
   } else {
     lines.push(
-      `To resume, run npx avow-sandbox listen in ${folder}. Every quote and acceptance it made is kept in ${SANDBOX_DIR}, so it picks up where it stopped and takes no step twice.`,
+      `To resume, run ${runOn(place, 'npx avow-sandbox listen')}. Every quote and acceptance it made is kept in ${place.state}, so it picks up where it stopped and takes no step twice.`,
     )
   }
   return lines
@@ -375,8 +377,8 @@ type Services = Pick<
 
 /** What a listener uses beyond its own logic, which a test replaces. */
 export interface ListenDeps {
-  /** The working folder, which holds `.avow`. */
-  folder: string
+  /** The agent listening, or a folder agent's working folder, which holds `.avow`. */
+  agent: AgentPlace | string
   open: () => Promise<{
     mailbox: Mailbox
     services: Services
@@ -426,7 +428,7 @@ export async function runListener(deps: ListenDeps): Promise<ListenStop> {
   const now = deps.now ?? (() => new Date())
   const { out } = deps
   const say = (stop: ListenStop, outstanding: Outstanding | { unread: string } | null) => {
-    for (const line of stopLines(stop, outstanding, deps.folder)) out.log(line)
+    for (const line of stopLines(stop, outstanding, deps.agent)) out.log(line)
     return stop
   }
   let opened: Awaited<ReturnType<ListenDeps['open']>>
@@ -462,7 +464,7 @@ export async function runListener(deps: ListenDeps): Promise<ListenStop> {
   }
   let lock: ListenLock
   try {
-    lock = await (deps.lock ?? takeListenLock)(join(deps.folder, SANDBOX_DIR))
+    lock = await (deps.lock ?? takeListenLock)(placeOf(deps.agent).state)
   } catch (error) {
     return say(
       { code: 'listen.failed', detail: `It couldn't take the folder's lock. ${message(error)}` },
@@ -767,7 +769,7 @@ export async function listenCommand(args: readonly string[] = []): Promise<void>
       ? (question) => (closed ? Promise.resolve(null) : lines.question(question).catch(() => null))
       : null,
     asked: () => lines?.close(),
-    folder: process.cwd(),
+    agent: agentPlaceOf(),
     open: async () => {
       const [mailbox, services] = await Promise.all([
         sandboxMailbox({ store }),

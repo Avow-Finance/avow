@@ -46,8 +46,8 @@ describe('avow-sandbox-mcp', () => {
     )
     const { tools } = await c.listTools()
     const said = JSON.stringify(tools)
-    expect(said).toContain(`cd ${dir} && npx avow-sandbox test-sellers`)
-    expect(said).not.toMatch(/(?<!&& )npx avow-sandbox (?:test-sellers|ask-to-sell|ask-to-change)/)
+    expect(said).toContain(`npx avow-sandbox --dir ${dir} test-sellers`)
+    expect(said).not.toMatch(/npx avow-sandbox (?:test-sellers|ask-to-sell|ask-to-change)/)
   }, 30_000)
 
   it('speaks MCP to the official client, with every tool under --tools all and no others', async () => {

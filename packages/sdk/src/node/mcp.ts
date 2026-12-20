@@ -92,6 +92,13 @@ import {
   answerInAgentFolder,
   stringsInAgentFolder,
 } from './agent-folder.js'
+import {
+  type AgentPlace,
+  agentPlaceOf,
+  existingHomeAgent,
+  folderAgent,
+  placeOf,
+} from './agent-home.js'
 import { unnamedAgentIn } from './agent-name.js'
 import { APPROVAL_CARD_MIME, APPROVAL_CARD_URI, approvalCardHtml } from './approval-card.js'
 import { askedRequests, keepAsked } from './asked-requests.js'
@@ -132,6 +139,7 @@ import {
   MCP_CLIENTS,
   mcpServersJson,
   nextAfterAdd,
+  serverLaunch,
 } from './mcp-clients.js'
 import { type Connection, mcpConnection } from './mcp-connection.js'
 import { SETUP_TOOL_DEFS, SETUP_TOOLS, type SetupTool, setupTools } from './mcp-setup.js'
@@ -146,7 +154,7 @@ import {
   openedSentence,
   pairingHeadline,
 } from './open-approval.js'
-import { fileStore, SANDBOX_DIR, takeRun } from './platform.js'
+import { fileStore, takeRun } from './platform.js'
 import {
   bookingSentence,
   declineSentence,
@@ -209,6 +217,7 @@ import { WANT_WORDS_PROPERTY, type WantReadingFor, withReading } from './want-wo
  * SDK calls agent.ts makes. It never holds the business's key. Each commitment tool call reports to
  * the screen the runner opened, marked as the MCP agent's.
  *
+ *   avow-sandbox-mcp [--agent <name>]          serves MCP over stdio for the named agent
  *   avow-sandbox-mcp [--dir <folder>]          serves MCP over stdio for the agent in <folder>
  *   avow-sandbox-mcp add claude-code           adds the server to Claude Code for this folder
  *   avow-sandbox-mcp add claude-desktop        adds the server to Claude Desktop
@@ -1367,11 +1376,9 @@ const CARDS: Record<string, { uri: string; html: () => string }> = {
 export type { ToolAnswer }
 
 /** The session the runner opened in this folder, while the runner still runs. */
-function runnerSession(dir: string): string | null {
+function runnerSession(avowDir: string): string | null {
   try {
-    const { id, pid } = JSON.parse(
-      readFileSync(join(dir, SANDBOX_DIR, 'session.json'), 'utf8'),
-    ) as {
+    const { id, pid } = JSON.parse(readFileSync(join(avowDir, 'session.json'), 'utf8')) as {
       id: unknown
       pid: unknown
     }
@@ -1456,7 +1463,7 @@ function connectionAnswer(
     case 'connected':
       return answer(
         asked !== undefined && asked !== c.businessId
-          ? `This folder's agent is already connected to ${c.businessId} as ${c.agentId}. Connect an agent for ${asked} from a fresh folder.`
+          ? `This folder's agent is already connected to ${c.businessId} as ${c.agentId}. Connect another agent for ${asked}, one made with npx avow-sandbox init --name <another name> or one in a fresh folder.`
           : `Connected to ${c.businessId} as ${c.agentId}, under a mandate that runs until ${when(c.expiry)} unless the business revokes it first. ${carryOn(demoGpu)}`,
       )
     case 'revoked':
@@ -1469,9 +1476,12 @@ function connectionAnswer(
   }
 }
 
-/** The MCP agent for one folder, answering each tool call through the SDK's agent. */
+/**
+ * The MCP agent for one agent, a named one or the one in a folder, answering each tool call
+ * through the SDK's agent. A string is a folder agent's folder.
+ */
 export function mcpAgent(
-  dir: string,
+  where: AgentPlace | string,
   options: {
     fetch?: typeof fetch
     pollEvery?: number
@@ -1513,9 +1523,13 @@ export function mcpAgent(
     approval.told = true
     return approvedFirst(answer)
   }
-  const store = fileStore(join(dir, SANDBOX_DIR))
-  /** The agent's folder in full, as answers name it to a model whose shell may be anywhere. */
-  const folder = resolve(dir)
+  const place = placeOf(where)
+  const store = fileStore(place.state)
+  /**
+   * Where the agent is kept, in full, as answers name it to a model whose shell may be anywhere:
+   * a folder agent's folder, or a named agent's own folder.
+   */
+  const folder = place.kind === 'folder' ? place.folder : place.state
   const launchSets = options.toolSets ?? []
   const clock = options.now ?? (() => BigInt(Math.floor(Date.now() / 1000)))
   const log = (line: string) => process.stderr.write(`${line}\n`)
@@ -1583,7 +1597,7 @@ export function mcpAgent(
 
   /** The tool sets on now, as `toolSets` on the agent describes them. */
   async function agentSets(): Promise<ToolSet[]> {
-    const avowDir = join(dir, SANDBOX_DIR)
+    const avowDir = place.state
     const on = new Set<ToolSet>([
       'buying',
       ...launchSets,
@@ -1644,10 +1658,10 @@ export function mcpAgent(
    * it, and `null` opens the agent without one.
    */
   async function open(tool: SandboxTool | null): Promise<SandboxAgent> {
-    const id = tool === null ? null : runnerSession(dir)
+    const id = tool === null ? null : runnerSession(place.state)
     return sandboxAgent({
       store,
-      session: id ? { id, run: takeRun(join(dir, SANDBOX_DIR), id) } : null,
+      session: id ? { id, run: takeRun(place.state, id) } : null,
       source: 'mcp',
       tool,
       log,
@@ -1656,7 +1670,7 @@ export function mcpAgent(
   }
 
   const screen = () => {
-    const id = runnerSession(dir)
+    const id = runnerSession(place.state)
     return id ? sessionUrl(id) : null
   }
 
@@ -3341,7 +3355,7 @@ export function mcpAgent(
     (SERVICE_TOOLS as readonly string[]).includes(name)
   const isSliceTool = (name: string): name is SliceTool =>
     (SLICE_TOOLS as readonly string[]).includes(name)
-  const workers = sliceTools(dir, options.fetch ? { fetch: options.fetch } : {})
+  const workers = sliceTools(place, options.fetch ? { fetch: options.fetch } : {})
   const isAuctionTool = (name: string): name is AuctionTool =>
     (AUCTION_TOOLS as readonly string[]).includes(name)
   const auctions = auctionTools({
@@ -3398,7 +3412,7 @@ export function mcpAgent(
           const t = byName.get(name)
           return t ? [t] : []
         })
-        .map((t) => stringsInAgentFolder(folder, listedTool(t)))
+        .map((t) => stringsInAgentFolder(place, listedTool(t)))
     },
     /**
      * Answers one tool call, with every command line in the answer starting in the agent's folder,
@@ -3409,11 +3423,11 @@ export function mcpAgent(
       const next = answer.structured.nextStep
       return {
         ...answer,
-        text: answerInAgentFolder(folder, answer.text),
+        text: answerInAgentFolder(place, answer.text),
         structured:
           next === undefined
             ? answer.structured
-            : { ...answer.structured, nextStep: stringsInAgentFolder(folder, next) },
+            : { ...answer.structured, nextStep: stringsInAgentFolder(place, next) },
       }
     },
     /** Answers one tool call, with command lines as the tools word them. */
@@ -3425,7 +3439,7 @@ export function mcpAgent(
           const c = await connection.state()
           if (name === 'set_up_avow' && (c.at === 'waiting' || c.at === 'enrolling')) {
             throw new Error(
-              'This agent is connecting to a business already. Call status, and set up from a fresh folder.',
+              'This agent is connecting to a business already. Call status, and set up from another agent, one made with npx avow-sandbox init --name <another name> or one in a fresh folder.',
             )
           }
           noteStanding(c.at)
@@ -3548,13 +3562,13 @@ const INSTRUCTIONS = `These tools act as one business's agent on Avow's sandbox,
  * holds stays as it is, so the next server picks the wait up again.
  */
 export function serve(
-  dir: string,
+  where: AgentPlace | string,
   io: ServeIo = { input: process.stdin, output: process.stdout },
   options: { toolSets?: readonly ToolSet[] } = {},
 ): void {
   // The client names itself in `initialize`, and only a client a person works in gets a browser.
   let client: string | null = null
-  const agent = mcpAgent(dir, {
+  const agent = mcpAgent(where, {
     ...(options.toolSets ? { toolSets: options.toolSets } : {}),
     opener: approvalOpener({
       place: () => ({ platform: process.platform, env: process.env, client }),
@@ -3617,7 +3631,7 @@ export function serve(
               typeof asked === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(asked) ? asked : PROTOCOL,
             capabilities: { tools: { listChanged: true }, resources: { listChanged: false } },
             serverInfo: SERVER,
-            instructions: `${agentFolderInstructions(resolve(dir))} ${INSTRUCTIONS}`,
+            instructions: `${agentFolderInstructions(where)} ${INSTRUCTIONS}`,
           },
         })
         return
@@ -3695,9 +3709,8 @@ export function serve(
  * folder's agent.
  */
 function add(client: string | undefined, dir: string, toolSets: readonly ToolSet[] | null): number {
-  const server = realpathSync(fileURLToPath(import.meta.url))
-  const args = [server, '--dir', dir, ...(toolSets ? ['--tools', toolSets.join(',')] : [])]
-  const launch = { name: SERVER.name, command: process.execPath, args }
+  const place = folderAgent(dir)
+  const launch = serverLaunch(place, toolSets, realpathSync(fileURLToPath(import.meta.url)))
   if (client === 'config') {
     process.stdout.write(mcpServersJson(launch))
     return 0
@@ -3708,8 +3721,8 @@ function add(client: string | undefined, dir: string, toolSets: readonly ToolSet
     )
     return 1
   }
-  const next = nextAfterAdd(existsSync(join(dir, SANDBOX_DIR, 'agent.json')))
-  const added = addToClient(client, launch, { dir, next })
+  const next = nextAfterAdd(existsSync(join(place.state, 'agent.json')))
+  const added = addToClient(client, launch, { place, next })
   for (const line of addedLines(added, dir, homedir())) console.log(`\n${line}`)
   if (added.ok) console.log(`\n${toolSetsLine(toolSets)}`)
   return added.ok ? 0 : 1
@@ -3732,7 +3745,34 @@ const isMain = (() => {
   }
 })()
 /**
- * `avow-sandbox-mcp [add <client> | add config | --dir <folder>] [--tools <sets>]`, which `avow-sandbox mcp` runs too, so npx
+ * The agent a server started with these arguments acts as: the one `--agent` names, the folder
+ * `--dir` names, or else the one `AVOW_AGENT` names or the working folder's, as every command
+ * finds it.
+ */
+export function serverPlace(
+  argv: readonly string[],
+  env: NodeJS.ProcessEnv = process.env,
+  cwd: string = process.cwd(),
+  home: string = homedir(),
+): { place: AgentPlace } | { error: string } {
+  const dir = argv.indexOf('--dir')
+  const named = argv.indexOf('--agent')
+  if (dir >= 0 && named >= 0) {
+    return { error: 'Give --agent <name> or --dir <folder>, not both.' }
+  }
+  // A name that names no agent made yet is refused, so a mistyped name in a client's settings
+  // never makes a fresh key.
+  if (named >= 0) return existingHomeAgent(argv[named + 1] ?? '', home)
+  if (dir >= 0) return { place: folderAgent(resolve(argv[dir + 1] ?? '.')) }
+  try {
+    return { place: agentPlaceOf(env, cwd, home) }
+  } catch (error) {
+    return { error: error instanceof Error ? error.message : String(error) }
+  }
+}
+
+/**
+ * `avow-sandbox-mcp [add <client> | add config | --agent <name> | --dir <folder>] [--tools <sets>]`, which `avow-sandbox mcp` runs too, so npx
  * finds it with nothing installed first.
  */
 export function mcpCommand(argv: readonly string[]): void {
@@ -3747,8 +3787,12 @@ export function mcpCommand(argv: readonly string[]): void {
     process.exitCode = add(argv[1], process.cwd(), named ? named.sets : null)
     return
   }
-  const at = argv.indexOf('--dir')
-  const dir = resolve(at >= 0 ? (argv[at + 1] ?? '.') : '.')
+  const place = serverPlace(argv)
+  if ('error' in place) {
+    process.stderr.write(`${place.error}\n`)
+    process.exitCode = 1
+    return
+  }
   // The flag and the variable each add sets, and a word naming none is said on standard error,
   // since the client that started the server shows no refusal.
   const fromEnv = readToolSets(process.env.AVOW_MCP_TOOLS ?? '')
@@ -3760,7 +3804,7 @@ export function mcpCommand(argv: readonly string[]): void {
   }
   // Standard output carries the protocol, so anything the SDK prints goes to standard error.
   console.log = (...items: unknown[]) => console.error(...items)
-  serve(dir, undefined, { toolSets: [...(named?.sets ?? []), ...fromEnv.sets] })
+  serve(place.place, undefined, { toolSets: [...(named?.sets ?? []), ...fromEnv.sets] })
 }
 
 if (isMain) mcpCommand(process.argv.slice(2))

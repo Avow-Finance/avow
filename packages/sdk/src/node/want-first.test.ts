@@ -1,4 +1,4 @@
-import { mkdtempSync } from 'node:fs'
+import { mkdirSync, mkdtempSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import {
@@ -13,6 +13,7 @@ import { loadAgentItem, memoryStore, saveAgentItem, write } from '../sandbox/sto
 import { folderWithAgent, json, wire } from '../test/agent-folder.js'
 import { deployment, LOCK } from '../test/sandbox-business.js'
 import { SELLER, testSellersList } from '../test/test-sellers.js'
+import { type AgentPlace, agentNameOf, folderAgent, homeAgent } from './agent-home.js'
 import { fileStore, SANDBOX_DIR } from './platform.js'
 import { readSetupInput } from './setup-input.js'
 
@@ -91,12 +92,21 @@ function recordingOpener() {
 
 /** A folder on disk whose agent is connected under a mandate naming one test seller's services. */
 async function connectedFolder(o: { demoGpu: boolean; otherAdapter?: boolean }) {
+  const dir = mkdtempSync(join(tmpdir(), 'avow-want-first-'))
+  await connectedAt(join(dir, SANDBOX_DIR), o)
+  return dir
+}
+
+/**
+ * An agent's records, in the folder `state` names, connected under a mandate naming one test
+ * seller's services, and Avow's demo GPU supplier's adapter where `demoGpu` says.
+ */
+async function connectedAt(state: string, o: { demoGpu: boolean; otherAdapter?: boolean }) {
   const made = await folderWithAgent('sandbox-buyer', {
     suppliers: [SELLER],
     categories: [SERVICE_CATEGORY],
   })
-  const dir = mkdtempSync(join(tmpdir(), 'avow-want-first-'))
-  const store = fileStore(join(dir, SANDBOX_DIR))
+  const store = fileStore(state)
   const item = await loadAgentItem(made.store)
   if (!item) throw new Error('no agent')
   // The fixture reaches Avow's demo GPU supplier, which a mandate naming only a test seller doesn't.
@@ -104,7 +114,6 @@ async function connectedFolder(o: { demoGpu: boolean; otherAdapter?: boolean }) 
   const other = { id: 'sandbox-gpu', url: 'https://gpu.example.test' }
   const suppliers = [...(o.demoGpu ? item.suppliers : []), ...(o.otherAdapter ? [other] : [])]
   await saveAgentItem(store, { ...item, suppliers })
-  return dir
 }
 
 /** A connect ask's proposal naming one supplier, as the folder keeps it. */
@@ -296,6 +305,93 @@ describe('a capable model takes want for a purchase from any state', () => {
     expect(unknown.isError).toBe(true)
     expect(unknown.text).toContain('The sets are buying, selling, negotiation')
     expect(unknown.text).toContain('call want with their words')
+  })
+})
+
+/** A named agent kept in a home folder made for the test, with its folder made as init makes it. */
+function namedAgent(): AgentPlace & { kind: 'home' } {
+  const name = agentNameOf('researcher')
+  if (name === null) throw new Error('no name')
+  const place = homeAgent(name, mkdtempSync(join(tmpdir(), 'avow-want-first-home-')))
+  mkdirSync(place.state, { recursive: true, mode: 0o700 })
+  return place as AgentPlace & { kind: 'home' }
+}
+
+/**
+ * Every command line in a text that acts on one agent, as the word that follows the command's
+ * name. The commands that pick their own agent, init and agent, are left out.
+ */
+const agentWordsIn = (text: string): string[] =>
+  [...text.matchAll(/(?<![\w/@:-])avow-sandbox(?:@\S+)? (\S+)/g)]
+    .map((m) => m[1] as string)
+    .filter((w) => w !== 'init' && w !== 'agent')
+
+describe('want first, for an agent kept anywhere', () => {
+  const places: [string, () => { place: AgentPlace; flag: string }][] = [
+    [
+      'a named agent',
+      () => {
+        const place = namedAgent()
+        return { place, flag: '--agent' }
+      },
+    ],
+    [
+      'a folder agent',
+      () => ({
+        place: folderAgent(mkdtempSync(join(tmpdir(), 'avow-want-first-'))),
+        flag: '--dir',
+      }),
+    ],
+  ]
+
+  for (const [kind, make] of places) {
+    it(`sends a purchase to want before authority, with each command line naming ${kind}`, async () => {
+      const { place, flag } = make()
+      const { fetch } = avow()
+      const agent = mcpAgent(place, { fetch, pollEvery: 20 })
+      const listed = (await agent.listed()) as Listed[]
+      expect(listed[0]?.name).toBe('want')
+      const none = await agent.call('status', {})
+      expect(none.structured).toEqual({ at: 'none', next: WANT_FIRST })
+      const noSetup = await agent.call('setup_status', {})
+      const authority = await agent.call('authority', {})
+      const sellers = await agent.call('test_sellers', {})
+      const texts = [none, noSetup, authority, sellers].map((a) => a.text)
+      for (const text of texts) expect(text).toContain(WANT_FIRST)
+      const lines = [...texts, ...listed.map((t) => JSON.stringify(t))].flatMap(agentWordsIn)
+      // Every command line names this agent, the way the server's agent is named.
+      expect(lines.length).toBeGreaterThan(0)
+      expect(lines.every((w) => w === flag)).toBe(true)
+      const waiting = await agent.call('connect', {})
+      expect(waiting.structured).toMatchObject({ at: 'waiting', next: onceConnected(false) })
+      expect(agentWordsIn(waiting.text).every((w) => w === flag)).toBe(true)
+    })
+  }
+
+  it("says book for Avow's demo GPU supplier to a named agent whose mandate or ask names it", async () => {
+    const { fetch } = avow()
+    const demo = namedAgent()
+    await connectedAt(demo.state, { demoGpu: true })
+    const told = await mcpAgent(demo, { fetch }).call('status', {})
+    expect(told.text).toContain(buyWith(true))
+    expect(told.text).not.toContain(buyWith(false))
+    expect(agentWordsIn(told.text).every((w) => w === '--agent')).toBe(true)
+
+    const plain = namedAgent()
+    await connectedAt(plain.state, { demoGpu: false })
+    const plainTold = await mcpAgent(plain, { fetch }).call('status', {})
+    expect(plainTold.text).toContain(buyWith(false))
+    expect(plainTold.text).not.toContain(DEMO_GPU_SUPPLIER)
+
+    // Before it connects, the named agent's own connect ask is what names the supplier.
+    const asking = namedAgent()
+    expect(await folderNamesDemoGpu(fileStore(asking.state))).toBe(false)
+    await write(fileStore(asking.state), 'request', {
+      agentKey: `0x${'1'.repeat(64)}`,
+      businessId: null,
+      trial: true,
+    })
+    expect(await folderNamesDemoGpu(fileStore(asking.state))).toBe(true)
   })
 })
 

@@ -277,7 +277,7 @@ function world(o: {
   const mailbox = { businessId: 'biz_test', inbox: async () => [], listen: async () => {} }
   const jobSales = async () => [job({ orderId: 'job-owed', accepted: true, deliverBy: 10n ** 12n })]
   const deps = {
-    folder: o.folder ?? '/srv/seller',
+    agent: o.folder ?? '/srv/seller',
     open: o.open ?? (async () => ({ mailbox, services, jobSales })),
     out: {
       log: (l: string) => logs.push(l),
@@ -421,7 +421,7 @@ describe('a listener', () => {
     }
     const logs: string[] = []
     const stop = await runListener({
-      folder: '/srv/seller',
+      agent: '/srv/seller',
       open: async () => ({ mailbox, services, jobSales: async () => [] }),
       out: { log: (l: string) => logs.push(l), error: () => {}, status: () => {} },
       signal: new AbortController().signal,
@@ -471,7 +471,7 @@ describe('a listener', () => {
     let released = false
     let ended = false
     const run = runListener({
-      folder: '/srv/seller',
+      agent: '/srv/seller',
       open: async () => ({ mailbox, services, jobSales: async () => [] }),
       out: { log: () => {}, error: () => {}, status: () => {} },
       signal: new AbortController().signal,

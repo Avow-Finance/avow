@@ -1,4 +1,3 @@
-import { join } from 'node:path'
 import {
   formatUsd,
   isJobOfferVersion,
@@ -20,14 +19,14 @@ import {
 } from '../sandbox/services.js'
 import type { ThreadBuyStep } from '../sandbox/thread-buying.js'
 import type { ThreadSellStep } from '../sandbox/thread-selling.js'
+import { agentPlaceOf } from './agent-home.js'
 import { GUIDED_COMMAND } from './guided-setup.js'
 import { takeListenLock } from './listen-lock.js'
-import { fileStore, SANDBOX_DIR } from './platform.js'
+import { fileStore, SANDBOX_DIR, TEST_BUYER_FOLDER } from './platform.js'
 import { salesOutput } from './sales.js'
 import {
   fundTestBuyer,
   readyTestBuyer,
-  TEST_BUYER_FOLDER,
   TestBuyerLimit,
   type TestBuyerNeeds,
   TestBuyerShort,
@@ -557,21 +556,21 @@ async function fixed(
 }
 
 /**
- * Runs sell-loop for the agent in `folder`, holding the folder's listener lock while it runs, and
- * answers whether it ended with the agent's acceptance on the test buyer's lock. The command runs
- * it in the working directory, and the live test in a folder of its own.
+ * Runs sell-loop for the agent whose records are in `avowDir`, holding its listener lock while it
+ * runs, and answers whether it ended with the agent's acceptance on the test buyer's lock. The
+ * command runs it for the agent it acts on, and the live test in a folder of its own.
  */
 export async function sellLoop(o: {
-  folder: string
+  avowDir: string
   offer: Hex | null
   log: (line: string) => void
 }): Promise<{ ok: boolean }> {
-  const avowDir = join(o.folder, SANDBOX_DIR)
+  const { avowDir } = o
   // The folder's own listener would answer the same thread, so one of the two runs at a time.
   const lock = await takeListenLock(avowDir)
   if (!lock.ok) {
     o.log(
-      `${lock.why} A listener in this folder would answer the test buyer before sell-loop could show it. Stop it, run sell-loop, and start it again. Once you're sure none runs, remove ${lock.file}.`,
+      `${lock.why} A listener for this agent would answer the test buyer before sell-loop could show it. Stop it, run sell-loop, and start it again. Once you're sure none runs, remove ${lock.file}.`,
     )
     return { ok: false }
   }
@@ -603,7 +602,11 @@ export async function sellLoopCommand(args: readonly string[]): Promise<void> {
     process.exit(1)
   }
   try {
-    const { ok } = await sellLoop({ folder: process.cwd(), offer: read.offer, log: console.log })
+    const { ok } = await sellLoop({
+      avowDir: agentPlaceOf().state,
+      offer: read.offer,
+      log: console.log,
+    })
     if (!ok) process.exitCode = 1
   } catch (error) {
     console.error(errorText(error))

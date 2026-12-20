@@ -998,11 +998,11 @@ describe("the MCP server's tools for services", () => {
     expect(published.isError).toBe(false)
     expect(published.text).toContain(`Transcript from ${SELLER}. ${words}.`)
     expect(published.text).toContain(`"summary":"${words}"`)
-    expect(published.text).not.toMatch(/&& npx avow-sandbox order/)
+    expect(published.text).not.toMatch(/avow-sandbox --dir \S+ order/)
     expect(published.text).toContain(inAgentFolder(dir, SELLER_MANDATE_MISSING))
     const offers = await seller.call('offers', {})
     expect(offers.text).toContain(`"summary":"${words}"`)
-    expect(offers.text).not.toMatch(/&& npx avow-sandbox order/)
+    expect(offers.text).not.toMatch(/avow-sandbox --dir \S+ order/)
   })
 
   it("lead a supplier Avow holds no seller's mandate for into guided setup, ask once, and decline its order when the ask is declined", async () => {
