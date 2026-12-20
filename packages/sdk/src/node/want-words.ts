@@ -1,6 +1,7 @@
 import { SETUP_ASKED_WORDS_RULE, setupAskedWordsJson, type WantReason } from '@avow-finance/spec'
 import type { Want } from '../sandbox/want.js'
 import { timeUnitOf } from '../sandbox/want-numbers.js'
+import { pickWordsProblem } from '../sandbox/want-pick.js'
 import { readAskedQuantity, WantWordsRefused } from '../sandbox/want-quantity.js'
 import { wantReading } from '../sandbox/want-reading.js'
 import { refusedAnswer } from './next-step.js'
@@ -78,9 +79,11 @@ export const restateFor = (error: unknown): ToolAnswer | null =>
  */
 export function readWantWords(want: Want, words: unknown, required: boolean): WantWords {
   if (words === undefined || words === null) {
-    return required
-      ? { ok: false, answer: restateAnswer(ASK_FOR_WORDS, 'want.words_missing') }
-      : { ok: true, reading: readingFor(want), want }
+    if (required) return { ok: false, answer: restateAnswer(ASK_FOR_WORDS, 'want.words_missing') }
+    // A way to pick is the person's, so it needs their words even where a want's words are optional.
+    const unsaid = want.pick ? pickWordsProblem(want.pick, undefined) : null
+    if (unsaid) return { ok: false, answer: restateAnswer(unsaid, 'want.pick_unsaid') }
+    return { ok: true, reading: readingFor(want), want }
   }
   const parsed = setupAskedWordsJson.safeParse(words)
   if (!parsed.success) {
@@ -92,6 +95,9 @@ export function readWantWords(want: Want, words: unknown, required: boolean): Wa
       ),
     }
   }
+  // A way to pick is held to the person's words as a quantity is, so the agent can't choose one.
+  const unsaid = want.pick ? pickWordsProblem(want.pick, parsed.data) : null
+  if (unsaid) return { ok: false, answer: restateAnswer(unsaid, 'want.pick_unsaid') }
   const carried = { ...want, words: parsed.data }
   if (timeUnitOf(want.what) !== null) {
     const read = readAskedQuantity(want, parsed.data)

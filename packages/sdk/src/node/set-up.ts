@@ -3,7 +3,6 @@ import { quotedText } from '@avow-finance/spec'
 import { renderUnicodeCompact } from 'uqr'
 import { sandboxBookingRefresher } from '../sandbox/booking-refresh.js'
 import {
-  cancelSetup,
   readSetupStanding,
   type SetupProposal,
   type SetupStanding,
@@ -16,11 +15,11 @@ import {
 } from '../sandbox/setup-request.js'
 import type { SandboxStore } from '../sandbox/store.js'
 import { momentWords } from '../sandbox/time-words.js'
-import { loadPendingWant, personOffset } from '../sandbox/want-setup.js'
+import { cancelWantSetup, loadPendingWant, personOffset } from '../sandbox/want-setup.js'
 import { withNextStep } from './next-step.js'
 import { fileStore } from './platform.js'
 import { readSetupInput } from './setup-input.js'
-import { bookingRefreshedLine } from './want-setup.js'
+import { bookingRefreshedLine, withdrawnWords } from './want-setup.js'
 
 /** What `avow-sandbox set-up` does, read from its arguments, or why it can't run. */
 export function readSetUpArgs(
@@ -118,10 +117,10 @@ export async function setUpCommand(args: readonly string[]): Promise<void> {
     return
   }
   if (read.action === 'cancel') {
-    const s = await cancelSetup({ store }).catch(fail)
+    const { standing: s, withdrawn } = await cancelWantSetup({ store }).catch(fail)
     console.log(
       s.request.status.state === 'cancelled'
-        ? cancelledLine(await startedByWant(store))
+        ? [cancelledLine(await startedByWant(store)), ...withdrawnWords(withdrawn)].join(' ')
         : standingLines(s, offset).join('\n'),
     )
     return

@@ -34,6 +34,7 @@ The MCP tool takes a fifth field with every new want, `asked_in_words`, the pers
 | `want.unit_missing` | `what` names no unit of time, the best offer is sold by one, and the quantity doesn't account for the words in that unit. This is "H100" with quantity 8 against "Test H100 hour" |
 | `want.length_unclear` | The words name a length in months or years, or "overnight", against another unit, so no fixed rule turns one into the other |
 | `want.quantity_unaccounted` | The quantity doesn't account for the words, by the rules below |
+| `want.pick_unsaid` | The want gave `pick`, and the words don't say to pick that way |
 
 Each refusal ends with the next step for its reason and carries it as `nextStep` beside the reason, as every refusal from the MCP server and `avow-sandbox` does. [Refusal codes](/docs/reference/refusal-codes#reading-a-persons-want) lists the five with what to do about each.
 
@@ -190,17 +191,19 @@ From a terminal, the same flags with `--business`, `--country` and optionally `-
 
 ### When several sellers fit
 
-A person who has no business yet picks the seller, and the agent brings back the choice. `want` bargains with up to three sellers at once, `WANT_BARGAINS_MAX`, each with its own firm quote ask under its own commitment id and salt, and ranks every booking it holds on what was agreed, never on the listing. It offers the best two or three, `SETUP_OPTIONS_MAX`, in one setup. The setup's `booking` is the best, and the others ride beside it as `alternatives`, each with the mandate allowing it once. Each option shows its total, whether that total was bargained below the listing, its delivery, until when it cancels free, what it holds in the lock and until when it can be picked, as `setupOptionFacts` reads them from the booking. Every seller is named as the sandbox lists it, a test business. Payment terms per seller aren't built yet, so an option shows what's held.
+`want` bargains with up to three sellers at once, `WANT_BARGAINS_MAX`, one ask for each seller, each under its own commitment id and salt, keeps the best booking each seller offers, and ranks them on what was agreed, never on the listing. Each booking shows its total, whether that total was bargained below the listing, its delivery, until when it cancels free, what it holds in the lock and until when it can be picked, as `setupOptionFacts` reads them. Every seller is named as the sandbox lists it, a test business. Payment terms per seller aren't built yet, so a booking shows what's held.
 
-On testnet the demo's want finds three test sellers. Tinderbrook Compute (test business) agrees \$384 from a \$422.40 listing, Ashgrove Cloud (test business) agrees \$397.44 from \$441.60, and Test Seller One (test business) lists a fixed \$403.20, over the budget, so it isn't offered. The person sees the first two and picks one on the page, and one passkey touch approves exactly that booking.
+Once Avow takes several bookings in one setup, the person picks the seller. A deployment says so with `options: true` in its setup choices, which the SDK reads with `readSetupChoices`. The setup then carries the best two or three, `SETUP_OPTIONS_MAX`, its `booking` the best and the others beside it as `alternatives`, and the person picks one on the page, where one passkey touch approves exactly that booking. Avow's testnet doesn't take them yet, so there the setup carries the best booking alone, and the answer names the sellers it passed over.
+
+On testnet the demo's want finds three test sellers. Tinderbrook Compute (test business) agrees \$384 from a \$422.40 listing, Ashgrove Cloud (test business) agrees \$397.44 from \$441.60, and Test Seller One (test business) lists a fixed \$403.20, over the budget, so it never fits. Once Avow takes several bookings, the person sees the first two and picks one.
 
 The agent picks alone in three cases, and names what it passed over in its answer and in the receipt.
 
 - One booking beats every other on every count, a lower total, an earlier delivery, a later free cancellation and less held. The answer says "1 other costs more", or "2 others cost more".
-- The person said how to pick, such as "just get the cheapest", which the agent passes as `pick`, one of `cheapest`, `soonest` or `no_upfront`. `no_upfront` picks the booking that holds least, since per-seller payment terms aren't built yet.
-- The agent acts under a weekly budget and its person set a way to pick once, which `keep_pick` keeps in `.avow`. A want reads it only while the agent's mandate is a weekly budget's, and a `pick` given in the want comes first.
+- The person said how to pick, such as "just get the cheapest", which the agent passes as `pick`, `cheapest` or `soonest`. The pick is held to the person's words in `asked_in_words` as the quantity is, and refused as `want.pick_unsaid` when they don't say it. It reads every booking the agent checked, so the soonest is found even when it's the dearest.
+- The agent acts under a weekly budget. It books the way its person set once with `keep_pick`, which the folder keeps only once a want passes its words, or the cheapest when they set none, and names the other fits the mandate check passed.
 
-Every option the person or the agent didn't pick is withdrawn with the buyer's withdrawal as soon as the pick is known. A quote the agent won't offer is withdrawn when it proposes, and the setup's other options are withdrawn the moment the agent reads the person's pick, before it orders. A firm quote holds none of the seller's capacity and lapses by itself, and the agent still withdraws each one explicitly so no seller keeps a quote nobody will take. Where Avow takes no withdrawal yet, the answer says the quote lapses by itself.
+Every option the person or the agent didn't pick is withdrawn with the buyer's withdrawal as soon as the pick is known. A quote the agent won't offer is withdrawn when it proposes, the setup's other options are withdrawn the moment the agent reads the person's pick, before it orders, and `cancel_setup` withdraws them all. A firm quote holds none of the seller's capacity and lapses by itself, and the agent still withdraws each one so no seller keeps a quote nobody will take. Where Avow takes no withdrawal yet, the answer says the quote lapses by itself.
 
 An agent that already has a business but lacks authority for the best fit gets the needs approval answer below.
 

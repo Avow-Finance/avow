@@ -138,7 +138,7 @@ import { type CounterChange, threadMoves } from './thread-moves.js'
 import { type ThreadSellStep, threadSelling } from './thread-selling.js'
 import { chooseForWant, type Want, type WantChoice, type WantDeps } from './want.js'
 import { bargainForWant, type WantBargainOutcome } from './want-bargain.js'
-import { loadWantPreference } from './want-options.js'
+import { loadWantPreference } from './want-pick.js'
 import { sameWant } from './want-setup.js'
 import {
   inviteeOf,

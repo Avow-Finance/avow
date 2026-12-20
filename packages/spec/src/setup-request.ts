@@ -154,7 +154,10 @@ export const setupApprovedJson = z
     business: setupBusinessJson,
     buyer: setupBuyerJson.nullable(),
     seller: setupSellerJson.nullable(),
-    /** The booking the agent proposed, exactly, when it proposed one. The person can't change it. */
+    /**
+     * The booking the person picked, exactly as the agent proposed it, the setup's own or one of
+     * its alternatives, when it proposed any. The person can't change it.
+     */
     booking: setupBookingJson.optional(),
     /**
      * Which choice the person made for the booking, or absent for an approval from before choices,

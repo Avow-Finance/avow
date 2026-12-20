@@ -329,3 +329,95 @@ describe("a booking setup's mandate", () => {
     expect(wantSetupBuyer(first.booking, { now: NOW, ceilings: loose }).expiry).toBe(roomy.expiry)
   })
 })
+
+describe('refreshing one option of a want setup that offers several', () => {
+  const OTHER = `0x${'c2'.repeat(32)}` as Hex
+  const altAsk = { ...firstAsk, commitmentId: OTHER, salt: `0x${'52'.repeat(32)}` as Hex }
+  const reasons = {
+    suppliers: 'The seller quoted this booking.',
+    categories: 'Services alone.',
+    capPerCommitment: 'The booking.',
+    capOpenReserves: 'The booking.',
+    expiry: 'Until the reserve comes back.',
+  }
+  const offering = (
+    standing: SetupRequest['bookingRefresh'],
+    alt: Awaited<ReturnType<typeof bookedFor>>,
+  ): SetupRequest => {
+    const s = setup(standing)
+    return {
+      ...s,
+      terms: {
+        ...s.terms,
+        alternatives: [{ booking: alt.booking, buyer: wantSetupBuyer(alt.booking), reasons }],
+      },
+    }
+  }
+
+  async function optionWorld() {
+    const alt = await bookedFor(altAsk)
+    const w = await world()
+    const pending = await loadPendingWant(w.store)
+    if (!pending) throw new Error('kept')
+    await savePendingWant(w.store, {
+      ...pending,
+      options: [
+        { askId: 'first-ask', booked: first },
+        { askId: 'alt-ask', booked: alt },
+      ],
+    })
+    const take = async (r: SetupBookingRefresh) => {
+      w.sent.push(r)
+      const s = offering({ revision: r.revision + 1, wanted: false }, alt)
+      return {
+        ...s,
+        terms: {
+          ...s.terms,
+          alternatives: [{ booking: r.booking, buyer: wantSetupBuyer(alt.booking), reasons }],
+        },
+      } as SetupRequest
+    }
+    return { ...w, alt, take }
+  }
+
+  it("re-asks the option's own seller under the option's own commitment, and keeps it in its place", async () => {
+    const w = await optionWorld()
+    const answered = await w.refresher(
+      offering({ revision: 0, wanted: true, option: OTHER }, w.alt),
+      w.take,
+    )
+    expect(w.asks).toHaveLength(1)
+    expect(w.asks[0]).toMatchObject({ commitmentId: OTHER, unitPrice: PRICE })
+    expect(w.sent[0]?.booking.commitmentId).toBe(OTHER)
+    expect(answered?.terms.alternatives?.[0]?.booking.termsHash).toBe(w.sent[0]?.booking.termsHash)
+    const kept = await loadPendingWant(w.store)
+    // The setup's own booking stays as it was, and the option is replaced in its place.
+    expect(kept?.booked?.booking.termsHash).toBe(first.booking.termsHash)
+    expect(kept?.options?.[0]?.booked.booking.termsHash).toBe(first.booking.termsHash)
+    expect(kept?.options?.[1]?.booked.booking.termsHash).toBe(w.sent[0]?.booking.termsHash)
+    expect(kept?.options?.[1]?.askId).toBe('alt-ask')
+  })
+
+  it("refreshes the setup's own booking when the page names it, leaving the other option alone", async () => {
+    const w = await optionWorld()
+    const own = async (r: SetupBookingRefresh) => {
+      w.sent.push(r)
+      const s = offering({ revision: r.revision + 1, wanted: false }, w.alt)
+      return { ...s, terms: { ...s.terms, booking: r.booking } } as SetupRequest
+    }
+    await w.refresher(offering({ revision: 0, wanted: true, option: COMMITMENT }, w.alt), own)
+    expect(w.asks[0]?.commitmentId).toBe(COMMITMENT)
+    const kept = await loadPendingWant(w.store)
+    expect(kept?.booked?.booking.termsHash).toBe(w.sent[0]?.booking.termsHash)
+    expect(kept?.options?.[1]?.booked.booking.termsHash).toBe(w.alt.booking.termsHash)
+  })
+
+  it('asks nothing for an option the folder never kept', async () => {
+    const w = await optionWorld()
+    const named = `0x${'c9'.repeat(32)}` as Hex
+    expect(
+      await w.refresher(offering({ revision: 0, wanted: true, option: named }, w.alt), w.take),
+    ).toBeNull()
+    expect(w.asks).toHaveLength(0)
+  })
+})

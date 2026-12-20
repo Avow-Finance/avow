@@ -640,7 +640,7 @@ describe('a want under a weekly budget with a way to pick set once', () => {
   const middle = gpuHour(sellerId(3), 4, 3n)
   const all = [cheapSlow, dearFast, middle]
 
-  it('books the soonest delivered alone and names the fits it ranked behind', async () => {
+  it('books the soonest delivered among every fit it checked, naming the others it checked', async () => {
     const { deps: d } = deps({ listed: all })
     const choice = await chooseForWant(
       { ...d, mandate: async () => BUDGET, preference: async () => 'soonest' },
@@ -652,7 +652,37 @@ describe('a want under a weekly budget with a way to pick set once', () => {
       by: 'preference',
     })
     expect(choice.kind === 'book' && choice.picked?.behind.map((c) => c.version)).toEqual([
+      cheapSlow,
       middle,
+    ])
+  })
+
+  it('books the cheapest under a weekly budget with no way to pick set, naming what it passed over', async () => {
+    const { deps: d } = deps({ listed: all })
+    const choice = await chooseForWant({ ...d, mandate: async () => BUDGET }, want)
+    expect(choice.kind === 'book' && choice.candidate.version).toBe(cheapSlow)
+    expect(choice.kind === 'book' && choice.picked).toMatchObject({
+      pick: 'cheapest',
+      by: 'budget_default',
+    })
+    expect(choice.kind === 'book' && choice.picked?.behind.map((c) => c.version)).toEqual([
+      dearFast,
+      middle,
+    ])
+  })
+
+  it('names only fits the check passed, never one it refused or never read', async () => {
+    const { deps: d } = deps({
+      listed: all,
+      refuse: (offer) => (offer === dearFast ? {} : null),
+    })
+    const choice = await chooseForWant(
+      { ...d, mandate: async () => BUDGET, preference: async () => 'soonest' },
+      want,
+    )
+    // The soonest was refused, so the next soonest that passed is booked.
+    expect(choice.kind === 'book' && choice.candidate.version).toBe(middle)
+    expect(choice.kind === 'book' && choice.picked?.behind.map((c) => c.version)).toEqual([
       cheapSlow,
     ])
   })

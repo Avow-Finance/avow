@@ -137,8 +137,9 @@ export function setupBookingRefreshesFit(r: {
  *   with that check's code.
  *
  * A setup that offers several bookings refreshes the option whose commitment id `next` keeps, held
- * to the same rules against that option, with the mandate allowing it once in place of the
- * setup's own, and the other options stay as they were.
+ * to the same rules against that option alone, with the mandate allowing it once in place of the
+ * setup's own and the budget and ceilings beside it. The other options aren't checked here, since
+ * each keeps its own standing and one that lapsed has a refresh of its own.
  *
  * Every other field of the setup comes from `prev`, so a refresh can't change one. It reads no
  * signature, which `firmQuoteSignatureProblem` checks, and nothing only Avow holds, such as the
@@ -150,16 +151,15 @@ export function setupBookingRefreshProblem(
   at: { revision: number; agentKey: Address; now: bigint; ceilings: SetupCeilings },
 ): SetupProblem | null {
   // A setup that offers several bookings refreshes the one whose commitment the fresh booking
-  // keeps, and every other option stays as it was.
-  const alt = prev.alternatives?.findIndex((a) =>
-    sameHex(a.booking.commitmentId, next.commitmentId),
-  )
-  if (prev.alternatives !== undefined && alt !== undefined && alt >= 0) {
-    const alternatives = prev.alternatives.map((a, i) => (i === alt ? { ...a, booking: next } : a))
-    const option = prev.alternatives[alt]
-    return refreshOf(option?.booking, next, at, { ...prev, alternatives })
+  // keeps. That option is checked as a setup's one booking would be, beside the mandate allowing it
+  // once, the budget and the ceilings, and every other option is left to its own standing, so one
+  // that lapsed meanwhile never stops this refresh.
+  const alt = prev.alternatives?.find((a) => sameHex(a.booking.commitmentId, next.commitmentId))
+  const { alternatives: _, ...one } = prev
+  if (alt !== undefined) {
+    return refreshOf(alt.booking, next, at, { ...one, buyer: alt.buyer, booking: next })
   }
-  return refreshOf(prev.booking, next, at, { ...prev, booking: next })
+  return refreshOf(prev.booking, next, at, { ...one, booking: next })
 }
 
 /** Why `next` can't replace `old`, with the setup as `after` holds it once `next` is in place. */

@@ -29,6 +29,7 @@ vi.mock('./setup-request.js', async (original) => ({
   readSetupStanding: async () =>
     served.request && { request: served.request, link: '', pairingCode: '' },
   readSetupCeilings: async () => NO_SETUP_CEILINGS,
+  cancelSetup: async () => ({ request: served.request, link: '', pairingCode: '' }),
 }))
 vi.mock('./deployment.js', async (original) => ({
   ...(await original<typeof import('./deployment.js')>()),
@@ -49,7 +50,8 @@ vi.mock('./agent.js', () => ({
 }))
 vi.mock('./test-sellers.js', () => ({ sandboxTestSellers: async () => ({ listed: false }) }))
 
-const { bookSetupBooking } = await import('./want-setup.js')
+const { bookSetupBooking, cancelWantSetup, savePendingWant } = await import('./want-setup.js')
+const { memoryStore } = await import('./store.js')
 
 const refreshed: BookedWant = await bookedFor({
   ...firstAsk,
@@ -178,5 +180,67 @@ describe("funding a setup's booking", () => {
     const s = services()
     const ended = await bookSetupBooking(s.services, first, {})
     expect(ended.kind === 'ordered' && ended.withdrawn).toEqual([])
+  })
+
+  it('refuses an approval of a commitment no kept option holds, before it withdraws anything', async () => {
+    const stranger = await bookedFor({
+      ...firstAsk,
+      commitmentId: `0x${'c7'.repeat(32)}`,
+      salt: `0x${'5b'.repeat(32)}`,
+    })
+    served.approved = stranger.booking.termsHash
+    served.commitment = stranger.booking.commitmentId
+    const withdrawn: string[] = []
+    const s = services()
+    await expect(
+      bookSetupBooking(s.services, first, {
+        options: [{ askId: 'first-ask', booked: first }],
+        withdraw: {
+          async withdraw(askId) {
+            withdrawn.push(askId)
+            return { kind: 'withdrawn' }
+          },
+        },
+      }),
+    ).rejects.toThrow(/never offered, so nothing was withdrawn or ordered/)
+    expect(withdrawn).toEqual([])
+    expect(s.bought).toHaveLength(0)
+  })
+})
+
+describe("cancelling a want's setup", () => {
+  it('withdraws every firm quote the want kept once Avow says the setup is cancelled', async () => {
+    const other = await bookedFor({
+      ...firstAsk,
+      commitmentId: `0x${'c1'.repeat(32)}`,
+      salt: `0x${'5a'.repeat(32)}`,
+    })
+    const store = memoryStore()
+    await savePendingWant(store, {
+      want: { what: 'H100', quantity: 192, deliverBy: NOW + 3n * 3600n, maxTotal: 400_000_000n },
+      offer: `0x${'0f'.repeat(32)}`,
+      supplier: first.booking.supplier,
+      booked: first,
+      options: [
+        { askId: 'first-ask', booked: first },
+        { askId: 'other-ask', booked: other },
+      ],
+    })
+    const withdrawn: string[] = []
+    const withdraw = {
+      async withdraw(askId: string) {
+        withdrawn.push(askId)
+        return { kind: 'withdrawn' as const }
+      },
+    }
+    served.request = { ...active(first), status: { state: 'cancelled', at: NOW } } as SetupRequest
+    const ended = await cancelWantSetup({ store, withdraw })
+    expect(withdrawn).toEqual(['first-ask', 'other-ask'])
+    expect(ended.withdrawn.map((w) => w.outcome.kind)).toEqual(['withdrawn', 'withdrawn'])
+    // A setup Avow didn't cancel keeps its quotes, since the person may still pick.
+    withdrawn.length = 0
+    served.request = setup({ revision: 0, wanted: false })
+    expect((await cancelWantSetup({ store, withdraw })).withdrawn).toEqual([])
+    expect(withdrawn).toEqual([])
   })
 })

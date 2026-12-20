@@ -522,15 +522,40 @@ describe('refreshing one option', () => {
   const LATER = NOW + 20n * 60n
   const at = { revision: 0, agentKey: agent.address, now: LATER + 30n, ceilings: NO_SETUP_CEILINGS }
 
-  it('replaces the option whose commitment it keeps, and leaves the others as they were', async () => {
+  it('refreshes one option while another has lapsed, checking the refreshed one alone', async () => {
+    // Twenty minutes on, both of the setup's quotes have run out.
+    expect(setupTermsProblem(terms, { ...checks, now: at.now })).not.toBeNull()
+    const ashNext = await quoted(ashgrove, usd(2.07), { builtAt: LATER, salt: id('ash salt 1') })
+    expect(setupBookingRefreshProblem(terms, ashNext, at)).toBeNull()
+    const tinderNext = await quoted(tinderbrook, usd(2), {
+      builtAt: LATER,
+      salt: id('tinder salt 1'),
+    })
+    expect(setupBookingRefreshProblem(terms, tinderNext, at)).toBeNull()
+  })
+
+  it('holds the refreshed option to its own mandate, the budget and the ceilings', async () => {
     const next = await quoted(ashgrove, usd(2.07), { builtAt: LATER, salt: id('ash salt 1') })
-    // The setup's own booking ran out too, so only a setup that refreshes it as well would stand.
-    const fresh = await quoted(tinderbrook, usd(2), { builtAt: LATER, salt: id('tinder salt 1') })
-    const prev = { ...terms, budget: undefined, booking: fresh, buyer: narrow(tinder) }
-    expect(setupBookingRefreshProblem(prev, next, at)).toBeNull()
+    // The mandate allowing Ashgrove once has to hold the agent to its reserve, as it did before.
+    const loose = {
+      ...terms,
+      budget: undefined,
+      alternatives: [
+        { ...alternative(ash), buyer: { ...narrow(ash), capOpenReserves: usd(1000) } },
+      ],
+    }
+    expect(setupBookingRefreshProblem(loose, next, at)?.code).toBe('setup.terms_invalid')
+    // The ceilings hold the refreshed option too.
+    const tight = { ...NO_SETUP_CEILINGS, capPerCommitment: usd(10) }
+    expect(
+      setupBookingRefreshProblem({ ...terms, budget: undefined }, next, { ...at, ceilings: tight })
+        ?.code,
+    ).toBe('setup.over_ceiling')
     // Another price for the option is refused as any refresh's would be.
     const cheaper = await quoted(ashgrove, usd(2), { builtAt: LATER, salt: id('ash salt 1') })
-    expect(setupBookingRefreshProblem(prev, cheaper, at)?.code).toBe('setup.refresh_mismatch')
+    expect(setupBookingRefreshProblem({ ...terms, budget: undefined }, cheaper, at)?.code).toBe(
+      'setup.refresh_mismatch',
+    )
   })
 
   it("names the option the page asked to refresh, only while it's wanted", () => {

@@ -401,25 +401,30 @@ export function setupWeeklyTotalBounds(amount: bigint): {
 
 /**
  * Which choices a deployment's setups may offer beside a booking. `budget` says whether Avow takes
- * a setup that offers a budget. A deployment that serves no such answer, or one that can't be
- * read, takes none, so the SDK offers Allow once alone there.
+ * a setup that offers a budget, and `options` whether it takes one that offers several bookings to
+ * pick from, as `alternatives`. A deployment that serves no such answer, or one that can't be
+ * read, takes neither, so the SDK offers one booking, allowed once, there.
  */
 export interface SetupChoices {
   readonly budget: boolean
+  readonly options: boolean
 }
 
-/** What a deployment takes when it says nothing: Allow once alone. */
-export const NO_SETUP_CHOICES: SetupChoices = { budget: false }
+/** What a deployment takes when it says nothing: one booking, allowed once. */
+export const NO_SETUP_CHOICES: SetupChoices = { budget: false, options: false }
 
 /**
  * The choices as a deployment publishes them at `SANDBOX_PATHS.setupChoices`. The reader is
  * lenient, leaving out any field it doesn't know, so a deployment can add a choice later without
- * an SDK from before it reading the answer as unreadable.
+ * an SDK from before it reading the answer as unreadable. `options` joined after `budget`, so a
+ * deployment from before it says nothing of it, which reads as false.
  */
-export const setupChoicesJson = z.object({ budget: z.boolean() })
+export const setupChoicesJson = z.object({ budget: z.boolean(), options: z.boolean().optional() })
 
 /** Reads a deployment's setup choices, as `NO_SETUP_CHOICES` when the answer doesn't read. */
 export function parseSetupChoices(json: unknown): SetupChoices {
   const read = setupChoicesJson.safeParse(json)
-  return read.success ? { budget: read.data.budget } : NO_SETUP_CHOICES
+  return read.success
+    ? { budget: read.data.budget, options: read.data.options === true }
+    : NO_SETUP_CHOICES
 }

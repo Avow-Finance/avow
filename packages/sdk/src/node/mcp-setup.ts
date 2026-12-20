@@ -11,7 +11,6 @@ import { sandboxBookingRefresher } from '../sandbox/booking-refresh.js'
 import { loadSandboxDeployment } from '../sandbox/deployment.js'
 import { SANDBOX_SCREEN_URL } from '../sandbox/session.js'
 import {
-  cancelSetup,
   type EarlierLink,
   readSetupStanding,
   type SetupProposal,
@@ -29,7 +28,7 @@ import { toDollars } from '../sandbox/terms.js'
 import { sandboxTestSellers } from '../sandbox/test-sellers.js'
 import { momentWords } from '../sandbox/time-words.js'
 import { readTrialProposal } from '../sandbox/trial.js'
-import { personOffset } from '../sandbox/want-setup.js'
+import { cancelWantSetup, personOffset } from '../sandbox/want-setup.js'
 import { carryOn, readWait, WAIT_INPUT, waitFor, waitSentence } from './carry-on.js'
 import { refusalCodeOf, refusedAnswer } from './next-step.js'
 import {
@@ -405,7 +404,8 @@ export function mcpSetup(o: { store: SandboxStore; fetch?: typeof fetch; pollEve
     },
     /** Cancels the folder's setup while it waits. */
     async cancel(): Promise<SetupState> {
-      const read = await cancelSetup(calls)
+      // A want's setup also withdraws every firm quote it kept, once Avow says it's cancelled.
+      const { standing: read } = await cancelWantSetup(calls)
       latest = stateOf(read)
       return latest
     },

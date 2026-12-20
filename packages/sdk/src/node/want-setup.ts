@@ -23,12 +23,8 @@ import { savedSetup, setupLinkWaitsSentence } from '../sandbox/setup-request.js'
 import type { SandboxStore } from '../sandbox/store.js'
 import { momentWords } from '../sandbox/time-words.js'
 import { type Want, type WantCandidate, wantReceipt } from '../sandbox/want.js'
-import {
-  pickedWords,
-  saveWantPreference,
-  type WantOption,
-  type WantWithdrawal,
-} from '../sandbox/want-options.js'
+import { pickedWords, type WantOption, type WantWithdrawal } from '../sandbox/want-options.js'
+import { saveWantPreference } from '../sandbox/want-pick.js'
 import {
   type ApprovedBookingOutcome,
   type BookedWant,
@@ -645,7 +641,7 @@ export function withdrawnWords(withdrawn: readonly WantWithdrawal[]): string[] {
     [
       done > 0 ? `This agent withdrew ${quotes(done)} it won't take.` : '',
       left > 0
-        ? `Avow didn't take the withdrawal of ${quotes(left)}, so ${left === 1 ? 'it lapses' : 'they lapse'} by itself within minutes, unbooked.`
+        ? `Avow didn't take the withdrawal of ${quotes(left)}, so ${left === 1 ? 'it lapses by itself' : 'they lapse by themselves'} within minutes, unbooked.`
         : '',
     ]
       .filter((w) => w !== '')
@@ -800,13 +796,11 @@ export function wantSetupTool(o: {
       }
       const want = readWantInput(fields, o.clock())
       if ('error' in want) throw new RangeError(want.error)
-      // The way to pick the person set once is kept before anything is sent, and read only while
-      // this agent acts under a weekly budget.
-      if (args.keep_pick === true) {
-        if (want.pick === undefined) throw new RangeError('keep_pick needs pick. Nothing was kept.')
-        await saveWantPreference(store, want.pick)
-      } else if (args.keep_pick === false) {
-        await saveWantPreference(store, null)
+      if (args.keep_pick !== undefined && typeof args.keep_pick !== 'boolean') {
+        throw new RangeError('keep_pick is true or false. Nothing was kept.')
+      }
+      if (args.keep_pick === true && want.pick === undefined) {
+        throw new RangeError('keep_pick needs pick, as your person said it. Nothing was kept.')
       }
       if (pending && sameWant(pending.want, want)) return carryOn(pending, waitMs)
       // A new want is checked against the person's words before anything is sent, and every
@@ -814,6 +808,13 @@ export function wantSetupTool(o: {
       const words = readWantWords(want, args.asked_in_words, true)
       if (!words.ok) return words.answer
       const { reading } = words
+      // The way to pick the person set once is kept only once the want and its pick passed their
+      // words, and read only while this agent acts under a weekly budget.
+      if (args.keep_pick === true && want.pick !== undefined) {
+        await saveWantPreference(store, want.pick)
+      } else if (args.keep_pick === false) {
+        await saveWantPreference(store, null)
+      }
       try {
         return await proposeOrBook(args, want, words.want, reading, pending)
       } catch (error) {

@@ -232,6 +232,14 @@ interface SetupItem {
 
 const KEY = /^0x[0-9a-fA-F]{64}$/
 
+/**
+ * The key the folder's setup asked with, which signs its firm quote asks and their withdrawals
+ * until the setup is active, or null when the folder holds no setup. It never leaves the folder.
+ */
+export async function setupAskingKey(store: SandboxStore): Promise<Hex | null> {
+  return (await loadSetupItem(store))?.agentKey ?? null
+}
+
 async function loadSetupItem(store: SandboxStore): Promise<SetupItem | null> {
   const text = await store.read('setup')
   if (text === null) return null

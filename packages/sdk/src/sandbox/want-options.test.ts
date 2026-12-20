@@ -27,14 +27,15 @@ import type { SandboxTestSellers } from './test-sellers.js'
 import type { Want } from './want.js'
 import {
   beatsOnEveryCount,
+  bestPerSeller,
   offerOptions,
-  pickedBy,
   pickedWords,
   rankOptions,
   WANT_BARGAINS_MAX,
   type WantOption,
   withdrawOptions,
 } from './want-options.js'
+import { pickOf } from './want-pick.js'
 import {
   chooseForSetup,
   keptChoice,
@@ -281,7 +282,7 @@ function deps(sellers: readonly Seller[], asker: FirmQuoteAsker | null): WantSet
     settlement: async () => SETTLEMENT,
     payeeOf: async () => PAYEE,
     signingKeyOf: async () => signing.address,
-    choices: async () => ({ budget: true }),
+    choices: async () => ({ budget: true, options: true }),
     random: () => `0x${(++n).toString(16).padStart(2, '0').repeat(32)}` as Hex,
     ...(asker ? { firmQuote: async () => asker } : {}),
   }
@@ -418,9 +419,10 @@ describe("the demo's want, with no business yet", () => {
     ])
     expect(a.withdrawn).toHaveLength(1)
     const kept = keptChoice(choice)
-    expect(kept.options).toBeUndefined()
+    // The one booking kept rests on a firm quote, so cancelling the setup withdraws it too.
+    expect(kept.options?.map((k) => k.booked.booking.supplier)).toEqual([TINDERBROOK])
     expect(kept.passedOver).toBe(
-      'Picked the cheapest, as your person asked, and passed over Ashgrove Cloud (test business) at $397.44.',
+      'This agent picked the cheapest, as your person asked, and passed over Ashgrove Cloud (test business) at $397.44.',
     )
     const lines = relayLines(choice, want, SETUP).join(' ')
     expect(lines).toContain('passed over Ashgrove Cloud (test business) at $397.44')
@@ -451,6 +453,84 @@ describe("the demo's want, with no business yet", () => {
     )
     expect(choice.withdrawn.map((w) => w.outcome.kind)).toEqual(['unavailable'])
     expect(relayLines(choice, want, SETUP).join(' ')).not.toContain('withdrew')
+  })
+
+  it('sends one booking where the deployment takes no options, so an older Avow still opens one sheet', async () => {
+    const a = avow(DEMO)
+    const older = {
+      ...deps(DEMO, a.asker),
+      choices: async () => ({ budget: true, options: false }),
+    }
+    const choice = proposed(await chooseForSetup(older, want, draft))
+    expect(choice.proposal.alternatives).toBeUndefined()
+    expect(choice.options.map((o) => o.facts.supplier)).toEqual([TINDERBROOK])
+    expect(choice.picked?.by).toBe('one_per_setup')
+    expect(a.withdrawn).toHaveLength(1)
+    expect(keptChoice(choice).passedOver).toBe(
+      'Avow takes one booking a setup here, so this agent offers the best by agreed total and passed over Ashgrove Cloud (test business) at $397.44.',
+    )
+    // The setup is the single-booking one Avow already takes.
+    const wire = JSON.parse(
+      JSON.stringify(toWire({ ...choice.proposal, chainId: FACTORY.chainId })),
+    )
+    expect(Object.keys(wire)).not.toContain('alternatives')
+    // A deployment that says nothing of choices takes one booking too.
+    const { choices: _, ...silent } = deps(DEMO, avow(DEMO).asker)
+    expect(
+      proposed(await chooseForSetup(silent, want, draft)).proposal.alternatives,
+    ).toBeUndefined()
+  })
+
+  it('keeps one booking for each seller, its best, when a seller lists two that fit', async () => {
+    // Ashgrove also lists a fixed H100 hour at $2.04, $391.68, within the budget.
+    const fixed = h100(ASHGROVE, 'Test H100 hour', 2.04, false)
+    const both = { ...ashgrove, offer: ashgrove.offer, extra: fixed }
+    const sellers = [tinderbrook, both, one]
+    const listedDeps = deps(sellers, null)
+    const a = avow(sellers)
+    const twoOffers: WantSetupDeps = {
+      ...listedDeps,
+      firmQuote: async () => a.asker,
+      testSellers: async () => ({
+        listed: true,
+        sellers: sellers.map((x) => ({
+          businessId: x.id,
+          name: x.name,
+          offers: x === both ? [x.offer, fixed] : [x.offer],
+        })),
+      }),
+    }
+    const choice = proposed(await chooseForSetup(twoOffers, want, draft))
+    const suppliers = choice.options.map((o) => o.facts.supplier)
+    expect(new Set(suppliers).size).toBe(suppliers.length)
+    // Ashgrove's fixed $391.68 beats its bargained $397.44, so its quote is withdrawn.
+    expect(choice.options.map((o) => [o.facts.supplier, o.facts.total])).toEqual([
+      [TINDERBROOK, usd(384)],
+      [ASHGROVE, usd(391.68)],
+    ])
+    expect(choice.withdrawn.map((w) => w.supplier)).toEqual([ASHGROVE])
+    const terms = { ...choice.proposal, chainId: FACTORY.chainId, seller: null }
+    expect(
+      setupTermsProblem(terms, { agentKey: agent.address, now: NOW, ceilings: TESTNET }),
+    ).toBeNull()
+  })
+
+  it('asks each seller once even when two of its offers are fits to bargain for', async () => {
+    const second = h100(TINDERBROOK, 'Test H100 hour', 2.25, true)
+    const sellers = [tinderbrook, ashgrove]
+    const a = avow(sellers)
+    const d: WantSetupDeps = {
+      ...deps(sellers, a.asker),
+      testSellers: async () => ({
+        listed: true,
+        sellers: [
+          { businessId: TINDERBROOK, name: tinderbrook.name, offers: [tinderbrook.offer, second] },
+          { businessId: ASHGROVE, name: ashgrove.name, offers: [ashgrove.offer] },
+        ],
+      }),
+    }
+    await chooseForSetup(d, want, draft)
+    expect(a.asked.map((x) => x.offer.supplier)).toEqual([TINDERBROOK, ASHGROVE])
   })
 
   it('keeps every option in the folder, so the pick is ordered and the rest withdrawn once active', async () => {
@@ -511,46 +591,69 @@ describe('options on their own', () => {
     expect(beatsOnEveryCount(best, worse)).toBe(true)
     const tied = opt({ id: 'c', total: usd(95) })
     expect(beatsOnEveryCount(opt({ id: 'd', total: usd(90) }), tied)).toBe(false)
-    expect(offerOptions([opt({ id: 'd', total: usd(90) }), tied]).kind).toBe('choose')
-    expect(offerOptions([best, worse])).toMatchObject({
+    expect(offerOptions([opt({ id: 'd', total: usd(90) }), tied], { several: true }).kind).toBe(
+      'choose',
+    )
+    expect(offerOptions([best, worse], { several: true })).toMatchObject({
       kind: 'picked',
       picked: { by: 'dominant' },
     })
   })
 
-  it('pick by what the person set once under a weekly budget, cheapest, soonest or least held', () => {
-    const cheap = opt({ id: 'cheap', total: usd(80), deliverBy: NOW + 3n * HOUR, held: usd(30) })
-    const soon = opt({ id: 'soon', total: usd(100), deliverBy: NOW + HOUR, held: usd(25) })
-    const light = opt({ id: 'light', total: usd(90), deliverBy: NOW + 2n * HOUR, held: usd(5) })
-    const all = [cheap, soon, light]
-    expect(pickedBy(all, 'cheapest')).toBe(cheap)
-    expect(pickedBy(all, 'soonest')).toBe(soon)
-    expect(pickedBy(all, 'no_upfront')).toBe(light)
-    const offered = offerOptions(all, { preference: 'soonest' })
-    expect(offered).toMatchObject({ kind: 'picked', picked: { by: 'preference', pick: 'soonest' } })
+  it('pick the cheapest or the soonest the person asked for among every option, not the top three', () => {
+    const cheap = opt({ id: 'cheap', total: usd(80), deliverBy: NOW + 5n * HOUR })
+    const next = opt({ id: 'next', total: usd(85), deliverBy: NOW + 4n * HOUR })
+    const third = opt({ id: 'third', total: usd(90), deliverBy: NOW + 3n * HOUR })
+    // The soonest is the dearest, ranked fourth by total, and a pick still finds it.
+    const soon = opt({ id: 'soon', total: usd(100), deliverBy: NOW + HOUR })
+    const all = [cheap, next, third, soon]
+    const facts = (o: WantOption) => ({ total: o.facts.total, deliverBy: o.facts.deliverBy ?? 0n })
+    expect(pickOf(all, 'cheapest', facts)).toBe(cheap)
+    expect(pickOf(all, 'soonest', facts)).toBe(soon)
+    const offered = offerOptions(all, { asked: 'soonest', several: true })
+    expect(offered).toMatchObject({ kind: 'picked', picked: { by: 'asked', pick: 'soonest' } })
     if (offered.kind !== 'picked') throw new Error('picked')
+    expect(offered.picked.option).toBe(soon)
     expect(pickedWords(offered.picked, (o) => o.facts.supplier)).toBe(
-      'Picked the soonest delivered, as your person set for this budget, and passed over cheap at $80 and light at $90.',
+      'This agent picked the soonest delivered, as your person asked, and passed over cheap at $80 and next at $85 and third at $90.',
     )
-    // What the person said in this want comes before what they set once.
-    expect(offerOptions(all, { asked: 'cheapest', preference: 'soonest' })).toMatchObject({
-      kind: 'picked',
-      picked: { by: 'asked', option: cheap },
-    })
   })
 
-  it('offer at most three, and one alone with nothing passed over', () => {
+  it('offer at most three where the deployment takes several, and one alone with nothing passed over', () => {
     const many = ['a', 'b', 'c', 'd'].map((id, i) => opt({ id, total: usd(90 + i) }))
-    const offered = offerOptions(many)
+    const offered = offerOptions(many, { several: true })
     expect(offered.kind === 'choose' && offered.options.map((o) => o.facts.supplier)).toEqual([
       'a',
       'b',
       'c',
     ])
-    expect(offerOptions([many[0] as WantOption])).toMatchObject({
+    expect(offerOptions([many[0] as WantOption], { several: true })).toMatchObject({
       kind: 'picked',
       picked: { by: 'only', passedOver: [] },
     })
+  })
+
+  it('offer the best alone where the deployment takes one booking a setup, naming the rest', () => {
+    const many = ['a', 'b', 'c'].map((id, i) => opt({ id, total: usd(90 + i) }))
+    const offered = offerOptions(many, { several: false })
+    expect(offered).toMatchObject({ kind: 'picked', picked: { by: 'one_per_setup' } })
+    if (offered.kind !== 'picked') throw new Error('picked')
+    expect(offered.picked.option.facts.supplier).toBe('a')
+    expect(pickedWords(offered.picked, (o) => o.facts.supplier)).toBe(
+      'Avow takes one booking a setup here, so this agent offers the best by agreed total and passed over b at $91 and c at $92.',
+    )
+  })
+
+  it("keep each seller's best option alone, so a setup never carries two from one seller", () => {
+    const first = opt({ id: 'a', total: usd(90) })
+    const same = {
+      ...opt({ id: 'a2', total: usd(95) }),
+      facts: { ...first.facts, total: usd(95), commitmentId: '0xa2' },
+    } as WantOption
+    const other = opt({ id: 'b', total: usd(99) })
+    expect(bestPerSeller([same, other, first])).toEqual({ kept: [first, other], dropped: [same] })
+    const offered = offerOptions([same, other, first], { several: true })
+    expect(offered.kind === 'choose' && offered.options).toEqual([first, other])
   })
 
   it('withdraw each ask they hold, and say failed when a withdrawal throws', async () => {

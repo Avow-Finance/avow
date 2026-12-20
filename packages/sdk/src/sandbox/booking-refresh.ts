@@ -5,6 +5,7 @@ import {
   SETUP_BOOKING_REFRESHES_MAX,
   type SetupCeilings,
   type SetupRequest,
+  sameHex,
   sameSetupBooking,
   setupBookingRefreshesFit,
   toWire,
@@ -13,12 +14,22 @@ import type { Address, Hex } from 'viem'
 import { routeAbsent } from '../http.js'
 import { loadSandboxDeployment } from './deployment.js'
 import { type FirmQuoteAsker, sandboxFirmQuoteAsker } from './firm-quote-buying.js'
-import { bookingAvowHolds, checkedRefresh, type RefreshCheckDeps } from './quoted-booking.js'
+import {
+  bookingAvowHolds,
+  checkedRefresh,
+  heldOption,
+  type RefreshCheckDeps,
+} from './quoted-booking.js'
 import { SANDBOX_SCREEN_URL } from './session.js'
 import { prepareSetupKey, readSetupCeilings, type SetupBookingRefresher } from './setup-request.js'
 import { type SandboxStore, whileSending } from './store.js'
 import { sandboxSupplierProfile } from './supplier-profile.js'
-import { loadPendingWant, type PendingWant, savePendingWant } from './want-setup.js'
+import {
+  type BookedWant,
+  loadPendingWant,
+  type PendingWant,
+  savePendingWant,
+} from './want-setup.js'
 
 /**
  * Refreshing the one booking a `want` setup approves while it waits. A booking's terms stop being
@@ -48,16 +59,30 @@ export interface BookingRefreshDeps {
   random?: () => Hex
 }
 
-/** The setup's terms apart from its booking, in canonical form, which a refresh never changes. */
-const restOf = (terms: SetupRequest['terms']): string => {
-  const { booking: _, ...rest } = terms
-  return canonicalJson(toWire(rest))
+/**
+ * The setup's terms apart from the option whose commitment is `commitmentId`, in canonical form,
+ * which a refresh of that option never changes.
+ */
+const restOf = (terms: SetupRequest['terms'], commitmentId: string): string => {
+  const { booking, alternatives, ...rest } = terms
+  const own = booking !== undefined && sameHex(booking.commitmentId, commitmentId)
+  return canonicalJson(
+    toWire({
+      ...rest,
+      booking: own ? null : booking,
+      alternatives: alternatives?.map((a) =>
+        sameHex(a.booking.commitmentId, commitmentId) ? { ...a, booking: null } : a,
+      ),
+    }),
+  )
 }
 
 /**
- * A refresher for `setUpAvow` that refreshes the booking of the folder's `want` setup when its page
- * asks. It does nothing for a setup with no kept want, a booking with no firm quote, a mandate that
- * doesn't cover every refresh the setup could take, as `setupBookingRefreshesFit` reads it, or a
+ * A refresher for `setUpAvow` that refreshes a booking of the folder's `want` setup when its page
+ * asks: the setup's own booking, or, for a setup that offers several, the option the page names in
+ * `option`, asking that option's seller again under that option's commitment. It does nothing for
+ * a setup with no kept want, a booking with no firm quote, a mandate that doesn't cover every
+ * refresh the setup could take, as `setupBookingRefreshesFit` reads it for that option, or a
  * deployment that serves no word of refreshing. When Avow holds a booking other than the one the
  * folder kept, as after a refresh whose answer never reached the folder, it keeps Avow's only when
  * it checks as a refresh of the folder's, and otherwise sends nothing more. Each ask and send takes
@@ -80,18 +105,37 @@ export function wantBookingRefresher(deps: BookingRefreshDeps): SetupBookingRefr
   const random = deps.random ?? newSalt
   return (request, send) => {
     const standing = request.bookingRefresh
-    const held = request.terms.booking
+    // The option the page asked about, or the setup's own booking when it names none.
+    const named = standing?.option
+    const held = named === undefined ? request.terms.booking : heldOption(request.terms, named)
     if (absent || request.status.state !== 'waiting' || !standing || !held?.quote) {
       return Promise.resolve(null)
     }
-    if (!setupBookingRefreshesFit(request)) return Promise.resolve(null)
+    const own = sameHex(held.commitmentId, request.terms.booking?.commitmentId ?? '0x')
+    const buyer = own
+      ? request.terms.buyer
+      : request.terms.alternatives?.find((a) => a.booking === held)?.buyer
+    if (
+      !buyer ||
+      !setupBookingRefreshesFit({
+        terms: { buyer, booking: held },
+        requestedAt: request.requestedAt,
+      })
+    ) {
+      return Promise.resolve(null)
+    }
     return whileSending(deps.store, async () => {
       let pending: PendingWant | null = await loadPendingWant(deps.store)
       if (!pending?.booked) return null
-      const ours = await bookingAvowHolds(checks, request, pending.booked)
+      const kept = own
+        ? pending.booked
+        : pending.options?.find((k) => sameHex(k.booked.booking.commitmentId, held.commitmentId))
+            ?.booked
+      if (!kept) return null
+      const ours = await bookingAvowHolds(checks, request, kept)
       if (!ours) return null
-      if (ours !== pending.booked) {
-        pending = { ...pending, booked: ours }
+      if (ours !== kept) {
+        pending = keptRefresh(pending, ours)
         await savePendingWant(deps.store, pending)
       }
       const { revision } = standing
@@ -130,22 +174,37 @@ export function wantBookingRefresher(deps: BookingRefreshDeps): SetupBookingRefr
         if (routeAbsent(error)) absent = true
         return null
       }
-      // Avow's answer is this setup, holding exactly the booking sent at the next revision, with
-      // nothing else moved.
+      // Avow's answer is this setup, holding exactly the booking sent in that option's place at
+      // the next revision, with nothing else moved.
       if (
         answered.id !== request.id ||
-        !sameSetupBooking(answered.terms.booking, booked.booking) ||
+        !sameSetupBooking(heldOption(answered.terms, held.commitmentId), booked.booking) ||
         answered.bookingRefresh?.revision !== revision + 1 ||
-        restOf(answered.terms) !== restOf(request.terms) ||
+        restOf(answered.terms, held.commitmentId) !== restOf(request.terms, held.commitmentId) ||
         answered.expiresAt !== request.expiresAt
       ) {
         throw new Error(
           'Avow answered the refresh with another setup than the one it was sent for.',
         )
       }
-      await savePendingWant(deps.store, { ...pending, booked })
+      await savePendingWant(deps.store, keptRefresh(pending, booked))
       return answered
     })
+  }
+}
+
+/**
+ * The kept want with `booked` in the place of the option whose commitment it keeps: the setup's
+ * own booking, an entry of its options, or both, since the options list the setup's own first.
+ */
+function keptRefresh(pending: PendingWant, booked: BookedWant): PendingWant {
+  const same = (b: BookedWant) => sameHex(b.booking.commitmentId, booked.booking.commitmentId)
+  return {
+    ...pending,
+    ...(pending.booked && same(pending.booked) ? { booked } : {}),
+    ...(pending.options
+      ? { options: pending.options.map((k) => (same(k.booked) ? { ...k, booked } : k)) }
+      : {}),
   }
 }
 

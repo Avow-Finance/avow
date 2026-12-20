@@ -675,6 +675,12 @@ export const REASON_GUIDE: Record<ReasonCode, ReasonGuide> = {
       "The want's quantity doesn't account for the person's words. It's none of their counts or totals, or it leaves out a length of time or a count they gave. Nothing was booked or sent.",
     next: "Ask your person how many they want, and for how long when the seller counts time, then state that in `asked_in_words` and give the total as `quantity`, as the refusal's own example shows.",
   },
+  'want.pick_unsaid': {
+    area: 'want',
+    happened:
+      "The want gave `pick`, and the person's words in `asked_in_words` don't say to pick that way, such as the cheapest or the soonest. Nothing was booked, sent or kept.",
+    next: 'Leave `pick` out unless your person said how to pick, and when they did, put their words for it in `asked_in_words`.',
+  },
   'order.supplier_mismatch': {
     area: 'booking',
     happened:

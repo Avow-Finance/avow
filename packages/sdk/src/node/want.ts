@@ -29,7 +29,7 @@ import {
   type WantRefusal,
   wantReceipt,
 } from '../sandbox/want.js'
-import { isWantPick, WANT_PICKS, type WantPick } from '../sandbox/want-options.js'
+import { isWantPick, pickedSentence, WANT_PICKS } from '../sandbox/want-pick.js'
 import { plannedQuote } from '../sandbox/want-setup.js'
 import {
   type Acceptance,
@@ -422,25 +422,14 @@ export function bookedLines(
   ]
 }
 
-const PICKED_AS: Record<WantPick, string> = {
-  cheapest: 'the cheapest by listed total',
-  soonest: 'the soonest delivered',
-  no_upfront:
-    'the one holding least in your lock, since per-seller payment terms are not built yet',
-}
-
 /**
- * How the agent picked between sellers when the person said how, naming the fits it ranked behind
- * the one booked, which the receipt says.
+ * How the agent picked between sellers alone, naming the fits it checked and passed over, which
+ * the receipt says, in the words `want-pick.ts` holds for every want.
  */
 function rankedWords(picked: WantRanked | null): string[] {
   if (picked === null) return []
-  const why =
-    picked.by === 'asked' ? 'as your person asked' : 'as your person set for this weekly budget'
   const behind = picked.behind.map((c) => `${sellerWords(c)} at ${formatUsd(c.quote.total)} listed`)
-  return [
-    `This agent picked ${PICKED_AS[picked.pick]}, ${why}${behind.length > 0 ? `, and passed over ${behind.join(' and ')}` : ''}.`,
-  ]
+  return [pickedSentence(picked.pick, picked.by, behind)]
 }
 
 /** What a want says when nothing was sent: what needs approval, what was refused, or no fit. */

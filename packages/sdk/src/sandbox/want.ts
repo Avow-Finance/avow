@@ -18,7 +18,6 @@ import {
   SERVICE,
   SERVICE_CATEGORY,
   SETUP_CATEGORIES,
-  SETUP_OPTIONS_MAX,
   type ServiceBookingRequest,
   type ServiceOfferVersion,
   type ServiceOrder,
@@ -39,7 +38,7 @@ import { fromDollars, toDollars } from './terms.js'
 import type { SandboxTestSellers } from './test-sellers.js'
 import { timeUnitOf } from './want-numbers.js'
 import { budgetVersion, openingPrice, opensPrice } from './want-opening.js'
-import type { WantPick } from './want-options.js'
+import { pickOf, type WantPick, type WantPickedHow } from './want-pick.js'
 import { readAskedQuantity, soldByOf, WantWordsRefused } from './want-quantity.js'
 
 /**
@@ -472,8 +471,11 @@ export async function chooseForWant(deps: WantDeps, want: Want): Promise<WantCho
   const request = wantRequest(want)
   const passedOver: PassedOver[] = []
   const termsOf = new Map<PassedOver, ServiceTerms | null>()
-  const ranked = await rankedFor(deps, want, found.candidates)
-  for (const candidate of ranked.candidates.slice(0, WANT_CHECKS_MAX)) {
+  const how = await pickHow(deps, want)
+  // With no pick the first fit that passes is booked. With one, every fit is checked and the pick
+  // reads each that passed, so what it passed over was checked too.
+  const passes: Passing[] = []
+  for (const candidate of found.candidates.slice(0, WANT_CHECKS_MAX)) {
     const builtAt = deps.clock()
     // A fit to bargain for is checked at the agent's opening, the terms it would sign first.
     const opening = candidate.bargain ? openingPrice(candidate.version, want) : null
@@ -488,36 +490,56 @@ export async function chooseForWant(deps: WantDeps, want: Want): Promise<WantCho
     const { terms } = checked
     const missed = terms ? bookingRequestMismatch(request, terms) : null
     if (terms && !missed && checked.passes) {
-      const authorized = checked.authorized
-      const agentKey = await deps.agentKey()
-      if (opening !== null && candidate.bargain) {
-        const bargain = { ...candidate, bargain: true as const }
-        return {
-          kind: 'bargain',
-          candidate: bargain,
-          opening,
-          builtAt,
-          authorized,
-          agentKey,
-          passedOver,
-        }
-      }
-      const picked =
-        ranked.pick === null
-          ? null
-          : {
-              ...ranked.pick,
-              behind: ranked.candidates
-                .filter((c) => c !== candidate && !passedOver.some((p) => p.candidate === c))
-                .slice(0, SETUP_OPTIONS_MAX - 1),
-            }
-      return { kind: 'book', candidate, terms, builtAt, authorized, agentKey, passedOver, picked }
+      passes.push({ candidate, terms, builtAt, opening, authorized: checked.authorized })
+      if (how === null) break
+      continue
     }
     const refusal = refusalOf(checked, missed)
     const change = missed ? null : wantChange(refusal, candidate.version.supplier, terms)
     const passed = { candidate, refusal, change }
     passedOver.push(passed)
     termsOf.set(passed, terms)
+  }
+  if (passes.length > 0) {
+    const chosen =
+      how === null
+        ? (passes[0] as Passing)
+        : pickOf(passes, how.pick, (p) => ({
+            total: p.candidate.quote.total,
+            deliverBy: p.candidate.deliverBy,
+          }))
+    const agentKey = await deps.agentKey()
+    const { candidate, terms, builtAt, opening, authorized } = chosen
+    // Fits the check refused before the one chosen, in the order they were checked.
+    const refusedFirst = passedOver.filter(
+      (p) => found.candidates.indexOf(p.candidate) < found.candidates.indexOf(candidate),
+    )
+    if (opening !== null && candidate.bargain) {
+      const bargain = { ...candidate, bargain: true as const }
+      return {
+        kind: 'bargain',
+        candidate: bargain,
+        opening,
+        builtAt,
+        authorized,
+        agentKey,
+        passedOver: refusedFirst,
+      }
+    }
+    const picked =
+      how === null
+        ? null
+        : { ...how, behind: passes.filter((p) => p !== chosen).map((p) => p.candidate) }
+    return {
+      kind: 'book',
+      candidate,
+      terms,
+      builtAt,
+      authorized,
+      agentKey,
+      passedOver: refusedFirst,
+      picked,
+    }
   }
   const first = passedOver[0]
   if (!first) return { kind: 'no_fit', listed: found.listed, testSellers: found.testSellers }
@@ -543,43 +565,42 @@ export async function chooseForWant(deps: WantDeps, want: Want): Promise<WantCho
   return { kind: 'refused', best: blocked?.passed ?? first, blocked, passedOver }
 }
 
-/** How a want picked between fitting sellers, and the fits it ranked behind the one booked. */
+/** How a want picked between fitting sellers, and the fits it checked and passed over. */
 export interface WantRanked {
   pick: WantPick
-  /** Whether the person said so in this want, or set it once under a weekly budget. */
-  by: 'asked' | 'preference'
-  /** The fits ranked behind the one booked that the check didn't refuse, best first. */
+  /**
+   * Whether the person said so in this want, set it once for a weekly budget, or set nothing while
+   * the agent acts under one, when it picks the cheapest.
+   */
+  by: WantPickedHow
+  /** The fits the mandate check passed that the agent didn't book, in the order they were checked. */
   behind: WantCandidate[]
 }
 
+/** A fit the mandate check passed, with what the check built and read. */
+interface Passing {
+  candidate: WantCandidate
+  terms: ServiceTerms
+  builtAt: bigint
+  /** The agent's opening a unit for a fit to bargain for, or null. */
+  opening: bigint | null
+  authorized: MandateLimits
+}
+
 /**
- * The fits in the order a want checks them: the usual ranking, or, when the person said how to
- * pick in this want, or set it once and the agent acts under a weekly budget, ordered by that
- * first, the cheapest by listed total, the soonest by delivery and `no_upfront` by what's held,
- * with the usual ranking breaking ties.
+ * How a want picks between fits that pass: as the person said in this want, as they set once for
+ * a weekly budget, the cheapest under a weekly budget when they set nothing, or not at all, when
+ * the first that passes by the usual ranking is booked. Only a weekly budget lets an agent book
+ * alone among sellers the person never saw, so a kept way to pick is read only under one.
  */
-async function rankedFor(
+async function pickHow(
   deps: Pick<WantDeps, 'mandate' | 'preference'>,
   want: Want,
-  candidates: WantCandidate[],
-): Promise<{ candidates: WantCandidate[]; pick: Omit<WantRanked, 'behind'> | null }> {
-  let pick: Omit<WantRanked, 'behind'> | null = want.pick ? { pick: want.pick, by: 'asked' } : null
-  if (pick === null && deps.preference) {
-    const set = await deps.preference()
-    if (set !== null && isSetupBudgetMandate(await deps.mandate())) {
-      pick = { pick: set, by: 'preference' }
-    }
-  }
-  if (pick === null) return { candidates, pick: null }
-  const key = (c: WantCandidate) =>
-    pick.pick === 'soonest'
-      ? c.deliverBy
-      : pick.pick === 'no_upfront'
-        ? c.quote.reserve
-        : c.quote.total
-  // A stable sort keeps the usual ranking among fits that tie.
-  const ordered = [...candidates].sort((a, b) => (key(a) < key(b) ? -1 : key(a) > key(b) ? 1 : 0))
-  return { candidates: ordered, pick }
+): Promise<Omit<WantRanked, 'behind'> | null> {
+  if (want.pick) return { pick: want.pick, by: 'asked' }
+  if (!isSetupBudgetMandate(await deps.mandate())) return null
+  const set = deps.preference ? await deps.preference() : null
+  return set === null ? { pick: 'cheapest', by: 'budget_default' } : { pick: set, by: 'preference' }
 }
 
 /** The refusal a check gave, or the want's own when the terms it built miss what was asked. */
