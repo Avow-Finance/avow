@@ -624,3 +624,53 @@ describe('a want whose best fit lists over the budget and opens its price', () =
     })
   })
 })
+
+describe('a want under a weekly budget with a way to pick set once', () => {
+  /** The mandate a weekly budget lands, $20 a booking and $60 in any seven days. */
+  const BUDGET: Mandate = {
+    ...MANDATE,
+    categories: ['compute', 'service'],
+    capPerCommitment: dollars(20),
+    capOpenReserves: dollars(20),
+    priceCapPerCommitment: dollars(20),
+    pricePeriodLimit: { amount: dollars(60), period: 7n * 86_400n },
+  }
+  const cheapSlow = gpuHour(sellerId(1), 3, 6n)
+  const dearFast = gpuHour(sellerId(2), 4, 1n)
+  const middle = gpuHour(sellerId(3), 4, 3n)
+  const all = [cheapSlow, dearFast, middle]
+
+  it('books the soonest delivered alone and names the fits it ranked behind', async () => {
+    const { deps: d } = deps({ listed: all })
+    const choice = await chooseForWant(
+      { ...d, mandate: async () => BUDGET, preference: async () => 'soonest' },
+      want,
+    )
+    expect(choice.kind === 'book' && choice.candidate.version).toBe(dearFast)
+    expect(choice.kind === 'book' && choice.picked).toMatchObject({
+      pick: 'soonest',
+      by: 'preference',
+    })
+    expect(choice.kind === 'book' && choice.picked?.behind.map((c) => c.version)).toEqual([
+      middle,
+      cheapSlow,
+    ])
+  })
+
+  it("ignores the preference under a mandate that isn't a weekly budget", async () => {
+    const { deps: d } = deps({ listed: all })
+    const choice = await chooseForWant({ ...d, preference: async () => 'soonest' }, want)
+    expect(choice.kind === 'book' && choice.candidate.version).toBe(cheapSlow)
+    expect(choice.kind === 'book' && choice.picked).toBeNull()
+  })
+
+  it('takes what the person said in this want over what they set once, under any mandate', async () => {
+    const { deps: d } = deps({ listed: all })
+    const choice = await chooseForWant(
+      { ...d, preference: async () => 'soonest' },
+      { ...want, pick: 'cheapest' },
+    )
+    expect(choice.kind === 'book' && choice.candidate.version).toBe(cheapSlow)
+    expect(choice.kind === 'book' && choice.picked?.by).toBe('asked')
+  })
+})

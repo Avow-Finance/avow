@@ -16,6 +16,7 @@ import {
   SETUP_CANCELLATION_HEADER,
   SETUP_MOVE_READ,
   type SellerMandateTerms,
+  type SetupAlternative,
   type SetupAsked,
   type SetupBooking,
   type SetupBookingAnswer,
@@ -109,6 +110,12 @@ export interface SetupProposal {
    * booking only, as `wantBudget` builds it. The agent offers it and never picks.
    */
   budget?: SetupBudget
+  /**
+   * The other bookings the person may pick on the page instead of `booking`, each another
+   * seller's, with the mandate allowing it once and its reasons, as `want` builds them when several
+   * sellers fit. Absent when the setup offers one booking.
+   */
+  alternatives?: SetupAlternative[]
 }
 
 /**
@@ -346,6 +353,7 @@ async function askOf(
       ...(proposal.booking ? { booking: proposal.booking } : {}),
       ...(proposal.asked ? { asked: proposal.asked } : {}),
       ...(proposal.budget ? { budget: proposal.budget } : {}),
+      ...(proposal.alternatives ? { alternatives: proposal.alternatives } : {}),
     },
     reason: 'new_business',
     signingKeyProof: proof,
@@ -412,10 +420,13 @@ async function withBudgetIfTaken(
 ): Promise<SetupProposal> {
   const { budget, booking, ...rest } = proposal
   if (!budget) return proposal
+  // A budget stands beside every booking the person may pick, as Avow checks it.
+  const bookings =
+    booking === undefined ? [] : [booking, ...(proposal.alternatives ?? []).map((a) => a.booking)]
   const taken =
     booking !== undefined &&
     (await readSetupChoices(c.deployment, c.send)).budget &&
-    setupOfferedBudgetProblem(budget, booking, c) === null
+    bookings.every((b) => setupOfferedBudgetProblem(budget, b, c) === null)
   if (taken) return proposal
   return booking === undefined ? rest : { ...rest, booking }
 }
@@ -554,7 +565,12 @@ export async function setUpAvow(o: SetUpOptions): Promise<AgentItem> {
     const { buyer, seller } = proposal
     // The seller's signing key isn't made yet, and no ceiling reads it.
     const terms = { buyer, seller: seller ? { ...seller, signingKey: zeroAddress } : null }
-    const problem = setupCeilingProblem(terms, { now, ceilings })
+    const problem =
+      setupCeilingProblem(terms, { now, ceilings }) ??
+      (proposal.alternatives ?? [])
+        .map((a) => setupCeilingProblem({ buyer: a.buyer, seller: null }, { now, ceilings }))
+        .find((p) => p !== null) ??
+      null
     if (problem) throw new SetupProposalRefused(problem)
     proposal = await withBudgetIfTaken(proposal, { deployment, send, now, ceilings })
   }

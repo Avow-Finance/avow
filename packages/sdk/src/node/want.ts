@@ -24,10 +24,12 @@ import {
   type WantChange,
   type WantChoice,
   type WantLift,
+  type WantRanked,
   type WantReceipt,
   type WantRefusal,
   wantReceipt,
 } from '../sandbox/want.js'
+import { isWantPick, WANT_PICKS, type WantPick } from '../sandbox/want-options.js'
 import { plannedQuote } from '../sandbox/want-setup.js'
 import {
   type Acceptance,
@@ -60,6 +62,8 @@ export interface WantInput {
   quantity?: unknown
   deliver_by?: unknown
   max_total?: unknown
+  /** How the person said to pick between sellers, when they said so. */
+  pick?: unknown
 }
 
 /** Every field a want needs, in the order an answer names the missing ones. */
@@ -115,6 +119,12 @@ export function readWantInput(input: WantInput, now: bigint): Want | { error: st
   if (read.deliverBy === null || read.deliverBy === undefined || read.deliverBy <= now) {
     return { error: 'deliver_by has to be later than now.' }
   }
+  const pick = input.pick
+  if (pick !== undefined && pick !== null && !isWantPick(pick)) {
+    return {
+      error: `pick is one of ${WANT_PICKS.join(', ')}, and only when your person said how to pick between sellers.`,
+    }
+  }
   const offset = utcOffsetOf(deliverBy)
   return {
     what: what.trim(),
@@ -122,6 +132,7 @@ export function readWantInput(input: WantInput, now: bigint): Want | { error: st
     deliverBy: read.deliverBy,
     maxTotal: read.budget,
     ...(offset === null ? {} : { offsetMinutes: offset }),
+    ...(isWantPick(pick) ? { pick } : {}),
   }
 }
 
@@ -131,6 +142,7 @@ const WANT_FLAGS: Record<string, [keyof WantInput, 'text' | 'number']> = {
   '--quantity': ['quantity', 'number'],
   '--by': ['deliver_by', 'text'],
   '--max-total': ['max_total', 'number'],
+  '--pick': ['pick', 'text'],
 }
 
 /** A want read from `avow-sandbox want`'s flags, or why it can't run. */
@@ -405,7 +417,29 @@ export function bookedLines(
     ...(link ? [`Anyone can check the commitment against the chain at ${link}`] : []),
     ...cancelAndDisputeWords(r, offsetMinutes),
     ...passedOverWords(choice.passedOver),
+    ...rankedWords(choice.picked),
     STRANGERS_WORDS,
+  ]
+}
+
+const PICKED_AS: Record<WantPick, string> = {
+  cheapest: 'the cheapest by listed total',
+  soonest: 'the soonest delivered',
+  no_upfront:
+    'the one holding least in your lock, since per-seller payment terms are not built yet',
+}
+
+/**
+ * How the agent picked between sellers when the person said how, naming the fits it ranked behind
+ * the one booked, which the receipt says.
+ */
+function rankedWords(picked: WantRanked | null): string[] {
+  if (picked === null) return []
+  const why =
+    picked.by === 'asked' ? 'as your person asked' : 'as your person set for this weekly budget'
+  const behind = picked.behind.map((c) => `${sellerWords(c)} at ${formatUsd(c.quote.total)} listed`)
+  return [
+    `This agent picked ${PICKED_AS[picked.pick]}, ${why}${behind.length > 0 ? `, and passed over ${behind.join(' and ')}` : ''}.`,
   ]
 }
 
@@ -538,6 +572,11 @@ export function wantFacts(
     status: r ? 'booked' : 'ordered',
     chosen: candidate(choice.candidate),
     passedOver: choice.passedOver.map(passed),
+    picked: choice.picked && {
+      pick: choice.picked.pick,
+      by: choice.picked.by,
+      behind: choice.picked.behind.map(candidate),
+    },
     order: order?.orderId ?? null,
     orderStatus: order?.status ?? null,
     reserved: r && Number(r.reserve) / 1_000_000,

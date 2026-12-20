@@ -61,6 +61,7 @@ export type SandboxStoreItem =
   | 'reports'
   | 'want'
   | 'want-tender'
+  | 'want-pick'
   | 'auctions'
   | 'tool-sets'
   | 'firm-quotes'

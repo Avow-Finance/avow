@@ -1,0 +1,577 @@
+import {
+  type AvowDomain,
+  dollars,
+  type FirmQuoteAnswerBody,
+  type FirmQuoteAsk,
+  SERVICE_CATEGORY,
+  type SellerMandate,
+  type ServiceOfferVersion,
+  type SetupCeilings,
+  setupOptionGoodUntil,
+  setupTermsJson,
+  setupTermsProblem,
+  termsPrice,
+  toWire,
+} from '@avow-finance/spec'
+import type { Address, Hex } from 'viem'
+import { generatePrivateKey, privateKeyToAccount } from 'viem/accounts'
+import { describe, expect, it } from 'vitest'
+import { relayLines } from '../node/want-setup.js'
+import type { FirmQuoteAsker, FirmQuoteWithdrawn } from './firm-quote-buying.js'
+import { keepFirmQuote } from './firm-quote-kept.js'
+import { sellFirmQuote } from './firm-quote-selling.js'
+import type { BargainPolicy } from './seller-bargain.js'
+import { holdSale, type SellerStanding } from './seller-mandate.js'
+import { memoryStore } from './store.js'
+import type { SandboxTestSellers } from './test-sellers.js'
+import type { Want } from './want.js'
+import {
+  beatsOnEveryCount,
+  offerOptions,
+  pickedBy,
+  pickedWords,
+  rankOptions,
+  WANT_BARGAINS_MAX,
+  type WantOption,
+  withdrawOptions,
+} from './want-options.js'
+import {
+  chooseForSetup,
+  keptChoice,
+  loadPendingWant,
+  savePendingWant,
+  type WantSetupChoice,
+  type WantSetupDeps,
+} from './want-setup.js'
+
+/**
+ * The first end-to-end demo with the three test sellers shaped as Avow's testnet lists them: a
+ * person asks for 8 H100s for 24 hours, 192 H100 hours, within $400. Tinderbrook lists its H100 hour
+ * at $2.20 and accepts at $2.00, $384. Ashgrove lists its H100 SXM hour at $2.30, holds a $1.90
+ * floor, accepts at $2.05 and counters the agent's $1.84 opening at $2.07, $397.44. Test Seller One
+ * lists its H100 PCIe hour at a fixed $2.10, $403.20, over the budget, so it never fits.
+ */
+
+const usd = (d: number) => BigInt(Math.round(d * 1_000_000))
+const HOUR = 3600n
+const DAY = 86_400n
+const NOW = 1_800_000_000n
+const FACTORY: AvowDomain = {
+  chainId: 42431,
+  verifyingContract: '0x00000000000000000000000000000000000fac70',
+}
+const SETTLEMENT = {
+  arbiter: '0x000000000000000000000000000000000000a4b1' as Address,
+  day90SupplierShareBps: 5000,
+}
+const PAYEE: Address = '0x000000000000000000000000000000000000beef'
+
+const TINDERBROOK = `sandbox-${'7a'.repeat(20)}`
+const ASHGROVE = `sandbox-${'a5'.repeat(20)}`
+const ONE = `sandbox-${'01'.repeat(20)}`
+const FOURTH = `sandbox-${'0f'.repeat(20)}`
+
+const RULES = {
+  evidence: 'None. This is a test item and nothing is delivered.',
+  leadTime: HOUR,
+  maxPerBooking: 192,
+  dailyCapacity: 3,
+  freeCancelWindow: 900n,
+  lateCancellationBps: 2_000,
+  noShowBps: 2_000,
+  payment: { route: 'invoice' as const, dueAfterDelivery: 7n * DAY },
+}
+
+interface Seller {
+  id: string
+  name: string
+  offer: ServiceOfferVersion
+  /** How its agent answers a firm quote ask, or null for a seller that bargains with no one. */
+  policy: BargainPolicy | null
+  floor: bigint
+}
+
+const h100 = (
+  supplier: string,
+  name: string,
+  price: number,
+  open: boolean,
+): ServiceOfferVersion => ({
+  supplier,
+  item: {
+    name,
+    summary: `A test hour of one ${name.slice(5, -5)} GPU from a test business, where 8 H100s for 24 hours is 192 units.`,
+  },
+  currency: 'USD',
+  unitPrice: usd(price),
+  rules: RULES,
+  ...(open ? { negotiation: { open: ['unitPrice' as const], leadTime: null } } : {}),
+})
+
+const tinderbrook: Seller = {
+  id: TINDERBROOK,
+  name: 'Tinderbrook Compute (test business)',
+  offer: h100(TINDERBROOK, 'Test H100 hour', 2.2, true),
+  policy: { firmQuotes: true, acceptAt: usd(2) },
+  floor: usd(1.8),
+}
+const ashgrove: Seller = {
+  id: ASHGROVE,
+  name: 'Ashgrove Cloud (test business)',
+  offer: h100(ASHGROVE, 'Test H100 SXM hour', 2.3, true),
+  policy: { firmQuotes: true, acceptAt: usd(2.05) },
+  floor: usd(1.9),
+}
+const one: Seller = {
+  id: ONE,
+  name: 'Test Seller One (test business)',
+  offer: h100(ONE, 'Test H100 PCIe hour', 2.1, false),
+  policy: null,
+  floor: usd(2.1),
+}
+const DEMO = [tinderbrook, ashgrove, one]
+
+/** "8 H100s for 24 hours by Friday, no more than $400". */
+const want: Want = {
+  what: 'H100',
+  quantity: 192,
+  deliverBy: NOW + 2n * DAY,
+  maxTotal: dollars(400),
+  offsetMinutes: 540,
+  words: '192 H100 hours (8 H100s for 24 hours) by Friday, no more than $400',
+}
+
+const TESTNET: SetupCeilings = {
+  capPerCommitment: dollars(3000),
+  capOpenReserves: dollars(10_000),
+  lifetime: 90n * DAY,
+  dailyLimit: dollars(5000),
+  maxOrderValue: dollars(3000),
+  maxOutstanding: dollars(10_000),
+  sellerLifetime: 90n * DAY,
+}
+
+const draft = { business: { legalName: 'Zushi Labs', country: 'JP' }, label: 'Research agent' }
+const signing = privateKeyToAccount(generatePrivateKey())
+const agent = privateKeyToAccount(generatePrivateKey())
+
+/** Each seller's mandate: its one item at no less than its floor, its price open to bargaining. */
+const mandateOf = (s: Seller): SellerMandate => ({
+  mandateId: `0x${'51'.repeat(32)}`,
+  businessId: s.id,
+  account: '0x00000000000000000000000000000000000acc01',
+  signingKey: signing.address.toLowerCase() as Address,
+  currency: 'USD',
+  limits: [
+    {
+      category: SERVICE_CATEGORY,
+      item: s.offer.item.name,
+      minUnitPrice: s.floor,
+      maxUnitsPerOrder: 192,
+      maxUnitsPerDay: 1000,
+    },
+  ],
+  maxOrderValue: dollars(3000),
+  maxOutstanding: dollars(10_000),
+  maxDeliveryHorizon: 7n * DAY,
+  minLateCancellationBps: 2000,
+  minNoShowBps: 2000,
+  maxFreeCancelWindow: DAY,
+  buyers: [],
+  excludedBuyers: [],
+  excludedCountries: [],
+  requiresBusinessCheck: false,
+  negotiable: ['unitPrice'],
+  approvalRule: { kind: 'never' },
+  expiry: NOW + 30n * DAY,
+  nonce: 1n,
+  replaces: null,
+})
+
+/**
+ * Avow carrying each ask to the seller it names, whose agent answers by the real rule and the real
+ * mandate check, and the buyer's withdrawals, with how many asks were waiting at once.
+ */
+function avow(sellers: readonly Seller[], o: { withdraws?: boolean } = {}) {
+  const asked: FirmQuoteAsk[] = []
+  const withdrawn: string[] = []
+  let waiting = 0
+  let most = 0
+  let n = 0
+  const asker: FirmQuoteAsker = {
+    buyerKey: agent.address,
+    factory: FACTORY,
+    async ask(ask) {
+      asked.push(ask)
+      waiting += 1
+      most = Math.max(most, waiting)
+      // Every ask is in flight before any seller answers, as Avow carries them at once.
+      await new Promise((done) => setTimeout(done, 5))
+      waiting -= 1
+      const s = sellers.find((x) => x.id === ask.offer.supplier)
+      if (!s?.policy) return { kind: 'not_answering' }
+      const answers: FirmQuoteAnswerBody[] = []
+      const store = memoryStore()
+      const id = (++n).toString(16).padStart(32, '0')
+      await sellFirmQuote(
+        {
+          businessId: s.id,
+          published: async () => [s.offer],
+          sellerStanding: async () =>
+            ({
+              state: 'in_force',
+              notice: '',
+              chain: {
+                current: { hash: `0x${'5e'.repeat(32)}`, signed: { message: mandateOf(s) } },
+              },
+            }) as unknown as SellerStanding,
+          signing,
+          settlement: SETTLEMENT,
+          factory: FACTORY,
+          checkSale: async (standing, sale) =>
+            holdSale(
+              standing,
+              { ...sale, signingKey: signing.address, ledger: { unitsToday: 0, outstanding: 0n } },
+              NOW,
+            ),
+          answer: async (_id, body) => {
+            answers.push(body)
+          },
+          keep: (quote, offer) => keepFirmQuote(store, quote, offer, NOW),
+          now: () => NOW,
+        },
+        {
+          id,
+          buyerKey: agent.address,
+          seller: s.id,
+          ask,
+          expiresAt: NOW + 120n,
+          answer: { kind: 'waiting' },
+        },
+        s.policy,
+      )
+      const body = answers.at(-1)
+      if (!body) return { kind: 'no_answer' }
+      return 'quote' in body
+        ? { kind: 'quoted', quote: body.quote, askId: id }
+        : { kind: 'declined', reason: body.decline }
+    },
+    ...(o.withdraws === false
+      ? {}
+      : {
+          async withdraw(askId: string): Promise<FirmQuoteWithdrawn> {
+            withdrawn.push(askId)
+            return { kind: 'withdrawn' }
+          },
+        }),
+  }
+  return { asker, asked, withdrawn, most: () => most }
+}
+
+function deps(sellers: readonly Seller[], asker: FirmQuoteAsker | null): WantSetupDeps {
+  const listed: SandboxTestSellers = {
+    listed: true,
+    sellers: sellers.map((s) => ({ businessId: s.id, name: s.name, offers: [s.offer] })),
+  }
+  let n = 0
+  return {
+    clock: () => NOW,
+    testSellers: async () => listed,
+    ceilings: async () => TESTNET,
+    settlement: async () => SETTLEMENT,
+    payeeOf: async () => PAYEE,
+    signingKeyOf: async () => signing.address,
+    choices: async () => ({ budget: true }),
+    random: () => `0x${(++n).toString(16).padStart(2, '0').repeat(32)}` as Hex,
+    ...(asker ? { firmQuote: async () => asker } : {}),
+  }
+}
+
+const proposed = (c: WantSetupChoice) => {
+  if (c.kind !== 'propose' || c.booked === null)
+    throw new Error(`expected a booking, got ${c.kind}`)
+  return c
+}
+
+const SETUP = {
+  link: 'https://example.test/#setup-ab',
+  pairingCode: 'ABCD-EFGH',
+  bookingRefreshes: false,
+  budget: null,
+}
+
+describe("the demo's want, with no business yet", () => {
+  it('bargains with both sellers that open their price at once and brings both back, best first', async () => {
+    const a = avow(DEMO)
+    const choice = proposed(await chooseForSetup(deps(DEMO, a.asker), want, draft))
+    // Test Seller One's fixed $403.20 is over the budget, so only the two that bargain were asked.
+    expect(a.asked.map((x) => x.offer.supplier)).toEqual([TINDERBROOK, ASHGROVE])
+    expect(a.most()).toBe(2)
+    // The agent opened each at 80% of its listing.
+    expect(a.asked.map((x) => x.unitPrice)).toEqual([usd(1.76), usd(1.84)])
+    expect(choice.options.map((o) => [o.candidate.supplier.name, o.facts.total])).toEqual([
+      ['Tinderbrook Compute (test business)', usd(384)],
+      ['Ashgrove Cloud (test business)', usd(397.44)],
+    ])
+    expect(choice.picked).toBeNull()
+    // Nothing is withdrawn before the person picks, since both are offered.
+    expect(a.withdrawn).toEqual([])
+    expect(choice.withdrawn).toEqual([])
+  })
+
+  it('shows each option with its total, whether bargained, delivery, free cancel, what is held and until when', async () => {
+    const choice = proposed(await chooseForSetup(deps(DEMO, avow(DEMO).asker), want, draft))
+    for (const o of choice.options) {
+      expect(o.facts.bargained).toBe(true)
+      expect(o.facts.deliverBy).toBe(NOW + HOUR)
+      expect(o.facts.goodUntil).toBe(setupOptionGoodUntil(o.booked.booking))
+      expect(o.facts.held).toBe(o.booked.booking.reserve)
+      expect(o.candidate.testBusiness).toBe(true)
+    }
+    expect(choice.options.map((o) => o.facts.listedTotal)).toEqual([usd(422.4), usd(441.6)])
+    const lines = relayLines(choice, want, SETUP)
+    expect(lines[0]).toBe(
+      'This agent found 2 bookings within your $400 budget, and you pick one on the page.',
+    )
+    expect(lines[1]).toMatch(
+      /^Tinderbrook Compute \(test business\), 192 units of "Test H100 hour" for \$384 agreed, down from \$422\.40, delivered by .+, free to cancel until .+, \$[0-9.]+ held in your lock, good until .+\.$/,
+    )
+    expect(lines[2]).toMatch(
+      /^Ashgrove Cloud \(test business\), 192 units of "Test H100 SXM hour" for \$397\.44 agreed, down from \$441\.60/,
+    )
+    expect(lines.join(' ')).toContain(
+      "Once you pick, this agent withdraws the other sellers' quotes.",
+    )
+    expect(lines.join(' ')).not.toMatch(/verified/i)
+  })
+
+  it('proposes one setup carrying both, which stands as Avow checks it and hashes the one way', async () => {
+    const choice = proposed(await chooseForSetup(deps(DEMO, avow(DEMO).asker), want, draft))
+    const terms = {
+      ...choice.proposal,
+      chainId: FACTORY.chainId,
+      seller: null,
+    }
+    expect(terms.booking.supplier).toBe(TINDERBROOK)
+    expect(terms.alternatives?.map((a) => a.booking.supplier)).toEqual([ASHGROVE])
+    expect(terms.budget?.suppliers).toEqual(expect.arrayContaining([TINDERBROOK, ASHGROVE]))
+    const wire = JSON.parse(JSON.stringify(toWire(terms)))
+    expect(setupTermsJson.safeParse(wire).success).toBe(true)
+    expect(
+      setupTermsProblem(terms, { agentKey: agent.address, now: NOW, ceilings: TESTNET }),
+    ).toBeNull()
+  })
+
+  it('bargains with at most three sellers at once, the best three by listing', async () => {
+    const more = [
+      ...DEMO,
+      {
+        ...tinderbrook,
+        id: FOURTH,
+        name: 'Fourth Compute (test business)',
+        offer: h100(FOURTH, 'Test H100 hour', 2.25, true),
+      },
+      {
+        ...ashgrove,
+        id: `sandbox-${'0e'.repeat(20)}`,
+        name: 'Fifth Cloud (test business)',
+        offer: h100(`sandbox-${'0e'.repeat(20)}`, 'Test H100 hour', 2.4, true),
+      },
+    ]
+    const a = avow(more)
+    const choice = proposed(await chooseForSetup(deps(more, a.asker), want, draft))
+    expect(WANT_BARGAINS_MAX).toBe(3)
+    expect(a.asked).toHaveLength(3)
+    expect(a.most()).toBeLessThanOrEqual(3)
+    expect(a.asked.map((x) => x.offer.supplier)).toEqual([TINDERBROOK, FOURTH, ASHGROVE])
+    // Every option offered is a different seller's, at most three.
+    expect(choice.options.length).toBeLessThanOrEqual(3)
+    expect(new Set(choice.options.map((o) => o.facts.supplier)).size).toBe(choice.options.length)
+  })
+
+  it('ranks on what was agreed, so a fixed listing within budget no longer wins outright', async () => {
+    // Test Seller One lists at $2.05, $393.60, inside the budget, and Tinderbrook agrees $384.
+    const cheaperOne = { ...one, offer: h100(ONE, 'Test H100 PCIe hour', 2.05, false) }
+    const sellers = [tinderbrook, ashgrove, cheaperOne]
+    const choice = proposed(await chooseForSetup(deps(sellers, avow(sellers).asker), want, draft))
+    expect(choice.options.map((o) => [o.facts.supplier, o.facts.total, o.facts.bargained])).toEqual(
+      [
+        [TINDERBROOK, usd(384), true],
+        [ONE, usd(393.6), false],
+        [ASHGROVE, usd(397.44), true],
+      ],
+    )
+    expect(choice.proposal.alternatives).toHaveLength(2)
+  })
+
+  it('picks the cheapest alone when the person said so, names what it passed over and withdraws it', async () => {
+    const a = avow(DEMO)
+    const choice = proposed(
+      await chooseForSetup(deps(DEMO, a.asker), { ...want, pick: 'cheapest' }, draft),
+    )
+    expect(choice.options.map((o) => o.facts.supplier)).toEqual([TINDERBROOK])
+    expect(choice.proposal.alternatives).toBeUndefined()
+    expect(choice.picked?.by).toBe('asked')
+    // Ashgrove's quote was withdrawn explicitly the moment the agent picked.
+    expect(choice.withdrawn).toEqual([
+      { supplier: ASHGROVE, askId: expect.any(String), outcome: { kind: 'withdrawn' } },
+    ])
+    expect(a.withdrawn).toHaveLength(1)
+    const kept = keptChoice(choice)
+    expect(kept.options).toBeUndefined()
+    expect(kept.passedOver).toBe(
+      'Picked the cheapest, as your person asked, and passed over Ashgrove Cloud (test business) at $397.44.',
+    )
+    const lines = relayLines(choice, want, SETUP).join(' ')
+    expect(lines).toContain('passed over Ashgrove Cloud (test business) at $397.44')
+  })
+
+  it('picks alone when one option beats the other on every count, saying the other costs more', async () => {
+    // Ashgrove delivers two hours later, cancels free for no time at all and agrees more.
+    const slower = {
+      ...ashgrove,
+      offer: {
+        ...ashgrove.offer,
+        rules: { ...RULES, leadTime: 3n * HOUR, freeCancelWindow: 0n },
+      },
+    }
+    const sellers = [tinderbrook, slower]
+    const a = avow(sellers)
+    const choice = proposed(await chooseForSetup(deps(sellers, a.asker), want, draft))
+    expect(choice.picked?.by).toBe('dominant')
+    expect(choice.options).toHaveLength(1)
+    expect(keptChoice(choice).passedOver).toMatch(/^1 other costs more, and none delivers sooner/)
+    expect(a.withdrawn).toHaveLength(1)
+  })
+
+  it('says plainly when Avow takes no withdrawal, so the ask lapses by itself', async () => {
+    const a = avow(DEMO, { withdraws: false })
+    const choice = proposed(
+      await chooseForSetup(deps(DEMO, a.asker), { ...want, pick: 'soonest' }, draft),
+    )
+    expect(choice.withdrawn.map((w) => w.outcome.kind)).toEqual(['unavailable'])
+    expect(relayLines(choice, want, SETUP).join(' ')).not.toContain('withdrew')
+  })
+
+  it('keeps every option in the folder, so the pick is ordered and the rest withdrawn once active', async () => {
+    const choice = proposed(await chooseForSetup(deps(DEMO, avow(DEMO).asker), want, draft))
+    const store = memoryStore()
+    await savePendingWant(store, {
+      want,
+      offer: choice.candidate.id,
+      supplier: choice.candidate.version.supplier,
+      booked: choice.booked,
+      ...keptChoice(choice),
+    })
+    const read = await loadPendingWant(store)
+    expect(read?.options?.map((k) => [k.booked.booking.supplier, k.askId !== null])).toEqual([
+      [TINDERBROOK, true],
+      [ASHGROVE, true],
+    ])
+    expect(
+      termsPrice(read?.options?.[1]?.booked.booking.terms ?? choice.booked.booking.terms),
+    ).toBe(usd(397.44))
+  })
+})
+
+describe('options on their own', () => {
+  const opt = (o: Partial<WantOption['facts']> & { id: string }): WantOption =>
+    ({
+      candidate: { id: o.id as Hex, testBusiness: true, supplier: { name: o.id } },
+      askId: o.id,
+      facts: {
+        commitmentId: `0x${o.id}`,
+        supplier: o.id,
+        total: o.total ?? usd(100),
+        listedTotal: o.total ?? usd(100),
+        bargained: false,
+        held: o.held ?? usd(20),
+        deliverBy: o.deliverBy ?? NOW + HOUR,
+        freeCancelBy: o.freeCancelBy ?? NOW + 900n,
+        goodUntil: NOW + 600n,
+      },
+    }) as unknown as WantOption
+
+  it('rank by total, then delivery, then free cancellation', () => {
+    const a = opt({ id: 'a', total: usd(100), deliverBy: NOW + 2n * HOUR })
+    const b = opt({ id: 'b', total: usd(100), deliverBy: NOW + HOUR })
+    const c = opt({ id: 'c', total: usd(90) })
+    expect(rankOptions([a, b, c]).map((o) => o.facts.supplier)).toEqual(['c', 'b', 'a'])
+  })
+
+  it('beat another only when better on every count, so a tie leaves the choice to the person', () => {
+    const best = opt({
+      id: 'a',
+      total: usd(90),
+      deliverBy: NOW,
+      freeCancelBy: NOW + 1000n,
+      held: usd(10),
+    })
+    const worse = opt({ id: 'b' })
+    expect(beatsOnEveryCount(best, worse)).toBe(true)
+    const tied = opt({ id: 'c', total: usd(95) })
+    expect(beatsOnEveryCount(opt({ id: 'd', total: usd(90) }), tied)).toBe(false)
+    expect(offerOptions([opt({ id: 'd', total: usd(90) }), tied]).kind).toBe('choose')
+    expect(offerOptions([best, worse])).toMatchObject({
+      kind: 'picked',
+      picked: { by: 'dominant' },
+    })
+  })
+
+  it('pick by what the person set once under a weekly budget, cheapest, soonest or least held', () => {
+    const cheap = opt({ id: 'cheap', total: usd(80), deliverBy: NOW + 3n * HOUR, held: usd(30) })
+    const soon = opt({ id: 'soon', total: usd(100), deliverBy: NOW + HOUR, held: usd(25) })
+    const light = opt({ id: 'light', total: usd(90), deliverBy: NOW + 2n * HOUR, held: usd(5) })
+    const all = [cheap, soon, light]
+    expect(pickedBy(all, 'cheapest')).toBe(cheap)
+    expect(pickedBy(all, 'soonest')).toBe(soon)
+    expect(pickedBy(all, 'no_upfront')).toBe(light)
+    const offered = offerOptions(all, { preference: 'soonest' })
+    expect(offered).toMatchObject({ kind: 'picked', picked: { by: 'preference', pick: 'soonest' } })
+    if (offered.kind !== 'picked') throw new Error('picked')
+    expect(pickedWords(offered.picked, (o) => o.facts.supplier)).toBe(
+      'Picked the soonest delivered, as your person set for this budget, and passed over cheap at $80 and light at $90.',
+    )
+    // What the person said in this want comes before what they set once.
+    expect(offerOptions(all, { asked: 'cheapest', preference: 'soonest' })).toMatchObject({
+      kind: 'picked',
+      picked: { by: 'asked', option: cheap },
+    })
+  })
+
+  it('offer at most three, and one alone with nothing passed over', () => {
+    const many = ['a', 'b', 'c', 'd'].map((id, i) => opt({ id, total: usd(90 + i) }))
+    const offered = offerOptions(many)
+    expect(offered.kind === 'choose' && offered.options.map((o) => o.facts.supplier)).toEqual([
+      'a',
+      'b',
+      'c',
+    ])
+    expect(offerOptions([many[0] as WantOption])).toMatchObject({
+      kind: 'picked',
+      picked: { by: 'only', passedOver: [] },
+    })
+  })
+
+  it('withdraw each ask they hold, and say failed when a withdrawal throws', async () => {
+    const asker = {
+      async withdraw(askId: string): Promise<FirmQuoteWithdrawn> {
+        if (askId === 'boom') throw new Error('network')
+        return { kind: 'withdrawn' }
+      },
+    }
+    expect(
+      await withdrawOptions(asker, [
+        { askId: 'x', supplier: 'a' },
+        { askId: null, supplier: 'listed' },
+        { askId: 'boom', supplier: 'b' },
+      ]),
+    ).toEqual([
+      { supplier: 'a', askId: 'x', outcome: { kind: 'withdrawn' } },
+      { supplier: 'b', askId: 'boom', outcome: { kind: 'failed', reason: null } },
+    ])
+    expect(await withdrawOptions(null, [{ askId: 'x', supplier: 'a' }])).toEqual([
+      { supplier: 'a', askId: 'x', outcome: { kind: 'unavailable' } },
+    ])
+  })
+})

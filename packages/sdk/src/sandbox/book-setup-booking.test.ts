@@ -5,15 +5,27 @@ import { bookedFor, first, firstAsk, NOW, seller, setup } from '../test/quoted-w
 import type { BookedWant } from './want-setup.js'
 
 // What Avow serves for the folder's setup: the approval the page signed and the setup it holds.
-const served: { approved: Hex | null; request: SetupRequest | null } = {
+const served: {
+  approved: Hex | null
+  commitment: Hex | null
+  request: SetupRequest | null
+} = {
   approved: null,
+  commitment: null,
   request: null,
 }
 
 vi.mock('./setup-request.js', async (original) => ({
   ...(await original<typeof import('./setup-request.js')>()),
   readSetupBooking: async () =>
-    served.approved === null ? null : { message: { termsHash: served.approved } },
+    served.approved === null
+      ? null
+      : {
+          message: {
+            termsHash: served.approved,
+            ...(served.commitment ? { commitmentId: served.commitment } : {}),
+          },
+        },
   readSetupStanding: async () =>
     served.request && { request: served.request, link: '', pairingCode: '' },
   readSetupCeilings: async () => NO_SETUP_CEILINGS,
@@ -68,6 +80,7 @@ function services() {
 describe("funding a setup's booking", () => {
   beforeEach(() => {
     served.approved = null
+    served.commitment = null
     served.request = null
   })
 
@@ -121,5 +134,49 @@ describe("funding a setup's booking", () => {
     const ended = await bookSetupBooking(s.services, first, {})
     expect(ended.kind === 'ordered' && ended.booked).toBe(first)
     expect(s.bought).toHaveLength(1)
+  })
+
+  it('orders the option the person picked and withdraws every other before it orders', async () => {
+    const picked = await bookedFor({
+      ...firstAsk,
+      commitmentId: `0x${'c1'.repeat(32)}`,
+      salt: `0x${'5a'.repeat(32)}`,
+    })
+    served.approved = picked.booking.termsHash
+    served.commitment = picked.booking.commitmentId
+    const withdrawn: string[] = []
+    const s = services()
+    const ended = await bookSetupBooking(s.services, first, {
+      options: [
+        { askId: 'first-ask', booked: first },
+        { askId: 'picked-ask', booked: picked },
+      ],
+      withdraw: {
+        async withdraw(askId) {
+          // Withdrawn before anything is ordered.
+          expect(s.bought).toHaveLength(0)
+          withdrawn.push(askId)
+          return { kind: 'withdrawn' }
+        },
+      },
+    })
+    expect(ended.kind === 'ordered' && ended.booked).toBe(picked)
+    expect(ended.kind === 'ordered' && ended.withdrawn).toEqual([
+      { supplier: first.booking.supplier, askId: 'first-ask', outcome: { kind: 'withdrawn' } },
+    ])
+    expect(withdrawn).toEqual(['first-ask'])
+    expect(s.bought).toEqual([
+      expect.objectContaining({
+        fixed: { commitmentId: picked.booking.commitmentId, salt: picked.booking.salt },
+      }),
+    ])
+  })
+
+  it('withdraws nothing for a setup that offered one booking', async () => {
+    served.approved = first.booking.termsHash
+    served.commitment = first.booking.commitmentId
+    const s = services()
+    const ended = await bookSetupBooking(s.services, first, {})
+    expect(ended.kind === 'ordered' && ended.withdrawn).toEqual([])
   })
 })

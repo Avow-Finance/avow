@@ -79,6 +79,7 @@ const ordered = (
   booked,
   outcome: ok ? { ok: true, order } : { ok: false, reason, order },
   seller: { name: 'Tinderbrook Compute (test business)', testBusiness: true },
+  withdrawn: [],
   authorized: {
     perCommitment: 76_800_000n,
     atOnce: 76_800_000n,

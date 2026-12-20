@@ -138,6 +138,7 @@ import { type CounterChange, threadMoves } from './thread-moves.js'
 import { type ThreadSellStep, threadSelling } from './thread-selling.js'
 import { chooseForWant, type Want, type WantChoice, type WantDeps } from './want.js'
 import { bargainForWant, type WantBargainOutcome } from './want-bargain.js'
+import { loadWantPreference } from './want-options.js'
 import { sameWant } from './want-setup.js'
 import {
   inviteeOf,
@@ -1999,6 +2000,7 @@ export async function sandboxServices(o: MailboxOptions = {}): Promise<SandboxSe
     mandate: async () => (await buyerAgent()).mandate.message,
     ceilings: () => readSetupCeilings(deployment, context.send),
     agentKey: async () => (await buyerAgent()).mandate.message.agentKey,
+    preference: () => loadWantPreference(store),
   }
   const findForWant = (w: Want) => chooseForWant(wantDeps, w)
 

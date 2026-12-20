@@ -18,7 +18,9 @@ import { sandboxTestBusinesses } from '../sandbox/test-sellers.js'
 import { type Want, wantReceipt } from '../sandbox/want.js'
 import {
   bookSetupBooking,
+  keptChoice,
   loadPendingWant,
+  optionWithdrawer,
   proposeForWant,
   sameWant,
   savePendingWant,
@@ -159,6 +161,7 @@ async function setUpForWant(
     supplier: choice.candidate.version.supplier,
     item: choice.candidate.version.item.name,
     ...(choice.booked ? { booked: choice.booked } : {}),
+    ...keptChoice(choice),
   })
   let asked = false
   try {
@@ -352,9 +355,12 @@ async function runRead(
   if (kept) await savePendingWant(store, null)
   if (kept?.booked && sameWant(kept.want, want)) {
     io.out('Booking the one booking your person approved, with the mandate check run again first.')
+    const withdraw = kept.options ? await optionWithdrawer(store, reach) : null
     const ended = await bookSetupBooking(services, kept.booked, {
       store,
       ...reach,
+      ...(kept.options ? { options: kept.options } : {}),
+      ...(withdraw ? { withdraw } : {}),
       signal,
       ...(io.pollEvery ? { pollEvery: io.pollEvery } : {}),
       onStep: (step) => io.out(stepLine(step)),
@@ -363,6 +369,7 @@ async function runRead(
       ended,
       BigInt(Math.floor(Date.now() / 1000)),
       want.offsetMinutes,
+      kept.passedOver,
     )
     if (told.isError) return fail(told.text)
     io.out(told.text)
