@@ -5,6 +5,7 @@ import { approvalBasisHash, approvalTermsHash } from './approval-request.js'
 import { defaultBusinessName } from './business-name.js'
 import { digestOf, humanApprovalTypedData, mandateHash } from './eip712.js'
 import { termsPrice } from './price.js'
+import { SERVICE_ORDER_CLOCK_SKEW } from './service-order.js'
 import {
   mandateCarriesSetupBuyer,
   SETUP_APPROVAL_BOOKING_TYPES,
@@ -33,6 +34,7 @@ import {
 import {
   budgetBuyer,
   isBudgetBuyer,
+  isWeeklyBudgetEnd,
   SETUP_BUDGET_CATEGORIES,
   SETUP_BUDGET_DAYS,
   SETUP_BUDGET_DEFAULT,
@@ -257,7 +259,15 @@ describe('a budget beside its booking', () => {
       LEAST,
       booking,
       NOW,
-      'The budget runs 7 days',
+      'The budget runs 7 days, to the end of that UTC day',
+    ],
+    [
+      'an end short of the week',
+      { ...budget, expiry: setupBudgetEnd(NOW) - DAY },
+      LEAST,
+      booking,
+      NOW,
+      'The budget runs 7 days, to the end of that UTC day',
     ],
     [
       'a booking past its lapse',
@@ -297,6 +307,51 @@ describe('a budget beside its booking', () => {
     ).toEqual({ least: LEAST, most: 8n })
     const dear = { ...booking, reserve: LEAST + 5n }
     expect(setupBudgetBounds(dear, NO_SETUP_CEILINGS).least).toBe(LEAST + 5n)
+  })
+})
+
+describe("a weekly budget's end", () => {
+  const GRACE = SETUP_LIFETIME + SERVICE_ORDER_CLOCK_SKEW
+  /** A moment just after midnight in UTC, a day's worth of seconds in. */
+  const midnight = (endOfDay(NOW) + 1n) as bigint
+
+  it('is exactly a week on at the moment it is checked', () => {
+    expect(isWeeklyBudgetEnd(setupBudgetEnd(NOW), NOW)).toBe(true)
+    expect(isWeeklyBudgetEnd(setupBudgetEnd(NOW) - DAY, NOW)).toBe(false)
+    expect(isWeeklyBudgetEnd(setupBudgetEnd(NOW) + DAY, NOW)).toBe(false)
+    expect(isWeeklyBudgetEnd(setupBudgetEnd(NOW) - 1n, NOW)).toBe(false)
+  })
+
+  it("keeps the previous day's end only while a setup proposed before midnight can still be approved", () => {
+    const before = setupBudgetEnd(midnight - 1n)
+    expect(before).toBe(setupBudgetEnd(midnight) - DAY)
+    expect(isWeeklyBudgetEnd(before, midnight)).toBe(true)
+    expect(isWeeklyBudgetEnd(before, midnight + GRACE - 1n)).toBe(true)
+    expect(isWeeklyBudgetEnd(before, midnight + GRACE)).toBe(false)
+  })
+})
+
+describe('a booking released right at the end of the week', () => {
+  const now = NOW
+  const end = setupBudgetEnd(now)
+  /** The booking with its reserve released at `release`, every other term as it was. */
+  const releasedAt = (release: bigint): SetupBooking => ({
+    ...booking,
+    terms: {
+      ...booking.terms,
+      backing: { ...booking.terms.backing, releaseDate: release },
+    } as SetupBooking['terms'],
+  })
+
+  it('can carry a budget when released at the last second of the seventh day', () => {
+    expect(end).toBe(endOfUtcDay(now + 7n * UTC_DAY))
+    expect(setupBudgetProblem({ ...budget, expiry: end }, LEAST, releasedAt(end), now)).toBeNull()
+  })
+
+  it('is allowed once only when released one second later', () => {
+    expect(
+      setupBudgetProblem({ ...budget, expiry: end }, LEAST, releasedAt(end + 1n), now)?.code,
+    ).toBe('setup.budget_past_week')
   })
 })
 
@@ -801,6 +856,13 @@ describe("a setup's approval that binds its booking's approval", () => {
       expect(reads({ boundBooking: wire(human) })).toBe(true)
       expect(reads({ booking: wire(signed) })).toBe(true)
       expect(reads({ boundBooking: wire(human), booking: wire(signed) })).toBe(false)
+      // An extra field that names one of the completion's own would replace its check, so the
+      // type refuses it and so does the reader, for a caller that casts past the type.
+      // @ts-expect-error the completion reads `booking` itself
+      expect(() => setupCompletionJsonWith({ booking: z.unknown() })).toThrow(RangeError)
+      for (const key of ['approval', 'proof', 'approved', 'buyer', 'seller', 'boundBooking']) {
+        expect(() => setupCompletionJsonWith({ [key]: z.unknown() } as never)).toThrow(RangeError)
+      }
       const withSession = setupCompletionJsonWith({ session: z.string() })
       expect(withSession.safeParse({ ...body, session: 's' }).success).toBe(true)
       expect(withSession.safeParse(body).success).toBe(false)

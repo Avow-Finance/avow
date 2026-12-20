@@ -27,6 +27,7 @@ import {
   setupBudgetJson,
   setupBudgetProblem,
 } from './setup-budget.js'
+import { SETUP_LIFETIME } from './setup-lifetime.js'
 import {
   proposalShape,
   proposes,
@@ -55,11 +56,7 @@ import type { Parsed } from './wire.js'
  * person approved, which may differ from the ones asked for.
  */
 
-/**
- * How long a setup waits for its person, in seconds. It is short, since its link is the one way in
- * and should not sit in a chat for days, and an agent that still needs it asks again.
- */
-export const SETUP_LIFETIME = 30n * 60n
+export { SETUP_LIFETIME }
 
 /** The business the agent drafts: its name and its country, as ISO 3166-1 alpha-2. */
 export const setupBusinessJson = z.strictObject({

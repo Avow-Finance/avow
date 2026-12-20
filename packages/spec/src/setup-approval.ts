@@ -294,12 +294,24 @@ const boundCompletionJson = z.strictObject({
  */
 export type SetupCompletion = z.infer<typeof signedCompletionJson> & SetupBookingProof
 
+/** The fields a completion reads itself, which no extra field may name. */
+const COMPLETION_KEYS = [...Object.keys(completionFields), 'booking', 'boundBooking'] as const
+type CompletionKey = keyof typeof completionFields | 'booking' | 'boundBooking'
+
 /**
  * A reader of a completion with `extra` fields beside it, such as the console session a server
  * reads with one, built from the same two shapes so no reader copies them. Each shape stays
- * strict, so a body that carries both a signed and a bound booking approval is refused.
+ * strict, so a body that carries both a signed and a bound booking approval is refused. An extra
+ * field may not name one of the completion's own, which would replace that field's check, so the
+ * type has no place for one and a caller that casts its way past the type is refused at run time.
  */
-export function setupCompletionJsonWith<E extends z.ZodRawShape>(extra: E) {
+export function setupCompletionJsonWith<E extends z.ZodRawShape & { [K in CompletionKey]?: never }>(
+  extra: E,
+) {
+  const named = Object.keys(extra).filter((k) => (COMPLETION_KEYS as readonly string[]).includes(k))
+  if (named.length > 0) {
+    throw new RangeError(`An extra field can't name the completion's own: ${named.join(', ')}`)
+  }
   return z
     .union([signedCompletionJson.extend(extra), boundCompletionJson.extend(extra)])
     .transform((c) => c as unknown as SetupCompletion & z.output<z.ZodObject<E>>)

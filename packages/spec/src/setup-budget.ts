@@ -5,12 +5,14 @@ import { isChainedTerms } from './dependencies.js'
 import { u64, u256 } from './json-fields.js'
 import { termsPrice } from './price.js'
 import { toTokenUnits } from './rail.js'
+import { SERVICE_ORDER_CLOCK_SKEW } from './service-order.js'
 import {
   type SetupBooking,
   type SetupBookingToken,
   setupBookingLapse,
   setupBookingMandateProblem,
 } from './setup-booking.js'
+import { SETUP_LIFETIME } from './setup-lifetime.js'
 import {
   type SetupBuyer,
   type SetupCategory,
@@ -83,6 +85,19 @@ export type SetupAllowed = z.infer<typeof setupAllowedJson>
  */
 export const setupBudgetEnd = (now: bigint): bigint => endOfUtcDay(now + SETUP_BUDGET_DAYS * DAY)
 
+/**
+ * Whether a budget's end is the one a weekly budget has at `now`: `setupBudgetEnd(now)`, or the
+ * end a budget proposed a little earlier has, when midnight in UTC fell in between. A budget is
+ * checked when the agent proposes it and again when the person approves, up to `SETUP_LIFETIME`
+ * later, and the agent's clock may run `SERVICE_ORDER_CLOCK_SKEW` ahead of Avow's, so the end a
+ * budget proposed that much earlier still stands. No other end does, so a budget is never shorter
+ * than a week.
+ */
+export function isWeeklyBudgetEnd(expiry: bigint, now: bigint): boolean {
+  const grace = SETUP_LIFETIME + SERVICE_ORDER_CLOCK_SKEW
+  return expiry === setupBudgetEnd(now) || expiry === setupBudgetEnd(now - grace)
+}
+
 /** Why a budget can't stand beside a setup's booking, with the words for it. */
 export interface SetupBudgetProblem {
   code: 'setup.terms_invalid' | 'setup.budget_past_week'
@@ -116,8 +131,8 @@ export const isBudgetBuyer = (b: SetupBuyer | null, budget: SetupBudget, amount:
  * budget's own limits. The booking is with one of the budget's suppliers, in one of its categories,
  * and relies on no other commitment. Its reserve is released within the week `setupBudgetEnd`
  * gives, or the booking can be allowed once only, refused as `setup.budget_past_week`. The budget
- * lasts until the booking's reserve is released, ends after `now` and no later than
- * `setupBudgetEnd`, and the booking can still be approved. The ceilings are `setupTermsProblem`'s
+ * lasts until the booking's reserve is released, ends after `now` exactly a week on, as
+ * `isWeeklyBudgetEnd` reads it, and the booking can still be approved. The ceilings are `setupTermsProblem`'s
  * to read.
  */
 export function setupBudgetProblem(
@@ -150,7 +165,9 @@ export function setupBudgetProblem(
   if (budget.expiry < release) {
     return no("The budget lasts until the booking's reserve is released")
   }
-  if (budget.expiry > setupBudgetEnd(now)) return no(`The budget runs ${SETUP_BUDGET_DAYS} days`)
+  if (!isWeeklyBudgetEnd(budget.expiry, now)) {
+    return no(`The budget runs ${SETUP_BUDGET_DAYS} days, to the end of that UTC day`)
+  }
   if (setupBookingLapse(booking) <= now) return no("The booking's terms can no longer be accepted")
   return null
 }
