@@ -2,7 +2,7 @@ import { type Address, isAddressEqual } from 'viem'
 import { z } from 'zod'
 import { canonicalJson } from './canonical.js'
 import { FIRM_QUOTE_LASTS } from './firm-quote.js'
-import { sameHex } from './json-fields.js'
+import { bytes32, sameHex } from './json-fields.js'
 import { proposedVersion } from './negotiation.js'
 import { serviceOfferTerms } from './service.js'
 import { SERVICE_ORDER_CLOCK_SKEW } from './service-order.js'
@@ -71,10 +71,18 @@ export type SetupBookingRefresh = z.infer<typeof setupBookingRefreshJson>
  * reads it: the revision Avow holds, and whether the setup page asked for a fresh quote for that
  * revision. The ask is a person looking at the page, and grants nothing.
  */
-export const setupBookingRefreshStandingJson = z.strictObject({
-  revision: revisionJson,
-  wanted: z.boolean(),
-})
+export const setupBookingRefreshStandingJson = z
+  .strictObject({
+    revision: revisionJson,
+    wanted: z.boolean(),
+    /**
+     * For a setup that offers several bookings, the commitment id of the option the page asked a
+     * fresh quote for, present exactly while one is wanted. Only a setup that offers several
+     * carries it, and only an SDK that reads it proposes one, so no reader from before meets it.
+     */
+    option: bytes32.optional(),
+  })
+  .refine((s) => s.option === undefined || s.wanted, 'an option is named only while one is wanted')
 export type SetupBookingRefreshStanding = z.infer<typeof setupBookingRefreshStandingJson>
 
 /**
@@ -128,14 +136,38 @@ export function setupBookingRefreshesFit(r: {
  *   asked for, the buyer's mandate still covers the booking, and the ceilings still hold, refused
  *   with that check's code.
  *
+ * A setup that offers several bookings refreshes the option whose commitment id `next` keeps, held
+ * to the same rules against that option, with the mandate allowing it once in place of the
+ * setup's own, and the other options stay as they were.
+ *
  * Every other field of the setup comes from `prev`, so a refresh can't change one. It reads no
  * signature, which `firmQuoteSignatureProblem` checks, and nothing only Avow holds, such as the
  * revision it holds, whether the setup still waits, or whether the seller's key is registered.
  */
 export function setupBookingRefreshProblem(
-  prev: Pick<SetupTerms, 'buyer' | 'seller' | 'booking' | 'asked'>,
+  prev: Pick<SetupTerms, 'buyer' | 'seller' | 'booking' | 'asked' | 'budget' | 'alternatives'>,
   next: SetupBooking,
   at: { revision: number; agentKey: Address; now: bigint; ceilings: SetupCeilings },
+): SetupProblem | null {
+  // A setup that offers several bookings refreshes the one whose commitment the fresh booking
+  // keeps, and every other option stays as it was.
+  const alt = prev.alternatives?.findIndex((a) =>
+    sameHex(a.booking.commitmentId, next.commitmentId),
+  )
+  if (prev.alternatives !== undefined && alt !== undefined && alt >= 0) {
+    const alternatives = prev.alternatives.map((a, i) => (i === alt ? { ...a, booking: next } : a))
+    const option = prev.alternatives[alt]
+    return refreshOf(option?.booking, next, at, { ...prev, alternatives })
+  }
+  return refreshOf(prev.booking, next, at, { ...prev, booking: next })
+}
+
+/** Why `next` can't replace `old`, with the setup as `after` holds it once `next` is in place. */
+function refreshOf(
+  old: SetupBooking | undefined,
+  next: SetupBooking,
+  at: { revision: number; agentKey: Address; now: bigint; ceilings: SetupCeilings },
+  after: Pick<SetupTerms, 'buyer' | 'seller' | 'booking' | 'asked' | 'budget' | 'alternatives'>,
 ): SetupProblem | null {
   if (at.revision >= SETUP_BOOKING_REFRESHES_MAX) {
     return {
@@ -143,7 +175,6 @@ export function setupBookingRefreshProblem(
       detail: `A setup's booking is refreshed at most ${SETUP_BOOKING_REFRESHES_MAX} times`,
     }
   }
-  const old = prev.booking
   const oldQuote = old?.quote
   if (old === undefined || oldQuote === undefined) {
     return {
@@ -188,5 +219,5 @@ export function setupBookingRefreshProblem(
   if (canonicalJson(toWire(built)) !== canonicalJson(toWire(next.terms))) {
     return no('A refresh moves the times in the terms and nothing else')
   }
-  return setupTermsProblem({ ...prev, booking: next }, at)
+  return setupTermsProblem(after, at)
 }
