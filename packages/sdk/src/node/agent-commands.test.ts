@@ -18,12 +18,11 @@ import { describe, expect, it } from 'vitest'
 import {
   type AgentCommandDeps,
   agentCommand,
-  holdsFolderAgent,
   homeAgentNames,
   initCommand,
   SAY_NEXT,
 } from './agent-commands.js'
-import { type AgentPlace, agentsRoot, existingHomeAgent } from './agent-home.js'
+import { type AgentPlace, agentsRoot, existingHomeAgent, folderHoldsAgent } from './agent-home.js'
 import { claudeCodeConfig, type McpClient, serverLaunch } from './mcp-clients.js'
 
 const DIST = join(dirname(fileURLToPath(import.meta.url)), '..', '..', 'dist', 'node')
@@ -389,11 +388,11 @@ describe('agent adopt', () => {
     const w = world({ installed: ['codex'] })
     await initCommand(['--name', 'seller'], w.deps)
     writeFileSync(join(w.home, '.avow', 'agent.json'), '{"home":1}')
-    expect(holdsFolderAgent(w.home, w.home)).toBe(true)
+    expect(folderHoldsAgent(w.home, w.home)).toBe(true)
     expect(await agentCommand(['adopt', 'buyer'], w.deps)).toBe(0)
     expect(readFileSync(join(agentsRoot(w.home), 'buyer', 'agent.json'), 'utf8')).toBe('{"home":1}')
     expect(existsSync(join(agentsRoot(w.home), 'seller'))).toBe(true)
-    expect(holdsFolderAgent(w.home, w.home)).toBe(false)
+    expect(folderHoldsAgent(w.home, w.home)).toBe(false)
   })
 })
 

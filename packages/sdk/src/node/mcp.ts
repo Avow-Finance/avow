@@ -95,11 +95,8 @@ import {
 import {
   type AgentPlace,
   chosenAgentPlace,
-  DEFAULT_AGENT,
   existingHomeAgent,
   folderAgent,
-  folderHoldsAgent,
-  noAgentChosenLines,
   placeOf,
 } from './agent-home.js'
 import { unnamedAgentIn } from './agent-name.js'
@@ -120,6 +117,7 @@ import {
   waitSentence,
 } from './carry-on.js'
 import { CHANGE_INPUT_PROPERTIES, readChangeArgs, readChangeInput } from './change-input.js'
+import { addRefusal, serverNoAgentWords } from './command-buckets.js'
 import { workerFolders } from './delegation.js'
 import { eventSentence } from './event-words.js'
 import { bargainAsk, bargainWayOut, ignoredWords, openedByAll } from './guided-bargain.js'
@@ -3748,21 +3746,6 @@ const isMain = (() => {
   }
 })()
 /**
- * What `mcp add` and a server say when nothing chose an agent, with the client's name where it's
- * known: the main agent, or `init` to make it, and an agent just for this project.
- */
-export function clientNoAgentLines(client: string, home: string = homedir()): string[] {
-  return noAgentChosenLines(
-    {
-      useMain: `npx avow-sandbox agent use ${DEFAULT_AGENT} ${client}`,
-      makeMain: `npx avow-sandbox init ${client}`,
-      own: `npx avow-sandbox init --name <name> ${client}`,
-    },
-    home,
-  )
-}
-
-/**
  * The agent a server started with these arguments acts as: the one `--agent` names, the folder
  * `--dir` names, or else the one `AVOW_AGENT` names or the working folder's when it keeps one, as
  * every command finds it. With none of those it makes no agent in whatever folder its client
@@ -3792,29 +3775,7 @@ export function serverPlace(
   } catch (error) {
     return { error: error instanceof Error ? error.message : String(error) }
   }
-  return {
-    error: [
-      `This server was started with no --agent and no --dir, and ${cwd} keeps no agent in .avow, so it makes none there and stops.`,
-      ...clientNoAgentLines('<client>', home),
-    ].join('\n'),
-  }
-}
-
-/**
- * Why `mcp add` gives a client no agent, or null when it goes on: the working folder keeps no
- * agent in `.avow` and no leading `--dir` chose it, so the client would make one wherever it ran.
- */
-export function addRefusal(
-  client: string,
-  cwd: string,
-  home: string = homedir(),
-  folderChosen = false,
-): string | null {
-  if (folderChosen || folderHoldsAgent(cwd, home)) return null
-  return [
-    `mcp add gives a client the agent kept in this folder's .avow, and ${cwd} keeps none, so it adds nothing.`,
-    ...clientNoAgentLines(client, home),
-  ].join('\n')
+  return { error: serverNoAgentWords(cwd, home) }
 }
 
 /**

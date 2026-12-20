@@ -1,6 +1,7 @@
-import { lstatSync, readdirSync, statSync } from 'node:fs'
+import { lstatSync, realpathSync, statSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { join, resolve } from 'node:path'
+import { KEY_ITEMS, storeItemFile } from '../sandbox/store.js'
 
 /**
  * Where an agent's records live. An agent is a name its person owns, kept in their home folder
@@ -134,30 +135,51 @@ export function agentPlaceOf(
   return found.place
 }
 
-/** What a home folder's `.avow` holds beside an agent's own records, which make no agent. */
-const HOME_STATE_EXTRAS = new Set(['agents', '.gitignore'])
-
 /**
- * Whether the working folder keeps an agent in its own `.avow`. Only that folder is read, never a
- * folder above it. In the home folder `.avow` holds the named agents, so it counts as an agent
- * there only when it also holds an agent's own records, as one made there before names does.
+ * What the home folder's `.avow` holds for itself, the named agents and the `.gitignore` every key
+ * folder holds, which no agent made there owns and `agent adopt` never moves.
  */
-export function folderHoldsAgent(cwd: string = process.cwd(), home: string = homedir()): boolean {
-  const state = join(resolve(cwd), SANDBOX_DIR)
-  if (!isFolder(state)) return false
-  if (resolve(cwd) !== resolve(home)) return true
+export const HOME_STATE_OWN: ReadonlySet<string> = new Set(['agents', '.gitignore'])
+
+/** A path with every link in it followed, or the path as given where it doesn't exist. */
+function realPath(path: string): string {
   try {
-    return readdirSync(state).some((entry) => !HOME_STATE_EXTRAS.has(entry))
+    return realpathSync(path)
+  } catch {
+    return resolve(path)
+  }
+}
+
+/** Whether a folder is the home folder, however a link on the way to either is written. */
+export const isHomeFolder = (cwd: string, home: string = homedir()): boolean =>
+  realPath(cwd) === realPath(home)
+
+/** Whether a path is a file itself, never a link to one. */
+function isOwnFile(path: string): boolean {
+  try {
+    return lstatSync(path).isFile()
   } catch {
     return false
   }
 }
 
 /**
+ * Whether the working folder keeps an agent in its own `.avow`. Only that folder is read, never a
+ * folder above it. In the home folder `.avow` holds the named agents, so it counts as an agent
+ * there only when it holds a file that keeps a key, as an agent made there before names does, and
+ * a stray file such as `.DS_Store` never counts.
+ */
+export function folderHoldsAgent(cwd: string = process.cwd(), home: string = homedir()): boolean {
+  const state = join(resolve(cwd), SANDBOX_DIR)
+  if (!isFolder(state)) return false
+  if (!isHomeFolder(cwd, home)) return true
+  return KEY_ITEMS.some((item) => isOwnFile(join(state, storeItemFile(item))))
+}
+
+/**
  * The agent a command that acts uses, or null when nothing chose one: no `AVOW_AGENT` and no
  * agent kept in the working folder. A command never makes an agent it wasn't asked for, so null
- * stops it with `noAgentChosenLines`. A name that names no agent made yet is refused as
- * `agentPlaceOf` refuses it.
+ * stops it. A name that names no agent made yet is refused as `agentPlaceOf` refuses it.
  */
 export function chosenAgentPlace(
   env: NodeJS.ProcessEnv = process.env,

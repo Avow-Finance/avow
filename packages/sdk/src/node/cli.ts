@@ -1,7 +1,6 @@
 #!/usr/bin/env node
 import { spawn } from 'node:child_process'
 import { existsSync, renameSync } from 'node:fs'
-import { homedir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { createInterface } from 'node:readline/promises'
 import { formatUsd, JOB_CATEGORY, type SandboxDeployment } from '@avow-finance/spec'
@@ -40,10 +39,11 @@ import {
   existingHomeAgent,
   folderAgent,
   isFolder,
+  isHomeFolder,
 } from './agent-home.js'
 import { askToChangeCommand } from './ask-to-change.js'
 import { auctionCommand, bidCommand, tenderCommand } from './auction-commands.js'
-import { noAgentChosen } from './command-buckets.js'
+import { bucketOf, noAgentChosen } from './command-buckets.js'
 import { connectCommand } from './connect.js'
 import { FIRST_RUN_STEPS } from './first-run.js'
 import { guidedCommand, guidedUntilSigned } from './guided-setup.js'
@@ -182,6 +182,8 @@ function chooseAgent(
   }
   // init and agent pick their agent themselves, so AVOW_AGENT naming one not made yet is no bar.
   if (args[0] === 'init' || args[0] === 'agent') return { args }
+  // A word that names no command is refused before anything reads a folder.
+  if (bucketOf(args) === 'unknown') return { error: noCommandWords(args[0]) }
   try {
     // A command that acts, with nothing choosing its agent, stops before it makes one.
     const stop = noAgentChosen(args)
@@ -193,6 +195,10 @@ function chooseAgent(
   }
   return { args }
 }
+
+/** What a word that names no command gets, with the short help. */
+const noCommandWords = (word: string | undefined): string =>
+  `There's no command ${word} here.\n\n${HELP}`
 
 /**
  * Has every line the command prints name the agent in each command line it gives, so a person
@@ -320,11 +326,11 @@ async function main(given: readonly string[]): Promise<void> {
     process.exit(1)
   }
   if (command !== 'start' && command !== 'fresh' && command !== 'job') {
-    console.error(`There's no command ${command} here.\n\n${HELP}`)
+    console.error(noCommandWords(command))
     process.exit(1)
   }
   // fresh moves the folder's `.avow` aside, and in the home folder that holds every named agent.
-  if (command === 'fresh' && resolve(process.cwd()) === resolve(homedir())) {
+  if (command === 'fresh' && isHomeFolder(process.cwd())) {
     console.error(
       `avow-sandbox fresh moves this folder's ${SANDBOX_DIR} aside, and in your home folder that holds your named agents, so it runs only in a folder create-avow-agent made.`,
     )
