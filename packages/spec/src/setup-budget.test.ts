@@ -1,6 +1,7 @@
 import { zeroHash } from 'viem'
 import { describe, expect, it } from 'vitest'
 import { z } from 'zod'
+import { formatUsd } from './amount-words.js'
 import { approvalBasisHash, approvalTermsHash } from './approval-request.js'
 import { defaultBusinessName } from './business-name.js'
 import { digestOf, humanApprovalTypedData, mandateHash } from './eip712.js'
@@ -41,6 +42,7 @@ import {
   SETUP_BUDGET_DEFAULT,
   SETUP_BUDGET_WEEK,
   SETUP_BUDGET_WEEKLY_BOOKINGS,
+  SETUP_BUDGET_WEEKLY_MOST_BOOKINGS,
   type SetupBudget,
   type SetupBudgetChoice,
   setupAllowedJson,
@@ -50,6 +52,7 @@ import {
   setupBudgetMandateProblem,
   setupBudgetProblem,
   setupBudgetWeeklyDefault,
+  setupBudgetWeeklyMost,
   setupChoiceMandateProblem,
   setupWeeklyTotalBounds,
 } from './setup-budget.js'
@@ -1008,7 +1011,7 @@ describe("a budget's total for the week", () => {
       setupBudgetProblem(budget, { ...pick(LEAST), weeklyTotal: LEAST }, booking, NOW),
     ).toBeNull()
     expect(
-      setupBudgetProblem(budget, { amount: LEAST, weeklyTotal: LEAST * 50n }, booking, NOW),
+      setupBudgetProblem(budget, { amount: LEAST, weeklyTotal: LEAST * 7n }, booking, NOW),
     ).toBeNull()
     expect(
       setupBudgetProblem(budget, { amount: LEAST, weeklyTotal: LEAST - 1n }, booking, NOW),
@@ -1043,18 +1046,53 @@ describe("a budget's total for the week", () => {
     expect(setupTermsProblem({ ...terms, budget: weekly(budget.amount * 2n) }, checks)).toEqual(own)
     expect(setupTermsProblem({ ...terms, budget: weekly(budget.amount - 1n) }, checks)).toEqual(own)
     // An approval of a budget the agent proposed with its own total is refused too.
-    const proposedOwn = { ...terms, budget: weekly(budget.amount * 10n) }
+    const proposedOwn = { ...terms, budget: weekly(budget.amount * 5n) }
     expect(setupApprovedProblem(proposedOwn, approved(LEAST, LEAST * 3n), checks)).toEqual(own)
   })
 
-  it('gives the page its least and the default that follows the amount', () => {
-    expect(setupWeeklyTotalBounds(AMOUNT)).toEqual({ least: AMOUNT, default: 1_200_000_000n })
+  it('goes up to seven bookings at the amount, one a day, and no further', () => {
+    expect(SETUP_BUDGET_WEEKLY_MOST_BOOKINGS).toBe(7n)
+    expect(setupBudgetWeeklyMost(AMOUNT)).toBe(2_800_000_000n)
+    const most = setupBudgetWeeklyMost(LEAST)
+    const over = {
+      code: 'setup.terms_invalid',
+      detail: `The week's total is at most 7 bookings at the budget's amount, one a day, ${formatUsd(most)} here`,
+    }
+    expect(
+      setupBudgetProblem(budget, { amount: LEAST, weeklyTotal: most }, booking, NOW),
+    ).toBeNull()
+    expect(
+      setupBudgetProblem(budget, { amount: LEAST, weeklyTotal: most + 1n }, booking, NOW),
+    ).toEqual(over)
+    expect(setupApprovedProblem(terms, approved(LEAST, most), checks)).toBeNull()
+    expect(setupApprovedProblem(terms, approved(LEAST, most + 1n), checks)).toEqual(over)
+    // Neither reader takes a total above it.
+    const choice = (weeklyTotal: bigint) => ({
+      kind: 'budget',
+      amount: String(LEAST),
+      weeklyTotal: String(weeklyTotal),
+    })
+    expect(setupAllowedJson.safeParse(choice(most)).success).toBe(true)
+    expect(setupAllowedJson.safeParse(choice(most + 1n)).success).toBe(false)
+    const at = (weeklyTotal: bigint) => wire({ ...budget, weeklyTotal })
+    expect(setupBudgetJson.safeParse(at(setupBudgetWeeklyMost(budget.amount))).success).toBe(true)
+    expect(setupBudgetJson.safeParse(at(setupBudgetWeeklyMost(budget.amount) + 1n)).success).toBe(
+      false,
+    )
+  })
+
+  it('gives the page its least, its most and the default that follows the amount', () => {
+    expect(setupWeeklyTotalBounds(AMOUNT)).toEqual({
+      least: AMOUNT,
+      most: 2_800_000_000n,
+      default: 1_200_000_000n,
+    })
     expect(setupWeeklyTotalBounds(500_000_000n).default).toBe(1_500_000_000n)
   })
 
   it('takes the total the person changed it to, and holds the mandate to it', () => {
     expect(setupApprovedProblem(terms, approved(LEAST, LEAST), checks)).toBeNull()
-    expect(setupApprovedProblem(terms, approved(LEAST, LEAST * 10n), checks)).toBeNull()
+    expect(setupApprovedProblem(terms, approved(LEAST, LEAST * 7n), checks)).toBeNull()
     expect(setupApprovedProblem(terms, approved(LEAST, LEAST - 1n), checks)).toEqual({
       code: 'setup.terms_invalid',
       detail: "The week's total is at least the budget for one booking",
@@ -1063,13 +1101,13 @@ describe("a budget's total for the week", () => {
     expect(setupApprovedProblem(terms, drifted, checks)?.code).toBe('setup.approval_mismatch')
   })
 
-  it('has no ceiling on its amount, since every ceiling on money counts reserves', () => {
+  it('meets no deployment ceiling up to its most, since every ceiling on money counts reserves', () => {
     const tight = ceilings({
       capPerCommitment: LEAST,
       capOpenReserves: LEAST,
       dailyLimit: LEAST,
     })
-    expect(setupApprovedProblem(terms, approved(LEAST, LEAST * 1_000n), tight)).toBeNull()
+    expect(setupApprovedProblem(terms, approved(LEAST, LEAST * 7n), tight)).toBeNull()
   })
 
   it("runs no longer than the lifetime ceiling, as the budget's own end is held", () => {

@@ -1,5 +1,6 @@
 import { isAddressEqual } from 'viem'
 import { z } from 'zod'
+import { formatUsd } from './amount-words.js'
 import { canonicalJson } from './canonical.js'
 import { isChainedTerms } from './dependencies.js'
 import { u64, u256 } from './json-fields.js'
@@ -67,6 +68,17 @@ export const SETUP_BUDGET_WEEKLY_BOOKINGS = 3n
 export const setupBudgetWeeklyDefault = (amount: bigint): bigint =>
   amount * SETUP_BUDGET_WEEKLY_BOOKINGS
 
+/** How many bookings at the budget's amount its total for the week may come to at most, one a day. */
+export const SETUP_BUDGET_WEEKLY_MOST_BOOKINGS = 7n
+
+/**
+ * The most a person may set the total for the week to beside a budget of `amount`: seven bookings'
+ * worth, one a day. It's a rule of the spec, the same on every deployment, and no deployment
+ * ceiling, so a total above it is refused as `setup.terms_invalid`.
+ */
+export const setupBudgetWeeklyMost = (amount: bigint): bigint =>
+  amount * SETUP_BUDGET_WEEKLY_MOST_BOOKINGS
+
 /**
  * What a budget may book: services and GPU time. A job relies on the compute it runs on, so it is
  * left out, and `setupBudgetProblem` refuses a first booking whose terms rely on another
@@ -77,10 +89,26 @@ export const setupBudgetWeeklyDefault = (amount: bigint): bigint =>
 export const SETUP_BUDGET_CATEGORIES: readonly SetupCategory[] = TRIAL_CATEGORIES
 
 /** What a total for the week holds, in the words a reader hears when one doesn't. */
-const WEEKLY_TOTAL_RULE = "a week's total of at least the budget for one booking"
+const WEEKLY_TOTAL_RULE =
+  "a week's total of at least the budget for one booking and at most seven bookings' worth"
 
 /** Whether a total for the week holds at least one booking at the amount. */
 const totalHoldsAmount = (b: { amount: bigint; weeklyTotal: bigint }) => b.weeklyTotal >= b.amount
+
+/** Whether a total for the week comes to no more than `setupBudgetWeeklyMost` of the amount. */
+const totalWithinMost = (b: { amount: bigint; weeklyTotal: bigint }) =>
+  b.weeklyTotal <= setupBudgetWeeklyMost(b.amount)
+
+/**
+ * Whether a total for the week is within its bounds, the one rule both readers hold it to. Zod runs
+ * a refinement even when a field failed, so a figure that didn't read as an amount is left to that
+ * field's own refusal.
+ */
+const totalInBounds = (b: { amount: unknown; weeklyTotal: unknown }) =>
+  typeof b.amount !== 'bigint' ||
+  typeof b.weeklyTotal !== 'bigint' ||
+  (totalHoldsAmount({ amount: b.amount, weeklyTotal: b.weeklyTotal }) &&
+    totalWithinMost({ amount: b.amount, weeklyTotal: b.weeklyTotal }))
 
 /**
  * The budget an agent proposes: its amount, its total for the week, the suppliers it may book
@@ -89,7 +117,8 @@ const totalHoldsAmount = (b: { amount: bigint; weeklyTotal: bigint }) => b.weekl
  *
  * `weeklyTotal` is required. It joined after budgets did, before any reader took a budget, so no
  * setup or approval anyone signed carries a budget without it. It's at least the amount where it
- * enters, and `setupTermsProblem` holds a proposed one to `setupBudgetWeeklyDefault`.
+ * enters and at most `setupBudgetWeeklyMost`, and `setupTermsProblem` holds a proposed one to
+ * `setupBudgetWeeklyDefault`.
  */
 export const setupBudgetJson = z
   .strictObject({
@@ -99,7 +128,7 @@ export const setupBudgetJson = z
     suppliers: setupBuyerJson.shape.suppliers,
     expiry: u64,
   })
-  .refine(totalHoldsAmount, WEEKLY_TOTAL_RULE)
+  .refine(totalInBounds, WEEKLY_TOTAL_RULE)
 export type SetupBudget = z.infer<typeof setupBudgetJson>
 
 /**
@@ -118,7 +147,7 @@ export const setupAllowedJson = z.discriminatedUnion('kind', [
   z.strictObject({ kind: z.literal('once') }),
   z
     .strictObject({ kind: z.literal('budget'), amount: u256, weeklyTotal: u256 })
-    .refine(totalHoldsAmount, WEEKLY_TOTAL_RULE),
+    .refine(totalInBounds, WEEKLY_TOTAL_RULE),
 ])
 export type SetupAllowed = z.infer<typeof setupAllowedJson>
 
@@ -181,7 +210,7 @@ export const isBudgetBuyer = (
  * Why a budget set to `choice` can't stand beside a setup's booking at `now`, or null when it can.
  * The amount is above zero and at least the booking's price and its reserve, so the booking fits
  * the budget's own limits, and the total for the week is at least the amount, so one booking at
- * the amount fits in it. The booking is with one of the budget's suppliers, in one of its categories,
+ * the amount fits in it, and at most `setupBudgetWeeklyMost` of it, one booking a day. The booking is with one of the budget's suppliers, in one of its categories,
  * and relies on no other commitment. Its reserve is released within the week `setupBudgetEnd`
  * gives, or the booking can be allowed once only, refused as `setup.budget_past_week`. The budget
  * lasts until the booking's reserve is released, ends after `now` exactly a week on, as
@@ -197,8 +226,13 @@ export function setupBudgetProblem(
   const no = (detail: string): SetupBudgetProblem => ({ code: 'setup.terms_invalid', detail })
   const { amount } = choice
   if (amount <= 0n) return no('The budget is above zero')
-  if (choice.weeklyTotal < amount) {
+  if (!totalHoldsAmount(choice)) {
     return no("The week's total is at least the budget for one booking")
+  }
+  if (!totalWithinMost(choice)) {
+    return no(
+      `The week's total is at most ${SETUP_BUDGET_WEEKLY_MOST_BOOKINGS} bookings at the budget's amount, one a day, ${formatUsd(setupBudgetWeeklyMost(amount))} here`,
+    )
   }
   if (!budget.suppliers.includes(booking.supplier)) {
     return no("The budget names the booking's supplier")
@@ -300,12 +334,20 @@ export function setupBudgetBounds(
 
 /**
  * The bounds a person may set a budget's total for the week to, at `amount`: at least the amount,
- * and the default the page shows, three bookings at the amount, which the total follows while the
- * person hasn't changed it. No ceiling bounds it from above. Each of a deployment's ceilings on
- * money counts reserves, one commitment's, those held at once or those the key moves in a day, and
- * the total counts prices, so none of them measures it. The total only ever narrows the budget's
- * mandate, which would otherwise have no limit over a period.
+ * at most seven bookings at it, one a day, as `setupBudgetWeeklyMost` gives it, and the default the
+ * page shows, three bookings at the amount, which the total follows while the person hasn't
+ * changed it. No deployment ceiling bounds it. Each of a deployment's ceilings on money counts
+ * reserves, one commitment's, those held at once or those the key moves in a day, and the total
+ * counts prices, so none of them measures it, and the most is the spec's own rule.
  */
-export function setupWeeklyTotalBounds(amount: bigint): { least: bigint; default: bigint } {
-  return { least: amount, default: setupBudgetWeeklyDefault(amount) }
+export function setupWeeklyTotalBounds(amount: bigint): {
+  least: bigint
+  most: bigint
+  default: bigint
+} {
+  return {
+    least: amount,
+    most: setupBudgetWeeklyMost(amount),
+    default: setupBudgetWeeklyDefault(amount),
+  }
 }
