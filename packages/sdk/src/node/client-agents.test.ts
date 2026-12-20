@@ -96,7 +96,37 @@ describe('the agent a server acts as', () => {
       place: { kind: 'folder', folder: '/work/y' },
     })
     expect(at([], { AVOW_AGENT: 'seller' })).toMatchObject({ place: { name: 'seller' } })
-    expect(at([])).toMatchObject({ place: { kind: 'folder', folder: '/work/x' } })
+    const work = mkdtempSync(join(tmpdir(), 'avow-work-'))
+    mkdirSync(join(work, '.avow'))
+    expect(serverPlace([], {}, work, home)).toMatchObject({
+      place: { kind: 'folder', folder: work },
+    })
+  })
+
+  it('makes no agent where nothing chose one, and says how to choose', () => {
+    const work = mkdtempSync(join(tmpdir(), 'avow-work-'))
+    const none = serverPlace([], {}, work, homeWith())
+    expect(none).toHaveProperty('error')
+    const words = (none as { error: string }).error
+    expect(words).toContain('no --agent and no --dir')
+    expect(words).toContain('npx avow-sandbox init <client>')
+    expect(words).not.toContain('agent use agent')
+    // With a main agent, it points there first.
+    const withMain = serverPlace([], {}, work, homeWith('agent')) as { error: string }
+    expect(withMain.error).toContain('use npx avow-sandbox agent use agent <client>')
+    expect(withMain.error).toContain('npx avow-sandbox init --name <name> <client>')
+  })
+
+  it('takes a leading --dir as a choice of the working folder, with or without its .avow', () => {
+    const work = mkdtempSync(join(tmpdir(), 'avow-work-'))
+    expect(serverPlace([], {}, work, homeWith(), true)).toMatchObject({
+      place: { kind: 'folder', folder: work },
+    })
+  })
+
+  it("never takes the home folder's .avow, which holds the named agents, as an agent", () => {
+    const home = homeWith('agent')
+    expect(serverPlace([], {}, home, home)).toHaveProperty('error')
   })
 
   it('refuses both flags at once and a name that breaks the rule', () => {

@@ -2,6 +2,7 @@ import { spawnSync } from 'node:child_process'
 import {
   chmodSync,
   existsSync,
+  mkdirSync,
   mkdtempSync,
   readFileSync,
   realpathSync,
@@ -339,6 +340,8 @@ describe('avow-sandbox-mcp', () => {
         JSON.stringify({ projects: { [old]: { mcpServers: entry } } }),
       )
       const dir = realpathSync(mkdtempSync(join(tmpdir(), 'avow-mcp-')))
+      // mcp add gives a client the agent a folder keeps, so the folder keeps one.
+      mkdirSync(join(dir, '.avow'))
       const { CLAUDE_CONFIG_DIR: _moved, ...env } = process.env
       const run = spawnSync(process.execPath, [SERVER, 'add', 'claude-code'], {
         cwd: dir,

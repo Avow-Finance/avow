@@ -94,9 +94,12 @@ import {
 } from './agent-folder.js'
 import {
   type AgentPlace,
-  agentPlaceOf,
+  chosenAgentPlace,
+  DEFAULT_AGENT,
   existingHomeAgent,
   folderAgent,
+  folderHoldsAgent,
+  noAgentChosenLines,
   placeOf,
 } from './agent-home.js'
 import { unnamedAgentIn } from './agent-name.js'
@@ -3552,7 +3555,7 @@ export interface ServeIo {
 }
 
 /** What the server tells every client about its tools, after the agent's folder. */
-const INSTRUCTIONS = `These tools act as one business's agent on Avow's sandbox, on Tempo's testnet, with test dollars. ${WANT_FIRST} With no business yet, want proposes the setup and that one booking behind one link, and with a business it books within the mandate. Otherwise, until the agent is connected, connect asks a business your person already has for authority, or set_up_avow sets a new business up with a budget and no particular purchase, and either gives a link for the person to approve on their phone, or opens that page in their browser when this server runs on the computer they're at. Only they approve, and the agent's key never leaves this machine. The server lists the buying tools first. When your person asks you to sell, to bargain, to start workers, to run an auction or for the advanced tools, call enable_tools with that set before you look for a tool. book books Avow's demo GPU supplier, avow-demo-gpu, alone, so call book when your person asks for that supplier by name and want for anything else. book is listed until the folder connects, then where its mandate names that supplier or a GPU booking waits on a person, and enable_tools with gpu_demo lists it otherwise. Call status or setup_status with wait_seconds to hear the moment the approval lands, then carry on with the task you were given, within the mandate, without waiting to be asked again. Once connected, the agent commits the business only within the mandate the business signed. A refusal comes from the SDK checking the mandate on this machine, from Avow, from Avow's relay, from the lock or from the account's keychain. It names which, gives the reason code and the amounts, and says when the same booking could pass. A reserve that never landed with no reason given comes back as a failure, and the same booking might pass on another try.`
+const INSTRUCTIONS = `These tools act as one business's agent on Avow's sandbox, on Tempo's testnet, with test dollars. ${WANT_FIRST} With no business yet, want proposes the setup and that one booking behind one link, and with a business it books within the mandate. Otherwise, until the agent is connected, connect asks a business your person already has for authority, or set_up_avow sets a new business up with a budget and no particular purchase, and either gives a link for the person to approve on their phone, or opens that page in their browser when this server runs on the computer they're at. Only they approve, and the agent's key never leaves this machine. The server lists the buying tools first. When your person asks you to sell, to bargain, to start workers, to run an auction or for the advanced tools, call enable_tools with that set before you look for a tool. book books Avow's demo GPU supplier, avow-demo-gpu, alone, so call book when your person asks for that supplier by name and want for anything else. book is listed until the agent connects, then where its mandate names that supplier or a GPU booking waits on a person, and enable_tools with gpu_demo lists it otherwise. Call status or setup_status with wait_seconds to hear the moment the approval lands, then carry on with the task you were given, within the mandate, without waiting to be asked again. Once connected, the agent commits the business only within the mandate the business signed. A refusal comes from the SDK checking the mandate on this machine, from Avow, from Avow's relay, from the lock or from the account's keychain. It names which, gives the reason code and the amounts, and says when the same booking could pass. A reserve that never landed with no reason given comes back as a failure, and the same booking might pass on another try.`
 
 /**
  * Serves MCP over stdio, a JSON-RPC message per line, for the agent in `dir`. When the client
@@ -3745,15 +3748,33 @@ const isMain = (() => {
   }
 })()
 /**
+ * What `mcp add` and a server say when nothing chose an agent, with the client's name where it's
+ * known: the main agent, or `init` to make it, and an agent just for this project.
+ */
+export function clientNoAgentLines(client: string, home: string = homedir()): string[] {
+  return noAgentChosenLines(
+    {
+      useMain: `npx avow-sandbox agent use ${DEFAULT_AGENT} ${client}`,
+      makeMain: `npx avow-sandbox init ${client}`,
+      own: `npx avow-sandbox init --name <name> ${client}`,
+    },
+    home,
+  )
+}
+
+/**
  * The agent a server started with these arguments acts as: the one `--agent` names, the folder
- * `--dir` names, or else the one `AVOW_AGENT` names or the working folder's, as every command
- * finds it.
+ * `--dir` names, or else the one `AVOW_AGENT` names or the working folder's when it keeps one, as
+ * every command finds it. With none of those it makes no agent in whatever folder its client
+ * started it in, and says how to choose one. `folderChosen` is a leading `--dir` on the command
+ * line, which already moved the working folder there.
  */
 export function serverPlace(
   argv: readonly string[],
   env: NodeJS.ProcessEnv = process.env,
   cwd: string = process.cwd(),
   home: string = homedir(),
+  folderChosen = false,
 ): { place: AgentPlace } | { error: string } {
   const dir = argv.indexOf('--dir')
   const named = argv.indexOf('--agent')
@@ -3764,30 +3785,69 @@ export function serverPlace(
   // never makes a fresh key.
   if (named >= 0) return existingHomeAgent(argv[named + 1] ?? '', home)
   if (dir >= 0) return { place: folderAgent(resolve(argv[dir + 1] ?? '.')) }
+  if (folderChosen) return { place: folderAgent(cwd) }
   try {
-    return { place: agentPlaceOf(env, cwd, home) }
+    const place = chosenAgentPlace(env, cwd, home)
+    if (place !== null) return { place }
   } catch (error) {
     return { error: error instanceof Error ? error.message : String(error) }
   }
+  return {
+    error: [
+      `This server was started with no --agent and no --dir, and ${cwd} keeps no agent in .avow, so it makes none there and stops.`,
+      ...clientNoAgentLines('<client>', home),
+    ].join('\n'),
+  }
+}
+
+/**
+ * Why `mcp add` gives a client no agent, or null when it goes on: the working folder keeps no
+ * agent in `.avow` and no leading `--dir` chose it, so the client would make one wherever it ran.
+ */
+export function addRefusal(
+  client: string,
+  cwd: string,
+  home: string = homedir(),
+  folderChosen = false,
+): string | null {
+  if (folderChosen || folderHoldsAgent(cwd, home)) return null
+  return [
+    `mcp add gives a client the agent kept in this folder's .avow, and ${cwd} keeps none, so it adds nothing.`,
+    ...clientNoAgentLines(client, home),
+  ].join('\n')
 }
 
 /**
  * `avow-sandbox-mcp [add <client> | add config | --agent <name> | --dir <folder>] [--tools <sets>]`, which `avow-sandbox mcp` runs too, so npx
  * finds it with nothing installed first.
  */
-export function mcpCommand(argv: readonly string[]): void {
+export function mcpCommand(
+  argv: readonly string[],
+  options: { folderChosen?: boolean } = {},
+): void {
   const tools = argv.indexOf('--tools')
   const named = tools >= 0 ? readToolSets(argv[tools + 1] ?? '') : null
+  const folderChosen = options.folderChosen === true
   if (argv[0] === 'add') {
     if (named && named.unknown.length > 0) {
       console.error(`There's no tool set named ${named.unknown.join(', ')}. ${TOOL_SETS_SENTENCE}`)
       process.exitCode = 1
       return
     }
+    // A client named nothing gets the usage line first, which names every client.
+    const refused =
+      argv[1] === 'config' || isMcpClient(argv[1])
+        ? addRefusal(argv[1], process.cwd(), homedir(), folderChosen)
+        : null
+    if (refused !== null) {
+      console.error(refused)
+      process.exitCode = 1
+      return
+    }
     process.exitCode = add(argv[1], process.cwd(), named ? named.sets : null)
     return
   }
-  const place = serverPlace(argv)
+  const place = serverPlace(argv, process.env, process.cwd(), homedir(), folderChosen)
   if ('error' in place) {
     process.stderr.write(`${place.error}\n`)
     process.exitCode = 1

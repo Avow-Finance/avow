@@ -43,6 +43,7 @@ import {
 } from './agent-home.js'
 import { askToChangeCommand } from './ask-to-change.js'
 import { auctionCommand, bidCommand, tenderCommand } from './auction-commands.js'
+import { noAgentChosen } from './command-buckets.js'
 import { connectCommand } from './connect.js'
 import { FIRST_RUN_STEPS } from './first-run.js'
 import { guidedCommand, guidedUntilSigned } from './guided-setup.js'
@@ -135,7 +136,9 @@ const DIR_FLAG = '--dir'
  * process and everything it starts, so each command and the SDK find that agent from any folder.
  * Without one, a command acts on the agent `AVOW_AGENT` names, or else on the working folder's.
  */
-function chooseAgent(args: readonly string[]): { args: readonly string[] } | { error: string } {
+function chooseAgent(
+  args: readonly string[],
+): { args: readonly string[]; folderChosen?: true } | { error: string } {
   // Only the first word names the agent, so one anywhere else would be read as nothing at all.
   // The MCP server takes its own `--agent`, which a client's settings pass after `mcp`.
   const later = args.indexOf('--agent', 1)
@@ -156,7 +159,7 @@ function chooseAgent(args: readonly string[]): { args: readonly string[] } | { e
     // Each command line it prints names the folder too, so a person running one from elsewhere
     // acts on the same agent, never one made in the folder they're in.
     sayForAgent(folderAgent(folder))
-    return { args: args.slice(2) }
+    return { args: args.slice(2), folderChosen: true }
   }
   if (args[0] === '--agent') {
     const given = args[1] ?? ''
@@ -180,6 +183,9 @@ function chooseAgent(args: readonly string[]): { args: readonly string[] } | { e
   // init and agent pick their agent themselves, so AVOW_AGENT naming one not made yet is no bar.
   if (args[0] === 'init' || args[0] === 'agent') return { args }
   try {
+    // A command that acts, with nothing choosing its agent, stops before it makes one.
+    const stop = noAgentChosen(args)
+    if (stop !== null) return { error: stop }
     const place = agentPlaceOf()
     if (place.kind === 'home') sayForAgent(place)
   } catch (error) {
@@ -286,7 +292,9 @@ async function main(given: readonly string[]): Promise<void> {
   // One sale the seller's mandate hands to a person, asked about and never approved here.
   if (args[0] === 'ask-to-approve-sale') return askToApproveSaleCommand(args.slice(1))
   // The MCP server, so a model in Claude can connect the folder's agent and commit with it.
-  if (args[0] === 'mcp') return mcpCommand(args.slice(1))
+  if (args[0] === 'mcp') {
+    return mcpCommand(args.slice(1), { folderChosen: chosen.folderChosen === true })
+  }
   // Checking a commitment someone shared, which needs no agent or business.
   if (args[0] === 'verify') return verifyCommand(args.slice(1))
   // More test dollars for the agent's business, which widen nothing it may commit.

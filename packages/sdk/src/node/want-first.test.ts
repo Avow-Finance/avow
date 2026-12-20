@@ -140,7 +140,7 @@ describe('a capable model takes want for a purchase from any state', () => {
     const agent = mcpAgent(dir, { fetch, pollEvery: 20 })
     const listed = (await agent.listed()) as Listed[]
     // The list a new folder shows leads with want, and holds book after the buying tools, since
-    // Avow's quickstart prompt books the demo GPU supplier before the folder connects.
+    // Avow's quickstart prompt books the demo GPU supplier before the agent connects.
     expect(listed[0]?.name).toBe('want')
     expect(listed.at(-1)?.name).toBe('book')
     expect(

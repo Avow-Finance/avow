@@ -229,6 +229,8 @@ describe('the MCP server with tool sets', () => {
 
   it('adds the server with the sets --tools names, and refuses a set that does not exist', () => {
     const dir = realpathSync(mkdtempSync(join(tmpdir(), 'avow-sets-add-')))
+    // mcp add gives a client the agent a folder keeps, so the folder keeps one.
+    mkdirSync(join(dir, '.avow'))
     const run = spawnSync(
       process.execPath,
       [SERVER, 'add', 'config', '--tools', 'selling,workers'],
