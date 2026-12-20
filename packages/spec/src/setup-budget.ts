@@ -7,7 +7,6 @@ import { termsPrice } from './price.js'
 import { toTokenUnits } from './rail.js'
 import {
   type SetupBooking,
-  type SetupBookingProblem,
   type SetupBookingToken,
   setupBookingLapse,
   setupBookingMandateProblem,
@@ -78,14 +77,16 @@ export const setupAllowedJson = z.discriminatedUnion('kind', [
 export type SetupAllowed = z.infer<typeof setupAllowedJson>
 
 /**
- * When a budget proposed at `now` beside `booking` ends: the last second of the seventh day on, in
- * UTC, or of the day the booking's reserve is released, whichever is later, since a buyer's
- * mandate lasts until its reserve is released.
+ * When a budget proposed at `now` ends: the last second of the seventh day on, in UTC. A weekly
+ * budget always means seven days, so a booking whose reserve is released later can be allowed
+ * once only, as `setupBudgetProblem` refuses it.
  */
-export function setupBudgetEnd(booking: Pick<SetupBooking, 'terms'>, now: bigint): bigint {
-  const week = endOfUtcDay(now + SETUP_BUDGET_DAYS * DAY)
-  const release = endOfUtcDay(enforceableTerms(booking.terms).releaseDate)
-  return release > week ? release : week
+export const setupBudgetEnd = (now: bigint): bigint => endOfUtcDay(now + SETUP_BUDGET_DAYS * DAY)
+
+/** Why a budget can't stand beside a setup's booking, with the words for it. */
+export interface SetupBudgetProblem {
+  code: 'setup.terms_invalid' | 'setup.budget_past_week'
+  detail: string
 }
 
 /**
@@ -113,17 +114,19 @@ export const isBudgetBuyer = (b: SetupBuyer | null, budget: SetupBudget, amount:
  * Why a budget at `amount` can't stand beside a setup's booking at `now`, or null when it can. The
  * amount is above zero and at least the booking's price and its reserve, so the booking fits the
  * budget's own limits. The booking is with one of the budget's suppliers, in one of its categories,
- * and relies on no other commitment. The budget lasts until the booking's reserve is released, ends after `now` and no
- * later than `setupBudgetEnd` allows, and the booking can still be approved. The ceilings are
- * `setupTermsProblem`'s to read.
+ * and relies on no other commitment. Its reserve is released within the week `setupBudgetEnd`
+ * gives, or the booking can be allowed once only, refused as `setup.budget_past_week`. The budget
+ * lasts until the booking's reserve is released, ends after `now` and no later than
+ * `setupBudgetEnd`, and the booking can still be approved. The ceilings are `setupTermsProblem`'s
+ * to read.
  */
 export function setupBudgetProblem(
   budget: SetupBudget,
   amount: bigint,
   booking: SetupBooking,
   now: bigint,
-): SetupBookingProblem | null {
-  const no = (detail: string): SetupBookingProblem => ({ code: 'setup.terms_invalid', detail })
+): SetupBudgetProblem | null {
+  const no = (detail: string): SetupBudgetProblem => ({ code: 'setup.terms_invalid', detail })
   if (amount <= 0n) return no('The budget is above zero')
   if (!budget.suppliers.includes(booking.supplier)) {
     return no("The budget names the booking's supplier")
@@ -134,17 +137,20 @@ export function setupBudgetProblem(
   if (isChainedTerms(booking.terms)) {
     return no('The budget books nothing that relies on another commitment')
   }
+  const release = enforceableTerms(booking.terms).releaseDate
+  if (release > setupBudgetEnd(now)) {
+    return {
+      code: 'setup.budget_past_week',
+      detail: `The booking's reserve is released after the budget's ${SETUP_BUDGET_DAYS} days, so it can be allowed once only`,
+    }
+  }
   if (amount < termsPrice(booking.terms)) return no("The budget is at least the booking's price")
   if (amount < booking.reserve) return no("The budget holds at least the booking's reserve")
   if (budget.expiry <= now) return no('The budget ends after now')
-  if (budget.expiry < enforceableTerms(booking.terms).releaseDate) {
+  if (budget.expiry < release) {
     return no("The budget lasts until the booking's reserve is released")
   }
-  if (budget.expiry > setupBudgetEnd(booking, now)) {
-    return no(
-      `The budget runs ${SETUP_BUDGET_DAYS} days, or until the booking's reserve is released when that's later`,
-    )
-  }
+  if (budget.expiry > setupBudgetEnd(now)) return no(`The budget runs ${SETUP_BUDGET_DAYS} days`)
   if (setupBookingLapse(booking) <= now) return no("The booking's terms can no longer be accepted")
   return null
 }

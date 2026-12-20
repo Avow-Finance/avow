@@ -111,7 +111,7 @@ const once: SetupBuyer = {
 const budget: SetupBudget = {
   amount: LEAST * 2n,
   suppliers: [booking.supplier, 'biz_other_seller'],
-  expiry: setupBudgetEnd(booking, NOW),
+  expiry: setupBudgetEnd(NOW),
 }
 const terms: SetupTerms = {
   business: { legalName: 'Acme Robotics', country: 'JP' },
@@ -163,11 +163,12 @@ describe("a budget's shape", () => {
     expect(setupAllowedJson.safeParse({ kind: 'always' }).success).toBe(false)
   })
 
-  it('ends a week on, or at the end of the day the reserve is released when that is later', () => {
+  it('ends seven days on, at the end of that UTC day, and never later for a booking', () => {
     const release = enforced.releaseDate
-    expect(setupBudgetEnd(booking, release - DAY)).toBe(endOfDay(release - DAY + 7n * DAY))
-    expect(setupBudgetEnd(booking, release - 30n * DAY)).toBe(endOfDay(release))
-    expect(setupBudgetEnd(booking, NOW)).toBeGreaterThanOrEqual(release)
+    expect(setupBudgetEnd(release - DAY)).toBe(endOfDay(release - DAY + 7n * DAY))
+    expect(setupBudgetEnd(release - 30n * DAY)).toBe(endOfDay(release - 23n * DAY))
+    expect(setupBudgetEnd(release - 30n * DAY)).toBeLessThan(release)
+    expect(setupBudgetEnd(NOW)).toBeGreaterThanOrEqual(release)
   })
 
   it('grants one mandate at an amount, the same price and reserve figure', () => {
@@ -252,11 +253,11 @@ describe('a budget beside its booking', () => {
     ],
     [
       'an end past the week',
-      { ...budget, expiry: setupBudgetEnd(booking, NOW) + 1n },
+      { ...budget, expiry: setupBudgetEnd(NOW) + 1n },
       LEAST,
       booking,
       NOW,
-      "The budget runs 7 days, or until the booking's reserve is released when that's later",
+      'The budget runs 7 days',
     ],
     [
       'a booking past its lapse',
@@ -296,6 +297,51 @@ describe('a budget beside its booking', () => {
     ).toEqual({ least: LEAST, most: 8n })
     const dear = { ...booking, reserve: LEAST + 5n }
     expect(setupBudgetBounds(dear, NO_SETUP_CEILINGS).least).toBe(LEAST + 5n)
+  })
+})
+
+describe('a booking released past the week', () => {
+  const release = enforced.releaseDate
+  /** The moment `days` days before the booking's reserve is released. */
+  const daysBefore = (days: bigint) => release - days * DAY
+  const budgetAt = (now: bigint): SetupBudget => ({ ...budget, expiry: setupBudgetEnd(now) })
+  const termsAt = (now: bigint): SetupTerms => ({ ...terms, budget: budgetAt(now) })
+  const at = (now: bigint) => ({ ...checks, now })
+  const pastWeek = {
+    code: 'setup.budget_past_week',
+    detail:
+      "The booking's reserve is released after the budget's 7 days, so it can be allowed once only",
+  }
+
+  it('can carry a budget when it is released on day 6', () => {
+    const now = daysBefore(6n)
+    expect(setupBudgetProblem(budgetAt(now), LEAST, booking, now)).toBeNull()
+    expect(setupTermsProblem(termsAt(now), at(now))).toBeNull()
+  })
+
+  it("can't carry one when it is released on day 8, so the SDK never offers it", () => {
+    const now = daysBefore(8n)
+    expect(setupBudgetProblem(budgetAt(now), LEAST, booking, now)).toEqual(pastWeek)
+    expect(setupTermsProblem(termsAt(now), at(now))).toEqual(pastWeek)
+  })
+
+  it('is allowed once only, and a budget chosen for it is refused', () => {
+    const now = daysBefore(8n)
+    const { budget: _g, ...offeredNone } = termsAt(now)
+    const allowedOnce: SetupApproved = {
+      business: terms.business,
+      buyer: once,
+      seller: null,
+      booking,
+      allowed: { kind: 'once' },
+    }
+    expect(setupApprovedProblem(offeredNone, allowedOnce, at(now))).toBeNull()
+    const chosen: SetupApproved = {
+      ...allowedOnce,
+      buyer: budgetBuyer(budgetAt(now), LEAST),
+      allowed: { kind: 'budget', amount: LEAST },
+    }
+    expect(setupApprovedProblem(termsAt(now), chosen, at(now))).toEqual(pastWeek)
   })
 })
 

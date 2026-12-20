@@ -122,6 +122,12 @@ export const REASON_GUIDE: Record<ReasonCode, ReasonGuide> = {
       'The setup, or the limits an agent proposed when it connected, asks for more than this deployment lets a setup propose or approve.',
     next: "Propose limits within the ceilings, which the error names and `GET /v1/sandbox/setup-ceilings` lists. When the task needs more, the business's administrator signs a larger mandate in the console once the business exists.",
   },
+  'setup.budget_past_week': {
+    area: 'setup',
+    happened:
+      "The setup offered a weekly budget beside a booking whose reserve is released after seven days, so the budget can't carry it.",
+    next: 'Propose the setup again with the booking alone, which your person can allow once, or pick a booking released within the week.',
+  },
   'setup.approval_mismatch': {
     area: 'setup',
     happened:
