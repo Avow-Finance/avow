@@ -98,6 +98,8 @@ navigation:
         contents:
           - page: Wants
             path: ./docs/pages/want.mdx
+          - page: Buying once
+            path: ./docs/pages/buying-once.mdx
           - page: Bookings a person confirms
             path: ./docs/pages/confirmed-bookings.mdx
           - page: Services sold by quantity

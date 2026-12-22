@@ -17,7 +17,7 @@ import {
 } from '@avow-finance/spec'
 import type { Hex } from 'viem'
 import { generatePrivateKey, privateKeyToAccount } from 'viem/accounts'
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import { AvowApiError } from '../http.js'
 import { noIntents } from '../test/no-intents.js'
 import type { ServicePreflight } from './agent.js'
@@ -88,7 +88,12 @@ const passes: ServicePreflight = {
  * makes, as a seller answering while the buyer waits would.
  */
 function mailbox(
-  o: { buyerCheck?: ServicePreflight; onLock?: boolean; published?: ServiceOfferVersion[] } = {},
+  o: {
+    buyerCheck?: ServicePreflight
+    onLock?: boolean
+    published?: ServiceOfferVersion[]
+    intents?: ThreadBuyingDeps['intents']
+  } = {},
 ) {
   let order: ThreadOrder | null = null
   const opened: ThreadOrderRequest[] = []
@@ -136,7 +141,7 @@ function mailbox(
     store,
     domain,
     settlement,
-    intents: noIntents,
+    intents: o.intents ?? noIntents,
     agentKey: buyerKey,
     open: async (request) => {
       if (refuseOpen) throw refuseOpen
@@ -312,6 +317,34 @@ describe("a buyer's agent opening a thread order", () => {
     expect(done.ok).toBe(true)
     expect(steps).toEqual(['agreed', 'reserved', 'accepted'])
     expect(m.commits.map((q) => termsPrice(q.terms))).toEqual([92_000_000n])
+  })
+
+  it('opens nothing where the same thing was already bought, and signs nothing', async () => {
+    const begin = vi.fn(async () => {
+      throw new Error('already bought')
+    })
+    const m = mailbox({ intents: { ...noIntents, begin } })
+    const opening = m.buying.negotiate({ offer: base, quantity: 2, words: 'two hours', ...quick })
+    await expect(opening).rejects.toThrow('already bought')
+    expect(begin).toHaveBeenCalledWith(
+      expect.objectContaining({
+        ask: { words: null, supplier: base.supplier, item: base.item.name, quantity: 2 },
+        order: expect.objectContaining({ kind: 'thread' }),
+      }),
+      expect.objectContaining({ words: 'two hours' }),
+    )
+    expect(m.opened).toEqual([])
+    expect(await m.buying.threads()).toEqual([])
+  })
+
+  it('lets its purchase go once the thread ends with nothing booked', async () => {
+    const over = vi.fn(async () => {})
+    const m = mailbox({ intents: { ...noIntents, over } })
+    m.onRead(() =>
+      m.seller.declineThread(m.order()?.orderId ?? '', { reason: 'proposal.unacceptable' }),
+    )
+    expect((await m.buying.negotiate({ offer: base, quantity: 2, ...quick })).ok).toBe(false)
+    expect(over).toHaveBeenCalledWith(m.opened[0]?.proposal.move.commitmentId)
   })
 
   it('refuses a proposal the offer or the mandate refuses, and signs, keeps and sends nothing', async () => {

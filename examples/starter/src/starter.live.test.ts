@@ -1,4 +1,4 @@
-import { moderatoClient, Refusal, sandbox } from '@avow-finance/sdk'
+import { moderatoClient, newPurchaseId, Refusal, sandbox } from '@avow-finance/sdk'
 import { Abis, Addresses } from 'viem/tempo'
 import { describe, expect, it } from 'vitest'
 import {
@@ -24,6 +24,8 @@ const booking = (reserve: number) => ({
   supplier: supplier.id,
   resource: { gpu: 'H100', count: 8, hours: 1 },
   reserve,
+  // Each of these is a purchase of its own, though each asks for the same GPUs.
+  purchase: newPurchaseId(),
 })
 
 describe.skipIf(!live)('the starter on Moderato', () => {

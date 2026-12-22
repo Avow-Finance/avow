@@ -111,6 +111,15 @@ describe('a retry', () => {
     expect(avow.purchases).toHaveLength(2)
   })
 
+  it('goes ahead once the first was cancelled, though the lock still holds it', async () => {
+    const store = memoryStore()
+    const { commitmentId } = await bought(agent(store))
+    avow.settle(commitmentId)
+    await agent(store).before(want, {})
+    await agent(store).begin(attempt(), asked())
+    expect(avow.purchases.filter((p) => !p.closed)).toHaveLength(1)
+  })
+
   it('finds the same goods where the words changed, and not another quantity', async () => {
     await bought()
     const reworded = agent().begin(attempt(), { words: 'GPU time please' })

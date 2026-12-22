@@ -2804,6 +2804,24 @@ export function mcpAgent(
     )
   }
 
+  /**
+   * An answer about a purchase with its id beside the rest, by the order or the commitment the
+   * answer names, so the agent can carry it on or buy another. One this folder didn't make gets none.
+   */
+  async function namingPurchase(name: string, answer: ToolAnswer): Promise<ToolAnswer> {
+    if (!BUYING_TOOLS.has(name)) return answer
+    const { order: sent, reference } = answer.structured as {
+      order?: unknown
+      reference?: { commitmentId?: unknown }
+    }
+    const made = [sent, reference?.commitmentId].find((id) => typeof id === 'string')
+    if (made === undefined) return answer
+    const purchase = await (await services()).purchaseId(made).catch(() => null)
+    return purchase === null
+      ? answer
+      : { ...answer, structured: { ...answer.structured, purchase } }
+  }
+
   function seeThrough(mine: SandboxServices, orderId: string) {
     const run: NonNullable<ReturnType<typeof buying.get>> = { ended: null, failed: null }
     buying.set(orderId, run)
@@ -3497,7 +3515,7 @@ export function mcpAgent(
      * here, so none leaves with facts JSON can't carry.
      */
     async call(name: string, args: Record<string, unknown>): Promise<ToolAnswer> {
-      const answer = await this.answerHere(name, args)
+      const answer = await namingPurchase(name, await this.answerHere(name, args))
       const next = answer.structured.nextStep
       return sendable(name, {
         ...answer,
@@ -3635,6 +3653,16 @@ export interface ServeIo {
    */
   exit?: () => void
 }
+
+/** The tools whose answer can name a purchase. */
+const BUYING_TOOLS: ReadonlySet<string> = new Set([
+  'want',
+  'order',
+  'negotiate',
+  'book',
+  'confirm_booking',
+  'order_award',
+])
 
 /** What the server tells every client about its tools, after the agent's folder. */
 const INSTRUCTIONS = `These tools act as one business's agent on Avow's sandbox, on Tempo's testnet, with test dollars. ${WANT_FIRST} With no business yet, want proposes the setup and that one booking behind one link, and with a business it books within the mandate. Otherwise, until the agent is connected, connect asks a business your person already has for authority, or set_up_avow sets a new business up with a budget and no particular purchase, and either gives a link for the person to approve on their phone, or opens that page in their browser when this server runs on the computer they're at. Only they approve, and the agent's key never leaves this machine. The server lists the buying tools first. When your person asks you to sell, to bargain, to start workers, to run an auction or for the advanced tools, call enable_tools with that set before you look for a tool. book books Avow's demo GPU supplier, avow-demo-gpu, alone, so call book when your person asks for that supplier by name and want for anything else. book is listed until the agent connects, then where its mandate names that supplier or a GPU booking waits on a person, and enable_tools with gpu_demo lists it otherwise. Call status or setup_status with wait_seconds to hear the moment the approval lands, then carry on with the task you were given, within the mandate, without waiting to be asked again. Once connected, the agent commits the business only within the mandate the business signed. A refusal comes from the SDK checking the mandate on this machine, from Avow, from Avow's relay, from the lock or from the account's keychain. It names which, gives the reason code and the amounts, and says when the same booking could pass. A reserve that never landed with no reason given comes back as a failure, and the same booking might pass on another try.`

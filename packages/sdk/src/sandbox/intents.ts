@@ -401,12 +401,18 @@ export function intentDesk(deps: IntentDeskDeps) {
       order: i.order,
     })
     const backing = await deps.held(i.commitmentId)
+    // What the lock holds is answered from the lock alone while Avow can't be reached.
+    const read = await readAtAvow(i.purchaseId).catch((error: unknown) => {
+      if (backing && !isDefinite(error)) return null
+      throw error
+    })
+    const avow = read?.find((p) => p.commitmentId === i.commitmentId)
+    // Avow knows of a late cancellation, which the lock doesn't show.
+    if (avow?.stage.at === 'over') return null
     if (backing) {
       const state = await onLock(backing)
       return state && as(state)
     }
-    const read = await readAtAvow(i.purchaseId)
-    const avow = read?.find((p) => p.commitmentId === i.commitmentId)
     if (avow && avow.stage.at !== 'waiting') return fromAvow(avow, i)
     if (i.order && (await deps.orderLive(i.order))) return as('under_way')
     // Avow approved nothing for it, and holds nothing back for an attempt that takes its place.
@@ -635,9 +641,12 @@ export function intentDesk(deps: IntentDeskDeps) {
     return (await deps.finalizedTime()) >= closes && (await deps.held(commitmentId)) === null
   }
 
-  /** The intent id a commitment this folder made stands under, or null for none. */
-  const idOf = async (commitmentId: Hex): Promise<string | null> =>
-    (await of(commitmentId))?.purchaseId ?? null
+  /** The intent id of what this folder made, by its commitment's id or its order's, or null. */
+  const idOf = async (made: string): Promise<string | null> => {
+    const id = made.toLowerCase()
+    const i = (await kept()).find((k) => k.commitmentId === id || k.order?.orderId === id)
+    return i?.purchaseId ?? null
+  }
 
   return { before, begin, resume, agreed, funded, over, neverLands, named, idOf }
 }

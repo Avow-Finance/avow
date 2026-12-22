@@ -13,6 +13,7 @@ export const packageName = '@avow-finance/sdk'
 export {
   type HashSigner,
   keychainV2Hash,
+  newPurchaseId,
   readKeychainEnvelope,
   signForAccount,
   WANT_REASONS,

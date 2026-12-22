@@ -85,7 +85,14 @@ describe.skipIf(!live)('the MCP agent on Moderato', () => {
         )
         const checks = (first.structuredContent as { checks: { passed: boolean }[] }).checks
         expect(checks.every((c) => c.passed)).toBe(true)
-        const second = await client.callTool({ name: 'book', arguments: { reserve: 400 } })
+        // The same booking asked for again is read back, and a person's word books another.
+        const again = await client.callTool({ name: 'book', arguments: { reserve: 200 } })
+        expect(again.structuredContent).toMatchObject({ status: 'already_bought' })
+        const { purchase } = first.structuredContent as { purchase: string }
+        const second = await client.callTool({
+          name: 'book',
+          arguments: { reserve: 400, another: purchase },
+        })
         expect(second.structuredContent).toMatchObject({
           status: 'refused',
           code: 'mandate.over_open_reserves_cap',

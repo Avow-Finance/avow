@@ -608,8 +608,11 @@ export interface SandboxServices {
    * code that calls `findForWant` and then buys runs it before it searches. It sends nothing.
    */
   checkWant(want: Want, intent?: Omit<BuyingIntent, 'words'>): Promise<void>
-  /** The intent id of a commitment this folder's agent made or is making, or null for none. */
-  purchaseId(commitmentId: Hex): Promise<string | null>
+  /**
+   * The intent id of a purchase this folder's agent made or is making, by the id of its commitment
+   * or its order, or null for none.
+   */
+  purchaseId(made: string): Promise<string | null>
   /**
    * Where a purchase of the business stands, by its intent id, with a null `standing` for one that
    * ended with nothing bought. Null when neither this folder nor Avow knows the id.
