@@ -43,6 +43,7 @@ import {
 } from './open-approval.js'
 import { readSetupInput, SETUP_INPUT_SHAPE } from './setup-input.js'
 import type { ToolAnswer } from './tool-answer.js'
+import { readsAsOver, unheardAnswer } from './unheard-want.js'
 import {
   folderNamesDemoGpu,
   namesDemoGpu,
@@ -539,6 +540,9 @@ export function setupTools(o: {
       const offset = await personOffset(o.store)
       if (name === 'setup_status') {
         const s = await setup.status(readWait(args))
+        // A setup read as over may be the one before a want's that the folder hasn't heard of yet.
+        const unheard = readsAsOver(s.at) ? await unheardAnswer(o.store) : null
+        if (unheard) return unheard
         return setupAnswer(s, false, offset, await folderNamesDemoGpu(o.store))
       }
       if (name === 'cancel_setup') {

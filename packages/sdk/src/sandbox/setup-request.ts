@@ -255,6 +255,8 @@ interface SetupItem {
   label: string
   /** Present when `want` proposed the setup. */
   forWant?: true
+  /** The process that sent the setup whose answer the folder hasn't heard, as the store names it. */
+  sentBy?: string
 }
 
 const KEY = /^0x[0-9a-fA-F]{64}$/
@@ -285,6 +287,7 @@ async function loadSetupItem(store: SandboxStore): Promise<SetupItem | null> {
     requestId,
     label: json.label,
     ...(json.forWant === true ? { forWant: true as const } : {}),
+    ...(typeof json.sentBy === 'string' ? { sentBy: json.sentBy } : {}),
   }
 }
 
@@ -623,7 +626,8 @@ export async function setUpAvow(o: SetUpOptions): Promise<AgentItem> {
     ...((o.proposal ? o.forWant : held?.forWant) ? { forWant: true as const } : {}),
   }
   // The keys are kept before anything is sent, so a crash after Avow holds the request loses none.
-  await write(store, 'setup', item satisfies SetupItem)
+  const sentBy = proposal ? store.process?.name() : kept?.sentBy
+  await write(store, 'setup', { ...item, ...(sentBy ? { sentBy } : {}) } satisfies SetupItem)
   const client = setupClient(deployment, item.agentKey, send)
 
   let request: SetupRequest
@@ -635,7 +639,15 @@ export async function setUpAvow(o: SetUpOptions): Promise<AgentItem> {
     )
     o.onMayHold?.(true)
     try {
-      request = await client.start(body)
+      request = await client.start(body).catch(async (error: unknown) => {
+        const unheard = kept ? unheardSetup(error, kept, store) : null
+        if (unheard === null) throw error
+        // Nobody was given its link, so it's taken back and this one is asked for in its place.
+        await client.cancel(unheard).catch(() => {
+          throw error
+        })
+        return client.start(body)
+      })
     } catch (error) {
       // An answer the SDK can't use, or none in time, leaves it unknown whether Avow took the setup.
       if (error instanceof AvowApiError && error.definite && error.status >= 400) {
@@ -715,6 +727,17 @@ export async function setUpAvow(o: SetUpOptions): Promise<AgentItem> {
     pollEvery: o.pollEvery,
     signal: o.signal,
   })
+}
+
+/**
+ * The id of a setup Avow refused this one for that the folder never heard of, since the process that
+ * sent it ended before it read Avow's answer, or null. One the folder knows, or whose sender may
+ * still run, is never named, since its person may have its link.
+ */
+function unheardSetup(error: unknown, held: SetupItem, store: SandboxStore): string | null {
+  const id = error instanceof AvowApiError ? error.waitingRequest : null
+  if (id === null || id === held.requestId || held.sentBy === undefined) return null
+  return store.process?.ended(held.sentBy) ? id : null
 }
 
 /** What came of withdrawing a setup's quotes once it can never land. A failure never ends the wait. */

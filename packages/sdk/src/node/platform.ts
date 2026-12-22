@@ -5,7 +5,15 @@ import { isSessionId } from '@avow-finance/spec'
 import type { SandboxPlatform } from '../sandbox/agent.js'
 import { type SandboxStore, type SandboxStoreItem, storeItemFile } from '../sandbox/store.js'
 import { agentPlaceOf, SANDBOX_DIR } from './agent-home.js'
-import { BUYING_LOCK, type LockFacts, machineFacts, takeListenLock } from './listen-lock.js'
+import {
+  BUYING_LOCK,
+  holderEnded,
+  holderText,
+  type LockFacts,
+  machineFacts,
+  readHolder,
+  takeListenLock,
+} from './listen-lock.js'
 
 export { SANDBOX_DIR }
 
@@ -69,6 +77,13 @@ export function fileStore(
           keepOutOfGit(dir)
           return taken.release
         }
+    process: {
+      name: () => holderText((lock.facts ?? machineFacts()).me).trim(),
+      ended(name) {
+        const held = readHolder(name)
+        return held !== null && holderEnded(held, lock.facts ?? machineFacts())
+      },
+    },
         if (Date.now() >= until) {
           throw new Error(
             `Another process is sending an order from ${dir}. ${taken.why} Once you're sure none is, remove ${taken.file}.`,

@@ -104,6 +104,18 @@ export interface SandboxStore {
    * is. A store with none, such as one held in memory, relies on the turns in this process alone.
    */
   hold?(name: StoreLock): Promise<() => void>
+  /**
+   * Names the process this store runs in, and says whether one named before is known to have
+   * ended, as `listen.lock` judges its holder. A process it can't judge isn't known to have. A
+   * store with none can't tell, so whoever waits on another process waits its whole time.
+   */
+  readonly process?: StoreProcess
+}
+
+/** What a store says of the processes that use its place. */
+export interface StoreProcess {
+  name(): string
+  ended(name: string): boolean
 }
 
 /** The locks a store holds across processes. `buying` covers sending an order of a purchase. */

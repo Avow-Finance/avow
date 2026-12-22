@@ -1020,6 +1020,8 @@ export interface KeptSetup {
   requestId: string | null
   /** When it was kept, in milliseconds, which says how long it may still be on its way. */
   keptAt: number
+  /** The process sending it, as the store names it, so the next one can tell when it ended. */
+  sender?: string
 }
 
 /** One booking a setup offers, as the folder keeps it. */
@@ -1249,8 +1251,9 @@ function keptOptionsOf(json: unknown): KeptOption[] | null {
 /** Whether a kept value names the setup a want was kept for. */
 const isKeptSetup = (v: unknown): v is KeptSetup => {
   if (typeof v !== 'object' || v === null) return false
-  const { proposal, requestId, keptAt } = v as Record<string, unknown>
+  const { proposal, requestId, keptAt, sender } = v as Record<string, unknown>
   return (
+    (sender === undefined || typeof sender === 'string') &&
     typeof proposal === 'string' &&
     isHash(proposal) &&
     (requestId === null || typeof requestId === 'string') &&
@@ -1324,13 +1327,38 @@ export const savePendingWant = (store: SandboxStore, pending: PendingWant | null
  */
 const ON_ITS_WAY_MS = 300_000
 
-/** Whether a kept want's setup may still be on its way to Avow, from this process or another. */
-export const setupOnItsWay = (pending: PendingWant | null): boolean =>
-  pending?.setup?.requestId === null && Date.now() - pending.setup.keptAt < ON_ITS_WAY_MS
+/**
+ * Whether a kept want's setup may still be on its way to Avow, from this process or another. One
+ * whose process is known to have ended isn't, and the folder waits out the rest.
+ */
+export const setupOnItsWay = (store: SandboxStore, pending: PendingWant | null): boolean => {
+  const setup = pending?.setup
+  if (!setup || setup.requestId !== null || Date.now() - setup.keptAt >= ON_ITS_WAY_MS) return false
+  return !(setup.sender !== undefined && store.process?.ended(setup.sender))
+}
+
+/**
+ * Whether the folder never heard Avow's answer to a kept want's setup and no longer waits for it,
+ * so nobody was given its link and the want can be proposed afresh.
+ */
+export const setupUnheard = (store: SandboxStore, pending: PendingWant | null): boolean =>
+  pending?.setup?.requestId === null && !setupOnItsWay(store, pending)
+
+/**
+ * When to try again while a kept want's setup is on its way: in a few seconds, and by the minute
+ * the folder stops waiting for it at the latest, in the person's own time where the want gave it.
+ */
+export function tryAgainWords(pending: PendingWant | null): string {
+  const kept = pending?.setup
+  if (!kept) return 'Try again in a few seconds.'
+  const minute = 60_000
+  const until = Math.ceil((kept.keptAt + ON_ITS_WAY_MS) / minute) * (minute / 1000)
+  return `Try again in a few seconds. This folder stops waiting for it at ${momentWords(BigInt(until), pending.want.offsetMinutes)}, or as soon as it can tell the app sending it has closed.`
+}
 
 /** What a want hears while another want's setup is on its way from the same folder. */
-export const ON_ITS_WAY =
-  'A setup for a want from this folder is on its way to Avow, so nothing was sent, withdrawn or booked for this one. Try again in a moment, or in five minutes if the process that sent it stopped.'
+export const onItsWayWords = (pending: PendingWant | null): string =>
+  `A setup for a want from this folder is on its way to Avow, so nothing was sent, withdrawn or booked for this one. ${tryAgainWords(pending)}`
 
 /**
  * Keeps a want whose setup is about to be sent, and answers the name its proposal is kept under. It
@@ -1342,9 +1370,16 @@ export const keepProposedWant = (
   pending: Omit<PendingWant, 'setup'>,
 ): Promise<Hex> =>
   whileSending(store, async () => {
-    if (setupOnItsWay(await loadPendingWant(store))) throw new Error(ON_ITS_WAY)
+    const before = await loadPendingWant(store)
+    if (setupOnItsWay(store, before)) throw new Error(onItsWayWords(before))
     const proposal = randomBytes()
-    const setup: KeptSetup = { proposal, requestId: null, keptAt: Date.now() }
+    const sender = store.process?.name()
+    const setup: KeptSetup = {
+      proposal,
+      requestId: null,
+      keptAt: Date.now(),
+      ...(sender ? { sender } : {}),
+    }
     await savePendingWant(store, { ...pending, setup })
     return proposal
   })
@@ -1380,7 +1415,7 @@ export const forgetEndedWant = (store: SandboxStore, over: string | null): Promi
     const pending = await loadPendingWant(store)
     if (pending === null) return true
     const id = pending.setup?.requestId
-    if (setupOnItsWay(pending)) return false
+    if (setupOnItsWay(store, pending)) return false
     if (over !== null && typeof id === 'string' && id !== over) {
       // The folder's setup moved on since `over` was read, and the want belongs to the newer one.
       if ((await savedSetup(store))?.requestId === id) return false

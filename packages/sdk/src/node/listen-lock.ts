@@ -102,10 +102,11 @@ export function machineFacts(): LockFacts {
   }
 }
 
-const lockText = (h: LockHolder) => `${JSON.stringify(h)}\n`
+/** A process as a lock names it, in one line of JSON. */
+export const holderText = (h: LockHolder) => `${JSON.stringify(h)}\n`
 
 /** What a lock file says, or null for one that doesn't read. */
-function readHolder(text: string): LockHolder | null {
+export function readHolder(text: string): LockHolder | null {
   try {
     const h = JSON.parse(text) as Record<string, unknown>
     const nullable = (v: unknown) => v === null || typeof v === 'string'
@@ -118,6 +119,22 @@ function readHolder(text: string): LockHolder | null {
   } catch {
     return null
   }
+}
+
+/** Whether a process is one this machine can judge: named by this machine, in the same boot. */
+const sameMachine = (held: LockHolder, me: LockHolder): boolean =>
+  held.host === me.host && !(held.boot !== null && me.boot !== null && held.boot !== me.boot)
+
+/**
+ * Whether a process is known to have ended: its id is free, or now belongs to one that started at
+ * another time. One this machine can't judge, such as one on another machine, isn't known to have.
+ */
+export function holderEnded(held: LockHolder, facts: LockFacts): boolean {
+  if (!sameMachine(held, facts.me)) return false
+  const mine = held.pid === facts.me.pid
+  if (!mine && !facts.exists(held.pid)) return true
+  const start = mine ? facts.me.start : facts.startOf(held.pid)
+  return held.start !== null && start !== null && start !== held.start
 }
 
 /**
@@ -144,15 +161,14 @@ export function judgeLock(
       why: `Process ${held.pid} on ${held.host} holds the folder, which another machine shares.`,
     }
   }
-  if (held.boot !== null && me.boot !== null && held.boot !== me.boot) {
+  if (!sameMachine(held, me)) {
     return {
       take: false,
       why: `Process ${held.pid} took the folder before this machine last started, and never let it go.`,
     }
   }
-  if (held.pid === me.pid || !facts.exists(held.pid)) return { take: true }
+  if (held.pid === me.pid || holderEnded(held, facts)) return { take: true }
   const start = facts.startOf(held.pid)
-  if (held.start !== null && start !== null && start !== held.start) return { take: true }
   return {
     take: false,
     why: `Process ${held.pid} holds the folder and still runs${held.start === null || start === null ? ', or another process now has its id' : ''}.`,
@@ -198,7 +214,7 @@ export async function takeListenLock(
 ): Promise<ListenLock> {
   const file = join(dir, name)
   const who = HOLDERS[name] ?? 'process'
-  const mine = lockText(facts.me)
+  const mine = holderText(facts.me)
   const release = () => {
     try {
       if (readFileSync(file, 'utf8') === mine) unlinkSync(file)

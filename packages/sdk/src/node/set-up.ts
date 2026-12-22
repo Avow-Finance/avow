@@ -20,11 +20,14 @@ import {
   cancelWantSetup,
   loadPendingWant,
   personOffset,
+  setupOnItsWay,
+  setupUnheard,
   withdrawSetupQuotes,
 } from '../sandbox/want-setup.js'
 import { withNextStep } from './next-step.js'
 import { fileStore } from './platform.js'
 import { readSetupInput } from './setup-input.js'
+import { NEVER_HEARD, onItsWayAnswer } from './unheard-want.js'
 import { bookingRefreshedLine } from './want-setup.js'
 
 /** What `avow-sandbox set-up` does, read from its arguments, or why it can't run. */
@@ -94,6 +97,13 @@ async function startedByWant(store: SandboxStore): Promise<boolean> {
   return (await loadPendingWant(store)) !== null
 }
 
+/** What a want's setup the folder hasn't heard of says in place of the one before it, or null. */
+async function unheardLine(store: SandboxStore): Promise<string | null> {
+  const pending = await loadPendingWant(store)
+  if (setupOnItsWay(store, pending)) return onItsWayAnswer(pending).text
+  return setupUnheard(store, pending) ? `${NEVER_HEARD} Run want again to propose it afresh.` : null
+}
+
 /** What a cancel that worked says, pointing back at whichever command proposed the setup. */
 export const cancelledLine = (forWant: boolean): string =>
   `Cancelled the setup, so its link approves nothing. ${forWant ? 'Run want again to ask afresh.' : 'Run set-up --proposal again to ask afresh.'}`
@@ -119,6 +129,12 @@ export async function setUpCommand(args: readonly string[]): Promise<void> {
   }
   if (read.action === 'status') {
     const s = await readSetupStanding({ store }).catch(fail)
+    // What's read as over may be the setup before a want's that the folder hasn't heard of yet.
+    const unheard = !s || setupEndedSentence(s.request) !== null ? await unheardLine(store) : null
+    if (unheard) {
+      console.log(unheard)
+      return
+    }
     if (!s) {
       console.log('This folder has no setup.')
       return

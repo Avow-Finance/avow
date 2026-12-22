@@ -27,7 +27,7 @@ import {
   keptChoice,
   loadPendingWant,
   nameKeptSetup,
-  ON_ITS_WAY,
+  onItsWayWords,
   optionWithdrawer,
   type PendingWant,
   proposeForWant,
@@ -35,6 +35,7 @@ import {
   savePendingWant,
   setupOnItsWay,
   setupShowsOptions,
+  setupUnheard,
   unproposedError,
   withdrawSetupQuotes,
 } from '../sandbox/want-setup.js'
@@ -43,6 +44,7 @@ import { namerFrom } from './business-words.js'
 import { withNextStep } from './next-step.js'
 import { fileStore } from './platform.js'
 import { orderSentence } from './services.js'
+import { NEVER_HEARD } from './unheard-want.js'
 import { candidateWords, readWantArgs, wantOutcomeLines, wantRefusal } from './want.js'
 import { bargainedLines, bargainReceipt, bargainStartWords } from './want-bargain.js'
 import {
@@ -263,11 +265,18 @@ async function resumeKeptSetup(
   if (!kept) return 'none'
   const standing = await readSetupStanding({ store, ...reach })
   // Another process may be sending the setup for the want this folder keeps.
-  if (!standing) return setupOnItsWay(kept) ? [ON_ITS_WAY] : 'none'
+  if (!standing) return setupOnItsWay(store, kept) ? [onItsWayWords(kept)] : 'none'
   const ended = setupEndedSentence(standing.request)
   if (ended) {
     const withdrawn = await withdrawSetupQuotes(standing.request, { store, ...reach })
-    if (!(await forgetEndedWant(store, standing.request.id))) return [ON_ITS_WAY]
+    // What ended may be the setup before this want's, which the folder never heard Avow's answer to.
+    const now = await loadPendingWant(store)
+    const unheard = setupUnheard(store, now)
+    if (!(await forgetEndedWant(store, standing.request.id))) return [onItsWayWords(now)]
+    if (unheard) {
+      io.out(`${NEVER_HEARD} Proposing a fresh setup for this want.`)
+      return 'none'
+    }
     io.out(
       [ended, ...withdrawnWords(withdrawn), 'Proposing a fresh setup for this want.'].join(' '),
     )

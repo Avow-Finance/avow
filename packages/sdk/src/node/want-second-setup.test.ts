@@ -1,9 +1,10 @@
 import { mkdtempSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import type { ServiceOfferVersion } from '@avow-finance/spec'
+import { SANDBOX_PATHS, type ServiceOfferVersion } from '@avow-finance/spec'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { SandboxStore } from '../sandbox/store.js'
+import { momentWords } from '../sandbox/time-words.js'
 import { loadPendingWant, type PendingWant, savePendingWant } from '../sandbox/want-setup.js'
 import { avow, h100, quotingSeller } from '../test/want-setup-avow.js'
 import { machineFacts } from './listen-lock.js'
@@ -34,6 +35,9 @@ const wanted = (quantity: number) => ({
   country: 'JP',
 })
 
+/** The processes that closed, by their ids, which the folder's others can tell. */
+const closed = new Set<number>()
+
 /** One process on the folder: its own store, line of turns and name on the folder's lock. */
 function processOn(dir: string, fetch: typeof globalThis.fetch, pid: number) {
   const facts = machineFacts()
@@ -42,7 +46,7 @@ function processOn(dir: string, fetch: typeof globalThis.fetch, pid: number) {
       facts: {
         ...facts,
         me: { ...facts.me, pid, start: null },
-        exists: () => true,
+        exists: (other) => !closed.has(other),
         startOf: () => null,
       },
     }),
@@ -78,7 +82,7 @@ async function lapsedFolder() {
     ...quotingSeller(listed),
     withdrawals: true,
     beforeSetup: async (nth) => {
-      if (nth < 2) return
+      if (nth !== 2) return
       arrived()
       await held
     },
@@ -97,7 +101,18 @@ async function lapsedFolder() {
 const ends: (() => void)[] = []
 afterEach(() => {
   for (const end of ends.splice(0)) end()
+  closed.clear()
 })
+
+const flagsFor = (quantity: number) =>
+  Object.entries({
+    '--what': 'H100 hour',
+    '--quantity': String(quantity),
+    '--by': `${deliverBy}+00:00`,
+    '--max-total': '400',
+    '--business': 'Zushi Labs',
+    '--country': 'JP',
+  }).flat()
 
 describe("a second want's setup, sent after the folder's first one lapsed", () => {
   it.each(['the process that sends it', 'another process'] as const)(
@@ -112,18 +127,26 @@ describe("a second want's setup, sent after the folder's first one lapsed", () =
       expect(kept?.options).toHaveLength(1)
 
       const read = async () => {
-        await by.want.status(0)
-        await by.tools.call('setup_status', {})
-        return by.want.call({})
+        const [status, setup] = [await by.want.status(0), await by.tools.call('setup_status', {})]
+        return { status, setup, want: await by.want.call({}) }
       }
       const during = await read()
-      expect(during).toMatchObject({ isError: false, structured: { status: 'setup_on_its_way' } })
+      // Each says the newer one is on its way and by when to try again, and none that it lapsed.
+      const by5 = momentWords(BigInt(Math.ceil((kept?.setup?.keptAt ?? 0) / 60_000) * 60 + 300), 0)
+      for (const told of [during.status, during.setup, during.want]) {
+        expect(told).toMatchObject({ isError: false, structured: { status: 'setup_on_its_way' } })
+        expect(told?.text).toContain('Try again in a few seconds')
+        expect(told?.text).toContain(by5)
+        expect(told?.text).not.toContain('lapsed')
+      }
       expect(await loadPendingWant(one.store)).toEqual(kept)
       expect(fake.withdrawnAsks).toHaveLength(1)
 
       land()
       expect((await second).structured).toMatchObject({ status: 'waiting_for_approval' })
-      expect((await read()).structured).toMatchObject({ status: 'waiting_for_approval' })
+      const landed = await read()
+      expect(landed.want.structured).toMatchObject({ status: 'waiting_for_approval' })
+      expect(landed.setup.structured).toMatchObject({ at: 'waiting' })
       expect(await loadPendingWant(one.store)).toMatchObject({
         options: kept?.options,
         setup: { requestId: 'cd'.repeat(16) },
@@ -148,15 +171,7 @@ describe("a second want's setup, sent after the folder's first one lapsed", () =
     const kept = await loadPendingWant(one.store)
     await expect(two.want.call(wanted(150))).rejects.toThrow('is on its way to Avow')
     const err: string[] = []
-    const flags = Object.entries({
-      '--what': 'H100 hour',
-      '--quantity': '190',
-      '--by': `${deliverBy}+00:00`,
-      '--max-total': '400',
-      '--business': 'Zushi Labs',
-      '--country': 'JP',
-    }).flat()
-    const ok = await runWant(flags, {
+    const ok = await runWant(flagsFor(190), {
       store: two.store,
       fetch: fake.fetch,
       pollEvery: 20,
@@ -171,6 +186,39 @@ describe("a second want's setup, sent after the folder's first one lapsed", () =
     expect(await loadPendingWant(one.store)).toEqual(kept)
     land()
     expect((await second).structured).toMatchObject({ status: 'waiting_for_approval' })
+  }, 20_000)
+
+  it('gives way at once when the app sending it closed, and the same want is proposed again', async () => {
+    const { fake, one, two, inFlight, land } = await lapsedFolder()
+    ends.push(fake.end)
+    void one.want.call(wanted(190)).catch(() => {})
+    await inFlight
+    closed.add(1001)
+    // Nothing waits five minutes, and nothing says the older setup is this want's.
+    for (const told of [await two.want.status(0), await two.tools.call('setup_status', {})]) {
+      expect(told).toMatchObject({ isError: false, structured: { reason: 'never_heard' } })
+      expect(told?.text).toContain('Call want again now')
+      expect(told?.text).not.toContain('lapsed')
+    }
+    const again = await two.want.call(wanted(190))
+    expect(again.structured).toMatchObject({ status: 'waiting_for_approval' })
+    expect(await loadPendingWant(two.store)).toMatchObject({
+      setup: { requestId: 'cd'.repeat(16) },
+    })
+    land()
+  }, 20_000)
+
+  it('says so for want with no arguments, and lets the want go', async () => {
+    const { fake, one, two, inFlight, land } = await lapsedFolder()
+    ends.push(fake.end)
+    void one.want.call(wanted(190)).catch(() => {})
+    await inFlight
+    closed.add(1001)
+    const told = await two.want.call({})
+    expect(told.structured).toMatchObject({ status: 'setup_ended', reason: 'never_heard' })
+    expect(told.text).not.toContain('lapsed')
+    expect(await loadPendingWant(two.store)).toBeNull()
+    land()
   }, 20_000)
 
   it('is let go once the process that kept it is long gone', async () => {
@@ -202,5 +250,66 @@ describe("a second want's setup, sent after the folder's first one lapsed", () =
     expect(over.structured).toMatchObject({ status: 'setup_ended' })
     expect(over.structured).not.toHaveProperty('withdrawn')
     expect(fake.withdrawnAsks).toHaveLength(1)
+  }, 20_000)
+})
+
+describe('a want whose app closed after Avow took its setup and before it heard so', () => {
+  /** A folder whose first want reached Avow from process 1001, which closed before the answer. */
+  async function unheardFolder() {
+    const fake = avow({ offer: listed, ...quotingSeller(listed), oneSetupAtATime: true })
+    ends.push(fake.end)
+    let took = () => {}
+    const taken = new Promise<void>((done) => {
+      took = done
+    })
+    const cutOff = (async (input, init) => {
+      const answer = await fake.fetch(input, init)
+      if (new URL(String(input)).pathname !== SANDBOX_PATHS.setupRequests) return answer
+      took()
+      return new Promise<Response>(() => {})
+    }) as typeof globalThis.fetch
+    const dir = mkdtempSync(join(tmpdir(), 'avow-want-unheard-'))
+    void processOn(dir, cutOff, 1001)
+      .want.call(wanted(192))
+      .catch(() => {})
+    await taken
+    return { fake, two: processOn(dir, fake.fetch, 1002) }
+  }
+
+  it('is taken back, since nobody has its link, and the next want is proposed at once', async () => {
+    const { fake, two } = await unheardFolder()
+    closed.add(1001)
+    const told = await two.want.call(wanted(190))
+    expect(told.structured).toMatchObject({ status: 'waiting_for_approval' })
+    // The one nobody heard of, the refused ask, and the same ask again once it was taken back.
+    expect(fake.asks).toHaveLength(3)
+    expect(await loadPendingWant(two.store)).toMatchObject({
+      want: { quantity: 190 },
+      setup: { requestId: 'cd'.repeat(16) },
+    })
+  }, 20_000)
+
+  it('is proposed again by the command too', async () => {
+    const { fake, two } = await unheardFolder()
+    closed.add(1001)
+    const out: string[] = []
+    const stop = new AbortController()
+    const ran = runWant(flagsFor(192), {
+      store: two.store,
+      fetch: fake.fetch,
+      pollEvery: 20,
+      signal: stop.signal,
+      out: (text) => out.push(text),
+      err: (text) => out.push(text),
+    }).catch(() => {})
+    await vi.waitFor(() => expect(out.join(' ')).toContain('Pairing code'), { timeout: 10_000 })
+    stop.abort(new Error('done'))
+    await ran
+  }, 20_000)
+
+  it('is left with Avow while the app that sent it may still run', async () => {
+    const { fake, two } = await unheardFolder()
+    await expect(two.want.call(wanted(190))).rejects.toThrow('is on its way to Avow')
+    expect(fake.asks).toHaveLength(1)
   }, 20_000)
 })

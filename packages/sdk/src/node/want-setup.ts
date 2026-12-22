@@ -42,7 +42,7 @@ import {
   keptChoice,
   loadPendingWant,
   nameKeptSetup,
-  ON_ITS_WAY,
+  onItsWayWords,
   type PendingWant,
   plannedQuote,
   proposeForWant,
@@ -50,6 +50,7 @@ import {
   savePendingWant,
   setupOnItsWay,
   setupShowsOptions,
+  setupUnheard,
   unproposedError,
   type WantSetupChoice,
   type WantSetupDraft,
@@ -64,6 +65,7 @@ import { STRANGERS_WORDS } from './offer-search.js'
 import { type ApprovalOpener, NO_OPENER, openedLead, pairingHeadline } from './open-approval.js'
 import { orderLink, orderReceipt, orderSentence } from './services.js'
 import { type ToolAnswer, usd } from './tool-answer.js'
+import { neverHeardAnswer, onItsWayAnswer, readsAsOver, unheardAnswer } from './unheard-want.js'
 import {
   acceptanceSentence,
   bookedFacts,
@@ -710,13 +712,6 @@ function standingAnswer(s: SetupState, pending: PendingWant): ToolAnswer {
   }
 }
 
-/** The answer while the folder keeps a want whose own setup Avow hasn't answered yet. */
-const onItsWay = (): ToolAnswer => ({
-  text: `This want's setup is on its way to Avow, so nothing was withdrawn or booked. Call want again in a moment with no arguments. ${KEY_STAYS}`,
-  structured: { status: 'setup_on_its_way' },
-  isError: false,
-})
-
 /** What the model hears once a want's setup is active and the want hasn't booked yet. */
 export const BOOK_PENDING_WANT =
   "Your person's setup is active. Call want with no arguments now to book the want this setup was for, with the mandate check run again first."
@@ -857,9 +852,19 @@ export function wantSetupTool(o: {
     }
     const told = standingAnswer(s, pending)
     if (told.structured.status !== 'setup_ended') return told
-    // The setup read as over may be the one before this want's, whose own is still on its way.
-    return (await forgetEndedWant(store, s.at === 'ended' ? s.requestId : null)) ? told : onItsWay()
+    // The setup read as over may be the one before this want's, whose own is still on its way, or
+    // was when the app sending it closed.
+    const kept = await loadPendingWant(store)
+    const unheard = setupUnheard(store, kept)
+    if (!(await forgetEndedWant(store, s.at === 'ended' ? s.requestId : null))) {
+      return onItsWayAnswer(kept)
+    }
+    return unheard ? neverHeardAnswer() : told
   }
+
+  /** Whether a kept want's setup was never heard of, so the same want proposes it afresh. */
+  const proposesAfresh = async (pending: PendingWant): Promise<boolean> =>
+    setupUnheard(store, pending) && readsAsOver((await setup.status(0)).at)
 
   return {
     /**
@@ -892,7 +897,7 @@ export function wantSetupTool(o: {
       if (args.keep_pick === true && want.pick === undefined) {
         throw new RangeError('keep_pick needs pick, as your person said it. Nothing was kept.')
       }
-      if (pending && sameWant(pending.want, want)) {
+      if (pending && sameWant(pending.want, want) && !(await proposesAfresh(pending))) {
         // The setup was proposed already, so a way to pick given now changes nothing in it.
         // Words that limit it to this time keep nothing, so there's no keeping to say went unused.
         const limited = args.keep_pick === true && saysOnlyNow(pending.want.words)
@@ -945,9 +950,8 @@ export function wantSetupTool(o: {
     async status(waitMs: number): Promise<ToolAnswer | null> {
       const pending = await loadPendingWant(store)
       if (!pending) return null
-      const told = standingAnswer(await setup.status(waitMs), pending)
-      const over = told.structured.status === 'setup_ended'
-      return over && setupOnItsWay(await loadPendingWant(store)) ? onItsWay() : told
+      const s = await setup.status(waitMs)
+      return (readsAsOver(s.at) ? await unheardAnswer(store) : null) ?? standingAnswer(s, pending)
     },
     /** Whether the folder keeps a want its setup was started for. */
     async pending(): Promise<boolean> {
@@ -993,7 +997,8 @@ export function wantSetupTool(o: {
       return o.book(worded, reading)
     }
     // Checked before any seller is asked, and again as the want is kept.
-    if (setupOnItsWay(await loadPendingWant(store))) throw new Error(ON_ITS_WAY)
+    const kept = await loadPendingWant(store)
+    if (setupOnItsWay(store, kept)) throw new Error(onItsWayWords(kept))
     if (s.at === 'waiting' || s.at === 'executing' || s.at === 'moved') {
       throw new Error(
         pending
