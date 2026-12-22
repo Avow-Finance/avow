@@ -12,7 +12,7 @@ The `avow-sandbox` command connects an agent, buys, sells, bids and checks commi
 npx avow-sandbox@latest help
 ```
 
-`npx` fetches the command each time, so there's nothing to install beyond Node 22.12 or later. `npx avow-sandbox@latest init` makes your agent, named `agent`, in your home folder and gives your MCP client that agent. Name it in any command with `--agent <name>` before the command, from any folder. A command with no name acts on the agent in the working folder's `.avow`, as before names, and the [CLI reference](/docs/reference/cli-reference#which-agent-a-command-acts-on) gives the order in full. From the next release, where that folder keeps none, only `connect`, `set-up`, `init` and `agent create` make one, and every other command stops and says how to choose an agent. In your home folder `connect` and `set-up` stop too, unless `--agent` or `--dir` names one.
+`npx` fetches the command each time, so there's nothing to install beyond Node 22.12 or later. `npx avow-sandbox@latest init` makes your agent, named `agent`, in your home folder and gives your MCP client that agent. Name it in any command with `--agent <name>` before the command, from any folder. A command with no name acts on the agent in the working folder's `.avow`, as before names, and the [CLI reference](/docs/reference/cli-reference#which-agent-a-command-acts-on) gives the order in full. Where that folder keeps none, only `connect`, `set-up`, `init` and `agent create` make one, and every other command stops and says how to choose an agent. In your home folder `connect` and `set-up` stop too, unless `--agent` or `--dir` names one.
 
 ## Commands
 
