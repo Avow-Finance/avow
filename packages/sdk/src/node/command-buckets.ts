@@ -43,6 +43,7 @@ export const COMMAND_BUCKETS = {
   verify: 'free',
   'test-sellers': 'free',
   update: 'free',
+  remove: 'free',
   sales: 'reads',
   thread: 'reads',
   offer: 'acts',

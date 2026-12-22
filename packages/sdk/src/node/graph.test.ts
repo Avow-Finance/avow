@@ -112,6 +112,7 @@ describe("the agent's side of the SDK", () => {
       'node/agent-home.js',
       'node/lasting-server.js',
       'node/update.js',
+      'node/remove.js',
     ]) {
       const loaded = graph(entry)
       expect(

@@ -10,6 +10,7 @@ import {
   claudeCodeConfig,
   claudeCodeEntries,
   claudeDesktopConfig,
+  clientStart,
   folderNote,
   isAvowServer,
   isMcpClient,
@@ -359,6 +360,16 @@ describe('adding the MCP server to a client', () => {
       command: '/usr/bin/node',
       args: ['/srv/dist/node/mcp.js', '--dir', '/work/agent'],
     })
+  })
+
+  it("quotes a client's own command for the shell on Windows, and runs it with none elsewhere", () => {
+    const args = ['mcp', 'add', 'C:\\Program Files\\nodejs\\node.exe']
+    expect(clientStart('win32', 'claude', args)).toEqual({
+      command: 'claude mcp add ^"C:\\Program^ Files\\nodejs\\node.exe^"',
+      args: [],
+      shell: true,
+    })
+    expect(clientStart('darwin', 'claude', args)).toEqual({ command: 'claude', args, shell: false })
   })
 
   it('gives the exact line to run when a client command fails', () => {

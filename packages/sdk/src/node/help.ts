@@ -23,9 +23,9 @@ Start here
   top-up    asks the faucet for more test dollars for this agent's business, once a day
   start     sets up and runs the sample agent in a folder create-avow-agent made
 
-Also here: update, set-up, want, test-sellers, offer, order, negotiate, listen, sales, sell,
-sell-loop, ask-to-sell, ask-to-approve-sale, ask-to-change, decline, withdraw, thread, counter,
-accept, tender, auction, bid, job and fresh.
+Also here: update, remove, set-up, want, test-sellers, offer, order, negotiate, listen, sales,
+sell, sell-loop, ask-to-sell, ask-to-approve-sale, ask-to-change, decline, withdraw, thread,
+counter, accept, tender, auction, bid, job and fresh.
 avow-sandbox help --all describes each.
 
 It runs on Tempo's Moderato testnet with test dollars. Nothing here moves real money.`
@@ -38,7 +38,7 @@ export const HELP_ALL = `avow-sandbox [start | job | fresh] [--provider local|an
            Cursor in its global file. --name names it, agent by default, and --tools names the
            tool sets listed. With no client named it sets up the one installed, and asks which
            when several are. config prints the block any other client reads. The client starts a
-           copy of the server kept in .avow/server there, and running init again repairs it
+           copy of the server kept in .avow-server there, and running init again repairs it
   agent    list shows your named agents and which agent each client starts. create <name> makes
            one without giving a client it. use <name> <client> switches a client to a named
            agent. adopt <name> moves this folder's .avow to a named agent, deleting nothing, and
@@ -47,6 +47,8 @@ export const HELP_ALL = `avow-sandbox [start | job | fresh] [--provider local|an
            as npx avow-sandbox@latest update. It says which clients still start another one and
            the line that moves each. Nothing updates by itself. It refuses to go back to an
            older version without --allow-older
+  remove   takes Avow's lines out of your MCP clients and deletes the server they started. It
+           keeps every agent and its key, in .avow
   start    sets up your business, opens your screen, and runs your agent session when the folder
            has service.ts, or agent.ts each time you press Enter when it doesn't
   job      sets up when it's needed, then runs one job with no input

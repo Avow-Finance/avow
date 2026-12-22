@@ -25,9 +25,6 @@ export const DEFAULT_AGENT = 'agent'
 /** The folder in a working folder where an agent made there keeps its records. */
 export const SANDBOX_DIR = '.avow'
 
-/** The folder in the home folder's `.avow` that keeps the MCP server every client starts. */
-export const SERVER_FOLDER = 'server'
-
 /** The rule for an agent's name, as a sentence. */
 export const AGENT_NAME_RULE =
   "An agent's name is 1 to 40 lowercase letters, digits and hyphens, starting with a letter or digit"
@@ -159,11 +156,10 @@ export function agentPlaceOf(
 }
 
 /**
- * What the home folder's `.avow` holds for itself, the named agents, the server every client starts
- * and the `.gitignore` every key folder holds, which no agent made there owns and `agent adopt`
- * never moves.
+ * What the home folder's `.avow` holds for itself, the named agents and the `.gitignore` every key
+ * folder holds, which no agent made there owns and `agent adopt` never moves.
  */
-export const HOME_STATE_OWN: ReadonlySet<string> = new Set(['agents', SERVER_FOLDER, '.gitignore'])
+export const HOME_STATE_OWN: ReadonlySet<string> = new Set(['agents', '.gitignore'])
 
 /** A path with every link in it followed, or the path as given where it doesn't exist. */
 function realPath(path: string): string {

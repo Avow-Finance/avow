@@ -1,6 +1,7 @@
-import { spawn, spawnSync } from 'node:child_process'
-import { createHash } from 'node:crypto'
+import { type SpawnSyncReturns, spawn, spawnSync } from 'node:child_process'
 import {
+  chmodSync,
+  copyFileSync,
   existsSync,
   mkdirSync,
   mkdtempSync,
@@ -15,11 +16,11 @@ import {
   writeFileSync,
 } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { dirname, join } from 'node:path'
+import { dirname, join, relative } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { describe, expect, it } from 'vitest'
 import { keepServer, keptServerLine, lastingPaths, setUpLine } from './lasting-server.js'
-import { readServerHeader, serverHeader } from './server-header.js'
+import { seal, sealedVersion } from './sealed-file.js'
 
 const DIST = join(dirname(fileURLToPath(import.meta.url)), '..', '..', 'dist')
 const CLI = join(DIST, 'node', 'cli.js')
@@ -33,65 +34,105 @@ const temp = () => realpathSync(mkdtempSync(join(tmpdir(), 'avow lasting ')))
 /** A server file as a package of `version` carries it. */
 function carried(version: string, body = `console.log(${JSON.stringify(version)})\n`): string {
   const file = join(temp(), 'mcp.js')
-  const sha256 = createHash('sha256').update(body).digest('hex')
-  writeFileSync(file, `${serverHeader({ version, sha256 })}\n${body}`)
+  writeFileSync(file, seal('server', version, body))
   return file
 }
 
 const leftovers = (home: string) =>
-  readdirSync(lastingPaths(home).dir, { recursive: true }).filter((f) => String(f).endsWith('.tmp'))
+  readdirSync(lastingPaths(home).dir, { recursive: true }).filter((f) => /\.tmp$/.test(String(f)))
+
+/** Runs a module's code in a process of its own, with `hook` run before anything it imports. */
+function inProcess(code: string, hook = '', shell?: string) {
+  const args = [
+    ...(hook === '' ? [] : ['--import', `data:text/javascript,${encodeURIComponent(hook)}`]),
+    '--input-type=module',
+    '-e',
+    code,
+  ]
+  return shell === undefined
+    ? spawn(process.execPath, args, { stdio: ['ignore', 'pipe', 'inherit'] })
+    : spawn('/bin/sh', ['-c', `${shell}; exec "$0" "$@"`, process.execPath, ...args], {
+        stdio: ['ignore', 'pipe', 'inherit'],
+      })
+}
+
+const finished = (child: ReturnType<typeof inProcess>) =>
+  new Promise<{ code: number | null; out: string }>((done) => {
+    let out = ''
+    child.stdout?.on('data', (d) => {
+      out += d
+    })
+    child.on('close', (code) => done({ code, out }))
+  })
+
+/** Code that keeps the server file `from` in `home`, for a process of its own. */
+const keeping = (home: string, from: string) =>
+  `import { keepServer } from ${JSON.stringify(join(DIST, 'node', 'lasting-server.js'))}
+   await keepServer({ home: ${JSON.stringify(home)}, carried: ${JSON.stringify(from)} })`
+
+/** A hook that replaces calls of `node:fs`, given as statements over `fs` and `real`. */
+const patching = (statements: string) =>
+  `import fs from 'node:fs'
+   import { syncBuiltinESMExports } from 'node:module'
+   const real = { ...fs }
+   ${statements}
+   syncBuiltinESMExports()`
 
 describe('the kept server', () => {
-  it('is made once, only its user can change it, and a client starts it through the finder', () => {
+  it('is made once, only its user can change it, and a client starts it through the finder', async () => {
     const home = temp()
     const paths = lastingPaths(home)
-    const kept = keepServer({ home, carried: carried('1.2.3'), platform: 'linux' })
+    const kept = await keepServer({ home, carried: carried('1.2.3'), platform: 'linux' })
     expect(kept).toEqual({
       did: 'made',
       version: '1.2.3',
       dir: paths.dir,
       start: { command: paths.finder, script: paths.script },
+      node: process.execPath,
+      passedOver: null,
     })
     expect(paths.script).toMatch(/[\\/]node[\\/]mcp\.js$/)
-    if (process.platform !== 'win32') {
-      expect(statSync(paths.dir).mode & 0o777).toBe(0o700)
-      expect(statSync(paths.script).mode & 0o777).toBe(0o600)
-      expect(statSync(paths.finder).mode & 0o777).toBe(0o700)
-    }
     expect(leftovers(home)).toEqual([])
-    const again = keepServer({ home, carried: carried('1.2.3'), platform: 'linux' })
+    const again = await keepServer({ home, carried: carried('1.2.3'), platform: 'linux' })
     expect(again.did).toBe('same')
     expect(keptServerLine(again)).toBeNull()
   })
 
-  it('moves to a newer version, says both, and keeps a newer one from an older command', () => {
+  it("is kept outside .avow, whose agents' keys it never sits beside and agent adopt moves", () => {
+    // agent adopt in 0.17.0, run in a home folder that keeps an agent of its own, moves whatever
+    // it doesn't know out of the home folder's .avow.
     const home = temp()
-    keepServer({ home, carried: carried('0.9.0') })
-    const updated = keepServer({ home, carried: carried('0.10.0') })
+    expect(relative(join(home, '.avow'), lastingPaths(home).dir)).toMatch(/^\.\./)
+  })
+
+  it('moves to a newer version, says both, and keeps a newer one from an older command', async () => {
+    const home = temp()
+    await keepServer({ home, carried: carried('0.9.0') })
+    const updated = await keepServer({ home, carried: carried('0.10.0') })
     expect(updated).toMatchObject({ did: 'updated', version: '0.10.0', other: '0.9.0' })
     expect(setUpLine(updated)).toContain('from 0.9.0 to 0.10.0')
     expect(setUpLine(updated)).toContain('Every other client that starts it')
 
     const before = readFileSync(lastingPaths(home).script)
-    const kept = keepServer({ home, carried: carried('0.9.0') })
+    const kept = await keepServer({ home, carried: carried('0.9.0') })
     expect(kept).toMatchObject({ did: 'kept', version: '0.10.0', other: '0.9.0' })
     expect(readFileSync(lastingPaths(home).script).equals(before)).toBe(true)
 
-    const back = keepServer({ home, carried: carried('0.9.0'), allowOlder: true })
+    const back = await keepServer({ home, carried: carried('0.9.0'), allowOlder: true })
     expect(back).toMatchObject({ did: 'moved_back', version: '0.9.0', other: '0.10.0' })
   })
 
-  it('replaces a copy cut short or changed, whichever version its first line names', () => {
+  it('replaces a copy cut short or changed, whichever version its first line names', async () => {
     const home = temp()
     const { script } = lastingPaths(home)
     const older = carried('0.9.0')
     for (const damage of ['short', 'changed', 'empty']) {
-      keepServer({ home, carried: carried('1.0.0') })
+      await keepServer({ home, carried: carried('1.0.0') })
       const whole = readFileSync(script, 'utf8')
       if (damage === 'short') writeFileSync(script, whole.slice(0, -4))
       if (damage === 'changed') writeFileSync(script, `${whole}// more\n`)
       if (damage === 'empty') writeFileSync(script, '')
-      expect(keepServer({ home, carried: older }), damage).toMatchObject({
+      expect(await keepServer({ home, carried: older }), damage).toMatchObject({
         did: 'repaired',
         version: '0.9.0',
       })
@@ -99,58 +140,167 @@ describe('the kept server', () => {
     }
   })
 
-  it('refuses to keep a damaged server, and leaves the copy there as it was', () => {
+  it('refuses to keep a damaged server, and leaves the copy there as it was', async () => {
     const home = temp()
-    keepServer({ home, carried: carried('1.0.0') })
+    await keepServer({ home, carried: carried('1.0.0') })
     const before = readFileSync(lastingPaths(home).script, 'utf8')
     const cut = carried('1.1.0')
     writeFileSync(cut, readFileSync(cut, 'utf8').slice(0, -3))
-    expect(() => keepServer({ home, carried: cut })).toThrow('npx avow-sandbox@latest')
-    expect(() => keepServer({ home, carried: join(home, 'none') })).toThrow()
+    await expect(keepServer({ home, carried: cut })).rejects.toThrow('npx avow-sandbox@latest')
+    await expect(keepServer({ home, carried: join(home, 'none') })).rejects.toThrow()
     expect(readFileSync(lastingPaths(home).script, 'utf8')).toBe(before)
   })
 
-  it('clears what a stopped command left behind once it is old, and never a fresh one', () => {
+  it('clears what a stopped command left behind once it is old, and never a fresh one', async () => {
     const home = temp()
     const { script } = lastingPaths(home)
-    mkdirSync(dirname(script), { recursive: true })
+    mkdirSync(dirname(script), { recursive: true, mode: 0o700 })
     const old = `${script}.1-aa.tmp`
     const fresh = `${script}.2-bb.tmp`
     for (const f of [old, fresh]) writeFileSync(f, 'half')
     const hoursAgo = new Date(Date.now() - 3 * 60 * 60 * 1000)
     utimesSync(old, hoursAgo, hoursAgo)
-    keepServer({ home, carried: carried('1.0.0') })
+    await keepServer({ home, carried: carried('1.0.0') })
     expect(existsSync(old)).toBe(false)
     expect(existsSync(fresh)).toBe(true)
   })
 
-  it('names Node itself on Windows, following the link fnm removes with its terminal', () => {
+  it('names Node itself on Windows, following the link fnm removes with its terminal', async () => {
     const home = temp()
     const install = join(home, 'install')
     mkdirSync(install)
     writeFileSync(join(install, 'node.exe'), '')
     mkdirSync(join(home, 'fnm_multishells'))
     symlinkSync(install, join(home, 'fnm_multishells', '12_34'), 'junction')
-    const start = (node: string) =>
-      keepServer({ home, carried: carried('1.0.0'), platform: 'win32', node }).start
+    const start = async (node: string) =>
+      (await keepServer({ home, carried: carried('1.0.0'), platform: 'win32', node })).start
     const { script, finder } = lastingPaths(home)
     const fixed = 'C:\\Program Files\\nodejs\\node.exe'
-    expect(start(fixed)).toEqual({ command: fixed, script })
-    expect(start(join(home, 'fnm_multishells', '12_34', 'node.exe')).command).toBe(
-      join(install, 'node.exe'),
-    )
+    expect(await start(fixed)).toEqual({ command: fixed, script })
+    const linked = await start(join(home, 'fnm_multishells', '12_34', 'node.exe'))
+    expect(linked.command).toBe(join(install, 'node.exe'))
     expect(existsSync(finder)).toBe(false)
+  })
+})
+
+describe.skipIf(process.platform === 'win32')('the kept server and other commands', () => {
+  it('leaves the newer of two commands that ran at once, whichever started first', async () => {
+    const home = temp()
+    const older = carried('0.9.0')
+    const newer = carried('1.0.0')
+    // The older one stops for a second once it has compared versions and written its new file.
+    const slow = patching(`fs.fsyncSync = (fd) => {
+      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 1000)
+      return real.fsyncSync(fd)
+    }`)
+    const first = finished(inProcess(keeping(home, older), slow))
+    await new Promise((next) => setTimeout(next, 700))
+    const second = finished(inProcess(keeping(home, newer)))
+    expect([(await first).code, (await second).code]).toEqual([0, 0])
+    const { script, finder } = lastingPaths(home)
+    expect(sealedVersion('server', readFileSync(script))).toBe('1.0.0')
+    expect(sealedVersion('finder', readFileSync(finder))).toBe('1.0.0')
+  })
+
+  it('leaves find-node with the newer server it belongs to, and says when that is damaged', async () => {
+    const home = temp()
+    const { finder } = lastingPaths(home)
+    await keepServer({ home, carried: carried('1.0.0') })
+    const before = readFileSync(finder, 'utf8')
+    const node = join(temp(), 'node')
+    symlinkSync(process.execPath, node)
+    const older = { home, carried: carried('0.9.0'), node }
+    expect((await keepServer(older)).did).toBe('kept')
+    expect(readFileSync(finder, 'utf8')).toBe(before)
+    for (const damage of [before.slice(0, -5), null]) {
+      if (damage === null) rmSync(finder)
+      else writeFileSync(finder, damage)
+      await expect(keepServer(older)).rejects.toThrow('npx avow-sandbox@latest update')
+    }
+    // The older version goes back whole when a person asks for that.
+    await keepServer({ ...older, allowOlder: true })
+    expect(sealedVersion('finder', readFileSync(finder))).toBe('0.9.0')
+  })
+
+  it('refuses a link at each step, and never writes or reads through one', async () => {
+    const paths = lastingPaths('/')
+    for (const step of [paths.dir, dirname(paths.script), paths.script, paths.finder]) {
+      const home = temp()
+      const elsewhere = temp()
+      await keepServer({ home, carried: carried('1.0.0') })
+      const at = join(home, step)
+      const planted = join(elsewhere, 'planted')
+      renameSync(at, planted)
+      symlinkSync(planted, at)
+      const seen = () =>
+        statSync(planted).isDirectory()
+          ? readdirSync(planted, { recursive: true }).sort().join()
+          : readFileSync(planted, 'utf8')
+      const before = seen()
+      await expect(keepServer({ home, carried: carried('1.1.0') }), step).rejects.toThrow(
+        `${at} is a link to somewhere else.`,
+      )
+      expect(seen(), step).toBe(before)
+    }
+  })
+
+  it('refuses a folder or a file others can write to at each step, the home folder too', async () => {
+    const paths = lastingPaths('/')
+    const steps = ['/', paths.dir, dirname(paths.script), paths.script, paths.finder]
+    for (const step of steps) {
+      for (const bit of [0o020, 0o002]) {
+        const home = temp()
+        await keepServer({ home, carried: carried('1.0.0') })
+        const at = step === '/' ? home : join(home, step)
+        chmodSync(at, (statSync(at).mode & 0o777) | bit)
+        await expect(keepServer({ home, carried: carried('1.1.0') }), step).rejects.toThrow(
+          `Other users of this computer can write to ${at}.`,
+        )
+        expect(sealedVersion('server', readFileSync(join(home, paths.script)))).toBe('1.0.0')
+      }
+    }
+  })
+
+  it('makes folders and files only its user can open, whatever the umask lets through', async () => {
+    const home = temp()
+    expect((await finished(inProcess(keeping(home, carried('1.0.0')), '', 'umask 000'))).code).toBe(
+      0,
+    )
+    const paths = lastingPaths(home)
+    const mode = (path: string) => statSync(path).mode & 0o777
+    expect(mode(paths.dir)).toBe(0o700)
+    expect(mode(dirname(paths.script))).toBe(0o700)
+    expect(mode(paths.script)).toBe(0o600)
+    expect(mode(paths.manifest)).toBe(0o600)
+    expect(mode(paths.finder)).toBe(0o700)
+  })
+
+  it('puts each file on the disk before it takes the place of the old one', async () => {
+    const home = temp()
+    const log = patching(`
+      const names = new Map()
+      fs.openSync = (path, ...rest) => {
+        const fd = real.openSync(path, ...rest)
+        names.set(fd, String(path))
+        return fd
+      }
+      fs.fsyncSync = (fd) => (console.log('sync ' + names.get(fd)), real.fsyncSync(fd))
+      fs.renameSync = (from, to) => (console.log('rename ' + from), real.renameSync(from, to))`)
+    const { code, out } = await finished(inProcess(keeping(home, carried('1.0.0')), log))
+    expect(code).toBe(0)
+    const steps = out.trim().split('\n')
+    expect(steps).toHaveLength(6)
+    for (let i = 0; i < 6; i += 2) {
+      expect(steps[i]?.replace('sync ', '')).toBe(steps[i + 1]?.replace('rename ', ''))
+      expect(steps[i]).toMatch(/^sync /)
+    }
   })
 })
 
 describe('the server the build carries', () => {
   it('is one whole file at this version, with the licences of what it holds', () => {
     const text = readFileSync(BUILT, 'utf8')
-    const line = text.slice(0, text.indexOf('\n'))
-    const sha256 = createHash('sha256')
-      .update(text.slice(line.length + 1))
-      .digest('hex')
-    expect(readServerHeader(line)).toEqual({ version: VERSION, sha256 })
+    expect(sealedVersion('server', Buffer.from(text))).toBe(VERSION)
     // Nothing outside Node is left to load, so the copy needs no node_modules beside it.
     const loads = [...text.matchAll(/^import .*from ["']([^"']+)["'];?$/gm)].map((m) => m[1])
     expect(loads.length).toBeGreaterThan(5)
@@ -163,13 +313,16 @@ describe('the server the build carries', () => {
 })
 
 /** The first two answers an MCP client gets from a server it starts with `line`. */
-function handshake(line: { command: string; args: string[] }, o: { home: string; cwd: string }) {
+function handshake(
+  line: { command: string; args: string[] },
+  o: { home: string; cwd: string; env?: NodeJS.ProcessEnv },
+) {
   const ask = (id: number, method: string, params: object) =>
     `${JSON.stringify({ jsonrpc: '2.0', id, method, params })}\n`
   const done = spawnSync(line.command, line.args, {
     cwd: o.cwd,
     // What an app opened from the macOS Dock gets, and nothing a terminal would add.
-    env: { HOME: o.home, PATH: '/usr/bin:/bin:/usr/sbin:/sbin', AVOW_NO_BROWSER: '1' },
+    env: { HOME: o.home, PATH: '/usr/bin:/bin:/usr/sbin:/sbin', AVOW_NO_BROWSER: '1', ...o.env },
     input:
       ask(1, 'initialize', {
         protocolVersion: '2025-06-18',
@@ -193,13 +346,15 @@ describe.skipIf(process.platform === 'win32')('a setup that lasts', () => {
   const cursorLine = (home: string) =>
     JSON.parse(readFileSync(join(home, '.cursor', 'mcp.json'), 'utf8')).mcpServers['avow-sandbox']
 
-  it("starts from a client's own line once the Node that wrote it has moved", () => {
+  it("starts from a client's own line once the Node that wrote it has moved", async () => {
     const home = temp()
     // Homebrew and nvm keep each version in a folder named for it, which an upgrade removes.
     const first = join(home, '.nvm', 'versions', 'node', 'v22.12.0')
     const node = join(first, 'bin', 'node')
     mkdirSync(dirname(node), { recursive: true })
     symlinkSync(process.execPath, node)
+    // A package.json above the server that says otherwise doesn't change how Node reads it.
+    writeFileSync(join(home, 'package.json'), '{ "type": "commonjs" }')
     const done = run(CLI, home, ['init', 'cursor'])
     expect(done.status, done.stderr).toBe(0)
     const line = cursorLine(home)
@@ -207,11 +362,14 @@ describe.skipIf(process.platform === 'win32')('a setup that lasts', () => {
     expect(line).toEqual({ command: finder, args: [script, '--agent', 'agent'] })
     expect(JSON.stringify(line)).not.toContain(DIST)
 
-    keepServer({ home, node, carried: BUILT })
+    await keepServer({ home, node, carried: BUILT })
     renameSync(first, join(home, '.nvm', 'versions', 'node', 'v24.0.0'))
     const told = handshake(line, { home, cwd: temp() })
     expect(told.stdout, told.stderr).toContain('"name":"avow-sandbox"')
     expect(told.stdout).toContain('"want"')
+    // Nor does it rest on Node guessing the kind of file, which a person can turn off.
+    const env = { NODE_OPTIONS: '--no-experimental-detect-module' }
+    expect(handshake(line, { home, cwd: temp(), env }).stdout).toContain('"name":"avow-sandbox"')
   })
 
   it('repairs a line into the npx cache when init runs again, keeping its tool sets', () => {
@@ -255,21 +413,17 @@ describe.skipIf(process.platform === 'win32')('a setup that lasts', () => {
     expect(done.stderr).toContain(`Avow's server ${VERSION} is kept in`)
   })
 
-  it('leaves the old copy whole when the command is killed before the new one is in place', () => {
+  it('leaves the old copy whole when the command is killed before the new one is in place', async () => {
     const home = temp()
-    keepServer({ home, carried: carried('0.0.1') })
+    await keepServer({ home, carried: carried('0.0.1') })
     const { script } = lastingPaths(home)
     const before = readFileSync(script, 'utf8')
     // Dies at the moment the server's new file would take the old one's place.
     const dies = `data:text/javascript,${encodeURIComponent(
-      `import fs from 'node:fs'
-       import { syncBuiltinESMExports } from 'node:module'
-       const real = fs.renameSync
-       fs.renameSync = (from, to) => {
-         if (to.endsWith('mcp.js')) process.kill(process.pid, 'SIGKILL')
-         return real(from, to)
-       }
-       syncBuiltinESMExports()`,
+      patching(`fs.renameSync = (from, to) => {
+        if (to.endsWith('mcp.js')) process.kill(process.pid, 'SIGKILL')
+        return real.renameSync(from, to)
+      }`),
     )}`
     const killed = spawnSync(process.execPath, ['--import', dies, CLI, 'update'], {
       cwd: home,
@@ -290,17 +444,13 @@ describe.skipIf(process.platform === 'win32')('a setup that lasts', () => {
     const { script } = lastingPaths(home)
     const a = carried('1.0.0', `// ${'a'.repeat(3_000_000)}\n`)
     const b = carried('1.0.0', `// ${'b'.repeat(3_000_000)}\n`)
-    keepServer({ home, carried: a })
+    await keepServer({ home, carried: a })
     const module = JSON.stringify(join(DIST, 'node', 'lasting-server.js'))
-    const writer = (from: string) =>
-      new Promise<number | null>((done) => {
-        const code = `import { keepServer } from ${module}
-          for (let i = 0; i < 15; i++) keepServer({ home: ${JSON.stringify(home)}, carried: ${JSON.stringify(from)} })`
-        spawn(process.execPath, ['--input-type=module', '-e', code], { stdio: 'inherit' }).on(
-          'exit',
-          done,
-        )
-      })
+    const writer = async (from: string) => {
+      const code = `import { keepServer } from ${module}
+        for (let i = 0; i < 15; i++) await keepServer({ home: ${JSON.stringify(home)}, carried: ${JSON.stringify(from)} })`
+      return (await finished(inProcess(code))).code
+    }
     const whole = new Set([readFileSync(a, 'utf8'), readFileSync(b, 'utf8')])
     let writing = true
     const codes = Promise.all([writer(a), writer(b)]).finally(() => {
@@ -319,13 +469,77 @@ describe.skipIf(process.platform === 'win32')('a setup that lasts', () => {
 
   it('says what stopped it when the home folder cannot be written, and changes no client', () => {
     const home = temp()
-    mkdirSync(join(home, '.avow'))
-    writeFileSync(join(home, '.avow', 'server'), 'a file where the folder goes')
+    const { dir } = lastingPaths(home)
+    writeFileSync(dir, 'a file where the folder goes')
     const done = run(CLI, home, ['init', 'cursor'])
     expect(done.status).toBe(1)
     expect(done.stdout).toContain("Avow's server couldn't be kept in your home folder")
     expect(existsSync(join(home, '.cursor', 'mcp.json'))).toBe(false)
-    rmSync(join(home, '.avow', 'server'))
+    rmSync(dir)
     expect(run(CLI, home, ['init', 'cursor']).status).toBe(0)
+  })
+
+  /** This test's Node copied into a project, as npm's node package keeps one there. */
+  function project() {
+    const app = join(temp(), 'my app')
+    const node = join(app, 'node_modules', 'node', 'bin', 'node')
+    const tool = join(app, 'tools', 'node')
+    for (const file of [node, tool]) {
+      mkdirSync(dirname(file), { recursive: true })
+      copyFileSync(process.execPath, file)
+    }
+    writeFileSync(join(app, 'package.json'), '{}')
+    mkdirSync(join(app, 'packages', 'one'), { recursive: true })
+    return { app, node, tool }
+  }
+
+  /** What a command run from a project left behind: nothing of the project's, and another Node. */
+  function expectNoProjectNode(done: SpawnSyncReturns<string>, home: string, app: string) {
+    expect(done.status, done.stdout + done.stderr).toBe(0)
+    const finder = readFileSync(lastingPaths(home).finder, 'utf8')
+    expect(finder).not.toContain(app)
+    const chosen = /Avow's server starts with (.+) instead\./.exec(done.stdout + done.stderr)?.[1]
+    expect(chosen).toBeDefined()
+    expect(finder).toContain(chosen)
+    expect(done.stdout + done.stderr).toContain('has a Node of its own')
+  }
+
+  it("never records a project's own Node for every client, and says which it chose", () => {
+    const { app, node, tool } = project()
+    const outside = join(temp(), 'bin')
+    mkdirSync(outside)
+    symlinkSync(process.execPath, join(outside, 'node'))
+    const from = (cwd: string, using: string, args: string[]) => {
+      const home = temp()
+      // npx puts the project's own Node first, and the person's comes after it.
+      const path = `${dirname(using)}:${outside}:/usr/bin:/bin`
+      const env = { ...process.env, HOME: home, AVOW_AGENT: '', CLAUDE_CONFIG_DIR: '', PATH: path }
+      const { INIT_CWD: _npm, ...clean } = env as NodeJS.ProcessEnv
+      return { home, done: spawnSync(using, [CLI, ...args], { cwd, env: clean, encoding: 'utf8' }) }
+    }
+    const folder = temp()
+    mkdirSync(join(folder, '.avow'))
+    for (const [cwd, using, args] of [
+      [app, node, ['init', 'cursor']],
+      [app, node, ['update']],
+      [app, tool, ['init', 'cursor']],
+      [join(app, 'packages', 'one'), tool, ['init', 'cursor']],
+      // A leading --dir moves the command to another folder, and the project still supplied Node.
+      [app, tool, ['--dir', folder, 'mcp', 'add', 'config']],
+    ] as const) {
+      const { home, done } = from(cwd, using, [...args])
+      expectNoProjectNode(done, home, app)
+    }
+  }, 60_000)
+
+  it("stops with nothing kept when a project's Node is the only one there is", async () => {
+    const { app, node } = project()
+    const home = temp()
+    const only = { home, carried: carried('1.0.0'), node, folders: [app], places: [] }
+    await expect(keepServer({ ...only, env: { PATH: dirname(node) } })).rejects.toThrow(
+      'Run it again from a folder outside the project',
+    )
+    expect(existsSync(lastingPaths(home).finder)).toBe(false)
+    expect(existsSync(lastingPaths(home).script)).toBe(false)
   })
 })

@@ -5,7 +5,7 @@ import { isSessionId } from '@avow-finance/spec'
 import type { SandboxPlatform } from '../sandbox/agent.js'
 import { type SandboxStore, type SandboxStoreItem, storeItemFile } from '../sandbox/store.js'
 import { agentPlaceOf, SANDBOX_DIR } from './agent-home.js'
-import { BUYING_LOCK, type LockFacts, machineFacts, takeListenLock } from './listen-lock.js'
+import { BUYING_LOCK, type LockFacts, waitForLock } from './listen-lock.js'
 
 export { SANDBOX_DIR }
 
@@ -31,9 +31,6 @@ export function keepOutOfGit(dir: string): void {
     if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error
   }
 }
-
-/** How long a store waits for another process to finish sending an order from its folder, in ms. */
-const BUYING_WAIT_MS = 30_000
 
 /**
  * Makes an agent's folder only its user can enter, with the `.gitignore` every key folder holds,
@@ -62,20 +59,14 @@ export function fileStore(
     place: resolve(dir),
     // Another process sending an order from the folder holds it for a moment, so this one waits.
     async hold() {
-      const until = Date.now() + (lock.waitMs ?? BUYING_WAIT_MS)
-      for (;;) {
-        const taken = await takeListenLock(dir, lock.facts ?? machineFacts(), BUYING_LOCK)
-        if (taken.ok) {
-          keepOutOfGit(dir)
-          return taken.release
-        }
-        if (Date.now() >= until) {
-          throw new Error(
-            `Another process is sending an order from ${dir}. ${taken.why} Once you're sure none is, remove ${taken.file}.`,
-          )
-        }
-        await new Promise((done) => setTimeout(done, 100))
+      const taken = await waitForLock(dir, BUYING_LOCK, lock)
+      if (!taken.ok) {
+        throw new Error(
+          `Another process is sending an order from ${dir}. ${taken.why} Once you're sure none is, remove ${taken.file}.`,
+        )
       }
+      keepOutOfGit(dir)
+      return taken.release
     },
     async read(item) {
       try {

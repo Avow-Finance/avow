@@ -1,4 +1,4 @@
-import { dirname, join } from 'node:path'
+import { dirname, join, resolve } from 'node:path'
 import type { AgentPlace } from './agent-home.js'
 import {
   type ClientDeps,
@@ -56,7 +56,13 @@ export function vscodeUserConfig(deps: Pick<ClientDeps, 'home' | 'platform' | 'a
  * that name, nothing, or a file that didn't read.
  */
 export type ClientAgent =
-  | { at: 'agent'; agent: ServerAgent; args: readonly string[] }
+  | {
+      at: 'agent'
+      agent: ServerAgent
+      args: readonly string[]
+      /** The names of the environment variables it sets, which no command here ever sets. */
+      env: readonly string[]
+    }
   | { at: 'other' }
   | { at: 'none' }
   | { at: 'unread'; file: string }
@@ -67,12 +73,20 @@ function argsOf(entry: unknown): string[] | null {
   return Array.isArray(args) && args.every((a) => typeof a === 'string') ? args : null
 }
 
+/** The names of the environment variables a JSON entry sets. */
+function envOf(entry: unknown): string[] {
+  const env = (entry as { env?: unknown } | null)?.env
+  return typeof env === 'object' && env !== null ? Object.keys(env).sort() : []
+}
+
 /** What an entry found under the server's name starts. */
 function startsOf(entry: unknown): ClientAgent {
   if (entry === undefined) return { at: 'none' }
   const args = argsOf(entry)
   const agent = args === null ? null : serverAgentOf(args)
-  return args === null || agent === null ? { at: 'other' } : { at: 'agent', agent, args }
+  return args === null || agent === null
+    ? { at: 'other' }
+    : { at: 'agent', agent, args, env: envOf(entry) }
 }
 
 /** The entry a JSON settings file holds under the server's name, in the key it keeps servers in. */
@@ -141,6 +155,9 @@ function tomlStrings(text: string): string[] | null {
   }
 }
 
+/** The table where Codex keeps the environment variables the server's entry sets. */
+const ENV_TABLE = new RegExp(`^\\s*\\[mcp_servers\\.["']?${SERVER_NAME}["']?\\.env\\]`, 'm')
+
 /**
  * What Codex's TOML settings start under the server's name, read from its table's `args`: a list of
  * strings on one line or several, quoted either way TOML allows. A form this doesn't read, such as
@@ -158,7 +175,10 @@ export function codexAgentOf(text: string, file: string): ClientAgent {
   const args = /^\s*args\s*=\s*\[/m.exec(body)
   if (args === null) return { at: 'other' }
   const words = tomlStrings(body.slice(args.index + args[0].length))
-  return words === null ? { at: 'unread', file } : startsOf({ args: words })
+  if (words === null) return { at: 'unread', file }
+  // The variables are in the table or in one of its own, and which they are isn't read.
+  const setsEnv = /^\s*env\s*=/m.test(body) || ENV_TABLE.test(text)
+  return startsOf({ args: words, env: setsEnv ? { env: '' } : {} })
 }
 
 /** What each client starts under Avow's server name in every folder. */
@@ -168,6 +188,11 @@ export function clientAgents(deps: ClientDeps): Record<McpClient, ClientAgent> {
     let text: string | null
     try {
       text = deps.read(file)
+    } catch {
+      return { at: 'unread', file }
+    }
+    try {
+      JSON.parse(text ?? '{}')
     } catch {
       return { at: 'unread', file }
     }
@@ -224,3 +249,60 @@ export function toolSetsHeld(
 /** What a command says when the line it wrote kept the tool sets the one before it named. */
 export const keptToolSetsLine = (sets: readonly ToolSet[]): string =>
   `It still lists the tool sets ${listed(sets)}, as before. Add --tools buying to list the buying tools alone.`
+
+/** A line some client keeps that starts Avow's server. */
+export interface AvowLine {
+  client: McpClient
+  /** The folder the client keeps it for, or null where it's for every folder. */
+  folder: string | null
+  agent: ServerAgent
+  args: readonly string[]
+  env: readonly string[]
+}
+
+/**
+ * Every line this machine's clients keep that starts Avow's server, as far as they can be found:
+ * each client's own for every folder, Claude Code's for one folder, and Cursor's in the project
+ * files of `cwd` and of each folder another line names. No client lists the projects Cursor has
+ * opened, so one of those can hold a line this doesn't find. `unread` names each file that didn't
+ * read, which could hold one too.
+ */
+export function avowLines(
+  deps: ClientDeps,
+  cwd: string,
+): { lines: AvowLine[]; unread: { client: McpClient; file: string }[] } {
+  const lines: AvowLine[] = []
+  const unread: { client: McpClient; file: string }[] = []
+  const add = (client: McpClient, folder: string | null, held: ClientAgent) => {
+    if (held.at === 'agent') {
+      lines.push({ client, folder, agent: held.agent, args: held.args, env: held.env })
+    } else if (held.at === 'unread') unread.push({ client, file: held.file })
+  }
+  const everywhere = clientAgents(deps)
+  for (const client of MCP_CLIENTS) add(client, null, everywhere[client])
+  if (everywhere['claude-code'].at !== 'unread') {
+    const text = deps.read(claudeCodeConfig(deps))
+    for (const { folder, entry } of claudeCodeEntries(text ?? '', SERVER_NAME).local) {
+      if (entry.kind === 'stdio') add('claude-code', folder, startsOf(entry.server))
+    }
+  }
+  const projects = new Set([
+    resolve(cwd),
+    ...lines.flatMap((l) => [
+      ...(l.folder === null ? [] : [l.folder]),
+      ...(l.agent.kind === 'folder' ? [l.agent.folder] : []),
+    ]),
+  ])
+  // The home folder's own file is the one Cursor reads for every project.
+  projects.delete(resolve(deps.home))
+  for (const folder of projects) {
+    add('cursor', folder, fromJson(cursorProjectConfig(folder), 'mcpServers', deps))
+  }
+  return { lines, unread }
+}
+
+/** What a command says about the Cursor projects it can't find, or null where Cursor isn't here. */
+export const otherProjectsLine = (deps: ClientDeps): string | null =>
+  installedClients(deps).includes('cursor')
+    ? "Cursor doesn't list its projects, so this can't see one whose own .cursor/mcp.json starts Avow. Run this in that project too."
+    : null

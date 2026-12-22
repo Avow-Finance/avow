@@ -4,12 +4,11 @@
 // exactly what the server loads, and the SDK's graph test pins that none of it holds the business's
 // key. The packages inside come from the lockfile, and their licences go beside the file.
 
-import { createHash } from 'node:crypto'
 import { mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { build } from 'esbuild'
-import { serverHeader } from './dist/node/server-header.js'
+import { seal } from './dist/node/sealed-file.js'
 
 const here = fileURLToPath(new URL('.', import.meta.url))
 const out = join(here, 'dist', 'server')
@@ -38,8 +37,7 @@ const { outputFiles, metafile } = await build({
 
 // Node is always named to run it, so the shebang goes and the first line says what the file is.
 const body = outputFiles[0].text.replace(/^#!.*\n/, '')
-const sha256 = createHash('sha256').update(body).digest('hex')
-writeFileSync(join(out, 'mcp.js'), `${serverHeader({ version, sha256 })}\n${body}`)
+writeFileSync(join(out, 'mcp.js'), seal('server', version, body))
 
 /** The folder of the package from npm that a bundled file belongs to, or null for Avow's own. */
 const packageDir = (input) => /^(.*node_modules\/(?:@[^/]+\/)?[^/]+)\//.exec(input)?.[1] ?? null

@@ -3754,7 +3754,11 @@ export function serve(
  * Adds the server to one MCP client, or prints the block any other client reads, against this
  * folder's agent.
  */
-function add(client: string | undefined, dir: string, given: readonly ToolSet[] | null): number {
+async function add(
+  client: string | undefined,
+  dir: string,
+  given: readonly ToolSet[] | null,
+): Promise<number> {
   if (client !== 'config' && !isMcpClient(client)) {
     console.error(
       `Use avow-sandbox mcp add with one of ${MCP_CLIENTS.join(', ')}, or avow-sandbox mcp add config for the block any other MCP client reads.`,
@@ -3764,7 +3768,7 @@ function add(client: string | undefined, dir: string, given: readonly ToolSet[] 
   const place = folderAgent(dir)
   let kept: KeptServer
   try {
-    kept = keepServer()
+    kept = await keepServer()
   } catch (error) {
     console.error(notKeptWords(error))
     return 1
@@ -3839,10 +3843,10 @@ export function serverPlace(
  * `avow-sandbox-mcp [add <client> | add config | --agent <name> | --dir <folder>] [--tools <sets>]`, which `avow-sandbox mcp` runs too, so npx
  * finds it with nothing installed first.
  */
-export function mcpCommand(
+export async function mcpCommand(
   argv: readonly string[],
   options: { folderChosen?: boolean } = {},
-): void {
+): Promise<void> {
   const tools = argv.indexOf('--tools')
   const named = tools >= 0 ? readToolSets(argv[tools + 1] ?? '') : null
   const folderChosen = options.folderChosen === true
@@ -3862,7 +3866,7 @@ export function mcpCommand(
       process.exitCode = 1
       return
     }
-    process.exitCode = add(argv[1], process.cwd(), named ? named.sets : null)
+    process.exitCode = await add(argv[1], process.cwd(), named ? named.sets : null)
     return
   }
   const place = serverPlace(argv, process.env, process.cwd(), homedir(), folderChosen)
@@ -3885,6 +3889,6 @@ export function mcpCommand(
   serve(place.place, undefined, { toolSets: [...(named?.sets ?? []), ...fromEnv.sets] })
 }
 
-if (isMain) mcpCommand(process.argv.slice(2))
+if (isMain) void mcpCommand(process.argv.slice(2))
 
 export { SANDBOX_TOOLS }

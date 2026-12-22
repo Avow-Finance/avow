@@ -28,10 +28,14 @@ export const LISTEN_LOCK = 'listen.lock'
 /** The file in `.avow` that says which process is sending a buyer's order from the folder. */
 export const BUYING_LOCK = 'buying.lock'
 
+/** The file beside the kept MCP server that says which command is changing it. */
+export const SERVER_LOCK = 'server.lock'
+
 /** Who holds each lock, as its refusals name them. */
 const HOLDERS: Record<string, string> = {
   [LISTEN_LOCK]: 'listener',
   [BUYING_LOCK]: 'process sending an order',
+  [SERVER_LOCK]: "command changing Avow's server",
 }
 
 /** How long a lock that doesn't read yet counts as one being written, in ms. */
@@ -241,5 +245,19 @@ export async function takeListenLock(
     } catch {
       // Renamed into place, or never written.
     }
+  }
+}
+
+/** Takes a lock another process holds for a moment, asking again until `waitMs` is up. */
+export async function waitForLock(
+  dir: string,
+  name: string,
+  { facts = machineFacts(), waitMs = 30_000 }: { facts?: LockFacts; waitMs?: number } = {},
+): Promise<ListenLock> {
+  const until = Date.now() + waitMs
+  for (;;) {
+    const taken = await takeListenLock(dir, facts, name)
+    if (taken.ok || Date.now() >= until) return taken
+    await sleep(100)
   }
 }

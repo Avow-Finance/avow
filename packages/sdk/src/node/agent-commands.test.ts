@@ -17,7 +17,7 @@ import { fileURLToPath } from 'node:url'
 import { describe, expect, it } from 'vitest'
 import { type AgentCommandDeps, agentCommand, initCommand, SAY_NEXT } from './agent-commands.js'
 import { agentsRoot, existingHomeAgent, folderHoldsAgent, homeAgentNames } from './agent-home.js'
-import { type KeptServer, lastingPaths } from './lasting-server.js'
+import type { KeptServer } from './lasting-server.js'
 import { claudeCodeConfig, type McpClient } from './mcp-clients.js'
 
 const DIST = join(dirname(fileURLToPath(import.meta.url)), '..', '..', 'dist', 'node')
@@ -27,6 +27,8 @@ const KEPT: KeptServer = {
   did: 'same',
   version: '1.0.0',
   dir: '/srv',
+  node: '/usr/bin/node',
+  passedOver: null,
   start: { command: '/srv/find-node', script: '/srv/node/mcp.js' },
 }
 
@@ -75,7 +77,7 @@ function world(
             printed.push(q)
             return answers.shift() ?? null
           },
-    keep: () => KEPT,
+    keep: async () => KEPT,
     clients: {
       run(command, args) {
         ran.push([command, ...args])
@@ -186,7 +188,7 @@ describe('init', () => {
 
   it('says when it kept or updated the server, before what the client starts now', async () => {
     const w = world({ installed: ['cursor'] })
-    w.deps.keep = () => ({ ...KEPT, did: 'updated', other: '0.9.0' })
+    w.deps.keep = async () => ({ ...KEPT, did: 'updated', other: '0.9.0' })
     expect(await initCommand([], w.deps)).toBe(0)
     const at = w.printed.findIndex((l) => l.includes("Updated Avow's server from 0.9.0 to 1.0.0"))
     expect(at).toBeGreaterThan(0)
@@ -197,7 +199,7 @@ describe('init', () => {
   it('gives no client a line when the server could not be kept', async () => {
     for (const client of ['codex', 'config']) {
       const w = world()
-      w.deps.keep = () => {
+      w.deps.keep = async () => {
         throw new Error('EROFS')
       }
       expect(await initCommand([client], w.deps)).toBe(1)
@@ -432,13 +434,10 @@ describe('agent adopt', () => {
     const w = world({ installed: ['codex'] })
     await initCommand(['--name', 'seller'], w.deps)
     writeFileSync(join(w.home, '.avow', 'agent.json'), '{"home":1}')
-    // The server every client starts stays too, since no agent made there owns it.
-    mkdirSync(lastingPaths(w.home).dir)
     expect(folderHoldsAgent(w.home, w.home)).toBe(true)
     expect(await agentCommand(['adopt', 'buyer'], w.deps)).toBe(0)
     expect(readFileSync(join(agentsRoot(w.home), 'buyer', 'agent.json'), 'utf8')).toBe('{"home":1}')
     expect(existsSync(join(agentsRoot(w.home), 'seller'))).toBe(true)
-    expect(existsSync(lastingPaths(w.home).dir)).toBe(true)
     expect(folderHoldsAgent(w.home, w.home)).toBe(false)
   })
 })

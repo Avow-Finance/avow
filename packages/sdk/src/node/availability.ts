@@ -74,6 +74,7 @@ export const COMMAND_AVAILABILITY = {
   init: KEEPS_SERVER,
   agent: KEEPS_SERVER,
   update: { status: 'next-release' },
+  remove: { status: 'next-release' },
   start: TESTNET,
   job: TESTNET,
   connect: TESTNET,

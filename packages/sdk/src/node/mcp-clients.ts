@@ -76,15 +76,29 @@ function onPath(command: string, env: NodeJS.ProcessEnv = process.env): boolean 
   return false
 }
 
+/**
+ * How a client's own command is started. It's often a .cmd file on Windows, which only the shell
+ * runs there, and Node hands that shell the words with no quotes, so a path with a space would
+ * come apart.
+ */
+export function clientStart(
+  platform: NodeJS.Platform,
+  command: string,
+  args: readonly string[],
+): { command: string; args: string[]; shell: boolean } {
+  return platform === 'win32'
+    ? { command: windowsLine([command, ...args]), args: [], shell: true }
+    : { command, args: [...args], shell: false }
+}
+
 export const machine: ClientDeps = {
   run(command, args, { quiet = false, cwd }: { quiet?: boolean; cwd?: string } = {}) {
-    const options = { stdio: quiet ? 'ignore' : 'inherit', cwd } as const
-    // A client's command is often a .cmd file on Windows, which only its shell runs, and Node hands
-    // that shell the words with no quotes, so a path with a space would come apart there.
-    const result =
-      process.platform === 'win32'
-        ? spawnSync(windowsLine([command, ...args]), { ...options, shell: true })
-        : spawnSync(command, [...args], options)
+    const start = clientStart(process.platform, command, args)
+    const result = spawnSync(start.command, start.args, {
+      stdio: quiet ? 'ignore' : 'inherit',
+      shell: start.shell,
+      cwd,
+    })
     return !result.error && result.status === 0
   },
   read: (file) => (existsSync(file) ? readFileSync(file, 'utf8') : null),

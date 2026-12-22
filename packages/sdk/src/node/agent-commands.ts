@@ -69,7 +69,7 @@ export interface AgentCommandDeps {
   /** Asks one question at a terminal, or null where nobody can type. */
   ask: ((question: string) => Promise<string | null>) | null
   /** Keeps the server this command carries as the copy every client starts. */
-  keep(): KeptServer
+  keep(): Promise<KeptServer>
 }
 
 /** This machine, with the terminal's question when one is open. */
@@ -174,15 +174,15 @@ async function pickClient(
  * server kept in the home folder, which this keeps first, so running it again repairs a line or a
  * copy that stopped working. A line this takes the place of keeps the tool sets it named.
  */
-function register(
+async function register(
   client: McpClient | 'config',
   place: Extract<AgentPlace, { kind: 'home' }>,
   toolSets: readonly ToolSet[] | null,
   deps: AgentCommandDeps,
-): boolean {
+): Promise<boolean> {
   let kept: KeptServer
   try {
-    kept = deps.keep()
+    kept = await deps.keep()
   } catch (error) {
     deps.print(notKeptWords(error))
     return false
@@ -230,7 +230,7 @@ export async function initCommand(
   deps.print(
     `${made ? 'Made' : 'Using'} your agent named ${named.name}, kept in ${place.state}. Its key is made there when it first connects, and stays there.`,
   )
-  if (!register(client.client, place, tools.sets, deps)) return 1
+  if (!(await register(client.client, place, tools.sets, deps))) return 1
   deps.print(SAY_NEXT)
   return 0
 }
@@ -334,7 +334,7 @@ async function useAgent(argv: readonly string[], deps: AgentCommandDeps): Promis
   if ('error' in tools) return fail(deps, tools.error)
   const client = await pickClient(clientName, `npx avow-sandbox agent use ${named.name}`, deps)
   if ('error' in client) return fail(deps, client.error)
-  return register(client.client, place, tools.sets, deps) ? 0 : 1
+  return (await register(client.client, place, tools.sets, deps)) ? 0 : 1
 }
 
 /**

@@ -1,6 +1,5 @@
-import { createHash, randomBytes } from 'node:crypto'
+import { randomBytes } from 'node:crypto'
 import {
-  chmodSync,
   closeSync,
   fsyncSync,
   mkdirSync,
@@ -16,14 +15,16 @@ import {
 import { homedir } from 'node:os'
 import { basename, dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { SANDBOX_DIR, SERVER_FOLDER } from './agent-home.js'
-import { findNodeScript } from './find-node.js'
+import { chooseNode, inProjectAt, startFolders } from './choose-node.js'
+import { findNodeScript, nodePlaces } from './find-node.js'
+import { SERVER_LOCK, waitForLock } from './listen-lock.js'
 import type { ServerStart } from './mcp-clients.js'
-import { readServerHeader } from './server-header.js'
+import { ownPath } from './own-files.js'
+import { sealedVersion } from './sealed-file.js'
 
 /**
- * The copy of the MCP server every client starts, kept in the home folder under `.avow/server`. A
- * line that named the package where npx unpacked it would stop working once npm cleared its cache,
+ * The copy of the MCP server every client starts, kept in the home folder's `.avow-server`. A line
+ * that named the package where npx unpacked it would stop working once npm cleared its cache,
  * and would change under the client each time npx fetched a newer version. The copy changes only
  * when a person runs `init`, `agent use`, `mcp add` or `update`, and it comes from the package that
  * command runs from, so nothing here downloads anything.
@@ -32,13 +33,21 @@ import { readServerHeader } from './server-header.js'
  * - `find-node` starts it with a Node that can run it, on macOS and Linux.
  * - `package.json` says the file is an ES module, whatever a `package.json` above it says.
  *
- * Every client shares the one copy. Each file is written beside its place and renamed over it, so a
- * command that's stopped part way leaves the old copy whole, and two at once leave one or the other.
+ * Every client shares the one copy. One command changes it at a time, and each file is written
+ * beside its place and renamed over it, so a command that's stopped part way leaves a server that
+ * starts. The server and `find-node` go together, so an older command changes neither.
+ *
+ * It has a folder of its own beside `.avow`, which holds the agents' keys. An `agent adopt` from
+ * before this copy existed moves whatever it doesn't know out of the home folder's `.avow`, and a
+ * person can delete this folder without losing a key.
  */
+
+/** The folder in the home folder that holds the copy. */
+const SERVER_DIR = '.avow-server'
 
 /** Where the copy's files are, for a home folder. */
 export function lastingPaths(home: string = homedir()) {
-  const dir = join(home, SANDBOX_DIR, SERVER_FOLDER)
+  const dir = join(home, SERVER_DIR)
   return {
     dir,
     // The same ending the package's own server has, so every version reads the line as Avow's.
@@ -55,6 +64,10 @@ export type KeptServer = {
   /** The version the copy is at now. */
   version: string
   dir: string
+  /** The Node a project supplied, passed over for the one in `node`, or null where none was. */
+  passedOver: string | null
+  /** The Node the copy starts with first, or null where this command left the copy as it was. */
+  node: string | null
 } & (
   | {
       /** `made` where there was none, `repaired` where the one there was damaged, and `same`. */
@@ -72,17 +85,6 @@ export type KeptServer = {
 
 /** The server as the package this command runs from carries it. */
 const CARRIED = fileURLToPath(new URL('../server/mcp.js', import.meta.url))
-
-/** The version of a whole server file, or null for one cut short, changed or not a server. */
-function wholeVersion(bytes: Buffer): string | null {
-  const end = bytes.indexOf('\n')
-  const header = end < 0 ? null : readServerHeader(bytes.toString('utf8', 0, end))
-  if (header === null) return null
-  const sha256 = createHash('sha256')
-    .update(bytes.subarray(end + 1))
-    .digest('hex')
-  return sha256 === header.sha256 ? header.version : null
-}
 
 /** A file's bytes, or null where there's no such file. */
 function bytesOf(file: string): Buffer | null {
@@ -133,73 +135,146 @@ function clearLeftBehind(file: string): void {
 }
 
 /**
- * The Node a client's line names on Windows, where there's no script to find one: the one running
- * this command, by the path it was started from, which an upgrade keeps. fnm starts Node through a
- * link that goes with the terminal, so that one is followed to the install behind it.
+ * The Node a client's line names on Windows, where there's no script to find one, by the path it was
+ * started from, which an upgrade keeps. fnm starts Node through a link that goes with the terminal,
+ * so that one is followed to the install behind it.
  */
 function nodeOnWindows(node: string): string {
   return /[\\/]fnm_multishells[\\/]/.test(node) ? realpathSync.native(node) : node
 }
 
+/** Checks each step on the way to the copy, and each file of it, is this user's own. */
+function checkOwn(home: string): void {
+  const { dir, script, finder, manifest } = lastingPaths(home)
+  ownPath(home, 'folder')
+  if (!ownPath(dir, 'folder')) return
+  ownPath(dirname(script), 'folder')
+  for (const file of [script, finder, manifest, join(dir, SERVER_LOCK)]) ownPath(file, 'file')
+}
+
+/** Runs `change` while no other command changes the copy, once each step to it is checked. */
+export async function changingServer<T>(home: string, change: () => T): Promise<T> {
+  const { dir, script } = lastingPaths(home)
+  checkOwn(home)
+  mkdirSync(dirname(script), { recursive: true, mode: 0o700 })
+  // Made just now or not, what's there has to be this user's before anything is written in it.
+  checkOwn(home)
+  const lock = await waitForLock(dir, SERVER_LOCK)
+  if (!lock.ok) {
+    throw new Error(`${lock.why} Once you're sure none is, remove ${lock.file} and run this again.`)
+  }
+  try {
+    return change()
+  } finally {
+    lock.release()
+  }
+}
+
+/** What a test replaces of this machine and package. */
+export interface KeepOptions {
+  home?: string
+  allowOlder?: boolean
+  platform?: NodeJS.Platform
+  node?: string
+  carried?: string
+  folders?: readonly string[]
+  env?: NodeJS.ProcessEnv
+  places?: readonly string[]
+}
+
 /**
  * Keeps the server this command carries as the copy every client starts, and says what it did. A
- * newer copy already there stays unless `allowOlder`, so a command from an old npx cache never
- * brings an old version back. A copy that's damaged is replaced by whichever version this is. It
- * throws where the folder can't be written, and leaves the copy there as it was.
+ * newer copy already there stays whole, `find-node` with it, unless `allowOlder`, so a command from
+ * an old npx cache never brings an old version back. A copy that's damaged is replaced by whichever
+ * version this is. It throws where the copy can't be kept safely, and leaves what was there.
  */
-export function keepServer(
-  o: {
-    home?: string
-    allowOlder?: boolean
-    platform?: NodeJS.Platform
-    node?: string
-    carried?: string
-  } = {},
-): KeptServer {
-  const { home, allowOlder = false, platform = process.platform, node = process.execPath } = o
+export async function keepServer(o: KeepOptions = {}): Promise<KeptServer> {
+  const { allowOlder = false, node = process.execPath, env = process.env } = o
+  const windows = (o.platform ?? process.platform) === 'win32'
+  const folders = o.folders ?? startFolders(env)
   const bytes = bytesOf(o.carried ?? CARRIED)
-  const version = bytes === null ? null : wholeVersion(bytes)
+  const version = bytes === null ? null : sealedVersion('server', bytes)
   if (bytes === null || version === null) {
     throw new Error(
       "This copy of Avow doesn't carry the server whole. Run it as npx avow-sandbox@latest instead.",
     )
   }
+  // The home folder can be reached through a link of the system's own, such as /home.
+  const home = realpathSync(o.home ?? homedir())
   const paths = lastingPaths(home)
-  mkdirSync(dirname(paths.script), { recursive: true, mode: 0o700 })
-  chmodSync(paths.dir, 0o700)
-  clearLeftBehind(paths.script)
+  const places =
+    o.places ?? nodePlaces(env, (f) => folders.some((from) => inProjectAt(from, f, home)))
+  const choose = () => chooseNode({ node, folders, home, env, windows, places })
+  return changingServer(home, () => {
+    clearLeftBehind(paths.script)
+    const held = bytesOf(paths.script)
+    const was = held === null ? null : sealedVersion('server', held)
+    if (was !== null && isOlder(version, was) && !allowOlder) {
+      const finder = bytesOf(paths.finder)
+      if (!windows && (finder === null || sealedVersion('finder', finder) === null)) {
+        throw new Error(
+          `Avow's server here is ${was}, newer than this command's ${version}, and the script that starts it is damaged. Run npx avow-sandbox@latest update to repair it.`,
+        )
+      }
+      // On Windows the client's own line names Node, so it's chosen for a newer copy too.
+      const chosen = windows ? choose() : { node: null, passedOver: null }
+      const command = chosen.node === null ? paths.finder : nodeOnWindows(chosen.node)
+      const start = { command, script: paths.script }
+      return { start, dir: paths.dir, version: was, did: 'kept', other: version, ...chosen }
+    }
+    const chosen = choose()
+    // The manifest goes first, so no moment has a server Node would read as another kind of file.
+    writeWhole(paths.manifest, '{ "type": "module" }\n', 0o600)
+    const same = held?.equals(bytes) === true
+    if (!same) writeWhole(paths.script, bytes, 0o600)
+    if (!windows) {
+      writeWhole(paths.finder, findNodeScript({ version, node: chosen.node, places }), 0o700)
+    }
+    const at = {
+      start: {
+        command: windows ? nodeOnWindows(chosen.node) : paths.finder,
+        script: paths.script,
+      },
+      dir: paths.dir,
+      version,
+      ...chosen,
+    }
+    if (same) return { ...at, did: 'same' }
+    if (held === null) return { ...at, did: 'made' }
+    // The same version with other bytes is a damaged copy, or a build of it made on this machine.
+    if (was === null || was === version) return { ...at, did: 'repaired' }
+    return { ...at, did: isOlder(version, was) ? 'moved_back' : 'updated', other: was }
+  })
+}
 
-  const held = bytesOf(paths.script)
-  const was = held === null ? null : wholeVersion(held)
-  const kept = was !== null && isOlder(version, was) && !allowOlder
-  // The manifest goes first, so no moment has a server Node would read as another kind of file.
-  writeWhole(paths.manifest, '{ "type": "module" }\n', 0o600)
-  const same = held?.equals(bytes) === true
-  if (!kept && !same) writeWhole(paths.script, bytes, 0o600)
-  const windows = platform === 'win32'
-  if (!windows) writeWhole(paths.finder, findNodeScript(node), 0o700)
-
-  const at = {
-    start: { command: windows ? nodeOnWindows(node) : paths.finder, script: paths.script },
-    dir: paths.dir,
-  }
-  if (kept) return { ...at, version: was, did: 'kept', other: version }
-  if (same) return { ...at, version, did: 'same' }
-  if (held === null) return { ...at, version, did: 'made' }
-  // The same version with other bytes is a damaged copy, or a build of it made on this machine.
-  if (was === null || was === version) return { ...at, version, did: 'repaired' }
-  return { ...at, version, did: isOlder(version, was) ? 'moved_back' : 'updated', other: was }
+/** Deletes the copy, and says whether there was one. It touches nothing else in the home folder. */
+export async function removeServer(given: string = homedir()): Promise<boolean> {
+  const home = realpathSync(given)
+  const { dir } = lastingPaths(home)
+  if (!ownPath(dir, 'folder')) return false
+  await changingServer(home, () => rmSync(dir, { recursive: true, force: true }))
+  return true
 }
 
 /** What a command says when the copy couldn't be kept, so it set nothing up. */
 export const notKeptWords = (error: unknown): string =>
   `Avow's server couldn't be kept in your home folder, so nothing was set up. ${error instanceof Error ? error.message : String(error)}`
 
-/** What keeping the copy did, in a sentence, or null when nothing changed. */
+/** What keeping the copy did, or null when nothing changed that a person needs to know. */
 export function keptServerLine(kept: KeptServer): string | null {
+  const did = didLine(kept)
+  // A person who ran this in a project hears that the project's Node was left out, every time.
+  const passed =
+    kept.passedOver === null
+      ? null
+      : `This folder's project has a Node of its own, ${kept.passedOver}, which Avow won't run beside your agent's key. Avow's server starts with ${kept.node} instead.`
+  return [did, passed].filter((l) => l !== null).join(' ') || null
+}
+
+function didLine(kept: KeptServer): string | null {
   switch (kept.did) {
     case 'made':
-      return `Avow's server ${kept.version} is kept in ${kept.dir}, so clearing npm's cache won't stop it. Nothing updates it by itself. npx avow-sandbox@latest update does.`
+      return `Avow's server ${kept.version} is kept in ${kept.dir}, so clearing npm's cache won't stop it. ${kept.passedOver === null ? `It starts with the Node at ${kept.node}. ` : ''}Nothing updates it by itself. npx avow-sandbox@latest update does.`
     case 'updated':
       return `Updated Avow's server from ${kept.other} to ${kept.version}, in ${kept.dir}.`
     case 'moved_back':

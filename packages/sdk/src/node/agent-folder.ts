@@ -16,7 +16,7 @@ import { ASK_CHANGE_FROM_FILE } from './want.js'
  */
 
 /** Commands that act on no one agent, which pick or name their agent themselves or need none. */
-const NOT_ONE_AGENT = new Set(['init', 'agent', 'update'])
+const NOT_ONE_AGENT = new Set(['init', 'agent', 'update', 'remove'])
 
 const COMMANDS = Object.keys(COMMAND_AVAILABILITY)
   .filter((c) => !NOT_ONE_AGENT.has(c))

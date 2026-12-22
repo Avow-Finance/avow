@@ -1,18 +1,21 @@
 import { spawnSync } from 'node:child_process'
 import {
   chmodSync,
+  existsSync,
   mkdirSync,
   mkdtempSync,
   readFileSync,
+  realpathSync,
   symlinkSync,
   writeFileSync,
 } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { describe, expect, it } from 'vitest'
-import { findNodeScript, MIN_NODE, NODE_PLACES } from './find-node.js'
+import { inProjectAt } from './choose-node.js'
+import { findNodeScript, MIN_NODE, nodePlaces, WHICH } from './find-node.js'
 
-const temp = () => mkdtempSync(join(tmpdir(), 'avow find-node '))
+const temp = () => realpathSync(mkdtempSync(join(tmpdir(), 'avow find-node ')))
 
 /** A file at `path` the shell can run, with the folders above it. */
 function runnable(path: string, text: string): string {
@@ -22,82 +25,135 @@ function runnable(path: string, text: string): string {
   return path
 }
 
-/** This test's own Node, linked at `path`, as an install a version manager keeps. */
-function nodeAt(path: string): string {
-  mkdirSync(dirname(path), { recursive: true })
-  symlinkSync(process.execPath, path)
-  return path
-}
+/** This test's own Node under another path, as a program there that isn't a link. */
+const nodeAt = (path: string): string =>
+  runnable(path, `#!/bin/sh\nexec '${process.execPath}' "$@"\n`)
 
-/** What a Node too old for the server does when it's asked, and a mark if it was ever trusted. */
-const tooOld = '#!/bin/sh\n[ "$1" = -e ] && exit 1\necho too-old-ran\n'
+/** A Node that says it is `version`, whatever asks it. */
+const nodeSaying = (path: string, version: string): string =>
+  runnable(
+    path,
+    `#!/bin/sh
+if [ "$1" = -e ]; then
+  exec '${process.execPath}' -e "Object.defineProperty(process.versions, 'node', { value: '${version}' }); $2"
+fi
+exec '${process.execPath}' "$@"
+`,
+  )
 
 /** Runs the script for a server that prints what it was given, with only what `o` names to find. */
 function start(o: {
-  recorded: string
+  recorded?: string
   places?: readonly string[]
   path?: string
-  home?: string
-  script?: string
+  home?: string | null
+  cwd?: string
+  args?: string[]
 }) {
   const dir = temp()
   const script = join(dir, 'mcp.js')
   writeFileSync(
     script,
-    "process.stdin.on('data', (d) => console.log(JSON.stringify([process.argv.slice(2), String(d)])))",
+    "process.stdin.on('data', (d) => console.log(JSON.stringify([process.argv.slice(2), String(d), process.env.PATH])))",
   )
-  const finder = runnable(join(dir, 'find-node'), findNodeScript(o.recorded, o.places ?? []))
-  return spawnSync(finder, [o.script ?? script, '--agent', 'my agent'], {
-    cwd: dir,
-    env: { HOME: o.home ?? dir, PATH: o.path ?? '/nowhere' },
+  const text = findNodeScript({
+    version: '1.0.0',
+    node: o.recorded ?? null,
+    places: o.places ?? [],
+  })
+  const finder = runnable(join(dir, 'find-node'), text)
+  return spawnSync(finder, o.args ?? [script, '--agent', 'my agent'], {
+    cwd: o.cwd ?? dir,
+    env: {
+      ...(o.home === null ? {} : { HOME: o.home ?? dir }),
+      PATH: o.path ?? '/nowhere',
+    },
     input: 'asked',
     encoding: 'utf8',
   })
 }
 
-/** What the server prints once it runs, holding each argument and its whole input. */
-const RAN = `${JSON.stringify([['--agent', 'my agent'], 'asked'])}\n`
+/** What the server prints once it runs: each argument, its whole input and the client's PATH. */
+const ran = (path = '/nowhere') => `${JSON.stringify([['--agent', 'my agent'], 'asked', path])}\n`
 
 describe.skipIf(process.platform === 'win32')('the script that finds Node', () => {
-  it('runs the Node that set the client up, with its arguments and input whole', () => {
+  it("runs the Node that set the client up, with its arguments, input and the client's PATH", () => {
     const done = start({ recorded: nodeAt(join(temp(), "it's here", 'node')) })
     expect(done.stderr).toBe('')
-    expect(done.stdout).toBe(RAN)
+    expect(done.stdout).toBe(ran())
   })
 
   it('finds another version nvm keeps once the first is gone, with no PATH to go by', () => {
     const home = temp()
-    nodeAt(join(home, '.nvm', 'versions', 'node', 'v24.1.0', 'bin', 'node'))
-    const places = NODE_PLACES.filter((p) => p.includes('NVM_DIR'))
+    nodeAt(join(home, '.nvm/versions/node/v24.1.0/bin/node'))
+    const places = nodePlaces().filter((p) => p.includes('/.nvm'))
     expect(places).toHaveLength(1)
-    const gone = join(home, '.nvm', 'versions', 'node', 'v22.12.0', 'bin', 'node')
-    expect(start({ recorded: gone, places, home }).stdout).toBe(RAN)
+    const gone = join(home, '.nvm/versions/node/v22.12.0/bin/node')
+    expect(start({ recorded: gone, places, home }).stdout).toBe(ran())
   })
 
-  it('passes over a Node too old for the server, and one that no longer starts', () => {
+  it('takes a Node from 22.12 on, and passes over an older one and one that no longer starts', () => {
+    const runs = (version: string) =>
+      start({ recorded: nodeSaying(join(temp(), 'node'), version) }).stdout === ran()
+    for (const version of ['22.12.0', '22.13.1', '23.0.0', '100.1.0']) {
+      expect(runs(version), version).toBe(true)
+    }
+    for (const version of ['22.11.9', '22.2.0', '21.99.0', '9.12.0']) {
+      expect(runs(version), version).toBe(false)
+    }
     const home = temp()
-    runnable(join(home, 'a', 'node'), tooOld)
-    runnable(join(home, 'b', 'node'), '#!/nowhere/sh\n')
-    nodeAt(join(home, 'c', 'node'))
-    const done = start({
-      recorded: join(home, 'a', 'node'),
-      places: ['"$HOME"/b/node', '"$HOME"/c/node'],
-      home,
-    })
-    expect(done.stdout).toBe(RAN)
+    runnable(join(home, 'b/node'), '#!/nowhere/sh\n')
+    nodeAt(join(home, 'c/node'))
+    expect(start({ places: ['"$HOME"/b/node', '"$HOME"/c/node'], home }).stdout).toBe(ran())
   })
 
-  it('looks on the PATH last, and never in a relative folder or a node_modules there', () => {
+  it('never takes a relative folder on the PATH, wherever it leads', () => {
+    const work = temp()
+    mkdirSync(join(work, 'in'))
+    nodeAt(join(work, 'outside/node'))
+    const cwd = join(work, 'in')
+    expect(start({ path: '../outside', cwd }).stdout).toBe('')
+    // The same folder by its full path is no part of the folder it runs in, so it's taken.
+    const path = join(work, 'outside')
+    expect(start({ path, cwd }).stdout).toBe(ran(path))
+  })
+
+  it("passes over a manager's shim, which can download a Node, by its folder and by what it is", () => {
+    const home = temp()
+    const mark = join(home, 'downloaded')
+    const shim = `#!/bin/sh\ntouch '${mark}'\nexec '${process.execPath}' "$@"\n`
+    runnable(join(home, '.volta/bin/volta-shim'), shim)
+    symlinkSync('volta-shim', join(home, '.volta/bin/node'))
+    runnable(join(home, '.asdf/shims/node'), shim)
+    symlinkSync(join(home, '.asdf/shims'), join(home, 'linked'))
+    const path = ['.volta/bin', '.asdf/shims', 'linked'].map((f) => join(home, f)).join(':')
+    expect(start({ home, path }).stdout).toBe('')
+    expect(start({ home, recorded: join(home, '.volta/bin/node') }).stdout).toBe('')
+    expect(existsSync(mark)).toBe(false)
+  })
+
+  it('looks under no folder of the root when the client gives no HOME', () => {
     const planted = temp()
-    const mark = '#!/bin/sh\n[ "$1" = -e ] && exit 0\necho planted\n'
-    runnable(join(planted, 'node_modules', '.bin', 'node'), mark)
-    const real = temp()
-    nodeAt(join(real, 'node'))
-    const path = [join(planted, 'node_modules', '.bin'), '.', 'node_modules/.bin', '', real]
-    expect(start({ recorded: '/nowhere/node', path: path.join(':') }).stdout).toBe(RAN)
-    const none = start({ recorded: '/nowhere/node', path: path.slice(0, -1).join(':') })
-    expect(none.stdout).toBe('')
-    expect(none.status).toBe(1)
+    nodeAt(join(planted, 'node'))
+    // With HOME read as nothing, this place would be a folder at the root of the disk.
+    expect(start({ home: null, places: [`"$HOME"'${planted}/node'`] }).stdout).toBe('')
+  })
+
+  it("uses the system's own tools, whatever the client's PATH holds under their names", () => {
+    const planted = temp()
+    const mark = join(planted, 'ran')
+    for (const tool of ['readlink', 'dirname', 'basename']) {
+      runnable(join(planted, tool), `#!/bin/sh\ntouch '${mark}'\n`)
+    }
+    nodeAt(join(planted, 'node'))
+    expect(start({ path: planted }).stdout).toBe(ran(planted))
+    expect(existsSync(mark)).toBe(false)
+  })
+
+  it('prints the Node it would use, and starts nothing, when asked which', () => {
+    const node = nodeAt(join(temp(), 'node'))
+    const done = start({ recorded: node, args: [WHICH] })
+    expect(done.stdout).toBe(`${node}\n`)
   })
 
   it('says in one line what to install when there is no Node, and nothing on standard output', () => {
@@ -105,22 +161,87 @@ describe.skipIf(process.platform === 'win32')('the script that finds Node', () =
     expect(done.status).toBe(1)
     expect(done.stdout).toBe('')
     expect(done.stderr).toBe(
-      "Avow's server needs Node 22.12 or later, and this computer has none it could find. Install it from https://nodejs.org, then restart this app.\n",
+      "Avow's server needs Node 22.12 or later, and this computer has none it could find outside this project. Install it from https://nodejs.org, then restart this app.\n",
     )
   })
 
   it('says how to put the server back when its file is gone', () => {
-    const done = start({ recorded: process.execPath, script: '/nowhere/node/mcp.js' })
+    const done = start({ recorded: process.execPath, args: ['/nowhere/node/mcp.js'] })
     expect(done.status).toBe(1)
     expect(done.stderr).toContain("Avow's server is missing at /nowhere/node/mcp.js.")
     expect(done.stderr).toContain('npx avow-sandbox@latest init')
   })
+})
 
-  it('names no shim, which could download a Node, and asks for the version the package needs', () => {
-    expect(NODE_PLACES.filter((p) => /shims|multishells/.test(p))).toEqual([])
+describe('where the script looks', () => {
+  it('asks for the version the package needs', () => {
     const { engines } = JSON.parse(
       readFileSync(new URL('../../package.json', import.meta.url), 'utf8'),
     )
     expect(engines.node).toBe(`>=${MIN_NODE.major}.${MIN_NODE.minor}`)
+  })
+
+  it('names MacPorts, nix-darwin and each manager, and never a shim', () => {
+    const places = nodePlaces().join('\n')
+    expect(places).toContain('/opt/local/bin/node')
+    expect(places).toContain('/run/current-system/sw/bin/node')
+    expect(places).toContain('/etc/profiles/per-user/')
+    expect(places).toContain('/.config/nvm"/versions/node/')
+    expect(places).not.toMatch(/shims|multishells|\.volta"?\/bin/)
+  })
+
+  it("writes in a manager's folder that a variable moved, unless a project moved it", () => {
+    const env = { NVM_DIR: '/data/my nvm', VOLTA_HOME: '/work/app/volta', FNM_DIR: 'fnm' }
+    const places = nodePlaces(env, (f) => f.startsWith('/work/app/'))
+    expect(places[0]).toBe("'/data/my nvm'/versions/node/*/bin/node")
+    expect(places.join('\n')).not.toMatch(/\/work\/app|^fnm/m)
+  })
+})
+
+/**
+ * The rule on what counts as a project's own Node, which the script holds in shell and the commands
+ * hold in `inProjectAt`. Each case is a Node's path from a home folder, and whether a client or a
+ * command running in `work/app/sub`, whose `work/app` holds a package.json, may take it.
+ */
+const CASES: [string, boolean][] = [
+  ['tools/node', true],
+  ['work/other/node', true],
+  ['work/application/node', true],
+  ['work/app/tools/node', false],
+  ['work/app/sub/node', false],
+  ['work/app/sub/deep/node', false],
+  ['work/app/node_modules/.bin/node', false],
+  ['lib/node_modules/node/bin/node', false],
+  ['links/into-app/node', false],
+]
+
+describe.skipIf(process.platform === 'win32')("a project's own Node", () => {
+  const world = () => {
+    const home = temp()
+    mkdirSync(join(home, 'work/app/sub'), { recursive: true })
+    writeFileSync(join(home, 'work/app/package.json'), '{}')
+    // A stray package.json in the home folder makes nothing there a project.
+    writeFileSync(join(home, 'package.json'), '{}')
+    mkdirSync(join(home, 'links'))
+    symlinkSync(join(home, 'work/app/tools'), join(home, 'links/into-app'))
+    for (const [path] of CASES) if (!path.startsWith('links/')) nodeAt(join(home, path))
+    return { home, cwd: join(home, 'work/app/sub') }
+  }
+
+  it('is passed over on the PATH by the script and by the commands alike', () => {
+    const { home, cwd } = world()
+    for (const [path, may] of CASES) {
+      const folder = dirname(join(home, path))
+      expect(start({ home, cwd, path: folder }).stdout === ran(folder), path).toBe(may)
+      expect(!inProjectAt(cwd, join(home, path), home), path).toBe(may)
+    }
+  })
+
+  it('is never what running in the home folder makes of a Node kept there', () => {
+    const { home } = world()
+    const folder = join(home, 'tools')
+    expect(start({ home, cwd: home, path: folder }).stdout).toBe(ran(folder))
+    expect(inProjectAt(home, join(folder, 'node'), home)).toBe(false)
+    expect(inProjectAt('/', '/usr/bin/node', home)).toBe(false)
   })
 })
