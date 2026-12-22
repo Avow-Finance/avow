@@ -6,6 +6,7 @@
  * Pre-release. Every interface may change before 1.0.
  */
 export * from './agent-connect.js'
+export * from './agent-count.js'
 export * from './agent-session.js'
 export * from './ap2.js'
 export * from './api.js'
@@ -19,6 +20,7 @@ export * from './auction-order.js'
 export * from './auction-outcome.js'
 export * from './auction-sandbox.js'
 export * from './booking-approval.js'
+export * from './booking-counts.js'
 export * from './booking-request.js'
 export * from './business-check.js'
 export * from './business-name.js'

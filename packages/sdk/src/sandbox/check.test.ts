@@ -57,6 +57,11 @@ async function enrolled(
     oneTime?: bigint
     /** Commitments the agent already made, each with its price and how long ago, in seconds. */
     made?: { price: bigint; ago: bigint }[]
+    /**
+     * What Avow answers when it's asked what it counts, given the agent's mandate, or no such route
+     * when left out, as an API from before the count answers.
+     */
+    count?: (mandate: `0x${string}`) => Response
   } = {},
 ) {
   const root = Account.fromSecp256k1(generatePrivateKey())
@@ -118,6 +123,12 @@ async function enrolled(
   const fetch = (async (input: string | URL | Request) => {
     if (String(input).endsWith(SANDBOX_PATHS.agentMandates)) {
       return Response.json({ error: { code: 'request.invalid' } }, { status: 404 })
+    }
+    if (String(input).endsWith(SANDBOX_PATHS.agentCount)) {
+      return (
+        o.count?.(mandateHash(message, domain)) ??
+        Response.json({ error: { code: 'request.invalid' } }, { status: 404 })
+      )
     }
     // Avow publishes the seller's profile, and has none for a business it doesn't know.
     if (String(input).endsWith(SANDBOX_PATHS.supplier(SELLER))) {
@@ -637,5 +648,77 @@ describe('a one-time limit the key spent', () => {
       best: { refusal: { code: 'keychain.over_one_time_limit' }, change: null },
     })
     expect(chain.sent).toBe(0)
+  })
+})
+
+describe("Avow's count toward the agent's limits", () => {
+  const week = { amount: dollars(300), period: 7n * 86_400n }
+  /** Avow's answer, with what it counts within the week and approved within the day. */
+  const counts =
+    (committed: number, approvedToday: number) =>
+    (mandate: `0x${string}`): Response =>
+      Response.json({
+        mandateHash: mandate,
+        committedInPeriod: dollars(committed).toString(),
+        approvedWithin: [{ period: '86400', units: dollars(approvedToday).toString() }],
+      })
+  beforeEach(() => {
+    chain.open = 0n
+    chain.leftToday = dollars(1000)
+    chain.periodEnd = 0n
+  })
+
+  it('refuses a booking Avow would refuse, though the folder kept no commitment', async () => {
+    const agent = await enrolled({ period: week, count: counts(300, 0) })
+    expect(await agent.check(booking(100))).toMatchObject({
+      passes: false,
+      code: 'mandate.over_price_period_limit',
+      amounts: { pricePeriodLimit: { committed: dollars(300) } },
+      // The folder can't say when what only Avow counted leaves the week.
+      resumesAt: null,
+    })
+    expect(await agent.committedInPeriod()).toBe(300)
+    expect(await agent.countedBy()).toBe('avow')
+  })
+
+  it('passes a booking Avow would take, though the folder still counts one its seller never accepted', async () => {
+    const made = [{ price: dollars(300), ago: 60n }]
+    expect(
+      await (await enrolled({ period: week, made, count: counts(0, 0) })).check(booking(100)),
+    ).toMatchObject({ passes: true })
+    // Where Avow serves no count, the folder's stands in and says so.
+    const older = await enrolled({ period: week, made })
+    expect(await older.check(booking(100))).toMatchObject({
+      passes: false,
+      code: 'mandate.over_price_period_limit',
+    })
+    expect(await older.countedBy()).toBe('folder')
+  })
+
+  it("refuses a reserve past what Avow approves in a day, though the keychain hasn't seen it move", async () => {
+    const agent = await enrolled({ count: counts(0, 950) })
+    const refused = await agent.check(booking(100))
+    expect(refused).toMatchObject({
+      passes: false,
+      code: 'mandate.over_payment_limit',
+      layer: 'avow',
+      amounts: { dailyLeft: dollars(50) },
+    })
+    expect(await agent.dailyLeft()).toBe(50)
+    expect(await agent.check(booking(50))).toMatchObject({ passes: true })
+  })
+
+  it("promises nothing while Avow's count can't be read or was made under another mandate", async () => {
+    const failing = await enrolled({
+      period: week,
+      count: () => Response.json({ error: { reason: 'request.invalid' } }, { status: 400 }),
+    })
+    const unavailable = { passes: false, code: 'service.unavailable', layer: 'avow' }
+    expect(await failing.check(booking(100))).toMatchObject(unavailable)
+    const replaced = await enrolled({
+      period: week,
+      count: () => counts(0, 0)(`0x${'ee'.repeat(32)}`),
+    })
+    expect(await replaced.check(booking(100))).toMatchObject(unavailable)
   })
 })

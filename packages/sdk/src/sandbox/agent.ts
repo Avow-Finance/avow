@@ -80,6 +80,14 @@ import { readOpenReserves } from '../lock.js'
 import { moderatoClient, moderatoUsdToken } from '../moderato.js'
 import { landedReverted, sendErrorIn, sendSponsored } from '../send.js'
 import { SupplierDeclined } from '../supplier.js'
+import {
+  type AgentCountInput,
+  approvalRoom,
+  type CountedLimits,
+  CountedUnderAnother,
+  countedInFolder,
+  countedLimits,
+} from './agent-count.js'
 import { findGpuQuotes, type GpuQuote, type GpuQuotes } from './booking-quotes.js'
 import { type CancellationStanding, cancellationStanding } from './cancellation.js'
 import { stopLink } from './connect.js'
@@ -110,7 +118,6 @@ import { receiptUrl, SANDBOX_SCREEN_URL, sessionRelay, verifyUrl } from './sessi
 import { readSetupCeilings } from './setup-request.js'
 import {
   addCommitment,
-  committedWithin,
   loadAgentItem,
   loadCommitments,
   type SandboxStore,
@@ -477,11 +484,13 @@ export interface SandboxAgent {
    */
   readonly pricePeriodLimit: { limit: number; periodSeconds: bigint } | null
   /**
-   * What the agent committed within that window, in dollars, as its own records count it, or null
-   * when its mandate has no such limit. Avow counts every commitment it approved for the key, by
-   * when it approved each, and its count is the one that binds.
+   * What the agent committed within that window, in dollars, or null when its mandate has no such
+   * limit. It's Avow's count, the one that binds, or the folder's own where Avow's can't be read,
+   * as `countedBy` says.
    */
   committedInPeriod(): Promise<number | null>
+  /** Whose count the agent's figures come from now, Avow's or its own folder's. */
+  countedBy(): Promise<CountedLimits['by']>
   readonly suppliers: readonly SandboxSupplier[]
   readonly business: { account: Address; lock: Address; businessId: string }
   /** The mandate the business's root key authorized for the agent. */
@@ -897,12 +906,17 @@ function booker(m: {
   }
   const capOf = (h: Held) => h.mandate.message.capOpenReserves
   const priceCapOf = (h: Held) => h.mandate.message.priceCapPerCommitment ?? null
-  /** What the key committed within the mandate's period, as this agent's own records count it. */
-  const committedFor = (period: bigint) => committedWithin(m.store, period, systemClock())
-  const committedUnder = async (h: Held): Promise<CommittedInPeriod> => {
-    const period = h.mandate.message.pricePeriodLimit?.period
-    return period === undefined ? 'not_counted' : committedFor(period)
-  }
+  const counting: AgentCountInput = { ...asking, store: m.store, now: systemClock }
+  const messageOf = (h: Held) => ({ mandate: h.mandate.message, hash: h.hash })
+  /**
+   * What counts toward the mandate's limits for a figure that's only shown and for the check a
+   * booking makes just before Avow makes its own: Avow's count, or the folder's where it can't be
+   * read. `check` reads Avow's alone, so it never answers from a count that knows less.
+   */
+  const countedShown = (h: Held, excluding?: Hex): Promise<CountedLimits> =>
+    countedLimits(counting, messageOf(h), excluding).catch(() =>
+      countedInFolder(counting, h.mandate.message),
+    )
   /** The mandate's limit over a period as a refusal gives it, with what the key committed. */
   const periodAmounts = (limit: PricePeriodLimit, committed: CommittedInPeriod) => ({
     limit: limit.amount,
@@ -914,7 +928,10 @@ function booker(m: {
     if (!limit) return null
     return periodAmounts(
       limit,
-      await committedUnder(h).catch((): CommittedInPeriod => 'not_counted'),
+      await countedShown(h).then(
+        (c) => c.committed,
+        (): CommittedInPeriod => 'not_counted',
+      ),
     )
   }
   const dailyLimitOf_ = (h: Held) => dailyLimitOf(h.mandate.message, deployment.token)
@@ -946,6 +963,13 @@ function booker(m: {
     dailyLimitOf_(h) === null
       ? Promise.resolve(null)
       : keyLeftToday(client, account, m.agentKey.accessKeyAddress, deployment.token)
+
+  /** What the key can still move today, by the keychain's count and by Avow's, the lesser one. */
+  async function dailyLeftNow(h: Held): Promise<bigint | null> {
+    const [onChain, counted] = await Promise.all([dailyLeftUnder(h), countedShown(h)])
+    const room = approvalRoom(h.mandate.message, deployment.token, counted)
+    return onChain !== null && room !== null && room < onChain ? room : onChain
+  }
 
   /**
    * What the key has left of a one-time limit, read from the keychain the same way as the daily
@@ -1012,6 +1036,10 @@ function booker(m: {
         madeAt: c.madeAt,
         price: c.price ?? 0n,
       }))
+      // The folder knows when each commitment it keeps leaves the window. Where Avow counts another
+      // total, the folder's times say nothing about it, so no time is named.
+      const inFolder = (await countedInFolder(counting, h.mandate.message)).committed
+      if (amounts.pricePeriodLimit?.committed !== inFolder) return null
       return periodFreesAt(committed, {
         limit: limit.amount,
         period: limit.period,
@@ -1037,9 +1065,10 @@ function booker(m: {
   /**
    * Whether a booking passes every check the agent can make before anyone signs, under one
    * mandate, with the amounts behind the answer. It's the same check Avow runs, with the open
-   * reserves the lock holds under that mandate and every one it replaced, then the keychain's
-   * daily limit or what's left of its one-time limit. `check` answers with it, and `book` runs it
-   * first.
+   * reserves the lock holds under that mandate and every one it replaced and what Avow counts
+   * toward its other limits, then the keychain's daily limit or what's left of its one-time limit.
+   * A count Avow serves but can't give now refuses, since a booking promised without it could be
+   * one Avow refuses. `check` answers with it, and `book` runs it first.
    */
   async function limitsNow(
     h: Held,
@@ -1067,13 +1096,26 @@ function booker(m: {
     const { mandate } = h
     const cap = capOf(h)
     const price = termsPrice(terms)
-    const [open, dailyLeft, oneTimeLeft, committed] = await Promise.all([
+    const counted = countedLimits(counting, messageOf(held)).catch(async (error: unknown) => {
+      // The mandate was replaced since the agent read it, so the next check starts from the new one.
+      if (error instanceof CountedUnderAnother) await current(true)
+      return null
+    })
+    const [open, onChainToday, oneTimeLeft, count, inFolder] = await Promise.all([
       openAcross(h),
       dailyLeftUnder(h),
       oneTimeLeftUnder(h),
-      committedUnder(h),
+      counted,
+      countedInFolder(counting, h.mandate.message),
     ])
     const period = h.mandate.message.pricePeriodLimit
+    // Avow counts over the periods of the mandate it holds. A check under a change that sets another
+    // period reads the folder's count over that one.
+    const samePeriod = period?.period === held.mandate.message.pricePeriodLimit?.period
+    const committed = count !== null && samePeriod ? count.committed : inFolder.committed
+    const room = count && approvalRoom(h.mandate.message, deployment.token, count)
+    const dailyLeft =
+      onChainToday !== null && room !== null && room < onChainToday ? room : onChainToday
     const amounts: RefusalAmounts = {
       needed: reserve,
       left: open >= cap ? 0n : cap - open,
@@ -1091,7 +1133,7 @@ function booker(m: {
       price,
       needsPerson: false,
     })
-    if (problem) return no('service.unavailable', 'avow')
+    if (problem || count === null) return no('service.unavailable', 'avow')
     if (ask.unreachable) return no('mandate.supplier_not_allowed', 'sdk')
     const allowed = checkMandate({
       mandate: mandate.message,
@@ -1120,14 +1162,19 @@ function booker(m: {
         allowed.reason === 'mandate.over_open_reserves_cap' ? 'avow' : 'sdk',
       )
     }
-    if (dailyLeft !== null && toTokenUnits(reserve, token.decimals) > dailyLeft) {
-      return no('keychain.over_daily_limit', 'keychain')
+    const units = toTokenUnits(reserve, token.decimals)
+    if (onChainToday !== null && units > onChainToday) {
+      const refused = no('keychain.over_daily_limit', 'keychain')
+      return { ...refused, amounts: { ...amounts, dailyLeft: onChainToday } }
     }
     // A one-time limit never refills, so no change to the mandate and no person's approval gets a
     // reserve past what's left of it.
-    if (oneTimeLeft !== null && toTokenUnits(reserve, token.decimals) > oneTimeLeft) {
+    if (oneTimeLeft !== null && units > oneTimeLeft) {
       return no('keychain.over_one_time_limit', 'keychain')
     }
+    // Avow counts each reserve it approved from when it approved it, so it can hold the key to less
+    // than the keychain has left, such as while an approved reserve is still on its way.
+    if (room !== null && units > room) return no('mandate.over_payment_limit', 'avow')
     return { refused: null, amounts, price, needsPerson }
   }
 
@@ -1160,7 +1207,7 @@ function booker(m: {
     const open = await openAcross(h).catch(() => null)
     const cap = capOf(h)
     const left = open === null ? r.leftBefore : open >= cap ? 0n : cap - open
-    const dailyLeft = await dailyLeftUnder(h).catch(() => null)
+    const dailyLeft = await dailyLeftNow(h).catch(() => null)
     const amounts: RefusalAmounts = {
       needed: r.needed,
       left,
@@ -1197,8 +1244,11 @@ function booker(m: {
       return limit ? { limit: toDollars(limit.amount), periodSeconds: limit.period } : null
     },
     async committedInPeriod() {
-      const counted = await committedUnder(await current())
-      return counted === 'not_counted' ? null : toDollars(counted)
+      const { committed } = await countedShown(await current())
+      return committed === 'not_counted' ? null : toDollars(committed)
+    },
+    async countedBy() {
+      return (await countedShown(await current())).by
     },
     suppliers: m.suppliers,
     business: m.business,
@@ -1235,7 +1285,7 @@ function booker(m: {
       return askForChange(asking, ask)
     },
     dailyLeft: async () => {
-      const left = await dailyLeftUnder(await current())
+      const left = await dailyLeftNow(await current())
       return left === null ? null : toDollars(left)
     },
 
@@ -1357,9 +1407,9 @@ function booker(m: {
       const { supplier } = bidParties(base.posted, base.bid.bid.message)
       const profile = await sandboxSupplierProfile(deployment.apiUrl, supplier, send)
       if (!profile) return { passes: false, code: 'supplier.unknown', layer: 'avow' }
-      const [openReserves, committedInPeriod] = await Promise.all([
+      const [openReserves, { committed: committedInPeriod }] = await Promise.all([
         openAcross(h),
-        committedUnder(h),
+        countedShown(h),
       ])
       const checked = bidMandateCheck(base, {
         side: 'buyer',
@@ -1568,7 +1618,8 @@ function booker(m: {
         token,
         profile: TESTNET_DEMO_PROFILE,
         avow: watched,
-        committedInPeriod: committedFor,
+        committedInPeriod: async (_period, excluding) =>
+          (await countedShown(h, excluding)).committed,
         send: async (calls) => {
           const receipt = await sendSponsored({
             client,

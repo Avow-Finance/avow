@@ -503,8 +503,8 @@ export const REASON_GUIDE: Record<ReasonCode, ReasonGuide> = {
   'mandate.over_payment_limit': {
     area: 'mandate',
     happened:
-      "The reserve is above the mandate's whole payment limit for the token, the most the agent's key may move, so no wait lets it pass.",
-    next: "Tell your person. The business's administrator changes the agent's limits from its page in the console, since no request lifts this one. Never split a booking to fit under a limit.",
+      "The reserve would take what Avow approved for the agent's key within the payment limit's period, such as a day, above the limit, or is above the whole limit by itself.",
+    next: "Wait until earlier reserves leave the period when the whole limit covers this one. Otherwise tell your person. The business's administrator changes the agent's limits from its page in the console, since no request lifts this one. Never split a booking to fit under a limit.",
   },
   'mandate.over_commitment_cap': {
     area: 'mandate',

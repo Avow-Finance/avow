@@ -133,8 +133,8 @@ export interface MandateFields {
   /**
    * The most the prices of the agent's commitments may come to within any rolling window of
    * `period` seconds, counted back from when Avow approves a reserve. Every commitment Avow approved
-   * for the agent's key counts, under this mandate and every one it replaced, whatever became of it
-   * after. Like the price limit, only the SDK and Avow's API hold an agent to it. A mandate that
+   * for the agent's key counts, under this mandate and every one it replaced, unless its reserve
+   * never landed or its supplier never accepted, as `bookingCounts` says. Like the price limit, only the SDK and Avow's API hold an agent to it. A mandate that
    * leaves it out puts no limit on what it commits over time.
    */
   pricePeriodLimit?: PricePeriodLimit

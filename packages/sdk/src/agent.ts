@@ -160,10 +160,12 @@ interface AgentConfigFields<A extends AvowApi = AvowApi> {
   now?: () => bigint
   /**
    * What the agent's key committed within the last `period` seconds, as the sum of each
-   * commitment's price, for a mandate with a limit over a period. The sandbox agent counts the
-   * commitments it stored. Left out, the agent counts nothing, and only Avow holds it to that limit.
+   * commitment's price, for a mandate with a limit over a period. `excluding` is the commitment
+   * being checked, which Avow counts once it approved it, so a count of Avow's leaves it out. The
+   * sandbox agent reads Avow's count. Left out, the agent counts nothing, and only Avow holds it to
+   * that limit.
    */
-  committedInPeriod?: (period: bigint) => Promise<CommittedInPeriod>
+  committedInPeriod?: (period: bigint, excluding: Hex) => Promise<CommittedInPeriod>
   /**
    * Sends the transaction that funds a reserve and returns where it landed. By default the key
    * signs it and Avow's relay pays its fee, through `sendSponsored`. An agent whose wallet pays
@@ -684,11 +686,11 @@ export function createAgent<A extends AvowApi>(config: AgentConfig<A>): Agent<A>
   }
 
   /** What the key committed within the mandate's period, when it has one and the agent counts. */
-  async function committedFor(m: Mandate): Promise<CommittedInPeriod> {
+  async function committedFor(m: Mandate, checking: Hex): Promise<CommittedInPeriod> {
     const period = m.pricePeriodLimit?.period
     return period === undefined || !config.committedInPeriod
       ? 'not_counted'
-      : config.committedInPeriod(period)
+      : config.committedInPeriod(period, checking)
   }
 
   /**
@@ -697,7 +699,7 @@ export function createAgent<A extends AvowApi>(config: AgentConfig<A>): Agent<A>
    * mandate's period comes from `committedInPeriod`, when the agent was given it.
    */
   async function mandateResult(request: MandateCheckInput['request']): Promise<MandateCheck> {
-    const committed = await committedFor(mandate)
+    const committed = await committedFor(mandate, request.commitmentId)
     return checkMandate({
       mandate,
       request,
@@ -813,7 +815,7 @@ export function createAgent<A extends AvowApi>(config: AgentConfig<A>): Agent<A>
     const overPrice =
       budgetDependenciesProblem(beganAsBudget, a.terms) ??
       priceLimitProblem(mandate, a.terms) ??
-      periodLimitProblem(mandate, a.terms, await committedFor(mandate))
+      periodLimitProblem(mandate, a.terms, await committedFor(mandate, a.agreement.commitmentId))
     if (overPrice) return { ok: false, reason: overPrice, layer: 'sdk' }
     const signed = await signAsBuyer(a)
     if (typeof signed === 'string') return { ok: false, reason: signed, layer: 'sdk' }
