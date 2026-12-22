@@ -1156,7 +1156,7 @@ export const MCP_TOOLS = [
           type: 'string',
           enum: [...WANT_PICKS],
           description:
-            'Only when your person said how to pick between sellers, such as "just get the cheapest" or "whichever is soonest", and asked_in_words says so plainly too, which pick is held to. Leave it out otherwise. A pick those words leave in doubt is left out of the want and the answer says so, and only under a weekly budget, where you book alone, is the want refused for it',
+            'Only when your person said how to pick between sellers, such as "just get the cheapest" or "whichever is soonest", and asked_in_words says so plainly too, which pick is held to. Leave it out otherwise. A pick those words leave in doubt is left out only where your person chooses from the bookings on the setup page, and the answer says so. Anywhere else, as whenever you book with authority, the want answers restate and does nothing',
         },
         keep_pick: {
           type: 'boolean',

@@ -16,7 +16,7 @@ import {
 import { loadAgentItem, type SandboxStore } from '../sandbox/store.js'
 import { sandboxTestBusinesses } from '../sandbox/test-sellers.js'
 import { type Want, wantReceipt } from '../sandbox/want.js'
-import { folderBeganAsBudget, type WantPick } from '../sandbox/want-pick.js'
+import type { WantPick } from '../sandbox/want-pick.js'
 import {
   bookSetupBooking,
   keptChoice,
@@ -26,6 +26,7 @@ import {
   proposeForWant,
   sameWant,
   savePendingWant,
+  setupShowsOptions,
 } from '../sandbox/want-setup.js'
 import { AWARD_COMMANDS, awardBookedHead } from './auction-words.js'
 import { namerFrom } from './business-words.js'
@@ -368,8 +369,8 @@ async function runRead(
   const waiting = await loadPendingWant(store)
   // A want its setup already fixed says below that a --pick goes unused, whatever its words.
   if (unsaid && !(waiting?.booked && sameWant(waiting.want, want))) {
-    // Under a weekly budget the agent books alone, so a doubtful way to pick stops the want.
-    if (connected && (await folderBeganAsBudget(store))) return fail(unsaid.detail)
+    // A doubtful way to pick goes unused only where the person chooses on the setup page.
+    if (connected || !(await setupShowsOptions(reach))) return fail(unsaid.detail)
     io.out(unsaidPickWords(unsaid.pick))
   }
   if (!connected) {

@@ -11,7 +11,7 @@ import {
   saysForget,
 } from '../sandbox/want-pick.js'
 import { folderWithAgent } from '../test/agent-folder.js'
-import { avow } from '../test/want-setup-avow.js'
+import { avow, h100 } from '../test/want-setup-avow.js'
 import { mcpAgent } from './mcp.js'
 import { fileStore, SANDBOX_DIR } from './platform.js'
 import { wantSetupTool } from './want-setup.js'
@@ -171,7 +171,7 @@ describe('keeping a way to pick', () => {
       'want',
       sentence('192 H100 hours (8 H100s for 24 hours) by Friday, no more than $400'),
     )
-    expect(refused.structured).toMatchObject({ status: 'needs_business', keepPick: 'unsaid' })
+    expect(refused.structured).toMatchObject({ status: 'restate', keepPick: 'unsaid' })
     expect(await loadWantPreference(store)).toBeNull()
     const said = sentence(
       '192 H100 hours (8 H100s for 24 hours) by Friday, from now on the cheapest',
@@ -287,23 +287,51 @@ describe('a pick the words leave in doubt', () => {
     pick: 'soonest',
   }
 
-  it('is dropped where a sheet opens, and the answer says so and why', async () => {
+  /** A second seller whose H100 hour costs a little more and ties on everything else. */
+  const ASHGROVE = `sandbox-${'a5'.repeat(20)}`
+  const others = [
+    {
+      businessId: ASHGROVE,
+      name: 'Ashgrove Cloud (test business)',
+      offer: { ...h100, supplier: ASHGROVE, unitPrice: 2_050_000n },
+    },
+  ]
+  const unconnected = async (options: boolean | undefined) => {
     const dir = mkdtempSync(join(tmpdir(), 'avow-want-pick-'))
-    const agent = mcpAgent(dir, { fetch: avow().fetch, pollEvery: 20 })
+    const fake = avow({ others, ...(options === undefined ? {} : { options }) })
+    const agent = mcpAgent(dir, { fetch: fake.fetch, pollEvery: 20 })
     const told = await agent.call('want', {
       ...doubtful,
       deliver_by: by(),
       business_name: 'Zushi Labs',
       country: 'JP',
     })
+    return { told, fake }
+  }
+
+  it('is dropped where the sheet shows the options, and the answer says so and why', async () => {
+    const { told, fake } = await unconnected(true)
     expect(told.isError).toBe(false)
     expect(told.structured).toMatchObject({
       status: 'waiting_for_approval',
+      picksOnPage: true,
       unsaidPick: { pick: 'soonest', reason: 'want.pick_unsaid' },
     })
     expect(told.text).toContain(
-      "pick soonest was left out, since your person's words in asked_in_words don't plainly say to pick that way. Your person sees the booking on the page",
+      "pick soonest was left out, since your person's words in asked_in_words don't plainly say to pick that way. Your person picks one of these bookings on the page.",
     )
+    expect(fake.asks[0]?.terms).toMatchObject({ alternatives: [expect.anything()] })
+  })
+
+  it('stops the want where the sheet would show the one booking the agent chose', async () => {
+    for (const options of [false, undefined]) {
+      const { told, fake } = await unconnected(options)
+      expect(told).toMatchObject({
+        isError: true,
+        structured: { status: 'restate', reason: 'want.pick_unsaid' },
+      })
+      expect(fake.asks).toHaveLength(0)
+    }
   })
 
   /** The want tool of a connected folder, whose key's first mandate is a weekly budget or not. */
@@ -336,19 +364,22 @@ describe('a pick the words leave in doubt', () => {
     return { store, booked, tool }
   }
 
-  it('stops the want only under a weekly budget, where the agent books alone', async () => {
-    const under = await connected(true)
-    const refused = await under.tool.call({ ...doubtful, deliver_by: by() })
+  it.each([
+    ['under a weekly budget', true],
+    ['under any other mandate that lets it book without asking', false],
+  ])('stops the want of an agent that books alone %s', async (_, budget) => {
+    const { booked, tool } = await connected(budget)
+    const refused = await tool.call({ ...doubtful, deliver_by: by() })
     expect(refused).toMatchObject({
       isError: true,
       structured: { status: 'restate', reason: 'want.pick_unsaid' },
     })
-    expect(under.booked).toEqual([])
-    const other = await connected(false)
-    const told = await other.tool.call({ ...doubtful, deliver_by: by() })
-    expect(other.booked.map((w) => w.pick)).toEqual([undefined])
-    expect(told.structured).toMatchObject({ status: 'booked', unsaidPick: { pick: 'soonest' } })
-    expect(told.text).toContain('This agent took the best fit by its usual ranking')
+    expect(refused.text).toContain("Your person won't choose between sellers for this want")
+    expect(booked).toEqual([])
+    // Words that say it plainly book.
+    const words = '192 H100 hours (8 H100s for 24 hours), whoever is quickest'
+    await tool.call({ ...doubtful, deliver_by: by(), asked_in_words: words })
+    expect(booked.map((w) => w.pick)).toEqual(['soonest'])
   })
 
   it('books this want without the kept way to pick once the words say to forget it', async () => {

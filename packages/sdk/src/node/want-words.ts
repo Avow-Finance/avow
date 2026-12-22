@@ -61,7 +61,7 @@ export type WantWords =
       reading: WantReadingFor
       /** The want carrying its words, without a `pick` they don't plainly say. */
       want: Want
-      /** The `pick` left out of the want, with the refusal it gets where the agent books alone. */
+      /** The `pick` left out of the want, with the refusal it gets where the person won't choose. */
       unsaid: { pick: WantPick; detail: string } | null
     }
   | { ok: false; answer: ToolAnswer }
@@ -84,7 +84,7 @@ export const restateFor = (error: unknown): ToolAnswer | null =>
  * A want that names its unit of time is checked here, before anything is read. A want that names
  * none is checked once its best fit says what it's sold by, and its reading says that fit's unit.
  * A `pick` the words don't plainly say is left out of the want and named in `unsaid`, and the caller
- * refuses the want for it only where the agent would book alone under a weekly budget.
+ * refuses the want for it unless the person will choose from the bookings on the setup page.
  */
 export function readWantWords(want: Want, words: unknown, required: boolean): WantWords {
   if (words === undefined || words === null) {

@@ -172,6 +172,23 @@ describe('avow-sandbox want from a folder with no agent', () => {
     expect(await loadPendingWant(store)).toBeNull()
   })
 
+  it('refuses a --pick the --asked words leave in doubt where the page shows one booking', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'avow-want-pick-'))
+    const fake = avow()
+    const err: string[] = []
+    const asked = '192 H100 hours, earlier than Friday'
+    const ok = await runWant([...wantFlags(by()), '--pick', 'soonest', '--asked', asked], {
+      store: fileStore(join(dir, SANDBOX_DIR)),
+      fetch: fake.fetch,
+      signal: new AbortController().signal,
+      out: () => {},
+      err: (text) => err.push(text),
+    })
+    expect(ok).toBe(false)
+    expect(err.join(' ')).toContain("Your person won't choose between sellers for this want")
+    expect(fake.asks).toHaveLength(0)
+  })
+
   it("refuses --asked words a setup page couldn't show, before anything is sent", async () => {
     const dir = mkdtempSync(join(tmpdir(), 'avow-want-command-'))
     const store = fileStore(join(dir, SANDBOX_DIR))

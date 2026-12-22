@@ -25,7 +25,6 @@ import { momentWords } from '../sandbox/time-words.js'
 import { type Want, type WantCandidate, wantReceipt } from '../sandbox/want.js'
 import { pickedWords, type WantOption, withdrawnWords } from '../sandbox/want-options.js'
 import {
-  folderBeganAsBudget,
   loadWantPreference,
   saveWantPreference,
   saysForget,
@@ -42,6 +41,7 @@ import {
   proposeForWant,
   sameWant,
   savePendingWant,
+  setupShowsOptions,
   type WantSetupChoice,
   type WantSetupDraft,
   wantQuantityWords,
@@ -735,14 +735,13 @@ const withKeptPick = (told: ToolAnswer, keepPick: keyof typeof KEPT_PICK_WORDS):
 /** An answer for a want that went on without a `pick`, saying who picks in its place. */
 function withUnsaidPick(told: ToolAnswer, pick: WantPick): ToolAnswer {
   const { status, picksOnPage } = told.structured
+  // Where only one booking stands, the page shows that one and there's no other to choose.
   const instead =
-    status === 'waiting_for_approval'
-      ? picksOnPage
+    status !== 'waiting_for_approval'
+      ? ''
+      : picksOnPage
         ? ' Your person picks one of these bookings on the page.'
         : ' Your person sees the booking on the page, and nothing is booked until they approve it.'
-      : wentThrough(told)
-        ? ' This agent took the best fit by its usual ranking, the lowest total first.'
-        : ''
   return {
     ...told,
     text: `${told.text} ${unsaidPickWords(pick)}${instead}`,
@@ -945,11 +944,9 @@ export function wantSetupTool(o: {
   ): Promise<ToolAnswer> {
     const s = await setup.status(0)
     if (s.at === 'connected') {
-      // Under a weekly budget the agent books alone, so a way to pick its person didn't plainly
-      // say stops the want here. Anywhere else the want goes on without it.
-      if (unsaid && (await folderBeganAsBudget(store))) {
-        return restateAnswer(unsaid.detail, 'want.pick_unsaid')
-      }
+      // An agent with authority books alone, so a way to pick its person didn't plainly say stops
+      // the want here.
+      if (unsaid) return restateAnswer(unsaid.detail, 'want.pick_unsaid')
       // A different want once the agent holds authority books on its own, and the kept one is
       // let go, since the person asked for something else.
       if (pending) await savePendingWant(store, null)
@@ -961,6 +958,17 @@ export function wantSetupTool(o: {
           ? `A setup for an earlier want, ${quotedText(pending.want.what)}, waits for your person. Call want with no arguments to carry it on, or cancel_setup first to propose afresh for this one.`
           : 'This agent is setting up a business already. Call setup_status, or cancel_setup first to propose a setup for this want.',
       )
+    }
+    // A doubtful way to pick is left out only where the page shows its person the bookings to
+    // choose from. Where it shows the one booking the agent chose, nobody else picks the seller.
+    if (unsaid) {
+      const reach = {
+        ...(o.fetch ? { fetch: o.fetch } : {}),
+        ...(o.screenUrl ? { screenUrl: o.screenUrl } : {}),
+      }
+      if (!(await setupShowsOptions(reach))) {
+        return restateAnswer(unsaid.detail, 'want.pick_unsaid')
+      }
     }
     const draft = readWantDraft(args, (o.unnamed ?? (() => UNNAMED_AGENT))())
     // Asking the person for the business is the want's next step, so it answers without an error.

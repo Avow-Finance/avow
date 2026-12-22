@@ -1,5 +1,4 @@
-import { isSetupBudgetMandate } from '@avow-finance/spec'
-import { loadAgentItem, readJson, type SandboxStore, write } from './store.js'
+import { readJson, type SandboxStore, write } from './store.js'
 
 /**
  * How an agent picks between sellers alone, the one rule and the one set of words both kinds of
@@ -134,12 +133,12 @@ function saysPick(pick: WantPick, words: string): boolean {
  * Why `pick` can't be taken from a want whose person's words are `words`, or null when it can. The
  * words have to say that way to pick plainly, as a quantity is held to them, so an agent can't pick
  * for its person when they said nothing of how. Words that could mean something else, that negate
- * or hedge the pick, or that say both ways don't say it. Only an agent under a weekly budget, which
- * would book alone, is refused for it. Any other want goes on without the pick.
+ * or hedge the pick, or that say both ways don't say it. A want goes on without such a pick only where
+ * its person will choose from the bookings on the setup page, and is refused for it anywhere else.
  */
 export function pickWordsProblem(pick: WantPick, words: string | undefined): string | null {
   if (words !== undefined && saysPick(pick, words)) return null
-  return `This agent books alone under a weekly budget, so pick ${pick} needs your person's words in asked_in_words to say so plainly, such as ${pick === 'cheapest' ? '"just get the cheapest"' : '"whichever is soonest"'}. Leave pick out when they didn't say how to pick, or when it isn't plain. Nothing was booked or sent.`
+  return `Your person won't choose between sellers for this want, so pick ${pick} needs your person's words in asked_in_words to say so plainly, such as ${pick === 'cheapest' ? '"just get the cheapest"' : '"whichever is soonest"'}. Leave pick out when they didn't say how to pick, or when it isn't plain. Nothing was booked or sent.`
 }
 
 /** Words that say to stop picking the way a person set once. */
@@ -161,15 +160,6 @@ export function saysForget(words: string | undefined): boolean {
   if (words === undefined) return false
   const said = plain(words)
   return !KEEPS.test(said) && FORGETS.some((f) => f.test(said))
-}
-
-/**
- * Whether the folder's agent began under a weekly budget, read on the mandate its key was put on
- * with, as the mandate check reads `beganAsBudget`. False for a folder with no agent.
- */
-export async function folderBeganAsBudget(store: SandboxStore): Promise<boolean> {
-  const agent = await loadAgentItem(store)
-  return agent !== null && isSetupBudgetMandate(agent.mandate.message)
 }
 
 /**

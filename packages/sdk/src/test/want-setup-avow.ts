@@ -79,6 +79,10 @@ export function avow(
      * False answers as a deployment from before budgets, with no such route.
      */
     budgets?: boolean
+    /** Whether Avow takes a setup that offers several bookings. Left out, it says nothing of it. */
+    options?: boolean
+    /** Test sellers listed beside the one, each by its id with the offer it lists. */
+    others?: { businessId: string; name: string; offer: ServiceOfferVersion }[]
   } = {},
 ) {
   const quoteAsks: { ask: FirmQuoteAsk; buyerKey: string }[] = []
@@ -101,6 +105,7 @@ export function avow(
             name: 'Tinderbrook Compute (test business)',
             offers: [toWire(o.offer ?? h100)],
           },
+          ...(o.others ?? []).map(({ offer, ...s }) => ({ ...s, offers: [toWire(offer)] })),
         ],
       })
     }
@@ -108,7 +113,7 @@ export function avow(
     if (path === SANDBOX_PATHS.setupChoices) {
       return o.budgets === false
         ? json({ error: { reason: 'request.invalid', message: 'No such route' } }, 404)
-        : json({ budget: true })
+        : json({ budget: true, ...(o.options === undefined ? {} : { options: o.options }) })
     }
     const body = init?.body ? JSON.parse(new TextDecoder().decode(init.body as Uint8Array)) : {}
     if (path === SANDBOX_PATHS.firmQuoteAsks && o.refuseQuoteAsks) {
@@ -156,9 +161,11 @@ export function avow(
       if (!search.ok) throw new Error('the search parses')
       return json(searchAnswer(search.value, mandate as `0x${string}`, []))
     }
-    if (path === SANDBOX_PATHS.supplier(TINDERBROOK)) {
+    const listed = [TINDERBROOK, ...(o.others ?? []).map((s) => s.businessId)]
+    const profiled = listed.find((id) => path === SANDBOX_PATHS.supplier(id))
+    if (profiled) {
       return json({
-        businessId: TINDERBROOK,
+        businessId: profiled,
         account,
         payee: account,
         signingKey: o.signingKey ?? account,
