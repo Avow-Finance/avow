@@ -28,6 +28,7 @@ import { type Hex, toHex } from 'viem'
 import type { AgentKey } from '../agent.js'
 import { AvowApiError } from '../http.js'
 import type { ServicePreflight } from './agent.js'
+import { keepChoice } from './choices.js'
 import { pause } from './connect.js'
 import { awaitAccepted } from './mailbox-context.js'
 import type { ReadThread } from './services.js'
@@ -226,6 +227,8 @@ export function threadBuying(deps: ThreadBuyingDeps) {
     offer: ServiceOfferVersion
     quantity: number
     terms?: ProposedTerms
+    /** Why the agent chose this seller, kept beside the thread before it's sent. */
+    chosen?: string
   }): Promise<ThreadOrder> {
     const now = deps.now()
     const move: NegotiationMove = {
@@ -271,6 +274,7 @@ export function threadBuying(deps: ThreadBuyingDeps) {
     }
     // Kept before it's sent, so a send that ends with no answer is sent again unchanged.
     await keep(request)
+    await keepChoice(deps.store, move.commitmentId, o.chosen)
     return send(request)
   }
 
@@ -294,6 +298,8 @@ export function threadBuying(deps: ThreadBuyingDeps) {
     award: AuctionAward
     awardHash: Hex
     offer: ServiceOfferVersion
+    /** Why this seller has the order, kept beside it before it's sent. */
+    chosen?: string
   }): Promise<{ orderId: string; opened: ThreadOrder | null }> {
     const awardHash = o.awardHash.toLowerCase() as Hex
     const made = await whileSending(deps.store, async () => {
@@ -359,6 +365,7 @@ export function threadBuying(deps: ThreadBuyingDeps) {
       // Kept before it's sent, with the award it's bound to, so a send that ends with no answer is
       // sent again unchanged and no second order is opened under the award.
       await keep(request)
+      await keepChoice(deps.store, move.commitmentId, o.chosen)
       await bindAward({ awardHash, orderId: request.orderId })
       return { orderId: request.orderId, request }
     })
@@ -549,7 +556,7 @@ export function threadBuying(deps: ThreadBuyingDeps) {
    */
   async function negotiate(
     o: (
-      | { offer: ServiceOfferVersion; quantity: number; terms?: ProposedTerms }
+      | { offer: ServiceOfferVersion; quantity: number; terms?: ProposedTerms; chosen?: string }
       | { resume: string }
     ) & {
       onStep?: (step: ThreadBuyStep) => void

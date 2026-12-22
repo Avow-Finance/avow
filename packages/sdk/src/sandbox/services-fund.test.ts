@@ -172,7 +172,8 @@ describe('a service order between two agents', () => {
   it('is quoted by the seller, funded once by the buyer, and listed among its commitments', async () => {
     const two = await twoAgents()
     const { version } = await two.selling.publish(draft)
-    const placed = await two.buying.order({ offer: version, quantity: 2 })
+    const chosen = 'This agent picked the cheapest, as you asked.'
+    const placed = await two.buying.order({ offer: version, quantity: 2, chosen })
     const waiting = parseServiceOrder(two.order())
     if (!waiting) throw new Error("the mailbox's order didn't parse")
     await two.selling.sell(waiting)
@@ -204,6 +205,13 @@ describe('a service order between two agents', () => {
           termsHash: funded.agreement.termsHash,
           side: 'buyer',
         }),
+        // Kept with it: what was bought, the funding and why this seller, given when it ordered.
+        subject: expect.objectContaining({
+          section: 'subject',
+          content: expect.objectContaining({ quantity: 2 }),
+        }),
+        fundedIn: FUNDED,
+        chosen,
       }),
     ])
     expect(await two.buying.unfinished()).toEqual([])

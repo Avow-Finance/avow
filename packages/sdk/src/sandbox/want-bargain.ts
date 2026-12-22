@@ -161,7 +161,7 @@ export function bargainSentences(o: {
 export interface WantBargainDeps {
   negotiate(
     o: (
-      | { offer: ServiceOfferVersion; quantity: number; terms?: ProposedTerms }
+      | { offer: ServiceOfferVersion; quantity: number; terms?: ProposedTerms; chosen?: string }
       | { resume: string }
     ) & {
       onStep?: (step: ThreadBuyStep) => void
@@ -190,6 +190,8 @@ export async function bargainForWant(
   o: {
     offer: ServiceOfferVersion
     want: Want
+    /** Why the agent bargains with this seller, which the folder keeps with the thread. */
+    chosen?: string
     onStep?: (step: ThreadBuyStep) => void
     onMove?: (order: ThreadOrder) => void
     pollEvery?: number
@@ -206,6 +208,7 @@ export async function bargainForWant(
     offer,
     quantity: want.quantity,
     terms: openingTerms(offer, want),
+    ...(o.chosen === undefined ? {} : { chosen: o.chosen }),
     ...seeing,
   })
   while (!outcome.ok && outcome.turn === 'buyer') {

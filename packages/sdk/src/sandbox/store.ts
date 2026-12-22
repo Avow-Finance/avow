@@ -3,7 +3,9 @@ import {
   type MandateProof,
   parseMandateProof,
   parseReference,
+  parseSectionDisclosure,
   periodStart,
+  type SectionDisclosure,
   toWire,
 } from '@avow-finance/spec'
 import { type Address, type Hex, isAddress } from 'viem'
@@ -38,7 +40,8 @@ import { type Address, type Hex, isAddress } from 'viem'
  * a client that doesn't refresh its list mid-session lists them once it starts again.
  * `asked-requests` holds the ids of the approval requests the MCP server's tools asked for, newest
  * last, so `request_status` with no id reads the one that waits, and a page opens only for a
- * request the call just made. `test-buyer`
+ * request the call just made. `choices` holds why the agent chose the seller of each order it sent,
+ * by commitment id, until the commitment is funded and keeps it. `test-buyer`
  * holds the root key of the test business `avow-sandbox sell-loop` buys with, and only ever in that
  * test buyer's own folder inside `.avow`, never beside a business's own items.
  */
@@ -68,6 +71,7 @@ export type SandboxStoreItem =
   | 'firm-quote-opt-in'
   | 'award-orders'
   | 'asked-requests'
+  | 'choices'
   | 'test-buyer'
 
 /** The file name a folder store keeps an item under. */
@@ -163,6 +167,16 @@ export interface StoredCommitment {
    * it.
    */
   price?: bigint
+  /**
+   * The terms' subject, shown on its own with its own salt, which says what was bought and by when.
+   * A reader checks it against the terms hash the lock holds. Absent for a commitment stored before
+   * the SDK kept it, or one whose copy no longer reads as a subject.
+   */
+  subject?: SectionDisclosure
+  /** The transaction that funded it, when this agent saw it land. */
+  fundedIn?: Hex
+  /** Why the agent chose this seller, in the words the SDK wrote when it ordered. */
+  chosen?: string
 }
 
 const isKey = (v: unknown): v is Hex => typeof v === 'string' && /^0x[0-9a-f]{64}$/i.test(v)
@@ -316,40 +330,64 @@ export async function loadWorkerItem(store: SandboxStore): Promise<WorkerItem | 
 export const saveWorkerItem = (store: SandboxStore, item: WorkerItem) =>
   write(store, 'worker', item)
 
-/** The commitments the agent made, as far as each still parses. */
-export async function loadCommitments(store: SandboxStore): Promise<StoredCommitment[]> {
-  const text = await store.read('state')
-  if (text === null) return []
-  const json = readJson(text, 'state')
-  if (!Array.isArray(json.commitments)) return []
-  return json.commitments.flatMap((c: unknown): StoredCommitment[] => {
-    if (!isRecord(c)) return []
-    const reference = parseReference(c.reference)
-    if (
-      !reference.ok ||
-      reference.value.kind !== 'commitment' ||
-      typeof c.amount !== 'string' ||
-      !/^[0-9]+$/.test(c.amount) ||
-      typeof c.supplier !== 'string' ||
-      !isKey(c.mandateHash) ||
-      typeof c.madeAt !== 'string' ||
-      !/^[0-9]+$/.test(c.madeAt) ||
-      (c.price !== undefined && (typeof c.price !== 'string' || !/^[0-9]+$/.test(c.price)))
-    ) {
-      return []
-    }
-    return [
-      {
-        reference: reference.value,
-        amount: BigInt(c.amount),
-        supplier: c.supplier,
-        mandateHash: c.mandateHash,
-        madeAt: BigInt(c.madeAt),
-        ...(typeof c.price === 'string' ? { price: BigInt(c.price) } : {}),
-      },
-    ]
-  })
+const isDigits = (v: unknown): v is string => typeof v === 'string' && /^[0-9]+$/.test(v)
+
+/** What a stored commitment says beside the facts every one has, each left out when it doesn't read. */
+function readCommitmentDetails(
+  c: Record<string, unknown>,
+): Pick<StoredCommitment, 'subject' | 'fundedIn' | 'chosen'> {
+  const subject = c.subject === undefined ? null : parseSectionDisclosure(c.subject)
+  return {
+    ...(subject?.ok && subject.value.section === 'subject' ? { subject: subject.value } : {}),
+    ...(isKey(c.fundedIn) ? { fundedIn: c.fundedIn } : {}),
+    ...(typeof c.chosen === 'string' ? { chosen: c.chosen } : {}),
+  }
 }
+
+/** One commitment as the folder keeps it, or null when it doesn't read as one. */
+function readStoredCommitment(c: unknown): StoredCommitment | null {
+  if (!isRecord(c)) return null
+  const reference = parseReference(c.reference)
+  if (
+    !reference.ok ||
+    reference.value.kind !== 'commitment' ||
+    !isDigits(c.amount) ||
+    typeof c.supplier !== 'string' ||
+    !isKey(c.mandateHash) ||
+    !isDigits(c.madeAt) ||
+    (c.price !== undefined && !isDigits(c.price))
+  ) {
+    return null
+  }
+  return {
+    reference: reference.value,
+    amount: BigInt(c.amount),
+    supplier: c.supplier,
+    mandateHash: c.mandateHash,
+    madeAt: BigInt(c.madeAt),
+    ...(isDigits(c.price) ? { price: BigInt(c.price) } : {}),
+    ...readCommitmentDetails(c),
+  }
+}
+
+/** The commitments the folder keeps, and each of its records that doesn't read as one. */
+export async function storedCommitments(
+  store: SandboxStore,
+): Promise<{ commitments: StoredCommitment[]; unreadable: unknown[] }> {
+  const text = await store.read('state')
+  const kept: unknown = text === null ? [] : readJson(text, 'state').commitments
+  // A file with no list in it holds something this reader can't tell, so it counts as one record.
+  const records: unknown[] = Array.isArray(kept) ? kept : [kept ?? null]
+  const read = records.map((record) => ({ record, commitment: readStoredCommitment(record) }))
+  return {
+    commitments: read.flatMap((r) => r.commitment ?? []),
+    unreadable: read.filter((r) => r.commitment === null).map((r) => r.record),
+  }
+}
+
+/** The commitments the agent made, as far as each still parses. */
+export const loadCommitments = async (store: SandboxStore): Promise<StoredCommitment[]> =>
+  (await storedCommitments(store)).commitments
 
 /**
  * The prices of the commitments this agent made within the last `period` seconds before `now`,
@@ -373,13 +411,15 @@ export const saveCommitments = (store: SandboxStore, commitments: readonly Store
 
 /**
  * Adds one commitment the agent just made, with its price, reading the list again first so
- * another process's addition isn't lost.
+ * another process's addition isn't lost. A record that doesn't read stays as it is, so an answer
+ * can still say the folder holds one it can't tell.
  */
 export async function addCommitment(
   store: SandboxStore,
   c: StoredCommitment & { price: bigint },
 ): Promise<void> {
-  await saveCommitments(store, [...(await loadCommitments(store)), c])
+  const { commitments, unreadable } = await storedCommitments(store)
+  await write(store, 'state', { commitments: [...unreadable, ...commitments, c] })
 }
 
 /**

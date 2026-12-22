@@ -13,6 +13,7 @@ import { describe, expect, it, vi } from 'vitest'
 import { folderWithAgent, json, wire } from '../test/agent-folder.js'
 import { deployment, LOCK } from '../test/sandbox-business.js'
 import { testPing, testSellersList } from '../test/test-sellers.js'
+import { choiceOf } from './choices.js'
 import { saveWantTender } from './want-tender.js'
 
 const checks = vi.fn()
@@ -131,12 +132,16 @@ describe('a want from code', () => {
       },
       terms: serviceOfferTerms(o.offer, o.quantity, o.builtAt, settlement),
     }))
-    const { services, sent } = await buyer()
+    const { services, sent, store } = await buyer()
     const chosen: unknown[] = []
     const outcome = await services.want(want, {
       pollEvery: 10,
       onChoice: (c) => chosen.push(c.builtAt),
     })
+    // Why it chose this seller is kept with the order, for whoever asks once it's funded.
+    expect(await choiceOf(store, sent[0]?.commitmentId as `0x${string}`)).toBe(
+      'This agent took the best offer its limits allowed, by lowest total price and then earliest delivery.',
+    )
     // The choice names the agent's key from its mandate, for the link that stops new commitments.
     expect(outcome).toMatchObject({
       choice: { agentKey: '0x00000000000000000000000000000000000a6e47' },

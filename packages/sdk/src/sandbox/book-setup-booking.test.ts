@@ -170,6 +170,7 @@ describe("funding a setup's booking", () => {
     expect(s.bought).toEqual([
       expect.objectContaining({
         fixed: { commitmentId: picked.booking.commitmentId, salt: picked.booking.salt },
+        chosen: 'It was picked on the setup page from the 2 bookings this agent offered there.',
       }),
     ])
   })

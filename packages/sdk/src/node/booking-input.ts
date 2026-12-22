@@ -6,6 +6,7 @@ import {
   type ServiceBookingRequest,
 } from '@avow-finance/spec'
 import { micros } from '../sandbox/terms.js'
+import { isTimeZone } from '../sandbox/time-words.js'
 
 /**
  * Where a booking a person confirms enters the MCP server. Each tool call's arguments become a
@@ -231,17 +232,8 @@ export function exactTime(v: unknown, key: string, now: bigint): bigint {
 /** The person's IANA zone from a tool call, UTC when it named none. */
 function readZone(args: Record<string, unknown>): string {
   const zone = args.timeZone === undefined ? 'UTC' : args.timeZone
-  if (typeof zone !== 'string' || !isZone(zone)) {
+  if (!isTimeZone(zone)) {
     throw new RangeError('timeZone has to be an IANA time zone, such as Asia/Tokyo')
   }
   return zone
-}
-
-function isZone(zone: string): boolean {
-  try {
-    new Intl.DateTimeFormat('en-US', { timeZone: zone })
-    return true
-  } catch {
-    return false
-  }
 }
