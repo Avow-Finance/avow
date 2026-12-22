@@ -44,7 +44,11 @@ import {
 import { type Address, type Hex, isHash, toHex } from 'viem'
 import { sandboxAgent } from './agent.js'
 import { loadSandboxDeployment } from './deployment.js'
-import { type FirmQuoteAsker, sandboxFirmQuoteAsker } from './firm-quote-buying.js'
+import {
+  type FirmQuoteAsker,
+  type FirmQuoteWithdrawn,
+  sandboxFirmQuoteAsker,
+} from './firm-quote-buying.js'
 import type { MandateLimits } from './mandate-limits.js'
 import { bookingAvowHolds, bookingFromQuote } from './quoted-booking.js'
 import { roundedUpLimit, roundedUpWithin } from './rounded-limit.js'
@@ -60,6 +64,7 @@ import {
   type SetupCallOptions,
   type SetupProposal,
   type SetupStanding,
+  savedSetup,
   setupAskingKey,
 } from './setup-request.js'
 import { loadAgentItem, readJson, type SandboxStore, write } from './store.js'
@@ -991,6 +996,11 @@ export interface PendingWant {
   options?: KeptOption[]
   /** What the agent passed over when it picked alone, in the words its receipt names it with. */
   passedOver?: string
+  /**
+   * What came of withdrawing the options' quotes once the setup could never land, kept in the place
+   * of `options`, so each is withdrawn once and an answer can still say so later.
+   */
+  withdrawnQuotes?: WantWithdrawal[]
 }
 
 /** One booking a setup offers, as the folder keeps it. */
@@ -1154,6 +1164,9 @@ export async function loadPendingWant(store: SandboxStore): Promise<PendingWant 
   const booked = bookedWantOf(json.booked)
   if (json.booked !== undefined && booked === null) return null
   const options = keptOptionsOf(json.options)
+  const withdrawnQuotes = Array.isArray(json.withdrawnQuotes)
+    ? json.withdrawnQuotes.filter(isWithdrawal)
+    : []
   if (json.options !== undefined && options === null) return null
   return {
     want: {
@@ -1165,6 +1178,9 @@ export async function loadPendingWant(store: SandboxStore): Promise<PendingWant 
       // Kept so the booking once the setup is active is held to the same words as the proposal.
       ...(typeof words === 'string' ? { words } : {}),
       ...(isWantPick(pick) ? { pick } : {}),
+      ...((w as Record<string, unknown>).ignoreKeptPick === true
+        ? { ignoreKeptPick: true as const }
+        : {}),
     },
     offer: json.offer as Hex,
     supplier: json.supplier,
@@ -1173,6 +1189,7 @@ export async function loadPendingWant(store: SandboxStore): Promise<PendingWant 
     ...refreshAskedOf(json.refreshAsked, booked),
     ...(options ? { options } : {}),
     ...(typeof json.passedOver === 'string' ? { passedOver: json.passedOver } : {}),
+    ...(withdrawnQuotes.length > 0 ? { withdrawnQuotes } : {}),
   }
 }
 
@@ -1207,6 +1224,25 @@ function keptOptionsOf(json: unknown): KeptOption[] | null {
     read.push({ askId, booked: b, ...(sent === undefined ? {} : { sent }) })
   }
   return read
+}
+
+const WITHDRAWN_KINDS: readonly unknown[] = [
+  'withdrawn',
+  'unavailable',
+  'failed',
+] satisfies FirmQuoteWithdrawn['kind'][]
+
+/** Whether a kept value says what came of withdrawing a quote. */
+const isWithdrawal = (v: unknown): v is WantWithdrawal => {
+  if (typeof v !== 'object' || v === null) return false
+  const { supplier, askId, outcome } = v as Record<string, unknown>
+  return (
+    typeof supplier === 'string' &&
+    typeof askId === 'string' &&
+    typeof outcome === 'object' &&
+    outcome !== null &&
+    WITHDRAWN_KINDS.includes((outcome as Record<string, unknown>).kind)
+  )
 }
 
 /** Whether a kept value is a fresh quote sent to Avow. */
@@ -1412,6 +1448,48 @@ export async function unproposedError(
   return withWords(error, withdrawnWords([...choice.withdrawn, ...withdrawn]))
 }
 
+/** Reaches the folder's setup, and withdraws through the folder's own key unless a test gives one. */
+interface QuoteWithdrawalOptions {
+  store: SandboxStore
+  screenUrl?: string
+  fetch?: typeof fetch
+  withdraw?: Pick<FirmQuoteAsker, 'withdraw'>
+}
+
+/** Withdrawals on their way for a folder, so two readers of one ended setup share them. */
+const withdrawing = new WeakMap<SandboxStore, Promise<WantWithdrawal[]>>()
+
+/**
+ * Withdraws every firm quote the folder's want setup carried, once the caller read that the setup
+ * can never land, because it ended or its person moved it to a business they already have. The key
+ * that asked signs each, which stays the folder's either way. It withdraws once and keeps what came
+ * of it with the want, so a later call answers the same and sends nothing.
+ */
+export function withdrawSetupQuotes(o: QuoteWithdrawalOptions): Promise<WantWithdrawal[]> {
+  const under = withdrawing.get(o.store)
+  if (under) return under
+  const now = withdrawKeptQuotes(o).finally(() => withdrawing.delete(o.store))
+  withdrawing.set(o.store, now)
+  return now
+}
+
+async function withdrawKeptQuotes(o: QuoteWithdrawalOptions): Promise<WantWithdrawal[]> {
+  const { store, withdraw, ...reach } = o
+  // A setup proposed apart from a want carried none of the quotes an earlier want kept.
+  const setup = await savedSetup(store)
+  if (setup && !setup.forWant) return []
+  const pending = await loadPendingWant(store).catch(() => null)
+  if (!pending?.options) return pending?.withdrawnQuotes ?? []
+  const withdrawn = await withdrawOptions(
+    // A withdrawer that can't be reached leaves each quote to lapse.
+    withdraw ?? (await optionWithdrawer(store, reach).catch(() => null)),
+    pending.options.flatMap(optionAsks),
+  )
+  const { options: _, ...rest } = pending
+  await savePendingWant(store, { ...rest, withdrawnQuotes: withdrawn })
+  return withdrawn
+}
+
 /**
  * Cancels the folder's setup, as `cancelSetup` does, and once Avow says it's cancelled withdraws
  * every firm quote its want kept, the setup's own booking's among them, so no seller keeps a quote
@@ -1426,18 +1504,7 @@ export async function cancelWantSetup(
 ): Promise<{ standing: SetupStanding; withdrawn: WantWithdrawal[] }> {
   const standing = await cancelSetup(o)
   if (standing.request.status.state !== 'cancelled') return { standing, withdrawn: [] }
-  const pending = await loadPendingWant(o.store).catch(() => null)
-  const held = pending?.options ?? []
-  if (held.length === 0) return { standing, withdrawn: [] }
-  const reach = {
-    ...(o.screenUrl === undefined ? {} : { screenUrl: o.screenUrl }),
-    ...(o.fetch ? { fetch: o.fetch } : {}),
-  }
-  const withdrawn = await withdrawOptions(
-    o.withdraw ?? (await optionWithdrawer(o.store, reach)),
-    held.flatMap(optionAsks),
-  )
-  return { standing, withdrawn }
+  return { standing, withdrawn: await withdrawSetupQuotes(o) }
 }
 
 /**

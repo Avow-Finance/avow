@@ -29,6 +29,7 @@ import {
   savePendingWant,
   setupShowsOptions,
   unproposedError,
+  withdrawSetupQuotes,
 } from '../sandbox/want-setup.js'
 import { AWARD_COMMANDS, awardBookedHead } from './auction-words.js'
 import { namerFrom } from './business-words.js'
@@ -94,7 +95,7 @@ const stepLine = (step: ServiceBuyStep): string =>
  */
 function approvedLine(event: SetupEvent, offsetMinutes?: number): string | null {
   if (event.type === 'moved') {
-    return `Your person signed in to a business they already have instead of setting up a new one, so nothing is set up and this agent's key asks that business for authority, with the same pairing code ${event.pairingCode}. Its administrator approves it in their console, and if your person closed the page before approving, send them this link, which grants nothing by itself. ${event.link}`
+    return `Your person signed in to a business they already have instead of setting up a new one, so nothing is set up and this agent's key asks that business for authority, with the same pairing code ${event.pairingCode}. Its administrator approves it in their console, and if your person closed the page before approving, send them this link, which grants nothing by itself. ${[event.link, ...withdrawnWords(event.withdrawn)].join(' ')}`
   }
   if (event.type === 'executing') {
     return "Approved. Avow is carrying the setup out, and the agent holds nothing until it's done."
@@ -181,6 +182,7 @@ async function setUpForWant(
       signal,
       ...reach,
       refreshBooking: sandboxBookingRefresher({ store, ...reach }),
+      withdrawQuotes: () => withdrawSetupQuotes({ store, ...reach }),
       ...(io.pollEvery ? { pollEvery: io.pollEvery } : {}),
       onEvent: (event) => {
         if (event.type === 'asked') {
@@ -253,8 +255,11 @@ async function resumeKeptSetup(
   if (!standing) return 'none'
   const ended = setupEndedSentence(standing.request)
   if (ended) {
+    const withdrawn = await withdrawSetupQuotes({ store, ...reach })
     await savePendingWant(store, null)
-    io.out(`${ended} Proposing a fresh setup for this want.`)
+    io.out(
+      [ended, ...withdrawnWords(withdrawn), 'Proposing a fresh setup for this want.'].join(' '),
+    )
     return 'none'
   }
   const waiting = standing.request.status.state === 'waiting'
@@ -278,6 +283,7 @@ async function resumeKeptSetup(
     signal,
     ...reach,
     refreshBooking: sandboxBookingRefresher({ store, ...reach }),
+    withdrawQuotes: () => withdrawSetupQuotes({ store, ...reach }),
     ...(io.pollEvery ? { pollEvery: io.pollEvery } : {}),
     onEvent: (event) => {
       if (event.type === 'asked') {

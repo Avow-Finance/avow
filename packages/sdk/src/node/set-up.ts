@@ -16,7 +16,12 @@ import {
 import type { SandboxStore } from '../sandbox/store.js'
 import { momentWords } from '../sandbox/time-words.js'
 import { withdrawnWords } from '../sandbox/want-options.js'
-import { cancelWantSetup, loadPendingWant, personOffset } from '../sandbox/want-setup.js'
+import {
+  cancelWantSetup,
+  loadPendingWant,
+  personOffset,
+  withdrawSetupQuotes,
+} from '../sandbox/want-setup.js'
 import { withNextStep } from './next-step.js'
 import { fileStore } from './platform.js'
 import { readSetupInput } from './setup-input.js'
@@ -114,7 +119,14 @@ export async function setUpCommand(args: readonly string[]): Promise<void> {
   }
   if (read.action === 'status') {
     const s = await readSetupStanding({ store }).catch(fail)
-    console.log(s ? standingLines(s, offset).join('\n') : 'This folder has no setup.')
+    if (!s) {
+      console.log('This folder has no setup.')
+      return
+    }
+    // A setup that ended or moved can never land, so the quotes it carried are withdrawn.
+    const over = setupMoved(s.request) || setupEndedSentence(s.request) !== null
+    const withdrawn = over ? await withdrawSetupQuotes({ store }).catch(() => []) : []
+    console.log([...standingLines(s, offset), ...withdrawnWords(withdrawn)].join('\n'))
     return
   }
   if (read.action === 'cancel') {
@@ -135,6 +147,7 @@ export async function setUpCommand(args: readonly string[]): Promise<void> {
     signal: stop.signal,
     // A want's setup carried on from here still refreshes its booking's quote when its page asks.
     refreshBooking: sandboxBookingRefresher({ store }),
+    withdrawQuotes: () => withdrawSetupQuotes({ store }),
     onEvent: (event) => {
       if (event.type === 'asked') {
         console.log(
@@ -175,6 +188,7 @@ export async function setUpCommand(args: readonly string[]): Promise<void> {
             "If your person closed the page before approving, this link opens the agent's request in their business's console. It grants nothing by itself.",
             '',
             `  ${event.link}`,
+            ...withdrawnWords(event.withdrawn),
           ].join('\n'),
         )
       } else if (event.type === 'bound') {

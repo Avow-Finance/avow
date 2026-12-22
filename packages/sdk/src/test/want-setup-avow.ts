@@ -92,6 +92,7 @@ export function avow(
   const quoteAsks: { ask: FirmQuoteAsk; buyerKey: string }[] = []
   const standings = new Map<string, FirmQuoteAskStanding>()
   const withdrawnAsks: string[] = []
+  const withdrawnBy: string[] = []
   const asks: Record<string, unknown>[] = []
   const orders: Record<string, unknown>[] = []
   const searches: unknown[] = []
@@ -140,6 +141,7 @@ export function avow(
     )
     if (withdrawing) {
       withdrawnAsks.push(withdrawing.id)
+      withdrawnBy.push(signer(path, init))
       return json(toWire({ ...withdrawing, answer: { kind: 'withdrawn' } }))
     }
     if (path === SANDBOX_PATHS.setupRequests) {
@@ -228,6 +230,8 @@ export function avow(
     quoteAsks,
     /** The id of each firm quote ask withdrawn, in order. */
     withdrawnAsks,
+    /** The key that signed each withdrawal. */
+    withdrawnBy,
     orders,
     searches,
     /** Ends the setup the background wait follows, so it stops polling. */

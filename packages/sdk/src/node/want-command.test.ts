@@ -470,6 +470,31 @@ describe('avow-sandbox want from a folder with no agent', () => {
     expect(fake.orders).toEqual([])
   })
 
+  it('withdraws the firm quote of a setup the person moved, and prints so', async () => {
+    const store = fileStore(join(mkdtempSync(join(tmpdir(), 'avow-want-moved-')), SANDBOX_DIR))
+    const fake = avow({ offer: bargained, ...quotingSeller(bargained), withdrawals: true })
+    const deliverBy = by()
+    const out: string[] = []
+    const io = {
+      store,
+      fetch: fake.fetch,
+      pollEvery: 20,
+      signal: new AbortController().signal,
+      out: (text: string) => out.push(text),
+      err: () => {},
+    }
+    person.approves = async () => {
+      fake.move()
+      throw new Error('Stopped waiting')
+    }
+    await expect(runWant(wantFlags(deliverBy), io)).rejects.toThrow('Stopped waiting')
+    expect(fake.withdrawnAsks).toEqual([])
+    // The next run carries the moved setup on.
+    await expect(runWant(wantFlags(deliverBy), io)).rejects.toThrow('Stopped waiting')
+    expect(fake.withdrawnAsks).toHaveLength(1)
+    expect(out.join('\n')).toContain("This agent withdrew 1 firm quote it won't take.")
+  })
+
   it('withdraws the firm quote of a setup Avow refused, and says so', async () => {
     const dir = mkdtempSync(join(tmpdir(), 'avow-want-command-'))
     const store = fileStore(join(dir, SANDBOX_DIR))

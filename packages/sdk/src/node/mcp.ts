@@ -1161,7 +1161,7 @@ export const MCP_TOOLS = [
         keep_pick: {
           type: 'boolean',
           description:
-            'True only when your person said to pick this way from now on, with pick, and never for just this once, for now or today only, which keep nothing. This folder keeps it once the want goes through, the answer says so, and later wants use it while you act under a weekly budget, naming what they passed over in each receipt. False only when your person said to stop picking that way, with their words for it in asked_in_words, and the folder forgets it once the want goes through',
+            'True only when your person said to pick this way from now on, with pick, and never for just this once, for now or today only, which keep nothing. This folder keeps it once the want goes through, the answer says so, and later wants use it while you act under a weekly budget, naming what they passed over in each receipt. False only when your person said to stop picking that way, with their words for it in asked_in_words, and the folder forgets it once the want goes through, or leaves it out of this want alone when their words say just this once',
         },
         ...WANT_SETUP_PROPERTIES,
         ...WANT_WORDS_PROPERTY,

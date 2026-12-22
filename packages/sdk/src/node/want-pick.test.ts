@@ -312,6 +312,10 @@ describe('keeping a way to pick', () => {
     expect(
       await forget('192 H100 hours (8 H100s for 24 hours), stop always getting the soonest'),
     ).toEqual(['waiting_for_approval', 'forgotten', null])
+    // Words that forget it for this want alone leave it kept for the next.
+    expect(
+      await forget('192 H100 hours (8 H100s for 24 hours), forget the soonest, just this once'),
+    ).toEqual(['waiting_for_approval', 'still_kept_after', 'soonest'])
   })
 
   it('refuses keep_pick with no pick, and no_upfront until payment terms exist', async () => {

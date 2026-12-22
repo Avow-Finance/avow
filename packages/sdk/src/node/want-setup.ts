@@ -52,7 +52,7 @@ import { UNNAMED_AGENT } from './agent-name.js'
 import { acceptanceAt, bookedHeadLines } from './booked-report.js'
 import { readWait, STATUS_WAIT_MAX } from './carry-on.js'
 import type { mcpSetup, SetupState } from './mcp-setup.js'
-import { openNewSetup, setupAnswer, setupFacts } from './mcp-setup.js'
+import { openNewSetup, setupAnswer, setupFacts, withdrawnFacts } from './mcp-setup.js'
 import { STRANGERS_WORDS } from './offer-search.js'
 import { type ApprovalOpener, NO_OPENER, openedLead, pairingHeadline } from './open-approval.js'
 import { orderLink, orderReceipt, orderSentence } from './services.js'
@@ -674,11 +674,16 @@ function standingAnswer(s: SetupState, pending: PendingWant): ToolAnswer {
     }
   }
   if (s.at === 'ended' || s.at === 'failed' || s.at === 'none' || s.at === 'saved') {
+    const withdrawn = s.at === 'ended' ? (s.withdrawn ?? []) : []
     const why =
       s.at === 'ended' || s.at === 'failed' ? s.reason : 'The setup for this want is gone.'
     return {
-      text: `${why} Nothing was booked. Call want again with the four fields to propose afresh.`,
-      structured: { status: 'setup_ended', setup: setupFacts(s) },
+      text: [
+        `${why} Nothing was booked.`,
+        ...withdrawnWords(withdrawn),
+        'Call want again with the four fields to propose afresh.',
+      ].join(' '),
+      structured: { status: 'setup_ended', setup: setupFacts(s), ...withdrawnFacts(withdrawn) },
       // A setup that failed is a failure. One cancelled, declined or lapsed is where it stands.
       isError: s.at === 'failed' || (s.at === 'ended' && s.failed),
     }
@@ -724,6 +729,8 @@ const KEPT_PICK_WORDS = {
     "keep_pick kept nothing, since your person's words in asked_in_words don't plainly say how to pick.",
   this_want_only:
     "keep_pick kept nothing, since your person's words in asked_in_words limit that way to pick to this time, so it applies to this want alone.",
+  still_kept_after:
+    'This folder still keeps the way to pick your person set, since their words in asked_in_words limit this to this time, so only this want goes without it.',
   forgotten: 'This folder forgot the way to pick it kept.',
   still_kept:
     "This folder still keeps the way to pick your person set, since this want didn't go through. Give keep_pick again with the want that does.",
@@ -826,7 +833,12 @@ export function wantSetupTool(o: {
       // The answer leads with what the booking says, the reserve first when it booked.
       return {
         ...told,
-        text: `${told.text} This agent is connected to ${s.businessId} by the setup your person approved.`,
+        text: [
+          told.text,
+          // A setup its person moved carried quotes that went before that business approved this agent.
+          ...withdrawnWords(pending.withdrawnQuotes ?? []),
+          `This agent is connected to ${s.businessId} by the setup your person approved.`,
+        ].join(' '),
       }
     }
     const told = standingAnswer(s, pending)
@@ -896,6 +908,7 @@ export function wantSetupTool(o: {
       if (words.unsaid && !told.isError) told = withUnsaidPick(told, words.unsaid.pick)
       if (kept !== null) {
         if (!forgets) return withKeptPick(told, 'not_forgotten')
+        if (saysOnlyNow(words.want.words)) return withKeptPick(told, 'still_kept_after')
         if (!wentThrough(told)) return withKeptPick(told, 'still_kept')
         await saveWantPreference(store, null)
         return withKeptPick(told, 'forgotten')
