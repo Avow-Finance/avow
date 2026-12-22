@@ -28,6 +28,7 @@ import {
   loadWantPreference,
   saveWantPreference,
   saysForget,
+  saysOnlyNow,
   type WantPick,
 } from '../sandbox/want-pick.js'
 import {
@@ -42,6 +43,7 @@ import {
   sameWant,
   savePendingWant,
   setupShowsOptions,
+  unproposedError,
   type WantSetupChoice,
   type WantSetupDraft,
   wantQuantityWords,
@@ -496,16 +498,18 @@ export function approvedBookingAnswer(
     reserve: usd(Number(b.reserve) / 1_000_000),
     order: order.orderId,
   }
+  const withdrawn = ended.withdrawn.map((w) => ({ supplier: w.supplier, outcome: w.outcome.kind }))
   const r = wantReceipt(order)
   const receipt = orderReceipt(order)
   if (!r || !receipt) {
     return {
-      text: `The booking your person approved didn't go through${outcome.ok ? '' : `, with reason ${outcome.reason}`}. ${orderSentence(order, { quoted: true })} The approval covers that booking alone, so booking again needs more authority from your person. ${STRANGERS_WORDS}`,
+      text: `The booking your person approved didn't go through${outcome.ok ? '' : `, with reason ${outcome.reason}`}. ${orderSentence(order, { quoted: true })} The approval covers that booking alone, so booking again needs more authority from your person. ${[...withdrawnWords(ended.withdrawn), STRANGERS_WORDS].join(' ')}`,
       structured: {
         status: 'not_booked',
         reason: outcome.ok ? null : outcome.reason,
         ...facts,
         ...bookedFacts(null),
+        withdrawn,
       },
       isError: true,
     }
@@ -541,7 +545,7 @@ export function approvedBookingAnswer(
       ...facts,
       ...bookedFacts(head),
       ...(passedOver ? { passedOver } : {}),
-      withdrawn: ended.withdrawn.map((w) => ({ supplier: w.supplier, outcome: w.outcome.kind })),
+      withdrawn,
     },
     isError: false,
   }
@@ -718,6 +722,8 @@ const KEPT_PICK_WORDS = {
     "keep_pick kept nothing, since this want didn't go through. Give it again with the want that does.",
   unsaid:
     "keep_pick kept nothing, since your person's words in asked_in_words don't plainly say how to pick.",
+  this_want_only:
+    "keep_pick kept nothing, since your person's words in asked_in_words limit that way to pick to this time, so it applies to this want alone.",
   forgotten: 'This folder forgot the way to pick it kept.',
   still_kept:
     "This folder still keeps the way to pick your person set, since this want didn't go through. Give keep_pick again with the want that does.",
@@ -861,7 +867,10 @@ export function wantSetupTool(o: {
       }
       if (pending && sameWant(pending.want, want)) {
         // The setup was proposed already, so a way to pick given now changes nothing in it.
-        const unused = await unusedPick(pending.want, want.pick, args.keep_pick)
+        // Words that limit it to this time keep nothing, so there's no keeping to say went unused.
+        const limited = args.keep_pick === true && saysOnlyNow(pending.want.words)
+        const keep = limited ? undefined : args.keep_pick
+        const unused = await unusedPick(pending.want, want.pick, keep)
         return withUnusedPick(await carryOn(pending, waitMs), unused)
       }
       // A new want is checked against the person's words before anything is sent, and every
@@ -893,6 +902,7 @@ export function wantSetupTool(o: {
       }
       if (args.keep_pick !== true || want.pick === undefined) return told
       if (words.unsaid) return withKeptPick(told, 'unsaid')
+      if (saysOnlyNow(words.want.words)) return withKeptPick(told, 'this_want_only')
       // The way to pick the person set once is kept only once the want went through, its words,
       // its unit and its checks among it, and read only while this agent acts under a weekly budget.
       if (!wentThrough(told)) return withKeptPick(told, 'not_kept')
@@ -1005,21 +1015,34 @@ export function wantSetupTool(o: {
     }
     // Kept before the setup is sent, so a restart still books this want once it's active.
     // Kept with the person's words, so the booking once the setup is active is held to them too.
-    await savePendingWant(store, {
-      want: worded,
-      offer: choice.candidate.id,
-      supplier: choice.candidate.version.supplier,
-      item: choice.candidate.version.item.name,
-      ...(choice.booked ? { booked: choice.booked } : {}),
-      ...keptChoice(choice),
-    })
-    const before = await savedSetup(store)
+    let before: Awaited<ReturnType<typeof savedSetup>>
     let started: SetupState
+    let mayHold = false
     try {
-      started = await setup.start(choice.proposal, { forWant: true })
+      await savePendingWant(store, {
+        want: worded,
+        offer: choice.candidate.id,
+        supplier: choice.candidate.version.supplier,
+        item: choice.candidate.version.item.name,
+        ...(choice.booked ? { booked: choice.booked } : {}),
+        ...keptChoice(choice),
+      })
+      before = await savedSetup(store)
+      started = await setup.start(choice.proposal, {
+        forWant: true,
+        onMayHold: (may) => {
+          mayHold = may
+        },
+      })
     } catch (error) {
+      const failed = await unproposedError(error, choice, {
+        store,
+        mayHold,
+        ...(o.fetch ? { fetch: o.fetch } : {}),
+        ...(o.screenUrl ? { screenUrl: o.screenUrl } : {}),
+      })
       await savePendingWant(store, null)
-      throw error
+      throw failed
     }
     const said = reading(choice.candidate.version.item.name)
     if (started.at !== 'waiting') {

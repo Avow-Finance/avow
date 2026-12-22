@@ -722,6 +722,47 @@ describe('setting a business up from the agent', () => {
     ).rejects.toThrow('another setup')
   })
 
+  it('says whether Avow may hold a proposal, and takes it back only for a definite refusal', async () => {
+    const heard = async (send: typeof fetch, given = proposal) => {
+      const told: boolean[] = []
+      await setUpAvow({
+        proposal: given,
+        store: memoryStore(),
+        fetch: send,
+        pollEvery: 1,
+        onMayHold: (may) => told.push(may),
+      }).catch(() => {})
+      return told
+    }
+    const answering = (answer: () => Response): typeof fetch => {
+      const world = avow()
+      return (async (input, init) =>
+        new URL(String(input)).pathname === SANDBOX_PATHS.setupRequests
+          ? answer()
+          : world.fetch(input, init)) as typeof fetch
+    }
+    const refusal = { error: { reason: 'setup.over_ceiling', message: 'Over the ceiling' } }
+    expect(await heard(answering(() => Response.json(refusal, { status: 409 })))).toEqual([
+      true,
+      false,
+    ])
+    // Avow took the setup, or an answer nobody can read leaves that unknown.
+    expect(await heard(avow().fetch)).toEqual([true])
+    expect(await heard(avow({ reworded: true }).fetch)).toEqual([true])
+    expect(await heard(answering(() => Response.json({ id: 'odd' })))).toEqual([true])
+    // No answer came before the client gave up.
+    const clock = vi.spyOn(Date, 'now')
+    const lost = answering(() => {
+      clock.mockReturnValue(Number(NOW + 600n) * 1000)
+      throw new Error('socket closed')
+    })
+    expect(await heard(lost)).toEqual([true])
+    clock.mockRestore()
+    // Nothing is sent for a proposal the SDK refuses.
+    const ceilings = { ...NO_SETUP_CEILINGS, capPerCommitment: 1n }
+    expect(await heard(avow({ ceilings }).fetch)).toEqual([])
+  })
+
   it('refuses to start in a folder that already has an agent, or to resume one it never started', async () => {
     const world = avow()
     await expect(setUpAvow({ store: memoryStore(), fetch: world.fetch })).rejects.toThrow(

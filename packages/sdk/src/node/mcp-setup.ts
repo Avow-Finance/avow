@@ -13,6 +13,7 @@ import { SANDBOX_SCREEN_URL } from '../sandbox/session.js'
 import {
   type EarlierLink,
   readSetupStanding,
+  type SetUpOptions,
   type SetupProposal,
   type SetupStanding,
   savedSetup,
@@ -260,6 +261,9 @@ export function setupAnswer(
   }
 }
 
+/** What a caller that starts a setup says of it beside the proposal. */
+type StartGiven = Pick<SetUpOptions, 'forWant' | 'onMayHold'>
+
 /**
  * The folder's setup for an MCP server that stays running while the person approves. `start`
  * answers as soon as Avow holds the request, with its link and pairing code, and keeps waiting in
@@ -273,7 +277,10 @@ export function mcpSetup(o: { store: SandboxStore; fetch?: typeof fetch; pollEve
   let latest: SetupState | null = null
   const calls = { store: o.store, ...(o.fetch ? { fetch: o.fetch } : {}) }
 
-  function begin(proposal: SetupProposal | null, forWant = false): Promise<SetupState> {
+  function begin(
+    proposal: SetupProposal | null,
+    { forWant = false, onMayHold }: StartGiven = {},
+  ): Promise<SetupState> {
     return new Promise((resolve, reject) => {
       let answered = false
       const tell = (s: SetupState) => {
@@ -288,6 +295,7 @@ export function mcpSetup(o: { store: SandboxStore; fetch?: typeof fetch; pollEve
         ...calls,
         ...(proposal ? { proposal } : {}),
         ...(forWant ? { forWant } : {}),
+        ...(onMayHold ? { onMayHold } : {}),
         ...(o.pollEvery ? { pollEvery: o.pollEvery } : {}),
         // A want's setup refreshes its booking's quote when its page asks, while this server runs.
         refreshBooking: sandboxBookingRefresher(calls),
@@ -365,11 +373,9 @@ export function mcpSetup(o: { store: SandboxStore; fetch?: typeof fetch; pollEve
     /**
      * Starts a setup, resumes the folder's, or answers with the one already running. `forWant`
      * marks a setup `want` proposed, so a cancel from the terminal says to run want again.
+     * `onMayHold` hears whether Avow may hold the proposal, as `setUpAvow` tells it.
      */
-    async start(
-      proposal: SetupProposal | null,
-      given: { forWant?: boolean } = {},
-    ): Promise<SetupState> {
+    async start(proposal: SetupProposal | null, given: StartGiven = {}): Promise<SetupState> {
       if (running && latest?.at !== 'failed') {
         if (proposal && latest?.at !== 'connected') {
           throw new Error(
@@ -379,7 +385,7 @@ export function mcpSetup(o: { store: SandboxStore; fetch?: typeof fetch; pollEve
         return latest ?? running
       }
       latest = null
-      running = begin(proposal, given.forWant === true)
+      running = begin(proposal, given)
       return running
     },
     /**

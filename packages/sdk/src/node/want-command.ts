@@ -16,6 +16,7 @@ import {
 import { loadAgentItem, type SandboxStore } from '../sandbox/store.js'
 import { sandboxTestBusinesses } from '../sandbox/test-sellers.js'
 import { type Want, wantReceipt } from '../sandbox/want.js'
+import { withdrawnWords } from '../sandbox/want-options.js'
 import type { WantPick } from '../sandbox/want-pick.js'
 import {
   bookSetupBooking,
@@ -27,6 +28,7 @@ import {
   sameWant,
   savePendingWant,
   setupShowsOptions,
+  unproposedError,
 } from '../sandbox/want-setup.js'
 import { AWARD_COMMANDS, awardBookedHead } from './auction-words.js'
 import { namerFrom } from './business-words.js'
@@ -154,24 +156,28 @@ async function setUpForWant(
   if ('error' in draft) return [draft.error]
   const choice = await proposeForWant(want, draft, { store, ...reach })
   if (choice.kind !== 'propose') return unproposedLines(choice, want)
-  sayReading(choice.candidate.version.item.name)
-  io.out(`The best fit is this. ${candidateWords(choice.candidate, want)}`)
-  // Kept before the setup is sent, as the MCP server keeps it, so the booking a setup approves is
-  // funded exactly once it's active, by this run or by the next want for the same thing.
-  await savePendingWant(store, {
-    want,
-    offer: choice.candidate.id,
-    supplier: choice.candidate.version.supplier,
-    item: choice.candidate.version.item.name,
-    ...(choice.booked ? { booked: choice.booked } : {}),
-    ...keptChoice(choice),
-  })
   let asked = false
+  let mayHold = false
   try {
+    sayReading(choice.candidate.version.item.name)
+    io.out(`The best fit is this. ${candidateWords(choice.candidate, want)}`)
+    // Kept before the setup is sent, as the MCP server keeps it, so the booking a setup approves is
+    // funded exactly once it's active, by this run or by the next want for the same thing.
+    await savePendingWant(store, {
+      want,
+      offer: choice.candidate.id,
+      supplier: choice.candidate.version.supplier,
+      item: choice.candidate.version.item.name,
+      ...(choice.booked ? { booked: choice.booked } : {}),
+      ...keptChoice(choice),
+    })
     await setUpAvow({
       store,
       proposal: choice.proposal,
       forWant: true,
+      onMayHold: (may) => {
+        mayHold = may
+      },
       signal,
       ...reach,
       refreshBooking: sandboxBookingRefresher({ store, ...reach }),
@@ -190,6 +196,7 @@ async function setUpForWant(
               '',
               ...relay.map((line) => `  ${line}`),
               '',
+              ...withdrawnWords(choice.withdrawn),
               `${pageWords(choice.booked !== null)} ${setupLinkWaitsSentence(event.earlierLink, event.expiresAt, want.offsetMinutes)} ${
                 choice.booked
                   ? "Once it's approved, this funds that one booking and no other, with the mandate check run again first."
@@ -204,9 +211,12 @@ async function setUpForWant(
       },
     })
   } catch (error) {
-    // Nothing was asked, so there's no setup for the kept want to wait on.
-    if (!asked) await savePendingWant(store, null)
-    throw error
+    if (asked) throw error
+    // Nothing was asked, so there's no setup for the kept want to wait on, and the quotes it
+    // carried are withdrawn unless Avow may hold it.
+    const failed = await unproposedError(error, choice, { store, mayHold, ...reach })
+    await savePendingWant(store, null)
+    throw failed
   }
   return true
 }

@@ -42,7 +42,7 @@ import {
 } from '@avow-finance/spec'
 import { type Address, type Hex, isAddressEqual, zeroAddress } from 'viem'
 import { generatePrivateKey, privateKeyToAccount } from 'viem/accounts'
-import { avowRequests } from '../http.js'
+import { AvowApiError, avowRequests } from '../http.js'
 import { platformStore } from './agent.js'
 import {
   approvalLink,
@@ -210,6 +210,12 @@ export interface SetUpOptions {
    * once it sent one, or null when it sent nothing. Left out, a setup's booking is never refreshed.
    */
   refreshBooking?: SetupBookingRefresher
+  /**
+   * Hears whether Avow may hold the proposal: true just before it's sent, and false once Avow
+   * definitely refused it. Never called, nothing was sent. When a call fails and true was the last
+   * word, Avow may hold the setup, so nothing it carries should be taken back.
+   */
+  onMayHold?: (may: boolean) => void
 }
 
 /**
@@ -608,7 +614,16 @@ export async function setUpAvow(o: SetUpOptions): Promise<AgentItem> {
       { agentKey: client.agentKey, signingHex: item.signingKey },
       deployment,
     )
-    request = await client.start(body)
+    o.onMayHold?.(true)
+    try {
+      request = await client.start(body)
+    } catch (error) {
+      // An answer the SDK can't use, or none in time, leaves it unknown whether Avow took the setup.
+      if (error instanceof AvowApiError && error.definite && error.status >= 400) {
+        o.onMayHold?.(false)
+      }
+      throw error
+    }
     // Avow's answer has to be the setup asked for, with these terms, by this key.
     const sent = setupAskJson.parse(toWire(body))
     const asked = { kind: 'setup' as const, reason: sent.reason, terms: sent.terms }

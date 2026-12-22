@@ -174,6 +174,30 @@ export function saysForget(words: string | undefined): boolean {
 }
 
 /**
+ * Words that limit a way to pick to this time. "By this time tomorrow" is a deadline and "from now
+ * on" sets it for later, so neither is here.
+ */
+const ONLY_NOW = new RegExp(
+  [
+    '\\bthis once\\b|\\b(?:just|only) once\\b|\\bonce only\\b|\\bone[- ]off\\b|\\bone-time\\b|\\btemporarily\\b',
+    '(?<!\\b(?:by|before|at|around|about|until|till|after) )\\bthis (?:one )?time\\b(?! (?:tomorrow|next|on|of)\\b)',
+    '\\bfor (?:now(?! on)|the moment|the time being)\\b',
+    '\\b(?:just|only) (?:for )?(?:today|tonight|this week)\\b',
+    '\\b(?:today|tonight|this week) only\\b',
+    '\\b(?:just|only|for) this (?:one|want|booking|order|purchase)\\b',
+    '\\bthis (?:one|want|booking|order|purchase) (?:only|alone)\\b',
+  ].join('|'),
+)
+
+/**
+ * Whether the person's words limit their way to pick to this time, such as "just this once", so
+ * the folder doesn't keep it. Words that do count over any that would keep it, since a pick kept
+ * wrongly books later wants a way nobody asked for.
+ */
+export const saysOnlyNow = (words: string | undefined): boolean =>
+  words !== undefined && ONLY_NOW.test(plain(words))
+
+/**
  * The way to pick the person set once, which the folder keeps, or null when they set none. A want
  * reads it only while the agent acts under a weekly budget.
  */

@@ -9,6 +9,7 @@ import {
   pickWordsProblem,
   saveWantPreference,
   saysForget,
+  saysOnlyNow,
 } from '../sandbox/want-pick.js'
 import { folderWithAgent } from '../test/agent-folder.js'
 import { avow, h100 } from '../test/want-setup-avow.js'
@@ -164,6 +165,36 @@ describe('words that forget a way to pick', () => {
   })
 })
 
+describe('words that limit a way to pick to this time', () => {
+  it('say it plainly, and a deadline or a standing pick does not', () => {
+    for (const words of [
+      '192 H100 hours, just this once, the cheapest',
+      '192 H100 hours, the cheapest this time',
+      '192 H100 hours, this time only the cheapest',
+      '192 H100 hours, the cheapest for now',
+      '192 H100 hours, today only, the cheapest',
+      '192 H100 hours, only for today the cheapest',
+      '192 H100 hours, the cheapest, only once',
+      '192 H100 hours, the cheapest for this booking',
+      '192 H100 hours, the cheapest as a one-off',
+      '192 H100 hours, the cheapest for the time being',
+    ]) {
+      expect(saysOnlyNow(words), words).toBe(true)
+      expect(pickWordsProblem('cheapest', words), words).toBeNull()
+    }
+    for (const words of [
+      '192 H100 hours, from now on the cheapest',
+      '192 H100 hours, always the cheapest',
+      '192 H100 hours by this time tomorrow, always the cheapest',
+      '192 H100 hours this time next week, always the cheapest',
+      '192 H100 hours delivered today, always the cheapest',
+      undefined,
+    ]) {
+      expect(saysOnlyNow(words), String(words)).toBe(false)
+    }
+  })
+})
+
 describe('keeping a way to pick', () => {
   const business = { business_name: 'Zushi Labs', country: 'JP' }
   const sentence = (words: string) => ({
@@ -215,6 +246,29 @@ describe('keeping a way to pick', () => {
       'neither was used and nothing was kept. To use it, call cancel_setup',
     )
     expect(await loadWantPreference(store)).toBe('cheapest')
+  })
+
+  it('keeps nothing when the words limit the pick to this time, and says so', async () => {
+    for (const limit of ['just this once', 'this time', 'for now', 'today only']) {
+      const dir = mkdtempSync(join(tmpdir(), 'avow-want-pick-'))
+      const store = fileStore(join(dir, SANDBOX_DIR))
+      const fake = avow()
+      const agent = mcpAgent(dir, { fetch: fake.fetch, pollEvery: 20 })
+      const said = {
+        ...sentence(`192 H100 hours (8 H100s for 24 hours), ${limit}, the cheapest`),
+        ...business,
+      }
+      const told = await agent.call('want', said)
+      expect(told.structured, limit).toMatchObject({
+        status: 'waiting_for_approval',
+        keepPick: 'this_want_only',
+      })
+      expect(told.text).toContain('it applies to this want alone')
+      expect(await loadWantPreference(store)).toBeNull()
+      // Giving the same want again asks for nothing to be kept either.
+      expect((await agent.call('want', said)).structured).not.toHaveProperty('unused')
+      fake.end()
+    }
   })
 
   it('keeps nothing for a want refused by the unit its offer is sold by', async () => {

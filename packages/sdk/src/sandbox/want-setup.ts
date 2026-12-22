@@ -70,6 +70,7 @@ import { discoverForWant, WANT_CHECKS_MAX, type Want, type WantCandidate } from 
 import { plainPlural } from './want-numbers.js'
 import { budgetUnitPrice, budgetVersion, openingPrice } from './want-opening.js'
 import {
+  leftStandingWords,
   offerOptions,
   pickedWords,
   WANT_BARGAINS_MAX,
@@ -77,7 +78,9 @@ import {
   type WantPicked,
   type WantWithdrawal,
   wantOption,
+  withdrawnWords,
   withdrawOptions,
+  withWords,
 } from './want-options.js'
 import { isWantPick } from './want-pick.js'
 
@@ -508,9 +511,82 @@ export function wantAsked(want: Want, words?: string): SetupAsked {
  * quote the agent won't offer is withdrawn at once.
  *
  * When no booking stands, the best fit it bargains for that the ceilings allow gets a setup of
- * ongoing authority, as before. It sends no setup.
+ * ongoing authority, as before. It sends no setup. When it fails after a seller gave a quote, it
+ * withdraws every quote it still holds, and the error says what came of each.
  */
 export async function chooseForSetup(
+  deps: WantSetupDeps,
+  want: Want,
+  draft: WantSetupDraft,
+): Promise<WantSetupChoice> {
+  const { firmQuote } = deps
+  if (!firmQuote) return choose(deps, want, draft)
+  const quotes: HeldQuotes = { asker: null, standing: [], withdrawn: [] }
+  try {
+    return await choose(
+      {
+        ...deps,
+        firmQuote: async () => {
+          quotes.asker = await firmQuote()
+          return keepingQuotes(quotes.asker, quotes)
+        },
+      },
+      want,
+      draft,
+    )
+  } catch (error) {
+    const now = await withdrawOptions(quotes.asker, quotes.standing)
+    throw withWords(error, withdrawnWords([...quotes.withdrawn, ...now]))
+  }
+}
+
+/** The asks sellers quoted while a want chooses: the ones still standing and the ones withdrawn. */
+interface HeldQuotes {
+  asker: FirmQuoteAsker | null
+  standing: StandingAsk[]
+  withdrawn: WantWithdrawal[]
+}
+
+/** `asker`, keeping in `held` each ask a seller quoted and what came of withdrawing it. */
+function keepingQuotes(asker: FirmQuoteAsker, held: HeldQuotes): FirmQuoteAsker {
+  return {
+    buyerKey: asker.buyerKey,
+    factory: asker.factory,
+    async ask(ask) {
+      const answer = await asker.ask(ask)
+      if (answer.kind === 'quoted' && answer.askId !== undefined) {
+        held.standing.push({ askId: answer.askId, supplier: ask.offer.supplier })
+      }
+      return answer
+    },
+    ...(asker.withdraw
+      ? {
+          async withdraw(askId: string) {
+            // Checked above, and called on the asker so it keeps its own `this`.
+            const outcome = await (asker as Required<FirmQuoteAsker>).withdraw(askId)
+            const ask = held.standing.find((s) => s.askId === askId)
+            if (ask) {
+              held.standing = held.standing.filter((s) => s !== ask)
+              held.withdrawn.push({ ...ask, outcome })
+            }
+            return outcome
+          },
+        }
+      : {}),
+  }
+}
+
+/** Every value once all have settled, or the first failure, so none is still on its way then. */
+async function allSettled<T>(all: readonly Promise<T>[]): Promise<T[]> {
+  const settled = await Promise.allSettled(all)
+  return settled.map((s) => {
+    if (s.status === 'rejected') throw s.reason
+    return s.value
+  })
+}
+
+/** `chooseForSetup`, which withdraws the quotes this leaves standing when it fails. */
+async function choose(
   deps: WantSetupDeps,
   want: Want,
   draft: WantSetupDraft,
@@ -585,7 +661,7 @@ export async function chooseForSetup(
   }
   // Every seller the agent bargains with is asked at once, each under its own commitment and salt.
   const asker = deps.firmQuote && toBargain.length > 0 ? await deps.firmQuote() : null
-  const bargains = await Promise.all(
+  const bargains = await allSettled(
     toBargain.map(async (candidate) => ({
       candidate,
       quoted: asker
@@ -1309,6 +1385,31 @@ export async function optionWithdrawer(
   const send = o.fetch ?? ((input, init) => fetch(input, init))
   const deployment = await loadSandboxDeployment(o.screenUrl ?? SANDBOX_SCREEN_URL, send)
   return sandboxFirmQuoteAsker({ deployment, keyHex, fetch: send })
+}
+
+/**
+ * The error a want answers with when proposing its setup failed with `error`. When Avow can't hold
+ * the setup, since it was refused or never sent, every firm quote it carried is withdrawn. When Avow
+ * `mayHold` it, none it carries is, since its person could still approve one. The error says what
+ * came of each, and of the quotes withdrawn before the setup was sent.
+ */
+export async function unproposedError(
+  error: unknown,
+  choice: Extract<WantSetupChoice, { kind: 'propose' }>,
+  o: { store: SandboxStore; mayHold: boolean; screenUrl?: string; fetch?: typeof fetch },
+): Promise<unknown> {
+  const { store, mayHold, ...reach } = o
+  const carried = (keptOptions(choice.options) ?? []).flatMap(optionAsks)
+  if (mayHold) {
+    return withWords(error, [
+      ...withdrawnWords(choice.withdrawn),
+      ...leftStandingWords(carried.length),
+    ])
+  }
+  // A withdrawer that can't be reached leaves each quote to lapse, and never hides the failure.
+  const asker = carried.length > 0 ? await optionWithdrawer(store, reach).catch(() => null) : null
+  const withdrawn = await withdrawOptions(asker, carried)
+  return withWords(error, withdrawnWords([...choice.withdrawn, ...withdrawn]))
 }
 
 /**

@@ -115,6 +115,13 @@ const wantFlags = (deliverBy: string, what = 'H100 hour') => [
   'JP',
 ]
 
+/** The $2.20 hour whose price its seller bargains over. */
+const bargained: ServiceOfferVersion = {
+  ...h100,
+  unitPrice: 2_200_000n,
+  negotiation: { open: ['unitPrice'], leadTime: null },
+}
+
 describe('avow-sandbox want from a folder with no agent', () => {
   it('funds exactly the one booking the setup approved, with its approval, and sends no fresh order', async () => {
     const dir = mkdtempSync(join(tmpdir(), 'avow-want-command-'))
@@ -461,6 +468,58 @@ describe('avow-sandbox want from a folder with no agent', () => {
     expect(err.join('\n')).toMatch(/^Avow holds no approval for this setup's booking/)
     expect(fake.asks).toHaveLength(1)
     expect(fake.orders).toEqual([])
+  })
+
+  it('withdraws the firm quote of a setup Avow refused, and says so', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'avow-want-command-'))
+    const store = fileStore(join(dir, SANDBOX_DIR))
+    const seller = quotingSeller(bargained)
+    const fake = avow({
+      offer: bargained,
+      ...seller,
+      withdrawals: true,
+      answerSetups: {
+        status: 409,
+        body: { error: { reason: 'setup.over_ceiling', message: 'Over the ceiling.' } },
+      },
+    })
+    const run = runWant(wantFlags(by()), {
+      store,
+      fetch: fake.fetch,
+      pollEvery: 20,
+      signal: new AbortController().signal,
+      out: () => {},
+      err: () => {},
+    })
+    await expect(run).rejects.toThrow(
+      "Over the ceiling. This agent withdrew 1 firm quote it won't take.",
+    )
+    expect(fake.withdrawnAsks).toHaveLength(1)
+    expect(await loadPendingWant(store)).toBeNull()
+  })
+
+  it('says what came of a quote it withdrew before proposing the setup', async () => {
+    const store = fileStore(join(mkdtempSync(join(tmpdir(), 'avow-want-command-')), SANDBOX_DIR))
+    const fake = avow({ offer: bargained, ...quotingSeller(bargained), withdrawals: true })
+    const out: string[] = []
+    person.approves = async () => {
+      throw new Error('stopped')
+    }
+    // The seller quotes $384, over a $350 budget, so the setup carries no quote.
+    const run = runWant(
+      wantFlags(by()).map((flag) => (flag === '400' ? '350' : flag)),
+      {
+        store,
+        fetch: fake.fetch,
+        pollEvery: 20,
+        signal: new AbortController().signal,
+        out: (text) => out.push(text),
+        err: () => {},
+      },
+    )
+    await expect(run).rejects.toThrow('stopped')
+    expect(fake.withdrawnAsks).toHaveLength(1)
+    expect(out.join('\n')).toContain("This agent withdrew 1 firm quote it won't take.")
   })
 
   it('asks the seller for a firm quote on a bargain fit, and funds the booking at the price its agent signed', async () => {

@@ -455,6 +455,47 @@ describe("the demo's want, with no business yet", () => {
     expect(relayLines(choice, want, SETUP).join(' ')).not.toContain('withdrew')
   })
 
+  it('withdraws every quote it was given when choosing fails, and says so', async () => {
+    const a = avow(DEMO)
+    const failing = {
+      ...deps(DEMO, a.asker),
+      // Read once a quote came, so both sellers have answered by the time this fails.
+      payeeOf: async (supplier: string) => {
+        if (supplier === TINDERBROOK) throw new Error('Avow has no such supplier')
+        return PAYEE
+      },
+    }
+    await expect(chooseForSetup(failing, want, draft)).rejects.toThrow(
+      "Avow has no such supplier. This agent withdrew 2 firm quotes it won't take.",
+    )
+    expect(a.withdrawn).toHaveLength(2)
+  })
+
+  it('withdraws no quote twice when choosing fails after it withdrew some', async () => {
+    const a = avow(DEMO)
+    const failing: WantSetupDeps = {
+      ...deps(DEMO, a.asker),
+      clock: () => {
+        if (a.withdrawn.length > 0) throw new Error('No clock')
+        return NOW
+      },
+    }
+    const picked = chooseForSetup(failing, { ...want, pick: 'cheapest' }, draft)
+    await expect(picked).rejects.toThrow(/^No clock\. This agent withdrew 2 firm quotes/)
+    expect(a.withdrawn).toHaveLength(2)
+    expect(new Set(a.withdrawn).size).toBe(2)
+  })
+
+  it('leaves an error as it was when no seller gave a quote', async () => {
+    const a = avow(DEMO)
+    const down = new Error('Down')
+    const failing: WantSetupDeps = {
+      ...deps(DEMO, a.asker),
+      testSellers: () => Promise.reject(down),
+    }
+    await expect(chooseForSetup(failing, want, draft)).rejects.toBe(down)
+  })
+
   it('sends one booking where the deployment takes no options, so an older Avow still opens one sheet', async () => {
     const a = avow(DEMO)
     const older = {

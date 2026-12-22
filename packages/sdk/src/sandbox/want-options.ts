@@ -210,6 +210,24 @@ async function withdrawOne(
   }
 }
 
+const quotes = (n: number) => `${n} firm quote${n === 1 ? '' : 's'}`
+
+/** The sentence for the `n` firm quotes left standing in a setup Avow may hold, or none for none. */
+export const leftStandingWords = (n: number): string[] =>
+  n === 0
+    ? []
+    : [
+        `Avow may still hold this setup, so this agent left the ${quotes(n)} it carries standing, and ${n === 1 ? 'it lapses by itself' : 'they lapse by themselves'} within minutes, unbooked.`,
+      ]
+
+/** `error` with `words` after its own, or as it is with none. Its cause keeps its reason code. */
+export function withWords(error: unknown, words: readonly string[]): unknown {
+  if (words.length === 0) return error
+  const said = error instanceof Error ? error.message : String(error)
+  const ended = /[.!?]$/.test(said) ? said : `${said}.`
+  return new Error([ended, ...words].join(' '), { cause: error })
+}
+
 /**
  * What came of withdrawing the firm quotes the agent won't take, in one sentence, or none when it
  * withdrew nothing. An ask Avow couldn't withdraw lapses by itself, and the sentence says so.
@@ -218,7 +236,6 @@ export function withdrawnWords(withdrawn: readonly WantWithdrawal[]): string[] {
   if (withdrawn.length === 0) return []
   const done = withdrawn.filter((w) => w.outcome.kind === 'withdrawn').length
   const left = withdrawn.length - done
-  const quotes = (n: number) => `${n} firm quote${n === 1 ? '' : 's'}`
   return [
     [
       done > 0 ? `This agent withdrew ${quotes(done)} it won't take.` : '',
