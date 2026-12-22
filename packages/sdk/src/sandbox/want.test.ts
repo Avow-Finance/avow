@@ -642,7 +642,7 @@ describe('a want whose best fit lists over the budget and opens its price', () =
 })
 
 describe('a want under a weekly budget with a way to pick set once', () => {
-  /** The mandate a weekly budget lands, $20 a booking and $60 in any seven days. */
+  /** The mandate a weekly budget lands, $20 a booking and $60 in total. */
   const BUDGET: Mandate = {
     ...MANDATE,
     categories: ['compute', 'service'],
