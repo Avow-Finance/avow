@@ -66,7 +66,7 @@ Call `commitments` for any of these, and give it your person's `timeZone`, so to
 | How much is held, what's left, how much of my budget is left? | `answers.heldAndLeft` |
 | Why did you choose this seller? | That commitment's `whyThisSeller` |
 
-Say the one that answers, as it is, and offer the receipt link from the structured answer. Use `commitments` for what's left, and never `authority`. It lists ten bookings at a time, so call it again with the `skip` it names to read more. The seller, the price and the reason are your folder's record, so say them that way. Where it says "I don't know", say so, and never fill the gap from memory or from this chat. When a commitment holds no reason for its seller, say none was recorded and don't make one up. The answer covers you alone, so when your person asks about all their agents, say you can't see what the others booked.
+Say the one that answers, as it is, and offer the receipt link from the structured answer. Use `commitments` for what's left, and never `authority`. It lists ten bookings at a time, so call it again the way it says to read more. The seller, the price and the reason are your folder's record, so say them that way. Where it says "I don't know", say so, and never fill the gap from memory or from this chat. When a commitment holds no reason for its seller, say none was recorded and don't make one up. The answer covers you alone, so when your person asks about all their agents, say you can't see what the others booked.
 
 ## Workers you start
 
