@@ -12,15 +12,21 @@ import {
   SETUP_BOOKING_REFRESHES_MAX,
   type SetupBooking,
   type SetupBudget,
+  type SetupBusinessField,
   type SetupBuyer,
   setupAskedWordsJson,
   setupBookingLapse,
-  setupBusinessJson,
+  setupDraftBusinessJson,
 } from '@avow-finance/spec'
 import type { Hex } from 'viem'
 import type { JsonFacts } from '../json-facts.js'
 import { SANDBOX_DAILY_LIMIT } from '../sandbox/daily-limit.js'
-import { savedSetup, setupLinkWaitsSentence } from '../sandbox/setup-request.js'
+import {
+  type SetupBusinessNeeded,
+  savedSetup,
+  setupBusinessNeeded,
+  setupLinkWaitsSentence,
+} from '../sandbox/setup-request.js'
 import type { SandboxStore } from '../sandbox/store.js'
 import { momentWords } from '../sandbox/time-words.js'
 import { type Want, type WantCandidate, wantReceipt } from '../sandbox/want.js'
@@ -96,17 +102,17 @@ export const WANT_SETUP_PROPERTIES = {
   business_name: {
     type: 'string',
     description:
-      "Only when your person has no Avow business yet: the business's legal name exactly as your person told you it, on one line of plain text. Ask them for it, and never make one up or use a placeholder",
+      "Only when your person told you it, and has no Avow business yet: the business's name exactly as they said it, on one line of plain text. Otherwise leave it out, never ask for it first and never make one up, since the setup page offers a name",
   },
   country: {
     type: 'string',
     description:
-      "Only when your person has no Avow business yet: the business's country as your person told you it, as two capital letters such as JP or US. Ask them for it, and never guess it",
+      "Only when your person told you it, and has no Avow business yet: the business's country as two capital letters, such as JP or US. Otherwise leave it out, never ask for it first and never guess it, since the setup page reads it from their browser",
   },
   name: {
     type: 'string',
     description:
-      "Only when your person has no Avow business yet: the name your person sees for this agent, your MCP client's own name, such as Claude Desktop, when left out",
+      "Only when your person has no Avow business yet: the name your person sees for this agent, your MCP client's own name, such as Claude Desktop, when left out, so never ask for it",
   },
 } as const
 
@@ -120,28 +126,36 @@ const SELLER_WORDS =
 const KEY_STAYS =
   'Your key stays in .avow on this machine. Never print it or send it to anyone, your person included.'
 
-/** Where a setup's business name and country come from, said wherever the model is told to give them. */
-export const BUSINESS_FROM_PERSON =
-  "Take the business's name and country exactly as your person told you them, ask your person for either they haven't told you, and never make one up or use a placeholder."
-
-/** What a want with no business asks its person for before it can propose a setup. */
-export const ASK_FOR_BUSINESS =
-  "Your person has no Avow business yet, so this want sets one up first. Ask your person for the business's name and its country, unless they already told you both, and never make either up. Then call want again with the same fields, asked_in_words among them, and business_name and country. Nothing was booked or asked."
+/** What `want` calls each field of the business it can be given. */
+const WANT_BUSINESS_FIELD: Record<SetupBusinessField, 'business_name' | 'country'> = {
+  legalName: 'business_name',
+  country: 'country',
+}
 
 /**
- * The business and the agent's name a setup for a want drafts, a question for the person when the
- * business isn't named yet, or why what was given can't be used.
+ * What a want answers where Avow still needs the business's name or country, which its person
+ * hasn't given. Asking is the want's next step there, so it's no error.
+ */
+function needsBusinessAnswer(needed: SetupBusinessNeeded): ToolAnswer {
+  const fields = needed.missing.map((f) => WANT_BUSINESS_FIELD[f])
+  return {
+    text: `Your person has no Avow business yet, so this want sets one up first. ${needed.message} Then call want again with the same fields, asked_in_words among them, and ${fields.join(' and ')}. Nothing was booked or asked.`,
+    structured: { status: 'needs_business', fields },
+    isError: false,
+  }
+}
+
+/**
+ * The business and the agent's name a setup for a want drafts, with only what the person gave of
+ * the business, or why what was given can't be used.
  */
 export function readWantDraft(
   args: Record<string, unknown>,
   unnamed: string = UNNAMED_AGENT,
-): WantSetupDraft | { ask: string } | { error: string } {
-  if (args.business_name === undefined || args.country === undefined) {
-    return { ask: ASK_FOR_BUSINESS }
-  }
-  const business = setupBusinessJson.safeParse({
-    legalName: args.business_name,
-    country: args.country,
+): WantSetupDraft | { error: string } {
+  const business = setupDraftBusinessJson.safeParse({
+    ...(args.business_name === undefined ? {} : { legalName: args.business_name }),
+    ...(args.country === undefined ? {} : { country: args.country }),
   })
   if (!business.success) {
     return {
@@ -314,6 +328,8 @@ export function relayLines(
     link: string
     pairingCode: string
     bookingRefreshes: boolean
+    /** What the setup page calls the business, as Avow took the setup. */
+    businessName: string
     /** The budget the setup offers, as Avow took it, so the words match the page. */
     budget: SetupBudget | null
   },
@@ -329,13 +345,13 @@ export function relayLines(
     ...(picked ? [picked] : []),
     ...(priced
       ? [
-          `One approval with a new passkey sets up ${quotedText(proposal.business.legalName)} and lets ${agentAloud(proposal.label)} commit only with ${sellerAloud(candidate)}, only for services, ${capsWords(b)}, until ${momentWords(b.expiry, want.offsetMinutes)}.`,
+          `One approval with a new passkey sets up ${quotedText(s.businessName)} and lets ${agentAloud(proposal.label)} commit only with ${sellerAloud(candidate)}, only for services, ${capsWords(b)}, until ${momentWords(b.expiry, want.offsetMinutes)}.`,
           `Then it books ${bookingWords(want, candidate.version.item.name)} for ${formatUsd(priced.total)} in total and holds ${formatUsd(priced.reserve)} in your lock now, and the page sets this agent's key to move that ${formatUsd(priced.reserve)} once, so it makes this one booking and no other.`,
           ...(s.budget ? [budgetWords(s.budget, want)] : []),
         ]
       : [
           // A fit the agent bargains for fixes no booking, so its key keeps the daily limit.
-          `One approval with a new passkey sets up ${quotedText(proposal.business.legalName)} and lets ${agentAloud(proposal.label)} commit only with ${sellerAloud(candidate)}, only for services, ${capsWords(b)}, until ${momentWords(b.expiry, want.offsetMinutes)}, and sets its key to move at most ${formatUsd(SANDBOX_DAILY_LIMIT)} a day.`,
+          `One approval with a new passkey sets up ${quotedText(s.businessName)} and lets ${agentAloud(proposal.label)} commit only with ${sellerAloud(candidate)}, only for services, ${capsWords(b)}, until ${momentWords(b.expiry, want.offsetMinutes)}, and sets its key to move at most ${formatUsd(SANDBOX_DAILY_LIMIT)} a day.`,
           `${sellerAloud(candidate)} asks ${formatUsd(candidate.quote.total)} for ${bookingWords(want, candidate.version.item.name)}, over your ${formatUsd(want.maxTotal)} budget, and opens its price to bargaining.`,
           `Then this agent bargains and books only at a price both agents agree within ${formatUsd(want.maxTotal)}, and reserves at most ${formatUsd(plannedQuote(want, candidate).reserve)} in your lock when it books.`,
         ]),
@@ -358,7 +374,7 @@ export function relayLines(
 function choiceLines(
   choice: Extract<WantSetupChoice, { kind: 'propose' }>,
   want: Want,
-  s: { link: string; pairingCode: string; budget: SetupBudget | null },
+  s: { link: string; pairingCode: string; businessName: string; budget: SetupBudget | null },
   opened: boolean,
 ): string[] {
   const { proposal, options } = choice
@@ -371,7 +387,7 @@ function choiceLines(
   return [
     `This agent found ${options.length} bookings within your ${formatUsd(want.maxTotal)} budget, and you pick one on the page.`,
     ...options.map((o) => optionLine(o, want, at)),
-    `One approval with a new passkey sets up ${quotedText(proposal.business.legalName)} and lets ${agentAloud(proposal.label)} commit only with the seller you pick, only for services, holding that booking's reserve at once, and the page sets this agent's key to move that reserve once, so it makes that one booking and no other.`,
+    `One approval with a new passkey sets up ${quotedText(s.businessName)} and lets ${agentAloud(proposal.label)} commit only with the seller you pick, only for services, holding that booking's reserve at once, and the page sets this agent's key to move that reserve once, so it makes that one booking and no other.`,
     ...(s.budget ? [budgetWords(s.budget, want)] : []),
     `Once you pick, this agent withdraws the other sellers' quotes.`,
     `Each price is due by the route its seller's offer names, outside the lock, and what's held comes back unless the seller charges a late cancellation or a no-show${allTest ? ', and a test business bills nothing' : ''}.`,
@@ -1013,19 +1029,16 @@ export function wantSetupTool(o: {
       }
     }
     const draft = readWantDraft(args, (o.unnamed ?? (() => UNNAMED_AGENT))())
-    // Asking the person for the business is the want's next step, so it answers without an error.
-    if ('ask' in draft) {
-      return withReading(
-        {
-          text: draft.ask,
-          structured: { status: 'needs_business', fields: ['business_name', 'country'] },
-          isError: false,
-        },
-        // No offer was read yet, so a `what` with no unit of time is said in its own words.
-        reading(null),
-      )
-    }
     if ('error' in draft) throw new RangeError(draft.error)
+    const needed = await setupBusinessNeeded(
+      { business: draft.business, seller: null },
+      {
+        ...(o.fetch ? { fetch: o.fetch } : {}),
+        ...(o.screenUrl ? { screenUrl: o.screenUrl } : {}),
+      },
+    )
+    // No offer was read yet, so a `what` with no unit of time is said in its own words.
+    if (needed) return withReading(needsBusinessAnswer(needed), reading(null))
     const choice = await proposeForWant(worded, draft, {
       store,
       clock: o.clock,

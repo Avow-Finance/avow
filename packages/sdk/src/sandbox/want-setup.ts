@@ -19,11 +19,11 @@ import {
   type SetupAsked,
   type SetupBooking,
   type SetupBudget,
-  type SetupBusiness,
   type SetupBuyer,
   type SetupBuyerReasons,
   type SetupCeilings,
   type SetupChoices,
+  type SetupDraftBusiness,
   type SetupProblem,
   type SetupRequest,
   sameHex,
@@ -131,9 +131,10 @@ import { isWantPick } from './want-pick.js'
  * with the mandate check run again at that moment and Avow's relay paying the fee.
  */
 
-/** What an agent with no business tells its person the business and the agent are called. */
+/** What a want with no business drafts of the business and the agent. */
 export interface WantSetupDraft {
-  business: SetupBusiness
+  /** The name and country the person gave, each left out when they gave none. */
+  business: SetupDraftBusiness
   /** The name the person sees for the agent, held to `AGENT_LABEL_RULE`. */
   label: string
   /**

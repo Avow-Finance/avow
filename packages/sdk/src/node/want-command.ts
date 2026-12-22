@@ -1,4 +1,4 @@
-import { quotedText } from '@avow-finance/spec'
+import { quotedText, type SetupBusinessField } from '@avow-finance/spec'
 import type { Hex } from 'viem'
 import { sandboxBookingRefresher } from '../sandbox/booking-refresh.js'
 import {
@@ -10,6 +10,7 @@ import {
   readSetupStanding,
   type SetupEvent,
   setUpAvow,
+  setupBusinessNeeded,
   setupEndedSentence,
   setupLinkWaitsSentence,
   setupMoved,
@@ -121,6 +122,12 @@ const SETUP_FLAGS: Record<string, 'business_name' | 'country' | 'name' | 'asked_
   '--asked': 'asked_in_words',
 }
 
+/** The flag that gives each field of the business, for a deployment that still needs it. */
+const BUSINESS_FLAG: Record<SetupBusinessField, string> = {
+  legalName: '--business <name>',
+  country: '--country <two letters>',
+}
+
 /** `avow-sandbox want`'s arguments split into the want's flags and the setup's draft. */
 function splitSetupFlags(
   args: readonly string[],
@@ -154,14 +161,13 @@ async function setUpForWant(
 ): Promise<true | string[]> {
   const { store, signal } = io
   const reach = io.fetch ? { fetch: io.fetch } : {}
-  if (args.business_name === undefined || args.country === undefined) {
-    return [
-      "This agent isn't connected to a business yet, so want sets a business up first. Give --business <legal name> and --country <two letters>, and --name for this agent and --asked with your person's request in one line if you like, which the quantity is checked against.",
-    ]
-  }
   const draft = readWantDraft(args)
-  if ('ask' in draft) return [draft.ask]
   if ('error' in draft) return [draft.error]
+  const needed = await setupBusinessNeeded({ business: draft.business, seller: null }, reach)
+  if (needed) {
+    const flags = needed.missing.map((f) => BUSINESS_FLAG[f])
+    return [`${needed.message} Then run this again with ${flags.join(' and ')}.`]
+  }
   const choice = await proposeForWant(want, draft, { store, ...reach })
   if (choice.kind !== 'propose') return unproposedLines(choice, want)
   let asked = false
@@ -321,7 +327,7 @@ async function resumeKeptSetup(
  * `avow-sandbox want --what <words> --quantity <n> --by <time> --max-total <dollars>`. Finds the
  * standing offers that fit, checks them against the agent's mandate and books the best that
  * passes, or says what needs approval. It approves nothing and asks for nothing. From a folder with
- * no agent it takes `--business`, `--country`, `--name` and `--asked`, proposes a setup built from the best
+ * no agent it takes `--business`, `--country`, `--name` and `--asked`, all optional, proposes a setup built from the best
  * test seller's fit, waits for the person's passkey to approve it, and then funds the one booking
  * the setup approved, or bargains for a fit whose setup approved none.
  */

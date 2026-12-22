@@ -22,16 +22,19 @@ import {
   type SetupBookingAnswer,
   type SetupBookingRefresh,
   type SetupBudget,
-  type SetupBusiness,
+  type SetupBusinessField,
   type SetupBuyer,
   type SetupCeilings,
   type SetupChoices,
+  type SetupDraftBusiness,
   type SetupProblem,
   type SetupRequest,
   type SetupTerms,
   setupAskJson,
   setupBookingAnswerJson,
   setupBookingRefreshesFit,
+  setupBusinessMissing,
+  setupBusinessName,
   setupCeilingProblem,
   setupHash,
   setupOfferedBudgetProblem,
@@ -90,7 +93,13 @@ export const setupLink = (requestId: string, consoleUrl: string = SANDBOX_CONSOL
  * seller's beside it when the agent sells.
  */
 export interface SetupProposal {
-  business: SetupBusiness
+  /**
+   * The business's name and country as the person gave them. Leave out either one they didn't give,
+   * and never fill it in: the setup page then offers a name and reads the country from the browser.
+   * A deployment whose setup choices don't say `businessOptional` needs both, and so does a
+   * proposal with a seller's mandate, or `setUpAvow` throws `SetupBusinessNeeded`.
+   */
+  business: SetupDraftBusiness
   /** The name the person sees for the agent, held to `AGENT_LABEL_RULE`. */
   label: string
   buyer: SetupBuyer
@@ -154,6 +163,8 @@ export type SetupEvent =
       requestId: string
       agentKey: Address
       pairingCode: string
+      /** What the setup page calls the business: the name drafted, or the page's default. */
+      businessName: string
       label: string
       link: string
       expiresAt: bigint
@@ -466,6 +477,65 @@ async function withBudgetIfTaken(
   return booking === undefined ? rest : { ...rest, booking }
 }
 
+/** What each field of a business draft is called when the person is asked for it. */
+const BUSINESS_FIELD_WORDS: Record<SetupBusinessField, string> = {
+  legalName: 'name',
+  country: 'country',
+}
+
+/**
+ * A proposal that needs a business name or country its person hasn't given, refused before any key
+ * is made or anything is sent. `missing` names what to ask the person for.
+ */
+export class SetupBusinessNeeded extends Error {
+  constructor(
+    readonly missing: readonly SetupBusinessField[],
+    why: 'deployment' | 'sells',
+  ) {
+    const asked = missing.map((f) => BUSINESS_FIELD_WORDS[f]).join(' and its ')
+    super(
+      `${
+        why === 'sells'
+          ? "A setup that sells needs the business's name and country"
+          : 'This Avow deployment sets a business up only with its name and country'
+      }, so nothing was sent. Ask your person for the business's ${asked}, and never make ${missing.length === 1 ? 'it' : 'either'} up.`,
+    )
+    this.name = 'SetupBusinessNeeded'
+  }
+}
+
+/**
+ * What a proposal still needs from its person about the business, or null when it can go as it is.
+ * A name or country left out goes only to a deployment whose setup choices say it takes one, and
+ * never beside a seller's mandate. One that says nothing, or whose answer can't be read, is taken to
+ * need both, since a deployment from before they could be left out refuses the whole setup.
+ */
+async function businessNeeded(
+  proposal: Pick<SetupProposal, 'business' | 'seller'>,
+  deployment: Pick<SandboxDeployment, 'apiUrl'>,
+  send: typeof fetch,
+): Promise<SetupBusinessNeeded | null> {
+  const missing = setupBusinessMissing(proposal.business)
+  if (missing.length === 0) return null
+  if (proposal.seller !== null) return new SetupBusinessNeeded(missing, 'sells')
+  const { businessOptional } = await readSetupChoices(deployment, send)
+  return businessOptional ? null : new SetupBusinessNeeded(missing, 'deployment')
+}
+
+/**
+ * What a proposal still needs from its person about the business on the deployment `screenUrl`
+ * names, or null, for a caller that asks before it does any work, as `setUpAvow` checks it again.
+ */
+export async function setupBusinessNeeded(
+  proposal: Pick<SetupProposal, 'business' | 'seller'>,
+  o: { screenUrl?: string; fetch?: typeof fetch } = {},
+): Promise<SetupBusinessNeeded | null> {
+  if (setupBusinessMissing(proposal.business).length === 0) return null
+  const send = o.fetch ?? ((input, init) => fetch(input, init))
+  const deployment = await loadSandboxDeployment(o.screenUrl ?? SANDBOX_SCREEN_URL, send)
+  return businessNeeded(proposal, deployment, send)
+}
+
 /** A proposal the SDK refused before sending, since Avow would refuse it for the same reason. */
 export class SetupProposalRefused extends Error {
   readonly reason: SetupProblem['code']
@@ -592,9 +662,11 @@ export async function setUpAvow(o: SetUpOptions): Promise<AgentItem> {
   if (!held && !o.proposal) {
     throw new Error('This folder has no setup to resume. Start one with what the business needs.')
   }
-  // A proposal over the deployment's ceilings stops before any key is made or anything is sent.
+  // A proposal missing what the deployment needs, or over its ceilings, stops before any key is made or anything is sent.
   let proposal = o.proposal
   if (proposal) {
+    const needed = await businessNeeded(proposal, deployment, send)
+    if (needed) throw needed
     const ceilings = await readSetupCeilings(deployment, send)
     const now = BigInt(Math.floor(Date.now() / 1000))
     const { buyer, seller } = proposal
@@ -670,6 +742,7 @@ export async function setUpAvow(o: SetUpOptions): Promise<AgentItem> {
     requestId: request.id,
     agentKey: client.agentKey,
     pairingCode: asked.pairingCode,
+    businessName: setupBusinessName(request),
     label: request.terms.label,
     link: asked.link,
     expiresAt: request.expiresAt,

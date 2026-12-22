@@ -80,13 +80,14 @@ export const HELP_ALL = `avow-sandbox [start | job | fresh] [--provider local|an
            agent's mandate, books the first that passes and prints the reserve, what was bought
            from whom and how to cancel or dispute. When the mandate refuses every fit it books
            nothing, asks nothing and says what would have to change. For an agent with no
-           business yet, such as one agent create just made, give --business <legal name> and
-           --country <two letters>, and --name if you like: it proposes a setup built from the
+           business yet, such as one agent create just made, it proposes a setup built from the
            best test seller's fit, prints one link for your person's passkey, and books once
-           the setup is active. With --tender, for an agent that holds a mandate already, it
-           runs a sealed tender among the test sellers whose tender offers for the item pass
-           the mandate, open 5 minutes with --max-total as the most a bid may total, waits for
-           the close and orders under the award instead of booking the first fit
+           the setup is active. --business <name>, --country <two letters> and --name are
+           optional, and the setup page fills in what you leave out. With --tender, for an
+           agent that holds a mandate already, it runs a sealed tender among the test sellers
+           whose tender offers for the item pass the mandate, open 5 minutes with --max-total
+           as the most a bid may total, waits for the close and orders under the award instead
+           of booking the first fit
   order    orders units of a supplier's offer with --offer <file> and --quantity, or the demo
            job from another business with --supplier <id>. Either way it checks the quote, funds
            it and waits for the acceptance

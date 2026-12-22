@@ -40,8 +40,9 @@ const buyer = {
   pricePeriodLimit: null,
   expiry: NOW + 30n * DAY,
 }
+const business = { legalName: 'Acme Robotics', country: 'JP' }
 const terms: SetupTerms = {
-  business: { legalName: 'Acme Robotics', country: 'JP' },
+  business,
   label: 'Research agent',
   chainId: 42431,
   buyer,
@@ -70,7 +71,7 @@ const request = (t: SetupTerms): SetupRequest => ({
   status: { state: 'waiting' },
 })
 const { booking: _, ...plainTerms } = terms
-const approved: SetupApproved = { business: terms.business, buyer, seller: null, booking }
+const approved: SetupApproved = { business, buyer, seller: null, booking }
 const approval: SetupApproval = {
   requestId: `0x${'cd'.repeat(16)}`,
   agentKey: AGENT,

@@ -51,6 +51,7 @@ const {
   setupLink,
   setupLinkWaitsSentence,
   readSetupCeilings,
+  SetupBusinessNeeded,
   SetupProposalRefused,
 } = await import('./setup-request.js')
 
@@ -83,6 +84,43 @@ const proposal = {
   },
 }
 
+/** What a selling agent proposes beside its buyer's mandate, without the signing key it makes. */
+const sellerTerms = {
+  currency: 'USD',
+  limits: [
+    {
+      category: 'service',
+      item: null,
+      minUnitPrice: 40_000_000n,
+      maxUnitsPerOrder: 4,
+      maxUnitsPerDay: 10,
+    },
+  ],
+  maxOrderValue: 500_000_000n,
+  maxOutstanding: 2_000_000_000n,
+  maxDeliveryHorizon: 604_800n,
+  minLateCancellationBps: 2000,
+  minNoShowBps: 5000,
+  maxFreeCancelWindow: 5_400n,
+  buyers: [],
+  excludedBuyers: [],
+  excludedCountries: [],
+  requiresBusinessCheck: false,
+  negotiable: [],
+  approvalRule: { kind: 'never' },
+  expiry: NOW + 30n * 86_400n,
+} as const
+
+/** The seller's part of a proposal, with lists of its own. */
+const sellerProposed = () => ({
+  ...sellerTerms,
+  limits: [...sellerTerms.limits],
+  negotiable: [],
+  buyers: [],
+  excludedBuyers: [],
+  excludedCountries: [],
+})
+
 /**
  * Avow as an agent starting a setup sees it. A setup waits for `activeAfter` reads, then reads as
  * active for the business, and the business then answers the agent's ask with its approval.
@@ -97,6 +135,8 @@ function avow(
     ceilings?: SetupCeilings
     /** Whether Avow says it takes a budget, or nothing, as a deployment from before budgets. */
     budgets?: boolean
+    /** Whether Avow says it takes a setup with no business name or country. */
+    businessOptional?: boolean
     /** The option the setup's page asks to refresh, said with every answer. */
     refreshes?: string
   } = {},
@@ -130,8 +170,14 @@ function avow(
     const path = url.pathname
     if (path === '/config.json') return json(wire(deployment))
     if (path === SANDBOX_PATHS.setupCeilings && o.ceilings) return json(wire(o.ceilings))
-    if (path === SANDBOX_PATHS.setupChoices && o.budgets !== undefined) {
-      return json({ budget: o.budgets })
+    if (
+      path === SANDBOX_PATHS.setupChoices &&
+      (o.budgets !== undefined || o.businessOptional !== undefined)
+    ) {
+      return json({
+        budget: o.budgets ?? false,
+        ...(o.businessOptional === undefined ? {} : { businessOptional: o.businessOptional }),
+      })
     }
     if (path === SANDBOX_PATHS.supplier(BUSINESS)) {
       const held = asks.at(-1)?.body as { terms: { seller: { signingKey: string } | null } }
@@ -261,6 +307,62 @@ function avow(
   }) as typeof globalThis.fetch
   return { fetch, asks, reads, heard, heardRefresh, refreshes, openAsks }
 }
+
+describe("a setup that leaves out the business's name or country", () => {
+  it('is sent as it is where Avow takes one, and is told by the name the page shows', async () => {
+    const world = avow({ businessOptional: true })
+    const names: string[] = []
+    await setUpAvow({
+      proposal: { ...proposal, business: {} },
+      store: memoryStore(),
+      fetch: world.fetch,
+      pollEvery: 1,
+      onEvent: (e) => {
+        if (e.type === 'asked') names.push(e.businessName)
+      },
+    })
+    expect(world.asks[0]?.body).toMatchObject({ terms: { business: {} } })
+    const sent = setupAskJson.parse(world.asks[0]?.body)
+    expect(sent.terms.business).toEqual({})
+    expect(names).toEqual(['Test business ABAB'])
+  })
+
+  it('stops before a key is made or anything is sent where Avow needs them, naming what', async () => {
+    // One says it needs them, one has no choices to say, and one says nothing of this one.
+    for (const says of [{ businessOptional: false }, {}, { budgets: true }]) {
+      const store = memoryStore()
+      const world = avow(says)
+      const refused = setUpAvow({
+        proposal: { ...proposal, business: { legalName: 'Acme Robotics' } },
+        store,
+        fetch: world.fetch,
+        pollEvery: 1,
+      })
+      await expect(refused).rejects.toBeInstanceOf(SetupBusinessNeeded)
+      await expect(refused).rejects.toMatchObject({ missing: ['country'] })
+      await expect(refused).rejects.toThrow(/Ask your person for the business's country/)
+      expect(world.asks).toHaveLength(0)
+      expect(await savedSetup(store)).toBeNull()
+    }
+  })
+
+  it("needs both beside a seller's mandate, wherever it is sent", async () => {
+    const world = avow({ businessOptional: true })
+    const refused = setUpAvow({
+      proposal: {
+        ...proposal,
+        business: {},
+        seller: sellerProposed(),
+        reasons: { ...proposal.reasons, seller: { terms: 'It sells eval runs' } },
+      },
+      store: memoryStore(),
+      fetch: world.fetch,
+      pollEvery: 1,
+    })
+    await expect(refused).rejects.toMatchObject({ missing: ['legalName', 'country'] })
+    expect(world.asks).toHaveLength(0)
+  })
+})
 
 describe("the deployment's ceilings", () => {
   const ceilings: SetupCeilings = {
@@ -453,43 +555,11 @@ describe('setting a business up from the agent', () => {
   it('makes a signing key for a seller, proves it holds it, and keeps the registration Avow made', async () => {
     const store = memoryStore()
     const world = avow()
-    const sellerTerms = {
-      currency: 'USD',
-      limits: [
-        {
-          category: 'service',
-          item: null,
-          minUnitPrice: 40_000_000n,
-          maxUnitsPerOrder: 4,
-          maxUnitsPerDay: 10,
-        },
-      ],
-      maxOrderValue: 500_000_000n,
-      maxOutstanding: 2_000_000_000n,
-      maxDeliveryHorizon: 604_800n,
-      minLateCancellationBps: 2000,
-      minNoShowBps: 5000,
-      maxFreeCancelWindow: 5_400n,
-      buyers: [],
-      excludedBuyers: [],
-      excludedCountries: [],
-      requiresBusinessCheck: false,
-      negotiable: [],
-      approvalRule: { kind: 'never' },
-      expiry: NOW + 30n * 86_400n,
-    } as const
     const events: string[] = []
     await setUpAvow({
       proposal: {
         ...proposal,
-        seller: {
-          ...sellerTerms,
-          limits: [...sellerTerms.limits],
-          negotiable: [],
-          buyers: [],
-          excludedBuyers: [],
-          excludedCountries: [],
-        },
+        seller: sellerProposed(),
         reasons: { ...proposal.reasons, seller: { terms: 'It sells evaluation runs' } },
       },
       store,

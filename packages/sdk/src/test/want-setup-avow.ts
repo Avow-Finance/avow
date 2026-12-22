@@ -87,6 +87,11 @@ export function avow(
     budgets?: boolean
     /** Whether Avow takes a setup that offers several bookings. Left out, it says nothing of it. */
     options?: boolean
+    /**
+     * Whether Avow takes a setup with no business name or country. Left out, it says nothing of it,
+     * as a deployment from before they could be left out.
+     */
+    businessOptional?: boolean
     /** Test sellers listed beside the one, each by its id with the offer it lists. */
     others?: { businessId: string; name: string; offer: ServiceOfferVersion }[]
   } = {},
@@ -122,7 +127,11 @@ export function avow(
     if (path === SANDBOX_PATHS.setupChoices) {
       return o.budgets === false
         ? json({ error: { reason: 'request.invalid', message: 'No such route' } }, 404)
-        : json({ budget: true, ...(o.options === undefined ? {} : { options: o.options }) })
+        : json({
+            budget: true,
+            ...(o.options === undefined ? {} : { options: o.options }),
+            ...(o.businessOptional === undefined ? {} : { businessOptional: o.businessOptional }),
+          })
     }
     const body = init?.body ? JSON.parse(new TextDecoder().decode(init.body as Uint8Array)) : {}
     if (path === SANDBOX_PATHS.firmQuoteAsks && o.refuseQuoteAsks) {

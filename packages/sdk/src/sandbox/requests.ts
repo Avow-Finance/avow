@@ -29,6 +29,7 @@ import {
   sameEntries,
   samePeriodLimit,
   sellerMandateTermsProblem,
+  setupBusinessName,
   termsRows,
   toWire,
 } from '@avow-finance/spec'
@@ -389,8 +390,8 @@ export function changeWords(request: ApprovalRequest): ChangeWords {
     case 'setup':
       // A setup sets no limit that stood before, so each row states a fact once.
       return {
-        title: `Set up ${quotedText(request.terms.business.legalName)}`,
-        rows: setupWords(request.terms),
+        title: `Set up ${quotedText(setupBusinessName(request))}`,
+        rows: setupWords(request),
       }
     case 'seller_mandate': {
       const first = request.basis.sellerMandate === null

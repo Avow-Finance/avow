@@ -105,7 +105,7 @@ export function readWantInput(input: WantInput, now: bigint): Want | { error: st
   if (typeof deliverBy !== 'string' || !EXACT_TIME.test(deliverBy)) {
     return {
       error:
-        'deliver_by is an exact time with its offset, such as 2026-12-11T17:00:00+09:00, so turn "by Friday" into the time your person means in their zone.',
+        'deliver_by is an exact time with its offset, such as 2026-12-11T17:00:00+09:00, so turn "by Friday" into the end of that day where your person is.',
     }
   }
   const read = readSearchInput({

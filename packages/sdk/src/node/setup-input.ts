@@ -4,8 +4,8 @@ import {
   type SellerMandateTerms,
   type SetupBuyer,
   type SetupBuyerReasons,
-  setupBusinessJson,
   setupCategoriesJson,
+  setupDraftBusinessJson,
   setupSellerJson,
 } from '@avow-finance/spec'
 import { zeroAddress } from 'viem'
@@ -26,14 +26,18 @@ export const SETUP_INPUT_SHAPE = {
     businessName: {
       type: 'string',
       description:
-        "The business's legal name exactly as your person told you it, held to plain text. Ask them for it, and never make one up or use a placeholder",
+        "Only when your person told you it: the business's name exactly as they said it, on one line of plain text. Otherwise leave it out, never ask for it first and never make one up, since the setup page offers a name. A setup with a seller needs it",
     },
     country: {
       type: 'string',
       description:
-        "The business's country as your person told you it, as two capital letters such as JP or US. Ask them for it, and never guess it",
+        "Only when your person told you it: the business's country as two capital letters, such as JP or US. Otherwise leave it out, never ask for it first and never guess it, since the setup page reads it from their browser. A setup with a seller needs it",
     },
-    name: { type: 'string', description: 'The name your person sees for this agent' },
+    name: {
+      type: 'string',
+      description:
+        'The name your person sees for this agent. Pick one that says what it does, such as "Research agent", and never ask for it',
+    },
     buyer: {
       type: 'object',
       description: `The buyer's mandate to propose, which a setup needs for now: suppliers (a list of at least one business id; for a test service, a test seller's businessId from test_sellers or npx avow-sandbox test-sellers), optional categories it commits to (any of ${SETUP_CATEGORIES.join(', ')}, each once in that order; compute books a GPU through Avow's GPU adapter alone, such as Avow's demo GPU supplier, compute-job runs jobs, and service orders services, which is what every test seller sells, H100 hours among them; left out, your person chooses them on the setup page), perCommitment and atOnce in dollars, an optional inPeriod in dollars over periodDays, ends as YYYY-MM-DD, and reasons with one line of your own for each of suppliers, categories when you give them, perCommitment, atOnce, inPeriod when you give it, and ends. Leave it out when you set try`,
@@ -172,9 +176,9 @@ export function readSetupInput(
   args: Record<string, unknown>,
   trial?: { buyer: SetupBuyer; reasons: SetupBuyerReasons },
 ): SetupProposal {
-  const business = setupBusinessJson.safeParse({
-    legalName: args.businessName,
-    country: args.country,
+  const business = setupDraftBusinessJson.safeParse({
+    ...(args.businessName === undefined ? {} : { legalName: args.businessName }),
+    ...(args.country === undefined ? {} : { country: args.country }),
   })
   if (!business.success) {
     throw new RangeError(

@@ -134,6 +134,13 @@ describe("a setup's input", () => {
     expect(() => readSetupInput({ ...input, country: 'Japan' })).toThrow('country')
   })
 
+  it('takes a buyer with no business name or country, and leaves out what nobody gave', () => {
+    const { businessName: _, country: __, ...unnamed } = input
+    expect(readSetupInput(unnamed).business).toEqual({})
+    expect(readSetupInput({ ...unnamed, country: 'JP' }).business).toEqual({ country: 'JP' })
+    expect(readSetupInput(input).business).toEqual({ legalName: 'Acme Robotics', country: 'JP' })
+  })
+
   it('refuses a buyer naming no supplier, and says where to find a test seller', () => {
     const none = { ...input, buyer: { ...input.buyer, suppliers: [] } }
     expect(() => readSetupInput(none)).toThrow(
