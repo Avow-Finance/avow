@@ -2,8 +2,11 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 // Through the package's entry, since these modules import each other in a circle that loads only
 // in its order.
 import {
+  budgetBuyer,
   dollars,
   enforceableTerms,
+  isSetupBudgetMandate,
+  mandateCarriesSetupBuyer,
   SETUP_BUDGET_JUST_OVER,
   type ServiceOfferVersion,
   type SetupBooking,
@@ -14,6 +17,7 @@ import {
   serviceOfferTerms,
   setupBookingJson,
   setupBudgetEnd,
+  setupBudgetMandateProblem,
   setupBudgetPreview,
   setupBudgetProblem,
   TESTNET_DEMO_PROFILE,
@@ -91,7 +95,20 @@ function preview(
   })
 }
 
-/** The verdict each case is there to show. The check's answer has to be exactly this one. */
+/** The mandate the preview hands the check for `choice`, as the check received it. */
+function landed(choice: SetupBudgetChoice, own: SetupBooking = booking) {
+  const spy = vi.spyOn(mandates, 'checkMandate')
+  preview(choice, own)
+  const seen = spy.mock.calls.map(([input]) => input)
+  spy.mockRestore()
+  const [first] = seen
+  if (!first) throw new Error('The preview checked nothing')
+  // One mandate answers every case, and the check knows the key began under a budget.
+  expect(seen.every((i) => i.mandate === first.mandate && i.beganAsBudget)).toBe(true)
+  return first.mandate
+}
+
+/** The verdict each case is there to show, for a booking that reserves a small share of its price. The check's answer has to be exactly this one. */
 const EXPECTED: Record<SetupBudgetCaseKind, 'allowed' | string> = {
   'at-amount': 'allowed',
   'own-booking': 'allowed',
@@ -237,16 +254,72 @@ describe("a budget's cases", () => {
     expect(first).toMatchObject({ kind: 'at-amount', allowed: true, needsReservesBack: true })
   })
 
-  it('reads a GPU booking, whose reserve can be over its price', () => {
+  it('scales the reserve to the price, so a small booking held in full never hides a refusal', () => {
+    // $192 with all of it reserved, so a booking at $400 reserves $400.
+    const own = serviceBooking(dollars(1), 192, 10_000)
+    const choice = { amount: dollars(400), weeklyTotal: dollars(1200) }
+    const cases = preview(choice, own)
+    expect(cases[0]).toMatchObject({ kind: 'at-amount', allowed: true, needsReservesBack: true })
+    // One cent more reserves more than the key's daily limit, which the check reads first.
+    expect(cases.map(said)).toEqual([
+      'allowed',
+      'mandate.over_payment_limit',
+      'mandate.over_price_period_limit',
+      'mandate.category_not_allowed',
+    ])
+
+    // The same as a real offer's $400 booking hears while the $192 is held.
+    const real = serviceBooking(dollars(400), 1, 10_000)
+    const mandate = landed(choice, own)
+    const ask = (openReserves: bigint) =>
+      mandates.checkMandate({
+        mandate,
+        request: { ...real, agentKey: mandate.agentKey },
+        token: TOKEN,
+        openReserves,
+        committedInPeriod: dollars(192),
+        beganAsBudget: true,
+        revoked: false,
+        now: NOW,
+        profile: TESTNET_DEMO_PROFILE,
+      })
+    expect(ask(dollars(192)).reason).toBe('mandate.over_open_reserves_cap')
+    expect(ask(0n).reason).toBe('approved')
+  })
+
+  it("shows the setup's own booking when a booking at the amount would reserve too much", () => {
+    // A $12 GPU booking that reserves $500, so one at $500 would reserve over $20,000.
     const r = demoRequest(newKey().address)
     const gpu = bookingOf(r.terms, r.supplier, r.category)
-    const cases = preview({ amount: dollars(500), weeklyTotal: dollars(500) }, gpu, [
+    const cases = preview({ amount: dollars(500), weeklyTotal: dollars(1500) }, gpu, [
       r.supplier,
       SELLER,
     ])
-    // $12 of the week is spent, so no $500 booking fits after it.
-    expect(cases[0]).toMatchObject({ kind: 'own-booking', price: dollars(12), category: 'compute' })
-    expect(cases.map(said)).toEqual(cases.map((c) => EXPECTED[c.kind]))
+    expect(cases[0]).toEqual({
+      kind: 'own-booking',
+      price: dollars(12),
+      category: 'compute',
+      before: { count: 0, committed: 0n },
+      allowed: true,
+      needsReservesBack: false,
+    })
+    expect(cases.slice(1).map((c) => [c.kind, said(c)])).toEqual([
+      ['over-amount', 'mandate.over_payment_limit'],
+      ['over-week', 'mandate.over_payment_limit'],
+      ['job', 'mandate.category_not_allowed'],
+    ])
+    expect(find(cases, 'over-week').before).toEqual({ count: 1, committed: dollars(12) })
+  })
+
+  it('reads a booking so small its price rounds to nothing', () => {
+    const { terms, supplier, category } = demoRequest(newKey().address)
+    const free = { ...terms, consideration: { ...terms.consideration, amount: 0n } }
+    const cases = preview(
+      { amount: dollars(500), weeklyTotal: dollars(1500) },
+      bookingOf(free, supplier, category),
+      [supplier, SELLER],
+    )
+    expect(cases[0]).toMatchObject({ kind: 'at-amount', allowed: true, needsReservesBack: true })
   })
 
   it('names a seller outside the budget whatever the budget calls its one seller', () => {
@@ -263,6 +336,25 @@ describe("a budget's cases", () => {
   })
 })
 
+describe('the mandate the cases are checked under', () => {
+  it.each([
+    [400, 400],
+    [400, 1200],
+    [3000, 21_000],
+  ])('is the one a budget of $%s with $%s a week lands', (a, t) => {
+    const choice = { amount: dollars(a), weeklyTotal: dollars(t) }
+    const mandate = landed(choice)
+    expect(setupBudgetMandateProblem(mandate, choice.amount, TOKEN)).toBeNull()
+    expect(
+      mandateCarriesSetupBuyer(mandate, budgetBuyer(budgetOf(choice), choice), {
+        booking,
+        allowed: { kind: 'budget', ...choice },
+      }),
+    ).toBe(true)
+    expect(isSetupBudgetMandate(mandate)).toBe(true)
+  })
+})
+
 describe('whose answer a case carries', () => {
   const choice = { amount: dollars(400), weeklyTotal: dollars(1200) }
 
@@ -272,7 +364,7 @@ describe('whose answer a case carries', () => {
       reason: 'mandate.revoked',
     })
     const cases = preview(choice)
-    expect(cases.map((c) => c.kind)).toEqual(['at-amount', 'over-amount', 'over-week', 'job'])
+    expect(cases.map((c) => c.kind)).toEqual(['own-booking', 'over-amount', 'over-week', 'job'])
     expect(cases.map(said)).toEqual(cases.map(() => 'mandate.revoked'))
     // A refused booking was never made, so none counts as coming before.
     expect(cases.every((c) => c.before.count === 0)).toBe(true)

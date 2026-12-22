@@ -25,10 +25,15 @@ import { DAY } from './utc-day.js'
  * up a few bookings and puts each to `checkMandate`, so every verdict is the mandate check's own
  * answer. It writes no words, signs nothing and grants nothing.
  *
- * The setup's own booking counts toward the week, since either choice approves it, so every other
- * case comes after it. Bookings before a case count toward the week's total, and their reserves are
- * taken as back in the lock. `needsReservesBack` says when a case is allowed only because of that.
- * The made-up bookings take the setup's booking's dates, reserve and way of settling a dispute.
+ * The setup's own booking is the one the person approves with the setup, the option they picked when
+ * the setup offers several. It counts toward the week, so every other case comes after it. The
+ * made-up bookings take its dates, its way of settling a dispute and its reserve as a share of the
+ * price, so a dearer booking holds more.
+ *
+ * Bookings before a case count toward the week's total. Their reserves are taken as back in the
+ * lock, and the key's daily limit as renewed since, because a reserve that comes back doesn't
+ * restore what the key moved that day. `needsReservesBack` says when a case is allowed only because
+ * of both.
  */
 
 /** How far over the budget's price the booking just over it is, one cent in micros. */
@@ -38,10 +43,11 @@ export const SETUP_BUDGET_JUST_OVER = 10_000n
  * Which booking a case is about.
  *
  * - `at-amount` is a booking at the budget's price, after the setup's own.
- * - `own-booking` is the setup's own booking, shown in place of `at-amount` when the week's total
- *   leaves no room for a booking at the budget's price after it.
+ * - `own-booking` is the setup's own booking, shown in place of `at-amount` when the check refuses a
+ *   booking at the budget's price after it, because the week has no room or the reserve is too large.
  * - `over-amount` is priced `SETUP_BUDGET_JUST_OVER` above the budget for one booking.
- * - `over-week` is the booking at the budget's price that would take the week past its total.
+ * - `over-week` is the first booking at the budget's price the check refuses, the one that would take
+ *   the week past its total unless its reserve is already too large.
  * - `job` is a job, which relies on the commitment for the compute it runs on.
  * - `other-seller` is with a seller the budget doesn't name.
  */
@@ -65,7 +71,12 @@ export interface SetupBudgetCaseBefore {
 export type SetupBudgetCaseVerdict =
   | {
       allowed: true
-      /** Whether the check refuses it while the reserves of the bookings before it are still held. */
+      /**
+       * Whether the check refuses it while the reserves of the bookings before it are still held.
+       * When it does, it takes those reserves back in the lock and the key's daily limit renewed.
+       * The limit is the budget's amount, the same as the most held at once, and a reserve that
+       * comes back doesn't restore it that day.
+       */
       needsReservesBack: boolean
     }
   | { allowed: false; reason: ReasonCode }
@@ -93,7 +104,22 @@ export interface SetupBudgetPreviewInput {
   now: bigint
 }
 
-const NOTHING_BEFORE: SetupBudgetCaseBefore = { count: 0, committed: 0n }
+/** The bookings before a case's, with what their reserves come to. */
+interface Standing extends SetupBudgetCaseBefore {
+  reserved: bigint
+}
+
+const NOTHING_BEFORE: Standing = { count: 0, committed: 0n, reserved: 0n }
+
+/**
+ * What a made-up booking at `price` reserves: the share of its price the setup's booking reserves,
+ * rounded up to a micro. A booking priced at nothing has no share, so its reserve is taken as it is.
+ */
+function reserveAt(price: bigint, own: SetupBooking): bigint {
+  const ownPrice = termsPrice(own.terms)
+  if (ownPrice === 0n) return own.reserve
+  return (own.reserve * price + ownPrice - 1n) / ownPrice
+}
 
 /** The mandate a budget lands at `choice`, for a business, lock and key that don't exist yet. */
 function previewMandate(i: SetupBudgetPreviewInput): FirstMandate {
@@ -145,7 +171,7 @@ function serviceAt(price: bigint, supplier: string, own: SetupBooking): MadeUpBo
       payment: { route: 'invoice', dueBy: chargeDeadline },
       acceptBy,
       freeCancelBy,
-      lateCancellation: own.reserve,
+      lateCancellation: reserveAt(price, own),
       noShow: 0n,
       chargeDeadline,
       releaseDate: e.releaseDate,
@@ -166,7 +192,7 @@ function jobAt(price: bigint, own: SetupBooking, token: RailToken): MadeUpBookin
       startsAt: chargeDeadline - 1n,
       deliverBy: chargeDeadline,
       price,
-      lateCancellation: own.reserve,
+      lateCancellation: reserveAt(price, own),
       noShow: 0n,
       gracePeriod: 0n,
       chargeDeadline,
@@ -200,13 +226,16 @@ function outsideSeller(suppliers: readonly string[]): string {
 /**
  * The four cases that say the most about a budget set to `choice`, in the order a page shows them.
  *
- * 1. A booking the budget allows, at its price, or the setup's own when the week has room for no
- *    other at that price.
+ * 1. A booking the budget allows, at its price, or the setup's own when the check refuses that.
  * 2. One just over the price for one booking.
  * 3. The one that would take the week past its total, after as many at the budget's price as the
  *    check allowed.
  * 4. A job, or a seller outside the budget when the budget names one seller alone, since then the
  *    seller is the narrower limit.
+ *
+ * A blocked case's reason is the first the check meets. A booking that reserves most of its price or
+ * more can be refused for its reserve, as `mandate.over_payment_limit`, before the check reads its
+ * price or the week, so the page words each case from its reason.
  *
  * The page runs it again whenever the person changes a figure. It takes a choice
  * `setupBudgetProblem` passes. For any other, each case still carries whatever the check answers.
@@ -237,42 +266,46 @@ export function setupBudgetPreview(i: SetupBudgetPreviewInput): SetupBudgetCase[
   const decide = (
     kind: SetupBudgetCaseKind,
     b: MadeUpBooking,
-    before: SetupBudgetCaseBefore,
+    { reserved, ...before }: Standing,
   ): SetupBudgetCase => {
     const answer = check(b, before.committed, 0n)
-    const held = own.reserve * BigInt(before.count)
     const verdict: SetupBudgetCaseVerdict =
       answer.result === 'approved'
         ? {
             allowed: true,
-            needsReservesBack: check(b, before.committed, held).result !== 'approved',
+            needsReservesBack: check(b, before.committed, reserved).result !== 'approved',
           }
         : { allowed: false, reason: answer.reason }
-    const price = termsPrice(b.terms)
-    return { kind, price, category: b.category, before, ...verdict }
+    return { kind, price: termsPrice(b.terms), category: b.category, before, ...verdict }
   }
 
-  /** What came before the next booking, once this one was made. A refused one never was. */
-  const after = (c: SetupBudgetCase): SetupBudgetCaseBefore =>
-    c.allowed ? { count: c.before.count + 1, committed: c.before.committed + c.price } : c.before
+  /** What stands before the next booking once this one was made. A refused one never was. */
+  const after = (c: SetupBudgetCase, b: MadeUpBooking, before: Standing): Standing =>
+    c.allowed
+      ? {
+          count: before.count + 1,
+          committed: before.committed + c.price,
+          reserved: before.reserved + enforceableTerms(b.terms).reserve,
+        }
+      : before
 
   const ownCase = decide('own-booking', own, NOTHING_BEFORE)
-  const afterOwn = after(ownCase)
+  const afterOwn = after(ownCase, own, NOTHING_BEFORE)
   const atAmount = serviceAt(amount, own.supplier, own)
-
   const next = decide('at-amount', atAmount, afterOwn)
-  // Only a full week swaps the case for the setup's own booking. Any other refusal is shown.
-  const weekIsFull = !next.allowed && next.reason === 'mandate.over_price_period_limit'
 
   // A week never holds more than its most bookings at the amount, so the walk ends there even if
   // the check stopped refusing, and the case then shows the check allowing it.
-  let overWeek = decide('over-week', atAmount, afterOwn)
-  while (overWeek.allowed && overWeek.before.count <= SETUP_BUDGET_WEEKLY_MOST_BOOKINGS) {
-    overWeek = decide('over-week', atAmount, after(overWeek))
+  let standing = afterOwn
+  let overWeek = decide('over-week', atAmount, standing)
+  while (overWeek.allowed && standing.count <= SETUP_BUDGET_WEEKLY_MOST_BOOKINGS) {
+    standing = after(overWeek, atAmount, standing)
+    overWeek = decide('over-week', atAmount, standing)
   }
 
   return [
-    weekIsFull ? ownCase : next,
+    // A refusal at the amount isn't lost, since the walk's first booking is the same one.
+    next.allowed ? next : ownCase,
     decide('over-amount', serviceAt(amount + SETUP_BUDGET_JUST_OVER, own.supplier, own), afterOwn),
     overWeek,
     i.budget.suppliers.length > 1
