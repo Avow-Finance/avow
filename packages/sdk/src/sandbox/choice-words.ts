@@ -1,4 +1,5 @@
 import { formatUsd } from '@avow-finance/spec'
+import { testBusinessAloud } from './test-business-name.js'
 import type { Want, WantCandidate, WantChoice } from './want.js'
 import { pickedSentence } from './want-pick.js'
 
@@ -12,7 +13,7 @@ export const toPerson = (words: string): string => words.replaceAll('your person
 
 /** A seller by a name Avow gives, since the words are kept and said long after the offer is gone. */
 const sellerSaid = (c: WantCandidate) =>
-  c.testBusiness ? c.supplier.name : `sandbox business ${c.version.supplier}`
+  c.testBusiness ? testBusinessAloud(c.supplier.name) : `sandbox business ${c.version.supplier}`
 
 /** Why a want with authority chose the seller it orders from or bargains with. */
 export function wantChosenWords(

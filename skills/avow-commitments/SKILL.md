@@ -45,7 +45,7 @@ Your key stays in your own folder on the machine that made it, `.avow/agents/<na
 
 ## Committing
 
-- `authority` says what you can commit right now: how much you can hold in bookings at once, what your key can still move today, and which suppliers you may book.
+- `authority` says what limits you commit under, for planning your own next booking: how much you can hold in bookings at once, what your key can still move today, and which suppliers you may book. When your person asks what's left, call `commitments`.
 - `check` says whether a booking would pass, without booking or moving money. When it wouldn't, it names the reason code and the layer that would refuse. Give it an offer and a quantity to check an order for a service the same way.
 - `book` books Avow's demo GPU supplier, a test business, and never a test seller's offer, so it isn't how you buy what your person asks for. It's in the `gpu_demo` set, listed until you connect and then while your mandate names that supplier. When your person asks for the demo GPU supplier by name, as Avow's quickstart prompt does, use `book`, and use `want` for anything else. It makes the commitment and reserves the money in your business's lock, and answers with a link anyone can open to check it.
   When your mandate allows several suppliers and you named none, it books nothing and lists them. Choose one that fits what your person asked for and ask again with it. Never take the first one because it's first.
@@ -60,13 +60,13 @@ Call `commitments` for any of these, and give it your person's `timeZone`, so to
 
 | Your person asks | Say |
 | --- | --- |
-| What have my agents committed me to? | The `answers.committed` sentence |
-| What's due tomorrow? | The `answers.dueTomorrow` sentence, or each commitment's `dueInDays` for another day |
-| What can I still cancel free, and until when? | The `answers.cancelFree` sentence. Only your person cancels |
-| How much is held, and how much of my budget is left? | The `answers.heldAndLeft` sentence |
+| What have my agents committed me to? | `answers.committed` |
+| What's due tomorrow? | `answers.dueTomorrow`, or each commitment's `dueInDays` for another day |
+| What can I still cancel free, and until when? | `answers.cancelFree`. Only your person cancels |
+| How much is held, what's left, how much of my budget is left? | `answers.heldAndLeft` |
 | Why did you choose this seller? | That commitment's `whyThisSeller` |
 
-Say the one sentence that answers, as it is, and offer the receipt link. Where it says "I don't know", say so, and never fill the gap from memory or from this chat. When a commitment holds no reason for its seller, say none was recorded and don't make one up. The answer covers you alone, so when your person asks about all their agents, say you can't see what the others booked.
+Say the one that answers, as it is, and offer the receipt link from the structured answer. Use `commitments` for what's left, and never `authority`. It lists ten bookings at a time, so call it again with the `skip` it names to read more. The seller, the price and the reason are your folder's record, so say them that way. Where it says "I don't know", say so, and never fill the gap from memory or from this chat. When a commitment holds no reason for its seller, say none was recorded and don't make one up. The answer covers you alone, so when your person asks about all their agents, say you can't see what the others booked.
 
 ## Workers you start
 

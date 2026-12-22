@@ -134,6 +134,14 @@ describe("a person's questions about what's already booked", () => {
     expect(guidance).toContain("Never give a reason for a seller the answer doesn't hold")
   })
 
+  it("sends what's left there and never to authority", () => {
+    expect(tool('commitments').guidance).toContain("what's left")
+    const { description, guidance = '' } = tool('authority')
+    expect(description).not.toMatch(/\bleft\b|\bright now\b|\bbudget\b/)
+    expect(guidance).toContain("asks what's left, what's held or how much of a budget remains")
+    expect(guidance).toContain('call commitments and never this')
+  })
+
   it('are sent on to commitments by the tools a model could take for it', () => {
     for (const name of ['status', 'authority', 'orders']) {
       expect(modelText(tool(name)), name).toMatch(/\bcommitments\b/)

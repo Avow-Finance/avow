@@ -36,7 +36,7 @@ describe('why an agent chose a seller, said to its person', () => {
       maxTotal: dollars(400),
     })
     expect(said).toBe(
-      'This agent picked the cheapest, as you asked, and passed over Dana Compute (test business) at $400 listed and sandbox business sandbox-1 at $410 listed.',
+      'This agent picked the cheapest, as you asked, and passed over "Dana Compute" (test business) at $400 listed and sandbox business sandbox-1 at $410 listed.',
     )
   })
 

@@ -8,7 +8,7 @@ import {
   type SectionDisclosure,
   toWire,
 } from '@avow-finance/spec'
-import { type Address, type Hex, isAddress } from 'viem'
+import { type Address, type Hex, isAddress, isAddressEqual } from 'viem'
 
 /**
  * What a sandbox keeps, each item apart. `business` holds the business's root key sealed under its
@@ -177,6 +177,8 @@ export interface StoredCommitment {
   fundedIn?: Hex
   /** Why the agent chose this seller, in the words the SDK wrote when it ordered. */
   chosen?: string
+  /** When Avow recorded this agent's late cancellation of it, which the lock never shows. */
+  cancelledAt?: bigint
 }
 
 const isKey = (v: unknown): v is Hex => typeof v === 'string' && /^0x[0-9a-f]{64}$/i.test(v)
@@ -335,12 +337,13 @@ const isDigits = (v: unknown): v is string => typeof v === 'string' && /^[0-9]+$
 /** What a stored commitment says beside the facts every one has, each left out when it doesn't read. */
 function readCommitmentDetails(
   c: Record<string, unknown>,
-): Pick<StoredCommitment, 'subject' | 'fundedIn' | 'chosen'> {
+): Pick<StoredCommitment, 'subject' | 'fundedIn' | 'chosen' | 'cancelledAt'> {
   const subject = c.subject === undefined ? null : parseSectionDisclosure(c.subject)
   return {
     ...(subject?.ok && subject.value.section === 'subject' ? { subject: subject.value } : {}),
     ...(isKey(c.fundedIn) ? { fundedIn: c.fundedIn } : {}),
     ...(typeof c.chosen === 'string' ? { chosen: c.chosen } : {}),
+    ...(isDigits(c.cancelledAt) ? { cancelledAt: BigInt(c.cancelledAt) } : {}),
   }
 }
 
@@ -388,6 +391,46 @@ export async function storedCommitments(
 /** The commitments the agent made, as far as each still parses. */
 export const loadCommitments = async (store: SandboxStore): Promise<StoredCommitment[]> =>
   (await storedCommitments(store)).commitments
+
+/**
+ * The stored commitments that sit in the business's own lock, each once, and how many name some
+ * other place. The folder's file can be edited, so only the lock the agent acts on is ever read, and
+ * a record that names another says nothing about it.
+ */
+export function onLock(
+  stored: readonly StoredCommitment[],
+  at: { chainId: number; lock: Address },
+): { commitments: StoredCommitment[]; elsewhere: number } {
+  const here = stored.filter(
+    ({ reference: r }) =>
+      r.chainId === at.chainId && r.side === 'buyer' && isAddressEqual(r.lock, at.lock),
+  )
+  const byId = new Map<string, StoredCommitment>()
+  for (const c of here) {
+    const id = c.reference.commitmentId.toLowerCase()
+    if (!byId.has(id)) byId.set(id, c)
+  }
+  return { commitments: [...byId.values()], elsewhere: stored.length - here.length }
+}
+
+/** Keeps when Avow recorded a late cancellation with the commitment it cancelled. */
+export const keepCancellation = (
+  store: SandboxStore,
+  commitmentId: Hex,
+  cancelledAt: bigint,
+): Promise<void> =>
+  inTurn(store, async () => {
+    const { commitments, unreadable } = await storedCommitments(store)
+    const id = commitmentId.toLowerCase()
+    await write(store, 'state', {
+      commitments: [
+        ...unreadable,
+        ...commitments.map((c) =>
+          c.reference.commitmentId.toLowerCase() === id ? { ...c, cancelledAt } : c,
+        ),
+      ],
+    })
+  })
 
 /**
  * The prices of the commitments this agent made within the last `period` seconds before `now`,

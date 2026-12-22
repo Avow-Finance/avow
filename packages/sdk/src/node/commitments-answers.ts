@@ -1,0 +1,237 @@
+import type { Due } from '../sandbox/sales-report.js'
+import { dateWords, dayOf, momentWords, zoneWords } from '../sandbox/time-words.js'
+import { listed } from '../sandbox/words.js'
+import { type Allowance, pricesLeft, reservable } from './commitments-allowance.js'
+import {
+  cancelledLate,
+  isComing,
+  isOpen,
+  isUnaccounted,
+  type Row,
+  type Telling,
+} from './commitments-rows.js'
+import { spoken } from './spoken.js'
+import { usd } from './tool-answer.js'
+
+/**
+ * The one short answer to each question a person asks about what their agent committed them to,
+ * written to that person and said aloud as it is, under 40 words whatever states the bookings are
+ * in. Each says "I don't know" where a read failed, and never leaves that out for want of room.
+ */
+
+export interface Counted extends Telling {
+  rows: readonly Row[]
+  /** How many of the folder's records say nothing the agent can read on its business's lock. */
+  unreadable: number
+  /** What the business sold through this agent and has to deliver, or null when unread. */
+  sales: readonly Due[] | null
+  allowance: Allowance
+}
+
+/** How many a sentence names before it counts the rest. */
+const NAMED_MOST = 3
+
+const bookings = (n: number) => `${n} booking${n === 1 ? '' : 's'}`
+const count = (rows: readonly Row[], phase: Row['phase']) =>
+  rows.filter((r) => r.phase === phase).length
+
+/** A lead with as many of `items` as fit named after it, then with none. */
+const naming = (lead: string, items: readonly string[]): string[] => {
+  const most = Math.min(NAMED_MOST, items.length)
+  const some = Array.from({ length: most }, (_, i) => most - i).map((n) =>
+    n === items.length
+      ? `${lead}, ${listed(items)}.`
+      : `${lead}, ${items.slice(0, n).join(', ')} and ${items.length - n} more.`,
+  )
+  return [...some, `${lead}.`]
+}
+
+const said = (r: Row) => r.c.bought?.said ?? 'one with no record of what it is'
+
+/** What the agent committed the person to that's still open. */
+export function committedAnswer(a: Counted): string {
+  const { rows, named, sales } = a
+  const open = rows.filter(isOpen)
+  const lost = rows.filter(isUnaccounted).length + a.unreadable
+  const [charged, waiting, returning, cancelled, ended] = (
+    ['charge', 'waiting', 'returning', 'cancelled', 'ended'] as const
+  ).map((p) => count(rows, p)) as [number, number, number, number, number]
+  const lead = `This agent has committed you to ${open.length} open booking${open.length === 1 ? '' : 's'}`
+  const only = open.length === 1 ? open[0] : undefined
+  const price = only && only.c.price !== null ? ` for ${usd(only.c.price)}` : ''
+  const leads =
+    open.length > 0
+      ? [
+          ...(only
+            ? [`${lead}, ${said(only)}, recorded as from ${named.aloud(only.c.supplier)}${price}.`]
+            : []),
+          ...naming(lead, open.map(said)),
+        ]
+      : [
+          lost > 0
+            ? `I don't know whether this agent has committed you to anything still open, since I can't account for ${bookings(lost)}.`
+            : rows.length > 0
+              ? 'Nothing this agent booked is still open.'
+              : "This agent hasn't committed you to anything.",
+        ]
+  return spoken(
+    leads,
+    [
+      ...(open.length > 0 && lost > 0
+        ? [`I don't know where ${lost} more ${lost === 1 ? 'stands' : 'stand'}.`]
+        : []),
+      ...(charged > 0
+        ? [`${charged === 1 ? 'A seller' : 'Sellers'} reported a charge on ${charged}.`]
+        : []),
+      ...(sales === null ? ["I don't know what it sold for you."] : []),
+    ],
+    [
+      ...(waiting > 0
+        ? [`${waiting} still ${waiting === 1 ? 'waits' : 'wait'} for a seller to accept.`]
+        : []),
+      ...(returning > 0 ? [`The reserve for ${returning} can go back to you.`] : []),
+      ...(cancelled > 0
+        ? [`${cancelled} ${cancelled === 1 ? 'was' : 'were'} cancelled late.`]
+        : []),
+      ...(sales && sales.length > 0
+        ? [
+            `It also recorded ${sales.length} sale${sales.length === 1 ? '' : 's'} you still have to deliver.`,
+          ]
+        : []),
+      ...(ended > 0 ? [`${ended} earlier ${ended === 1 ? 'one' : 'ones'} ended.`] : []),
+    ],
+  )
+}
+
+/** What's due on the person's tomorrow. */
+export function dueAnswer({ rows, unreadable, sales, now, offsetAt }: Counted): string {
+  const day = dayOf(now, offsetAt) + 1
+  const tomorrow = `tomorrow, ${dateWords(day)} (${zoneWords(offsetAt(now))})`
+  const falls = (due: bigint) => dayOf(due, offsetAt) === day
+  const dated = rows.flatMap((r) => (isComing(r) && r.c.bought ? [{ r, bought: r.c.bought }] : []))
+  const due = dated.filter((d) => falls(d.bought.due))
+  const says = ({ r, bought }: (typeof dated)[number]) =>
+    `${said(r)}, ${bought.dueIs === 'start' ? 'starting at' : 'due by'} ${momentWords(bought.due, offsetAt(bought.due))}`
+  // One due on a day that isn't tomorrow is no question, even where the lock wasn't read.
+  const lost =
+    unreadable +
+    rows.filter(
+      (r) =>
+        (isUnaccounted(r) || isComing(r)) &&
+        (!r.c.bought || (isUnaccounted(r) && falls(r.c.bought.due))),
+    ).length
+  const waiting = due.filter((d) => d.r.phase === 'waiting').length
+  const maybeCancelled = due.some((d) => cancelledLate(d.r) === 'unknown')
+  const owed = (sales ?? []).filter((s) => falls(s.deliverBy)).length
+  const next = dated.find((d) => d.bought.due > now && !falls(d.bought.due))
+  const lead = `${bookings(due.length)} ${due.length === 1 ? 'is' : 'are'} due ${tomorrow}`
+  return spoken(
+    due.length > 0
+      ? naming(lead, due.map(says))
+      : [
+          lost > 0
+            ? `I don't know whether anything is due ${tomorrow}, since I can't account for ${bookings(lost)}.`
+            : `Nothing this agent booked is due ${tomorrow}.`,
+        ],
+    [
+      ...(due.length > 0 && lost > 0 ? [`I don't know about ${lost} more.`] : []),
+      ...(waiting > 0
+        ? [`${waiting} still ${waiting === 1 ? 'waits' : 'wait'} for a seller to accept.`]
+        : []),
+      ...(maybeCancelled ? ["I can't see if any was cancelled late."] : []),
+      ...(owed > 0 ? [`You also deliver ${owed} sale${owed === 1 ? '' : 's'} then.`] : []),
+      ...(sales === null ? ["I don't know about its sales."] : []),
+    ],
+    due.length === 0 && next && cancelledLate(next.r) !== 'unknown'
+      ? [`Next is ${says(next)}.`]
+      : [],
+  )
+}
+
+/** What the person can still cancel free, and until when. */
+export function cancelAnswer({ rows, unreadable, now, offsetAt, allowance }: Counted): string {
+  const free = rows
+    .flatMap((r) =>
+      isOpen(r) && r.c.cancellation?.kind === 'free' && r.c.cancellation.until > now
+        ? [{ r, until: r.c.cancellation.until }]
+        : [],
+    )
+    .sort((a, b) => (a.until < b.until ? -1 : a.until > b.until ? 1 : 0))
+  const lost = unreadable + rows.filter(isUnaccounted).length
+  const at = (unix: bigint) => momentWords(unix, offsetAt(unix))
+  const first = free[0]
+  if (!first) {
+    return spoken([
+      lost > 0
+        ? `I don't know whether anything can still be cancelled free, since I can't account for ${bookings(lost)}.`
+        : 'Nothing this agent booked can still be cancelled free.',
+    ])
+  }
+  const lead = `You can still cancel ${bookings(free.length)} free`
+  const named = naming(
+    lead,
+    free.map((f) => `${said(f.r)} until ${at(f.until)}`),
+  ).slice(0, -1)
+  return spoken(
+    [...named, `${lead}, ${free.length === 1 ? '' : 'the first '}until ${at(first.until)}.`],
+    [
+      ...(lost > 0 ? [`I don't know about ${lost} more.`] : []),
+      allowance.at === 'stopped'
+        ? "You do that in Avow's console."
+        : "Stop this agent in Avow's console first, then cancel there.",
+    ],
+  )
+}
+
+/**
+ * What the lock holds for this agent's bookings, which is null and incomplete when any of them
+ * couldn't be read, since a sum of the others would pass for the whole.
+ */
+export function heldFacts({ rows, unreadable }: Pick<Counted, 'rows' | 'unreadable'>) {
+  const complete = unreadable === 0 && rows.every((r) => r.c.held !== null)
+  const micros = rows.reduce((sum, r) => sum + Math.round((r.c.held ?? 0) * 1_000_000), 0)
+  return { amount: complete ? micros / 1_000_000 : null, complete, from: 'lock' as const }
+}
+
+/** How much is held for this agent's bookings, and how much more it can reserve. */
+export function heldAnswer(a: Counted): string {
+  const { amount } = heldFacts(a)
+  const lost = a.unreadable + a.rows.filter((r) => r.c.held === null).length
+  const holds =
+    amount === null
+      ? `I don't know how much your lock holds for this agent, since I can't account for ${bookings(lost)}.`
+      : `Your lock holds ${amount === 0 ? 'nothing' : usd(amount)} for this agent's bookings.`
+  const asks = a.allowance.at === 'open' && a.allowance.asksFirst
+  return spoken(
+    [holds],
+    [leftSentence(a.allowance)],
+    asks ? ['Some or all bookings need your approval first.'] : [],
+  )
+}
+
+function leftSentence(a: Allowance): string {
+  switch (a.at) {
+    case 'stopped':
+      return 'It was stopped, so it can reserve nothing more.'
+    case 'ended':
+      return 'Its authority has ended, so it can reserve nothing more.'
+    case 'unread':
+      return "I don't know how much more it can reserve."
+    case 'open': {
+      const now = reservable(a)
+      const prices = pricesLeft(a.period)
+      if (now === 0) {
+        return prices === 0
+          ? 'It can reserve nothing more, since its limit on prices is used up.'
+          : 'It can reserve nothing more right now.'
+      }
+      // The day's limit is said only where it's the one that leaves the least.
+      const today = a.dailyLeft === now && a.dailyLeft < a.left ? ' today' : ''
+      const most = `It can reserve up to ${usd(now)} more${today}`
+      if (a.period === null) return `${most}.`
+      return prices === null
+        ? `${most}, but I don't know how much its limit on prices still allows.`
+        : `${most}, at prices up to ${usd(prices)} by its own count.`
+    }
+  }
+}

@@ -21,13 +21,16 @@ import { testPing, testSellersList } from '../test/test-sellers.js'
 const lock = vi.hoisted(() => ({
   backing: {} as Record<string, unknown>,
   down: false,
+  /** Every lock a commitment was read from. */
+  asked: [] as string[],
   revoked: false,
   /** What the key can still move, in micros. */
   keyLeft: 1_000_000_000n,
 }))
 vi.mock('@avow-finance/verifier', async (original) => ({
   ...(await original<typeof import('@avow-finance/verifier')>()),
-  readBacking: async (_c: unknown, _l: unknown, id: string) => {
+  readBacking: async (_c: unknown, at: string, id: string) => {
+    lock.asked.push(at.toLowerCase())
     if (lock.down) throw new Error('the node timed out')
     return lock.backing[id] ?? null
   },
@@ -86,7 +89,11 @@ async function folder(connected = true, oneTimeLimit?: bigint) {
 }
 
 /** Books one test ping in the folder, accepted on the lock, as the SDK records it. */
-async function booked(store: SandboxStore, id: string, o: { terms?: 'other' } = {}) {
+async function booked(
+  store: SandboxStore,
+  id: string,
+  o: { terms?: 'other'; lock?: Hex; amount?: bigint; held?: bigint } = {},
+) {
   const terms = serviceOfferTerms(testPing, 1, now(), settlement)
   const commitmentId = `0x${id.repeat(32)}` as Hex
   const hash = termsHash(terms, SALT)
@@ -94,12 +101,12 @@ async function booked(store: SandboxStore, id: string, o: { terms?: 'other' } = 
     reference: {
       kind: 'commitment',
       chainId: deployment.chainId,
-      lock: LOCK,
+      lock: o.lock ?? LOCK,
       commitmentId,
       side: 'buyer',
       termsHash: hash,
     },
-    amount: terms.backing.amount,
+    amount: o.amount ?? terms.backing.amount,
     supplier: testPing.supplier,
     mandateHash: `0x${'cd'.repeat(32)}`,
     madeAt: now(),
@@ -113,7 +120,7 @@ async function booked(store: SandboxStore, id: string, o: { terms?: 'other' } = 
     ...held,
     state: 'accepted',
     amount: terms.backing.amount,
-    held: terms.backing.amount,
+    held: o.held ?? terms.backing.amount,
     hasReport: false,
     termsHash: o.terms === 'other' ? `0x${'99'.repeat(32)}` : hash,
     charges: [],
@@ -123,6 +130,7 @@ async function booked(store: SandboxStore, id: string, o: { terms?: 'other' } = 
 beforeEach(() => {
   lock.backing = {}
   lock.down = false
+  lock.asked = []
   lock.revoked = false
   lock.keyLeft = dollars(1000)
 })
@@ -133,10 +141,12 @@ describe('the commitments tool', () => {
     await booked(store, 'a1')
     const told = await agent().call('commitments', { timeZone: 'Asia/Tokyo' })
     expect(told.isError).toBe(false)
-    expect(told.text).toMatch(/^This agent has committed you to 1 booking still open, 1 unit of "/)
+    expect(told.text).toMatch(/^This agent has committed you to 1 open booking, 1 unit of "/)
     expect(told.text).toContain('(test business)')
     expect(told.text).toContain('(UTC+9)')
-    expect(told.text).toContain('#receipt=')
+    expect(told.structured).toMatchObject({
+      commitments: [{ receipt: expect.stringContaining('#receipt=') }],
+    })
     const { commitments } = told.structured as { commitments: Record<string, unknown>[] }
     expect(commitments).toMatchObject([
       {
@@ -162,8 +172,8 @@ describe('the commitments tool', () => {
     await booked(store, 'a1')
     lock.down = true
     const told = await agent().call('commitments', { timeZone: 'Asia/Tokyo' })
-    expect(told.text).toContain("so I don't know where it stands")
-    expect(told.text).toContain("I don't know how much of your budget is left")
+    expect(told.text).toMatch(/^I don't know whether this agent has committed you to anything/)
+    expect(told.text).toContain("I don't know how much more it can reserve")
     expect(told.text).not.toMatch(/hasn't committed you/)
     expect(told.structured).toMatchObject({ held: { amount: null }, allowance: { at: 'unread' } })
   }, 15_000)
@@ -190,13 +200,65 @@ describe('the commitments tool', () => {
     expect(told.structured).toMatchObject({ unreadableRecords: 1, commitments: [{}] })
   })
 
+  it("reads only the business's own lock, whatever lock a record names", async () => {
+    const { store, agent } = await folder()
+    await booked(store, 'a1')
+    await booked(store, 'b2', { lock: `0x${'66'.repeat(20)}`, held: dollars(5000) })
+    const told = await agent().call('commitments', {})
+    expect(new Set(lock.asked)).toEqual(new Set([LOCK.toLowerCase()]))
+    expect(JSON.stringify(told)).not.toContain('5,000')
+    expect(told.structured).toMatchObject({ unreadableRecords: 1, commitments: [{}] })
+    expect((told.structured.commitments as unknown[]).length).toBe(1)
+    expect(told.text).toContain("I don't know where 1 more stands")
+  })
+
+  it('counts one commitment once, however often the folder records it', async () => {
+    const { store, agent } = await folder()
+    await booked(store, 'a1')
+    await booked(store, 'a1')
+    const told = await agent().call('commitments', {})
+    expect(told.text).toContain('1 open booking')
+    expect(told.structured).toMatchObject({ held: { amount: 1 }, unreadableRecords: 0 })
+  })
+
+  it("takes the reserve and what's held from the lock, and never from the folder", async () => {
+    const { store, agent } = await folder()
+    await booked(store, 'a1', { amount: dollars(900), held: 250_000n })
+    const told = await agent().call('commitments', {})
+    expect(told.structured).toMatchObject({
+      held: { amount: 0.25 },
+      commitments: [{ amount: 1, held: 0.25 }],
+    })
+    expect(JSON.stringify(told)).not.toContain('$900')
+  })
+
+  it('lists ten at a time and takes skip for the rest', async () => {
+    const { store, agent } = await folder()
+    for (let i = 10; i < 23; i++) await booked(store, `${i}`)
+    const first = await agent().call('commitments', {})
+    expect(first.structured).toMatchObject({ more: 3 })
+    const rest = await agent().call('commitments', { skip: 10 })
+    expect(rest.structured.commitments).toHaveLength(3)
+    for (const skip of [-1, 1.5, '10']) {
+      expect((await agent().call('commitments', { skip })).isError).toBe(true)
+    }
+  })
+
+  it('says an unconnected folder still holds records of bookings', async () => {
+    const { store, agent } = await folder(false)
+    await booked(store, 'a1')
+    const told = await agent().call('commitments', {})
+    expect(told.text).toMatch(/^This folder holds a record of 1 booking, and I don't know where/)
+    expect(told.text).not.toContain("hasn't committed")
+  })
+
   it('still answers once the agent was stopped, since its commitments stand', async () => {
     const { store, agent } = await folder()
     await booked(store, 'a1')
     lock.revoked = true
     const told = await agent().call('commitments', {})
     expect(told.isError).toBe(false)
-    expect(told.text).toContain('1 booking still open')
+    expect(told.text).toContain('1 open booking')
     expect(told.text).toContain('was stopped, so it can reserve nothing more')
   })
 
@@ -218,7 +280,7 @@ describe('the commitments tool', () => {
     expect(none.text).toMatch(/^This agent hasn't committed you to anything\./)
   })
 
-  it('takes only a time zone the calendar knows, and else reads the one a want kept', async () => {
+  it('takes only a time zone the calendar knows, and else says the time is UTC, never at an offset a want kept', async () => {
     const { store, agent } = await folder()
     const refused = await agent().call('commitments', { timeZone: 'Tokyo time' })
     expect(refused.isError).toBe(true)
@@ -235,6 +297,7 @@ describe('the commitments tool', () => {
       ),
     )
     const told = await agent().call('commitments', {})
-    expect(told.structured).toMatchObject({ timeZone: 'UTC+9' })
+    expect(told.structured).toMatchObject({ timeZone: 'UTC' })
+    expect(told.text).toContain('Times and days here are in UTC')
   })
 })
