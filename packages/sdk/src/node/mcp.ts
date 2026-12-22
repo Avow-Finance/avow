@@ -287,7 +287,7 @@ const periodOfAmounts = (p: RefusalAmounts['pricePeriodLimit'] | undefined) =>
 const COUNTED_BY = {
   avow: "by Avow's count, which counts every booking but one whose reserve never landed or that its seller never accepted",
   folder:
-    "by this folder's own count, since Avow's couldn't be read, so Avow may count more when it decides",
+    "by this folder's own count, since Avow gave none, so Avow may count more when it decides",
 }
 
 /**

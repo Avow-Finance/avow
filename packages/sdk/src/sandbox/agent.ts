@@ -1096,11 +1096,15 @@ function booker(m: {
     const { mandate } = h
     const cap = capOf(h)
     const price = termsPrice(terms)
-    const counted = countedLimits(counting, messageOf(held)).catch(async (error: unknown) => {
-      // The mandate was replaced since the agent read it, so the next check starts from the new one.
-      if (error instanceof CountedUnderAnother) await current(true)
-      return null
-    })
+    // With the mandates unread the check refuses below, so nothing more is asked of Avow.
+    const counted = problem
+      ? null
+      : countedLimits(counting, messageOf(held)).catch(async (error: unknown) => {
+          // The mandate was replaced since the agent read it, so the next check starts from the
+          // new one.
+          if (error instanceof CountedUnderAnother) await current(true)
+          return null
+        })
     const [open, onChainToday, oneTimeLeft, count, inFolder] = await Promise.all([
       openAcross(h),
       dailyLeftUnder(h),

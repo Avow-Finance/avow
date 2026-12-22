@@ -96,6 +96,9 @@ async function started(suppliers: SandboxSupplier[] = [supplier]) {
   // An API with no mandates route answers 404, as one from before replacements does, and a
   // supplier counts as reached when anything asks it.
   const fetch = (async (input: string | URL | Request) => {
+    if (String(input).endsWith(SANDBOX_PATHS.agentCount)) {
+      return Response.json({ error: { code: 'request.invalid' } }, { status: 404 })
+    }
     if (!String(input).endsWith(SANDBOX_PATHS.agentMandates)) {
       chain.supplierAsked++
       return new Response('{}', { status: 500 })

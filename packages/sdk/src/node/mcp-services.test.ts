@@ -258,9 +258,10 @@ describe("the MCP server's tools for services", () => {
         committed: 0,
         enforcedBy: ['sdk', 'avow'],
       },
+      countedBy: 'folder',
     })
     expect(authority.text).toMatch(
-      /What it commits within any 7 days can come to at most \$120, a limit the SDK and Avow hold it to, and \$0 is committed now by its own count\./,
+      /What it commits within any 7 days can come to at most \$120, a limit the SDK and Avow hold it to, and \$0 is committed now, by this folder's own count, since Avow gave none/,
     )
     // Two units come to $100, within the $120, and three to $150, past it.
     const fits = await limited.call('check', { offer: structured.offer, quantity: 2 })
