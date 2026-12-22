@@ -3,12 +3,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { SANDBOX_PATHS, type ServiceOfferVersion } from '@avow-finance/spec'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import {
-  prepareSetupKey,
-  SetupStillOpen,
-  savedSetup,
-  setUpAvow,
-} from '../sandbox/setup-request.js'
+import { prepareSetupKey, SetupStillOpen, savedSetup, setUpAvow } from '../sandbox/setup-request.js'
 import type { SandboxStore } from '../sandbox/store.js'
 import { momentWords } from '../sandbox/time-words.js'
 import {
@@ -450,9 +445,11 @@ describe('a setup two processes keep in one folder', () => {
     const kept: (string | null | undefined)[] = []
     const slow = (async (input, init) => {
       const { pathname } = new URL(String(input))
-      if (pathname === SANDBOX_PATHS.setupCeilings) {
+      if (pathname === SANDBOX_PATHS.setupRequest('ab'.repeat(16))) {
+        const lapsed = await fake.fetch(input, init)
         started()
         await held
+        return lapsed
       }
       if (pathname === SANDBOX_PATHS.setupRequests) kept.push((await savedSetup(store))?.requestId)
       return fake.fetch(input, init)
