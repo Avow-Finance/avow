@@ -27,11 +27,14 @@ export const onItsWayAnswer = (pending: PendingWant | null): ToolAnswer => ({
 
 /** What a person or an agent hears once nobody waits for a kept want's setup any more. */
 export const NEVER_HEARD =
-  "The app sending this want's setup never passed on Avow's answer, most likely because it closed, so nobody was given its link and nothing was booked."
+  "This folder never heard Avow's answer to this want's setup, most likely because the app sending it closed. Nothing was booked."
 
-/** The answer once the folder no longer waits for a kept want's setup, which the next want replaces. */
+/**
+ * The answer once the folder no longer waits for a kept want's setup. The same want then hears from
+ * Avow: the setup's own link when it's still open, and a fresh one otherwise.
+ */
 export const neverHeardAnswer = (): ToolAnswer => ({
-  text: `${NEVER_HEARD} Call want again now with the same fields, business_name and country among them, to propose it afresh.`,
+  text: `${NEVER_HEARD} Call want again now with the same fields, business_name and country among them, to get the link for your person.`,
   structured: { status: 'setup_ended', reason: 'never_heard' },
   isError: false,
 })

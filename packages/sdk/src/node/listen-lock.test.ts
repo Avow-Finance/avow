@@ -29,6 +29,7 @@ const holder = (h: Partial<LockHolder> = {}): LockHolder => ({
   host: 'seller-box',
   boot: 'boot-a',
   start: '5000',
+  ns: 'pid:[1]',
   ...h,
 })
 
@@ -51,6 +52,7 @@ describe('telling whether a process ended', () => {
     expect(holderEnded(holder(), facts({}, { 100: null }))).toBe(false)
     expect(holderEnded(holder({ host: 'elsewhere' }), facts())).toBe(false)
     expect(holderEnded(holder({ boot: 'boot-b' }), facts())).toBe(false)
+    expect(holderEnded(holder({ ns: 'pid:[2]' }), facts())).toBe(false)
     // This process is running, and an earlier one that had its id isn't.
     expect(holderEnded(holder({ pid: 200, start: '9000' }), facts())).toBe(false)
     expect(holderEnded(holder({ pid: 200, start: '1' }), facts())).toBe(true)
@@ -67,6 +69,16 @@ describe('telling whether a process ended', () => {
 })
 
 describe('judging a lock someone holds', () => {
+  it('refuses one from another container on this machine, whatever its id says here', () => {
+    for (const pid of [100, 200]) {
+      const judged = judgeLock(holder({ pid, ns: 'pid:[2]' }), 0, facts())
+      expect(judged).toMatchObject({ take: false })
+      if (!judged.take) expect(judged.why).toContain('another container')
+    }
+    // One an earlier release wrote names none, and is judged as it was.
+    expect(judgeLock(holder({ ns: null }), 0, facts())).toEqual({ take: true })
+  })
+
   it('takes over from a holder that no longer runs', () => {
     expect(judgeLock(holder(), 0, facts())).toEqual({ take: true })
   })

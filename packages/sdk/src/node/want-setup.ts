@@ -24,7 +24,12 @@ import { savedSetup, setupLinkWaitsSentence } from '../sandbox/setup-request.js'
 import type { SandboxStore } from '../sandbox/store.js'
 import { momentWords } from '../sandbox/time-words.js'
 import { type Want, type WantCandidate, wantReceipt } from '../sandbox/want.js'
-import { pickedWords, type WantOption, withdrawnWords } from '../sandbox/want-options.js'
+import {
+  pickedWords,
+  type WantOption,
+  type WantWithdrawal,
+  withdrawnWords,
+} from '../sandbox/want-options.js'
 import {
   loadWantPreference,
   saveWantPreference,
@@ -38,9 +43,11 @@ import {
   type FirmQuoteNote,
   forgetEndedWant,
   forgetProposedWant,
+  keepOpenWant,
   keepProposedWant,
   keptChoice,
   loadPendingWant,
+  mayStillBeOpen,
   nameKeptSetup,
   onItsWayWords,
   type PendingWant,
@@ -55,6 +62,7 @@ import {
   type WantSetupChoice,
   type WantSetupDraft,
   wantQuantityWords,
+  withdrawChoice,
 } from '../sandbox/want-setup.js'
 import { UNNAMED_AGENT } from './agent-name.js'
 import { acceptanceAt, bookedHeadLines } from './booked-report.js'
@@ -856,13 +864,15 @@ export function wantSetupTool(o: {
     // was when the app sending it closed.
     const kept = await loadPendingWant(store)
     const unheard = setupUnheard(store, kept)
+    // Kept while Avow may still hold its setup, so the same want can carry that one on.
+    if (unheard && mayStillBeOpen(kept)) return neverHeardAnswer()
     if (!(await forgetEndedWant(store, s.at === 'ended' ? s.requestId : null))) {
       return onItsWayAnswer(kept)
     }
     return unheard ? neverHeardAnswer() : told
   }
 
-  /** Whether a kept want's setup was never heard of, so the same want proposes it afresh. */
+  /** Whether a kept want's setup was never heard of, so the same want asks Avow again. */
   const proposesAfresh = async (pending: PendingWant): Promise<boolean> =>
     setupUnheard(store, pending) && readsAsOver((await setup.status(0)).at)
 
@@ -1056,6 +1066,11 @@ export function wantSetupTool(o: {
     let started: SetupState
     let mayHold = false
     let proposal: Hex | null = null
+    const carriedOn: { withdrew: WantWithdrawal[] | null } = { withdrew: null }
+    const reach = {
+      ...(o.fetch ? { fetch: o.fetch } : {}),
+      ...(o.screenUrl ? { screenUrl: o.screenUrl } : {}),
+    }
     try {
       const kept = await keepProposedWant(store, {
         want: worded,
@@ -1073,16 +1088,28 @@ export function wantSetupTool(o: {
           mayHold = may
         },
         onHeld: (request) => nameKeptSetup(store, kept, request.id),
+        // The app that asked for the same want closed before it heard that Avow took it.
+        isSameAsk: async (open) => {
+          if (!(await keepOpenWant(store, kept, open))) return false
+          carriedOn.withdrew = await withdrawChoice(choice, { store, ...reach })
+          return true
+        },
+        ...(worded.offsetMinutes === undefined ? {} : { offsetMinutes: worded.offsetMinutes }),
       })
     } catch (error) {
       const failed = await unproposedError(error, choice, {
         store,
         mayHold,
-        ...(o.fetch ? { fetch: o.fetch } : {}),
-        ...(o.screenUrl ? { screenUrl: o.screenUrl } : {}),
+        ...reach,
       })
       if (proposal) await forgetProposedWant(store, proposal)
       throw failed
+    }
+    if (carriedOn.withdrew) {
+      const kept = await keptOrThrow()
+      const told = standingAnswer(started, kept)
+      const text = [told.text, ...withdrawnWords(carriedOn.withdrew)].join(' ')
+      return withReading({ ...told, text }, reading(kept.item ?? null))
     }
     const said = reading(choice.candidate.version.item.name)
     if (started.at !== 'waiting') {

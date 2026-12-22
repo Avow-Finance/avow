@@ -56,7 +56,13 @@ describe('the help', () => {
   })
 
   it('gives the version for --version and -v, and from a chosen agent too', () => {
-    for (const asked of [['--version'], ['-v'], ['--agent', 'buyer', '--version']]) {
+    for (const asked of [
+      ['--version'],
+      ['-v'],
+      ['--agent', 'buyer', '--version'],
+      ['want', '--version'],
+      ['--dir', '/work', 'offer', 'list', '-v'],
+    ]) {
       expect(printedOnly(asked, '1.2.3')).toBe('1.2.3')
     }
   })
@@ -151,6 +157,8 @@ describe('the built command line asked for help or its version', () => {
         [],
       ])
     }
+    const after = run('cli.js', ['want', '--version'])
+    expect([after.status, after.stdout, after.left]).toEqual([0, `${VERSION}\n`, []])
     expect(run('mcp.js', ['--help']).stdout).toBe(`${commandHelp('mcp')}\n`)
   }, 60_000)
 })

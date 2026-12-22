@@ -102,6 +102,7 @@ export function avow(
   const withdrawnBy: string[] = []
   const asks: Record<string, unknown>[] = []
   const orders: Record<string, unknown>[] = []
+  const cancels: string[] = []
   const searches: unknown[] = []
   let request: Record<string, unknown> | null = null
   let mandate = `0x${'00'.repeat(32)}`
@@ -182,6 +183,7 @@ export function avow(
     }
     if (request && path === SANDBOX_PATHS.setupRequest(request.id as string)) return json(request)
     if (request && path === SANDBOX_PATHS.setupCancel(request.id as string)) {
+      cancels.push(request.id as string)
       request = { ...request, status: { state: 'cancelled', at: String(now()) } }
       return json(request)
     }
@@ -242,6 +244,8 @@ export function avow(
   return {
     fetch,
     asks,
+    /** The id of each setup the agent cancelled, in order. */
+    cancels,
     quoteAsks,
     /** The id of each firm quote ask withdrawn, in order. */
     withdrawnAsks,

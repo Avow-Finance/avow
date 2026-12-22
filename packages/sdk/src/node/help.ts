@@ -211,6 +211,7 @@ It runs on Tempo's Moderato testnet with test dollars. Your business's key stays
 machine, sealed under your passphrase.`
 
 const HELP_WORDS: ReadonlySet<string | undefined> = new Set(['--help', '-h'])
+const VERSION_WORDS: ReadonlySet<string | undefined> = new Set(['--version', '-v'])
 
 /** The entries of the full help that start with `words`, each with the lines under it. */
 function entries(words: string): string[] {
@@ -266,16 +267,19 @@ export function commandHelp(command: string | undefined): string | null {
  * nothing else runs for one it answers. `--version` and `-v` give `version`. `help`, `--help` and
  * `-h` give the short help, the full one with `--all`, or a command's own when they name one.
  * `--help` or `-h` anywhere after a command gives that command's own help, whatever else the line
- * holds. A leading `--agent <name>` or `--dir <folder>` is passed over.
+ * holds, and `--version` or `-v` there gives the version. A leading `--agent <name>` or `--dir <folder>` is passed over.
  */
 export function printedOnly(given: readonly string[], version: string): string | null {
   const args = given[0] === '--agent' || given[0] === '--dir' ? given.slice(2) : given
   const [first, ...rest] = args
-  if (first === '--version' || first === '-v') return version
+  if (VERSION_WORDS.has(first)) return version
   if (first === 'help' || HELP_WORDS.has(first)) {
     return rest.includes('--all') ? HELP_ALL : (commandHelp(rest[0]) ?? HELP)
   }
-  if (first === undefined || !rest.some((word) => HELP_WORDS.has(word))) return null
+  if (first === undefined) return null
   // Only the runner's flags, with no command, run the runner.
-  return commandHelp(first.startsWith('--') ? 'start' : first)
+  const command = commandHelp(first.startsWith('--') ? 'start' : first)
+  if (command === null) return null
+  if (rest.some((word) => HELP_WORDS.has(word))) return command
+  return rest.some((word) => VERSION_WORDS.has(word)) ? version : null
 }

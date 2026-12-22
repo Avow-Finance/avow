@@ -17,6 +17,7 @@ import {
   type SetUpOptions,
   type SetupProposal,
   type SetupStanding,
+  SetupStillOpen,
   savedSetup,
   setUpAvow,
   setupBookingRefreshes,
@@ -299,7 +300,10 @@ interface Followed {
 }
 
 /** What a caller that starts a setup says of it beside the proposal. */
-type StartGiven = Pick<SetUpOptions, 'forWant' | 'onMayHold' | 'onHeld'>
+type StartGiven = Pick<
+  SetUpOptions,
+  'forWant' | 'onMayHold' | 'onHeld' | 'isSameAsk' | 'offsetMinutes'
+>
 
 /**
  * The folder's setup for an MCP server that stays running while the person approves. `start`
@@ -316,7 +320,7 @@ export function mcpSetup(o: { store: SandboxStore; fetch?: typeof fetch; pollEve
 
   function begin(
     proposal: SetupProposal | null,
-    { forWant = false, onMayHold, onHeld }: StartGiven = {},
+    { forWant = false, ...given }: StartGiven = {},
   ): Promise<SetupState> {
     return new Promise((resolve, reject) => {
       let answered = false
@@ -332,8 +336,7 @@ export function mcpSetup(o: { store: SandboxStore; fetch?: typeof fetch; pollEve
         ...calls,
         ...(proposal ? { proposal } : {}),
         ...(forWant ? { forWant } : {}),
-        ...(onMayHold ? { onMayHold } : {}),
-        ...(onHeld ? { onHeld } : {}),
+        ...given,
         ...(o.pollEvery ? { pollEvery: o.pollEvery } : {}),
         // A want's setup refreshes its booking's quote when its page asks, while this server runs.
         refreshBooking: sandboxBookingRefresher(calls),
@@ -376,7 +379,11 @@ export function mcpSetup(o: { store: SandboxStore; fetch?: typeof fetch; pollEve
           })
         })
         .catch((error: unknown) => {
-          const reason = error instanceof Error ? error.message : String(error)
+          const said = error instanceof Error ? error.message : String(error)
+          const reason =
+            error instanceof SetupStillOpen && error.waits
+              ? `${said} To ask for something else instead, call cancel_setup first, which ends that one.`
+              : said
           latest = { at: 'failed', reason, code: refusalCodeOf(error) }
           running = null
           if (!answered) {

@@ -6,6 +6,7 @@ import {
   readSetupStanding,
   type SetupProposal,
   type SetupStanding,
+  SetupStillOpen,
   savedSetup,
   setUpAvow,
   setupEndedCode,
@@ -15,7 +16,7 @@ import {
 } from '../sandbox/setup-request.js'
 import type { SandboxStore } from '../sandbox/store.js'
 import { momentWords } from '../sandbox/time-words.js'
-import { withdrawnWords } from '../sandbox/want-options.js'
+import { withdrawnWords, withWords } from '../sandbox/want-options.js'
 import {
   cancelWantSetup,
   loadPendingWant,
@@ -97,11 +98,21 @@ async function startedByWant(store: SandboxStore): Promise<boolean> {
   return (await loadPendingWant(store)) !== null
 }
 
+/** An error that says another setup is still open, with the command that ends it, or `error` as it is. */
+export const withCancelLine = (error: unknown): unknown =>
+  error instanceof SetupStillOpen && error.waits
+    ? withWords(error, [
+        'To ask for something else instead, run npx avow-sandbox set-up cancel first, which ends that one.',
+      ])
+    : error
+
 /** What a want's setup the folder hasn't heard of says in place of the one before it, or null. */
 async function unheardLine(store: SandboxStore): Promise<string | null> {
   const pending = await loadPendingWant(store)
   if (setupOnItsWay(store, pending)) return onItsWayAnswer(pending).text
-  return setupUnheard(store, pending) ? `${NEVER_HEARD} Run want again to propose it afresh.` : null
+  return setupUnheard(store, pending)
+    ? `${NEVER_HEARD} Run want again to get the link for your person.`
+    : null
 }
 
 /** What a cancel that worked says, pointing back at whichever command proposed the setup. */
@@ -123,7 +134,8 @@ export async function setUpCommand(args: readonly string[]): Promise<void> {
   }
   const store = fileStore()
   const offset = await personOffset(store)
-  const fail = (error: unknown) => {
+  const fail = (given: unknown) => {
+    const error = withCancelLine(given)
     console.error(error instanceof Error ? error.message : String(error))
     process.exit(1)
   }

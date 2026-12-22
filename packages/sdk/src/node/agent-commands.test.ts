@@ -119,8 +119,10 @@ describe('init', () => {
     await initCommand([], w.deps)
     const last = w.printed.at(-1) as string
     expect(last).not.toContain('\n')
-    expect(last).toMatch(/^If you already have an Avow business, first tell your agent "Connect to/)
-    expect(last).toContain('Then tell it what you want to buy')
+    expect(last).toMatch(/^Tell your agent what you want to buy, such as "/)
+    expect(last).toMatch(
+      /If you already have an Avow business, first say "Connect to my Avow business\."$/,
+    )
     // Nothing before it says to start by buying.
     expect(w.printed.slice(0, -1).join(' ')).not.toContain('what you want to buy')
     // An agent that is connected already needs no telling.

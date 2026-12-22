@@ -3,13 +3,26 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { SANDBOX_PATHS, type ServiceOfferVersion } from '@avow-finance/spec'
 import { afterEach, describe, expect, it, vi } from 'vitest'
+import {
+  prepareSetupKey,
+  SetupStillOpen,
+  savedSetup,
+  setUpAvow,
+} from '../sandbox/setup-request.js'
 import type { SandboxStore } from '../sandbox/store.js'
 import { momentWords } from '../sandbox/time-words.js'
-import { loadPendingWant, type PendingWant, savePendingWant } from '../sandbox/want-setup.js'
+import {
+  type KeptSetup,
+  loadPendingWant,
+  type PendingWant,
+  savePendingWant,
+} from '../sandbox/want-setup.js'
+import { deployment } from '../test/sandbox-business.js'
 import { avow, h100, quotingSeller } from '../test/want-setup-avow.js'
 import { machineFacts } from './listen-lock.js'
 import { mcpSetup, setupTools } from './mcp-setup.js'
 import { fileStore, SANDBOX_DIR } from './platform.js'
+import { readSetupInput } from './setup-input.js'
 import { runWant } from './want-command.js'
 import { wantSetupTool } from './want-setup.js'
 
@@ -208,7 +221,7 @@ describe("a second want's setup, sent after the folder's first one lapsed", () =
     land()
   }, 20_000)
 
-  it('says so for want with no arguments, and lets the want go', async () => {
+  it('says so for want with no arguments, and lets the want go once Avow can hold no setup for it', async () => {
     const { fake, one, two, inFlight, land } = await lapsedFolder()
     ends.push(fake.end)
     void one.want.call(wanted(190)).catch(() => {})
@@ -217,11 +230,17 @@ describe("a second want's setup, sent after the folder's first one lapsed", () =
     const told = await two.want.call({})
     expect(told.structured).toMatchObject({ status: 'setup_ended', reason: 'never_heard' })
     expect(told.text).not.toContain('lapsed')
+    // Avow may hold it for its half hour, so the folder keeps what it carries.
+    const kept = (await loadPendingWant(two.store)) as PendingWant
+    expect(kept.want.quantity).toBe(190)
+    const setup = { ...(kept.setup as KeptSetup), keptAt: Date.now() - 36 * 60_000 }
+    await savePendingWant(two.store, { ...kept, setup })
+    await two.want.call({})
     expect(await loadPendingWant(two.store)).toBeNull()
     land()
   }, 20_000)
 
-  it('is let go once the process that kept it is long gone', async () => {
+  it('is waited for five minutes at most when nothing says its process ended', async () => {
     const { fake, one, two, inFlight, land } = await lapsedFolder()
     ends.push(fake.end)
     const second = one.want.call(wanted(190))
@@ -231,8 +250,8 @@ describe("a second want's setup, sent after the folder's first one lapsed", () =
     // As if its process stopped before it heard Avow's answer, six minutes ago.
     const setup = { ...kept.setup, keptAt: Date.now() - 360_000 }
     await savePendingWant(one.store, { ...kept, setup })
-    expect((await two.want.call({})).structured).toMatchObject({ status: 'setup_ended' })
-    expect(await loadPendingWant(one.store)).toBeNull()
+    expect((await two.want.call({})).structured).toMatchObject({ reason: 'never_heard' })
+    expect(await loadPendingWant(one.store)).toMatchObject({ want: { quantity: 190 } })
     // Its quote belongs to no setup that ended, so it's left to lapse.
     expect(fake.withdrawnAsks).toHaveLength(1)
     land()
@@ -254,9 +273,16 @@ describe("a second want's setup, sent after the folder's first one lapsed", () =
 })
 
 describe('a want whose app closed after Avow took its setup and before it heard so', () => {
-  /** A folder whose first want reached Avow from process 1001, which closed before the answer. */
+  const FIRST = 'ab'.repeat(16)
+
+  /** A folder whose first want reached Avow from process 1001, which never heard the answer. */
   async function unheardFolder() {
-    const fake = avow({ offer: listed, ...quotingSeller(listed), oneSetupAtATime: true })
+    const fake = avow({
+      offer: listed,
+      ...quotingSeller(listed),
+      withdrawals: true,
+      oneSetupAtATime: true,
+    })
     ends.push(fake.end)
     let took = () => {}
     const taken = new Promise<void>((done) => {
@@ -273,43 +299,201 @@ describe('a want whose app closed after Avow took its setup and before it heard 
       .want.call(wanted(192))
       .catch(() => {})
     await taken
-    return { fake, two: processOn(dir, fake.fetch, 1002) }
+    return { dir, fake, two: processOn(dir, fake.fetch, 1002) }
   }
+  type Fake = Awaited<ReturnType<typeof unheardFolder>>['fake']
+  /** The commitment the person would approve on the first want's page. */
+  const booked = (fake: Fake) =>
+    (fake.asks[0] as { terms: { booking: { commitmentId: string } } }).terms.booking.commitmentId
 
-  it('is taken back, since nobody has its link, and the next want is proposed at once', async () => {
+  it('hands over the link of that same setup, with the booking it carries, and cancels nothing', async () => {
     const { fake, two } = await unheardFolder()
     closed.add(1001)
-    const told = await two.want.call(wanted(190))
-    expect(told.structured).toMatchObject({ status: 'waiting_for_approval' })
-    // The one nobody heard of, the refused ask, and the same ask again once it was taken back.
-    expect(fake.asks).toHaveLength(3)
-    expect(await loadPendingWant(two.store)).toMatchObject({
-      want: { quantity: 190 },
-      setup: { requestId: 'cd'.repeat(16) },
+    const told = await two.want.call(wanted(192))
+    expect(told).toMatchObject({
+      isError: false,
+      structured: { status: 'waiting_for_approval', setup: { requestId: FIRST } },
     })
+    expect(told.text).toContain(`#setup-${FIRST}`)
+    expect(told.text).toMatch(/pairing code [A-Z0-9]{4}-[A-Z0-9]{4}/)
+    expect(fake.cancels).toEqual([])
+    const kept = await loadPendingWant(two.store)
+    expect(kept).toMatchObject({ setup: { requestId: FIRST } })
+    expect(kept?.booked?.booking.commitmentId).toBe(booked(fake))
+    // Only the quote got for the setup that wasn't sent goes back.
+    expect(fake.withdrawnAsks).toHaveLength(1)
+    expect(fake.withdrawnAsks).not.toContain(kept?.options?.[0]?.askId)
   }, 20_000)
 
-  it('is proposed again by the command too', async () => {
+  it('says a different want meets one still open, with its link and end, and only cancel_setup ends it', async () => {
     const { fake, two } = await unheardFolder()
     closed.add(1001)
-    const out: string[] = []
-    const stop = new AbortController()
-    const ran = runWant(flagsFor(192), {
-      store: two.store,
-      fetch: fake.fetch,
-      pollEvery: 20,
-      signal: stop.signal,
-      out: (text) => out.push(text),
-      err: (text) => out.push(text),
-    }).catch(() => {})
-    await vi.waitFor(() => expect(out.join(' ')).toContain('Pairing code'), { timeout: 10_000 })
-    stop.abort(new Error('done'))
-    await ran
+    const refused = await two.want.call(wanted(190)).catch((error: Error) => error.message)
+    expect(refused).toContain('An earlier setup from this agent is still open, for "Zushi Labs"')
+    expect(refused).toContain(`#setup-${FIRST}`)
+    expect(refused).toMatch(/It ends at \w{3} \d+ \w{3}, \d+:\d\d [ap]m \(UTC\)/)
+    expect(refused).toContain('call cancel_setup first')
+    expect(fake.cancels).toEqual([])
+    // The folder keeps the open one's want, so approving it books what its page shows.
+    const kept = await loadPendingWant(two.store)
+    expect(kept).toMatchObject({ want: { quantity: 192 }, setup: { requestId: FIRST } })
+    expect(kept?.booked?.booking.commitmentId).toBe(booked(fake))
+    expect((await two.tools.call('setup_status', {})).structured).toMatchObject({
+      at: 'waiting',
+      requestId: FIRST,
+    })
+    await two.tools.call('cancel_setup', {})
+    expect(fake.cancels).toEqual([FIRST])
   }, 20_000)
 
-  it('is left with Avow while the app that sent it may still run', async () => {
+  it('never hands over a setup for another business than the one named now', async () => {
+    const { fake, two } = await unheardFolder()
+    closed.add(1001)
+    await expect(two.want.call({ ...wanted(192), business_name: 'Other KK' })).rejects.toThrow(
+      'still open, for "Zushi Labs"',
+    )
+    expect(fake.cancels).toEqual([])
+  }, 20_000)
+
+  it.each([
+    [192, 'Pairing code', true],
+    [190, 'npx avow-sandbox set-up cancel first', false],
+  ] as const)(
+    'is carried on or named by the command for %s units',
+    async (units, says, waits) => {
+      const { fake, two } = await unheardFolder()
+      closed.add(1001)
+      const out: string[] = []
+      const stop = new AbortController()
+      const ran = runWant(flagsFor(units), {
+        store: two.store,
+        fetch: fake.fetch,
+        pollEvery: 20,
+        signal: stop.signal,
+        out: (text) => out.push(text),
+        err: (text) => out.push(text),
+      }).catch((error: Error) => out.push(error.message))
+      await vi.waitFor(() => expect(out.join(' ')).toContain(says), { timeout: 10_000 })
+      if (waits) stop.abort(new Error('done'))
+      await ran
+      expect(out.join(' ')).toContain(`#setup-${FIRST}`)
+      expect(fake.cancels).toEqual([])
+      expect(await loadPendingWant(two.store)).toMatchObject({ setup: { requestId: FIRST } })
+    },
+    20_000,
+  )
+
+  it('is left alone while the app that sent it may still run', async () => {
     const { fake, two } = await unheardFolder()
     await expect(two.want.call(wanted(190))).rejects.toThrow('is on its way to Avow')
+    await expect(two.want.call(wanted(192))).resolves.toMatchObject({
+      structured: { status: 'setup_on_its_way' },
+    })
     expect(fake.asks).toHaveLength(1)
+    expect(fake.cancels).toEqual([])
+  }, 20_000)
+})
+
+describe('a setup two processes keep in one folder', () => {
+  it('keeps the newer request when the answer to an older one comes late', async () => {
+    const fake = avow({ offer: listed, ...quotingSeller(listed), oneSetupAtATime: true })
+    ends.push(fake.end)
+    let release = () => {}
+    let took = () => {}
+    const taken = new Promise<void>((done) => {
+      took = done
+    })
+    const held = new Promise<void>((done) => {
+      release = done
+    })
+    const late = (async (input, init) => {
+      const answer = await fake.fetch(input, init)
+      if (new URL(String(input)).pathname === SANDBOX_PATHS.setupRequests) {
+        took()
+        await held
+      }
+      return answer
+    }) as typeof globalThis.fetch
+    const dir = mkdtempSync(join(tmpdir(), 'avow-setup-late-'))
+    const one = processOn(dir, late, 1001)
+    const first = one.want.call(wanted(192)).catch(() => {})
+    await taken
+    // The first setup lapses, and another process's want is taken while its answer is on the way.
+    fake.lapse()
+    closed.add(1001)
+    const two = processOn(dir, fake.fetch, 1002)
+    await two.want.call(wanted(190))
+    expect((await savedSetup(two.store))?.requestId).toBe('cd'.repeat(16))
+    release()
+    await first
+    expect((await savedSetup(two.store))?.requestId).toBe('cd'.repeat(16))
+    expect(await loadPendingWant(two.store)).toMatchObject({ want: { quantity: 190 } })
+  }, 20_000)
+
+  it('writes no older request over a newer one another process kept while it was starting', async () => {
+    const fake = avow({ offer: listed, ...quotingSeller(listed), oneSetupAtATime: true })
+    ends.push(fake.end)
+    const dir = mkdtempSync(join(tmpdir(), 'avow-setup-stale-'))
+    const two = processOn(dir, fake.fetch, 1002)
+    await two.want.call(wanted(192))
+    fake.lapse()
+    await vi.waitFor(() => expect(two.setup.running()).toBe(false), { timeout: 5_000 })
+    let started = () => {}
+    let go = () => {}
+    const starting = new Promise<void>((done) => {
+      started = done
+    })
+    const held = new Promise<void>((done) => {
+      go = done
+    })
+    const { store } = processOn(dir, fake.fetch, 1001)
+    const kept: (string | null | undefined)[] = []
+    const slow = (async (input, init) => {
+      const { pathname } = new URL(String(input))
+      if (pathname === SANDBOX_PATHS.setupCeilings) {
+        started()
+        await held
+      }
+      if (pathname === SANDBOX_PATHS.setupRequests) kept.push((await savedSetup(store))?.requestId)
+      return fake.fetch(input, init)
+    }) as typeof globalThis.fetch
+    const proposal = readSetupInput({
+      businessName: 'Acme Robotics',
+      country: 'JP',
+      name: 'Research agent',
+      buyer: {
+        suppliers: ['sandbox-gpu'],
+        perCommitment: 20,
+        atOnce: 20,
+        ends: new Date(Date.now() + 3 * 86_400_000).toISOString().slice(0, 10),
+        reasons: { suppliers: 'It', perCommitment: 'needs', atOnce: 'these', ends: 'limits' },
+      },
+    })
+    // This one has read the folder, whose setup lapsed, and hasn't asked Avow yet.
+    const refused = setUpAvow({ store, proposal, fetch: slow, pollEvery: 20 }).catch(
+      (error: unknown) => error,
+    )
+    await starting
+    await two.want.call(wanted(190))
+    const newer = 'cd'.repeat(16)
+    expect((await savedSetup(store))?.requestId).toBe(newer)
+    go()
+    const error = await refused
+    expect(error).toBeInstanceOf(SetupStillOpen)
+    expect(String(error)).toContain(`#setup-${newer}`)
+    expect(kept).toEqual([newer])
+    expect((await savedSetup(store))?.requestId).toBe(newer)
+    expect(fake.cancels).toEqual([])
+  }, 20_000)
+
+  it("makes one key when several ask for the folder's next one at once", async () => {
+    const fake = avow()
+    const dir = mkdtempSync(join(tmpdir(), 'avow-setup-key-'))
+    const keys = await Promise.all(
+      [1001, 1002, 1003].map((pid) =>
+        prepareSetupKey(processOn(dir, fake.fetch, pid).store, deployment, fake.fetch),
+      ),
+    )
+    expect(new Set(keys).size).toBe(1)
   }, 20_000)
 })

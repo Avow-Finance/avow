@@ -17,12 +17,13 @@ import {
 import { loadAgentItem, type SandboxStore } from '../sandbox/store.js'
 import { sandboxTestBusinesses } from '../sandbox/test-sellers.js'
 import { type Want, wantReceipt } from '../sandbox/want.js'
-import { withdrawnWords } from '../sandbox/want-options.js'
+import { type WantWithdrawal, withdrawnWords } from '../sandbox/want-options.js'
 import type { WantPick } from '../sandbox/want-pick.js'
 import {
   bookSetupBooking,
   forgetEndedWant,
   forgetProposedWant,
+  keepOpenWant,
   keepProposedWant,
   keptChoice,
   loadPendingWant,
@@ -37,6 +38,7 @@ import {
   setupShowsOptions,
   setupUnheard,
   unproposedError,
+  withdrawChoice,
   withdrawSetupQuotes,
 } from '../sandbox/want-setup.js'
 import { AWARD_COMMANDS, awardBookedHead } from './auction-words.js'
@@ -44,6 +46,7 @@ import { namerFrom } from './business-words.js'
 import { withNextStep } from './next-step.js'
 import { fileStore } from './platform.js'
 import { orderSentence } from './services.js'
+import { withCancelLine } from './set-up.js'
 import { NEVER_HEARD } from './unheard-want.js'
 import { candidateWords, readWantArgs, wantOutcomeLines, wantRefusal } from './want.js'
 import { bargainedLines, bargainReceipt, bargainStartWords } from './want-bargain.js'
@@ -143,6 +146,14 @@ function splitSetupFlags(
   return { rest, draft }
 }
 
+/** The pairing code and link of a setup that still waits, as a run that carries it on prints them. */
+const waitingLinkLines = (s: { pairingCode: string; link: string }): string[] => [
+  '',
+  `  Pairing code  ${s.pairingCode}`,
+  '',
+  `If your person doesn't have the link, send them this. Open ${s.link} and check it shows pairing code ${s.pairingCode}. The link grants nothing by itself.`,
+]
+
 /**
  * Sets a business up for a want from a folder with no agent, printing the link and pairing code and
  * waiting for the person's approval, then answers true once the agent holds its authority, or the
@@ -169,6 +180,7 @@ async function setUpForWant(
   let asked = false
   let mayHold = false
   let proposal: Hex | null = null
+  const carriedOn: { withdrew: WantWithdrawal[] | null } = { withdrew: null }
   try {
     sayReading(choice.candidate.version.item.name)
     io.out(`The best fit is this. ${candidateWords(choice.candidate, want)}`)
@@ -191,6 +203,13 @@ async function setUpForWant(
         mayHold = may
       },
       onHeld: (request) => nameKeptSetup(store, kept, request.id),
+      // The run that asked for the same want stopped before it heard that Avow took it.
+      isSameAsk: async (open) => {
+        if (!(await keepOpenWant(store, kept, open))) return false
+        carriedOn.withdrew = await withdrawChoice(choice, { store, ...reach })
+        return true
+      },
+      ...(want.offsetMinutes === undefined ? {} : { offsetMinutes: want.offsetMinutes }),
       signal,
       ...reach,
       refreshBooking: sandboxBookingRefresher({ store, ...reach }),
@@ -199,6 +218,16 @@ async function setUpForWant(
       onEvent: (event) => {
         if (event.type === 'asked') {
           asked = true
+          if (carriedOn.withdrew) {
+            io.out(
+              [
+                'Carrying on the setup this folder asked for earlier for this want, which still waits for your person.',
+                ...withdrawnWords(carriedOn.withdrew),
+                ...waitingLinkLines(event),
+              ].join('\n'),
+            )
+            return
+          }
           // A firm quote's outcome comes first in what the person hears, so the count follows it.
           const relay = relayLines(choice, want, event)
           io.out(
@@ -228,7 +257,11 @@ async function setUpForWant(
     if (asked) throw error
     // Nothing was asked, so there's no setup for the kept want to wait on, and the quotes it
     // carried are withdrawn unless Avow may hold it.
-    const failed = await unproposedError(error, choice, { store, mayHold, ...reach })
+    const failed = await unproposedError(withCancelLine(error), choice, {
+      store,
+      mayHold,
+      ...reach,
+    })
     if (proposal) await forgetProposedWant(store, proposal)
     throw failed
   }
@@ -270,13 +303,13 @@ async function resumeKeptSetup(
   if (ended) {
     const withdrawn = await withdrawSetupQuotes(standing.request, { store, ...reach })
     // What ended may be the setup before this want's, which the folder never heard Avow's answer to.
+    // That want stays kept, so Avow's answer to this one can still name its setup.
     const now = await loadPendingWant(store)
-    const unheard = setupUnheard(store, now)
-    if (!(await forgetEndedWant(store, standing.request.id))) return [onItsWayWords(now)]
-    if (unheard) {
-      io.out(`${NEVER_HEARD} Proposing a fresh setup for this want.`)
+    if (setupUnheard(store, now)) {
+      io.out(`${NEVER_HEARD} Asking Avow again.`)
       return 'none'
     }
+    if (!(await forgetEndedWant(store, standing.request.id))) return [onItsWayWords(now)]
     io.out(
       [ended, ...withdrawnWords(withdrawn), 'Proposing a fresh setup for this want.'].join(' '),
     )
@@ -308,14 +341,7 @@ async function resumeKeptSetup(
     onEvent: (event) => {
       if (event.type === 'asked') {
         if (waiting) {
-          io.out(
-            [
-              '',
-              `  Pairing code  ${event.pairingCode}`,
-              '',
-              `If your person doesn't have the link, send them this. Open ${event.link} and check it shows pairing code ${event.pairingCode}. The link grants nothing by itself.`,
-            ].join('\n'),
-          )
+          io.out(waitingLinkLines(event).join('\n'))
         }
         return
       }

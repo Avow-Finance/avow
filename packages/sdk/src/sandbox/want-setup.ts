@@ -13,6 +13,7 @@ import {
   SERVICE_CATEGORY,
   SERVICE_CHARGE_AFTER,
   SETUP_BOOKING_REFRESH_HEADROOM,
+  SETUP_LIFETIME,
   SETUP_SUPPLIERS_MAX,
   type ServiceOfferVersion,
   type ServiceSettlement,
@@ -1010,6 +1011,11 @@ export interface PendingWant {
    * alone. Absent in a folder kept from before setups were named, whose quotes are left to lapse.
    */
   setup?: KeptSetup
+  /**
+   * Wants kept before this one whose setups the folder never heard Avow's answer to, newest first,
+   * each while Avow may still hold its setup. When Avow says one is open, it's the want kept again.
+   */
+  earlier?: PendingWant[]
 }
 
 /** The setup a kept want was proposed in. */
@@ -1160,8 +1166,11 @@ export async function setupShowsOptions(
 /** The want this folder started a setup for, or null when it holds none. */
 export async function loadPendingWant(store: SandboxStore): Promise<PendingWant | null> {
   const text = await store.read('want')
-  if (text === null) return null
-  const json = readJson(text, 'want')
+  return text === null ? null : pendingWantOf(readJson(text, 'want'))
+}
+
+/** A kept want read back, or null when it isn't one. */
+function pendingWantOf(json: Record<string, unknown>): PendingWant | null {
   const w = json.want
   if (typeof w !== 'object' || w === null) return null
   const { what, quantity, deliverBy, maxTotal, offsetMinutes, words, pick } = w as Record<
@@ -1189,6 +1198,11 @@ export async function loadPendingWant(store: SandboxStore): Promise<PendingWant 
     ? json.withdrawnQuotes.filter(isWithdrawal)
     : []
   if (json.options !== undefined && options === null) return null
+  const earlier = (Array.isArray(json.earlier) ? json.earlier : []).flatMap((one: unknown) => {
+    const read =
+      typeof one === 'object' && one !== null ? pendingWantOf(one as Record<string, unknown>) : null
+    return read ? [read] : []
+  })
   return {
     want: {
       what,
@@ -1212,6 +1226,7 @@ export async function loadPendingWant(store: SandboxStore): Promise<PendingWant 
     ...(typeof json.passedOver === 'string' ? { passedOver: json.passedOver } : {}),
     ...(withdrawnQuotes.length > 0 ? { withdrawnQuotes } : {}),
     ...(isKeptSetup(json.setup) ? { setup: json.setup } : {}),
+    ...(earlier.length > 0 ? { earlier } : {}),
   }
 }
 
@@ -1345,6 +1360,14 @@ export const setupUnheard = (store: SandboxStore, pending: PendingWant | null): 
   pending?.setup?.requestId === null && !setupOnItsWay(store, pending)
 
 /**
+ * Whether Avow may still hold a setup the folder never heard of: one lapses `SETUP_LIFETIME` after
+ * Avow takes it, which is at most `ON_ITS_WAY_MS` after the want was kept.
+ */
+export const mayStillBeOpen = (pending: PendingWant | null): boolean =>
+  pending?.setup !== undefined &&
+  Date.now() - pending.setup.keptAt < Number(SETUP_LIFETIME) * 1000 + ON_ITS_WAY_MS
+
+/**
  * When to try again while a kept want's setup is on its way: in a few seconds, and by the minute
  * the folder stops waiting for it at the latest, in the person's own time where the want gave it.
  */
@@ -1363,11 +1386,11 @@ export const onItsWayWords = (pending: PendingWant | null): string =>
 /**
  * Keeps a want whose setup is about to be sent, and answers the name its proposal is kept under. It
  * takes the folder's buying lock, which a withdrawal takes too, and refuses to replace a want whose
- * setup is still on its way.
+ * setup is still on its way. A want it replaces whose setup Avow may hold unheard stays beside it.
  */
 export const keepProposedWant = (
   store: SandboxStore,
-  pending: Omit<PendingWant, 'setup'>,
+  pending: Omit<PendingWant, 'setup' | 'earlier'>,
 ): Promise<Hex> =>
   whileSending(store, async () => {
     const before = await loadPendingWant(store)
@@ -1380,7 +1403,11 @@ export const keepProposedWant = (
       keptAt: Date.now(),
       ...(sender ? { sender } : {}),
     }
-    await savePendingWant(store, { ...pending, setup })
+    const { earlier: older = [], ...last } = before ?? {}
+    const earlier = (setupUnheard(store, before) ? [last as PendingWant, ...older] : older).filter(
+      mayStillBeOpen,
+    )
+    await savePendingWant(store, { ...pending, setup, ...(earlier.length > 0 ? { earlier } : {}) })
     return proposal
   })
 
@@ -1393,15 +1420,51 @@ export const nameKeptSetup = (
   whileSending(store, async () => {
     const pending = await loadPendingWant(store)
     if (pending?.setup?.proposal !== proposal) return
-    await savePendingWant(store, { ...pending, setup: { ...pending.setup, requestId } })
+    // Avow holds one setup at a time from a key, so none kept before this one is open any more.
+    const { earlier: _, ...named } = pending
+    await savePendingWant(store, { ...named, setup: { ...pending.setup, requestId } })
   })
 
-/** Forgets the want kept as `proposal`, unless another want replaced it. */
+/**
+ * Keeps again the want whose setup `open` is, in the place of the one kept as `proposal`, which Avow
+ * refused since `open` is still open, and answers whether the two ask for the same thing. The want
+ * kept again has exactly the bookings `open` carries, so approving it books one of them. False, with
+ * nothing changed, when the folder kept no such want.
+ */
+export const keepOpenWant = (
+  store: SandboxStore,
+  proposal: Hex,
+  open: SetupRequest,
+): Promise<boolean> =>
+  whileSending(store, async () => {
+    const pending = await loadPendingWant(store)
+    if (pending?.setup?.proposal !== proposal) return false
+    const held = pending.earlier?.find((w) => sameBookings(w, open) && asksFor(open, w.want))
+    if (!held?.setup) return false
+    await savePendingWant(store, { ...held, setup: { ...held.setup, requestId: open.id } })
+    return sameWant(held.want, pending.want)
+  })
+
+/** Whether a setup's words for what the person asked, where it carries them, are a want's. */
+const asksFor = ({ terms: { asked } }: SetupRequest, want: Want): boolean => {
+  if (!asked) return true
+  const { what, quantity, deliverBy, maxTotal } = asked
+  return sameWant({ what, quantity, deliverBy, maxTotal }, want)
+}
+
+/**
+ * Forgets the want kept as `proposal`, unless another want replaced it. One kept before it whose
+ * setup Avow may still hold takes its place, so the next want can still carry that one on.
+ */
 export const forgetProposedWant = (store: SandboxStore, proposal: Hex): Promise<void> =>
   whileSending(store, async () => {
-    if ((await loadPendingWant(store))?.setup?.proposal === proposal) {
-      await savePendingWant(store, null)
-    }
+    const pending = await loadPendingWant(store)
+    if (pending?.setup?.proposal !== proposal) return
+    const [last, ...older] = pending.earlier ?? []
+    await savePendingWant(
+      store,
+      last ? { ...last, ...(older.length > 0 ? { earlier: older } : {}) } : null,
+    )
   })
 
 /**
@@ -1431,14 +1494,20 @@ export const forgetEndedWant = (store: SandboxStore, over: string | null): Promi
 function keptFor(pending: PendingWant, request: SetupRequest): boolean {
   if (!pending.setup) return false
   if (pending.setup.requestId !== null) return pending.setup.requestId === request.id
+  return pending.options !== undefined && sameBookings(pending, request)
+}
+
+/** Whether a kept want carries exactly the bookings a setup does, none for one that approves none. */
+function sameBookings(pending: PendingWant, request: SetupRequest): boolean {
   const ids = (bookings: readonly { commitmentId: Hex }[]) =>
     bookings
       .map((b) => b.commitmentId.toLowerCase())
       .sort()
       .join()
-  const kept = pending.options?.map((k) => k.booked.booking) ?? []
+  const own = pending.booked ? [pending.booked.booking] : []
+  const kept = pending.options?.map((k) => k.booked.booking) ?? own
   const held = setupOptionsOf(request.terms).map((option) => option.booking)
-  return kept.length > 0 && ids(kept) === ids(held)
+  return ids(kept) === ids(held)
 }
 
 /** Whether two wants ask for the same thing. The zone a time was written in doesn't change it. */
@@ -1598,10 +1667,22 @@ export async function unproposedError(
       ...leftStandingWords(carried.length),
     ])
   }
-  // A withdrawer that can't be reached leaves each quote to lapse, and never hides the failure.
+  return withWords(error, withdrawnWords(await withdrawChoice(choice, { store, ...reach })))
+}
+
+/**
+ * Withdraws every firm quote of a choice whose setup Avow doesn't hold, and answers with what came
+ * of each, those withdrawn before the setup was sent among them. A withdrawer that can't be reached
+ * leaves each quote to lapse.
+ */
+export async function withdrawChoice(
+  choice: Extract<WantSetupChoice, { kind: 'propose' }>,
+  o: { store: SandboxStore; screenUrl?: string; fetch?: typeof fetch },
+): Promise<WantWithdrawal[]> {
+  const { store, ...reach } = o
+  const carried = (keptOptions(choice.options) ?? []).flatMap(optionAsks)
   const asker = carried.length > 0 ? await optionWithdrawer(store, reach).catch(() => null) : null
-  const withdrawn = await withdrawOptions(asker, carried)
-  return withWords(error, withdrawnWords([...choice.withdrawn, ...withdrawn]))
+  return [...choice.withdrawn, ...(await withdrawOptions(asker, carried))]
 }
 
 /** Reaches the folder's setup, and withdraws through the folder's own key unless a test gives one. */

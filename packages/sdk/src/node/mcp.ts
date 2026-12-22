@@ -3927,8 +3927,7 @@ export function mcpCommand(
 if (isMain) {
   const argv = process.argv.slice(2)
   // Asking for help or the version starts no server.
-  const version = argv[0] === '--version' || argv[0] === '-v'
-  const printed = printedOnly(version ? argv : ['mcp', ...argv], SERVER.version)
+  const printed = printedOnly(['mcp', ...argv], SERVER.version)
   if (printed !== null) console.log(printed)
   else mcpCommand(argv)
 }

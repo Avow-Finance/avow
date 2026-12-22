@@ -90,7 +90,7 @@ export function machineDeps(ask: AgentCommandDeps['ask']): AgentCommandDeps {
 export const sayNext = (connected: boolean): string =>
   connected
     ? `Your agent is connected to your business. Tell it what you want to buy, such as "${WANT_EXAMPLE}"`
-    : `If you already have an Avow business, first tell your agent "Connect to my Avow business." Then tell it what you want to buy, such as "${WANT_EXAMPLE}"`
+    : `Tell your agent what you want to buy, such as "${WANT_EXAMPLE}" If you already have an Avow business, first say "Connect to my Avow business."`
 
 /** A command's flags and words, read with the flags each takes, or why they don't read. */
 function readArgs(

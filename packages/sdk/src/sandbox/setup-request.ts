@@ -8,6 +8,7 @@ import {
   parseApprovalRequest,
   parseSetupCeilings,
   parseSetupChoices,
+  quotedText,
   type ReasonCode,
   SANDBOX_PATHS,
   type SandboxDeployment,
@@ -55,7 +56,14 @@ import {
 } from './connect.js'
 import { loadSandboxDeployment } from './deployment.js'
 import { SANDBOX_SCREEN_URL } from './session.js'
-import { type AgentItem, loadAgentItem, readJson, type SandboxStore, write } from './store.js'
+import {
+  type AgentItem,
+  loadAgentItem,
+  readJson,
+  type SandboxStore,
+  whileSending,
+  write,
+} from './store.js'
 import { momentWords } from './time-words.js'
 import { type WantWithdrawal, withdrawnWords, withWords } from './want-options.js'
 
@@ -235,6 +243,36 @@ export interface SetUpOptions {
    * event, so what a caller keeps beside the setup can name it. A failure never ends the setup.
    */
   onHeld?: (request: SetupRequest) => Promise<void>
+  /**
+   * Asked when Avow holds another setup from this agent for the same business and name: whether it
+   * asks for what this proposal does. When it does, it's carried on in the proposal's place, with
+   * its own link. Left out, it never does, and `SetupStillOpen` says it's open.
+   */
+  isSameAsk?: (open: SetupRequest) => Promise<boolean>
+  /** The person's offset from UTC, in minutes, for the times an error says. UTC when left out. */
+  offsetMinutes?: number
+}
+
+/**
+ * Another setup from this agent is still open with Avow, so the one proposed wasn't sent. It says
+ * where the open one stands, with its link, and ends nothing: only `cancelSetup` does.
+ */
+export class SetupStillOpen extends Error {
+  /** Whether the open setup still waits for its person, so it can be cancelled. */
+  readonly waits: boolean
+
+  constructor(open: SetupStanding, offsetMinutes?: number) {
+    const { request, link, pairingCode } = open
+    const waits = request.status.state === 'waiting'
+    const business = quotedText(request.terms.business.legalName)
+    super(
+      waits
+        ? `An earlier setup from this agent is still open, for ${business}, so nothing was sent for this one. To approve that one, your person opens ${link} and checks it shows pairing code ${pairingCode}. The link grants nothing by itself. It ends at ${momentWords(request.expiresAt, offsetMinutes)} if nobody approves it.`
+        : `Your person approved an earlier setup from this agent, for ${business}, and Avow is carrying it out, so nothing was sent for this one.`,
+    )
+    this.name = 'SetupStillOpen'
+    this.waits = waits
+  }
 }
 
 /**
@@ -255,8 +293,8 @@ interface SetupItem {
   label: string
   /** Present when `want` proposed the setup. */
   forWant?: true
-  /** The process that sent the setup whose answer the folder hasn't heard, as the store names it. */
-  sentBy?: string
+  /** When Avow took the setup `requestId` names, so an answer to an older one never replaces it. */
+  requestedAt?: bigint
 }
 
 const KEY = /^0x[0-9a-fA-F]{64}$/
@@ -287,7 +325,9 @@ async function loadSetupItem(store: SandboxStore): Promise<SetupItem | null> {
     requestId,
     label: json.label,
     ...(json.forWant === true ? { forWant: true as const } : {}),
-    ...(typeof json.sentBy === 'string' ? { sentBy: json.sentBy } : {}),
+    ...(typeof json.requestedAt === 'string' && /^[0-9]+$/.test(json.requestedAt)
+      ? { requestedAt: BigInt(json.requestedAt) }
+      : {}),
   }
 }
 
@@ -554,10 +594,44 @@ export async function prepareSetupKey(
   }
   const held = await loadSetupItem(store)
   if (held && !(await failedOnceApproved(held, deployment, send))) return held.agentKey
-  const item: SetupItem = { agentKey: generatePrivateKey(), requestId: null, label: '' }
-  await write(store, 'setup', item satisfies SetupItem)
-  return item.agentKey
+  return whileSending(store, async () => {
+    // Another process may have made the folder's next key since, and there's one for both.
+    const now = await loadSetupItem(store)
+    if (now && !sameSetup(now, held)) return now.agentKey
+    const item: SetupItem = { agentKey: generatePrivateKey(), requestId: null, label: '' }
+    await write(store, 'setup', item satisfies SetupItem)
+    return item.agentKey
+  })
 }
+
+/** Whether the folder still keeps the setup read before, by its key and the request it names. */
+const sameSetup = (now: SetupItem, before: SetupItem | null): boolean =>
+  now.agentKey === before?.agentKey && now.requestId === before.requestId
+
+/**
+ * Keeps the request Avow answered with, under the folder's lock. The folder is read again first: a
+ * request another process kept since `sentAfter` stands when Avow took it no earlier than this one,
+ * and so does another key, so an answer that comes late never replaces a newer setup.
+ */
+const keepRequest = (
+  store: SandboxStore,
+  item: SetupItem,
+  sentAfter: string | null,
+  request: SetupRequest,
+): Promise<void> =>
+  whileSending(store, async () => {
+    const now = await loadSetupItem(store)
+    if (now && now.agentKey !== item.agentKey) return
+    const newer =
+      now !== null &&
+      now.requestId !== null &&
+      now.requestId !== sentAfter &&
+      now.requestId !== request.id &&
+      (now.requestedAt === undefined || now.requestedAt >= request.requestedAt)
+    if (newer) return
+    const { requestId, requestedAt } = { requestId: request.id, requestedAt: request.requestedAt }
+    await write(store, 'setup', { ...item, requestId, requestedAt } satisfies SetupItem)
+  })
 
 /** Whether the setup the folder last asked for failed once approved. */
 const failedOnceApproved = async (
@@ -578,8 +652,9 @@ const failedOnceApproved = async (
  * put its key on an account Avow made no business for, so the next one makes fresh keys. It checks
  * the request Avow answers with is the one it asked for, by this key and with these terms. Asking
  * the same again while it waits answers the same request, and Avow refuses a different ask while
- * one waits, so a person never approves a proposal the agent has since changed: cancel the waiting
- * one first. Without a proposal it resumes the setup the folder started. It refuses when the
+ * one waits, so a person never approves a proposal the agent has since changed. That one is read back
+ * then: `isSameAsk` may carry it on, and otherwise `SetupStillOpen` says where it stands. It's never
+ * cancelled here. Without a proposal it resumes the setup the folder started. It refuses when the
  * folder already holds an agent. A setup its person moved to a business they already have carries
  * on as `connect` does with no business named, with the same keys.
  */
@@ -617,20 +692,26 @@ export async function setUpAvow(o: SetUpOptions): Promise<AgentItem> {
   // unless that setup failed once approved, when its key may sit on an account with no business.
   const failedBefore =
     o.proposal !== undefined && held ? await failedOnceApproved(held, deployment, send) : false
-  const kept = failedBefore ? null : held
-  const item: SetupItem = {
-    agentKey: kept?.agentKey ?? generatePrivateKey(),
-    ...(sells ? { signingKey: kept?.signingKey ?? generatePrivateKey() } : {}),
-    requestId: kept?.requestId ?? null,
-    label: o.proposal?.label ?? held?.label ?? '',
-    ...((o.proposal ? o.forWant : held?.forWant) ? { forWant: true as const } : {}),
-  }
   // The keys are kept before anything is sent, so a crash after Avow holds the request loses none.
-  const sentBy = proposal ? store.process?.name() : kept?.sentBy
-  await write(store, 'setup', { ...item, ...(sentBy ? { sentBy } : {}) } satisfies SetupItem)
+  // The folder is read again under its lock, since another process may have kept a newer setup.
+  const { item, before } = await whileSending(store, async () => {
+    const now = await loadSetupItem(store)
+    const kept = failedBefore && now && sameSetup(now, held) ? null : now
+    const next: SetupItem = {
+      agentKey: kept?.agentKey ?? generatePrivateKey(),
+      ...(sells ? { signingKey: kept?.signingKey ?? generatePrivateKey() } : {}),
+      requestId: kept?.requestId ?? null,
+      ...(kept?.requestedAt === undefined ? {} : { requestedAt: kept.requestedAt }),
+      label: o.proposal?.label ?? now?.label ?? '',
+      ...((o.proposal ? o.forWant : now?.forWant) ? { forWant: true as const } : {}),
+    }
+    await write(store, 'setup', next satisfies SetupItem)
+    return { item: next, before: kept }
+  })
   const client = setupClient(deployment, item.agentKey, send)
 
   let request: SetupRequest
+  let carriesOn = false
   if (proposal) {
     const body = await askOf(
       proposal,
@@ -639,26 +720,29 @@ export async function setUpAvow(o: SetUpOptions): Promise<AgentItem> {
     )
     o.onMayHold?.(true)
     try {
-      request = await client.start(body).catch(async (error: unknown) => {
-        const unheard = kept ? unheardSetup(error, kept, store) : null
-        if (unheard === null) throw error
-        // Nobody was given its link, so it's taken back and this one is asked for in its place.
-        await client.cancel(unheard).catch(() => {
-          throw error
-        })
-        return client.start(body)
-      })
+      request = await client.start(body)
     } catch (error) {
-      // An answer the SDK can't use, or none in time, leaves it unknown whether Avow took the setup.
-      if (error instanceof AvowApiError && error.definite && error.status >= 400) {
-        o.onMayHold?.(false)
+      const open = await openSetup(error, client)
+      if (!open) {
+        // An answer the SDK can't use, or none in time, leaves it unknown whether Avow took the setup.
+        if (error instanceof AvowApiError && error.definite && error.status >= 400) {
+          o.onMayHold?.(false)
+        }
+        throw error
       }
-      throw error
+      // Avow holds that one and not this one. The folder keeps its id and the keys it was asked
+      // with, so it can be read, carried on or cancelled from here.
+      o.onMayHold?.(false)
+      await keepRequest(store, before ?? item, item.requestId, open)
+      carriesOn = sameBusiness(open, proposal) && ((await o.isSameAsk?.(open)) ?? false)
+      if (!carriesOn) throw new SetupStillOpen(standing(open, o.consoleUrl), o.offsetMinutes)
+      request = open
     }
-    // Avow's answer has to be the setup asked for, with these terms, by this key.
+    // Avow's answer has to be the setup asked for, with these terms, by this key, unless it's the
+    // earlier one the caller checked.
     const sent = setupAskJson.parse(toWire(body))
     const asked = { kind: 'setup' as const, reason: sent.reason, terms: sent.terms }
-    if (approvalTermsHash(request) !== approvalTermsHash(asked)) {
+    if (!carriesOn && approvalTermsHash(request) !== approvalTermsHash(asked)) {
       throw new Error(
         "Avow answered with another setup than the one asked for, so it won't wait on it.",
       )
@@ -671,7 +755,7 @@ export async function setUpAvow(o: SetUpOptions): Promise<AgentItem> {
     const ended = setupEndedSentence(request)
     if (ended) throw await endedError(ended, request, o)
   }
-  await write(store, 'setup', { ...item, requestId: request.id } satisfies SetupItem)
+  if (!carriesOn) await keepRequest(store, item, item.requestId, request)
   if (proposal) await o.onHeld?.(request).catch(() => {})
   if (setupMoved(request)) {
     return connectInstead({ o, store, deployment, item, request, send })
@@ -686,7 +770,7 @@ export async function setUpAvow(o: SetUpOptions): Promise<AgentItem> {
     link: asked.link,
     expiresAt: request.expiresAt,
     earlierLink:
-      held?.requestId == null ? 'none' : held.requestId === request.id ? 'unchanged' : 'replaced',
+      item.requestId === null ? 'none' : item.requestId === request.id ? 'unchanged' : 'replaced',
     bookingRefreshes: setupBookingRefreshes(request),
     budget: request.terms.budget ?? null,
   })
@@ -730,15 +814,25 @@ export async function setUpAvow(o: SetUpOptions): Promise<AgentItem> {
 }
 
 /**
- * The id of a setup Avow refused this one for that the folder never heard of, since the process that
- * sent it ended before it read Avow's answer, or null. One the folder knows, or whose sender may
- * still run, is never named, since its person may have its link.
+ * The setup from this agent's key that Avow refused another for, read back, or null when the refusal
+ * names none, it can't be read or it ended since.
  */
-function unheardSetup(error: unknown, held: SetupItem, store: SandboxStore): string | null {
-  const id = error instanceof AvowApiError ? error.waitingRequest : null
-  if (id === null || id === held.requestId || held.sentBy === undefined) return null
-  return store.process?.ended(held.sentBy) ? id : null
+async function openSetup(
+  refusal: unknown,
+  client: ReturnType<typeof setupClient>,
+): Promise<SetupRequest | null> {
+  const id = refusal instanceof AvowApiError ? refusal.waitingRequest : null
+  if (id === null) return null
+  const open = await client.read(id).catch(() => null)
+  const { state } = open?.status ?? {}
+  return state === 'waiting' || state === 'executing' ? open : null
 }
+
+/** Whether a setup is for the business and the agent's name a proposal gives. */
+const sameBusiness = ({ terms }: SetupRequest, p: SetupProposal): boolean =>
+  terms.label === p.label &&
+  terms.business.legalName === p.business.legalName &&
+  terms.business.country === p.business.country
 
 /** What came of withdrawing a setup's quotes once it can never land. A failure never ends the wait. */
 const quotesWithdrawn = async (over: SetupRequest, o: SetUpOptions): Promise<WantWithdrawal[]> =>

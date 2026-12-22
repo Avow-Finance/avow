@@ -1,6 +1,11 @@
 import { isJobOfferVersion, type OfferVersion } from '@avow-finance/spec'
 import { publishedOffers } from '../sandbox/published-offers.js'
-import { inTurn, loadAgentItem, reachesGpuAdapter, type SandboxStore } from '../sandbox/store.js'
+import {
+  loadAgentItem,
+  reachesGpuAdapter,
+  type SandboxStore,
+  whileSending,
+} from '../sandbox/store.js'
 import type { McpToolName } from './availability.js'
 import type { ToolAnswer } from './tool-answer.js'
 
@@ -197,10 +202,11 @@ export async function keptToolSets(store: SandboxStore): Promise<ToolSet[]> {
 /**
  * Adds sets to what the folder keeps turned on, and answers with all it keeps. A file that can't
  * be read throws here, so a failed read never writes over the sets kept before it. Two calls at
- * once take turns, so each adds to what the other kept.
+ * once, from one server or two, take turns under the folder's lock, so each adds to what the other
+ * kept.
  */
 export const keepToolSets = (store: SandboxStore, sets: readonly ToolSet[]): Promise<ToolSet[]> =>
-  inTurn(store, async () => {
+  whileSending(store, async () => {
     const kept = setsInFile(await store.read('tool-sets'))
     const next = TOOL_SETS.filter((s) => s !== 'buying' && (kept.includes(s) || sets.includes(s)))
     if (next.length !== kept.length)

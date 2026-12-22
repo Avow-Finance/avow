@@ -2,6 +2,7 @@ import {
   linkSync,
   mkdirSync,
   readFileSync,
+  readlinkSync,
   renameSync,
   statSync,
   unlinkSync,
@@ -48,6 +49,11 @@ export interface LockHolder {
   boot: string | null
   /** When the process started, as the system counts it, where it can be read. */
   start: string | null
+  /**
+   * The namespace its process id is counted in, where the system has them. Two containers can share a
+   * folder, a hostname and a boot while neither sees the other's processes.
+   */
+  ns: string | null
 }
 
 /** What a lock reads of this machine and its processes, which a test replaces. */
@@ -64,6 +70,15 @@ export interface LockFacts {
 function bootId(): string | null {
   try {
     return readFileSync('/proc/sys/kernel/random/boot_id', 'utf8').trim() || null
+  } catch {
+    return null
+  }
+}
+
+/** The process id namespace Linux has this process in, or null elsewhere. */
+function pidNamespace(): string | null {
+  try {
+    return readlinkSync('/proc/self/ns/pid')
   } catch {
     return null
   }
@@ -95,7 +110,13 @@ function exists(pid: number): boolean {
 /** The facts of this machine and process. */
 export function machineFacts(): LockFacts {
   return {
-    me: { pid: process.pid, host: hostname(), boot: bootId(), start: linuxStart(process.pid) },
+    me: {
+      pid: process.pid,
+      host: hostname(),
+      boot: bootId(),
+      start: linuxStart(process.pid),
+      ns: pidNamespace(),
+    },
     exists,
     startOf: linuxStart,
     nowMs: () => Date.now(),
@@ -113,24 +134,30 @@ export function readHolder(text: string): LockHolder | null {
     return Number.isSafeInteger(h.pid) &&
       typeof h.host === 'string' &&
       nullable(h.boot) &&
-      nullable(h.start)
-      ? (h as unknown as LockHolder)
+      nullable(h.start) &&
+      // A lock an earlier release wrote names no namespace.
+      (h.ns === undefined || nullable(h.ns))
+      ? ({ ns: null, ...h } as unknown as LockHolder)
       : null
   } catch {
     return null
   }
 }
 
-/** Whether a process is one this machine can judge: named by this machine, in the same boot. */
-const sameMachine = (held: LockHolder, me: LockHolder): boolean =>
-  held.host === me.host && !(held.boot !== null && me.boot !== null && held.boot !== me.boot)
+/** Whether both processes name a value and the two differ, so one can't see the other. */
+const differ = (a: string | null, b: string | null): boolean => a !== null && b !== null && a !== b
+
+/** Whether a process is one this one can judge: on this machine, in this boot and namespace. */
+const inSight = (held: LockHolder, me: LockHolder): boolean =>
+  held.host === me.host && !differ(held.boot, me.boot) && !differ(held.ns, me.ns)
 
 /**
  * Whether a process is known to have ended: its id is free, or now belongs to one that started at
- * another time. One this machine can't judge, such as one on another machine, isn't known to have.
+ * another time. One this process can't judge, such as one on another machine or in another container,
+ * isn't known to have.
  */
 export function holderEnded(held: LockHolder, facts: LockFacts): boolean {
-  if (!sameMachine(held, facts.me)) return false
+  if (!inSight(held, facts.me)) return false
   const mine = held.pid === facts.me.pid
   if (!mine && !facts.exists(held.pid)) return true
   const start = mine ? facts.me.start : facts.startOf(held.pid)
@@ -140,8 +167,8 @@ export function holderEnded(held: LockHolder, facts: LockFacts): boolean {
 /**
  * Whether a lock can be taken over, or why it's refused. Only a holder known to be gone is taken
  * over: a process that no longer exists, or an id now used by a process that started at another
- * time. A lock from another machine or another boot of this one is refused, since this process
- * can't see whether its holder still runs.
+ * time. A lock from another machine, another boot of this one or another container is refused, since
+ * this process can't see whether its holder still runs.
  */
 export function judgeLock(
   held: LockHolder | null,
@@ -161,10 +188,16 @@ export function judgeLock(
       why: `Process ${held.pid} on ${held.host} holds the folder, which another machine shares.`,
     }
   }
-  if (!sameMachine(held, me)) {
+  if (differ(held.boot, me.boot)) {
     return {
       take: false,
       why: `Process ${held.pid} took the folder before this machine last started, and never let it go.`,
+    }
+  }
+  if (differ(held.ns, me.ns)) {
+    return {
+      take: false,
+      why: `Process ${held.pid} in another container on ${held.host} holds the folder, and this one can't see whether it still runs.`,
     }
   }
   if (held.pid === me.pid || holderEnded(held, facts)) return { take: true }
