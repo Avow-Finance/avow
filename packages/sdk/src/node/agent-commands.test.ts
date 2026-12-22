@@ -181,6 +181,29 @@ describe('init', () => {
     expect(w.text()).toContain('"--agent",\n        "agent"')
   })
 
+  it("says how to set the server up again only when it runs from npx's cache", async () => {
+    const cached = '/home/me/.npm/_npx/1a2b/node_modules/@avow-finance/sdk/dist/node/mcp.js'
+    const w = world({ installed: ['cursor'] })
+    w.deps.launch = (place, sets) => serverLaunch(place, sets, cached)
+    expect(await initCommand(['--name', 'seller', '--tools', 'selling', 'cursor'], w.deps)).toBe(0)
+    expect(w.text()).toContain("The server runs from npx's cache, which npx can clear.")
+    expect(w.text()).toMatch(
+      /run npx avow-sandbox@latest init --name seller --tools [a-z,_]*selling[a-z,_]* cursor\./,
+    )
+    expect(w.printed.at(-1)).toBe(SAY_NEXT)
+
+    const config = world()
+    config.deps.launch = (place, sets) => serverLaunch(place, sets, cached)
+    expect(await initCommand(['config'], config.deps)).toBe(0)
+    expect(config.text()).toContain(
+      'run npx avow-sandbox@latest init config and paste the new block.',
+    )
+
+    const installed = world({ installed: ['cursor'] })
+    expect(await initCommand([], installed.deps)).toBe(0)
+    expect(installed.text()).not.toContain("npx's cache")
+  })
+
   it('refuses a name that breaks the rule, an unknown client and an unknown flag', async () => {
     for (const argv of [['--name', '../x'], ['claude'], ['--home', '/x'], ['a', 'b']]) {
       const w = world({ installed: ['claude-code'] })

@@ -13,6 +13,7 @@ import {
 import { agentPlaceOf } from './agent-home.js'
 import { bargainWayOut } from './guided-bargain.js'
 import { listenCommand } from './listen.js'
+import { fromNpxCache } from './npx-cache.js'
 import { fileStore } from './platform.js'
 import {
   ASKED_INPUTS,
@@ -300,9 +301,6 @@ const shell = (s: string) => `'${s.replace(/'/g, `'\\''`)}'`
 const unit = (s: string) => s.replace(/%/g, '%%')
 /** One argument of a systemd command line, quoted so a space or a quote stays in it. */
 const unitArg = (s: string) => `"${unit(s).replace(/\\/g, '\\\\').replace(/"/g, '\\"')}"`
-
-/** Whether the command runs from npx's own cache, which npx may clear or replace. */
-export const fromNpxCache = (cli: string) => /[\\/]_npx[\\/]/.test(cli)
 
 /**
  * What a process manager needs to keep `avow-sandbox listen` running in a folder, with the steps to

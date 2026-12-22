@@ -131,7 +131,10 @@ export function homeAgentNames(home: string = homedir()): AgentName[] {
 }
 
 /** The agent kept in the home folder under its name. */
-export function homeAgent(name: AgentName, home: string = homedir()): AgentPlace {
+export function homeAgent(
+  name: AgentName,
+  home: string = homedir(),
+): Extract<AgentPlace, { kind: 'home' }> {
   return { kind: 'home', name, state: homeAgentDir(name, home) }
 }
 
@@ -229,8 +232,8 @@ export interface NoAgentChoices {
 export function noAgentChosenLines(choices: NoAgentChoices, home: string = homedir()): string[] {
   return [
     hasMainAgent(home)
-      ? `For your main agent and budget, use ${choices.useMain}.`
-      : `For your main agent and budget, run ${choices.makeMain}.`,
+      ? `For your main agent, use ${choices.useMain}.`
+      : `For your main agent, run ${choices.makeMain}.`,
     `For an agent just for this project, run ${choices.own}.`,
   ]
 }

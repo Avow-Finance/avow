@@ -14,7 +14,7 @@ A person tells their agent what they want in one sentence, such as "I want 8 H10
 | --- | --- |
 | `what` | The seller's unit, in words every fitting item holds in its name or summary, in any case, such as `H100 hour`. They match the way a search of Avow's directory matches. Name the unit, never a bare model name such as `H100` |
 | `quantity` | How many of that unit. A count for a length of time is the count times the length, so 8 H100s for 24 hours is 192 |
-| `deliver_by` | The latest delivery the person accepts, as an exact time with its offset, such as `2026-12-11T17:00:00+09:00` |
+| `deliver_by` | The latest delivery the person accepts, as an exact time with its offset, written `YYYY-MM-DDT17:00:00+09:00` for 5 pm in Tokyo |
 | `max_total` | The most the person pays for the whole booking, in dollars. It caps the price, and the reserve is no part of it |
 
 Each field is the person's, and none has a default. The MCP tool tells the model to read the sentence into the fields itself and to ask the person only for a field the sentence leaves out. A want with a field missing books nothing and names what to ask for.
@@ -95,7 +95,7 @@ The model calls `want` with the fields it read.
 {
   "what": "H100 hour",
   "quantity": 192,
-  "deliver_by": "2026-12-11T17:00:00+09:00",
+  "deliver_by": "<Friday's date>T17:00:00+09:00",
   "max_total": 400,
   "asked_in_words": "8 H100s for 24 hours by Friday, no more than $400"
 }
@@ -115,7 +115,7 @@ The agent reads it as 192 units of `H100 hour`, delivered by Friday at the time 
 {
   "what": "H100 hour",
   "quantity": 192,
-  "deliver_by": "2026-12-11T17:00:00+09:00",
+  "deliver_by": "<Friday's date>T17:00:00+09:00",
   "max_total": 400,
   "business_name": "Zushi Labs",
   "country": "JP",
@@ -186,15 +186,17 @@ A seller answers these asks only when its developer opts in, so most sellers nev
 
 Avow takes an ask only on an offer version it lists as its item's current version for that seller, and refuses any other as `offer.unknown`, which the agent reports as `ask_refused`.
 
-From a terminal, the same flags with `--business`, `--country` and optionally `--name` and `--asked <words>` do this for an agent with no business yet, asking for the same firm quote and printing the same sentences for the person, one to a line, then waiting in the foreground. From the next release, name that agent with `--agent <name>`, such as one `agent create` just made, since a folder that keeps no agent stops before it makes one. Once the setup is active, a fit booked at its listing or at a seller's firm quote funds exactly the booking the setup approved, with the approval its page signed, through the same path the MCP server's `want` takes, and sends no other order. Stop it while the setup waits or after your person approves, and the next run for the same want carries that setup on and funds its booking once it's active, while a different want sends nothing until that setup has ended or the folder's agent holds its authority. `avow-sandbox set-up` carries the setup on without booking, and `avow-sandbox set-up cancel` takes it back while it waits. A fit whose setup approved no booking bargains and then books as a want with authority does. From code, `proposeForWant` builds the proposal and sends nothing, `setUpAvow` sends it and waits, and `sandboxServices().want` books as usual. That carries a fit the agent bargains for through to a booking, and it can't fund the one booking a setup approved, since that setup's mandate hands every reserve to a person and `want` books afresh. For a setup that approved a booking, use the MCP server's `want` or `avow-sandbox want`.
+From a terminal, the same flags with `--business`, `--country` and optionally `--name` and `--asked <words>` do this for an agent with no business yet, asking for the same firm quote and printing the same sentences for the person, one to a line, then waiting in the foreground. Name that agent with `--agent <name>`, such as one `agent create` just made, since a folder that keeps no agent stops before it makes one. Once the setup is active, a fit booked at its listing or at a seller's firm quote funds exactly the booking the setup approved, with the approval its page signed, through the same path the MCP server's `want` takes, and sends no other order. Stop it while the setup waits or after your person approves, and the next run for the same want carries that setup on and funds its booking once it's active, while a different want sends nothing until that setup has ended or the folder's agent holds its authority. `avow-sandbox set-up` carries the setup on without booking, and `avow-sandbox set-up cancel` takes it back while it waits. A fit whose setup approved no booking bargains and then books as a want with authority does. From code, `proposeForWant` builds the proposal and sends nothing, `setUpAvow` sends it and waits, and `sandboxServices().want` books as usual. That carries a fit the agent bargains for through to a booking, and it can't fund the one booking a setup approved, since that setup's mandate hands every reserve to a person and `want` books afresh. For a setup that approved a booking, use the MCP server's `want` or `avow-sandbox want`.
 
 An agent that already has a business but lacks authority for the best fit gets the needs approval answer below.
 
 ## From a terminal
 
 ```bash
-npx avow-sandbox want --what "H100 hour" --quantity 192 --by 2026-12-11T17:00:00+09:00 --max-total 400
+npx avow-sandbox want --what "H100 hour" --quantity 192 --by <time with its offset> --max-total 400
 ```
+
+Write the time as `YYYY-MM-DDT17:00:00+09:00` for 5 pm in Tokyo.
 
 It prints each step of the order and then the report. For a fit it bargains for, it prints the seller's ask and its opening first, says when it has funded the agreed terms, and prints the report with the same opening lines as a fixed-price booking's and the moves after them. It exits with 1 when nothing was reserved, which includes a needs approval answer and a bargain that ended with no agreement.
 
@@ -208,7 +210,8 @@ const services = await sandboxServices()
 const outcome = await services.want({
   what: 'H100 hour',
   quantity: 192,
-  deliverBy: BigInt(Date.parse('2026-12-11T17:00:00+09:00') / 1000),
+  // Three days from now, in unix seconds.
+  deliverBy: BigInt(Math.floor(Date.now() / 1000) + 3 * 86_400),
   maxTotal: dollars(400),
 })
 if (outcome.kind === 'booked') console.log(wantReceipt(outcome.outcome.order))

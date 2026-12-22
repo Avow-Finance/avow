@@ -326,8 +326,15 @@ const isPlainObject = (v: unknown): v is Record<string, unknown> =>
  * the file as it was. A file that isn't a JSON object, or whose `mcpServers` isn't one, is left
  * alone, and the answer says so. So is an entry under the server's name that starts no Avow agent
  * or sets environment variables, as Claude Code's is, since replacing it would lose what it holds.
+ * An entry that started another Avow agent is replaced, and `note` says which agent that was, where
+ * the file as it was is kept, and how to go on using that agent.
  */
-function addToFile(file: string, launch: ServerLaunch, deps: ClientDeps): string | null {
+function addToFile(
+  file: string,
+  launch: ServerLaunch,
+  client: McpClient,
+  deps: ClientDeps,
+): { problem: string } | { note: string } {
   const before = deps.read(file)
   const yourself = `Add this to it yourself:\n\n${mcpServersJson(launch)}`
   let config: unknown = {}
@@ -335,25 +342,33 @@ function addToFile(file: string, launch: ServerLaunch, deps: ClientDeps): string
     try {
       config = JSON.parse(before)
     } catch {
-      return `${file} isn't JSON, so it was left as it is. ${yourself}`
+      return { problem: `${file} isn't JSON, so it was left as it is. ${yourself}` }
     }
     if (!isPlainObject(config)) {
-      return `${file} doesn't hold a JSON object, so it was left as it is. ${yourself}`
+      return {
+        problem: `${file} doesn't hold a JSON object, so it was left as it is. ${yourself}`,
+      }
     }
   }
   const held = config as Record<string, unknown>
   const servers = Object.hasOwn(held, 'mcpServers') ? held.mcpServers : {}
   if (!isPlainObject(servers)) {
-    return `mcpServers in ${file} isn't a JSON object, so the file was left as it is. ${yourself}`
+    return {
+      problem: `mcpServers in ${file} isn't a JSON object, so the file was left as it is. ${yourself}`,
+    }
   }
+  let note = ''
   if (Object.hasOwn(servers, launch.name)) {
     const entry = entryOf(servers[launch.name])
     if (!isAvowServer(entry) || envNames(entry).length > 0) {
       const why = !isAvowServer(entry)
         ? "that doesn't start an Avow agent"
         : `that sets environment variables (${envNames(entry).join(', ')}), which this command never sets`
-      return `${file} already holds a server named ${launch.name} ${why}, so it was left as it is and nothing was added. Remove that entry yourself and run this command again to use this agent.`
+      return {
+        problem: `${file} already holds a server named ${launch.name} ${why}, so it was left as it is and nothing was added. Remove that entry yourself and run this command again to use this agent.`,
+      }
     }
+    note = replacedNote(file, client, serverAgentOf(entry.server.args), serverAgentOf(launch.args))
   }
   if (before !== null) deps.backup(file)
   const next = {
@@ -361,21 +376,46 @@ function addToFile(file: string, launch: ServerLaunch, deps: ClientDeps): string
     mcpServers: { ...servers, [launch.name]: { command: launch.command, args: [...launch.args] } },
   }
   deps.write(file, `${JSON.stringify(next, null, 2)}\n`)
-  return null
+  return { note }
+}
+
+/**
+ * What an add says about the entry it replaced in a JSON file, or nothing where that entry already
+ * started this agent. The agent it started keeps its key, so the line that goes on using it comes
+ * with it: `agent adopt` for one kept in a folder, and `agent use` for one kept under a name.
+ */
+function replacedNote(
+  file: string,
+  client: McpClient,
+  was: ServerAgent | null,
+  now: ServerAgent | null,
+): string {
+  if (was === null || JSON.stringify(was) === JSON.stringify(now)) return ''
+  const [which, goOn] =
+    was.kind === 'folder'
+      ? [
+          `the agent in ${was.folder}`,
+          `To use that agent by name here instead, run ${inFolder(was.folder, 'npx avow-sandbox agent adopt <name>')}, then npx avow-sandbox agent use <name> ${client}.`,
+        ]
+      : [
+          `your agent named ${was.name}`,
+          `To switch back to it, run npx avow-sandbox agent use ${was.name} ${client}.`,
+        ]
+  return ` This replaced the Avow entry there, which started ${which}, and the file as it was is kept in ${file}.bak. That agent keeps its key where it was, which this command leaves alone. ${goOn}`
 }
 
 /** The sentence Start here has a newcomer say to their agent, word for word. */
 export const WANT_EXAMPLE = 'I want 8 H100s for 24 hours by Friday, no more than $400.'
 
 /**
- * What to ask the agent once the client has the server. A folder with an agent books, and says
- * so, since its answer differs from Start here's. A folder with none starts as Start here does,
- * with the want sentence, since `want` sets up a business with one link, and connecting is for a
- * developer whose business already exists.
+ * What to tell the agent once `client` has the server, the want sentence either way. An agent that
+ * is connected already books within its limits, and the answer says how to make a new one with
+ * `init`. One that isn't starts as Start here does, since `want` sets up a business with one link,
+ * and connecting is for a developer whose business already exists.
  */
-export function nextAfterAdd(hasAgent: boolean): string {
+export function nextAfterAdd(hasAgent: boolean, client: McpClient): string {
   return hasAgent
-    ? 'ask it to book $200 of GPU compute. This folder already holds an Avow agent, so to start afresh as Start here does, run this command in a new empty folder instead'
+    ? `tell it what you want in one sentence, such as "${WANT_EXAMPLE}" It's connected already, so it books within the limits you approved. To start afresh with a new agent, run npx avow-sandbox init --name <name> ${client} instead`
     : `tell it what you want in one sentence, such as "${WANT_EXAMPLE}" It sets up your Avow business with one link for you to approve. If you already have an Avow business, ask it to connect to that business instead`
 }
 
@@ -456,34 +496,34 @@ export function addToClient(
     case 'cursor': {
       if (r.place.kind === 'home') {
         const file = cursorGlobalConfig(deps)
-        const problem = addToFile(file, launch, deps)
-        return problem
-          ? { ok: false, message: problem }
+        const added = addToFile(file, launch, client, deps)
+        return 'problem' in added
+          ? { ok: false, message: added.problem }
           : {
               ok: true,
-              message: `Added to ${file}. ${everywhereLine('cursor', r.place)} A project whose own .cursor/mcp.json names an avow-sandbox server starts that one there instead. Restart Cursor and ${r.next}.`,
+              message: `Added to ${file}.${added.note} ${everywhereLine('cursor', r.place)} A project whose own .cursor/mcp.json names an avow-sandbox server starts that one there instead. Restart Cursor and ${r.next}.`,
             }
       }
       // The project's own file, so the server reaches this folder's agent in this project only.
       // Cursor opens one project at a time, and the person opens the agent's folder to work with
       // it, so a second agent's folder keeps its own agent there with nothing to switch.
       const file = join(r.place.folder, '.cursor', 'mcp.json')
-      const problem = addToFile(file, launch, deps)
-      return problem
-        ? { ok: false, message: problem }
+      const added = addToFile(file, launch, client, deps)
+      return 'problem' in added
+        ? { ok: false, message: added.problem }
         : {
             ok: true,
-            message: `Added to ${file}. Cursor reads it in this folder only, so open this folder in Cursor and ${r.next}.`,
+            message: `Added to ${file}.${added.note} Cursor reads it in this folder only, so open this folder in Cursor and ${r.next}.`,
           }
     }
     case 'claude-desktop': {
       const file = claudeDesktopConfig(deps)
-      const problem = addToFile(file, launch, deps)
-      return problem
-        ? { ok: false, message: problem }
+      const added = addToFile(file, launch, client, deps)
+      return 'problem' in added
+        ? { ok: false, message: added.problem }
         : {
             ok: true,
-            message: `Added to ${file}. ${everywhereLine('claude-desktop', r.place, false)} Restart Claude Desktop and ${r.next}.`,
+            message: `Added to ${file}.${added.note} ${everywhereLine('claude-desktop', r.place, false)} Restart Claude Desktop and ${r.next}.`,
           }
     }
   }

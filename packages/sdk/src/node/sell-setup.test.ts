@@ -2,8 +2,8 @@ import { offerVersionId, type ServiceOfferVersion } from '@avow-finance/spec'
 import { describe, expect, it } from 'vitest'
 import { SELLER_MANDATE_MISSING, SellerMandateRefusal } from '../sandbox/seller-mandate.js'
 import { OFFER_LISTINGS_UNTAKEN, type ServiceOfferDraft } from '../sandbox/services.js'
+import { fromNpxCache } from './npx-cache.js'
 import {
-  fromNpxCache,
   keepRunningText,
   missingFlags,
   readKeepRunningArgs,

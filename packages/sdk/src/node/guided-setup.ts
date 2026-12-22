@@ -13,6 +13,7 @@ import {
   type SellerMandateTerms,
 } from '@avow-finance/spec'
 import { AvowApiError } from '../http.js'
+import type { JsonValue } from '../json-facts.js'
 import { type AskedChange, hasSettled, isUsable } from '../sandbox/requests.js'
 import { SIGNED_AND_UNSERVED } from '../sandbox/seller-mandate.js'
 import { sellerMandateWords } from '../sandbox/seller-mandate-words.js'
@@ -367,10 +368,11 @@ export const GUIDED_TOOL = 'request_seller_mandate'
  * question asks it with, and the exact call to make once the person has given them.
  */
 export function guidedNeeds(input: GuidedInput, selling: Selling, missing: readonly Key[]) {
+  // Each answer arrived as JSON or as a flag's text, so JSON carries it back.
   const given = Object.fromEntries(
     (Object.keys(input) as Key[])
       .filter((key) => input[key] !== undefined && !missing.includes(key))
-      .map((key) => [key, input[key]]),
+      .map((key) => [key, input[key] as JsonValue]),
   )
   const needed = Object.fromEntries(missing.map((key) => [key, `<${key}>`]))
   const answers = missingAnswers(selling, missing)

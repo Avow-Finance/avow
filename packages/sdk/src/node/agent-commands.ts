@@ -40,7 +40,9 @@ import {
   serverLaunch,
   WANT_EXAMPLE,
 } from './mcp-clients.js'
+import { fromNpxCache } from './npx-cache.js'
 import { keepOutOfGit, makeAgentFolder, TEST_BUYER_FOLDER } from './platform.js'
+import { shellLine } from './shell-words.js'
 import { readToolSets, TOOL_SETS_SENTENCE } from './tool-sets.js'
 import { workerSocketPath } from './worker-socket.js'
 
@@ -164,17 +166,20 @@ async function pickClient(
 
 /**
  * Gives one client the agent at `place`, where the client keeps servers for every folder, and says
- * how it went. `config` prints the block any other client reads.
+ * how it went. `config` prints the block any other client reads. A server started from npx's cache
+ * stops starting once npx clears it, so it then says which line sets it up again.
  */
 function register(
   client: McpClient | 'config',
-  place: AgentPlace,
+  place: Extract<AgentPlace, { kind: 'home' }>,
   toolSets: readonly string[] | null,
   deps: AgentCommandDeps,
 ): boolean {
   const launch = deps.launch(place, toolSets)
+  const cached = cacheWarning(launch, client, place, toolSets)
   if (client === 'config') {
     deps.print(mcpServersJson(launch).trimEnd())
+    if (cached !== null) deps.print(`${cached} and paste the new block.`)
     return true
   }
   const added = addToClient(
@@ -184,7 +189,28 @@ function register(
     deps.clients,
   )
   deps.print(added.message)
+  if (added.ok && cached !== null) deps.print(`${cached}.`)
   return added.ok
+}
+
+/**
+ * The warning a server that runs from npx's cache carries, up to the line that sets it up again,
+ * or null for one installed anywhere else.
+ */
+function cacheWarning(
+  launch: ServerLaunch,
+  client: McpClient | 'config',
+  place: Extract<AgentPlace, { kind: 'home' }>,
+  toolSets: readonly string[] | null,
+): string | null {
+  if (!launch.args.some(fromNpxCache)) return null
+  const again = shellLine([
+    'init',
+    ...(place.name === DEFAULT_AGENT ? [] : ['--name', place.name]),
+    ...(toolSets === null ? [] : ['--tools', toolSets.join(',')]),
+    client,
+  ])
+  return `The server runs from npx's cache, which npx can clear. If it stops starting, run npx avow-sandbox@latest ${again}`
 }
 
 /**

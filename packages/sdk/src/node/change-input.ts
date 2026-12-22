@@ -1,4 +1,5 @@
 import { SETUP_CATEGORIES, type SetupCategory, setupCategoriesJson } from '@avow-finance/spec'
+import type { JsonFacts, JsonValue } from '../json-facts.js'
 import type { MandateChangeInput, NamedMandateChange } from '../sandbox/requests.js'
 import { endOf, micros } from './setup-input.js'
 
@@ -249,9 +250,9 @@ const dollarsOf = (amount: bigint) => Number(amount) / 1_000_000
  * whole days and its end is the last second of a UTC day, as those arguments write them. A want gives its request this way, and
  * an agent that passes them asks for every change in one request.
  */
-export function changeInputArgs(c: NamedMandateChange): Record<string, unknown> {
+export function changeInputArgs(c: NamedMandateChange): JsonFacts {
   const reasons: Record<string, string> = {}
-  const args: Record<string, unknown> = { kind: 'change' }
+  const args: Record<string, JsonValue> = { kind: 'change' }
   if (c.suppliers) {
     if (c.suppliers.add.length > 0) args.add_suppliers = [...c.suppliers.add]
     if (c.suppliers.remove.length > 0) args.remove_suppliers = [...c.suppliers.remove]

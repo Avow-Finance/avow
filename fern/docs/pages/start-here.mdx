@@ -61,7 +61,7 @@ npx avow-sandbox connect --name "Buying agent"
 npx avow-sandbox mcp add claude-code
 ```
 
-`connect` makes the agent in the new folder, and the commands after it act on that one. From the next release, any other command run in a folder that keeps no agent, with none named, stops before it makes one and offers two ways on. `--agent agent` uses your main agent and budget, the one `init` made, and `agent create <name>` makes an agent just for this project.
+`connect` makes the agent in the new folder, and the commands after it act on that one. A command that acts as an agent stops in a folder that keeps none, unless you name one, and offers two ways on. `--agent agent` uses the agent `init` made, and `agent create <name>` makes one just for this project.
 
 The last line switches your client to the buying agent, wherever you start it, so "ask your agent" in the guides means this one. Restart your client first, since a session already open keeps the agent it started with. Your first agent keeps its key under its name, `agent`, and `npx avow-sandbox agent use agent claude-code` switches your client back to it.
 

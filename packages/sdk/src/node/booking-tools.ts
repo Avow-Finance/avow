@@ -11,6 +11,7 @@ import {
   type ServiceOfferVersion,
   toWire,
 } from '@avow-finance/spec'
+import { type JsonFacts, wireFacts } from '../json-facts.js'
 import {
   AwaitingAdministrator,
   BookingNotCovered,
@@ -71,7 +72,7 @@ export function bookingTools(deps: {
   const held = pendingBookings(clock)
 
   /** The answer when nothing reached a card, with what missed and what the mandate refused. */
-  const noFit = (found: NoFit, extra: Record<string, unknown> = {}): ToolAnswer => ({
+  const noFit = (found: NoFit, extra: JsonFacts = {}): ToolAnswer => ({
     text: noFitSentence(found),
     structured: {
       status: 'no_fit',
@@ -284,7 +285,7 @@ export function bookingTools(deps: {
             state: request.status.state,
             link,
             expiresAt: Number(request.expiresAt),
-            change: changeWords(request),
+            change: { ...changeWords(request) },
             startAt,
             screen: screen(),
           },
@@ -336,7 +337,7 @@ export function bookingTools(deps: {
     booking: { terms: GpuReservationTerms; supplier: string },
     lead: string,
     startAt: ReturnType<typeof momentOf>,
-    extra: Record<string, unknown>,
+    extra: JsonFacts,
   ): Promise<ToolAnswer> {
     const { resource } = booking.terms.subject
     const { supplier } = booking
@@ -357,8 +358,8 @@ export function bookingTools(deps: {
         ...extra,
         reserve: c.amount,
         startAt,
-        checks,
-        reference: toWire(c.reference),
+        checks: checks.map((k) => ({ ...k })),
+        reference: wireFacts(c.reference),
         link: c.link,
         ...bookedHeadFacts(head),
         left: c.left,
@@ -369,11 +370,7 @@ export function bookingTools(deps: {
   }
 
   /** A refusal as the tools answer it, saying whether the card still stands. */
-  function refused(
-    error: unknown,
-    restore: (e: Refusal) => boolean,
-    extra: Record<string, unknown>,
-  ): ToolAnswer {
+  function refused(error: unknown, restore: (e: Refusal) => boolean, extra: JsonFacts): ToolAnswer {
     if (!(error instanceof Refusal)) throw error
     const failed = error.layer === 'unknown'
     const kept = restore(error)

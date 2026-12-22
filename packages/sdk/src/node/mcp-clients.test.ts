@@ -26,7 +26,7 @@ const launch: ServerLaunch = {
   command: '/usr/bin/node',
   args: ['/srv/dist/node/mcp.js', '--dir', '/work/agent'],
 }
-const r = { place: folderAgent('/work/agent'), next: nextAfterAdd(false) }
+const r = { place: folderAgent('/work/agent'), next: nextAfterAdd(false, 'claude-code') }
 
 /** A machine in memory, which records the commands run and the files written. */
 function machineWith(
@@ -372,6 +372,30 @@ describe('adding the MCP server to a client', () => {
     expect(m.backedUp).toEqual([file])
   })
 
+  it('says which agent an entry it replaced started, where the old file is and how to go on using it', () => {
+    const file = claudeDesktopConfig({ home: '/home/dev', platform: 'linux', appData: undefined })
+    const add = (args: readonly string[]) => {
+      const entry = { command: '/usr/bin/node', args: ['/old/dist/node/mcp.js', ...args] }
+      const m = machineWith({ [file]: JSON.stringify({ mcpServers: { 'avow-sandbox': entry } }) })
+      const added = addToClient('claude-desktop', launch, r, m.deps)
+      expect(added.ok).toBe(true)
+      expect(m.backedUp).toEqual([file])
+      return added.message
+    }
+    const folder = add(['--dir', '/work/old'])
+    expect(folder).toContain(
+      `This replaced the Avow entry there, which started the agent in /work/old, and the file as it was is kept in ${file}.bak.`,
+    )
+    expect(folder).toContain(
+      'cd /work/old && npx avow-sandbox agent adopt <name>, then npx avow-sandbox agent use <name> claude-desktop.',
+    )
+    const named = add(['--agent', 'buyer'])
+    expect(named).toContain('which started your agent named buyer')
+    expect(named).toContain('run npx avow-sandbox agent use buyer claude-desktop.')
+    // The same agent under an older script is no other agent, so nothing is said.
+    expect(add(['--dir', '/work/agent'])).not.toContain('This replaced')
+  })
+
   it("leaves a config file that isn't JSON alone and says what to add", () => {
     const file = claudeDesktopConfig({ home: '/home/dev', platform: 'linux', appData: undefined })
     const m = machineWith({ [file]: 'not json' })
@@ -470,7 +494,7 @@ describe('what mcp add says to ask the agent next', () => {
   it("gives a folder with no agent Start here's want sentence, and connecting only for a business that exists", () => {
     // MDX escapes the dollar sign, so the docs read it back with the escape taken out.
     expect(startHere.replaceAll('\\$', '$')).toContain(`> ${WANT_EXAMPLE}`)
-    const next = nextAfterAdd(false)
+    const next = nextAfterAdd(false, 'claude-code')
     expect(next).toContain(`"${WANT_EXAMPLE}"`)
     expect(next).toMatch(/If you already have an Avow business, ask it to connect to that business/)
     expect(next.indexOf(WANT_EXAMPLE)).toBeLessThan(next.indexOf('connect'))
@@ -484,11 +508,13 @@ describe('what mcp add says to ask the agent next', () => {
     )
   })
 
-  it('has a folder with an agent book, and says why that differs from Start here', () => {
-    expect(nextAfterAdd(true)).toMatch(/^ask it to book \$200 of GPU compute\. /)
-    expect(nextAfterAdd(true)).toContain(
-      'This folder already holds an Avow agent, so to start afresh as Start here does, run this command in a new empty folder instead',
-    )
+  it('has a connected agent told what to buy too, and names init for a new one', () => {
+    const next = nextAfterAdd(true, 'cursor')
+    expect(next).toContain(`"${WANT_EXAMPLE}"`)
+    expect(next).toContain('it books within the limits you approved')
+    // `mcp add` in a new empty folder adds nothing, so a fresh start is init's.
+    expect(next).toContain('run npx avow-sandbox init --name <name> cursor instead')
+    expect(next).not.toMatch(/empty folder|GPU compute/)
   })
 
   it('says to start the agent in any folder and speak to it, never to the shell', () => {

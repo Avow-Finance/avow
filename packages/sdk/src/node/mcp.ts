@@ -47,6 +47,7 @@ import {
 } from '@avow-finance/spec'
 import type { Hex } from 'viem'
 import { setRequestClient } from '../http.js'
+import { type JsonFacts, wireFacts } from '../json-facts.js'
 import {
   agentRequest,
   agentTopUp,
@@ -132,6 +133,7 @@ import {
   termsLines,
   waitingAskLines,
 } from './guided-setup.js'
+import { INVALID_REQUEST, PARSE_ERROR, readMessage } from './json-rpc.js'
 import { AUCTION_TOOL_DEFS, AUCTION_TOOLS, type AuctionTool, auctionTools } from './mcp-auctions.js'
 import {
   addedLines,
@@ -178,7 +180,7 @@ import {
   threadMoveTools,
   refused as threadRefused,
 } from './thread-tools.js'
-import { type ToolAnswer, usd } from './tool-answer.js'
+import { sendable, type ToolAnswer, usd } from './tool-answer.js'
 import { type GuidedTool, listedTool } from './tool-description.js'
 import {
   keepToolSets,
@@ -230,7 +232,7 @@ import { WANT_WORDS_PROPERTY, type WantReadingFor, withReading } from './want-wo
 
 // The version moves with each release, and server-json.test.ts holds it to the listing's. It's
 // written here because the Claude Desktop extension bundles this file without its package.json.
-const SERVER = { name: 'avow-sandbox', version: '0.16.14' }
+const SERVER = { name: 'avow-sandbox', version: '0.17.0' }
 const PROTOCOL = '2025-06-18'
 /** How long a booking waits for the supplier's acceptance before it answers. */
 const ACCEPTANCE_WAIT_MS = 45_000
@@ -1912,8 +1914,8 @@ export function mcpAgent(
           supplier,
           resource: { gpu, count, hours },
           accepted,
-          checks,
-          reference: toWire(c.reference),
+          checks: checks.map((k) => ({ ...k })),
+          reference: wireFacts(c.reference),
           link: c.link,
           ...bookedHeadFacts(head),
           left: c.left,
@@ -2002,8 +2004,8 @@ export function mcpAgent(
           : lines.join('\n')
       }\n${more}${unread} These are notices of what the lock logged. They grant nothing and prove nothing on their own, so check the commitment with verify before you act on one.`,
       structured: {
-        reference: toWire(read.reference),
-        events: toWire(read.events),
+        reference: wireFacts(read.reference),
+        events: wireFacts(read.events),
         readTo: read.readTo.toString(),
         next: read.next === null ? null : read.next.toString(),
         unread: read.unread,
@@ -2129,7 +2131,7 @@ export function mcpAgent(
       state: request.status.state,
       expiresAt: Number(request.expiresAt),
       link,
-      change: changeWords(request),
+      change: { ...changeWords(request) },
       sentence: requestSentence(asked),
     }
   }
@@ -2317,11 +2319,11 @@ export function mcpAgent(
    */
   async function sellWithoutMandate(
     orderId: string,
-    facts: Record<string, unknown>,
+    facts: JsonFacts,
     kept: Awaited<ReturnType<SandboxServices['keptSellAsk']>>,
   ) {
     const mine = await services()
-    const answer = (text: string, more: Record<string, unknown> = {}): ToolAnswer => ({
+    const answer = (text: string, more: JsonFacts = {}): ToolAnswer => ({
       text,
       structured: {
         ...facts,
@@ -2507,7 +2509,7 @@ export function mcpAgent(
           madeAt: Number(c.madeAt),
           releaseDate: c.releaseDate === null ? null : Number(c.releaseDate),
           cancellation: cancelFacts(c.cancellation),
-          reference: toWire(c.reference),
+          reference: wireFacts(c.reference),
           link: c.link,
         })),
       },
@@ -2538,7 +2540,7 @@ export function mcpAgent(
 
   const shared = (version: OfferVersion) => ({
     id: offerIdOf(version),
-    offer: toWire(version),
+    offer: wireFacts(version),
   })
 
   async function publishOffer(args: Record<string, unknown>): Promise<ToolAnswer> {
@@ -2619,7 +2621,7 @@ export function mcpAgent(
         standing.notice,
         'A listing grants nothing, and every order is checked again.',
       ].join(' '),
-      structured: { listed: true, listing: toWire(listing) },
+      structured: { listed: true, listing: wireFacts(listing) },
       isError: false,
     }
   }
@@ -2628,7 +2630,7 @@ export function mcpAgent(
     const { id, withdrawnAt } = await (await services()).withdrawFromAvow(versionIdOf(args))
     return {
       text: `Avow no longer lists offer ${id}. It stays published in ${folder}, and a booking already accepted stands.`,
-      structured: toWire({ id, withdrawnAt }) as Record<string, unknown>,
+      structured: wireFacts({ id, withdrawnAt }),
       isError: false,
     }
   }
@@ -2644,7 +2646,7 @@ export function mcpAgent(
     const answer = {
       text: searchSentences(outcome).join(' '),
       structured: outcome.ok
-        ? { listed: true, ...(toWire(outcome.result) as Record<string, unknown>) }
+        ? { listed: true, ...wireFacts(outcome.result) }
         : { listed: false, reason: outcome.reason, notice: outcome.notice },
       isError: false,
     }
@@ -3417,19 +3419,20 @@ export function mcpAgent(
     },
     /**
      * Answers one tool call, with every command line in the answer starting in the agent's folder,
-     * since the client may run the model's shell anywhere.
+     * since the client may run the model's shell anywhere. Every answer the server sends comes from
+     * here, so none leaves with facts JSON can't carry.
      */
     async call(name: string, args: Record<string, unknown>): Promise<ToolAnswer> {
       const answer = await this.answerHere(name, args)
       const next = answer.structured.nextStep
-      return {
+      return sendable(name, {
         ...answer,
         text: answerInAgentFolder(place, answer.text),
         structured:
           next === undefined
             ? answer.structured
             : { ...answer.structured, nextStep: stringsInAgentFolder(place, next) },
-      }
+      })
     },
     /** Answers one tool call, with command lines as the tools word them. */
     async answerHere(name: string, args: Record<string, unknown>): Promise<ToolAnswer> {
@@ -3539,8 +3542,6 @@ export function mcpAgent(
   }
 }
 
-type Message = { jsonrpc?: string; id?: string | number | null; method?: string; params?: unknown }
-
 /** Where `serve` reads and writes, and how it leaves once its input closes. */
 export interface ServeIo {
   input: NodeJS.ReadableStream
@@ -3587,8 +3588,10 @@ export function serve(
         `The workers' signer didn't start: ${error instanceof Error ? error.message : String(error)}\n`,
       ),
     )
-  const write = (message: object) =>
-    io.output.write(`${JSON.stringify({ jsonrpc: '2.0', ...message })}\n`)
+  const written = (message: object) => JSON.stringify({ jsonrpc: '2.0', ...message })
+  const send = (text: string) => {
+    io.output.write(`${text}\n`)
+  }
   const lines = createInterface({ input: io.input })
   lines.on('close', () => {
     void Promise.allSettled([...inFlight])
@@ -3607,17 +3610,60 @@ export function serve(
   })
   async function handle(line: string): Promise<void> {
     if (line.trim() === '') return
-    let message: Message
+    let parsed: unknown
     try {
-      message = JSON.parse(line) as Message
+      parsed = JSON.parse(line)
     } catch {
-      write({ id: null, error: { code: -32700, message: 'Parse error' } })
+      send(written({ id: null, error: PARSE_ERROR }))
       return
     }
-    const { id, method } = message
-    // A notification, which has no id, gets no answer.
-    if (id === undefined || id === null) return
-    const params = (message.params ?? {}) as Record<string, unknown>
+    if (!Array.isArray(parsed)) return answerMessage(parsed, send)
+    // The 2025-03-26 protocol lets a client send several messages as one array, and answers the
+    // requests among them the same way. An array of notifications gets no answer, and an empty
+    // one is no batch.
+    if (parsed.length === 0) return answerMessage(null, send)
+    const answers: string[] = []
+    await Promise.all(parsed.map((m) => answerMessage(m, (text) => answers.push(text))))
+    if (answers.length > 0) send(`[${answers.join(',')}]`)
+  }
+  /**
+   * Gives `emit` the one answer a message gets, or none for a notification. A message that isn't
+   * one and a request that fails both get an error, since a client waits on one that hears nothing.
+   */
+  async function answerMessage(value: unknown, emit: (text: string) => void): Promise<void> {
+    const message = readMessage(value)
+    if (message.kind === 'notification') return
+    if (message.kind === 'invalid') {
+      emit(written({ id: message.id, error: INVALID_REQUEST }))
+      return
+    }
+    const { id, method, params } = message
+    let answered = false
+    const reply = (answer: object) => {
+      emit(written({ id, ...answer }))
+      answered = true
+    }
+    try {
+      await respond(method, params, reply)
+    } catch (error) {
+      const why = error instanceof Error ? error.message : 'an unknown error'
+      process.stderr.write(`Answering ${method} failed: ${why}\n`)
+      if (!answered) {
+        reply({
+          error: {
+            code: -32603,
+            message: `This server failed to answer ${method}: ${why}. Whatever it did stands, so read where things stand before you send it again.`,
+          },
+        })
+      }
+    }
+  }
+  /** Answers one request through `reply`, once. */
+  async function respond(
+    method: string,
+    params: Record<string, unknown>,
+    reply: (answer: object) => void,
+  ): Promise<void> {
     switch (method) {
       case 'initialize': {
         const asked = params.protocolVersion
@@ -3625,8 +3671,7 @@ export function serve(
         const info = params.clientInfo as { name?: unknown } | undefined
         client = typeof info?.name === 'string' ? info.name : null
         setRequestClient(client === null ? 'MCP' : `MCP: ${client}`)
-        write({
-          id,
+        reply({
           result: {
             protocolVersion:
               typeof asked === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(asked) ? asked : PROTOCOL,
@@ -3638,28 +3683,26 @@ export function serve(
         return
       }
       case 'ping':
-        write({ id, result: {} })
+        reply({ result: {} })
         return
       case 'tools/list': {
         const tools = await agent.listed()
         listedNames = namesOf(tools)
-        write({ id, result: { tools } })
+        reply({ result: { tools } })
         return
       }
       case 'resources/list':
-        write({ id, result: { resources: [APPROVAL_CARD, BOOKING_CARD] } })
+        reply({ result: { resources: [APPROVAL_CARD, BOOKING_CARD] } })
         return
       case 'resources/read': {
         const card = CARDS[String(params.uri)]
         if (!card) {
-          write({
-            id,
+          reply({
             error: { code: -32002, message: `Resource not found: ${String(params.uri)}` },
           })
           return
         }
-        write({
-          id,
+        reply({
           result: {
             contents: [
               {
@@ -3680,8 +3723,7 @@ export function serve(
         const name = typeof params.name === 'string' ? params.name : ''
         const args = (params.arguments ?? {}) as Record<string, unknown>
         const answer = await agent.call(name, args)
-        write({
-          id,
+        reply({
           result: {
             content: [{ type: 'text', text: answer.text }],
             structuredContent: answer.structured,
@@ -3694,13 +3736,13 @@ export function serve(
           const now = namesOf(await agent.listed())
           if (now !== listedNames) {
             listedNames = now
-            write({ method: 'notifications/tools/list_changed' })
+            send(written({ method: 'notifications/tools/list_changed' }))
           }
         }
         return
       }
       default:
-        write({ id, error: { code: -32601, message: `Method not found: ${method}` } })
+        reply({ error: { code: -32601, message: `Method not found: ${method}` } })
     }
   }
 }
@@ -3722,7 +3764,7 @@ function add(client: string | undefined, dir: string, toolSets: readonly ToolSet
     )
     return 1
   }
-  const next = nextAfterAdd(existsSync(join(place.state, 'agent.json')))
+  const next = nextAfterAdd(existsSync(join(place.state, 'agent.json')), client)
   const added = addToClient(client, launch, { place, next })
   for (const line of addedLines(added, dir, homedir())) console.log(`\n${line}`)
   if (added.ok) console.log(`\n${toolSetsLine(toolSets)}`)
@@ -3798,7 +3840,7 @@ export function mcpCommand(
     // A client named nothing gets the usage line first, which names every client.
     const refused =
       argv[1] === 'config' || isMcpClient(argv[1])
-        ? addRefusal(argv[1], process.cwd(), homedir(), folderChosen)
+        ? addRefusal(argv[1], process.cwd(), homedir(), folderChosen, argv[tools + 1])
         : null
     if (refused !== null) {
       console.error(refused)

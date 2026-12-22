@@ -185,16 +185,26 @@ function inHomeWords(args: readonly string[], command: string, home: string): st
   ].join('\n')
 }
 
+/** The `--tools` words a command was given, as the end of the line that takes its place. */
+const toolsFlag = (toolSets: string | undefined): string =>
+  toolSets === undefined ? '' : ` ${shellLine(['--tools', toolSets])}`
+
 /**
  * What `mcp add` and a server say when nothing chose an agent, with the client's name where it's
- * known: the main agent, or `init` to make it, and an agent just for this project.
+ * known: the main agent, or `init` to make it, and an agent just for this project. `toolSets` is
+ * what `--tools` was given, which each line carries on.
  */
-export function clientNoAgentLines(client: string, home: string = homedir()): string[] {
+export function clientNoAgentLines(
+  client: string,
+  home: string = homedir(),
+  toolSets?: string,
+): string[] {
+  const to = `${client}${toolsFlag(toolSets)}`
   return noAgentChosenLines(
     {
-      useMain: `npx avow-sandbox agent use ${DEFAULT_AGENT} ${client}`,
-      makeMain: `npx avow-sandbox init ${client}`,
-      own: `npx avow-sandbox init --name <name> ${client}`,
+      useMain: `npx avow-sandbox agent use ${DEFAULT_AGENT} ${to}`,
+      makeMain: `npx avow-sandbox init ${to}`,
+      own: `npx avow-sandbox init --name <name> ${to}`,
     },
     home,
   )
@@ -212,19 +222,21 @@ export function serverNoAgentWords(cwd: string, home: string = homedir()): strin
  * Why `mcp add` gives a client no agent, or null when it goes on: the working folder keeps no
  * agent in `.avow` and no leading `--dir` chose it, so the client would make one wherever it ran.
  * A folder create-avow-agent made gets its agent from `npm start`, so it's told that instead.
+ * `toolSets` is what `--tools` was given, carried into every line it names.
  */
 export function addRefusal(
   client: string,
   cwd: string,
   home: string = homedir(),
   folderChosen = false,
+  toolSets?: string,
 ): string | null {
   if (folderChosen || folderHoldsAgent(cwd, home)) return null
   if (isSampleFolder(cwd)) {
-    return `mcp add gives a client the agent kept in this folder's .avow, and ${cwd} has none yet, so it adds nothing. ${runNpmStartFirst(`mcp add ${client}`)}`
+    return `mcp add gives a client the agent kept in this folder's .avow, and ${cwd} has none yet, so it adds nothing. ${runNpmStartFirst(`mcp add ${client}${toolsFlag(toolSets)}`)}`
   }
   return [
     `mcp add gives a client the agent kept in this folder's .avow, and ${cwd} keeps none, so it adds nothing.`,
-    ...clientNoAgentLines(client, home),
+    ...clientNoAgentLines(client, home, toolSets),
   ].join('\n')
 }

@@ -6,6 +6,7 @@ import {
   type SetupBuyer,
   type TestSeller,
 } from '@avow-finance/spec'
+import type { JsonFacts } from '../json-facts.js'
 import { sandboxBookingRefresher } from '../sandbox/booking-refresh.js'
 import { loadSandboxDeployment } from '../sandbox/deployment.js'
 import { SANDBOX_SCREEN_URL } from '../sandbox/session.js'
@@ -24,6 +25,7 @@ import {
   setupMoved,
 } from '../sandbox/setup-request.js'
 import { loadAgentItem, type SandboxStore } from '../sandbox/store.js'
+import { toDollars } from '../sandbox/terms.js'
 import { sandboxTestSellers } from '../sandbox/test-sellers.js'
 import { momentWords } from '../sandbox/time-words.js'
 import { readTrialProposal } from '../sandbox/trial.js'
@@ -168,6 +170,24 @@ function stateOf(s: SetupStanding): SetupState {
 }
 
 /**
+ * A setup's standing as a tool's structured answer gives it, with the budget's amounts in dollars
+ * and its end in unix seconds. Every answer that carries a `SetupState` goes through here.
+ */
+export function setupFacts(s: SetupState): JsonFacts {
+  if (s.at !== 'waiting') return { ...s }
+  const { budget } = s
+  return {
+    ...s,
+    budget: budget && {
+      amount: toDollars(budget.amount),
+      weeklyTotal: toDollars(budget.weeklyTotal),
+      suppliers: budget.suppliers,
+      expiry: Number(budget.expiry),
+    },
+  }
+}
+
+/**
  * What the model hears about the folder's setup, with every time in the person's own offset when
  * a want gave one, as `momentWords` says it everywhere else.
  */
@@ -185,10 +205,14 @@ export function setupAnswer(
     text: lead + (Array.isArray(text) ? text.join(' ') : text),
     structured:
       s.at === 'waiting'
-        ? { ...s, opened, ...(opened ? { sayFirst: pairingHeadline(s.pairingCode) } : {}) }
+        ? {
+            ...setupFacts(s),
+            opened,
+            ...(opened ? { sayFirst: pairingHeadline(s.pairingCode) } : {}),
+          }
         : s.at === 'none'
-          ? { ...s, next: WANT_FIRST }
-          : { ...s },
+          ? { ...setupFacts(s), next: WANT_FIRST }
+          : setupFacts(s),
     isError,
   })
   switch (s.at) {

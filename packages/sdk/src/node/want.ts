@@ -10,6 +10,7 @@ import {
   type ServiceOrder,
   setupAskedWhatFits,
 } from '@avow-finance/spec'
+import type { JsonFacts } from '../json-facts.js'
 import { cancellationTermsWords } from '../sandbox/cancellation.js'
 import { stopLink } from '../sandbox/connect.js'
 import type { ServiceBuyOutcome, WantOutcome } from '../sandbox/services.js'
@@ -485,7 +486,7 @@ export function wantFacts(
   choice: Exclude<WantChoice, { kind: 'bargain' }>,
   order: ServiceOrder | null,
   now: bigint,
-): Record<string, unknown> {
+): JsonFacts {
   const candidate = (c: WantCandidate) => ({
     offer: c.id,
     item: c.version.item.name,
@@ -496,7 +497,7 @@ export function wantFacts(
     reserve: Number(c.quote.reserve) / 1_000_000,
     deliverBy: Number(c.deliverBy),
   })
-  const change = (c: WantChange) => ({ ...c, ...('until' in c ? { until: Number(c.until) } : {}) })
+  const change = (c: WantChange) => ('until' in c ? { ...c, until: Number(c.until) } : c)
   const passed = (p: PassedOver) => ({
     ...candidate(p.candidate),
     refusal: { code: p.refusal.code, layer: p.refusal.layer },
