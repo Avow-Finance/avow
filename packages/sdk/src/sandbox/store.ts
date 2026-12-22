@@ -69,6 +69,22 @@ export type SandboxStoreItem =
   | 'asked-requests'
   | 'test-buyer'
 
+/** The file name a folder store keeps an item under. */
+export const storeItemFile = (item: SandboxStoreItem): string => `${item}.json`
+
+/**
+ * The items that hold a key, so a folder with one of them keeps an agent or a business: the
+ * agent's own key, the key of an ask or a setup that waits, the business's sealed root key and the
+ * supplier's signing key. Every other item only follows what those keys did.
+ */
+export const KEY_ITEMS: readonly SandboxStoreItem[] = [
+  'agent',
+  'request',
+  'setup',
+  'business',
+  'supplier',
+]
+
 /**
  * Where a sandbox keeps its items, as text. In Node it's the `.avow` folder of the working
  * directory unless you pass a store, and that folder ignores itself in git.

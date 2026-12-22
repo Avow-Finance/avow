@@ -16,9 +16,12 @@ import {
   agentNameProblem,
   agentsRoot,
   DEFAULT_AGENT,
+  folderHoldsAgent,
+  HOME_STATE_OWN,
   homeAgent,
+  homeAgentNames,
   isAgentFolder,
-  isFolder,
+  isHomeFolder,
   SANDBOX_DIR,
 } from './agent-home.js'
 import { type ClientAgent, clientAgents, installedClients } from './client-agents.js'
@@ -234,34 +237,6 @@ function fail(deps: AgentCommandDeps, line: string): number {
   return 1
 }
 
-/** The names of the agents kept in the home folder, sorted. */
-export function homeAgentNames(home: string): AgentName[] {
-  let entries: string[]
-  try {
-    entries = readdirSync(agentsRoot(home))
-  } catch {
-    return []
-  }
-  return entries
-    .filter((e) => isAgentFolder(join(agentsRoot(home), e)))
-    .flatMap((e) => {
-      const name = agentNameOf(e)
-      return name === null ? [] : [name]
-    })
-    .sort()
-}
-
-/**
- * Whether the working folder keeps a folder agent in `.avow`. In the home folder, `.avow` also
- * holds the named agents, so it counts only when it holds more than them and its `.gitignore`.
- */
-export function holdsFolderAgent(cwd: string, home: string): boolean {
-  const dir = join(cwd, SANDBOX_DIR)
-  if (!isFolder(dir)) return false
-  if (resolve(cwd) !== resolve(home)) return true
-  return readdirSync(dir).some((e) => e !== 'agents' && e !== '.gitignore')
-}
-
 /** Where a client's entry points that isn't one of the named agents, in a sentence. */
 function elsewhere(client: McpClient, held: ClientAgent, names: readonly string[]): string | null {
   const who = CLIENT_NAMES[client]
@@ -310,7 +285,7 @@ function listAgents(deps: AgentCommandDeps): number {
   deps.print(
     "Cursor reads a project's own .cursor/mcp.json ahead of these, and Claude Code a folder's own entry, so a project set up with mcp add keeps the agent it names there.",
   )
-  if (holdsFolderAgent(deps.cwd, deps.home)) {
+  if (folderHoldsAgent(deps.cwd, deps.home)) {
     deps.print(
       `This folder keeps an agent of its own in ${join(resolve(deps.cwd), SANDBOX_DIR)}, which commands run here act on unless they name another with --agent.`,
     )
@@ -384,7 +359,7 @@ function adoptAgent(argv: readonly string[], deps: AgentCommandDeps): number {
   const named = nameFrom(argv[0] as string)
   if ('error' in named) return fail(deps, named.error)
   const source = join(resolve(deps.cwd), SANDBOX_DIR)
-  const inHome = resolve(deps.cwd) === resolve(deps.home)
+  const inHome = isHomeFolder(deps.cwd, deps.home)
   // A link would move the link and leave the records where it points, or the reverse, so the
   // person moves the real folder.
   if (existsSync(source) && lstatSync(source).isSymbolicLink()) {
@@ -393,7 +368,7 @@ function adoptAgent(argv: readonly string[], deps: AgentCommandDeps): number {
       `${source} is a link to another folder, so nothing moved. Run this in the folder it points to.`,
     )
   }
-  if (!holdsFolderAgent(deps.cwd, deps.home)) {
+  if (!folderHoldsAgent(deps.cwd, deps.home)) {
     return fail(deps, `There's no agent kept in ${source}, so there's nothing to adopt.`)
   }
   const target = homeAgent(named.name, deps.home)
@@ -438,8 +413,7 @@ function adoptAgent(argv: readonly string[], deps: AgentCommandDeps): number {
     // The home folder's `.avow` also holds the named agents, so its other entries move one by one.
     mkdirSync(target.state, { mode: 0o700 })
     for (const entry of readdirSync(source)) {
-      if (entry === 'agents') continue
-      if (entry === '.gitignore') continue
+      if (HOME_STATE_OWN.has(entry)) continue
       deps.rename(join(source, entry), join(target.state, entry))
     }
   } else {

@@ -1,6 +1,7 @@
-import { lstatSync, statSync } from 'node:fs'
+import { lstatSync, readdirSync, realpathSync, statSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { join, resolve } from 'node:path'
+import { KEY_ITEMS, storeItemFile } from '../sandbox/store.js'
 
 /**
  * Where an agent's records live. An agent is a name its person owns, kept in their home folder
@@ -9,8 +10,10 @@ import { join, resolve } from 'node:path'
  * did when a command runs there.
  *
  * Which agent a command acts on, in order: the agent `--agent <name>` or `AVOW_AGENT` names, then
- * the `.avow` folder of the working folder, made there when it's missing, as before names. A name
- * that names no agent kept in the home folder is refused, so a mistyped name never makes a key.
+ * the `.avow` folder of the working folder, never one above it. A command that acts where neither
+ * chose an agent stops and says how to choose one, and only the commands that exist to make an
+ * agent make one there. A name that names no agent kept in the home folder is refused, so a
+ * mistyped name never makes a key.
  */
 
 /** The variable that names a home agent. `--agent` sets it for the command and what it starts. */
@@ -110,6 +113,23 @@ export function existingHomeAgent(
   return isAgentFolder(place.state) ? { place } : { error: noAgentWords(name) }
 }
 
+/** The names of the agents kept in the home folder, sorted. */
+export function homeAgentNames(home: string = homedir()): AgentName[] {
+  let entries: string[]
+  try {
+    entries = readdirSync(agentsRoot(home))
+  } catch {
+    return []
+  }
+  return entries
+    .filter((e) => isAgentFolder(join(agentsRoot(home), e)))
+    .flatMap((e) => {
+      const name = agentNameOf(e)
+      return name === null ? [] : [name]
+    })
+    .sort()
+}
+
 /** The agent kept in the home folder under its name. */
 export function homeAgent(name: AgentName, home: string = homedir()): AgentPlace {
   return { kind: 'home', name, state: homeAgentDir(name, home) }
@@ -130,6 +150,89 @@ export function agentPlaceOf(
   if ('error' in found)
     throw new RangeError(`${AGENT_ENV} is ${JSON.stringify(named)}. ${found.error}`)
   return found.place
+}
+
+/**
+ * What the home folder's `.avow` holds for itself, the named agents and the `.gitignore` every key
+ * folder holds, which no agent made there owns and `agent adopt` never moves.
+ */
+export const HOME_STATE_OWN: ReadonlySet<string> = new Set(['agents', '.gitignore'])
+
+/** A path with every link in it followed, or the path as given where it doesn't exist. */
+function realPath(path: string): string {
+  try {
+    return realpathSync(path)
+  } catch {
+    return resolve(path)
+  }
+}
+
+/** Whether a folder is the home folder, however a link on the way to either is written. */
+export const isHomeFolder = (cwd: string, home: string = homedir()): boolean =>
+  realPath(cwd) === realPath(home)
+
+/** Whether a path is a file itself, never a link to one. */
+function isOwnFile(path: string): boolean {
+  try {
+    return lstatSync(path).isFile()
+  } catch {
+    return false
+  }
+}
+
+/**
+ * Whether the working folder keeps an agent in its own `.avow`. Only that folder is read, never a
+ * folder above it. In the home folder `.avow` holds the named agents, so it counts as an agent
+ * there only when it holds a file that keeps a key, as an agent made there before names does, and
+ * a stray file such as `.DS_Store` never counts.
+ */
+export function folderHoldsAgent(cwd: string = process.cwd(), home: string = homedir()): boolean {
+  const state = join(resolve(cwd), SANDBOX_DIR)
+  if (!isFolder(state)) return false
+  if (!isHomeFolder(cwd, home)) return true
+  return KEY_ITEMS.some((item) => isOwnFile(join(state, storeItemFile(item))))
+}
+
+/**
+ * The agent a command that acts uses, or null when nothing chose one: no `AVOW_AGENT` and no
+ * agent kept in the working folder. A command never makes an agent it wasn't asked for, so null
+ * stops it. A name that names no agent made yet is refused as `agentPlaceOf` refuses it.
+ */
+export function chosenAgentPlace(
+  env: NodeJS.ProcessEnv = process.env,
+  cwd: string = process.cwd(),
+  home: string = homedir(),
+): AgentPlace | null {
+  const named = env[AGENT_ENV]
+  if (named !== undefined && named !== '') return agentPlaceOf(env, cwd, home)
+  return folderHoldsAgent(cwd, home) ? folderAgent(cwd) : null
+}
+
+/** Whether the person has a main agent, the one `init` makes when no name is given. */
+export const hasMainAgent = (home: string = homedir()): boolean =>
+  isAgentFolder(homeAgentDir(DEFAULT_AGENT as AgentName, home))
+
+/** The three command lines `noAgentChosenLines` offers, each as the place it's said in runs it. */
+export interface NoAgentChoices {
+  /** Acts with the main agent, which exists. */
+  readonly useMain: string
+  /** Makes the main agent and acts with it. */
+  readonly makeMain: string
+  /** Makes an agent for this project alone and acts with it. */
+  readonly own: string
+}
+
+/**
+ * The two lines a command says when nothing chose an agent: the main agent, or `init` to make it
+ * when the person has none, and a new agent just for this project.
+ */
+export function noAgentChosenLines(choices: NoAgentChoices, home: string = homedir()): string[] {
+  return [
+    hasMainAgent(home)
+      ? `For your main agent and budget, use ${choices.useMain}.`
+      : `For your main agent and budget, run ${choices.makeMain}.`,
+    `For an agent just for this project, run ${choices.own}.`,
+  ]
 }
 
 /** How a person refers to the agent in a sentence. */

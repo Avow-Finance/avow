@@ -1,5 +1,5 @@
 import { spawnSync } from 'node:child_process'
-import { existsSync, mkdtempSync, readFileSync, realpathSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { Client } from '@modelcontextprotocol/sdk/client/index.js'
@@ -85,6 +85,8 @@ describe('the MCP Registry listing', () => {
 
   it('passes the agent folder the way avow-sandbox mcp add does', () => {
     const dir = realpathSync(mkdtempSync(join(tmpdir(), 'avow-listing-')))
+    // mcp add gives a client the agent a folder keeps, so the folder keeps one.
+    mkdirSync(join(dir, '.avow'))
     const run = spawnSync(process.execPath, [MCP_SERVER, 'add', 'config'], {
       cwd: dir,
       encoding: 'utf8',

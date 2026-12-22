@@ -3,7 +3,7 @@ import { mkdir, readFile, rename, writeFile } from 'node:fs/promises'
 import { join, resolve } from 'node:path'
 import { isSessionId } from '@avow-finance/spec'
 import type { SandboxPlatform } from '../sandbox/agent.js'
-import type { SandboxStore } from '../sandbox/store.js'
+import { type SandboxStore, type SandboxStoreItem, storeItemFile } from '../sandbox/store.js'
 import { agentPlaceOf, SANDBOX_DIR } from './agent-home.js'
 import { BUYING_LOCK, type LockFacts, machineFacts, takeListenLock } from './listen-lock.js'
 
@@ -57,7 +57,7 @@ export function fileStore(
   dir: string = agentPlaceOf().state,
   lock: { facts?: LockFacts; waitMs?: number } = {},
 ): SandboxStore {
-  const file = (item: string) => join(dir, `${item}.json`)
+  const file = (item: SandboxStoreItem) => join(dir, storeItemFile(item))
   return {
     place: resolve(dir),
     // Another process sending an order from the folder holds it for a moment, so this one waits.

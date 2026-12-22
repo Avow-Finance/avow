@@ -70,23 +70,23 @@ export const HELP_ALL = `avow-sandbox [start | job | fresh] [--provider local|an
            what Avow lists. search --budget <dollars> finds listed offers your agent's mandate
            allows, with --query, --quantity, --deliver-by <date> and --needing-approval
   want     gets what your person wants from --what <words>, --quantity <n>, --by <time with its
-           offset> and --max-total <dollars>. --what names the seller's unit, such as H100 hour,
-           and --quantity counts it, so 8 H100s for 24 hours is 192. It prints how it read the
-           want first. With --asked <your person's request in a line> it holds the quantity to
-           those words before anything is sent: for a thing sold by time, by --what or by the
-           best offer, only a total the words state, such as 192 H100 hours, or a count times a
-           length they give passes, and for a thing sold by the piece a count they give. It
-           finds the standing offers that fit, checks the best against this agent's mandate,
-           books the first that passes and prints the reserve, what was bought from whom and how
-           to cancel or dispute. When the mandate refuses every fit it books nothing, asks
-           nothing and says what would have to change. From a folder with no agent, give
-           --business <legal name> and --country <two letters>, and --name if you like: it
-           proposes a setup built from the best test seller's fit, prints one link for your
-           person's passkey, and books once the setup is active. With --tender, for an agent
-           that holds a mandate already, it runs a sealed tender among the test sellers whose
-           tender offers for the item pass the mandate, open 5 minutes with --max-total as the
-           most a bid may total, waits for the close and orders under the award instead of
-           booking the first fit
+           offset> and --max-total <dollars>. --what names the seller's unit, such as H100
+           hour, and --quantity counts it, so 8 H100s for 24 hours is 192. It prints how it
+           read the want first. With --asked <your person's request in a line> it holds the
+           quantity to those words before anything is sent: for a thing sold by time, by --what
+           or by the best offer, only a total the words state, such as 192 H100 hours, or a
+           count times a length they give passes, and for a thing sold by the piece a count
+           they give. It finds the standing offers that fit, checks the best against this
+           agent's mandate, books the first that passes and prints the reserve, what was bought
+           from whom and how to cancel or dispute. When the mandate refuses every fit it books
+           nothing, asks nothing and says what would have to change. For an agent with no
+           business yet, such as one agent create just made, give --business <legal name> and
+           --country <two letters>, and --name if you like: it proposes a setup built from the
+           best test seller's fit, prints one link for your person's passkey, and books once
+           the setup is active. With --tender, for an agent that holds a mandate already, it
+           runs a sealed tender among the test sellers whose tender offers for the item pass
+           the mandate, open 5 minutes with --max-total as the most a bid may total, waits for
+           the close and orders under the award instead of booking the first fit
   order    orders units of a supplier's offer with --offer <file> and --quantity, or the demo
            job from another business with --supplier <id>. Either way it checks the quote, funds
            it and waits for the acceptance
@@ -184,7 +184,8 @@ export const HELP_ALL = `avow-sandbox [start | job | fresh] [--provider local|an
 
   --agent <name>         before a command, acts on that named agent from any folder, as
                          AVOW_AGENT does. Without it a command acts on the agent in this folder's
-                         .avow, made there when it's missing. start, job and fresh take none
+                         .avow, and with none there it stops and says how to choose one, while
+                         connect, set-up, init and agent make one. start, job and fresh take none
   --dir <folder>         before a command, acts on the agent in that folder's .avow, as if run
                          there, whatever AVOW_AGENT names
   --provider local       a model Ollama runs on this machine, at no charge
