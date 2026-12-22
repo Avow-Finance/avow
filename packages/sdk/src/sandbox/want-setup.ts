@@ -93,10 +93,9 @@ import { budgetUnitPrice, budgetVersion, openingPrice } from './want-opening.js'
  * the reserve to what a booking within the budget takes. `firmQuote` on the choice says which.
  *
  * Beside a booking, where the deployment says it takes one, the setup offers a budget, which
- * `wantBudget` builds: up to the want's
- * `max_total` a booking, three bookings' worth in any seven days, with any of the test sellers,
- * for a week. The person chooses on the page between allowing the booking once and allowing the
- * budget, and the agent never picks. A booking whose reserve is released after the week, or a
+ * `wantBudget` builds: up to the want's `max_total` a booking, three bookings' worth over the whole
+ * budget until it ends, with any of the test sellers, for a week. The person chooses on the page
+ * between allowing the booking once and allowing the budget, and the agent never picks. A booking whose reserve is released after the week, or a
  * budget the ceilings refuse, gets no budget, so the page offers Allow once alone.
  *
  * The proposal grants nothing. The person creates the business's passkey on the setup page and
@@ -285,8 +284,8 @@ export function wantSetupBuyer(
 /**
  * The budget a setup offers beside `booking` at `now`, or null when none can stand: the want's
  * `max_total` a booking, held at the lowest ceiling `setupBudgetBounds` gives, three bookings'
- * worth in any seven days, the booking's supplier and the other test sellers the sandbox lists,
- * and the week `setupBudgetEnd` gives. It's checked with `setupOfferedBudgetProblem`, the check
+ * worth over the whole budget until it ends, the booking's supplier and the other test sellers the
+ * sandbox lists, and the week `setupBudgetEnd` gives. It's checked with `setupOfferedBudgetProblem`, the check
  * Avow runs, so a booking released after the week gets none and the page offers Allow once alone.
  * The suppliers are test businesses, and nothing here checks who they are.
  */

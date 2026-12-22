@@ -322,11 +322,11 @@ export function relayLines(
 
 /**
  * The budget the page offers beside the booking, in one sentence: what it allows each booking and
- * in any seven days, with whom and until when, and which layers hold the agent to the price and
- * the week's total. The person picks on the page, and the agent never does.
+ * over the whole budget, with whom and until when, and which layers hold the agent to the price and
+ * the total. The person picks on the page, and the agent never does.
  */
 export const budgetWords = (budget: SetupBudget, want: Pick<Want, 'offsetMinutes'>) =>
-  `Or the page lets you allow up to ${formatUsd(budget.amount)} a booking and ${formatUsd(budget.weeklyTotal)} in any seven days with Avow's test sellers, each a test business, until ${momentWords(budget.expiry, want.offsetMinutes)}, so this agent books this one and later ones within those limits without asking, held to both by its SDK's check and Avow's API.`
+  `Or the page lets you allow up to ${formatUsd(budget.amount)} a booking and ${formatUsd(budget.weeklyTotal)} in total with Avow's test sellers, each a test business, until ${momentWords(budget.expiry, want.offsetMinutes)}, so this agent books this one and later ones within those limits without asking, held to both by its SDK's check and Avow's API.`
 
 /**
  * What the model knows about a setup page that the person doesn't need read to them. A setup that

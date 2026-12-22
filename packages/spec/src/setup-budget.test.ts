@@ -5,7 +5,12 @@ import { formatUsd } from './amount-words.js'
 import { approvalBasisHash, approvalTermsHash } from './approval-request.js'
 import { defaultBusinessName } from './business-name.js'
 import { digestOf, humanApprovalTypedData, mandateHash } from './eip712.js'
-import { budgetDependenciesProblem, periodLimitProblem, validateMandate } from './mandate.js'
+import {
+  budgetDependenciesProblem,
+  periodLimitProblem,
+  periodStart,
+  validateMandate,
+} from './mandate.js'
 import { termsPrice } from './price.js'
 import { SERVICE_ORDER_CLOCK_SKEW } from './service-order.js'
 import {
@@ -996,10 +1001,10 @@ describe("a budget's total for the week", () => {
     allowed: { kind: 'budget', amount, weeklyTotal },
   })
 
-  it('defaults to three bookings at the amount, counted over a rolling seven days', () => {
+  it('defaults to three bookings at the amount, counted over eight days, the longest a budget lasts', () => {
     expect(SETUP_BUDGET_WEEKLY_BOOKINGS).toBe(3n)
     expect(setupBudgetWeeklyDefault(AMOUNT)).toBe(1_200_000_000n)
-    expect(SETUP_BUDGET_WEEK).toBe(7n * DAY)
+    expect(SETUP_BUDGET_WEEK).toBe(8n * DAY)
     expect(budget.weeklyTotal).toBe(budget.amount * 3n)
   })
 
@@ -1011,7 +1016,42 @@ describe("a budget's total for the week", () => {
     expect(isBudgetBuyer({ ...b, pricePeriodLimit: null }, budget, pick(AMOUNT))).toBe(false)
   })
 
-  it('stops the fourth booking at the amount within a week, in the SDK and Avow alike', () => {
+  it("still counts at the budget's last second a commitment made the moment it was approved", () => {
+    const GRACE = SETUP_LIFETIME + SERVICE_ORDER_CLOCK_SKEW
+    const midnight = endOfDay(NOW) + 1n
+    // Each hour of a UTC day, its first and last seconds, and the seconds around the grace that
+    // keeps the day before's end.
+    const seconds = [
+      ...Array.from({ length: 24 }, (_, h) => BigInt(h) * 3_600n),
+      1n,
+      GRACE - 1n,
+      GRACE,
+      GRACE + 1n,
+      DAY - 1n,
+    ]
+    let longest = 0n
+    for (const s of seconds) {
+      const now = midnight + s
+      // Every end a budget approved at this second can have.
+      const ends = [setupBudgetEnd(now) - DAY, setupBudgetEnd(now), setupBudgetEnd(now) + DAY]
+      const standing = ends.filter((end) => isWeeklyBudgetEnd(end, now))
+      expect(standing.length, `${s}`).toBe(s < GRACE ? 2 : 1)
+      for (const expiry of standing) {
+        const period = budgetBuyer({ ...budget, expiry }, pick(LEAST)).pricePeriodLimit?.period
+        if (period === undefined) throw new Error('A budget holds a total for the week')
+        // A commitment counts when it was made after the window opens, and none is made before the
+        // approval, so when one made at the approval counts, every later one does.
+        expect(now, `approved at second ${s}, ending ${expiry}`).toBeGreaterThan(
+          periodStart(expiry, period),
+        )
+        if (expiry - now > longest) longest = expiry - now
+      }
+    }
+    // The longest budget is a second short of the window, so no shorter whole day would do.
+    expect(longest).toBe(8n * DAY - 1n)
+  })
+
+  it('stops the fourth booking at the amount within the budget, in the SDK and Avow alike', () => {
     const week = budgetBuyer(budget, pick(PRICE)).pricePeriodLimit
     if (week === null) throw new Error('A budget holds a total for the week')
     const m = { pricePeriodLimit: week }

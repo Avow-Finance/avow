@@ -462,7 +462,7 @@ describe("the person's ask a want's setup carries", () => {
 describe('the budget a want offers beside its booking', () => {
   const other = { id: OTHER, name: 'Other Compute (test business)', offers: [h100(OTHER, 3)] }
 
-  it("offers the want's total a booking, three bookings in any seven days, with every test seller, for a week", async () => {
+  it("offers the want's total a booking, three bookings over the whole budget, with every test seller, for a week", async () => {
     const choice = await chooseForSetup(
       deps([tinderbrook([h100(TINDERBROOK, 2)]), other]),
       want,

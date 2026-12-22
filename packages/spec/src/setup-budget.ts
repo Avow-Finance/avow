@@ -35,8 +35,8 @@ import { toWire } from './wire.js'
  *
  * The amount is a price, the most one booking may come to, and the same figure is the most reserved
  * for one commitment and at once. Beside it the budget holds a total for the week, the most the
- * agent's bookings may come to in any seven days, three bookings' worth unless the person changes
- * it. Without that total the key's daily limit, which counts reserves, would let the agent book
+ * agent's bookings may come to over the whole budget until it ends, three bookings' worth unless
+ * the person changes it. Without that total the key's daily limit, which counts reserves, would let the agent book
  * about five times the amount a day at a 20% reserve. `budgetBuyer` builds the mandate from the
  * two, so the page, the SDK and Avow's API build the same one, and a person's edit can move only
  * the amount and the week's total.
@@ -56,10 +56,14 @@ export const SETUP_BUDGET_DAYS = 7n
 export const SETUP_BUDGET_DEFAULT = 100_000_000n
 
 /**
- * The rolling window a budget's total for the week counts back over, seven days in seconds. The
- * mandate carries the total as its limit over a period with this window.
+ * The rolling window a budget's total for the week counts back over, in seconds, which the mandate
+ * carries as its limit over a period. It's a day more than `SETUP_BUDGET_DAYS`, since a budget runs
+ * to the end of its last UTC day: one approved in the first second of a day lasts a second short of
+ * eight days. Over that window every commitment under the budget still counts at its last second,
+ * so the total holds for the budget's whole life. A window of seven days would drop the first
+ * hours' commitments before the end and let the agent commit the total twice.
  */
-export const SETUP_BUDGET_WEEK = SETUP_BUDGET_DAYS * DAY
+export const SETUP_BUDGET_WEEK = (SETUP_BUDGET_DAYS + 1n) * DAY
 
 /**
  * How many bookings at the budget's amount its total for the week comes to unless the person
@@ -131,7 +135,7 @@ const totalInBounds = (b: { amount: unknown; weeklyTotal: unknown }) =>
 export const setupBudgetJson = z
   .strictObject({
     amount: u256,
-    /** The most the agent's bookings may come to in any seven days, in micros. */
+    /** The most the agent's bookings may come to over the whole budget until it ends, in micros. */
     weeklyTotal: u256,
     suppliers: setupBuyerJson.shape.suppliers,
     expiry: u64,
@@ -141,7 +145,7 @@ export type SetupBudget = z.infer<typeof setupBudgetJson>
 
 /**
  * What a person sets a budget to: the most one booking may come to and the most its bookings may
- * come to in any seven days. A proposed budget carries the agent's figures, and a budget chosen
+ * come to over the whole budget until it ends. A proposed budget carries the agent's figures, and a budget chosen
  * carries the person's.
  */
 export type SetupBudgetChoice = Pick<SetupBudget, 'amount' | 'weeklyTotal'>
