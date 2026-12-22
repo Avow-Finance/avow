@@ -705,6 +705,29 @@ export const REASON_GUIDE: Record<ReasonCode, ReasonGuide> = {
       'An order for the same offer and quantity is already open, so a second one was not sent.',
     next: 'Read the open order with `order` and its id, and see it through or withdraw it before ordering again.',
   },
+  'purchase.superseded': {
+    area: 'booking',
+    happened:
+      'Another attempt of the same purchase took its place, so this one takes no reserve. Nothing was reserved for it.',
+    next: 'Ask for the same thing again. The answer says where the attempt that took its place stands.',
+  },
+  'purchase.unknown': {
+    area: 'booking',
+    happened: 'The business has no purchase with that id.',
+    next: 'Use the purchase id an earlier answer gave, or leave it out to start a new purchase.',
+  },
+  'purchase.unsettled': {
+    area: 'booking',
+    happened:
+      'Avow approved the reserve, and it can still land on the lock, so nothing new was sent.',
+    next: 'Wait two minutes and ask for the same thing again. The answer reads the lock first.',
+  },
+  'purchase.limit_reached': {
+    area: 'booking',
+    happened:
+      'Too many purchases were opened in the last hour, by the agent, its business or the whole sandbox.',
+    next: 'Wait until some of them are an hour old, then ask again. Nothing was sent.',
+  },
   'order.out_of_step': {
     area: 'booking',
     happened:
@@ -1788,7 +1811,7 @@ export const REASON_GUIDE: Record<ReasonCode, ReasonGuide> = {
   'message.replayed': {
     area: 'api',
     happened: 'The message has been used before, and a message is taken once.',
-    next: 'Sign a new message.',
+    next: 'Read where the first one got to before you sign a new message. A reserve it asked for may still land on the lock.',
   },
   'message.signature_invalid': {
     area: 'api',
