@@ -1,7 +1,7 @@
 import { mkdirSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { PassThrough } from 'node:stream'
+import { PassThrough, Writable } from 'node:stream'
 import { describe, expect, it } from 'vitest'
 import { serve } from './mcp.js'
 import { SANDBOX_DIR } from './platform.js'
@@ -35,6 +35,44 @@ describe('the MCP server over stdio', () => {
     expect(answersAtExit).toBe(2)
     expect(written.map((line) => (JSON.parse(line) as { id: number }).id)).toEqual([1, 2])
     expect(readdirSync(kept).map((f) => [f, readFileSync(join(kept, f), 'utf8')])).toEqual(before)
+  })
+
+  it('exits only once a client that reads slowly has every answer whole', async () => {
+    const input = new PassThrough()
+    let taken = ''
+    const output = new Writable({
+      highWaterMark: 1,
+      write(chunk: Buffer, _encoding, done) {
+        setTimeout(() => {
+          taken += chunk.toString()
+          done()
+        }, 30)
+      },
+    })
+    const atExit = new Promise<string>((resolve) => {
+      const dir = mkdtempSync(join(tmpdir(), 'avow-mcp-serve-'))
+      serve(dir, { input, output, exit: () => resolve(taken) })
+    })
+    for (let id = 1; id <= 5; id += 1) {
+      input.write(`${JSON.stringify({ jsonrpc: '2.0', id, method: 'ping' })}\n`)
+    }
+    input.end()
+    const answers = (await atExit).split('\n').filter(Boolean)
+    expect(answers.map((line) => (JSON.parse(line) as { id: number }).id)).toEqual([1, 2, 3, 4, 5])
+  })
+
+  it('exits when the client closed the end it reads from', async () => {
+    const input = new PassThrough()
+    const output = new Writable({
+      write(_chunk, _encoding, done) {
+        done(new Error('EPIPE'))
+      },
+    })
+    await new Promise<void>((exit) => {
+      serve(mkdtempSync(join(tmpdir(), 'avow-mcp-serve-')), { input, output, exit })
+      input.write(`${JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'ping' })}\n`)
+      input.end()
+    })
   })
 
   /** What the server writes back for `lines`, each a message parsed again, until it exits. */

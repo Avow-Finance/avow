@@ -1,6 +1,6 @@
 import { isJobOfferVersion, type OfferVersion } from '@avow-finance/spec'
 import { publishedOffers } from '../sandbox/published-offers.js'
-import { loadAgentItem, reachesGpuAdapter, type SandboxStore } from '../sandbox/store.js'
+import { inTurn, loadAgentItem, reachesGpuAdapter, type SandboxStore } from '../sandbox/store.js'
 import type { McpToolName } from './availability.js'
 import type { ToolAnswer } from './tool-answer.js'
 
@@ -196,18 +196,17 @@ export async function keptToolSets(store: SandboxStore): Promise<ToolSet[]> {
 
 /**
  * Adds sets to what the folder keeps turned on, and answers with all it keeps. A file that can't
- * be read throws here, so a failed read never writes over the sets kept before it.
+ * be read throws here, so a failed read never writes over the sets kept before it. Two calls at
+ * once take turns, so each adds to what the other kept.
  */
-export async function keepToolSets(
-  store: SandboxStore,
-  sets: readonly ToolSet[],
-): Promise<ToolSet[]> {
-  const kept = setsInFile(await store.read('tool-sets'))
-  const next = TOOL_SETS.filter((s) => s !== 'buying' && (kept.includes(s) || sets.includes(s)))
-  if (next.length !== kept.length)
-    await store.write('tool-sets', `${JSON.stringify({ sets: next })}\n`)
-  return next
-}
+export const keepToolSets = (store: SandboxStore, sets: readonly ToolSet[]): Promise<ToolSet[]> =>
+  inTurn(store, async () => {
+    const kept = setsInFile(await store.read('tool-sets'))
+    const next = TOOL_SETS.filter((s) => s !== 'buying' && (kept.includes(s) || sets.includes(s)))
+    if (next.length !== kept.length)
+      await store.write('tool-sets', `${JSON.stringify({ sets: next })}\n`)
+    return next
+  })
 
 /**
  * The sets the folder's own records show it already uses, so a developer who sold, bargained,

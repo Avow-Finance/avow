@@ -9,10 +9,22 @@ export interface ToolAnswer {
 }
 
 /**
+ * Whether a tool's own words say to call it again, such as "Call want again now". What stands in
+ * double quotes is another party's words, so it's passed over.
+ */
+function saysCallAgain(tool: string, text: string): boolean {
+  const own = text.replace(/"[^"]*"/g, '')
+  return new RegExp(
+    `(?<!\\b(?:don't|never|not) )\\bcall (?:again\\b|(?:it|${tool})\\b(?:[^.]|\\.(?=\\S))*?\\bagain\\b)`,
+    'i',
+  ).test(own)
+}
+
+/**
  * The answer a call sends, checked to be one JSON can carry. The types refuse a fact that isn't,
  * and a cast can still let one past them. Then the facts are dropped and a notice stands in for
  * them. The tool's words and whether it failed stay as they were, since a model told that a booking
- * it made failed would make it again.
+ * it made failed would make it again. The notice never says not to call a tool whose words say to.
  */
 export function sendable(tool: string, answer: ToolAnswer): ToolAnswer {
   try {
@@ -21,7 +33,7 @@ export function sendable(tool: string, answer: ToolAnswer): ToolAnswer {
   } catch {
     const notice = answer.isError
       ? `${tool} failed for the reason its text gives. This server also couldn't write the structured part of the answer, which is a separate fault in the server.`
-      : `The ${tool} call went through, and what its text says stands, so don't call it again to repeat it. Only the structured part of the answer is missing, since this server couldn't write it.`
+      : `The ${tool} call went through, and what its text says stands${saysCallAgain(tool, answer.text) ? '' : ", so don't call it again to repeat it"}. Only the structured part of the answer is missing, since this server couldn't write it.`
     return { ...answer, text: `${answer.text}\n\n${notice}`, structured: { notice } }
   }
 }

@@ -97,6 +97,18 @@ describe('the tool sets', () => {
     })
   })
 
+  it('keep both sets when two calls turn one on at once, from two stores on one folder', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'avow-sets-'))
+    for (let i = 0; i < 5; i += 1) {
+      const state = join(dir, String(i))
+      await Promise.all([
+        keepToolSets(fileStore(state), ['selling']),
+        keepToolSets(fileStore(state), ['auctions']),
+      ])
+      expect(await keptToolSets(fileStore(state))).toEqual(['selling', 'auctions'])
+    }
+  })
+
   it('keep the sets turned on in the folder, adding to what it kept', async () => {
     const store = memoryStore()
     expect(await keptToolSets(store)).toEqual([])

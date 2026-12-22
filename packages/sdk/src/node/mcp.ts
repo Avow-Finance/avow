@@ -164,7 +164,7 @@ import {
   openedSentence,
   pairingHeadline,
 } from './open-approval.js'
-import { fileStore, takeRun } from './platform.js'
+import { fileStore, takeRun, writesInPlace } from './platform.js'
 import {
   bookingSentence,
   declineSentence,
@@ -3584,6 +3584,25 @@ export interface ServeIo {
    * `process.exit(0)` by default.
    */
   exit?: () => void
+/** The longest the server waits for a client that stopped reading before it exits, in ms. */
+const LAST_WORDS_MS = 5_000
+
+/**
+ * Settles once everything written to `output` has gone out, or can't, since a client that closed
+ * its end reads no more. One that keeps it open and stops reading holds the server for a while only.
+ */
+function sentWhole(output: NodeJS.WritableStream): Promise<void> {
+  return new Promise((done) => {
+    const timer = setTimeout(done, LAST_WORDS_MS)
+    const over = () => {
+      clearTimeout(timer)
+      done()
+    }
+    output.once('error', over)
+    output.write('', over)
+  })
+}
+
 }
 
 /** What the server tells every client about its tools, after the agent's folder. */
@@ -3624,10 +3643,14 @@ export function serve(
   const written = (message: object) => JSON.stringify({ jsonrpc: '2.0', ...message })
   const send = (text: string) => {
     io.output.write(`${text}\n`)
+  // A client that closed the end it reads from hears nothing more, so the server ends as it does
+  // when the client closes its input.
+  io.output.on('error', () => lines.close())
   }
   const lines = createInterface({ input: io.input })
   lines.on('close', () => {
     void Promise.allSettled([...inFlight])
+      .then(() => Promise.all([sentWhole(io.output), writesInPlace()]))
       .then(() => agent.stop())
       .catch(() => {})
       .then(() => (io.exit ?? (() => process.exit(0)))())
