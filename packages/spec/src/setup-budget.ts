@@ -272,6 +272,41 @@ export function setupBudgetProblem(
 }
 
 /**
+ * Whether a buyer's mandate is shaped as `budgetBuyer` builds one: a first mandate, replacing
+ * none, that hands no booking to a person, names exactly `SETUP_BUDGET_CATEGORIES`, holds one
+ * figure as its price limit, its most for one commitment and its most held at once, and counts a
+ * total over `SETUP_BUDGET_WEEK`. It reads the mandate alone, so the SDK, which holds nothing of
+ * the setup but the mandate, reads it the same way anywhere. Read it on the first mandate in a
+ * key's chain, the one the key was put on with, and pass what it says to `checkMandate` as
+ * `beganAsBudget`, so a replacement never lifts what a key began under. A mandate an administrator
+ * signed by hand in that exact shape reads as a budget too, which only refuses more.
+ */
+export function isSetupBudgetMandate(
+  m: Pick<
+    Mandate,
+    | 'approvalRule'
+    | 'categories'
+    | 'capPerCommitment'
+    | 'capOpenReserves'
+    | 'priceCapPerCommitment'
+    | 'pricePeriodLimit'
+  > & { replaces?: unknown },
+): boolean {
+  const categories = [...m.categories].sort()
+  const budget = [...SETUP_BUDGET_CATEGORIES].sort()
+  return (
+    m.replaces === undefined &&
+    m.approvalRule.kind === 'never' &&
+    categories.length === budget.length &&
+    categories.every((c, i) => c === budget[i]) &&
+    m.priceCapPerCommitment !== undefined &&
+    m.priceCapPerCommitment === m.capPerCommitment &&
+    m.capPerCommitment === m.capOpenReserves &&
+    m.pricePeriodLimit?.period === SETUP_BUDGET_WEEK
+  )
+}
+
+/**
  * Why the buyer's mandate a budget lands doesn't hold the agent to it, or null when it does. Beside
  * the limits `mandateCarriesSetupBuyer` checks, the mandate lets the agent book within them without
  * asking, and the agent's key holds one payment limit, in the token, of `amount` a day. Whether
@@ -358,4 +393,29 @@ export function setupWeeklyTotalBounds(amount: bigint): {
     most: setupBudgetWeeklyMost(amount),
     default: setupBudgetWeeklyDefault(amount),
   }
+}
+
+/**
+ * Which choices a deployment's setups may offer beside a booking. `budget` says whether Avow takes
+ * a setup that offers a budget. A deployment that serves no such answer, or one that can't be
+ * read, takes none, so the SDK offers Allow once alone there.
+ */
+export interface SetupChoices {
+  readonly budget: boolean
+}
+
+/** What a deployment takes when it says nothing: Allow once alone. */
+export const NO_SETUP_CHOICES: SetupChoices = { budget: false }
+
+/**
+ * The choices as a deployment publishes them at `SANDBOX_PATHS.setupChoices`. The reader is
+ * lenient, leaving out any field it doesn't know, so a deployment can add a choice later without
+ * an SDK from before it reading the answer as unreadable.
+ */
+export const setupChoicesJson = z.object({ budget: z.boolean() })
+
+/** Reads a deployment's setup choices, as `NO_SETUP_CHOICES` when the answer doesn't read. */
+export function parseSetupChoices(json: unknown): SetupChoices {
+  const read = setupChoicesJson.safeParse(json)
+  return read.success ? { budget: read.data.budget } : NO_SETUP_CHOICES
 }

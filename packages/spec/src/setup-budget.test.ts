@@ -5,7 +5,7 @@ import { formatUsd } from './amount-words.js'
 import { approvalBasisHash, approvalTermsHash } from './approval-request.js'
 import { defaultBusinessName } from './business-name.js'
 import { digestOf, humanApprovalTypedData, mandateHash } from './eip712.js'
-import { periodLimitProblem, validateMandate } from './mandate.js'
+import { budgetDependenciesProblem, periodLimitProblem, validateMandate } from './mandate.js'
 import { termsPrice } from './price.js'
 import { SERVICE_ORDER_CLOCK_SKEW } from './service-order.js'
 import {
@@ -21,12 +21,15 @@ import {
   setupApprovalProblem,
   setupApprovalRuleKind,
   setupApprovalTypedData,
+  setupBookingAnswerJson,
   setupBookingApprovalDigest,
   setupCompletionBookingProblem,
   setupCompletionJson,
   setupCompletionJsonWith,
 } from './setup-approval.js'
 import {
+  BOUND_SIGNATURE,
+  isBoundBookingApproval,
   type SetupBooking,
   setupBookingApprovalExpiry,
   setupBookingApprovalOf,
@@ -36,7 +39,10 @@ import {
 import {
   budgetBuyer,
   isBudgetBuyer,
+  isSetupBudgetMandate,
   isWeeklyBudgetEnd,
+  NO_SETUP_CHOICES,
+  parseSetupChoices,
   SETUP_BUDGET_CATEGORIES,
   SETUP_BUDGET_DAYS,
   SETUP_BUDGET_DEFAULT,
@@ -779,6 +785,15 @@ describe("a setup's approval that binds its booking's approval", () => {
     expect(setupApprovalJson.safeParse({ ...json, bookingApproval: zeroHash }).success).toBe(false)
   })
 
+  it('reads as a SetupApproval, so a parsed one goes straight to its digest', () => {
+    const read: SetupApproval = setupApprovalJson.parse(wire(binding))
+    expect(setupApprovalDigest(read, DOMAIN)).toBe(setupApprovalDigest(binding, DOMAIN))
+    // One that binds no booking leaves the field out, and keeps its version 1 digest.
+    const plain: SetupApproval = setupApprovalJson.parse(wire(approval))
+    expect(Object.keys(plain)).not.toContain('bookingApproval')
+    expect(setupApprovalDigest(plain, DOMAIN)).toBe(setupApprovalDigest(approval, DOMAIN))
+  })
+
   it('binds a booking approval only when it approves a booking', () => {
     const c = { now: NOW, ceilings: NO_SETUP_CEILINGS }
     const held = { ...request, terms: { ...terms } }
@@ -1174,5 +1189,101 @@ describe("a budget's total for the week", () => {
         chosen,
       ),
     ).toBe(false)
+  })
+})
+
+describe('a mandate that is a weekly budget', () => {
+  const m: Mandate = {
+    ...demoMandate(account.address, agent.address),
+    suppliers: budget.suppliers,
+    categories: [...SETUP_BUDGET_CATEGORIES],
+    capPerCommitment: LEAST,
+    capOpenReserves: LEAST,
+    priceCapPerCommitment: LEAST,
+    pricePeriodLimit: { amount: setupBudgetWeeklyDefault(LEAST), period: SETUP_BUDGET_WEEK },
+    approvalRule: { kind: 'never' },
+    paymentLimits: [{ token: TOKEN.token, amount: LEAST, period: DAY }],
+    expiry: budget.expiry,
+  }
+  const chained = {
+    ...booking.terms,
+    version: CHAINED_TERMS_VERSION,
+    dependencyCheck: 'buyer',
+    dependencies: [],
+  }
+
+  it('reads as one exactly when it has the shape budgetBuyer builds', () => {
+    expect(isSetupBudgetMandate(m)).toBe(true)
+    expect(isSetupBudgetMandate({ ...m, categories: ['service', 'compute'] })).toBe(true)
+    expect(isSetupBudgetMandate({ ...m, approvalRule: { kind: 'always' } })).toBe(false)
+    expect(isSetupBudgetMandate({ ...m, categories: ['service'] })).toBe(false)
+    expect(isSetupBudgetMandate({ ...m, capOpenReserves: LEAST * 2n })).toBe(false)
+    expect(isSetupBudgetMandate({ ...m, replaces: id('earlier') })).toBe(false)
+    const { pricePeriodLimit: _p, ...unlimited } = m
+    expect(isSetupBudgetMandate(unlimited)).toBe(false)
+    const { priceCapPerCommitment: _c, ...unpriced } = m
+    expect(isSetupBudgetMandate(unpriced)).toBe(false)
+  })
+
+  it('books nothing that relies on another commitment, and plain terms as before', () => {
+    expect(budgetDependenciesProblem(isSetupBudgetMandate(m), chained)).toBe(
+      'mandate.budget_dependencies',
+    )
+    expect(budgetDependenciesProblem(isSetupBudgetMandate(m), booking.terms)).toBeNull()
+    expect(budgetDependenciesProblem(false, chained)).toBeNull()
+  })
+
+  it('reads only on the first mandate, so a replacement never lifts the rule', () => {
+    // A replacement names what it replaces, so it never reads as a budget itself, and the rule
+    // goes by the first mandate in the key's chain.
+    const replaced = { ...m, replaces: id('the first mandate'), approvalRule: { kind: 'always' } }
+    expect(isSetupBudgetMandate(replaced as Mandate)).toBe(false)
+    expect(budgetDependenciesProblem(isSetupBudgetMandate(m), chained)).toBe(
+      'mandate.budget_dependencies',
+    )
+  })
+})
+
+describe("a setup's booking approval as Avow serves it", () => {
+  const approval = setupBookingApprovalOf(
+    { requestId: REQUEST_ID, booking, mandateHash: id('mandate') },
+    setupBookingApprovalExpiry(booking, NOW),
+  )
+
+  it('reads a bound one in its envelope with the empty signature, unchanged', () => {
+    expect(setupBookingAnswerJson.safeParse({ booking: null }).success).toBe(true)
+    const envelope = {
+      type: 'HumanApproval' as const,
+      schemaVersion: '1',
+      chainId: DOMAIN.chainId,
+      lock: DOMAIN.verifyingContract,
+      message: approval,
+      signature: BOUND_SIGNATURE,
+    }
+    const read = setupBookingAnswerJson.safeParse({ booking: wire(envelope) })
+    expect(read.success && read.data.booking).toEqual(envelope)
+    expect(read.success && read.data.booking && isBoundBookingApproval(read.data.booking)).toBe(
+      true,
+    )
+    expect(isBoundBookingApproval({ signature: '0xabcdef' })).toBe(false)
+    // An answer in any other shape is refused, so nothing funds from it.
+    expect(setupBookingAnswerJson.safeParse({ boundBooking: wire(approval) }).success).toBe(false)
+  })
+})
+
+describe('the setup choices a deployment publishes', () => {
+  it('reads budget true or false, ignoring fields it does not know', () => {
+    expect(parseSetupChoices({ budget: true })).toEqual({ budget: true })
+    expect(parseSetupChoices({ budget: false })).toEqual({ budget: false })
+    expect(parseSetupChoices({ budget: true, later: 'a choice from a newer deployment' })).toEqual({
+      budget: true,
+    })
+  })
+
+  it('reads anything else as no budgets, so a setup is offered as Allow once alone', () => {
+    for (const json of [null, {}, { budget: 'yes' }, [], 'true']) {
+      expect(parseSetupChoices(json)).toEqual(NO_SETUP_CHOICES)
+    }
+    expect(NO_SETUP_CHOICES).toEqual({ budget: false })
   })
 })

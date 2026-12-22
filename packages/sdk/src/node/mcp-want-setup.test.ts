@@ -1,7 +1,16 @@
 import { mkdtempSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { SERVICE_CATEGORY, type ServiceOfferVersion, setupAskJson } from '@avow-finance/spec'
+import {
+  BOUND_SIGNATURE,
+  budgetBuyer,
+  isSetupBudgetMandate,
+  SERVICE_CATEGORY,
+  type ServiceOfferVersion,
+  type SetupBudget,
+  setupAskJson,
+  setupBudgetJson,
+} from '@avow-finance/spec'
 import { describe, expect, it, vi } from 'vitest'
 import { loadAgentItem } from '../sandbox/store.js'
 import { loadPendingWant } from '../sandbox/want-setup.js'
@@ -78,6 +87,10 @@ describe('a want from an agent whose person has no business', () => {
       capOpenReserves: '76800000',
       pricePeriodLimit: null,
     })
+    // Beside it the page offers a budget the person may choose instead: the want's $400 a booking,
+    // three bookings' worth in any seven days, with the test sellers.
+    expect(terms.budget).toMatchObject({ amount: '400000000', weeklyTotal: '1200000000' })
+    expect((terms.budget as unknown as { suppliers: string[] }).suppliers).toContain(TINDERBROOK)
     // The setup approves one booking, fixed now: this seller, these units, its reserve.
     const proposedBooking = terms.booking as Record<string, string>
     expect(proposedBooking).toMatchObject({
@@ -102,19 +115,19 @@ describe('a want from an agent whose person has no business', () => {
     )
     expect(asked.structured.reading).toBe(reading)
     expect(send).toBe(
-      "Waiting for your person's approval to set up a business for this want, and nothing was booked. Send your person the line with how this agent read their want, then the next six sentences as they are.",
+      "Waiting for your person's approval to set up a business for this want, and nothing was booked. Send your person the line with how this agent read their want, then the next seven sentences as they are.",
     )
-    // What the agent reads aloud is six short sentences: what one approval grants and until when
+    // What the agent reads aloud is seven short sentences: what one approval grants and until when
     // in the person's own time, the one booking in their words with its total, what's held now and
-    // that the key moves it once, when and how the price is paid apart from the reserve, when the
-    // booking has to be approved by and that it lapses after, the link and code, and that the link
-    // grants nothing.
+    // that the key moves it once, the budget the page offers instead, when and how the price is
+    // paid apart from the reserve, when the booking has to be approved by and that it lapses
+    // after, the link and code, and that the link grants nothing.
     const relay = asked.text.split('\n\n')[2] ?? ''
     expect(relay).toMatch(
-      /^One approval with a new passkey sets up "Zushi Labs" and lets your agent commit only with Tinderbrook Compute \(test business\), only for services, holding at most \$76\.80 at once, until \w{3} \d+ \w{3}, 8:59 am \(UTC\+9\)\. Then it books 192 H100 hours for \$384 in total and holds \$76\.80 in your lock now, and the page sets this agent's key to move that \$76\.80 once, so it makes this one booking and no other\. The \$384 is due 7 days after the delivery deadline, by the seller's invoice, and the \$76\.80 held comes back unless the seller charges a late cancellation or a no-show, and a test business bills nothing\. Approve it by \w{3} \d+ \w{3}, \d+:\d{2} [ap]m \(UTC\+9\), since the booking lapses after that and this agent has to ask again\. Open https:\/\/testnet\.avow\.finance\/#setup-\S+ and check it shows pairing code [A-Z0-9-]+\. The link grants nothing by itself\.$/,
+      /^One approval with a new passkey sets up "Zushi Labs" and lets your agent commit only with Tinderbrook Compute \(test business\), only for services, holding at most \$76\.80 at once, until \w{3} \d+ \w{3}, 8:59 am \(UTC\+9\)\. Then it books 192 H100 hours for \$384 in total and holds \$76\.80 in your lock now, and the page sets this agent's key to move that \$76\.80 once, so it makes this one booking and no other\. Or the page lets you allow up to \$400 a booking and \$1,200 in any seven days with Avow's test sellers, each a test business, until \w{3} \d+ \w{3}, 8:59 am \(UTC\+9\), so this agent books this one and later ones within those limits without asking, held to both by its SDK's check and Avow's API\. The \$384 is due 7 days after the delivery deadline, by the seller's invoice, and the \$76\.80 held comes back unless the seller charges a late cancellation or a no-show, and a test business bills nothing\. Approve it by \w{3} \d+ \w{3}, \d+:\d{2} [ap]m \(UTC\+9\), since the booking lapses after that and this agent has to ask again\. Open https:\/\/testnet\.avow\.finance\/#setup-\S+ and check it shows pairing code [A-Z0-9-]+\. The link grants nothing by itself\.$/,
     )
     expect(relay).not.toMatch(/in total, up to|spend up to|balance|a day/)
-    expect(relay.length).toBeLessThan(900)
+    expect(relay.length).toBeLessThan(1200)
     expect(asked.text).toMatch(
       /can be approved until .+ After that, call cancel_setup and want again/,
     )
@@ -220,6 +233,116 @@ describe('a want from an agent whose person has no business', () => {
     expect(await loadPendingWant(store)).toBeNull()
   })
 
+  /** The mandate each choice lands, as folder options, from the budget the setup offered. */
+  const allowOnce = () => ({
+    suppliers: [TINDERBROOK],
+    categories: [SERVICE_CATEGORY],
+    approvalRule: { kind: 'always' as const },
+  })
+  const theBudget = (offered: SetupBudget) => {
+    const b = budgetBuyer(offered, offered)
+    return {
+      suppliers: b.suppliers,
+      categories: b.categories ?? [],
+      caps: { perCommitment: b.capPerCommitment, atOnce: b.capOpenReserves },
+      ...(b.priceLimit === undefined ? {} : { priceCap: b.priceLimit }),
+      ...(b.pricePeriodLimit ? { period: b.pricePeriodLimit } : {}),
+      approvalRule: { kind: 'never' as const },
+    }
+  }
+
+  it.each([
+    ['Allow once', allowOnce, false],
+    ['the budget', theBudget, true],
+  ] as const)(
+    'funds the booking through the setup booking path with the approval its setup bound, for %s',
+    {
+      timeout: 20_000,
+    },
+    async (_, chosen, budgetShaped) => {
+      const dir = mkdtempSync(join(tmpdir(), 'avow-mcp-want-setup-'))
+      const store = fileStore(join(dir, SANDBOX_DIR))
+      const fake = avow()
+      const agent = mcpAgent(dir, { fetch: fake.fetch, pollEvery: 20 })
+      await agent.call('want', {
+        what: 'H100 hour',
+        quantity: 192,
+        deliver_by: by(),
+        max_total: 400,
+        asked_in_words: WORDS,
+        business_name: 'Zushi Labs',
+        country: 'JP',
+      })
+      const terms = fake.asks[0]?.terms as Record<string, Record<string, string>>
+      const proposed = terms.booking ?? {}
+      const offered = setupBudgetJson.parse(terms.budget)
+      // The person chose on the page, and the agent picks up the mandate their choice landed,
+      // built for the budget as budgetBuyer builds it, so the SDK reads it as a budget's.
+      const made = await folderWithAgent(BUYER, chosen(offered))
+      const item = await loadAgentItem(made.store)
+      if (!item) throw new Error('the folder holds an agent')
+      expect(isSetupBudgetMandate(item.mandate.message)).toBe(budgetShaped)
+      fake.useMandate(item.mandateHash)
+      // One touch signed the setup and bound the booking's approval, so Avow serves it with the empty
+      // signature.
+      fake.useBooking({
+        type: 'HumanApproval',
+        schemaVersion: '1',
+        chainId: deployment.chainId,
+        lock: LOCK,
+        message: {
+          mandateHash: item.mandateHash,
+          commitmentId: proposed.commitmentId,
+          termsHash: proposed.termsHash,
+          supplier: TINDERBROOK,
+          payee: proposed.payee,
+          amount: '76800000',
+          nonce: BigInt(`0x${'ab'.repeat(16)}`).toString(),
+          expiry: String(Math.floor(Date.now() / 1000) + 600),
+        },
+        signature: BOUND_SIGNATURE,
+      })
+      await store.write('agent', (await made.store.read('agent')) as string)
+      fake.end()
+      await agent.call('status', {})
+      await agent.call('want', {})
+      // Exactly the booking the person approved is ordered, once, under the id and salt fixed before.
+      expect(fake.searches).toHaveLength(0)
+      expect(fake.orders).toHaveLength(1)
+      expect(fake.orders[0]).toMatchObject({
+        quantity: 192,
+        commitmentId: proposed.commitmentId,
+        salt: proposed.salt,
+      })
+    },
+  )
+
+  it('offers Allow once alone where Avow takes no budget, so the setup is never refused for one', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'avow-mcp-want-setup-'))
+    const fake = avow({ budgets: false })
+    const agent = mcpAgent(dir, { fetch: fake.fetch, pollEvery: 20 })
+    const asked = await agent.call('want', {
+      what: 'H100 hour',
+      quantity: 192,
+      deliver_by: by(),
+      max_total: 400,
+      asked_in_words: WORDS,
+      business_name: 'Zushi Labs',
+      country: 'JP',
+    })
+    expect(asked.isError).toBe(false)
+    expect(fake.asks).toHaveLength(1)
+    const terms = fake.asks[0]?.terms as Record<string, unknown>
+    // The setup approves the one booking, and offers no budget the deployment would refuse.
+    expect(terms.booking).toBeDefined()
+    expect(terms.budget).toBeUndefined()
+    expect(setupAskJson.safeParse(fake.asks[0]).success).toBe(true)
+    expect(asked.text).toContain('then the next six sentences as they are')
+    expect(asked.text).toContain('so it makes this one booking and no other')
+    expect(asked.text).not.toMatch(/Or the page lets you|any seven days/)
+    fake.end()
+  })
+
   it('opens the page it just asked for on this computer, and books the moment the approval lands', {
     timeout: 20_000,
   }, async () => {
@@ -272,7 +395,7 @@ describe('a want from an agent whose person has no business', () => {
     expect(leads).toMatch(/^The approval page opened by itself .+ before anything else\.$/)
     expect(reading).toMatch(/^8 H100s × 24 hours = 192 H100 hours, by /)
     expect(send).toBe(
-      "Waiting for your person's approval to set up a business for this want, and nothing was booked. Send your person the pairing code line first, then the line with how this agent read their want, then the next six sentences as they are.",
+      "Waiting for your person's approval to set up a business for this want, and nothing was booked. Send your person the pairing code line first, then the line with how this agent read their want, then the next seven sentences as they are.",
     )
     expect(asked.text).toMatch(/Approve it by .+, since the booking lapses after that/)
     expect(asked.text).toMatch(
@@ -620,6 +743,8 @@ describe('a want from an agent whose person has no business', () => {
     expect(fake.asks).toHaveLength(1)
     const terms = fake.asks[0]?.terms as Record<string, Record<string, unknown>>
     const booking = terms.booking as Record<string, Record<string, Record<string, unknown>>>
+    // A booking at the seller's firm quote carries the budget beside it too, at the want's $400.
+    expect(terms.budget).toMatchObject({ amount: '400000000', weeklyTotal: '1200000000' })
     expect(booking.quote?.signed?.message).toMatchObject({
       unitPrice: '2000000',
       quantity: 192,
@@ -630,7 +755,7 @@ describe('a want from an agent whose person has no business', () => {
     expect(asked.structured).toMatchObject({
       firmQuote: { outcome: 'agreed', opening: 337.92, agreed: 384, reserve: 76.8 },
     })
-    expect(asked.text).toMatch(/then the next eight sentences as they are\./)
+    expect(asked.text).toMatch(/then the next nine sentences as they are\./)
     const relay = asked.text.split('\n\n')[2] ?? ''
     expect(relay).toMatch(
       /^Tinderbrook Compute \(test business\) asked \$422\.40\. Its agent agreed \$384\. One approval with a new passkey/,

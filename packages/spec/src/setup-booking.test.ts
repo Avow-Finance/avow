@@ -7,6 +7,7 @@ import {
   setupCompletionBookingProblem,
 } from './setup-approval.js'
 import {
+  BOUND_SIGNATURE,
   type SetupBooking,
   sameSetupBooking,
   setupBookingApprovalExpiry,
@@ -434,5 +435,38 @@ describe("a reserve asked with a setup's booking approval", () => {
   it('refuses an approval at or past its expiry', () => {
     expect(setupBookingReserveProblem(kept, asked, expiry - 1n)).toBeNull()
     expect(setupBookingReserveProblem(kept, asked, expiry)).toBe('setup.booking_lapsed')
+  })
+
+  describe('bound by the setup approval, sent with the empty signature', () => {
+    const bound = { ...signed, signature: BOUND_SIGNATURE }
+    const keptBound = { booking, approval: bound }
+
+    it('passes exactly the kept bound approval, sent back unchanged', () => {
+      expect(BOUND_SIGNATURE).toBe('0x')
+      expect(setupBookingReserveProblem(keptBound, { ...asked, approval: bound }, NOW)).toBeNull()
+    })
+
+    it('never stands for a signed approval, nor a signed one for it', () => {
+      expect(setupBookingReserveProblem(keptBound, asked, NOW)).toBe('setup.booking_mismatch')
+      expect(setupBookingReserveProblem(kept, { ...asked, approval: bound }, NOW)).toBe(
+        'setup.booking_mismatch',
+      )
+    })
+
+    it('refuses another message, lock or reserve, and lapses at its expiry', () => {
+      const other = { ...bound, message: { ...bound.message, expiry: expiry - 1n } }
+      for (const change of [
+        { approval: other },
+        { approval: { ...bound, lock: OTHER_LOCK } },
+        { approval: bound, reserve: 1n },
+      ]) {
+        expect(setupBookingReserveProblem(keptBound, { ...asked, ...change }, NOW)).toBe(
+          'setup.booking_mismatch',
+        )
+      }
+      expect(setupBookingReserveProblem(keptBound, { ...asked, approval: bound }, expiry)).toBe(
+        'setup.booking_lapsed',
+      )
+    })
   })
 })

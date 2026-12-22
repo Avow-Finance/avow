@@ -11,6 +11,7 @@ import {
   SETUP_ASKED_WORDS_RULE,
   SETUP_BOOKING_REFRESHES_MAX,
   type SetupBooking,
+  type SetupBudget,
   type SetupBuyer,
   setupAskedWordsJson,
   setupBookingLapse,
@@ -283,7 +284,13 @@ export const nextSentences = (sentences: readonly string[]): string =>
 export function relayLines(
   choice: Extract<WantSetupChoice, { kind: 'propose' }>,
   want: Want,
-  s: { link: string; pairingCode: string; bookingRefreshes: boolean },
+  s: {
+    link: string
+    pairingCode: string
+    bookingRefreshes: boolean
+    /** The budget the setup offers, as Avow took it, so the words match the page. */
+    budget: SetupBudget | null
+  },
   opened = false,
 ): string[] {
   const { proposal, candidate } = choice
@@ -295,6 +302,7 @@ export function relayLines(
       ? [
           `One approval with a new passkey sets up ${quotedText(proposal.business.legalName)} and lets ${agentAloud(proposal.label)} commit only with ${sellerAloud(candidate)}, only for services, ${capsWords(b)}, until ${momentWords(b.expiry, want.offsetMinutes)}.`,
           `Then it books ${bookingWords(want, candidate.version.item.name)} for ${formatUsd(priced.total)} in total and holds ${formatUsd(priced.reserve)} in your lock now, and the page sets this agent's key to move that ${formatUsd(priced.reserve)} once, so it makes this one booking and no other.`,
+          ...(s.budget ? [budgetWords(s.budget, want)] : []),
         ]
       : [
           // A fit the agent bargains for fixes no booking, so its key keeps the daily limit.
@@ -310,6 +318,14 @@ export function relayLines(
     'The link grants nothing by itself.',
   ]
 }
+
+/**
+ * The budget the page offers beside the booking, in one sentence: what it allows each booking and
+ * in any seven days, with whom and until when, and which layers hold the agent to the price and
+ * the week's total. The person picks on the page, and the agent never does.
+ */
+export const budgetWords = (budget: SetupBudget, want: Pick<Want, 'offsetMinutes'>) =>
+  `Or the page lets you allow up to ${formatUsd(budget.amount)} a booking and ${formatUsd(budget.weeklyTotal)} in any seven days with Avow's test sellers, each a test business, until ${momentWords(budget.expiry, want.offsetMinutes)}, so this agent books this one and later ones within those limits without asking, held to both by its SDK's check and Avow's API.`
 
 /**
  * What the model knows about a setup page that the person doesn't need read to them. A setup that

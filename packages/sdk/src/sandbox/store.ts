@@ -259,6 +259,13 @@ export interface WorkerItem {
   /** The agent's key on the business account, which funds every reserve the worker makes. */
   agentKey: Address
   mandate: MandateProof
+  /**
+   * The mandate the agent's key was put on with, first in its chain, so the worker's own check
+   * reads whether the key began under a setup's weekly budget. Null for a worker handed out before
+   * it was kept, whose own check then reads `mandate`, and the agent's signer, which holds the
+   * key's first mandate, still refuses what the rule refuses.
+   */
+  keyMandate: MandateProof | null
   sliceId: Hex
   label: string | null
   suppliers: SandboxSupplier[]
@@ -287,11 +294,18 @@ export async function loadWorkerItem(store: SandboxStore): Promise<WorkerItem | 
     lock: business.lock,
   })
   if (!mandate.ok) return null
+  const expected = { chainId: business.chainId, lock: business.lock }
+  const keyMandate =
+    json.keyMandate === undefined || json.keyMandate === null
+      ? null
+      : parseMandateProof(json.keyMandate, expected)
+  if (keyMandate !== null && !keyMandate.ok) return null
   return {
     workerKey: json.workerKey,
     business,
     agentKey: json.agentKey as Address,
     mandate: mandate.value,
+    keyMandate: keyMandate === null ? null : keyMandate.value,
     sliceId: json.sliceId,
     label: json.label,
     suppliers,

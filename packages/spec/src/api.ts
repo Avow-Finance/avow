@@ -63,7 +63,10 @@ export interface ReserveApprovalRequest {
   agreement: SignedAgreement
   /** Which key funds the reserve, the agent's or the administrator's. */
   fundedBy: 'agent' | 'administrator'
-  /** The administrator's approval, when the mandate asks for one. */
+  /**
+   * The administrator's approval, when the mandate asks for one, or a setup's booking approval. One
+   * the setup's approval bound comes back exactly as Avow served it, with `BOUND_SIGNATURE`.
+   */
   humanApproval?: Signed<HumanApproval>
 }
 
@@ -260,7 +263,7 @@ export const reserveApprovalRequestJson = z.strictObject({
   agreement: signedJson('The terms agreement both sides signed, as a SignedAgreement'),
   fundedBy: z.enum(['agent', 'administrator']),
   humanApproval: signedJson(
-    "The administrator's approval of this reserve, as a signed HumanApproval, when the mandate asks for one",
+    "The administrator's approval of this reserve, as a signed HumanApproval, when the mandate asks for one. A setup's booking approval that the setup's approval bound comes back exactly as Avow served it, with the empty signature 0x, BOUND_SIGNATURE",
   ).optional(),
 })
 

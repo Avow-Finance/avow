@@ -167,17 +167,31 @@ describe('the reserve approval request Avow takes', () => {
   const request = { ...plainRequest, terms: chained }
   /** Terms as the verifier's dependency check gives them once every booking they name passed. */
   const checked = (terms: typeof chained) => terms as CheckedChainedTerms
-  const decide = (terms: MandateCheckInput['request']['terms'], openReserves = 0n) =>
+  const decide = (
+    terms: MandateCheckInput['request']['terms'],
+    openReserves = 0n,
+    beganAsBudget = false,
+  ) =>
     checkMandate({
       mandate,
       request: { ...plainRequest, terms },
       token: TOKEN,
       openReserves,
       committedInPeriod: 0n,
+      beganAsBudget,
       revoked: false,
       now: NOW,
       profile: TESTNET_DEMO_PROFILE,
     })
+
+  it('refuses version 3 terms for a key that began under a weekly budget, and plain ones not', () => {
+    expect(decide(checked(chained))).toEqual({ result: 'approved', reason: 'approved' })
+    expect(decide(checked(chained), 0n, true)).toEqual({
+      result: 'denied',
+      reason: 'mandate.budget_dependencies',
+    })
+    expect(decide(plain, 0n, true)).toEqual({ result: 'approved', reason: 'approved' })
+  })
 
   it('reads version 3 terms whole, with the bookings they rely on, and version 2 as before', () => {
     expect(parseReserveRequest(roundTrip(request)).terms).toEqual(chained)

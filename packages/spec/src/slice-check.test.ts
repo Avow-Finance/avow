@@ -97,6 +97,7 @@ async function input(
       mandate: m.pricePeriodLimit ? 0n : 'not_counted',
       slices: slices.map((s) => (s.pricePeriodLimit ? 0n : 'not_counted')),
     },
+    beganAsBudget: false,
     revoked: false,
     now: NOW,
     profile: TESTNET_DEMO_PROFILE,

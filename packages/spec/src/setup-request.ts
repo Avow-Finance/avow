@@ -334,6 +334,25 @@ export function setupDailyLimitProblem(
 }
 
 /**
+ * Why a budget an agent offers beside `booking` can't stand at `now`, or null when it can: at its
+ * own amount and total for the week as `setupBudgetProblem` reads it, with the mandate
+ * `budgetBuyer` builds from it within the ceilings and its amount a day within the daily ceiling,
+ * since the agent's key moves up to the amount a day. `setupTermsProblem` runs it on an offered
+ * budget, and an agent's SDK runs it before it offers one, so it offers none nobody could approve.
+ */
+export function setupOfferedBudgetProblem(
+  budget: SetupBudget,
+  booking: SetupBooking,
+  c: { now: bigint; ceilings: SetupCeilings },
+): SetupProblem | null {
+  return (
+    setupBudgetProblem(budget, budget, booking, c.now) ??
+    setupCeilingProblem({ buyer: budgetBuyer(budget, budget), seller: null }, c) ??
+    setupDailyLimitProblem(budget.amount, c.ceilings)
+  )
+}
+
+/**
  * Why the payment limits a setup's buyer's mandate gives the agent's key ask for more than the
  * ceilings allow, or null when they don't. The setup page sets them, not the agent, so they're
  * outside a setup's terms and are read from the mandate that carries them out. Each limit holds no
@@ -483,15 +502,8 @@ export function setupTermsProblem(
       const booked = setupBookingProblem(t.booking, t, c.now)
       if (booked) return booked
       if (t.budget !== undefined) {
-        const offered = setupBudgetProblem(t.budget, t.budget, t.booking, c.now)
+        const offered = setupOfferedBudgetProblem(t.budget, t.booking, c)
         if (offered) return offered
-        const over = setupCeilingProblem(
-          { buyer: budgetBuyer(t.budget, t.budget), seller: null },
-          c,
-        )
-        if (over) return over
-        const daily = setupDailyLimitProblem(t.budget.amount, c.ceilings)
-        if (daily) return daily
       }
     }
     // The page opens with what the person asked for, so the booking beside it has to carry it out.

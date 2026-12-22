@@ -2,6 +2,7 @@ import {
   offerItemOf,
   quotedText,
   type ReasonCode,
+  type SetupBudget,
   type SetupBuyer,
   type TestSeller,
 } from '@avow-finance/spec'
@@ -122,6 +123,8 @@ export type SetupState =
       bookingRefreshes: boolean
       /** Whether the proposed buyer's mandate names Avow's demo GPU supplier, which only book reaches. */
       demoGpu: boolean
+      /** The budget the setup offers beside its booking, as Avow took it, or null for none. */
+      budget: SetupBudget | null
     }
   | { at: 'executing'; requestId: string }
   /** The person signed in to a business they already have, and the agent waits for its approval. */
@@ -158,6 +161,7 @@ function stateOf(s: SetupStanding): SetupState {
       earlierLink: 'none',
       bookingRefreshes: setupBookingRefreshes(r),
       demoGpu: namesDemoGpu(r.terms.buyer?.suppliers),
+      budget: r.terms.budget ?? null,
     }
   }
   return { at: 'executing', requestId: r.id }
@@ -276,6 +280,7 @@ export function mcpSetup(o: { store: SandboxStore; fetch?: typeof fetch; pollEve
               earlierLink: e.earlierLink,
               bookingRefreshes: e.bookingRefreshes,
               demoGpu: namesDemoGpu(proposal?.buyer?.suppliers),
+              budget: e.budget,
             })
           } else if (e.type === 'executing' && latest?.at === 'waiting') {
             latest = { at: 'executing', requestId: latest.requestId }

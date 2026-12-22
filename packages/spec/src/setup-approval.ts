@@ -133,27 +133,38 @@ export interface SetupApproval {
 export const isBookingApprovalDigest = (h: string): h is Hex =>
   /^0x[0-9a-f]{64}$/.test(h) && h !== zeroHash
 
-export const setupApprovalJson = z.strictObject({
-  requestId: z
-    .string()
-    .regex(/^0x[0-9a-f]{32}$/)
-    .transform((v) => v as Hex),
-  agentKey: address,
-  account: address,
-  legalName: z.string().min(1).max(HELD_BUSINESS_NAME_MAX),
-  country: z.string().regex(COUNTRY_CODE),
-  proposal: bytes32,
-  basis: bytes32,
-  approved: bytes32,
-  buyerMandate: bytes32,
-  sellerMandate: bytes32,
-  challenge: bytes32,
-  session: bytes32,
-  expiry: u64,
-  bookingApproval: bytes32
-    .refine(isBookingApprovalDigest, "a booking's approval is named by its digest")
-    .optional(),
-})
+/**
+ * A setup's approval as it's read at the boundary, given as the spec's `SetupApproval`. The reader
+ * leaves `bookingApproval` out when it's absent, rather than set to undefined, so a parsed approval
+ * goes straight to `setupApprovalDigest` and `setupApprovalProblem` under exact optional fields,
+ * and no reader needs a copy of its own to fix the type.
+ */
+export const setupApprovalJson = z
+  .strictObject({
+    requestId: z
+      .string()
+      .regex(/^0x[0-9a-f]{32}$/)
+      .transform((v) => v as Hex),
+    agentKey: address,
+    account: address,
+    legalName: z.string().min(1).max(HELD_BUSINESS_NAME_MAX),
+    country: z.string().regex(COUNTRY_CODE),
+    proposal: bytes32,
+    basis: bytes32,
+    approved: bytes32,
+    buyerMandate: bytes32,
+    sellerMandate: bytes32,
+    challenge: bytes32,
+    session: bytes32,
+    expiry: u64,
+    bookingApproval: bytes32
+      .refine(isBookingApprovalDigest, "a booking's approval is named by its digest")
+      .optional(),
+  })
+  .transform(
+    ({ bookingApproval, ...fields }): SetupApproval =>
+      bookingApproval === undefined ? fields : { ...fields, bookingApproval },
+  )
 
 /**
  * The typed data of a setup's approval, under the new business's lock. One that binds no booking's
@@ -335,8 +346,11 @@ export function setupBuyerIn(
 }
 
 /**
- * What Avow answers when a setup's agent reads its booking's approval: the `HumanApproval` the
- * setup page signed, once the setup is active and approved a booking, or null.
+ * What Avow answers when a setup's agent reads its booking's approval: the `HumanApproval` once the
+ * setup is active and approved a booking, or null. The setup page's own signature comes in its
+ * envelope as usual. One the setup's approval bound by its digest comes in the same envelope with
+ * `BOUND_SIGNATURE`, an empty signature, since the setup's one proof proves it, and the agent sends
+ * it back exactly as served, which Avow's reserve check takes against its own record of the setup.
  */
 export const setupBookingAnswerJson = z.strictObject({
   booking: signedHumanApprovalJson.transform((h) => h as Signed<HumanApproval>).nullable(),

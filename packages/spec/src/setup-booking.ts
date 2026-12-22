@@ -243,6 +243,20 @@ export function setupBookingApprovalProblem(
   return null
 }
 
+/**
+ * The signature a setup's booking approval travels with when the setup's approval binds it by its
+ * digest: none, `0x`. The setup's one proof is its proof, so Avow serves the agent the
+ * `HumanApproval` in its usual envelope with this signature, the agent sends that envelope back
+ * unchanged in its reserve request's `humanApproval`, and Avow takes it only as exactly the
+ * approval its record of the setup holds. It proves nothing by itself, so no reader takes it for
+ * an account's signature.
+ */
+export const BOUND_SIGNATURE = '0x' as const satisfies Hex
+
+/** Whether a setup's booking approval came bound by the setup's approval, with `BOUND_SIGNATURE`. */
+export const isBoundBookingApproval = (h: Pick<Signed<HumanApproval>, 'signature'>): boolean =>
+  sameHex(h.signature, BOUND_SIGNATURE)
+
 /** Why a reserve asked with a setup's booking approval isn't that booking, as Avow refuses it. */
 export type SetupBookingReserveProblem =
   | 'setup.booking_missing'
@@ -254,7 +268,8 @@ export type SetupBookingReserveProblem =
  * setup approved, or null when it is. `kept` is what Avow kept when the setup landed: the booking
  * the person approved and the approval the page signed for it, both absent for a setup that
  * approved no booking. The approval asked with has to be exactly the kept one, signature and all,
- * and the reserve has to be exactly the booking: its commitment, terms hash, supplier, payee and
+ * so a bound one, kept and sent with `BOUND_SIGNATURE`, never stands for a signed one, nor a signed
+ * one for it, and the reserve has to be exactly the booking: its commitment, terms hash, supplier, payee and
  * reserve, under the mandate the approval names. `now` is checked against the approval's expiry,
  * and a caller that reads its clock again later runs this again then. Whose agent and business
  * the setup was for are the caller's to compare, since only it holds the setup's record.
