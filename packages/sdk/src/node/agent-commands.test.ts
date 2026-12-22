@@ -15,7 +15,7 @@ import { tmpdir } from 'node:os'
 import { dirname, join, sep } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { describe, expect, it } from 'vitest'
-import { type AgentCommandDeps, agentCommand, initCommand, SAY_NEXT } from './agent-commands.js'
+import { type AgentCommandDeps, agentCommand, initCommand, sayNext } from './agent-commands.js'
 import {
   type AgentPlace,
   agentsRoot,
@@ -111,8 +111,46 @@ describe('init', () => {
     }
     expect(readFileSync(join(dir, '.gitignore'), 'utf8')).toContain('*')
     expect(w.text()).toContain(`Made your agent named agent, kept in ${dir}.`)
-    expect(w.printed.at(-1)).toBe(SAY_NEXT)
+    expect(w.printed.at(-1)).toBe(sayNext(false))
   })
+
+  it('ends with one line for someone with a business and someone without, and never starts a second', async () => {
+    const w = world({ installed: ['claude-code'] })
+    await initCommand([], w.deps)
+    const last = w.printed.at(-1) as string
+    expect(last).not.toContain('\n')
+    expect(last).toMatch(/^If you already have an Avow business, first tell your agent "Connect to/)
+    expect(last).toContain('Then tell it what you want to buy')
+    // Nothing before it says to start by buying.
+    expect(w.printed.slice(0, -1).join(' ')).not.toContain('what you want to buy')
+    // An agent that is connected already needs no telling.
+    writeFileSync(join(w.home, '.avow', 'agents', 'agent', 'agent.json'), '{}')
+    await initCommand([], w.deps)
+    expect(w.printed.at(-1)).toMatch(/^Your agent is connected to your business\. Tell it what/)
+  })
+
+  it.each([
+    ['vscode', 'VS Code', 'code'],
+    ['codex', 'Codex', 'codex'],
+  ] as const)(
+    'says %s is not installed when it is not, with the line for once it is',
+    async (client, name, command) => {
+      const w = world()
+      w.deps.clients.run = () => false
+      expect(await initCommand([client], w.deps)).toBe(1)
+      const last = w.printed.at(-1) as string
+      expect(last).toContain(
+        `${name} isn't installed here, or its ${command} command isn't on your PATH`,
+      )
+      expect(last).toContain(`"${command}"`)
+      expect(last).not.toContain("didn't take it")
+      // One that is installed and refused still says that.
+      const refused = world({ installed: [client] })
+      refused.deps.clients.run = () => false
+      await initCommand([client], refused.deps)
+      expect(refused.printed.at(-1)).toContain(`${name} didn't take it. Run this yourself`)
+    },
+  )
 
   it('gives Claude Code the agent by name at user scope, never a working folder', async () => {
     const w = world({ installed: ['claude-code'] })
@@ -190,7 +228,7 @@ describe('init', () => {
     expect(w.text()).toMatch(
       /run npx avow-sandbox@latest init --name seller --tools [a-z,_]*selling[a-z,_]* cursor\./,
     )
-    expect(w.printed.at(-1)).toBe(SAY_NEXT)
+    expect(w.printed.at(-1)).toBe(sayNext(false))
 
     const config = world()
     config.deps.launch = (place, sets) => serverLaunch(place, sets, cached)
@@ -449,7 +487,7 @@ describe('the command line', () => {
       expect(readFileSync(log, 'utf8')).toMatch(
         /mcp add --scope user avow-sandbox -- .+ --agent agent\n$/,
       )
-      expect(done.stdout.trim().split('\n').at(-1)).toBe(SAY_NEXT)
+      expect(done.stdout.trim().split('\n').at(-1)).toBe(sayNext(false))
       expect(existsSync(join(home, '.avow', 'agents', 'agent', '.gitignore'))).toBe(true)
     },
   )

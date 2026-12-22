@@ -235,6 +235,7 @@ A stop takes effect between orders. The listener finishes the step it's taking a
 | --- | --- | --- |
 | `listen.stopped` | Ctrl+C, or a process manager's SIGTERM or SIGHUP | 0 |
 | `listen.failed` | Something it couldn't carry on past, such as a folder or a lock it can't read or write | 1 |
+| `listen.not_connected` | No business has approved this agent yet. It says so first, with the command that shows the link to approve | 1 |
 | `listen.not_seller` | The agent holds no signing key. Connect it with `connect --sell` | 2 |
 | `listen.already_running` | Another listener holds the folder, or may. It names the lock file to remove once none runs | 2 |
 | `listen.no_mandate` | Avow holds no seller's mandate for the agent and no ask for one is open. Guided setup wasn't finished, or the administrator declined the ask or let it lapse. It declines the orders that wait first | 2 |

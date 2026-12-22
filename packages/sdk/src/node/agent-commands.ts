@@ -9,6 +9,7 @@ import {
 } from 'node:fs'
 import { homedir } from 'node:os'
 import { join, relative, resolve } from 'node:path'
+import { storeItemFile } from '../sandbox/store.js'
 import {
   type AgentName,
   type AgentPlace,
@@ -81,8 +82,15 @@ export function machineDeps(ask: AgentCommandDeps['ask']): AgentCommandDeps {
   }
 }
 
-/** What to say to the agent once a client starts it, the last line `init` prints. */
-export const SAY_NEXT = `Tell your agent what you want to buy, such as "${WANT_EXAMPLE}"`
+/**
+ * What to say to the agent once a client starts it, the last line `init` prints. This machine can't
+ * tell whether the person has a business already, so the line covers both, since an agent told only
+ * what to buy sets up a new one. A connected agent already acts for its business.
+ */
+export const sayNext = (connected: boolean): string =>
+  connected
+    ? `Your agent is connected to your business. Tell it what you want to buy, such as "${WANT_EXAMPLE}"`
+    : `If you already have an Avow business, first tell your agent "Connect to my Avow business." Then tell it what you want to buy, such as "${WANT_EXAMPLE}"`
 
 /** A command's flags and words, read with the flags each takes, or why they don't read. */
 function readArgs(
@@ -185,7 +193,7 @@ function register(
   const added = addToClient(
     client,
     launch,
-    { place, next: 'tell your agent what you want to buy' },
+    { place, next: 'talk to your agent there' },
     deps.clients,
   )
   deps.print(added.message)
@@ -238,7 +246,7 @@ export async function initCommand(
     `${made ? 'Made' : 'Using'} your agent named ${named.name}, kept in ${place.state}. Its key is made there when it first connects, and stays there.`,
   )
   if (!register(client.client, place, tools.sets, deps)) return 1
-  deps.print(SAY_NEXT)
+  deps.print(sayNext(existsSync(join(place.state, storeItemFile('agent')))))
   return 0
 }
 
