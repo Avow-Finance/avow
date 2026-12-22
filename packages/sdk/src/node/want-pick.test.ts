@@ -4,10 +4,11 @@ import { join } from 'node:path'
 import { dollars } from '@avow-finance/spec'
 import { describe, expect, it } from 'vitest'
 import type { Want } from '../sandbox/want.js'
-import { loadWantPreference, pickWordsProblem } from '../sandbox/want-pick.js'
+import { loadWantPreference, pickWordsProblem, saveWantPreference } from '../sandbox/want-pick.js'
 import { avow } from '../test/want-setup-avow.js'
 import { mcpAgent } from './mcp.js'
 import { fileStore, SANDBOX_DIR } from './platform.js'
+import { withTenderPick } from './want-tender.js'
 import { readWantWords } from './want-words.js'
 
 const NOW = 1_800_000_000n
@@ -43,6 +44,43 @@ describe("a way to pick, held to the person's words", () => {
     expect(pickWordsProblem('cheapest', undefined)).not.toBeNull()
   })
 
+  it('refuses words that bound, negate, hedge or only mention it, so the person chooses', () => {
+    for (const words of [
+      '192 H100 hours, not the cheapest',
+      '192 H100 hours, I don\u2019t want the cheapest',
+      '192 H100 hours, anything but the cheapest',
+      '192 H100 hours, cheaper than $400',
+      '192 H100 hours, cheap ones',
+      '192 H100 hours with the lowest latency',
+      '192 H100 hours, show me the cheapest first',
+      '192 H100 hours, one of the cheapest',
+      '192 H100 hours, the second cheapest',
+      '192 H100 hours, the cheapest unless it is late',
+      '192 H100 hours, the cheapest or the soonest',
+    ]) {
+      expect(pickWordsProblem('cheapest', words), words).not.toBeNull()
+    }
+    for (const words of [
+      '192 H100 hours, earlier than Friday',
+      '192 H100 hours by Friday at the earliest',
+      '192 hours of the fastest GPUs',
+      '192 H100 hours sooner than last time',
+      '192 H100 hours as soon as Friday',
+      '192 H100 hours, no need for the soonest',
+    ]) {
+      expect(pickWordsProblem('soonest', words), words).not.toBeNull()
+    }
+    // A limit stated with a no or a not says nothing of the pick beside it.
+    expect(
+      pickWordsProblem(
+        'cheapest',
+        "8 H100s for 24 hours, no more than $400, don't spend over $400, the cheapest",
+      ),
+    ).toBeNull()
+    expect(pickWordsProblem('soonest', '192 H100 hours, not later than Friday, asap')).toBeNull()
+    expect(pickWordsProblem('soonest', '192 H100 hours, whichever delivers fastest')).toBeNull()
+  })
+
   it('refuses a want whose pick its words never said, as a restate with its own reason', () => {
     const words = '192 H100 hours (8 H100s for 24 hours) by Friday, no more than $400'
     const read = readWantWords({ ...want, pick: 'cheapest' }, words, true)
@@ -63,6 +101,7 @@ describe("a way to pick, held to the person's words", () => {
 })
 
 describe('keeping a way to pick', () => {
+  const business = { business_name: 'Zushi Labs', country: 'JP' }
   const sentence = (words: string) => ({
     what: 'H100 hour',
     quantity: 192,
@@ -83,11 +122,64 @@ describe('keeping a way to pick', () => {
     )
     expect(refused.structured).toMatchObject({ status: 'restate', reason: 'want.pick_unsaid' })
     expect(await loadWantPreference(store)).toBeNull()
-    await agent.call(
-      'want',
-      sentence('192 H100 hours (8 H100s for 24 hours) by Friday, from now on the cheapest'),
+    const said = sentence(
+      '192 H100 hours (8 H100s for 24 hours) by Friday, from now on the cheapest',
+    )
+    // The words pass, and the want still waits on the person's business name.
+    const unnamed = await agent.call('want', said)
+    expect(unnamed.structured).toMatchObject({ status: 'needs_business', keepPick: 'not_kept' })
+    expect(await loadWantPreference(store)).toBeNull()
+    const proposed = await agent.call('want', { ...said, ...business })
+    expect(proposed.structured).toMatchObject({ status: 'waiting_for_approval', keepPick: 'kept' })
+    expect(proposed.text).toContain('This folder keeps that way to pick')
+    expect(await loadWantPreference(store)).toBe('cheapest')
+    // The same want again, as a poll gives it, uses nothing new and says nothing of it.
+    const again = await agent.call('want', { ...said, ...business })
+    expect(again.structured).not.toHaveProperty('unused')
+    // Another pick for the same want changes nothing in the setup that waits, and the answer says so.
+    const other = await agent.call('want', {
+      ...said,
+      ...business,
+      pick: 'soonest',
+      asked_in_words: '192 H100 hours (8 H100s for 24 hours), always the soonest',
+    })
+    expect(other.structured).toMatchObject({
+      status: 'waiting_for_approval',
+      unused: ['pick', 'keep_pick'],
+    })
+    expect(other.text).toContain(
+      'neither was used and nothing was kept. To use it, call cancel_setup',
     )
     expect(await loadWantPreference(store)).toBe('cheapest')
+  })
+
+  it('keeps nothing for a want refused by the unit its offer is sold by', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'avow-want-pick-'))
+    const store = fileStore(join(dir, SANDBOX_DIR))
+    const agent = mcpAgent(dir, { fetch: avow().fetch, pollEvery: 20 })
+    const refused = await agent.call('want', {
+      ...sentence('8 H100s, from now on the cheapest'),
+      ...business,
+      what: 'H100',
+      quantity: 8,
+    })
+    expect(refused.structured).toMatchObject({
+      status: 'restate',
+      reason: 'want.unit_missing',
+      keepPick: 'not_kept',
+    })
+    expect(await loadWantPreference(store)).toBeNull()
+  })
+
+  it('forgets a kept way to pick, and says so', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'avow-want-pick-'))
+    const store = fileStore(join(dir, SANDBOX_DIR))
+    await saveWantPreference(store, 'soonest')
+    const agent = mcpAgent(dir, { fetch: avow().fetch, pollEvery: 20 })
+    const { pick: _, ...plain } = sentence('192 H100 hours (8 H100s for 24 hours)')
+    const told = await agent.call('want', { ...plain, ...business, keep_pick: false })
+    expect(told.structured).toMatchObject({ keepPick: 'forgotten' })
+    expect(await loadWantPreference(store)).toBeNull()
   })
 
   it('refuses keep_pick with no pick, and no_upfront until payment terms exist', async () => {
@@ -107,5 +199,16 @@ describe('keeping a way to pick', () => {
       isError: true,
       text: expect.stringMatching(/pick is one of cheapest, soonest/),
     })
+  })
+})
+
+describe('a way to pick given with a tender', () => {
+  const told = { text: 'Posted.', structured: { status: 'tendering' }, isError: false }
+
+  it('is said to go unused, since a tender is awarded on price alone', () => {
+    const said = withTenderPick(told, { tender: true, pick: 'cheapest', keep_pick: true })
+    expect(said.text).toContain('so pick and keep_pick went unused and nothing was kept')
+    expect(said.structured).toEqual({ status: 'tendering', unused: ['pick', 'keep_pick'] })
+    expect(withTenderPick(told, { tender: true })).toBe(told)
   })
 })

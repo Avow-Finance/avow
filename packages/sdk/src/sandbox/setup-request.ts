@@ -35,6 +35,8 @@ import {
   setupCeilingProblem,
   setupHash,
   setupOfferedBudgetProblem,
+  setupOptionFor,
+  setupOptionsOf,
   setupSigningKeyDigest,
   toWire,
 } from '@avow-finance/spec'
@@ -702,7 +704,10 @@ async function refreshed(
   const answered = await o
     .refreshBooking(request, (body) => client.refresh(request.id, body))
     .catch(() => null)
-  const booking = answered?.terms.booking
+  // The booking refreshed is the one the page asked about, the setup's own when it named none.
+  const options = answered ? setupOptionsOf(answered.terms) : []
+  const named = request.bookingRefresh?.option
+  const booking = (named === undefined ? options[0] : setupOptionFor(options, named))?.booking
   const revision = answered?.bookingRefresh?.revision
   if (!answered || booking === undefined || revision === undefined) return answered ?? request
   o.onEvent?.({ type: 'booking_refreshed', revision, booking })

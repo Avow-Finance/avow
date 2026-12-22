@@ -24,7 +24,7 @@ import type { SandboxStore } from '../sandbox/store.js'
 import { momentWords } from '../sandbox/time-words.js'
 import { type Want, type WantCandidate, wantReceipt } from '../sandbox/want.js'
 import { pickedWords, type WantOption, withdrawnWords } from '../sandbox/want-options.js'
-import { saveWantPreference } from '../sandbox/want-pick.js'
+import { loadWantPreference, saveWantPreference, type WantPick } from '../sandbox/want-pick.js'
 import {
   type ApprovedBookingOutcome,
   type BookedWant,
@@ -685,6 +685,48 @@ function standingAnswer(s: SetupState, pending: PendingWant): ToolAnswer {
 export const BOOK_PENDING_WANT =
   "Your person's setup is active. Call want with no arguments now to book the want this setup was for, with the mandate check run again first."
 
+/** What a want's answer says when it went through: an order or a bargain began, or a setup waits. */
+const WENT_THROUGH = [
+  'booked',
+  'ordered',
+  'bargain',
+  'bargaining',
+  'waiting_for_approval',
+  'approved',
+]
+
+/** Whether a new want passed every check it met and went on, by the answer it got. */
+const wentThrough = (told: ToolAnswer): boolean =>
+  !told.isError && WENT_THROUGH.includes(String(told.structured.status))
+
+const KEPT_PICK_WORDS = {
+  kept: 'This folder keeps that way to pick, and later wants use it while this agent acts under a weekly budget.',
+  not_kept:
+    "keep_pick kept nothing, since this want didn't go through. Give it again with the want that does.",
+  forgotten: 'This folder forgot the way to pick it kept.',
+} as const
+
+/** An answer that also says what came of `keep_pick`. */
+const withKeptPick = (told: ToolAnswer, keepPick: keyof typeof KEPT_PICK_WORDS): ToolAnswer => ({
+  ...told,
+  text: `${told.text} ${KEPT_PICK_WORDS[keepPick]}`,
+  structured: { ...told.structured, keepPick },
+})
+
+/** An answer that says which of `pick` and `keep_pick` it didn't use, and how to use them. */
+function withUnusedPick(told: ToolAnswer, unused: readonly string[]): ToolAnswer {
+  if (unused.length === 0) return told
+  const next =
+    told.structured.status === 'waiting_for_approval'
+      ? 'To use it, call cancel_setup first, then want again with every field.'
+      : 'Give it with the next want.'
+  return {
+    ...told,
+    text: `${told.text} This want's setup was proposed before ${unused.join(' and ')} came, so ${unused.length === 1 ? "it wasn't" : 'neither was'} used and nothing was kept. ${next}`,
+    structured: { ...told.structured, unused: [...unused] },
+  }
+}
+
 /**
  * The want tool for an agent with no business, in the MCP server of one folder. `book` is the one
  * booking path a want with authority takes, which the server passes in.
@@ -781,28 +823,35 @@ export function wantSetupTool(o: {
       if (args.keep_pick === true && want.pick === undefined) {
         throw new RangeError('keep_pick needs pick, as your person said it. Nothing was kept.')
       }
-      if (pending && sameWant(pending.want, want)) return carryOn(pending, waitMs)
+      if (pending && sameWant(pending.want, want)) {
+        // The setup was proposed already, so a way to pick given now changes nothing in it.
+        const unused = await unusedPick(pending.want, want.pick, args.keep_pick)
+        return withUnusedPick(await carryOn(pending, waitMs), unused)
+      }
       // A new want is checked against the person's words before anything is sent, and every
       // answer to it leads with how the agent read it.
       const words = readWantWords(want, args.asked_in_words, true)
       if (!words.ok) return words.answer
       const { reading } = words
-      // The way to pick the person set once is kept only once the want and its pick passed their
-      // words, and read only while this agent acts under a weekly budget.
-      if (args.keep_pick === true && want.pick !== undefined) {
-        await saveWantPreference(store, want.pick)
-      } else if (args.keep_pick === false) {
-        await saveWantPreference(store, null)
-      }
+      // Forgotten before the want goes on, so this want doesn't pick by it either.
+      if (args.keep_pick === false) await saveWantPreference(store, null)
+      let told: ToolAnswer
       try {
-        return await proposeOrBook(args, want, words.want, reading, pending)
+        told = await proposeOrBook(args, want, words.want, reading, pending)
       } catch (error) {
         // The want's fits were read and its words don't account for the quantity against what
         // the best one is sold by. Nothing was ordered, proposed or bargained for.
         const refused = restateFor(error)
-        if (refused) return refused
-        throw error
+        if (!refused) throw error
+        told = refused
       }
+      if (args.keep_pick === false) return withKeptPick(told, 'forgotten')
+      if (args.keep_pick !== true || want.pick === undefined) return told
+      // The way to pick the person set once is kept only once the want went through, its words,
+      // its unit and its checks among it, and read only while this agent acts under a weekly budget.
+      if (!wentThrough(told)) return withKeptPick(told, 'not_kept')
+      await saveWantPreference(store, want.pick)
+      return withKeptPick(told, 'kept')
     },
     /**
      * Where a want's setup stands for `status`, waiting up to `waitMs` for the approval, or null
@@ -818,6 +867,19 @@ export function wantSetupTool(o: {
     async pending(): Promise<boolean> {
       return (await loadPendingWant(store)) !== null
     },
+  }
+
+  /** Which of `pick` and `keep_pick` a repeated want gives that its waiting setup doesn't use. */
+  async function unusedPick(
+    kept: Want,
+    pick: WantPick | undefined,
+    keep: unknown,
+  ): Promise<string[]> {
+    const set = keep === undefined ? null : await loadWantPreference(store)
+    return [
+      ...(pick !== undefined && pick !== kept.pick ? ['pick'] : []),
+      ...((keep === true && set !== pick) || (keep === false && set !== null) ? ['keep_pick'] : []),
+    ]
   }
 
   /**

@@ -41,7 +41,7 @@ import {
   setupTermsProblem,
   termsHash,
 } from '@avow-finance/spec'
-import { type Address, type Hex, toHex } from 'viem'
+import { type Address, type Hex, isHash, toHex } from 'viem'
 import { sandboxAgent } from './agent.js'
 import { loadSandboxDeployment } from './deployment.js'
 import { type FirmQuoteAsker, sandboxFirmQuoteAsker } from './firm-quote-buying.js'
@@ -79,6 +79,7 @@ import {
   wantOption,
   withdrawOptions,
 } from './want-options.js'
+import { isWantPick } from './want-pick.js'
 
 /**
  * A want from an agent whose person has no business yet. The agent can't search Avow's directory,
@@ -900,10 +901,11 @@ export interface PendingWant {
    */
   booked?: BookedWant
   /**
-   * The newest revision of the setup's booking this folder asked its seller to quote afresh for,
-   * so a revision is asked for once, across restarts too. Absent until the first refresh ask.
+   * The newest revision of the setup this folder asked for a fresh quote at, for each booking by its
+   * commitment id in lower case, so each booking is asked for once a revision, across restarts too,
+   * and one seller's silence never stops another booking's refresh. Absent until the first ask.
    */
-  refreshAsked?: number
+  refreshAsked?: Record<string, number>
   /**
    * Every booking the setup offers its person to pick from, its own first, each with the id of the
    * firm quote ask it rests on, or none at its listed price. Absent for a setup that offers one
@@ -917,8 +919,94 @@ export interface PendingWant {
 
 /** One booking a setup offers, as the folder keeps it. */
 export interface KeptOption {
+  /** The id of the ask whose quote `booked` rests on, or null at a listed price or with none known. */
   askId: string | null
   booked: BookedWant
+  /**
+   * Fresh quotes for this booking the folder sent Avow and hasn't read back in its place, each with
+   * the terms it fixes, kept before it's sent. Avow may hold one, and its ask is withdrawn with the
+   * booking's own otherwise. Absent when none is on its way.
+   */
+  sent?: SentQuote[]
+}
+
+/** A fresh quote sent to Avow, by the terms it fixes and the ask it answered. */
+export interface SentQuote {
+  termsHash: Hex
+  askId: string
+}
+
+/** A firm quote ask to withdraw, by the seller it went to. */
+interface StandingAsk {
+  askId: string
+  supplier: string
+}
+
+/** Every ask an option holds, the one it rests on and any fresh quote's on its way. */
+const optionAsks = (k: KeptOption): StandingAsk[] =>
+  [k.askId, ...(k.sent ?? []).map((q) => q.askId)]
+    .filter((askId) => askId !== null)
+    .map((askId) => ({ askId, supplier: k.booked.booking.supplier }))
+
+/** The ask whose quote fixes the terms hashing to `termsHash`, or null when the option knows none. */
+const askFor = (k: KeptOption, termsHash: Hex): string | null =>
+  sameHex(k.booked.booking.termsHash, termsHash)
+    ? k.askId
+    : (k.sent?.find((q) => sameHex(q.termsHash, termsHash))?.askId ?? null)
+
+/** The kept option whose commitment `booking` keeps, the setup's own among them, or null. */
+export function keptOptionFor(pending: PendingWant, commitmentId: Hex): KeptOption | null {
+  const same = (b: BookedWant) => sameHex(b.booking.commitmentId, commitmentId)
+  const option = pending.options?.find((k) => same(k.booked))
+  if (option) return option
+  // A setup of one booking whose ask the folder doesn't know keeps no options.
+  return pending.booked && same(pending.booked) ? { askId: null, booked: pending.booked } : null
+}
+
+/** The kept want with `option` in the place of the one whose commitment it keeps. */
+function withKeptOption(pending: PendingWant, option: KeptOption): PendingWant {
+  const same = (b: BookedWant) =>
+    sameHex(b.booking.commitmentId, option.booked.booking.commitmentId)
+  const known = option.askId !== null || option.sent !== undefined
+  return {
+    ...pending,
+    ...(pending.booked && same(pending.booked) ? { booked: option.booked } : {}),
+    ...(pending.options
+      ? { options: pending.options.map((k) => (same(k.booked) ? option : k)) }
+      : known
+        ? { options: [option] }
+        : {}),
+  }
+}
+
+/** The kept want once a fresh quote for the option `booked` refreshes is about to be sent. */
+export function withSentQuote(
+  pending: PendingWant,
+  booked: BookedWant,
+  askId: string,
+): PendingWant {
+  const option = keptOptionFor(pending, booked.booking.commitmentId)
+  if (!option) return pending
+  const quote = { termsHash: booked.booking.termsHash, askId }
+  return withKeptOption(pending, { ...option, sent: [...(option.sent ?? []), quote] })
+}
+
+/**
+ * The kept want once Avow holds `booked` in the place of the option whose commitment it keeps, with
+ * the id of the ask its quote answered, and every other ask that option held, whose quotes nobody
+ * can take any more.
+ */
+export function withRefreshed(
+  pending: PendingWant,
+  booked: BookedWant,
+): { pending: PendingWant; replaced: StandingAsk[] } {
+  const option = keptOptionFor(pending, booked.booking.commitmentId)
+  if (!option) return { pending, replaced: [] }
+  const askId = askFor(option, booked.booking.termsHash)
+  return {
+    pending: withKeptOption(pending, { askId, booked }),
+    replaced: optionAsks(option).filter((a) => a.askId !== askId),
+  }
 }
 
 /**
@@ -957,7 +1045,10 @@ export async function loadPendingWant(store: SandboxStore): Promise<PendingWant 
   const json = readJson(text, 'want')
   const w = json.want
   if (typeof w !== 'object' || w === null) return null
-  const { what, quantity, deliverBy, maxTotal, offsetMinutes, words } = w as Record<string, unknown>
+  const { what, quantity, deliverBy, maxTotal, offsetMinutes, words, pick } = w as Record<
+    string,
+    unknown
+  >
   if (
     typeof what !== 'string' ||
     typeof quantity !== 'number' ||
@@ -985,17 +1076,34 @@ export async function loadPendingWant(store: SandboxStore): Promise<PendingWant 
       ...(isUtcOffset(offsetMinutes) ? { offsetMinutes } : {}),
       // Kept so the booking once the setup is active is held to the same words as the proposal.
       ...(typeof words === 'string' ? { words } : {}),
+      ...(isWantPick(pick) ? { pick } : {}),
     },
     offer: json.offer as Hex,
     supplier: json.supplier,
     ...(typeof json.item === 'string' ? { item: json.item } : {}),
     ...(booked ? { booked } : {}),
-    ...(typeof json.refreshAsked === 'number' && Number.isSafeInteger(json.refreshAsked)
-      ? { refreshAsked: json.refreshAsked }
-      : {}),
+    ...refreshAskedOf(json.refreshAsked, booked),
     ...(options ? { options } : {}),
     ...(typeof json.passedOver === 'string' ? { passedOver: json.passedOver } : {}),
   }
+}
+
+/**
+ * The revisions asked for, read back. A folder kept by an earlier release holds one number, which
+ * was always the setup's own booking's.
+ */
+function refreshAskedOf(
+  json: unknown,
+  booked: BookedWant | null,
+): Pick<PendingWant, 'refreshAsked'> {
+  if (typeof json === 'number' && Number.isSafeInteger(json) && booked) {
+    return { refreshAsked: { [booked.booking.commitmentId.toLowerCase()]: json } }
+  }
+  if (typeof json !== 'object' || json === null) return {}
+  const asked = Object.entries(json).filter(
+    (e): e is [string, number] => typeof e[1] === 'number' && Number.isSafeInteger(e[1]),
+  )
+  return { refreshAsked: Object.fromEntries(asked) }
 }
 
 /** Kept options read back, or null when any isn't one. */
@@ -1004,12 +1112,20 @@ function keptOptionsOf(json: unknown): KeptOption[] | null {
   const read: KeptOption[] = []
   for (const item of json) {
     if (typeof item !== 'object' || item === null) return null
-    const { askId, booked } = item as Record<string, unknown>
+    const { askId, booked, sent } = item as Record<string, unknown>
     const b = bookedWantOf(booked)
     if (b === null || (askId !== null && typeof askId !== 'string')) return null
-    read.push({ askId, booked: b })
+    if (sent !== undefined && !(Array.isArray(sent) && sent.every(isSentQuote))) return null
+    read.push({ askId, booked: b, ...(sent === undefined ? {} : { sent }) })
   }
   return read
+}
+
+/** Whether a kept value is a fresh quote sent to Avow. */
+const isSentQuote = (v: unknown): v is SentQuote => {
+  if (typeof v !== 'object' || v === null) return false
+  const { termsHash, askId } = v as Record<string, unknown>
+  return typeof termsHash === 'string' && isHash(termsHash) && typeof askId === 'string'
 }
 
 /**
@@ -1111,11 +1227,18 @@ export async function bookSetupBooking(
     )
   }
   const booked = picked?.booked ?? kept
+  // The picked booking keeps the ask its approved terms rest on, and any other it held, such as a
+  // quote a refresh replaced, goes too. With no ask known for those terms, none of its own does.
+  const standing = picked && askFor(picked, approval.message.termsHash)
   const withdrawn = await withdrawOptions(
     withdraw ?? null,
-    (options ?? [])
-      .filter((k) => k !== picked)
-      .map((k) => ({ askId: k.askId, supplier: k.booked.booking.supplier })),
+    (options ?? []).flatMap((k) =>
+      k !== picked
+        ? optionAsks(k)
+        : standing
+          ? optionAsks(k).filter((a) => a.askId !== standing)
+          : [],
+    ),
   )
   // When the person approved other terms than the folder kept, Avow may hold a refresh of the
   // booking whose answer never reached this folder, so the folder orders that one once it checks
@@ -1199,7 +1322,7 @@ export async function cancelWantSetup(
   }
   const withdrawn = await withdrawOptions(
     o.withdraw ?? (await optionWithdrawer(o.store, reach)),
-    held.map((k) => ({ askId: k.askId, supplier: k.booked.booking.supplier })),
+    held.flatMap(optionAsks),
   )
   return { standing, withdrawn }
 }

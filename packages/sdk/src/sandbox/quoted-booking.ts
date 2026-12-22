@@ -17,6 +17,8 @@ import {
   sameSetupBooking,
   serviceOfferTerms,
   setupBookingRefreshProblem,
+  setupOptionFor,
+  setupOptionsOf,
   termsHash,
 } from '@avow-finance/spec'
 import type { Address } from 'viem'
@@ -120,7 +122,8 @@ export async function checkedRefresh(
   },
 ): Promise<BookedWant | null> {
   // The option the quote's commitment names, the setup's own booking for a setup with one.
-  const held = heldOption(prev, signed.message.commitmentId) ?? prev.booking
+  const held =
+    setupOptionFor(setupOptionsOf(prev), signed.message.commitmentId)?.booking ?? prev.booking
   const quoted = held?.quote
   if (held === undefined || quoted === undefined) return null
   const built = await bookingFromQuote(signed, {
@@ -156,7 +159,9 @@ export async function bookingAvowHolds(
   request: Pick<SetupRequest, 'terms' | 'bookingRefresh' | 'agentKey'>,
   kept: BookedWant,
 ): Promise<BookedWant | null> {
-  const held = heldOption(request.terms, kept.booking.commitmentId) ?? request.terms.booking
+  const held =
+    setupOptionFor(setupOptionsOf(request.terms), kept.booking.commitmentId)?.booking ??
+    request.terms.booking
   if (held === undefined || sameSetupBooking(held, kept.booking)) return kept
   const revision = request.bookingRefresh?.revision
   if (held.quote === undefined || revision === undefined || revision === 0) return null
@@ -167,20 +172,6 @@ export async function bookingAvowHolds(
     { revision: revision - 1, now: held.quote.signed.message.builtAt, agentKey: request.agentKey },
   )
   return taken && sameSetupBooking(taken.booking, held) ? taken : null
-}
-
-/**
- * The booking of a setup's option whose commitment is `commitmentId`, its own booking or one of its
- * alternatives, or undefined when it offers none.
- */
-export function heldOption(
-  terms: Pick<SetupRequest['terms'], 'booking' | 'alternatives'>,
-  commitmentId: string,
-): SetupBooking | undefined {
-  if (terms.booking !== undefined && sameHex(terms.booking.commitmentId, commitmentId)) {
-    return terms.booking
-  }
-  return terms.alternatives?.find((a) => sameHex(a.booking.commitmentId, commitmentId))?.booking
 }
 
 /** A setup's terms with the option whose commitment `booking` keeps replaced by it. */

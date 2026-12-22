@@ -174,6 +174,24 @@ describe("funding a setup's booking", () => {
     ])
   })
 
+  it('withdraws a fresh quote never read back, and keeps the ask its approved terms rest on', async () => {
+    const at = async (n: string) => bookedFor({ ...firstAsk, salt: `0x${n.repeat(32)}` })
+    const fresh = await at('5c')
+    served.approved = first.booking.termsHash
+    served.commitment = first.booking.commitmentId
+    const withdrawn: string[] = []
+    const withdraw = {
+      async withdraw(askId: string) {
+        withdrawn.push(askId)
+        return { kind: 'withdrawn' as const }
+      },
+    }
+    const sent = [{ termsHash: fresh.booking.termsHash, askId: 'fresh-ask' }]
+    const options = [{ askId: 'first-ask', booked: first, sent }]
+    await bookSetupBooking(services().services, first, { options, withdraw })
+    expect(withdrawn).toEqual(['fresh-ask'])
+  })
+
   it('withdraws nothing for a setup that offered one booking', async () => {
     served.approved = first.booking.termsHash
     served.commitment = first.booking.commitmentId
@@ -223,7 +241,11 @@ describe("cancelling a want's setup", () => {
       booked: first,
       options: [
         { askId: 'first-ask', booked: first },
-        { askId: 'other-ask', booked: other },
+        {
+          askId: 'other-ask',
+          booked: other,
+          sent: [{ termsHash: `0x${'7e'.repeat(32)}`, askId: 'other-fresh' }],
+        },
       ],
     })
     const withdrawn: string[] = []
@@ -235,8 +257,12 @@ describe("cancelling a want's setup", () => {
     }
     served.request = { ...active(first), status: { state: 'cancelled', at: NOW } } as SetupRequest
     const ended = await cancelWantSetup({ store, withdraw })
-    expect(withdrawn).toEqual(['first-ask', 'other-ask'])
-    expect(ended.withdrawn.map((w) => w.outcome.kind)).toEqual(['withdrawn', 'withdrawn'])
+    expect(withdrawn).toEqual(['first-ask', 'other-ask', 'other-fresh'])
+    expect(ended.withdrawn.map((w) => w.outcome.kind)).toEqual([
+      'withdrawn',
+      'withdrawn',
+      'withdrawn',
+    ])
     // A setup Avow didn't cancel keeps its quotes, since the person may still pick.
     withdrawn.length = 0
     served.request = setup({ revision: 0, wanted: false })

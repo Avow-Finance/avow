@@ -216,7 +216,12 @@ import {
   WANT_SETUP_PROPERTIES,
   wantSetupTool,
 } from './want-setup.js'
-import { WANT_TENDER_PROPERTY, wantTenderTool, withTenderDeferred } from './want-tender.js'
+import {
+  WANT_TENDER_PROPERTY,
+  wantTenderTool,
+  withTenderDeferred,
+  withTenderPick,
+} from './want-tender.js'
 import { WANT_WORDS_PROPERTY, type WantReadingFor, withReading } from './want-words.js'
 
 /**
@@ -1156,7 +1161,7 @@ export const MCP_TOOLS = [
         keep_pick: {
           type: 'boolean',
           description:
-            'True only when your person said to pick this way from now on, with pick. This folder keeps it once the want passes, and later wants use it while you act under a weekly budget, naming what they passed over in each receipt. False forgets a kept way to pick',
+            'True only when your person said to pick this way from now on, with pick. This folder keeps it once the want goes through, the answer says so, and later wants use it while you act under a weekly budget, naming what they passed over in each receipt. False forgets a kept way to pick',
         },
         ...WANT_SETUP_PROPERTIES,
         ...WANT_WORDS_PROPERTY,
@@ -3505,7 +3510,9 @@ export function mcpAgent(
             if (waiting) return waiting
           }
           const tendered = await wantTender.call(args, c.at === 'connected')
-          if (tendered && !('deferred' in tendered)) return await announced(tendered)
+          if (tendered && !('deferred' in tendered)) {
+            return await announced(withTenderPick(tendered, args))
+          }
           const told = await wantSetup.call(args)
           return await announced(tendered ? withTenderDeferred(told) : told)
         }

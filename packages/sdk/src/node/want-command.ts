@@ -21,6 +21,7 @@ import {
   keptChoice,
   loadPendingWant,
   optionWithdrawer,
+  type PendingWant,
   proposeForWant,
   sameWant,
   savePendingWant,
@@ -209,6 +210,17 @@ async function setUpForWant(
 }
 
 /**
+ * Says a way to pick given now goes unused, since the booking the folder's setup carries was fixed
+ * when it was proposed. A setup that carries none books by the want as it's given now.
+ */
+function sayUnusedPick(io: WantCommandIo, kept: PendingWant, want: Want): void {
+  if (!kept.booked || want.pick === undefined || want.pick === kept.want.pick) return
+  io.out(
+    `This want's setup was proposed before --pick ${want.pick} came, so it isn't used. To use it, run avow-sandbox set-up cancel while the setup waits, then this want again.`,
+  )
+}
+
+/**
  * Carries on the setup this folder started for the same want, as the MCP server's `want` does, so
  * a run stopped after the person approved still funds the booking they approved, and never asks for
  * a second setup. It answers `none` when there's nothing to carry on: no kept want, a setup Avow
@@ -244,6 +256,7 @@ async function resumeKeptSetup(io: WantCommandIo, want: Want): Promise<'none' | 
         ? 'Carrying on the setup this folder started for this want, which your person moved to a business they already have.'
         : 'Carrying on the setup this folder started for this want, which your person approved.',
   )
+  sayUnusedPick(io, kept, want)
   await setUpAvow({
     store,
     signal,
@@ -343,7 +356,8 @@ async function runRead(
   // A folder with no agent sets a business up for the want first, then books it.
   // A setup this folder started for the same want is carried on, so one the person approved is
   // never proposed again.
-  if (!(await loadAgentItem(store))) {
+  const connected = (await loadAgentItem(store)) !== null
+  if (!connected) {
     const resumed = await resumeKeptSetup(io, want)
     const ready = resumed === 'none' ? await setUpForWant(io, want, draft, sayReading) : resumed
     if (ready !== true) return fail(ready.join('\n'))
@@ -354,6 +368,8 @@ async function runRead(
   const kept = await loadPendingWant(store)
   if (kept) await savePendingWant(store, null)
   if (kept?.booked && sameWant(kept.want, want)) {
+    // A setup carried on in this run said so already.
+    if (connected) sayUnusedPick(io, kept, want)
     io.out('Booking the one booking your person approved, with the mandate check run again first.')
     const withdraw = kept.options ? await optionWithdrawer(store, reach) : null
     const ended = await bookSetupBooking(services, kept.booked, {

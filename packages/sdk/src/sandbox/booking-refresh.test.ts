@@ -49,6 +49,8 @@ async function world(
     store?: ReturnType<typeof memoryStore>
     /** What the seller's ask does, in place of answering. */
     ask?: (ask: FirmQuoteAsk) => Promise<FirmQuoteOutcome>
+    /** Whether Avow names each ask, `ask-1` and so on, and takes its withdrawal. */
+    named?: boolean
   } = {},
 ) {
   const store = o.store ?? memoryStore()
@@ -60,12 +62,19 @@ async function world(
       booked: first,
     })
   const asks: FirmQuoteAsk[] = []
+  const withdrawn: string[] = []
   const asker: FirmQuoteAsker = {
+    withdraw: async (askId) => {
+      withdrawn.push(askId)
+      return { kind: 'withdrawn' }
+    },
     buyerKey: agent.address,
     factory: FACTORY,
     ask: async (ask) => {
       asks.push(ask)
-      return o.ask ? o.ask(ask) : answer(ask, o.price, o.signer)
+      if (o.ask) return o.ask(ask)
+      const said = await answer(ask, o.price, o.signer)
+      return o.named && said.kind === 'quoted' ? { ...said, askId: `ask-${asks.length}` } : said
     },
   }
   let salt = 0
@@ -83,7 +92,7 @@ async function world(
     sent.push(r)
     return setup({ revision: r.revision + 1, wanted: false }, { ...first, booking: r.booking })
   }
-  return { store, asks, sent, refresher, take }
+  return { store, asks, sent, withdrawn, refresher, take }
 }
 
 describe("refreshing a want setup's booking", () => {
@@ -104,7 +113,7 @@ describe("refreshing a want setup's booking", () => {
     expect(w.sent[0]?.revision).toBe(0)
     expect(answered?.bookingRefresh).toEqual({ revision: 1, wanted: false })
     const kept = await loadPendingWant(w.store)
-    expect(kept?.refreshAsked).toBe(0)
+    expect(kept?.refreshAsked).toEqual({ [COMMITMENT]: 0 })
     expect(kept?.booked?.builtAt).toBe(NOW + 20n * 60n)
     expect(kept?.booked?.booking.termsHash).toBe(w.sent[0]?.booking.termsHash)
     expect(kept?.booked?.booking.reserve).toBe(first.booking.reserve)
@@ -234,6 +243,46 @@ describe('what a refresh never sends', () => {
   })
 })
 
+describe('the ask a setup of one booking rests on', () => {
+  const quoted = async (o: Parameters<typeof world>[0] = {}) => {
+    const w = await world({ named: true, ...o })
+    const pending = await loadPendingWant(w.store)
+    if (!pending) throw new Error('kept')
+    await savePendingWant(w.store, { ...pending, options: [{ askId: 'first-ask', booked: first }] })
+    return w
+  }
+
+  it('is the fresh one once a refresh lands, and the one it replaced is withdrawn', async () => {
+    const w = await quoted()
+    await w.refresher(setup({ revision: 0, wanted: true }), w.take)
+    const kept = await loadPendingWant(w.store)
+    expect(kept?.options).toHaveLength(1)
+    expect(kept?.options?.[0]?.askId).toBe('ask-1')
+    expect(kept?.options?.[0]?.booked.booking.termsHash).toBe(w.sent[0]?.booking.termsHash)
+    expect(kept?.booked?.booking.termsHash).toBe(w.sent[0]?.booking.termsHash)
+    expect(w.withdrawn).toEqual(['first-ask'])
+  })
+
+  it('is kept from the first refresh in a folder an earlier release wrote, with its one number', async () => {
+    const w = await world({ named: true })
+    const text = JSON.parse((await w.store.read('want')) ?? '{}')
+    // The setup's own booking was asked for at revision 0 already, so only revision 1 asks again.
+    await w.store.write('want', JSON.stringify({ ...text, refreshAsked: 0 }))
+    expect((await loadPendingWant(w.store))?.refreshAsked).toEqual({ [COMMITMENT]: 0 })
+    expect(await w.refresher(setup({ revision: 0, wanted: true }), w.take)).toBeNull()
+    expect(w.asks).toHaveLength(0)
+    await w.refresher(setup({ revision: 1, wanted: true }), w.take)
+    expect((await loadPendingWant(w.store))?.options?.[0]?.askId).toBe('ask-1')
+  })
+
+  it("withdraws a fresh quote that doesn't check, and keeps the one it had", async () => {
+    const w = await quoted({ signer: privateKeyToAccount(generatePrivateKey()) })
+    expect(await w.refresher(setup({ revision: 0, wanted: true }), w.take)).toBeNull()
+    expect(w.withdrawn).toEqual(['ask-1'])
+    expect((await loadPendingWant(w.store))?.options?.[0]?.askId).toBe('first-ask')
+  })
+})
+
 describe('a refresh across a restart', () => {
   it('asks nothing again for a revision a process asked for before it stopped', async () => {
     const store = memoryStore()
@@ -253,7 +302,7 @@ describe('a refresh across a restart', () => {
     await expect(
       crashed.refresher(setup({ revision: 0, wanted: true }), crashed.take),
     ).rejects.toThrow(/stopped/)
-    expect((await loadPendingWant(store))?.refreshAsked).toBe(0)
+    expect((await loadPendingWant(store))?.refreshAsked).toEqual({ [COMMITMENT]: 0 })
     // A new process over the same folder asks nothing for that revision.
     const restarted = await world({ store })
     expect(
@@ -354,9 +403,9 @@ describe('refreshing one option of a want setup that offers several', () => {
     }
   }
 
-  async function optionWorld() {
+  async function optionWorld(o: Parameters<typeof world>[0] = { named: true }) {
     const alt = await bookedFor(altAsk)
-    const w = await world()
+    const w = await world(o)
     const pending = await loadPendingWant(w.store)
     if (!pending) throw new Error('kept')
     await savePendingWant(w.store, {
@@ -395,7 +444,64 @@ describe('refreshing one option of a want setup that offers several', () => {
     expect(kept?.booked?.booking.termsHash).toBe(first.booking.termsHash)
     expect(kept?.options?.[0]?.booked.booking.termsHash).toBe(first.booking.termsHash)
     expect(kept?.options?.[1]?.booked.booking.termsHash).toBe(w.sent[0]?.booking.termsHash)
-    expect(kept?.options?.[1]?.askId).toBe('alt-ask')
+    // It rests on the fresh ask, and the one it replaced is withdrawn.
+    expect(kept?.options?.map((k) => k.askId)).toEqual(['first-ask', 'ask-1'])
+    expect(kept?.options?.[1]?.sent).toBeUndefined()
+    expect(w.withdrawn).toEqual(['alt-ask'])
+  })
+
+  it("asks for one option after another's seller said nothing, each once a revision", async () => {
+    const quiet: Hex[] = []
+    const w = await optionWorld({
+      ask: async (ask) => {
+        if (ask.commitmentId !== OTHER) return answer(ask)
+        quiet.push(ask.commitmentId)
+        return { kind: 'no_answer' }
+      },
+    })
+    const wants = (option: Hex) => offering({ revision: 0, wanted: true, option }, w.alt)
+    expect(await w.refresher(wants(OTHER), w.take)).toBeNull()
+    expect(await w.refresher(wants(OTHER), w.take)).toBeNull()
+    expect(quiet).toHaveLength(1)
+    const own = async (r: SetupBookingRefresh) => {
+      const s = offering({ revision: r.revision + 1, wanted: false }, w.alt)
+      return { ...s, terms: { ...s.terms, booking: r.booking } } as SetupRequest
+    }
+    // Still at the same revision, the page can refresh the other seller's booking.
+    expect(await w.refresher(wants(COMMITMENT), own)).not.toBeNull()
+    expect((await loadPendingWant(w.store))?.refreshAsked).toEqual({ [OTHER]: 0, [COMMITMENT]: 0 })
+  })
+
+  it('keeps the fresh ask when Avow took a refresh whose answer never arrived', async () => {
+    const w = await optionWorld()
+    let took: SetupBookingRefresh | undefined
+    const lost = async (r: SetupBookingRefresh): Promise<SetupRequest> => {
+      took = r
+      throw new Error('The connection dropped')
+    }
+    expect(
+      await w.refresher(offering({ revision: 0, wanted: true, option: OTHER }, w.alt), lost),
+    ).toBeNull()
+    // Nobody knows yet which quote Avow holds, so neither is withdrawn and both ids are kept.
+    expect(w.withdrawn).toEqual([])
+    const between = (await loadPendingWant(w.store))?.options?.[1]
+    expect(between?.askId).toBe('alt-ask')
+    expect(between?.sent?.map((q) => q.askId)).toEqual(['ask-1'])
+    if (!took) throw new Error('sent')
+    const s = offering({ revision: 1, wanted: true, option: OTHER }, w.alt)
+    const holds = {
+      ...s,
+      terms: {
+        ...s.terms,
+        alternatives: [{ booking: took.booking, buyer: wantSetupBuyer(w.alt.booking), reasons }],
+      },
+    } as SetupRequest
+    await w.refresher(holds, lost)
+    const kept = (await loadPendingWant(w.store))?.options?.[1]
+    expect(kept?.askId).toBe('ask-1')
+    expect(kept?.booked.booking.termsHash).toBe(took.booking.termsHash)
+    // The page asked once more in the same moment, and a quote no fresher than Avow's is withdrawn too.
+    expect(w.withdrawn).toEqual(['alt-ask', 'ask-2'])
   })
 
   it("refreshes the setup's own booking when the page names it, leaving the other option alone", async () => {
