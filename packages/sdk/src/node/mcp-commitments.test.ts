@@ -22,6 +22,8 @@ const lock = vi.hoisted(() => ({
   backing: {} as Record<string, unknown>,
   down: false,
   revoked: false,
+  /** What the key can still move, in micros. */
+  keyLeft: 1_000_000_000n,
 }))
 vi.mock('@avow-finance/verifier', async (original) => ({
   ...(await original<typeof import('@avow-finance/verifier')>()),
@@ -44,7 +46,7 @@ vi.mock('../moderato.js', async (original) => ({
       call.functionName === 'getKey'
         ? { isRevoked: lock.revoked }
         : call.functionName === 'getRemainingLimitWithPeriod'
-          ? [dollars(1000), 0n]
+          ? [lock.keyLeft, 0n]
           : LOCK,
   }),
 }))
@@ -62,13 +64,14 @@ const SALT: Hex = `0x${'5a'.repeat(32)}`
 const FUNDED: Hex = `0x${'ab'.repeat(32)}`
 
 /** A new folder, holding an agent its business approved unless it's to hold none. */
-async function folder(connected = true) {
+async function folder(connected = true, oneTimeLimit?: bigint) {
   const dir = mkdtempSync(join(tmpdir(), 'avow-mcp-commitments-'))
   const store = fileStore(join(dir, SANDBOX_DIR))
   if (connected) {
     const made = await folderWithAgent('sandbox-buyer', {
       suppliers: [testPing.supplier],
       categories: [SERVICE_CATEGORY],
+      ...(oneTimeLimit === undefined ? {} : { oneTimeLimit }),
     })
     await store.write('agent', (await made.store.read('agent')) ?? '')
   }
@@ -121,6 +124,7 @@ beforeEach(() => {
   lock.backing = {}
   lock.down = false
   lock.revoked = false
+  lock.keyLeft = dollars(1000)
 })
 
 describe('the commitments tool', () => {
@@ -194,6 +198,17 @@ describe('the commitments tool', () => {
     expect(told.isError).toBe(false)
     expect(told.text).toContain('1 booking still open')
     expect(told.text).toContain('was stopped, so it can reserve nothing more')
+  })
+
+  it('counts a one-time limit the key already spent, here and in authority', async () => {
+    // The mandate has room again once the reserve came back, and the key moves nothing more.
+    lock.keyLeft = 0n
+    const agent = (await folder(true, dollars(190))).agent()
+    const told = await agent.call('commitments', {})
+    expect(told.structured).toMatchObject({ allowance: { canReserveNow: 0, keyLeftOnce: 0 } })
+    expect(told.text).toContain('can reserve nothing more right now')
+    const authority = await agent.call('authority', {})
+    expect(authority.structured).toMatchObject({ canCommitNow: 0, movedOnceLeft: 0 })
   })
 
   it('says an account with nothing booked, and an agent with no business, hold nothing', async () => {

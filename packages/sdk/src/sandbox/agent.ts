@@ -81,7 +81,7 @@ import { moderatoClient, moderatoUsdToken } from '../moderato.js'
 import { landedReverted, sendErrorIn, sendSponsored } from '../send.js'
 import { SupplierDeclined } from '../supplier.js'
 import { findGpuQuotes, type GpuQuote, type GpuQuotes } from './booking-quotes.js'
-import { type BoughtItem, boughtItem } from './bought.js'
+import { type BoughtItem, boughtItem, keptSubject } from './bought.js'
 import { type CancellationStanding, cancellationStanding } from './cancellation.js'
 import { stopLink } from './connect.js'
 import { loadSandboxDeployment, madeOn, trustedFactory } from './deployment.js'
@@ -413,6 +413,8 @@ export interface SandboxCommitmentRecord {
   madeAt: bigint
   /** The lock's state for it now, or `unread` when the chain didn't answer. */
   state: RailState | 'unread'
+  /** Whether a charge its supplier reported stands on the lock, once it's read. */
+  reported: boolean | null
   /** What the lock still holds for it, in dollars, once it's read. */
   held: number | null
   /** Until when the supplier can accept on the lock, in unix seconds, once it's read. */
@@ -1295,6 +1297,7 @@ function booker(m: {
             supplier: c.supplier,
             madeAt: c.madeAt,
             state: backing === undefined ? 'unread' : (backing?.state ?? 'none'),
+            reported: backing === undefined ? null : (backing?.hasReport ?? false),
             held: backing === undefined ? null : toDollars(backing?.held ?? 0n),
             acceptBy: backing ? backing.acceptBy : null,
             bought: c.subject
@@ -1696,7 +1699,7 @@ function booker(m: {
         mandateHash,
         madeAt: systemClock(),
         price,
-        subject: discloseSection(commitment.terms, commitment.salt, 'subject'),
+        ...keptSubject(commitment.terms, commitment.salt),
         ...(commitment.reservedIn ? { fundedIn: commitment.reservedIn } : {}),
       }).catch((error: unknown) => {
         throw new UnsettledCommitment(

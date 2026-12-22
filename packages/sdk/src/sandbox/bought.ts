@@ -1,5 +1,7 @@
 import {
+  type ChainedTerms,
   checkSectionDisclosure,
+  discloseSection,
   GPU_RESERVATION,
   type GpuSubject,
   JOB,
@@ -9,6 +11,7 @@ import {
   SERVICE,
   type SectionDisclosure,
   type ServiceSubject,
+  type Terms,
 } from '@avow-finance/spec'
 import type { Hex } from 'viem'
 
@@ -23,6 +26,21 @@ export interface BoughtItem {
   due: bigint
   /** Whether `due` is a deadline to deliver by, or the moment a booking starts. */
   dueIs: 'delivery' | 'start'
+}
+
+/**
+ * The terms' subject as the folder keeps it with a commitment, or nothing when it can't be shown. A
+ * funded commitment is always kept, with or without the words for what it bought.
+ */
+export function keptSubject(
+  terms: Terms | ChainedTerms,
+  salt: Hex,
+): { subject?: SectionDisclosure } {
+  try {
+    return { subject: discloseSection(terms as Terms, salt, 'subject') }
+  } catch {
+    return {}
+  }
 }
 
 /**

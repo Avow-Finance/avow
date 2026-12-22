@@ -52,6 +52,7 @@ function record(
     supplier: DANA,
     madeAt: NOW - 3600n + BigInt(made),
     state,
+    reported: state === 'unread' ? null : state === 'charge_pending' || state === 'paused',
     held: state === 'unread' ? null : over ? 0 : 190,
     acceptBy: read ? NOW + 300n : null,
     bought: { said: `2 units of "${item}"`, name: item, quantity: 2, due, dueIs: 'delivery' },
@@ -135,11 +136,13 @@ describe('what an agent committed its person to', () => {
       /^Your lock holds at least \$760 for this agent's bookings, and I couldn't read 1 more\./,
     )
     for (const said of [
-      'its seller has not accepted yet',
-      'with a charge its seller reported',
-      'ended, with its reserve given back',
-      'ended, with a charge paid to its seller',
-      'ended by a ruling on a charge',
+      "it's reserved, and its seller hasn't accepted yet",
+      "it's accepted by its seller",
+      "it's charge pending",
+      "it's paused",
+      "it's released, and its reserve went back",
+      "it's charged",
+      "it's resolved",
     ]) {
       expect(a.text).toContain(said)
     }
@@ -156,8 +159,9 @@ describe('what an agent committed its person to', () => {
 
   it('counts a booking its seller let lapse as going back, never as open or free to cancel', () => {
     const a = answer([record('Late', 'reserved', { acceptBy: NOW - 1n, freeUntil: NOW + 3600n })])
-    expect(a.answers.committed).toContain('I can confirm no open booking by this agent.')
-    expect(a.answers.committed).toContain("1 more wasn't accepted in time")
+    expect(a.answers.committed).toBe(
+      "Nothing this agent booked is still open. 1 wasn't accepted in time, so what's reserved for it goes back to your business.",
+    )
     expect(a.answers.cancelFree).toBe('Nothing this agent booked can still be cancelled for free.')
     expect(a.answers.heldAndLeft).toContain('Your lock holds $190')
   })
@@ -222,7 +226,13 @@ describe("what's due tomorrow", () => {
 
   it('leaves out what ended and what a charge was reported on', () => {
     const due = at('2026-12-24T03:00:00Z')
-    const a = answer([record('A', 'released', { due }), record('B', 'charge_pending', { due })])
+    const a = answer([
+      record('A', 'released', { due }),
+      record('B', 'charge_pending', { due }),
+      // A report Avow hasn't answered leaves the lock's state at accepted.
+      record('C', 'accepted', { due, reported: true }),
+    ])
+    expect(a.text).toContain("it's accepted, with a charge its seller reported")
     expect(a.answers.dueTomorrow).toMatch(/^Nothing this agent booked is due tomorrow/)
   })
 
@@ -242,8 +252,10 @@ describe('what can still be cancelled free, held and left', () => {
       record('Late', 'accepted'),
     ])
     expect(a.answers.cancelFree).toBe(
-      `You can still cancel 1 booking for free, 2 units of "Free" from Dana Compute (test business) until Wed 23 Dec, 3:30 am (UTC+9), and the whole reserve comes back. An agent can't cancel. You do it in Avow's console with your passkey, which offers it today once you've stopped this agent at ${STOP}`,
+      `You can still cancel 1 booking for free, 2 units of "Free" from Dana Compute (test business) until Wed 23 Dec, 3:30 am (UTC+9), and the whole reserve comes back. An agent can't cancel. You do it in Avow's console with your passkey, which offers it today once you've stopped this agent.`,
     )
+    // The sentence is said aloud, so the link comes beside it.
+    expect(a.text).toContain(`can stop this agent at ${STOP}`)
   })
 
   it('says it does not know where the lock was not read', () => {

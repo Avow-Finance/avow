@@ -108,7 +108,7 @@ function phaseOf(c: SandboxCommitmentRecord, now: bigint): Phase {
     case 'reserved':
       return c.acceptBy !== null && now > c.acceptBy ? 'missed' : 'waiting'
     case 'accepted':
-      return 'accepted'
+      return c.reported ? 'charge' : 'accepted'
     case 'charge_pending':
     case 'paused':
       return 'charge'
@@ -121,22 +121,32 @@ function phaseOf(c: SandboxCommitmentRecord, now: bigint): Phase {
 
 const OPEN: readonly Phase[] = ['waiting', 'accepted', 'charge']
 
-/** What each phase means, as the lock shows it. */
-const PHASE_WORDS: Record<Phase, string> = {
-  waiting: 'reserved, and its seller has not accepted yet',
-  accepted: 'accepted by its seller',
-  charge: 'accepted, with a charge its seller reported',
-  missed: 'not accepted in time, so the reserve goes back to your business',
-  ended: 'ended',
-  absent: "nothing held, so I don't know what became of it",
-  unread: "unread just now, so I don't know where it stands",
-}
-
-/** The states a commitment ends in, by what became of its reserve. */
-const ENDED_WORDS: Partial<Record<SandboxCommitmentRecord['state'], string>> = {
-  released: 'ended, with its reserve given back',
-  charged: 'ended, with a charge paid to its seller',
-  resolved: 'ended by a ruling on a charge',
+/** Where a commitment stands on the lock, opening with the lock's own word for its state. */
+function standsWords({ c, phase }: Pick<Row, 'c' | 'phase'>): string {
+  switch (c.state) {
+    case 'unread':
+      return "I couldn't read it on the lock just now, so I don't know where it stands."
+    case 'none':
+      return "The lock holds nothing for it, and I don't know what became of it."
+    case 'reserved':
+      return phase === 'missed'
+        ? "On the lock it's reserved, and its seller didn't accept in time, so the reserve goes back to your business."
+        : "On the lock it's reserved, and its seller hasn't accepted yet."
+    case 'accepted':
+      return phase === 'charge'
+        ? "On the lock it's accepted, with a charge its seller reported."
+        : "On the lock it's accepted by its seller."
+    case 'charge_pending':
+      return "On the lock it's charge pending, for a charge its seller reported and Avow confirmed."
+    case 'paused':
+      return "On the lock it's paused, with a reported charge waiting for a ruling."
+    case 'released':
+      return "On the lock it's released, and its reserve went back to your business."
+    case 'charged':
+      return "On the lock it's charged, and its seller was paid the charge."
+    case 'resolved':
+      return "On the lock it's resolved, by a ruling on its charge or by the terms' default."
+  }
 }
 
 /** How many a sentence names before it counts the rest. */
@@ -184,6 +194,7 @@ export function commitmentsReport(asked: CommitmentsAsked): ToolAnswer {
   const text = [
     ...Object.values(answers),
     THIS_AGENT_ONLY,
+    ...(allowance.at === 'stopped' ? [] : [`Your person can stop this agent at ${asked.stop}`]),
     ...(asked.zoneKnown ? [] : [ZONE_UNKNOWN]),
     ...shown.map((r) => rowLine(r, at)),
     ...(ended.length > ENDED_MOST
@@ -252,19 +263,19 @@ function committedSentence(rows: readonly Row[], asked: CommitmentsAsked): strin
   })
   const ended = count('ended')
   const sales = asked.sales ?? []
-  const uncertain = rows.length - open.length - ended > 0 || asked.unreadable > 0
+  const uncertain = count('unread') + count('absent') + asked.unreadable > 0
   return [
     open.length > 0
       ? `This agent has committed you to ${bookings(open.length)} still open, ${some(said)}.`
       : uncertain
         ? 'I can confirm no open booking by this agent.'
-        : ended > 0
+        : rows.length > 0
           ? 'Nothing this agent booked is still open.'
           : "This agent hasn't committed you to anything.",
     ...(ended > 0 ? [`${ended} earlier ${ended === 1 ? 'one has' : 'ones have'} ended.`] : []),
     ...(count('missed') > 0
       ? [
-          `${count('missed')} more ${count('missed') === 1 ? "wasn't" : "weren't"} accepted in time, so what's reserved for ${count('missed') === 1 ? 'it' : 'them'} goes back to your business.`,
+          `${count('missed')} ${open.length > 0 ? 'more ' : ''}${count('missed') === 1 ? "wasn't" : "weren't"} accepted in time, so what's reserved for ${count('missed') === 1 ? 'it' : 'them'} goes back to your business.`,
         ]
       : []),
     ...(count('unread') > 0
@@ -342,7 +353,7 @@ function cancelSentence(rows: readonly Row[], asked: CommitmentsAsked): string {
   const where =
     allowance.at === 'stopped'
       ? "You do it on its page in Avow's console with your passkey, since an agent can't."
-      : `An agent can't cancel. You do it in Avow's console with your passkey, which offers it today once you've stopped this agent at ${asked.stop}`
+      : "An agent can't cancel. You do it in Avow's console with your passkey, which offers it today once you've stopped this agent."
   return [
     free.length > 0
       ? `You can still cancel ${bookings(free.length)} for free, ${some(free)}, and the whole reserve comes back.`
@@ -452,7 +463,12 @@ function rowLine({ c, phase, said }: Row, at: (unix: bigint) => string): string 
   const cancel = c.cancellation && phase !== 'missed' ? beforeCancelWords(c.cancellation, at) : null
   return [
     `${said.charAt(0).toUpperCase()}${said.slice(1)}.`,
-    `On the lock it's ${(phase === 'ended' && ENDED_WORDS[c.state]) || PHASE_WORDS[phase]}${c.held ? `, with ${usd(c.held)} held` : ''}${c.held && c.releaseDate !== null && phase !== 'missed' ? `, which comes back at ${at(c.releaseDate)} if nothing is charged` : ''}.`,
+    standsWords({ c, phase }),
+    ...(c.held
+      ? [
+          `It holds ${usd(c.held)}${c.releaseDate !== null && (phase === 'waiting' || phase === 'accepted') ? `, which comes back at ${at(c.releaseDate)} if nothing is charged` : ''}.`,
+        ]
+      : []),
     ...(cancel ? [cancel] : []),
     `This agent's folder says it reserved ${usd(c.amount)} at ${at(c.madeAt)}${c.price === null ? '' : ` for a price of ${usd(c.price)}`}${c.current ? '' : ', under an earlier authority'}.`,
     ...(open && c.bought
@@ -472,6 +488,7 @@ function rowFacts({ c, phase }: Row, { now, named, offsetAt }: CommitmentsAsked)
     supplierName: named.testName(c.supplier) ?? null,
     testBusiness: named.testName(c.supplier) !== undefined,
     state: c.state,
+    chargeReported: c.reported,
     open: phase === 'unread' ? null : OPEN.includes(phase),
     held: c.held,
     current: c.current,
@@ -490,7 +507,7 @@ function rowFacts({ c, phase }: Row, { now, named, offsetAt }: CommitmentsAsked)
     price: c.price,
     whyThisSeller: c.chosen,
     /** Which facts the lock holds, which only this agent's folder does. */
-    fromLock: ['state', 'held', 'releaseDate', 'cancellation'],
+    fromLock: ['state', 'chargeReported', 'held', 'releaseDate', 'cancellation'],
     fromFolder: ['amount', 'supplier', 'madeAt', 'price', 'whyThisSeller'],
     reference: wireFacts(c.reference),
     link: c.link,

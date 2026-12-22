@@ -38,6 +38,8 @@ navigation:
         contents:
           - page: Give your agent a budget
             path: ./docs/pages/give-your-agent-a-budget.mdx
+          - page: Ask what your agent committed you to
+            path: ./docs/pages/ask-your-agent.mdx
           - page: Stop your agent
             path: ./docs/pages/stop-your-agent.mdx
   - section: Concepts

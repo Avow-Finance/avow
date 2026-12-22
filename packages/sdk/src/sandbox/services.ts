@@ -3,7 +3,6 @@ import {
   type CommitmentReference,
   canonicalJson,
   type DeclineReason,
-  discloseSection,
   type FirmQuoteAskStanding,
   firmQuoteInboxJson,
   firmQuoteOptInStandingJson,
@@ -66,6 +65,7 @@ import { type SandboxAgent, sandboxAgent } from './agent.js'
 import type { KeptAuction } from './auction-kept.js'
 import type { SandboxAuctions } from './auctions.js'
 import { awardedClearing } from './awarded-sale.js'
+import { keptSubject } from './bought.js'
 import { wantChosenWords } from './choice-words.js'
 import { choiceOf, keepChoice } from './choices.js'
 import { pause } from './connect.js'
@@ -1596,7 +1596,7 @@ export async function sandboxServices(o: MailboxOptions = {}): Promise<SandboxSe
         mandateHash: quote.agreement.mandateHash,
         madeAt: systemClock(),
         price: termsPrice(quote.terms),
-        subject: discloseSection(quote.terms, quote.salt, 'subject'),
+        ...keptSubject(quote.terms, quote.salt),
         ...(fundedIn === null ? {} : { fundedIn }),
         ...(chosen === null ? {} : { chosen }),
       })

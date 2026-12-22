@@ -1,0 +1,55 @@
+---
+title: Ask what your agent committed you to
+slug: docs/ask-your-agent
+subtitle: Ask your agent in your own words what it booked, what's due, what you can still cancel free, how much is held and left, and why it chose a seller.
+---
+
+<llms-only>
+If you're an agent, call `commitments` with your person's `timeZone` and say the one sentence under `answers` that answers them, as it is. Where it says "I don't know", say so. Give a reason for a seller only from `whyThisSeller`, and never from memory. The answer covers you alone, so say that when your person asks about all their agents.
+</llms-only>
+
+## Overview
+
+Your agent answers questions about its bookings with one tool, `commitments`, which only reads. It takes each booking's state from your business's [lock](/docs/concepts/reserve-and-lock#the-lock) at that moment, so the answer is what the chain shows and not what the chat remembers.
+
+These answers arrive with the next release of `avow-sandbox`. Until then `commitments` lists each booking with its state, its link and what cancelling costs now.
+
+## Try it
+
+```txt title="Ask your agent" wordWrap
+What have you committed me to, and what's due tomorrow?
+```
+
+## What you can ask
+
+| Ask | You hear |
+| --- | --- |
+| What have you committed me to? | How many bookings are still open, what each is, from whom and at what price |
+| What's due tomorrow? | Each delivery due on your next day, in your own time zone, or the next one after it |
+| What can I still cancel free? | Each booking you can cancel, and until when |
+| How much is held, and how much is left? | What your lock holds for the agent's bookings, and what its limits still allow |
+| Why did you choose this seller? | The reason the SDK wrote down when the agent ordered |
+
+Each booking also comes with its receipt link, which anyone you send it to can open.
+
+## Where each answer comes from
+
+| From | What it says |
+| --- | --- |
+| Your lock | The state, what's held, when cancelling is free and when the reserve comes back |
+| Your lock and the agent's folder | What was bought and when it's due. The folder keeps the words, and the answer uses them only when they match the terms hash on the lock |
+| The agent's folder | The price, when it booked, why it chose the seller, and its own count toward a limit over a period |
+| Avow | The agent's newest limits, and its own record of a late cancellation, which this answer doesn't show |
+
+## What it can't tell you
+
+- **Your other agents.** An agent reads its own bookings alone, and its workers keep theirs in their own folders. Ask each agent.
+- **A reason nobody recorded.** An agent keeps a reason when `want`, a setup or an award chose the seller. An order from an offer you handed it holds none, and neither does a booking made before the next release.
+- **Anything a failed read left out.** The answer then says "I don't know" and counts what it couldn't read, and never says there's nothing.
+
+An answer cancels nothing. [Cancel a booking or dispute a charge](/docs/cancel-or-dispute) shows how you do that yourself.
+
+## Related
+
+- [Verify a commitment](/docs/verify-a-commitment) checks one booking against the chain.
+- [Stop your agent](/docs/stop-your-agent) ends its new commitments.
