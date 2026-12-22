@@ -1084,6 +1084,8 @@ function booker(m: {
        */
       forPerson: boolean
     },
+    /** A booking Avow may have approved already, which its count then holds. */
+    excluding?: Hex,
   ): Promise<{
     refused: { code: ReasonCode; layer: RefusalLayer } | null
     amounts: RefusalAmounts
@@ -1099,7 +1101,7 @@ function booker(m: {
     // With the mandates unread the check refuses below, so nothing more is asked of Avow.
     const counted = problem
       ? null
-      : countedLimits(counting, messageOf(held)).catch(async (error: unknown) => {
+      : countedLimits(counting, messageOf(held), excluding).catch(async (error: unknown) => {
           // The mandate was replaced since the agent read it, so the next check starts from the
           // new one.
           if (error instanceof CountedUnderAnother) await current(true)
@@ -1576,7 +1578,11 @@ function booker(m: {
       // One mandate for the whole booking, so a refusal reports the limits it ran under.
       const h = await current()
       const { mandate, hash: mandateHash } = h
-      const before = await limitsNow(h, gpuAsk(h, supplierId, terms))
+      const before = await limitsNow(
+        h,
+        gpuAsk(h, supplierId, terms),
+        approved?.prepared.agreement.message.commitmentId,
+      )
       const leftBefore = before.amounts.left
       const price = termsPrice(terms)
       // Terms that break what the person asked for are refused before anything is signed.

@@ -15,6 +15,7 @@ describe('what a booking counts toward each limit', () => {
       'never_landed',
       'acceptance_missed',
       'never_accepted',
+      'cancelled_after_deadline',
     ])
   })
 

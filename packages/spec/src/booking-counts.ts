@@ -1,8 +1,8 @@
 /**
- * Every state a booking can be in, from the order to its end on the lock. The two states a booking
- * reaches with no commitment ever made, `never_landed` and `never_accepted`, are known only from the
- * lock's finalized record, with `acceptance_missed` the moment before the lock gives the second one's
- * reserve back. A timeout or a missing receipt proves none of them.
+ * Every state a booking can be in, from the order to its end on the lock. Once the approval's
+ * expiry passes with no reserve on the lock, or the acceptance deadline with no acceptance, no
+ * commitment can ever be made, and the lock's finalized record shows which. A timeout or a missing
+ * receipt proves neither.
  */
 export const BOOKING_STATES = [
   /** Ordered or bargained over, with no reserve approved. */
@@ -21,6 +21,8 @@ export const BOOKING_STATES = [
   'never_accepted',
   /** The business took the reserve back while the supplier could still accept. */
   'cancelled_unaccepted',
+  /** The business took the reserve back once the acceptance deadline had passed with no acceptance. */
+  'cancelled_after_deadline',
   /** The supplier's acceptance is on the lock, so the commitment is made. */
   'committed',
   /** The business cancelled the commitment free, in time. */
@@ -93,6 +95,7 @@ const COUNTS: Record<BookingState, BookingCounts> = {
   acceptance_missed: { ...HELD, period: 'nothing' },
   never_accepted: { ...ENDED, period: 'nothing' },
   cancelled_unaccepted: ENDED,
+  cancelled_after_deadline: { ...ENDED, period: 'nothing' },
   committed: HELD,
   cancelled: ENDED,
   charge_reported: HELD,

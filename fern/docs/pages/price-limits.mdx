@@ -57,6 +57,7 @@ The window can be at most 366 days. A limit over a period has to be above zero, 
 | `acceptance_missed` | Nothing | Reserve | Reserve | Reserve |
 | `never_accepted` | Nothing | Nothing | Nothing | Reserve |
 | `cancelled_unaccepted` | Price | Nothing | Nothing | Reserve |
+| `cancelled_after_deadline` | Nothing | Nothing | Nothing | Reserve |
 | `committed` | Price | Reserve | Reserve | Reserve |
 | `cancelled` | Price | Nothing | Nothing | Reserve |
 | `charge_reported` | Price | Reserve | Reserve | Reserve |
@@ -67,11 +68,11 @@ The window can be at most 366 days. A limit over a period has to be above zero, 
 | `released` | Price | Nothing | Nothing | Reserve |
 
 - `approved` is a reserve Avow approved that the lock doesn't hold yet. It counts in full, since it can still land.
-- `never_landed` needs two finalized records that agree. A read of the lock at a finalized block at or past the approval's expiry shows no reserve, and the lock's logs, read up to that block, show none either. No later block can take an expired approval.
-- `acceptance_missed` needs a read of the lock at a finalized block at or past the acceptance deadline that still shows no acceptance, with the logs up to that block agreeing. The lock takes no acceptance from then on, and holds the reserve until someone triggers its return.
-- `never_accepted` needs the lock's own log that it gave the reserve back because the supplier never accepted, or because Avow returned it before any acceptance.
+- `never_landed` needs the approval's expiry to have passed with no log of a reserve on the lock, and a read of the lock at or past the expiry that finds none. No later block can take an expired approval.
+- `acceptance_missed`, `never_accepted` and `cancelled_after_deadline` follow one rule. Once the acceptance deadline has passed with no acceptance logged, no commitment can ever be made, so the price comes back whoever takes the reserve back and whenever they do. Until someone does, the lock still holds it. A reserve Avow returns before any acceptance is `never_accepted` at once.
+- `cancelled_unaccepted` is a reserve the business took back before that deadline, while the supplier could still accept. It keeps counting.
+- Avow asks each of its RPC endpoints for the lock's logs, and a deadline has passed only at a finalized block they agree on by its hash and its time. Two have to agree where two are configured. With one, Avow also waits until the deadline is two minutes past by its own clock.
 - A timeout, a missing receipt or an agent that stopped proves none of these, so the booking keeps counting until the lock's record arrives.
-- `cancelled_unaccepted` is a reserve the business took back itself while the supplier could still accept. It keeps counting.
 - The payment limit gives a reserve back only when it never landed, since the agent's key moved every other one. The keychain keeps its own count, and Avow's never lifts it.
 
 ## The message
