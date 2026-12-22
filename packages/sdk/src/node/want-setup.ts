@@ -23,7 +23,7 @@ import { savedSetup, setupLinkWaitsSentence } from '../sandbox/setup-request.js'
 import type { SandboxStore } from '../sandbox/store.js'
 import { momentWords } from '../sandbox/time-words.js'
 import { type Want, type WantCandidate, wantReceipt } from '../sandbox/want.js'
-import { pickedWords, type WantOption, type WantWithdrawal } from '../sandbox/want-options.js'
+import { pickedWords, type WantOption, withdrawnWords } from '../sandbox/want-options.js'
 import { saveWantPreference } from '../sandbox/want-pick.js'
 import {
   type ApprovedBookingOutcome,
@@ -626,27 +626,6 @@ function proposedFacts(
     },
     setup: setupFacts(s),
   }
-}
-
-/**
- * What came of withdrawing the firm quotes the agent won't take, in one sentence, or none when it
- * withdrew nothing. An ask Avow couldn't withdraw lapses by itself, and the sentence says so.
- */
-export function withdrawnWords(withdrawn: readonly WantWithdrawal[]): string[] {
-  if (withdrawn.length === 0) return []
-  const done = withdrawn.filter((w) => w.outcome.kind === 'withdrawn').length
-  const left = withdrawn.length - done
-  const quotes = (n: number) => `${n} firm quote${n === 1 ? '' : 's'}`
-  return [
-    [
-      done > 0 ? `This agent withdrew ${quotes(done)} it won't take.` : '',
-      left > 0
-        ? `Avow didn't take the withdrawal of ${quotes(left)}, so ${left === 1 ? 'it lapses by itself' : 'they lapse by themselves'} within minutes, unbooked.`
-        : '',
-    ]
-      .filter((w) => w !== '')
-      .join(' '),
-  ]
 }
 
 /** The answer for where a want's setup stands when it's read again, which books nothing. */

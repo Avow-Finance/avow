@@ -28,6 +28,7 @@ import { toDollars } from '../sandbox/terms.js'
 import { sandboxTestSellers } from '../sandbox/test-sellers.js'
 import { momentWords } from '../sandbox/time-words.js'
 import { readTrialProposal } from '../sandbox/trial.js'
+import { type WantWithdrawal, withdrawnWords } from '../sandbox/want-options.js'
 import { cancelWantSetup, personOffset } from '../sandbox/want-setup.js'
 import { carryOn, readWait, WAIT_INPUT, waitFor, waitSentence } from './carry-on.js'
 import { refusalCodeOf, refusedAnswer } from './next-step.js'
@@ -402,12 +403,14 @@ export function mcpSetup(o: { store: SandboxStore; fetch?: typeof fetch; pollEve
       await waitFor(finished, until)
       return read()
     },
-    /** Cancels the folder's setup while it waits. */
-    async cancel(): Promise<SetupState> {
-      // A want's setup also withdraws every firm quote it kept, once Avow says it's cancelled.
-      const { standing: read } = await cancelWantSetup(calls)
+    /**
+     * Cancels the folder's setup while it waits, and says what came of withdrawing each firm quote
+     * a want's setup kept, which it withdraws once Avow says the setup is cancelled.
+     */
+    async cancel(): Promise<{ state: SetupState; withdrawn: WantWithdrawal[] }> {
+      const { standing: read, withdrawn } = await cancelWantSetup(calls)
       latest = stateOf(read)
-      return latest
+      return { state: latest, withdrawn }
     },
     /** Whether a setup is running in this server, so a connect at the same time can be refused. */
     running: live,
@@ -479,7 +482,19 @@ export function setupTools(o: {
         const s = await setup.status(readWait(args))
         return setupAnswer(s, false, offset, await folderNamesDemoGpu(o.store))
       }
-      if (name === 'cancel_setup') return setupAnswer(await setup.cancel(), false, offset)
+      if (name === 'cancel_setup') {
+        const { state, withdrawn } = await setup.cancel()
+        const told = setupAnswer(state, false, offset)
+        if (withdrawn.length === 0) return told
+        return {
+          ...told,
+          text: [told.text, ...withdrawnWords(withdrawn)].join(' '),
+          structured: {
+            ...told.structured,
+            withdrawn: withdrawn.map((w) => ({ supplier: w.supplier, outcome: w.outcome.kind })),
+          },
+        }
+      }
       // The trial names the deployment's test businesses, so it's read before the proposal is.
       const trial = args.try === true && args.buyer === undefined ? await trialOf() : undefined
       const proposal = Object.keys(args).length === 0 ? null : readSetupInput(args, trial)

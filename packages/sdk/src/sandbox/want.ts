@@ -2,7 +2,6 @@ import {
   bookingRequestMismatch,
   formatUsd,
   isJobOfferVersion,
-  isSetupBudgetMandate,
   type Mandate,
   type MandateChangeTerms,
   type OfferMatch,
@@ -205,6 +204,11 @@ export type WantChoice =
       agentKey: Address
       /** Better fits the check refused first, best first. */
       passedOver: PassedOver[]
+      /**
+       * How the agent picked this seller to bargain with among fitting sellers, as for a fit it
+       * books, with the others the check passed, or null when it took the best by the usual ranking.
+       */
+      picked: WantRanked | null
     }
   /**
    * Offers fit, and the mandate refused every one it checked. `best` is the best fit that every
@@ -265,6 +269,12 @@ export interface WantDeps {
    * acts under a weekly budget. Left out, none was set.
    */
   preference?: () => Promise<WantPick | null>
+  /**
+   * Whether the agent's key began under a weekly budget, read on the first mandate in its chain,
+   * the one the key was put on with, as the mandate check reads `beganAsBudget`, so a mandate that
+   * later replaces the budget never changes how a want picks. Left out, it didn't.
+   */
+  beganAsBudget?: () => Promise<boolean>
 }
 
 /** The most changes a want looks for before it stops, since each needs another check. */
@@ -514,6 +524,10 @@ export async function chooseForWant(deps: WantDeps, want: Want): Promise<WantCho
     const refusedFirst = passedOver.filter(
       (p) => found.candidates.indexOf(p.candidate) < found.candidates.indexOf(candidate),
     )
+    const picked =
+      how === null
+        ? null
+        : { ...how, behind: passes.filter((p) => p !== chosen).map((p) => p.candidate) }
     if (opening !== null && candidate.bargain) {
       const bargain = { ...candidate, bargain: true as const }
       return {
@@ -524,12 +538,9 @@ export async function chooseForWant(deps: WantDeps, want: Want): Promise<WantCho
         authorized,
         agentKey,
         passedOver: refusedFirst,
+        picked,
       }
     }
-    const picked =
-      how === null
-        ? null
-        : { ...how, behind: passes.filter((p) => p !== chosen).map((p) => p.candidate) }
     return {
       kind: 'book',
       candidate,
@@ -594,11 +605,11 @@ interface Passing {
  * alone among sellers the person never saw, so a kept way to pick is read only under one.
  */
 async function pickHow(
-  deps: Pick<WantDeps, 'mandate' | 'preference'>,
+  deps: Pick<WantDeps, 'beganAsBudget' | 'preference'>,
   want: Want,
 ): Promise<Omit<WantRanked, 'behind'> | null> {
   if (want.pick) return { pick: want.pick, by: 'asked' }
-  if (!isSetupBudgetMandate(await deps.mandate())) return null
+  if (!(deps.beganAsBudget && (await deps.beganAsBudget()))) return null
   const set = deps.preference ? await deps.preference() : null
   return set === null ? { pick: 'cheapest', by: 'budget_default' } : { pick: set, by: 'preference' }
 }

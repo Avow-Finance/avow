@@ -426,7 +426,7 @@ export function bookedLines(
  * How the agent picked between sellers alone, naming the fits it checked and passed over, which
  * the receipt says, in the words `want-pick.ts` holds for every want.
  */
-function rankedWords(picked: WantRanked | null): string[] {
+export function rankedWords(picked: WantRanked | null): string[] {
   if (picked === null) return []
   const behind = picked.behind.map((c) => `${sellerWords(c)} at ${formatUsd(c.quote.total)} listed`)
   return [pickedSentence(picked.pick, picked.by, behind)]
@@ -510,16 +510,7 @@ export function wantFacts(
   order: ServiceOrder | null,
   now: bigint,
 ): JsonFacts {
-  const candidate = (c: WantCandidate) => ({
-    offer: c.id,
-    item: c.version.item.name,
-    supplier: c.version.supplier,
-    supplierName: c.supplier.name,
-    testBusiness: c.testBusiness,
-    price: Number(c.quote.total) / 1_000_000,
-    reserve: Number(c.quote.reserve) / 1_000_000,
-    deliverBy: Number(c.deliverBy),
-  })
+  const candidate = candidateFacts
   const change = (c: WantChange) => ('until' in c ? { ...c, until: Number(c.until) } : c)
   const passed = (p: PassedOver) => ({
     ...candidate(p.candidate),
@@ -561,11 +552,7 @@ export function wantFacts(
     status: r ? 'booked' : 'ordered',
     chosen: candidate(choice.candidate),
     passedOver: choice.passedOver.map(passed),
-    picked: choice.picked && {
-      pick: choice.picked.pick,
-      by: choice.picked.by,
-      behind: choice.picked.behind.map(candidate),
-    },
+    picked: rankedFacts(choice.picked),
     order: order?.orderId ?? null,
     orderStatus: order?.status ?? null,
     reserved: r && Number(r.reserve) / 1_000_000,
@@ -597,3 +584,23 @@ export function wantOutcomeLines(
     ? bookedLines(choice, outcome.outcome.order, now, want.offsetMinutes)
     : unfundedLines(choice, outcome.outcome)
 }
+
+/** A fit as an answer's JSON carries it, priced at its listing. */
+const candidateFacts = (c: WantCandidate) => ({
+  offer: c.id,
+  item: c.version.item.name,
+  supplier: c.version.supplier,
+  supplierName: c.supplier.name,
+  testBusiness: c.testBusiness,
+  price: Number(c.quote.total) / 1_000_000,
+  reserve: Number(c.quote.reserve) / 1_000_000,
+  deliverBy: Number(c.deliverBy),
+})
+
+/** How the agent picked between sellers alone, as an answer's JSON carries it, or null. */
+export const rankedFacts = (picked: WantRanked | null) =>
+  picked && {
+    pick: picked.pick,
+    by: picked.by,
+    behind: picked.behind.map(candidateFacts),
+  }

@@ -15,11 +15,12 @@ import {
 } from '../sandbox/setup-request.js'
 import type { SandboxStore } from '../sandbox/store.js'
 import { momentWords } from '../sandbox/time-words.js'
+import { withdrawnWords } from '../sandbox/want-options.js'
 import { cancelWantSetup, loadPendingWant, personOffset } from '../sandbox/want-setup.js'
 import { withNextStep } from './next-step.js'
 import { fileStore } from './platform.js'
 import { readSetupInput } from './setup-input.js'
-import { bookingRefreshedLine, withdrawnWords } from './want-setup.js'
+import { bookingRefreshedLine } from './want-setup.js'
 
 /** What `avow-sandbox set-up` does, read from its arguments, or why it can't run. */
 export function readSetUpArgs(
