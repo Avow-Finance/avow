@@ -10,20 +10,19 @@ export interface ToolAnswer {
 
 /**
  * The answer a call sends, checked to be one JSON can carry. The types refuse a fact that isn't,
- * and a cast can still let one past them. Then this is an error answer that keeps the tool's words,
- * since the call already ran and its text can hold the only link the person gets.
+ * and a cast can still let one past them. Then the facts are dropped and a notice stands in for
+ * them. The tool's words and whether it failed stay as they were, since a model told that a booking
+ * it made failed would make it again.
  */
 export function sendable(tool: string, answer: ToolAnswer): ToolAnswer {
   try {
     JSON.stringify(answer.structured)
     return answer
-  } catch (error) {
-    const why = error instanceof Error ? error.message : String(error)
-    return {
-      text: `${tool} ran, and this server couldn't write its structured answer (${why}), which is a fault in the server. Whatever ${tool} did stands, so read where things stand before you call it again. Its answer in words was this.\n\n${answer.text}`,
-      structured: {},
-      isError: true,
-    }
+  } catch {
+    const notice = answer.isError
+      ? `${tool} failed for the reason its text gives. This server also couldn't write the structured part of the answer, which is a separate fault in the server.`
+      : `The ${tool} call went through, and what its text says stands, so don't call it again to repeat it. Only the structured part of the answer is missing, since this server couldn't write it.`
+    return { ...answer, text: `${answer.text}\n\n${notice}`, structured: { notice } }
   }
 }
 

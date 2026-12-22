@@ -10,7 +10,6 @@ import { sendsAsJson } from '../test/sends-as-json.js'
 import { avow, BUYER, h100, TINDERBROOK } from '../test/want-setup-avow.js'
 import type { McpToolName } from './availability.js'
 import { fileStore, SANDBOX_DIR } from './platform.js'
-import { sendable } from './tool-answer.js'
 
 // The lock holds nothing under the agent's mandate, and its key can still move $1,000 today.
 vi.mock('../lock.js', async (original) => ({
@@ -181,15 +180,37 @@ describe('what every tool answers, as a client reads it', () => {
 })
 
 describe('an answer JSON cannot carry', () => {
-  it("becomes an error that keeps the tool's words, so the client hears it and the link", () => {
-    const told = sendable('want', {
-      text: 'Open https://testnet.avow.finance/#setup-ab.',
+  const LINK = 'https://testnet.avow.finance/#setup-ab'
+  /** The answer a client gets when a tool ends in `isError` with a fact JSON can't carry. */
+  const told = async (tool: McpToolName, isError: boolean) => {
+    const { agent } = agentIn(avow())
+    agent.answerHere = async () => ({
+      text: `The tool's own words, with ${LINK}.`,
       structured: { budget: { amount: 400n } } as never,
-      isError: false,
+      isError,
     })
-    expect(told.isError).toBe(true)
-    expect(sendsAsJson(told).structured).toEqual({})
-    expect(told.text).toMatch(/^want ran, and this server couldn't write its structured answer/)
-    expect(told.text).toMatch(/Open https:\/\/testnet\.avow\.finance\/#setup-ab\.$/)
+    return sendsAsJson(await agent.call(tool, {}))
+  }
+
+  it.each(['want', 'book'] as const)(
+    'keeps a %s that succeeded a success, with its words first, and says it went through',
+    async (tool) => {
+      const answer = await told(tool, false)
+      expect(answer.isError).toBe(false)
+      expect(answer.text).toMatch(/^The tool's own words, with https:/)
+      expect(answer.text).toContain(LINK)
+      expect(answer.text).toContain(
+        `The ${tool} call went through, and what its text says stands, so don't call it again to repeat it.`,
+      )
+      expect(answer.text).not.toMatch(/fail/)
+      expect(Object.keys(answer.structured)).toEqual(['notice'])
+    },
+  )
+
+  it('keeps a call that failed a failure, and never says it went through', async () => {
+    const answer = await told('book', true)
+    expect(answer.isError).toBe(true)
+    expect(answer.text).toContain(LINK)
+    expect(answer.text).not.toMatch(/went through/)
   })
 })

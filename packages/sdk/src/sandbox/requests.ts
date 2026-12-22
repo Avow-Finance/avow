@@ -317,7 +317,7 @@ export type ChangeRow =
   | { label: string; value: string }
 
 /** What a request asks for, in words any card or page can show the same way. */
-export type ChangeWords = {
+export interface ChangeWords {
   title: string
   rows: ChangeRow[]
 }

@@ -133,6 +133,7 @@ import {
   termsLines,
   waitingAskLines,
 } from './guided-setup.js'
+import { INVALID_REQUEST, PARSE_ERROR, readMessage } from './json-rpc.js'
 import { AUCTION_TOOL_DEFS, AUCTION_TOOLS, type AuctionTool, auctionTools } from './mcp-auctions.js'
 import {
   addedLines,
@@ -1913,7 +1914,7 @@ export function mcpAgent(
           supplier,
           resource: { gpu, count, hours },
           accepted,
-          checks,
+          checks: checks.map((k) => ({ ...k })),
           reference: wireFacts(c.reference),
           link: c.link,
           ...bookedHeadFacts(head),
@@ -2130,7 +2131,7 @@ export function mcpAgent(
       state: request.status.state,
       expiresAt: Number(request.expiresAt),
       link,
-      change: changeWords(request),
+      change: { ...changeWords(request) },
       sentence: requestSentence(asked),
     }
   }
@@ -3541,8 +3542,6 @@ export function mcpAgent(
   }
 }
 
-type Message = { jsonrpc?: string; id?: string | number | null; method?: string; params?: unknown }
-
 /** Where `serve` reads and writes, and how it leaves once its input closes. */
 export interface ServeIo {
   input: NodeJS.ReadableStream
@@ -3589,8 +3588,10 @@ export function serve(
         `The workers' signer didn't start: ${error instanceof Error ? error.message : String(error)}\n`,
       ),
     )
-  const write = (message: object) =>
-    io.output.write(`${JSON.stringify({ jsonrpc: '2.0', ...message })}\n`)
+  const written = (message: object) => JSON.stringify({ jsonrpc: '2.0', ...message })
+  const send = (text: string) => {
+    io.output.write(`${text}\n`)
+  }
   const lines = createInterface({ input: io.input })
   lines.on('close', () => {
     void Promise.allSettled([...inFlight])
@@ -3609,27 +3610,44 @@ export function serve(
   })
   async function handle(line: string): Promise<void> {
     if (line.trim() === '') return
-    let message: Message
+    let parsed: unknown
     try {
-      message = JSON.parse(line) as Message
+      parsed = JSON.parse(line)
     } catch {
-      write({ id: null, error: { code: -32700, message: 'Parse error' } })
+      send(written({ id: null, error: PARSE_ERROR }))
       return
     }
-    const { id, method } = message
-    // A notification, which has no id, gets no answer.
-    if (id === undefined || id === null) return
+    if (!Array.isArray(parsed)) return answerMessage(parsed, send)
+    // The 2025-03-26 protocol lets a client send several messages as one array, and answers the
+    // requests among them the same way. An array of notifications gets no answer, and an empty
+    // one is no batch.
+    if (parsed.length === 0) return answerMessage(null, send)
+    const answers: string[] = []
+    await Promise.all(parsed.map((m) => answerMessage(m, (text) => answers.push(text))))
+    if (answers.length > 0) send(`[${answers.join(',')}]`)
+  }
+  /**
+   * Gives `emit` the one answer a message gets, or none for a notification. A message that isn't
+   * one and a request that fails both get an error, since a client waits on one that hears nothing.
+   */
+  async function answerMessage(value: unknown, emit: (text: string) => void): Promise<void> {
+    const message = readMessage(value)
+    if (message.kind === 'notification') return
+    if (message.kind === 'invalid') {
+      emit(written({ id: message.id, error: INVALID_REQUEST }))
+      return
+    }
+    const { id, method, params } = message
     let answered = false
     const reply = (answer: object) => {
-      write({ id, ...answer })
+      emit(written({ id, ...answer }))
       answered = true
     }
     try {
-      await respond(method, (message.params ?? {}) as Record<string, unknown>, reply)
+      await respond(method, params, reply)
     } catch (error) {
-      const why = error instanceof Error ? error.message : String(error)
+      const why = error instanceof Error ? error.message : 'an unknown error'
       process.stderr.write(`Answering ${method} failed: ${why}\n`)
-      // A request always hears something, since a client waits on one that never answers.
       if (!answered) {
         reply({
           error: {
@@ -3642,7 +3660,7 @@ export function serve(
   }
   /** Answers one request through `reply`, once. */
   async function respond(
-    method: string | undefined,
+    method: string,
     params: Record<string, unknown>,
     reply: (answer: object) => void,
   ): Promise<void> {
@@ -3718,7 +3736,7 @@ export function serve(
           const now = namesOf(await agent.listed())
           if (now !== listedNames) {
             listedNames = now
-            write({ method: 'notifications/tools/list_changed' })
+            send(written({ method: 'notifications/tools/list_changed' }))
           }
         }
         return
