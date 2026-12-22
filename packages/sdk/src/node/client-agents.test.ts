@@ -44,7 +44,11 @@ describe('which agent a client starts', () => {
       'args = ["/x/dist/node/mcp.js", "--agent", "seller"]',
       '[other]',
     ].join('\n')
-    expect(codexAgentOf(toml, F)).toEqual({ at: 'agent', agent: { kind: 'home', name: 'seller' } })
+    expect(codexAgentOf(toml, F)).toEqual({
+      at: 'agent',
+      agent: { kind: 'home', name: 'seller' },
+      args: ['/x/dist/node/mcp.js', '--agent', 'seller'],
+    })
     expect(codexAgentOf('[mcp_servers.other]\n', F)).toEqual({ at: 'none' })
     expect(codexAgentOf('[mcp_servers.avow-sandbox]\ncommand = "x"\n', F)).toEqual({ at: 'other' })
   })
@@ -69,6 +73,7 @@ describe('which agent a client starts', () => {
     expect(codexAgentOf(several, F)).toEqual({
       at: 'agent',
       agent: { kind: 'home', name: 'buyer' },
+      args: ['C:\\Users\\me\\dist\\node\\mcp.js', '--agent', 'buyer'],
     })
   })
 
