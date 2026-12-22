@@ -123,7 +123,7 @@ describe('a command that acts with nothing choosing its agent', () => {
         `No agent is named and ${work} keeps none in .avow, so ${command} stops before it makes one.`,
       )
       expect(lines[1]).toBe(
-        `For your main agent and budget, run npx avow-sandbox init, then npx avow-sandbox --agent agent ${command}.`,
+        `For your main agent, run npx avow-sandbox init, then npx avow-sandbox --agent agent ${command}.`,
       )
       expect(lines[2]).toBe(
         `For an agent just for this project, run npx avow-sandbox agent create <name> (or init --name <name>), then npx avow-sandbox --agent <name> ${command}.`,
@@ -194,7 +194,7 @@ describe('a command that acts with nothing choosing its agent', () => {
       homeWith('agent'),
     )
     expect(words).toContain(
-      "For your main agent and budget, use npx avow-sandbox --agent agent offer search --query 'H100 hours'.",
+      "For your main agent, use npx avow-sandbox --agent agent offer search --query 'H100 hours'.",
     )
     expect(words).not.toContain('npx avow-sandbox init,')
   })
@@ -389,12 +389,21 @@ describe('mcp add with nothing choosing its agent', () => {
     expect(words).toBe(
       [
         `mcp add gives a client the agent kept in this folder's .avow, and ${work} keeps none, so it adds nothing.`,
-        'For your main agent and budget, run npx avow-sandbox init claude-code.',
+        'For your main agent, run npx avow-sandbox init claude-code.',
         'For an agent just for this project, run npx avow-sandbox init --name <name> claude-code.',
       ].join('\n'),
     )
     expect(addRefusal('config', work, homeWith('agent'))).toContain(
-      'For your main agent and budget, use npx avow-sandbox agent use agent config.',
+      'For your main agent, use npx avow-sandbox agent use agent config.',
+    )
+  })
+
+  it('carries --tools into every line it names', () => {
+    const work = temp('avow-work-')
+    const words = addRefusal('cursor', work, homeWith('agent'), false, 'selling,workers')
+    expect(words).toContain('use npx avow-sandbox agent use agent cursor --tools selling,workers.')
+    expect(words).toContain(
+      'run npx avow-sandbox init --name <name> cursor --tools selling,workers.',
     )
   })
 

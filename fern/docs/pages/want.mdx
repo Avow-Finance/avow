@@ -14,7 +14,7 @@ A person tells their agent what they want in one sentence, such as "I want 8 H10
 | --- | --- |
 | `what` | The seller's unit, in words every fitting item holds in its name or summary, in any case, such as `H100 hour`. They match the way a search of Avow's directory matches. Name the unit, never a bare model name such as `H100` |
 | `quantity` | How many of that unit. A count for a length of time is the count times the length, so 8 H100s for 24 hours is 192 |
-| `deliver_by` | The latest delivery the person accepts, as an exact time with its offset, such as `2026-12-11T17:00:00+09:00` |
+| `deliver_by` | The latest delivery the person accepts, as an exact time with its offset, written `YYYY-MM-DDT17:00:00+09:00` for 5 pm in Tokyo |
 | `max_total` | The most the person pays for the whole booking, in dollars. It caps the price, and the reserve is no part of it |
 
 Each field is the person's, and none has a default. The MCP tool tells the model to read the sentence into the fields itself and to ask the person only for a field the sentence leaves out. A want with a field missing books nothing and names what to ask for.
@@ -95,7 +95,7 @@ The model calls `want` with the fields it read.
 {
   "what": "H100 hour",
   "quantity": 192,
-  "deliver_by": "2026-12-11T17:00:00+09:00",
+  "deliver_by": "<Friday's date>T17:00:00+09:00",
   "max_total": 400,
   "asked_in_words": "8 H100s for 24 hours by Friday, no more than $400"
 }
@@ -115,7 +115,7 @@ The agent reads it as 192 units of `H100 hour`, delivered by Friday at the time 
 {
   "what": "H100 hour",
   "quantity": 192,
-  "deliver_by": "2026-12-11T17:00:00+09:00",
+  "deliver_by": "<Friday's date>T17:00:00+09:00",
   "max_total": 400,
   "business_name": "Zushi Labs",
   "country": "JP",
@@ -193,8 +193,10 @@ An agent that already has a business but lacks authority for the best fit gets t
 ## From a terminal
 
 ```bash
-npx avow-sandbox want --what "H100 hour" --quantity 192 --by 2026-12-11T17:00:00+09:00 --max-total 400
+npx avow-sandbox want --what "H100 hour" --quantity 192 --by <time with its offset> --max-total 400
 ```
+
+Write the time as `YYYY-MM-DDT17:00:00+09:00` for 5 pm in Tokyo.
 
 It prints each step of the order and then the report. For a fit it bargains for, it prints the seller's ask and its opening first, says when it has funded the agreed terms, and prints the report with the same opening lines as a fixed-price booking's and the moves after them. It exits with 1 when nothing was reserved, which includes a needs approval answer and a bargain that ended with no agreement.
 
@@ -208,7 +210,8 @@ const services = await sandboxServices()
 const outcome = await services.want({
   what: 'H100 hour',
   quantity: 192,
-  deliverBy: BigInt(Date.parse('2026-12-11T17:00:00+09:00') / 1000),
+  // Three days from now, in unix seconds.
+  deliverBy: BigInt(Math.floor(Date.now() / 1000) + 3 * 86_400),
   maxTotal: dollars(400),
 })
 if (outcome.kind === 'booked') console.log(wantReceipt(outcome.outcome.order))

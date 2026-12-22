@@ -3764,7 +3764,7 @@ function add(client: string | undefined, dir: string, toolSets: readonly ToolSet
     )
     return 1
   }
-  const next = nextAfterAdd(existsSync(join(place.state, 'agent.json')))
+  const next = nextAfterAdd(existsSync(join(place.state, 'agent.json')), client)
   const added = addToClient(client, launch, { place, next })
   for (const line of addedLines(added, dir, homedir())) console.log(`\n${line}`)
   if (added.ok) console.log(`\n${toolSetsLine(toolSets)}`)
@@ -3840,7 +3840,7 @@ export function mcpCommand(
     // A client named nothing gets the usage line first, which names every client.
     const refused =
       argv[1] === 'config' || isMcpClient(argv[1])
-        ? addRefusal(argv[1], process.cwd(), homedir(), folderChosen)
+        ? addRefusal(argv[1], process.cwd(), homedir(), folderChosen, argv[tools + 1])
         : null
     if (refused !== null) {
       console.error(refused)
