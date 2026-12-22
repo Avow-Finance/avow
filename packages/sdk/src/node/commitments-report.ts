@@ -128,7 +128,7 @@ const PHASE_WORDS: Record<Phase, string> = {
   charge: 'accepted, with a charge its seller reported',
   missed: 'not accepted in time, so the reserve goes back to your business',
   ended: 'ended',
-  absent: 'nothing held, so I don\'t know what became of it',
+  absent: "nothing held, so I don't know what became of it",
   unread: "unread just now, so I don't know where it stands",
 }
 
@@ -435,9 +435,7 @@ function allowanceFacts(a: Allowance) {
           periodSeconds: Number(a.period.periodSeconds),
           committed: a.period.committed,
           left:
-            a.period.committed === null
-              ? null
-              : Math.max(0, a.period.limit - a.period.committed),
+            a.period.committed === null ? null : Math.max(0, a.period.limit - a.period.committed),
           from: 'folder' as const,
         },
         asksFirst: a.asksFirst,
@@ -445,7 +443,8 @@ function allowanceFacts(a: Allowance) {
   }
 }
 
-const NO_REASON = "This agent's folder holds no reason for choosing this seller, so I don't know why."
+const NO_REASON =
+  "This agent's folder holds no reason for choosing this seller, so I don't know why."
 
 /** One commitment, what the lock shows of it first and then what the folder says. */
 function rowLine({ c, phase, said }: Row, at: (unix: bigint) => string): string {

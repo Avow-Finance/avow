@@ -132,7 +132,7 @@ describe('what an agent committed its person to', () => {
     // Four hold $190 each. The one that wasn't read is never counted as holding nothing.
     expect(a.held).toEqual({ amount: 760, complete: false, from: 'lock' })
     expect(a.answers.heldAndLeft).toMatch(
-      /^Your lock holds at least \$760\.00 for this agent's bookings, and I couldn't read 1 more\./,
+      /^Your lock holds at least \$760 for this agent's bookings, and I couldn't read 1 more\./,
     )
     for (const said of [
       'its seller has not accepted yet',
@@ -148,20 +148,18 @@ describe('what an agent committed its person to', () => {
   it("says what's booked in one sentence, with the test business labelled", () => {
     const a = answer([record('H100 hour', 'reserved')])
     expect(a.answers.committed).toBe(
-      `This agent has committed you to 1 booking still open, 2 units of "H100 hour" from Dana Compute (test business) for $380.00, which its seller hasn't accepted yet.`,
+      `This agent has committed you to 1 booking still open, 2 units of "H100 hour" from Dana Compute (test business) for $380, which its seller hasn't accepted yet.`,
     )
     expect(a.text).toMatch(COVERS)
     expect(a.commitments[0]).toMatchObject({ testBusiness: true, supplier: DANA })
   })
 
   it('counts a booking its seller let lapse as going back, never as open or free to cancel', () => {
-    const a = answer([
-      record('Late', 'reserved', { acceptBy: NOW - 1n, freeUntil: NOW + 3600n }),
-    ])
+    const a = answer([record('Late', 'reserved', { acceptBy: NOW - 1n, freeUntil: NOW + 3600n })])
     expect(a.answers.committed).toContain('I can confirm no open booking by this agent.')
     expect(a.answers.committed).toContain("1 more wasn't accepted in time")
     expect(a.answers.cancelFree).toBe('Nothing this agent booked can still be cancelled for free.')
-    expect(a.answers.heldAndLeft).toContain('Your lock holds $190.00')
+    expect(a.answers.heldAndLeft).toContain('Your lock holds $190')
   })
 
   it('answers an empty account plainly', () => {
@@ -172,7 +170,7 @@ describe('what an agent committed its person to', () => {
     )
     expect(a.answers.cancelFree).toBe('Nothing this agent booked can still be cancelled for free.')
     expect(a.answers.heldAndLeft).toBe(
-      "Your lock holds nothing for this agent's bookings. This agent can reserve up to $310.00 more right now, and hold at most $500.00 at once.",
+      "Your lock holds nothing for this agent's bookings. This agent can reserve up to $310 more right now, and hold at most $500 at once.",
     )
     expect(a.text).toMatch(COVERS)
   })
@@ -202,10 +200,10 @@ describe("what's due tomorrow", () => {
 
   it("reads each moment at its own offset where a zone's summer time ends in between", () => {
     const now = at('2026-10-31T16:00:00Z')
-    const a = answer(
-      [record('Clock', 'accepted', { due: at('2026-11-01T17:00:00Z') })],
-      { now, offsetAt: offsetsOf('America/New_York') },
-    )
+    const a = answer([record('Clock', 'accepted', { due: at('2026-11-01T17:00:00Z') })], {
+      now,
+      offsetAt: offsetsOf('America/New_York'),
+    })
     expect(a.answers.dueTomorrow).toContain('due tomorrow, Sun 1 Nov (UTC-4)')
     expect(a.answers.dueTomorrow).toContain('Sun 1 Nov, 12:00 pm (UTC-5)')
   })
@@ -258,12 +256,12 @@ describe('what can still be cancelled free, held and left', () => {
 
   it('gives what is left under whichever limit leaves the least', () => {
     const left = (o: object) => answer([], { allowance: { ...OPEN, ...o } }).answers.heldAndLeft
-    expect(left({ dailyLeft: 40 })).toContain('$40.00 more right now, which is all its key can still')
+    expect(left({ dailyLeft: 40 })).toContain('$40 more right now, which is all its key can still')
     // A key put on for one booking moves nothing more once it's spent, though the mandate has room.
     expect(left({ oneTimeLeft: 0 })).toContain('can reserve nothing more right now')
     expect(
       left({ period: { limit: 600, periodSeconds: 604_800n, committed: 380 }, asksFirst: true }),
-    ).toMatch(/Of the \$600\.00 .* \$220\.00 is left by its own count\. Its limits also send/)
+    ).toMatch(/Of the \$600 .* \$220 is left by its own count\. Its limits also send/)
     expect(answer([], { allowance: { at: 'unread' } }).answers.heldAndLeft).toContain(
       "I don't know how much of your budget is left",
     )

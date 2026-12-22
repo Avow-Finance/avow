@@ -36,7 +36,7 @@ describe('why an agent chose a seller, said to its person', () => {
       maxTotal: dollars(400),
     })
     expect(said).toBe(
-      'This agent picked the cheapest, as you asked, and passed over Dana Compute (test business) at $400.00 listed and sandbox business sandbox-1 at $410.00 listed.',
+      'This agent picked the cheapest, as you asked, and passed over Dana Compute (test business) at $400 listed and sandbox business sandbox-1 at $410 listed.',
     )
   })
 
@@ -46,7 +46,7 @@ describe('why an agent chose a seller, said to its person', () => {
     })
     expect(said).toContain('by lowest total price and then earliest delivery')
     expect(said).toContain('Its limits refused 2 offers ranked above this one.')
-    expect(said).toContain('over your $400.00 budget and open to bargaining')
+    expect(said).toContain('over your $400 budget and open to bargaining')
   })
 
   it('says a setup page pick, a setup of one and an award', () => {

@@ -70,6 +70,7 @@ import {
   hasSettled,
   isUsable,
 } from '../sandbox/requests.js'
+import { salesReport } from '../sandbox/sales-report.js'
 import { SELLER_MANDATE_HELD_BY, SellerMandateRefusal } from '../sandbox/seller-mandate.js'
 import { sellingOf } from '../sandbox/seller-terms.js'
 import {
@@ -80,7 +81,6 @@ import {
   type ServiceBuyOutcome,
   sandboxServices,
 } from '../sandbox/services.js'
-import { salesReport } from '../sandbox/sales-report.js'
 import { sessionUrl } from '../sandbox/session.js'
 import { checkShared, isPayee, sharedJson, sharedSentences } from '../sandbox/shared.js'
 import { type SandboxSupplier, storedCommitments } from '../sandbox/store.js'

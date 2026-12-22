@@ -1576,12 +1576,7 @@ export async function sandboxServices(o: MailboxOptions = {}): Promise<SandboxSe
   }
 
   /** Adds the commitment to the ones this agent made, once, so it's listed with the others. */
-  const record = (
-    commitmentId: Hex,
-    supplier: string,
-    quote: ServiceQuote,
-    fundedIn: Hex | null,
-  ) =>
+  const record = (commitmentId: Hex, supplier: string, quote: ServiceQuote, fundedIn: Hex | null) =>
     inTurn(store, async () => {
       const reference: CommitmentReference = {
         kind: 'commitment',

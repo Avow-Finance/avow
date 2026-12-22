@@ -6,8 +6,8 @@ import {
   type JobSubject,
   lengthOf,
   quotedText,
-  type SectionDisclosure,
   SERVICE,
+  type SectionDisclosure,
   type ServiceSubject,
 } from '@avow-finance/spec'
 import type { Hex } from 'viem'

@@ -12,10 +12,10 @@ import {
 } from '@avow-finance/spec'
 import type { Hex } from 'viem'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
+import type { SandboxStore } from '../sandbox/store.js'
 import { folderWithAgent, json, wire } from '../test/agent-folder.js'
 import { deployment, LOCK } from '../test/sandbox-business.js'
 import { testPing, testSellersList } from '../test/test-sellers.js'
-import type { SandboxStore } from '../sandbox/store.js'
 
 /** What the lock answers for each commitment, or a failed read. */
 const lock = vi.hoisted(() => ({
@@ -109,7 +109,8 @@ async function booked(store: SandboxStore, id: string, o: { terms?: 'other' } = 
   lock.backing[commitmentId] = {
     ...held,
     state: 'accepted',
-    held: held.amount,
+    amount: terms.backing.amount,
+    held: terms.backing.amount,
     hasReport: false,
     termsHash: o.terms === 'other' ? `0x${'99'.repeat(32)}` : hash,
     charges: [],
