@@ -16,16 +16,19 @@ import { dirname, join, sep } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { describe, expect, it } from 'vitest'
 import { type AgentCommandDeps, agentCommand, initCommand, SAY_NEXT } from './agent-commands.js'
-import {
-  type AgentPlace,
-  agentsRoot,
-  existingHomeAgent,
-  folderHoldsAgent,
-  homeAgentNames,
-} from './agent-home.js'
-import { claudeCodeConfig, type McpClient, serverLaunch } from './mcp-clients.js'
+import { agentsRoot, existingHomeAgent, folderHoldsAgent, homeAgentNames } from './agent-home.js'
+import { type KeptServer, lastingPaths } from './lasting-server.js'
+import { claudeCodeConfig, type McpClient } from './mcp-clients.js'
 
 const DIST = join(dirname(fileURLToPath(import.meta.url)), '..', '..', 'dist', 'node')
+
+/** The copy of the server the commands keep, already there and unchanged. */
+const KEPT: KeptServer = {
+  did: 'same',
+  version: '1.0.0',
+  dir: '/srv',
+  start: { command: '/srv/find-node', script: '/srv/node/mcp.js' },
+}
 
 /** A home folder of its own, so no test touches the real one. */
 const tempHome = () => realpathSync(mkdtempSync(join(tmpdir(), 'avow-home-')))
@@ -72,7 +75,7 @@ function world(
             printed.push(q)
             return answers.shift() ?? null
           },
-    launch: (place: AgentPlace, sets) => serverLaunch(place, sets, '/srv/dist/node/mcp.js'),
+    keep: () => KEPT,
     clients: {
       run(command, args) {
         ran.push([command, ...args])
@@ -125,8 +128,8 @@ describe('init', () => {
       'user',
       'avow-sandbox',
       '--',
-      process.execPath,
-      '/srv/dist/node/mcp.js',
+      '/srv/find-node',
+      '/srv/node/mcp.js',
       '--agent',
       'buyer',
     ])
@@ -147,7 +150,7 @@ describe('init', () => {
     expect(await initCommand(['cursor'], w.deps)).toBe(0)
     const file = join(w.home, '.cursor', 'mcp.json')
     expect(JSON.parse(w.written[file] as string).mcpServers['avow-sandbox'].args).toEqual([
-      '/srv/dist/node/mcp.js',
+      '/srv/node/mcp.js',
       '--agent',
       'agent',
     ])
@@ -181,27 +184,45 @@ describe('init', () => {
     expect(w.text()).toContain('"--agent",\n        "agent"')
   })
 
-  it("says how to set the server up again only when it runs from npx's cache", async () => {
-    const cached = '/home/me/.npm/_npx/1a2b/node_modules/@avow-finance/sdk/dist/node/mcp.js'
+  it('says when it kept or updated the server, before what the client starts now', async () => {
     const w = world({ installed: ['cursor'] })
-    w.deps.launch = (place, sets) => serverLaunch(place, sets, cached)
-    expect(await initCommand(['--name', 'seller', '--tools', 'selling', 'cursor'], w.deps)).toBe(0)
-    expect(w.text()).toContain("The server runs from npx's cache, which npx can clear.")
-    expect(w.text()).toMatch(
-      /run npx avow-sandbox@latest init --name seller --tools [a-z,_]*selling[a-z,_]* cursor\./,
-    )
+    w.deps.keep = () => ({ ...KEPT, did: 'updated', other: '0.9.0' })
+    expect(await initCommand([], w.deps)).toBe(0)
+    const at = w.printed.findIndex((l) => l.includes("Updated Avow's server from 0.9.0 to 1.0.0"))
+    expect(at).toBeGreaterThan(0)
+    expect(w.printed[at + 1]).toContain('Cursor now uses your agent named agent')
     expect(w.printed.at(-1)).toBe(SAY_NEXT)
+  })
 
-    const config = world()
-    config.deps.launch = (place, sets) => serverLaunch(place, sets, cached)
-    expect(await initCommand(['config'], config.deps)).toBe(0)
-    expect(config.text()).toContain(
-      'run npx avow-sandbox@latest init config and paste the new block.',
-    )
+  it('gives no client a line when the server could not be kept', async () => {
+    for (const client of ['codex', 'config']) {
+      const w = world()
+      w.deps.keep = () => {
+        throw new Error('EROFS')
+      }
+      expect(await initCommand([client], w.deps)).toBe(1)
+      expect(w.ran).toEqual([])
+      expect(w.text()).toContain('EROFS')
+      expect(w.text()).not.toContain('mcpServers')
+    }
+  })
 
-    const installed = world({ installed: ['cursor'] })
-    expect(await initCommand([], installed.deps)).toBe(0)
-    expect(installed.text()).not.toContain("npx's cache")
+  it("keeps the tool sets of the line it takes the place of, for the same agent's alone", async () => {
+    const codex = (agent: string) => ({
+      '.codex/config.toml': `[mcp_servers.avow-sandbox]\ncommand = "/gone/node"\nargs = ["/gone/_npx/1a/node/mcp.js", "--agent", "${agent}", "--tools", "selling"]\n`,
+    })
+    const line = async (agent: string, argv: string[]) => {
+      const w = world()
+      const held = codex(agent)['.codex/config.toml']
+      w.deps.clients.read = (f) => (f === join(w.home, '.codex', 'config.toml') ? held : null)
+      expect(await initCommand([...argv, 'codex'], w.deps)).toBe(0)
+      return { args: w.ran.at(-1)?.slice(-4), text: w.text() }
+    }
+    const repaired = await line('agent', [])
+    expect(repaired.args).toEqual(['--agent', 'agent', '--tools', 'selling'])
+    expect(repaired.text).toContain('It still lists the tool sets selling, as before.')
+    expect((await line('other', [])).args?.slice(-2)).toEqual(['--agent', 'agent'])
+    expect((await line('agent', ['--tools', 'buying'])).args?.at(-1)).toBe('buying')
   })
 
   it('refuses a name that breaks the rule, an unknown client and an unknown flag', async () => {
@@ -411,10 +432,13 @@ describe('agent adopt', () => {
     const w = world({ installed: ['codex'] })
     await initCommand(['--name', 'seller'], w.deps)
     writeFileSync(join(w.home, '.avow', 'agent.json'), '{"home":1}')
+    // The server every client starts stays too, since no agent made there owns it.
+    mkdirSync(lastingPaths(w.home).dir)
     expect(folderHoldsAgent(w.home, w.home)).toBe(true)
     expect(await agentCommand(['adopt', 'buyer'], w.deps)).toBe(0)
     expect(readFileSync(join(agentsRoot(w.home), 'buyer', 'agent.json'), 'utf8')).toBe('{"home":1}')
     expect(existsSync(join(agentsRoot(w.home), 'seller'))).toBe(true)
+    expect(existsSync(lastingPaths(w.home).dir)).toBe(true)
     expect(folderHoldsAgent(w.home, w.home)).toBe(false)
   })
 })

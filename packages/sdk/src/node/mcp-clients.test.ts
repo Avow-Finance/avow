@@ -197,6 +197,18 @@ describe("adding the MCP server to Claude Code's user scope", () => {
     expect(added.message).not.toMatch(/This command removed/)
   })
 
+  it('repairs an older line for this same agent with nothing to put back', () => {
+    const m = machineWith(settings({}, avowEntry('/work/agent')))
+    const added = addToClient('claude-code', launch, r, m.deps)
+    expect(m.ran).toEqual([removeUser, addUser])
+    expect(added.message).not.toMatch(/This command removed/)
+    // Where the add fails the old line is gone all the same, so the way back is given.
+    const failing = machineWith(settings({}, avowEntry('/work/agent')), (a) => a[1] !== 'add')
+    const failed = addToClient('claude-code', launch, r, failing.deps)
+    expect(failed.ok).toBe(false)
+    expect(failed.message).toContain('claude mcp add --scope user avow-sandbox -- /usr/bin/node')
+  })
+
   it('names what it removed and how to put it back when the final add fails', () => {
     const m = machineWith(
       settings({ '/work/old': avowEntry('/work/old') }),

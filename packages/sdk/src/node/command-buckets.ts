@@ -18,7 +18,7 @@ import { shellLine } from './shell-words.js'
  * and only the commands that exist to make an agent make one where none was chosen.
  *
  * - `creates`: `connect`, `set-up`, `init` and `agent`, which make an agent, or pick one, on purpose.
- * - `free`: commands that need no agent and write none, such as `verify` and `test-sellers`.
+ * - `free`: commands that need no agent and write none, such as `verify` and `update`.
  * - `reads`: commands that only read an agent, which stop when nothing chose one.
  * - `acts`: commands that act as an agent, which stop when nothing chose one.
  * - `own`: commands that choose for themselves. `mcp` holds the server and `mcp add` to the same
@@ -42,6 +42,7 @@ export const COMMAND_BUCKETS = {
   '-h': 'free',
   verify: 'free',
   'test-sellers': 'free',
+  update: 'free',
   sales: 'reads',
   thread: 'reads',
   offer: 'acts',

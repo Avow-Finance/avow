@@ -118,6 +118,7 @@ import {
   waitSentence,
 } from './carry-on.js'
 import { CHANGE_INPUT_PROPERTIES, readChangeArgs, readChangeInput } from './change-input.js'
+import { toolSetsHeld } from './client-agents.js'
 import { addRefusal, serverNoAgentWords } from './command-buckets.js'
 import { workerFolders } from './delegation.js'
 import { eventSentence } from './event-words.js'
@@ -134,12 +135,14 @@ import {
   waitingAskLines,
 } from './guided-setup.js'
 import { INVALID_REQUEST, PARSE_ERROR, readMessage } from './json-rpc.js'
+import { type KeptServer, keepServer, notKeptWords, setUpLine } from './lasting-server.js'
 import { AUCTION_TOOL_DEFS, AUCTION_TOOLS, type AuctionTool, auctionTools } from './mcp-auctions.js'
 import {
   addedLines,
   addToClient,
   isMcpClient,
   MCP_CLIENTS,
+  machine,
   mcpServersJson,
   nextAfterAdd,
   serverLaunch,
@@ -3751,19 +3754,31 @@ export function serve(
  * Adds the server to one MCP client, or prints the block any other client reads, against this
  * folder's agent.
  */
-function add(client: string | undefined, dir: string, toolSets: readonly ToolSet[] | null): number {
-  const place = folderAgent(dir)
-  const launch = serverLaunch(place, toolSets, realpathSync(fileURLToPath(import.meta.url)))
-  if (client === 'config') {
-    process.stdout.write(mcpServersJson(launch))
-    return 0
-  }
-  if (!isMcpClient(client)) {
+function add(client: string | undefined, dir: string, given: readonly ToolSet[] | null): number {
+  if (client !== 'config' && !isMcpClient(client)) {
     console.error(
       `Use avow-sandbox mcp add with one of ${MCP_CLIENTS.join(', ')}, or avow-sandbox mcp add config for the block any other MCP client reads.`,
     )
     return 1
   }
+  const place = folderAgent(dir)
+  let kept: KeptServer
+  try {
+    kept = keepServer()
+  } catch (error) {
+    console.error(notKeptWords(error))
+    return 1
+  }
+  const line = setUpLine(kept)
+  if (client === 'config') {
+    // Standard output holds the block alone, for a program that reads it.
+    if (line !== null) console.error(line)
+    process.stdout.write(mcpServersJson(serverLaunch(place, given, kept.start)))
+    return 0
+  }
+  if (line !== null) console.log(`\n${line}`)
+  const toolSets = given ?? toolSetsHeld(client, place, machine)
+  const launch = serverLaunch(place, toolSets, kept.start)
   const next = nextAfterAdd(existsSync(join(place.state, 'agent.json')), client)
   const added = addToClient(client, launch, { place, next })
   for (const line of addedLines(added, dir, homedir())) console.log(`\n${line}`)

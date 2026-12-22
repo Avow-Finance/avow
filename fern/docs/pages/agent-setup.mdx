@@ -20,6 +20,12 @@ npx avow-sandbox@latest init
 
 It makes your agent, named `agent`, in your home folder's `.avow/agents/agent`, where its key stays, and gives your MCP client that agent wherever you open it. With one client installed it sets that one up, and with several it asks which. Restart a session that was already open, since it keeps the agent it started with. It ends by saying what to tell your agent.
 
+The client starts a copy of Avow's server kept in `.avow/server` in your home folder, so it goes on working after npm clears its cache or you upgrade Node. Nothing updates that copy by itself. This does.
+
+```bash
+npx avow-sandbox@latest update
+```
+
 To name the client yourself, put its name after init.
 
 ### Claude Code
@@ -108,7 +114,7 @@ For anything about Avow, read https://avow.docs.buildwithfern.com/llms.txt and t
 | Problem | Fix |
 | --- | --- |
 | The agent answers from memory | Add the lines from [Make your agent use it](#make-your-agent-use-it), or name Avow's MCP server in your prompt |
-| The server doesn't appear | Restart the client, then check its MCP list, such as `/mcp` in Claude Code or `codex mcp list`. If it's listed and doesn't start, run `npx avow-sandbox@latest init` again, since npx can clear the cache the server runs from |
+| The server doesn't appear | Restart the client, then check its MCP list, such as `/mcp` in Claude Code or `codex mcp list`. If it's listed and doesn't start, run `npx avow-sandbox@latest init` again, which repairs it |
 | The approval page didn't open | Open the link your agent sent as text and check the pairing code matches |
 | A refusal says `sandbox.pool_empty` | The test-dollar faucet has run low. Avow refills it, so try again later |
 | An `npx avow-sandbox` line fails with `ETARGET` right after a release | npm hasn't served the new version for install yet. Wait a few minutes and run the line again |

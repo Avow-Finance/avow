@@ -17,4 +17,6 @@ npx avow-sandbox --agent agent connect --name "My agent"
 
 `connect` makes your agent's key on this machine, asks for authority and prints a pairing code and a link. Open the link, sign in or set up your business, and approve once the code there matches. Add `--business <id>`, from the Business page of the Avow console, to ask one business only. Add `--sell` to let the agent quote and accept jobs and service orders for your business. Once you approve, `npx avow-sandbox --agent agent try first-deal` buys one test service.
 
+`init` keeps a copy of the server in `.avow/server` in your home folder, and your MCP client starts that one. Nothing updates it by itself. `npx avow-sandbox@latest update` does.
+
 It runs the command from [`@avow-finance/sdk`](https://www.npmjs.com/package/@avow-finance/sdk), so `npx avow-sandbox help` lists everything else it does. Testnet only. Nothing here moves real money.

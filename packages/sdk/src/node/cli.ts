@@ -84,6 +84,7 @@ import { carryOnLine, readThen } from './then.js'
 import { acceptCommand, counterCommand, negotiateCommand } from './thread-commands.js'
 import { topUpCommand } from './top-up.js'
 import { tryCommand } from './try.js'
+import { updateCommand } from './update.js'
 import { verifyCommand } from './verify.js'
 import { wantCommand } from './want-command.js'
 
@@ -234,6 +235,11 @@ async function main(given: readonly string[]): Promise<void> {
       : null
     const run = args[0] === 'init' ? initCommand : agentCommand
     process.exitCode = await run(args.slice(1), machineDeps(ask))
+    return
+  }
+  // Replacing the server every client starts with the one this command carries.
+  if (args[0] === 'update') {
+    process.exitCode = updateCommand(args.slice(1))
     return
   }
   // An agent connecting to a business it doesn't hold the key of, from any folder, or setting up a

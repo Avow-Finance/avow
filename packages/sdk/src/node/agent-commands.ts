@@ -24,7 +24,14 @@ import {
   isHomeFolder,
   SANDBOX_DIR,
 } from './agent-home.js'
-import { type ClientAgent, clientAgents, installedClients } from './client-agents.js'
+import {
+  type ClientAgent,
+  clientAgents,
+  installedClients,
+  keptToolSetsLine,
+  toolSetsHeld,
+} from './client-agents.js'
+import { type KeptServer, keepServer, notKeptWords, setUpLine } from './lasting-server.js'
 import { BUYING_LOCK, LISTEN_LOCK } from './listen-lock.js'
 import {
   addToClient,
@@ -36,14 +43,11 @@ import {
   type McpClient,
   machine,
   mcpServersJson,
-  type ServerLaunch,
   serverLaunch,
   WANT_EXAMPLE,
 } from './mcp-clients.js'
-import { fromNpxCache } from './npx-cache.js'
 import { keepOutOfGit, makeAgentFolder, TEST_BUYER_FOLDER } from './platform.js'
-import { shellLine } from './shell-words.js'
-import { readToolSets, TOOL_SETS_SENTENCE } from './tool-sets.js'
+import { readToolSets, TOOL_SETS_SENTENCE, type ToolSet } from './tool-sets.js'
 import { workerSocketPath } from './worker-socket.js'
 
 /**
@@ -64,8 +68,8 @@ export interface AgentCommandDeps {
   rename(from: string, to: string): void
   /** Asks one question at a terminal, or null where nobody can type. */
   ask: ((question: string) => Promise<string | null>) | null
-  /** How a client starts the server for one agent. */
-  launch(place: AgentPlace, toolSets: readonly string[] | null): ServerLaunch
+  /** Keeps the server this command carries as the copy every client starts. */
+  keep(): KeptServer
 }
 
 /** This machine, with the terminal's question when one is open. */
@@ -77,7 +81,7 @@ export function machineDeps(ask: AgentCommandDeps['ask']): AgentCommandDeps {
     print: (line) => console.log(line),
     rename: renameSync,
     ask,
-    launch: (place, toolSets) => serverLaunch(place, toolSets),
+    keep: () => keepServer(),
   }
 }
 
@@ -115,7 +119,7 @@ function nameFrom(given: string): { name: AgentName } | { error: string } {
 }
 
 /** The tool sets `--tools` names, or why they don't read. */
-function toolSetsFrom(words: string | undefined): { sets: string[] | null } | { error: string } {
+function toolSetsFrom(words: string | undefined): { sets: ToolSet[] | null } | { error: string } {
   if (words === undefined) return { sets: null }
   const read = readToolSets(words)
   return read.unknown.length > 0
@@ -166,22 +170,31 @@ async function pickClient(
 
 /**
  * Gives one client the agent at `place`, where the client keeps servers for every folder, and says
- * how it went. `config` prints the block any other client reads. A server started from npx's cache
- * stops starting once npx clears it, so it then says which line sets it up again.
+ * how it went. `config` prints the block any other client reads. The client starts the copy of the
+ * server kept in the home folder, which this keeps first, so running it again repairs a line or a
+ * copy that stopped working. A line this takes the place of keeps the tool sets it named.
  */
 function register(
   client: McpClient | 'config',
   place: Extract<AgentPlace, { kind: 'home' }>,
-  toolSets: readonly string[] | null,
+  toolSets: readonly ToolSet[] | null,
   deps: AgentCommandDeps,
 ): boolean {
-  const launch = deps.launch(place, toolSets)
-  const cached = cacheWarning(launch, client, place, toolSets)
+  let kept: KeptServer
+  try {
+    kept = deps.keep()
+  } catch (error) {
+    deps.print(notKeptWords(error))
+    return false
+  }
+  const line = setUpLine(kept)
+  if (line !== null) deps.print(line)
   if (client === 'config') {
-    deps.print(mcpServersJson(launch).trimEnd())
-    if (cached !== null) deps.print(`${cached} and paste the new block.`)
+    deps.print(mcpServersJson(serverLaunch(place, toolSets, kept.start)).trimEnd())
     return true
   }
+  const sets = toolSets ?? toolSetsHeld(client, place, deps.clients)
+  const launch = serverLaunch(place, sets, kept.start)
   const added = addToClient(
     client,
     launch,
@@ -189,28 +202,8 @@ function register(
     deps.clients,
   )
   deps.print(added.message)
-  if (added.ok && cached !== null) deps.print(`${cached}.`)
+  if (added.ok && toolSets === null && sets !== null) deps.print(keptToolSetsLine(sets))
   return added.ok
-}
-
-/**
- * The warning a server that runs from npx's cache carries, up to the line that sets it up again,
- * or null for one installed anywhere else.
- */
-function cacheWarning(
-  launch: ServerLaunch,
-  client: McpClient | 'config',
-  place: Extract<AgentPlace, { kind: 'home' }>,
-  toolSets: readonly string[] | null,
-): string | null {
-  if (!launch.args.some(fromNpxCache)) return null
-  const again = shellLine([
-    'init',
-    ...(place.name === DEFAULT_AGENT ? [] : ['--name', place.name]),
-    ...(toolSets === null ? [] : ['--tools', toolSets.join(',')]),
-    client,
-  ])
-  return `The server runs from npx's cache, which npx can clear. If it stops starting, run npx avow-sandbox@latest ${again}`
 }
 
 /**

@@ -1,5 +1,5 @@
 import { execFileSync, spawnSync } from 'node:child_process'
-import { mkdtempSync, writeFileSync } from 'node:fs'
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -100,3 +100,27 @@ if (/ERR_MODULE_NOT_FOUND|Cannot find (module|package)/.test(`${mcp.stderr}${mcp
   throw new Error(`avow-sandbox-mcp couldn't load:\n${mcp.stderr}`)
 }
 console.log('avow-sandbox-mcp loads')
+
+// The line init writes has to go on starting the server once the install it came from is gone, as
+// npx's cache can be, and with only the PATH an app opened from the macOS Dock gets.
+const home = mkdtempSync(join(tmpdir(), 'avow home '))
+execFileSync(join(project, 'node_modules', '.bin', 'avow-sandbox'), ['init', 'cursor'], {
+  cwd: home,
+  env: { ...process.env, HOME: home },
+  stdio: ['ignore', 'ignore', 'inherit'],
+})
+rmSync(project, { recursive: true, force: true })
+const line = JSON.parse(readFileSync(join(home, '.cursor', 'mcp.json'), 'utf8')).mcpServers[
+  'avow-sandbox'
+]
+const lasting = spawnSync(line.command, line.args, {
+  cwd: tmpdir(),
+  env: { HOME: home, PATH: '/usr/bin:/bin:/usr/sbin:/sbin' },
+  input: `${JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'initialize', params: {} })}\n`,
+  timeout: 20_000,
+  encoding: 'utf8',
+})
+if (!lasting.stdout.includes('"serverInfo"')) {
+  throw new Error(`The server init keeps didn't start on its own:\n${lasting.stderr}`)
+}
+console.log('The server init keeps starts with the install gone')

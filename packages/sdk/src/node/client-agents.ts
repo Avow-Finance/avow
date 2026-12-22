@@ -1,16 +1,20 @@
 import { dirname, join } from 'node:path'
+import type { AgentPlace } from './agent-home.js'
 import {
   type ClientDeps,
   claudeCodeConfig,
   claudeCodeEntries,
   claudeDesktopConfig,
   cursorGlobalConfig,
+  cursorProjectConfig,
+  listed,
   MCP_CLIENTS,
   type McpClient,
   SERVER_NAME,
   type ServerAgent,
   serverAgentOf,
 } from './mcp-clients.js'
+import { readToolSets, type ToolSet } from './tool-sets.js'
 
 /**
  * Which MCP clients this machine has, and which agent each starts wherever it runs. The clients'
@@ -52,7 +56,7 @@ export function vscodeUserConfig(deps: Pick<ClientDeps, 'home' | 'platform' | 'a
  * that name, nothing, or a file that didn't read.
  */
 export type ClientAgent =
-  | { at: 'agent'; agent: ServerAgent }
+  | { at: 'agent'; agent: ServerAgent; args: readonly string[] }
   | { at: 'other' }
   | { at: 'none' }
   | { at: 'unread'; file: string }
@@ -68,7 +72,7 @@ function startsOf(entry: unknown): ClientAgent {
   if (entry === undefined) return { at: 'none' }
   const args = argsOf(entry)
   const agent = args === null ? null : serverAgentOf(args)
-  return agent === null ? { at: 'other' } : { at: 'agent', agent }
+  return args === null || agent === null ? { at: 'other' } : { at: 'agent', agent, args }
 }
 
 /** The entry a JSON settings file holds under the server's name, in the key it keeps servers in. */
@@ -188,3 +192,35 @@ export function clientAgents(deps: ClientDeps): Record<McpClient, ClientAgent> {
     codex: codex(),
   }
 }
+
+/** The tool sets a server's line names after `--tools`, or null where it names none. */
+export function toolSetsOf(args: readonly string[]): ToolSet[] | null {
+  const words = args[args.indexOf('--tools') + 1]
+  return args.includes('--tools') && words !== undefined ? readToolSets(words).sets : null
+}
+
+/**
+ * The tool sets a client's line for this agent names now, which a line that takes its place keeps,
+ * or null where the client starts another agent or its line names none. Cursor keeps a folder
+ * agent in the folder's own file.
+ */
+export function toolSetsHeld(
+  client: McpClient,
+  place: AgentPlace,
+  deps: ClientDeps,
+): ToolSet[] | null {
+  const held =
+    client === 'cursor' && place.kind === 'folder'
+      ? fromJson(cursorProjectConfig(place.folder), 'mcpServers', deps)
+      : clientAgents(deps)[client]
+  if (held.at !== 'agent') return null
+  const same =
+    held.agent.kind === 'home'
+      ? place.kind === 'home' && held.agent.name === place.name
+      : place.kind === 'folder' && held.agent.folder === place.folder
+  return same ? toolSetsOf(held.args) : null
+}
+
+/** What a command says when the line it wrote kept the tool sets the one before it named. */
+export const keptToolSetsLine = (sets: readonly ToolSet[]): string =>
+  `It still lists the tool sets ${listed(sets)}, as before. Add --tools buying to list the buying tools alone.`

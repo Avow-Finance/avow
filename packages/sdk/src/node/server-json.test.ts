@@ -87,15 +87,18 @@ describe('the MCP Registry listing', () => {
     const dir = realpathSync(mkdtempSync(join(tmpdir(), 'avow-listing-')))
     // mcp add gives a client the agent a folder keeps, so the folder keeps one.
     mkdirSync(join(dir, '.avow'))
+    const home = mkdtempSync(join(tmpdir(), 'avow-listing-home-'))
     const run = spawnSync(process.execPath, [MCP_SERVER, 'add', 'config'], {
       cwd: dir,
+      // It keeps a copy of the server in the home folder, so the run gets one of its own.
+      env: { ...process.env, HOME: home, USERPROFILE: home },
       encoding: 'utf8',
     })
     expect(run.status).toBe(0)
     const servers: Record<string, { args: string[] }> = JSON.parse(run.stdout).mcpServers
     const [name, launch] = Object.entries(servers)[0] ?? []
     expect(listing.name.split('/')[1]).toBe(name)
-    // `add` starts mcp.js itself, and the listing starts it through `avow-sandbox mcp`, with the
+    // `add` starts the kept mcp.js itself, and the listing starts it through `avow-sandbox mcp`, with the
     // same arguments after that.
     expect(argvFor(dir).slice(1)).toEqual(launch?.args.slice(1))
   }, 30_000)

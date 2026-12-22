@@ -231,11 +231,14 @@ describe('the MCP server with tool sets', () => {
     const dir = realpathSync(mkdtempSync(join(tmpdir(), 'avow-sets-add-')))
     // mcp add gives a client the agent a folder keeps, so the folder keeps one.
     mkdirSync(join(dir, '.avow'))
+    const home = mkdtempSync(join(tmpdir(), 'avow-sets-home-'))
     const run = spawnSync(
       process.execPath,
       [SERVER, 'add', 'config', '--tools', 'selling,workers'],
       {
         cwd: dir,
+        // It keeps a copy of the server in the home folder, so the run gets one of its own.
+        env: { ...process.env, HOME: home, USERPROFILE: home },
         encoding: 'utf8',
       },
     )
