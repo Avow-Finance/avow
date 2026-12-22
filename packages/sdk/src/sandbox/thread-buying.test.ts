@@ -19,6 +19,7 @@ import type { Hex } from 'viem'
 import { generatePrivateKey, privateKeyToAccount } from 'viem/accounts'
 import { describe, expect, it } from 'vitest'
 import { AvowApiError } from '../http.js'
+import { noIntents } from '../test/no-intents.js'
 import type { ServicePreflight } from './agent.js'
 import type { SellerStanding } from './seller-mandate.js'
 import { memoryStore, write } from './store.js'
@@ -135,6 +136,7 @@ function mailbox(
     store,
     domain,
     settlement,
+    intents: noIntents,
     agentKey: buyerKey,
     open: async (request) => {
       if (refuseOpen) throw refuseOpen

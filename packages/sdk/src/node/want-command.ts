@@ -1,7 +1,9 @@
 import { quotedText } from '@avow-finance/spec'
 import type { Hex } from 'viem'
 import { sandboxBookingRefresher } from '../sandbox/booking-refresh.js'
+import { AlreadyBought, earlierSentence } from '../sandbox/intents.js'
 import {
+  type SandboxServices,
   type ServiceBuyStep,
   sandboxServices,
   type WantTenderStarted,
@@ -40,9 +42,12 @@ import {
 } from '../sandbox/want-setup.js'
 import { AWARD_COMMANDS, awardBookedHead } from './auction-words.js'
 import { namerFrom } from './business-words.js'
+import { alreadyBoughtLines, type NamedIntent, takeIntentFlags } from './intent-input.js'
 import { withNextStep } from './next-step.js'
 import { fileStore } from './platform.js'
-import { orderSentence } from './services.js'
+import { orderSentence, outcomeSentence } from './services.js'
+import { COMMAND_MOVES } from './thread-commands.js'
+import { threadOutcomeSentence } from './thread-tools.js'
 import { candidateWords, readWantArgs, wantOutcomeLines, wantRefusal } from './want.js'
 import { bargainedLines, bargainReceipt, bargainStartWords } from './want-bargain.js'
 import {
@@ -318,6 +323,50 @@ async function resumeKeptSetup(
 }
 
 /**
+ * Carries on an order a run of this folder stopped in the middle of, and says where it got to, or
+ * says what the purchase already made is. True unless the order ended with nothing booked.
+ */
+async function carryOnEarlier(
+  services: SandboxServices,
+  error: AlreadyBought,
+  io: Pick<WantCommandIo, 'out' | 'signal' | 'pollEvery'>,
+): Promise<boolean> {
+  const { earlier } = error
+  const clock = () => BigInt(Math.floor(Date.now() / 1000))
+  if (earlier.state !== 'under_way' || !earlier.order) {
+    for (const line of alreadyBoughtLines(error, clock())) io.out(line)
+    return true
+  }
+  io.out(`${earlierSentence(earlier, clock())} Carrying it on.`)
+  const seeing = {
+    signal: io.signal,
+    ...(io.pollEvery ? { pollEvery: io.pollEvery } : {}),
+  }
+  const { kind, orderId } = earlier.order
+  if (kind === 'thread') {
+    const outcome = await services.negotiate({ resume: orderId, ...seeing })
+    if (!outcome.ok) {
+      const next = outcome.turn === 'buyer' ? ` Then run negotiate ${orderId} to carry it on.` : ''
+      io.out(`${threadOutcomeSentence(outcome, COMMAND_MOVES)}${next}`)
+      return outcome.turn === 'buyer'
+    }
+  } else {
+    const outcome = await services.buy({
+      resume: orderId,
+      ...seeing,
+      onStep: (step) => io.out(stepLine(step)),
+    })
+    if (!outcome.ok) {
+      io.out(outcomeSentence(outcome))
+      return false
+    }
+  }
+  const now = await services.purchaseAt(earlier.purchaseId)
+  if (now?.standing) io.out(earlierSentence(now.standing, clock()))
+  return true
+}
+
+/**
  * `avow-sandbox want --what <words> --quantity <n> --by <time> --max-total <dollars>`. Finds the
  * standing offers that fit, checks them against the agent's mandate and books the best that
  * passes, or says what needs approval. It approves nothing and asks for nothing. From a folder with
@@ -345,7 +394,8 @@ export async function runWant(args: readonly string[], io: WantCommandIo): Promi
   }
   // --tender takes no value, so it's read apart from the flags that do.
   const tender = args.includes('--tender')
-  const split = splitSetupFlags(args.filter((a) => a !== '--tender'))
+  const named = takeIntentFlags(args)
+  const split = splitSetupFlags(named.rest.filter((a) => a !== '--tender'))
   if ('error' in split) return fail(split.error)
   const read = readWantArgs(split.rest, BigInt(Math.floor(Date.now() / 1000)))
   if ('error' in read) return fail(read.error)
@@ -361,7 +411,15 @@ export async function runWant(args: readonly string[], io: WantCommandIo): Promi
     if (first === null) io.out(words.reading(fit))
   }
   try {
-    return await runRead(words.want, split.draft, io, sayReading, tender, words.unsaid)
+    return await runRead(
+      words.want,
+      split.draft,
+      io,
+      sayReading,
+      tender,
+      words.unsaid,
+      named.intent,
+    )
   } catch (error) {
     // The words don't account for the quantity against what the best fit is sold by.
     const refused = restateFor(error)
@@ -379,6 +437,7 @@ async function runRead(
   tender: boolean,
   /** The --pick the --asked words don't plainly say, which `want` leaves out. */
   unsaid: { pick: WantPick; detail: string } | null,
+  intent: NamedIntent,
 ): Promise<boolean> {
   const fail = (message: string) => {
     io.err(message)
@@ -420,6 +479,7 @@ async function runRead(
       ...reach,
       ...(kept.options ? { options: kept.options } : {}),
       ...(withdraw ? { withdraw } : {}),
+      words: kept.want.what,
       signal,
       ...(io.pollEvery ? { pollEvery: io.pollEvery } : {}),
       onStep: (step) => io.out(stepLine(step)),
@@ -434,34 +494,41 @@ async function runRead(
     io.out(told.text)
     return true
   }
-  const outcome = await services.want(want, {
-    signal,
-    ...(tender
-      ? {
-          tender,
-          onTender: (started: WantTenderStarted) => {
-            sayReading(started.tender.item)
-            io.out(
-              `${tenderPostedLines(started).join(' ')} Waiting for the close, then ordering under the award.`,
-            )
-          },
-        }
-      : {}),
-    ...(io.pollEvery ? { pollEvery: io.pollEvery } : {}),
-    onChoice: (choice) => {
-      sayReading(choice.candidate.version.item.name)
-      io.out(
-        choice.kind === 'bargain'
-          ? `Bargaining. ${bargainStartWords(choice, want)}`
-          : `Booking. ${candidateWords(choice.candidate, want)}`,
-      )
-    },
-    onThreadStep: (step) => {
-      if (step.step === 'reserved')
-        io.out('Funded the agreed terms. Waiting for the seller to accept.')
-    },
-    onStep: (step) => io.out(stepLine(step)),
-  })
+  const outcome = await services
+    .want(want, {
+      ...intent,
+      signal,
+      ...(tender
+        ? {
+            tender,
+            onTender: (started: WantTenderStarted) => {
+              sayReading(started.tender.item)
+              io.out(
+                `${tenderPostedLines(started).join(' ')} Waiting for the close, then ordering under the award.`,
+              )
+            },
+          }
+        : {}),
+      ...(io.pollEvery ? { pollEvery: io.pollEvery } : {}),
+      onChoice: (choice) => {
+        sayReading(choice.candidate.version.item.name)
+        io.out(
+          choice.kind === 'bargain'
+            ? `Bargaining. ${bargainStartWords(choice, want)}`
+            : `Booking. ${candidateWords(choice.candidate, want)}`,
+        )
+      },
+      onThreadStep: (step) => {
+        if (step.step === 'reserved')
+          io.out('Funded the agreed terms. Waiting for the seller to accept.')
+      },
+      onStep: (step) => io.out(stepLine(step)),
+    })
+    .catch((error: unknown) => {
+      if (error instanceof AlreadyBought) return error
+      throw error
+    })
+  if (outcome instanceof AlreadyBought) return carryOnEarlier(services, outcome, io)
   const now = BigInt(Math.floor(Date.now() / 1000))
   if (outcome.kind === 'bargained') {
     const said = bargainedLines(outcome.choice, outcome.outcome, want, now).join('\n')

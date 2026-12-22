@@ -9,6 +9,7 @@ import {
   offerDeliveryAfter,
   offerQuote,
   proposedVersion,
+  purchaseIdOf,
   type ReasonCode,
   SERVICE_CATEGORY,
   SERVICE_CHARGE_AFTER,
@@ -1450,9 +1451,11 @@ export async function bookSetupBooking(
       options?: readonly KeptOption[]
       /** Withdraws the firm quote asks of the options the person didn't pick. */
       withdraw?: Pick<FirmQuoteAsker, 'withdraw'>
+      /** The want's own words, so asking for it again finds this booking. */
+      words?: string
     },
 ): Promise<ApprovedBookingOutcome> {
-  const { onStep, signal, pollEvery, options, withdraw, ...read } = o
+  const { onStep, signal, pollEvery, options, withdraw, words, ...read } = o
   const approval = await readSetupBooking(read)
   if (!approval) return { kind: 'unapproved' }
   const reach = {
@@ -1513,6 +1516,9 @@ export async function bookSetupBooking(
     builtAt: ordered.builtAt,
     fixed: { commitmentId: ordered.booking.commitmentId, salt: ordered.booking.salt },
     humanApproval: approval,
+    // The person approved this one booking, so it's one purchase on every machine that carries it out.
+    purchase: purchaseIdOf(ordered.booking.commitmentId),
+    ...(words === undefined ? {} : { words }),
     ...(onStep ? { onStep } : {}),
     ...(signal ? { signal } : {}),
     ...(pollEvery === undefined ? {} : { pollEvery }),

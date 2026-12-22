@@ -156,6 +156,8 @@ describe("a want's fields", () => {
     expect(Object.keys(tool?.inputSchema.properties ?? {}).sort()).toEqual(
       [
         ...WANT_FIELDS,
+        'another',
+        'purchase',
         'business_name',
         'country',
         'name',

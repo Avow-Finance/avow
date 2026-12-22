@@ -1,5 +1,6 @@
 import {
   formatUsd,
+  newPurchaseId,
   quotedText,
   type ServiceOfferVersion,
   serviceOfferQuote,
@@ -83,7 +84,7 @@ export async function runFirstDeal(d: FirstDealDeps): Promise<TryEnd> {
       : `The order passes your agent's check. Ordering from ${seller.name}.`,
   )
   const outcome = await d.services.buy({
-    ...(left ? { resume: left.orderId } : { offer, quantity: 1 }),
+    ...(left ? { resume: left.orderId } : { offer, quantity: 1, purchase: newPurchaseId() }),
     onStep: (step) => log(buyStepLine(step)),
   })
   if (!outcome.ok) return { ok: false, why: outcomeSentence(outcome), reason: null }

@@ -35,6 +35,8 @@ import {
   type MandateProof,
   oneTimeLimitOf,
   type PricePeriodLimit,
+  type PurchaseAsk,
+  purchaseIdOf,
   type RailState,
   type RaisableLimit,
   type ReasonCode,
@@ -46,6 +48,7 @@ import {
   type SandboxDeployment,
   type SandboxTool,
   SERVICE_CATEGORY,
+  SERVICE_NAME_MAX,
   type ServiceOfferVersion,
   type ServiceTerms,
   type SessionEvent,
@@ -75,7 +78,7 @@ import {
   type PreparedBooking,
 } from '../agent.js'
 import type { AvowApi } from '../avow-api.js'
-import { agentRequestKey, httpAvowApi, relayReason } from '../http.js'
+import { agentRequestKey, avowRequests, httpAvowApi, relayReason } from '../http.js'
 import { readOpenReserves } from '../lock.js'
 import { moderatoClient, moderatoUsdToken } from '../moderato.js'
 import { landedReverted, sendErrorIn, sendSponsored } from '../send.js'
@@ -85,6 +88,7 @@ import { type CancellationStanding, cancellationStanding } from './cancellation.
 import { stopLink } from './connect.js'
 import { loadSandboxDeployment, madeOn, trustedFactory } from './deployment.js'
 import type { SandboxClient } from './fees.js'
+import { type BuyingIntent, intentDesk, orderLiveAt, PurchaseUnsettled } from './intents.js'
 import { type MandateLimits, mandateLimitsOf } from './mandate-limits.js'
 import { heldMandates } from './mandates.js'
 import {
@@ -115,6 +119,7 @@ import {
   loadCommitments,
   type SandboxStore,
   type SandboxSupplier,
+  whileSending,
 } from './store.js'
 import { sandboxSupplierProfile } from './supplier-profile.js'
 import { connectSupplier } from './suppliers.js'
@@ -242,7 +247,7 @@ export interface SandboxAgentOptions {
 }
 
 /** One booking: the supplier's id, what it's for, and the reserve backing it, in dollars. */
-export interface SandboxBooking {
+export interface SandboxBooking extends Omit<BuyingIntent, 'words'> {
   supplier: string
   resource: SandboxResource
   reserve: number
@@ -552,22 +557,26 @@ export interface SandboxAgent {
   searchOffers(search: OfferSearchInput): Promise<OfferSearchOutcome>
   /**
    * Books with one of the agent's suppliers. It resolves with the commitment once the reserve is
-   * funded, and throws a `Refusal` when the booking is refused before any money moves.
+   * funded, and throws a `Refusal` when the booking is refused before any money moves. The same
+   * booking made again within the hour throws `AlreadyBought`, which says where the first stands, and
+   * one whose reserve may still land throws `PurchaseUnsettled`. Neither signs or sends anything.
    */
   book(booking: SandboxBooking): Promise<SandboxCommitment>
   /**
    * Books with one of the agent's suppliers on terms already written, such as an offer's, with the
    * reserve those terms set. It checks, refuses and funds as `book` does.
    */
-  bookTerms(booking: {
-    supplier: string
-    terms: GpuReservationTerms
-    /**
-     * What the person asked for. When it's given, terms that break any part of it are refused
-     * with its `booking.*` code before anything is signed.
-     */
-    request?: GpuBookingRequest
-  }): Promise<SandboxCommitment>
+  bookTerms(
+    booking: {
+      supplier: string
+      terms: GpuReservationTerms
+      /**
+       * What the person asked for. When it's given, terms that break any part of it are refused
+       * with its `booking.*` code before anything is signed.
+       */
+      request?: GpuBookingRequest
+    } & Omit<BuyingIntent, 'words'>,
+  ): Promise<SandboxCommitment>
   /**
    * Asks each of the agent's suppliers for offers over the request's window, or only the one named,
    * runs the mandate check on every quote that carries the request out, and gives the best of those
@@ -861,6 +870,23 @@ function booker(m: {
   const domain: AvowDomain = { chainId: deployment.chainId, verifyingContract: lock }
   const token = moderatoUsdToken(deployment.token)
   const asking = { apiUrl: deployment.apiUrl, agentKey: m.agentKey, domain, send }
+  /** What holds every way of booking to one purchase, with this folder's service orders too. */
+  const asAgent = avowRequests({
+    baseUrl: deployment.apiUrl,
+    key: agentRequestKey(m.agentKey),
+    retryFor: 120n,
+    fetch: send,
+  })
+  const intents = intentDesk({
+    store: m.store,
+    domain,
+    asAgent,
+    held: (commitmentId) => readBacking(client, lock, commitmentId, 'buyer'),
+    finalizedTime: async () => (await client.getBlock({ blockTag: 'finalized' })).timestamp,
+    orderLive: orderLiveAt({ asAgent, domain, now: systemClock }),
+    now: systemClock,
+    screenUrl: m.screenUrl,
+  })
   /** The commitments Avow was asked to fund in this run, by commitment id in lower case. */
   const askedAvow = new Set<string>()
 
@@ -1391,11 +1417,11 @@ function booker(m: {
     book(b: SandboxBooking): Promise<SandboxCommitment> {
       const reserve = micros(b.reserve, 'reserve')
       const terms = sandboxTerms({ deployment, resource: b.resource, reserve, now: systemClock() })
-      return bookOn(b.supplier, terms, reserve)
+      return bookOn(b.supplier, terms, reserve, b)
     },
 
     bookTerms(b): Promise<SandboxCommitment> {
-      return bookOn(b.supplier, b.terms, b.terms.backing.amount, b.request)
+      return bookOn(b.supplier, b.terms, b.terms.backing.amount, b, b.request)
     },
 
     async bookable(): Promise<SandboxSupplier[]> {
@@ -1431,7 +1457,9 @@ function booker(m: {
       }
       const terms = prepared.terms as GpuReservationTerms
       try {
-        return await bookOn(t.supplier, terms, terms.backing.amount, undefined, {
+        // The person approved this one booking, so it's a purchase of its own, on every machine.
+        const intent = { purchase: purchaseIdOf(t.commitmentId) }
+        return await bookOn(t.supplier, terms, terms.backing.amount, intent, undefined, {
           prepared,
           humanApproval: request.humanApproval,
         })
@@ -1515,10 +1543,14 @@ function booker(m: {
     supplierId: string,
     terms: GpuReservationTerms,
     reserve: bigint,
+    intent: BuyingIntent,
     request?: GpuBookingRequest,
     approved?: { prepared: PreparedBooking; humanApproval: Signed<HumanApproval> },
   ): Promise<SandboxCommitment> {
     {
+      // A retry hears where its booking stands before anything else is checked or signed.
+      const ask = gpuPurchase(supplierId, terms)
+      await intents.before(ask, intent)
       // One mandate for the whole booking, so a refusal reports the limits it ran under.
       const h = await current()
       const { mandate, hash: mandateHash } = h
@@ -1579,10 +1611,35 @@ function booker(m: {
           return { transactionHash: receipt.transactionHash, blockNumber: receipt.blockNumber }
         },
       })
+      /** Registers the booking as one purchase, then has Avow approve its reserve and funds it. */
+      const commit = async (p: PreparedBooking, person?: Signed<HumanApproval>) => {
+        const { commitmentId, termsHash, expiry } = p.agreement.message
+        await whileSending(m.store, () =>
+          intents.begin({ ask, commitmentId, expiresAt: expiry, order: null }, intent),
+        )
+        const { acceptBy } = terms.remedies
+        const subject = discloseSection(terms, p.salt, 'subject')
+        await intents.agreed(commitmentId, { termsHash, subject, acceptBy })
+        const result = await agent.commitPrepared(p, person).catch(async (error: unknown) => {
+          // One that failed holds nothing on the lock. Any other may, so the folder keeps it.
+          const failed = error instanceof BookingError && error.outcome === 'failed'
+          if (failed) await intents.over(commitmentId)
+          throw error
+        })
+        if (result.ok) await intents.funded(commitmentId, result.commitment.reservedIn)
+        else {
+          const replay = result.reason === 'message.replayed'
+          const never = replay && (await intents.neverLands(commitmentId, acceptBy))
+          if (replay && !never) throw new PurchaseUnsettled(commitmentId)
+          await intents.over(commitmentId)
+          if (never) return { ok: false as const, reason: 'chain.reserve_missing' as const }
+        }
+        return result
+      }
       let booked: BookResult
       try {
         if (approved) {
-          booked = await agent.commitPrepared(approved.prepared, approved.humanApproval)
+          booked = await commit(approved.prepared, approved.humanApproval)
         } else {
           const ready = await agent.prepare({
             supplier: connection,
@@ -1590,7 +1647,7 @@ function booker(m: {
             category: COMPUTE_CATEGORY,
           })
           if (ready.ok && ready.needsPerson) throw await awaitAdministrator(ready.prepared)
-          booked = ready.ok ? await agent.commitPrepared(ready.prepared) : ready
+          booked = ready.ok ? await commit(ready.prepared) : ready
         }
       } catch (error) {
         if (error instanceof AwaitingAdministrator) throw error
@@ -1713,6 +1770,14 @@ function booker(m: {
     }
   }
 }
+
+/** A GPU booking as a purchase: how many of which GPU, for how long. */
+const gpuPurchase = (supplier: string, { subject: s }: GpuReservationTerms): PurchaseAsk => ({
+  words: null,
+  supplier,
+  item: `${s.resource.gpu} for ${s.windowDuration / 60n} minutes`.slice(-SERVICE_NAME_MAX),
+  quantity: s.resource.count,
+})
 
 /** Whether the account's keychain refused somewhere in an error's causes, over the key's limit. */
 function keychainRefused(error: unknown): boolean {

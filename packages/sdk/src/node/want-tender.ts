@@ -33,6 +33,7 @@ import {
   testBusinessWords,
 } from './business-words.js'
 import { readWait } from './carry-on.js'
+import { type NamedIntent, readIntentArgs } from './intent-input.js'
 import { AUCTION_BUSINESSES, AUCTION_SEALED, AUCTION_WORDS } from './mcp-auctions.js'
 import type { ToolAnswer } from './tool-answer.js'
 import { readWantInput, type WantInput } from './want.js'
@@ -179,7 +180,7 @@ export interface WantTenderToolDeps {
   /** Whether the folder keeps a want a setup was started for, which `wantSetup` carries on. */
   pendingSetup: () => Promise<boolean>
   /** Books a want as it would without a tender. */
-  book: (want: Want, reading?: WantReadingFor) => Promise<ToolAnswer>
+  book: (want: Want, reading?: WantReadingFor, intent?: NamedIntent) => Promise<ToolAnswer>
   testBusinesses: () => Promise<TestBusinesses>
   /** Milliseconds between reads while a want waits on its tender. */
   pollEvery?: number
@@ -204,10 +205,11 @@ export function wantTenderTool(deps: WantTenderToolDeps) {
     // The quantity is held to the person's words before anything is posted.
     const words = readWantWords(read, args.asked_in_words, true)
     if (!words.ok) return words.answer
+    const intent = readIntentArgs(args)
     try {
-      const started = await (await deps.services()).tenderForWant(words.want)
+      const started = await (await deps.services()).tenderForWant(words.want, intent)
       if (!started) {
-        const told = await deps.book(words.want, words.reading)
+        const told = await deps.book(words.want, words.reading, intent)
         return {
           ...told,
           text: `Fewer than two sellers' tender offers for this item passed your mandate check, so there was no one to tender among, and this want books or bargains for the best fit as it would without a tender. ${told.text}`,

@@ -19,7 +19,20 @@ vi.mock('../agent.js', async (original) => {
     ...real,
     // A booking is prepared with nothing asked of anyone, and funding it settles as the test says.
     createAgent: () => ({
-      prepare: async () => ({ ok: true, prepared: {}, needsPerson: false }),
+      prepare: async () => ({
+        ok: true,
+        prepared: {
+          salt: TERMS_HASH,
+          agreement: {
+            message: {
+              commitmentId: ID,
+              termsHash: TERMS_HASH,
+              expiry: BigInt(Math.floor(Date.now() / 1000)) + 600n,
+            },
+          },
+        },
+        needsPerson: false,
+      }),
       commitPrepared: async () => {
         const commitment = { commitmentId: ID, termsHash: TERMS_HASH }
         if (booking.outcome === 'unknown') {
@@ -88,7 +101,7 @@ async function enrolled(store: SandboxStore) {
   // The agent asks Avow for its mandates once, which this API has no route for.
   const fetch = (async () =>
     Response.json(
-      { error: { code: 'request.invalid' } },
+      { error: { reason: 'request.invalid', message: 'No such route' } },
       { status: 404 },
     )) as typeof globalThis.fetch
   return sandboxAgent({ store, deployment, session: null, fetch, log: () => {} })

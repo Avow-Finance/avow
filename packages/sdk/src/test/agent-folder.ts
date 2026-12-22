@@ -1,4 +1,10 @@
-import { type ApprovalRule, dollars, encodeApiBody, mandateHash } from '@avow-finance/spec'
+import {
+  type ApprovalRule,
+  dollars,
+  encodeApiBody,
+  mandateHash,
+  SANDBOX_PATHS,
+} from '@avow-finance/spec'
 import { generatePrivateKey, privateKeyToAccount } from 'viem/accounts'
 import { Account } from 'viem/tempo'
 import { sandboxMandate } from '../sandbox/mandate.js'
@@ -12,6 +18,15 @@ export const wire = (value: unknown) => JSON.parse(new TextDecoder().decode(enco
 /** A JSON answer, as Avow's API gives one. */
 export const json = (body: unknown, status = 200): Response =>
   new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } })
+
+/**
+ * What a deployment from before the purchase routes answers on them, or null for any other path, so
+ * a stand-in for Avow that's about something else answers them as one.
+ */
+export const noPurchaseRoute = (path: string): Response | null =>
+  path === SANDBOX_PATHS.purchases || path === SANDBOX_PATHS.purchasesRecent
+    ? json({ error: { reason: 'request.invalid', message: 'No such route' } }, 404)
+    : null
 
 /**
  * A folder holding an enrolled agent, whose mandate names the suppliers and categories given, and

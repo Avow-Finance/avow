@@ -1,4 +1,4 @@
-import { formatUsd, handsToPerson, refusalSentence } from '@avow-finance/spec'
+import { formatUsd, handsToPerson, newPurchaseId, refusalSentence } from '@avow-finance/spec'
 import {
   AwaitingAdministrator,
   Refusal,
@@ -145,7 +145,7 @@ export async function runLimits(d: LimitsDeps): Promise<TryEnd> {
   log(`The ${formatUsd(over)} booking passes your agent's check now. Booking it.`)
   let made: Awaited<ReturnType<typeof agent.book>>
   try {
-    made = await agent.book(booking(reserve))
+    made = await agent.book({ ...booking(reserve), purchase: newPurchaseId() })
   } catch (error) {
     if (error instanceof AwaitingAdministrator) {
       return {

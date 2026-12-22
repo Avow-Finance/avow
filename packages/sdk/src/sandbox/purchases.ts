@@ -1,4 +1,4 @@
-import { isOrderId } from '@avow-finance/spec'
+import { isOrderId, isPurchaseId } from '@avow-finance/spec'
 import type { Hex } from 'viem'
 import { isSeconds } from './service-quoted.js'
 import { inTurn, isRecord, readJson, type SandboxStore, write } from './store.js'
@@ -38,13 +38,18 @@ export interface Purchase {
   fixed: boolean
   /** Every order sent for it, oldest first. The last is the one that stands. */
   orders: readonly string[]
+  /** Its intent id, which every order of it is registered under, or null for one kept before those. */
+  intent: string | null
 }
 
 /**
  * Until when a purchase can be sent again at `now`, or null when it can't: one built at a moment
  * it was given, or one with less than `RESEND_LEAST` of its hour left.
  */
-export function orderAgainBefore(p: Purchase, now: bigint): bigint | null {
+export function orderAgainBefore(
+  p: Pick<Purchase, 'fixed' | 'firstBuiltAt'>,
+  now: bigint,
+): bigint | null {
   if (p.fixed) return null
   const until = p.firstBuiltAt + PURCHASE_WINDOW
   return now + RESEND_LEAST <= until ? until : null
@@ -68,6 +73,7 @@ function readPurchase(v: unknown): Purchase | null {
     quantity: v.quantity as number,
     fixed: v.fixed,
     orders,
+    intent: isPurchaseId(v.intent) ? v.intent : null,
   }
 }
 

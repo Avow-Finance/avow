@@ -58,6 +58,7 @@ import {
 import { UNNAMED_AGENT } from './agent-name.js'
 import { acceptanceAt, bookedHeadLines } from './booked-report.js'
 import { readWait, STATUS_WAIT_MAX } from './carry-on.js'
+import { type NamedIntent, readIntentArgs } from './intent-input.js'
 import type { mcpSetup, SetupState } from './mcp-setup.js'
 import { openNewSetup, setupAnswer, setupFacts, withdrawnFacts } from './mcp-setup.js'
 import { STRANGERS_WORDS } from './offer-search.js'
@@ -801,7 +802,7 @@ export function wantSetupTool(o: {
    * Books a want for an agent with authority. With `reading`, the answer opens with the line
    * saying how the agent read the want, in the unit of the offer it was checked against.
    */
-  book: (want: Want, reading?: WantReadingFor) => Promise<ToolAnswer>
+  book: (want: Want, reading?: WantReadingFor, intent?: NamedIntent) => Promise<ToolAnswer>
   /**
    * Orders and funds the one booking the setup approved, with the approval the setup page signed,
    * and nothing else. Only a want kept with a booking goes here.
@@ -809,7 +810,7 @@ export function wantSetupTool(o: {
   bookApproved: (
     booked: BookedWant,
     offsetMinutes?: number,
-    kept?: Pick<PendingWant, 'options' | 'passedOver'>,
+    kept?: Pick<PendingWant, 'options' | 'passedOver' | 'want'>,
   ) => Promise<ToolAnswer>
   clock: () => bigint
   fetch?: typeof fetch
@@ -990,7 +991,7 @@ export function wantSetupTool(o: {
       // A different want once the agent holds authority books on its own, and the kept one is
       // let go, since the person asked for something else.
       if (pending) await savePendingWant(store, null)
-      return o.book(worded, reading)
+      return o.book(worded, reading, readIntentArgs(args))
     }
     // Checked before any seller is asked, and again as the want is kept.
     if (setupOnItsWay(await loadPendingWant(store))) throw new Error(ON_ITS_WAY)
