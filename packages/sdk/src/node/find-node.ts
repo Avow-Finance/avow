@@ -68,6 +68,30 @@ export function nodePlaces(
   return [...moved, ...SYSTEM_PLACES, ...usual]
 }
 
+/**
+ * Folders above a project that hold much else, so a Node under one isn't the project's for that.
+ * Neither is the home folder, `/` or any folder the home folder is in. Every other folder above the
+ * one a command or a client started in counts as the project's, since nothing marks where a
+ * project begins.
+ */
+export const SHARED_FOLDERS = [
+  '/usr',
+  '/usr/local',
+  '/opt',
+  '/opt/homebrew',
+  '/opt/local',
+  '/home',
+  '/home/linuxbrew',
+  '/Users',
+  '/var',
+  '/srv',
+  '/mnt',
+  '/media',
+  '/Volumes',
+  '/nix',
+  '/run',
+] as const
+
 /** What goes into the script. */
 export interface FindNode {
   /** The version of Avow writing it. */
@@ -126,17 +150,26 @@ real() {
   printf '%s\\n' "\${folder%/}/$(basename "$at")"
 }
 
-# Whether a file is part of a project: under node_modules, the folder this runs in, or one above it
-# that holds a package.json. The home folder and / are no project themselves.
+# Whether a file came with a project: under node_modules, in a Python virtual environment, under
+# the folder this runs in or under one above it. The home folder, the folders it's in and shared
+# ones such as /usr/local are no project themselves.
 home=$(cd -P "$HOME" 2>/dev/null && pwd -P)
 in_project() {
   case $1 in
     */node_modules/*) return 0 ;;
   esac
+  [ -f "\${1%/*/*}/pyvenv.cfg" ] && return 0
   here=$(pwd -P)
   runs_in=1
   while [ -n "$here" ]; do
-    if [ "$here" != "$home" ] && { [ -n "$runs_in" ] || [ -f "$here/package.json" ]; }; then
+    ours=1
+    case $home/ in
+      "$here"/*) ours= ;;
+    esac
+    case $here in
+      ${SHARED_FOLDERS.join(' | ')}) ours=$runs_in ;;
+    esac
+    if [ -n "$ours" ]; then
       case $1 in
         "$here"/*) return 0 ;;
       esac

@@ -1,21 +1,12 @@
 import { spawnSync } from 'node:child_process'
-import {
-  chmodSync,
-  existsSync,
-  mkdirSync,
-  mkdtempSync,
-  readFileSync,
-  realpathSync,
-  symlinkSync,
-  writeFileSync,
-} from 'node:fs'
-import { tmpdir } from 'node:os'
+import { chmodSync, existsSync, mkdirSync, readFileSync, symlinkSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { describe, expect, it } from 'vitest'
+import { tempFolder } from '../test/temp.js'
 import { inProjectAt } from './choose-node.js'
-import { findNodeScript, MIN_NODE, nodePlaces, WHICH } from './find-node.js'
+import { findNodeScript, MIN_NODE, nodePlaces, SHARED_FOLDERS, WHICH } from './find-node.js'
 
-const temp = () => realpathSync(mkdtempSync(join(tmpdir(), 'avow find-node ')))
+const temp = () => tempFolder('avow find-node ')
 
 /** A file at `path` the shell can run, with the folders above it. */
 function runnable(path: string, text: string): string {
@@ -112,10 +103,10 @@ describe.skipIf(process.platform === 'win32')('the script that finds Node', () =
     mkdirSync(join(work, 'in'))
     nodeAt(join(work, 'outside/node'))
     const cwd = join(work, 'in')
-    expect(start({ path: '../outside', cwd }).stdout).toBe('')
-    // The same folder by its full path is no part of the folder it runs in, so it's taken.
+    expect(start({ path: '../outside', cwd, home: work }).stdout).toBe('')
+    // The same folder by its full path is in the home folder and no project, so it's taken.
     const path = join(work, 'outside')
-    expect(start({ path, cwd }).stdout).toBe(ran(path))
+    expect(start({ path, cwd, home: work }).stdout).toBe(ran(path))
   })
 
   it("passes over a manager's shim, which can download a Node, by its folder and by what it is", () => {
@@ -201,12 +192,15 @@ describe('where the script looks', () => {
 /**
  * The rule on what counts as a project's own Node, which the script holds in shell and the commands
  * hold in `inProjectAt`. Each case is a Node's path from a home folder, and whether a client or a
- * command running in `work/app/sub`, whose `work/app` holds a package.json, may take it.
+ * command running in `work/app/sub` may take it. Nothing marks `work/app` as a project.
  */
 const CASES: [string, boolean][] = [
   ['tools/node', true],
-  ['work/other/node', true],
-  ['work/application/node', true],
+  ['workshop/node', true],
+  ['.nvm/versions/node/v24.0.0/bin/node', true],
+  ['elsewhere/.venv/bin/node', false],
+  ['work/app/.venv/bin/node', false],
+  ['work/other/node', false],
   ['work/app/tools/node', false],
   ['work/app/sub/node', false],
   ['work/app/sub/deep/node', false],
@@ -219,9 +213,8 @@ describe.skipIf(process.platform === 'win32')("a project's own Node", () => {
   const world = () => {
     const home = temp()
     mkdirSync(join(home, 'work/app/sub'), { recursive: true })
-    writeFileSync(join(home, 'work/app/package.json'), '{}')
-    // A stray package.json in the home folder makes nothing there a project.
-    writeFileSync(join(home, 'package.json'), '{}')
+    mkdirSync(join(home, 'elsewhere/.venv'), { recursive: true })
+    writeFileSync(join(home, 'elsewhere/.venv/pyvenv.cfg'), '')
     mkdirSync(join(home, 'links'))
     symlinkSync(join(home, 'work/app/tools'), join(home, 'links/into-app'))
     for (const [path] of CASES) if (!path.startsWith('links/')) nodeAt(join(home, path))
@@ -237,11 +230,20 @@ describe.skipIf(process.platform === 'win32')("a project's own Node", () => {
     }
   })
 
+  it('shares the folders neither side counts, word for word', () => {
+    const text = findNodeScript({ version: '1.0.0', node: null, places: [] })
+    expect(text).toContain(`${SHARED_FOLDERS.join(' | ')}) ours=$runs_in ;;`)
+  })
+
   it('is never what running in the home folder makes of a Node kept there', () => {
     const { home } = world()
     const folder = join(home, 'tools')
     expect(start({ home, cwd: home, path: folder }).stdout).toBe(ran(folder))
     expect(inProjectAt(home, join(folder, 'node'), home)).toBe(false)
     expect(inProjectAt('/', '/usr/bin/node', home)).toBe(false)
+    // A folder that holds much besides the project is no part of it, and any other above it is.
+    expect(inProjectAt('/usr/local/src/app', '/usr/local/bin/node', home)).toBe(false)
+    expect(inProjectAt('/code/app/sub', '/code/app/bin/node', home)).toBe(true)
+    expect(inProjectAt('/code/app/sub', '/code/bin/node', home)).toBe(true)
   })
 })

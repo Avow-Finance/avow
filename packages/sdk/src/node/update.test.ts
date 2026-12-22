@@ -146,10 +146,10 @@ describe('update', () => {
     )
     const text = r.printed.join('\n')
     expect(text).toContain(
-      "Claude Code still starts another copy of Avow's server in /work/one two, which this didn't change. To move it to this one, run cd '/work/one two' && claude mcp remove --scope local avow-sandbox && cd '/work/one two' && claude mcp add --scope local avow-sandbox -- /home/dev/.avow-server/find-node /home/dev/.avow-server/node/mcp.js --dir '/work/one two'",
+      "Claude Code in /work/one two still starts another copy of Avow's server, which this didn't change. To move it to this one, run cd '/work/one two' && claude mcp remove --scope local avow-sandbox && cd '/work/one two' && claude mcp add --scope local avow-sandbox -- /home/dev/.avow-server/find-node /home/dev/.avow-server/node/mcp.js --dir '/work/one two'",
     )
     expect(text).toContain(
-      `Claude Code still starts another copy of Avow's server in /work/set, which this didn't change. To move it to this one, set its command to ${START.command} and its first argument to ${START.script}`,
+      `Claude Code in /work/set still starts another copy of Avow's server, which this didn't change. To move it to this one, set its command to ${START.command} and its first argument to ${START.script} in ${CLAUDE}`,
     )
     expect(text).not.toContain('hidden')
     expect(text).toContain('run npx avow-sandbox@latest --dir /work/app mcp add cursor')
@@ -159,7 +159,14 @@ describe('update', () => {
   })
 
   it('claims to have found no client only when every file it looks in read', async () => {
-    const r = await run([], { ...at, did: 'same' }, { [CLAUDE]: '{ broken', [DESKTOP]: '[' })
+    const r = await run(
+      [],
+      { ...at, did: 'same' },
+      {
+        [CLAUDE]: '{ "avow-sandbox"',
+        [DESKTOP]: '// avow-sandbox',
+      },
+    )
     expect(r.printed).toContain(
       `Claude Code's settings at ${CLAUDE} didn't read, so this can't say what it starts.`,
     )

@@ -1,11 +1,11 @@
 import { spawnSync } from 'node:child_process'
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync } from 'node:fs'
-import { tmpdir } from 'node:os'
+import { existsSync, mkdirSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { Client } from '@modelcontextprotocol/sdk/client/index.js'
 import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js'
 import { afterEach, describe, expect, it } from 'vitest'
 import { folderWithAgent } from '../test/agent-folder.js'
+import { tempFolder } from '../test/temp.js'
 import { fileStore, SANDBOX_DIR } from './platform.js'
 import { toolsIn } from './tool-sets.js'
 
@@ -84,10 +84,10 @@ describe('the MCP Registry listing', () => {
   })
 
   it('passes the agent folder the way avow-sandbox mcp add does', () => {
-    const dir = realpathSync(mkdtempSync(join(tmpdir(), 'avow-listing-')))
+    const dir = tempFolder('avow-listing-')
     // mcp add gives a client the agent a folder keeps, so the folder keeps one.
     mkdirSync(join(dir, '.avow'))
-    const home = mkdtempSync(join(tmpdir(), 'avow-listing-home-'))
+    const home = tempFolder('avow-listing-home-')
     const run = spawnSync(process.execPath, [MCP_SERVER, 'add', 'config'], {
       cwd: dir,
       // It keeps a copy of the server in the home folder, so the run gets one of its own.
@@ -106,12 +106,12 @@ describe('the MCP Registry listing', () => {
   it('starts the server from the command line a client builds from it, for the folder it names', async () => {
     // The folder holds a connected agent, and the server runs from somewhere else, so only the
     // folder in the command line can tell the server about that agent.
-    const dir = mkdtempSync(join(tmpdir(), 'avow-listing-'))
+    const dir = tempFolder('avow-listing-')
     const made = await folderWithAgent('sandbox-listing', { suppliers: [], categories: [] })
     const agent = await made.store.read('agent')
     if (agent === null) throw new Error('the folder has no agent')
     await fileStore(join(dir, SANDBOX_DIR)).write('agent', agent)
-    const elsewhere = mkdtempSync(join(tmpdir(), 'avow-elsewhere-'))
+    const elsewhere = tempFolder('avow-elsewhere-')
 
     client = new Client({ name: 'avow-test', version: '0.0.0' })
     await client.connect(

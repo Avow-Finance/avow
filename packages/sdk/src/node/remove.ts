@@ -1,18 +1,9 @@
 import { homedir } from 'node:os'
 import { join } from 'node:path'
 import { SANDBOX_DIR } from './agent-home.js'
-import { type AvowLine, avowLines, otherProjectsLine, vscodeUserConfig } from './client-agents.js'
+import { type AvowLine, avowLines, otherProjectsLine, whereOf } from './avow-lines.js'
 import { lastingPaths, removeServer } from './lasting-server.js'
-import {
-  CLIENT_NAMES,
-  type ClientDeps,
-  claudeDesktopConfig,
-  cursorGlobalConfig,
-  cursorProjectConfig,
-  listed,
-  machine,
-  SERVER_NAME,
-} from './mcp-clients.js'
+import { CLIENT_NAMES, type ClientDeps, listed, machine, SERVER_NAME } from './mcp-clients.js'
 
 /**
  * `avow-sandbox remove`: takes Avow's lines out of the MCP clients and deletes the server they
@@ -37,35 +28,48 @@ const machineDeps = (): RemoveDeps => ({
   print: (line) => console.log(line),
 })
 
-/** Takes the server's entry out of a JSON file `avowLines` read, keeping a copy of the file. */
-function takeOut(file: string, key: string, deps: ClientDeps): boolean {
-  const config = JSON.parse(deps.read(file) ?? '{}') as Record<string, Record<string, unknown>>
-  const { [SERVER_NAME]: _gone, ...others } = config[key] ?? {}
-  deps.backup(file)
-  deps.write(file, `${JSON.stringify({ ...config, [key]: others }, null, 2)}\n`)
-  return true
+/** Why a line stays for the person to take out, or null where this can. */
+function whyLeft(line: AvowLine): string | null {
+  const it = `${whereOf(line)} has an entry named ${line.name} in ${line.place.file}`
+  if (line.place.kind === 'project') {
+    return `${it}, a project's file that others may share, so it was left as it is.`
+  }
+  if (line.env.length > 0) {
+    return `${it} that sets environment variables, which can hold something you need, so it was left as it is.`
+  }
+  return line.plain
+    ? null
+    : `${it} that someone wrote to start Avow's server their own way, so it was left as it is.`
 }
 
-/** Takes one line out of its client, by the client's own command where it has one. */
-function removeLine({ client, folder }: AvowLine, deps: ClientDeps): boolean {
-  switch (client) {
-    case 'claude-code': {
-      const scope = folder === null ? 'user' : 'local'
-      const args = ['mcp', 'remove', '--scope', scope, SERVER_NAME]
-      return deps.run('claude', args, { quiet: true, ...(folder === null ? {} : { cwd: folder }) })
-    }
+/** Takes one line out, by the client's own command where it has one, or says why it couldn't. */
+function takeOut({ place, name, client }: AvowLine, deps: ClientDeps): string | null {
+  const byCommand = (command: string, args: string[], cwd?: string) =>
+    deps.run(command, args, { quiet: true, ...(cwd === undefined ? {} : { cwd }) })
+      ? null
+      : `${command} ${args.join(' ')} failed`
+  switch (place.kind) {
+    case 'claude-code':
+      return place.folder === null
+        ? byCommand('claude', ['mcp', 'remove', '--scope', 'user', name])
+        : byCommand('claude', ['mcp', 'remove', '--scope', 'local', name], place.folder)
     case 'codex':
-      return deps.run('codex', ['mcp', 'remove', SERVER_NAME], { quiet: true })
-    case 'cursor':
-      return takeOut(
-        folder === null ? cursorGlobalConfig(deps) : cursorProjectConfig(folder),
-        'mcpServers',
-        deps,
-      )
-    case 'claude-desktop':
-      return takeOut(claudeDesktopConfig(deps), 'mcpServers', deps)
-    case 'vscode':
-      return takeOut(vscodeUserConfig(deps), 'servers', deps)
+      return byCommand('codex', ['mcp', 'remove', name])
+    case 'json':
+      try {
+        const config = JSON.parse(deps.read(place.file) ?? '{}')
+        const { [name]: _gone, ...others } = config[place.key] ?? {}
+        deps.backup(place.file)
+        deps.write(place.file, `${JSON.stringify({ ...config, [place.key]: others }, null, 2)}\n`)
+        return null
+      } catch (error) {
+        const code = (error as NodeJS.ErrnoException).code
+        return code === 'EACCES' || code === 'EPERM' || code === 'EROFS'
+          ? `${place.file} can't be written`
+          : `${place.file} couldn't be changed, ${error instanceof Error ? error.message : error}`
+      }
+    case 'project':
+      return `${CLIENT_NAMES[client]} shares ${place.file}`
   }
 }
 
@@ -78,25 +82,33 @@ export async function removeCommand(
     deps.print('remove takes nothing after it.')
     return 1
   }
-  const { lines, unread } = avowLines(deps.clients, deps.cwd)
+  const { lines, others, unread } = avowLines(deps.clients, deps.cwd)
   const gone: AvowLine[] = []
   const left: string[] = []
   for (const line of lines) {
     // Claude Code keeps entries for folders that no longer exist, which start nothing.
-    if (line.client === 'claude-code' && line.folder !== null && !deps.clients.isDir(line.folder)) {
+    const { place } = line
+    if (
+      place.kind === 'claude-code' &&
+      place.folder !== null &&
+      !deps.clients.isDir(place.folder)
+    ) {
       continue
     }
-    const where = `${CLIENT_NAMES[line.client]}${line.folder === null ? '' : ` in ${line.folder}`}`
-    if (line.env.length > 0) {
-      left.push(
-        `${where} has an ${SERVER_NAME} entry that sets environment variables, which can hold something you need, so it was left as it is.`,
-      )
-    } else if (removeLine(line, deps.clients)) gone.push(line)
-    else left.push(`${where} wouldn't remove its ${SERVER_NAME} entry.`)
+    const why = whyLeft(line)
+    if (why !== null) {
+      left.push(why)
+      continue
+    }
+    const failed = takeOut(line, deps.clients)
+    if (failed === null) gone.push(line)
+    else {
+      left.push(`${whereOf(line)} still has its entry named ${line.name}, since ${failed}.`)
+    }
   }
   for (const { client, file } of unread) {
     left.push(
-      `${CLIENT_NAMES[client]}'s settings at ${file} didn't read, so this can't say if they hold an ${SERVER_NAME} entry.`,
+      `${CLIENT_NAMES[client]}'s settings at ${file} didn't read, so this can't say if they start Avow's server.`,
     )
   }
   if (gone.length > 0) {
@@ -106,8 +118,13 @@ export async function removeCommand(
     )
   }
   for (const line of left) deps.print(line)
-  const others = otherProjectsLine(deps.clients)
-  if (others !== null) deps.print(others)
+  for (const { client, file } of others) {
+    deps.print(
+      `${CLIENT_NAMES[client]} keeps an entry named ${SERVER_NAME} in ${file} that starts something else, so it was left as it is.`,
+    )
+  }
+  const cursor = otherProjectsLine(deps.clients)
+  if (cursor !== null) deps.print(cursor)
 
   const { dir } = lastingPaths(deps.home)
   if (left.length > 0) {
@@ -128,6 +145,7 @@ export async function removeCommand(
     )
     return 1
   }
+  deps.print(`If you pasted Avow's block into another client, take it out there too.`)
   deps.print(
     `Your agents keep their keys, in ${join(deps.home, SANDBOX_DIR)} and in the ${SANDBOX_DIR} of any folder you set one up in. Deleting either deletes those keys for good, and nothing brings a key back. An agent's authority ends only when your administrator revokes it in the console.`,
   )

@@ -1,5 +1,6 @@
 import { DEFAULT_AGENT } from './agent-home.js'
-import { type AvowLine, avowLines, otherProjectsLine, toolSetsOf } from './client-agents.js'
+import { type AvowLine, avowLines, folderOf, otherProjectsLine, whereOf } from './avow-lines.js'
+import { toolSetsOf } from './client-agents.js'
 import { type KeptServer, keepServer, keptServerLine, notKeptWords } from './lasting-server.js'
 import {
   CLIENT_NAMES,
@@ -35,11 +36,13 @@ const machineDeps = (): UpdateDeps => ({
 })
 
 /** How to have a line start the kept server for the agent and tool sets it starts now. */
-function moveWords({ client, folder, agent, args, env }: AvowLine, start: ServerStart): string {
+function moveWords(line: AvowLine, start: ServerStart): string {
+  const { client, place, agent, args, env } = line
+  const folder = folderOf(line)
   const sets = toolSetsOf(args)
   const tools = sets === null ? [] : ['--tools', sets.join(',')]
   const again = ['npx', 'avow-sandbox@latest']
-  if (env.length === 0) {
+  if (env.length === 0 && agent !== null && place.kind !== 'project') {
     if (client === 'claude-code' && folder !== null) {
       // The folder's own entry is put back pointing at the copy, so it keeps to that folder.
       const from = args.findIndex((a) => a === '--dir' || a === '--agent')
@@ -57,7 +60,7 @@ function moveWords({ client, folder, agent, args, env }: AvowLine, start: Server
       return `run ${shellLine([...again, '--dir', agent.folder, 'mcp', 'add', client, ...tools])}`
     }
   }
-  return `set its command to ${start.command} and its first argument to ${start.script} in its settings`
+  return `set its command to ${start.command} and its first argument to ${start.script} in ${place.file}`
 }
 
 /** Runs the command and answers with its exit code. */
@@ -85,12 +88,11 @@ export async function updateCommand(
   deps.print(keptServerLine(kept) ?? `Avow's server is already at ${kept.version}.`)
 
   const { lines, unread } = avowLines(deps.clients, deps.cwd)
-  const using = lines.filter((l) => l.args[0] === kept.start.script)
+  const using = lines.filter((l) => l.startsCopy)
   for (const line of lines) {
     if (using.includes(line)) continue
-    const where = line.folder === null ? '' : ` in ${line.folder}`
     deps.print(
-      `${CLIENT_NAMES[line.client]} still starts another copy of Avow's server${where}, which this didn't change. To move it to this one, ${moveWords(line, kept.start)}`,
+      `${whereOf(line)} still starts another copy of Avow's server, which this didn't change. To move it to this one, ${moveWords(line, kept.start)}`,
     )
   }
   for (const { client, file } of unread) {

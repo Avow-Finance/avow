@@ -168,25 +168,28 @@ async function pickClient(
     : { error: `${answer || 'Nothing'} isn't one of the choices, so nothing was set up.` }
 }
 
+/** Keeps the server every client starts, or says why it couldn't and answers null. */
+async function keep(deps: AgentCommandDeps): Promise<KeptServer | null> {
+  try {
+    return await deps.keep()
+  } catch (error) {
+    deps.print(notKeptWords(error))
+    return null
+  }
+}
+
 /**
  * Gives one client the agent at `place`, where the client keeps servers for every folder, and says
  * how it went. `config` prints the block any other client reads. The client starts the copy of the
- * server kept in the home folder, which this keeps first, so running it again repairs a line or a
- * copy that stopped working. A line this takes the place of keeps the tool sets it named.
+ * server kept in the home folder, so running it again repairs a line that stopped working. A line this takes the place of keeps the tool sets it named.
  */
-async function register(
+function register(
   client: McpClient | 'config',
   place: Extract<AgentPlace, { kind: 'home' }>,
   toolSets: readonly ToolSet[] | null,
+  kept: KeptServer,
   deps: AgentCommandDeps,
-): Promise<boolean> {
-  let kept: KeptServer
-  try {
-    kept = await deps.keep()
-  } catch (error) {
-    deps.print(notKeptWords(error))
-    return false
-  }
+): boolean {
   const line = setUpLine(kept)
   if (line !== null) deps.print(line)
   if (client === 'config') {
@@ -226,11 +229,14 @@ export async function initCommand(
   const client = await pickClient(read.words[0], again, deps)
   if ('error' in client) return fail(deps, client.error)
   const place = homeAgent(named.name, deps.home)
+  // The server first, so a command that can't keep it has made nothing.
+  const kept = await keep(deps)
+  if (kept === null) return 1
   const made = makeAgentFolder(place.state)
   deps.print(
     `${made ? 'Made' : 'Using'} your agent named ${named.name}, kept in ${place.state}. Its key is made there when it first connects, and stays there.`,
   )
-  if (!(await register(client.client, place, tools.sets, deps))) return 1
+  if (!register(client.client, place, tools.sets, kept, deps)) return 1
   deps.print(SAY_NEXT)
   return 0
 }
@@ -334,7 +340,9 @@ async function useAgent(argv: readonly string[], deps: AgentCommandDeps): Promis
   if ('error' in tools) return fail(deps, tools.error)
   const client = await pickClient(clientName, `npx avow-sandbox agent use ${named.name}`, deps)
   if ('error' in client) return fail(deps, client.error)
-  return (await register(client.client, place, tools.sets, deps)) ? 0 : 1
+  const kept = await keep(deps)
+  if (kept === null) return 1
+  return register(client.client, place, tools.sets, kept, deps) ? 0 : 1
 }
 
 /**

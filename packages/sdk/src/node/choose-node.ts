@@ -1,7 +1,7 @@
 import { spawnSync } from 'node:child_process'
 import { existsSync, realpathSync } from 'node:fs'
 import { dirname, isAbsolute, join, sep } from 'node:path'
-import { findNodeScript, MIN_NODE, WHICH } from './find-node.js'
+import { findNodeScript, MIN_NODE, SHARED_FOLDERS, WHICH } from './find-node.js'
 
 /**
  * Which Node runs Avow's server beside an agent's key. The one running this command is the natural
@@ -36,19 +36,22 @@ const realOr = (path: string): string => {
 }
 
 /**
- * Whether a path is part of a project that `folder` is in: under any `node_modules`, under `folder`
- * itself, or under a folder above it that holds a `package.json`. The home folder and the root of
- * the disk are no project themselves, since every version manager keeps its installs under them.
+ * Whether a Node came with a project: under any `node_modules`, in a Python virtual environment,
+ * or under `folder`, where a command started, or a folder above it. The home folder, the folders
+ * it's in and `SHARED_FOLDERS` are no project themselves, since every version manager keeps its
+ * installs under them.
  */
 export function inProjectAt(folder: string, path: string, home: string): boolean {
   const file = realOr(path)
   const under = (f: string, dir: string) => f.startsWith(dir.endsWith(sep) ? dir : dir + sep)
   const paths = [path, file]
   if (paths.some((f) => /[\\/]node_modules[\\/]/.test(f))) return true
+  if (paths.some((f) => existsSync(join(dirname(dirname(f)), 'pyvenv.cfg')))) return true
   const start = realOr(folder)
   const top = realOr(home)
   for (let here = start; dirname(here) !== here; here = dirname(here)) {
-    if (here === top || (here !== start && !existsSync(join(here, 'package.json')))) continue
+    if (here === top || under(top, here)) continue
+    if (here !== start && (SHARED_FOLDERS as readonly string[]).includes(here)) continue
     if (paths.some((f) => under(f, here))) return true
   }
   return false
@@ -104,7 +107,7 @@ export function chooseNode(o: {
   }
   if (other === null || inProject(other)) {
     throw new Error(
-      `This command runs on a Node inside a project, ${o.node}, which Avow won't run beside your agent's key, and it found no other from ${MIN_NODE.major}.${MIN_NODE.minor} on. Run it again from a folder outside the project, or install Node from https://nodejs.org first.`,
+      `This command runs on a Node inside a project, ${o.node}, which Avow won't run beside your agent's key, and it found no other from ${MIN_NODE.major}.${MIN_NODE.minor} on. Run it again from your home folder, or install Node from https://nodejs.org first.`,
     )
   }
   return { node: other, passedOver: o.node }

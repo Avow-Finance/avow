@@ -1,13 +1,12 @@
 import { type SpawnSyncReturns, spawn, spawnSync } from 'node:child_process'
 import {
   chmodSync,
+  chownSync,
   copyFileSync,
   existsSync,
   mkdirSync,
-  mkdtempSync,
   readdirSync,
   readFileSync,
-  realpathSync,
   renameSync,
   rmSync,
   statSync,
@@ -15,11 +14,20 @@ import {
   utimesSync,
   writeFileSync,
 } from 'node:fs'
-import { tmpdir } from 'node:os'
+import { hostname } from 'node:os'
 import { dirname, join, relative } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { describe, expect, it } from 'vitest'
-import { keepServer, keptServerLine, lastingPaths, setUpLine } from './lasting-server.js'
+import { tempFolder } from '../test/temp.js'
+import {
+  keepServer,
+  keptServerLine,
+  lastingPaths,
+  removeServer,
+  setUpLine,
+} from './lasting-server.js'
+import { SERVER_LOCK } from './listen-lock.js'
+import { ownPath } from './own-files.js'
 import { seal, sealedVersion } from './sealed-file.js'
 
 const DIST = join(dirname(fileURLToPath(import.meta.url)), '..', '..', 'dist')
@@ -29,7 +37,7 @@ const VERSION = JSON.parse(
   readFileSync(new URL('../../package.json', import.meta.url), 'utf8'),
 ).version
 
-const temp = () => realpathSync(mkdtempSync(join(tmpdir(), 'avow lasting ')))
+const temp = () => tempFolder('avow lasting ')
 
 /** A server file as a package of `version` carries it. */
 function carried(version: string, body = `console.log(${JSON.stringify(version)})\n`): string {
@@ -297,6 +305,58 @@ describe.skipIf(process.platform === 'win32')('the kept server and other command
   })
 })
 
+describe('deleting the kept server', () => {
+  it('deletes each file the commands write, a stopped one among them, and then the folder', async () => {
+    const home = tempFolder('avow delete ')
+    const { dir, script, finder } = lastingPaths(home)
+    await keepServer({ home, carried: carried('1.0.0') })
+    writeFileSync(`${script}.12-0123abcd.tmp`, 'half')
+    writeFileSync(`${finder}.12-0123abcd.tmp`, 'half')
+    writeFileSync(join(dir, `${SERVER_LOCK}.99.tmp`), '')
+    expect(await removeServer(home)).toBe(true)
+    expect(existsSync(dir)).toBe(false)
+    expect(await removeServer(home)).toBe(false)
+  })
+
+  it("deletes nothing while the folder holds anything else, such as an agent's key", async () => {
+    for (const other of ['.avow/agent.json', 'node/mine.js', 'notes.txt', 'node/mcp.js.tmp']) {
+      const home = tempFolder('avow delete ')
+      const { dir, script, finder } = lastingPaths(home)
+      await keepServer({ home, carried: carried('1.0.0') })
+      mkdirSync(dirname(join(dir, other)), { recursive: true })
+      writeFileSync(join(dir, other), 'the key')
+      await expect(removeServer(home), other).rejects.toThrow('so nothing in it was deleted')
+      expect(readFileSync(join(dir, other), 'utf8')).toBe('the key')
+      expect(existsSync(script) && existsSync(finder)).toBe(true)
+    }
+  })
+})
+
+describe('a lock a power cut left on the kept server', () => {
+  const left = async (holder: object | null, ageMs: number) => {
+    const home = tempFolder('avow lock ')
+    await keepServer({ home, carried: carried('1.0.0') })
+    const lock = join(lastingPaths(home).dir, SERVER_LOCK)
+    writeFileSync(lock, holder === null ? '' : `${JSON.stringify(holder)}\n`)
+    const at = new Date(Date.now() - ageMs)
+    utimesSync(lock, at, at)
+    const began = Date.now()
+    await keepServer({ home, carried: carried('1.1.0') })
+    expect(existsSync(lock)).toBe(false)
+    return Date.now() - began
+  }
+
+  it('is taken over at once, from an earlier start of the computer or too old to be held', async () => {
+    // The process id is this test's own parent, which runs, as another program can under that id.
+    const holder = { pid: process.ppid, host: hostname(), boot: null, start: null }
+    const hour = 60 * 60 * 1000
+    expect(await left({ ...holder, boot: 'an earlier start' }, 1000)).toBeLessThan(5000)
+    expect(await left(holder, hour)).toBeLessThan(5000)
+    expect(await left({ ...holder, host: 'another-computer' }, hour)).toBeLessThan(5000)
+    expect(await left(null, hour)).toBeLessThan(5000)
+  }, 60_000)
+})
+
 describe('the server the build carries', () => {
   it('is one whole file at this version, with the licences of what it holds', () => {
     const text = readFileSync(BUILT, 'utf8')
@@ -467,6 +527,22 @@ describe.skipIf(process.platform === 'win32')('a setup that lasts', () => {
     expect(leftovers(home)).toEqual([])
   })
 
+  it('says what works when someone else owns the home folder, and that it changed nothing', () => {
+    const home = tempFolder('avow owned ')
+    const me = process.getuid?.() ?? 0
+    expect(() => ownPath(home, 'folder', me + 1)).toThrow(
+      `belongs to another user, with the id ${me}, and this runs as ${me + 1}. Run this and your MCP client as that user, or set HOME to a folder of your own for both.`,
+    )
+    if (me !== 0) return
+    // Only root can give a folder away, as a container's root finds a home folder it doesn't own.
+    chownSync(home, 1000, 1000)
+    const done = run(CLI, home, ['init', 'cursor'])
+    expect(done.status).toBe(1)
+    expect(done.stdout).toContain('so nothing changed.')
+    expect(readdirSync(home)).toEqual([])
+    expect(run(CLI, tempFolder('avow own '), ['init', 'cursor']).status).toBe(0)
+  })
+
   it('says what stopped it when the home folder cannot be written, and changes no client', () => {
     const home = temp()
     const { dir } = lastingPaths(home)
@@ -475,6 +551,7 @@ describe.skipIf(process.platform === 'win32')('a setup that lasts', () => {
     expect(done.status).toBe(1)
     expect(done.stdout).toContain("Avow's server couldn't be kept in your home folder")
     expect(existsSync(join(home, '.cursor', 'mcp.json'))).toBe(false)
+    expect(existsSync(join(home, '.avow'))).toBe(false)
     rmSync(dir)
     expect(run(CLI, home, ['init', 'cursor']).status).toBe(0)
   })
@@ -488,7 +565,6 @@ describe.skipIf(process.platform === 'win32')('a setup that lasts', () => {
       mkdirSync(dirname(file), { recursive: true })
       copyFileSync(process.execPath, file)
     }
-    writeFileSync(join(app, 'package.json'), '{}')
     mkdirSync(join(app, 'packages', 'one'), { recursive: true })
     return { app, node, tool }
   }
@@ -537,7 +613,7 @@ describe.skipIf(process.platform === 'win32')('a setup that lasts', () => {
     const home = temp()
     const only = { home, carried: carried('1.0.0'), node, folders: [app], places: [] }
     await expect(keepServer({ ...only, env: { PATH: dirname(node) } })).rejects.toThrow(
-      'Run it again from a folder outside the project',
+      'Run it again from your home folder',
     )
     expect(existsSync(lastingPaths(home).finder)).toBe(false)
     expect(existsSync(lastingPaths(home).script)).toBe(false)

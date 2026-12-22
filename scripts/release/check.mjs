@@ -26,6 +26,10 @@ if (repository) {
 }
 const tarballs = publicPackages().map(({ manifest }) => join(dir, tarballOf(manifest)))
 const project = mkdtempSync(join(tmpdir(), 'avow-packages-'))
+const home = mkdtempSync(join(tmpdir(), 'avow home '))
+process.on('exit', () => {
+  for (const dir of [project, home]) rmSync(dir, { recursive: true, force: true })
+})
 writeFileSync(join(project, 'package.json'), '{ "private": true, "type": "module" }\n')
 
 const run = (command, args) =>
@@ -103,7 +107,6 @@ console.log('avow-sandbox-mcp loads')
 
 // The line init writes has to go on starting the server once the install it came from is gone, as
 // npx's cache can be, and with only the PATH an app opened from the macOS Dock gets.
-const home = mkdtempSync(join(tmpdir(), 'avow home '))
 execFileSync(join(project, 'node_modules', '.bin', 'avow-sandbox'), ['init', 'cursor'], {
   cwd: home,
   env: { ...process.env, HOME: home },

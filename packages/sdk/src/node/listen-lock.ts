@@ -41,6 +41,14 @@ const HOLDERS: Record<string, string> = {
 /** How long a lock that doesn't read yet counts as one being written, in ms. */
 const WRITING_GRACE_MS = 5_000
 
+/**
+ * Locks held for a moment, and never for longer than this, in ms. One left by a power cut names a
+ * process that can't still be at work, so it's taken over at once rather than left for a person to
+ * delete, whichever machine or start of this one wrote it.
+ */
+const BRIEF_MS = 10 * 60_000
+const BRIEF_LOCKS: ReadonlySet<string> = new Set([SERVER_LOCK])
+
 /** How long a listener that took over a lock waits before checking it kept it, in ms. */
 const TAKEOVER_SETTLE_MS = 250
 
@@ -128,13 +136,15 @@ function readHolder(text: string): LockHolder | null {
  * Whether a lock can be taken over, or why it's refused. Only a holder known to be gone is taken
  * over: a process that no longer exists, or an id now used by a process that started at another
  * time. A lock from another machine or another boot of this one is refused, since this process
- * can't see whether its holder still runs.
+ * can't see whether its holder still runs. A `brief` lock is also taken over once this machine has
+ * started again since, or once it's older than anything holds one.
  */
 export function judgeLock(
   held: LockHolder | null,
   writtenMs: number,
   facts: LockFacts,
   who = HOLDERS[LISTEN_LOCK],
+  brief = false,
 ): { take: true } | { take: false; why: string } {
   const { me } = facts
   if (!held) {
@@ -142,6 +152,7 @@ export function judgeLock(
       ? { take: false, why: `Another ${who} is taking the folder right now.` }
       : { take: true }
   }
+  if (brief && facts.nowMs() - writtenMs > BRIEF_MS) return { take: true }
   if (held.host !== me.host) {
     return {
       take: false,
@@ -149,6 +160,7 @@ export function judgeLock(
     }
   }
   if (held.boot !== null && me.boot !== null && held.boot !== me.boot) {
+    if (brief) return { take: true }
     return {
       take: false,
       why: `Process ${held.pid} took the folder before this machine last started, and never let it go.`,
@@ -226,7 +238,7 @@ export async function takeListenLock(
         ? { ok: true, release }
         : { ok: false, why: `Another ${who} took the folder just now.`, file }
     }
-    const judged = judgeLock(readHolder(text), writtenMs, facts, who)
+    const judged = judgeLock(readHolder(text), writtenMs, facts, who, BRIEF_LOCKS.has(name))
     if (!judged.take) return { ok: false, why: judged.why, file }
     writeFileSync(temp, mine, { mode: 0o600 })
     renameSync(temp, file)

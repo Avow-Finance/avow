@@ -8,12 +8,13 @@ import {
   readFileSync,
   realpathSync,
   renameSync,
+  rmdirSync,
   rmSync,
   statSync,
   writeFileSync,
 } from 'node:fs'
 import { homedir } from 'node:os'
-import { basename, dirname, join } from 'node:path'
+import { basename, dirname, join, sep } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { chooseNode, inProjectAt, startFolders } from './choose-node.js'
 import { findNodeScript, nodePlaces } from './find-node.js'
@@ -247,18 +248,41 @@ export async function keepServer(o: KeepOptions = {}): Promise<KeptServer> {
   })
 }
 
-/** Deletes the copy, and says whether there was one. It touches nothing else in the home folder. */
+/** The names of what the commands write in the copy's folder, their temporary files among them. */
+const WRITTEN =
+  /^(?:node|(?:node\/mcp\.js|find-node|package\.json)(?:\.\d+-[0-9a-f]{8}\.tmp)?|server\.lock(?:\.\d+\.tmp)?)$/
+
+/**
+ * Deletes the copy, and says whether there was one. It deletes only the files the commands wrote,
+ * by name. Anything else in the folder could be a person's, an agent's key among it, so then it
+ * deletes nothing and throws, naming what it found.
+ */
 export async function removeServer(given: string = homedir()): Promise<boolean> {
   const home = realpathSync(given)
   const { dir } = lastingPaths(home)
   if (!ownPath(dir, 'folder')) return false
-  await changingServer(home, () => rmSync(dir, { recursive: true, force: true }))
+  await changingServer(home, () => {
+    const held = readdirSync(dir, { recursive: true, encoding: 'utf8' }).map((f) =>
+      f.split(sep).join('/'),
+    )
+    const others = held.filter((f) => !WRITTEN.test(f))
+    if (others.length > 0) {
+      const first = join(dir, others[0] as string)
+      throw new Error(
+        `It holds ${first}, which Avow's commands didn't put there, so nothing in it was deleted. Move it somewhere else, then run this again.`,
+      )
+    }
+    for (const file of held) if (file !== 'node') rmSync(join(dir, file), { force: true })
+    // Neither goes unless it's empty, so a file that arrived meanwhile stays.
+    rmdirSync(join(dir, 'node'))
+    rmdirSync(dir)
+  })
   return true
 }
 
-/** What a command says when the copy couldn't be kept, so it set nothing up. */
+/** What a command says when the copy couldn't be kept, so it changed nothing. */
 export const notKeptWords = (error: unknown): string =>
-  `Avow's server couldn't be kept in your home folder, so nothing was set up. ${error instanceof Error ? error.message : String(error)}`
+  `Avow's server couldn't be kept in your home folder, so nothing changed. ${error instanceof Error ? error.message : String(error)}`
 
 /** What keeping the copy did, or null when nothing changed that a person needs to know. */
 export function keptServerLine(kept: KeptServer): string | null {

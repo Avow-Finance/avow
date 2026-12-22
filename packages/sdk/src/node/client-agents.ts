@@ -1,4 +1,4 @@
-import { dirname, join, resolve } from 'node:path'
+import { dirname, join } from 'node:path'
 import type { AgentPlace } from './agent-home.js'
 import {
   type ClientDeps,
@@ -37,7 +37,7 @@ export function installedClients(deps: ClientDeps): McpClient[] {
   return MCP_CLIENTS.filter((c) => found[c])
 }
 
-const codexHome = (deps: Pick<ClientDeps, 'home' | 'codexHome'>) =>
+export const codexHome = (deps: Pick<ClientDeps, 'home' | 'codexHome'>) =>
   deps.codexHome ?? join(deps.home, '.codex')
 
 /** Where VS Code keeps the servers of the person's own profile on this platform. */
@@ -74,7 +74,7 @@ function argsOf(entry: unknown): string[] | null {
 }
 
 /** The names of the environment variables a JSON entry sets. */
-function envOf(entry: unknown): string[] {
+export function envOf(entry: unknown): string[] {
   const env = (entry as { env?: unknown } | null)?.env
   return typeof env === 'object' && env !== null ? Object.keys(env).sort() : []
 }
@@ -118,7 +118,7 @@ function fromJson(file: string, key: string, deps: ClientDeps): ClientAgent {
  * The words of a TOML list of strings, from just after its `[` up to its `]`, across lines, with
  * basic strings in double quotes and literal strings in single quotes, or null for anything else.
  */
-function tomlStrings(text: string): string[] | null {
+export function tomlStrings(text: string): string[] | null {
   const words: string[] = []
   let i = 0
   const skip = () => {
@@ -249,60 +249,3 @@ export function toolSetsHeld(
 /** What a command says when the line it wrote kept the tool sets the one before it named. */
 export const keptToolSetsLine = (sets: readonly ToolSet[]): string =>
   `It still lists the tool sets ${listed(sets)}, as before. Add --tools buying to list the buying tools alone.`
-
-/** A line some client keeps that starts Avow's server. */
-export interface AvowLine {
-  client: McpClient
-  /** The folder the client keeps it for, or null where it's for every folder. */
-  folder: string | null
-  agent: ServerAgent
-  args: readonly string[]
-  env: readonly string[]
-}
-
-/**
- * Every line this machine's clients keep that starts Avow's server, as far as they can be found:
- * each client's own for every folder, Claude Code's for one folder, and Cursor's in the project
- * files of `cwd` and of each folder another line names. No client lists the projects Cursor has
- * opened, so one of those can hold a line this doesn't find. `unread` names each file that didn't
- * read, which could hold one too.
- */
-export function avowLines(
-  deps: ClientDeps,
-  cwd: string,
-): { lines: AvowLine[]; unread: { client: McpClient; file: string }[] } {
-  const lines: AvowLine[] = []
-  const unread: { client: McpClient; file: string }[] = []
-  const add = (client: McpClient, folder: string | null, held: ClientAgent) => {
-    if (held.at === 'agent') {
-      lines.push({ client, folder, agent: held.agent, args: held.args, env: held.env })
-    } else if (held.at === 'unread') unread.push({ client, file: held.file })
-  }
-  const everywhere = clientAgents(deps)
-  for (const client of MCP_CLIENTS) add(client, null, everywhere[client])
-  if (everywhere['claude-code'].at !== 'unread') {
-    const text = deps.read(claudeCodeConfig(deps))
-    for (const { folder, entry } of claudeCodeEntries(text ?? '', SERVER_NAME).local) {
-      if (entry.kind === 'stdio') add('claude-code', folder, startsOf(entry.server))
-    }
-  }
-  const projects = new Set([
-    resolve(cwd),
-    ...lines.flatMap((l) => [
-      ...(l.folder === null ? [] : [l.folder]),
-      ...(l.agent.kind === 'folder' ? [l.agent.folder] : []),
-    ]),
-  ])
-  // The home folder's own file is the one Cursor reads for every project.
-  projects.delete(resolve(deps.home))
-  for (const folder of projects) {
-    add('cursor', folder, fromJson(cursorProjectConfig(folder), 'mcpServers', deps))
-  }
-  return { lines, unread }
-}
-
-/** What a command says about the Cursor projects it can't find, or null where Cursor isn't here. */
-export const otherProjectsLine = (deps: ClientDeps): string | null =>
-  installedClients(deps).includes('cursor')
-    ? "Cursor doesn't list its projects, so this can't see one whose own .cursor/mcp.json starts Avow. Run this in that project too."
-    : null

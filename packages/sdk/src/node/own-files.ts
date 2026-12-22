@@ -41,7 +41,7 @@ export function ownPath(
     throw new Error(
       stats.uid === uid
         ? `Other users of this computer can write to ${path}. Run chmod go-w on it, then run this again.`
-        : `${path} belongs to another user of this computer. Run this as the user who owns it.`,
+        : `${path} belongs to another user, with the id ${stats.uid}, and this runs as ${uid}. Run this and your MCP client as that user, or set HOME to a folder of your own for both.`,
     )
   }
   return true

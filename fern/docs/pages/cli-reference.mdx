@@ -92,16 +92,14 @@ Run each with `npx avow-sandbox <command>`. They need Node 22.12 or later. The A
 | File | What it is |
 | --- | --- |
 | `node/mcp.js` | The server and everything it imports, in one file. Its first line gives its version and the sha256 of the rest |
-| `find-node` | On macOS and Linux, a short script the client runs. It starts the server with the Node that set the client up, or another on your computer from 22.12 on when that one is gone. It never runs a Node that came with a project, or one that a version manager would have to download |
+| `find-node` | On macOS and Linux, a short script the client runs. It starts the server with the Node that set the client up, or another on your computer from 22.12 on when that one is gone. It passes over a [project's own Node](#a-projects-own-node), and one that a version manager would have to download |
 | `package.json` | Tells Node the server is an ES module |
 
 **Updating.** Nothing updates the copy by itself. `npx avow-sandbox@latest update` replaces it, and each client uses the new one after a restart. `init`, `agent use` and `mcp add` from a newer version replace it too and say so. From an older version they leave it, and `find-node` with it. One command changes the copy at a time.
 
 **Going back.** `npx avow-sandbox@<version> update --allow-older` puts an older version back, for any version that has `update`.
 
-**A project's own Node.** npm's `node` package puts a Node in a project's `node_modules`, and `npx` run in that project uses it. Avow never has your clients run that one, or any other in the project's folder. It picks another Node on your computer and says which, and stops when there's no other.
-
-**Who can write there.** The commands stop when `.avow-server`, a file in it or your home folder is a link or can be written by someone else, and say what to fix. Your home folder itself may be reached through a link.
+**Who can write there.** The commands stop when someone else owns or can write to your home folder, `.avow-server` or a file in it, and when `.avow-server` or a file in it is a link. They say what to fix, and change nothing. Your home folder itself may be a link.
 
 **Checking it.** `node/mcp.js` is the same as `dist/server/mcp.js` in the `@avow-finance/sdk` package at that version, which npm lists with its provenance, the workflow and commit that built it.
 
@@ -109,13 +107,30 @@ Run each with `npx avow-sandbox <command>`. They need Node 22.12 or later. The A
 
 A client set up before this keeps the line it has, which can stop when npm clears its cache or Node moves. Run `init` again, or `mcp add` in an older agent's folder, to move it to the copy.
 
+### A project's own Node
+
+A project can carry a Node of its own, as npm's `node` package does in `node_modules`, and `npx` run in that project uses it. Avow doesn't have your clients run one of these beside your agent's key.
+
+- A Node under any `node_modules`, or in a Python virtual environment.
+- A Node under the folder you ran the command in, or under a folder above it. Your home folder, the folders it's in, and shared folders such as `/usr/local` and `/opt` don't count.
+
+It picks another Node on your computer and says which. When there's no other it stops, and running the command from your home folder can find one.
+
 ## Removing Avow
 
 ```bash
 npx avow-sandbox@latest remove
 ```
 
-It takes Avow's entry out of Claude Code, Claude Desktop, Cursor, VS Code and Codex, then deletes `.avow-server`. Cursor doesn't list its projects, so run it in each project whose own `.cursor/mcp.json` starts Avow. An entry that sets environment variables, or a settings file it can't read, is left for you to take out, and the server stays until you have.
+It takes every entry that starts Avow's server out of Claude Code, Claude Desktop, Cursor, VS Code and Codex, whatever its name, then deletes the files Avow put in `.avow-server`. A settings file it edits is kept as it was beside it, ending in `.bak`.
+
+It names what it leaves for you to take out, and the server stays until you have.
+
+- An entry that sets environment variables, or that someone wrote in a form of their own.
+- An entry in a project's `.mcp.json` or `.vscode/mcp.json`, which others may share.
+- A settings file it can't read or write.
+
+It deletes nothing in `.avow-server` while that folder holds anything Avow didn't put there. Cursor doesn't list its projects, so run it in each project whose own `.cursor/mcp.json` starts Avow. If you pasted Avow's block into another client, take it out there too.
 
 It keeps your agents and their keys, in `.avow` in your home folder and in the `.avow` of any folder you set an agent up in.
 

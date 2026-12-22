@@ -1,6 +1,5 @@
 import { spawnSync } from 'node:child_process'
-import { mkdirSync, mkdtempSync, readFileSync, realpathSync } from 'node:fs'
-import { tmpdir } from 'node:os'
+import { mkdirSync, readFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { Client } from '@modelcontextprotocol/sdk/client/index.js'
@@ -9,6 +8,7 @@ import { ToolListChangedNotificationSchema } from '@modelcontextprotocol/sdk/typ
 import { afterEach, describe, expect, it } from 'vitest'
 import { loadAgentItem, memoryStore, saveAgentItem } from '../sandbox/store.js'
 import { folderWithAgent } from '../test/agent-folder.js'
+import { tempFolder } from '../test/temp.js'
 import { MCP_TOOLS, toolSetsLine } from './mcp.js'
 import { fileStore, SANDBOX_DIR } from './platform.js'
 import {
@@ -162,7 +162,7 @@ describe('the tool sets', () => {
 
 describe('the MCP server with tool sets', () => {
   it('lists the buying tools in a new folder, and still answers a tool it does not list', async () => {
-    const c = await start(mkdtempSync(join(tmpdir(), 'avow-sets-')))
+    const c = await start(tempFolder('avow-sets-'))
     // A new folder's list leads with want, and holds book after the buying tools until it connects.
     expect((await c.listTools()).tools.map((t) => t.name)).toEqual([...BUYING, 'book'])
     expect(c.getServerCapabilities()?.tools?.listChanged).toBe(true)
@@ -175,7 +175,7 @@ describe('the MCP server with tool sets', () => {
   }, 30_000)
 
   it('turns a set on with enable_tools, tells the client, and keeps it for the next start', async () => {
-    const dir = mkdtempSync(join(tmpdir(), 'avow-sets-'))
+    const dir = tempFolder('avow-sets-')
     const c = await start(dir)
     await names(c)
     let told = 0
@@ -216,7 +216,7 @@ describe('the MCP server with tool sets', () => {
   }, 30_000)
 
   it('lists the sets --tools and AVOW_MCP_TOOLS name, and what the folder already uses', async () => {
-    const dir = mkdtempSync(join(tmpdir(), 'avow-sets-'))
+    const dir = tempFolder('avow-sets-')
     mkdirSync(join(dir, SANDBOX_DIR, WORKERS_DIR, '0123456789ab'), { recursive: true })
     await fileStore(join(dir, SANDBOX_DIR)).write('threads', '{"threads":[]}')
     const c = await start(dir, ['--tools', 'auctions'], { AVOW_MCP_TOOLS: 'advanced' })
@@ -228,10 +228,10 @@ describe('the MCP server with tool sets', () => {
   }, 30_000)
 
   it('adds the server with the sets --tools names, and refuses a set that does not exist', () => {
-    const dir = realpathSync(mkdtempSync(join(tmpdir(), 'avow-sets-add-')))
+    const dir = tempFolder('avow-sets-add-')
     // mcp add gives a client the agent a folder keeps, so the folder keeps one.
     mkdirSync(join(dir, '.avow'))
-    const home = mkdtempSync(join(tmpdir(), 'avow-sets-home-'))
+    const home = tempFolder('avow-sets-home-')
     const run = spawnSync(
       process.execPath,
       [SERVER, 'add', 'config', '--tools', 'selling,workers'],
