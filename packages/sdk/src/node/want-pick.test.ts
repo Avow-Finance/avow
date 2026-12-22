@@ -136,6 +136,10 @@ describe('words that forget a way to pick', () => {
       '192 H100 hours, forget what I said about the soonest',
       "192 H100 hours, I'll choose the seller from now on",
       "192 H100 hours, don't pick the soonest any more",
+      '192 H100 hours, I no longer need the soonest',
+      '192 H100 hours, forget the cheapest',
+      '192 H100 hours, stop picking for me',
+      '192 H100 hours, drop my preference',
     ]) {
       expect(saysForget(words), words).toBe(true)
     }
@@ -144,6 +148,15 @@ describe('words that forget a way to pick', () => {
       "192 H100 hours, don't forget I want the soonest",
       "192 H100 hours, I don't want to pay any more than $400",
       '192 H100 hours, let me pick',
+      // Words that forget or stop something else than the picking.
+      '192 H100 hours, forget the $300 limit',
+      '192 H100 hours, forget the $300 limit and get the cheapest',
+      '192 H100 hours, forget the earliest date I gave',
+      '192 H100 hours, no longer by Friday, the soonest',
+      "192 H100 hours, they're not always free",
+      '192 H100 hours, stop at $400',
+      '192 H100 hours, drop the preference for Tokyo',
+      "192 H100 hours, I don't need Friday any more",
       undefined,
     ]) {
       expect(saysForget(words), words).toBe(false)

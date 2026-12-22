@@ -141,14 +141,25 @@ export function pickWordsProblem(pick: WantPick, words: string | undefined): str
   return `Your person won't choose between sellers for this want, so pick ${pick} needs your person's words in asked_in_words to say so plainly, such as ${pick === 'cheapest' ? '"just get the cheapest"' : '"whichever is soonest"'}. Leave pick out when they didn't say how to pick, or when it isn't plain. Nothing was booked or sent.`
 }
 
-/** Words that say to stop picking the way a person set once. */
+/** What a person calls the way to pick they set: the way itself, or the picking. */
+const WAY =
+  '(?:(?:cheapest|cheaper|least expensive|lowest price|soonest|sooner|fastest|quickest|earliest)(?! (?:date|day))|(?:way|how) (?:to|i|you|we) pick|way of picking|pick|preference(?! for)|(?:picking|choosing)(?= for me| alone| *$| *[.,;]))'
+
+/** The few words that may stand between "forget" or "stop" and the way to pick it's about. */
+const ABOUT =
+  '(?: (?:about|what|i|said|always|the|my|that|this|kept|old|to|for|get|getting|pick|picking|choose|choosing|buy|buying|book|booking|take|taking|go|going|want|need|prefer|use|using))*'
+
+/**
+ * Words that say to stop picking the way a person set once. Each is tied to the picking, so
+ * "forget the $300 limit" and "no longer by Friday" forget nothing.
+ */
 const FORGETS = [
-  /\bforget\b/,
-  /\bstop (?:always )?(?:picking|choosing|buying|booking|getting|taking|going for)\b/,
-  /\bno longer\b|\b(?:not|don't|do not) always\b/,
-  /\b(?:stop|not|don't|do not)\b[^.;]*\b(?:any ?more|any longer|from now on)\b(?! than)/,
-  /\b(?:i'll|i will|let me|i want to|i'd like to) (?:pick|choose|decide)\b[^.;]*\b(?:from now on|again|each time|every time)\b/,
-  /\b(?:clear|reset|drop|remove) (?:the|my|that|this)(?: \w+)? (?:pick|preference|rule|way (?:to pick|of picking))\b/,
+  new RegExp(`\\b(?:forget|stop|no longer|(?:not|don't|do not) always)${ABOUT} ${WAY}\\b`),
+  new RegExp(
+    `\\b(?:not|don't|do not)${ABOUT} ${WAY}\\b[^.,;]*\\b(?:any ?more|any longer|from now on)\\b(?! than)`,
+  ),
+  /\b(?:i'll|i will|let me|i want to|i'd like to) (?:pick|choose|decide)(?: (?:the|a|which|between))?(?: sellers?| one)?(?: myself)? (?:from now on|again|each time|every time)\b/,
+  /\b(?:clear|reset|drop|remove) (?:the|my|that|this)(?: kept| old| cheapest| soonest)? (?:pick|preference(?! for)|way (?:to pick|of picking))\b/,
 ]
 const KEEPS = /\b(?:don't|do not|never) (?:forget|clear|reset|drop|remove|stop)\b/
 
