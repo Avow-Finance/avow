@@ -1,5 +1,5 @@
 import type { SetupRequest } from '@avow-finance/spec'
-import { afterEach, describe, expect, it, vi } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import { NOW, setup } from '../test/quoted-want.js'
 
 const read = vi.hoisted(() => ({ request: undefined as unknown, withdrawals: 0 }))
@@ -22,12 +22,12 @@ const said = async (status: object) => {
   read.withdrawals = 0
   const log = vi.spyOn(console, 'log').mockImplementation(() => {})
   await setUpCommand(['status'])
-  return log.mock.calls.flat().join('\n')
+  const text = log.mock.calls.flat().join('\n')
+  log.mockRestore()
+  return text
 }
 
 describe('avow-sandbox set-up status for a setup that can never land', () => {
-  afterEach(() => vi.restoreAllMocks())
-
   it('withdraws the quotes a moved or ended setup carried and says so, and leaves a waiting one alone', async () => {
     const withdrew = "This agent withdrew 1 firm quote it won't take."
     const moved = { state: 'cancelled', at: NOW, reason: 'setup.moved_to_connect' }
