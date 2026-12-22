@@ -1,7 +1,7 @@
 import { SETUP_ASKED_WORDS_RULE, setupAskedWordsJson, type WantReason } from '@avow-finance/spec'
 import type { Want } from '../sandbox/want.js'
 import { timeUnitOf } from '../sandbox/want-numbers.js'
-import { pickWordsProblem } from '../sandbox/want-pick.js'
+import { pickWordsProblem, type WantPick } from '../sandbox/want-pick.js'
 import { readAskedQuantity, WantWordsRefused } from '../sandbox/want-quantity.js'
 import { wantReading } from '../sandbox/want-reading.js'
 import { refusedAnswer } from './next-step.js'
@@ -56,7 +56,14 @@ function readingFor(want: Want): WantReadingFor {
 
 /** A want's words, read and checked, with the line saying how the agent read the want. */
 export type WantWords =
-  | { ok: true; reading: WantReadingFor; want: Want }
+  | {
+      ok: true
+      reading: WantReadingFor
+      /** The want carrying its words, without a `pick` they don't plainly say. */
+      want: Want
+      /** The `pick` left out of the want, with the refusal it gets where the agent books alone. */
+      unsaid: { pick: WantPick; detail: string } | null
+    }
   | { ok: false; answer: ToolAnswer }
 
 /**
@@ -76,14 +83,15 @@ export const restateFor = (error: unknown): ToolAnswer | null =>
  * the words are `required`, a want without them is refused, so a model can't leave the check out.
  * A want that names its unit of time is checked here, before anything is read. A want that names
  * none is checked once its best fit says what it's sold by, and its reading says that fit's unit.
+ * A `pick` the words don't plainly say is left out of the want and named in `unsaid`, and the caller
+ * refuses the want for it only where the agent would book alone under a weekly budget.
  */
 export function readWantWords(want: Want, words: unknown, required: boolean): WantWords {
   if (words === undefined || words === null) {
     if (required) return { ok: false, answer: restateAnswer(ASK_FOR_WORDS, 'want.words_missing') }
     // A way to pick is the person's, so it needs their words even where a want's words are optional.
-    const unsaid = want.pick ? pickWordsProblem(want.pick, undefined) : null
-    if (unsaid) return { ok: false, answer: restateAnswer(unsaid, 'want.pick_unsaid') }
-    return { ok: true, reading: readingFor(want), want }
+    const held = heldPick(want, undefined)
+    return { ok: true, reading: readingFor(held.want), ...held }
   }
   const parsed = setupAskedWordsJson.safeParse(words)
   if (!parsed.success) {
@@ -96,17 +104,30 @@ export function readWantWords(want: Want, words: unknown, required: boolean): Wa
     }
   }
   // A way to pick is held to the person's words as a quantity is, so the agent can't choose one.
-  const unsaid = want.pick ? pickWordsProblem(want.pick, parsed.data) : null
-  if (unsaid) return { ok: false, answer: restateAnswer(unsaid, 'want.pick_unsaid') }
-  const carried = { ...want, words: parsed.data }
+  const held = heldPick(want, parsed.data)
+  const carried = { ...held.want, words: parsed.data }
   if (timeUnitOf(want.what) !== null) {
     const read = readAskedQuantity(want, parsed.data)
     if ('problem' in read) {
       return { ok: false, answer: restateAnswer(read.problem.detail, read.problem.code) }
     }
   }
-  return { ok: true, reading: readingFor(carried), want: carried }
+  return { ok: true, reading: readingFor(carried), want: carried, unsaid: held.unsaid }
 }
+
+/** The want with its `pick` when `words` plainly say it, and without it, saying so, when they don't. */
+function heldPick(want: Want, words: string | undefined): Pick<ReadWant, 'want' | 'unsaid'> {
+  const detail = want.pick ? pickWordsProblem(want.pick, words) : null
+  if (!want.pick || detail === null) return { want, unsaid: null }
+  const { pick, ...rest } = want
+  return { want: rest, unsaid: { pick, detail } }
+}
+
+type ReadWant = Extract<WantWords, { ok: true }>
+
+/** What a want says of a `pick` it went on without, before what came of the choice. */
+export const unsaidPickWords = (pick: WantPick): string =>
+  `pick ${pick} was left out, since your person's words in asked_in_words don't plainly say to pick that way.`
 
 /** An answer led by the reading line and what the model does with it, or as it is with no line. */
 export const withReading = (answer: ToolAnswer, reading: string | null): ToolAnswer =>

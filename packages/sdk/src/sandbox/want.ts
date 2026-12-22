@@ -76,6 +76,11 @@ export interface Want {
    * business offers its person the best few to pick from, unless one beats the rest on every count.
    */
   pick?: WantPick
+  /**
+   * Set when the person said in this want to stop picking the way they set once, so this want
+   * doesn't pick by it while the folder still keeps it.
+   */
+  ignoreKeptPick?: true
 }
 
 /**
@@ -610,7 +615,7 @@ async function pickHow(
 ): Promise<Omit<WantRanked, 'behind'> | null> {
   if (want.pick) return { pick: want.pick, by: 'asked' }
   if (!(deps.beganAsBudget && (await deps.beganAsBudget()))) return null
-  const set = deps.preference ? await deps.preference() : null
+  const set = deps.preference && !want.ignoreKeptPick ? await deps.preference() : null
   return set === null ? { pick: 'cheapest', by: 'budget_default' } : { pick: set, by: 'preference' }
 }
 

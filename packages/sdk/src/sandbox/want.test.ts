@@ -716,6 +716,21 @@ describe('a want under a weekly budget with a way to pick set once', () => {
     ])
   })
 
+  it('books the cheapest when the person said in this want to stop picking the kept way', async () => {
+    const { deps: d } = deps({ listed: all })
+    const choice = await chooseForWant(
+      {
+        ...d,
+        mandate: async () => BUDGET,
+        beganAsBudget: async () => true,
+        preference: async () => 'soonest',
+      },
+      { ...want, ignoreKeptPick: true },
+    )
+    expect(choice.kind === 'book' && choice.candidate.version).toBe(cheapSlow)
+    expect(choice.kind === 'book' && choice.picked?.by).toBe('budget_default')
+  })
+
   it("ignores the preference under a mandate that isn't a weekly budget", async () => {
     const { deps: d } = deps({ listed: all })
     const choice = await chooseForWant({ ...d, preference: async () => 'soonest' }, want)

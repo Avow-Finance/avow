@@ -1156,12 +1156,12 @@ export const MCP_TOOLS = [
           type: 'string',
           enum: [...WANT_PICKS],
           description:
-            'Only when your person said how to pick between sellers, such as "just get the cheapest" or "whichever is soonest", and asked_in_words says so too, which pick is held to. Leave it out otherwise, and with no business yet your person picks on the setup page',
+            'Only when your person said how to pick between sellers, such as "just get the cheapest" or "whichever is soonest", and asked_in_words says so plainly too, which pick is held to. Leave it out otherwise. A pick those words leave in doubt is left out of the want and the answer says so, and only under a weekly budget, where you book alone, is the want refused for it',
         },
         keep_pick: {
           type: 'boolean',
           description:
-            'True only when your person said to pick this way from now on, with pick. This folder keeps it once the want goes through, the answer says so, and later wants use it while you act under a weekly budget, naming what they passed over in each receipt. False forgets a kept way to pick',
+            'True only when your person said to pick this way from now on, with pick. This folder keeps it once the want goes through, the answer says so, and later wants use it while you act under a weekly budget, naming what they passed over in each receipt. False only when your person said to stop picking that way, with their words for it in asked_in_words, and the folder forgets it once the want goes through',
         },
         ...WANT_SETUP_PROPERTIES,
         ...WANT_WORDS_PROPERTY,

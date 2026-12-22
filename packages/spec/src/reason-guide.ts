@@ -678,8 +678,8 @@ export const REASON_GUIDE: Record<ReasonCode, ReasonGuide> = {
   'want.pick_unsaid': {
     area: 'want',
     happened:
-      "The want gave `pick`, and the person's words in `asked_in_words` don't say to pick that way, such as the cheapest or the soonest. Nothing was booked, sent or kept.",
-    next: 'Leave `pick` out unless your person said how to pick, and when they did, put their words for it in `asked_in_words`.',
+      "The want gave `pick`, and the person's words in `asked_in_words` don't plainly say to pick that way, such as the cheapest or the soonest. The agent acts under a weekly budget and would book alone, so nothing was booked, sent or kept. Any other want goes on without the pick, and its answer says so.",
+    next: 'Leave `pick` out unless your person said how to pick, and when they did, put their own words for it in `asked_in_words`, such as "just get the cheapest".',
   },
   'order.supplier_mismatch': {
     area: 'booking',

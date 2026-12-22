@@ -16,6 +16,7 @@ import {
 import { loadAgentItem, type SandboxStore } from '../sandbox/store.js'
 import { sandboxTestBusinesses } from '../sandbox/test-sellers.js'
 import { type Want, wantReceipt } from '../sandbox/want.js'
+import { folderBeganAsBudget, type WantPick } from '../sandbox/want-pick.js'
 import {
   bookSetupBooking,
   keptChoice,
@@ -43,7 +44,7 @@ import {
   unproposedLines,
 } from './want-setup.js'
 import { tenderEndLines, tenderPostedLines } from './want-tender.js'
-import { readWantWords, restateFor } from './want-words.js'
+import { readWantWords, restateFor, unsaidPickWords } from './want-words.js'
 
 /**
  * `avow-sandbox want` from a terminal. It reads the want from flags, sets a business up first from
@@ -213,10 +214,10 @@ async function setUpForWant(
  * Says a way to pick given now goes unused, since the booking the folder's setup carries was fixed
  * when it was proposed. A setup that carries none books by the want as it's given now.
  */
-function sayUnusedPick(io: WantCommandIo, kept: PendingWant, want: Want): void {
-  if (!kept.booked || want.pick === undefined || want.pick === kept.want.pick) return
+function sayUnusedPick(io: WantCommandIo, kept: PendingWant, asked: WantPick | undefined): void {
+  if (!kept.booked || asked === undefined || asked === kept.want.pick) return
   io.out(
-    `This want's setup was proposed before --pick ${want.pick} came, so it isn't used. To use it, run avow-sandbox set-up cancel while the setup waits, then this want again.`,
+    `This want's setup was proposed without --pick ${asked}, so it isn't used. To use it, run avow-sandbox set-up cancel while the setup waits, then this want again.`,
   )
 }
 
@@ -228,7 +229,11 @@ function sayUnusedPick(io: WantCommandIo, kept: PendingWant, want: Want): void {
  * different want while the kept setup can still lead to authority is refused, and the kept want
  * stays. True once the agent holds the setup's authority, which only the person's approval gives.
  */
-async function resumeKeptSetup(io: WantCommandIo, want: Want): Promise<'none' | true | string[]> {
+async function resumeKeptSetup(
+  io: WantCommandIo,
+  want: Want,
+  asked: WantPick | undefined,
+): Promise<'none' | true | string[]> {
   const { store, signal } = io
   const reach = io.fetch ? { fetch: io.fetch } : {}
   const kept = await loadPendingWant(store)
@@ -256,7 +261,7 @@ async function resumeKeptSetup(io: WantCommandIo, want: Want): Promise<'none' | 
         ? 'Carrying on the setup this folder started for this want, which your person moved to a business they already have.'
         : 'Carrying on the setup this folder started for this want, which your person approved.',
   )
-  sayUnusedPick(io, kept, want)
+  sayUnusedPick(io, kept, asked)
   await setUpAvow({
     store,
     signal,
@@ -328,7 +333,7 @@ export async function runWant(args: readonly string[], io: WantCommandIo): Promi
     if (first === null) io.out(words.reading(fit))
   }
   try {
-    return await runRead(words.want, split.draft, io, sayReading, tender)
+    return await runRead(words.want, split.draft, io, sayReading, tender, words.unsaid)
   } catch (error) {
     // The words don't account for the quantity against what the best fit is sold by.
     const refused = restateFor(error)
@@ -344,6 +349,8 @@ async function runRead(
   io: WantCommandIo,
   sayReading: (fit: string) => void,
   tender: boolean,
+  /** The --pick the --asked words don't plainly say, which `want` leaves out. */
+  unsaid: { pick: WantPick; detail: string } | null,
 ): Promise<boolean> {
   const fail = (message: string) => {
     io.err(message)
@@ -357,8 +364,16 @@ async function runRead(
   // A setup this folder started for the same want is carried on, so one the person approved is
   // never proposed again.
   const connected = (await loadAgentItem(store)) !== null
+  const asked = want.pick ?? unsaid?.pick
+  const waiting = await loadPendingWant(store)
+  // A want its setup already fixed says below that a --pick goes unused, whatever its words.
+  if (unsaid && !(waiting?.booked && sameWant(waiting.want, want))) {
+    // Under a weekly budget the agent books alone, so a doubtful way to pick stops the want.
+    if (connected && (await folderBeganAsBudget(store))) return fail(unsaid.detail)
+    io.out(unsaidPickWords(unsaid.pick))
+  }
   if (!connected) {
-    const resumed = await resumeKeptSetup(io, want)
+    const resumed = await resumeKeptSetup(io, want, asked)
     const ready = resumed === 'none' ? await setUpForWant(io, want, draft, sayReading) : resumed
     if (ready !== true) return fail(ready.join('\n'))
   }
@@ -369,7 +384,7 @@ async function runRead(
   if (kept) await savePendingWant(store, null)
   if (kept?.booked && sameWant(kept.want, want)) {
     // A setup carried on in this run said so already.
-    if (connected) sayUnusedPick(io, kept, want)
+    if (connected) sayUnusedPick(io, kept, asked)
     io.out('Booking the one booking your person approved, with the mandate check run again first.')
     const withdraw = kept.options ? await optionWithdrawer(store, reach) : null
     const ended = await bookSetupBooking(services, kept.booked, {

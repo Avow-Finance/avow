@@ -292,9 +292,13 @@ describe('avow-sandbox want from a folder with no agent', () => {
     }
     const out: string[] = []
     const err: string[] = []
-    await runWant(wantFlags(deliverBy), io(out, err))
+    await runWant([...wantFlags(deliverBy), '--pick', 'soonest'], io(out, err))
     expect(out.join('\n')).toContain(
       'Carrying on the setup this folder started for this want, which your person approved.',
+    )
+    // A way to pick given now changes nothing in the booking the setup fixed, and the run says so once.
+    expect(out.join('\n').match(/proposed without --pick soonest, so it isn't used/g)).toHaveLength(
+      1,
     )
     expect(out.join('\n')).not.toContain('Send your person the next')
     expect(fake.asks).toHaveLength(1)

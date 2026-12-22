@@ -24,7 +24,13 @@ import type { SandboxStore } from '../sandbox/store.js'
 import { momentWords } from '../sandbox/time-words.js'
 import { type Want, type WantCandidate, wantReceipt } from '../sandbox/want.js'
 import { pickedWords, type WantOption, withdrawnWords } from '../sandbox/want-options.js'
-import { loadWantPreference, saveWantPreference, type WantPick } from '../sandbox/want-pick.js'
+import {
+  folderBeganAsBudget,
+  loadWantPreference,
+  saveWantPreference,
+  saysForget,
+  type WantPick,
+} from '../sandbox/want-pick.js'
 import {
   type ApprovedBookingOutcome,
   type BookedWant,
@@ -59,7 +65,14 @@ import {
   sellerWords,
   type WantInput,
 } from './want.js'
-import { readWantWords, restateFor, type WantReadingFor, withReading } from './want-words.js'
+import {
+  readWantWords,
+  restateAnswer,
+  restateFor,
+  unsaidPickWords,
+  type WantReadingFor,
+  withReading,
+} from './want-words.js'
 
 /**
  * What `want` says and does for an agent whose person has no Avow business yet. It finds the best
@@ -703,7 +716,13 @@ const KEPT_PICK_WORDS = {
   kept: 'This folder keeps that way to pick, and later wants use it while this agent acts under a weekly budget.',
   not_kept:
     "keep_pick kept nothing, since this want didn't go through. Give it again with the want that does.",
+  unsaid:
+    "keep_pick kept nothing, since your person's words in asked_in_words don't plainly say how to pick.",
   forgotten: 'This folder forgot the way to pick it kept.',
+  still_kept:
+    "This folder still keeps the way to pick your person set, since this want didn't go through. Give keep_pick again with the want that does.",
+  not_forgotten:
+    "This folder still keeps the way to pick your person set, since their words in asked_in_words don't say to stop picking that way.",
 } as const
 
 /** An answer that also says what came of `keep_pick`. */
@@ -712,6 +731,24 @@ const withKeptPick = (told: ToolAnswer, keepPick: keyof typeof KEPT_PICK_WORDS):
   text: `${told.text} ${KEPT_PICK_WORDS[keepPick]}`,
   structured: { ...told.structured, keepPick },
 })
+
+/** An answer for a want that went on without a `pick`, saying who picks in its place. */
+function withUnsaidPick(told: ToolAnswer, pick: WantPick): ToolAnswer {
+  const { status, picksOnPage } = told.structured
+  const instead =
+    status === 'waiting_for_approval'
+      ? picksOnPage
+        ? ' Your person picks one of these bookings on the page.'
+        : ' Your person sees the booking on the page, and nothing is booked until they approve it.'
+      : wentThrough(told)
+        ? ' This agent took the best fit by its usual ranking, the lowest total first.'
+        : ''
+  return {
+    ...told,
+    text: `${told.text} ${unsaidPickWords(pick)}${instead}`,
+    structured: { ...told.structured, unsaidPick: { pick, reason: 'want.pick_unsaid' } },
+  }
+}
 
 /** An answer that says which of `pick` and `keep_pick` it didn't use, and how to use them. */
 function withUnusedPick(told: ToolAnswer, unused: readonly string[]): ToolAnswer {
@@ -722,7 +759,7 @@ function withUnusedPick(told: ToolAnswer, unused: readonly string[]): ToolAnswer
       : 'Give it with the next want.'
   return {
     ...told,
-    text: `${told.text} This want's setup was proposed before ${unused.join(' and ')} came, so ${unused.length === 1 ? "it wasn't" : 'neither was'} used and nothing was kept. ${next}`,
+    text: `${told.text} This want's setup was proposed without ${unused.join(' and ')}, so ${unused.length === 1 ? "it wasn't" : 'neither was'} used and nothing was kept. ${next}`,
     structured: { ...told.structured, unused: [...unused] },
   }
 }
@@ -833,11 +870,14 @@ export function wantSetupTool(o: {
       const words = readWantWords(want, args.asked_in_words, true)
       if (!words.ok) return words.answer
       const { reading } = words
-      // Forgotten before the want goes on, so this want doesn't pick by it either.
-      if (args.keep_pick === false) await saveWantPreference(store, null)
+      // A kept way to pick is the person's, so it's forgotten only on their word. This want doesn't
+      // pick by it then, and the folder forgets it once the want went through.
+      const kept = args.keep_pick === false ? await loadWantPreference(store) : null
+      const forgets = kept !== null && saysForget(words.want.words)
+      const worded: Want = forgets ? { ...words.want, ignoreKeptPick: true } : words.want
       let told: ToolAnswer
       try {
-        told = await proposeOrBook(args, want, words.want, reading, pending)
+        told = await proposeOrBook(args, want, worded, reading, pending, words.unsaid)
       } catch (error) {
         // The want's fits were read and its words don't account for the quantity against what
         // the best one is sold by. Nothing was ordered, proposed or bargained for.
@@ -845,8 +885,15 @@ export function wantSetupTool(o: {
         if (!refused) throw error
         told = refused
       }
-      if (args.keep_pick === false) return withKeptPick(told, 'forgotten')
+      if (words.unsaid && !told.isError) told = withUnsaidPick(told, words.unsaid.pick)
+      if (kept !== null) {
+        if (!forgets) return withKeptPick(told, 'not_forgotten')
+        if (!wentThrough(told)) return withKeptPick(told, 'still_kept')
+        await saveWantPreference(store, null)
+        return withKeptPick(told, 'forgotten')
+      }
       if (args.keep_pick !== true || want.pick === undefined) return told
+      if (words.unsaid) return withKeptPick(told, 'unsaid')
       // The way to pick the person set once is kept only once the want went through, its words,
       // its unit and its checks among it, and read only while this agent acts under a weekly budget.
       if (!wentThrough(told)) return withKeptPick(told, 'not_kept')
@@ -885,7 +932,8 @@ export function wantSetupTool(o: {
   /**
    * A new want, once its words were read: books it for an agent with authority, or proposes a
    * setup for it. `want` is the four fields alone, and `worded` carries the person's words too,
-   * which the fits are held to and the folder keeps.
+   * which the fits are held to and the folder keeps. `unsaid` is a `pick` those words don't plainly
+   * say, which `worded` leaves out.
    */
   async function proposeOrBook(
     args: Record<string, unknown>,
@@ -893,9 +941,15 @@ export function wantSetupTool(o: {
     worded: Want,
     reading: WantReadingFor,
     pending: PendingWant | null,
+    unsaid: { pick: WantPick; detail: string } | null,
   ): Promise<ToolAnswer> {
     const s = await setup.status(0)
     if (s.at === 'connected') {
+      // Under a weekly budget the agent books alone, so a way to pick its person didn't plainly
+      // say stops the want here. Anywhere else the want goes on without it.
+      if (unsaid && (await folderBeganAsBudget(store))) {
+        return restateAnswer(unsaid.detail, 'want.pick_unsaid')
+      }
       // A different want once the agent holds authority books on its own, and the kept one is
       // let go, since the person asked for something else.
       if (pending) await savePendingWant(store, null)
