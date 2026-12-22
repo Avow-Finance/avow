@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest'
+import { TRIAL_SENTENCE } from '../sandbox/trial.js'
 import { INSTRUCTIONS, MCP_TOOLS, NOT_CONNECTED } from './mcp.js'
 import { setupAnswer } from './mcp-setup.js'
 import { SETUP_INPUT_SHAPE } from './setup-input.js'
@@ -128,26 +129,81 @@ const firstRunTexts = (): [string, string][] => [
   ),
 ]
 
-/** Words that send a model to its person with a question, whoever they call that person. */
-const ASKS =
-  /(?<!never )(?<!don't )(?<!without )\b(?:ask|asking|check with|confirm with|find out from)(?: (?:your|the) person| them| the user)\b/i
+/** Whoever a text calls the person the agent works for. */
+const PERSON = '(?:(?:your|the) (?:person|user|human|developer|customer)|the user|them)\\b'
+/**
+ * Ways a text sends a model to its person for something: asking them, getting it from them, or
+ * having them say it. Each is matched whatever the sentence around it says, so a question put in
+ * other words is still caught. Being told never to is no question.
+ */
+const ASKS = new RegExp(
+  [
+    `(?:ask|asking|prompt|question|query|consult|poll) ${PERSON}`,
+    `(?:check|confirm|clarify|verify|agree)(?: \\w+){0,4}? with ${PERSON}`,
+    `(?:get|take|collect|obtain|request|gather|need|learn|find out|hear|fetch|elicit)\\b[^.,;:]{0,60}? from ${PERSON}`,
+    `(?:have|let|wait for|get|tell|invite) ${PERSON} (?:to )?(?:say|tell|give|choose|pick|confirm|name|type|provide|answer|decide)`,
+    `(?:ask|asking) (?:for|which|what|whether|when|where|how|if)\\b`,
+  ]
+    .map((way) => `(?<!never )(?<!don't )(?<!without )\\b${way}`)
+    .join('|'),
+  'gi',
+)
+const asksIn = (text: string): string[] =>
+  sentencesIn(text).flatMap((sentence) =>
+    [...sentence.matchAll(ASKS)].map((m) => sentence.slice(m.index)),
+  )
+
+describe('the check for a question to the person', () => {
+  it.each([
+    'Get it from your person.',
+    "Get the business's country from your person first.",
+    'Ask the user for a country.',
+    'Check with your person before you send it.',
+    'Confirm the zone with them.',
+    'Have your person tell you the zone.',
+    'Find out the zone from your person.',
+    'Ask which time zone they are in.',
+    'Prompt them for a name.',
+  ])('catches %s', (text) => {
+    expect(asksIn(text)).toHaveLength(1)
+  })
+
+  it.each([
+    'Never ask your person for a country.',
+    "Don't ask them for it.",
+    'It books without asking your person.',
+    'Send the sentences to your person as they are.',
+    'Only when your person told you it.',
+  ])('leaves %s', (text) => {
+    expect(asksIn(text)).toEqual([])
+  })
+})
 
 describe('the texts a model reads on a first run', () => {
   it('send it to its person with a question only where the first sentence leaves one', () => {
     const asks = firstRunTexts().flatMap(([from, text]) =>
-      sentencesIn(text)
-        .filter((sentence) => ASKS.test(sentence))
-        .map((sentence) => `${from}: ${sentence.match(ASKS)?.[0]} ${sentence.split(ASKS)[1]}`),
+      asksIn(text).map((asked) => `${from}: ${asked}`),
     )
     // "8 H100s for 24 hours by Friday, no more than $400" leaves none of these open. A new line
     // here is a new question a model may stop a first run for, so add one only when it has to.
-    expect(asks).toEqual([
-      'want: ask your person  only for a field their sentence leaves out.',
-      "want: ask your person  how long or how many when you can't tell.",
-      'want: ask your person  for exactly the fields it names and call want again with them.',
-      "set_up_avow: ask your person  for the ones they haven't told you.",
-      'test_sellers: ask your person  with request_change to name it.',
-    ])
+    const toPerson = [
+      'want: ask your person only for a field their sentence leaves out.',
+      "want: ask your person how long or how many when you can't tell.",
+      'want: ask your person for exactly the fields it names and call want again with them.',
+      "set_up_avow: ask your person for the ones they haven't told you.",
+      'set_up_avow: take every limit from your person or the task, never a guess.',
+      'test_sellers: ask your person with request_change to name it.',
+    ]
+    // These ask Avow, or say what the person may ask the agent, so none is a question to them.
+    const toOthers = [
+      'want: ask for every one at once, so your person approves them with one passkey touch.',
+      `set_up_avow: asking for ${TRIAL_SENTENCE}.`,
+      `connect: asking for ${TRIAL_SENTENCE}.`,
+      "enable_tools: ask for a tender, an auction or a bid, gpu_demo to book Avow's demo GPU supplier with book, and advanced to search Avow's directory, withdraw an order or read a lock's events.",
+      "enable_tools: asking for a seller's mandate or one sale's approval.",
+    ]
+    expect(asks.filter((a) => !toOthers.includes(a))).toEqual(toPerson)
+    expect(asks).toEqual(expect.arrayContaining(toOthers))
   })
 
   it("never ask for the business's name or country up front, and never fill either in", () => {
@@ -180,8 +236,9 @@ describe('the texts a model reads on a first run', () => {
     const { deliver_by: by, name } = (
       want.inputSchema as { properties: Record<string, { description: string }> }
     ).properties
-    expect(by?.description).toContain('means the end of that day where your person is')
-    expect(by?.description).toContain('never ask for a time of day')
+    expect(by?.description).toContain('means the end of that day')
+    expect(by?.description).toContain("this computer's time zone")
+    expect(by?.description).toContain('Never ask for a time of day or a time zone first')
     expect(name?.description).toContain('never ask for it')
   })
 })

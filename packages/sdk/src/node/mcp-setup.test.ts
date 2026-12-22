@@ -139,6 +139,11 @@ describe("a setup's input", () => {
     expect(readSetupInput(unnamed).business).toEqual({})
     expect(readSetupInput({ ...unnamed, country: 'JP' }).business).toEqual({ country: 'JP' })
     expect(readSetupInput(input).business).toEqual({ legalName: 'Acme Robotics', country: 'JP' })
+    // A model fills a field it has nothing for with nothing, which says no more than leaving it out.
+    for (const nothing of ['', ' ', null]) {
+      const blank = { ...input, businessName: nothing, country: nothing }
+      expect(readSetupInput(blank).business).toEqual({})
+    }
   })
 
   it('refuses a buyer naming no supplier, and says where to find a test seller', () => {

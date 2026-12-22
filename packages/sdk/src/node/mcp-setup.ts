@@ -300,7 +300,7 @@ interface Followed {
 }
 
 /** What a caller that starts a setup says of it beside the proposal. */
-type StartGiven = Pick<SetUpOptions, 'forWant' | 'onMayHold' | 'onHeld'>
+type StartGiven = Pick<SetUpOptions, 'forWant' | 'choices' | 'onMayHold' | 'onHeld'>
 
 /**
  * The folder's setup for an MCP server that stays running while the person approves. `start`
@@ -317,7 +317,7 @@ export function mcpSetup(o: { store: SandboxStore; fetch?: typeof fetch; pollEve
 
   function begin(
     proposal: SetupProposal | null,
-    { forWant = false, onMayHold, onHeld }: StartGiven = {},
+    { forWant = false, choices, onMayHold, onHeld }: StartGiven = {},
   ): Promise<SetupState> {
     return new Promise((resolve, reject) => {
       let answered = false
@@ -333,6 +333,7 @@ export function mcpSetup(o: { store: SandboxStore; fetch?: typeof fetch; pollEve
         ...calls,
         ...(proposal ? { proposal } : {}),
         ...(forWant ? { forWant } : {}),
+        ...(choices ? { choices } : {}),
         ...(onMayHold ? { onMayHold } : {}),
         ...(onHeld ? { onHeld } : {}),
         ...(o.pollEvery ? { pollEvery: o.pollEvery } : {}),

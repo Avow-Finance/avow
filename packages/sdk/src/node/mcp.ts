@@ -140,6 +140,7 @@ import {
   waitingAskLines,
 } from './guided-setup.js'
 import { INVALID_REQUEST, PARSE_ERROR, readMessage } from './json-rpc.js'
+import { mcpZone } from './local-time.js'
 import { AUCTION_TOOL_DEFS, AUCTION_TOOLS, type AuctionTool, auctionTools } from './mcp-auctions.js'
 import {
   addedLines,
@@ -1144,7 +1145,7 @@ export const MCP_TOOLS = [
         deliver_by: {
           type: 'string',
           description:
-            'The latest delivery your person accepts, as an exact time with its offset, such as 2026-12-11T17:00:00+09:00. A day alone, such as by Friday, means the end of that day where your person is, so work it out and never ask for a time of day',
+            "The latest delivery your person accepts. When they named no time zone, give the day alone, such as 2026-12-11 for by Friday, which means the end of that day, or a time with no offset, such as 2026-12-11T17:00. It's read in this computer's time zone, and the answer says which day and time that came to. When they named a zone, give an exact time with its offset, such as 2026-12-11T17:00:00+09:00. Never ask for a time of day or a time zone first",
         },
         max_total: {
           type: 'number',
@@ -1527,6 +1528,8 @@ export function mcpAgent(
     opener?: ApprovalOpener
     /** The MCP client's name from its `initialize`, or null before it said one. */
     client?: () => string | null
+    /** The time zone of the person's computer, or null, as when left out, where it may not be theirs. */
+    zone?: () => string | null
   } = {},
 ) {
   const opener = options.opener ?? NO_OPENER
@@ -1570,6 +1573,7 @@ export function mcpAgent(
     book: (w, reading) => bookWant(w, reading),
     bookApproved,
     clock,
+    ...(options.zone ? { zone: options.zone } : {}),
     opener,
     unnamed,
     ...(options.fetch ? { fetch: options.fetch } : {}),
@@ -3398,6 +3402,7 @@ export function mcpAgent(
   const wantTender = wantTenderTool({
     store,
     clock,
+    ...(options.zone ? { zone: options.zone } : {}),
     services,
     outcome: async (notice) =>
       (
@@ -3606,6 +3611,7 @@ export function serve(
       place: () => ({ platform: process.platform, env: process.env, client }),
     }),
     client: () => client,
+    zone: () => mcpZone({ platform: process.platform, env: process.env, client }),
   })
   // The names the client was last given, so a call that changes them sends one notice.
   let listedNames: string | null = null

@@ -52,6 +52,7 @@ const {
   setupLinkWaitsSentence,
   readSetupCeilings,
   SetupBusinessNeeded,
+  SetupChoicesUnread,
   SetupProposalRefused,
 } = await import('./setup-request.js')
 
@@ -344,6 +345,22 @@ describe("a setup that leaves out the business's name or country", () => {
       expect(world.asks).toHaveLength(0)
       expect(await savedSetup(store)).toBeNull()
     }
+  })
+
+  it('says a failed read failed, and never that Avow needs them', async () => {
+    const world = avow({ businessOptional: true })
+    const fetch = (async (input: string | URL | Request, init?: RequestInit) => {
+      if (new URL(String(input)).pathname === SANDBOX_PATHS.setupChoices) throw new Error('offline')
+      return world.fetch(input, init)
+    }) as typeof globalThis.fetch
+    const store = memoryStore()
+    const refused = setUpAvow({ proposal: { ...proposal, business: {} }, store, fetch })
+    await expect(refused).rejects.toBeInstanceOf(SetupChoicesUnread)
+    expect(world.asks).toHaveLength(0)
+    expect(await savedSetup(store)).toBeNull()
+    // A setup that names both needs nothing of the answer, so it goes ahead.
+    await setUpAvow({ proposal, store: memoryStore(), fetch, pollEvery: 1 })
+    expect(world.asks).toHaveLength(1)
   })
 
   it("needs both beside a seller's mandate, wherever it is sent", async () => {

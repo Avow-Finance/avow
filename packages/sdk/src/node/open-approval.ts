@@ -48,10 +48,9 @@ export interface BrowserPlace {
   client: string | null
 }
 
-/** Why the agent won't open a browser here, or null when it may. */
-export function browserProblem(place: BrowserPlace): string | null {
+/** Why this may not run on the computer its person is at, or null when it does. */
+export function awayFromPerson(place: Pick<BrowserPlace, 'platform' | 'env'>): string | null {
   const { env, platform } = place
-  if (env[NO_BROWSER_ENV]) return `${NO_BROWSER_ENV} is set`
   if (env.CI) return 'it runs in CI'
   // Over SSH a browser would open on the far computer, or nowhere, and never in front of the person.
   if (env.SSH_CONNECTION || env.SSH_TTY) return 'it runs over SSH'
@@ -59,7 +58,14 @@ export function browserProblem(place: BrowserPlace): string | null {
     platform === 'darwin' ||
     platform === 'win32' ||
     (platform === 'linux' && Boolean(env.DISPLAY || env.WAYLAND_DISPLAY))
-  if (!desktop) return "it doesn't run on a desktop"
+  return desktop ? null : "it doesn't run on a desktop"
+}
+
+/** Why the agent won't open a browser here, or null when it may. */
+export function browserProblem(place: BrowserPlace): string | null {
+  if (place.env[NO_BROWSER_ENV]) return `${NO_BROWSER_ENV} is set`
+  const away = awayFromPerson(place)
+  if (away) return away
   // A client not known as one a person works in, such as a script running agents unattended,
   // never gets a browser.
   if (knownClient(place.client) === null) {

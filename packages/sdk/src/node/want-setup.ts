@@ -5,6 +5,7 @@ import {
   describeReason,
   formatUsd,
   lengthOf,
+  NO_SETUP_CHOICES,
   type OfferQuote,
   offerQuote,
   quotedText,
@@ -16,13 +17,13 @@ import {
   type SetupBuyer,
   setupAskedWordsJson,
   setupBookingLapse,
-  setupDraftBusinessJson,
 } from '@avow-finance/spec'
 import type { Hex } from 'viem'
 import type { JsonFacts } from '../json-facts.js'
 import { SANDBOX_DAILY_LIMIT } from '../sandbox/daily-limit.js'
 import {
   type SetupBusinessNeeded,
+  sandboxSetupChoices,
   savedSetup,
   setupBusinessNeeded,
   setupLinkWaitsSentence,
@@ -55,7 +56,6 @@ import {
   sameWant,
   savePendingWant,
   setupOnItsWay,
-  setupShowsOptions,
   unproposedError,
   type WantSetupChoice,
   type WantSetupDraft,
@@ -69,6 +69,7 @@ import { openNewSetup, setupAnswer, setupFacts, withdrawnFacts } from './mcp-set
 import { STRANGERS_WORDS } from './offer-search.js'
 import { type ApprovalOpener, NO_OPENER, openedLead, pairingHeadline } from './open-approval.js'
 import { orderLink, orderReceipt, orderSentence } from './services.js'
+import { readDraftBusiness } from './setup-input.js'
 import { type ToolAnswer, usd } from './tool-answer.js'
 import {
   acceptanceSentence,
@@ -153,10 +154,7 @@ export function readWantDraft(
   args: Record<string, unknown>,
   unnamed: string = UNNAMED_AGENT,
 ): WantSetupDraft | { error: string } {
-  const business = setupDraftBusinessJson.safeParse({
-    ...(args.business_name === undefined ? {} : { legalName: args.business_name }),
-    ...(args.country === undefined ? {} : { country: args.country }),
-  })
+  const business = readDraftBusiness(args.business_name, args.country)
   if (!business.success) {
     return {
       error:
@@ -831,6 +829,8 @@ export function wantSetupTool(o: {
   fetch?: typeof fetch
   screenUrl?: string
   opener?: ApprovalOpener
+  /** The time zone of the person's computer, or null where this may not run on it. */
+  zone?: () => string | null
   /** The name a setup asks under when the model gives none, read when it proposes. */
   unnamed?: () => string
 }) {
@@ -900,7 +900,7 @@ export function wantSetupTool(o: {
           'Call want with what, quantity, deliver_by and max_total from what your person said. Nothing was booked.',
         )
       }
-      const want = readWantInput(fields, o.clock())
+      const want = readWantInput(fields, o.clock(), o.zone?.() ?? null)
       if ('error' in want) throw new RangeError(want.error)
       if (args.keep_pick !== undefined && typeof args.keep_pick !== 'boolean') {
         throw new RangeError('keep_pick is true or false. Nothing was kept.')
@@ -1017,33 +1017,27 @@ export function wantSetupTool(o: {
           : 'This agent is setting up a business already. Call setup_status, or cancel_setup first to propose a setup for this want.',
       )
     }
+    const draft = readWantDraft(args, (o.unnamed ?? (() => UNNAMED_AGENT))())
+    const reach = {
+      ...(o.fetch ? { fetch: o.fetch } : {}),
+      ...(o.screenUrl ? { screenUrl: o.screenUrl } : {}),
+    }
+    // Read once, before any seller is asked, so no later read can fail with a quote already spent.
+    const choices = await sandboxSetupChoices(reach)
     // A doubtful way to pick is left out only where the page shows its person the bookings to
     // choose from. Where it shows the one booking the agent chose, nobody else picks the seller.
-    if (unsaid) {
-      const reach = {
-        ...(o.fetch ? { fetch: o.fetch } : {}),
-        ...(o.screenUrl ? { screenUrl: o.screenUrl } : {}),
-      }
-      if (!(await setupShowsOptions(reach))) {
-        return restateAnswer(unsaid.detail, 'want.pick_unsaid')
-      }
+    if (unsaid && choices?.options !== true) {
+      return restateAnswer(unsaid.detail, 'want.pick_unsaid')
     }
-    const draft = readWantDraft(args, (o.unnamed ?? (() => UNNAMED_AGENT))())
     if ('error' in draft) throw new RangeError(draft.error)
-    const needed = await setupBusinessNeeded(
-      { business: draft.business, seller: null },
-      {
-        ...(o.fetch ? { fetch: o.fetch } : {}),
-        ...(o.screenUrl ? { screenUrl: o.screenUrl } : {}),
-      },
-    )
+    const needed = setupBusinessNeeded({ business: draft.business, seller: null }, choices)
     // No offer was read yet, so a `what` with no unit of time is said in its own words.
     if (needed) return withReading(needsBusinessAnswer(needed), reading(null))
     const choice = await proposeForWant(worded, draft, {
       store,
       clock: o.clock,
-      ...(o.fetch ? { fetch: o.fetch } : {}),
-      ...(o.screenUrl ? { screenUrl: o.screenUrl } : {}),
+      choices: choices ?? NO_SETUP_CHOICES,
+      ...reach,
     })
     if (choice.kind !== 'propose') {
       return withReading(
@@ -1077,6 +1071,7 @@ export function wantSetupTool(o: {
       before = await savedSetup(store)
       started = await setup.start(choice.proposal, {
         forWant: true,
+        choices: choices ?? NO_SETUP_CHOICES,
         onMayHold: (may) => {
           mayHold = may
         },

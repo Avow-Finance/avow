@@ -61,6 +61,19 @@ const DAY = 86_400
 const NO_SUPPLIERS =
   "buyer.suppliers has to list at least one business id. For a test service, use a test seller's businessId from test_sellers, or from npx avow-sandbox test-sellers in a terminal"
 
+/**
+ * The business a call drafts from what its person said. A model fills a field it has nothing for
+ * with an empty string or null, which says no more than leaving it out, so it's read as left out.
+ */
+export function readDraftBusiness(name: unknown, country: unknown) {
+  const said = (value: unknown) =>
+    value !== undefined && value !== null && !(typeof value === 'string' && value.trim() === '')
+  return setupDraftBusinessJson.safeParse({
+    ...(said(name) ? { legalName: name } : {}),
+    ...(said(country) ? { country } : {}),
+  })
+}
+
 /** Dollars as micros, refusing anything but a positive amount of at most six decimal places. */
 export function micros(value: unknown, what: string): bigint {
   if (typeof value !== 'number' || !Number.isFinite(value) || value <= 0) {
@@ -176,10 +189,7 @@ export function readSetupInput(
   args: Record<string, unknown>,
   trial?: { buyer: SetupBuyer; reasons: SetupBuyerReasons },
 ): SetupProposal {
-  const business = setupDraftBusinessJson.safeParse({
-    ...(args.businessName === undefined ? {} : { legalName: args.businessName }),
-    ...(args.country === undefined ? {} : { country: args.country }),
-  })
+  const business = readDraftBusiness(args.businessName, args.country)
   if (!business.success) {
     throw new RangeError(
       'businessName has to be the business name on one line of plain text, and country two capital letters such as JP',

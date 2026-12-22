@@ -685,6 +685,115 @@ describe('a want from an agent whose person has no business', () => {
     }
   })
 
+  it('takes an empty or null name or country as left out', async () => {
+    for (const nothing of ['', '  ', null]) {
+      const dir = mkdtempSync(join(tmpdir(), 'avow-mcp-want-setup-'))
+      const fake = avow({ businessOptional: true })
+      const agent = mcpAgent(dir, { fetch: fake.fetch, pollEvery: 20 })
+      const asked = await agent.call('want', {
+        what: 'H100 hour',
+        quantity: 192,
+        deliver_by: by(),
+        max_total: 400,
+        asked_in_words: WORDS,
+        business_name: nothing,
+        country: nothing,
+      })
+      expect(asked.structured).toMatchObject({ status: 'waiting_for_approval' })
+      expect((fake.asks[0]?.terms as { business: object } | undefined)?.business).toEqual({})
+    }
+  })
+
+  describe('reading which setups Avow takes', () => {
+    const listed: ServiceOfferVersion = {
+      ...h100,
+      unitPrice: 2_200_000n,
+      negotiation: { open: ['unitPrice'], leadTime: null },
+    }
+    const run = async (choicesFail: number) => {
+      const seller = quotingSeller(listed)
+      const fake = avow({
+        offer: listed,
+        signingKey: seller.signingKey,
+        quote: seller.quote,
+        businessOptional: true,
+        choicesFail,
+      })
+      const dir = mkdtempSync(join(tmpdir(), 'avow-mcp-want-setup-'))
+      const agent = mcpAgent(dir, { fetch: fake.fetch, pollEvery: 20 })
+      const told = await agent.call('want', {
+        what: 'H100 hour',
+        quantity: 192,
+        deliver_by: by(),
+        max_total: 400,
+        asked_in_words: WORDS,
+      })
+      return { fake, told }
+    }
+
+    it('tries again after a failed read, and reads it once for the whole want', async () => {
+      const { fake, told } = await run(2)
+      expect(told.structured).toMatchObject({ status: 'waiting_for_approval' })
+      expect(fake.quoteAsks).toHaveLength(1)
+      // One answer serves the whole want, so no later read can fail once a quote is spent.
+      expect(fake.choiceReads).toEqual([503, 503, 200])
+    })
+
+    it('says the read failed before any seller is asked, and never asks the person', async () => {
+      const { fake, told } = await run(Number.POSITIVE_INFINITY)
+      expect(told.isError).toBe(true)
+      expect(told.text).toMatch(/couldn't read which setups Avow takes/)
+      expect(told.text).not.toMatch(/ask your person|only with its name/i)
+      expect(fake.quoteAsks).toHaveLength(0)
+      expect(fake.asks).toHaveLength(0)
+    })
+  })
+
+  describe('a delivery day with no time zone', () => {
+    const day = new Date(Date.now() + 72 * 3600_000).toISOString().slice(0, 10)
+    const want = (zone: string | null, deliverBy: string, what = 'H100 hour') => {
+      const dir = mkdtempSync(join(tmpdir(), 'avow-mcp-want-setup-'))
+      const fake = avow({ businessOptional: true })
+      const agent = mcpAgent(dir, { fetch: fake.fetch, pollEvery: 20, zone: () => zone })
+      return agent
+        .call('want', {
+          what,
+          quantity: 192,
+          deliver_by: deliverBy,
+          max_total: 400,
+          asked_in_words: WORDS,
+        })
+        .then((told) => ({ told, fake }))
+    }
+
+    it("is the end of that day on the person's computer, and the answer says so", async () => {
+      const { told, fake } = await want('Asia/Tokyo', day)
+      expect(told.structured).toMatchObject({ status: 'waiting_for_approval' })
+      expect(told.structured.reading).toMatch(
+        /by the end of \w{3} \d+ \w{3} \(UTC\+9, this computer's time zone\), at most \$400/,
+      )
+      expect(told.text).toContain(told.structured.reading as string)
+      const terms = fake.asks[0]?.terms as { asked: { deliverBy: string } }
+      expect(terms.asked.deliverBy).toBe(String(Date.parse(`${day}T23:59:59+09:00`) / 1000))
+    })
+
+    it('is said even where no offer was read, and never for a time given with its offset', async () => {
+      const none = await want('Asia/Tokyo', day, 'Q200')
+      expect(none.told.structured).toMatchObject({ status: 'no_fit' })
+      expect(none.told.structured.reading).toMatch(/^Delivered by .+this computer's time zone\)\.$/)
+      const exact = await want('Asia/Tokyo', `${day}T17:00:00-05:00`)
+      expect(exact.told.structured.reading).toMatch(/5:00 pm \(UTC-5\)/)
+      expect(exact.told.text).not.toContain("this computer's time zone")
+    })
+
+    it("is never guessed where the server isn't known to be on the person's computer", async () => {
+      const { told, fake } = await want(null, day)
+      expect(told.isError).toBe(true)
+      expect(told.text).toMatch(/can't tell your person's time zone/)
+      expect(fake.asks).toHaveLength(0)
+    })
+  })
+
   it('still refuses a name or country it was given that no business could take', async () => {
     const dir = mkdtempSync(join(tmpdir(), 'avow-mcp-want-setup-'))
     const fake = avow({ businessOptional: true })

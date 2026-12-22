@@ -230,6 +230,7 @@ export {
   type SetupBookingRefresher,
   SetupBusinessNeeded,
   type SetupCallOptions,
+  SetupChoicesUnread,
   type SetupEvent,
   type SetupProposal,
   SetupProposalRefused,
