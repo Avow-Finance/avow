@@ -125,7 +125,7 @@ export async function setUpCommand(args: readonly string[]): Promise<void> {
     }
     // A setup that ended or moved can never land, so the quotes it carried are withdrawn.
     const over = setupMoved(s.request) || setupEndedSentence(s.request) !== null
-    const withdrawn = over ? await withdrawSetupQuotes({ store }).catch(() => []) : []
+    const withdrawn = over ? await withdrawSetupQuotes(s.request, { store }).catch(() => []) : []
     console.log([...standingLines(s, offset), ...withdrawnWords(withdrawn)].join('\n'))
     return
   }
@@ -147,7 +147,7 @@ export async function setUpCommand(args: readonly string[]): Promise<void> {
     signal: stop.signal,
     // A want's setup carried on from here still refreshes its booking's quote when its page asks.
     refreshBooking: sandboxBookingRefresher({ store }),
-    withdrawQuotes: () => withdrawSetupQuotes({ store }),
+    withdrawQuotes: (over) => withdrawSetupQuotes(over, { store }),
     onEvent: (event) => {
       if (event.type === 'asked') {
         console.log(

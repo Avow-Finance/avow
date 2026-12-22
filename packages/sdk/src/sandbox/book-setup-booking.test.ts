@@ -247,6 +247,11 @@ describe("cancelling a want's setup", () => {
           sent: [{ termsHash: `0x${'7e'.repeat(32)}`, askId: 'other-fresh' }],
         },
       ],
+      setup: {
+        proposal: `0x${'91'.repeat(32)}`,
+        requestId: active(first).id,
+        keptAt: Date.now(),
+      },
     })
     const withdrawn: string[] = []
     const withdraw = {

@@ -1,4 +1,5 @@
 import { quotedText } from '@avow-finance/spec'
+import type { Hex } from 'viem'
 import { sandboxBookingRefresher } from '../sandbox/booking-refresh.js'
 import {
   type ServiceBuyStep,
@@ -20,13 +21,19 @@ import { withdrawnWords } from '../sandbox/want-options.js'
 import type { WantPick } from '../sandbox/want-pick.js'
 import {
   bookSetupBooking,
+  forgetEndedWant,
+  forgetProposedWant,
+  keepProposedWant,
   keptChoice,
   loadPendingWant,
+  nameKeptSetup,
+  ON_ITS_WAY,
   optionWithdrawer,
   type PendingWant,
   proposeForWant,
   sameWant,
   savePendingWant,
+  setupOnItsWay,
   setupShowsOptions,
   unproposedError,
   withdrawSetupQuotes,
@@ -159,12 +166,13 @@ async function setUpForWant(
   if (choice.kind !== 'propose') return unproposedLines(choice, want)
   let asked = false
   let mayHold = false
+  let proposal: Hex | null = null
   try {
     sayReading(choice.candidate.version.item.name)
     io.out(`The best fit is this. ${candidateWords(choice.candidate, want)}`)
     // Kept before the setup is sent, as the MCP server keeps it, so the booking a setup approves is
     // funded exactly once it's active, by this run or by the next want for the same thing.
-    await savePendingWant(store, {
+    const kept = await keepProposedWant(store, {
       want,
       offer: choice.candidate.id,
       supplier: choice.candidate.version.supplier,
@@ -172,6 +180,7 @@ async function setUpForWant(
       ...(choice.booked ? { booked: choice.booked } : {}),
       ...keptChoice(choice),
     })
+    proposal = kept
     await setUpAvow({
       store,
       proposal: choice.proposal,
@@ -179,10 +188,11 @@ async function setUpForWant(
       onMayHold: (may) => {
         mayHold = may
       },
+      onHeld: (request) => nameKeptSetup(store, kept, request.id),
       signal,
       ...reach,
       refreshBooking: sandboxBookingRefresher({ store, ...reach }),
-      withdrawQuotes: () => withdrawSetupQuotes({ store, ...reach }),
+      withdrawQuotes: (over) => withdrawSetupQuotes(over, { store, ...reach }),
       ...(io.pollEvery ? { pollEvery: io.pollEvery } : {}),
       onEvent: (event) => {
         if (event.type === 'asked') {
@@ -217,7 +227,7 @@ async function setUpForWant(
     // Nothing was asked, so there's no setup for the kept want to wait on, and the quotes it
     // carried are withdrawn unless Avow may hold it.
     const failed = await unproposedError(error, choice, { store, mayHold, ...reach })
-    await savePendingWant(store, null)
+    if (proposal) await forgetProposedWant(store, proposal)
     throw failed
   }
   return true
@@ -252,11 +262,12 @@ async function resumeKeptSetup(
   const kept = await loadPendingWant(store)
   if (!kept) return 'none'
   const standing = await readSetupStanding({ store, ...reach })
-  if (!standing) return 'none'
+  // Another process may be sending the setup for the want this folder keeps.
+  if (!standing) return setupOnItsWay(kept) ? [ON_ITS_WAY] : 'none'
   const ended = setupEndedSentence(standing.request)
   if (ended) {
-    const withdrawn = await withdrawSetupQuotes({ store, ...reach })
-    await savePendingWant(store, null)
+    const withdrawn = await withdrawSetupQuotes(standing.request, { store, ...reach })
+    if (!(await forgetEndedWant(store, standing.request.id))) return [ON_ITS_WAY]
     io.out(
       [ended, ...withdrawnWords(withdrawn), 'Proposing a fresh setup for this want.'].join(' '),
     )
@@ -283,7 +294,7 @@ async function resumeKeptSetup(
     signal,
     ...reach,
     refreshBooking: sandboxBookingRefresher({ store, ...reach }),
-    withdrawQuotes: () => withdrawSetupQuotes({ store, ...reach }),
+    withdrawQuotes: (over) => withdrawSetupQuotes(over, { store, ...reach }),
     ...(io.pollEvery ? { pollEvery: io.pollEvery } : {}),
     onEvent: (event) => {
       if (event.type === 'asked') {

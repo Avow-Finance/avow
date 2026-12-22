@@ -4,6 +4,7 @@ import {
   type ReasonCode,
   type SetupBudget,
   type SetupBuyer,
+  type SetupRequest,
   type TestSeller,
 } from '@avow-finance/spec'
 import type { JsonFacts } from '../json-facts.js'
@@ -290,8 +291,14 @@ export function setupAnswer(
   }
 }
 
+/** Where a setup stands, with the request it was read from when Avow served one. */
+interface Followed {
+  state: SetupState
+  request?: SetupRequest
+}
+
 /** What a caller that starts a setup says of it beside the proposal. */
-type StartGiven = Pick<SetUpOptions, 'forWant' | 'onMayHold'>
+type StartGiven = Pick<SetUpOptions, 'forWant' | 'onMayHold' | 'onHeld'>
 
 /**
  * The folder's setup for an MCP server that stays running while the person approves. `start`
@@ -308,7 +315,7 @@ export function mcpSetup(o: { store: SandboxStore; fetch?: typeof fetch; pollEve
 
   function begin(
     proposal: SetupProposal | null,
-    { forWant = false, onMayHold }: StartGiven = {},
+    { forWant = false, onMayHold, onHeld }: StartGiven = {},
   ): Promise<SetupState> {
     return new Promise((resolve, reject) => {
       let answered = false
@@ -325,10 +332,11 @@ export function mcpSetup(o: { store: SandboxStore; fetch?: typeof fetch; pollEve
         ...(proposal ? { proposal } : {}),
         ...(forWant ? { forWant } : {}),
         ...(onMayHold ? { onMayHold } : {}),
+        ...(onHeld ? { onHeld } : {}),
         ...(o.pollEvery ? { pollEvery: o.pollEvery } : {}),
         // A want's setup refreshes its booking's quote when its page asks, while this server runs.
         refreshBooking: sandboxBookingRefresher(calls),
-        withdrawQuotes: () => withdrawSetupQuotes(calls),
+        withdrawQuotes: (over) => withdrawSetupQuotes(over, calls),
         onEvent: (e) => {
           if (e.type === 'asked') {
             tell({
@@ -379,38 +387,44 @@ export function mcpSetup(o: { store: SandboxStore; fetch?: typeof fetch; pollEve
   }
 
   /** Where the setup stands now, read from Avow when nothing in this server is waiting on it. */
-  async function read(): Promise<SetupState> {
-    if (latest?.at === 'connected') return latest
+  async function read(): Promise<Followed> {
+    if (latest?.at === 'connected') return { state: latest }
     const item = await loadAgentItem(o.store)
     if (item) {
       const m = item.mandate.message
       return {
-        at: 'connected',
-        businessId: m.businessId,
-        agentId: m.agentId,
-        expiry: Number(m.expiry),
+        state: {
+          at: 'connected',
+          businessId: m.businessId,
+          agentId: m.agentId,
+          expiry: Number(m.expiry),
+        },
       }
     }
     const standing = await readSetupStanding(calls).catch(() => null)
-    if (standing) return stateOf(standing)
-    if (latest) return latest
+    if (standing) return { state: stateOf(standing), request: standing.request }
+    if (latest) return { state: latest }
     const saved = await savedSetup(o.store)
-    return saved ? { at: 'saved', requestId: saved.requestId, label: saved.label } : { at: 'none' }
+    return {
+      state: saved
+        ? { at: 'saved', requestId: saved.requestId, label: saved.label }
+        : { at: 'none' },
+    }
   }
 
   /** Where the setup stands, or its end, as `status` waits for it. */
-  async function follow(waitMs: number): Promise<SetupState> {
+  async function follow(waitMs: number): Promise<Followed> {
     const until = Date.now() + waitMs
     let now = await read()
     const open = (s: SetupState) => s.at === 'waiting' || s.at === 'executing' || s.at === 'moved'
-    if (open(now) && !live()) {
+    if (open(now.state) && !live()) {
       latest = null
       running = begin(null)
       // What Avow answered is kept, since a resume hears the request without its business's name.
       const resumed = await running.catch(() => null)
-      if (resumed?.at === 'connected') now = resumed
+      if (resumed?.at === 'connected') now = { state: resumed }
     }
-    if (waitMs <= 0 || !finished || !open(now)) return now
+    if (waitMs <= 0 || !finished || !open(now.state)) return now
     await waitFor(finished, until)
     return read()
   }
@@ -444,9 +458,9 @@ export function mcpSetup(o: { store: SandboxStore; fetch?: typeof fetch; pollEve
      * setup that ended or moved can never land, so the quotes it carried are withdrawn first.
      */
     async status(waitMs = 0): Promise<SetupState> {
-      const s = await follow(waitMs)
-      if (s.at !== 'moved' && s.at !== 'ended') return s
-      return { ...s, withdrawn: await withdrawSetupQuotes(calls).catch(() => []) }
+      const { state: s, request } = await follow(waitMs)
+      if ((s.at !== 'moved' && s.at !== 'ended') || !request) return s
+      return { ...s, withdrawn: await withdrawSetupQuotes(request, calls).catch(() => []) }
     },
     /**
      * Cancels the folder's setup while it waits, and says what came of withdrawing each firm quote

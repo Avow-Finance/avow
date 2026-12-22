@@ -78,6 +78,8 @@ export function avow(
     withdrawals?: boolean
     /** Answers every setup ask with this in place of a request that waits, such as a refusal. */
     answerSetups?: { status: number; body: unknown }
+    /** Waited on before a setup ask is answered, so a test can read the folder with one in flight. */
+    beforeSetup?: (nth: number) => Promise<void>
     /**
      * Whether Avow takes a setup that offers a budget, as its setup choices say. Left out, it does.
      * False answers as a deployment from before budgets, with no such route.
@@ -146,6 +148,7 @@ export function avow(
     }
     if (path === SANDBOX_PATHS.setupRequests) {
       asks.push(body)
+      await o.beforeSetup?.(asks.length)
       if (o.answerSetups) return json(o.answerSetups.body, o.answerSetups.status)
       // Asking again while the setup waits answers the same request, and once it lapsed a new one.
       const lapsed = (request?.status as { state: string } | undefined)?.state === 'expired'
@@ -329,9 +332,11 @@ export function quotingSeller(listed: ServiceOfferVersion) {
   const seller = privateKeyToAccount(generatePrivateKey())
   const mandate = sellerMandateFor(seller.address)
   const answered: FirmQuoteAnswerBody[] = []
+  let asked = 0
   const quote = async (ask: FirmQuoteAsk, buyerKey: string): Promise<FirmQuoteAskStanding> => {
     const waiting: FirmQuoteAskStanding = {
-      id: 'cd'.repeat(16),
+      // Each ask is its own, the first under the id the tests name.
+      id: (0xcd + asked++).toString(16).repeat(16),
       buyerKey: buyerKey as `0x${string}`,
       seller: TINDERBROOK,
       ask,

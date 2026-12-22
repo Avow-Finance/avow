@@ -17,6 +17,7 @@ import {
   setupBookingLapse,
   setupBusinessJson,
 } from '@avow-finance/spec'
+import type { Hex } from 'viem'
 import type { JsonFacts } from '../json-facts.js'
 import { SANDBOX_DAILY_LIMIT } from '../sandbox/daily-limit.js'
 import { savedSetup, setupLinkWaitsSentence } from '../sandbox/setup-request.js'
@@ -35,13 +36,19 @@ import {
   type ApprovedBookingOutcome,
   type BookedWant,
   type FirmQuoteNote,
+  forgetEndedWant,
+  forgetProposedWant,
+  keepProposedWant,
   keptChoice,
   loadPendingWant,
+  nameKeptSetup,
+  ON_ITS_WAY,
   type PendingWant,
   plannedQuote,
   proposeForWant,
   sameWant,
   savePendingWant,
+  setupOnItsWay,
   setupShowsOptions,
   unproposedError,
   type WantSetupChoice,
@@ -703,6 +710,13 @@ function standingAnswer(s: SetupState, pending: PendingWant): ToolAnswer {
   }
 }
 
+/** The answer while the folder keeps a want whose own setup Avow hasn't answered yet. */
+const onItsWay = (): ToolAnswer => ({
+  text: `This want's setup is on its way to Avow, so nothing was withdrawn or booked. Call want again in a moment with no arguments. ${KEY_STAYS}`,
+  structured: { status: 'setup_on_its_way' },
+  isError: false,
+})
+
 /** What the model hears once a want's setup is active and the want hasn't booked yet. */
 export const BOOK_PENDING_WANT =
   "Your person's setup is active. Call want with no arguments now to book the want this setup was for, with the mandate check run again first."
@@ -842,8 +856,9 @@ export function wantSetupTool(o: {
       }
     }
     const told = standingAnswer(s, pending)
-    if (told.structured.status === 'setup_ended') await savePendingWant(store, null)
-    return told
+    if (told.structured.status !== 'setup_ended') return told
+    // The setup read as over may be the one before this want's, whose own is still on its way.
+    return (await forgetEndedWant(store, s.at === 'ended' ? s.requestId : null)) ? told : onItsWay()
   }
 
   return {
@@ -930,7 +945,9 @@ export function wantSetupTool(o: {
     async status(waitMs: number): Promise<ToolAnswer | null> {
       const pending = await loadPendingWant(store)
       if (!pending) return null
-      return standingAnswer(await setup.status(waitMs), pending)
+      const told = standingAnswer(await setup.status(waitMs), pending)
+      const over = told.structured.status === 'setup_ended'
+      return over && setupOnItsWay(await loadPendingWant(store)) ? onItsWay() : told
     },
     /** Whether the folder keeps a want its setup was started for. */
     async pending(): Promise<boolean> {
@@ -975,6 +992,8 @@ export function wantSetupTool(o: {
       if (pending) await savePendingWant(store, null)
       return o.book(worded, reading)
     }
+    // Checked before any seller is asked, and again as the want is kept.
+    if (setupOnItsWay(await loadPendingWant(store))) throw new Error(ON_ITS_WAY)
     if (s.at === 'waiting' || s.at === 'executing' || s.at === 'moved') {
       throw new Error(
         pending
@@ -1031,8 +1050,9 @@ export function wantSetupTool(o: {
     let before: Awaited<ReturnType<typeof savedSetup>>
     let started: SetupState
     let mayHold = false
+    let proposal: Hex | null = null
     try {
-      await savePendingWant(store, {
+      const kept = await keepProposedWant(store, {
         want: worded,
         offer: choice.candidate.id,
         supplier: choice.candidate.version.supplier,
@@ -1040,12 +1060,14 @@ export function wantSetupTool(o: {
         ...(choice.booked ? { booked: choice.booked } : {}),
         ...keptChoice(choice),
       })
+      proposal = kept
       before = await savedSetup(store)
       started = await setup.start(choice.proposal, {
         forWant: true,
         onMayHold: (may) => {
           mayHold = may
         },
+        onHeld: (request) => nameKeptSetup(store, kept, request.id),
       })
     } catch (error) {
       const failed = await unproposedError(error, choice, {
@@ -1054,7 +1076,7 @@ export function wantSetupTool(o: {
         ...(o.fetch ? { fetch: o.fetch } : {}),
         ...(o.screenUrl ? { screenUrl: o.screenUrl } : {}),
       })
-      await savePendingWant(store, null)
+      if (proposal) await forgetProposedWant(store, proposal)
       throw failed
     }
     const said = reading(choice.candidate.version.item.name)

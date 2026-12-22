@@ -229,7 +229,12 @@ export interface SetUpOptions {
    * is read to have ended or moved to a business its person already has, when it can never land.
    * Left out, the quotes are left to lapse.
    */
-  withdrawQuotes?: () => Promise<WantWithdrawal[]>
+  withdrawQuotes?: (over: SetupRequest) => Promise<WantWithdrawal[]>
+  /**
+   * Hears the request Avow holds the proposal under, once the folder keeps its id and before any
+   * event, so what a caller keeps beside the setup can name it. A failure never ends the setup.
+   */
+  onHeld?: (request: SetupRequest) => Promise<void>
 }
 
 /**
@@ -652,9 +657,10 @@ export async function setUpAvow(o: SetUpOptions): Promise<AgentItem> {
     }
     request = await client.read(item.requestId)
     const ended = setupEndedSentence(request)
-    if (ended) throw await endedError(ended, o)
+    if (ended) throw await endedError(ended, request, o)
   }
   await write(store, 'setup', { ...item, requestId: request.id } satisfies SetupItem)
+  if (proposal) await o.onHeld?.(request).catch(() => {})
   if (setupMoved(request)) {
     return connectInstead({ o, store, deployment, item, request, send })
   }
@@ -679,7 +685,7 @@ export async function setUpAvow(o: SetUpOptions): Promise<AgentItem> {
       return connectInstead({ o, store, deployment, item, request, send })
     }
     const ended = setupEndedSentence(request)
-    if (ended) throw await endedError(ended, o)
+    if (ended) throw await endedError(ended, request, o)
     if (request.status.state === 'waiting') {
       o.onEvent?.({ type: 'waiting', expiresAt: request.expiresAt })
       request = await refreshed(request, client, o)
@@ -712,12 +718,12 @@ export async function setUpAvow(o: SetUpOptions): Promise<AgentItem> {
 }
 
 /** What came of withdrawing a setup's quotes once it can never land. A failure never ends the wait. */
-const quotesWithdrawn = async (o: SetUpOptions): Promise<WantWithdrawal[]> =>
-  (await o.withdrawQuotes?.().catch(() => [])) ?? []
+const quotesWithdrawn = async (over: SetupRequest, o: SetUpOptions): Promise<WantWithdrawal[]> =>
+  (await o.withdrawQuotes?.(over).catch(() => [])) ?? []
 
 /** The error for a setup that ended, saying what came of the quotes it carried. */
-const endedError = async (ended: string, o: SetUpOptions): Promise<unknown> =>
-  withWords(new Error(ended), withdrawnWords(await quotesWithdrawn(o)))
+const endedError = async (ended: string, over: SetupRequest, o: SetUpOptions): Promise<unknown> =>
+  withWords(new Error(ended), withdrawnWords(await quotesWithdrawn(over, o)))
 
 /**
  * Whether the agent can get a fresh quote for a setup's booking while it waits: Avow serves where
@@ -769,7 +775,7 @@ async function connectInstead(m: {
   const label = m.request.terms.label
   const signingKey = item.signingKey ? privateKeyToAccount(item.signingKey).address : undefined
   const moved = standing(m.request, o.consoleUrl)
-  const withdrawn = await quotesWithdrawn(o)
+  const withdrawn = await quotesWithdrawn(m.request, o)
   o.onEvent?.({
     type: 'moved',
     requestId: m.request.id,
