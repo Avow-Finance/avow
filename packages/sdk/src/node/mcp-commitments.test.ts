@@ -56,7 +56,7 @@ vi.mock('../moderato.js', async (original) => ({
 
 const { mcpAgent } = await import('./mcp.js')
 const { fileStore, SANDBOX_DIR } = await import('./platform.js')
-const { addCommitment } = await import('../sandbox/store.js')
+const { addCommitment, loadAgentItem } = await import('../sandbox/store.js')
 
 const now = () => BigInt(Math.floor(Date.now() / 1000))
 const settlement = {
@@ -78,8 +78,9 @@ async function folder(connected = true, oneTimeLimit?: bigint) {
     })
     await store.write('agent', (await made.store.read('agent')) ?? '')
   }
-  const agent = (api: () => Response = () => json({}, 404)) =>
+  const agent = (api: () => Response = () => json({}, 404), zone: string | null = null) =>
     mcpAgent(dir, {
+      zone: () => zone,
       fetch: (async (input: string | URL | Request) =>
         new URL(String(input)).pathname === '/config.json'
           ? json({ ...wire(deployment), testSellers: testSellersList })
@@ -92,7 +93,7 @@ async function folder(connected = true, oneTimeLimit?: bigint) {
 async function booked(
   store: SandboxStore,
   id: string,
-  o: { terms?: 'other'; lock?: Hex; amount?: bigint; held?: bigint } = {},
+  o: { terms?: 'other'; lock?: Hex; amount?: bigint; held?: bigint; funder?: Hex } = {},
 ) {
   const terms = serviceOfferTerms(testPing, 1, now(), settlement)
   const commitmentId = `0x${id.repeat(32)}` as Hex
@@ -118,6 +119,7 @@ async function booked(
   const held = enforceableTerms(terms)
   lock.backing[commitmentId] = {
     ...held,
+    fundingKey: o.funder ?? (await loadAgentItem(store))?.mandate.message.agentKey ?? LOCK,
     state: 'accepted',
     amount: terms.backing.amount,
     held: o.held ?? terms.backing.amount,
@@ -212,6 +214,15 @@ describe('the commitments tool', () => {
     expect(told.text).toContain("I don't know where 1 more stands")
   })
 
+  it("leaves out another agent's booking on the same lock, by the key that funded it", async () => {
+    const { store, agent } = await folder()
+    await booked(store, 'a1')
+    await booked(store, 'b2', { funder: `0x${'77'.repeat(20)}`, held: dollars(5000) })
+    const told = await agent().call('commitments', {})
+    expect(told.text).toContain('1 open booking')
+    expect(told.structured).toMatchObject({ held: { amount: 1 }, otherKeys: 1, total: 1 })
+  })
+
   it('counts one commitment once, however often the folder records it', async () => {
     const { store, agent } = await folder()
     await booked(store, 'a1')
@@ -232,15 +243,16 @@ describe('the commitments tool', () => {
     expect(JSON.stringify(told)).not.toContain('$900')
   })
 
-  it('lists ten at a time and takes skip for the rest', async () => {
+  it('lists ten at a time and takes after for the rest', async () => {
     const { store, agent } = await folder()
     for (let i = 10; i < 23; i++) await booked(store, `${i}`)
     const first = await agent().call('commitments', {})
     expect(first.structured).toMatchObject({ more: 3 })
-    const rest = await agent().call('commitments', { skip: 10 })
+    const rest = await agent().call('commitments', { after: first.structured.next })
     expect(rest.structured.commitments).toHaveLength(3)
-    for (const skip of [-1, 1.5, '10']) {
-      expect((await agent().call('commitments', { skip })).isError).toBe(true)
+    expect(rest.structured).toMatchObject({ more: 0, next: null })
+    for (const after of [10, 'x']) {
+      expect((await agent().call('commitments', { after })).isError).toBe(true)
     }
   })
 
@@ -278,6 +290,16 @@ describe('the commitments tool', () => {
     expect(empty.text).toMatch(/^This agent hasn't committed you to anything\./)
     const none = await (await folder(false)).agent().call('commitments', {})
     expect(none.text).toMatch(/^This agent hasn't committed you to anything\./)
+  })
+
+  it("reads the computer's zone only where the server says it's the person's", async () => {
+    const { agent } = await folder()
+    const here = await agent(undefined, 'Asia/Tokyo').call('commitments', {})
+    expect(here.structured).toMatchObject({ timeZone: 'UTC+9', timeZoneFrom: 'computer' })
+    const named = await agent(undefined, 'Asia/Tokyo').call('commitments', { timeZone: 'UTC' })
+    expect(named.structured).toMatchObject({ timeZone: 'UTC', timeZoneFrom: 'call' })
+    const away = await agent().call('commitments', {})
+    expect(away.structured).toMatchObject({ timeZone: 'UTC', timeZoneFrom: 'utc' })
   })
 
   it('takes only a time zone the calendar knows, and else says the time is UTC, never at an offset a want kept', async () => {

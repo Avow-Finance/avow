@@ -416,6 +416,12 @@ export interface SandboxCommitmentRecord {
   madeAt: bigint
   /** The lock's state for it now, or `unread` when the chain didn't answer. */
   state: RailState | 'unread'
+  /**
+   * Whether this agent's own key funded it, as the lock records the key that did, or null while the
+   * lock wasn't read or holds nothing for it. One another key funded is another agent's, or was made
+   * under a key this folder held before.
+   */
+  mine: boolean | null
   /** Whether a charge its supplier reported stands on the lock, once it's read. */
   reported: boolean | null
   /** What the lock still holds for it, in dollars, once it's read. */
@@ -1307,6 +1313,7 @@ function booker(m: {
             supplier: c.supplier,
             madeAt: c.madeAt,
             state: backing === undefined ? 'unread' : (backing?.state ?? 'none'),
+            mine: backing ? isAddressEqual(backing.fundingKey, m.agentKey.accessKeyAddress) : null,
             reported: backing === undefined ? null : (backing?.hasReport ?? false),
             held: backing === undefined ? null : toDollars(backing?.held ?? 0n),
             acceptBy: backing ? backing.acceptBy : null,

@@ -5,7 +5,7 @@ subtitle: Ask your agent in your own words what it booked, what's due, what you 
 ---
 
 <llms-only>
-If you're an agent, call `commitments` with your person's `timeZone` and say the one short answer under `answers` that fits their question, as it is. When it says more bookings aren't listed, call it again with the `skip` it names. Where it says "I don't know", say so. Give a reason for a seller only from `whyThisSeller`, and never from memory. The answer covers you alone, so say that when your person asks about all their agents.
+If you're an agent, call `commitments` with your person's `timeZone` and say the one short answer under `answers` that fits their question, as it is. When it says more bookings aren't listed, call it again with the `after` it names. Where it says "I don't know", say so. Give a reason for a seller only from `whyThisSeller`, and never from memory. The answer covers you alone, so say that when your person asks about all their agents.
 </llms-only>
 
 ## Overview
@@ -25,18 +25,18 @@ What have you committed me to, and what's due tomorrow?
 | Ask | You hear |
 | --- | --- |
 | What have you committed me to? | How many bookings are still open, what each is, from whom and at what price |
-| What's due tomorrow? | Each delivery due on your next day, in the time zone your agent names, or in UTC when it names none, or the next one after it |
+| What's due tomorrow? | Each delivery due on your next day, in the time zone your agent names or your computer's, or the next one after it. The answer says when it's in UTC instead |
 | What can I still cancel free? | Each booking you can cancel, and until when |
 | How much is held, and how much is left? | What your lock holds for the agent's bookings, and what its limits still allow |
 | Why did you choose this seller? | The reason the SDK wrote down when the agent ordered |
 
-Each booking also comes with its receipt link, which anyone you send it to can open. A long history comes ten bookings at a time, open ones first.
+Each booking also comes with its receipt link, which anyone you send it to can open. A long history comes ten bookings at a time, the newest first and what has ended last.
 
 ## Where each answer comes from
 
 | From | What it says |
 | --- | --- |
-| Your lock | The state, the reserve, what's held, when cancelling is free and when the reserve comes back. The agent reads your business's own lock alone, whatever its folder says |
+| Your lock | The state, the reserve, what's held, when cancelling is free and when the reserve comes back. It also records the key that funded each booking. The agent reads your business's own lock alone, whatever its folder says |
 | Your lock and the agent's folder | What was bought and when it's due. The folder keeps the words, and the answer uses them only when they match the terms hash on the lock |
 | The agent's folder | The seller, the price, when it booked, why it chose the seller, and its own count toward a limit over a period |
 | Avow | The agent's newest limits. It also records a late cancellation, which your lock never shows |
@@ -45,7 +45,8 @@ Each booking also comes with its receipt link, which anyone you send it to can o
 
 - **Your other agents.** An agent reads its own bookings alone, and its workers keep theirs in their own folders. Ask each agent.
 - **A reason nobody recorded.** An agent keeps a reason when `want`, a setup or an award chose the seller. An order from an offer you handed it holds none, and neither does a booking made before the next release.
-- **A late cancellation the agent has no record of.** The agent's folder keeps one the sample run made. For any other booking past free cancellation, it says it can't see whether it was cancelled late.
+- **A late cancellation the agent has no record of.** The agent's folder keeps one the sample run made. It says so as the folder's record, and still counts the booking as open, since your lock does. For any other accepted booking past free cancellation, it says it can't see whether you cancelled it late.
+- **A booking another key funded.** The answer leaves it out and says so, since it's another agent's, or one from a key this folder held before.
 - **Anything a failed read left out.** The answer then says "I don't know" and counts what it couldn't read. It gives no total and never says there's nothing.
 
 An answer cancels nothing. [Cancel a booking or dispute a charge](/docs/cancel-or-dispute) shows how you do that yourself.

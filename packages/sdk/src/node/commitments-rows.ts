@@ -20,8 +20,8 @@ export interface Telling {
 
 /**
  * Where a commitment stands for the person. `waiting` and `accepted` are open, and so is one with a
- * `charge` reported. One is `cancelled` when this agent cancelled it late, which leaves the lock's
- * state as it was. A `returning` one's reserve can go back now, since its seller let the acceptance
+ * `charge` reported. One is `cancelled` when this agent's folder says it was cancelled late. The
+ * lock still holds it as accepted, so it stays open and is only said as the folder's record. A `returning` one's reserve can go back now, since its seller let the acceptance
  * deadline pass or its release date came. `absent` is one the lock holds nothing for.
  */
 export type Phase =
@@ -40,7 +40,7 @@ export interface Row {
 }
 
 export const isOpen = (r: Row): boolean =>
-  r.phase === 'waiting' || r.phase === 'accepted' || r.phase === 'charge'
+  r.phase === 'waiting' || r.phase === 'accepted' || r.phase === 'charge' || r.phase === 'cancelled'
 
 /** Whether nothing says where the commitment stands. */
 export const isUnaccounted = (r: Row): boolean => r.phase === 'unread' || r.phase === 'absent'
@@ -60,7 +60,7 @@ function phaseOf(c: SandboxCommitmentRecord, now: bigint): Phase {
     case 'accepted':
       if (c.reported) return 'charge'
       if (c.releaseDate !== null && now >= c.releaseDate) return 'returning'
-      return c.cancelledAt === null ? 'accepted' : 'cancelled'
+      return cancelledLate(c) === 'yes' ? 'cancelled' : 'accepted'
     case 'charge_pending':
     case 'paused':
       return 'charge'
@@ -71,7 +71,7 @@ function phaseOf(c: SandboxCommitmentRecord, now: bigint): Phase {
   }
 }
 
-/** The records in the order an answer gives them: open ones by when they're due, then the newest. */
+/** The records in the order a sentence names them: open ones by when they're due, then the newest. */
 export const rowsOf = (records: readonly SandboxCommitmentRecord[], now: bigint): Row[] =>
   records.map((c): Row => ({ c, phase: phaseOf(c, now) })).sort(byStanding)
 
@@ -88,11 +88,59 @@ function byStanding(a: Row, b: Row): number {
 /**
  * Whether the business cancelled a commitment late. Avow records one, which the lock doesn't show,
  * so once free cancellation of an accepted booking is over, only this agent's own record can say
- * yes, and nothing here can say no.
+ * yes, and nothing here can say no. Before then a cancellation would be on the lock, whatever the
+ * folder says.
  */
-export function cancelledLate(r: Row): 'yes' | 'no' | 'unknown' {
-  if (r.c.cancelledAt !== null) return 'yes'
-  return r.c.state === 'reserved' || r.c.cancellation?.kind === 'free' ? 'no' : 'unknown'
+export function cancelledLate(c: SandboxCommitmentRecord): 'yes' | 'no' | 'unknown' {
+  if (c.state === 'reserved' || c.cancellation?.kind === 'free') return 'no'
+  return c.cancelledAt === null ? 'unknown' : 'yes'
+}
+
+/** What an answer says of an open booking that may have been cancelled late, which it can't see. */
+export const LATE_UNSEEN = "If you cancelled it late, I can't see that."
+
+/** A place in the list an answer pages through, as `next` gives it and `after` takes it. */
+const PLACE = /^(current|ended)-(0x[0-9a-f]{64})$/
+
+const placeOf = (r: Row): string =>
+  `${r.phase === 'ended' ? 'ended' : 'current'}-${r.c.reference.commitmentId.toLowerCase()}`
+
+const isNewer = (a: Row, b: Row) =>
+  a.c.madeAt !== b.c.madeAt
+    ? a.c.madeAt > b.c.madeAt
+    : a.c.reference.commitmentId.toLowerCase() > b.c.reference.commitmentId.toLowerCase()
+
+/**
+ * One page of the list, after the place `after` names, with the place to read on from. What hasn't
+ * ended comes first and what has ended last, each with the newest first. A booking only ever moves
+ * from the first part to the last, and where it stands in either never changes, so reading on lists
+ * every booking still open however many end between two calls. One that ends meanwhile can come twice.
+ */
+export function pageOf(
+  rows: readonly Row[],
+  after: string | null,
+  size: number,
+): { shown: Row[]; more: number; next: string | null } {
+  const newest = [...rows].sort((a, b) => (isNewer(a, b) ? -1 : 1))
+  const current = newest.filter((r) => r.phase !== 'ended')
+  const ended = newest.filter((r) => r.phase === 'ended')
+  const left = (() => {
+    if (after === null) return [...current, ...ended]
+    const [, part, id] = PLACE.exec(after) ?? []
+    const last = rows.find((r) => r.c.reference.commitmentId.toLowerCase() === id)
+    if (!last) {
+      throw new RangeError(
+        'after has to be the place an earlier answer gave in next. Leave it out to read from the start.',
+      )
+    }
+    const older = (part: readonly Row[]) => part.filter((r) => isNewer(last, r))
+    return part === 'ended' ? older(ended) : [...older(current), ...ended]
+  })()
+  const shown = left.slice(0, size)
+  const more = left.length - shown.length
+  // The place is the part each row was listed in, so one that ends later still reads on from there.
+  const end = shown.at(-1)
+  return { shown, more, next: more > 0 && end ? placeOf(end) : null }
 }
 
 /** Where a commitment stands on the lock, opening with the lock's own word for its state. */
@@ -147,8 +195,7 @@ const NO_REASON =
 export function rowLine(r: Row, { offsetAt, named }: Telling): string {
   const { c, phase } = r
   const at = (unix: bigint) => momentWords(unix, offsetAt(unix))
-  const cancel =
-    c.cancellation && isOpen(r) && phase !== 'charge' ? beforeCancelWords(c.cancellation, at) : null
+  const cancel = c.cancellation && isComing(r) ? beforeCancelWords(c.cancellation, at) : null
   const price = c.price === null ? '' : ` for a price of ${usd(c.price)}`
   const reserve = c.state === 'unread' ? ` with ${usd(c.amount)} reserved` : ''
   return [
@@ -158,9 +205,10 @@ export function rowLine(r: Row, { offsetAt, named }: Telling): string {
     ...(cancel ? [cancel] : []),
     ...(isComing(r) && c.bought ? [dueWords(c.bought, at(c.bought.due))] : []),
     `This agent's folder says it booked this from ${named.aloud(c.supplier)} at ${at(c.madeAt)}${price}${reserve}${c.current ? '' : ', under an earlier authority'}.`,
-    ...(c.cancelledAt === null
-      ? []
-      : [`This agent's folder says it was cancelled late at ${at(c.cancelledAt)}.`]),
+    ...(c.cancelledAt !== null && cancelledLate(c) === 'yes'
+      ? [`This agent's folder says it was cancelled late at ${at(c.cancelledAt)}.`]
+      : []),
+    ...(phase === 'accepted' && cancelledLate(c) === 'unknown' ? [LATE_UNSEEN] : []),
     c.chosen ?? NO_REASON,
   ].join(' ')
 }
@@ -169,7 +217,7 @@ export function rowLine(r: Row, { offsetAt, named }: Telling): string {
 export function rowFacts(r: Row, { now, offsetAt, named }: Telling) {
   const { c, phase } = r
   const { bought } = c
-  const waits = phase === 'waiting' || phase === 'accepted' || phase === 'cancelled'
+  const waits = isOpen(r) && phase !== 'charge'
   return {
     amount: c.amount,
     supplier: c.supplier,
@@ -177,7 +225,7 @@ export function rowFacts(r: Row, { now, offsetAt, named }: Telling) {
     testBusiness: named.testName(c.supplier) !== undefined,
     state: c.state,
     chargeReported: c.reported,
-    cancelledLate: cancelledLate(r),
+    cancelledLate: cancelledLate(c),
     open: isUnaccounted(r) ? null : isOpen(r),
     held: c.held,
     current: c.current,

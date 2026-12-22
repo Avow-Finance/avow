@@ -56,6 +56,7 @@ function record(
     reported: state === 'unread' ? null : state === 'charge_pending' || state === 'paused',
     held: state === 'unread' ? null : over ? 0 : 190,
     cancelledAt: null,
+    mine: read ? true : null,
     acceptBy: read ? NOW + 300n : null,
     bought: { said: `2 units of "${item}"`, name: item, quantity: 2, due, dueIs: 'delivery' },
     price: 380,
@@ -89,16 +90,17 @@ const answer = (records: SandboxCommitmentRecord[], o: Partial<CommitmentsAsked>
     allowance: OPEN,
     now: NOW,
     offsetAt: TOKYO,
-    zoneKnown: true,
+    clockFrom: 'call',
     named: businessNamer(new Map([[DANA, 'Dana Compute (test business)']])),
     stop: STOP,
-    skip: 0,
+    after: null,
     ...o,
   })
   const s = told.structured as unknown as {
     answers: Record<'committed' | 'dueTomorrow' | 'cancelFree' | 'heldAndLeft', string>
     held: { amount: number | null; complete: boolean }
     more: number
+    next: string | null
     commitments: Record<string, unknown>[]
   }
   return { ...told, ...s }
@@ -151,8 +153,13 @@ describe('what an agent committed its person to', () => {
   it("says what's booked in one sentence, with the seller and price as the folder's", () => {
     const a = answer([record('H100 hour', 'accepted')])
     expect(a.answers.committed).toBe(
-      'This agent has committed you to 1 open booking, 2 units of "H100 hour", recorded as from "Dana Compute" (test business) for $380.',
+      'This agent has committed you to 1 open booking, 2 units of "H100 hour", recorded as from "Dana Compute" (test business) for $380. If you cancelled it late, I can\'t see that.',
     )
+    const free = answer([record('H100 hour', 'accepted', { freeUntil: NOW + 60n })])
+    expect(free.answers.committed).not.toContain('cancelled it late')
+    expect(free.text).not.toContain('cancelled it late')
+    // Its row says so too, once nothing but Avow would know.
+    expect(a.text.split('If you cancelled it late').length).toBe(4)
     expect(a.text).toMatch(COVERS)
     expect(a.text).toContain('This agent\'s folder says it booked this from "Dana Compute"')
     expect(a.commitments[0]).toMatchObject({ testBusiness: true, supplier: DANA })
@@ -171,6 +178,13 @@ describe('what an agent committed its person to', () => {
     }
     const open = answer([record('Now', 'reserved', { acceptBy: NOW + 1n })])
     expect(open.answers.committed).toContain('1 open booking')
+  })
+
+  it('says whose clock it reads when the call named no zone', () => {
+    const told = (clockFrom: 'call' | 'computer' | 'utc') => answer([], { clockFrom }).text
+    expect(told('computer')).toContain("in this computer's time zone")
+    expect(told('utc')).toContain('in UTC')
+    expect(told('call')).not.toMatch(/time zone/)
   })
 
   it('says a reserve past its release date can go back now, never that it comes back then', () => {
@@ -210,7 +224,7 @@ describe('what it could not read', () => {
   it("never says there's nothing on a folder's record it can't read, alone or beside others", () => {
     const alone = answer([], { unreadable: 1 })
     expect(alone.answers.committed).toMatch(/^I don't know whether .* can't account for 1 booking/)
-    expect(alone.answers.dueTomorrow).toMatch(/^I don't know whether anything is due tomorrow/)
+    expect(alone.answers.dueTomorrow).toMatch(/^I don't know whether 1 booking is due tomorrow/)
     expect(alone.answers.cancelFree).toMatch(/^I don't know whether anything can still/)
     expect(alone.answers.heldAndLeft).toMatch(/^I don't know how much your lock holds/)
     expect(alone.held).toEqual({ amount: null, complete: false, from: 'lock' })
@@ -255,7 +269,7 @@ describe("what's due tomorrow", () => {
     expect(tokyo.commitments.map((c) => (c.bought as { dueInDays: number }).dueInDays)).toEqual([
       1, 1,
     ])
-    const utc = answer([thursday(), across()], { offsetAt: UTC, zoneKnown: false })
+    const utc = answer([thursday(), across()], { offsetAt: UTC, clockFrom: 'utc' })
     expect(utc.answers.dueTomorrow).toMatch(/^1 booking is due tomorrow, Wed 23 Dec \(UTC\), /)
     expect(utc.answers.dueTomorrow).not.toContain('Thursday')
     expect(utc.text).toContain('Call commitments again with timeZone')
@@ -274,15 +288,23 @@ describe("what's due tomorrow", () => {
   it('leaves out a booking cancelled late, and hedges one that may have been', () => {
     const due = at('2026-12-24T03:00:00Z')
     const cancelled = answer([record('A', 'accepted', { due, cancelledAt: NOW - 30n })])
-    expect(cancelled.answers.dueTomorrow).toMatch(/^Nothing this agent booked is due tomorrow/)
-    expect(cancelled.answers.committed).toBe(
-      'Nothing this agent booked is still open. 1 was cancelled late.',
+    expect(cancelled.answers.dueTomorrow).toBe(
+      'Nothing this agent booked is due tomorrow, Thu 24 Dec (UTC+9). Its folder records 1 cancelled late.',
     )
+    // The lock still holds it as accepted, and the folder's word never hides that.
+    expect(cancelled.answers.committed).toMatch(/^This agent has committed you to 1 open booking, /)
+    expect(cancelled.answers.committed).toContain('Its folder records 1 cancelled late.')
     expect(cancelled.text).toContain("This agent's folder says it was cancelled late at")
-    expect(cancelled.commitments[0]).toMatchObject({ cancelledLate: 'yes', open: false })
+    expect(cancelled.commitments[0]).toMatchObject({ cancelledLate: 'yes', open: true })
+    // Avow records one only once free cancellation is over, so a folder that says other is wrong.
+    const early = answer([
+      record('A', 'accepted', { due, cancelledAt: NOW - 30n, freeUntil: NOW + 60n }),
+    ])
+    expect(early.answers.dueTomorrow).toMatch(/^1 booking is due tomorrow/)
+    expect(early.commitments[0]).toMatchObject({ cancelledLate: 'no' })
     // Free cancellation is over and nothing here says it was cancelled, which only Avow would know.
     const maybe = answer([record('A', 'accepted', { due })])
-    expect(maybe.answers.dueTomorrow).toContain("I can't see if any was cancelled late.")
+    expect(maybe.answers.dueTomorrow).toContain("If you cancelled it late, I can't see that.")
     expect(maybe.commitments[0]).toMatchObject({ cancelledLate: 'unknown' })
     // A booking that ended may have been cancelled late first, which nothing here can rule out.
     expect(answer([record('A', 'charged')]).commitments[0]).toMatchObject({
@@ -293,9 +315,16 @@ describe("what's due tomorrow", () => {
     expect(sure.commitments[0]).toMatchObject({ cancelledLate: 'no' })
   })
 
-  it("names the next one when nothing is due, and says what it can't tell", () => {
-    expect(answer([record('Friday', 'accepted', free)]).answers.dueTomorrow).toBe(
-      'Nothing this agent booked is due tomorrow, Thu 24 Dec (UTC+9). Next is 2 units of "Friday", due by Sat 26 Dec, 5:00 pm (UTC+9).',
+  it("names the next one when nothing is due, past free cancellation too, and what it can't tell", () => {
+    const next =
+      'Nothing this agent booked is due tomorrow, Thu 24 Dec (UTC+9). Next is 2 units of "Friday", due by Sat 26 Dec, 5:00 pm (UTC+9).'
+    expect(answer([record('Friday', 'accepted', free)]).answers.dueTomorrow).toBe(next)
+    expect(answer([record('Friday', 'accepted')]).answers.dueTomorrow).toBe(
+      `${next} If you cancelled it late, I can't see that.`,
+    )
+    // A name too long to say leaves the day, never silence.
+    expect(answer([record('word '.repeat(30), 'accepted')]).answers.dueTomorrow).toContain(
+      'The next is due Sat 26 Dec, 5:00 pm (UTC+9).',
     )
     const a = answer([
       record('Friday', 'accepted'),
@@ -303,7 +332,7 @@ describe("what's due tomorrow", () => {
       record('Old', 'accepted', { bought: null }),
     ])
     expect(a.answers.dueTomorrow).toMatch(
-      /^I don't know whether anything is due tomorrow, .* can't account for 2 bookings\./,
+      /^I don't know whether 2 bookings are due tomorrow, Thu 24 Dec \(UTC\+9\)\. .*Sat 26 Dec/,
     )
   })
 
@@ -330,7 +359,7 @@ describe("what's due tomorrow", () => {
     const sale = { orderId: '1', item: 'Audit', units: 1, price: dollars(20) }
     const a = answer([], { sales: [{ ...sale, deliverBy: at('2026-12-24T03:00:00Z') }] })
     expect(a.answers.committed).toContain('It also recorded 1 sale you still have to deliver.')
-    expect(a.answers.dueTomorrow).toContain('You also deliver 1 sale then.')
+    expect(a.answers.dueTomorrow).toContain('You deliver 1 sale then.')
     expect(answer([], { sales: null }).answers.committed).toContain("I don't know what it sold")
   })
 })
@@ -392,22 +421,64 @@ describe('a long history', () => {
     }),
   )
 
-  it('lists ten at a time, open ones first, and says how to read the rest', () => {
+  it('lists ten at a time, what has ended last, and says how to read the rest', () => {
     const a = answer(many)
     expect(a.commitments).toHaveLength(10)
     expect(a.more).toBe(190)
     expect(a.text).toContain(
-      '190 more bookings are not listed here. Call commitments again with skip 10',
+      `190 more bookings are not listed here. Call commitments again with after ${a.next}`,
     )
     expect(a.answers.committed).toContain('30 open bookings')
     expect(JSON.stringify(a.structured).length + a.text.length).toBeLessThan(80_000)
-    const last = answer(many, { skip: 190 })
-    expect([last.commitments.length, last.more]).toEqual([10, 0])
-    expect(last.text).not.toContain('Call commitments again with skip')
-    expect(last.answers).toEqual(a.answers)
-    const seen = [0, 10, 20].flatMap((skip) => answer(many, { skip }).commitments)
-    expect(new Set(seen.map((c) => c.link)).size).toBe(30)
-    expect(seen.every((c) => c.open)).toBe(true)
+    const seen: unknown[] = []
+    for (let after: string | null = null, i = 0; i < 20; i++) {
+      const page = answer(many, { after })
+      expect(page.answers).toEqual(a.answers)
+      seen.push(...page.commitments)
+      after = page.next
+      if (after === null) break
+    }
+    const links = seen.map((c) => (c as { link: string }).link)
+    expect(new Set(links).size).toBe(200)
+    expect(links).toHaveLength(200)
+    expect(seen.slice(0, 30).every((c) => (c as { open: boolean }).open)).toBe(true)
+  })
+
+  it('misses no open booking when others end, and the last one listed among them, between pages', () => {
+    const first = answer(many)
+    const listed = new Set(first.commitments.map((c) => c.link))
+    // Every booking listed ends, so all of them move behind the ones not listed yet.
+    const later = many.map((c) =>
+      listed.has(c.link) ? record('Ended', 'released', { ...c, state: 'released' }) : c,
+    )
+    let after: string | null = first.next
+    // Bounded, so a list that never ends fails here rather than running on.
+    for (let i = 0; after && i < 40; i++) {
+      const page = answer(later, { after })
+      for (const c of page.commitments) listed.add(c.link)
+      after = page.next
+    }
+    expect(after).toBeNull()
+    expect(many.filter((c) => !listed.has(c.link))).toEqual([])
+  })
+
+  it('refuses to read on from a booking the folder no longer records', () => {
+    for (const after of [`current-0x${'99'.repeat(32)}`, 'nonsense', '10']) {
+      expect(() => answer(many, { after })).toThrow(/after/)
+    }
+  })
+
+  it('sums every booking, whichever ten it lists', () => {
+    const twelve = Array.from({ length: 12 }, () => record('A', 'accepted'))
+    const a = answer(twelve)
+    expect(a.structured).toMatchObject({ total: 12, unread: 0, held: { amount: 2280 } })
+    expect(a.answers.heldAndLeft).toContain('Your lock holds $2,280')
+    expect(answer(twelve, { after: a.next }).structured).toMatchObject({ held: { amount: 2280 } })
+    // One it doesn't list went unread, and no total stands for the whole.
+    const oldest = record('Old', 'unread', { madeAt: 1n })
+    const b = answer([...twelve, oldest])
+    expect(b.commitments.some((c) => c.state === 'unread')).toBe(false)
+    expect(b.structured).toMatchObject({ unread: 1, held: { amount: null, complete: false } })
   })
 
   it('caps the sales it lists too', () => {
@@ -430,6 +501,22 @@ describe('a long history', () => {
       link: expect.any(String),
       receipt: expect.any(String),
     })
+  })
+})
+
+describe('a booking another key funded on the same lock', () => {
+  it("is never counted as this agent's, and is said", () => {
+    const theirs = record('Theirs', 'accepted', { mine: false, held: 5000 })
+    const a = answer([record('Mine', 'accepted'), theirs])
+    expect(a.answers.committed).toContain('1 open booking')
+    expect(a.held).toMatchObject({ amount: 190, complete: true })
+    expect(a.commitments).toHaveLength(1)
+    expect(a.structured).toMatchObject({ total: 1, otherKeys: 1 })
+    expect(a.text).toContain('records 1 booking that another key funded')
+    expect(a.text).not.toContain('5,000')
+    expect(answer([theirs]).answers.committed).toBe(
+      "This agent's key has booked nothing, and its folder records 1 booking another key funded.",
+    )
   })
 })
 
@@ -456,6 +543,8 @@ describe('the spoken part', () => {
       () => record('Short', 'accepted', { due, cancelledAt: NOW }),
       () => record('Short', 'accepted', { due: NOW - 90_000n, releaseDate: NOW }),
       () => record('Short', 'accepted', { due, reported: true }),
+      () => record('Short', 'accepted', { due, mine: false }),
+      () => record(long, 'accepted'),
     ]
     const sale = { orderId: '1', item: long, units: 1, price: dollars(20), deliverBy: due }
     // A fixed walk over the mixes, so a failure repeats. Every kind together is among them.

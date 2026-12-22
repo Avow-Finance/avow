@@ -7,6 +7,7 @@ import {
   isComing,
   isOpen,
   isUnaccounted,
+  LATE_UNSEEN,
   type Row,
   type Telling,
 } from './commitments-rows.js'
@@ -23,6 +24,8 @@ export interface Counted extends Telling {
   rows: readonly Row[]
   /** How many of the folder's records say nothing the agent can read on its business's lock. */
   unreadable: number
+  /** How many of the folder's bookings another key funded, which aren't counted as this agent's. */
+  otherKeys: number
   /** What the business sold through this agent and has to deliver, or null when unread. */
   sales: readonly Due[] | null
   allowance: Allowance
@@ -48,14 +51,31 @@ const naming = (lead: string, items: readonly string[]): string[] => {
 
 const said = (r: Row) => r.c.bought?.said ?? 'one with no record of what it is'
 
+/**
+ * What's said of late cancellations among `rows`: how many the folder records, which is its word and
+ * not the lock's, and whether any other may have been cancelled where nothing here can see it.
+ */
+function lateSentence(rows: readonly Row[]): string[] {
+  const recorded = count(rows, 'cancelled')
+  const unseen = rows.filter(
+    (r) => r.phase === 'accepted' && cancelledLate(r.c) === 'unknown',
+  ).length
+  if (recorded > 0) {
+    const kept = `Its folder records ${recorded} cancelled late`
+    return [unseen > 0 ? `${kept}. I can't see others.` : `${kept}.`]
+  }
+  if (unseen === 0) return []
+  return [rows.length === 1 ? LATE_UNSEEN : "If you cancelled any late, I can't see that."]
+}
+
 /** What the agent committed the person to that's still open. */
 export function committedAnswer(a: Counted): string {
-  const { rows, named, sales } = a
+  const { rows, named, sales, otherKeys } = a
   const open = rows.filter(isOpen)
   const lost = rows.filter(isUnaccounted).length + a.unreadable
-  const [charged, waiting, returning, cancelled, ended] = (
-    ['charge', 'waiting', 'returning', 'cancelled', 'ended'] as const
-  ).map((p) => count(rows, p)) as [number, number, number, number, number]
+  const [charged, waiting, returning, ended] = (
+    ['charge', 'waiting', 'returning', 'ended'] as const
+  ).map((p) => count(rows, p)) as [number, number, number, number]
   const lead = `This agent has committed you to ${open.length} open booking${open.length === 1 ? '' : 's'}`
   const only = open.length === 1 ? open[0] : undefined
   const price = only && only.c.price !== null ? ` for ${usd(only.c.price)}` : ''
@@ -72,7 +92,9 @@ export function committedAnswer(a: Counted): string {
             ? `I don't know whether this agent has committed you to anything still open, since I can't account for ${bookings(lost)}.`
             : rows.length > 0
               ? 'Nothing this agent booked is still open.'
-              : "This agent hasn't committed you to anything.",
+              : otherKeys > 0
+                ? `This agent's key has booked nothing, and its folder records ${bookings(otherKeys)} another key funded.`
+                : "This agent hasn't committed you to anything.",
         ]
   return spoken(
     leads,
@@ -83,16 +105,14 @@ export function committedAnswer(a: Counted): string {
       ...(charged > 0
         ? [`${charged === 1 ? 'A seller' : 'Sellers'} reported a charge on ${charged}.`]
         : []),
-      ...(sales === null ? ["I don't know what it sold for you."] : []),
+      ...lateSentence(open),
+      ...(sales === null ? ["I don't know what it sold."] : []),
     ],
     [
       ...(waiting > 0
         ? [`${waiting} still ${waiting === 1 ? 'waits' : 'wait'} for a seller to accept.`]
         : []),
       ...(returning > 0 ? [`The reserve for ${returning} can go back to you.`] : []),
-      ...(cancelled > 0
-        ? [`${cancelled} ${cancelled === 1 ? 'was' : 'were'} cancelled late.`]
-        : []),
       ...(sales && sales.length > 0
         ? [
             `It also recorded ${sales.length} sale${sales.length === 1 ? '' : 's'} you still have to deliver.`,
@@ -121,30 +141,44 @@ export function dueAnswer({ rows, unreadable, sales, now, offsetAt }: Counted): 
         (!r.c.bought || (isUnaccounted(r) && falls(r.c.bought.due))),
     ).length
   const waiting = due.filter((d) => d.r.phase === 'waiting').length
-  const maybeCancelled = due.some((d) => cancelledLate(d.r) === 'unknown')
+  // One the folder records as cancelled late is no longer due, and only the folder says so.
+  const cancelled = rows.filter(
+    (r) => r.phase === 'cancelled' && r.c.bought !== null && falls(r.c.bought.due),
+  )
   const owed = (sales ?? []).filter((s) => falls(s.deliverBy)).length
   const next = dated.find((d) => d.bought.due > now && !falls(d.bought.due))
-  const lead = `${bookings(due.length)} ${due.length === 1 ? 'is' : 'are'} due ${tomorrow}`
+  const sold = [
+    ...(owed > 0 ? [`You deliver ${owed} sale${owed === 1 ? '' : 's'} then.`] : []),
+    ...(sales === null ? ["I don't know its sales."] : []),
+  ]
+  if (due.length > 0) {
+    return spoken(
+      naming(
+        `${bookings(due.length)} ${due.length === 1 ? 'is' : 'are'} due ${tomorrow}`,
+        due.map(says),
+      ),
+      [
+        ...(lost > 0 ? [`I don't know about ${lost} more.`] : []),
+        ...(waiting > 0
+          ? [`${waiting} still ${waiting === 1 ? 'awaits its seller' : 'await their sellers'}.`]
+          : []),
+        ...lateSentence([...due.map((d) => d.r), ...cancelled]),
+        ...sold,
+      ],
+    )
+  }
+  const lead =
+    lost > 0
+      ? `I don't know whether ${bookings(lost)} ${lost === 1 ? 'is' : 'are'} due ${tomorrow}.`
+      : `Nothing this agent booked is due ${tomorrow}.`
   return spoken(
-    due.length > 0
-      ? naming(lead, due.map(says))
-      : [
-          lost > 0
-            ? `I don't know whether anything is due ${tomorrow}, since I can't account for ${bookings(lost)}.`
-            : `Nothing this agent booked is due ${tomorrow}.`,
-        ],
-    [
-      ...(due.length > 0 && lost > 0 ? [`I don't know about ${lost} more.`] : []),
-      ...(waiting > 0
-        ? [`${waiting} still ${waiting === 1 ? 'waits' : 'wait'} for a seller to accept.`]
-        : []),
-      ...(maybeCancelled ? ["I can't see if any was cancelled late."] : []),
-      ...(owed > 0 ? [`You also deliver ${owed} sale${owed === 1 ? '' : 's'} then.`] : []),
-      ...(sales === null ? ["I don't know about its sales."] : []),
-    ],
-    due.length === 0 && next && cancelledLate(next.r) !== 'unknown'
-      ? [`Next is ${says(next)}.`]
-      : [],
+    next
+      ? [
+          `${lead} Next is ${says(next)}.`,
+          `${lead} The next ${next.bought.dueIs === 'start' ? 'starts' : 'is due'} ${momentWords(next.bought.due, offsetAt(next.bought.due))}.`,
+        ]
+      : [lead],
+    [...lateSentence([...(next ? [next.r] : []), ...cancelled]), ...sold],
   )
 }
 

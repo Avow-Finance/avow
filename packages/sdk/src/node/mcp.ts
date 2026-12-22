@@ -129,7 +129,8 @@ import {
 import { CHANGE_INPUT_PROPERTIES, readChangeArgs, readChangeInput } from './change-input.js'
 import { addRefusal, serverNoAgentWords } from './command-buckets.js'
 import { readAllowance, reservable } from './commitments-allowance.js'
-import { commitmentsReport } from './commitments-report.js'
+import { type ClockFrom, type CommitmentsAsked, commitmentsReport } from './commitments-report.js'
+import { computerZone } from './computer-zone.js'
 import { workerFolders } from './delegation.js'
 import { eventSentence } from './event-words.js'
 import { bargainAsk, bargainWayOut, ignoredWords, openedByAll } from './guided-bargain.js'
@@ -752,7 +753,7 @@ export const MCP_TOOLS = [
     description:
       "Says what this agent has committed you to, what's due, what you can still cancel free, how much is held and left, and why it chose each seller. It only reads.",
     guidance:
-      "Answers your person's questions about what you already booked or ordered for them, in one call: what have my agents committed me to, what's due tomorrow, what can I still cancel free and until when, how much is held, what's left or how much of my budget is left, and why did you choose this seller. The answer opens with one short answer for each, also under answers as committed, dueTomorrow, cancelFree and heldAndLeft. Say the one your person asked for as it is, since it's written to them, and leave the rest out. Each commitment then comes with its seller's reason in whyThisSeller and what cancelling it costs now, which you tell your person before anyone cancels. Its receipt link to share and its check link are in the structured answer, as is stop, where your person stops you. It lists ten bookings at a time, open ones first, so when it says more aren't listed, call it again with the skip it names. Give timeZone whenever you know your person's, or tomorrow is a day in UTC. For another day, read each commitment's dueInDays. Where it says I don't know, say so, and never fill the gap from this chat. Never give a reason for a seller the answer doesn't hold. The seller, the price and the reason are what this agent's folder recorded, so say them as its record. It covers this agent alone, so say so when your person asks about all their agents. An order still waiting on its seller's quote has reserved nothing and isn't here. This tool cancels nothing, and your key can't cancel on the lock.",
+      "Answers your person's questions about what you already booked or ordered for them, in one call: what have my agents committed me to, what's due tomorrow, what can I still cancel free and until when, how much is held, what's left or how much of my budget is left, and why did you choose this seller. The answer opens with one short answer for each, also under answers as committed, dueTomorrow, cancelFree and heldAndLeft. Say the one your person asked for as it is, since it's written to them, and leave the rest out. Each commitment then comes with its seller's reason in whyThisSeller and what cancelling it costs now, which you tell your person before anyone cancels. Its receipt link to share and its check link are in the structured answer, as is stop, where your person stops you. It lists ten bookings at a time, the newest first and what has ended last, so when it says more aren't listed, call it again with the after it names. Give timeZone whenever you know your person's. Left out, tomorrow is a day in this computer's zone where your person is at it, and in UTC anywhere else, and the answer says which. For another day, read each commitment's dueInDays. Where it says I don't know, say so, and never fill the gap from this chat. Never give a reason for a seller the answer doesn't hold. The seller, the price and the reason are what this agent's folder recorded, so say them as its record. It covers this agent alone, so say so when your person asks about all their agents. An order still waiting on its seller's quote has reserved nothing and isn't here. This tool cancels nothing, and your key can't cancel on the lock.",
     inputSchema: {
       type: 'object',
       properties: {
@@ -761,11 +762,10 @@ export const MCP_TOOLS = [
           description:
             "Your person's IANA time zone, such as Asia/Tokyo, so tomorrow is their day and every time is in theirs",
         },
-        skip: {
-          type: 'integer',
-          minimum: 0,
+        after: {
+          type: 'string',
           description:
-            'How many bookings to leave out from the start, as the last answer named it, to read the ones after them. 0 when left out',
+            'To read on, the place the last answer gave in next. Left out, it reads from the start',
         },
       },
       additionalProperties: false,
@@ -1551,6 +1551,8 @@ export function mcpAgent(
     opener?: ApprovalOpener
     /** The MCP client's name from its `initialize`, or null before it said one. */
     client?: () => string | null
+    /** The time zone of the person's computer, or null, as when left out, where it may not be theirs. */
+    zone?: () => string | null
   } = {},
 ) {
   const opener = options.opener ?? NO_OPENER
@@ -2524,15 +2526,21 @@ export function mcpAgent(
   }
 
   /**
-   * The offsets of the person's clock in the zone the call named, or null for none. An offset a want
-   * once kept isn't read, since it's wrong once that zone's clocks change.
+   * The clock an answer reads: the zone the call named, or the person's computer's where the server
+   * says it's theirs, or UTC. An offset a want once kept isn't read, since it's wrong once that
+   * zone's clocks change.
    */
-  function personClock(timeZone: unknown): OffsetAt | null {
-    if (timeZone === undefined || timeZone === null) return null
-    if (!isTimeZone(timeZone)) {
-      throw new RangeError('timeZone has to be an IANA time zone, such as Asia/Tokyo')
+  function personClock(timeZone: unknown): { offsetAt: OffsetAt; clockFrom: ClockFrom } {
+    if (timeZone !== undefined && timeZone !== null) {
+      if (!isTimeZone(timeZone)) {
+        throw new RangeError('timeZone has to be an IANA time zone, such as Asia/Tokyo')
+      }
+      return { offsetAt: offsetsOf(timeZone), clockFrom: 'call' }
     }
-    return offsetsOf(timeZone)
+    const here = options.zone?.() ?? null
+    return isTimeZone(here)
+      ? { offsetAt: offsetsOf(here), clockFrom: 'computer' }
+      : { offsetAt: () => 0, clockFrom: 'utc' }
   }
 
   /** What an agent with no authority says it committed to, from what its folder still records. */
@@ -2557,12 +2565,13 @@ export function mcpAgent(
    * the whole answer rests on that fails says "I don't know", never that there's nothing.
    */
   async function commitments(args: Record<string, unknown>): Promise<ToolAnswer> {
-    const clockAt = personClock(args.timeZone)
-    const skip = args.skip ?? 0
-    if (typeof skip !== 'number' || !Number.isSafeInteger(skip) || skip < 0) {
-      throw new RangeError('skip has to be a whole number of bookings to leave out, 0 or more')
+    const read = personClock(args.timeZone)
+    const after = args.after ?? null
+    if (after !== null && typeof after !== 'string') {
+      throw new RangeError('after has to be the place an earlier answer gave in next')
     }
     const c = await connection.checked()
+    let asked: CommitmentsAsked
     try {
       if (c.at !== 'connected' && c.at !== 'revoked') return await unconnectedCommitments()
       const agent = await open('commitments')
@@ -2582,18 +2591,17 @@ export function mcpAgent(
           }),
         ),
       ])
-      return commitmentsReport({
+      asked = {
         records,
         unreadable,
         sales,
         allowance,
         now,
-        offsetAt: clockAt ?? (() => 0),
-        zoneKnown: clockAt !== null,
+        ...read,
         named,
         stop: stopLink(agent.mandate.message.agentKey),
-        skip,
-      })
+        after,
+      }
     } catch (error) {
       const why = error instanceof Error ? error.message : String(error)
       return {
@@ -2602,6 +2610,7 @@ export function mcpAgent(
         isError: true,
       }
     }
+    return commitmentsReport(asked)
   }
 
   const services = (): Promise<SandboxServices> =>
@@ -3682,6 +3691,7 @@ export function serve(
       place: () => ({ platform: process.platform, env: process.env, client }),
     }),
     client: () => client,
+    zone: () => computerZone({ platform: process.platform, env: process.env, client }),
   })
   // The names the client was last given, so a call that changes them sends one notice.
   let listedNames: string | null = null
