@@ -140,6 +140,7 @@ import {
   waitingAskLines,
 } from './guided-setup.js'
 import { INVALID_REQUEST, PARSE_ERROR, readMessage } from './json-rpc.js'
+import { printedOnly } from './help.js'
 import { AUCTION_TOOL_DEFS, AUCTION_TOOLS, type AuctionTool, auctionTools } from './mcp-auctions.js'
 import {
   addedLines,
@@ -243,7 +244,7 @@ import { WANT_WORDS_PROPERTY, type WantReadingFor, withReading } from './want-wo
 
 // The version moves with each release, and server-json.test.ts holds it to the listing's. It's
 // written here because the Claude Desktop extension bundles this file without its package.json.
-const SERVER = { name: 'avow-sandbox', version: '0.17.0' }
+export const SERVER = { name: 'avow-sandbox', version: '0.17.0' }
 const PROTOCOL = '2025-06-18'
 /** How long a booking waits for the supplier's acceptance before it answers. */
 const ACCEPTANCE_WAIT_MS = 45_000
@@ -3902,6 +3903,13 @@ export function mcpCommand(
   serve(place.place, undefined, { toolSets: [...(named?.sets ?? []), ...fromEnv.sets] })
 }
 
-if (isMain) mcpCommand(process.argv.slice(2))
+if (isMain) {
+  const argv = process.argv.slice(2)
+  // Asking for help or the version starts no server.
+  const version = argv[0] === '--version' || argv[0] === '-v'
+  const printed = printedOnly(version ? argv : ['mcp', ...argv], SERVER.version)
+  if (printed !== null) console.log(printed)
+  else mcpCommand(argv)
+}
 
 export { SANDBOX_TOOLS }

@@ -40,6 +40,8 @@ export const COMMAND_BUCKETS = {
   help: 'free',
   '--help': 'free',
   '-h': 'free',
+  '--version': 'free',
+  '-v': 'free',
   verify: 'free',
   'test-sellers': 'free',
   sales: 'reads',
@@ -76,7 +78,7 @@ export const COMMAND_BUCKETS = {
  */
 export function bucketOf(args: readonly string[]): CommandBucket | 'unknown' {
   const [word] = args
-  if (word === '--help') return 'free'
+  if (word === '--help' || word === '--version') return 'free'
   if (word === undefined || word.startsWith('--')) return 'own'
   return Object.hasOwn(COMMAND_BUCKETS, word)
     ? COMMAND_BUCKETS[word as keyof typeof COMMAND_BUCKETS]
