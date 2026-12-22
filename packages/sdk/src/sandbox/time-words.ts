@@ -4,6 +4,16 @@
  * every check keeps the unix seconds it always had.
  */
 
+/**
+ * How an exact time is written, wherever a model or a person is told to give one. It names no date,
+ * since a date in an example passes and then reads as one to copy.
+ */
+export const EXACT_TIME_FORM =
+  "an exact time with its offset, written YYYY-MM-DDThh:mm:ss and then your person's offset from UTC, such as +09:00"
+
+/** What a tool's `deliver_by` is told to be. */
+export const DELIVER_BY_WORDS = `The latest delivery your person accepts, as ${EXACT_TIME_FORM}`
+
 const WEEKDAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'] as const
 const MONTHS = [
   'Jan',

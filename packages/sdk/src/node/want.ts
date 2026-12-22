@@ -15,7 +15,7 @@ import { cancellationTermsWords } from '../sandbox/cancellation.js'
 import { stopLink } from '../sandbox/connect.js'
 import type { ServiceBuyOutcome, WantOutcome } from '../sandbox/services.js'
 import { fromDollars } from '../sandbox/terms.js'
-import { momentWords, utcOffsetOf } from '../sandbox/time-words.js'
+import { EXACT_TIME_FORM, momentWords, utcOffsetOf } from '../sandbox/time-words.js'
 import {
   type PassedOver,
   type Want,
@@ -104,8 +104,7 @@ export function readWantInput(input: WantInput, now: bigint): Want | { error: st
   }
   if (typeof deliverBy !== 'string' || !EXACT_TIME.test(deliverBy)) {
     return {
-      error:
-        'deliver_by is an exact time with its offset, such as 2026-12-11T17:00:00+09:00, so turn "by Friday" into the time your person means in their zone.',
+      error: `deliver_by is ${EXACT_TIME_FORM}, so turn "by Friday" into the time your person means in their zone.`,
     }
   }
   const read = readSearchInput({

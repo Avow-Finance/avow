@@ -84,6 +84,7 @@ import { checkShared, isPayee, sharedJson, sharedSentences } from '../sandbox/sh
 import type { SandboxSupplier } from '../sandbox/store.js'
 import { toDollars } from '../sandbox/terms.js'
 import { sandboxTestBusinesses, sandboxTestSellers } from '../sandbox/test-sellers.js'
+import { DELIVER_BY_WORDS, EXACT_TIME_FORM } from '../sandbox/time-words.js'
 import { TRIAL_SENTENCE } from '../sandbox/trial.js'
 import { fitOf, type Want, type WantChoice, wantReceipt } from '../sandbox/want.js'
 import { WANT_PICKS } from '../sandbox/want-pick.js'
@@ -139,8 +140,8 @@ import {
   termsLines,
   waitingAskLines,
 } from './guided-setup.js'
-import { INVALID_REQUEST, PARSE_ERROR, readMessage } from './json-rpc.js'
 import { printedOnly } from './help.js'
+import { INVALID_REQUEST, PARSE_ERROR, readMessage } from './json-rpc.js'
 import { AUCTION_TOOL_DEFS, AUCTION_TOOLS, type AuctionTool, auctionTools } from './mcp-auctions.js'
 import {
   addedLines,
@@ -331,8 +332,7 @@ const noInput = { type: 'object', properties: {}, additionalProperties: false } 
 const CONSTRAINT_PROPERTIES = {
   startAt: {
     type: 'string',
-    description:
-      'When the window starts, as an exact time with its offset, such as 2026-11-30T18:00:00+09:00. Work it out from what your person said and their time zone, and say it back to them in their zone and in UTC',
+    description: `When the window starts, as ${EXACT_TIME_FORM}. Work it out from what your person said and their time zone, and say it back to them in their zone and in UTC`,
   },
   timeZone: {
     type: 'string',
@@ -1146,8 +1146,7 @@ export const MCP_TOOLS = [
         },
         deliver_by: {
           type: 'string',
-          description:
-            'The latest delivery your person accepts, as an exact time with its offset, such as 2026-12-11T17:00:00+09:00',
+          description: DELIVER_BY_WORDS,
         },
         max_total: {
           type: 'number',
@@ -1208,8 +1207,7 @@ export const MCP_TOOLS = [
         },
         deliverBy: {
           type: 'string',
-          description:
-            'The latest delivery your person accepts, as an exact time with its offset, such as 2026-12-01T17:00:00+09:00',
+          description: DELIVER_BY_WORDS,
         },
         timeZone: {
           type: 'string',
@@ -3584,6 +3582,8 @@ export interface ServeIo {
    * `process.exit(0)` by default.
    */
   exit?: () => void
+}
+
 /** The longest the server waits for a client that stopped reading before it exits, in ms. */
 const LAST_WORDS_MS = 5_000
 
@@ -3601,8 +3601,6 @@ function sentWhole(output: NodeJS.WritableStream): Promise<void> {
     output.once('error', over)
     output.write('', over)
   })
-}
-
 }
 
 /** What the server tells every client about its tools, after the agent's folder. */
@@ -3643,16 +3641,16 @@ export function serve(
   const written = (message: object) => JSON.stringify({ jsonrpc: '2.0', ...message })
   const send = (text: string) => {
     io.output.write(`${text}\n`)
+  }
+  const lines = createInterface({ input: io.input })
   // A client that closed the end it reads from hears nothing more, so the server ends as it does
   // when the client closes its input.
   io.output.on('error', () => lines.close())
-  }
-  const lines = createInterface({ input: io.input })
   lines.on('close', () => {
     void Promise.allSettled([...inFlight])
-      .then(() => Promise.all([sentWhole(io.output), writesInPlace()]))
       .then(() => agent.stop())
       .catch(() => {})
+      .then(() => Promise.all([sentWhole(io.output), writesInPlace()]))
       .then(() => (io.exit ?? (() => process.exit(0)))())
   })
   lines.on('line', (line) => {
