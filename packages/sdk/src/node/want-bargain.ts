@@ -1,4 +1,5 @@
 import { formatUsd, quotedText, type ThreadOrder } from '@avow-finance/spec'
+import type { JsonFacts } from '../json-facts.js'
 import { threadAgreement } from '../sandbox/thread-agreement.js'
 import { momentWords } from '../sandbox/time-words.js'
 import type { Want, WantChoice, WantReceipt } from '../sandbox/want.js'
@@ -116,7 +117,7 @@ export function bargainFacts(
   order: ThreadOrder | null,
   want: Want,
   now: bigint,
-): Record<string, unknown> {
+): JsonFacts {
   const dollars = (micros: bigint) => Number(micros) / 1_000_000
   const r = order ? bargainReceipt(order, now) : null
   const steps = order ? bargainSteps(order.thread) : []

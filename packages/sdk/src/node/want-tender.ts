@@ -1,4 +1,5 @@
 import { formatUsd, quotedText } from '@avow-finance/spec'
+import type { JsonFacts } from '../json-facts.js'
 import type { AuctionOutcome } from '../sandbox/auction-reading.js'
 import { pause } from '../sandbox/connect.js'
 import type { SandboxServices, WantTenderStarted } from '../sandbox/services.js'
@@ -112,7 +113,7 @@ export function tenderFacts(
   step: 'tendering' | WantTenderEnd,
   now: bigint,
   named: BusinessNamer,
-): Record<string, unknown> {
+): JsonFacts {
   const tender = {
     notice: t.noticeHash,
     item: t.item,

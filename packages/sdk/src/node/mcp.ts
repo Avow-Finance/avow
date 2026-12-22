@@ -47,6 +47,7 @@ import {
 } from '@avow-finance/spec'
 import type { Hex } from 'viem'
 import { setRequestClient } from '../http.js'
+import { type JsonFacts, wireFacts } from '../json-facts.js'
 import {
   agentRequest,
   agentTopUp,
@@ -178,7 +179,7 @@ import {
   threadMoveTools,
   refused as threadRefused,
 } from './thread-tools.js'
-import { type ToolAnswer, usd } from './tool-answer.js'
+import { sendable, type ToolAnswer, usd } from './tool-answer.js'
 import { type GuidedTool, listedTool } from './tool-description.js'
 import {
   keepToolSets,
@@ -1913,7 +1914,7 @@ export function mcpAgent(
           resource: { gpu, count, hours },
           accepted,
           checks,
-          reference: toWire(c.reference),
+          reference: wireFacts(c.reference),
           link: c.link,
           ...bookedHeadFacts(head),
           left: c.left,
@@ -2002,8 +2003,8 @@ export function mcpAgent(
           : lines.join('\n')
       }\n${more}${unread} These are notices of what the lock logged. They grant nothing and prove nothing on their own, so check the commitment with verify before you act on one.`,
       structured: {
-        reference: toWire(read.reference),
-        events: toWire(read.events),
+        reference: wireFacts(read.reference),
+        events: wireFacts(read.events),
         readTo: read.readTo.toString(),
         next: read.next === null ? null : read.next.toString(),
         unread: read.unread,
@@ -2317,11 +2318,11 @@ export function mcpAgent(
    */
   async function sellWithoutMandate(
     orderId: string,
-    facts: Record<string, unknown>,
+    facts: JsonFacts,
     kept: Awaited<ReturnType<SandboxServices['keptSellAsk']>>,
   ) {
     const mine = await services()
-    const answer = (text: string, more: Record<string, unknown> = {}): ToolAnswer => ({
+    const answer = (text: string, more: JsonFacts = {}): ToolAnswer => ({
       text,
       structured: {
         ...facts,
@@ -2507,7 +2508,7 @@ export function mcpAgent(
           madeAt: Number(c.madeAt),
           releaseDate: c.releaseDate === null ? null : Number(c.releaseDate),
           cancellation: cancelFacts(c.cancellation),
-          reference: toWire(c.reference),
+          reference: wireFacts(c.reference),
           link: c.link,
         })),
       },
@@ -2538,7 +2539,7 @@ export function mcpAgent(
 
   const shared = (version: OfferVersion) => ({
     id: offerIdOf(version),
-    offer: toWire(version),
+    offer: wireFacts(version),
   })
 
   async function publishOffer(args: Record<string, unknown>): Promise<ToolAnswer> {
@@ -2619,7 +2620,7 @@ export function mcpAgent(
         standing.notice,
         'A listing grants nothing, and every order is checked again.',
       ].join(' '),
-      structured: { listed: true, listing: toWire(listing) },
+      structured: { listed: true, listing: wireFacts(listing) },
       isError: false,
     }
   }
@@ -2628,7 +2629,7 @@ export function mcpAgent(
     const { id, withdrawnAt } = await (await services()).withdrawFromAvow(versionIdOf(args))
     return {
       text: `Avow no longer lists offer ${id}. It stays published in ${folder}, and a booking already accepted stands.`,
-      structured: toWire({ id, withdrawnAt }) as Record<string, unknown>,
+      structured: wireFacts({ id, withdrawnAt }),
       isError: false,
     }
   }
@@ -2644,7 +2645,7 @@ export function mcpAgent(
     const answer = {
       text: searchSentences(outcome).join(' '),
       structured: outcome.ok
-        ? { listed: true, ...(toWire(outcome.result) as Record<string, unknown>) }
+        ? { listed: true, ...wireFacts(outcome.result) }
         : { listed: false, reason: outcome.reason, notice: outcome.notice },
       isError: false,
     }
@@ -3417,19 +3418,20 @@ export function mcpAgent(
     },
     /**
      * Answers one tool call, with every command line in the answer starting in the agent's folder,
-     * since the client may run the model's shell anywhere.
+     * since the client may run the model's shell anywhere. Every answer the server sends comes from
+     * here, so none leaves with facts JSON can't carry.
      */
     async call(name: string, args: Record<string, unknown>): Promise<ToolAnswer> {
       const answer = await this.answerHere(name, args)
       const next = answer.structured.nextStep
-      return {
+      return sendable(name, {
         ...answer,
         text: answerInAgentFolder(place, answer.text),
         structured:
           next === undefined
             ? answer.structured
             : { ...answer.structured, nextStep: stringsInAgentFolder(place, next) },
-      }
+      })
     },
     /** Answers one tool call, with command lines as the tools word them. */
     async answerHere(name: string, args: Record<string, unknown>): Promise<ToolAnswer> {
@@ -3617,7 +3619,33 @@ export function serve(
     const { id, method } = message
     // A notification, which has no id, gets no answer.
     if (id === undefined || id === null) return
-    const params = (message.params ?? {}) as Record<string, unknown>
+    let answered = false
+    const reply = (answer: object) => {
+      write({ id, ...answer })
+      answered = true
+    }
+    try {
+      await respond(method, (message.params ?? {}) as Record<string, unknown>, reply)
+    } catch (error) {
+      const why = error instanceof Error ? error.message : String(error)
+      process.stderr.write(`Answering ${method} failed: ${why}\n`)
+      // A request always hears something, since a client waits on one that never answers.
+      if (!answered) {
+        reply({
+          error: {
+            code: -32603,
+            message: `This server failed to answer ${method}: ${why}. Whatever it did stands, so read where things stand before you send it again.`,
+          },
+        })
+      }
+    }
+  }
+  /** Answers one request through `reply`, once. */
+  async function respond(
+    method: string | undefined,
+    params: Record<string, unknown>,
+    reply: (answer: object) => void,
+  ): Promise<void> {
     switch (method) {
       case 'initialize': {
         const asked = params.protocolVersion
@@ -3625,8 +3653,7 @@ export function serve(
         const info = params.clientInfo as { name?: unknown } | undefined
         client = typeof info?.name === 'string' ? info.name : null
         setRequestClient(client === null ? 'MCP' : `MCP: ${client}`)
-        write({
-          id,
+        reply({
           result: {
             protocolVersion:
               typeof asked === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(asked) ? asked : PROTOCOL,
@@ -3638,28 +3665,26 @@ export function serve(
         return
       }
       case 'ping':
-        write({ id, result: {} })
+        reply({ result: {} })
         return
       case 'tools/list': {
         const tools = await agent.listed()
         listedNames = namesOf(tools)
-        write({ id, result: { tools } })
+        reply({ result: { tools } })
         return
       }
       case 'resources/list':
-        write({ id, result: { resources: [APPROVAL_CARD, BOOKING_CARD] } })
+        reply({ result: { resources: [APPROVAL_CARD, BOOKING_CARD] } })
         return
       case 'resources/read': {
         const card = CARDS[String(params.uri)]
         if (!card) {
-          write({
-            id,
+          reply({
             error: { code: -32002, message: `Resource not found: ${String(params.uri)}` },
           })
           return
         }
-        write({
-          id,
+        reply({
           result: {
             contents: [
               {
@@ -3680,8 +3705,7 @@ export function serve(
         const name = typeof params.name === 'string' ? params.name : ''
         const args = (params.arguments ?? {}) as Record<string, unknown>
         const answer = await agent.call(name, args)
-        write({
-          id,
+        reply({
           result: {
             content: [{ type: 'text', text: answer.text }],
             structuredContent: answer.structured,
@@ -3700,7 +3724,7 @@ export function serve(
         return
       }
       default:
-        write({ id, error: { code: -32601, message: `Method not found: ${method}` } })
+        reply({ error: { code: -32601, message: `Method not found: ${method}` } })
     }
   }
 }

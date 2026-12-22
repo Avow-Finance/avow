@@ -22,6 +22,7 @@ import {
 } from '../sandbox/auctions.js'
 import { SellerMandateRefusal } from '../sandbox/seller-mandate.js'
 import { AwardOrderRefusal } from '../sandbox/thread-buying.js'
+import { sendsAsJson } from '../test/sends-as-json.js'
 import { AWARD_APPROVES_NOTHING } from './auction-words.js'
 import { TOOL_AVAILABILITY } from './availability.js'
 import { BUSINESS_NAME_WORDS, TEST_SELLERS_UNREAD } from './business-words.js'
@@ -112,12 +113,15 @@ const placed = (unitPrice: bigint, item?: string): KeptAuction =>
     },
   }) as never
 
+/** The auction tools over `calls`, with every answer shown to be one a client can read as JSON. */
 function tools(calls: Partial<SandboxAuctions>) {
-  return auctionTools({
+  const made = auctionTools({
     auctions: async () => calls as SandboxAuctions,
     testBusinesses: async () => TEST_SELLERS,
     now: () => NOW,
   })
+  const call: typeof made.call = async (name, args) => sendsAsJson(await made.call(name, args))
+  return { ...made, call }
 }
 
 describe("the MCP server's auction tools", () => {

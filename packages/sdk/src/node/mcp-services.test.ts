@@ -1206,7 +1206,7 @@ describe("the MCP server's tools for services", () => {
     expect(sent).toHaveLength(1)
     const listed = await buyer.call('orders', {})
     expect(listed.structured.buying).toEqual([
-      expect.objectContaining({ order: first.structured.order, status: 'requested' }),
+      expect.objectContaining({ order: String(first.structured.order), status: 'requested' }),
     ])
     // An order this folder doesn't keep is only read, and the answer says so.
     const other = await buyer.call('order', { order: 'cd'.repeat(16) })

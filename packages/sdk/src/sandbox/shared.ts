@@ -8,10 +8,10 @@ import {
   formatUsd,
   type RailState,
   type ReasonCode,
-  toWire,
 } from '@avow-finance/spec'
 import { type ChainReader, findCommitment } from '@avow-finance/verifier'
 import { type Address, isAddress, isAddressEqual } from 'viem'
+import { type JsonFacts, wireFacts } from '../json-facts.js'
 import { moderatoClient } from '../moderato.js'
 import { verifyUrl } from './session.js'
 import { trustedChainReader } from './trusted-readers.js'
@@ -165,20 +165,20 @@ export function sharedSentences(c: SharedCheck): string[] {
 }
 
 /** The check as plain JSON, with amounts in dollars and times in seconds. */
-export function sharedJson(c: SharedCheck): Record<string, unknown> {
+export function sharedJson(c: SharedCheck): JsonFacts {
   if (!c.standing) {
     return {
       standing: false,
       code: c.reason,
       sentence: c.sentence,
-      reference: c.reference ? toWire(c.reference) : null,
+      reference: c.reference ? wireFacts(c.reference) : null,
     }
   }
   const dollars = (micros: bigint) => Number(micros) / 1_000_000
   return {
     standing: true,
     state: c.state,
-    reference: toWire(c.reference),
+    reference: wireFacts(c.reference),
     link: c.link,
     business: c.business,
     reserved: dollars(c.reserved),

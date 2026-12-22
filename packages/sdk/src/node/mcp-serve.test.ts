@@ -36,4 +36,27 @@ describe('the MCP server over stdio', () => {
     expect(written.map((line) => (JSON.parse(line) as { id: number }).id)).toEqual([1, 2])
     expect(readdirSync(kept).map((f) => [f, readFileSync(join(kept, f), 'utf8')])).toEqual(before)
   })
+  it('answers a request it fails on with an error, so the client never waits on nothing', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'avow-mcp-serve-'))
+    const input = new PassThrough()
+    const output = new PassThrough()
+    let written = ''
+    output.on('data', (chunk: Buffer) => {
+      written += chunk.toString()
+    })
+    const exited = new Promise<void>((resolve) => {
+      serve(dir, { input, output, exit: resolve })
+    })
+    // A uri that no string can be made of, so reading the resource throws.
+    const params = { uri: { toString: null, valueOf: null } }
+    input.write(`${JSON.stringify({ jsonrpc: '2.0', id: 7, method: 'resources/read', params })}\n`)
+    input.end()
+    await exited
+    const answers = written.trimEnd().split('\n')
+    expect(answers).toHaveLength(1)
+    expect(JSON.parse(answers[0] ?? '')).toMatchObject({
+      id: 7,
+      error: { code: -32603, message: expect.stringContaining('resources/read') },
+    })
+  })
 })

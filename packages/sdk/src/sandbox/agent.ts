@@ -350,7 +350,7 @@ export const SERVICE_PREFLIGHT_UNCHECKED = [
 ] as const
 
 /** One check the agent's machine made, and why it failed if it did. */
-export interface SandboxCheck {
+export type SandboxCheck = {
   name: string
   passed: boolean
   reason: ReasonCode | null

@@ -143,6 +143,10 @@ export function avow(
       return json(request)
     }
     if (request && path === SANDBOX_PATHS.setupRequest(request.id as string)) return json(request)
+    if (request && path === SANDBOX_PATHS.setupCancel(request.id as string)) {
+      request = { ...request, status: { state: 'cancelled', at: String(now()) } }
+      return json(request)
+    }
     if (request && path === SANDBOX_PATHS.setupBooking(request.id as string)) {
       return json({ booking })
     }

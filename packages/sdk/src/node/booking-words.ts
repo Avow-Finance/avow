@@ -62,7 +62,7 @@ export function askedRows(r: GpuBookingRequest | ServiceBookingRequest, zone: st
 }
 
 /** One option on a card, numbered from 1 as the person picks it. */
-export interface CardOption {
+export type CardOption = {
   choice: number
   supplier: string
   offer: string

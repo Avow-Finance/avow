@@ -13,7 +13,7 @@ import type { ChainedTerms, Terms } from './types.js'
  * comes from the terms the agent would sign.
  */
 
-export interface CardRow {
+export type CardRow = {
   label: string
   value: string
 }

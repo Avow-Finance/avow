@@ -17,6 +17,7 @@ import {
   setupBookingLapse,
   setupBusinessJson,
 } from '@avow-finance/spec'
+import type { JsonFacts } from '../json-facts.js'
 import { SANDBOX_DAILY_LIMIT } from '../sandbox/daily-limit.js'
 import { savedSetup, setupLinkWaitsSentence } from '../sandbox/setup-request.js'
 import type { SandboxStore } from '../sandbox/store.js'
@@ -40,7 +41,7 @@ import { UNNAMED_AGENT } from './agent-name.js'
 import { acceptanceAt, bookedHeadLines } from './booked-report.js'
 import { readWait, STATUS_WAIT_MAX } from './carry-on.js'
 import type { mcpSetup, SetupState } from './mcp-setup.js'
-import { openNewSetup, setupAnswer } from './mcp-setup.js'
+import { openNewSetup, setupAnswer, setupFacts } from './mcp-setup.js'
 import { STRANGERS_WORDS } from './offer-search.js'
 import { type ApprovalOpener, NO_OPENER, openedLead, pairingHeadline } from './open-approval.js'
 import { orderLink, orderReceipt, orderSentence } from './services.js'
@@ -491,7 +492,7 @@ export function unproposedLines(
 function proposedFacts(
   choice: Extract<WantSetupChoice, { kind: 'propose' }>,
   s: SetupState,
-): Record<string, unknown> {
+): JsonFacts {
   const c = choice.candidate
   const b = choice.proposal.buyer
   const dollars = (micros: bigint) => Number(micros) / 1_000_000
@@ -532,13 +533,13 @@ function proposedFacts(
       atOnce: dollars(b.capOpenReserves),
       ends: Number(b.expiry),
     },
-    setup: s,
+    setup: setupFacts(s),
   }
 }
 
 /** The answer for where a want's setup stands when it's read again, which books nothing. */
 function standingAnswer(s: SetupState, pending: PendingWant): ToolAnswer {
-  const facts = { status: 'waiting_for_approval', offer: pending.offer, setup: s }
+  const facts = { status: 'waiting_for_approval', offer: pending.offer, setup: setupFacts(s) }
   if (s.at === 'waiting') {
     const resend = [
       ...(pending.booked
@@ -569,7 +570,7 @@ function standingAnswer(s: SetupState, pending: PendingWant): ToolAnswer {
       s.at === 'ended' || s.at === 'failed' ? s.reason : 'The setup for this want is gone.'
     return {
       text: `${why} Nothing was booked. Call want again with the four fields to propose afresh.`,
-      structured: { status: 'setup_ended', setup: s },
+      structured: { status: 'setup_ended', setup: setupFacts(s) },
       // A setup that failed is a failure. One cancelled, declined or lapsed is where it stands.
       isError: s.at === 'failed' || (s.at === 'ended' && s.failed),
     }
@@ -577,7 +578,7 @@ function standingAnswer(s: SetupState, pending: PendingWant): ToolAnswer {
   if (s.at === 'connected') {
     return {
       text: `Your person approved the setup, and this agent is connected to ${s.businessId}. ${BOOK_PENDING_WANT}`,
-      structured: { status: 'approved', setup: s, offer: pending.offer },
+      structured: { status: 'approved', setup: setupFacts(s), offer: pending.offer },
       isError: false,
     }
   }

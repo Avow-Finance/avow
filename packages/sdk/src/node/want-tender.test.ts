@@ -54,7 +54,7 @@ const tender: KeptWantTender = {
   ],
 }
 
-const answer = (text: string, structured: Record<string, unknown> = {}): ToolAnswer => ({
+const answer = (text: string, structured: ToolAnswer['structured'] = {}): ToolAnswer => ({
   text,
   structured,
   isError: false,
