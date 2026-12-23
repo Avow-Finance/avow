@@ -1,6 +1,7 @@
 import {
   NO_SETUP_CHOICES,
   quotedText,
+  type SetupBooking,
   type SetupBusinessField,
   type SetupChoices,
 } from '@avow-finance/spec'
@@ -28,8 +29,11 @@ import { type WantWithdrawal, withdrawnWords } from '../sandbox/want-options.js'
 import type { WantPick } from '../sandbox/want-pick.js'
 import {
   bookSetupBooking,
+  carriedBookings,
+  connectedByWant,
   forgetEndedWant,
   forgetProposedWant,
+  isWantSetup,
   keepOpenWant,
   keepProposedWant,
   keptChoice,
@@ -60,10 +64,12 @@ import { bargainedLines, bargainReceipt, bargainStartWords } from './want-bargai
 import {
   approvedBookingAnswer,
   bookingRefreshedLine,
+  lowerPriceLines,
   nextSentences,
   pageWords,
   readWantDraft,
   relayLines,
+  setupBooksLines,
   unproposedLines,
 } from './want-setup.js'
 import { tenderEndLines, tenderPostedLines } from './want-tender.js'
@@ -161,8 +167,16 @@ function splitSetupFlags(
   return { rest, draft }
 }
 
-/** The pairing code and link of a setup that still waits, as a run that carries it on prints them. */
-const waitingLinkLines = (s: { pairingCode: string; link: string }): string[] => [
+/**
+ * What a kept want's waiting setup books, with its pairing code and link, as a run that carries it
+ * on prints them.
+ */
+const waitingLinkLines = (
+  s: { pairingCode: string; link: string },
+  kept: PendingWant,
+  carried: readonly SetupBooking[],
+): string[] => [
+  ...setupBooksLines(kept, carried),
   '',
   `  Pairing code  ${s.pairingCode}`,
   '',
@@ -200,10 +214,13 @@ async function setUpForWant(
   let asked = false
   let mayHold = false
   let proposal: Hex | null = null
-  const carriedOn: { withdrew: WantWithdrawal[] | null } = { withdrew: null }
+  let carriedOn: {
+    kept: PendingWant
+    carried: readonly SetupBooking[]
+    withdrew: WantWithdrawal[]
+  } | null = null
   try {
     sayReading(choice.candidate.version.item.name)
-    io.out(`The best fit is this. ${candidateWords(choice.candidate, want)}`)
     // Kept before the setup is sent, as the MCP server keeps it, so the booking a setup approves is
     // funded exactly once it's active, by this run or by the next want for the same thing.
     const kept = await keepProposedWant(store, {
@@ -227,7 +244,10 @@ async function setUpForWant(
       // The run that asked for the same want stopped before it heard that Avow took it.
       isSameAsk: async (open) => {
         if (!(await keepOpenWant(store, kept, open))) return false
-        carriedOn.withdrew = await withdrawChoice(choice, { store, ...reach })
+        const same = await loadPendingWant(store)
+        if (!same) return false
+        const withdrew = await withdrawChoice(choice, { store, ...reach })
+        carriedOn = { kept: same, carried: carriedBookings(same, open), withdrew }
         return true
       },
       ...(want.offsetMinutes === undefined ? {} : { offsetMinutes: want.offsetMinutes }),
@@ -239,16 +259,21 @@ async function setUpForWant(
       onEvent: (event) => {
         if (event.type === 'asked') {
           asked = true
-          if (carriedOn.withdrew) {
+          if (carriedOn) {
+            const { kept, carried, withdrew } = carriedOn
+            const startAgain = 'run npx avow-sandbox set-up cancel, then this want again.'
             io.out(
               [
                 'Carrying on the setup this folder asked for earlier for this want, which still waits for your person.',
-                ...withdrawnWords(carriedOn.withdrew),
-                ...waitingLinkLines(event),
+                ...withdrawnWords(withdrew),
+                ...waitingLinkLines(event, kept, carried),
+                ...lowerPriceLines(carried, choice, startAgain),
               ].join('\n'),
             )
             return
           }
+          // Said only once Avow took this setup, so it never stands above another one's link.
+          io.out(`The best fit is this. ${candidateWords(choice.candidate, want)}`)
           // A firm quote's outcome comes first in what the person hears, so the count follows it.
           const relay = relayLines(choice, want, event)
           io.out(
@@ -337,6 +362,12 @@ async function resumeKeptSetup(
     return 'none'
   }
   const waiting = standing.request.status.state === 'waiting'
+  if (!isWantSetup(kept, standing.request)) {
+    if (setupOnItsWay(store, kept)) return [onItsWayWords(kept)]
+    return [
+      `The setup open in this folder isn't for this want, and nothing was sent for it. Run npx avow-sandbox set-up to carry that one on${waiting ? ', or npx avow-sandbox set-up cancel to take it back' : ''}, then run this want again.`,
+    ]
+  }
   if (!sameWant(kept.want, want)) {
     // Each way out works in the state the setup is in, so the person is never left without one,
     // and the earlier want's own time may have passed.
@@ -362,7 +393,8 @@ async function resumeKeptSetup(
     onEvent: (event) => {
       if (event.type === 'asked') {
         if (waiting) {
-          io.out(waitingLinkLines(event).join('\n'))
+          const carried = carriedBookings(kept, standing.request)
+          io.out(waitingLinkLines(event, kept, carried).join('\n'))
         }
         return
       }
@@ -475,8 +507,10 @@ async function runRead(
   const services = await sandboxServices({ store, ...reach })
   // The want a setup was started for is forgotten before it books, so it books once. A setup that
   // approved one booking funds exactly that booking, and a different want books on its own.
-  const kept = await loadPendingWant(store)
-  if (kept) await savePendingWant(store, null)
+  // An agent another setup connected, such as a budget, has no approval of the kept one's booking.
+  const last = await loadPendingWant(store)
+  const kept = last && (await connectedByWant(last, { store, ...reach })) ? last : null
+  if (last) await savePendingWant(store, null)
   if (kept?.booked && sameWant(kept.want, want)) {
     // A setup carried on in this run said so already.
     if (connected) sayUnusedPick(io, kept, asked)

@@ -69,6 +69,7 @@ import {
 } from './store.js'
 import { momentWords } from './time-words.js'
 import { type WantWithdrawal, withdrawnWords, withWords } from './want-options.js'
+import { wantReading } from './want-reading.js'
 
 /**
  * Setting a business up from the agent's side. The agent makes its own key, drafts the business,
@@ -269,6 +270,14 @@ export interface SetUpOptions {
   offsetMinutes?: number
 }
 
+/** What a setup's person asked for, read as `wantReading` does, to stand inside a sentence. */
+const askedReading = ({ words, ...asked }: SetupAsked, offsetMinutes?: number): string =>
+  wantReading({
+    ...asked,
+    ...(words === undefined ? {} : { words }),
+    ...(offsetMinutes === undefined ? {} : { offsetMinutes }),
+  }).replace(/\.$/, '')
+
 /**
  * Another setup from this agent is still open with Avow, so the one proposed wasn't sent. It says
  * where the open one stands, with its link, and ends nothing: only `cancelSetup` does.
@@ -280,11 +289,16 @@ export class SetupStillOpen extends Error {
   constructor(open: SetupStanding, offsetMinutes?: number) {
     const { request, link, pairingCode } = open
     const waits = request.status.state === 'waiting'
+    const { asked, booking } = request.terms
+    // What it was for comes first, since whoever gave up on it may remember only the ask.
+    const setup = asked
+      ? `Your person's earlier ask, for ${askedReading(asked, offsetMinutes)},`
+      : `An earlier setup from this agent, for ${booking ? 'one booking' : 'a budget'},`
     const business = quotedText(setupBusinessName(request))
     super(
       waits
-        ? `An earlier setup from this agent is still open, for ${business}, so nothing was sent for this one. To approve that one, your person opens ${link} and checks it shows pairing code ${pairingCode}. The link grants nothing by itself. It ends at ${momentWords(request.expiresAt, offsetMinutes)} if nobody approves it.`
-        : `Your person approved an earlier setup from this agent, for ${business}, and Avow is carrying it out, so nothing was sent for this one.`,
+        ? `${setup} is still open, setting up ${business}, so nothing was sent for this one. To approve that one, your person opens ${link} and checks it shows pairing code ${pairingCode}. The link grants nothing by itself. It ends at ${momentWords(request.expiresAt, offsetMinutes)} if nobody approves it.`
+        : `${setup} is approved, and Avow is setting up ${business} for it, so nothing was sent for this one.`,
     )
     this.name = 'SetupStillOpen'
     this.waits = waits

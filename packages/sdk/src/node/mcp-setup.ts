@@ -296,7 +296,7 @@ export function setupAnswer(
 }
 
 /** Where a setup stands, with the request it was read from when Avow served one. */
-interface Followed {
+export interface Followed {
   state: SetupState
   request?: SetupRequest
 }
@@ -440,6 +440,22 @@ export function mcpSetup(o: { store: SandboxStore; fetch?: typeof fetch; pollEve
 
   const live = () => running !== null && latest?.at !== 'failed' && latest?.at !== 'ended'
 
+  /**
+   * Where the setup stands, with the request it was read from. A setup that waits or is being
+   * carried out, with nothing in this server following it, such as one started before a restart, is
+   * resumed with the same key and the proposal Avow already holds, so its approval reaches this
+   * agent. Given `waitMs`, it waits that long at most for the setup to end, and answers the moment
+   * the agent is connected. A setup that ended or moved can never land, so the quotes it carried
+   * are withdrawn first.
+   */
+  async function standing(waitMs = 0): Promise<Followed> {
+    const now = await follow(waitMs)
+    const { state: s, request } = now
+    if ((s.at !== 'moved' && s.at !== 'ended') || !request) return now
+    const withdrawn = await withdrawSetupQuotes(request, calls).catch(() => [])
+    return { state: { ...s, withdrawn }, request }
+  }
+
   return {
     /**
      * Starts a setup, resumes the folder's, or answers with the one already running. `forWant`
@@ -459,18 +475,9 @@ export function mcpSetup(o: { store: SandboxStore; fetch?: typeof fetch; pollEve
       running = begin(proposal, given)
       return running
     },
-    /**
-     * Where the setup stands. A setup that waits or is being carried out, with nothing in this
-     * server following it, such as one started before a restart, is resumed with the same key and
-     * the proposal Avow already holds, so its approval reaches this agent. Given `waitMs`, it waits
-     * that long at most for the setup to end, and answers the moment the agent is connected. A
-     * setup that ended or moved can never land, so the quotes it carried are withdrawn first.
-     */
-    async status(waitMs = 0): Promise<SetupState> {
-      const { state: s, request } = await follow(waitMs)
-      if ((s.at !== 'moved' && s.at !== 'ended') || !request) return s
-      return { ...s, withdrawn: await withdrawSetupQuotes(request, calls).catch(() => []) }
-    },
+    standing,
+    /** `standing` for a caller that needs no more than where the setup is. */
+    status: async (waitMs = 0): Promise<SetupState> => (await standing(waitMs)).state,
     /**
      * Cancels the folder's setup while it waits, and says what came of withdrawing each firm quote
      * a want's setup kept, which it withdraws once Avow says the setup is cancelled.

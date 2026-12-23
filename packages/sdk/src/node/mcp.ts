@@ -3093,7 +3093,7 @@ export function mcpAgent(
    * books only when want is called, never from a status read.
    */
   async function withPendingWant(told: ToolAnswer): Promise<ToolAnswer> {
-    if (told.isError || told.structured.at !== 'connected' || !(await wantSetup.pending())) {
+    if (told.isError || told.structured.at !== 'connected' || !(await wantSetup.booksNext())) {
       return told
     }
     return {
@@ -3132,7 +3132,7 @@ export function mcpAgent(
         await sandboxAuctions({ store, ...(options.fetch ? { fetch: options.fetch } : {}) })
       ).outcome(notice),
     orderAward: (notice) => auctions.call('order_award', { notice }),
-    pendingSetup: () => wantSetup.pending(),
+    pendingSetup: () => wantSetup.booksNext(),
     book: bookWant,
     testBusinesses: () => sandboxTestBusinesses(options.fetch ? { fetch: options.fetch } : {}),
   })

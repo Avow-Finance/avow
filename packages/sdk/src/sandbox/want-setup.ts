@@ -1431,17 +1431,56 @@ export const keepOpenWant = (
   whileSending(store, async () => {
     const pending = await loadPendingWant(store)
     if (pending?.setup?.proposal !== proposal) return false
-    const held = pending.earlier?.find((w) => sameBookings(w, open) && asksFor(open, w.want))
+    const held = pending.earlier?.find((w) => carriesWant(open, w))
     if (!held?.setup) return false
     await savePendingWant(store, { ...held, setup: { ...held.setup, requestId: open.id } })
     return sameWant(held.want, pending.want)
   })
 
-/** Whether a setup's words for what the person asked, where it carries them, are a want's. */
-const asksFor = ({ terms: { asked } }: SetupRequest, want: Want): boolean => {
-  if (!asked) return true
+/**
+ * Whether a setup carries exactly the bookings a want was kept with, and asks for what it does. A
+ * booking's commitment id is no other proposal's, so one booking tells the setup by itself. A setup
+ * that carries none is a want's only when it says what its person asked, which a budget never does.
+ */
+function carriesWant({ terms }: SetupRequest, kept: PendingWant): boolean {
+  if (!sameBookings(kept, terms)) return false
+  if (!setupOptionsOf(terms).every((option) => isKeptBooking(kept, option.booking))) return false
+  const { asked } = terms
+  if (!asked) return setupOptionsOf(terms).length > 0
   const { what, quantity, deliverBy, maxTotal } = asked
-  return sameWant({ what, quantity, deliverBy, maxTotal }, want)
+  return sameWant({ what, quantity, deliverBy, maxTotal }, kept.want)
+}
+
+/**
+ * Whether `request`, a setup still open, is the one a want was kept for: under the id the folder
+ * named it by, or while it has heard none, by what it carries, and carrying that want either way.
+ * Only then does its link approve what the want says. A folder has one setup at a time and may open
+ * another after a want's, such as a budget, so an open setup alone says nothing of the want.
+ */
+export function isWantSetup(pending: PendingWant, request: SetupRequest): boolean {
+  const id = pending.setup?.requestId ?? null
+  if (id !== null && id !== request.id) return false
+  // Once its person moved it to a business they have, the folder withdrew the quotes it carried, so
+  // the id alone still tells it.
+  if (setupMoved(request) && id !== null) return true
+  return carriesWant(request, pending)
+}
+
+/**
+ * Whether the authority the folder's agent holds came from the setup a want was kept for. The
+ * folder keeps the id of the setup that connected it, and one it never named is read from Avow. It
+ * throws when Avow can't be read, since a guess would lose a booking its person approved.
+ */
+export async function connectedByWant(
+  pending: PendingWant,
+  o: { store: SandboxStore; screenUrl?: string; fetch?: typeof fetch },
+): Promise<boolean> {
+  // A folder kept from before setups were named holds one want and the setup it started for it.
+  if (!pending.setup) return true
+  const { requestId } = pending.setup
+  if (requestId !== null) return (await savedSetup(o.store))?.requestId === requestId
+  const standing = await readSetupStanding(o)
+  return standing !== null && isWantSetup(pending, standing.request)
 }
 
 /**
@@ -1486,21 +1525,48 @@ export const forgetEndedWant = (store: SandboxStore, over: string | null): Promi
 function keptFor(pending: PendingWant, request: SetupRequest): boolean {
   if (!pending.setup) return false
   if (pending.setup.requestId !== null) return pending.setup.requestId === request.id
-  return pending.options !== undefined && sameBookings(pending, request)
+  return pending.options !== undefined && sameBookings(pending, request.terms)
 }
 
 /** Whether a kept want carries exactly the bookings a setup does, none for one that approves none. */
-function sameBookings(pending: PendingWant, request: SetupRequest): boolean {
+function sameBookings(pending: PendingWant, terms: SetupRequest['terms']): boolean {
   const ids = (bookings: readonly { commitmentId: Hex }[]) =>
     bookings
       .map((b) => b.commitmentId.toLowerCase())
       .sort()
       .join()
-  const own = pending.booked ? [pending.booked.booking] : []
-  const kept = pending.options?.map((k) => k.booked.booking) ?? own
-  const held = setupOptionsOf(request.terms).map((option) => option.booking)
-  return ids(kept) === ids(held)
+  const kept = keptBookings(pending).map((b) => b.booking)
+  return ids(kept) === ids(setupOptionsOf(terms).map((option) => option.booking))
 }
+
+/**
+ * Whether the folder keeps a booking to its last term, or sent Avow the fresh quote that fixes it.
+ * One Avow holds that's neither isn't the booking this agent proposed, whatever id it carries.
+ */
+function isKeptBooking(pending: PendingWant, booking: SetupBooking): boolean {
+  const kept = keptOptionFor(pending, booking.commitmentId)
+  if (!kept) return false
+  return (
+    sameSetupBooking(kept.booked.booking, booking) ||
+    (kept.sent ?? []).some((q) => sameHex(q.termsHash, booking.termsHash))
+  )
+}
+
+/**
+ * The bookings a kept want's setup approves: the ones `request`, that setup as Avow serves it,
+ * carries, or the ones the folder kept where Avow couldn't be read.
+ */
+export const carriedBookings = (
+  pending: PendingWant,
+  request?: SetupRequest,
+): readonly SetupBooking[] =>
+  request
+    ? setupOptionsOf(request.terms).map((option) => option.booking)
+    : keptBookings(pending).map((kept) => kept.booking)
+
+/** Every booking a kept want's setup offers its person, one unless they pick, none when it has none. */
+const keptBookings = (pending: PendingWant): readonly BookedWant[] =>
+  pending.options?.map((k) => k.booked) ?? (pending.booked ? [pending.booked] : [])
 
 /** Whether two wants ask for the same thing. The zone a time was written in doesn't change it. */
 export const sameWant = (a: Want, b: Want): boolean =>

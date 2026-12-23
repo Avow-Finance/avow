@@ -1,10 +1,9 @@
 import { mkdtempSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { SANDBOX_PATHS, type ServiceOfferVersion } from '@avow-finance/spec'
+import { SANDBOX_PATHS } from '@avow-finance/spec'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { prepareSetupKey, SetupStillOpen, savedSetup, setUpAvow } from '../sandbox/setup-request.js'
-import type { SandboxStore } from '../sandbox/store.js'
 import { momentWords } from '../sandbox/time-words.js'
 import {
   type KeptSetup,
@@ -13,67 +12,23 @@ import {
   savePendingWant,
 } from '../sandbox/want-setup.js'
 import { deployment } from '../test/sandbox-business.js'
-import { avow, h100, quotingSeller } from '../test/want-setup-avow.js'
-import { machineFacts } from './listen-lock.js'
-import { mcpSetup, setupTools } from './mcp-setup.js'
-import { fileStore, SANDBOX_DIR } from './platform.js'
+import {
+  closed,
+  flagsFor,
+  listed,
+  processOn,
+  unheardFolder,
+  wanted,
+} from '../test/want-processes.js'
+import { avow, quotingSeller } from '../test/want-setup-avow.js'
 import { readSetupInput } from './setup-input.js'
 import { runWant } from './want-command.js'
-import { wantSetupTool } from './want-setup.js'
 
 /**
  * A folder whose first want's setup lapsed while a second want's setup is on its way to Avow. Until
  * the second lands, the folder's setup still reads as the first one's request, which ended, and
  * nothing the second carries may go with it.
  */
-
-const listed: ServiceOfferVersion = {
-  ...h100,
-  unitPrice: 2_200_000n,
-  negotiation: { open: ['unitPrice'], leadTime: null },
-}
-const deliverBy = new Date(Date.now() + 48 * 3600_000).toISOString().slice(0, 19)
-const wanted = (quantity: number) => ({
-  what: 'H100 hour',
-  quantity,
-  deliver_by: `${deliverBy}+00:00`,
-  max_total: 400,
-  asked_in_words: `${quantity} H100 hours, no more than $400`,
-  business_name: 'Zushi Labs',
-  country: 'JP',
-})
-
-/** The processes that closed, by their ids, which the folder's others can tell. */
-const closed = new Set<number>()
-
-/** One process on the folder: its own store, line of turns and name on the folder's lock. */
-function processOn(dir: string, fetch: typeof globalThis.fetch, pid: number) {
-  const facts = machineFacts()
-  const store: SandboxStore = {
-    ...fileStore(join(dir, SANDBOX_DIR), {
-      facts: {
-        ...facts,
-        me: { ...facts.me, pid, start: null },
-        exists: (other) => !closed.has(other),
-        startOf: () => null,
-      },
-    }),
-    place: `process ${pid}`,
-  }
-  const setup = mcpSetup({ store, fetch, pollEvery: 20 })
-  const never = async () => {
-    throw new Error('nothing books here')
-  }
-  const want = wantSetupTool({
-    store,
-    setup,
-    book: never,
-    bookApproved: never,
-    clock: () => BigInt(Math.floor(Date.now() / 1000)),
-    fetch,
-  })
-  return { store, want, setup, tools: setupTools({ store, fetch }) }
-}
 
 /** The folder with its first setup lapsed and its quote withdrawn, and the second not yet sent. */
 async function lapsedFolder() {
@@ -111,16 +66,6 @@ afterEach(() => {
   for (const end of ends.splice(0)) end()
   closed.clear()
 })
-
-const flagsFor = (quantity: number) =>
-  Object.entries({
-    '--what': 'H100 hour',
-    '--quantity': String(quantity),
-    '--by': `${deliverBy}+00:00`,
-    '--max-total': '400',
-    '--business': 'Zushi Labs',
-    '--country': 'JP',
-  }).flat()
 
 describe("a second want's setup, sent after the folder's first one lapsed", () => {
   it.each(['the process that sends it', 'another process'] as const)(
@@ -270,39 +215,19 @@ describe("a second want's setup, sent after the folder's first one lapsed", () =
 describe('a want whose app closed after Avow took its setup and before it heard so', () => {
   const FIRST = 'ab'.repeat(16)
 
-  /** A folder whose first want reached Avow from process 1001, which never heard the answer. */
-  async function unheardFolder() {
-    const fake = avow({
-      offer: listed,
-      ...quotingSeller(listed),
-      withdrawals: true,
-      oneSetupAtATime: true,
-    })
-    ends.push(fake.end)
-    let took = () => {}
-    const taken = new Promise<void>((done) => {
-      took = done
-    })
-    const cutOff = (async (input, init) => {
-      const answer = await fake.fetch(input, init)
-      if (new URL(String(input)).pathname !== SANDBOX_PATHS.setupRequests) return answer
-      took()
-      return new Promise<Response>(() => {})
-    }) as typeof globalThis.fetch
-    const dir = mkdtempSync(join(tmpdir(), 'avow-want-unheard-'))
-    void processOn(dir, cutOff, 1001)
-      .want.call(wanted(192))
-      .catch(() => {})
-    await taken
-    return { dir, fake, two: processOn(dir, fake.fetch, 1002) }
+  const opened = async () => {
+    const folder = await unheardFolder()
+    ends.push(folder.fake.end)
+    return folder
   }
+
   type Fake = Awaited<ReturnType<typeof unheardFolder>>['fake']
   /** The commitment the person would approve on the first want's page. */
   const booked = (fake: Fake) =>
     (fake.asks[0] as { terms: { booking: { commitmentId: string } } }).terms.booking.commitmentId
 
   it('hands over the link of that same setup, with the booking it carries, and cancels nothing', async () => {
-    const { fake, two } = await unheardFolder()
+    const { fake, two } = await opened()
     closed.add(1001)
     const told = await two.want.call(wanted(192))
     expect(told).toMatchObject({
@@ -321,10 +246,10 @@ describe('a want whose app closed after Avow took its setup and before it heard 
   }, 20_000)
 
   it('says a different want meets one still open, with its link and end, and only cancel_setup ends it', async () => {
-    const { fake, two } = await unheardFolder()
+    const { fake, two } = await opened()
     closed.add(1001)
     const refused = await two.want.call(wanted(190)).catch((error: Error) => error.message)
-    expect(refused).toContain('An earlier setup from this agent is still open, for "Zushi Labs"')
+    expect(refused).toContain('is still open, setting up "Zushi Labs"')
     expect(refused).toContain(`#setup-${FIRST}`)
     expect(refused).toMatch(/It ends at \w{3} \d+ \w{3}, \d+:\d\d [ap]m \(UTC\)/)
     expect(refused).toContain('call cancel_setup first')
@@ -342,10 +267,10 @@ describe('a want whose app closed after Avow took its setup and before it heard 
   }, 20_000)
 
   it('never hands over a setup for another business than the one named now', async () => {
-    const { fake, two } = await unheardFolder()
+    const { fake, two } = await opened()
     closed.add(1001)
     await expect(two.want.call({ ...wanted(192), business_name: 'Other KK' })).rejects.toThrow(
-      'still open, for "Zushi Labs"',
+      'still open, setting up "Zushi Labs"',
     )
     expect(fake.cancels).toEqual([])
   }, 20_000)
@@ -356,7 +281,7 @@ describe('a want whose app closed after Avow took its setup and before it heard 
   ] as const)(
     'is carried on or named by the command for %s units',
     async (units, says, waits) => {
-      const { fake, two } = await unheardFolder()
+      const { fake, two } = await opened()
       closed.add(1001)
       const out: string[] = []
       const stop = new AbortController()
@@ -379,7 +304,7 @@ describe('a want whose app closed after Avow took its setup and before it heard 
   )
 
   it('is left alone while the app that sent it may still run', async () => {
-    const { fake, two } = await unheardFolder()
+    const { fake, two } = await opened()
     await expect(two.want.call(wanted(190))).rejects.toThrow('is on its way to Avow')
     await expect(two.want.call(wanted(192))).resolves.toMatchObject({
       structured: { status: 'setup_on_its_way' },
