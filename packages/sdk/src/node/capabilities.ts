@@ -150,7 +150,7 @@ export const WORKS = [
     page: '/docs/reference/confirmed-bookings',
   },
   {
-    name: 'more tools when you ask for them',
+    name: 'more tools on request',
     does: 'turn on its tools for selling, bargaining, auctions and workers',
     since: '0.16.3',
     tools: ['enable_tools'],
