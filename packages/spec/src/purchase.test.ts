@@ -155,6 +155,7 @@ describe('the requests and answers', () => {
       approvedAt: 1n,
       expiry: 2n,
       acceptBy: 3n,
+      acceptedAt: null,
       termsHash: commitmentId,
       subject: null,
     }

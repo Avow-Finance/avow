@@ -554,7 +554,7 @@ export const SANDBOX_PATHS = {
    * Where any active agent of a business reads its purchases, with a `PurchasesRead` signed the same
    * way: one by its intent id, or the newest `PURCHASES_LISTED_MAX` tried or approved within
    * `PURCHASES_LISTED_WITHIN`, as `{ purchases }`. An id the business has no purchase under answers
-   * an empty list. An agent reads another's purchase without the words of its want. Avow says only what its records show, and the lock decides what stands.
+   * an empty list. Only the agent that first opened a purchase reads the words of its want, whoever carried it on since. Avow says only what its records show, and the lock decides what stands.
    */
   purchasesRecent: '/v1/sandbox/purchases/recent',
   /**

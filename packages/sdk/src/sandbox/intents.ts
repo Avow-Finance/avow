@@ -5,6 +5,7 @@ import {
   newPurchaseId,
   type Parsed,
   PURCHASE_ATTEMPT_MAX,
+  PURCHASE_PAST_MAX,
   PURCHASE_RETRY_WINDOW,
   PURCHASE_WORDS_MAX,
   type PurchaseAsk,
@@ -80,7 +81,7 @@ export interface BuyingIntent {
  * `awaiting_seller` a reserve that waits for one. `under_way` has nothing reserved yet. `unsettled`
  * has a reserve Avow approved that isn't on the lock and may still land. `never_landed` is one the
  * chain shows never will, under an id Avow hasn't freed yet. `ended` was on the lock, which has
- * released it since.
+ * released it since, and `accepted` says whether its seller is known to have accepted it first.
  */
 export type EarlierState =
   | 'booked'
@@ -104,6 +105,11 @@ export interface EarlierPurchase {
   likeness: 'same' | 'alike'
   commitmentId: Hex
   state: EarlierState
+  /**
+   * Whether the seller is known to have accepted it. The lock shows that until it releases the
+   * reserve, and after that only what this folder or Avow saw before tells.
+   */
+  accepted: boolean
   /** The receipt's link, once a reserve was approved and what was bought is known. */
   receipt: string | null
   /** The order that carries it, where this folder sent it. */
@@ -156,7 +162,9 @@ export function earlierSentence(
     case 'never_landed':
       return `${did('ordered')}, and its reserve never landed, so nothing was booked. Ask again without the purchase id to order it afresh.`
     case 'ended':
-      return `${who} booked ${what} ${when}, and the reserve has been released since.${receipt}`
+      return p.accepted
+        ? `${who} booked ${what} ${when}, and the reserve has been released since.${receipt}`
+        : `${who} ordered ${what} ${when}, and its reserve has been released since. Nothing here shows the seller accepted it.${receipt}`
   }
 }
 
@@ -381,8 +389,11 @@ export interface IntentDeskDeps {
   held(commitmentId: Hex): Promise<LockedBacking | null>
   /** The time of the chain's finalized block, in unix seconds. */
   finalizedTime(): Promise<bigint>
-  /** Whether an order this folder sent can still be funded, read from Avow. */
-  orderLive(order: IntentOrder): Promise<boolean>
+  /**
+   * Whether an order this folder sent can still be funded, read from Avow, or null when Avow never
+   * heard of it, as while it's still on its way there.
+   */
+  orderLive(order: IntentOrder): Promise<boolean | null>
   now(): bigint
   screenUrl?: string
 }
@@ -417,10 +428,10 @@ const LIVE_ORDERS: ReadonlySet<string> = new Set([
   'agreed',
 ])
 
-/** Reads from Avow whether an order of either kind can still be funded. One it never took can't. */
+/** Reads from Avow whether an order of either kind can still be funded, or null for one it never took. */
 export const orderLiveAt =
   ({ asAgent, domain, now }: Pick<IntentDeskDeps, 'asAgent' | 'domain' | 'now'>) =>
-  async ({ kind, orderId }: IntentOrder): Promise<boolean> => {
+  async ({ kind, orderId }: IntentOrder): Promise<boolean | null> => {
     const read = <T>(path: string, status: (json: unknown) => T | null) =>
       asAgent<T>({
         domain,
@@ -440,10 +451,22 @@ export const orderLiveAt =
           }))
       return LIVE_ORDERS.has(status)
     } catch (error) {
-      if (error instanceof AvowApiError && error.status === 404) return false
+      if (error instanceof AvowApiError && error.status === 404) return null
       throw error
     }
   }
+
+/**
+ * Whether the folder still keeps an order to carry on. One it keeps that Avow never heard of may be
+ * on its way from another run, and carrying it on sends the same one again unchanged.
+ */
+async function keepsOrder(store: SandboxStore, { kind, orderId }: IntentOrder): Promise<boolean> {
+  const item = kind === 'thread' ? 'threads' : 'services'
+  const text = await store.read(item)
+  if (!text) return false
+  const list = readJson(text, item)[kind === 'thread' ? 'threads' : 'buying']
+  return Array.isArray(list) && list.some((r) => isRecord(r) && r.orderId === orderId)
+}
 
 export function intentDesk(deps: IntentDeskDeps) {
   const { store, domain } = deps
@@ -508,7 +531,7 @@ export function intentDesk(deps: IntentDeskDeps) {
       const { match } = body
       const unheard = error instanceof AvowApiError && error.reason === 'purchase.unknown'
       if (!unheard || match.by !== 'ask' || match.after === null) throw error
-      return openAtAvow({ ...body, match: { by: 'ask', after: null } })
+      return openAtAvow({ ...body, match: { ...match, after: null } })
     })
   const readAtAvow = (purchaseId: string | null): Promise<PurchaseStanding[] | null> =>
     orNone(
@@ -568,6 +591,7 @@ export function intentDesk(deps: IntentDeskDeps) {
     yours: p.yours,
     commitmentId: p.commitmentId,
     state,
+    accepted: state === 'booked' || (p.stage.at === 'approved' && p.stage.acceptedAt !== null),
     receipt: null,
     order: null,
   })
@@ -588,8 +612,10 @@ export function intentDesk(deps: IntentDeskDeps) {
         : null)
     const state = approved ? await onChain(p.commitmentId, approved.expiry) : 'under_way'
     if (!state) return null
+    const found = foundAt(p, state)
     return {
-      ...foundAt(p, state),
+      ...found,
+      accepted: found.accepted || (own?.acceptedAt ?? null) !== null,
       receipt: linkOf(p.commitmentId, known),
       order: own?.order ?? null,
     }
@@ -608,7 +634,7 @@ export function intentDesk(deps: IntentDeskDeps) {
 
   /** Where a purchase this folder keeps stands: by the lock, then its order, then Avow's record. */
   async function fromFolder(i: KeptIntent): Promise<Found | null> {
-    const as = (state: EarlierState, recent = true): Found => ({
+    const as = (state: EarlierState, recent = true, accepted = false): Found => ({
       purchaseId: i.purchaseId,
       ask: i.ask,
       keys: purchaseKeys(i.ask),
@@ -617,6 +643,7 @@ export function intentDesk(deps: IntentDeskDeps) {
       yours: true,
       commitmentId: i.commitmentId,
       state,
+      accepted: accepted || state === 'booked' || i.acceptedAt !== null,
       receipt: linkOf(i.commitmentId, i.receipt),
       order: i.order,
     })
@@ -624,7 +651,7 @@ export function intentDesk(deps: IntentDeskDeps) {
     const onLock = chain !== null && chain !== 'unsettled'
     // What the lock holds is answered from the lock alone while Avow can't be reached.
     const read = await readAtAvow(i.purchaseId).catch((error: unknown) => {
-      if (onLock && !isDefinite(error)) return null
+      if (onLock && !isRefusal(error)) return null
       throw error
     })
     const avow = read?.find((p) => p.commitmentId === i.commitmentId)
@@ -632,12 +659,17 @@ export function intentDesk(deps: IntentDeskDeps) {
     if (avow?.stage.at === 'over') return null
     if (onLock) {
       const done = chain === 'booked' || chain === 'ended'
-      return as(chain, !done || bookedLately(i) || avow?.recent === true)
+      const seen = avow?.stage.at === 'approved' && avow.stage.acceptedAt !== null
+      return as(chain, !done || bookedLately(i) || avow?.recent === true, seen)
     }
     if (avow && avow.stage.at !== 'waiting') return fromAvow(avow, i)
     // Past the time its seller could accept, nothing more comes of an agreed order.
     if (i.receipt && chain === null) return null
-    if (i.order && (await deps.orderLive(i.order))) return as('under_way')
+    const live = i.order && (await deps.orderLive(i.order))
+    if (live) return as('under_way')
+    if (i.order && live === null && i.expiresAt > deps.now() && (await keepsOrder(store, i.order))) {
+      return as('under_way')
+    }
     // Avow approved nothing for it, and holds nothing back for an attempt that takes its place.
     if (read) return null
     // Without Avow's record, a reserve may be on its way until the seller could no longer accept it.
@@ -667,9 +699,9 @@ export function intentDesk(deps: IntentDeskDeps) {
       const sameCall = after !== null && i.match.by === 'ask' && i.match.after === after
       // Beside a purchase made elsewhere, only Avow knows which of these came after it.
       const older = after !== null && from === -1
-      if (!sameCall && (older || comparePurchases(purchaseKeys(i.ask), keys) === 'different')) {
-        continue
-      }
+      if (!sameCall && older) continue
+      // Two asks beside the same purchase can be for two things, such as another start time each.
+      if (comparePurchases(purchaseKeys(i.ask), keys) === 'different') continue
       const stands = await fromFolder(i)
       if (stands && (sameCall || stands.recent)) return stands
       if (!stands) await drop(i.purchaseId)
@@ -832,6 +864,8 @@ export function intentDesk(deps: IntentDeskDeps) {
   /** Registers a kept attempt with Avow, and lets it go when an earlier purchase stops it. */
   async function register(i: KeptIntent): Promise<{ purchaseId: string; atAvow: boolean }> {
     let { match } = i
+    /** The purchases in the way that the chain shows came to nothing, which Avow hasn't read yet. */
+    const past: string[] = []
     let answer: PurchaseOpened | null
     for (;;) {
       answer = await openAtAvow({
@@ -842,7 +876,7 @@ export function intentDesk(deps: IntentDeskDeps) {
         match,
       }).catch(async (error: unknown) => {
         // An attempt Avow refused was never opened, and one with no answer may have been.
-        if (isDefinite(error)) await drop(i.purchaseId)
+        if (isRefusal(error)) await drop(i.purchaseId)
         throw error
       })
       if (!answer || answer.opened) break
@@ -853,13 +887,15 @@ export function intentDesk(deps: IntentDeskDeps) {
         await drop(i.purchaseId)
         throw await already(stands, keys)
       }
-      if (match.by === 'id' || match.after === purchase.purchaseId) {
+      const again = past.includes(purchase.purchaseId) || past.length === PURCHASE_PAST_MAX
+      if (match.by === 'id' || again) {
         await drop(i.purchaseId)
         throw await already(foundAt(purchase, 'never_landed'), keys)
       }
-      // The chain shows nothing can come of that one, which Avow hasn't read yet. So this attempt
-      // opens beside it, and Avow still holds it to every purchase opened since.
-      match = { by: 'ask', after: purchase.purchaseId }
+      // Nothing can come of that one, so this attempt passes over it alone. Avow still holds it to
+      // every other purchase, an older one that was booked among them.
+      past.push(purchase.purchaseId)
+      match = { ...match, past: [...past] }
     }
     if (!answer) return { purchaseId: i.purchaseId, atAvow: false }
     const { purchase } = answer
@@ -956,5 +992,6 @@ export function intentDesk(deps: IntentDeskDeps) {
 export const ANOTHER_IS =
   'another is the code an answer gives when it says to ask your person, such as one-more-0123456789abcdef. Leave it out to ask again safely, and that answer comes back with a code if one is needed.'
 
-const isDefinite = (error: unknown): boolean =>
-  error instanceof Error && (error as { definite?: unknown }).definite === true
+/** Whether Avow refused a request. An answer the SDK can't read refuses nothing. */
+const isRefusal = (error: unknown): boolean =>
+  error instanceof AvowApiError && error.definite && error.status >= 400

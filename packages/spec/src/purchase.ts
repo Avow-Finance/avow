@@ -39,6 +39,9 @@ export const PURCHASE_PLACE_MAX = 100
 export const PURCHASES_LISTED_MAX = 20
 export const PURCHASES_LISTED_WITHIN = 86_400n
 
+/** The most purchases an attempt may pass over, as ones the chain shows came to nothing. */
+export const PURCHASE_PAST_MAX = 20
+
 const PURCHASE_ID = /^[0-9a-f]{32}$/
 
 /** Whether a value is an intent id: 16 bytes as 32 lower-case hex characters. */
@@ -168,11 +171,18 @@ export const purchaseAskJson = z.strictObject({
  * What an attempt is held against before it opens. `ask` holds it to every purchase of the business
  * within the hour that `comparePurchases` doesn't call different, and `after` names the newest one
  * the person had seen when they said to buy another, so only a purchase opened since then counts. A
- * request sent again with the same `after` finds the purchase it made the first time. `id` holds it
+ * request sent again with the same `after` finds the purchase it made the first time. `past` names
+ * purchases whose approved reserve the chain shows can't stand, before Avow has read that. Avow passes
+ * over those alone, each only once its approval has ended, and holds the attempt to every other
+ * purchase, older ones too. `id` holds it
  * to its own intent id alone, for a purchase its caller already names one of a kind.
  */
 export const purchaseMatchJson = z.discriminatedUnion('by', [
-  z.strictObject({ by: z.literal('ask'), after: purchaseIdJson.nullable() }),
+  z.strictObject({
+    by: z.literal('ask'),
+    after: purchaseIdJson.nullable(),
+    past: z.array(purchaseIdJson).min(1).max(PURCHASE_PAST_MAX).optional(),
+  }),
   z.strictObject({ by: z.literal('id') }),
 ])
 export type PurchaseMatch = z.infer<typeof purchaseMatchJson>
@@ -207,6 +217,8 @@ export type PurchaseStage =
       expiry: bigint
       /** The supplier can accept only before this. */
       acceptBy: bigint
+      /** When Avow saw the supplier's acceptance on the lock, or null while it hasn't. */
+      acceptedAt: bigint | null
       termsHash: Hex
       /** What was bought, as a receipt shows it. */
       subject: SectionDisclosure | null
@@ -216,7 +228,10 @@ export type PurchaseStage =
 /** A purchase as Avow tells an active agent of its business. */
 export interface PurchaseStanding {
   purchaseId: string
-  /** What was asked for. Another agent's `words` are null, since they're its own person's. */
+  /**
+   * What was asked for. The `words` go only to the key that first opened the purchase, since they're
+   * its own person's, and are null for any other, one that carried the purchase on since too.
+   */
   ask: PurchaseAsk
   /** The want's words and quantity from `purchaseWordsKey`, so the same words still match. */
   wordsKey: Hex | null
@@ -239,6 +254,7 @@ const stageJson = z.discriminatedUnion('at', [
     approvedAt: u64,
     expiry: u64,
     acceptBy: u64,
+    acceptedAt: u64.nullable(),
     termsHash: bytes32,
     subject: z.unknown(),
   }),
