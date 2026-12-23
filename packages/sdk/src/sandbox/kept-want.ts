@@ -216,7 +216,9 @@ async function book(
       await whileSending(store, () => claim.refused(got.order?.id ?? ''))
     }
     const outcome = await bookSetupBooking(
-      typeof from === 'object' && from !== null ? { ...services, buy: async () => from.ended } : services,
+      typeof from === 'object' && from !== null
+        ? { ...services, buy: async () => from.ended }
+        : services,
       booked,
       {
         ...o,

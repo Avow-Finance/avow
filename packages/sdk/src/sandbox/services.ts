@@ -59,7 +59,13 @@ import {
   toWire,
 } from '@avow-finance/spec'
 import { type Address, type Hex, isAddressEqual, toHex } from 'viem'
-import { AvowApiError, agentRequestKey, refusedOutright, routeAbsent, signingRequestKey } from '../http.js'
+import {
+  AvowApiError,
+  agentRequestKey,
+  refusedOutright,
+  routeAbsent,
+  signingRequestKey,
+} from '../http.js'
 import { quoteService } from '../service/quote.js'
 import { type SandboxAgent, sandboxAgent } from './agent.js'
 import type { KeptAuction } from './auction-kept.js'

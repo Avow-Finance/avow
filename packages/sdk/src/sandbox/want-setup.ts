@@ -1601,7 +1601,10 @@ const keptBookings = (pending: PendingWant): readonly BookedWant[] =>
   pending.options?.map((k) => k.booked) ?? (pending.booked ? [pending.booked] : [])
 
 /** The setup that holds what a kept want asked, or nothing once its person moved it elsewhere. */
-export const setupOfWant = ({ setup, moved }: PendingWant): string | undefined =>
+export const setupOfWant = ({
+  setup,
+  moved,
+}: Pick<PendingWant, 'setup'> & { moved?: boolean }): string | undefined =>
   moved ? undefined : (setup?.requestId ?? undefined)
 
 /** Whether two wants ask for the same thing. The zone a time was written in doesn't change it. */
@@ -1663,7 +1666,18 @@ export async function bookSetupBooking(
       resume?: string
     },
 ): Promise<ApprovedBookingOutcome> {
-  const { onStep, signal, pollEvery, options, passedOver, withdraw, claim, resume, reports, ...read } = o
+  const {
+    onStep,
+    signal,
+    pollEvery,
+    options,
+    passedOver,
+    withdraw,
+    claim,
+    resume,
+    reports,
+    ...read
+  } = o
   const approval = await readSetupBooking(read)
   if (!approval) return { kind: 'unapproved' }
   const reach = {

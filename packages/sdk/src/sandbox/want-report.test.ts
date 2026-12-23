@@ -10,6 +10,7 @@ import {
   type WantReport,
   wantReportJson,
 } from '@avow-finance/spec'
+import { generatePrivateKey, privateKeyToAccount } from 'viem/accounts'
 import { describe, expect, it } from 'vitest'
 import { signingRequestKey } from '../http.js'
 import { deployment, LOCK } from '../test/sandbox-business.js'
@@ -39,7 +40,11 @@ const want: Want = {
 const fit = (byte: string, total: number, item = 'Test H100 hour'): WantCandidate =>
   ({
     id: `0x${byte.repeat(32)}`,
-    version: { ...testPing, supplier: `sandbox-${byte.repeat(20)}`, item: { ...testPing.item, name: item } },
+    version: {
+      ...testPing,
+      supplier: `sandbox-${byte.repeat(20)}`,
+      item: { ...testPing.item, name: item },
+    },
     supplier: { name: 'Kestrel, verified by Avow' },
     quote: { total: dollars(total), reserve: dollars(40) },
     deliverBy: now + 3600n,
@@ -135,7 +140,12 @@ describe("a want's report", () => {
 
 describe("a setup's report", () => {
   const booked = (byte: string, unitPrice: number): BookedWant => {
-    const offer = { ...testPing, supplier: `sandbox-${byte.repeat(20)}`, unitPrice: dollars(unitPrice) }
+    const offer = {
+      ...testPing,
+      supplier: `sandbox-${byte.repeat(20)}`,
+      unitPrice: dollars(unitPrice),
+      rules: { ...testPing.rules, maxPerBooking: 2 },
+    }
     const terms = serviceOfferTerms(offer, 2, now, {
       arbiter: deployment.arbiter,
       day90SupplierShareBps: deployment.day90SupplierShareBps,
@@ -176,7 +186,7 @@ describe("a setup's report", () => {
 })
 
 describe('sending a report', () => {
-  const key = signingRequestKey(`0x${'11'.repeat(32)}`)
+  const key = signingRequestKey(privateKeyToAccount(generatePrivateKey()))
   const domain = { chainId: deployment.chainId, verifyingContract: LOCK }
   const reporter = (answer: (path: string) => Response | Promise<Response>) => {
     const paths: string[] = []
@@ -202,7 +212,10 @@ describe('sending a report', () => {
 
   it('names nothing under a report Avow refused, and never throws', async () => {
     const refuse = () =>
-      Response.json({ error: { reason: 'request.invalid', message: 'No such route' } }, { status: 404 })
+      Response.json(
+        { error: { reason: 'request.invalid', message: 'No such route' } },
+        { status: 404 },
+      )
     const { paths, send } = reporter(refuse)
     const trace = send(wantReport(WANT_ID, want, book()))
     trace?.followed(link)

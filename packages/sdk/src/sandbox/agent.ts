@@ -124,9 +124,9 @@ import { connectSupplier } from './suppliers.js'
 import { micros, type SandboxResource, sandboxTerms, toDollars } from './terms.js'
 import { sandboxTestSellers } from './test-sellers.js'
 import { sandboxTopUp } from './top-up.js'
-import { wantLinker, wantOfChange } from './want-report.js'
 import { trustedChainReader } from './trusted-readers.js'
 import { dropWaitingBooking, keepWaitingBooking, waitingBooking } from './waiting-bookings.js'
+import { wantLinker, wantOfChange } from './want-report.js'
 
 /**
  * A booking refused before any money moved, by the SDK, Avow, Avow's relay, the lock or the
