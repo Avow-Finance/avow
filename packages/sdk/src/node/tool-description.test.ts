@@ -203,8 +203,15 @@ describe('the texts a model reads on a first run', () => {
       "enable_tools: ask for a tender, an auction or a bid, gpu_demo to book Avow's demo GPU supplier with book, and advanced to search Avow's directory, withdraw an order or read a lock's events.",
       "enable_tools: asking for a seller's mandate or one sale's approval.",
     ]
-    expect(asks.filter((a) => !toOthers.includes(a))).toEqual(toPerson)
-    expect(asks).toEqual(expect.arrayContaining(toOthers))
+    // Said only of asking for the same thing twice, once it was bought, so a first run never hears it.
+    const onceBought = [
+      'want: Asking for the same thing again within the hour never buys it twice: want answers with the purchase already made, when, and its receipt, whichever session or agent made it.',
+      'want: ask your person whether they want another, ask them and wait.',
+      'want: ask them and wait.',
+    ]
+    const others = [...toOthers, ...onceBought]
+    expect(asks.filter((a) => !others.includes(a))).toEqual(toPerson)
+    expect(asks).toEqual(expect.arrayContaining(others))
   })
 
   it("never ask for the business's name or country up front, and never fill either in", () => {

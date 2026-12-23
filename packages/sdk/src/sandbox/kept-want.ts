@@ -132,6 +132,11 @@ const heldElsewhere = (store: SandboxStore, { by, at }: KeptOrder): boolean => {
   return Date.now() - at < HELD_MS && !store.process?.ended(by)
 }
 
+const elsewhere = ({ at }: KeptOrder) => ({
+  kind: 'elsewhere' as const,
+  until: BigInt(Math.ceil((at + HELD_MS) / 1000)),
+})
+
 /** Lets a kept want go, unless another took its place. */
 export const letWantGo = (store: SandboxStore, pending: PendingWant): Promise<void> =>
   whileSending(store, async () => {
@@ -157,8 +162,8 @@ export type KeptBookingOutcome =
   | ApprovedBookingOutcome
   /** Its person moved the setup to a business they already have, so it approved no booking. */
   | { kind: 'moved' }
-  /** Another process on the folder is booking it now. */
-  | { kind: 'elsewhere' }
+  /** Another process on the folder took it up, and this one can from `until`, in unix seconds. */
+  | { kind: 'elsewhere'; until: bigint }
   /** It went out already and its order ended, or the folder let it go. */
   | { kind: 'taken'; order: WantTaken['order'] }
 
@@ -208,7 +213,7 @@ async function book(
       return { kind: 'taken', order: taken && isSame(taken.want, pending) ? taken : null }
     }
     if (!now.order) return now
-    if (heldElsewhere(store, now.order)) return { kind: 'elsewhere' }
+    if (heldElsewhere(store, now.order)) return elsewhere(now.order)
     const held = { ...now, order: { id: now.order.id, ...heldNow(store) } }
     await savePendingWant(store, held)
     return held
@@ -241,9 +246,8 @@ async function book(
     return outcome
   } catch (error) {
     if (error instanceof WantTaken) {
-      return (await stillKept(store, pending))
-        ? { kind: 'elsewhere' }
-        : { kind: 'taken', order: error.order }
+      const now = await stillKept(store, pending)
+      return now?.order ? elsewhere(now.order) : { kind: 'taken', order: error.order }
     }
     if (error instanceof AlreadyBought) {
       // Another folder or machine of the business bought what the person approved.
