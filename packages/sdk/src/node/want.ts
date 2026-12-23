@@ -24,10 +24,12 @@ import {
   type WantChange,
   type WantChoice,
   type WantLift,
+  type WantRanked,
   type WantReceipt,
   type WantRefusal,
   wantReceipt,
 } from '../sandbox/want.js'
+import { isWantPick, pickedSentence, WANT_PICKS } from '../sandbox/want-pick.js'
 import { plannedQuote } from '../sandbox/want-setup.js'
 import {
   type Acceptance,
@@ -60,6 +62,8 @@ export interface WantInput {
   quantity?: unknown
   deliver_by?: unknown
   max_total?: unknown
+  /** How the person said to pick between sellers, when they said so. */
+  pick?: unknown
 }
 
 /** Every field a want needs, in the order an answer names the missing ones. */
@@ -115,6 +119,12 @@ export function readWantInput(input: WantInput, now: bigint): Want | { error: st
   if (read.deliverBy === null || read.deliverBy === undefined || read.deliverBy <= now) {
     return { error: 'deliver_by has to be later than now.' }
   }
+  const pick = input.pick
+  if (pick !== undefined && pick !== null && !isWantPick(pick)) {
+    return {
+      error: `pick is one of ${WANT_PICKS.join(', ')}, and only when your person said how to pick between sellers.`,
+    }
+  }
   const offset = utcOffsetOf(deliverBy)
   return {
     what: what.trim(),
@@ -122,6 +132,7 @@ export function readWantInput(input: WantInput, now: bigint): Want | { error: st
     deliverBy: read.deliverBy,
     maxTotal: read.budget,
     ...(offset === null ? {} : { offsetMinutes: offset }),
+    ...(isWantPick(pick) ? { pick } : {}),
   }
 }
 
@@ -131,6 +142,7 @@ const WANT_FLAGS: Record<string, [keyof WantInput, 'text' | 'number']> = {
   '--quantity': ['quantity', 'number'],
   '--by': ['deliver_by', 'text'],
   '--max-total': ['max_total', 'number'],
+  '--pick': ['pick', 'text'],
 }
 
 /** A want read from `avow-sandbox want`'s flags, or why it can't run. */
@@ -405,8 +417,19 @@ export function bookedLines(
     ...(link ? [`Anyone can check the commitment against the chain at ${link}`] : []),
     ...cancelAndDisputeWords(r, offsetMinutes),
     ...passedOverWords(choice.passedOver),
+    ...rankedWords(choice.picked),
     STRANGERS_WORDS,
   ]
+}
+
+/**
+ * How the agent picked between sellers alone, naming the fits it checked and passed over, which
+ * the receipt says, in the words `want-pick.ts` holds for every want.
+ */
+export function rankedWords(picked: WantRanked | null): string[] {
+  if (picked === null) return []
+  const behind = picked.behind.map((c) => `${sellerWords(c)} at ${formatUsd(c.quote.total)} listed`)
+  return [pickedSentence(picked.pick, picked.by, behind)]
 }
 
 /** What a want says when nothing was sent: what needs approval, what was refused, or no fit. */
@@ -487,16 +510,7 @@ export function wantFacts(
   order: ServiceOrder | null,
   now: bigint,
 ): JsonFacts {
-  const candidate = (c: WantCandidate) => ({
-    offer: c.id,
-    item: c.version.item.name,
-    supplier: c.version.supplier,
-    supplierName: c.supplier.name,
-    testBusiness: c.testBusiness,
-    price: Number(c.quote.total) / 1_000_000,
-    reserve: Number(c.quote.reserve) / 1_000_000,
-    deliverBy: Number(c.deliverBy),
-  })
+  const candidate = candidateFacts
   const change = (c: WantChange) => ('until' in c ? { ...c, until: Number(c.until) } : c)
   const passed = (p: PassedOver) => ({
     ...candidate(p.candidate),
@@ -538,6 +552,7 @@ export function wantFacts(
     status: r ? 'booked' : 'ordered',
     chosen: candidate(choice.candidate),
     passedOver: choice.passedOver.map(passed),
+    picked: rankedFacts(choice.picked),
     order: order?.orderId ?? null,
     orderStatus: order?.status ?? null,
     reserved: r && Number(r.reserve) / 1_000_000,
@@ -569,3 +584,23 @@ export function wantOutcomeLines(
     ? bookedLines(choice, outcome.outcome.order, now, want.offsetMinutes)
     : unfundedLines(choice, outcome.outcome)
 }
+
+/** A fit as an answer's JSON carries it, priced at its listing. */
+const candidateFacts = (c: WantCandidate) => ({
+  offer: c.id,
+  item: c.version.item.name,
+  supplier: c.version.supplier,
+  supplierName: c.supplier.name,
+  testBusiness: c.testBusiness,
+  price: Number(c.quote.total) / 1_000_000,
+  reserve: Number(c.quote.reserve) / 1_000_000,
+  deliverBy: Number(c.deliverBy),
+})
+
+/** How the agent picked between sellers alone, as an answer's JSON carries it, or null. */
+export const rankedFacts = (picked: WantRanked | null) =>
+  picked && {
+    pick: picked.pick,
+    by: picked.by,
+    behind: picked.behind.map(candidateFacts),
+  }

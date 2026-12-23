@@ -1313,17 +1313,30 @@ describe("a setup's booking approval as Avow serves it", () => {
 
 describe('the setup choices a deployment publishes', () => {
   it('reads budget true or false, ignoring fields it does not know', () => {
-    expect(parseSetupChoices({ budget: true })).toEqual({ budget: true })
-    expect(parseSetupChoices({ budget: false })).toEqual({ budget: false })
+    expect(parseSetupChoices({ budget: true })).toEqual({ budget: true, options: false })
+    expect(parseSetupChoices({ budget: false })).toEqual({ budget: false, options: false })
     expect(parseSetupChoices({ budget: true, later: 'a choice from a newer deployment' })).toEqual({
       budget: true,
+      options: false,
     })
   })
 
-  it('reads anything else as no budgets, so a setup is offered as Allow once alone', () => {
+  it('reads options only where a deployment says so, so one from before takes one booking a setup', () => {
+    expect(parseSetupChoices({ budget: true, options: true })).toEqual({
+      budget: true,
+      options: true,
+    })
+    expect(parseSetupChoices({ budget: false, options: false })).toEqual({
+      budget: false,
+      options: false,
+    })
+    expect(parseSetupChoices({ budget: true, options: 'yes' })).toEqual(NO_SETUP_CHOICES)
+  })
+
+  it('reads anything else as no budgets and no options, so a setup offers one booking allowed once', () => {
     for (const json of [null, {}, { budget: 'yes' }, [], 'true']) {
       expect(parseSetupChoices(json)).toEqual(NO_SETUP_CHOICES)
     }
-    expect(NO_SETUP_CHOICES).toEqual({ budget: false })
+    expect(NO_SETUP_CHOICES).toEqual({ budget: false, options: false })
   })
 })

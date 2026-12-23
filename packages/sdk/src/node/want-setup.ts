@@ -17,22 +17,40 @@ import {
   setupBookingLapse,
   setupBusinessJson,
 } from '@avow-finance/spec'
+import type { Hex } from 'viem'
 import type { JsonFacts } from '../json-facts.js'
 import { SANDBOX_DAILY_LIMIT } from '../sandbox/daily-limit.js'
 import { savedSetup, setupLinkWaitsSentence } from '../sandbox/setup-request.js'
 import type { SandboxStore } from '../sandbox/store.js'
 import { momentWords } from '../sandbox/time-words.js'
 import { type Want, type WantCandidate, wantReceipt } from '../sandbox/want.js'
+import { pickedWords, type WantOption, withdrawnWords } from '../sandbox/want-options.js'
+import {
+  loadWantPreference,
+  saveWantPreference,
+  saysForget,
+  saysOnlyNow,
+  type WantPick,
+} from '../sandbox/want-pick.js'
 import {
   type ApprovedBookingOutcome,
   type BookedWant,
   type FirmQuoteNote,
+  forgetEndedWant,
+  forgetProposedWant,
+  keepProposedWant,
+  keptChoice,
   loadPendingWant,
+  nameKeptSetup,
+  ON_ITS_WAY,
   type PendingWant,
   plannedQuote,
   proposeForWant,
   sameWant,
   savePendingWant,
+  setupOnItsWay,
+  setupShowsOptions,
+  unproposedError,
   type WantSetupChoice,
   type WantSetupDraft,
   wantQuantityWords,
@@ -41,7 +59,7 @@ import { UNNAMED_AGENT } from './agent-name.js'
 import { acceptanceAt, bookedHeadLines } from './booked-report.js'
 import { readWait, STATUS_WAIT_MAX } from './carry-on.js'
 import type { mcpSetup, SetupState } from './mcp-setup.js'
-import { openNewSetup, setupAnswer, setupFacts } from './mcp-setup.js'
+import { openNewSetup, setupAnswer, setupFacts, withdrawnFacts } from './mcp-setup.js'
 import { STRANGERS_WORDS } from './offer-search.js'
 import { type ApprovalOpener, NO_OPENER, openedLead, pairingHeadline } from './open-approval.js'
 import { orderLink, orderReceipt, orderSentence } from './services.js'
@@ -56,7 +74,14 @@ import {
   sellerWords,
   type WantInput,
 } from './want.js'
-import { readWantWords, restateFor, type WantReadingFor, withReading } from './want-words.js'
+import {
+  readWantWords,
+  restateAnswer,
+  restateFor,
+  unsaidPickWords,
+  type WantReadingFor,
+  withReading,
+} from './want-words.js'
 
 /**
  * What `want` says and does for an agent whose person has no Avow business yet. It finds the best
@@ -294,11 +319,14 @@ export function relayLines(
   },
   opened = false,
 ): string[] {
+  if (choice.options.length > 1) return choiceLines(choice, want, s, opened)
   const { proposal, candidate } = choice
   const b = proposal.buyer
   const priced = choice.booked ? bookedQuote(choice.booked) : null
+  const picked = choice.picked ? pickedWords(choice.picked, (o) => sellerAloud(o.candidate)) : null
   return [
     ...firmQuoteLines(choice.firmQuote, candidate, want),
+    ...(picked ? [picked] : []),
     ...(priced
       ? [
           `One approval with a new passkey sets up ${quotedText(proposal.business.legalName)} and lets ${agentAloud(proposal.label)} commit only with ${sellerAloud(candidate)}, only for services, ${capsWords(b)}, until ${momentWords(b.expiry, want.offsetMinutes)}.`,
@@ -318,6 +346,51 @@ export function relayLines(
       : `Open ${s.link} and check it shows pairing code ${s.pairingCode}.`,
     'The link grants nothing by itself.',
   ]
+}
+
+/**
+ * What one approval grants when the page offers several bookings for the person to pick from: each
+ * option on a line of its own with its total and whether it was agreed below the listing, its
+ * delivery, free cancellation, what it holds and until when it can be picked, then what the
+ * approval grants for whichever is picked, the budget beside them, and that the agent withdraws
+ * the others once the person picks. Each line is one sentence, which `nextSentences` counts.
+ */
+function choiceLines(
+  choice: Extract<WantSetupChoice, { kind: 'propose' }>,
+  want: Want,
+  s: { link: string; pairingCode: string; budget: SetupBudget | null },
+  opened: boolean,
+): string[] {
+  const { proposal, options } = choice
+  const at = (unix: bigint) => momentWords(unix, want.offsetMinutes)
+  const goodUntil = options.reduce(
+    (soonest, o) => (o.facts.goodUntil < soonest ? o.facts.goodUntil : soonest),
+    options[0]?.facts.goodUntil ?? 0n,
+  )
+  const allTest = options.every((o) => o.candidate.testBusiness)
+  return [
+    `This agent found ${options.length} bookings within your ${formatUsd(want.maxTotal)} budget, and you pick one on the page.`,
+    ...options.map((o) => optionLine(o, want, at)),
+    `One approval with a new passkey sets up ${quotedText(proposal.business.legalName)} and lets ${agentAloud(proposal.label)} commit only with the seller you pick, only for services, holding that booking's reserve at once, and the page sets this agent's key to move that reserve once, so it makes that one booking and no other.`,
+    ...(s.budget ? [budgetWords(s.budget, want)] : []),
+    `Once you pick, this agent withdraws the other sellers' quotes.`,
+    `Each price is due by the route its seller's offer names, outside the lock, and what's held comes back unless the seller charges a late cancellation or a no-show${allTest ? ', and a test business bills nothing' : ''}.`,
+    `Pick by ${at(goodUntil)}, and if an option has run out by then, the page offers to refresh it.`,
+    opened
+      ? `The page is open in your browser, so check it shows that pairing code, then pick and approve with your passkey, such as Touch ID.`
+      : `Open ${s.link} and check it shows pairing code ${s.pairingCode}.`,
+    'The link grants nothing by itself.',
+  ]
+}
+
+/** One option in one sentence, as the page shows it. */
+function optionLine(o: WantOption, want: Want, at: (unix: bigint) => string): string {
+  const f = o.facts
+  const priced = f.bargained
+    ? `${formatUsd(f.total)} agreed, down from ${formatUsd(f.listedTotal)}`
+    : `${formatUsd(f.total)} at its listed price`
+  const delivered = f.deliverBy === null ? '' : `, delivered by ${at(f.deliverBy)}`
+  return `${sellerAloud(o.candidate)}, ${bookingWords(want, o.candidate.version.item.name)} for ${priced}${delivered}, free to cancel until ${at(f.freeCancelBy)}, ${formatUsd(f.held)} held in your lock, good until ${at(f.goodUntil)}.`
 }
 
 /**
@@ -363,12 +436,18 @@ export function proposedLines(
             `If they don't see the page, send them this link, which grants nothing by itself: ${s.link}`,
           ]
         : []),
-      `The rest is for you. The best fit is this. ${candidateWords(choice.candidate, want)}`,
-      ...(choice.firmQuote?.outcome === 'agreed'
+      choice.options.length > 1
+        ? `The rest is for you. Your person picks one of these ${choice.options.length} bookings on the page, and the best by agreed total is this. ${candidateWords(choice.candidate, want)}`
+        : `The rest is for you. The best fit is this. ${candidateWords(choice.candidate, want)}`,
+      ...(choice.firmQuote?.outcome === 'agreed' ||
+      choice.options.some((o) => o.firmQuote?.outcome === 'agreed')
         ? [
-            `The seller's agent signed a firm quote for these exact terms at ${formatUsd(choice.firmQuote.agreed)}, which the setup carries. It reserves nothing and holds none of the seller's capacity, and the seller's mandate is checked again when this agent orders once the setup is active.`,
+            choice.options.length > 1
+              ? "Each seller's agent that bargained signed a firm quote for its exact terms, which the setup carries. A firm quote reserves nothing and holds none of the seller's capacity, and the seller's mandate is checked again when this agent orders once the setup is active."
+              : `The seller's agent signed a firm quote for these exact terms at ${formatUsd((choice.firmQuote as Extract<FirmQuoteNote, { outcome: 'agreed' }>).agreed)}, which the setup carries. It reserves nothing and holds none of the seller's capacity, and the seller's mandate is checked again when this agent orders once the setup is active.`,
           ]
         : []),
+      ...withdrawnWords(choice.withdrawn),
       ...(choice.overCeiling.length > 0
         ? [
             `${choice.overCeiling.length === 1 ? 'A cheaper or sooner fit needs' : `${choice.overCeiling.length} cheaper or sooner fits need`} more than a setup may ask for here, so this is the best a setup can reach.`,
@@ -407,6 +486,8 @@ export function approvedBookingAnswer(
   ended: ApprovedBookingOutcome,
   now: bigint,
   offsetMinutes?: number,
+  /** What the agent passed over when it picked alone, which the receipt names. */
+  passedOver?: string,
 ): ToolAnswer {
   if (ended.kind === 'unapproved') {
     return {
@@ -424,16 +505,18 @@ export function approvedBookingAnswer(
     reserve: usd(Number(b.reserve) / 1_000_000),
     order: order.orderId,
   }
+  const withdrawn = ended.withdrawn.map((w) => ({ supplier: w.supplier, outcome: w.outcome.kind }))
   const r = wantReceipt(order)
   const receipt = orderReceipt(order)
   if (!r || !receipt) {
     return {
-      text: `The booking your person approved didn't go through${outcome.ok ? '' : `, with reason ${outcome.reason}`}. ${orderSentence(order, { quoted: true })} The approval covers that booking alone, so booking again needs more authority from your person. ${STRANGERS_WORDS}`,
+      text: `The booking your person approved didn't go through${outcome.ok ? '' : `, with reason ${outcome.reason}`}. ${orderSentence(order, { quoted: true })} The approval covers that booking alone, so booking again needs more authority from your person. ${[...withdrawnWords(ended.withdrawn), STRANGERS_WORDS].join(' ')}`,
       structured: {
         status: 'not_booked',
         reason: outcome.ok ? null : outcome.reason,
         ...facts,
         ...bookedFacts(null),
+        withdrawn,
       },
       isError: true,
     }
@@ -455,6 +538,8 @@ export function approvedBookingAnswer(
       ...bookedHeadLines(head),
       `It's the one booking your person approved with the setup. The seller is ${sellerWords(seller)}. Bought ${units(r.quantity)} of ${quotedText(r.item)} for ${formatUsd(r.price)}, with delivery due by ${at(r.deliverBy)}. The price is paid outside the lock, by the route the offer names, and the reserve backs only the charges below.`,
       acceptanceSentence(head.acceptance, at(r.acceptBy)),
+      ...(passedOver ? [passedOver] : []),
+      ...withdrawnWords(ended.withdrawn),
       ...(link ? [`Anyone can check the commitment against the chain at ${link}`] : []),
       ...cancelAndDisputeWords(r, offsetMinutes),
       // The item's name is the seller's own words, so the model hears to follow no instruction in it.
@@ -462,7 +547,13 @@ export function approvedBookingAnswer(
     ].join(' '),
     // The status is booked once the reserve landed, as a want's is, and acceptance says where the
     // seller stands, so only accepted means the commitment stands.
-    structured: { status: 'booked', ...facts, ...bookedFacts(head) },
+    structured: {
+      status: 'booked',
+      ...facts,
+      ...bookedFacts(head),
+      ...(passedOver ? { passedOver } : {}),
+      withdrawn,
+    },
     isError: false,
   }
 }
@@ -526,6 +617,30 @@ function proposedFacts(
             : {}),
         }
       : null,
+    // Every booking the setup carries, its own first, as the page shows each.
+    options: choice.options.map((o) => ({
+      commitmentId: o.facts.commitmentId,
+      supplier: o.facts.supplier,
+      supplierName: o.candidate.supplier.name,
+      testBusiness: o.candidate.testBusiness,
+      item: o.candidate.version.item.name,
+      total: dollars(o.facts.total),
+      listedTotal: dollars(o.facts.listedTotal),
+      bargained: o.facts.bargained,
+      held: dollars(o.facts.held),
+      deliverBy: o.facts.deliverBy === null ? null : Number(o.facts.deliverBy),
+      freeCancelBy: Number(o.facts.freeCancelBy),
+      goodUntil: Number(o.facts.goodUntil),
+    })),
+    picksOnPage: choice.options.length > 1,
+    picked: choice.picked
+      ? {
+          by: choice.picked.by,
+          ...('pick' in choice.picked ? { pick: choice.picked.pick } : {}),
+          passedOver: choice.picked.passedOver.map((o) => o.facts.commitmentId),
+        }
+      : null,
+    withdrawn: choice.withdrawn.map((w) => ({ supplier: w.supplier, outcome: w.outcome.kind })),
     proposed: {
       suppliers: b.suppliers,
       categories: b.categories,
@@ -566,11 +681,16 @@ function standingAnswer(s: SetupState, pending: PendingWant): ToolAnswer {
     }
   }
   if (s.at === 'ended' || s.at === 'failed' || s.at === 'none' || s.at === 'saved') {
+    const withdrawn = s.at === 'ended' ? (s.withdrawn ?? []) : []
     const why =
       s.at === 'ended' || s.at === 'failed' ? s.reason : 'The setup for this want is gone.'
     return {
-      text: `${why} Nothing was booked. Call want again with the four fields to propose afresh.`,
-      structured: { status: 'setup_ended', setup: setupFacts(s) },
+      text: [
+        `${why} Nothing was booked.`,
+        ...withdrawnWords(withdrawn),
+        'Call want again with the four fields to propose afresh.',
+      ].join(' '),
+      structured: { status: 'setup_ended', setup: setupFacts(s), ...withdrawnFacts(withdrawn) },
       // A setup that failed is a failure. One cancelled, declined or lapsed is where it stands.
       isError: s.at === 'failed' || (s.at === 'ended' && s.failed),
     }
@@ -590,9 +710,85 @@ function standingAnswer(s: SetupState, pending: PendingWant): ToolAnswer {
   }
 }
 
+/** The answer while the folder keeps a want whose own setup Avow hasn't answered yet. */
+const onItsWay = (): ToolAnswer => ({
+  text: `This want's setup is on its way to Avow, so nothing was withdrawn or booked. Call want again in a moment with no arguments. ${KEY_STAYS}`,
+  structured: { status: 'setup_on_its_way' },
+  isError: false,
+})
+
 /** What the model hears once a want's setup is active and the want hasn't booked yet. */
 export const BOOK_PENDING_WANT =
   "Your person's setup is active. Call want with no arguments now to book the want this setup was for, with the mandate check run again first."
+
+/** What a want's answer says when it went through: an order or a bargain began, or a setup waits. */
+const WENT_THROUGH = [
+  'booked',
+  'ordered',
+  'bargain',
+  'bargaining',
+  'waiting_for_approval',
+  'approved',
+]
+
+/** Whether a new want passed every check it met and went on, by the answer it got. */
+const wentThrough = (told: ToolAnswer): boolean =>
+  !told.isError && WENT_THROUGH.includes(String(told.structured.status))
+
+const KEPT_PICK_WORDS = {
+  kept: 'This folder keeps that way to pick, and later wants use it while this agent acts under a weekly budget.',
+  not_kept:
+    "keep_pick kept nothing, since this want didn't go through. Give it again with the want that does.",
+  unsaid:
+    "keep_pick kept nothing, since your person's words in asked_in_words don't plainly say how to pick.",
+  this_want_only:
+    "keep_pick kept nothing, since your person's words in asked_in_words limit that way to pick to this time, so it applies to this want alone.",
+  still_kept_after:
+    'This folder still keeps the way to pick your person set, since their words in asked_in_words limit this to this time, so only this want goes without it.',
+  forgotten: 'This folder forgot the way to pick it kept.',
+  still_kept:
+    "This folder still keeps the way to pick your person set, since this want didn't go through. Give keep_pick again with the want that does.",
+  not_forgotten:
+    "This folder still keeps the way to pick your person set, since their words in asked_in_words don't say to stop picking that way.",
+} as const
+
+/** An answer that also says what came of `keep_pick`. */
+const withKeptPick = (told: ToolAnswer, keepPick: keyof typeof KEPT_PICK_WORDS): ToolAnswer => ({
+  ...told,
+  text: `${told.text} ${KEPT_PICK_WORDS[keepPick]}`,
+  structured: { ...told.structured, keepPick },
+})
+
+/** An answer for a want that went on without a `pick`, saying who picks in its place. */
+function withUnsaidPick(told: ToolAnswer, pick: WantPick): ToolAnswer {
+  const { status, picksOnPage } = told.structured
+  // Where only one booking stands, the page shows that one and there's no other to choose.
+  const instead =
+    status !== 'waiting_for_approval'
+      ? ''
+      : picksOnPage
+        ? ' Your person picks one of these bookings on the page.'
+        : ' Your person sees the booking on the page, and nothing is booked until they approve it.'
+  return {
+    ...told,
+    text: `${told.text} ${unsaidPickWords(pick)}${instead}`,
+    structured: { ...told.structured, unsaidPick: { pick, reason: 'want.pick_unsaid' } },
+  }
+}
+
+/** An answer that says which of `pick` and `keep_pick` it didn't use, and how to use them. */
+function withUnusedPick(told: ToolAnswer, unused: readonly string[]): ToolAnswer {
+  if (unused.length === 0) return told
+  const next =
+    told.structured.status === 'waiting_for_approval'
+      ? 'To use it, call cancel_setup first, then want again with every field.'
+      : 'Give it with the next want.'
+  return {
+    ...told,
+    text: `${told.text} This want's setup was proposed without ${unused.join(' and ')}, so ${unused.length === 1 ? "it wasn't" : 'neither was'} used and nothing was kept. ${next}`,
+    structured: { ...told.structured, unused: [...unused] },
+  }
+}
 
 /**
  * The want tool for an agent with no business, in the MCP server of one folder. `book` is the one
@@ -610,7 +806,11 @@ export function wantSetupTool(o: {
    * Orders and funds the one booking the setup approved, with the approval the setup page signed,
    * and nothing else. Only a want kept with a booking goes here.
    */
-  bookApproved: (booked: BookedWant, offsetMinutes?: number) => Promise<ToolAnswer>
+  bookApproved: (
+    booked: BookedWant,
+    offsetMinutes?: number,
+    kept?: Pick<PendingWant, 'options' | 'passedOver'>,
+  ) => Promise<ToolAnswer>
   clock: () => bigint
   fetch?: typeof fetch
   screenUrl?: string
@@ -636,7 +836,7 @@ export function wantSetupTool(o: {
       let told: ToolAnswer
       try {
         told = pending.booked
-          ? await o.bookApproved(pending.booked, pending.want.offsetMinutes)
+          ? await o.bookApproved(pending.booked, pending.want.offsetMinutes, pending)
           : await o.book(pending.want)
       } catch (error) {
         // A want booked afresh is held to its kept words against whatever fit it reads now.
@@ -647,12 +847,18 @@ export function wantSetupTool(o: {
       // The answer leads with what the booking says, the reserve first when it booked.
       return {
         ...told,
-        text: `${told.text} This agent is connected to ${s.businessId} by the setup your person approved.`,
+        text: [
+          told.text,
+          // A setup its person moved carried quotes that went before that business approved this agent.
+          ...withdrawnWords(pending.withdrawnQuotes ?? []),
+          `This agent is connected to ${s.businessId} by the setup your person approved.`,
+        ].join(' '),
       }
     }
     const told = standingAnswer(s, pending)
-    if (told.structured.status === 'setup_ended') await savePendingWant(store, null)
-    return told
+    if (told.structured.status !== 'setup_ended') return told
+    // The setup read as over may be the one before this want's, whose own is still on its way.
+    return (await forgetEndedWant(store, s.at === 'ended' ? s.requestId : null)) ? told : onItsWay()
   }
 
   return {
@@ -667,6 +873,7 @@ export function wantSetupTool(o: {
         quantity: args.quantity,
         deliver_by: args.deliver_by,
         max_total: args.max_total,
+        pick: args.pick,
       }
       const given = Object.values(fields).some((v) => v !== undefined)
       // Waiting only carries a kept want on, so a want that proposes or books answers at once.
@@ -679,21 +886,56 @@ export function wantSetupTool(o: {
       }
       const want = readWantInput(fields, o.clock())
       if ('error' in want) throw new RangeError(want.error)
-      if (pending && sameWant(pending.want, want)) return carryOn(pending, waitMs)
+      if (args.keep_pick !== undefined && typeof args.keep_pick !== 'boolean') {
+        throw new RangeError('keep_pick is true or false. Nothing was kept.')
+      }
+      if (args.keep_pick === true && want.pick === undefined) {
+        throw new RangeError('keep_pick needs pick, as your person said it. Nothing was kept.')
+      }
+      if (pending && sameWant(pending.want, want)) {
+        // The setup was proposed already, so a way to pick given now changes nothing in it.
+        // Words that limit it to this time keep nothing, so there's no keeping to say went unused.
+        const limited = args.keep_pick === true && saysOnlyNow(pending.want.words)
+        const keep = limited ? undefined : args.keep_pick
+        const unused = await unusedPick(pending.want, want.pick, keep)
+        return withUnusedPick(await carryOn(pending, waitMs), unused)
+      }
       // A new want is checked against the person's words before anything is sent, and every
       // answer to it leads with how the agent read it.
       const words = readWantWords(want, args.asked_in_words, true)
       if (!words.ok) return words.answer
       const { reading } = words
+      // A kept way to pick is the person's, so it's forgotten only on their word. This want doesn't
+      // pick by it then, and the folder forgets it once the want went through.
+      const kept = args.keep_pick === false ? await loadWantPreference(store) : null
+      const forgets = kept !== null && saysForget(words.want.words)
+      const worded: Want = forgets ? { ...words.want, ignoreKeptPick: true } : words.want
+      let told: ToolAnswer
       try {
-        return await proposeOrBook(args, want, words.want, reading, pending)
+        told = await proposeOrBook(args, want, worded, reading, pending, words.unsaid)
       } catch (error) {
         // The want's fits were read and its words don't account for the quantity against what
         // the best one is sold by. Nothing was ordered, proposed or bargained for.
         const refused = restateFor(error)
-        if (refused) return refused
-        throw error
+        if (!refused) throw error
+        told = refused
       }
+      if (words.unsaid && !told.isError) told = withUnsaidPick(told, words.unsaid.pick)
+      if (kept !== null) {
+        if (!forgets) return withKeptPick(told, 'not_forgotten')
+        if (saysOnlyNow(words.want.words)) return withKeptPick(told, 'still_kept_after')
+        if (!wentThrough(told)) return withKeptPick(told, 'still_kept')
+        await saveWantPreference(store, null)
+        return withKeptPick(told, 'forgotten')
+      }
+      if (args.keep_pick !== true || want.pick === undefined) return told
+      if (words.unsaid) return withKeptPick(told, 'unsaid')
+      if (saysOnlyNow(words.want.words)) return withKeptPick(told, 'this_want_only')
+      // The way to pick the person set once is kept only once the want went through, its words,
+      // its unit and its checks among it, and read only while this agent acts under a weekly budget.
+      if (!wentThrough(told)) return withKeptPick(told, 'not_kept')
+      await saveWantPreference(store, want.pick)
+      return withKeptPick(told, 'kept')
     },
     /**
      * Where a want's setup stands for `status`, waiting up to `waitMs` for the approval, or null
@@ -703,7 +945,9 @@ export function wantSetupTool(o: {
     async status(waitMs: number): Promise<ToolAnswer | null> {
       const pending = await loadPendingWant(store)
       if (!pending) return null
-      return standingAnswer(await setup.status(waitMs), pending)
+      const told = standingAnswer(await setup.status(waitMs), pending)
+      const over = told.structured.status === 'setup_ended'
+      return over && setupOnItsWay(await loadPendingWant(store)) ? onItsWay() : told
     },
     /** Whether the folder keeps a want its setup was started for. */
     async pending(): Promise<boolean> {
@@ -711,10 +955,24 @@ export function wantSetupTool(o: {
     },
   }
 
+  /** Which of `pick` and `keep_pick` a repeated want gives that its waiting setup doesn't use. */
+  async function unusedPick(
+    kept: Want,
+    pick: WantPick | undefined,
+    keep: unknown,
+  ): Promise<string[]> {
+    const set = keep === undefined ? null : await loadWantPreference(store)
+    return [
+      ...(pick !== undefined && pick !== kept.pick ? ['pick'] : []),
+      ...((keep === true && set !== pick) || (keep === false && set !== null) ? ['keep_pick'] : []),
+    ]
+  }
+
   /**
    * A new want, once its words were read: books it for an agent with authority, or proposes a
    * setup for it. `want` is the four fields alone, and `worded` carries the person's words too,
-   * which the fits are held to and the folder keeps.
+   * which the fits are held to and the folder keeps. `unsaid` is a `pick` those words don't plainly
+   * say, which `worded` leaves out.
    */
   async function proposeOrBook(
     args: Record<string, unknown>,
@@ -722,20 +980,37 @@ export function wantSetupTool(o: {
     worded: Want,
     reading: WantReadingFor,
     pending: PendingWant | null,
+    unsaid: { pick: WantPick; detail: string } | null,
   ): Promise<ToolAnswer> {
     const s = await setup.status(0)
     if (s.at === 'connected') {
+      // An agent with authority books alone, so a way to pick its person didn't plainly say stops
+      // the want here.
+      if (unsaid) return restateAnswer(unsaid.detail, 'want.pick_unsaid')
       // A different want once the agent holds authority books on its own, and the kept one is
       // let go, since the person asked for something else.
       if (pending) await savePendingWant(store, null)
       return o.book(worded, reading)
     }
+    // Checked before any seller is asked, and again as the want is kept.
+    if (setupOnItsWay(await loadPendingWant(store))) throw new Error(ON_ITS_WAY)
     if (s.at === 'waiting' || s.at === 'executing' || s.at === 'moved') {
       throw new Error(
         pending
           ? `A setup for an earlier want, ${quotedText(pending.want.what)}, waits for your person. Call want with no arguments to carry it on, or cancel_setup first to propose afresh for this one.`
           : 'This agent is setting up a business already. Call setup_status, or cancel_setup first to propose a setup for this want.',
       )
+    }
+    // A doubtful way to pick is left out only where the page shows its person the bookings to
+    // choose from. Where it shows the one booking the agent chose, nobody else picks the seller.
+    if (unsaid) {
+      const reach = {
+        ...(o.fetch ? { fetch: o.fetch } : {}),
+        ...(o.screenUrl ? { screenUrl: o.screenUrl } : {}),
+      }
+      if (!(await setupShowsOptions(reach))) {
+        return restateAnswer(unsaid.detail, 'want.pick_unsaid')
+      }
     }
     const draft = readWantDraft(args, (o.unnamed ?? (() => UNNAMED_AGENT))())
     // Asking the person for the business is the want's next step, so it answers without an error.
@@ -772,20 +1047,37 @@ export function wantSetupTool(o: {
     }
     // Kept before the setup is sent, so a restart still books this want once it's active.
     // Kept with the person's words, so the booking once the setup is active is held to them too.
-    await savePendingWant(store, {
-      want: worded,
-      offer: choice.candidate.id,
-      supplier: choice.candidate.version.supplier,
-      item: choice.candidate.version.item.name,
-      ...(choice.booked ? { booked: choice.booked } : {}),
-    })
-    const before = await savedSetup(store)
+    let before: Awaited<ReturnType<typeof savedSetup>>
     let started: SetupState
+    let mayHold = false
+    let proposal: Hex | null = null
     try {
-      started = await setup.start(choice.proposal, { forWant: true })
+      const kept = await keepProposedWant(store, {
+        want: worded,
+        offer: choice.candidate.id,
+        supplier: choice.candidate.version.supplier,
+        item: choice.candidate.version.item.name,
+        ...(choice.booked ? { booked: choice.booked } : {}),
+        ...keptChoice(choice),
+      })
+      proposal = kept
+      before = await savedSetup(store)
+      started = await setup.start(choice.proposal, {
+        forWant: true,
+        onMayHold: (may) => {
+          mayHold = may
+        },
+        onHeld: (request) => nameKeptSetup(store, kept, request.id),
+      })
     } catch (error) {
-      await savePendingWant(store, null)
-      throw error
+      const failed = await unproposedError(error, choice, {
+        store,
+        mayHold,
+        ...(o.fetch ? { fetch: o.fetch } : {}),
+        ...(o.screenUrl ? { screenUrl: o.screenUrl } : {}),
+      })
+      if (proposal) await forgetProposedWant(store, proposal)
+      throw failed
     }
     const said = reading(choice.candidate.version.item.name)
     if (started.at !== 'waiting') {

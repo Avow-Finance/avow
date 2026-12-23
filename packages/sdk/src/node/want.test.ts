@@ -70,6 +70,7 @@ const choice: Extract<WantChoice, { kind: 'book' }> = {
   candidate: candidate(true),
   terms,
   builtAt: NOW,
+  picked: null,
   authorized: {
     perCommitment: dollars(80),
     atOnce: dollars(80),
@@ -148,8 +149,8 @@ describe("a want's fields", () => {
       ),
     })
     // The tool takes the same four, none required by the schema since a call with none carries
-    // on the want a setup or a tender was started for, the three a setup drafts from, and
-    // whether to run a tender.
+    // on the want a setup or a tender was started for, the three a setup drafts from, whether to
+    // run a tender, and how the person said to pick between sellers.
     const tool = MCP_TOOLS.find((t) => t.name === 'want')
     expect('required' in (tool?.inputSchema ?? {})).toBe(false)
     expect(Object.keys(tool?.inputSchema.properties ?? {}).sort()).toEqual(
@@ -161,6 +162,8 @@ describe("a want's fields", () => {
         'asked_in_words',
         'tender',
         'wait_seconds',
+        'pick',
+        'keep_pick',
       ].sort(),
     )
   })

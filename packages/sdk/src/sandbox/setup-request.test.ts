@@ -25,9 +25,11 @@ import { generatePrivateKey } from 'viem/accounts'
 import { Account } from 'viem/tempo'
 import { describe, expect, it, vi } from 'vitest'
 import { accountSigner, signMandate } from '../sign.js'
+import { setup as wantSetup } from '../test/quoted-want.js'
 import { deployment, domain, LOCK, supplier, TOKEN } from '../test/sandbox-business.js'
 import { approvalLink } from './connect.js'
 import { sandboxMandate } from './mandate.js'
+import type { SetupProposal } from './setup-request.js'
 import { loadAgentItem, memoryStore } from './store.js'
 import { momentWords } from './time-words.js'
 
@@ -95,6 +97,8 @@ function avow(
     ceilings?: SetupCeilings
     /** Whether Avow says it takes a budget, or nothing, as a deployment from before budgets. */
     budgets?: boolean
+    /** The option the setup's page asks to refresh, said with every answer. */
+    refreshes?: string
   } = {},
 ) {
   const asks: { body: unknown; signer: string; lock: string }[] = []
@@ -168,6 +172,9 @@ function avow(
         basis: { mandate: null },
         requestedAt: String(NOW),
         expiresAt: String(NOW + 1800n),
+        ...(o.refreshes
+          ? { bookingRefresh: { revision: 0, wanted: true, option: o.refreshes } }
+          : {}),
       }
       return json({ ...request, status: state })
     }
@@ -715,6 +722,47 @@ describe('setting a business up from the agent', () => {
     ).rejects.toThrow('another setup')
   })
 
+  it('says whether Avow may hold a proposal, and takes it back only for a definite refusal', async () => {
+    const heard = async (send: typeof fetch, given = proposal) => {
+      const told: boolean[] = []
+      await setUpAvow({
+        proposal: given,
+        store: memoryStore(),
+        fetch: send,
+        pollEvery: 1,
+        onMayHold: (may) => told.push(may),
+      }).catch(() => {})
+      return told
+    }
+    const answering = (answer: () => Response): typeof fetch => {
+      const world = avow()
+      return (async (input, init) =>
+        new URL(String(input)).pathname === SANDBOX_PATHS.setupRequests
+          ? answer()
+          : world.fetch(input, init)) as typeof fetch
+    }
+    const refusal = { error: { reason: 'setup.over_ceiling', message: 'Over the ceiling' } }
+    expect(await heard(answering(() => Response.json(refusal, { status: 409 })))).toEqual([
+      true,
+      false,
+    ])
+    // Avow took the setup, or an answer nobody can read leaves that unknown.
+    expect(await heard(avow().fetch)).toEqual([true])
+    expect(await heard(avow({ reworded: true }).fetch)).toEqual([true])
+    expect(await heard(answering(() => Response.json({ id: 'odd' })))).toEqual([true])
+    // No answer came before the client gave up.
+    const clock = vi.spyOn(Date, 'now')
+    const lost = answering(() => {
+      clock.mockReturnValue(Number(NOW + 600n) * 1000)
+      throw new Error('socket closed')
+    })
+    expect(await heard(lost)).toEqual([true])
+    clock.mockRestore()
+    // Nothing is sent for a proposal the SDK refuses.
+    const ceilings = { ...NO_SETUP_CEILINGS, capPerCommitment: 1n }
+    expect(await heard(avow({ ceilings }).fetch)).toEqual([])
+  })
+
   it('refuses to start in a folder that already has an agent, or to resume one it never started', async () => {
     const world = avow()
     await expect(setUpAvow({ store: memoryStore(), fetch: world.fetch })).rejects.toThrow(
@@ -784,6 +832,42 @@ describe("refreshing a waiting setup's booking", () => {
       'approved',
       'enrolled',
     ])
+  })
+})
+
+describe('telling a refresh of one option', () => {
+  it("names the option the page asked about, and not the setup's own booking", async () => {
+    const OWN = `0x${'c1'.repeat(32)}`
+    const OPTION = `0x${'c2'.repeat(32)}`
+    const world = avow({ activeAfter: 2, refreshes: OPTION })
+    const told: string[] = []
+    let calls = 0
+    // Only a setup that approves a booking says where one stands for refreshing.
+    const { chainId: _, ...booking } = wantSetup(undefined).terms
+    await setUpAvow({
+      proposal: booking as SetupProposal,
+      store: memoryStore(),
+      fetch: world.fetch,
+      pollEvery: 1,
+      onEvent: (e) => {
+        if (e.type === 'booking_refreshed') told.push(e.booking.commitmentId)
+      },
+      refreshBooking: async (request) => {
+        calls += 1
+        if (calls > 1) return null
+        const alternative = { booking: { commitmentId: OPTION }, buyer: {}, reasons: {} }
+        return {
+          ...request,
+          terms: {
+            ...request.terms,
+            booking: { commitmentId: OWN },
+            alternatives: [alternative],
+          } as never,
+          bookingRefresh: { revision: 1, wanted: false },
+        }
+      },
+    })
+    expect(told).toEqual([OPTION])
   })
 })
 

@@ -79,6 +79,7 @@ const ordered = (
   booked,
   outcome: ok ? { ok: true, order } : { ok: false, reason, order },
   seller: { name: 'Tinderbrook Compute (test business)', testBusiness: true },
+  withdrawn: [],
   authorized: {
     perCommitment: 76_800_000n,
     atOnce: 76_800_000n,
@@ -137,6 +138,21 @@ describe("the report of a setup's one approved booking", () => {
     expect(told.text).toMatch(/^The booking your person approved didn't go through/)
     expect(told.text).not.toMatch(/Receipt:|Stop new commitments/)
     expect(told.structured).toMatchObject({ status: 'not_booked', acceptance: null, receipt: null })
+  })
+
+  it("says what came of the quotes the person didn't pick when the booking didn't go through", () => {
+    const lapsed = { ...reserved, status: 'expired', reserve: undefined } as unknown as ServiceOrder
+    const told = approvedBookingAnswer(
+      {
+        ...ordered(lapsed, false, 'order.expired'),
+        withdrawn: [{ supplier: 'other', askId: 'x', outcome: { kind: 'withdrawn' } }],
+      } as ApprovedBookingOutcome,
+      NOW,
+    )
+    expect(told.text).toContain("This agent withdrew 1 firm quote it won't take.")
+    expect(told.structured).toMatchObject({
+      withdrawn: [{ supplier: 'other', outcome: 'withdrawn' }],
+    })
   })
 
   it("quotes the item's name as the seller's words when the booking didn't go through", () => {

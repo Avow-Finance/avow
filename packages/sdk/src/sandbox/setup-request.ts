@@ -16,6 +16,7 @@ import {
   SETUP_CANCELLATION_HEADER,
   SETUP_MOVE_READ,
   type SellerMandateTerms,
+  type SetupAlternative,
   type SetupAsked,
   type SetupBooking,
   type SetupBookingAnswer,
@@ -34,12 +35,14 @@ import {
   setupCeilingProblem,
   setupHash,
   setupOfferedBudgetProblem,
+  setupOptionFor,
+  setupOptionsOf,
   setupSigningKeyDigest,
   toWire,
 } from '@avow-finance/spec'
 import { type Address, type Hex, isAddressEqual, zeroAddress } from 'viem'
 import { generatePrivateKey, privateKeyToAccount } from 'viem/accounts'
-import { avowRequests } from '../http.js'
+import { AvowApiError, avowRequests } from '../http.js'
 import { platformStore } from './agent.js'
 import {
   approvalLink,
@@ -54,6 +57,7 @@ import { loadSandboxDeployment } from './deployment.js'
 import { SANDBOX_SCREEN_URL } from './session.js'
 import { type AgentItem, loadAgentItem, readJson, type SandboxStore, write } from './store.js'
 import { momentWords } from './time-words.js'
+import { type WantWithdrawal, withdrawnWords, withWords } from './want-options.js'
 
 /**
  * Setting a business up from the agent's side. The agent makes its own key, drafts the business,
@@ -109,6 +113,12 @@ export interface SetupProposal {
    * booking only, as `wantBudget` builds it. The agent offers it and never picks.
    */
   budget?: SetupBudget
+  /**
+   * The other bookings the person may pick on the page instead of `booking`, each another
+   * seller's, with the mandate allowing it once and its reasons, as `want` builds them when several
+   * sellers fit. Absent when the setup offers one booking.
+   */
+  alternatives?: SetupAlternative[]
 }
 
 /**
@@ -174,7 +184,14 @@ export type SetupEvent =
    * The person signed in to a business they already have from the setup page, so the agent asks
    * for authority from whichever business approves its key, with the link that opens its request.
    */
-  | { type: 'moved'; requestId: string; link: string; pairingCode: string }
+  | {
+      type: 'moved'
+      requestId: string
+      link: string
+      pairingCode: string
+      /** What came of withdrawing each firm quote the setup carried, none when it carried none. */
+      withdrawn: WantWithdrawal[]
+    }
   | Extract<ConnectEvent, { type: 'bound' | 'approved' | 'enrolled' | 'supplier' }>
 
 export interface SetUpOptions {
@@ -201,6 +218,23 @@ export interface SetUpOptions {
    * once it sent one, or null when it sent nothing. Left out, a setup's booking is never refreshed.
    */
   refreshBooking?: SetupBookingRefresher
+  /**
+   * Hears whether Avow may hold the proposal: true just before it's sent, and false once Avow
+   * definitely refused it. Never called, nothing was sent. When a call fails and true was the last
+   * word, Avow may hold the setup, so nothing it carries should be taken back.
+   */
+  onMayHold?: (may: boolean) => void
+  /**
+   * Withdraws the firm quotes the setup carried and says what came of each. Called once the setup
+   * is read to have ended or moved to a business its person already has, when it can never land.
+   * Left out, the quotes are left to lapse.
+   */
+  withdrawQuotes?: (over: SetupRequest) => Promise<WantWithdrawal[]>
+  /**
+   * Hears the request Avow holds the proposal under, once the folder keeps its id and before any
+   * event, so what a caller keeps beside the setup can name it. A failure never ends the setup.
+   */
+  onHeld?: (request: SetupRequest) => Promise<void>
 }
 
 /**
@@ -224,6 +258,14 @@ interface SetupItem {
 }
 
 const KEY = /^0x[0-9a-fA-F]{64}$/
+
+/**
+ * The key the folder's setup asked with, which signs its firm quote asks and their withdrawals
+ * until the setup is active, or null when the folder holds no setup. It never leaves the folder.
+ */
+export async function setupAskingKey(store: SandboxStore): Promise<Hex | null> {
+  return (await loadSetupItem(store))?.agentKey ?? null
+}
 
 async function loadSetupItem(store: SandboxStore): Promise<SetupItem | null> {
   const text = await store.read('setup')
@@ -346,6 +388,7 @@ async function askOf(
       ...(proposal.booking ? { booking: proposal.booking } : {}),
       ...(proposal.asked ? { asked: proposal.asked } : {}),
       ...(proposal.budget ? { budget: proposal.budget } : {}),
+      ...(proposal.alternatives ? { alternatives: proposal.alternatives } : {}),
     },
     reason: 'new_business',
     signingKeyProof: proof,
@@ -412,10 +455,13 @@ async function withBudgetIfTaken(
 ): Promise<SetupProposal> {
   const { budget, booking, ...rest } = proposal
   if (!budget) return proposal
+  // A budget stands beside every booking the person may pick, as Avow checks it.
+  const bookings =
+    booking === undefined ? [] : [booking, ...(proposal.alternatives ?? []).map((a) => a.booking)]
   const taken =
     booking !== undefined &&
     (await readSetupChoices(c.deployment, c.send)).budget &&
-    setupOfferedBudgetProblem(budget, booking, c) === null
+    bookings.every((b) => setupOfferedBudgetProblem(budget, b, c) === null)
   if (taken) return proposal
   return booking === undefined ? rest : { ...rest, booking }
 }
@@ -554,7 +600,12 @@ export async function setUpAvow(o: SetUpOptions): Promise<AgentItem> {
     const { buyer, seller } = proposal
     // The seller's signing key isn't made yet, and no ceiling reads it.
     const terms = { buyer, seller: seller ? { ...seller, signingKey: zeroAddress } : null }
-    const problem = setupCeilingProblem(terms, { now, ceilings })
+    const problem =
+      setupCeilingProblem(terms, { now, ceilings }) ??
+      (proposal.alternatives ?? [])
+        .map((a) => setupCeilingProblem({ buyer: a.buyer, seller: null }, { now, ceilings }))
+        .find((p) => p !== null) ??
+      null
     if (problem) throw new SetupProposalRefused(problem)
     proposal = await withBudgetIfTaken(proposal, { deployment, send, now, ceilings })
   }
@@ -582,7 +633,16 @@ export async function setUpAvow(o: SetUpOptions): Promise<AgentItem> {
       { agentKey: client.agentKey, signingHex: item.signingKey },
       deployment,
     )
-    request = await client.start(body)
+    o.onMayHold?.(true)
+    try {
+      request = await client.start(body)
+    } catch (error) {
+      // An answer the SDK can't use, or none in time, leaves it unknown whether Avow took the setup.
+      if (error instanceof AvowApiError && error.definite && error.status >= 400) {
+        o.onMayHold?.(false)
+      }
+      throw error
+    }
     // Avow's answer has to be the setup asked for, with these terms, by this key.
     const sent = setupAskJson.parse(toWire(body))
     const asked = { kind: 'setup' as const, reason: sent.reason, terms: sent.terms }
@@ -597,9 +657,10 @@ export async function setUpAvow(o: SetUpOptions): Promise<AgentItem> {
     }
     request = await client.read(item.requestId)
     const ended = setupEndedSentence(request)
-    if (ended) throw new Error(ended)
+    if (ended) throw await endedError(ended, request, o)
   }
   await write(store, 'setup', { ...item, requestId: request.id } satisfies SetupItem)
+  if (proposal) await o.onHeld?.(request).catch(() => {})
   if (setupMoved(request)) {
     return connectInstead({ o, store, deployment, item, request, send })
   }
@@ -624,7 +685,7 @@ export async function setUpAvow(o: SetUpOptions): Promise<AgentItem> {
       return connectInstead({ o, store, deployment, item, request, send })
     }
     const ended = setupEndedSentence(request)
-    if (ended) throw new Error(ended)
+    if (ended) throw await endedError(ended, request, o)
     if (request.status.state === 'waiting') {
       o.onEvent?.({ type: 'waiting', expiresAt: request.expiresAt })
       request = await refreshed(request, client, o)
@@ -656,6 +717,14 @@ export async function setUpAvow(o: SetUpOptions): Promise<AgentItem> {
   })
 }
 
+/** What came of withdrawing a setup's quotes once it can never land. A failure never ends the wait. */
+const quotesWithdrawn = async (over: SetupRequest, o: SetUpOptions): Promise<WantWithdrawal[]> =>
+  (await o.withdrawQuotes?.(over).catch(() => [])) ?? []
+
+/** The error for a setup that ended, saying what came of the quotes it carried. */
+const endedError = async (ended: string, over: SetupRequest, o: SetUpOptions): Promise<unknown> =>
+  withWords(new Error(ended), withdrawnWords(await quotesWithdrawn(over, o)))
+
 /**
  * Whether the agent can get a fresh quote for a setup's booking while it waits: Avow serves where
  * the booking stands for refreshing, so it takes refreshes, and the buyer's mandate covers every
@@ -678,7 +747,10 @@ async function refreshed(
   const answered = await o
     .refreshBooking(request, (body) => client.refresh(request.id, body))
     .catch(() => null)
-  const booking = answered?.terms.booking
+  // The booking refreshed is the one the page asked about, the setup's own when it named none.
+  const options = answered ? setupOptionsOf(answered.terms) : []
+  const named = request.bookingRefresh?.option
+  const booking = (named === undefined ? options[0] : setupOptionFor(options, named))?.booking
   const revision = answered?.bookingRefresh?.revision
   if (!answered || booking === undefined || revision === undefined) return answered ?? request
   o.onEvent?.({ type: 'booking_refreshed', revision, booking })
@@ -703,11 +775,13 @@ async function connectInstead(m: {
   const label = m.request.terms.label
   const signingKey = item.signingKey ? privateKeyToAccount(item.signingKey).address : undefined
   const moved = standing(m.request, o.consoleUrl)
+  const withdrawn = await quotesWithdrawn(m.request, o)
   o.onEvent?.({
     type: 'moved',
     requestId: m.request.id,
     link: moved.link,
     pairingCode: moved.pairingCode,
+    withdrawn,
   })
   const businessId = await waitToBeBound({
     deployment: m.deployment,

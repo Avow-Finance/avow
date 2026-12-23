@@ -336,3 +336,14 @@ export function wantTenderTool(deps: WantTenderToolDeps) {
     },
   }
 }
+
+/** A tender's answer, saying `pick` and `keep_pick` weren't used when the call gave either. */
+export function withTenderPick(told: ToolAnswer, args: Record<string, unknown>): ToolAnswer {
+  const unused = ['pick', 'keep_pick'].filter((f) => args[f] !== undefined)
+  if (unused.length === 0) return told
+  return {
+    ...told,
+    text: `${told.text} A tender is awarded on price alone, so ${unused.join(' and ')} went unused and nothing was kept.`,
+    structured: { ...told.structured, unused },
+  }
+}

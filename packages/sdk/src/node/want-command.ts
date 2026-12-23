@@ -1,4 +1,5 @@
 import { quotedText } from '@avow-finance/spec'
+import type { Hex } from 'viem'
 import { sandboxBookingRefresher } from '../sandbox/booking-refresh.js'
 import {
   type ServiceBuyStep,
@@ -16,12 +17,26 @@ import {
 import { loadAgentItem, type SandboxStore } from '../sandbox/store.js'
 import { sandboxTestBusinesses } from '../sandbox/test-sellers.js'
 import { type Want, wantReceipt } from '../sandbox/want.js'
+import { withdrawnWords } from '../sandbox/want-options.js'
+import type { WantPick } from '../sandbox/want-pick.js'
 import {
   bookSetupBooking,
+  forgetEndedWant,
+  forgetProposedWant,
+  keepProposedWant,
+  keptChoice,
   loadPendingWant,
+  nameKeptSetup,
+  ON_ITS_WAY,
+  optionWithdrawer,
+  type PendingWant,
   proposeForWant,
   sameWant,
   savePendingWant,
+  setupOnItsWay,
+  setupShowsOptions,
+  unproposedError,
+  withdrawSetupQuotes,
 } from '../sandbox/want-setup.js'
 import { AWARD_COMMANDS, awardBookedHead } from './auction-words.js'
 import { namerFrom } from './business-words.js'
@@ -40,7 +55,7 @@ import {
   unproposedLines,
 } from './want-setup.js'
 import { tenderEndLines, tenderPostedLines } from './want-tender.js'
-import { readWantWords, restateFor } from './want-words.js'
+import { readWantWords, restateFor, unsaidPickWords } from './want-words.js'
 
 /**
  * `avow-sandbox want` from a terminal. It reads the want from flags, sets a business up first from
@@ -87,7 +102,7 @@ const stepLine = (step: ServiceBuyStep): string =>
  */
 function approvedLine(event: SetupEvent, offsetMinutes?: number): string | null {
   if (event.type === 'moved') {
-    return `Your person signed in to a business they already have instead of setting up a new one, so nothing is set up and this agent's key asks that business for authority, with the same pairing code ${event.pairingCode}. Its administrator approves it in their console, and if your person closed the page before approving, send them this link, which grants nothing by itself. ${event.link}`
+    return `Your person signed in to a business they already have instead of setting up a new one, so nothing is set up and this agent's key asks that business for authority, with the same pairing code ${event.pairingCode}. Its administrator approves it in their console, and if your person closed the page before approving, send them this link, which grants nothing by itself. ${[event.link, ...withdrawnWords(event.withdrawn)].join(' ')}`
   }
   if (event.type === 'executing') {
     return "Approved. Avow is carrying the setup out, and the agent holds nothing until it's done."
@@ -149,26 +164,35 @@ async function setUpForWant(
   if ('error' in draft) return [draft.error]
   const choice = await proposeForWant(want, draft, { store, ...reach })
   if (choice.kind !== 'propose') return unproposedLines(choice, want)
-  sayReading(choice.candidate.version.item.name)
-  io.out(`The best fit is this. ${candidateWords(choice.candidate, want)}`)
-  // Kept before the setup is sent, as the MCP server keeps it, so the booking a setup approves is
-  // funded exactly once it's active, by this run or by the next want for the same thing.
-  await savePendingWant(store, {
-    want,
-    offer: choice.candidate.id,
-    supplier: choice.candidate.version.supplier,
-    item: choice.candidate.version.item.name,
-    ...(choice.booked ? { booked: choice.booked } : {}),
-  })
   let asked = false
+  let mayHold = false
+  let proposal: Hex | null = null
   try {
+    sayReading(choice.candidate.version.item.name)
+    io.out(`The best fit is this. ${candidateWords(choice.candidate, want)}`)
+    // Kept before the setup is sent, as the MCP server keeps it, so the booking a setup approves is
+    // funded exactly once it's active, by this run or by the next want for the same thing.
+    const kept = await keepProposedWant(store, {
+      want,
+      offer: choice.candidate.id,
+      supplier: choice.candidate.version.supplier,
+      item: choice.candidate.version.item.name,
+      ...(choice.booked ? { booked: choice.booked } : {}),
+      ...keptChoice(choice),
+    })
+    proposal = kept
     await setUpAvow({
       store,
       proposal: choice.proposal,
       forWant: true,
+      onMayHold: (may) => {
+        mayHold = may
+      },
+      onHeld: (request) => nameKeptSetup(store, kept, request.id),
       signal,
       ...reach,
       refreshBooking: sandboxBookingRefresher({ store, ...reach }),
+      withdrawQuotes: (over) => withdrawSetupQuotes(over, { store, ...reach }),
       ...(io.pollEvery ? { pollEvery: io.pollEvery } : {}),
       onEvent: (event) => {
         if (event.type === 'asked') {
@@ -184,6 +208,7 @@ async function setUpForWant(
               '',
               ...relay.map((line) => `  ${line}`),
               '',
+              ...withdrawnWords(choice.withdrawn),
               `${pageWords(choice.booked !== null)} ${setupLinkWaitsSentence(event.earlierLink, event.expiresAt, want.offsetMinutes)} ${
                 choice.booked
                   ? "Once it's approved, this funds that one booking and no other, with the mandate check run again first."
@@ -198,11 +223,25 @@ async function setUpForWant(
       },
     })
   } catch (error) {
-    // Nothing was asked, so there's no setup for the kept want to wait on.
-    if (!asked) await savePendingWant(store, null)
-    throw error
+    if (asked) throw error
+    // Nothing was asked, so there's no setup for the kept want to wait on, and the quotes it
+    // carried are withdrawn unless Avow may hold it.
+    const failed = await unproposedError(error, choice, { store, mayHold, ...reach })
+    if (proposal) await forgetProposedWant(store, proposal)
+    throw failed
   }
   return true
+}
+
+/**
+ * Says a way to pick given now goes unused, since the booking the folder's setup carries was fixed
+ * when it was proposed. A setup that carries none books by the want as it's given now.
+ */
+function sayUnusedPick(io: WantCommandIo, kept: PendingWant, asked: WantPick | undefined): void {
+  if (!kept.booked || asked === undefined || asked === kept.want.pick) return
+  io.out(
+    `This want's setup was proposed without --pick ${asked}, so it isn't used. To use it, run avow-sandbox set-up cancel while the setup waits, then this want again.`,
+  )
 }
 
 /**
@@ -213,17 +252,25 @@ async function setUpForWant(
  * different want while the kept setup can still lead to authority is refused, and the kept want
  * stays. True once the agent holds the setup's authority, which only the person's approval gives.
  */
-async function resumeKeptSetup(io: WantCommandIo, want: Want): Promise<'none' | true | string[]> {
+async function resumeKeptSetup(
+  io: WantCommandIo,
+  want: Want,
+  asked: WantPick | undefined,
+): Promise<'none' | true | string[]> {
   const { store, signal } = io
   const reach = io.fetch ? { fetch: io.fetch } : {}
   const kept = await loadPendingWant(store)
   if (!kept) return 'none'
   const standing = await readSetupStanding({ store, ...reach })
-  if (!standing) return 'none'
+  // Another process may be sending the setup for the want this folder keeps.
+  if (!standing) return setupOnItsWay(kept) ? [ON_ITS_WAY] : 'none'
   const ended = setupEndedSentence(standing.request)
   if (ended) {
-    await savePendingWant(store, null)
-    io.out(`${ended} Proposing a fresh setup for this want.`)
+    const withdrawn = await withdrawSetupQuotes(standing.request, { store, ...reach })
+    if (!(await forgetEndedWant(store, standing.request.id))) return [ON_ITS_WAY]
+    io.out(
+      [ended, ...withdrawnWords(withdrawn), 'Proposing a fresh setup for this want.'].join(' '),
+    )
     return 'none'
   }
   const waiting = standing.request.status.state === 'waiting'
@@ -241,11 +288,13 @@ async function resumeKeptSetup(io: WantCommandIo, want: Want): Promise<'none' | 
         ? 'Carrying on the setup this folder started for this want, which your person moved to a business they already have.'
         : 'Carrying on the setup this folder started for this want, which your person approved.',
   )
+  sayUnusedPick(io, kept, asked)
   await setUpAvow({
     store,
     signal,
     ...reach,
     refreshBooking: sandboxBookingRefresher({ store, ...reach }),
+    withdrawQuotes: (over) => withdrawSetupQuotes(over, { store, ...reach }),
     ...(io.pollEvery ? { pollEvery: io.pollEvery } : {}),
     onEvent: (event) => {
       if (event.type === 'asked') {
@@ -312,7 +361,7 @@ export async function runWant(args: readonly string[], io: WantCommandIo): Promi
     if (first === null) io.out(words.reading(fit))
   }
   try {
-    return await runRead(words.want, split.draft, io, sayReading, tender)
+    return await runRead(words.want, split.draft, io, sayReading, tender, words.unsaid)
   } catch (error) {
     // The words don't account for the quantity against what the best fit is sold by.
     const refused = restateFor(error)
@@ -328,6 +377,8 @@ async function runRead(
   io: WantCommandIo,
   sayReading: (fit: string) => void,
   tender: boolean,
+  /** The --pick the --asked words don't plainly say, which `want` leaves out. */
+  unsaid: { pick: WantPick; detail: string } | null,
 ): Promise<boolean> {
   const fail = (message: string) => {
     io.err(message)
@@ -340,8 +391,17 @@ async function runRead(
   // A folder with no agent sets a business up for the want first, then books it.
   // A setup this folder started for the same want is carried on, so one the person approved is
   // never proposed again.
-  if (!(await loadAgentItem(store))) {
-    const resumed = await resumeKeptSetup(io, want)
+  const connected = (await loadAgentItem(store)) !== null
+  const asked = want.pick ?? unsaid?.pick
+  const waiting = await loadPendingWant(store)
+  // A want its setup already fixed says below that a --pick goes unused, whatever its words.
+  if (unsaid && !(waiting?.booked && sameWant(waiting.want, want))) {
+    // A doubtful way to pick goes unused only where the person chooses on the setup page.
+    if (connected || !(await setupShowsOptions(reach))) return fail(unsaid.detail)
+    io.out(unsaidPickWords(unsaid.pick))
+  }
+  if (!connected) {
+    const resumed = await resumeKeptSetup(io, want, asked)
     const ready = resumed === 'none' ? await setUpForWant(io, want, draft, sayReading) : resumed
     if (ready !== true) return fail(ready.join('\n'))
   }
@@ -351,10 +411,15 @@ async function runRead(
   const kept = await loadPendingWant(store)
   if (kept) await savePendingWant(store, null)
   if (kept?.booked && sameWant(kept.want, want)) {
+    // A setup carried on in this run said so already.
+    if (connected) sayUnusedPick(io, kept, asked)
     io.out('Booking the one booking your person approved, with the mandate check run again first.')
+    const withdraw = kept.options ? await optionWithdrawer(store, reach) : null
     const ended = await bookSetupBooking(services, kept.booked, {
       store,
       ...reach,
+      ...(kept.options ? { options: kept.options } : {}),
+      ...(withdraw ? { withdraw } : {}),
       signal,
       ...(io.pollEvery ? { pollEvery: io.pollEvery } : {}),
       onStep: (step) => io.out(stepLine(step)),
@@ -363,6 +428,7 @@ async function runRead(
       ended,
       BigInt(Math.floor(Date.now() / 1000)),
       want.offsetMinutes,
+      kept.passedOver,
     )
     if (told.isError) return fail(told.text)
     io.out(told.text)

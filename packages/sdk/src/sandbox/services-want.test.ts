@@ -3,7 +3,10 @@ import {
   type Mandate,
   SANDBOX_PATHS,
   SERVICE_CATEGORY,
+  SETUP_BUDGET_CATEGORIES,
+  SETUP_BUDGET_WEEK,
   serviceOfferTerms,
+  toWire,
 } from '@avow-finance/spec'
 import { zeroAddress, zeroHash } from 'viem'
 import { describe, expect, it, vi } from 'vitest'
@@ -37,18 +40,24 @@ vi.mock('../moderato.js', async (original) => ({
   ...(await original<typeof import('../moderato.js')>()),
   moderatoClient: () => ({ readContract: async () => LOCK }),
 }))
+/** The mandate the folder's key was put on with, which a test may shape as a weekly budget. */
+let folderMandate: Mandate = mandate
+
 // The buyer's mandate check and its search read Avow and the chain, so the tests say what they
 // answer. The directory lists nothing here, so the test seller's ping is the one fit.
 vi.mock('./agent.js', async (original) => ({
   ...(await original<typeof import('./agent.js')>()),
   sandboxAgent: async () => ({
     checkOrder: checks,
-    mandate: { message: { ...mandate, agentKey: '0x00000000000000000000000000000000000a6e47' } },
+    mandate: {
+      message: { ...folderMandate, agentKey: '0x00000000000000000000000000000000000a6e47' },
+    },
     searchOffers: async () => ({ ok: false, reason: 'offer.listing_unavailable', notice: '' }),
   }),
 }))
 
 const { sandboxServices } = await import('./services.js')
+const { saveWantPreference } = await import('./want-pick.js')
 
 const BUYER = 'sandbox-buyer'
 const settlement = {
@@ -59,7 +68,7 @@ const now = () => BigInt(Math.floor(Date.now() / 1000))
 const want = { what: 'ping', quantity: 1, deliverBy: now() + 3600n, maxTotal: dollars(5) }
 
 /** Avow for a buyer whose orders the seller declines at once, counting each order sent. */
-async function buyer() {
+async function buyer(listed: unknown = testSellersList) {
   const { store } = await folderWithAgent(BUYER, {
     suppliers: [testPing.supplier],
     categories: [SERVICE_CATEGORY],
@@ -87,7 +96,7 @@ async function buyer() {
   })
   const fetch = (async (input: string | URL | Request, init?: RequestInit) => {
     const path = new URL(String(input)).pathname
-    if (path === '/config.json') return json({ ...wire(deployment), testSellers: testSellersList })
+    if (path === '/config.json') return json({ ...wire(deployment), testSellers: listed })
     const body = init?.body ? JSON.parse(new TextDecoder().decode(init.body as Uint8Array)) : {}
     if (path === SANDBOX_PATHS.serviceOrders) {
       sent.push(body)
@@ -208,5 +217,63 @@ describe('a want from code', () => {
       },
     })
     expect(sent).toEqual([])
+  })
+})
+
+describe('a want under a weekly budget, wired from the folder', () => {
+  /** The first mandate a weekly budget lands: one figure for each limit, and a total a week. */
+  const budget: Mandate = {
+    ...mandate,
+    categories: [...SETUP_BUDGET_CATEGORIES],
+    capPerCommitment: dollars(20),
+    capOpenReserves: dollars(20),
+    priceCapPerCommitment: dollars(20),
+    pricePeriodLimit: { amount: dollars(60), period: SETUP_BUDGET_WEEK },
+  }
+  const FAST = `sandbox-${'b2'.repeat(20)}`
+  const fast = {
+    ...testPing,
+    supplier: FAST,
+    unitPrice: dollars(2),
+  }
+  const slow = { ...testPing, rules: { ...testPing.rules, leadTime: 1_800n } }
+  const two = [
+    { businessId: slow.supplier, name: 'Test Seller One (test business)', offers: [toWire(slow)] },
+    { businessId: FAST, name: 'Fast Seller (test business)', offers: [toWire(fast)] },
+  ]
+
+  it("reads the key's first mandate and the kept pick, booking the soonest and naming the other", async () => {
+    checks.mockReset()
+    checks.mockImplementation(async (o) => ({
+      passes: true,
+      authorized: { perCommitment: dollars(20), atOnce: dollars(20), suppliers: [], until: 0n },
+      price: dollars(1),
+      amounts: null,
+      terms: serviceOfferTerms(o.offer, o.quantity, o.builtAt, settlement),
+    }))
+    const { services, store } = await buyer(two)
+    await saveWantPreference(store, 'soonest')
+    try {
+      folderMandate = budget
+      const under = await services.findForWant(want)
+      expect(under).toMatchObject({
+        kind: 'book',
+        candidate: { version: { supplier: FAST } },
+        picked: { pick: 'soonest', by: 'preference' },
+      })
+      expect(under.kind === 'book' && under.picked?.behind.map((c) => c.version.supplier)).toEqual([
+        testPing.supplier,
+      ])
+    } finally {
+      folderMandate = mandate
+    }
+    // Under any other mandate the kept pick isn't read, and the cheapest ranks first.
+    const other = await buyer(two)
+    await saveWantPreference(other.store, 'soonest')
+    expect(await other.services.findForWant(want)).toMatchObject({
+      kind: 'book',
+      candidate: { version: { supplier: testPing.supplier } },
+      picked: null,
+    })
   })
 })
