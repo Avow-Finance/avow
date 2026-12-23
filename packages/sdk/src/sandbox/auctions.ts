@@ -58,6 +58,7 @@ import {
   keptAuctions,
 } from './auction-kept.js'
 import { type AuctionOutcome, readOutcome } from './auction-reading.js'
+import { awardChosenWords } from './choice-words.js'
 import { type MailboxOptions, mailboxContext, systemClock } from './mailbox-context.js'
 import { publishedOffers } from './published-offers.js'
 import { holdOffer, mandateToHold, type SellerStanding, saleCheckBeside } from './seller-mandate.js'
@@ -666,6 +667,7 @@ export function auctionCalls(deps: AuctionDeps) {
       award: award.message,
       awardHash,
       offer: version,
+      chosen: awardChosenWords(kept.notice.kind),
       ...p,
     })
     return { ...done, noticeHash: kept.noticeHash, award, awardHash, version }

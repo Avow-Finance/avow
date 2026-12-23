@@ -66,6 +66,43 @@ export function zoneWords(offsetMinutes: number): string {
   return `UTC${offsetMinutes < 0 ? '-' : '+'}${Math.floor(abs / 60)}${minutes ? `:${String(minutes).padStart(2, '0')}` : ''}`
 }
 
+/** The offset from UTC a person's clock shows at a moment, in minutes east. */
+export type OffsetAt = (unix: bigint) => number
+
+/** Whether `zone` is an IANA time zone this machine knows. */
+export function isTimeZone(zone: unknown): zone is string {
+  if (typeof zone !== 'string') return false
+  try {
+    new Intl.DateTimeFormat('en-US', { timeZone: zone })
+    return true
+  } catch {
+    return false
+  }
+}
+
+/**
+ * The offsets an IANA zone's clock shows, read for each moment, since a zone that keeps summer time
+ * shows two in a year.
+ */
+export function offsetsOf(timeZone: string): OffsetAt {
+  const format = new Intl.DateTimeFormat('en-US', { timeZone, timeZoneName: 'longOffset' })
+  return (unix) => {
+    const parts = format.formatToParts(new Date(Number(unix) * 1000))
+    const name = parts.find((p) => p.type === 'timeZoneName')?.value ?? 'GMT'
+    return utcOffsetOf(name) ?? 0
+  }
+}
+
+/** The number of a person's calendar day a moment falls on, one more each midnight there. */
+export const dayOf = (unix: bigint, at: OffsetAt): number =>
+  Math.floor((Number(unix) + at(unix) * 60) / 86_400)
+
+/** The date of a day `dayOf` numbers, such as "Wed 23 Dec". */
+export const dateWords = (day: number): string => {
+  const at = new Date(day * 86_400_000)
+  return `${WEEKDAYS[at.getUTCDay()]} ${at.getUTCDate()} ${MONTHS[at.getUTCMonth()]}`
+}
+
 /**
  * A moment in the person's time, such as "Fri 11 Dec, 5:00 pm (UTC+9)", or "the end of Sat 12 Dec
  * (UTC)" for the last second of a day there. Seconds are dropped, so it never reads later than the
@@ -73,7 +110,7 @@ export function zoneWords(offsetMinutes: number): string {
  */
 export function momentWords(unix: bigint, offsetMinutes = 0): string {
   const at = new Date((Number(unix) + offsetMinutes * 60) * 1000)
-  const date = `${WEEKDAYS[at.getUTCDay()]} ${at.getUTCDate()} ${MONTHS[at.getUTCMonth()]}`
+  const date = dateWords(dayOf(unix, () => offsetMinutes))
   const zone = zoneWords(offsetMinutes)
   const [h, m, s] = [at.getUTCHours(), at.getUTCMinutes(), at.getUTCSeconds()]
   if (h === 23 && m === 59 && s === 59) return `the end of ${date} (${zone})`

@@ -19,7 +19,7 @@ With Avow's MCP server added (`npm run mcp:claude-code`), use its tools.
 - `connect` asks a business for authority when the agent has none. Send your person the pairing code and the link it gives you, then wait. The link grants nothing by itself, and only their passkey approves.
 - `want` is how you buy what your person asks for. Call it with their words, such as "I want 8 H100s for 24 hours by Friday, no more than $400". It finds the seller, bargains within the budget and books within the limits.
 - `authority` says what the agent can commit right now. Check it before you book.
-- `book` books Avow's demo GPU supplier, `avow-demo-gpu`, a test business, and no other seller. Use it when your person asks for that supplier by name, and `want` for anything else. `commitments` lists the commitments the agent made.
+- `book` books Avow's demo GPU supplier, `avow-demo-gpu`, a test business, and no other seller. Use it when your person asks for that supplier by name, and `want` for anything else. `commitments` answers what the agent committed your person to, what's due, what still cancels free, how much is held and left, and why it chose each seller.
 
 To set Avow up for an agent in another project or client, follow [For coding agents](https://avow.docs.buildwithfern.com/docs/get-started/agent-setup.md). Ask your person before you run an install or change an MCP client's settings, and send them the link to approve, since nothing you do approves anything.
 

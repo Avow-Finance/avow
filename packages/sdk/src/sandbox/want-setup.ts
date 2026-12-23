@@ -46,6 +46,7 @@ import {
 } from '@avow-finance/spec'
 import { type Address, type Hex, isHash, toHex } from 'viem'
 import { sandboxAgent } from './agent.js'
+import { setupChosenWords } from './choice-words.js'
 import { loadSandboxDeployment } from './deployment.js'
 import {
   type FirmQuoteAsker,
@@ -1543,11 +1544,13 @@ export async function bookSetupBooking(
     Pick<Parameters<SandboxServices['buy']>[0], 'onStep' | 'signal' | 'pollEvery'> & {
       /** Every booking the setup offered its person, as the folder kept them, when it offered several. */
       options?: readonly KeptOption[]
+      /** What the agent passed over when it picked alone, as the folder kept it with the setup. */
+      passedOver?: string
       /** Withdraws the firm quote asks of the options the person didn't pick. */
       withdraw?: Pick<FirmQuoteAsker, 'withdraw'>
     },
 ): Promise<ApprovedBookingOutcome> {
-  const { onStep, signal, pollEvery, options, withdraw, ...read } = o
+  const { onStep, signal, pollEvery, options, passedOver, withdraw, ...read } = o
   const approval = await readSetupBooking(read)
   if (!approval) return { kind: 'unapproved' }
   const reach = {
@@ -1608,6 +1611,7 @@ export async function bookSetupBooking(
     builtAt: ordered.builtAt,
     fixed: { commitmentId: ordered.booking.commitmentId, salt: ordered.booking.salt },
     humanApproval: approval,
+    chosen: setupChosenWords(options?.length ?? 1, passedOver),
     ...(onStep ? { onStep } : {}),
     ...(signal ? { signal } : {}),
     ...(pollEvery === undefined ? {} : { pollEvery }),

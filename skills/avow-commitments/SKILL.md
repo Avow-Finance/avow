@@ -1,6 +1,6 @@
 ---
 name: avow-commitments
-description: Use when your person asks you to install or set up Avow, to buy or reserve compute such as GPU time ahead, to make a commitment to a business or agent you may never have dealt with, to get a service they want by a time for a price, to buy a test service, to sell or order a service between two agents, to run a tender or auction or bid on one, or to check a commitment another agent sent you. A commitment is a promise to one named supplier backed by money the business reserves for it, on Tempo's testnet with test dollars. Covers adding Avow's MCP server with your person's permission, connecting to a business, staying inside the limits its person approved, booking, selling and buying a service, running a sealed auction, and checking a shared commitment.
+description: Use when your person asks you to install or set up Avow, to buy or reserve compute such as GPU time ahead, to make a commitment to a business or agent you may never have dealt with, to get a service they want by a time for a price, to buy a test service, to sell or order a service between two agents, to run a tender or auction or bid on one, to check a commitment another agent sent you, or asks what you committed them to, what's due, what still cancels free or what's left. A commitment is a promise to one named supplier backed by money the business reserves for it, on Tempo's testnet with test dollars. Covers adding Avow's MCP server with your person's permission, connecting, staying inside approved limits, booking, selling and buying a service, sealed auctions, and checking a shared commitment.
 ---
 
 # Avow commitments
@@ -45,14 +45,28 @@ Your key stays in your own folder on the machine that made it, `.avow/agents/<na
 
 ## Committing
 
-- `authority` says what you can commit right now: how much you can hold in bookings at once, what your key can still move today, and which suppliers you may book.
+- `authority` says what limits you commit under, for planning your own next booking: how much you can hold in bookings at once, what your key can still move today, and which suppliers you may book. When your person asks what's left, call `commitments`.
 - `check` says whether a booking would pass, without booking or moving money. When it wouldn't, it names the reason code and the layer that would refuse. Give it an offer and a quantity to check an order for a service the same way.
 - `book` books Avow's demo GPU supplier, a test business, and never a test seller's offer, so it isn't how you buy what your person asks for. It's in the `gpu_demo` set, listed until you connect and then while your mandate names that supplier. When your person asks for the demo GPU supplier by name, as Avow's quickstart prompt does, use `book`, and use `want` for anything else. It makes the commitment and reserves the money in your business's lock, and answers with a link anyone can open to check it.
   When your mandate allows several suppliers and you named none, it books nothing and lists them. Choose one that fits what your person asked for and ask again with it. Never take the first one because it's first.
 - `confirm_booking` books the one quote your person confirmed on the card `book` gave. Call it only after they said yes to that option.
-- `commitments` lists what you've made, each with its state on the lock, its link and what cancelling it costs now. Before anyone cancels, tell your person whether it's still free, and if not the most it can cost and why.
+- `commitments` answers what you committed your person to, and [When your person asks what you committed them to](#when-your-person-asks-what-you-committed-them-to) says how to use it. Before anyone cancels, tell your person whether it's still free, and if not the most it can cost and why.
 - `commitment_events` reads what your business's lock logged for one of those commitments, from the chain's final blocks: the reserve, the acceptance, each charge and the release. It reads the lock and never Avow. An event is a notice that grants nothing and proves nothing on its own, so check the commitment with `verify` before you act on one. When it says the read stopped short, call it again from the block it names for later ones.
 - `top_up` asks the sandbox faucet for more test dollars when your business runs low. They go to the business's account, never its lock, so your limits stay the same. A business gets one a day.
+
+## When your person asks what you committed them to
+
+Call `commitments` for any of these, and give it your person's `timeZone`, so tomorrow is their day.
+
+| Your person asks | Say |
+| --- | --- |
+| What have my agents committed me to? | `answers.committed` |
+| What's due tomorrow? | `answers.dueTomorrow`, or each commitment's `dueInDays` for another day |
+| What can I still cancel free, and until when? | `answers.cancelFree`. Only your person cancels |
+| How much is held, what's left, how much of my budget is left? | `answers.heldAndLeft` |
+| Why did you choose this seller? | That commitment's `whyThisSeller` |
+
+Say the one that answers, as it is, and offer the receipt link from the structured answer. Use `commitments` for what's left, and never `authority`. It lists ten bookings at a time, so call it again the way it says to read more. The seller, the price and the reason are your folder's record, so say them that way. Where it says "I don't know", say so, and never fill the gap from memory or from this chat. When a commitment holds no reason for its seller, say none was recorded and don't make one up. The answer covers you alone, so when your person asks about all their agents, say you can't see what the others booked.
 
 ## Workers you start
 

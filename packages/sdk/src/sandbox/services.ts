@@ -65,6 +65,9 @@ import { type SandboxAgent, sandboxAgent } from './agent.js'
 import type { KeptAuction } from './auction-kept.js'
 import type { SandboxAuctions } from './auctions.js'
 import { awardedClearing } from './awarded-sale.js'
+import { keptSubject } from './bought.js'
+import { wantChosenWords } from './choice-words.js'
+import { choiceOf, keepChoice } from './choices.js'
 import { pause } from './connect.js'
 import { firmQuotedVersion, keepFirmQuote } from './firm-quote-kept.js'
 import {
@@ -561,6 +564,11 @@ export interface SandboxServices {
      * the supplier its salt.
      */
     fixed?: FixedBooking
+    /**
+     * Why the agent chose this seller, in words the SDK wrote from its choice. The folder keeps
+     * them before the order is sent, and the commitment holds them once it's funded.
+     */
+    chosen?: string
   }): Promise<ServiceOrder>
   /** The orders this agent sent and hasn't seen through, oldest first, for `buy` to resume. */
   unfinished(): Promise<ServiceOrderRequest[]>
@@ -594,6 +602,8 @@ export interface SandboxServices {
           builtAt?: bigint
           againFor?: string
           fixed?: FixedBooking
+          /** Why the agent chose this seller, as `order` takes it. */
+          chosen?: string
         }
       | { resume: string }
     ) & {
@@ -681,6 +691,8 @@ export interface SandboxServices {
     award: AuctionAward
     awardHash: Hex
     offer: ServiceOfferVersion
+    /** Why this seller has the order, as `order` takes it. */
+    chosen?: string
     onStep?: (step: ThreadBuyStep) => void
     pollEvery?: number
     signal?: AbortSignal
@@ -1330,6 +1342,7 @@ export async function sandboxServices(o: MailboxOptions = {}): Promise<SandboxSe
           orders: [request.orderId],
         }
     await keepNow((k) => ({ buying: [...k.buying, request] }))
+    await keepChoice(store, request.commitmentId, p.chosen)
     await bought.put(next, now)
     const order = await place(request).catch(async (error: unknown) => {
       // An order Avow refused outright was never held, so there's nothing to pick up later.
@@ -1558,12 +1571,12 @@ export async function sandboxServices(o: MailboxOptions = {}): Promise<SandboxSe
       }
       // Refused with the reserve on the lock means another run of this agent funded it meanwhile.
     }
-    await record(commitmentId, supplier, quote)
+    await record(commitmentId, supplier, quote, fundedIn)
     return { ok: true, fundedIn }
   }
 
   /** Adds the commitment to the ones this agent made, once, so it's listed with the others. */
-  const record = (commitmentId: Hex, supplier: string, quote: ServiceQuote) =>
+  const record = (commitmentId: Hex, supplier: string, quote: ServiceQuote, fundedIn: Hex | null) =>
     inTurn(store, async () => {
       const reference: CommitmentReference = {
         kind: 'commitment',
@@ -1575,6 +1588,7 @@ export async function sandboxServices(o: MailboxOptions = {}): Promise<SandboxSe
       }
       const made = await loadCommitments(store)
       if (made.some((c) => c.reference.commitmentId === reference.commitmentId)) return
+      const chosen = await choiceOf(store, commitmentId)
       await addCommitment(store, {
         reference,
         amount: quote.terms.backing.amount,
@@ -1582,6 +1596,9 @@ export async function sandboxServices(o: MailboxOptions = {}): Promise<SandboxSe
         mandateHash: quote.agreement.mandateHash,
         madeAt: systemClock(),
         price: termsPrice(quote.terms),
+        ...keptSubject(quote.terms, quote.salt),
+        ...(fundedIn === null ? {} : { fundedIn }),
+        ...(chosen === null ? {} : { chosen }),
       })
     })
 
@@ -2079,6 +2096,7 @@ export async function sandboxServices(o: MailboxOptions = {}): Promise<SandboxSe
       {
         offer: choice.candidate.version,
         want: w,
+        chosen: wantChosenWords(choice, w),
         ...(p.onThreadStep ? { onStep: p.onThreadStep } : {}),
         ...(p.onMove ? { onMove: p.onMove } : {}),
         ...(p.pollEvery === undefined ? {} : { pollEvery: p.pollEvery }),
@@ -2126,6 +2144,7 @@ export async function sandboxServices(o: MailboxOptions = {}): Promise<SandboxSe
       offer: choice.candidate.version,
       quantity: w.quantity,
       builtAt: choice.builtAt,
+      chosen: wantChosenWords(choice, w),
       ...(onStep ? { onStep } : {}),
       ...(pollEvery === undefined ? {} : { pollEvery }),
       ...(signal ? { signal } : {}),
@@ -2447,8 +2466,13 @@ export async function sandboxServices(o: MailboxOptions = {}): Promise<SandboxSe
   async function orderUnderAward(
     o: Parameters<SandboxServices['orderUnderAward']>[0],
   ): Promise<AwardOrderSeen> {
-    const { award, awardHash, offer, ...seeing } = o
-    const { orderId, opened } = await buyingThreads.openAwarded({ award, awardHash, offer })
+    const { award, awardHash, offer, chosen, ...seeing } = o
+    const { orderId, opened } = await buyingThreads.openAwarded({
+      award,
+      awardHash,
+      offer,
+      ...(chosen === undefined ? {} : { chosen }),
+    })
     if (opened) o.onStep?.({ step: 'opened', order: opened })
     const mandate = (await buyerAgent()).mandate.message
     const facts = { authorized: mandateLimitsOf(mandate), agentKey: mandate.agentKey }

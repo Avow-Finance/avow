@@ -31,7 +31,11 @@ export const TOOL_AVAILABILITY = {
   book: TESTNET,
   confirm_booking: TESTNET,
   verify: TESTNET,
-  commitments: TESTNET,
+  commitments: {
+    status: 'testnet',
+    nextRelease:
+      "the plain answers to what's due, what still cancels free, how much is held and left, and why each seller was chosen, with receipt links and the person's time zone",
+  },
   commitment_events: TESTNET,
   top_up: TESTNET,
   delegate: TESTNET,

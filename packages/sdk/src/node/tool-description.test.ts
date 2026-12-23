@@ -242,3 +242,37 @@ describe('the texts a model reads on a first run', () => {
     expect(name?.description).toContain('never ask for it')
   })
 })
+
+describe("a person's questions about what's already booked", () => {
+  it('are named by commitments, in the words people ask them with', () => {
+    const { description, guidance = '' } = tool('commitments')
+    for (const said of ['committed you to', "what's due", 'cancel free', 'held and left', 'why']) {
+      expect(description, said).toContain(said)
+    }
+    for (const asked of [
+      'what have my agents committed me to',
+      "what's due tomorrow",
+      'what can I still cancel free and until when',
+      'how much of my budget is left',
+      'why did you choose this seller',
+    ]) {
+      expect(guidance, asked).toContain(asked)
+    }
+    expect(guidance).toContain('It covers this agent alone')
+    expect(guidance).toContain("Never give a reason for a seller the answer doesn't hold")
+  })
+
+  it("sends what's left there and never to authority", () => {
+    expect(tool('commitments').guidance).toContain("what's left")
+    const { description, guidance = '' } = tool('authority')
+    expect(description).not.toMatch(/\bleft\b|\bright now\b|\bbudget\b/)
+    expect(guidance).toContain("asks what's left, what's held or how much of a budget remains")
+    expect(guidance).toContain('call commitments and never this')
+  })
+
+  it('are sent on to commitments by the tools a model could take for it', () => {
+    for (const name of ['status', 'authority', 'orders']) {
+      expect(modelText(tool(name)), name).toMatch(/\bcommitments\b/)
+    }
+  })
+})

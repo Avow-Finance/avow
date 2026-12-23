@@ -486,6 +486,7 @@ async function runRead(
       store,
       ...reach,
       ...(kept.options ? { options: kept.options } : {}),
+      ...(kept.passedOver === undefined ? {} : { passedOver: kept.passedOver }),
       ...(withdraw ? { withdraw } : {}),
       signal,
       ...(io.pollEvery ? { pollEvery: io.pollEvery } : {}),
