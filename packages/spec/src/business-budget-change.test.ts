@@ -68,7 +68,9 @@ describe("a change to a business's budget", () => {
 
   it('signs to one fixed digest, so a change to the signed form is noticed', () => {
     const fixed = { ...change, account: '0x00000000000000000000000000000000000a11ce' as const }
-    expect(businessBudgetChangeDigest(fixed, DOMAIN)).toMatchInlineSnapshot(`"0xfc36f2a18c00aa1d8033537f97a8f55c196c4d07e6ea47e327983d491be11a5b"`)
+    expect(businessBudgetChangeDigest(fixed, DOMAIN)).toMatchInlineSnapshot(
+      `"0xfc36f2a18c00aa1d8033537f97a8f55c196c4d07e6ea47e327983d491be11a5b"`,
+    )
   })
 
   it('signs a removal as zero, and never signs a budget of zero, which would read as one', () => {
