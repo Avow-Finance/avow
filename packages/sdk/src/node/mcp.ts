@@ -60,6 +60,7 @@ import {
 import { sandboxAuctions } from '../sandbox/auctions.js'
 import { sandboxCommitmentEvents } from '../sandbox/commitment-events.js'
 import { REVOKED_KEY_LEAD } from '../sandbox/key-standing.js'
+import type { OrderClaim } from '../sandbox/order-claim.js'
 import {
   type AskedChange,
   awaitRequest,
@@ -85,6 +86,7 @@ import { toDollars } from '../sandbox/terms.js'
 import { sandboxTestBusinesses, sandboxTestSellers } from '../sandbox/test-sellers.js'
 import { DELIVER_BY_WORDS, EXACT_TIME_FORM } from '../sandbox/time-words.js'
 import { TRIAL_SENTENCE } from '../sandbox/trial.js'
+import { loadPendingWant } from '../sandbox/want-setup.js'
 import { listed } from '../sandbox/words.js'
 import {
   agentFolderInstructions,
@@ -204,7 +206,7 @@ import {
   WANT_NEEDS_NO_SET,
 } from './tool-sets.js'
 import { folderNamesDemoGpu, onceConnected, WANT_FIRST } from './want-first.js'
-import { BOOK_PENDING_WANT, wantSetupTool } from './want-setup.js'
+import { wantSetupTool } from './want-setup.js'
 import { wantTenderTool, withTenderDeferred, withTenderPick } from './want-tender.js'
 
 /**
@@ -1476,7 +1478,7 @@ export function mcpAgent(
     ...(options.fetch ? { fetch: options.fetch } : {}),
   })
   const setup = setupTools({ store, opener, ...(options.fetch ? { fetch: options.fetch } : {}) })
-  const { bookWant, bookApproved } = wantBooking({
+  const { bookWant, bookApproved, carryUnderWay } = wantBooking({
     store,
     clock,
     services: () => services(),
@@ -1491,6 +1493,7 @@ export function mcpAgent(
     setup: setup.setup,
     book: bookWant,
     bookApproved,
+    wantUnderWay: carryUnderWay,
     clock,
     ...(options.zone ? { zone: options.zone } : {}),
     opener,
@@ -2652,6 +2655,7 @@ export function mcpAgent(
       builtAt?: bigint
       againFor?: string
       chosen?: string
+      claim?: OrderClaim
     },
   ): Promise<{ orderId: string; carried: boolean; joined: boolean; builtAt: bigint | null }> {
     const key = `${offerVersionId(o.offer)}:${o.quantity}`
@@ -2740,6 +2744,14 @@ export function mcpAgent(
       orderId = got.orderId
       if (got.carried || got.joined) {
         said.push('You had sent this order already, so it carries on from where it stood.')
+      }
+    }
+    // Funding what a person approved takes their approval, which only the kept want leads to.
+    if ((await loadPendingWant(store))?.order?.id === orderId) {
+      return {
+        text: `Order ${orderId} is the booking your person approved with the setup, so want carries it on with their approval. Call want with no arguments.`,
+        structured: { order: orderId, status: 'approved_booking' },
+        isError: false,
       }
     }
     const known = (await mine.unfinished()).some((r) => r.orderId === orderId)
@@ -3093,12 +3105,12 @@ export function mcpAgent(
    * books only when want is called, never from a status read.
    */
   async function withPendingWant(told: ToolAnswer): Promise<ToolAnswer> {
-    if (told.isError || told.structured.at !== 'connected' || !(await wantSetup.booksNext())) {
-      return told
-    }
+    if (told.isError || told.structured.at !== 'connected') return told
+    const next = await wantSetup.nextWords()
+    if (next === null) return told
     return {
       ...told,
-      text: `${told.text} ${BOOK_PENDING_WANT}`,
+      text: `${told.text} ${next}`,
       structured: { ...told.structured, pendingWant: true },
     }
   }

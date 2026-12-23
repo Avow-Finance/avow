@@ -7,7 +7,10 @@ import {
 } from '@avow-finance/spec'
 import type { Hex } from 'viem'
 import { sandboxBookingRefresher } from '../sandbox/booking-refresh.js'
+import { bookKeptBooking, letWantGo, wantClaim, wantUnderWay } from '../sandbox/kept-want.js'
+import { type TakenAs, WantTaken } from '../sandbox/order-claim.js'
 import {
+  type SandboxServices,
   type ServiceBuyStep,
   sandboxServices,
   type WantTenderStarted,
@@ -25,10 +28,10 @@ import {
 import { loadAgentItem, type SandboxStore } from '../sandbox/store.js'
 import { sandboxTestBusinesses } from '../sandbox/test-sellers.js'
 import { type Want, wantReceipt } from '../sandbox/want.js'
-import { type WantWithdrawal, withdrawnWords } from '../sandbox/want-options.js'
+import { type WantWithdrawal, withdrawnWords, withWords } from '../sandbox/want-options.js'
 import type { WantPick } from '../sandbox/want-pick.js'
 import {
-  bookSetupBooking,
+  type BookedWant,
   carriedBookings,
   connectedByWant,
   forgetEndedWant,
@@ -43,8 +46,8 @@ import {
   optionWithdrawer,
   type PendingWant,
   proposeForWant,
+  SetupBookingOver,
   sameWant,
-  savePendingWant,
   setupOnItsWay,
   setupUnheard,
   unproposedError,
@@ -460,6 +463,66 @@ export async function runWant(args: readonly string[], io: WantCommandIo): Promi
   }
 }
 
+/** What a run says once the person moved a want's setup to a business they already have. */
+const MOVED_LINE =
+  "Your person moved the setup to a business they already have, which approved no booking, so this want runs within that business's limits."
+
+/** What a run says of a want that went out already, with the command that carries its order on. */
+function takenLine(order: WantTaken['order']): string {
+  if (!order)
+    return 'Another run on this folder booked this want or let it go, so nothing more was sent.'
+  return order.as === 'thread'
+    ? `This want is being bargained for already, in order ${order.orderId}, so nothing more was sent. Run npx avow-sandbox negotiate ${order.orderId} to carry it on.`
+    : `This want was ordered already, as order ${order.orderId}, so nothing more was sent for it.`
+}
+
+/**
+ * Books exactly what a kept want's setup approved, as the MCP server's `want` does, and answers
+ * whether it did, or `moved` when its person moved the setup to a business they already have.
+ */
+async function bookApproved(
+  io: WantCommandIo,
+  services: SandboxServices,
+  kept: PendingWant & { booked: BookedWant },
+): Promise<boolean | 'moved'> {
+  const { store, signal } = io
+  const reach = io.fetch ? { fetch: io.fetch } : {}
+  const fail = (said: string) => {
+    io.err(said)
+    return false
+  }
+  io.out('Booking the one booking your person approved, with the mandate check run again first.')
+  const ended = await (async () => {
+    const withdraw = kept.options ? await optionWithdrawer(store, reach) : null
+    return bookKeptBooking(services, kept, {
+      store,
+      ...reach,
+      ...(withdraw ? { withdraw } : {}),
+      signal,
+      ...(io.pollEvery ? { pollEvery: io.pollEvery } : {}),
+      onStep: (step) => io.out(stepLine(step)),
+    })
+  })().catch((error: unknown) => {
+    throw withWords(error, [
+      error instanceof SetupBookingOver
+        ? 'That want is let go. If your person still wants it, run it again to ask afresh.'
+        : 'The booking your person approved is still kept. Run this want again to try again.',
+    ])
+  })
+  if (ended.kind === 'moved') return 'moved'
+  if (ended.kind === 'elsewhere') {
+    return fail(
+      'Another app that uses this folder is booking what your person approved now, so nothing more was sent. Run this want again in a few seconds to hear how it went.',
+    )
+  }
+  if (ended.kind === 'taken') return fail(takenLine(ended.order))
+  const now = BigInt(Math.floor(Date.now() / 1000))
+  const told = approvedBookingAnswer(ended, now, kept.want.offsetMinutes, kept.passedOver)
+  if (told.isError) return fail(told.text)
+  io.out(told.text)
+  return true
+}
+
 /** `runWant` once the want and its words were read. */
 async function runRead(
   want: Want,
@@ -505,65 +568,71 @@ async function runRead(
     if (ready !== true) return fail(ready.join('\n'))
   }
   const services = await sandboxServices({ store, ...reach })
-  // The want a setup was started for is forgotten before it books, so it books once. A setup that
-  // approved one booking funds exactly that booking, and a different want books on its own.
-  // An agent another setup connected, such as a budget, has no approval of the kept one's booking.
+  // The want a setup was started for stays kept until its order is, so a failure or a stopped run
+  // loses nothing. A setup that approved one booking funds exactly that booking. An agent another
+  // setup connected, such as a budget, has no approval of the kept one's booking.
   const last = await loadPendingWant(store)
   const kept = last && (await connectedByWant(last, { store, ...reach })) ? last : null
-  if (last) await savePendingWant(store, null)
-  if (kept?.booked && sameWant(kept.want, want)) {
-    // A setup carried on in this run said so already.
-    if (connected) sayUnusedPick(io, kept, asked)
-    io.out('Booking the one booking your person approved, with the mandate check run again first.')
-    const withdraw = kept.options ? await optionWithdrawer(store, reach) : null
-    const ended = await bookSetupBooking(services, kept.booked, {
-      store,
-      ...reach,
-      ...(kept.options ? { options: kept.options } : {}),
-      ...(kept.passedOver === undefined ? {} : { passedOver: kept.passedOver }),
-      ...(withdraw ? { withdraw } : {}),
+  if (last && !kept) await letWantGo(store, last)
+  const same = kept !== null && sameWant(kept.want, want)
+  if (kept?.booked && !kept.moved) {
+    if (same) {
+      // A setup carried on in this run said so already.
+      if (connected) sayUnusedPick(io, kept, asked)
+      const booked = await bookApproved(io, services, { ...kept, booked: kept.booked })
+      if (booked !== 'moved') return booked
+      io.out(MOVED_LINE)
+    } else {
+      io.out(
+        `The booking your person approved for an earlier want, ${quotedText(kept.want.what)}, is still kept. Run avow-sandbox want with that want's flags to book it.`,
+      )
+    }
+  } else if (kept && !same) await letWantGo(store, kept)
+  else if (kept?.moved) io.out(MOVED_LINE)
+  const claims = kept && same ? kept : null
+  const underWay = claims ? null : await wantUnderWay(store, services, want)
+  if (underWay) return fail(takenLine(underWay))
+  const outcome = await services
+    .want(want, {
+      ...(claims ? { claim: (as: TakenAs) => wantClaim(store, claims, as) } : {}),
       signal,
+      ...(tender
+        ? {
+            tender,
+            onTender: (started: WantTenderStarted) => {
+              sayReading(started.tender.item)
+              io.out(
+                `${tenderPostedLines(started).join(' ')} Waiting for the close, then ordering under the award.`,
+              )
+            },
+          }
+        : {}),
       ...(io.pollEvery ? { pollEvery: io.pollEvery } : {}),
+      onChoice: (choice) => {
+        sayReading(choice.candidate.version.item.name)
+        io.out(
+          choice.kind === 'bargain'
+            ? `Bargaining. ${bargainStartWords(choice, want)}`
+            : `Booking. ${candidateWords(choice.candidate, want)}`,
+        )
+      },
+      onThreadStep: (step) => {
+        if (step.step === 'reserved')
+          io.out('Funded the agreed terms. Waiting for the seller to accept.')
+      },
       onStep: (step) => io.out(stepLine(step)),
     })
-    const told = approvedBookingAnswer(
-      ended,
-      BigInt(Math.floor(Date.now() / 1000)),
-      want.offsetMinutes,
-      kept.passedOver,
-    )
-    if (told.isError) return fail(told.text)
-    io.out(told.text)
-    return true
-  }
-  const outcome = await services.want(want, {
-    signal,
-    ...(tender
-      ? {
-          tender,
-          onTender: (started: WantTenderStarted) => {
-            sayReading(started.tender.item)
-            io.out(
-              `${tenderPostedLines(started).join(' ')} Waiting for the close, then ordering under the award.`,
-            )
-          },
-        }
-      : {}),
-    ...(io.pollEvery ? { pollEvery: io.pollEvery } : {}),
-    onChoice: (choice) => {
-      sayReading(choice.candidate.version.item.name)
-      io.out(
-        choice.kind === 'bargain'
-          ? `Bargaining. ${bargainStartWords(choice, want)}`
-          : `Booking. ${candidateWords(choice.candidate, want)}`,
-      )
-    },
-    onThreadStep: (step) => {
-      if (step.step === 'reserved')
-        io.out('Funded the agreed terms. Waiting for the seller to accept.')
-    },
-    onStep: (step) => io.out(stepLine(step)),
-  })
+    .catch(async (error: unknown) => {
+      if (error instanceof WantTaken) return error
+      if (!claims) throw error
+      // A want its person has to say again in other words is let go, as the MCP server does.
+      if (restateFor(error)) {
+        await letWantGo(store, claims)
+        throw error
+      }
+      throw withWords(error, ['The want is still kept. Run it again to try again.'])
+    })
+  if (outcome instanceof WantTaken) return fail(takenLine(outcome.order))
   const now = BigInt(Math.floor(Date.now() / 1000))
   if (outcome.kind === 'bargained') {
     const said = bargainedLines(outcome.choice, outcome.outcome, want, now).join('\n')

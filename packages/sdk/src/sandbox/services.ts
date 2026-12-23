@@ -87,6 +87,7 @@ import {
   systemClock,
 } from './mailbox-context.js'
 import { type MandateLimits, mandateLimitsOf } from './mandate-limits.js'
+import type { OrderClaim, TakenAs } from './order-claim.js'
 import {
   acceptableOffers,
   publishedAfter,
@@ -231,6 +232,8 @@ export interface WantTendered {
 
 /** How a want ran, as `want` on `sandboxServices` takes it. */
 export interface WantOptions {
+  /** Sends at most one order for the want a folder keeps, given the way it goes out. */
+  claim?: (as: TakenAs) => OrderClaim
   /**
    * Runs a sealed tender among the test sellers whose tender offers answer the want, as
    * `tenderForWant` posts it, and orders under the award, instead of booking the first fit. With
@@ -569,6 +572,8 @@ export interface SandboxServices {
      * them before the order is sent, and the commitment holds them once it's funded.
      */
     chosen?: string
+    /** Sends at most one order for the want it's for, as `buy` takes it. */
+    claim?: OrderClaim
   }): Promise<ServiceOrder>
   /** The orders this agent sent and hasn't seen through, oldest first, for `buy` to resume. */
   unfinished(): Promise<ServiceOrderRequest[]>
@@ -604,6 +609,11 @@ export interface SandboxServices {
           fixed?: FixedBooking
           /** Why the agent chose this seller, as `order` takes it. */
           chosen?: string
+          /**
+           * Sends at most one order for the want a folder keeps, checked and changed under the
+           * folder's sending line with the order itself.
+           */
+          claim?: OrderClaim
         }
       | { resume: string }
     ) & {
@@ -845,6 +855,8 @@ export interface SandboxServices {
     choice: Extract<WantChoice, { kind: 'bargain' }>,
     want: Want,
     o?: {
+      /** Opens at most one thread for the want a folder keeps. */
+      claim?: OrderClaim
       onMove?: (order: ThreadOrder) => void
       onThreadStep?: (step: ThreadBuyStep) => void
       pollEvery?: number
@@ -1306,8 +1318,23 @@ export async function sandboxServices(o: MailboxOptions = {}): Promise<SandboxSe
   const send = (p: Parameters<SandboxServices['order']>[0], lapsed?: ServiceOrder) =>
     whileSending(store, () => sendNow(p, lapsed))
 
-  async function sendNow(p: Parameters<SandboxServices['order']>[0], lapsed?: ServiceOrder) {
+  async function sendNow(
+    p: Parameters<SandboxServices['order']>[0],
+    lapsed?: ServiceOrder,
+  ): Promise<{ request: ServiceOrderRequest; order: ServiceOrder; purchase: Purchase | null }> {
     const now = systemClock()
+    await p.claim?.check()
+    // The lock holds one reserve for a commitment, so one fixed before is ordered once. An order
+    // kept for it by a run that stopped is sent again unchanged.
+    const { commitmentId: fixed } = p.fixed ?? {}
+    const already = fixed
+      ? (await unfinished()).find((r) => r.commitmentId.toLowerCase() === fixed.toLowerCase())
+      : undefined
+    if (already) {
+      await p.claim?.taken(already.orderId)
+      const order = await place(already)
+      return { request: already, order, purchase: await bought.of(already.orderId, now) }
+    }
     const purchase = await carriedOn(p, now, lapsed)
     const builtAt = p.builtAt ?? now
     if (p.fixed && p.builtAt === undefined) {
@@ -1344,12 +1371,14 @@ export async function sandboxServices(o: MailboxOptions = {}): Promise<SandboxSe
     await keepNow((k) => ({ buying: [...k.buying, request] }))
     await keepChoice(store, request.commitmentId, p.chosen)
     await bought.put(next, now)
+    await p.claim?.taken(request.orderId)
     const order = await place(request).catch(async (error: unknown) => {
       // An order Avow refused outright was never held, so there's nothing to pick up later.
       if (!(error instanceof AvowApiError) || error.definite) {
         await finishNow(request.orderId)
         if (purchase) await bought.put(purchase, now)
         else await bought.drop(next.first, now)
+        await p.claim?.refused(request.orderId)
       }
       throw error
     })
@@ -1489,7 +1518,7 @@ export async function sandboxServices(o: MailboxOptions = {}): Promise<SandboxSe
       await finish(replaces)
       mine = again.request
       current = again.order
-      purchase = again.purchase
+      purchase = again.purchase ?? purchase
       p.onStep?.({ step: 'ordered_again', order: current, replaces, purchase: purchase.first })
     }
     if (current.status === 'expired')
@@ -2097,6 +2126,7 @@ export async function sandboxServices(o: MailboxOptions = {}): Promise<SandboxSe
         offer: choice.candidate.version,
         want: w,
         chosen: wantChosenWords(choice, w),
+        ...(p.claim ? { claim: p.claim } : {}),
         ...(p.onThreadStep ? { onStep: p.onThreadStep } : {}),
         ...(p.onMove ? { onMove: p.onMove } : {}),
         ...(p.pollEvery === undefined ? {} : { pollEvery: p.pollEvery }),
@@ -2130,6 +2160,7 @@ export async function sandboxServices(o: MailboxOptions = {}): Promise<SandboxSe
       p.onChoice?.(choice)
       const { onMove, onThreadStep, pollEvery, signal } = p
       const outcome = await bargain(choice, w, {
+        ...(p.claim ? { claim: p.claim('thread') } : {}),
         ...(onMove ? { onMove } : {}),
         ...(onThreadStep ? { onThreadStep } : {}),
         ...(pollEvery === undefined ? {} : { pollEvery }),
@@ -2145,6 +2176,7 @@ export async function sandboxServices(o: MailboxOptions = {}): Promise<SandboxSe
       quantity: w.quantity,
       builtAt: choice.builtAt,
       chosen: wantChosenWords(choice, w),
+      ...(p.claim ? { claim: p.claim('order') } : {}),
       ...(onStep ? { onStep } : {}),
       ...(pollEvery === undefined ? {} : { pollEvery }),
       ...(signal ? { signal } : {}),

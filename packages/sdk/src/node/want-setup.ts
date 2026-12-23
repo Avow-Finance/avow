@@ -23,6 +23,8 @@ import {
 import type { Hex } from 'viem'
 import type { JsonFacts } from '../json-facts.js'
 import { SANDBOX_DAILY_LIMIT } from '../sandbox/daily-limit.js'
+import { letWantGo, wantClaim } from '../sandbox/kept-want.js'
+import type { OrderClaim, TakenAs } from '../sandbox/order-claim.js'
 import {
   type SetupBusinessNeeded,
   sandboxSetupChoices,
@@ -39,6 +41,7 @@ import {
   type WantOption,
   type WantWithdrawal,
   withdrawnWords,
+  withWords,
 } from '../sandbox/want-options.js'
 import {
   loadWantPreference,
@@ -66,6 +69,7 @@ import {
   type PendingWant,
   plannedQuote,
   proposeForWant,
+  SetupBookingOver,
   sameWant,
   savePendingWant,
   setupOnItsWay,
@@ -816,7 +820,9 @@ function standingAnswer(s: SetupState, pending: PendingWant, request?: SetupRequ
   }
   if (s.at === 'connected') {
     return {
-      text: `Your person approved the setup, and this agent is connected to ${s.businessId}. ${BOOK_PENDING_WANT}`,
+      text: pending.moved
+        ? `${movedWords(s.businessId)} ${BOOK_MOVED_WANT}`
+        : `Your person approved the setup, and this agent is connected to ${s.businessId}. ${BOOK_PENDING_WANT}`,
       structured: { status: 'approved', setup: setupFacts(s), offer: pending.offer },
       isError: false,
     }
@@ -824,13 +830,32 @@ function standingAnswer(s: SetupState, pending: PendingWant, request?: SetupRequ
   const told = setupAnswer(s, false, pending.want.offsetMinutes)
   return {
     ...told,
-    text: `${told.text} Once that business approves this agent, call want with no arguments to book the want inside the limits its administrator set.`,
+    text: `${told.text} Once that business approves this agent, call want with no arguments, and it books the want where the limits its administrator set allow it, or says what they'd have to change.`,
     structured: { ...facts, ...told.structured },
   }
 }
 
+/** What an agent hears once a business its person already had approved it in place of a new one. */
+const movedWords = (businessId: string): string =>
+  `This agent is connected to ${businessId}, the business your person already has. They approved no booking there, so what it books runs within the limits that business set.`
+
+/** What the model hears of a kept want once the business its person already had approved it. */
+const BOOK_MOVED_WANT =
+  "Call want with no arguments now to carry on what your person wanted. It books where that business's limits allow it, and otherwise says what they'd have to change."
+
+/** What to call once nothing can book a kept want any more. */
+const ASK_AFRESH =
+  'That want is let go. If your person still wants it, call want again with every field.'
+
+/** The answer for a kept want whose delivery time passed before it was booked. */
+const tooLateAnswer = (want: Want): ToolAnswer => ({
+  text: `Your person needed this by ${momentWords(want.deliverBy, want.offsetMinutes)}, which has passed, so nothing was booked. Ask them for a new time and call want again with every field.`,
+  structured: { status: 'too_late' },
+  isError: false,
+})
+
 /** What the model hears once a want's setup is active and the want hasn't booked yet. */
-export const BOOK_PENDING_WANT =
+const BOOK_PENDING_WANT =
   "Your person's setup is active. Call want with no arguments now to book the want this setup was for, with the mandate check run again first."
 
 /** What a want's answer says when it went through: an order or a bargain began, or a setup waits. */
@@ -911,18 +936,22 @@ export function wantSetupTool(o: {
   setup: ReturnType<typeof mcpSetup>
   /**
    * Books a want for an agent with authority. With `reading`, the answer opens with the line
-   * saying how the agent read the want, in the unit of the offer it was checked against.
+   * saying how the agent read the want, in the unit of the offer it was checked against. With
+   * `claim`, the want is one the folder keeps, which goes out once.
    */
-  book: (want: Want, reading?: WantReadingFor) => Promise<ToolAnswer>
+  book: (
+    want: Want,
+    reading?: WantReadingFor,
+    claim?: (as: TakenAs) => OrderClaim,
+  ) => Promise<ToolAnswer>
   /**
    * Orders and funds the one booking the setup approved, with the approval the setup page signed,
-   * and nothing else. Only a want kept with a booking goes here.
+   * and nothing else. Only a want kept with a booking goes here. It answers `moved` when its person
+   * moved the setup to a business they already have, which approved no booking.
    */
-  bookApproved: (
-    booked: BookedWant,
-    offsetMinutes?: number,
-    kept?: Pick<PendingWant, 'options' | 'passedOver'>,
-  ) => Promise<ToolAnswer>
+  bookApproved: (pending: PendingWant & { booked: BookedWant }) => Promise<ToolAnswer | 'moved'>
+  /** How to carry on a want this folder sent out and hasn't seen end, that one alone when given. */
+  wantUnderWay?: (want: Want | null) => Promise<ToolAnswer | null>
   clock: () => bigint
   fetch?: typeof fetch
   screenUrl?: string
@@ -952,6 +981,49 @@ export function wantSetupTool(o: {
   }
 
   /**
+   * Books a kept want for an agent that holds authority. It stays kept until its order is, so a
+   * failure or a closed app loses nothing, and the answer to a failure says what to call next. A
+   * want its person has to say again in other words, or whose time has passed, is let go.
+   */
+  async function bookKept(pending: PendingWant, businessId: string): Promise<ToolAnswer> {
+    const { want, booked } = pending
+    let moved = pending.moved === true
+    let told: ToolAnswer
+    try {
+      const approved = booked && !moved ? await o.bookApproved({ ...pending, booked }) : null
+      if (approved === 'moved') moved = true
+      if (approved && approved !== 'moved') told = approved
+      else if (want.deliverBy <= o.clock()) {
+        await letWantGo(store, pending)
+        told = tooLateAnswer(want)
+      } else told = await o.book(want, undefined, (as) => wantClaim(store, pending, as))
+    } catch (error) {
+      // A want booked afresh is held to its kept words against whatever fit it reads now.
+      const refused = restateFor(error)
+      if (refused) {
+        await letWantGo(store, pending)
+        return refused
+      }
+      if (error instanceof SetupBookingOver) throw withWords(error, [ASK_AFRESH])
+      throw withWords(error, [
+        `${booked && !moved ? 'The booking your person approved' : 'This want'} is still kept. Call want with no arguments to try again.`,
+      ])
+    }
+    // The answer leads with what the booking says, the reserve first when it booked.
+    return {
+      ...told,
+      text: [
+        told.text,
+        // A setup its person moved carried quotes that went before that business approved this agent.
+        ...withdrawnWords(pending.withdrawnQuotes ?? []),
+        moved
+          ? movedWords(businessId)
+          : `This agent is connected to ${businessId} by the setup your person approved.`,
+      ].join(' '),
+    }
+  }
+
+  /**
    * Carries a kept want on: books it once the setup is active, forgets it once the setup ended, or
    * says where the setup stands. Only `want` calls this, since it's the one place a kept want books.
    */
@@ -964,34 +1036,7 @@ export function wantSetupTool(o: {
       if (s.at === 'connected') await savePendingWant(store, null)
       return otherSetupAnswer(s, pending)
     }
-    if (s.at === 'connected') {
-      // Forgotten before booking, so the want books once, through the one path, and a later want
-      // with the four fields books afresh.
-      await savePendingWant(store, null)
-      // A setup that approved one booking books exactly that booking, and a want kept by an
-      // earlier release books afresh through the one path.
-      let told: ToolAnswer
-      try {
-        told = pending.booked
-          ? await o.bookApproved(pending.booked, pending.want.offsetMinutes, pending)
-          : await o.book(pending.want)
-      } catch (error) {
-        // A want booked afresh is held to its kept words against whatever fit it reads now.
-        const refused = restateFor(error)
-        if (refused) return refused
-        throw error
-      }
-      // The answer leads with what the booking says, the reserve first when it booked.
-      return {
-        ...told,
-        text: [
-          told.text,
-          // A setup its person moved carried quotes that went before that business approved this agent.
-          ...withdrawnWords(pending.withdrawnQuotes ?? []),
-          `This agent is connected to ${s.businessId} by the setup your person approved.`,
-        ].join(' '),
-      }
-    }
+    if (s.at === 'connected') return bookKept(pending, s.businessId)
     const told = standingAnswer(s, pending, now.request)
     if (told.structured.status !== 'setup_ended') return told
     // The setup read as over may be the one before this want's, whose own is still on its way, or
@@ -1038,6 +1083,8 @@ export function wantSetupTool(o: {
       const waitMs = readWait(args)
       if (!given) {
         if (pending) return carryOn(pending, waitMs)
+        const underWay = await o.wantUnderWay?.(null)
+        if (underWay) return underWay
         throw new RangeError(
           'Call want with what, quantity, deliver_by and max_total from what your person said. Nothing was booked.',
         )
@@ -1121,10 +1168,23 @@ export function wantSetupTool(o: {
      * approved was for. Yes too while Avow can't say, since `want` asks again before it books.
      */
     async booksNext(): Promise<boolean> {
-      const pending = await loadPendingWant(store)
-      if (!pending) return false
-      return connectedByWant(pending, { store, ...reach }).catch(() => true)
+      return (await nextKept()) !== null
     },
+    /** What an agent that holds its authority hears of the kept want it books next, or null. */
+    async nextWords(): Promise<string | null> {
+      const pending = await nextKept()
+      if (!pending) return null
+      return pending.moved ? BOOK_MOVED_WANT : BOOK_PENDING_WANT
+    },
+  }
+
+  /** The kept want an agent that holds its authority books next, as `booksNext` says, or null. */
+  async function nextKept(): Promise<PendingWant | null> {
+    const pending = await loadPendingWant(store)
+    // A want whose time has passed books nothing, unless its person approved the booking.
+    if (!pending || (!pending.booked && pending.want.deliverBy <= o.clock())) return null
+    const own = await connectedByWant(pending, { store, ...reach }).catch(() => true)
+    return own ? pending : null
   }
 
   /** Which of `pick` and `keep_pick` a repeated want gives that its waiting setup doesn't use. */
@@ -1160,10 +1220,22 @@ export function wantSetupTool(o: {
       // An agent with authority books alone, so a way to pick its person didn't plainly say stops
       // the want here.
       if (unsaid) return restateAnswer(unsaid.detail, 'want.pick_unsaid')
-      // A different want once the agent holds authority books on its own, and the kept one is
-      // let go, since the person asked for something else.
-      if (pending) await savePendingWant(store, null)
-      return o.book(worded, reading)
+      // The same want asked again while its order is open is carried on, never ordered twice.
+      const underWay = pending ? null : await o.wantUnderWay?.(want)
+      if (underWay) return underWay
+      // A different want once the agent holds authority books on its own, and the kept one is let
+      // go, since the person asked for something else. A booking they approved stays theirs.
+      const stays =
+        pending?.booked !== undefined &&
+        !pending.moved &&
+        (await isOwn(pending, now).catch(() => true))
+      if (pending && !stays) await letWantGo(store, pending)
+      const told = await o.book(worded, reading)
+      if (!pending || !stays) return told
+      return {
+        ...told,
+        text: `${told.text} The booking your person approved for an earlier want, ${quotedText(pending.want.what)}, is still kept. Call want with no arguments to book it.`,
+      }
     }
     // Checked before any seller is asked, and again as the want is kept.
     const kept = await loadPendingWant(store)

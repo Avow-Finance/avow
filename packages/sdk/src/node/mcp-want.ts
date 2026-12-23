@@ -1,5 +1,7 @@
 import { OFFER_QUERY_MAX, quotedText, type ServiceOfferVersion } from '@avow-finance/spec'
 import { wantChosenWords } from '../sandbox/choice-words.js'
+import { bookKeptBooking, loadTakenWant, wantUnderWay } from '../sandbox/kept-want.js'
+import { type OrderClaim, type TakenAs, WantTaken } from '../sandbox/order-claim.js'
 import type { SandboxServices } from '../sandbox/services.js'
 import type { SandboxStore } from '../sandbox/store.js'
 import { WANT_BY_WORDS } from '../sandbox/time-words.js'
@@ -7,9 +9,9 @@ import { fitOf, type Want, type WantChoice, wantReceipt } from '../sandbox/want.
 import { WANT_PICKS } from '../sandbox/want-pick.js'
 import {
   type BookedWant,
-  bookSetupBooking,
   optionWithdrawer,
   type PendingWant,
+  sameWant,
 } from '../sandbox/want-setup.js'
 import { STATUS_WAIT_MAX, WAIT_INPUT } from './carry-on.js'
 import { refusedAnswer } from './next-step.js'
@@ -94,7 +96,13 @@ export function wantBooking(o: {
   /** Sends an order for units of an offer, one send per offer version and quantity at a time. */
   sendOnce: (
     mine: SandboxServices,
-    order: { offer: ServiceOfferVersion; quantity: number; builtAt?: bigint; chosen?: string },
+    order: {
+      offer: ServiceOfferVersion
+      quantity: number
+      builtAt?: bigint
+      chosen?: string
+      claim?: OrderClaim
+    },
   ) => Promise<{ orderId: string; carried: boolean; builtAt: bigint | null }>
   /** Carries an order on as the `order` tool does. */
   order: (args: { order: string }) => Promise<ToolAnswer>
@@ -110,12 +118,20 @@ export function wantBooking(o: {
    * its person approved that authority before the want or for it. It finds and checks with the
    * SDK's `findForWant`, then sends the order the same way `order` does, built at the moment it was
    * checked, and reads where it got to, so this server keeps seeing it through as it does any
-   * order. It approves nothing and asks for nothing.
+   * order. It approves nothing and asks for nothing. A want the folder keeps comes with its
+   * `claim`, so it goes out once, and one that went out already answers with how to carry it on.
    */
-  async function bookWant(read: Want, reading?: WantReadingFor): Promise<ToolAnswer> {
+  async function bookWant(
+    read: Want,
+    reading?: WantReadingFor,
+    claim?: (as: TakenAs) => OrderClaim,
+  ): Promise<ToolAnswer> {
     const mine = await services()
     const choice = await mine.findForWant(read)
-    const told = await bookChosen(mine, read, choice)
+    const told = await bookChosen(mine, read, choice, claim).catch((error: unknown) => {
+      if (error instanceof WantTaken) return takenAnswer(error.order)
+      throw error
+    })
     // The reading says the unit of the offer the want was checked against.
     return reading ? withReading(told, reading(fitOf(choice))) : told
   }
@@ -125,8 +141,9 @@ export function wantBooking(o: {
     mine: SandboxServices,
     read: Want,
     choice: WantChoice,
+    claim?: (as: TakenAs) => OrderClaim,
   ): Promise<ToolAnswer> {
-    if (choice.kind === 'bargain') return bargainWant(mine, read, choice)
+    if (choice.kind === 'bargain') return bargainWant(mine, read, choice, claim?.('thread'))
     if (choice.kind !== 'book') {
       return refusedAnswer(
         {
@@ -143,6 +160,7 @@ export function wantBooking(o: {
       quantity: read.quantity,
       builtAt: choice.builtAt,
       chosen: wantChosenWords(choice, read),
+      ...(claim ? { claim: claim('order') } : {}),
     })
     // An order for the same offer and quantity built at another moment isn't this want's, since
     // its deadlines weren't checked against it, so nothing new is sent.
@@ -193,6 +211,7 @@ export function wantBooking(o: {
     mine: SandboxServices,
     read: Want,
     choice: Extract<WantChoice, { kind: 'bargain' }>,
+    claim?: OrderClaim,
   ): Promise<ToolAnswer> {
     const stop = new AbortController()
     let orderId: string | null = null
@@ -201,6 +220,7 @@ export function wantBooking(o: {
     const run = mine
       .bargain(choice, read, {
         ...every,
+        ...(claim ? { claim } : {}),
         signal: stop.signal,
         onMove: (o) => {
           orderId = o.orderId
@@ -263,23 +283,59 @@ export function wantBooking(o: {
     }
   }
 
-  /** Orders and funds the one booking the folder's setup approved, through the path the CLI shares. */
+  /**
+   * Books exactly what a kept want's setup approved, through the path the CLI shares, or answers
+   * `moved` when its person moved the setup to a business they already have, which approved none.
+   */
   async function bookApproved(
-    booked: BookedWant,
-    offsetMinutes?: number,
-    kept?: Pick<PendingWant, 'options' | 'passedOver'>,
-  ): Promise<ToolAnswer> {
+    pending: PendingWant & { booked: BookedWant },
+  ): Promise<ToolAnswer | 'moved'> {
     const reach = o.fetch ? { fetch: o.fetch } : {}
-    const withdraw = kept?.options ? await optionWithdrawer(store, reach) : null
-    const ended = await bookSetupBooking(await services(), booked, {
+    const withdraw = pending.options ? await optionWithdrawer(store, reach) : null
+    const ended = await bookKeptBooking(await services(), pending, {
       store,
       ...reach,
-      ...(kept?.options ? { options: kept.options } : {}),
-      ...(kept?.passedOver === undefined ? {} : { passedOver: kept.passedOver }),
       ...(withdraw ? { withdraw } : {}),
     })
-    return approvedBookingAnswer(ended, clock(), offsetMinutes, kept?.passedOver)
+    if (ended.kind === 'moved') return 'moved'
+    if (ended.kind === 'elsewhere') return elsewhereAnswer()
+    if (ended.kind === 'taken') return takenAnswer(ended.order)
+    return approvedBookingAnswer(ended, clock(), pending.want.offsetMinutes, pending.passedOver)
   }
 
-  return { bookWant, bookApproved }
+  /** How to carry on a want this folder sent out and hasn't seen end, as `wantUnderWay` finds it. */
+  async function carryUnderWay(want: Want | null): Promise<ToolAnswer | null> {
+    if (!(await loadTakenWant(store))) return null
+    const taken = await wantUnderWay(store, await services(), want)
+    return taken ? takenAnswer(taken) : null
+  }
+
+  return { bookWant, bookApproved, carryUnderWay }
+}
+
+/** What a want hears while another process on its folder books what its person approved. */
+const elsewhereAnswer = (): ToolAnswer => ({
+  text: 'Another app that uses this folder is booking what your person approved now, so nothing more was sent. Call want with no arguments again in a few seconds to hear how it went.',
+  structured: { status: 'booking_on_its_way' },
+  isError: false,
+})
+
+/** What a want hears once it went out already, with the call that carries its order on. */
+function takenAnswer(order: { orderId: string; as: TakenAs } | null): ToolAnswer {
+  if (!order) {
+    return {
+      text: 'This folder no longer keeps this want, so nothing more was sent for it. Call commitments to hear what this agent booked, or want with every field to ask afresh.',
+      structured: { status: 'already_ordered', order: null },
+      isError: false,
+    }
+  }
+  const { orderId, as } = order
+  return {
+    text:
+      as === 'thread'
+        ? `This want is being bargained for already, in order ${orderId}, so nothing more was sent for it. Call negotiate with order ${orderId} to carry it on.`
+        : `This want was ordered already, so nothing more was sent for it. Call order with order ${orderId} to hear where it got to.`,
+    structured: { status: 'already_ordered', order: orderId },
+    isError: false,
+  }
 }

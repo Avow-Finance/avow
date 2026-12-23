@@ -31,6 +31,7 @@ import type { ServicePreflight } from './agent.js'
 import { keepChoice } from './choices.js'
 import { pause } from './connect.js'
 import { awaitAccepted } from './mailbox-context.js'
+import type { OrderClaim } from './order-claim.js'
 import type { ReadThread } from './services.js'
 import { inTurn, isRecord, readJson, type SandboxStore, whileSending, write } from './store.js'
 import { threadAgreement } from './thread-agreement.js'
@@ -229,7 +230,10 @@ export function threadBuying(deps: ThreadBuyingDeps) {
     terms?: ProposedTerms
     /** Why the agent chose this seller, kept beside the thread before it's sent. */
     chosen?: string
+    /** Opens at most one thread for the want a folder keeps, under the store's sending line. */
+    claim?: OrderClaim
   }): Promise<ThreadOrder> {
+    const { claim } = o
     const now = deps.now()
     const move: NegotiationMove = {
       ...openingProposal({
@@ -273,9 +277,25 @@ export function threadBuying(deps: ThreadBuyingDeps) {
       proposal: { move, signature, quote: null, current: null },
     }
     // Kept before it's sent, so a send that ends with no answer is sent again unchanged.
-    await keep(request)
-    await keepChoice(deps.store, move.commitmentId, o.chosen)
-    return send(request)
+    const keepIt = async () => {
+      await claim?.check()
+      await keep(request)
+      await keepChoice(deps.store, move.commitmentId, o.chosen)
+      await claim?.taken(request.orderId)
+    }
+    if (!claim) {
+      await keepIt()
+      return send(request)
+    }
+    await whileSending(deps.store, keepIt)
+    try {
+      return await send(request)
+    } catch (error) {
+      if (!(error instanceof AvowApiError) || error.definite) {
+        await whileSending(deps.store, () => claim.refused(request.orderId))
+      }
+      throw error
+    }
   }
 
   /**
@@ -556,7 +576,13 @@ export function threadBuying(deps: ThreadBuyingDeps) {
    */
   async function negotiate(
     o: (
-      | { offer: ServiceOfferVersion; quantity: number; terms?: ProposedTerms; chosen?: string }
+      | {
+          offer: ServiceOfferVersion
+          quantity: number
+          terms?: ProposedTerms
+          chosen?: string
+          claim?: OrderClaim
+        }
       | { resume: string }
     ) & {
       onStep?: (step: ThreadBuyStep) => void

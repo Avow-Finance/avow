@@ -42,6 +42,7 @@ function world(
     cwd?: string
     /** Fails the first rename of the source folder as moving to another disk does. */
     otherDisk?: boolean
+    setupStanding?: AgentCommandDeps['setupStanding']
   } = {},
 ) {
   const home = tempHome()
@@ -72,6 +73,7 @@ function world(
             printed.push(q)
             return answers.shift() ?? null
           },
+    setupStanding: o.setupStanding ?? (async () => null),
     launch: (place: AgentPlace, sets) => serverLaunch(place, sets, '/srv/dist/node/mcp.js'),
     clients: {
       run(command, args) {
