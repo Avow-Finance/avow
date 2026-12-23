@@ -328,6 +328,17 @@ The MCP tool posts and answers at once, and `want` with `wait_seconds` and no ot
 
 On testnet, Tinderbrook Compute (test business) and Test Seller One (test business) bid on tenders for "Test H100 hour" with "Test H100 tender hour". Say "8 H100s for 24 hours by Friday, under \$400, run a tender" to an agent whose mandate names both sellers for services. It reads 192 units of `H100 hour` with \$400 as `max_total` and posts a tender for 192 "Test H100 tender hour" to both sellers. Each seller's agent bids within its own mandate, Avow awards the lowest bid both sides' mandates allow, and the agent orders under the award and reports the booking. When the mandate names only one of them, only that one passes, so the want books or bargains for the best fit as it would without a tender and says why. A plain want for the same sentence never sees "Test H100 tender hour", so it bargains with Tinderbrook as above.
 
+## What your person can read afterwards
+
+Your agent reports each want to Avow, and the people who can sign in to your business read it in the console. The report says what was asked, which offers the agent checked, what each came to, which it picked, the rule it picked by and why its mandate refused the others. Avow shows it apart from its own record of the bargain, the approval and the booking, since a report is the agent's own account and Avow checks none of its facts.
+
+- **What's in it.** The four fields the agent read, its one line for the request from `asked_in_words`, and each offer by its seller's business ID, its item, total and delivery. It holds nothing else your person said. A want carried on from a setup names the setup, which holds the ask already.
+- **Who reads it.** Only someone signed in to your business's console. No agent can read one back, the agent that sent it included.
+- **How long.** Avow keeps it for 90 days, then deletes it.
+- **What it can't do.** A report grants nothing and no check reads it. The agent sends it beside the booking, so a report that fails, or that Avow refuses, changes nothing about the want.
+
+`want` on `sandboxServices`, the MCP server's `want` and `avow-sandbox want` all send one. Code that calls `findForWant` and books the choice itself sends it with `reportChoice`. A want run as a tender sends none yet. `WantReport` and `WantLink` in `@avow-finance/spec` are the two messages.
+
 ## What comes next
 
 Two pieces build on a want and aren't in this release. An agent that already has a business will ask for the changes a needs approval answer names by itself, and book once the administrator approves them. A want that nothing fits will open a tender for sellers to answer with an offer.

@@ -66,6 +66,18 @@ const answering = (fake: Fake, path: string, answer: () => Promise<Response>): S
   (async (input, init) =>
     new URL(String(input)).pathname.endsWith(path) ? answer() : fake.fetch(input, init)) as Send
 
+/** Keeps what the agent tells Avow of its wants, and answers the rest as Avow does. */
+function hearing(fake: Fake) {
+  const heard: { path: string; body: Record<string, unknown> }[] = []
+  const fetch = (async (input, init) => {
+    const { pathname: path } = new URL(String(input))
+    if (!path.startsWith(SANDBOX_PATHS.wants)) return fake.fetch(input, init)
+    heard.push({ path, body: JSON.parse(new TextDecoder().decode(init?.body as Uint8Array)) })
+    return Response.json({ recorded: true })
+  }) as Send
+  return { heard, fetch }
+}
+
 const refused = async () =>
   new Response(JSON.stringify({ error: { reason: 'request.invalid', message: 'Not now' } }), {
     status: 400,
@@ -124,6 +136,19 @@ describe('a booking its person approved', () => {
     await mcpAgent(dir, { fetch: fake.fetch, pollEvery: 20 }).call('want', {})
     expect(fake.orders.map((o) => o.commitmentId)).toEqual([approved])
     expect(await loadPendingWant(store)).toBeNull()
+  }, 20_000)
+
+  it('is reported under its setup, which holds what was asked, with what followed', async () => {
+    const { dir, store, fake, approved } = await approvedFolder()
+    const setup = (await loadPendingWant(store))?.setup?.requestId
+    const { heard, fetch } = hearing(fake)
+    await mcpAgent(dir, { fetch, pollEvery: 20 }).call('want', {})
+    const links = SANDBOX_PATHS.wantLinks(String(setup))
+    expect(heard).toMatchObject([
+      { path: SANDBOX_PATHS.wants, body: { wantId: setup, asked: { setup } } },
+      { path: links, body: { requestId: setup } },
+      { path: links, body: { commitmentId: approved } },
+    ])
   }, 20_000)
 
   it('stays kept in the command too, which says to run it again', async () => {
