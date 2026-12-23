@@ -24,7 +24,10 @@ export interface Works {
   readonly name: string
   /** What an agent can do, as the words after "It can", with no full stop. */
   readonly does: string
-  /** The first version of `avow-sandbox` whose agents can do all of it. */
+  /**
+   * The first version of `avow-sandbox` whose agents can do all of it, so never one from before any
+   * of its tools.
+   */
   readonly since: Version
   /** The MCP tools it's done with. Every tool belongs to exactly one entry. */
   readonly tools: readonly [McpToolName, ...McpToolName[]]
@@ -45,7 +48,7 @@ export interface NotYet {
 
 export const WORKS = [
   {
-    name: 'setting a business up',
+    name: 'setup',
     does: 'set a business up or connect to one, once a person approves with a passkey',
     since: '0.14.0',
     tools: [
@@ -56,7 +59,6 @@ export const WORKS = [
       'cancel_setup',
       'authority',
       'top_up',
-      'enable_tools',
     ],
     page: '/docs/get-started/agent-setup',
   },
@@ -89,9 +91,9 @@ export const WORKS = [
     page: '/docs/verify-a-commitment',
   },
   {
-    name: 'selling',
-    does: "sell a service or a job inside a seller's mandate",
-    since: '0.13.0',
+    name: 'selling services',
+    does: "sell a service inside a seller's mandate",
+    since: '0.14.0',
     tools: [
       'publish_offer',
       'offers',
@@ -147,6 +149,13 @@ export const WORKS = [
     tools: ['book', 'confirm_booking'],
     page: '/docs/reference/confirmed-bookings',
   },
+  {
+    name: 'more tools when you ask for them',
+    does: 'turn on its tools for selling, bargaining, auctions and workers',
+    since: '0.16.3',
+    tools: ['enable_tools'],
+    page: '/docs/reference/tools',
+  },
 ] as const satisfies readonly Works[]
 
 export const NOT_YET = [
@@ -171,7 +180,8 @@ export const NOT_YET = [
   {
     name: 'bids hidden from Avow',
     does: 'hide a sealed bid from Avow',
-    today: "Other bidders can't see it, and Avow can.",
+    today:
+      'Avow can read every bid. Other bidders see none while bidding is open, and hear the winning price once it closes.',
     page: '/docs/concepts/agentic-auctions',
   },
 ] as const satisfies readonly NotYet[]
@@ -179,27 +189,19 @@ export const NOT_YET = [
 /** A phrase as a sentence of its own. */
 const sentence = (words: string): string => `${words.charAt(0).toUpperCase()}${words.slice(1)}.`
 
-/** Phrases as one list in a sentence, parted by semicolons where a phrase holds a comma. */
-const listed = (phrases: readonly string[], part: ',' | ';'): string =>
-  `${phrases.slice(0, -1).join(`${part} `)}${part === ';' ? ';' : ''} and ${phrases.at(-1)}`
-
-/** What the MCP server tells a model, which runs the version this list ships with. */
-export const CAPABILITIES_SAID = `On testnet today an agent can ${listed(
-  WORKS.map((w) => w.does),
-  ';',
-)}. It can't yet ${listed(
-  NOT_YET.map((n) => n.does),
-  ',',
-)}, so say that when your person wants one of those.`
+/** Phrases as one list in a sentence. */
+const listed = (phrases: readonly string[]): string =>
+  `${phrases.slice(0, -1).join(', ')} and ${phrases.at(-1)}`
 
 /** The line under the page's title, which the docs site also gives as the page's in `llms.txt`. */
 export const CAPABILITIES_SUMMARY = `On testnet today Avow covers ${listed(
   WORKS.map((w) => w.name),
-  ',',
 )}. It doesn't cover ${listed(
   NOT_YET.map((n) => n.name),
-  ',',
 )} yet.`
+
+/** What the MCP server tells a model last, short since clients cut long instructions. */
+export const CAPABILITIES_SAID = `${CAPABILITIES_SUMMARY} Say so when your person wants something it doesn't cover.`
 
 /** The docs page, whole. */
 export const capabilitiesPage = (): string => `---

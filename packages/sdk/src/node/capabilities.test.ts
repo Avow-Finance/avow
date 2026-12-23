@@ -1,6 +1,8 @@
 import { readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
+import { agentFolderInstructions } from './agent-folder.js'
+import { folderAgent } from './agent-home.js'
 import { type Availability, type McpToolName, TOOL_AVAILABILITY } from './availability.js'
 import {
   CAPABILITIES_HEADING,
@@ -9,6 +11,7 @@ import {
   capabilitiesPage,
   capabilitiesSection,
   NOT_YET,
+  type Version,
   WORKS,
   type Works,
 } from './capabilities.js'
@@ -25,6 +28,58 @@ const PAGE = join(ROOT, 'fern/docs/pages/what-works-today.mdx')
 const SKILL = join(ROOT, 'skills/avow-commitments/SKILL.md')
 const DOCS_YML = readFileSync(join(ROOT, 'fern/docs.yml'), 'utf8')
 const WRITES = process.env.AVOW_WRITE_CAPABILITIES === '1'
+
+/**
+ * The release each MCP tool first shipped in, read from the tags. A new tool needs a line here, or
+ * this doesn't compile, and a line never changes.
+ */
+const FIRST_IN = {
+  authority: '0.4.1',
+  book: '0.4.1',
+  commitments: '0.4.1',
+  connect: '0.4.1',
+  status: '0.4.1',
+  check: '0.5.0',
+  verify: '0.6.0',
+  offers: '0.8.0',
+  order: '0.8.0',
+  orders: '0.8.0',
+  publish_offer: '0.8.0',
+  sell: '0.8.0',
+  top_up: '0.11.0',
+  request_change: '0.12.0',
+  request_status: '0.12.0',
+  accept_proposal: '0.13.0',
+  commitment_events: '0.13.0',
+  confirm_booking: '0.13.0',
+  counter_offer: '0.13.0',
+  decline: '0.13.0',
+  delegate: '0.13.0',
+  end_slice: '0.13.0',
+  list_offer: '0.13.0',
+  request_seller_mandate: '0.13.0',
+  search_offers: '0.13.0',
+  slices: '0.13.0',
+  test_sellers: '0.13.0',
+  thread: '0.13.0',
+  withdraw_listing: '0.13.0',
+  withdraw_order: '0.13.0',
+  cancel_setup: '0.14.0',
+  request_sale_approval: '0.14.0',
+  set_up_avow: '0.14.0',
+  setup_status: '0.14.0',
+  negotiate: '0.15.0',
+  want: '0.16.0',
+  auction_outcome: '0.16.2',
+  auctions: '0.16.2',
+  bid: '0.16.2',
+  post_auction: '0.16.2',
+  post_tender: '0.16.2',
+  enable_tools: '0.16.3',
+  tender_invites: '0.16.3',
+  decline_award: '0.16.6',
+  order_award: '0.16.6',
+} as const satisfies Record<McpToolName, Version>
 
 /** A version as one number two versions can be compared by. */
 const order = (version: string): number => {
@@ -62,6 +117,16 @@ describe('the capability list', () => {
         return availability.status === 'testnet' && availability.nextRelease !== undefined
       })
       expect(adds, `${works.does}, from ${works.since}`).toBe(true)
+    }
+  })
+
+  it('names no version from before one of its tools', () => {
+    for (const works of WORKS as readonly Works[]) {
+      for (const tool of works.tools) {
+        expect(order(works.since), `${tool}, to ${works.does}`).toBeGreaterThanOrEqual(
+          order(FIRST_IN[tool]),
+        )
+      }
     }
   })
 
@@ -106,6 +171,9 @@ describe('the texts written from it', () => {
 
   it('are what the MCP server tells a model first', () => {
     expect(INSTRUCTIONS).toContain(CAPABILITIES_SAID)
-    for (const { does } of [...WORKS, ...NOT_YET]) expect(CAPABILITIES_SAID).toContain(does)
+    for (const { name } of [...WORKS, ...NOT_YET]) expect(CAPABILITIES_SAID).toContain(name)
+    // Claude Code cuts a server's instructions at 4,096 characters, and the folder's come first.
+    const folder = folderAgent(`/Users/someone/${'a-long-folder-name/'.repeat(8)}agent`)
+    expect(`${agentFolderInstructions(folder)} ${INSTRUCTIONS}`.length).toBeLessThan(4_096)
   })
 })
