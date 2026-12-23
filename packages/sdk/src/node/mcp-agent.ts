@@ -116,6 +116,7 @@ import {
   type RequestTool,
   SERVICE_TOOLS,
   type ServiceTool,
+  TEST_SELLERS_TO_READ,
 } from './mcp-tools.js'
 import { wantBooking } from './mcp-want.js'
 import { refusalCodeOf, refusedAnswer } from './next-step.js'
@@ -1576,8 +1577,14 @@ export function mcpAgentOn(host: McpHost) {
             ),
           ].join('\n'),
         ),
-        `${WANT_FIRST} To order one of these offers by hand, call check with it, whole, and a quantity, then order with the same two once it would pass. Your mandate has to name the seller's business. When check says it isn't allowed, ask your person with request_change to name it.`,
-        ...(found.sellers.some((s) => s.offers.some(opensTerms)) &&
+        // A server that has no tool to buy with names none.
+        ...(has('want')
+          ? [
+              `${WANT_FIRST} To order one of these offers by hand, call check with it, whole, and a quantity, then order with the same two once it would pass. Your mandate has to name the seller's business. When check says it isn't allowed, ask your person with request_change to name it.`,
+            ]
+          : []),
+        ...(has('enable_tools' satisfies ToolSetTool) &&
+        found.sellers.some((s) => s.offers.some(opensTerms)) &&
         !(await agentSets()).includes('negotiation')
           ? [NEGOTIATE_NEEDS_SET]
           : []),
@@ -2176,9 +2183,10 @@ export function mcpAgentOn(host: McpHost) {
      */
     async listed() {
       // Listed in the order the sets give, so want leads what a new folder shows.
-      const byName = new Map<string, (typeof MCP_TOOLS)[number]>(
+      const byName = new Map<string, (typeof MCP_TOOLS)[number] | typeof TEST_SELLERS_TO_READ>(
         MCP_TOOLS.filter((t) => has(t.name)).map((t) => [t.name, t]),
       )
+      if (has('test_sellers') && !has('want')) byName.set('test_sellers', TEST_SELLERS_TO_READ)
       return toolsIn(await agentSets())
         .flatMap((name) => {
           const t = byName.get(name)

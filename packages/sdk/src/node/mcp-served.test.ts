@@ -117,6 +117,29 @@ describe('the MCP tools on a server of your own', () => {
     }
   })
 
+  it('names no tool to buy with where it has none', async () => {
+    const fake = avow()
+    const served = mcpServed({
+      store: memoryStore(),
+      words,
+      tools: ['test_sellers'],
+      fetch: fake.fetch,
+    })
+    const send = async (method: string, params?: object) =>
+      JSON.parse((await served.handle(ask(method, params))) ?? 'null').result
+    const listed = JSON.stringify((await send('tools/list')).tools)
+    const answer = (await send('tools/call', { name: 'test_sellers' })).content[0].text as string
+    expect(answer).toContain('(test business)')
+    for (const text of [listed, answer]) {
+      expect(text).not.toMatch(
+        /call (want|check|order|enable_tools|connect)|request_change|set_up_avow/,
+      )
+    }
+    // With want beside it, the answer says to call it.
+    expect((await connection(fake).call('test_sellers')).content[0]?.text).toContain('call want')
+    fake.end()
+  })
+
   it("speaks of no folder, command or machine, and keeps a seller's own words", async () => {
     const fake = avow()
     const { send, call } = connection(fake)
