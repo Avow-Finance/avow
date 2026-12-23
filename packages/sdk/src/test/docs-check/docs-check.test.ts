@@ -321,6 +321,16 @@ describe('the MCP tools a page names', () => {
     expect(
       namedArguments('`want` with `wait_seconds` answers `other_setup_open` for another setup.'),
     ).toEqual([{ tool: 'want', argument: 'wait_seconds' }])
+    // Honest sentences whose names are answers and states, each listed where nothing reads it.
+    for (const said of [
+      '`want` with `wait_seconds` returns `needs_approval`.',
+      'Call `want` with `wait_seconds` and it answers `needs_approval`.',
+      '`want` with `what` and `max_total` can come back as `needs_approval`.',
+      'The request sits in a state called `waiting_for_approval`.',
+    ]) {
+      expect(toolProblems(page(said)), said).toEqual([])
+      expect(unreadNames(page(said)), said).toHaveLength(1)
+    }
     const read = page(
       [
         'Your agent calls `want` with `wait_seconds` and `max_totle`, or the `wants` tool.',
@@ -473,6 +483,13 @@ describe('what a review planted and saw pass', () => {
       [7, '--paye', ['verify'], 'verify takes no --paye'],
       // A flag with no command on its line is held to none, and the run lists it.
       [7, '--scripted', ['verify'], 'verify takes no --scripted'],
+    ])
+    // A flag of another program, which the words before it name, is that program's.
+    const node = namedFlags(
+      page("Run `npx avow-sandbox loop`, or keep your own script going with Node's `--watch`."),
+    )
+    expect(node.map((n) => [n.flag, n.elsewhere, namedFlagProblem(n)])).toEqual([
+      ['--watch', true, null],
     ])
     expect(
       namedFlags(page('The flag `--scripted` runs the same decisions every time.'))[0]?.commands,

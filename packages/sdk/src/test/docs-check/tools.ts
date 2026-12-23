@@ -95,12 +95,12 @@ export function toolNames(line: string): string[] {
 }
 
 /**
- * The names a line says are called, as in "your agent calls `want`". A tool is called and so is
- * a function of the SDK, so one that is no tool is the server's to answer for only when it's
+ * The names a line says to call, as in "your agent calls `want`", and never one that only says what
+ * a thing is called. A tool is called and so is a function of the SDK, so one that is no tool is the server's to answer for only when it's
  * written as tools are, in snake case. Any other is listed as a name nothing read.
  */
 export function calledNames(line: string): string[] {
-  return [...line.matchAll(new RegExp(`\\b[Cc]all(?:s|ing|ed)? (${LIST})`, 'g'))].flatMap((m) =>
+  return [...line.matchAll(new RegExp(`\\b[Cc]all(?:s|ing)? (${LIST})`, 'g'))].flatMap((m) =>
     [...(m[1] as string).matchAll(/`([a-z_]+)`/g)].map((n) => n[1] as string),
   )
 }
@@ -120,22 +120,31 @@ export function toolTableNames(block: Block): string[] {
   return names
 }
 
+/** Words that open what a tool does or answers, so a name after one is no argument of it. */
+const OUTCOME =
+  /\b(answers?|returns?|gives?|reports?|says?|shows?|tells?|sees?|gets?|hears?|becomes?|means?|is|are|then|until|when|while|before|after|for)\b/
+
 /**
- * The arguments a line gives a tool: each snake case name in backticks after "`tool` with" or
- * "`tool` takes", up to the end of the sentence, the next tool it names or what the tool answers.
+ * The arguments a line gives a tool: the names in backticks listed right after "`tool` with" or
+ * "`tool` takes", each joined to the one before by a comma, "and" or "or". The list ends at the
+ * first name that isn't joined so, at a word that opens what the tool does with them and at another
+ * tool. A name past that end is no argument here, and `unreadNames` lists it.
  */
 export function namedArguments(line: string): { tool: string; argument: string }[] {
   const found: { tool: string; argument: string }[] = []
   for (const m of line.matchAll(/`([a-z][a-z_]*)`(?: tool)?(?: again)? (?:with|takes) /g)) {
     const tool = m[1] as string
     if (!isTool(tool)) continue
-    // What the tool answers is named after its arguments, and is none of them.
-    const sentence =
-      /^[^.|]*?(?= answers | gives |[.|]|$)/.exec(line.slice(m.index + m[0].length))?.[0] ?? ''
+    const sentence = /^[^.|]*/.exec(line.slice(m.index + m[0].length))?.[0] ?? ''
+    let end = 0
     for (const n of sentence.matchAll(/`([a-z][a-z_]*)`( tools?\b)?/g)) {
+      const between = sentence.slice(end, n.index)
+      const joined = end === 0 || /,|\b(and|or)\b/.test(between)
       // Another tool named later in the sentence takes what comes after it.
-      if (isTool(n[1] as string) || n[2] !== undefined) break
+      const another = isTool(n[1] as string) || n[2] !== undefined
+      if (!joined || OUTCOME.test(between) || another) break
       found.push({ tool, argument: n[1] as string })
+      end = n.index + n[0].length
     }
   }
   return found
