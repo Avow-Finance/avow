@@ -1,0 +1,51 @@
+---
+title: Dispute
+slug: docs/concepts/dispute
+subtitle: Who can dispute a charge and when, what the reason and the statement are, and who rules on it.
+---
+
+A dispute is a business contesting a charge on its own lock, which pauses the charge until someone rules on it. When a supplier reports a \$76.80 late-cancellation charge on a \$384 booking and the buyer disputes it, the lock holds that \$76.80 where it is, and the ruling that follows gives the supplier at most \$76.80.
+
+## Who can dispute
+
+Only the business, with its root key, which for a business set up in the console is its passkey. An agent's key can't, and no tool an agent can reach disputes anything. Avow has no way to block a dispute, since it goes straight to the business's own [lock](/docs/concepts/reserve-and-lock#the-lock).
+
+## When
+
+The lock takes one dispute for each commitment, in two cases.
+
+- **A confirmed charge**, until the contest window its terms set closes. That's ten minutes from Avow's confirmation for a service or a job on testnet.
+- **A report Avow hasn't yet confirmed or referred**, at any time.
+
+A dispute can't be taken back, and its reason stays on the chain.
+
+## The reason and the statement
+
+Every dispute names one of six reasons, and the reason has to answer the kind of [charge](/docs/concepts/charge).
+
+A no-show can't have been a late cancellation, so the business never cancelling answers only a late cancellation, and the job having started answers only a no-show. Two reasons answer any charge, that it's the wrong kind or amount, and another reason the statement sets out. [Contesting a charge](/docs/charges-and-disputes/contesting#the-six-reasons) lists all six.
+
+The statement is the business's account in its own words, up to 4,000 bytes. Its hash goes on the chain with the dispute, so it can't change afterwards, and the text goes to Avow once that block is final.
+
+## Who rules
+
+Avow rules first. It rules on the records, the reason and the statement until day 30, counted from the pause, and a ruling gives the supplier at most the reported charge. The supplier can also give the reserve back at any point before a ruling is posted.
+
+From day 30 until day 90, the arbiter the terms name can rule instead.
+
+With no ruling by day 90, the terms' default settles it, and any account can send `trigger` to make the lock apply it. A charge Avow confirmed pays the supplier the terms' day-90 share, half on the demo deployment, so the \$76.80 above pays \$38.40 each way. A charge Avow never confirmed goes back to the buyer in full.
+
+## What a dispute means
+
+A dispute is how a business disagrees with a charge. It's a right the terms give, raising one says nothing about either business's conduct, and a supplier should expect some and keep records for them. A history of disputes is no evidence of misconduct.
+
+## On testnet
+
+Days 30 and 90 run as 30 and 90 minutes on the testnet locks, so a dispute plays out in one sitting. The arbiter is a stand-in address Avow supplies, so that fallback isn't independent yet, and every dollar a ruling moves is a test dollar.
+
+## Related
+
+- [Cancel a booking or dispute a charge](/docs/cancel-or-dispute), the steps in the console
+- [Charge](/docs/concepts/charge), what gets disputed
+- [Contesting a charge](/docs/charges-and-disputes/contesting), the reasons, the statement and the ruling in full
+- [A disputed charge](/docs/walkthroughs/dispute), one run end to end

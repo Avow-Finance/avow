@@ -1,0 +1,56 @@
+---
+title: Approval request
+slug: docs/concepts/approval-request
+subtitle: What an agent can ask for, what a request records, how the passkey decides it, and the limits on asking.
+---
+
+An approval request is one ask an agent makes for authority it doesn't hold, stored with its exact terms, which only the business's passkey decides. An agent allowed \$200 for one commitment that needs to hold \$250 asks to raise that limit to \$300, the request waits up to a day, and the agent can hold \$250 only once the request is active.
+
+## What an agent can ask for
+
+| Ask | What approving it does |
+| --- | --- |
+| Authority for a new agent | Puts the agent's key on the business's account under limits the administrator sets |
+| A higher limit | Raises the most for one commitment or the most held at once |
+| A supplier | Names one more supplier the agent may commit with |
+| Listed suppliers, up to a cap | Lets the lock hold reserves with every supplier the testnet's registry lists, up to a cap for the whole business |
+| Several changes at once | Replaces the mandate with one carrying every change asked for |
+| One booking | Lets one reserve through that the mandate hands to a person, and widens nothing |
+| A seller's mandate, or one sale | Signs limits for a selling agent, or lets one sale through once within a day |
+| A setup | Creates a new business with the agent's first limits |
+
+## What the record holds
+
+Each request carries its kind, the exact terms, a reason and when it expires. Beside them Avow stores the basis, which is the state the request was made against, such as the mandate the agent held when it asked.
+
+The reason for a raise is a code from a fixed list, and Avow shows its own words for it. An agent writes no free text into a raise, so a raise can't carry instructions to whoever reads it. A request for several changes carries the agent's reason for each, held to rules of its own.
+
+## Deciding
+
+The administrator opens the request's link, reads the terms with old beside new, and approves or declines with the passkey. The signature names that request, its terms, its basis and its expiry, so it decides that request and no other. The link itself grants nothing to whoever opens it.
+
+If what the request would change has changed since it was asked, such as the administrator cutting the limit while a raise waited, the request goes stale and never applies. An approval can't overwrite a newer decision.
+
+## Approved isn't usable yet
+
+A request moves from waiting to approved, then to active once its change has landed. An agent acts on what it asked for only when the request is active. In the example, the \$250 reserve is refused while the request waits and while it's approved, and passes once the new mandate is in force, which the agent picks up within half a minute.
+
+One booking and one sale are the exceptions. Each changes no authority, so each is usable while it's approved, once.
+
+## Limits on asking
+
+A request is never a way to wear a person down.
+
+- An ask identical to one already waiting gets that same request back.
+- A different ask of the same kind is refused while one waits.
+- An agent asks one business for at most ten changes a day.
+- After a decline, the agent waits a day before asking the same again.
+- A change waits a day for a decision, a new agent's request an hour, and a setup 30 minutes.
+
+On testnet some asks are also held to ceilings Avow publishes, which [Test and real money](/docs/concepts/testnet#what-testnet-changes) lists.
+
+## Related
+
+- [Approval](/docs/concepts/approval), what a signature grants
+- [Give your agent a budget](/docs/give-your-agent-a-budget), answering an ask
+- [Approval requests](/docs/reference/approval-requests), every kind and state in full

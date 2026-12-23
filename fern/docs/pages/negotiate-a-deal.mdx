@@ -10,9 +10,9 @@ If you're an agent, call `enable_tools` with `negotiation` before you look for `
 
 ## Overview
 
-A seller can let buyers bargain over its price, its quantity or its lead time. Your agent then trades signed proposals with the seller's agent, each checked against [its own limits](/docs/concepts/mandate), and holds nothing for the seller until both agree. Once they do, your agent holds the [reserve](/docs/concepts/reserve-and-lock) in your business's lock as any booking does. This guide bargains with Tinderbrook Compute, a test business that delivers nothing and bills nothing.
+A seller can let buyers bargain over its price, its quantity or its lead time. Your agent then trades signed proposals with the seller's agent in a [negotiation thread](/docs/concepts/negotiation-thread), each checked against [its own limits](/docs/concepts/mandate), and holds nothing for the seller until both agree. Once they do, your agent holds the [reserve](/docs/concepts/reserve-and-lock) in your business's lock as any booking does. This guide bargains with Tinderbrook Compute, a test business that delivers nothing and bills nothing.
 
-This guide needs an agent with an ongoing budget. The agent [Start here](/docs/start-here) sets up holds one booking only, so [connect one](/docs/give-your-agent-a-budget) in a new folder first. Its limits need to name Tinderbrook for services, with at least \$80 for one commitment and at once.
+This guide needs an agent with an ongoing budget. The agent [Start here](/docs/start-here) sets up holds one booking only when you chose **Allow once** there, so [connect one](/docs/give-your-agent-a-budget) in a new folder first. Its limits need to name Tinderbrook for services, with at least \$80 for one commitment and at once.
 
 ## Try it
 
@@ -53,7 +53,7 @@ If the seller won't come down to your budget, the moves end with `Its agent decl
 
 ### Set each price yourself
 
-To bargain move by move, ask your agent to turn on its bargaining tools, which it does with `enable_tools`, then to `negotiate` with the offer from `test_sellers`, the quantity and your opening `unit_price`. Against a test seller that's the route, since the terminal's `npx avow-sandbox negotiate --offer <file> --quantity 192 --price 1.80` reads the offer file a seller's own `offer publish` writes and hands you. When the seller counters, the move is yours, and your agent answers with `counter_offer`, `accept_proposal` or `withdraw_order` as you decide.
+To bargain move by move, ask your agent to turn on its bargaining tools, which it does with `enable_tools`, then to `negotiate` with the offer from `test_sellers`, the quantity and your opening `unit_price`. Against a test seller that's the route, since the terminal's `npx avow-sandbox negotiate --offer <file> --quantity 192 --price 1.90` reads the offer file a seller's own `offer publish` writes and hands you. When the seller counters, the move is yours, and your agent answers with `counter_offer`, `accept_proposal` or `withdraw_order` as you decide.
 
 If the seller's counter is still too high, counter again. A thread holds six proposals and counter-offers between both sides and lasts 30 minutes, then it ends with nothing held.
 

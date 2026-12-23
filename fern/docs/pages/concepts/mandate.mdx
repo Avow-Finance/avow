@@ -1,7 +1,7 @@
 ---
 title: Mandate
 slug: docs/concepts/mandate
-subtitle: A mandate is the authority a business signs for one agent's key, and three layers each refuse what it doesn't allow, while a seller's mandate has two.
+subtitle: What a buyer's mandate holds, the three layers that refuse what it doesn't allow, and how it changes.
 ---
 
 A mandate is the set of limits a business's administrator signs with the business's passkey for one agent's key. Under a mandate that names Tinderbrook Compute (test business) alone and allows \$80 for one commitment, a \$76.80 reserve with Tinderbrook goes through, and a \$100 reserve or any other supplier is refused before money moves.
@@ -36,17 +36,17 @@ An agent that skips its own check still meets the other two. A price limit and a
 
 ## Changing it
 
-The administrator changes an agent's limits by signing a mandate that replaces the current one for the same key. The agent reads the new one within half a minute and counts what the earlier ones still hold against it. An agent that needs more asks with an approval request and waits.
+The administrator changes an agent's limits by signing a mandate that replaces the current one for the same key. The agent reads the new one within half a minute and counts what the earlier ones still hold against it. An agent that needs more asks with an [approval request](/docs/concepts/approval-request) and waits.
 
 Revoking the key ends its authority for good. Tempo refuses everything it signs from then on, a revoked key is never authorized again, and every commitment it already made stays in force on its terms.
 
 ## A seller's mandate
 
-A selling agent works under a seller's mandate. It names what the agent may sell, its lowest price, how much it may have outstanding, how far ahead, on what charges and to whom. Two layers hold an agent to it, the seller's SDK and Avow's API. No lock or keychain sits behind it. The SDK's layer holds only an agent that runs it, and Avow's API checks every sale on a deployment that keeps seller's mandates, as Avow's testnet does.
+A selling agent works under a [seller's mandate](/docs/concepts/seller-mandate). It names what the agent may sell, its lowest price, how much it may have outstanding, how far ahead, on what charges and to whom. Two layers hold an agent to it, the seller's SDK and Avow's API. No lock or keychain sits behind it. The SDK's layer holds only an agent that runs it, and Avow's API checks every sale on a deployment that keeps seller's mandates, as Avow's testnet does.
 
 ## Workers
 
-An agent can hand a worker a slice of its own authority, which only narrows it. Every slice traces back to the mandate a person signed, and the agent can end any slice in its own tree of workers.
+An agent can hand a worker a [slice](/docs/concepts/slices) of its own authority, which only narrows it. Every slice traces back to the mandate a person signed, and the agent can end any slice in its own tree of workers.
 
 ## Related
 
