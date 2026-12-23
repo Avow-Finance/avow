@@ -8006,10 +8006,6 @@
                     "pattern": "^[A-Z]{2}$"
                   }
                 },
-                "required": [
-                  "legalName",
-                  "country"
-                ],
                 "additionalProperties": false
               },
               "label": {
@@ -16424,10 +16420,6 @@
                         "pattern": "^[A-Z]{2}$"
                       }
                     },
-                    "required": [
-                      "legalName",
-                      "country"
-                    ],
                     "additionalProperties": false
                   },
                   "label": {

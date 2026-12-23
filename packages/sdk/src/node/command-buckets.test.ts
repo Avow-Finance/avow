@@ -79,7 +79,7 @@ describe('which commands may make an agent', () => {
   })
 
   it('runs help, verify and test-sellers with no agent at all', () => {
-    for (const command of ['help', '--help', '-h', 'verify', 'test-sellers']) {
+    for (const command of ['help', '--help', '-h', '--version', '-v', 'verify', 'test-sellers']) {
       expect(bucketOf([command]), command).toBe('free')
     }
   })

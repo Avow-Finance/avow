@@ -171,6 +171,8 @@ const AGAIN_TOOL =
 export interface WantTenderToolDeps {
   store: SandboxStore
   clock: () => bigint
+  /** The time zone of the person's computer, or null where this may not run on it. */
+  zone?: () => string | null
   services: () => Promise<SandboxServices>
   /** Reads where a notice stands, as `auction_outcome` reads it. */
   outcome: (noticeHash: KeptWantTender['noticeHash']) => Promise<AuctionOutcome>
@@ -199,7 +201,7 @@ export function wantTenderTool(deps: WantTenderToolDeps) {
   })
 
   async function post(args: Record<string, unknown>): Promise<ToolAnswer> {
-    const read = readWantInput(fields(args), deps.clock())
+    const read = readWantInput(fields(args), deps.clock(), deps.zone?.() ?? null)
     if ('error' in read) throw new RangeError(read.error)
     // The quantity is held to the person's words before anything is posted.
     const words = readWantWords(read, args.asked_in_words, true)
@@ -327,7 +329,7 @@ export function wantTenderTool(deps: WantTenderToolDeps) {
         )
       }
       if (kept) {
-        const read = readWantInput(fields(args), deps.clock())
+        const read = readWantInput(fields(args), deps.clock(), deps.zone?.() ?? null)
         if (!('error' in read) && sameWant(kept.want, read)) {
           return isPosted(kept) ? carryOn(kept, readWait(args)) : post(args)
         }

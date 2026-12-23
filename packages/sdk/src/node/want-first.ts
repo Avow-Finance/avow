@@ -12,6 +12,13 @@ import { loadAgentItem, type SandboxStore } from '../sandbox/store.js'
 export const WANT_FIRST = `When your person says what they want to buy, call want with their words. It sets up the business and the booking together, with one link and one passkey, so don't call set_up_avow or test_sellers first. The one exception is Avow's demo GPU supplier, ${DEMO_GPU_SUPPLIER}, which only book reaches, so when your person asks for it by name, set up with set_up_avow naming that supplier and then call book.`
 
 /**
+ * When to give a new business's name and country, said wherever the model is told a setup can carry
+ * them. The setup page fills in what's left out, so neither is worth stopping a first run for.
+ */
+export const BUSINESS_IF_SAID =
+  "Give the business's name or country only when your person told you it, exactly as they said it. Otherwise leave it out, never ask for it first and never make one up, since the setup page offers a name and reads the country from their browser."
+
+/**
  * Where a purchase goes once the agent holds authority. A folder whose mandate, or whose ask,
  * names Avow's demo GPU supplier hears that book reaches it and want reaches the rest.
  */

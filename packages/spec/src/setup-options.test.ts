@@ -220,8 +220,9 @@ const budget: SetupBudget = {
   expiry: setupBudgetEnd(NOW),
 }
 
+const business = { legalName: 'Zushi Labs', country: 'JP' }
 const terms: SetupTerms = {
-  business: { legalName: 'Zushi Labs', country: 'JP' },
+  business,
   label: 'Research agent',
   chainId: FACTORY.chainId,
   buyer: narrow(tinder),
@@ -323,7 +324,7 @@ describe('a setup that offers several bookings', () => {
 
 describe('the booking the person picks', () => {
   const approvedOnce = (b: SetupBooking): SetupApproved => ({
-    business: terms.business,
+    business,
     buyer: narrow(b),
     seller: null,
     booking: b,
@@ -339,7 +340,7 @@ describe('the booking the person picks', () => {
     const choice = { amount: usd(400), weeklyTotal: setupBudgetWeeklyDefault(usd(400)) }
     for (const b of [tinder, ash]) {
       const approved: SetupApproved = {
-        business: terms.business,
+        business,
         buyer: budgetBuyer(budget, choice),
         seller: null,
         booking: b,

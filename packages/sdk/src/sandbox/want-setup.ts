@@ -13,17 +13,18 @@ import {
   SERVICE_CATEGORY,
   SERVICE_CHARGE_AFTER,
   SETUP_BOOKING_REFRESH_HEADROOM,
+  SETUP_LIFETIME,
   SETUP_SUPPLIERS_MAX,
   type ServiceOfferVersion,
   type ServiceSettlement,
   type SetupAsked,
   type SetupBooking,
   type SetupBudget,
-  type SetupBusiness,
   type SetupBuyer,
   type SetupBuyerReasons,
   type SetupCeilings,
   type SetupChoices,
+  type SetupDraftBusiness,
   type SetupProblem,
   type SetupRequest,
   sameHex,
@@ -45,6 +46,7 @@ import {
 } from '@avow-finance/spec'
 import { type Address, type Hex, isHash, toHex } from 'viem'
 import { sandboxAgent } from './agent.js'
+import { setupChosenWords } from './choice-words.js'
 import { loadSandboxDeployment } from './deployment.js'
 import {
   type FirmQuoteAsker,
@@ -52,6 +54,7 @@ import {
   sandboxFirmQuoteAsker,
 } from './firm-quote-buying.js'
 import type { MandateLimits } from './mandate-limits.js'
+import type { OrderClaim } from './order-claim.js'
 import { bookingAvowHolds, bookingFromQuote } from './quoted-booking.js'
 import { roundedUpLimit, roundedUpWithin } from './rounded-limit.js'
 import type { SandboxServices, ServiceBuyOutcome } from './services.js'
@@ -131,9 +134,10 @@ import { isWantPick } from './want-pick.js'
  * with the mandate check run again at that moment and Avow's relay paying the fee.
  */
 
-/** What an agent with no business tells its person the business and the agent are called. */
+/** What a want with no business drafts of the business and the agent. */
 export interface WantSetupDraft {
-  business: SetupBusiness
+  /** The name and country the person gave, each left out when they gave none. */
+  business: SetupDraftBusiness
   /** The name the person sees for the agent, held to `AGENT_LABEL_RULE`. */
   label: string
   /**
@@ -927,6 +931,8 @@ export async function proposeForWant(
     screenUrl?: string
     fetch?: typeof fetch
     clock?: () => bigint
+    /** The deployment's setup choices, when the caller read them already. Left out, they're read. */
+    choices?: SetupChoices
     /**
      * The folder the setup's key is kept in. Given one, a fit the agent bargains for asks its
      * seller for a firm quote, signed by the key the setup will enroll, which is made and kept
@@ -955,7 +961,7 @@ export async function proposeForWant(
       },
       payeeOf: async (supplier) => (await profileOf(supplier)).payee,
       signingKeyOf: async (supplier) => (await profileOf(supplier)).signingKey,
-      choices: async () => readSetupChoices(await deployment(), send),
+      choices: async () => o.choices ?? readSetupChoices(await deployment(), send),
       ...(store
         ? {
             firmQuote: async () => {
@@ -1010,6 +1016,21 @@ export interface PendingWant {
    * alone. Absent in a folder kept from before setups were named, whose quotes are left to lapse.
    */
   setup?: KeptSetup
+  /**
+   * Set once its person moved the setup to a business they already have, which approved no booking.
+   * The want then books within the mandate that business signs.
+   */
+  moved?: true
+  /**
+   * The order the approved booking went out as, kept until that order ended, so a failed read, a
+   * closed app or a restart carries the same order on with the approval and never sends a second.
+   */
+  order?: KeptOrder
+  /**
+   * Wants kept before this one whose setups the folder never heard Avow's answer to, newest first,
+   * each while Avow may still hold its setup. When Avow says one is open, it's the want kept again.
+   */
+  earlier?: PendingWant[]
 }
 
 /** The setup a kept want was proposed in. */
@@ -1020,6 +1041,17 @@ export interface KeptSetup {
   requestId: string | null
   /** When it was kept, in milliseconds, which says how long it may still be on its way. */
   keptAt: number
+  /** The process sending it, as the store names it, so the next one can tell when it ended. */
+  sender?: string
+}
+
+/** The order a kept booking went out as, and the process seeing it through. */
+export interface KeptOrder {
+  id: string
+  /** When a process last took it up, in milliseconds. */
+  at: number
+  /** That process, as the store names it. Absent once it stopped, so any may carry the order on. */
+  by?: string
 }
 
 /** One booking a setup offers, as the folder keeps it. */
@@ -1143,23 +1175,14 @@ export function keptChoice(
 
 const DIGITS = /^[0-9]+$/
 
-/**
- * Whether a setup here shows its person the bookings to choose from, which only a deployment whose
- * setup choices say `options` does. Anywhere else the page shows the one booking the agent chose.
- */
-export async function setupShowsOptions(
-  o: { screenUrl?: string; fetch?: typeof fetch } = {},
-): Promise<boolean> {
-  const send = o.fetch ?? ((input, init) => fetch(input, init))
-  const deployment = await loadSandboxDeployment(o.screenUrl ?? SANDBOX_SCREEN_URL, send)
-  return (await readSetupChoices(deployment, send)).options
-}
-
 /** The want this folder started a setup for, or null when it holds none. */
 export async function loadPendingWant(store: SandboxStore): Promise<PendingWant | null> {
   const text = await store.read('want')
-  if (text === null) return null
-  const json = readJson(text, 'want')
+  return text === null ? null : pendingWantOf(readJson(text, 'want'))
+}
+
+/** A kept want read back, or null when it isn't one. */
+export function pendingWantOf(json: Record<string, unknown>): PendingWant | null {
   const w = json.want
   if (typeof w !== 'object' || w === null) return null
   const { what, quantity, deliverBy, maxTotal, offsetMinutes, words, pick } = w as Record<
@@ -1187,6 +1210,11 @@ export async function loadPendingWant(store: SandboxStore): Promise<PendingWant 
     ? json.withdrawnQuotes.filter(isWithdrawal)
     : []
   if (json.options !== undefined && options === null) return null
+  const earlier = (Array.isArray(json.earlier) ? json.earlier : []).flatMap((one: unknown) => {
+    const read =
+      typeof one === 'object' && one !== null ? pendingWantOf(one as Record<string, unknown>) : null
+    return read ? [read] : []
+  })
   return {
     want: {
       what,
@@ -1210,6 +1238,9 @@ export async function loadPendingWant(store: SandboxStore): Promise<PendingWant 
     ...(typeof json.passedOver === 'string' ? { passedOver: json.passedOver } : {}),
     ...(withdrawnQuotes.length > 0 ? { withdrawnQuotes } : {}),
     ...(isKeptSetup(json.setup) ? { setup: json.setup } : {}),
+    ...(json.moved === true ? { moved: true as const } : {}),
+    ...(isKeptOrder(json.order) ? { order: json.order } : {}),
+    ...(earlier.length > 0 ? { earlier } : {}),
   }
 }
 
@@ -1249,8 +1280,9 @@ function keptOptionsOf(json: unknown): KeptOption[] | null {
 /** Whether a kept value names the setup a want was kept for. */
 const isKeptSetup = (v: unknown): v is KeptSetup => {
   if (typeof v !== 'object' || v === null) return false
-  const { proposal, requestId, keptAt } = v as Record<string, unknown>
+  const { proposal, requestId, keptAt, sender } = v as Record<string, unknown>
   return (
+    (sender === undefined || typeof sender === 'string') &&
     typeof proposal === 'string' &&
     isHash(proposal) &&
     (requestId === null || typeof requestId === 'string') &&
@@ -1274,6 +1306,15 @@ const isWithdrawal = (v: unknown): v is WantWithdrawal => {
     typeof outcome === 'object' &&
     outcome !== null &&
     WITHDRAWN_KINDS.includes((outcome as Record<string, unknown>).kind)
+  )
+}
+
+/** Whether a kept value is the order a booking went out as. */
+const isKeptOrder = (v: unknown): v is KeptOrder => {
+  if (typeof v !== 'object' || v === null) return false
+  const { id, at, by } = v as Record<string, unknown>
+  return (
+    typeof id === 'string' && typeof at === 'number' && (by === undefined || typeof by === 'string')
   )
 }
 
@@ -1324,28 +1365,72 @@ export const savePendingWant = (store: SandboxStore, pending: PendingWant | null
  */
 const ON_ITS_WAY_MS = 300_000
 
-/** Whether a kept want's setup may still be on its way to Avow, from this process or another. */
-export const setupOnItsWay = (pending: PendingWant | null): boolean =>
-  pending?.setup?.requestId === null && Date.now() - pending.setup.keptAt < ON_ITS_WAY_MS
+/**
+ * Whether a kept want's setup may still be on its way to Avow, from this process or another. One
+ * whose process is known to have ended isn't, and the folder waits out the rest.
+ */
+export const setupOnItsWay = (store: SandboxStore, pending: PendingWant | null): boolean => {
+  const setup = pending?.setup
+  if (!setup || setup.requestId !== null || Date.now() - setup.keptAt >= ON_ITS_WAY_MS) return false
+  return !(setup.sender !== undefined && store.process?.ended(setup.sender))
+}
+
+/**
+ * Whether the folder never heard Avow's answer to a kept want's setup and no longer waits for it,
+ * so nobody was given its link and the want can be proposed afresh.
+ */
+export const setupUnheard = (store: SandboxStore, pending: PendingWant | null): boolean =>
+  pending?.setup?.requestId === null && !setupOnItsWay(store, pending)
+
+/**
+ * Whether Avow may still hold a setup the folder never heard of: one lapses `SETUP_LIFETIME` after
+ * Avow takes it, which is at most `ON_ITS_WAY_MS` after the want was kept.
+ */
+export const mayStillBeOpen = (pending: PendingWant | null): boolean =>
+  pending?.setup !== undefined &&
+  Date.now() - pending.setup.keptAt < Number(SETUP_LIFETIME) * 1000 + ON_ITS_WAY_MS
+
+/**
+ * When to try again while a kept want's setup is on its way: in a few seconds, and by the minute
+ * the folder stops waiting for it at the latest, in the person's own time where the want gave it.
+ */
+export function tryAgainWords(pending: PendingWant | null): string {
+  const kept = pending?.setup
+  if (!kept) return 'Try again in a few seconds.'
+  const minute = 60_000
+  const until = Math.ceil((kept.keptAt + ON_ITS_WAY_MS) / minute) * (minute / 1000)
+  return `Try again in a few seconds. This folder stops waiting for it at ${momentWords(BigInt(until), pending.want.offsetMinutes)}, or as soon as it can tell the app sending it has closed.`
+}
 
 /** What a want hears while another want's setup is on its way from the same folder. */
-export const ON_ITS_WAY =
-  'A setup for a want from this folder is on its way to Avow, so nothing was sent, withdrawn or booked for this one. Try again in a moment, or in five minutes if the process that sent it stopped.'
+export const onItsWayWords = (pending: PendingWant | null): string =>
+  `A setup for a want from this folder is on its way to Avow, so nothing was sent, withdrawn or booked for this one. ${tryAgainWords(pending)}`
 
 /**
  * Keeps a want whose setup is about to be sent, and answers the name its proposal is kept under. It
  * takes the folder's buying lock, which a withdrawal takes too, and refuses to replace a want whose
- * setup is still on its way.
+ * setup is still on its way. A want it replaces whose setup Avow may hold unheard stays beside it.
  */
 export const keepProposedWant = (
   store: SandboxStore,
-  pending: Omit<PendingWant, 'setup'>,
+  pending: Omit<PendingWant, 'setup' | 'earlier'>,
 ): Promise<Hex> =>
   whileSending(store, async () => {
-    if (setupOnItsWay(await loadPendingWant(store))) throw new Error(ON_ITS_WAY)
+    const before = await loadPendingWant(store)
+    if (setupOnItsWay(store, before)) throw new Error(onItsWayWords(before))
     const proposal = randomBytes()
-    const setup: KeptSetup = { proposal, requestId: null, keptAt: Date.now() }
-    await savePendingWant(store, { ...pending, setup })
+    const sender = store.process?.name()
+    const setup: KeptSetup = {
+      proposal,
+      requestId: null,
+      keptAt: Date.now(),
+      ...(sender ? { sender } : {}),
+    }
+    const { earlier: older = [], ...last } = before ?? {}
+    const earlier = (setupUnheard(store, before) ? [last as PendingWant, ...older] : older).filter(
+      mayStillBeOpen,
+    )
+    await savePendingWant(store, { ...pending, setup, ...(earlier.length > 0 ? { earlier } : {}) })
     return proposal
   })
 
@@ -1358,15 +1443,90 @@ export const nameKeptSetup = (
   whileSending(store, async () => {
     const pending = await loadPendingWant(store)
     if (pending?.setup?.proposal !== proposal) return
-    await savePendingWant(store, { ...pending, setup: { ...pending.setup, requestId } })
+    // Avow holds one setup at a time from a key, so none kept before this one is open any more.
+    const { earlier: _, ...named } = pending
+    await savePendingWant(store, { ...named, setup: { ...pending.setup, requestId } })
   })
 
-/** Forgets the want kept as `proposal`, unless another want replaced it. */
+/**
+ * Keeps again the want whose setup `open` is, in the place of the one kept as `proposal`, which Avow
+ * refused since `open` is still open, and answers whether the two ask for the same thing. The want
+ * kept again has exactly the bookings `open` carries, so approving it books one of them. False, with
+ * nothing changed, when the folder kept no such want.
+ */
+export const keepOpenWant = (
+  store: SandboxStore,
+  proposal: Hex,
+  open: SetupRequest,
+): Promise<boolean> =>
+  whileSending(store, async () => {
+    const pending = await loadPendingWant(store)
+    if (pending?.setup?.proposal !== proposal) return false
+    const held = pending.earlier?.find((w) => carriesWant(open, w))
+    if (!held?.setup) return false
+    await savePendingWant(store, { ...held, setup: { ...held.setup, requestId: open.id } })
+    return sameWant(held.want, pending.want)
+  })
+
+/**
+ * Whether a setup carries exactly the bookings a want was kept with, and asks for what it does. A
+ * booking's commitment id is no other proposal's, so one booking tells the setup by itself. A setup
+ * that carries none is a want's only when it says what its person asked, which a budget never does.
+ */
+function carriesWant({ terms }: SetupRequest, kept: PendingWant): boolean {
+  if (!sameBookings(kept, terms)) return false
+  if (!setupOptionsOf(terms).every((option) => isKeptBooking(kept, option.booking))) return false
+  const { asked } = terms
+  if (!asked) return setupOptionsOf(terms).length > 0
+  const { what, quantity, deliverBy, maxTotal } = asked
+  return sameWant({ what, quantity, deliverBy, maxTotal }, kept.want)
+}
+
+/**
+ * Whether `request`, a setup still open, is the one a want was kept for: under the id the folder
+ * named it by, or while it has heard none, by what it carries, and carrying that want either way.
+ * Only then does its link approve what the want says. A folder has one setup at a time and may open
+ * another after a want's, such as a budget, so an open setup alone says nothing of the want.
+ */
+export function isWantSetup(pending: PendingWant, request: SetupRequest): boolean {
+  const id = pending.setup?.requestId ?? null
+  if (id !== null && id !== request.id) return false
+  // Once its person moved it to a business they have, the folder withdrew the quotes it carried, so
+  // the id alone still tells it.
+  if (setupMoved(request) && id !== null) return true
+  return carriesWant(request, pending)
+}
+
+/**
+ * Whether the authority the folder's agent holds came from the setup a want was kept for. The
+ * folder keeps the id of the setup that connected it, and one it never named is read from Avow. It
+ * throws when Avow can't be read, since a guess would lose a booking its person approved.
+ */
+export async function connectedByWant(
+  pending: PendingWant,
+  o: { store: SandboxStore; screenUrl?: string; fetch?: typeof fetch },
+): Promise<boolean> {
+  // A folder kept from before setups were named holds one want and the setup it started for it.
+  if (!pending.setup) return true
+  const { requestId } = pending.setup
+  if (requestId !== null) return (await savedSetup(o.store))?.requestId === requestId
+  const standing = await readSetupStanding(o)
+  return standing !== null && isWantSetup(pending, standing.request)
+}
+
+/**
+ * Forgets the want kept as `proposal`, unless another want replaced it. One kept before it whose
+ * setup Avow may still hold takes its place, so the next want can still carry that one on.
+ */
 export const forgetProposedWant = (store: SandboxStore, proposal: Hex): Promise<void> =>
   whileSending(store, async () => {
-    if ((await loadPendingWant(store))?.setup?.proposal === proposal) {
-      await savePendingWant(store, null)
-    }
+    const pending = await loadPendingWant(store)
+    if (pending?.setup?.proposal !== proposal) return
+    const [last, ...older] = pending.earlier ?? []
+    await savePendingWant(
+      store,
+      last ? { ...last, ...(older.length > 0 ? { earlier: older } : {}) } : null,
+    )
   })
 
 /**
@@ -1380,7 +1540,7 @@ export const forgetEndedWant = (store: SandboxStore, over: string | null): Promi
     const pending = await loadPendingWant(store)
     if (pending === null) return true
     const id = pending.setup?.requestId
-    if (setupOnItsWay(pending)) return false
+    if (setupOnItsWay(store, pending)) return false
     if (over !== null && typeof id === 'string' && id !== over) {
       // The folder's setup moved on since `over` was read, and the want belongs to the newer one.
       if ((await savedSetup(store))?.requestId === id) return false
@@ -1396,15 +1556,48 @@ export const forgetEndedWant = (store: SandboxStore, over: string | null): Promi
 function keptFor(pending: PendingWant, request: SetupRequest): boolean {
   if (!pending.setup) return false
   if (pending.setup.requestId !== null) return pending.setup.requestId === request.id
+  return pending.options !== undefined && sameBookings(pending, request.terms)
+}
+
+/** Whether a kept want carries exactly the bookings a setup does, none for one that approves none. */
+function sameBookings(pending: PendingWant, terms: SetupRequest['terms']): boolean {
   const ids = (bookings: readonly { commitmentId: Hex }[]) =>
     bookings
       .map((b) => b.commitmentId.toLowerCase())
       .sort()
       .join()
-  const kept = pending.options?.map((k) => k.booked.booking) ?? []
-  const held = setupOptionsOf(request.terms).map((option) => option.booking)
-  return kept.length > 0 && ids(kept) === ids(held)
+  const kept = keptBookings(pending).map((b) => b.booking)
+  return ids(kept) === ids(setupOptionsOf(terms).map((option) => option.booking))
 }
+
+/**
+ * Whether the folder keeps a booking to its last term, or sent Avow the fresh quote that fixes it.
+ * One Avow holds that's neither isn't the booking this agent proposed, whatever id it carries.
+ */
+function isKeptBooking(pending: PendingWant, booking: SetupBooking): boolean {
+  const kept = keptOptionFor(pending, booking.commitmentId)
+  if (!kept) return false
+  return (
+    sameSetupBooking(kept.booked.booking, booking) ||
+    (kept.sent ?? []).some((q) => sameHex(q.termsHash, booking.termsHash))
+  )
+}
+
+/**
+ * The bookings a kept want's setup approves: the ones `request`, that setup as Avow serves it,
+ * carries, or the ones the folder kept where Avow couldn't be read.
+ */
+export const carriedBookings = (
+  pending: PendingWant,
+  request?: SetupRequest,
+): readonly SetupBooking[] =>
+  request
+    ? setupOptionsOf(request.terms).map((option) => option.booking)
+    : keptBookings(pending).map((kept) => kept.booking)
+
+/** Every booking a kept want's setup offers its person, one unless they pick, none when it has none. */
+const keptBookings = (pending: PendingWant): readonly BookedWant[] =>
+  pending.options?.map((k) => k.booked) ?? (pending.booked ? [pending.booked] : [])
 
 /** Whether two wants ask for the same thing. The zone a time was written in doesn't change it. */
 export const sameWant = (a: Want, b: Want): boolean =>
@@ -1433,6 +1626,11 @@ export type ApprovedBookingOutcome =
       withdrawn: WantWithdrawal[]
     }
 
+/** Nothing can book what a setup approved any more, for the reason said, so asking again is no use. */
+export class SetupBookingOver extends Error {
+  override readonly name = 'SetupBookingOver'
+}
+
 /**
  * Orders exactly the one booking the folder's setup approved, under the commitment id and salt
  * fixed before the person approved it, and funds it with the approval the setup page signed. It
@@ -1448,11 +1646,17 @@ export async function bookSetupBooking(
     Pick<Parameters<SandboxServices['buy']>[0], 'onStep' | 'signal' | 'pollEvery'> & {
       /** Every booking the setup offered its person, as the folder kept them, when it offered several. */
       options?: readonly KeptOption[]
+      /** What the agent passed over when it picked alone, as the folder kept it with the setup. */
+      passedOver?: string
       /** Withdraws the firm quote asks of the options the person didn't pick. */
       withdraw?: Pick<FirmQuoteAsker, 'withdraw'>
+      /** Sends at most one order for the kept want. Left out, whoever calls keeps to that itself. */
+      claim?: OrderClaim
+      /** The order the booking went out as already, to carry on in place of sending one. */
+      resume?: string
     },
 ): Promise<ApprovedBookingOutcome> {
-  const { onStep, signal, pollEvery, options, withdraw, ...read } = o
+  const { onStep, signal, pollEvery, options, passedOver, withdraw, claim, resume, ...read } = o
   const approval = await readSetupBooking(read)
   if (!approval) return { kind: 'unapproved' }
   const reach = {
@@ -1467,7 +1671,7 @@ export async function bookSetupBooking(
   // An approval of a commitment no kept option holds is none this folder offered, so nothing is
   // withdrawn or ordered on it.
   if (options !== undefined && picked === null) {
-    throw new Error(
+    throw new SetupBookingOver(
       "Your person's approval names a booking this setup never offered, so nothing was withdrawn or ordered.",
     )
   }
@@ -1508,10 +1712,16 @@ export async function bookSetupBooking(
     ? { name: listed.name, testBusiness: true }
     : { name: supplier, testBusiness: false }
   const outcome = await services.buy({
-    offer: ordered.offer,
-    quantity: ordered.quantity,
-    builtAt: ordered.builtAt,
-    fixed: { commitmentId: ordered.booking.commitmentId, salt: ordered.booking.salt },
+    ...(resume === undefined
+      ? {
+          offer: ordered.offer,
+          quantity: ordered.quantity,
+          builtAt: ordered.builtAt,
+          fixed: { commitmentId: ordered.booking.commitmentId, salt: ordered.booking.salt },
+          chosen: setupChosenWords(options?.length ?? 1, passedOver),
+          ...(claim ? { claim } : {}),
+        }
+      : { resume }),
     humanApproval: approval,
     ...(onStep ? { onStep } : {}),
     ...(signal ? { signal } : {}),
@@ -1563,10 +1773,22 @@ export async function unproposedError(
       ...leftStandingWords(carried.length),
     ])
   }
-  // A withdrawer that can't be reached leaves each quote to lapse, and never hides the failure.
+  return withWords(error, withdrawnWords(await withdrawChoice(choice, { store, ...reach })))
+}
+
+/**
+ * Withdraws every firm quote of a choice whose setup Avow doesn't hold, and answers with what came
+ * of each, those withdrawn before the setup was sent among them. A withdrawer that can't be reached
+ * leaves each quote to lapse.
+ */
+export async function withdrawChoice(
+  choice: Extract<WantSetupChoice, { kind: 'propose' }>,
+  o: { store: SandboxStore; screenUrl?: string; fetch?: typeof fetch },
+): Promise<WantWithdrawal[]> {
+  const { store, ...reach } = o
+  const carried = (keptOptions(choice.options) ?? []).flatMap(optionAsks)
   const asker = carried.length > 0 ? await optionWithdrawer(store, reach).catch(() => null) : null
-  const withdrawn = await withdrawOptions(asker, carried)
-  return withWords(error, withdrawnWords([...choice.withdrawn, ...withdrawn]))
+  return [...choice.withdrawn, ...(await withdrawOptions(asker, carried))]
 }
 
 /** Reaches the folder's setup, and withdraws through the folder's own key unless a test gives one. */
@@ -1595,7 +1817,11 @@ export async function withdrawSetupQuotes(
   return whileSending(store, async () => {
     const pending = await loadPendingWant(store)
     if (!pending || !keptFor(pending, over)) return []
-    if (!pending.options) return pending.withdrawnQuotes ?? []
+    const moved = setupMoved(over) ? { moved: true as const } : {}
+    if (!pending.options) {
+      if (moved.moved && !pending.moved) await savePendingWant(store, { ...pending, ...moved })
+      return pending.withdrawnQuotes ?? []
+    }
     const withdrawn = await withdrawOptions(
       // A withdrawer that can't be reached leaves each quote to lapse.
       withdraw ?? (await optionWithdrawer(store, reach).catch(() => null)),
@@ -1606,7 +1832,7 @@ export async function withdrawSetupQuotes(
     if (now?.setup && now.setup.proposal === pending.setup?.proposal) {
       const { options: _, ...rest } = now
       const setup = { ...now.setup, requestId: over.id }
-      await savePendingWant(store, { ...rest, setup, withdrawnQuotes: withdrawn })
+      await savePendingWant(store, { ...rest, setup, withdrawnQuotes: withdrawn, ...moved })
     }
     return withdrawn
   })
@@ -1641,7 +1867,7 @@ async function bookingToOrder(
   approved: Hex,
 ): Promise<BookedWant> {
   const unapproved = () =>
-    new Error(
+    new SetupBookingOver(
       "Your person's approval names other terms than the booking this setup holds, so nothing was ordered.",
     )
   const standing = await readSetupStanding(read)
@@ -1666,7 +1892,7 @@ async function bookingToOrder(
     booked,
   )
   if (!taken) {
-    throw new Error(
+    throw new SetupBookingOver(
       "Avow holds another booking for this folder's setup than the one this folder kept, and it doesn't check as a fresh quote of it, so nothing was ordered.",
     )
   }

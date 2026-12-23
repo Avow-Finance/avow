@@ -1,9 +1,5 @@
-import {
-  quotedText,
-  shownBusinessName,
-  TEST_BUSINESS_LABEL,
-  TEST_BUSINESS_SUFFIX,
-} from '@avow-finance/spec'
+import { quotedText, TEST_BUSINESS_LABEL } from '@avow-finance/spec'
+import { testBusinessAloud, testBusinessName } from '../sandbox/test-business-name.js'
 
 /**
  * How an answer names a business it knows only by id. Avow's own test businesses go by the names
@@ -35,10 +31,7 @@ export const TEST_SELLERS_UNREAD =
  * the quotes, and a name with nothing before the label is said by its id alone.
  */
 export function testBusinessWords(id: string, name: string): string {
-  const own = name.endsWith(TEST_BUSINESS_SUFFIX)
-    ? name.slice(0, -TEST_BUSINESS_SUFFIX.length)
-    : name
-  const shown = shownBusinessName(own)
+  const shown = testBusinessName(name)
   return shown === ''
     ? `the ${TEST_BUSINESS_LABEL} ${id}`
     : `${quotedText(shown)} (${TEST_BUSINESS_LABEL}, ${id})`
@@ -49,6 +42,8 @@ export function testBusinessWords(id: string, name: string): string {
  */
 export interface Namer {
   name: BusinessNamer
+  /** As `name`, with a test business said without its id, for a sentence said aloud. */
+  aloud: BusinessNamer
   /** `BUSINESS_NAME_WORDS` once a name was said in quotes, or what the read of names left out. */
   words: () => string[]
   /** The name a test business goes by, or undefined for any other business. */
@@ -66,6 +61,12 @@ export function businessNamer(tests: TestBusinesses): Namer {
       const said = testBusinessWords(id, name)
       if (said.startsWith('"')) quoted = true
       return said
+    },
+    aloud: (id) => {
+      const name = tests.get(id)
+      if (name === undefined) return sandboxBusiness(id)
+      quoted = true
+      return testBusinessAloud(name)
     },
     words: () => (quoted ? [BUSINESS_NAME_WORDS] : []),
   }

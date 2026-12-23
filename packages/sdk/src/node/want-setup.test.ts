@@ -92,6 +92,7 @@ function relayFor(
     {
       link: 'https://example.test/#setup-x',
       pairingCode: 'AB-12',
+      businessName: 'Zushi Labs',
       bookingRefreshes: false,
       budget: null,
     },

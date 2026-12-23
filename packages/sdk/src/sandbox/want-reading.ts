@@ -4,6 +4,19 @@ import type { Want } from './want.js'
 import { countOf, near, numberWords, timeUnitOf } from './want-numbers.js'
 import { readAskedQuantity, soldByOf, unitWords } from './want-quantity.js'
 
+/** When a want is needed by, saying when the time zone is the computer's, since nobody named one. */
+function deliveryWords(want: Pick<Want, 'deliverBy' | 'offsetMinutes' | 'computerZone'>): string {
+  const said = momentWords(want.deliverBy, want.offsetMinutes)
+  return want.computerZone ? said.replace(/\)$/, ", this computer's time zone)") : said
+}
+
+/**
+ * The delivery alone, for a want whose whole reading waits on an offer, or null when its person gave
+ * the time zone. A day read in the computer's zone is always said, so a wrong one is caught.
+ */
+export const computerZoneReading = (want: Want): string | null =>
+  want.computerZone ? `Delivered by ${deliveryWords(want)}.` : null
+
 /**
  * How the agent read its person's want, in one plain line for its person, such as "8 H100s × 24
  * hours = 192 H100 hours, by Fri 18 Dec, 11:59 pm (UTC+9), at most $400."
@@ -26,5 +39,5 @@ export function wantReading(want: Want, fit: string | null = null): string {
     split && counted
       ? `${counted} × ${numberWords(split.length)} ${split.unit}${near(split.length, 1) ? '' : 's'} = ${total}`
       : total
-  return `${head}, by ${momentWords(want.deliverBy, want.offsetMinutes)}, at most ${formatUsd(want.maxTotal)}.`
+  return `${head}, by ${deliveryWords(want)}, at most ${formatUsd(want.maxTotal)}.`
 }
