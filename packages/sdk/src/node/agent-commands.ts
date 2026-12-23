@@ -157,7 +157,7 @@ function clientFrom(
 export function readInitArgs(argv: readonly string[]):
   | {
       name: AgentName
-      toolSets: string[] | null
+      toolSets: ToolSet[] | null
       client: McpClient | 'config' | undefined
     }
   | { error: string } {
@@ -182,7 +182,7 @@ type AgentAsk =
       verb: 'use'
       name: AgentName
       client: McpClient | 'config' | undefined
-      toolSets: string[] | null
+      toolSets: ToolSet[] | null
     }
 
 /** What `avow-sandbox agent` takes, read from its arguments, or why it can't run. */
