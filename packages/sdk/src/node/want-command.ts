@@ -1,4 +1,9 @@
-import { quotedText } from '@avow-finance/spec'
+import {
+  NO_SETUP_CHOICES,
+  quotedText,
+  type SetupBusinessField,
+  type SetupChoices,
+} from '@avow-finance/spec'
 import type { Hex } from 'viem'
 import { sandboxBookingRefresher } from '../sandbox/booking-refresh.js'
 import {
@@ -9,7 +14,9 @@ import {
 import {
   readSetupStanding,
   type SetupEvent,
+  sandboxSetupChoices,
   setUpAvow,
+  setupBusinessNeeded,
   setupEndedSentence,
   setupLinkWaitsSentence,
   setupMoved,
@@ -35,7 +42,6 @@ import {
   sameWant,
   savePendingWant,
   setupOnItsWay,
-  setupShowsOptions,
   setupUnheard,
   unproposedError,
   withdrawChoice,
@@ -43,6 +49,7 @@ import {
 } from '../sandbox/want-setup.js'
 import { AWARD_COMMANDS, awardBookedHead } from './auction-words.js'
 import { namerFrom } from './business-words.js'
+import { commandZone } from './local-time.js'
 import { withNextStep } from './next-step.js'
 import { fileStore } from './platform.js'
 import { orderSentence } from './services.js'
@@ -60,7 +67,7 @@ import {
   unproposedLines,
 } from './want-setup.js'
 import { tenderEndLines, tenderPostedLines } from './want-tender.js'
-import { readWantWords, restateFor, unsaidPickWords } from './want-words.js'
+import { readWantWords, restateFor, unsaidPickWords, wantNamesUnit } from './want-words.js'
 
 /**
  * `avow-sandbox want` from a terminal. It reads the want from flags, sets a business up first from
@@ -87,6 +94,8 @@ export interface WantCommandIo {
   /** Milliseconds between reads while the setup and the order wait. */
   pollEvery?: number
   signal: AbortSignal
+  /** The time zone of the person's computer, or null where this may not run on it. */
+  zone?: string | null
   out: (text: string) => void
   err: (text: string) => void
 }
@@ -124,6 +133,12 @@ const SETUP_FLAGS: Record<string, 'business_name' | 'country' | 'name' | 'asked_
   '--country': 'country',
   '--name': 'name',
   '--asked': 'asked_in_words',
+}
+
+/** The flag that gives each field of the business, for a deployment that still needs it. */
+const BUSINESS_FLAG: Record<SetupBusinessField, string> = {
+  legalName: '--business <name>',
+  country: '--country <two letters>',
 }
 
 /** `avow-sandbox want`'s arguments split into the want's flags and the setup's draft. */
@@ -164,18 +179,23 @@ async function setUpForWant(
   want: Want,
   args: Record<string, string>,
   sayReading: (fit: string) => void,
+  /** What the deployment takes in a setup, or null when it couldn't be read. */
+  choices: SetupChoices | null,
 ): Promise<true | string[]> {
   const { store, signal } = io
   const reach = io.fetch ? { fetch: io.fetch } : {}
-  if (args.business_name === undefined || args.country === undefined) {
-    return [
-      "This agent isn't connected to a business yet, so want sets a business up first. Give --business <legal name> and --country <two letters>, and --name for this agent and --asked with your person's request in one line if you like, which the quantity is checked against.",
-    ]
-  }
   const draft = readWantDraft(args)
-  if ('ask' in draft) return [draft.ask]
   if ('error' in draft) return [draft.error]
-  const choice = await proposeForWant(want, draft, { store, ...reach })
+  const needed = setupBusinessNeeded({ business: draft.business, seller: null }, choices)
+  if (needed) {
+    const flags = needed.missing.map((f) => BUSINESS_FLAG[f])
+    return [`${needed.message} Then run this again with ${flags.join(' and ')}.`]
+  }
+  const choice = await proposeForWant(want, draft, {
+    store,
+    choices: choices ?? NO_SETUP_CHOICES,
+    ...reach,
+  })
   if (choice.kind !== 'propose') return unproposedLines(choice, want)
   let asked = false
   let mayHold = false
@@ -199,6 +219,7 @@ async function setUpForWant(
       store,
       proposal: choice.proposal,
       forWant: true,
+      choices: choices ?? NO_SETUP_CHOICES,
       onMayHold: (may) => {
         mayHold = may
       },
@@ -356,7 +377,7 @@ async function resumeKeptSetup(
  * `avow-sandbox want --what <words> --quantity <n> --by <time> --max-total <dollars>`. Finds the
  * standing offers that fit, checks them against the agent's mandate and books the best that
  * passes, or says what needs approval. It approves nothing and asks for nothing. From a folder with
- * no agent it takes `--business`, `--country`, `--name` and `--asked`, proposes a setup built from the best
+ * no agent it takes `--business`, `--country`, `--name` and `--asked`, all optional, proposes a setup built from the best
  * test seller's fit, waits for the person's passkey to approve it, and then funds the one booking
  * the setup approved, or bargains for a fit whose setup approved none.
  */
@@ -366,6 +387,7 @@ export async function wantCommand(args: readonly string[]): Promise<void> {
   const ok = await runWant(args, {
     store: fileStore(),
     signal: stop.signal,
+    zone: commandZone({ platform: process.platform, env: process.env }),
     out: (text) => console.log(text),
     err: (text) => console.error(text),
   })
@@ -382,7 +404,7 @@ export async function runWant(args: readonly string[], io: WantCommandIo): Promi
   const tender = args.includes('--tender')
   const split = splitSetupFlags(args.filter((a) => a !== '--tender'))
   if ('error' in split) return fail(split.error)
-  const read = readWantArgs(split.rest, BigInt(Math.floor(Date.now() / 1000)))
+  const read = readWantArgs(split.rest, BigInt(Math.floor(Date.now() / 1000)), io.zone ?? null)
   if ('error' in read) return fail(read.error)
   // The person's request in words, when given, is checked against the quantity before anything
   // is sent, and the run opens with how it read the want either way.
@@ -392,8 +414,9 @@ export async function runWant(args: readonly string[], io: WantCommandIo): Promi
   // best fit says the unit it's sold by.
   const first = words.reading(null)
   if (first !== null) io.out(first)
+  const whole = wantNamesUnit(words.want)
   const sayReading = (fit: string) => {
-    if (first === null) io.out(words.reading(fit))
+    if (!whole) io.out(words.reading(fit))
   }
   try {
     return await runRead(words.want, split.draft, io, sayReading, tender, words.unsaid)
@@ -429,15 +452,24 @@ async function runRead(
   const connected = (await loadAgentItem(store)) !== null
   const asked = want.pick ?? unsaid?.pick
   const waiting = await loadPendingWant(store)
+  // Read once at most, before any seller is asked, so no later read can fail with a quote spent.
+  let read: Promise<SetupChoices | null> | null = null
+  const choices = () => {
+    read ??= sandboxSetupChoices(reach)
+    return read
+  }
   // A want its setup already fixed says below that a --pick goes unused, whatever its words.
   if (unsaid && !(waiting?.booked && sameWant(waiting.want, want))) {
     // A doubtful way to pick goes unused only where the person chooses on the setup page.
-    if (connected || !(await setupShowsOptions(reach))) return fail(unsaid.detail)
+    if (connected || (await choices())?.options !== true) return fail(unsaid.detail)
     io.out(unsaidPickWords(unsaid.pick))
   }
   if (!connected) {
     const resumed = await resumeKeptSetup(io, want, asked)
-    const ready = resumed === 'none' ? await setUpForWant(io, want, draft, sayReading) : resumed
+    const ready =
+      resumed === 'none'
+        ? await setUpForWant(io, want, draft, sayReading, await choices())
+        : resumed
     if (ready !== true) return fail(ready.join('\n'))
   }
   const services = await sandboxServices({ store, ...reach })

@@ -11,6 +11,15 @@
 export const EXACT_TIME_FORM =
   "an exact time with its offset, written YYYY-MM-DDThh:mm:ss and then your person's offset from UTC, such as +09:00"
 
+/** How a day alone is written, wherever one is taken in place of an exact time. */
+export const DAY_FORM = 'a day alone, written YYYY-MM-DD'
+
+/**
+ * What a want's `deliver_by` is told to be. It takes a day or a time with no offset too, read in the
+ * zone of the computer the agent runs on, so a person who named none is never asked for one.
+ */
+export const WANT_BY_WORDS = `The latest delivery your person accepts. When they named no time zone, give ${DAY_FORM}, which means the end of that day, so by Friday is that Friday's date, or a time with no offset, written YYYY-MM-DDThh:mm. It's read in this computer's time zone, and the answer says which day and time that came to. When they named a zone, give ${EXACT_TIME_FORM}. Never ask for a time of day or a time zone first`
+
 /** What a tool's `deliver_by` is told to be. */
 export const DELIVER_BY_WORDS = `The latest delivery your person accepts, as ${EXACT_TIME_FORM}`
 

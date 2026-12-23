@@ -3,7 +3,7 @@ import type { Want } from '../sandbox/want.js'
 import { timeUnitOf } from '../sandbox/want-numbers.js'
 import { pickWordsProblem, type WantPick } from '../sandbox/want-pick.js'
 import { readAskedQuantity, WantWordsRefused } from '../sandbox/want-quantity.js'
-import { wantReading } from '../sandbox/want-reading.js'
+import { computerZoneReading, wantReading } from '../sandbox/want-reading.js'
 import { refusedAnswer } from './next-step.js'
 import type { ToolAnswer } from './tool-answer.js'
 
@@ -37,19 +37,23 @@ export const ASK_FOR_WORDS =
 /**
  * The line saying how the agent read a want, given the item of the offer it was checked against,
  * or null when no offer was read. A `what` that names no unit of time is said in its fit's unit,
- * so with no fit there's no line for it, since "192 H100s" would say what nobody asked for.
+ * so with no fit there's no line for it, since "192 H100s" would say what nobody asked for, but for
+ * a delivery read in the computer's time zone, which is said by itself.
  */
 export interface WantReadingFor {
   (fit: string): string
   (fit: string | null): string | null
 }
 
+/** Whether a want names its unit of time, so it can be read back whole before any offer is read. */
+export const wantNamesUnit = (want: Pick<Want, 'what'>): boolean => timeUnitOf(want.what) !== null
+
 /** `WantReadingFor` for `want`. */
 function readingFor(want: Want): WantReadingFor {
   function say(fit: string): string
   function say(fit: string | null): string | null
   function say(fit: string | null): string | null {
-    return fit === null && timeUnitOf(want.what) === null ? null : wantReading(want, fit)
+    return fit === null && !wantNamesUnit(want) ? computerZoneReading(want) : wantReading(want, fit)
   }
   return say
 }

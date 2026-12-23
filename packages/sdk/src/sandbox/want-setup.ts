@@ -20,11 +20,11 @@ import {
   type SetupAsked,
   type SetupBooking,
   type SetupBudget,
-  type SetupBusiness,
   type SetupBuyer,
   type SetupBuyerReasons,
   type SetupCeilings,
   type SetupChoices,
+  type SetupDraftBusiness,
   type SetupProblem,
   type SetupRequest,
   sameHex,
@@ -132,9 +132,10 @@ import { isWantPick } from './want-pick.js'
  * with the mandate check run again at that moment and Avow's relay paying the fee.
  */
 
-/** What an agent with no business tells its person the business and the agent are called. */
+/** What a want with no business drafts of the business and the agent. */
 export interface WantSetupDraft {
-  business: SetupBusiness
+  /** The name and country the person gave, each left out when they gave none. */
+  business: SetupDraftBusiness
   /** The name the person sees for the agent, held to `AGENT_LABEL_RULE`. */
   label: string
   /**
@@ -928,6 +929,8 @@ export async function proposeForWant(
     screenUrl?: string
     fetch?: typeof fetch
     clock?: () => bigint
+    /** The deployment's setup choices, when the caller read them already. Left out, they're read. */
+    choices?: SetupChoices
     /**
      * The folder the setup's key is kept in. Given one, a fit the agent bargains for asks its
      * seller for a firm quote, signed by the key the setup will enroll, which is made and kept
@@ -956,7 +959,7 @@ export async function proposeForWant(
       },
       payeeOf: async (supplier) => (await profileOf(supplier)).payee,
       signingKeyOf: async (supplier) => (await profileOf(supplier)).signingKey,
-      choices: async () => readSetupChoices(await deployment(), send),
+      choices: async () => o.choices ?? readSetupChoices(await deployment(), send),
       ...(store
         ? {
             firmQuote: async () => {
@@ -1150,18 +1153,6 @@ export function keptChoice(
 }
 
 const DIGITS = /^[0-9]+$/
-
-/**
- * Whether a setup here shows its person the bookings to choose from, which only a deployment whose
- * setup choices say `options` does. Anywhere else the page shows the one booking the agent chose.
- */
-export async function setupShowsOptions(
-  o: { screenUrl?: string; fetch?: typeof fetch } = {},
-): Promise<boolean> {
-  const send = o.fetch ?? ((input, init) => fetch(input, init))
-  const deployment = await loadSandboxDeployment(o.screenUrl ?? SANDBOX_SCREEN_URL, send)
-  return (await readSetupChoices(deployment, send)).options
-}
 
 /** The want this folder started a setup for, or null when it holds none. */
 export async function loadPendingWant(store: SandboxStore): Promise<PendingWant | null> {

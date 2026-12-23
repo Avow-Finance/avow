@@ -609,4 +609,67 @@ describe('avow-sandbox want from a folder with no agent', () => {
     expect(err.join('\n')).toMatch(/^The booking your person approved didn't go through/)
     expect(await loadPendingWant(store)).toBeNull()
   })
+  it('names no business of its own, and says which flags an Avow that needs them takes', async () => {
+    const listed: ServiceOfferVersion = {
+      ...h100,
+      unitPrice: 2_200_000n,
+      negotiation: { open: ['unitPrice'], leadTime: null },
+    }
+    const seller = quotingSeller(listed)
+    const flags = wantFlags(by()).slice(0, 8)
+    const run = async (businessOptional: boolean) => {
+      const store = fileStore(join(mkdtempSync(join(tmpdir(), 'avow-want-command-')), SANDBOX_DIR))
+      const fake = avow({
+        offer: listed,
+        signingKey: seller.signingKey,
+        quote: seller.quote,
+        businessOptional,
+      })
+      const said: string[] = []
+      person.approves = () => approveSetup(fake, store)
+      await runWant(flags, {
+        store,
+        fetch: fake.fetch,
+        pollEvery: 20,
+        signal: new AbortController().signal,
+        out: (text) => said.push(text),
+        err: (text) => said.push(text),
+      })
+      return { fake, said: said.join('\n') }
+    }
+    const taken = await run(true)
+    const sent = taken.fake.asks[0]?.terms as { business: object } | undefined
+    expect(sent?.business).toEqual({})
+    expect(taken.said).toContain('sets up "Test business ABAB" and lets')
+    // It stops before a seller is asked, so no quote is spent on a setup Avow would refuse.
+    const needed = await run(false)
+    expect(needed.said).toContain('--business <name> and --country <two letters>')
+    expect(needed.fake.quoteAsks).toHaveLength(0)
+    expect(needed.fake.asks).toHaveLength(0)
+  })
+  it("reads --by as a day in this computer's time zone and says so, or books nothing", async () => {
+    const day = new Date(Date.now() + 72 * 3600_000).toISOString().slice(0, 10)
+    const run = async (zone: string | null) => {
+      const store = fileStore(join(mkdtempSync(join(tmpdir(), 'avow-want-command-')), SANDBOX_DIR))
+      const fake = avow({ businessOptional: true })
+      const said: string[] = []
+      person.approves = () => approveSetup(fake, store)
+      await runWant(wantFlags(day), {
+        store,
+        fetch: fake.fetch,
+        pollEvery: 20,
+        zone,
+        signal: new AbortController().signal,
+        out: (text) => said.push(text),
+        err: (text) => said.push(text),
+      })
+      return { fake, said }
+    }
+    const here = await run('Asia/Tokyo')
+    expect(here.said[0]).toMatch(/by the end of .+ \(UTC\+9, this computer's time zone\)/)
+    expect(here.fake.asks).toHaveLength(1)
+    const away = await run(null)
+    expect(away.said.join(' ')).toContain("can't tell your person's time zone")
+    expect(away.fake.asks).toHaveLength(0)
+  })
 })

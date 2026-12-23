@@ -530,3 +530,61 @@ describe('asking for several changes to a mandate at once', () => {
     ])
   })
 })
+
+describe('the card of a setup', () => {
+  const setup = (business: { legalName?: string; country?: string }) =>
+    changeWords({
+      id: ID,
+      kind: 'setup',
+      businessId: null,
+      agentKey: `0x${'11'.repeat(20)}`,
+      terms: {
+        business,
+        label: 'Research agent',
+        chainId: 42431,
+        buyer: {
+          suppliers: ['sandbox-gpu'],
+          capPerCommitment: 50_000_000n,
+          capOpenReserves: 50_000_000n,
+          pricePeriodLimit: null,
+          expiry: 1_800_000_000n,
+        },
+        seller: null,
+        reasons: {
+          buyer: {
+            suppliers: 'It books GPUs',
+            capPerCommitment: 'One run',
+            capOpenReserves: 'One run at once',
+            expiry: 'The project ends then',
+          },
+          seller: null,
+        },
+      },
+      reason: 'new_business',
+      basis: { mandate: null },
+      requestedAt: 1_790_000_000n,
+      expiresAt: 1_790_001_800n,
+      status: { state: 'waiting' },
+    })
+
+  it('shows the name and country the person gave', () => {
+    const words = setup({ legalName: 'Zushi Labs', country: 'JP' })
+    expect(words.title).toBe('Set up "Zushi Labs"')
+    expect(words.rows.slice(0, 2)).toEqual([
+      { label: "Business's name", value: '"Zushi Labs"' },
+      { label: 'Country', value: 'JP' },
+    ])
+  })
+
+  it("never shows a name or country the person didn't give as theirs", () => {
+    const words = setup({})
+    expect(words.title).toBe('Set up "Test business ABAB"')
+    expect(words.rows.slice(0, 2)).toEqual([
+      {
+        label: "Business's name",
+        value: 'Not given, so the setup page offers "Test business ABAB"',
+      },
+      { label: 'Country', value: 'Not given, so the setup page reads it from the browser' },
+    ])
+  })
+})

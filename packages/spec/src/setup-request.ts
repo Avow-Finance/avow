@@ -2,7 +2,12 @@ import { type Address, type Hex, hashTypedData, isAddressEqual, keccak256, strin
 import { z } from 'zod'
 import { agentLabelJson, heldAgentLabelJson } from './agent-connect.js'
 import { formatPeriod, formatUsd } from './amount-words.js'
-import { BUSINESS_NAME_RULE, businessNameFits, HELD_BUSINESS_NAME_MAX } from './business-name.js'
+import {
+  BUSINESS_NAME_RULE,
+  businessNameFits,
+  defaultBusinessName,
+  HELD_BUSINESS_NAME_MAX,
+} from './business-name.js'
 import { canonicalJson } from './canonical.js'
 import { type AvowDomain, domain } from './eip712.js'
 import { COUNTRY_CODE } from './fields.js'
@@ -61,18 +66,41 @@ import type { Parsed } from './wire.js'
 
 export { SETUP_LIFETIME }
 
-/** The business the agent drafts: its name and its country, as ISO 3166-1 alpha-2. */
+/** The business a person approves: its name and its country, as ISO 3166-1 alpha-2. */
 export const setupBusinessJson = z.strictObject({
   legalName: z.string().refine(businessNameFits, BUSINESS_NAME_RULE),
   country: z.string().regex(COUNTRY_CODE),
 })
 export type SetupBusiness = z.infer<typeof setupBusinessJson>
 
+/**
+ * The business the agent drafts, with what its person told it. A name or country the person didn't
+ * give is left out, so nothing downstream takes a default for the person's word. The setup page then
+ * names the business with `defaultBusinessName` and reads its country from the browser, and the
+ * approval always names both. An absent field leaves the terms hashing as canonical JSON does, so a
+ * draft with both hashes as before either could be left out. A deployment says whether it takes a
+ * draft without them, as `SetupChoices.businessOptional`.
+ */
+export const setupDraftBusinessJson = setupBusinessJson.partial()
+export type SetupDraftBusiness = z.infer<typeof setupDraftBusinessJson>
+
 /** A business draft read back from a request Avow holds, under the cap names had before. */
-const heldSetupBusinessJson = z.strictObject({
-  legalName: z.string().trim().min(1).max(HELD_BUSINESS_NAME_MAX),
-  country: z.string().regex(COUNTRY_CODE),
+const heldSetupBusinessJson = setupDraftBusinessJson.extend({
+  legalName: z.string().trim().min(1).max(HELD_BUSINESS_NAME_MAX).optional(),
 })
+
+/** The fields of a business draft, in the order an ask for the missing ones names them. */
+export const SETUP_BUSINESS_FIELDS = ['legalName', 'country'] as const
+export type SetupBusinessField = (typeof SETUP_BUSINESS_FIELDS)[number]
+
+/** What a business draft leaves out. */
+export const setupBusinessMissing = (business: SetupDraftBusiness): SetupBusinessField[] =>
+  SETUP_BUSINESS_FIELDS.filter((f) => business[f] === undefined)
+
+/** Whether a setup that proposes a seller's mandate names its business and country in full. */
+const sellerNamesBusiness = (t: { business: SetupDraftBusiness; seller: unknown }) =>
+  t.seller === null || setupBusinessMissing(t.business).length === 0
+const SELLER_NAMES_BUSINESS = "a setup that sells names its business and the business's country"
 
 const proposalFields = {
   /** The network the setup is for, as its chain id. Avow takes a setup only for its own chain. */
@@ -109,7 +137,7 @@ const budgetBesideBooking = (t: { booking?: unknown; budget?: unknown }) =>
   t.budget === undefined || t.booking !== undefined
 
 /**
- * The terms of a setup as Avow holds them: the business drafted, the agent's name, the network,
+ * The terms of a setup as Avow holds them: what the agent drafted of the business, the agent's name, the network,
  * the mandates proposed and the reasons for them. A request proposes at least one mandate, and its
  * reasons fit what it proposes.
  */
@@ -123,7 +151,17 @@ export const setupTermsJson = z
   .refine(reasonsFit, 'one reason for each limit proposed')
   .refine(budgetBesideBooking, 'a budget comes only beside a booking')
   .refine(optionsApart, "alternatives come beside a booking, each another seller's")
+  .refine(sellerNamesBusiness, SELLER_NAMES_BUSINESS)
 export type SetupTerms = z.infer<typeof setupTermsJson>
+
+/**
+ * What to call a setup's business while it waits: the name its agent drafted, or the one the setup
+ * page offers when the agent gave none.
+ */
+export const setupBusinessName = (request: {
+  id: string
+  terms: Pick<SetupTerms, 'business'>
+}): string => request.terms.business.legalName ?? defaultBusinessName(request.id)
 
 /**
  * What an agent sends to start a setup, signed by its own key under the factory, since no lock is
@@ -134,11 +172,12 @@ export type SetupTerms = z.infer<typeof setupTermsJson>
 export const setupAskJson = z
   .strictObject({
     terms: z
-      .strictObject({ business: setupBusinessJson, label: agentLabelJson, ...proposalFields })
+      .strictObject({ business: setupDraftBusinessJson, label: agentLabelJson, ...proposalFields })
       .refine(proposes, 'a setup proposes a mandate')
       .refine(reasonsFit, 'one reason for each limit proposed')
       .refine(budgetBesideBooking, 'a budget comes only beside a booking')
-      .refine(optionsApart, "alternatives come beside a booking, each another seller's"),
+      .refine(optionsApart, "alternatives come beside a booking, each another seller's")
+      .refine(sellerNamesBusiness, SELLER_NAMES_BUSINESS),
     reason: z.literal('new_business'),
     signingKeyProof: hexBytes.nullable(),
   })

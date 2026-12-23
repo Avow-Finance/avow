@@ -23,16 +23,19 @@ import {
   type SetupBookingAnswer,
   type SetupBookingRefresh,
   type SetupBudget,
-  type SetupBusiness,
+  type SetupBusinessField,
   type SetupBuyer,
   type SetupCeilings,
   type SetupChoices,
+  type SetupDraftBusiness,
   type SetupProblem,
   type SetupRequest,
   type SetupTerms,
   setupAskJson,
   setupBookingAnswerJson,
   setupBookingRefreshesFit,
+  setupBusinessMissing,
+  setupBusinessName,
   setupCeilingProblem,
   setupHash,
   setupOfferedBudgetProblem,
@@ -98,7 +101,13 @@ export const setupLink = (requestId: string, consoleUrl: string = SANDBOX_CONSOL
  * seller's beside it when the agent sells.
  */
 export interface SetupProposal {
-  business: SetupBusiness
+  /**
+   * The business's name and country as the person gave them. Leave out either one they didn't give,
+   * and never fill it in: the setup page then offers a name and reads the country from the browser.
+   * A deployment whose setup choices don't say `businessOptional` needs both, and so does a
+   * proposal with a seller's mandate, or `setUpAvow` throws `SetupBusinessNeeded`.
+   */
+  business: SetupDraftBusiness
   /** The name the person sees for the agent, held to `AGENT_LABEL_RULE`. */
   label: string
   buyer: SetupBuyer
@@ -162,6 +171,8 @@ export type SetupEvent =
       requestId: string
       agentKey: Address
       pairingCode: string
+      /** What the setup page calls the business: the name drafted, or the page's default. */
+      businessName: string
       label: string
       link: string
       expiresAt: bigint
@@ -205,6 +216,11 @@ export type SetupEvent =
 export interface SetUpOptions {
   /** What to ask for. Leave it out to resume the setup this folder started. */
   proposal?: SetupProposal
+  /**
+   * The deployment's setup choices, when the caller read them already, as a want does before it
+   * asks any seller. Left out, they're read here.
+   */
+  choices?: SetupChoices
   store?: SandboxStore
   screenUrl?: string
   /** The console the link opens, testnet's by default. */
@@ -264,7 +280,7 @@ export class SetupStillOpen extends Error {
   constructor(open: SetupStanding, offsetMinutes?: number) {
     const { request, link, pairingCode } = open
     const waits = request.status.state === 'waiting'
-    const business = quotedText(request.terms.business.legalName)
+    const business = quotedText(setupBusinessName(request))
     super(
       waits
         ? `An earlier setup from this agent is still open, for ${business}, so nothing was sent for this one. To approve that one, your person opens ${link} and checks it shows pairing code ${pairingCode}. The link grants nothing by itself. It ends at ${momentWords(request.expiresAt, offsetMinutes)} if nobody approves it.`
@@ -461,6 +477,36 @@ export async function readSetupCeilings(
   }
 }
 
+/** The waits between tries at reading the setup choices, in milliseconds. */
+const CHOICES_RETRY_WAITS = [250, 1000]
+
+/**
+ * What the deployment says it takes in a setup, or null when it couldn't be read. A deployment that
+ * serves no such answer, as one from before budgets does, takes none, which is `NO_SETUP_CHOICES`.
+ * A server error, a limit on reads or no answer says nothing of what Avow takes, so it's tried again
+ * and then answered as unread, for the caller to say so.
+ */
+async function tryReadSetupChoices(
+  deployment: Pick<SandboxDeployment, 'apiUrl'>,
+  send: typeof fetch,
+): Promise<SetupChoices | null> {
+  for (let tries = 0; ; tries++) {
+    try {
+      const response = await send(`${deployment.apiUrl}${SANDBOX_PATHS.setupChoices}`, {
+        signal: AbortSignal.timeout(5_000),
+      })
+      if (response.ok) return parseSetupChoices(await response.json())
+      const passing = response.status >= 500 || response.status === 429 || response.status === 408
+      if (!passing) return NO_SETUP_CHOICES
+    } catch {
+      // No answer, or one cut short, which another try may get whole.
+    }
+    const wait = CHOICES_RETRY_WAITS[tries]
+    if (wait === undefined) return null
+    await pause(wait)
+  }
+}
+
 /**
  * Which choices a setup's booking may offer on the deployment, as Avow publishes them, or
  * `NO_SETUP_CHOICES` when it publishes none, as a deployment from before budgets does, or the
@@ -471,15 +517,19 @@ export async function readSetupChoices(
   deployment: Pick<SandboxDeployment, 'apiUrl'>,
   send: typeof fetch = (input, init) => fetch(input, init),
 ): Promise<SetupChoices> {
-  try {
-    const response = await send(`${deployment.apiUrl}${SANDBOX_PATHS.setupChoices}`, {
-      signal: AbortSignal.timeout(15_000),
-    })
-    if (!response.ok) return NO_SETUP_CHOICES
-    return parseSetupChoices(await response.json())
-  } catch {
-    return NO_SETUP_CHOICES
-  }
+  return (await tryReadSetupChoices(deployment, send)) ?? NO_SETUP_CHOICES
+}
+
+/**
+ * The setup choices of the deployment `screenUrl` names, or null when they couldn't be read. A want
+ * reads them here once, before it asks any seller, and hands the answer to every step after.
+ */
+export async function sandboxSetupChoices(
+  o: { screenUrl?: string; fetch?: typeof fetch } = {},
+): Promise<SetupChoices | null> {
+  const send = o.fetch ?? ((input, init) => fetch(input, init))
+  const deployment = await loadSandboxDeployment(o.screenUrl ?? SANDBOX_SCREEN_URL, send)
+  return tryReadSetupChoices(deployment, send)
 }
 
 /**
@@ -487,15 +537,14 @@ export async function readSetupChoices(
  * stands against the ceilings read just now. Otherwise the budget is dropped and the booking goes
  * as Allow once alone, so a budget never costs the person the booking.
  */
-async function withBudgetIfTaken(
+function withBudgetIfTaken(
   proposal: SetupProposal,
   c: {
-    deployment: Pick<SandboxDeployment, 'apiUrl'>
-    send: typeof fetch
+    choices: SetupChoices
     now: bigint
     ceilings: SetupCeilings
   },
-): Promise<SetupProposal> {
+): SetupProposal {
   const { budget, booking, ...rest } = proposal
   if (!budget) return proposal
   // A budget stands beside every booking the person may pick, as Avow checks it.
@@ -503,10 +552,69 @@ async function withBudgetIfTaken(
     booking === undefined ? [] : [booking, ...(proposal.alternatives ?? []).map((a) => a.booking)]
   const taken =
     booking !== undefined &&
-    (await readSetupChoices(c.deployment, c.send)).budget &&
+    c.choices.budget &&
     bookings.every((b) => setupOfferedBudgetProblem(budget, b, c) === null)
   if (taken) return proposal
   return booking === undefined ? rest : { ...rest, booking }
+}
+
+/** What each field of a business draft is called when the person is asked for it. */
+const BUSINESS_FIELD_WORDS: Record<SetupBusinessField, string> = {
+  legalName: 'name',
+  country: 'country',
+}
+
+/**
+ * A proposal that needs a business name or country its person hasn't given, refused before any key
+ * is made or anything is sent. `missing` names what to ask the person for.
+ */
+export class SetupBusinessNeeded extends Error {
+  constructor(
+    readonly missing: readonly SetupBusinessField[],
+    why: 'deployment' | 'sells',
+  ) {
+    const asked = missing.map((f) => BUSINESS_FIELD_WORDS[f]).join(' and its ')
+    super(
+      `${
+        why === 'sells'
+          ? "A setup that sells needs the business's name and country"
+          : 'This Avow deployment sets a business up only with its name and country'
+      }, so nothing was sent. Ask your person for the business's ${asked}, and never make ${missing.length === 1 ? 'it' : 'either'} up.`,
+    )
+    this.name = 'SetupBusinessNeeded'
+  }
+}
+
+/**
+ * A proposal with no business name or country, stopped before any key is made or anything is sent,
+ * since the SDK couldn't read whether this deployment takes one. Nothing says the person has to
+ * give them, so the agent tries again and never asks.
+ */
+export class SetupChoicesUnread extends Error {
+  constructor() {
+    super(
+      "This agent couldn't read which setups Avow takes, after trying again, so nothing was sent. Try again in a minute.",
+    )
+    this.name = 'SetupChoicesUnread'
+  }
+}
+
+/**
+ * What a proposal still needs from its person about the business, or null when it can go as it is,
+ * given the deployment's setup `choices` or null when they couldn't be read. A name or country left
+ * out goes only to a deployment that says it takes one, and never beside a seller's mandate. One
+ * that says nothing needs both, since a deployment from before they could be left out refuses the
+ * whole setup. Choices that couldn't be read say neither, so it throws `SetupChoicesUnread`.
+ */
+export function setupBusinessNeeded(
+  proposal: Pick<SetupProposal, 'business' | 'seller'>,
+  choices: SetupChoices | null,
+): SetupBusinessNeeded | null {
+  const missing = setupBusinessMissing(proposal.business)
+  if (missing.length === 0) return null
+  if (proposal.seller !== null) return new SetupBusinessNeeded(missing, 'sells')
+  if (choices === null) throw new SetupChoicesUnread()
+  return choices.businessOptional ? null : new SetupBusinessNeeded(missing, 'deployment')
 }
 
 /** A proposal the SDK refused before sending, since Avow would refuse it for the same reason. */
@@ -670,9 +778,17 @@ export async function setUpAvow(o: SetUpOptions): Promise<AgentItem> {
   if (!held && !o.proposal) {
     throw new Error('This folder has no setup to resume. Start one with what the business needs.')
   }
-  // A proposal over the deployment's ceilings stops before any key is made or anything is sent.
+  // A proposal missing what the deployment needs, or over its ceilings, stops before any key is
+  // made or anything is sent.
   let proposal = o.proposal
   if (proposal) {
+    // Read once for the name and country and the budget alike, and only when either turns on it.
+    const reads =
+      setupBusinessMissing(proposal.business).length > 0 || proposal.budget !== undefined
+    const choices =
+      o.choices ?? (reads ? await tryReadSetupChoices(deployment, send) : NO_SETUP_CHOICES)
+    const needed = setupBusinessNeeded(proposal, choices)
+    if (needed) throw needed
     const ceilings = await readSetupCeilings(deployment, send)
     const now = BigInt(Math.floor(Date.now() / 1000))
     const { buyer, seller } = proposal
@@ -685,7 +801,11 @@ export async function setUpAvow(o: SetUpOptions): Promise<AgentItem> {
         .find((p) => p !== null) ??
       null
     if (problem) throw new SetupProposalRefused(problem)
-    proposal = await withBudgetIfTaken(proposal, { deployment, send, now, ceilings })
+    proposal = withBudgetIfTaken(proposal, {
+      choices: choices ?? NO_SETUP_CHOICES,
+      now,
+      ceilings,
+    })
   }
   const sells = o.proposal ? o.proposal.seller !== null : held?.signingKey !== undefined
   // A key kept from an earlier setup is reused, so the pairing code and the folder stay the same,
@@ -766,6 +886,7 @@ export async function setUpAvow(o: SetUpOptions): Promise<AgentItem> {
     requestId: request.id,
     agentKey: client.agentKey,
     pairingCode: asked.pairingCode,
+    businessName: setupBusinessName(request),
     label: request.terms.label,
     link: asked.link,
     expiresAt: request.expiresAt,

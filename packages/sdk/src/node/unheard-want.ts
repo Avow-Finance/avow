@@ -34,7 +34,7 @@ export const NEVER_HEARD =
  * Avow: the setup's own link when it's still open, and a fresh one otherwise.
  */
 export const neverHeardAnswer = (): ToolAnswer => ({
-  text: `${NEVER_HEARD} Call want again now with the same fields, business_name and country among them, to get the link for your person.`,
+  text: `${NEVER_HEARD} Call want again now with exactly the fields you gave it before, to get the link for your person.`,
   structured: { status: 'setup_ended', reason: 'never_heard' },
   isError: false,
 })

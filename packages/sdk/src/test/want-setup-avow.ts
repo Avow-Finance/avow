@@ -92,10 +92,18 @@ export function avow(
     budgets?: boolean
     /** Whether Avow takes a setup that offers several bookings. Left out, it says nothing of it. */
     options?: boolean
+    /**
+     * Whether Avow takes a setup with no business name or country. Left out, it says nothing of it,
+     * as a deployment from before they could be left out.
+     */
+    businessOptional?: boolean
+    /** How many reads of the setup choices fail before one is answered. Left out, none does. */
+    choicesFail?: number
     /** Test sellers listed beside the one, each by its id with the offer it lists. */
     others?: { businessId: string; name: string; offer: ServiceOfferVersion }[]
   } = {},
 ) {
+  const choiceReads: number[] = []
   const quoteAsks: { ask: FirmQuoteAsk; buyerKey: string }[] = []
   const standings = new Map<string, FirmQuoteAskStanding>()
   const withdrawnAsks: string[] = []
@@ -126,9 +134,17 @@ export function avow(
     }
     if (path === SANDBOX_PATHS.setupCeilings) return json(CEILINGS)
     if (path === SANDBOX_PATHS.setupChoices) {
+      choiceReads.push(choiceReads.length < (o.choicesFail ?? 0) ? 503 : 200)
+      if (choiceReads.at(-1) === 503) {
+        return json({ error: { reason: 'service.unavailable', message: 'Try again' } }, 503)
+      }
       return o.budgets === false
         ? json({ error: { reason: 'request.invalid', message: 'No such route' } }, 404)
-        : json({ budget: true, ...(o.options === undefined ? {} : { options: o.options }) })
+        : json({
+            budget: true,
+            ...(o.options === undefined ? {} : { options: o.options }),
+            ...(o.businessOptional === undefined ? {} : { businessOptional: o.businessOptional }),
+          })
     }
     const body = init?.body ? JSON.parse(new TextDecoder().decode(init.body as Uint8Array)) : {}
     if (path === SANDBOX_PATHS.firmQuoteAsks && o.refuseQuoteAsks) {
@@ -242,6 +258,8 @@ export function avow(
     return json({ error: { reason: 'request.invalid', message: 'No such route' } }, 404)
   }) as typeof globalThis.fetch
   return {
+    /** The status each read of the setup choices was answered with. */
+    choiceReads,
     fetch,
     asks,
     /** The id of each setup the agent cancelled, in order. */
@@ -400,5 +418,9 @@ export function quotingSeller(listed: ServiceOfferVersion) {
           : { kind: 'declined', reason: body?.decline ?? 'supplier.not_authorized' },
     }
   }
-  return { signingKey: seller.address, quote, answered }
+  return {
+    signingKey: seller.address,
+    quote,
+    answered,
+  }
 }

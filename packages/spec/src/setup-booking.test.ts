@@ -277,8 +277,9 @@ describe("a setup booking's approval", () => {
 })
 
 describe('a setup that approves a booking', () => {
+  const business = { legalName: 'Acme Robotics', country: 'JP' }
   const terms: SetupTerms = {
-    business: { legalName: 'Acme Robotics', country: 'JP' },
+    business,
     label: 'Research agent',
     chainId: 42431,
     buyer,
@@ -319,7 +320,7 @@ describe('a setup that approves a booking', () => {
   })
 
   it('approves exactly the booking proposed', () => {
-    const approved = { business: terms.business, buyer, seller: null, booking }
+    const approved = { business, buyer, seller: null, booking }
     expect(setupApprovedProblem(terms, approved, checks)).toBeNull()
     const { booking: _dropped, ...without } = approved
     expect(setupApprovedProblem(terms, without, checks)?.code).toBe('setup.approval_mismatch')

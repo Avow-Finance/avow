@@ -242,6 +242,7 @@ const proposed = (c: WantSetupChoice) => {
 const SETUP = {
   link: 'https://example.test/#setup-ab',
   pairingCode: 'ABCD-EFGH',
+  businessName: 'Zushi Labs',
   bookingRefreshes: false,
   budget: null,
 }
