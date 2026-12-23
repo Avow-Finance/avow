@@ -1344,17 +1344,24 @@ describe('how a quantity splits', () => {
     }
   })
 
-  it('passes and refuses the same quantities whether or not a stated total splits', () => {
-    const splits = '192 H100 hours (8 H100s for 24 hours)'
-    const whole = '192 H100 hours (8 H100s for 24 hours, 1 run)'
-    const passes = (words: string) =>
-      Array.from({ length: 400 }, (_, i) => i + 1).filter(
+  it('passes and refuses the quantities it did before a stated total was split', () => {
+    // Every quantity up to 400 that each wording passed when a stated total never split.
+    const before: [words: string, passes: number[]][] = [
+      ['192 H100 hours (8 H100s for 24 hours)', [192]],
+      ['8 H100s for 24 hours (192 H100 hours) by Friday, no more than $400', [192]],
+      ['192 H100 hours, 8 H100s for 12 hours', [96, 192]],
+      ['192 H100 hours, 8 H100s for 24 hours, 2 runs', [48, 192, 384]],
+      ['192 H100 hours on 8 H100s', [192]],
+      ['48 H100 hours over 3 days', [48]],
+    ]
+    for (const [words, passes] of before) {
+      const now = Array.from({ length: 400 }, (_, i) => i + 1).filter(
         (quantity) => verdict(words, 'H100 hour', null, quantity) === 'pass',
       )
-    expect(passes(splits)).toEqual([192])
-    expect(passes(whole)).toEqual([192])
-    for (const quantity of [8, 24, 191, 193]) {
-      expect(verdict(splits, 'H100 hour', null, quantity)).toBe('want.quantity_unaccounted')
+      expect(now, words).toEqual(passes)
     }
+    expect(verdict('192 H100 hours (8 H100s for 24 hours)', 'H100 hour', null, 8)).toBe(
+      'want.quantity_unaccounted',
+    )
   })
 })
