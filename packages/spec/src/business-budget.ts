@@ -1,5 +1,6 @@
 import type { Hex } from 'viem'
 import { z } from 'zod'
+import { formatUsd, formatUtc } from './amount-words.js'
 import { bytes32, u64, u256 } from './json-fields.js'
 import { periodStart } from './mandate.js'
 import type { Parsed } from './wire.js'
@@ -111,6 +112,22 @@ function fitOf(
  */
 export const businessBudgetProblem = (s: BusinessBudgetStanding): 'business.over_budget' | null =>
   s.budget === null || s.fits === 'now' ? null : 'business.over_budget'
+
+/**
+ * What an agent tells its person when the budget refuses a price: what the booking costs, what's
+ * left, and when there's room, or null when the price fits. Avow's refusal carries it, so an SDK
+ * from before the budget shows it whole. The time holds only while no agent books more, so the
+ * sentence says so.
+ */
+export function overBudgetSentence(price: bigint, s: BusinessBudgetStanding): string | null {
+  if (s.budget === null || s.fits === 'now') return null
+  const { amount } = s.budget
+  if (s.fits === 'never') {
+    return `Not booked. That costs ${formatUsd(price)}, and your business's budget for all its agents is ${formatUsd(amount)} in any 7 days.`
+  }
+  const left = s.used >= amount ? 0n : amount - s.used
+  return `Not booked. That costs ${formatUsd(price)}, and your agents have ${formatUsd(left)} left of the ${formatUsd(amount)} your business lets them all spend in any 7 days. There's room again from ${formatUtc(s.fits)}, unless they book more before then.`
+}
 
 const readJson = z.strictObject({ price: u256, excluding: bytes32.optional() })
 

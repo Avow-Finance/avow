@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest'
+import { formatUtc } from './amount-words.js'
 import {
   BUSINESS_BUDGET_PERIOD,
   type BudgetBooking,
@@ -6,6 +7,7 @@ import {
   type BusinessBudgetStanding,
   businessBudgetProblem,
   businessBudgetStanding,
+  overBudgetSentence,
   parseBusinessBudgetRead,
   parseBusinessBudgetStanding,
 } from './business-budget.js'
@@ -80,6 +82,27 @@ describe("where a business's weekly budget stands for a price", () => {
     const s = businessBudgetStanding(null, [booked(9_000, 1n)], usd(9_000), NOW)
     expect(s).toEqual({ budget: null })
     expect(businessBudgetProblem(s)).toBeNull()
+  })
+})
+
+describe('what an agent tells its person when the budget refuses', () => {
+  const said = (price: number, bookings: BudgetBooking[], b = budget) =>
+    overBudgetSentence(usd(price), businessBudgetStanding(b, bookings, usd(price), NOW))
+
+  it("says the price, what's left and when there's room", () => {
+    expect(said(384, [booked(380, 3n)])).toBe(
+      `Not booked. That costs $384, and your agents have $120 left of the $500 your business lets them all spend in any 7 days. There's room again from ${formatUtc(NOW + 4n * DAY)}, unless they book more before then.`,
+    )
+    // A budget lowered below what counts leaves nothing, and never less than nothing.
+    expect(said(20, [booked(380, 3n)], { number: 2n, amount: usd(100) })).toContain('have $0 left')
+  })
+
+  it('names no time for a price above the whole budget, and says nothing for one that fits', () => {
+    expect(said(501, [])).toBe(
+      "Not booked. That costs $501, and your business's budget for all its agents is $500 in any 7 days.",
+    )
+    expect(said(500, [])).toBeNull()
+    expect(overBudgetSentence(usd(1), { budget: null })).toBeNull()
   })
 })
 
