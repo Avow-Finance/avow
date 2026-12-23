@@ -159,9 +159,9 @@ describe('a want from an agent whose person has no business', () => {
     expect(waiting.text).toMatch(
       /^Still waiting for your person to approve the setup for this want, 192 H100 hours, and nothing was booked\./,
     )
-    // The person hears again when the booking has to be approved by.
+    // The person hears again what the link approves and when it has to be approved by.
     expect(waiting.text).toMatch(
-      /send them the next three sentences as they are\.\n\nApprove it by \w{3} \d+ \w{3}, \d+:\d{2} [ap]m \(UTC\+9\), since the booking lapses after that/,
+      /send them the next four sentences as they are\.\n\nThis setup books 192 H100 hours for \$384 in total, delivered by [^.]+\. Approve it by \w{3} \d+ \w{3}, \d+:\d{2} [ap]m \(UTC\+9\), since the booking lapses after that/,
     )
     expect(fake.orders).toEqual([])
     // setup_status says the setup's deadline in the same form and offset the want did.

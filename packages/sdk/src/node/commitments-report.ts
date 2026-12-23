@@ -1,5 +1,6 @@
 import type { JsonFacts } from '../json-facts.js'
 import type { SandboxCommitmentRecord } from '../sandbox/agent.js'
+import { SANDBOX_CONSOLE_URL, stopLink } from '../sandbox/connect.js'
 import { toDollars } from '../sandbox/terms.js'
 import { zoneWords } from '../sandbox/time-words.js'
 import { allowanceFacts } from './commitments-allowance.js'
@@ -41,7 +42,9 @@ export function commitmentsReport(asked: CommitmentsAsked): ToolAnswer {
   const { now, offsetAt, named, sales } = asked
   // The lock records the key that funded each one, so another agent's is never counted here.
   const own = asked.records.filter((c) => c.mine !== false)
-  const otherKeys = asked.records.length - own.length
+  const others = asked.records.filter((c) => c.mine === false)
+  const otherKeys = others.length
+  const otherPages = [...new Set(others.flatMap((c) => (c.fundedBy ? [stopLink(c.fundedBy)] : [])))]
   const rows = rowsOf(own, now)
   const counted: Counted = { ...asked, rows, otherKeys }
   const answers = {
@@ -57,7 +60,7 @@ export function commitmentsReport(asked: CommitmentsAsked): ToolAnswer {
     ...ZONE_WORDS[asked.clockFrom],
     ...(otherKeys > 0
       ? [
-          `This agent's folder also records ${otherKeys} booking${otherKeys === 1 ? '' : 's'} that another key funded, another agent's or one this folder held before, so nothing here counts ${otherKeys === 1 ? 'it' : 'them'}.`,
+          `This agent's folder also records ${otherKeys} booking${otherKeys === 1 ? '' : 's'} that another key funded, another agent's or one this folder held before, so nothing here counts ${otherKeys === 1 ? 'it' : 'them'}. Your person finds ${otherKeys === 1 ? 'it' : 'them'} in Avow's console, at ${otherPages.length === 1 ? 'the link' : 'the links'} in otherKeyPages.`,
         ]
       : []),
     ...shown.map((r) => rowLine(r, asked)),
@@ -79,6 +82,8 @@ export function commitmentsReport(asked: CommitmentsAsked): ToolAnswer {
     unread: rows.filter((r) => r.phase === 'unread').length,
     unreadableRecords: asked.unreadable,
     otherKeys,
+    otherKeyPages: otherPages,
+    console: SANDBOX_CONSOLE_URL,
     held: heldFacts(counted),
     allowance: allowanceFacts(asked.allowance),
     commitments: shown.map((r) => rowFacts(r, asked)),
@@ -100,7 +105,7 @@ export function commitmentsReport(asked: CommitmentsAsked): ToolAnswer {
 }
 
 const THIS_AGENT_ONLY =
-  "This covers this agent alone. It can't read what another agent of your business or one of its own workers booked, so ask each of those."
+  "This covers this agent alone, and counts one agent key only, the one it holds now. It can't read what another agent of your business or one of its own workers booked, so ask each of those. An agent connected again has a new key, and what its earlier key booked is on that key's own page in Avow's console, at the link in console."
 
 const ZONE_WORDS: Record<ClockFrom, readonly string[]> = {
   call: [],

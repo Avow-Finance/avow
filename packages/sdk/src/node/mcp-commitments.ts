@@ -6,6 +6,7 @@ import { sandboxTestBusinesses } from '../sandbox/test-sellers.js'
 import { isTimeZone, type OffsetAt, offsetsOf } from '../sandbox/time-words.js'
 import { namerFrom } from './business-words.js'
 import { readAllowance } from './commitments-allowance.js'
+import { EARLIER_KEY_WORDS } from './commitments-answers.js'
 import { type ClockFrom, type CommitmentsAsked, commitmentsReport } from './commitments-report.js'
 import type { mcpConnection } from './mcp-connection.js'
 import type { ToolAnswer } from './tool-answer.js'
@@ -86,7 +87,7 @@ export function commitmentsTool(o: {
     const kept = made.length + unreadable.length
     const lead =
       kept === 0
-        ? "This agent hasn't committed you to anything."
+        ? `This agent hasn't committed you to anything. ${EARLIER_KEY_WORDS}`
         : `This folder holds a record of ${kept} booking${kept === 1 ? '' : 's'}, and I don't know where ${kept === 1 ? 'it stands' : 'they stand'}, since an agent with no authority can't read its business's lock.`
     return {
       ...waiting,

@@ -14,7 +14,10 @@ const TOKYO = offsetsOf('Asia/Tokyo')
 const UTC: OffsetAt = () => 0
 const DANA = 'sandbox-dana'
 const STOP = 'https://testnet.avow.finance/#agent-0xa6e47'
-const COVERS = /covers this agent alone/
+const COVERS = /covers this agent alone, and counts one agent key only/
+const THIS_KEY = `0x${'a6'.repeat(20)}` as const
+const EARLIER_KEY = `0x${'77'.repeat(20)}` as const
+const EARLIER_PAGE = `https://testnet.avow.finance/#agent-${EARLIER_KEY}`
 
 const OPEN: Allowance = {
   at: 'open',
@@ -57,6 +60,7 @@ function record(
     held: state === 'unread' ? null : over ? 0 : 190,
     cancelledAt: null,
     mine: read ? true : null,
+    fundedBy: read ? (o.mine === false ? EARLIER_KEY : THIS_KEY) : null,
     acceptBy: read ? NOW + 300n : null,
     bought: { said: `2 units of "${item}"`, name: item, quantity: 2, due, dueIs: 'delivery' },
     price: 380,
@@ -209,7 +213,8 @@ describe('what an agent committed its person to', () => {
   it('answers an empty account plainly', () => {
     const a = answer([])
     expect(a.answers).toEqual({
-      committed: "This agent hasn't committed you to anything.",
+      committed:
+        "This agent's current key hasn't committed you to anything. If you connected an agent before, what it booked is on its own page in Avow's console.",
       dueTomorrow: 'Nothing this agent booked is due tomorrow, Thu 24 Dec (UTC+9).',
       cancelFree: 'Nothing this agent booked can still be cancelled free.',
       heldAndLeft:
@@ -217,6 +222,7 @@ describe('what an agent committed its person to', () => {
     })
     expect(a.held).toEqual({ amount: 0, complete: true, from: 'lock' })
     expect(a.text).toMatch(COVERS)
+    expect(a.structured).toMatchObject({ console: 'https://testnet.avow.finance' })
   })
 })
 
@@ -289,7 +295,7 @@ describe("what's due tomorrow", () => {
     const due = at('2026-12-24T03:00:00Z')
     const cancelled = answer([record('A', 'accepted', { due, cancelledAt: NOW - 30n })])
     expect(cancelled.answers.dueTomorrow).toBe(
-      'Nothing this agent booked is due tomorrow, Thu 24 Dec (UTC+9). Its folder records 1 cancelled late.',
+      'Nothing this agent booked is due tomorrow, Thu 24 Dec (UTC+9). This skips 1 its folder records as cancelled late.',
     )
     // The lock still holds it as accepted, and the folder's word never hides that.
     expect(cancelled.answers.committed).toMatch(/^This agent has committed you to 1 open booking, /)
@@ -321,6 +327,21 @@ describe("what's due tomorrow", () => {
     expect(answer([record('Friday', 'accepted', free)]).answers.dueTomorrow).toBe(next)
     expect(answer([record('Friday', 'accepted')]).answers.dueTomorrow).toBe(
       `${next} If you cancelled it late, I can't see that.`,
+    )
+    // One the folder records as cancelled late stays on the lock, so passing over it is said.
+    const sooner = { due: at('2026-12-25T03:00:00Z'), cancelledAt: NOW - 30n }
+    const later = { due: at('2026-12-28T03:00:00Z'), cancelledAt: NOW - 30n }
+    const skips = 'This skips 1 its folder records as cancelled late.'
+    expect(
+      answer([record('Gone', 'accepted', sooner), record('Friday', 'accepted', free)]).answers
+        .dueTomorrow,
+    ).toBe(`${next} ${skips}`)
+    expect(
+      answer([record('Friday', 'accepted', free), record('Gone', 'accepted', later)]).answers
+        .dueTomorrow,
+    ).toBe(next)
+    expect(answer([record('Gone', 'accepted', later)]).answers.dueTomorrow).toBe(
+      `Nothing this agent booked is due tomorrow, Thu 24 Dec (UTC+9). ${skips}`,
     )
     // A name too long to say leaves the day, never silence.
     expect(answer([record('word '.repeat(30), 'accepted')]).answers.dueTomorrow).toContain(
@@ -513,10 +534,31 @@ describe('a booking another key funded on the same lock', () => {
     expect(a.commitments).toHaveLength(1)
     expect(a.structured).toMatchObject({ total: 1, otherKeys: 1 })
     expect(a.text).toContain('records 1 booking that another key funded')
+    expect(a.text).toContain(
+      `Your person finds it in Avow's console, at the link in otherKeyPages.`,
+    )
+    expect(a.structured).toMatchObject({ otherKeyPages: [EARLIER_PAGE] })
     expect(a.text).not.toContain('5,000')
     expect(answer([theirs]).answers.committed).toBe(
-      "This agent's key has booked nothing, and its folder records 1 booking another key funded.",
+      "This agent's current key hasn't committed you to anything. This counts one agent key only. Another booked 1 more, shown on its page in Avow's console.",
     )
+  })
+
+  it('is said in every answer, since each is said to the person alone', () => {
+    const theirs = () => record('Theirs', 'accepted', { mine: false })
+    for (const records of [
+      [theirs(), theirs()],
+      [record('Mine', 'accepted'), theirs(), theirs()],
+    ]) {
+      for (const [question, said] of Object.entries(answer(records).answers)) {
+        expect(said, question).toMatch(
+          /[Aa]nother (key )?booked 2 more, .*page in Avow's console\.$/,
+        )
+      }
+    }
+    for (const said of Object.values(answer([record('Mine', 'accepted')]).answers)) {
+      expect(said).not.toContain('nother')
+    }
   })
 })
 
@@ -544,6 +586,7 @@ describe('the spoken part', () => {
       () => record('Short', 'accepted', { due: NOW - 90_000n, releaseDate: NOW }),
       () => record('Short', 'accepted', { due, reported: true }),
       () => record('Short', 'accepted', { due, mine: false }),
+      () => record('Short', 'accepted', { due: due + 86_400n, cancelledAt: NOW }),
       () => record(long, 'accepted'),
     ]
     const sale = { orderId: '1', item: long, units: 1, price: dollars(20), deliverBy: due }
@@ -562,6 +605,7 @@ describe('the spoken part', () => {
         })
         for (const [question, said] of Object.entries(a.answers)) {
           expect(words(said), `${question}: ${said}`).toBeLessThan(40)
+          if (records.some((r) => r.mine === false)) expect(said, question).toContain('nother')
         }
       }
     }

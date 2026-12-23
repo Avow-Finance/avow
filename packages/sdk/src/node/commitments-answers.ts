@@ -68,6 +68,25 @@ function lateSentence(rows: readonly Row[]): string[] {
   return [rows.length === 1 ? LATE_UNSEEN : "If you cancelled any late, I can't see that."]
 }
 
+/**
+ * What an answer says of the folder's bookings another key funded, which it doesn't count. A person
+ * who connected their agent again has a new key, and asks about both as one agent.
+ */
+const otherKeySentence = (n: number): (readonly string[])[] =>
+  n === 0
+    ? []
+    : [
+        [
+          `This counts one agent key only. Another booked ${n} more, shown on its page in Avow's console.`,
+          `Another key booked ${n} more, on its page in Avow's console.`,
+          `Another key booked ${n}.`,
+        ],
+      ]
+
+/** Where an earlier key's bookings are, for an agent with none, whose folder may be a new one. */
+export const EARLIER_KEY_WORDS =
+  "If you connected an agent before, what it booked is on its own page in Avow's console."
+
 /** What the agent committed the person to that's still open. */
 export function committedAnswer(a: Counted): string {
   const { rows, named, sales, otherKeys } = a
@@ -86,15 +105,14 @@ export function committedAnswer(a: Counted): string {
             ? [`${lead}, ${said(only)}, recorded as from ${named.aloud(only.c.supplier)}${price}.`]
             : []),
           ...naming(lead, open.map(said)),
+          `It has ${open.length} open booking${open.length === 1 ? '' : 's'}.`,
         ]
       : [
           lost > 0
             ? `I don't know whether this agent has committed you to anything still open, since I can't account for ${bookings(lost)}.`
             : rows.length > 0
               ? 'Nothing this agent booked is still open.'
-              : otherKeys > 0
-                ? `This agent's key has booked nothing, and its folder records ${bookings(otherKeys)} another key funded.`
-                : "This agent hasn't committed you to anything.",
+              : `This agent's current key hasn't committed you to anything.`,
         ]
   return spoken(
     leads,
@@ -107,6 +125,8 @@ export function committedAnswer(a: Counted): string {
         : []),
       ...lateSentence(open),
       ...(sales === null ? ["I don't know what it sold."] : []),
+      ...otherKeySentence(otherKeys),
+      ...(rows.length === 0 && lost === 0 && otherKeys === 0 ? [EARLIER_KEY_WORDS] : []),
     ],
     [
       ...(waiting > 0
@@ -124,7 +144,8 @@ export function committedAnswer(a: Counted): string {
 }
 
 /** What's due on the person's tomorrow. */
-export function dueAnswer({ rows, unreadable, sales, now, offsetAt }: Counted): string {
+export function dueAnswer(a: Counted): string {
+  const { rows, unreadable, otherKeys, sales, now, offsetAt } = a
   const day = dayOf(now, offsetAt) + 1
   const tomorrow = `tomorrow, ${dateWords(day)} (${zoneWords(offsetAt(now))})`
   const falls = (due: bigint) => dayOf(due, offsetAt) === day
@@ -164,6 +185,7 @@ export function dueAnswer({ rows, unreadable, sales, now, offsetAt }: Counted): 
           : []),
         ...lateSentence([...due.map((d) => d.r), ...cancelled]),
         ...sold,
+        ...otherKeySentence(otherKeys),
       ],
     )
   }
@@ -171,19 +193,34 @@ export function dueAnswer({ rows, unreadable, sales, now, offsetAt }: Counted): 
     lost > 0
       ? `I don't know whether ${bookings(lost)} ${lost === 1 ? 'is' : 'are'} due ${tomorrow}.`
       : `Nothing this agent booked is due ${tomorrow}.`
+  // One the folder records as cancelled late that the answer goes past is said, since the lock still
+  // holds it as due then.
+  const passed = rows.filter((r) => {
+    const by = r.phase === 'cancelled' ? r.c.bought?.due : undefined
+    return by !== undefined && by > now && (falls(by) || !next || by <= next.bought.due)
+  })
+  const after = next ? [next.r] : []
+  const late = lateSentence([...after, ...passed])
+  const skips = `This skips ${passed.length} its folder records as cancelled late.`
   return spoken(
     next
       ? [
           `${lead} Next is ${says(next)}.`,
           `${lead} The next ${next.bought.dueIs === 'start' ? 'starts' : 'is due'} ${momentWords(next.bought.due, offsetAt(next.bought.due))}.`,
+          lead,
         ]
       : [lead],
-    [...lateSentence([...(next ? [next.r] : []), ...cancelled]), ...sold],
+    [
+      ...(passed.length > 0 ? [[[...lateSentence(after), skips].join(' '), ...late]] : late),
+      ...sold,
+      ...otherKeySentence(otherKeys),
+    ],
   )
 }
 
 /** What the person can still cancel free, and until when. */
-export function cancelAnswer({ rows, unreadable, now, offsetAt, allowance }: Counted): string {
+export function cancelAnswer(a: Counted): string {
+  const { rows, unreadable, otherKeys, now, offsetAt, allowance } = a
   const free = rows
     .flatMap((r) =>
       isOpen(r) && r.c.cancellation?.kind === 'free' && r.c.cancellation.until > now
@@ -195,11 +232,14 @@ export function cancelAnswer({ rows, unreadable, now, offsetAt, allowance }: Cou
   const at = (unix: bigint) => momentWords(unix, offsetAt(unix))
   const first = free[0]
   if (!first) {
-    return spoken([
-      lost > 0
-        ? `I don't know whether anything can still be cancelled free, since I can't account for ${bookings(lost)}.`
-        : 'Nothing this agent booked can still be cancelled free.',
-    ])
+    return spoken(
+      [
+        lost > 0
+          ? `I don't know whether anything can still be cancelled free, since I can't account for ${bookings(lost)}.`
+          : 'Nothing this agent booked can still be cancelled free.',
+      ],
+      otherKeySentence(otherKeys),
+    )
   }
   const lead = `You can still cancel ${bookings(free.length)} free`
   const named = naming(
@@ -213,6 +253,7 @@ export function cancelAnswer({ rows, unreadable, now, offsetAt, allowance }: Cou
       allowance.at === 'stopped'
         ? "You do that in Avow's console."
         : "Stop this agent in Avow's console first, then cancel there.",
+      ...otherKeySentence(otherKeys),
     ],
   )
 }
@@ -231,14 +272,15 @@ export function heldFacts({ rows, unreadable }: Pick<Counted, 'rows' | 'unreadab
 export function heldAnswer(a: Counted): string {
   const { amount } = heldFacts(a)
   const lost = a.unreadable + a.rows.filter((r) => r.c.held === null).length
+  const unknown = "I don't know how much your lock holds for this agent"
   const holds =
     amount === null
-      ? `I don't know how much your lock holds for this agent, since I can't account for ${bookings(lost)}.`
-      : `Your lock holds ${amount === 0 ? 'nothing' : usd(amount)} for this agent's bookings.`
+      ? [`${unknown}, since I can't account for ${bookings(lost)}.`, `${unknown}.`]
+      : [`Your lock holds ${amount === 0 ? 'nothing' : usd(amount)} for this agent's bookings.`]
   const asks = a.allowance.at === 'open' && a.allowance.asksFirst
   return spoken(
-    [holds],
-    [leftSentence(a.allowance)],
+    holds,
+    [leftSentence(a.allowance), ...otherKeySentence(a.otherKeys)],
     asks ? ['Some or all bookings need your approval first.'] : [],
   )
 }

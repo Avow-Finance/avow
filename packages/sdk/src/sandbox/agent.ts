@@ -422,6 +422,8 @@ export interface SandboxCommitmentRecord {
    * under a key this folder held before.
    */
   mine: boolean | null
+  /** The key that funded it, as the lock records it, or null where `mine` is. */
+  fundedBy: Address | null
   /** Whether a charge its supplier reported stands on the lock, once it's read. */
   reported: boolean | null
   /** What the lock still holds for it, in dollars, once it's read. */
@@ -1314,6 +1316,7 @@ function booker(m: {
             madeAt: c.madeAt,
             state: backing === undefined ? 'unread' : (backing?.state ?? 'none'),
             mine: backing ? isAddressEqual(backing.fundingKey, m.agentKey.accessKeyAddress) : null,
+            fundedBy: backing ? backing.fundingKey : null,
             reported: backing === undefined ? null : (backing?.hasReport ?? false),
             held: backing === undefined ? null : toDollars(backing?.held ?? 0n),
             acceptBy: backing ? backing.acceptBy : null,

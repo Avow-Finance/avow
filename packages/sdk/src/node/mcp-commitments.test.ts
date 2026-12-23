@@ -221,6 +221,9 @@ describe('the commitments tool', () => {
     const told = await agent().call('commitments', {})
     expect(told.text).toContain('1 open booking')
     expect(told.structured).toMatchObject({ held: { amount: 1 }, otherKeys: 1, total: 1 })
+    expect(told.structured.otherKeyPages).toEqual([
+      `https://testnet.avow.finance/#agent-0x${'77'.repeat(20)}`,
+    ])
   })
 
   it('counts one commitment once, however often the folder records it', async () => {
@@ -287,9 +290,12 @@ describe('the commitments tool', () => {
 
   it('says an account with nothing booked, and an agent with no business, hold nothing', async () => {
     const empty = await (await folder()).agent().call('commitments', {})
-    expect(empty.text).toMatch(/^This agent hasn't committed you to anything\./)
+    expect(empty.text).toMatch(
+      /^This agent's current key hasn't committed you to anything\. If you /,
+    )
+    expect(empty.text).toContain('counts one agent key only')
     const none = await (await folder(false)).agent().call('commitments', {})
-    expect(none.text).toMatch(/^This agent hasn't committed you to anything\./)
+    expect(none.text).toMatch(/^This agent hasn't committed you to anything\. If you connected an /)
   })
 
   it("reads the computer's zone only where the server says it's the person's", async () => {
