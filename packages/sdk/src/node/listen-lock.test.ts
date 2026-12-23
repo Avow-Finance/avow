@@ -63,6 +63,16 @@ describe('judging a lock someone holds', () => {
     expect(judgeLock(holder({ boot: 'boot-b' }), 0, facts())).toMatchObject({ take: false })
   })
 
+  it('never takes a brief lock from a holder that still runs or may, whatever its age', () => {
+    const years = { ...facts({}, { 100: '5000' }), nowMs: () => 1e12 }
+    const brief = (h: LockHolder, f: LockFacts) => judgeLock(h, 0, f, 'command', true)
+    expect(brief(holder(), years)).toMatchObject({ take: false })
+    expect(brief(holder({ start: null, boot: null }), years)).toMatchObject({ take: false })
+    expect(brief(holder({ host: 'other-box' }), years)).toMatchObject({ take: false })
+    expect(brief(holder({ pid: 101 }), years)).toEqual({ take: true })
+    expect(brief(holder({ boot: 'boot-b' }), years)).toEqual({ take: true })
+  })
+
   it('counts a lock that does not read as one being written, for a moment', () => {
     expect(judgeLock(null, 999_000, facts())).toMatchObject({ take: false })
     expect(judgeLock(null, 0, facts())).toEqual({ take: true })

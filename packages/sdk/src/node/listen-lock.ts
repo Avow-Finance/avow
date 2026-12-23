@@ -42,11 +42,10 @@ const HOLDERS: Record<string, string> = {
 const WRITING_GRACE_MS = 5_000
 
 /**
- * Locks held for a moment, and never for longer than this, in ms. One left by a power cut names a
- * process that can't still be at work, so it's taken over at once rather than left for a person to
- * delete, whichever machine or start of this one wrote it.
+ * Locks a command holds while it works. One from an earlier start of this machine, as a power cut
+ * leaves, is taken over at once rather than left for a person to delete. Its age alone never frees
+ * one, since a command that was paused still holds it when it goes on.
  */
-const BRIEF_MS = 10 * 60_000
 const BRIEF_LOCKS: ReadonlySet<string> = new Set([SERVER_LOCK])
 
 /** How long a listener that took over a lock waits before checking it kept it, in ms. */
@@ -116,6 +115,16 @@ export function machineFacts(): LockFacts {
 
 const lockText = (h: LockHolder) => `${JSON.stringify(h)}\n`
 
+/** What every lock starts with, since the process id is written first. */
+const LOCK_OPENING = '{"pid":'
+
+/** Whether a file's text is a lock, whole or cut short, and nothing else a person may need. */
+export const isLockText = (text: string): boolean =>
+  readHolder(text) !== null ||
+  (text.length < LOCK_OPENING.length
+    ? LOCK_OPENING.startsWith(text)
+    : text.startsWith(LOCK_OPENING) && !text.trimEnd().endsWith('}'))
+
 /** What a lock file says, or null for one that doesn't read. */
 function readHolder(text: string): LockHolder | null {
   try {
@@ -137,7 +146,7 @@ function readHolder(text: string): LockHolder | null {
  * over: a process that no longer exists, or an id now used by a process that started at another
  * time. A lock from another machine or another boot of this one is refused, since this process
  * can't see whether its holder still runs. A `brief` lock is also taken over once this machine has
- * started again since, or once it's older than anything holds one.
+ * started again since.
  */
 export function judgeLock(
   held: LockHolder | null,
@@ -152,7 +161,6 @@ export function judgeLock(
       ? { take: false, why: `Another ${who} is taking the folder right now.` }
       : { take: true }
   }
-  if (brief && facts.nowMs() - writtenMs > BRIEF_MS) return { take: true }
   if (held.host !== me.host) {
     return {
       take: false,
@@ -177,7 +185,8 @@ export function judgeLock(
 
 /** A lock taken, or why it wasn't, with the file to remove once no listener runs. */
 export type ListenLock =
-  | { ok: true; release: () => void }
+  /** `holds` reads the lock again, and says whether it's still this process's. */
+  | { ok: true; release: () => void; holds: () => boolean }
   | { ok: false; why: string; file: string }
 
 /** Writes the lock in one step, so nobody reads it half written: a hard link, or else a fresh file. */
@@ -215,9 +224,16 @@ export async function takeListenLock(
   const file = join(dir, name)
   const who = HOLDERS[name] ?? 'process'
   const mine = lockText(facts.me)
+  const holds = () => {
+    try {
+      return readFileSync(file, 'utf8') === mine
+    } catch {
+      return false
+    }
+  }
   const release = () => {
     try {
-      if (readFileSync(file, 'utf8') === mine) unlinkSync(file)
+      if (holds()) unlinkSync(file)
     } catch {
       // Already gone, which is what releasing wants.
     }
@@ -226,7 +242,7 @@ export async function takeListenLock(
   const temp = join(dir, `${name}.${facts.me.pid}.tmp`)
   writeFileSync(temp, mine, { mode: 0o600 })
   try {
-    if (create(file, temp, mine)) return { ok: true, release }
+    if (create(file, temp, mine)) return { ok: true, release, holds }
     let text: string
     let writtenMs: number
     try {
@@ -235,7 +251,7 @@ export async function takeListenLock(
     } catch {
       // Released between the two reads, so it's free to create.
       return create(file, temp, mine)
-        ? { ok: true, release }
+        ? { ok: true, release, holds }
         : { ok: false, why: `Another ${who} took the folder just now.`, file }
     }
     const judged = judgeLock(readHolder(text), writtenMs, facts, who, BRIEF_LOCKS.has(name))
@@ -243,13 +259,7 @@ export async function takeListenLock(
     writeFileSync(temp, mine, { mode: 0o600 })
     renameSync(temp, file)
     await sleep(TAKEOVER_SETTLE_MS)
-    let kept = ''
-    try {
-      kept = readFileSync(file, 'utf8')
-    } catch {
-      // Gone again, which the check below treats as lost.
-    }
-    if (kept === mine) return { ok: true, release }
+    if (holds()) return { ok: true, release, holds }
     return { ok: false, why: `Another ${who} took the folder over at the same moment.`, file }
   } finally {
     try {

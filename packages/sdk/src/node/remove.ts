@@ -37,13 +37,26 @@ function whyLeft(line: AvowLine): string | null {
   if (line.env.length > 0) {
     return `${it} that sets environment variables, which can hold something you need, so it was left as it is.`
   }
-  return line.plain
-    ? null
-    : `${it} that someone wrote to start Avow's server their own way, so it was left as it is.`
+  switch (line.shape) {
+    case 'plain':
+      return null
+    case 'own_way':
+      return `${it} that someone wrote to start Avow's server their own way, so it was left as it is.`
+    case 'unsure':
+      return `${it} that may start Avow's server, which this can't tell for sure, so it was left as it is.`
+  }
 }
 
-/** Takes one line out, by the client's own command where it has one, or says why it couldn't. */
-function takeOut({ place, name, client }: AvowLine, deps: ClientDeps): string | null {
+/**
+ * Takes one line out, by the client's own command where it has one, or says why it couldn't. A file
+ * is copied only before its first change, and `copied` holds those that were, so a second line in
+ * it leaves the copy as the person had it.
+ */
+function takeOut(
+  { place, name, client }: AvowLine,
+  deps: ClientDeps,
+  copied: Set<string>,
+): string | null {
   const byCommand = (command: string, args: string[], cwd?: string) =>
     deps.run(command, args, { quiet: true, ...(cwd === undefined ? {} : { cwd }) })
       ? null
@@ -59,7 +72,8 @@ function takeOut({ place, name, client }: AvowLine, deps: ClientDeps): string | 
       try {
         const config = JSON.parse(deps.read(place.file) ?? '{}')
         const { [name]: _gone, ...others } = config[place.key] ?? {}
-        deps.backup(place.file)
+        if (!copied.has(place.file)) deps.backup(place.file)
+        copied.add(place.file)
         deps.write(place.file, `${JSON.stringify({ ...config, [place.key]: others }, null, 2)}\n`)
         return null
       } catch (error) {
@@ -85,6 +99,7 @@ export async function removeCommand(
   const { lines, others, unread } = avowLines(deps.clients, deps.cwd)
   const gone: AvowLine[] = []
   const left: string[] = []
+  const copied = new Set<string>()
   for (const line of lines) {
     // Claude Code keeps entries for folders that no longer exist, which start nothing.
     const { place } = line
@@ -100,7 +115,7 @@ export async function removeCommand(
       left.push(why)
       continue
     }
-    const failed = takeOut(line, deps.clients)
+    const failed = takeOut(line, deps.clients, copied)
     if (failed === null) gone.push(line)
     else {
       left.push(`${whereOf(line)} still has its entry named ${line.name}, since ${failed}.`)
@@ -123,8 +138,8 @@ export async function removeCommand(
       `${CLIENT_NAMES[client]} keeps an entry named ${SERVER_NAME} in ${file} that starts something else, so it was left as it is.`,
     )
   }
-  const cursor = otherProjectsLine(deps.clients)
-  if (cursor !== null) deps.print(cursor)
+  const unseen = otherProjectsLine(deps.clients)
+  if (unseen !== null) deps.print(unseen)
 
   const { dir } = lastingPaths(deps.home)
   if (left.length > 0) {

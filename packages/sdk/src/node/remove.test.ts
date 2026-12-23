@@ -1,9 +1,17 @@
 import { spawnSync } from 'node:child_process'
-import { chmodSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
-import { join } from 'node:path'
+import {
+  chmodSync,
+  existsSync,
+  mkdirSync,
+  readFileSync,
+  symlinkSync,
+  writeFileSync,
+} from 'node:fs'
+import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { describe, expect, it } from 'vitest'
 import { tempFolder } from '../test/temp.js'
+import { vscodeUserConfig } from './client-agents.js'
 import { lastingPaths } from './lasting-server.js'
 import { type ClientDeps, claudeDesktopConfig, cursorGlobalConfig } from './mcp-clients.js'
 import { removeCommand } from './remove.js'
@@ -131,6 +139,93 @@ describe.skipIf(process.platform === 'win32')('remove', () => {
     expect(existsSync(script)).toBe(true)
   })
 
+  it('keeps the first copy of a file it takes two entries out of', () => {
+    const w = world()
+    const { finder, script } = lastingPaths(w.home)
+    const { mcpServers } = json(w.cursor)
+    const buyer = { command: finder, args: [script, '--agent', 'agent'] }
+    const before = JSON.stringify({ mcpServers: { ...mcpServers, buyer, other: { command: 'x' } } })
+    writeFileSync(w.cursor, before)
+    expect(w.run('remove').status).toBe(0)
+    expect(json(w.cursor)).toEqual({ mcpServers: { other: { command: 'x' } } })
+    expect(readFileSync(`${w.cursor}.bak`, 'utf8')).toBe(before)
+  })
+
+  it('keeps the server for an entry that runs from another folder, and names it', () => {
+    const w = world()
+    const { dir, script } = lastingPaths(w.home)
+    const linked = join(w.home, 'srv')
+    symlinkSync(dir, linked)
+    const args = ['node/mcp.js', '--agent', 'agent']
+    const entries = {
+      inside: { command: './find-node', args, cwd: dir },
+      linked: { command: 'node', args, cwd: linked },
+      byLink: { command: join(linked, 'find-node'), args: [] },
+      variable: { command: 'node', args, cwd: '$WHERE' },
+      shell: { command: 'sh', args: ['-c', 'cd ~/.avow-server && ./find-node node/mcp.js'] },
+    }
+    const elsewhere = { command: 'node', args, cwd: w.home }
+    for (const [name, entry] of Object.entries(entries)) {
+      const before = JSON.stringify({ mcpServers: { [name]: entry, elsewhere } })
+      writeFileSync(w.cursor, before)
+      const done = w.run('remove')
+      expect(done.status, name).toBe(1)
+      expect(done.stdout, name).toContain(`Cursor has an entry named ${name} in ${w.cursor} that`)
+      expect(done.stdout, name).not.toContain('named elsewhere')
+      expect(readFileSync(w.cursor, 'utf8'), name).toBe(before)
+      expect(existsSync(script), name).toBe(true)
+    }
+    // An entry for another server of the same shape, whose folder is known, keeps nothing back.
+    writeFileSync(w.cursor, JSON.stringify({ mcpServers: { elsewhere } }))
+    expect(w.run('remove').status).toBe(0)
+    expect(existsSync(script)).toBe(false)
+  }, 60_000)
+
+  it("keeps the server for a line in a Codex project's own file, and names it", () => {
+    const w = world()
+    const { finder, script, dir } = lastingPaths(w.home)
+    const lines = {
+      whole: `command = "${finder}"\nargs = ["${script}"]`,
+      'by cwd': `command = "./find-node"\nargs = ["node/mcp.js"]\ncwd = "${dir}"`,
+    }
+    mkdirSync(join(w.home, '.codex'))
+    for (const [name, line] of Object.entries(lines)) {
+      const project = join(w.home, name)
+      const file = join(project, '.codex', 'config.toml')
+      mkdirSync(dirname(file), { recursive: true })
+      writeFileSync(file, `[mcp_servers.shop]\n${line}\n`)
+      writeFileSync(
+        join(w.home, '.codex', 'config.toml'),
+        `[projects."${project}"]\ntrust_level = "trusted"\n`,
+      )
+      const done = w.run('remove')
+      expect(done.status, name).toBe(1)
+      expect(done.stdout, name).toContain(`Codex in ${project} has an entry named shop in ${file}`)
+      expect(existsSync(script), name).toBe(true)
+    }
+  })
+
+  it('reads each VS Code profile, and says which kinds of project it cannot find', () => {
+    const w = world()
+    const { finder, script } = lastingPaths(w.home)
+    const user = vscodeUserConfig({ home: w.home, platform: process.platform, appData: undefined })
+    const profile = join(dirname(user), 'profiles', '1a2b', 'mcp.json')
+    mkdirSync(dirname(profile), { recursive: true })
+    const shop = { command: finder, args: [script, '--agent', 'agent'] }
+    writeFileSync(profile, `// mine\n${JSON.stringify({ servers: { shop } })}`)
+    const kept = w.run('remove')
+    expect(kept.status).toBe(1)
+    expect(kept.stdout).toContain(`VS Code's settings at ${profile} didn't read`)
+    expect(existsSync(script)).toBe(true)
+    writeFileSync(profile, JSON.stringify({ servers: { shop } }))
+    const done = w.run('remove')
+    expect(done.status, done.stdout).toBe(0)
+    expect(json(profile)).toEqual({ servers: {} })
+    expect(done.stdout).toContain("Cursor and VS Code don't list their projects")
+    expect(done.stdout).toContain('.cursor/mcp.json or .vscode/mcp.json')
+    expect(existsSync(script)).toBe(false)
+  })
+
   it("stops for an agent kept in the server's own folder, and says nothing was deleted there", () => {
     const w = world()
     const { dir } = lastingPaths(w.home)
@@ -138,7 +233,7 @@ describe.skipIf(process.platform === 'win32')('remove', () => {
     writeFileSync(join(dir, '.avow', 'agent.json'), 'its key')
     const done = w.run('remove')
     expect(done.status).toBe(1)
-    expect(done.stdout).toContain('so nothing in it was deleted')
+    expect(done.stdout).toContain('so nothing in that folder was changed or deleted')
     expect(done.stdout).not.toContain('keep their keys')
     expect(readFileSync(join(dir, '.avow', 'agent.json'), 'utf8')).toBe('its key')
   })
@@ -169,6 +264,8 @@ describe('remove, over settings it cannot write', () => {
       },
       backup: () => {},
       isDir: () => false,
+      list: () => [],
+      real: () => null,
       claudeConfigDir: undefined,
       codexHome: undefined,
       onPath: () => false,

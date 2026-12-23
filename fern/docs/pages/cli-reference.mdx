@@ -95,7 +95,7 @@ Run each with `npx avow-sandbox <command>`. They need Node 22.12 or later. The A
 | `find-node` | On macOS and Linux, a short script the client runs. It starts the server with the Node that set the client up, or another on your computer from 22.12 on when that one is gone. It passes over a [project's own Node](#a-projects-own-node), and one that a version manager would have to download |
 | `package.json` | Tells Node the server is an ES module |
 
-**Updating.** Nothing updates the copy by itself. `npx avow-sandbox@latest update` replaces it, and each client uses the new one after a restart. `init`, `agent use` and `mcp add` from a newer version replace it too and say so. From an older version they leave it, and `find-node` with it. One command changes the copy at a time.
+**Updating.** Nothing updates the copy by itself. `npx avow-sandbox@latest update` replaces it, and each client uses the new one after a restart. `init`, `agent use` and `mcp add` from a newer version replace it too and say so. From an older version they leave it, and `find-node` with it. One command changes the copy at a time, and another waits up to 30 seconds for it. If a computer lost power part way and the lock still stands, the command names the file to remove.
 
 **Going back.** `npx avow-sandbox@<version> update --allow-older` puts an older version back, for any version that has `update`.
 
@@ -126,11 +126,11 @@ It takes every entry that starts Avow's server out of Claude Code, Claude Deskto
 
 It names what it leaves for you to take out, and the server stays until you have.
 
-- An entry that sets environment variables, or that someone wrote in a form of their own.
-- An entry in a project's `.mcp.json` or `.vscode/mcp.json`, which others may share.
+- An entry that sets environment variables, or that someone wrote in a form of their own, such as one that starts the server from a folder it names in `cwd`.
+- An entry in a project's `.mcp.json`, `.vscode/mcp.json` or `.codex/config.toml`, which others may share. It looks in the folder you run it in, and in each one Claude Code or Codex keeps a record of.
 - A settings file it can't read or write.
 
-It deletes nothing in `.avow-server` while that folder holds anything Avow didn't put there. Cursor doesn't list its projects, so run it in each project whose own `.cursor/mcp.json` starts Avow. If you pasted Avow's block into another client, take it out there too.
+It deletes nothing in `.avow-server` while that folder holds anything Avow didn't put there, going by what each file holds as well as its name. Cursor and VS Code don't list their projects, so run it in each project whose own `.cursor/mcp.json` or `.vscode/mcp.json` starts Avow. If you pasted Avow's block into another client, take it out there too.
 
 It keeps your agents and their keys, in `.avow` in your home folder and in the `.avow` of any folder you set an agent up in.
 

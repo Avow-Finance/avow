@@ -4,6 +4,7 @@ import {
   chownSync,
   copyFileSync,
   existsSync,
+  linkSync,
   mkdirSync,
   readdirSync,
   readFileSync,
@@ -165,7 +166,7 @@ describe('the kept server', () => {
     mkdirSync(dirname(script), { recursive: true, mode: 0o700 })
     const old = `${script}.1-aa.tmp`
     const fresh = `${script}.2-bb.tmp`
-    for (const f of [old, fresh]) writeFileSync(f, 'half')
+    for (const f of [old, fresh]) writeFileSync(f, '// avow-sandbox MCP')
     const hoursAgo = new Date(Date.now() - 3 * 60 * 60 * 1000)
     utimesSync(old, hoursAgo, hoursAgo)
     await keepServer({ home, carried: carried('1.0.0') })
@@ -310,8 +311,11 @@ describe('deleting the kept server', () => {
     const home = tempFolder('avow delete ')
     const { dir, script, finder } = lastingPaths(home)
     await keepServer({ home, carried: carried('1.0.0') })
-    writeFileSync(`${script}.12-0123abcd.tmp`, 'half')
-    writeFileSync(`${finder}.12-0123abcd.tmp`, 'half')
+    const half = (file: string) => readFileSync(file).subarray(0, 60)
+    writeFileSync(`${script}.12-0123abcd.tmp`, half(script))
+    writeFileSync(`${finder}.12-0123abcd.tmp`, half(finder))
+    writeFileSync(join(dir, 'package.json.12-0123abcd.tmp'), '{ "ty')
+    writeFileSync(join(dir, `${SERVER_LOCK}.98.tmp`), '{"pid":98,"ho')
     writeFileSync(join(dir, `${SERVER_LOCK}.99.tmp`), '')
     expect(await removeServer(home)).toBe(true)
     expect(existsSync(dir)).toBe(false)
@@ -319,17 +323,116 @@ describe('deleting the kept server', () => {
   })
 
   it("deletes nothing while the folder holds anything else, such as an agent's key", async () => {
-    for (const other of ['.avow/agent.json', 'node/mine.js', 'notes.txt', 'node/mcp.js.tmp']) {
+    for (const other of [
+      '.avow/agent.json',
+      'agent.json',
+      'node/agent.json',
+      'node/mine.js',
+      'notes.txt',
+      'node/mcp.js.tmp',
+    ]) {
       const home = tempFolder('avow delete ')
       const { dir, script, finder } = lastingPaths(home)
       await keepServer({ home, carried: carried('1.0.0') })
       mkdirSync(dirname(join(dir, other)), { recursive: true })
       writeFileSync(join(dir, other), 'the key')
-      await expect(removeServer(home), other).rejects.toThrow('so nothing in it was deleted')
+      await expect(removeServer(home), other).rejects.toThrow('so nothing in that folder')
       expect(readFileSync(join(dir, other), 'utf8')).toBe('the key')
       expect(existsSync(script) && existsSync(finder)).toBe(true)
     }
   })
+
+  it("keeps an agent's key that's linked to a file under one of its names, as init does", async () => {
+    const key = '{"signingKey":"the key","owner":"the owner"}\n'
+    const names = ['package.json', 'node/mcp.js', 'find-node', SERVER_LOCK]
+    const temporary = [
+      'package.json.1-0123abcd.tmp',
+      'node/mcp.js.1-0123abcd.tmp',
+      `${SERVER_LOCK}.1.tmp`,
+    ]
+    for (const [link, how] of [
+      [symlinkSync, 'soft'],
+      [linkSync, 'hard'],
+    ] as const) {
+      for (const name of [...names, ...temporary]) {
+        const home = tempFolder('avow linked ')
+        const { dir } = lastingPaths(home)
+        await keepServer({ home, carried: carried('1.0.0') })
+        const at = join(dir, name)
+        const agent = join(home, '.avow', 'agents', 'agent')
+        mkdirSync(agent, { recursive: true })
+        writeFileSync(at, key)
+        const old = new Date(Date.now() - 3 * 60 * 60 * 1000)
+        utimesSync(at, old, old)
+        link(at, join(agent, 'agent.json'))
+        const before = readdirSync(dir, { recursive: true }).sort()
+        const change = keepServer({ home, carried: carried('1.1.0') })
+        if (names.includes(name)) await expect(change, name).rejects.toThrow(`${at} holds something`)
+        else await change
+        await expect(removeServer(home), `${how} ${name}`).rejects.toThrow(`${at} holds something`)
+        expect(readFileSync(join(agent, 'agent.json'), 'utf8'), `${how} ${name}`).toBe(key)
+        expect(readFileSync(at, 'utf8'), `${how} ${name}`).toBe(key)
+        expect(readdirSync(dir, { recursive: true }).sort(), `${how} ${name}`).toEqual(before)
+      }
+    }
+  }, 60_000)
+
+  it("keeps the key of an agent whose folder is a link to the server's own", async () => {
+    const home = tempFolder('avow linked ')
+    const { script } = lastingPaths(home)
+    await keepServer({ home, carried: carried('1.0.0') })
+    mkdirSync(join(home, '.avow', 'agents'), { recursive: true })
+    const agent = join(home, '.avow', 'agents', 'agent')
+    symlinkSync(dirname(script), agent, 'junction')
+    writeFileSync(join(agent, 'agent.json'), 'the key')
+    await expect(removeServer(home)).rejects.toThrow('node/agent.json holds something')
+    expect(readFileSync(join(agent, 'agent.json'), 'utf8')).toBe('the key')
+    expect(existsSync(script)).toBe(true)
+  })
+})
+
+describe.skipIf(process.platform === 'win32')('a command paused while it changes the server', () => {
+  /** Starts a command for 1.0.0 over 0.9.0 and stops it once it has compared the two. */
+  const paused = async () => {
+    const home = tempFolder('avow paused ')
+    await keepServer({ home, carried: carried('0.9.0') })
+    const [stopped, go] = [join(home, 'stopped'), join(home, 'go')]
+    const hook = patching(`fs.fsyncSync = (fd) => {
+      real.writeFileSync(${JSON.stringify(stopped)}, '')
+      const wait = new Int32Array(new SharedArrayBuffer(4))
+      while (!real.existsSync(${JSON.stringify(go)})) Atomics.wait(wait, 0, 0, 20)
+      return real.fsyncSync(fd)
+    }`)
+    // Its refusal, where it has one, is read from its exit code.
+    const older = finished(inProcess(keeping(home, carried('1.0.0')), hook, 'exec 2>/dev/null'))
+    while (!existsSync(stopped)) await new Promise((next) => setTimeout(next, 20))
+    const { dir, script } = lastingPaths(home)
+    const version = () => sealedVersion('server', readFileSync(script))
+    return { home, older, version, lock: join(dir, SERVER_LOCK), go: () => writeFileSync(go, '') }
+  }
+
+  it('keeps its lock however old that is, and a newer command waits for it', async () => {
+    const p = await paused()
+    const hourAgo = new Date(Date.now() - 60 * 60 * 1000)
+    utimesSync(p.lock, hourAgo, hourAgo)
+    const newer = keepServer({ home: p.home, carried: carried('2.0.0') })
+    await new Promise((next) => setTimeout(next, 1000))
+    expect(p.version()).toBe('0.9.0')
+    p.go()
+    expect((await p.older).code).toBe(0)
+    expect((await newer).did).toBe('updated')
+    expect(p.version()).toBe('2.0.0')
+  }, 60_000)
+
+  it('stops, and leaves the newer server, once someone removed its lock and updated', async () => {
+    const p = await paused()
+    rmSync(p.lock)
+    await keepServer({ home: p.home, carried: carried('2.0.0') })
+    p.go()
+    expect((await p.older).code).not.toBe(0)
+    expect(p.version()).toBe('2.0.0')
+    expect(leftovers(p.home)).toEqual([])
+  }, 60_000)
 })
 
 describe('a lock a power cut left on the kept server', () => {
@@ -346,14 +449,15 @@ describe('a lock a power cut left on the kept server', () => {
     return Date.now() - began
   }
 
-  it('is taken over at once, from an earlier start of the computer or too old to be held', async () => {
+  it('is taken over at once when its holder is gone or the computer started again since', async () => {
     // The process id is this test's own parent, which runs, as another program can under that id.
     const holder = { pid: process.ppid, host: hostname(), boot: null, start: null }
-    const hour = 60 * 60 * 1000
-    expect(await left({ ...holder, boot: 'an earlier start' }, 1000)).toBeLessThan(5000)
-    expect(await left(holder, hour)).toBeLessThan(5000)
-    expect(await left({ ...holder, host: 'another-computer' }, hour)).toBeLessThan(5000)
-    expect(await left(null, hour)).toBeLessThan(5000)
+    const gone = spawnSync(process.execPath, ['-e', '']).pid
+    if (process.platform === 'linux') {
+      expect(await left({ ...holder, boot: 'an earlier start' }, 1000)).toBeLessThan(5000)
+    }
+    expect(await left({ ...holder, pid: gone }, 1000)).toBeLessThan(5000)
+    expect(await left(null, 60 * 60 * 1000)).toBeLessThan(5000)
   }, 60_000)
 })
 

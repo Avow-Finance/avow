@@ -2,6 +2,7 @@ import { randomBytes } from 'node:crypto'
 import {
   closeSync,
   fsyncSync,
+  lstatSync,
   mkdirSync,
   openSync,
   readdirSync,
@@ -10,18 +11,17 @@ import {
   renameSync,
   rmdirSync,
   rmSync,
-  statSync,
   writeFileSync,
 } from 'node:fs'
 import { homedir } from 'node:os'
-import { basename, dirname, join, sep } from 'node:path'
+import { dirname, join, relative, sep } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { chooseNode, inProjectAt, startFolders } from './choose-node.js'
 import { findNodeScript, nodePlaces } from './find-node.js'
-import { SERVER_LOCK, waitForLock } from './listen-lock.js'
+import { isLockText, SERVER_LOCK, waitForLock } from './listen-lock.js'
 import type { ServerStart } from './mcp-clients.js'
 import { ownPath } from './own-files.js'
-import { sealedVersion } from './sealed-file.js'
+import { opensAs, sealedVersion } from './sealed-file.js'
 
 /**
  * The copy of the MCP server every client starts, kept in the home folder's `.avow-server`. A line
@@ -104,8 +104,48 @@ function isOlder(a: string, b: string): boolean {
   return at >= 0 && (x[at] as number) < (y[at] as number)
 }
 
-/** Writes a file whole: beside its place, onto the disk, then renamed over what was there. */
-function writeWhole(file: string, content: Buffer | string, mode: number): void {
+/** The manifest's whole text. */
+const MANIFEST = '{ "type": "module" }\n'
+
+/**
+ * What the commands write in the copy's folder, by name, their temporary files among them, and how
+ * each file's content is told from anything else. A name alone doesn't say a file is Avow's, since
+ * an agent's own files can be links to one here, its key among them.
+ */
+const WRITTEN: readonly { name: RegExp; ours: (bytes: Buffer) => boolean }[] = [
+  { name: /^node\/mcp\.js(?:\.\d+-[0-9a-f]+\.tmp)?$/, ours: (b) => opensAs('server', b) },
+  { name: /^find-node(?:\.\d+-[0-9a-f]+\.tmp)?$/, ours: (b) => opensAs('finder', b) },
+  {
+    name: /^package\.json(?:\.\d+-[0-9a-f]+\.tmp)?$/,
+    ours: (b) => MANIFEST.startsWith(b.toString('utf8')),
+  },
+  { name: /^server\.lock(?:\.\d+\.tmp)?$/, ours: (b) => isLockText(b.toString('utf8')) },
+]
+
+/**
+ * Whether the file at `name` in the copy's folder is one the commands wrote, by its content too. One
+ * that's gone by now, as another command's lock can be, holds nothing to lose.
+ */
+function isWritten(dir: string, name: string): boolean {
+  const kind = WRITTEN.find((w) => w.name.test(name))
+  if (kind === undefined) return false
+  const stats = lstatSync(join(dir, name), { throwIfNoEntry: false })
+  if (stats !== undefined && !stats.isFile()) return false
+  const bytes = bytesOf(join(dir, name))
+  // A power cut can leave a file of zeros, which holds nothing to lose either.
+  return bytes === null || bytes.every((b) => b === 0) || kind.ours(bytes)
+}
+
+/**
+ * Writes a file whole: beside its place, onto the disk, then renamed over what was there. `ready`
+ * runs just before the rename and throws where the file may no longer be replaced.
+ */
+function writeWhole(
+  file: string,
+  content: Buffer | string,
+  mode: number,
+  ready: () => void,
+): void {
   const temporary = `${file}.${process.pid}-${randomBytes(4).toString('hex')}.tmp`
   try {
     const fd = openSync(temporary, 'wx', mode)
@@ -115,6 +155,7 @@ function writeWhole(file: string, content: Buffer | string, mode: number): void 
     } finally {
       closeSync(fd)
     }
+    ready()
     renameSync(temporary, file)
   } catch (error) {
     rmSync(temporary, { force: true })
@@ -125,12 +166,12 @@ function writeWhole(file: string, content: Buffer | string, mode: number): void 
 /** How old a temporary file is before no command can still be writing it, in ms. */
 const LEFT_BEHIND_MS = 60 * 60 * 1000
 
-/** Removes the temporary files a stopped command left beside `file`. */
-function clearLeftBehind(file: string): void {
-  for (const name of readdirSync(dirname(file))) {
-    if (!name.startsWith(`${basename(file)}.`) || !name.endsWith('.tmp')) continue
-    const left = join(dirname(file), name)
-    const at = statSync(left, { throwIfNoEntry: false })?.mtimeMs
+/** Removes the temporary files a stopped command left beside the server's file. */
+function clearLeftBehind({ dir, script }: ReturnType<typeof lastingPaths>): void {
+  for (const name of readdirSync(dirname(script))) {
+    if (!name.endsWith('.tmp') || !isWritten(dir, `node/${name}`)) continue
+    const left = join(dirname(script), name)
+    const at = lstatSync(left, { throwIfNoEntry: false })?.mtimeMs
     if (at !== undefined && Date.now() - at > LEFT_BEHIND_MS) rmSync(left, { force: true })
   }
 }
@@ -144,17 +185,34 @@ function nodeOnWindows(node: string): string {
   return /[\\/]fnm_multishells[\\/]/.test(node) ? realpathSync.native(node) : node
 }
 
-/** Checks each step on the way to the copy, and each file of it, is this user's own. */
+/**
+ * Checks each step on the way to the copy, and each file of it, is this user's own, and that each
+ * file holds what Avow's commands write. It runs before the lock is taken, since the lock's own file
+ * is one a command replaces.
+ */
 function checkOwn(home: string): void {
   const { dir, script, finder, manifest } = lastingPaths(home)
   ownPath(home, 'folder')
   if (!ownPath(dir, 'folder')) return
   ownPath(dirname(script), 'folder')
-  for (const file of [script, finder, manifest, join(dir, SERVER_LOCK)]) ownPath(file, 'file')
+  for (const file of [script, finder, manifest, join(dir, SERVER_LOCK)]) {
+    const there = ownPath(file, 'file')
+    if (there && !isWritten(dir, relative(dir, file).split(sep).join('/'))) {
+      throw new Error(foreignWords(file))
+    }
+  }
 }
 
-/** Runs `change` while no other command changes the copy, once each step to it is checked. */
-export async function changingServer<T>(home: string, change: () => T): Promise<T> {
+/** What a command says of a file in the copy's folder that holds something else. */
+const foreignWords = (file: string): string =>
+  `${file} holds something Avow's commands didn't write there, which could be an agent's key, so nothing in that folder was changed or deleted. Move it somewhere else, then run this again.`
+
+/**
+ * Runs `change` while no other command changes the copy, once each step to it is checked. `change`
+ * calls what it's given just before each file it replaces or deletes, which throws once another
+ * command holds the lock, as when a person removed it by hand while this one was paused.
+ */
+async function changingServer<T>(home: string, change: (ready: () => void) => T): Promise<T> {
   const { dir, script } = lastingPaths(home)
   checkOwn(home)
   mkdirSync(dirname(script), { recursive: true, mode: 0o700 })
@@ -165,7 +223,12 @@ export async function changingServer<T>(home: string, change: () => T): Promise<
     throw new Error(`${lock.why} Once you're sure none is, remove ${lock.file} and run this again.`)
   }
   try {
-    return change()
+    return change(() => {
+      if (lock.holds()) return
+      throw new Error(
+        'Another command changed it at the same time, so this one stopped. Run it again.',
+      )
+    })
   } finally {
     lock.release()
   }
@@ -206,8 +269,8 @@ export async function keepServer(o: KeepOptions = {}): Promise<KeptServer> {
   const places =
     o.places ?? nodePlaces(env, (f) => folders.some((from) => inProjectAt(from, f, home)))
   const choose = () => chooseNode({ node, folders, home, env, windows, places })
-  return changingServer(home, () => {
-    clearLeftBehind(paths.script)
+  return changingServer(home, (ready) => {
+    clearLeftBehind(paths)
     const held = bytesOf(paths.script)
     const was = held === null ? null : sealedVersion('server', held)
     if (was !== null && isOlder(version, was) && !allowOlder) {
@@ -225,11 +288,12 @@ export async function keepServer(o: KeepOptions = {}): Promise<KeptServer> {
     }
     const chosen = choose()
     // The manifest goes first, so no moment has a server Node would read as another kind of file.
-    writeWhole(paths.manifest, '{ "type": "module" }\n', 0o600)
+    writeWhole(paths.manifest, MANIFEST, 0o600, ready)
     const same = held?.equals(bytes) === true
-    if (!same) writeWhole(paths.script, bytes, 0o600)
+    if (!same) writeWhole(paths.script, bytes, 0o600, ready)
     if (!windows) {
-      writeWhole(paths.finder, findNodeScript({ version, node: chosen.node, places }), 0o700)
+      const finder = findNodeScript({ version, node: chosen.node, places })
+      writeWhole(paths.finder, finder, 0o700, ready)
     }
     const at = {
       start: {
@@ -248,33 +312,32 @@ export async function keepServer(o: KeepOptions = {}): Promise<KeptServer> {
   })
 }
 
-/** The names of what the commands write in the copy's folder, their temporary files among them. */
-const WRITTEN =
-  /^(?:node|(?:node\/mcp\.js|find-node|package\.json)(?:\.\d+-[0-9a-f]{8}\.tmp)?|server\.lock(?:\.\d+\.tmp)?)$/
-
 /**
  * Deletes the copy, and says whether there was one. It deletes only the files the commands wrote,
- * by name. Anything else in the folder could be a person's, an agent's key among it, so then it
- * deletes nothing and throws, naming what it found.
+ * by name and by content. Anything else in the folder could be a person's, an agent's key among it,
+ * so then it deletes nothing and throws, naming what it found.
  */
 export async function removeServer(given: string = homedir()): Promise<boolean> {
   const home = realpathSync(given)
   const { dir } = lastingPaths(home)
   if (!ownPath(dir, 'folder')) return false
-  await changingServer(home, () => {
+  await changingServer(home, (ready) => {
     const held = readdirSync(dir, { recursive: true, encoding: 'utf8' }).map((f) =>
       f.split(sep).join('/'),
     )
-    const others = held.filter((f) => !WRITTEN.test(f))
-    if (others.length > 0) {
-      const first = join(dir, others[0] as string)
-      throw new Error(
-        `It holds ${first}, which Avow's commands didn't put there, so nothing in it was deleted. Move it somewhere else, then run this again.`,
-      )
+    const files = held.filter((f) => f !== 'node')
+    const other = files.find((f) => !isWritten(dir, f))
+    if (other !== undefined) throw new Error(foreignWords(join(dir, other)))
+    // The lock goes last, so no other command starts on a folder that's half gone.
+    for (const file of files) {
+      if (file === SERVER_LOCK) continue
+      ready()
+      rmSync(join(dir, file), { force: true })
     }
-    for (const file of held) if (file !== 'node') rmSync(join(dir, file), { force: true })
     // Neither goes unless it's empty, so a file that arrived meanwhile stays.
     rmdirSync(join(dir, 'node'))
+    ready()
+    rmSync(join(dir, SERVER_LOCK), { force: true })
     rmdirSync(dir)
   })
   return true

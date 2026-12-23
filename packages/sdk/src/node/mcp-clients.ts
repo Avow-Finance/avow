@@ -5,7 +5,9 @@ import {
   copyFileSync,
   existsSync,
   mkdirSync,
+  readdirSync,
   readFileSync,
+  realpathSync,
   writeFileSync,
 } from 'node:fs'
 import { homedir } from 'node:os'
@@ -48,6 +50,10 @@ export interface ClientDeps {
   write(file: string, text: string): void
   backup(file: string): void
   isDir(path: string): boolean
+  /** The names in a folder, or none where it isn't there or can't be read. */
+  list(folder: string): string[]
+  /** Where a path leads once every link in it is followed, or null where nothing's there. */
+  real(path: string): string | null
   home: string
   platform: NodeJS.Platform
   appData: string | undefined
@@ -108,6 +114,20 @@ export const machine: ClientDeps = {
   },
   backup: (file) => copyFileSync(file, `${file}.bak`),
   isDir: isFolder,
+  list(folder) {
+    try {
+      return readdirSync(folder)
+    } catch {
+      return []
+    }
+  },
+  real(path) {
+    try {
+      return realpathSync(path)
+    } catch {
+      return null
+    }
+  },
   home: homedir(),
   platform: process.platform,
   appData: process.env.APPDATA,

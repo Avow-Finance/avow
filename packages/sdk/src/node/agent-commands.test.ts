@@ -88,6 +88,8 @@ function world(
       backup: () => {},
       isDir: (path) =>
         (o.installed ?? []).includes('claude-desktop') && path === join(home, '.config', 'Claude'),
+      list: () => [],
+      real: () => null,
       home,
       platform: 'linux',
       appData: undefined,

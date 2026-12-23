@@ -53,6 +53,8 @@ function machineWith(
     },
     backup: (file) => backedUp.push(file),
     isDir: (path) => dirs.includes(path),
+    list: () => [],
+    real: () => null,
     home: '/home/dev',
     platform: 'linux',
     appData: undefined,

@@ -33,6 +33,8 @@ async function run(
     backup: never,
     read: (file) => files[file] ?? null,
     isDir: () => false,
+    list: () => [],
+    real: () => null,
     home: '/home/dev',
     platform: 'linux',
     appData: undefined,

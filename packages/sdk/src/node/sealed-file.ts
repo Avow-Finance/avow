@@ -23,6 +23,16 @@ export function seal(kind: SealedKind, version: string, body: string): string {
   return `${first}${words} ${version}, sha256 ${sha256Of(body)}\n${body}`
 }
 
+/**
+ * Whether a file starts as this kind does, so it's one Avow wrote, whole or not. An agent's records
+ * are JSON, so none ever does.
+ */
+export function opensAs(kind: SealedKind, bytes: Buffer): boolean {
+  const opening = Buffer.from(KINDS[kind].first + KINDS[kind].words)
+  const length = Math.min(opening.length, bytes.length)
+  return bytes.subarray(0, length).equals(opening.subarray(0, length))
+}
+
 /** The version of a whole file of this kind, or null for one cut short, changed or something else. */
 export function sealedVersion(kind: SealedKind, bytes: Buffer): string | null {
   const { first, words } = KINDS[kind]
