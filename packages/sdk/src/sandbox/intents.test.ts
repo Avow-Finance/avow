@@ -1,8 +1,9 @@
-import { newPurchaseId, purchaseTextKey, SANDBOX_PATHS } from '@avow-finance/spec'
+import { discloseSection, newPurchaseId, purchaseTextKey, SANDBOX_PATHS } from '@avow-finance/spec'
 import type { LockedBacking } from '@avow-finance/verifier'
 import { type Hex, toHex } from 'viem'
 import { beforeEach, describe, expect, it } from 'vitest'
 import { avowPurchases } from '../test/avow-purchases.js'
+import { deployment } from '../test/sandbox-business.js'
 import {
   AlreadyBought,
   ANOTHER_LASTS,
@@ -13,6 +14,7 @@ import {
   PurchaseUnknown,
 } from './intents.js'
 import { memoryStore, type SandboxStore } from './store.js'
+import { sandboxTerms } from './terms.js'
 
 const LOCK = `0x${'b2'.repeat(20)}` as const
 const T0 = 1_800_000_000n
@@ -553,6 +555,59 @@ describe('a deployment without the routes', () => {
     const a = attempt()
     await agent(store).begin(a, asked())
     await agent(store).over(a.commitmentId)
+    await agent(store).before(want, {})
+  })
+
+  // The folder alone stands between a retry and a second purchase here, so each rule is held to it.
+  it('never buys beside a reserve that may still land', async () => {
+    avow.unserved()
+    const store = memoryStore()
+    const a = attempt()
+    await agent(store).begin(a, asked())
+    const resource = { gpu: 'H100', count: 1, hours: 1 }
+    const terms = sandboxTerms({ deployment, resource, reserve: 10_000_000n, now })
+    const subject = discloseSection(terms, id(), 'subject')
+    await agent(store).agreed(a.commitmentId, { termsHash: id(), subject, acceptBy: now + 900n })
+    now += 959n
+    expect((await earlier(agent(store).begin(attempt(), asked()))).state).toBe('unsettled')
+    now += 1n
+    await agent(store).begin(attempt(), asked())
+  })
+
+  it('takes a lapsed code for nothing', async () => {
+    avow.unserved()
+    const store = memoryStore()
+    const first = await bought(agent(store))
+    const another = await codeFrom(agent(store).before(want, {}))
+    now += ANOTHER_LASTS
+    const again = await earlier(agent(store).begin(attempt(), asked({ another })))
+    expect(again.purchaseId).toBe(first.purchaseId)
+  })
+
+  it('reads back a purchase named by its id, booked or with its order open', async () => {
+    avow.unserved()
+    const store = memoryStore()
+    const newPurchase = newPurchaseId()
+    const order = { kind: 'service', orderId: 'ab'.repeat(16) } as const
+    live.add(order.orderId)
+    const a = attempt({ order })
+    await agent(store).begin(a, { newPurchase })
+    const open = await earlier(agent(store).begin(attempt(), { newPurchase }))
+    expect(open).toMatchObject({ state: 'under_way', order })
+    lands(a.commitmentId)
+    const booked = await earlier(agent(store).begin(attempt(), { newPurchase }))
+    expect(booked).toMatchObject({ state: 'booked', commitmentId: a.commitmentId })
+  })
+
+  it('counts the hour from when the folder saw the seller accept', async () => {
+    avow.unserved()
+    const store = memoryStore()
+    const { commitmentId } = await bought(agent(store))
+    now += 3_000n
+    await agent(store).accepted(commitmentId)
+    now += HOUR - 1n
+    expect((await earlier(agent(store).before(want, {}))).at).toBe(T0 + 3_000n)
+    now += 1n
     await agent(store).before(want, {})
   })
 })

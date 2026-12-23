@@ -166,10 +166,10 @@ export const purchaseAskJson = z.strictObject({
 
 /**
  * What an attempt is held against before it opens. `ask` holds it to every purchase of the business
- * within the hour that `comparePurchases` doesn't call different, and `after` names the newest one the person has seen
- * when they said to buy another, so only a purchase opened since then counts. A request sent again
- * with the same `after` finds the purchase it made the first time. `id` holds it to its own intent
- * id alone, for a purchase its caller already names one of a kind.
+ * within the hour that `comparePurchases` doesn't call different, and `after` names the newest one
+ * the person had seen when they said to buy another, so only a purchase opened since then counts. A
+ * request sent again with the same `after` finds the purchase it made the first time. `id` holds it
+ * to its own intent id alone, for a purchase its caller already names one of a kind.
  */
 export const purchaseMatchJson = z.discriminatedUnion('by', [
   z.strictObject({ by: z.literal('ask'), after: purchaseIdJson.nullable() }),
