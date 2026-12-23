@@ -52,7 +52,7 @@ export function processOn(
         startOf: () => null,
       },
     }),
-    place: `process ${pid}`,
+    place: `process ${pid} on ${dir}`,
   }
   const setup = mcpSetup({ store, fetch, pollEvery: 20 })
   const never = async () => {

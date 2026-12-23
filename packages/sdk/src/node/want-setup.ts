@@ -526,7 +526,7 @@ export function approvedBookingAnswer(
 ): ToolAnswer {
   if (ended.kind === 'unapproved') {
     return {
-      text: "Avow holds no approval for this setup's booking, so nothing was ordered. Its mandate hands every booking to your person, so ask them for more authority to book.",
+      text: "Avow holds no approval for this setup's booking, so nothing was ordered. If your person still wants it, ask for the same want again. This agent books it where its limits allow that, or says what they'd have to change.",
       structured: { status: 'booking_unapproved' },
       isError: true,
     }
@@ -1033,7 +1033,7 @@ export function wantSetupTool(o: {
     if (!(await isOwn(pending, now))) {
       if (setupOnItsWay(store, pending)) return onItsWayAnswer(pending)
       // What was approved isn't this want, so it's let go and books only when asked for again.
-      if (s.at === 'connected') await savePendingWant(store, null)
+      if (s.at === 'connected') await letWantGo(store, pending)
       return otherSetupAnswer(s, pending)
     }
     if (s.at === 'connected') return bookKept(pending, s.businessId)

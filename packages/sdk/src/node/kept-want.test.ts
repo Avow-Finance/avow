@@ -1,0 +1,201 @@
+import { mkdtempSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { SANDBOX_PATHS, SERVICE_CATEGORY } from '@avow-finance/spec'
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import { loadAgentItem, type SandboxStore } from '../sandbox/store.js'
+import { loadPendingWant, type PendingWant, savePendingWant } from '../sandbox/want-setup.js'
+import { folderWithAgent } from '../test/agent-folder.js'
+import { LOCK } from '../test/sandbox-business.js'
+import { approveSetup } from '../test/want-approval.js'
+import { closed, listed, processOn, runCommand, wanted } from '../test/want-processes.js'
+import { avow, BUYER, TINDERBROOK } from '../test/want-setup-avow.js'
+import { fileStore, SANDBOX_DIR } from './platform.js'
+
+// The lock holds nothing under the agent's mandate, and its key can still move $1,000 today.
+vi.mock('../lock.js', async (original) => ({
+  ...(await original<typeof import('../lock.js')>()),
+  readOpenReserves: async () => 0n,
+}))
+vi.mock('../moderato.js', async (original) => ({
+  ...(await original<typeof import('../moderato.js')>()),
+  moderatoClient: () => ({
+    readContract: async (call: { functionName: string }) =>
+      call.functionName === 'getRemainingLimitWithPeriod' ? [1_000_000_000n, 0n] : LOCK,
+    getCode: async () => '0x6080',
+  }),
+}))
+
+const { mcpAgent } = await import('./mcp.js')
+
+/**
+ * A want its folder keeps, booked by whichever app gets there: it stays kept until its order is, so
+ * a failure or a closed app loses nothing, and it goes out once.
+ */
+
+afterEach(() => closed.clear())
+
+type Fake = ReturnType<typeof avow>
+type Send = typeof globalThis.fetch
+
+/** Answers requests to paths that end with `path` as `answer` does, and the rest as Avow does. */
+const answering = (fake: Fake, path: string, answer: () => Promise<Response>): Send =>
+  (async (input, init) =>
+    new URL(String(input)).pathname.endsWith(path) ? answer() : fake.fetch(input, init)) as Send
+
+const refused = async () =>
+  new Response(JSON.stringify({ error: { reason: 'request.invalid', message: 'Not now' } }), {
+    status: 400,
+    headers: { 'content-type': 'application/json' },
+  })
+
+/** A folder whose want its person approved, with Avow serving the approval of its one booking. */
+async function approvedFolder() {
+  const dir = mkdtempSync(join(tmpdir(), 'avow-kept-want-'))
+  const store = fileStore(join(dir, SANDBOX_DIR))
+  const fake = avow()
+  await processOn(dir, fake.fetch, 1001).want.call(wanted(192))
+  await approveSetup(fake, store)
+  const terms = fake.asks[0]?.terms as { booking: { commitmentId: string } }
+  // The setup's own wait stops here, and the folder's reads answer from what the page approved.
+  fake.lapse()
+  return { dir, store, fake, approved: terms.booking.commitmentId }
+}
+
+/** A folder whose agent holds authority, keeping a want that no approved booking stands behind. */
+async function mandatedFolder(o: Parameters<typeof avow>[0] = {}) {
+  const dir = mkdtempSync(join(tmpdir(), 'avow-kept-want-'))
+  const store = fileStore(join(dir, SANDBOX_DIR))
+  const fake = avow(o)
+  await processOn(dir, fake.fetch, 1001).want.call(wanted(192))
+  fake.lapse()
+  const { booked: _, options: __, ...kept } = (await loadPendingWant(store)) as PendingWant
+  await savePendingWant(store, kept)
+  await connect(fake, store)
+  return { dir, store, fake }
+}
+
+/** Puts an agent's authority in the folder, as an approval does. */
+async function connect(fake: Fake, store: SandboxStore) {
+  const made = await folderWithAgent(BUYER, {
+    suppliers: [TINDERBROOK],
+    categories: [SERVICE_CATEGORY],
+  })
+  fake.useMandate((await loadAgentItem(made.store))?.mandateHash ?? '')
+  await store.write('agent', (await made.store.read('agent')) as string)
+}
+
+describe('a booking its person approved', () => {
+  it('stays kept when its approval cannot be read, and the call the answer names books it', async () => {
+    const { dir, store, fake, approved } = await approvedFolder()
+    const failing = mcpAgent(dir, { fetch: answering(fake, '/booking', refused), pollEvery: 20 })
+    const told = await failing.call('want', {})
+    expect(told.isError).toBe(true)
+    expect(told.text).toContain(
+      'The booking your person approved is still kept. Call want with no arguments to try again.',
+    )
+    expect(await loadPendingWant(store)).not.toBeNull()
+    expect(fake.orders).toEqual([])
+
+    // The app was closed and opened again, and does what the answer said.
+    await mcpAgent(dir, { fetch: fake.fetch, pollEvery: 20 }).call('want', {})
+    expect(fake.orders.map((o) => o.commitmentId)).toEqual([approved])
+    expect(await loadPendingWant(store)).toBeNull()
+  }, 20_000)
+
+  it('stays kept in the command too, which says to run it again', async () => {
+    const { dir, store, fake, approved } = await approvedFolder()
+    const one = processOn(dir, fake.fetch, 1001)
+    const said = await runCommand(one, answering(fake, '/booking', refused), 192)
+    expect(said).toContain('is still kept. Run this want again to try again.')
+    expect(await loadPendingWant(store)).not.toBeNull()
+    await runCommand(one, fake.fetch, 192)
+    expect(fake.orders.map((o) => o.commitmentId)).toEqual([approved])
+  }, 20_000)
+
+  it('is carried on as the same order when the app closed after sending it', async () => {
+    const { dir, store, fake, approved } = await approvedFolder()
+    let sent = () => {}
+    const left = new Promise<void>((done) => {
+      sent = done
+    })
+    // The app closes once Avow answered its order, before it read where the order got to.
+    const cutOff = (async (input, init) => {
+      const path = new URL(String(input)).pathname
+      const answer = await fake.fetch(input, init)
+      if (path !== SANDBOX_PATHS.serviceOrders) return answer
+      sent()
+      return new Promise<Response>(() => {})
+    }) as Send
+    void runCommand(processOn(dir, cutOff, 1001), cutOff, 192)
+    await left
+    const kept = await loadPendingWant(store)
+    expect(kept?.order?.id).toBe(fake.orders[0]?.orderId)
+    closed.add(1001)
+
+    await runCommand(processOn(dir, fake.fetch, 1002), fake.fetch, 192)
+    expect(fake.orders).toHaveLength(1)
+    expect(fake.orders[0]?.commitmentId).toBe(approved)
+    expect(await loadPendingWant(store)).toBeNull()
+  }, 20_000)
+
+  it('goes out as one order when two apps carry it on at once', async () => {
+    const { dir, fake, approved } = await approvedFolder()
+    const said = await Promise.all(
+      [1001, 1002].map((pid) => runCommand(processOn(dir, fake.fetch, pid), fake.fetch, 192)),
+    )
+    expect(fake.orders.map((o) => o.commitmentId)).toEqual([approved])
+    // The one that didn't send it says so.
+    expect(said.filter((s) => /nothing more was sent/.test(s))).toHaveLength(1)
+  }, 20_000)
+
+  it('stays kept when its person asks for something else first', async () => {
+    const { dir, store, fake, approved } = await approvedFolder()
+    const agent = mcpAgent(dir, { fetch: fake.fetch, pollEvery: 20 })
+    const { business_name: _, country: __, ...other } = wanted(100)
+    const told = await agent.call('want', other)
+    expect(told.text).toContain('is still kept. Call want with no arguments to book it.')
+    expect(await loadPendingWant(store)).toMatchObject({ want: { quantity: 192 } })
+    await agent.call('want', {})
+    expect(fake.orders.at(-1)?.commitmentId).toBe(approved)
+  }, 20_000)
+})
+
+describe('a kept want with no approved booking', () => {
+  it('opens one bargain when two apps carry it on, and the other says how to follow it', async () => {
+    const { dir, store, fake } = await mandatedFolder({ offer: listed })
+    const opened: string[] = []
+    // Avow never answers, so the first bargain is still open when the second app asks.
+    const waiting = (async (input, init) => {
+      if (new URL(String(input)).pathname !== SANDBOX_PATHS.threadOrders)
+        return fake.fetch(input, init)
+      opened.push(JSON.parse(new TextDecoder().decode(init?.body as Uint8Array)).orderId)
+      return new Promise<Response>(() => {})
+    }) as Send
+    const runs = [1001, 1002].map((pid) => {
+      const said: string[] = []
+      void runCommand(processOn(dir, waiting, pid), waiting, 192).then((s) => said.push(s))
+      return said
+    })
+    await vi.waitFor(() => expect(runs.flat()).toHaveLength(1), { timeout: 10_000 })
+    expect(opened).toHaveLength(1)
+    expect(runs.flat()[0]).toContain(`negotiate ${opened[0]}`)
+    expect(await loadPendingWant(store)).toBeNull()
+
+    // An app opened later hears of the bargain too, and opens none.
+    const told = await mcpAgent(dir, { fetch: waiting }).call('want', {})
+    expect(told.structured).toMatchObject({ status: 'already_ordered', order: opened[0] })
+    expect(opened).toHaveLength(1)
+  }, 20_000)
+
+  it('is given back when Avow refuses its order, so the next call books it', async () => {
+    const { dir, store, fake } = await mandatedFolder()
+    const refusing = answering(fake, SANDBOX_PATHS.serviceOrders, refused)
+    const told = await mcpAgent(dir, { fetch: refusing, pollEvery: 20 }).call('want', {})
+    expect(told.text).toContain('This want is still kept. Call want with no arguments')
+    expect(await loadPendingWant(store)).toMatchObject({ want: { quantity: 192 } })
+    await mcpAgent(dir, { fetch: fake.fetch, pollEvery: 20 }).call('want', {})
+    expect(fake.orders).toHaveLength(1)
+    expect(await loadPendingWant(store)).toBeNull()
+  }, 20_000)
+})

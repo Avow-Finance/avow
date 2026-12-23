@@ -15,6 +15,9 @@ import { tmpdir } from 'node:os'
 import { dirname, join, sep } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { describe, expect, it } from 'vitest'
+import { readSetupStanding } from '../sandbox/setup-request.js'
+import { processOn, wanted } from '../test/want-processes.js'
+import { avow } from '../test/want-setup-avow.js'
 import { type AgentCommandDeps, agentCommand, initCommand, sayNext } from './agent-commands.js'
 import {
   type AgentPlace,
@@ -24,6 +27,7 @@ import {
   homeAgentNames,
 } from './agent-home.js'
 import { claudeCodeConfig, type McpClient, serverLaunch } from './mcp-clients.js'
+import { fileStore } from './platform.js'
 
 const DIST = join(dirname(fileURLToPath(import.meta.url)), '..', '..', 'dist', 'node')
 
@@ -131,6 +135,47 @@ describe('init', () => {
     writeFileSync(join(w.home, '.avow', 'agents', 'agent', 'agent.json'), '{}')
     await initCommand([], w.deps)
     expect(w.printed.at(-1)).toMatch(/^Your agent is connected to your business\. Tell it what/)
+  })
+
+  it('names a setup that waits for the person before it says to buy anything', async () => {
+    const fake = avow()
+    const from = mkdtempSync(join(tmpdir(), 'avow-init-setup-'))
+    const asked = processOn(from, fake.fetch, 1001)
+    await asked.want.call(wanted(192))
+    const w = world({
+      installed: ['claude-code'],
+      setupStanding: (store) => readSetupStanding({ store, fetch: fake.fetch }),
+    })
+    await initCommand([], w.deps)
+    expect(w.printed.at(-1)).toBe(sayNext(false))
+    const folder = fileStore(join(w.home, '.avow', 'agents', 'agent'))
+    for (const item of ['setup', 'want'] as const) {
+      await folder.write(item, (await asked.store.read(item)) as string)
+    }
+    const says = async () => {
+      await initCommand([], w.deps)
+      return w.printed.at(-1) as string
+    }
+    const waiting = await says()
+    expect(waiting).toMatch(/^A setup from this agent already waits for you\. Open https:/)
+    expect(waiting).toContain(`#setup-${'ab'.repeat(16)}`)
+    expect(waiting).toMatch(/pairing code [A-Z0-9-]+\. It ends at .+\. The link grants nothing/)
+    expect(waiting).not.toContain('what you want to buy')
+
+    fake.execute()
+    expect(await says()).toMatch(/^You approved this agent's setup, and Avow is finishing it\./)
+    fake.move()
+    expect(await says()).toMatch(
+      /^This agent waits for the business you already have to approve it/,
+    )
+    w.deps.setupStanding = async () => {
+      throw new Error('offline')
+    }
+    expect(await says()).toContain('may still wait for your approval')
+    // A setup that ended waits for nobody.
+    w.deps.setupStanding = (store) => readSetupStanding({ store, fetch: fake.fetch })
+    fake.lapse()
+    expect(await says()).toBe(sayNext(false))
   })
 
   it.each([

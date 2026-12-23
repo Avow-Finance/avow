@@ -230,8 +230,10 @@ async function book(
         : { kind: 'taken', order: error.order }
     }
     // An order its own rules refuse, such as one past its deadlines, is never sent later either.
+    // One that went out is still there to carry on, whatever failed since.
+    const sent = (await stillKept(store, pending))?.order !== undefined
     const over =
-      error instanceof RangeError
+      error instanceof RangeError && !sent
         ? new SetupBookingOver(`Nothing was ordered. ${error.message}`, { cause: error })
         : error
     if (over instanceof SetupBookingOver) await letWantGo(store, pending)
