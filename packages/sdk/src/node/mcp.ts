@@ -3901,13 +3901,7 @@ export function mcpCommand(
       process.exitCode = 1
       return
     }
-    const refused = addRefusal(
-      read.client,
-      process.cwd(),
-      homedir(),
-      folderChosen,
-      argv[tools + 1],
-    )
+    const refused = addRefusal(read.client, process.cwd(), homedir(), folderChosen, argv[tools + 1])
     if (refused !== null) {
       console.error(refused)
       process.exitCode = 1

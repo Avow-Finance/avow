@@ -3,6 +3,7 @@ import { MCP_TOOLS } from '../../node/mcp.js'
 import { readSetupInput } from '../../node/setup-input.js'
 import { readWantInput } from '../../node/want.js'
 import { readWantDraft } from '../../node/want-setup.js'
+import { readWantWords } from '../../node/want-words.js'
 import { type Block, type DocPage, isHypothetical, type Problem } from './pages.js'
 
 /**
@@ -233,9 +234,15 @@ function refusal(read: () => unknown): string | null {
  * time is held to its shape and never to the day.
  */
 export const OWN_READERS: Record<string, (args: Record<string, unknown>) => string | null> = {
-  // The four fields, then the setup's draft where the call gives a business too.
+  // The four fields and the person's own words, then the setup's draft where the call gives a
+  // business too.
   want: (args) =>
-    refusal(() => readWantInput(args, 0n)) ??
+    refusal(() => {
+      const want = readWantInput(args, 0n)
+      if ('error' in want) return want
+      const words = readWantWords(want, args.asked_in_words, true)
+      return words.ok ? want : { error: words.answer.text }
+    }) ??
     (args.business_name === undefined && args.country === undefined
       ? null
       : refusal(() => readWantDraft(args))),

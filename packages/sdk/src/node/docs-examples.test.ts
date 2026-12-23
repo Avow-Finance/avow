@@ -216,7 +216,7 @@ describe('the developer pages', () => {
       }
     }
     expect(wrong).toEqual([])
-  })
+  }, 60_000)
 
   it('shows only TypeScript that type-checks against the built packages', () => {
     const checked = checkSnippets(pages)

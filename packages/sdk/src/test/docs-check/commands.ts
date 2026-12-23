@@ -30,8 +30,8 @@ import { readCounterFlags, readNegotiateFlags } from '../../node/thread-commands
 import { readToolSets } from '../../node/tool-sets.js'
 import { readTryArgs } from '../../node/try.js'
 import { readVerifyArgs } from '../../node/verify.js'
-import { readWantArgs } from '../../node/want.js'
-import { splitSetupFlags } from '../../node/want-command.js'
+import { readWantCommand } from '../../node/want-command.js'
+import { readWantWords } from '../../node/want-words.js'
 import { type Selling, sellingOf } from '../../sandbox/seller-terms.js'
 import { type Block, type DocPage, isHypothetical } from './pages.js'
 
@@ -333,17 +333,17 @@ export const READERS: Record<string, Reader> = {
   job: (args) => readJobFlags(args, {}),
   fresh: (args) => readJobFlags(args, {}),
   // Whichever help it prints, it prints one, so it refuses nothing.
-  help: (args) => args,
+  help: (args) => ({ all: args.includes('--all') }),
   init: (args) => readInitArgs(args),
   agent: (args) => readAgentArgs(args),
   connect: withThen('connect', (args) => readConnectArgs(args)),
   'set-up': withThen('set-up', (args) => upToFile((readFile) => readSetUpArgs(args, readFile))),
   offer: (args) => readOfferArgs(args),
   want: (args) => {
-    const split = splitSetupFlags(args)
-    if ('error' in split) return split
-    const want = readWantArgs(split.rest, LONG_AGO)
-    return 'error' in want ? want : { want, draft: split.draft }
+    const read = readWantCommand(args, LONG_AGO)
+    if ('error' in read) return read
+    const words = readWantWords(read.want, read.draft.asked_in_words, false)
+    return words.ok ? read : { error: words.answer.text }
   },
   order: (args) => (ordersService(args) ? readServiceOrderArgs(args) : readOrderArgs(args)),
   negotiate: (args) => readNegotiateFlags(args),
@@ -500,8 +500,9 @@ function strayFlags(words: readonly string[]): string[] {
 }
 
 /**
- * Whether a code span only names a command, as in "run `avow-sandbox offer search` with a
- * budget": bare words, each one the full help gives that command, and no flag or value.
+ * Whether a code span only names a command, as in "run `avow-sandbox offer search` with a budget"
+ * or "`avow-sandbox want --tender`": bare words, each one the full help gives that command, and
+ * flags the command takes, with no value.
  */
 export function namesCommand(words: readonly string[]): boolean {
   const [first] = words
@@ -509,13 +510,23 @@ export function namesCommand(words: readonly string[]): boolean {
   const { command, args: rest } = commandOf(words)
   if (!Object.hasOwn(READERS, command)) return false
   const known = helpWords(command)
-  return rest.every((word) => /^[a-z][a-z-]*$/.test(word) && known.has(word))
+  return rest.every((word) =>
+    word.startsWith('--')
+      ? commandTakesFlag(
+          command,
+          word,
+          rest.filter((other) => other.startsWith('--') && other !== word),
+        )
+      : /^[a-z][a-z-]*$/.test(word) && known.has(word),
+  )
 }
 
 /** The words of a command among other text, up to where its sentence or clause ends. */
 const clauseOf = (words: readonly string[]): string[] => {
-  const end = words.findIndex((word) => /[.,;:?!]$/.test(word))
-  return end === -1 ? [...words] : words.slice(0, end + 1)
+  const aside = words.findIndex((word) => word.startsWith('('))
+  const own = aside === -1 ? [...words] : words.slice(0, aside)
+  const end = own.findIndex((word) => /[.,;:?!]$/.test(word))
+  return end === -1 ? own : [...own.slice(0, end), (own[end] as string).replace(/[.,;:?!]+$/, '')]
 }
 
 /**
@@ -563,7 +574,10 @@ export interface NamedFlag {
 
 /** The command a code span names, as `avow-sandbox want` or a table's `offer publish` does. */
 const commandIn = (span: string, bare: boolean): string | null => {
-  const named = /(?:^|\s)(?:npx\s+)?avow-sandbox(?:@\S+)?\s+(?:--(?:agent|dir)\s+\S+\s+)?([a-z][a-z-]*)/.exec(span)?.[1]
+  const named =
+    /(?:^|\s)(?:npx\s+)?avow-sandbox(?:@\S+)?\s+(?:--(?:agent|dir)\s+\S+\s+)?([a-z][a-z-]*)/.exec(
+      span,
+    )?.[1]
   const first = named ?? (bare ? /^([a-z][a-z-]*)(?:\s|$)/.exec(span)?.[1] : undefined)
   return first !== undefined && Object.hasOwn(READERS, first) ? first : null
 }

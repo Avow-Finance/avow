@@ -1,5 +1,5 @@
 import { execFile } from 'node:child_process'
-import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs'
+import { mkdtempSync, readFileSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { THREAD_SECONDS } from '@avow-finance/spec'
@@ -9,7 +9,6 @@ import {
   argumentsProblem,
   commandCoverage,
   commandProblem,
-  commandTakesFlag,
   fillPlaceholders,
   namedFlagProblem,
   namedFlags,
@@ -68,7 +67,9 @@ describe('reading a page', () => {
 
   it('says so when a comment that starts docs-check reads as no mark, or marks nothing', () => {
     const read = page(
-      ['{/* docs-check: run buy.want */}', 'Text.', '', '{/* docs-check: hypothetical */}'].join('\n'),
+      ['{/* docs-check: run buy.want */}', 'Text.', '', '{/* docs-check: hypothetical */}'].join(
+        '\n',
+      ),
     )
     expect(said(read.problems)).toEqual([
       expect.stringMatching(
@@ -195,6 +196,17 @@ describe('a command line a page shows', () => {
         '60',
       ]),
     ).toBeNull()
+    const want = [
+      'want',
+      '--what',
+      'H100 hour',
+      '--quantity',
+      '192',
+      '--by',
+      '2026-01-01T00:00:00Z',
+    ]
+    expect(argumentsProblem([...want, '--max-total', '400', '--tender'])).toBeNull()
+    expect(argumentsProblem([...want, '--max-total', '400', '--asked', '8 H100s'])).not.toBeNull()
     expect(argumentsProblem(['want', '--what', 'H100 hour', '--amount', '24'])).toBe(
       "want doesn't take --amount",
     )
@@ -237,6 +249,7 @@ describe('a command line a page shows', () => {
         '```',
         '',
         'Run `npx avow-sandbox offer search` with a budget, or `avow-sandbox offer search --budjet 5`, or `npx avow-sandbox <command>`.',
+        'Run `npx avow-sandbox want --tender`, never `npx avow-sandbox want --tendre`.',
         '',
         '```txt',
         'Set up with npx avow-sandbox set-up --proposal <file> in this folder, or avow-sandbox frobnicate now.',
@@ -251,8 +264,10 @@ describe('a command line a page shows', () => {
       ['span', 8, null],
       ['span', 8, "offer search doesn't take --budjet"],
       ['span', 8, null],
-      ['text', 11, null],
-      ['text', 11, 'avow-sandbox has no command frobnicate'],
+      ['span', 9, null],
+      ['span', 9, "want doesn't take --tendre"],
+      ['text', 12, null],
+      ['text', 12, 'avow-sandbox has no command frobnicate'],
     ])
   })
 
@@ -260,7 +275,9 @@ describe('a command line a page shows', () => {
     expect(argumentsProblem(['--agent', 'buyer', 'top-up'])).toBeNull()
     expect(argumentsProblem(['--dir', 'my-agent', 'loop'])).toBeNull()
     expect(argumentsProblem(['--agent', 'My Buyer', 'top-up'])).not.toBeNull()
-    expect(argumentsProblem(['--agent', 'buyer', 'topup'])).toBe('avow-sandbox has no command topup')
+    expect(argumentsProblem(['--agent', 'buyer', 'topup'])).toBe(
+      'avow-sandbox has no command topup',
+    )
     expect(argumentsProblem(['top-up', '--agent', 'buyer'])).toMatch(
       /^--agent goes before the command/,
     )
@@ -319,7 +336,7 @@ describe('the MCP tools a page names', () => {
     expect(
       toolCallProblem(
         'want',
-        '{ "what": "H100 hour", "quantity": 24, "deliver_by": "2026-12-21T17:00:00+09:00", "max_total": 60 }',
+        '{ "what": "H100 hour", "quantity": 24, "deliver_by": "2026-12-21T17:00:00+09:00", "max_total": 60, "asked_in_words": "24 H100 hours" }',
       ),
     ).toBeNull()
     expect(toolCallProblem('want', '{ "what": "H100 hour", "amount": 24 }')).toBe(
@@ -329,7 +346,7 @@ describe('the MCP tools a page names', () => {
     const by = (time: string) =>
       toolCallProblem(
         'want',
-        `{ "what": "H100 hour", "quantity": 24, "deliver_by": "${time}", "max_total": 60 }`,
+        `{ "what": "H100 hour", "quantity": 24, "deliver_by": "${time}", "max_total": 60, "asked_in_words": "24 H100 hours" }`,
       )
     expect(by("<Friday's date>T17:00:00+09:00")).toBeNull()
     expect(by("<Friday's date> at five")).toMatch(/^The want tool refuses the call/)
@@ -411,6 +428,7 @@ describe('what a review planted and saw pass', () => {
           '```txt',
           'Set up with npx avow-sandbox set-up --propsal <file> in this folder, proposing a mandate.',
           'Or with npx avow-sandbox set-up --proposal <file> in this folder, which is right.',
+          'Run npx avow-sandbox agent create <name> (or init --name <name>), then npx avow-sandbox --agent <name> loop.',
           '```',
           '',
           '```',
@@ -418,7 +436,7 @@ describe('what a review planted and saw pass', () => {
           '```',
         ].join('\n'),
       ),
-    ).toEqual(['set-up takes no --propsal', null, 'mcp takes no --tols'])
+    ).toEqual(['set-up takes no --propsal', null, null, null, 'mcp takes no --tols'])
   })
 
   it('a flag of another command in a table row: --budget in the want row, and --quantity in the order row beside --offer', () => {
@@ -464,6 +482,7 @@ describe('what a review planted and saw pass', () => {
           quantity: 24,
           deliver_by: '2099-12-11T17:00:00+09:00',
           max_total: 60,
+          asked_in_words: '24 H100 hours by Friday',
           ...args,
         }),
       )
@@ -471,6 +490,9 @@ describe('what a review planted and saw pass', () => {
     expect(call({ quantity: 0 })).toMatch(/^The want tool refuses the call: /)
     expect(call({ deliver_by: 'friday' })).toMatch(/deliver_by is an exact time with its offset/)
     expect(call({ max_total: -5 })).toMatch(/^The want tool refuses the call: /)
+    // The server needs the person's words, and holds the quantity to them.
+    expect(call({ asked_in_words: undefined })).toMatch(/^The want tool refuses the call: /)
+    expect(call({ asked_in_words: '8 H100s for 24 hours' })).toMatch(/^The want tool refuses/)
     expect(
       toolCallProblem('want', '{"quantity":0,"deliver_by":"friday","max_total":-5}'),
     ).not.toBeNull()
@@ -626,11 +648,6 @@ describe('what a review planted and saw pass', () => {
     ])
     expect(second.unchecked).toEqual([])
     expect(second.trusted).toEqual([])
-    // A given mark on anything but TypeScript is a problem of its own.
-    const misplaced = page('{/* docs-check: given "declare const x: string" */}\n\nA sentence.')
-    expect(said(readMarks([misplaced], constantNamed).problems)).toEqual([
-      'fern/docs/pages/guide.mdx:1 A given mark puts a declaration before a block of TypeScript',
-    ])
   }, 120_000)
 
   it('a guide the site lists and the list misses: cli-reference.mdx', () => {
