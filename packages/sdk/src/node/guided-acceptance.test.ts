@@ -282,7 +282,7 @@ async function attempt(o: { routeAbsent?: boolean; answers?: Partial<typeof ANSW
         }),
         out: { log: (l) => said.push(l), error: (l) => said.push(l), status: () => {} },
         signal: stop.signal,
-        lock: async () => ({ ok: true, release: () => {} }),
+        lock: async () => ({ ok: true, release: () => {}, holds: () => true }),
         ask: terminal
           ? async (question) => {
               asked.push(question)
