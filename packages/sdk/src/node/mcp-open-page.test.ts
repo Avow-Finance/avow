@@ -72,7 +72,7 @@ describe('connect on the same computer', () => {
     const asked = await agent.call('connect', { name: 'Research agent' })
     expect(asked.isError).toBe(false)
     const key = avow.signers[0]
-    expect(launched).toEqual([[`https://testnet.avow.finance/#approve-${key}`]])
+    expect(launched).toEqual([[`https://console-testnet.avow.finance/#approve-${key}`]])
     expect(asked.structured).toMatchObject({ at: 'waiting', opened: true })
     expect(asked.text).toContain('Opened the approval page in the default browser on this computer')
     // The code leads the answer on a line of its own, since the person is looking at the page.

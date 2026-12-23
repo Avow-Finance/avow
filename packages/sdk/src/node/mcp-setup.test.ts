@@ -397,7 +397,7 @@ describe('the setup tools', () => {
       },
     })
     const first = await setupTools({ store, fetch: avow.fetch, opener }).call('set_up_avow', input)
-    expect(launched).toEqual([[`https://testnet.avow.finance/#setup-${'ab'.repeat(16)}`]])
+    expect(launched).toEqual([[`https://console-testnet.avow.finance/#setup-${'ab'.repeat(16)}`]])
     expect(first.structured).toMatchObject({ at: 'waiting', opened: true })
     expect(first.text).toContain('Opened the approval page in the default browser on this computer')
     // The person's eyes are on the page, so the code leads, on a line of its own.
@@ -419,7 +419,9 @@ describe('the setup tools', () => {
       input,
     )
     expect(renewed.structured).toMatchObject({ opened: true })
-    expect(launched.at(-1)).toEqual([`https://testnet.avow.finance/#setup-${'cd'.repeat(16)}`])
+    expect(launched.at(-1)).toEqual([
+      `https://console-testnet.avow.finance/#setup-${'cd'.repeat(16)}`,
+    ])
   })
 
   it('sends the link and code as before when the page could not be opened', async () => {
@@ -467,7 +469,7 @@ describe('the setup tools', () => {
   })
 
   it('tells the model a moved setup waits for the business its person has, with the link again', () => {
-    const link = `https://testnet.avow.finance/#approve-0x${'ab'.repeat(20)}`
+    const link = `https://console-testnet.avow.finance/#approve-0x${'ab'.repeat(20)}`
     const told = setupAnswer({
       at: 'moved',
       requestId: 'ab'.repeat(16),

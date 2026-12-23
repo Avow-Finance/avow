@@ -214,7 +214,7 @@ describe("a want's report", () => {
     )
     expect(lines[1]).toContain('and none of your limits.')
     expect(lines[2]).toBe(
-      `Stop new commitments: https://testnet.avow.finance/#agent-${AGENT_KEY.toLowerCase()} Your person opens it, signs in with the business's passkey and revokes this agent there. Your agent can't do that for you, and what it already committed stays in force.`,
+      `Stop new commitments: https://console-testnet.avow.finance/#agent-${AGENT_KEY.toLowerCase()} Your person opens it, signs in with the business's passkey and revokes this agent there. Your agent can't do that for you, and what it already committed stays in force.`,
     )
     // The mandate's limits, as it states them, read apart from what was reserved for this seller.
     expect(lines[3]).toBe(
@@ -274,7 +274,7 @@ describe("a want's report", () => {
       acceptance: 'accepted',
       link: expect.stringContaining('#verify='),
       receipt: expect.stringContaining('#receipt='),
-      stop: `https://testnet.avow.finance/#agent-${AGENT_KEY.toLowerCase()}`,
+      stop: `https://console-testnet.avow.finance/#agent-${AGENT_KEY.toLowerCase()}`,
       seller: 'Tinderbrook Compute (test business)',
       authorized: { perCommitment: 80, atOnce: 80, suppliers: [TINDERBROOK] },
     })

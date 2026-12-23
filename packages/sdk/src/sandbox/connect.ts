@@ -45,7 +45,7 @@ import { adoptSupplierRegistration, completeSupplierRegistration } from './suppl
 import { type ConnectProposal, readTrialProposal, trialConnectProposal } from './trial.js'
 
 /** Where a business's administrator approves an agent on the testnet. */
-export const SANDBOX_CONSOLE_URL = 'https://testnet.avow.finance'
+export const SANDBOX_CONSOLE_URL = 'https://console-testnet.avow.finance'
 
 /**
  * The console link that opens this agent's request for review, on a phone or anywhere else. It names

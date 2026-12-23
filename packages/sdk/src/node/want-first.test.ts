@@ -437,7 +437,7 @@ describe('a request an agent asks for', () => {
     const asked = await agent.call('request_change', { supplier: 'sandbox-gpu' })
     expect(asked.isError).toBe(false)
     expect(api.asks[0]).toMatchObject({ kind: 'name_supplier' })
-    const link = `https://testnet.avow.finance/#sign-${ID}`
+    const link = `https://console-testnet.avow.finance/#sign-${ID}`
     expect(launched).toEqual([[link]])
     expect(asked.structured).toMatchObject({ opened: true, link })
     expect(asked.text.split('\n\n')[0]).toContain(

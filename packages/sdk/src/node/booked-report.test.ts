@@ -9,7 +9,7 @@ const head: BookedHead = {
   sellerId: TINDERBROOK,
   acceptance: 'awaited',
   receipt: 'https://try.testnet.avow.finance/#receipt=x',
-  stop: 'https://testnet.avow.finance/#agent-0x0000000000000000000000000000000000000a6e',
+  stop: 'https://console-testnet.avow.finance/#agent-0x0000000000000000000000000000000000000a6e',
   authorized: {
     perCommitment: dollars(200),
     atOnce: dollars(200),

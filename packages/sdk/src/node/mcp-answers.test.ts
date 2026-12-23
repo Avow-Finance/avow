@@ -180,7 +180,7 @@ describe('what every tool answers, as a client reads it', () => {
 })
 
 describe('an answer JSON cannot carry', () => {
-  const LINK = 'https://testnet.avow.finance/#setup-ab'
+  const LINK = 'https://console-testnet.avow.finance/#setup-ab'
   /** The answer a client gets when a tool ends in `isError` with a fact JSON can't carry. */
   const told = async (tool: McpToolName, isError: boolean) => {
     const { agent } = agentIn(avow())

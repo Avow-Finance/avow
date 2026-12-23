@@ -68,14 +68,14 @@ describe("opening the approval page for this agent's request", () => {
   it("opens Avow's console at the page for the request, once", async () => {
     const { opener, launched } = recording()
     const link = approvalTargetLink(SETUP)
-    expect(link).toBe(`https://testnet.avow.finance/#setup-${'ab'.repeat(16)}`)
+    expect(link).toBe(`https://console-testnet.avow.finance/#setup-${'ab'.repeat(16)}`)
     expect(await opener.open(SETUP, link)).toEqual({ opened: true })
     expect(await opener.open(SETUP, link)).toMatchObject({ opened: false, why: /once already/ })
     expect(launched).toEqual([{ command: '/usr/bin/open', args: [link] }])
 
     // A request for a change, a seller's mandate, a sale or a booking opens on its signing page.
     const request = approvalTargetLink({ kind: 'request', requestId: 'cd'.repeat(16) })
-    expect(request).toBe(`https://testnet.avow.finance/#sign-${'cd'.repeat(16)}`)
+    expect(request).toBe(`https://console-testnet.avow.finance/#sign-${'cd'.repeat(16)}`)
     expect(await opener.open({ kind: 'request', requestId: 'cd'.repeat(16) }, request)).toEqual({
       opened: true,
     })
@@ -85,7 +85,7 @@ describe("opening the approval page for this agent's request", () => {
     launched.pop()
 
     const connect = approvalTargetLink(CONNECT)
-    expect(connect).toBe(`https://testnet.avow.finance/#approve-${AGENT.toLowerCase()}`)
+    expect(connect).toBe(`https://console-testnet.avow.finance/#approve-${AGENT.toLowerCase()}`)
     expect(await opener.open(CONNECT, connect)).toEqual({ opened: true })
     expect(launched).toHaveLength(2)
   })
@@ -94,10 +94,10 @@ describe("opening the approval page for this agent's request", () => {
     const { opener, launched } = recording()
     const others = [
       'https://evil.example/#setup-abababababababababababababababab',
-      'http://testnet.avow.finance/#setup-abababababababababababababababab',
-      `https://testnet.avow.finance/#setup-${'cd'.repeat(16)}`,
-      `https://testnet.avow.finance/?next=x#setup-${'ab'.repeat(16)}`,
-      `https://testnet.avow.finance/#setup-${'ab'.repeat(16)} --args`,
+      'http://console-testnet.avow.finance/#setup-abababababababababababababababab',
+      `https://console-testnet.avow.finance/#setup-${'cd'.repeat(16)}`,
+      `https://console-testnet.avow.finance/?next=x#setup-${'ab'.repeat(16)}`,
+      `https://console-testnet.avow.finance/#setup-${'ab'.repeat(16)} --args`,
       'file:///etc/passwd',
       '-a Calculator',
     ]
@@ -106,7 +106,10 @@ describe("opening the approval page for this agent's request", () => {
     }
     // A request id Avow never gives is refused before anything runs.
     expect(
-      await opener.open({ kind: 'setup', requestId: '../x' }, 'https://testnet.avow.finance/'),
+      await opener.open(
+        { kind: 'setup', requestId: '../x' },
+        'https://console-testnet.avow.finance/',
+      ),
     ).toMatchObject({ opened: false })
     expect(launched).toEqual([])
   })

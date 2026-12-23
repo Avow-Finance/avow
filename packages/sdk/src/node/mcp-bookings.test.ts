@@ -79,7 +79,7 @@ const funded = {
   },
   commitment: { supplier: { businessId: 'avow-demo-gpu' } },
   seller: "Avow's demo GPU supplier (test business)",
-  stop: 'https://testnet.avow.finance/#agent-0x00000000000000000000000000000000000a6e47',
+  stop: 'https://console-testnet.avow.finance/#agent-0x00000000000000000000000000000000000a6e47',
   reference: { kind: 'commitment' },
   verify: async () => [{ name: 'reserve', passed: true }],
 }

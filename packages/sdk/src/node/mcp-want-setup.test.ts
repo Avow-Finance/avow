@@ -383,7 +383,7 @@ describe('a want from an agent whose person has no business', () => {
     expect(launched).toEqual([
       {
         command: '/usr/bin/open',
-        args: [`https://testnet.avow.finance/#setup-${'ab'.repeat(16)}`],
+        args: [`https://console-testnet.avow.finance/#setup-${'ab'.repeat(16)}`],
       },
     ])
     expect(asked.structured).toMatchObject({ status: 'waiting_for_approval', opened: true })

@@ -713,7 +713,7 @@ describe('connecting an agent to a business', () => {
 describe('the link that stops new commitments', () => {
   it("opens the console on the agent's page, named by its key and nothing else", () => {
     const key = privateKeyToAccount(generatePrivateKey()).address
-    expect(stopLink(key)).toBe(`https://testnet.avow.finance/#agent-${key.toLowerCase()}`)
+    expect(stopLink(key)).toBe(`https://console-testnet.avow.finance/#agent-${key.toLowerCase()}`)
     expect(stopLink(key, 'http://127.0.0.1:5174/console')).toBe(
       `http://127.0.0.1:5174/#agent-${key.toLowerCase()}`,
     )
@@ -723,7 +723,9 @@ describe('the link that stops new commitments', () => {
 describe('the approval link', () => {
   it("opens the console on this agent's request, named by its key and nothing else", () => {
     const key = privateKeyToAccount(generatePrivateKey()).address
-    expect(approvalLink(key)).toBe(`https://testnet.avow.finance/#approve-${key.toLowerCase()}`)
+    expect(approvalLink(key)).toBe(
+      `https://console-testnet.avow.finance/#approve-${key.toLowerCase()}`,
+    )
   })
 
   it('opens the console a service names instead, such as a local one, with the same request', () => {
@@ -739,7 +741,7 @@ describe('the approval link', () => {
 
   it('opens a request on its signing page, named by its id and nothing else', () => {
     const id = 'ab'.repeat(16)
-    expect(approvalRequestLink(id)).toBe(`https://testnet.avow.finance/#sign-${id}`)
+    expect(approvalRequestLink(id)).toBe(`https://console-testnet.avow.finance/#sign-${id}`)
     expect(() => approvalRequestLink('../agents')).toThrow(RangeError)
   })
 })

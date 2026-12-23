@@ -46,7 +46,7 @@ const asked = {
       offer: testPing,
     },
   },
-  link: `https://testnet.avow.finance/#sign-${ID}`,
+  link: `https://console-testnet.avow.finance/#sign-${ID}`,
 }
 
 async function sellingFolder() {

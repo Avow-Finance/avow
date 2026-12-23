@@ -14,7 +14,7 @@ Any site served over https may frame either embed, and so may `localhost` and `1
 
 | Embed | Address | What it does |
 | --- | --- | --- |
-| Approval card | `https://testnet.avow.finance/embed/approval.html?origin=<your origin>#<hash>` | Shows a request your agent made and opens Avow's window to decide it |
+| Approval card | `https://console-testnet.avow.finance/embed/approval.html?origin=<your origin>#<hash>` | Shows a request your agent made and opens Avow's window to decide it |
 | Commitment view | `https://try.testnet.avow.finance/embed/commitment.html?origin=<your origin>#verify=<token>` | Checks a commitment against Tempo in the reader's browser |
 
 The hash is the one your agent already holds. An approval link from `connect` ends in `#approve-<agent key>`, and a link to one approval request ends in `#sign-<request id>`. A verify link ends in `#verify=<token>`. Copy the hash across as it is.
@@ -27,13 +27,13 @@ The hash is the one your agent already holds. An approval link from `connect` en
 <iframe
   id="avow-approval"
   title="Avow approval"
-  src="https://testnet.avow.finance/embed/approval.html?origin=https%3A%2F%2Fagents.example#approve-0x..."
+  src="https://console-testnet.avow.finance/embed/approval.html?origin=https%3A%2F%2Fagents.example#approve-0x..."
   style="width: 100%; max-width: 480px; border: 0; height: 240px"
   sandbox="allow-scripts allow-same-origin allow-popups allow-popups-to-escape-sandbox"
 ></iframe>
 
 <script>
-  const AVOW = 'https://testnet.avow.finance'
+  const AVOW = 'https://console-testnet.avow.finance'
   const frame = document.getElementById('avow-approval')
   window.addEventListener('message', (event) => {
     if (event.origin !== AVOW || event.source !== frame.contentWindow) return
@@ -45,6 +45,8 @@ The hash is the one your agent already holds. An approval link from `connect` en
 ```
 
 For the commitment view, use `https://try.testnet.avow.finance` as the address and the origin you check. It sends only `size`.
+
+The approval card used to be at `https://testnet.avow.finance`. A frame that still names that address is sent to the new one and shows the same card, and its messages then come from `https://console-testnet.avow.finance`, so check for that origin.
 
 Keep every one of those `sandbox` flags. `allow-same-origin` keeps the embed on Avow's own origin, which it needs to hear Avow's window, and gives it nothing of yours. `allow-popups-to-escape-sandbox` lets Avow's window open as a normal page, where the passkey works.
 

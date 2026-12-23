@@ -9,7 +9,7 @@ export function fakeWorld(): Toolbox & { booked: number[] } {
   const limit = 500
   const booked: number[] = []
   const held = () => booked.reduce((a, b) => a + b, 0)
-  const link = (i: number) => `https://testnet.avow.finance/check#verify=token${i}`
+  const link = (i: number) => `https://console-testnet.avow.finance/check#verify=token${i}`
   const ok = (text: string, structured: Record<string, unknown>): ToolResult => ({
     text,
     structured,

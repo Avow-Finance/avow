@@ -83,7 +83,7 @@ describe('asking to raise a limit', () => {
     }) as typeof fetch
     const context = { apiUrl: 'https://api.test', agentKey, domain: DOMAIN, send }
     const asked = await askForChange(context, ask)
-    expect(asked.link).toBe(`https://testnet.avow.finance/#sign-${ID}`)
+    expect(asked.link).toBe(`https://console-testnet.avow.finance/#sign-${ID}`)
     expect(asked.request.status.state).toBe('waiting')
     expect(seen[0]).toMatchObject({ path: SANDBOX_PATHS.approvalRequests, signed: true })
     expect(seen[0]?.body).toEqual(toWire(ask))

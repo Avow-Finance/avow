@@ -17,7 +17,7 @@ import { type RootProof, rootProofCheck, signedChallengeOf } from './root-proof.
 
 /** The site a setup's passkey signs for, from the deployment's settings and never the request. */
 export interface PasskeySite {
-  /** The console's origin, such as `https://testnet.avow.finance`. */
+  /** The console's origin, such as `https://console-testnet.avow.finance`. */
   origin: string
   /** The relying party the console's passkeys are made for, the console's host name. */
   rpId: string

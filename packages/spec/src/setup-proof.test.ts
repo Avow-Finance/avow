@@ -17,7 +17,10 @@ import { id, newKey } from './test-helpers.js'
 
 const CHAIN_ID = 42431
 const TOKEN: Address = '0x20c0000000000000000000000000000000000001'
-const site = { origin: 'https://testnet.avow.finance', rpId: 'testnet.avow.finance' }
+const site = {
+  origin: 'https://console-testnet.avow.finance',
+  rpId: 'console-testnet.avow.finance',
+}
 const digest = id('setup approval')
 
 type Signer = { address: Address; sign: (a: { hash: Hex }) => Promise<Hex> }
