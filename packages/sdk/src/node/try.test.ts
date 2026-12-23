@@ -266,9 +266,9 @@ describe('try limits', () => {
     ])
     // The refused booking moved nothing, so the one booking made is the one after the raise.
     // Each run of the try buys again, so it books under an id of its own.
-    const purchase = expect.stringMatching(/^[0-9a-f]{32}$/)
+    const newPurchase = expect.stringMatching(/^[0-9a-f]{32}$/)
     expect(booked).toEqual([
-      { supplier: DEMO, resource: expect.any(Object), reserve: 11, purchase },
+      { supplier: DEMO, resource: expect.any(Object), reserve: 11, newPurchase },
     ])
   })
 

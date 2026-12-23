@@ -15,7 +15,10 @@ const commits = vi.fn()
 
 vi.mock('../moderato.js', async (original) => ({
   ...(await original<typeof import('../moderato.js')>()),
-  moderatoClient: () => ({ readContract: async () => LOCK }),
+  moderatoClient: () => ({
+    readContract: async () => LOCK,
+    getBlock: async () => ({ timestamp: BigInt(Math.floor(Date.now() / 1000)) }),
+  }),
 }))
 // Funding goes to Avow and the chain, so the tests stand in for the two calls that do.
 vi.mock('./mailbox-context.js', async (original) => {

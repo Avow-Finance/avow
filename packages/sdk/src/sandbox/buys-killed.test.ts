@@ -146,8 +146,7 @@ describe('a run killed at every step of a purchase', () => {
                 heard.push('still open')
                 const agent = await sandboxServices({ store: retrying, fetch: s.fetch })
                 resume = (await agent.unfinished())[0]?.orderId
-              }
-              else heard.push(typeof said === 'string' ? said : String(said))
+              } else heard.push(typeof said === 'string' ? said : String(said))
               expect(standing().length, heard.join(', ')).toBeLessThanOrEqual(1)
               pass(60)
             }
