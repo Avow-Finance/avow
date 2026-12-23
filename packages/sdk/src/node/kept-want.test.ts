@@ -3,12 +3,14 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { SANDBOX_PATHS, SERVICE_CATEGORY } from '@avow-finance/spec'
 import { afterEach, describe, expect, it, vi } from 'vitest'
+import type { WantTenderStarted } from '../sandbox/services.js'
 import { loadAgentItem, type SandboxStore } from '../sandbox/store.js'
+import { momentWords } from '../sandbox/time-words.js'
 import { loadPendingWant, type PendingWant, savePendingWant } from '../sandbox/want-setup.js'
 import { folderWithAgent } from '../test/agent-folder.js'
 import { LOCK } from '../test/sandbox-business.js'
 import { approveSetup } from '../test/want-approval.js'
-import { closed, listed, processOn, runCommand, wanted } from '../test/want-processes.js'
+import { closed, flagsFor, listed, processOn, runCommand, wanted } from '../test/want-processes.js'
 import { avow, BUYER, TINDERBROOK } from '../test/want-setup-avow.js'
 import { fileStore, SANDBOX_DIR } from './platform.js'
 
@@ -26,14 +28,35 @@ vi.mock('../moderato.js', async (original) => ({
   }),
 }))
 
+/** What stands in for `want` on the SDK's services in the one test that runs a tender. */
+const tendered = vi.hoisted(() => ({
+  want: null as
+    | null
+    | ((want: unknown, p: { onTender?: (s: WantTenderStarted) => void }) => Promise<never>),
+}))
+vi.mock('../sandbox/services.js', async (original) => {
+  const real = await original<typeof import('../sandbox/services.js')>()
+  return {
+    ...real,
+    sandboxServices: async (o: Parameters<typeof real.sandboxServices>[0]) => {
+      const services = await real.sandboxServices(o)
+      return tendered.want ? { ...services, want: tendered.want } : services
+    },
+  }
+})
+
 const { mcpAgent } = await import('./mcp.js')
+const { runWant } = await import('./want-command.js')
 
 /**
  * A want its folder keeps, booked by whichever app gets there: it stays kept until its order is, so
  * a failure or a closed app loses nothing, and it goes out once.
  */
 
-afterEach(() => closed.clear())
+afterEach(() => {
+  closed.clear()
+  tendered.want = null
+})
 
 type Fake = ReturnType<typeof avow>
 type Send = typeof globalThis.fetch
@@ -145,6 +168,37 @@ describe('a booking its person approved', () => {
     expect(await loadPendingWant(store)).toBeNull()
   }, 20_000)
 
+  it('says until when another app may still be booking it, never a few seconds', async () => {
+    const { dir, store, fake } = await approvedFolder()
+    const kept = (await loadPendingWant(store)) as PendingWant
+    const at = Date.now()
+    // An app this one can't judge took the booking up just now.
+    const order = { id: 'ef'.repeat(16), at, by: 'an app somewhere else' }
+    await savePendingWant(store, { ...kept, order })
+    const told = await mcpAgent(dir, { fetch: fake.fetch, pollEvery: 20 }).call('want', {})
+    expect(told.structured).toMatchObject({ status: 'booking_on_its_way' })
+    const until = momentWords(BigInt(Math.ceil((at + 600_000) / 1000)), 0)
+    expect(told.text).toContain(`this one can carry the booking on at ${until} at the latest`)
+    const said = await runCommand(processOn(dir, fake.fetch, 1002), fake.fetch, 192)
+    expect(said).toContain(`at ${until} at the latest`)
+    for (const text of [told.text, said]) expect(text).not.toContain('few seconds')
+    expect(fake.orders).toEqual([])
+  }, 20_000)
+
+  it('is told again to a client that stopped waiting before it heard', async () => {
+    const { dir, fake } = await approvedFolder()
+    const agent = mcpAgent(dir, { fetch: fake.fetch, pollEvery: 20 })
+    await agent.call('want', {})
+    const again = await mcpAgent(dir, { fetch: fake.fetch, pollEvery: 20 }).call('want', {})
+    const orderId = fake.orders[0]?.orderId
+    expect(again.text).toContain(
+      `Nothing waits to be booked. The last want, for "H100 hour", went out as order ${orderId}.`,
+    )
+    expect(again.text).not.toContain('Nothing was booked')
+    expect(again.structured).toMatchObject({ status: 'already_ordered', order: orderId })
+    expect(fake.orders).toHaveLength(1)
+  }, 20_000)
+
   it('goes out as one order when two apps carry it on at once', async () => {
     const { dir, fake, approved } = await approvedFolder()
     // Neither hears the approval until both have asked for it, so both go to order it.
@@ -207,6 +261,36 @@ describe('a kept want with no approved booking', () => {
     const told = await mcpAgent(dir, { fetch: waiting }).call('want', {})
     expect(told.structured).toMatchObject({ status: 'already_ordered', order: opened[0] })
     expect(opened).toHaveLength(1)
+  }, 20_000)
+
+  it('goes with the tender the command posts for it, so it never books beside the award', async () => {
+    const { dir, store, fake } = await mandatedFolder()
+    const { want } = (await loadPendingWant(store)) as PendingWant
+    // The tender is posted, and the run stops while it waits for the close.
+    tendered.want = async (_, p) => {
+      p.onTender?.({
+        carried: false,
+        tender: {
+          want,
+          item: 'Test H100 hour',
+          invited: [],
+          noticeHash: `0x${'7e'.repeat(32)}`,
+          closesAt: BigInt(Math.floor(Date.now() / 1000) + 300),
+        } as unknown as WantTenderStarted['tender'],
+      })
+      throw new Error('Stopped waiting for the close')
+    }
+    const said: string[] = []
+    const run = runWant([...flagsFor(192), '--tender'], {
+      store: processOn(dir, fake.fetch, 1002).store,
+      fetch: fake.fetch,
+      pollEvery: 20,
+      signal: new AbortController().signal,
+      out: (text) => said.push(text),
+      err: (text) => said.push(text),
+    })
+    await expect(run).rejects.toThrow(/^Stopped waiting for the close$/)
+    expect(await loadPendingWant(store)).toBeNull()
   }, 20_000)
 
   it('is given back when Avow refuses its order, so the next call books it', async () => {

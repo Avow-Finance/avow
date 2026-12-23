@@ -1725,12 +1725,13 @@ export async function bookSetupBooking(
           fixed: { commitmentId: ordered.booking.commitmentId, salt: ordered.booking.salt },
           chosen: setupChosenWords(options?.length ?? 1, passedOver),
           ...(claim ? { claim } : {}),
+          // The person approved this one booking, so it's one purchase on every machine that
+          // carries it out.
+          ...said,
+          newPurchase: purchaseIdOf(ordered.booking.commitmentId),
         }
       : { resume }),
     humanApproval: approval,
-    // The person approved this one booking, so it's one purchase on every machine that carries it out.
-    ...said,
-    newPurchase: purchaseIdOf(ordered.booking.commitmentId),
     ...(onStep ? { onStep } : {}),
     ...(signal ? { signal } : {}),
     ...(pollEvery === undefined ? {} : { pollEvery }),

@@ -250,6 +250,47 @@ describe('a service order between two agents', () => {
   })
 })
 
+describe('an order whose reserve nobody could decide', () => {
+  it('stays to carry on while Avow or the chain cannot be read, and is funded once it can', async () => {
+    const two = await twoAgents()
+    const { version } = await two.selling.publish(draft)
+    const placed = await two.buying.order({ offer: version, quantity: 2 })
+    const waiting = parseServiceOrder(two.order())
+    if (!waiting) throw new Error("the mailbox's order didn't parse")
+    await two.selling.sell(waiting)
+    commits.mockResolvedValueOnce({ ok: false, reason: 'service.unavailable', layer: 'avow' })
+    const carryOn = () => two.buying.buy({ resume: placed.orderId, pollEvery: 1 })
+    await expect(carryOn()).rejects.toMatchObject({
+      reason: 'service.unavailable',
+      message: expect.stringContaining('nothing was reserved. The order is kept.'),
+    })
+    expect((await two.buying.unfinished()).map((r) => r.orderId)).toEqual([placed.orderId])
+    commits.mockResolvedValue({ ok: true, commitment: { reservedIn: FUNDED }, dependencies: [] })
+    expect((await carryOn()).ok).toBe(true)
+    expect(await two.buying.unfinished()).toEqual([])
+  })
+
+  it('stays when Avow took it and the answer cannot be read, and goes when Avow refused it', async () => {
+    const buyer = await folder(BUYER)
+    let answer = () => json({ odd: true })
+    const buying = await sandboxServices({
+      store: buyer.store,
+      fetch: (async (input) => {
+        const { pathname } = new URL(String(input))
+        if (pathname === '/config.json') return json(wire(deployment))
+        if (pathname === SANDBOX_PATHS.serviceOrders) return answer()
+        // This deployment serves no purchases, so the order is the first thing Avow answers.
+        return json({ error: { reason: 'request.invalid', message: 'No such route' } }, 404)
+      }) as typeof globalThis.fetch,
+    })
+    await expect(buying.order({ offer, quantity: 2 })).rejects.toThrow("can't be used")
+    expect(await buying.unfinished()).toHaveLength(1)
+    answer = () => json({ error: { reason: 'request.invalid', message: 'No' } }, 400)
+    await expect(buying.order({ offer, quantity: 3 })).rejects.toThrow('No')
+    expect((await buying.unfinished()).map((r) => r.quantity)).toEqual([2])
+  })
+})
+
 describe("the buyer's own order", () => {
   it('is what the quote is checked against, whatever the mailbox says the order was', async () => {
     const two = await twoAgents()

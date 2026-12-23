@@ -1099,7 +1099,7 @@ export function wantSetupTool(o: {
         const underWay = await o.wantUnderWay?.(null)
         if (underWay) return underWay
         throw new RangeError(
-          'Call want with what, quantity, deliver_by and max_total from what your person said. Nothing was booked.',
+          'Call want with what, quantity, deliver_by and max_total from what your person said. No want waits here, so this call booked nothing, and commitments says what this agent already booked.',
         )
       }
       const want = readWantInput(fields, o.clock(), o.zone?.() ?? null)

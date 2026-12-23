@@ -64,7 +64,10 @@ const want = {
 }
 
 /** Words that are true only of an agent kept in a folder on the person's own computer. */
-const FOLDER_WORDS = /\.avow|npx |this machine|this folder|the folder/i
+const FOLDER_WORDS = /(?<!\w)\.avow\b|npx |this machine|this folder|the folder/i
+
+/** The sentences that hold any, so a failure names them. */
+const folderWordsIn = (text: string) => text.split(/(?<=\.) /).filter((s) => FOLDER_WORDS.test(s))
 
 const cwd = process.cwd()
 let empty = ''
@@ -125,7 +128,7 @@ describe('the MCP tools on a server of your own', () => {
       await call('want', want),
       await call('status'),
     ]
-    for (const a of answers) expect(a.content[0]?.text).not.toMatch(FOLDER_WORDS)
+    for (const a of answers) expect(folderWordsIn(a.content[0]?.text ?? '')).toEqual([])
     expect(answers[2]?.structuredContent).toMatchObject({ status: 'waiting_for_approval' })
     expect(answers[2]?.content[0]?.text).toContain('Avow keeps the key that signs for this agent')
     expect(words.answer('This folder sells "a folder, this folder".')).toBe(

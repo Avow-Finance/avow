@@ -129,6 +129,14 @@ export function relayReason(error: unknown): ReasonCode | null {
   return null
 }
 
+/**
+ * Whether an order sent to Avow was refused outright, so Avow never held it. An answer with no
+ * refusal in it that the SDK can't read leaves that open, and so does no answer, so the order is
+ * kept and sent again unchanged. An error that isn't Avow's stopped it before it went.
+ */
+export const refusedOutright = (error: unknown): boolean =>
+  !(error instanceof AvowApiError) || (error.definite && error.status >= 400)
+
 /** One resend of the same bytes after no definite answer, as `onResend` receives it. */
 export interface AvowResend {
   requestId: Hex

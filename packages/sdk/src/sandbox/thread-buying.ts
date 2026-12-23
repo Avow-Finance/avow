@@ -28,7 +28,7 @@ import {
 } from '@avow-finance/spec'
 import { type Hex, toHex } from 'viem'
 import type { AgentKey } from '../agent.js'
-import { AvowApiError } from '../http.js'
+import { AvowApiError, refusedOutright } from '../http.js'
 import type { ServicePreflight } from './agent.js'
 import { keepChoice } from './choices.js'
 import { pause } from './connect.js'
@@ -314,7 +314,7 @@ export function threadBuying(deps: ThreadBuyingDeps) {
     try {
       return await send(request)
     } catch (error) {
-      if (claim && (!(error instanceof AvowApiError) || error.definite)) {
+      if (claim && refusedOutright(error)) {
         await whileSending(deps.store, () => claim.refused(orderId))
       }
       throw error
@@ -423,7 +423,7 @@ export function threadBuying(deps: ThreadBuyingDeps) {
     try {
       return { orderId: made.orderId, opened: await send(made.request) }
     } catch (error) {
-      if (!(error instanceof AvowApiError) || error.definite) await unbindAward(made.orderId)
+      if (refusedOutright(error)) await unbindAward(made.orderId)
       throw error
     }
   }
@@ -437,7 +437,7 @@ export function threadBuying(deps: ThreadBuyingDeps) {
       return await deps.open(request)
     } catch (error) {
       // A request Avow refused outright was never held, so there's nothing to carry on.
-      if (!(error instanceof AvowApiError) || error.definite) {
+      if (refusedOutright(error)) {
         await forget(request.orderId)
         await deps.intents.over(request.proposal.move.commitmentId)
       }
