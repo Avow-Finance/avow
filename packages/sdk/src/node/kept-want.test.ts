@@ -141,9 +141,24 @@ describe('a booking its person approved', () => {
 
   it('goes out as one order when two apps carry it on at once', async () => {
     const { dir, fake, approved } = await approvedFolder()
+    // Neither hears the approval until both have asked for it, so both go to order it.
+    let reads = 0
+    let both = () => {}
+    const asked = new Promise<void>((done) => {
+      both = done
+    })
+    const together = (async (input, init) => {
+      if (new URL(String(input)).pathname.endsWith('/booking')) {
+        reads += 1
+        if (reads === 2) both()
+        await asked
+      }
+      return fake.fetch(input, init)
+    }) as Send
     const said = await Promise.all(
-      [1001, 1002].map((pid) => runCommand(processOn(dir, fake.fetch, pid), fake.fetch, 192)),
+      [1001, 1002].map((pid) => runCommand(processOn(dir, together, pid), together, 192)),
     )
+    expect(reads).toBe(2)
     expect(fake.orders.map((o) => o.commitmentId)).toEqual([approved])
     // The one that didn't send it says so.
     expect(said.filter((s) => /nothing more was sent/.test(s))).toHaveLength(1)
@@ -196,6 +211,32 @@ describe('a kept want with no approved booking', () => {
     expect(await loadPendingWant(store)).toMatchObject({ want: { quantity: 192 } })
     await mcpAgent(dir, { fetch: fake.fetch, pollEvery: 20 }).call('want', {})
     expect(fake.orders).toHaveLength(1)
+    expect(await loadPendingWant(store)).toBeNull()
+  }, 20_000)
+})
+
+describe('a want whose setup its person moved to a business they already have', () => {
+  it('books within that business, though the app that asked closed before it heard of the move', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'avow-kept-want-'))
+    const store = fileStore(join(dir, SANDBOX_DIR))
+    const fake = avow()
+    let open = true
+    const asking = ((input, init) =>
+      open ? fake.fetch(input, init) : new Promise<Response>(() => {})) as Send
+    await processOn(dir, asking, 1001).want.call(wanted(192))
+    open = false
+    fake.move()
+    await connect(fake, store)
+    expect(await loadPendingWant(store)).not.toHaveProperty('moved')
+
+    const told = await mcpAgent(dir, { fetch: fake.fetch, pollEvery: 20 }).call('want', {})
+    expect(told.text).toContain(
+      `connected to ${BUYER}, the business your person already has. They approved no booking there`,
+    )
+    expect(told.text).not.toMatch(/hands every booking|by the setup your person approved/)
+    const terms = fake.asks[0]?.terms as { booking: { commitmentId: string } }
+    expect(fake.orders).toHaveLength(1)
+    expect(fake.orders[0]?.commitmentId).not.toBe(terms.booking.commitmentId)
     expect(await loadPendingWant(store)).toBeNull()
   }, 20_000)
 })
