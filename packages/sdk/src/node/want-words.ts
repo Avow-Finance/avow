@@ -1,4 +1,5 @@
 import { SETUP_ASKED_WORDS_RULE, setupAskedWordsJson, type WantReason } from '@avow-finance/spec'
+import { momentWords } from '../sandbox/time-words.js'
 import type { Want } from '../sandbox/want.js'
 import { timeUnitOf } from '../sandbox/want-numbers.js'
 import { pickWordsProblem, type WantPick } from '../sandbox/want-pick.js'
@@ -142,3 +143,7 @@ export const withReading = (answer: ToolAnswer, reading: string | null): ToolAns
         text: `${reading}\n\n${READING_SAYS}\n\n${answer.text}`,
         structured: { ...answer.structured, reading },
       }
+
+/** What a want hears while another app that uses its folder books what its person approved. */
+export const elsewhereWords = (until: bigint, offsetMinutes?: number): string =>
+  `Another app that uses this folder took up the booking your person approved, so nothing more was sent. If that app closed, this one can carry the booking on at ${momentWords(until, offsetMinutes)} at the latest.`
