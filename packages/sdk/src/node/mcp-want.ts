@@ -1,6 +1,11 @@
 import { OFFER_QUERY_MAX, quotedText, type ServiceOfferVersion } from '@avow-finance/spec'
 import { wantChosenWords } from '../sandbox/choice-words.js'
-import { bookKeptBooking, loadTakenWant, wantUnderWay } from '../sandbox/kept-want.js'
+import {
+  bookKeptBooking,
+  loadTakenWant,
+  type TakenWant,
+  wantUnderWay,
+} from '../sandbox/kept-want.js'
 import { type OrderClaim, type TakenAs, WantTaken } from '../sandbox/order-claim.js'
 import type { SandboxServices } from '../sandbox/services.js'
 import type { SandboxStore } from '../sandbox/store.js'
@@ -18,7 +23,12 @@ import { bargainedLines, bargainFacts, bargainingLines, bargainStartWords } from
 import { BUSINESS_IF_SAID } from './want-first.js'
 import { approvedBookingAnswer, WANT_SETUP_PROPERTIES } from './want-setup.js'
 import { WANT_TENDER_PROPERTY } from './want-tender.js'
-import { WANT_WORDS_PROPERTY, type WantReadingFor, withReading } from './want-words.js'
+import {
+  elsewhereWords,
+  WANT_WORDS_PROPERTY,
+  type WantReadingFor,
+  withReading,
+} from './want-words.js'
 
 /**
  * The MCP server's `want` tool for an agent that holds authority: how a client lists it, and the
@@ -293,24 +303,48 @@ export function wantBooking(o: {
       ...(withdraw ? { withdraw } : {}),
     })
     if (ended.kind === 'moved') return 'moved'
-    if (ended.kind === 'elsewhere') return elsewhereAnswer()
+    if (ended.kind === 'elsewhere') return elsewhereAnswer(ended.until, pending.want.offsetMinutes)
     if (ended.kind === 'taken') return takenAnswer(ended.order)
     return approvedBookingAnswer(ended, clock(), pending.want.offsetMinutes, pending.passedOver)
   }
 
-  /** How to carry on a want this folder sent out and hasn't seen end, as `wantUnderWay` finds it. */
+  /**
+   * How to carry on a want this folder sent out and hasn't seen end, as `wantUnderWay` finds it. With
+   * no want given, the last one that went out answers even once its order ended, so a client that
+   * stopped waiting before it heard still learns what was booked.
+   */
   async function carryUnderWay(want: Want | null): Promise<ToolAnswer | null> {
-    if (!(await loadTakenWant(store))) return null
+    const last = await loadTakenWant(store)
+    if (!last) return null
     const taken = await wantUnderWay(store, await services(), want)
-    return taken ? takenAnswer(taken) : null
+    if (taken) return takenAnswer(taken)
+    return want === null ? endedAnswer(last) : null
+  }
+
+  /** Where the last want this folder sent out got to, once its order ended. */
+  async function endedAnswer({ orderId, as, want }: TakenWant): Promise<ToolAnswer> {
+    const lead = `Nothing waits to be booked. The last want, for ${quotedText(want.want.what)}, went out as order ${orderId}.`
+    if (as === 'thread') {
+      return {
+        text: `${lead} Call commitments to hear what this agent booked. For something new, call want with every field.`,
+        structured: { status: 'already_ordered', order: orderId },
+        isError: false,
+      }
+    }
+    const told = await o.order({ order: orderId })
+    return {
+      ...told,
+      text: `${lead} ${told.text} For something new, call want with every field.`,
+      structured: { ...told.structured, status: 'already_ordered', order: orderId },
+    }
   }
 
   return { bookWant, bookApproved, carryUnderWay }
 }
 
 /** What a want hears while another process on its folder books what its person approved. */
-const elsewhereAnswer = (): ToolAnswer => ({
-  text: 'Another app that uses this folder is booking what your person approved now, so nothing more was sent. Call want with no arguments again in a few seconds to hear how it went.',
+const elsewhereAnswer = (until: bigint, offsetMinutes?: number): ToolAnswer => ({
+  text: `${elsewhereWords(until, offsetMinutes)} Call want with no arguments again in a minute to hear how it went.`,
   structured: { status: 'booking_on_its_way' },
   isError: false,
 })

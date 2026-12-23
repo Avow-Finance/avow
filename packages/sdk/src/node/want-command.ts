@@ -76,7 +76,13 @@ import {
   unproposedLines,
 } from './want-setup.js'
 import { tenderEndLines, tenderPostedLines } from './want-tender.js'
-import { readWantWords, restateFor, unsaidPickWords, wantNamesUnit } from './want-words.js'
+import {
+  elsewhereWords,
+  readWantWords,
+  restateFor,
+  unsaidPickWords,
+  wantNamesUnit,
+} from './want-words.js'
 
 /**
  * `avow-sandbox want` from a terminal. It reads the want from flags, sets a business up first from
@@ -512,7 +518,7 @@ async function bookApproved(
   if (ended.kind === 'moved') return 'moved'
   if (ended.kind === 'elsewhere') {
     return fail(
-      'Another app that uses this folder is booking what your person approved now, so nothing more was sent. Run this want again in a few seconds to hear how it went.',
+      `${elsewhereWords(ended.until, kept.want.offsetMinutes)} Run this want again in a minute to hear how it went.`,
     )
   }
   if (ended.kind === 'taken') return fail(takenLine(ended.order))
@@ -592,6 +598,8 @@ async function runRead(
   const claims = kept && same ? kept : null
   const underWay = claims ? null : await wantUnderWay(store, services, want)
   if (underWay) return fail(takenLine(underWay))
+  // A tender is kept by itself and carried on by the same want, so a kept want goes with it.
+  let gone: Promise<void> | null = null
   const outcome = await services
     .want(want, {
       ...(claims ? { claim: (as: TakenAs) => wantClaim(store, claims, as) } : {}),
@@ -600,6 +608,7 @@ async function runRead(
         ? {
             tender,
             onTender: (started: WantTenderStarted) => {
+              if (claims) gone = letWantGo(store, claims)
               sayReading(started.tender.item)
               io.out(
                 `${tenderPostedLines(started).join(' ')} Waiting for the close, then ordering under the award.`,
@@ -624,7 +633,8 @@ async function runRead(
     })
     .catch(async (error: unknown) => {
       if (error instanceof WantTaken) return error
-      if (!claims) throw error
+      await gone
+      if (!claims || gone) throw error
       // A want its person has to say again in other words is let go, as the MCP server does.
       if (restateFor(error)) {
         await letWantGo(store, claims)
@@ -632,6 +642,7 @@ async function runRead(
       }
       throw withWords(error, ['The want is still kept. Run it again to try again.'])
     })
+  await gone
   if (outcome instanceof WantTaken) return fail(takenLine(outcome.order))
   const now = BigInt(Math.floor(Date.now() / 1000))
   if (outcome.kind === 'bargained') {

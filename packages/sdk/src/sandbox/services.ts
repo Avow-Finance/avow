@@ -59,7 +59,7 @@ import {
   toWire,
 } from '@avow-finance/spec'
 import { type Address, type Hex, isAddressEqual, toHex } from 'viem'
-import { AvowApiError, routeAbsent, signingRequestKey } from '../http.js'
+import { AvowApiError, refusedOutright, routeAbsent, signingRequestKey } from '../http.js'
 import { quoteService } from '../service/quote.js'
 import { type SandboxAgent, sandboxAgent } from './agent.js'
 import type { KeptAuction } from './auction-kept.js'
@@ -228,6 +228,21 @@ export interface WantTendered {
   kind: 'tendered'
   tender: KeptWantTender
   end: WantTenderEnd
+}
+
+/**
+ * Avow couldn't be reached to say which limits hold or to approve a reserve, so nothing was
+ * reserved. That decides nothing about the order, which stays in the folder to carry on.
+ */
+export class ReserveUndecided extends Error {
+  readonly reason = 'service.unavailable' as const
+
+  constructor() {
+    super(
+      "Avow couldn't be reached while the reserve was being set up, so nothing was reserved. The order is kept.",
+    )
+    this.name = 'ReserveUndecided'
+  }
 }
 
 /** How a want ran, as `want` on `sandboxServices` takes it. */
@@ -1374,7 +1389,7 @@ export async function sandboxServices(o: MailboxOptions = {}): Promise<SandboxSe
     await p.claim?.taken(request.orderId)
     const order = await place(request).catch(async (error: unknown) => {
       // An order Avow refused outright was never held, so there's nothing to pick up later.
-      if (!(error instanceof AvowApiError) || error.definite) {
+      if (refusedOutright(error)) {
         await finishNow(request.orderId)
         if (purchase) await bought.put(purchase, now)
         else await bought.drop(next.first, now)
@@ -1596,6 +1611,8 @@ export async function sandboxServices(o: MailboxOptions = {}): Promise<SandboxSe
       if (result.ok) {
         fundedIn = result.commitment.reservedIn ?? null
       } else if (!(await context.held(commitmentId))) {
+        // Avow or the chain couldn't be read, which refuses nothing, so the order stays to carry on.
+        if (result.reason === 'service.unavailable') throw new ReserveUndecided()
         return { ok: false, reason: result.reason }
       }
       // Refused with the reserve on the lock means another run of this agent funded it meanwhile.
