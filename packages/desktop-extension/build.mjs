@@ -1,13 +1,12 @@
-// Packs the sandbox MCP server as a Claude Desktop extension. esbuild bundles the SDK's server and
-// everything it imports into one file, so the extension carries no node_modules, and the manifest
-// lists the tools the server answers with in a new folder. The bundle holds exactly what the server loads, and
-// the SDK's graph test pins that none of it holds the business's key. `mcpb pack` then zips the bundle into
-// dist/avow-sandbox.mcpb, which a person installs with a double-click.
+// Packs the sandbox MCP server as a Claude Desktop extension. The SDK's build writes the server and
+// everything it imports as one file, the same one `avow-sandbox init` keeps in the home folder, so
+// the extension carries no node_modules. The manifest lists the tools the server answers with in a
+// new folder. `mcpb pack` then zips them into dist/avow-sandbox.mcpb, which a person installs with a
+// double-click.
 
 import { copyFileSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
 import { packExtension, validateManifest } from '@anthropic-ai/mcpb'
-import { build } from 'esbuild'
 
 const here = (path) => fileURLToPath(new URL(path, import.meta.url))
 const bundle = here('dist/bundle/')
@@ -20,19 +19,11 @@ const { toolsIn } = await import(here('../sdk/dist/node/tool-sets.js'))
 rmSync(here('dist'), { recursive: true, force: true })
 mkdirSync(`${bundle}server`, { recursive: true })
 
-await build({
-  entryPoints: [server],
-  outfile: `${bundle}server/index.js`,
-  bundle: true,
-  platform: 'node',
-  format: 'esm',
-  target: 'node22',
-  logLevel: 'warning',
-  // A dependency that still uses require finds it in an ES module bundle through this.
-  banner: {
-    js: "import { createRequire as avowCreateRequire } from 'node:module'; const require = avowCreateRequire(import.meta.url);",
-  },
-})
+copyFileSync(here('../sdk/dist/server/mcp.js'), `${bundle}server/index.js`)
+copyFileSync(
+  here('../sdk/dist/server/THIRD-PARTY-LICENSES.txt'),
+  `${bundle}server/THIRD-PARTY-LICENSES.txt`,
+)
 
 const manifest = {
   manifest_version: '0.3',

@@ -1,16 +1,20 @@
 import { dirname, join } from 'node:path'
+import type { AgentPlace } from './agent-home.js'
 import {
   type ClientDeps,
   claudeCodeConfig,
   claudeCodeEntries,
   claudeDesktopConfig,
   cursorGlobalConfig,
+  cursorProjectConfig,
+  listed,
   MCP_CLIENTS,
   type McpClient,
   SERVER_NAME,
   type ServerAgent,
   serverAgentOf,
 } from './mcp-clients.js'
+import { readToolSets, type ToolSet } from './tool-sets.js'
 
 /**
  * Which MCP clients this machine has, and which agent each starts wherever it runs. The clients'
@@ -33,7 +37,7 @@ export function installedClients(deps: ClientDeps): McpClient[] {
   return MCP_CLIENTS.filter((c) => found[c])
 }
 
-const codexHome = (deps: Pick<ClientDeps, 'home' | 'codexHome'>) =>
+export const codexHome = (deps: Pick<ClientDeps, 'home' | 'codexHome'>) =>
   deps.codexHome ?? join(deps.home, '.codex')
 
 /** Where VS Code keeps the servers of the person's own profile on this platform. */
@@ -52,7 +56,13 @@ export function vscodeUserConfig(deps: Pick<ClientDeps, 'home' | 'platform' | 'a
  * that name, nothing, or a file that didn't read.
  */
 export type ClientAgent =
-  | { at: 'agent'; agent: ServerAgent }
+  | {
+      at: 'agent'
+      agent: ServerAgent
+      args: readonly string[]
+      /** The names of the environment variables it sets, which no command here ever sets. */
+      env: readonly string[]
+    }
   | { at: 'other' }
   | { at: 'none' }
   | { at: 'unread'; file: string }
@@ -63,12 +73,20 @@ function argsOf(entry: unknown): string[] | null {
   return Array.isArray(args) && args.every((a) => typeof a === 'string') ? args : null
 }
 
+/** The names of the environment variables a JSON entry sets. */
+export function envOf(entry: unknown): string[] {
+  const env = (entry as { env?: unknown } | null)?.env
+  return typeof env === 'object' && env !== null ? Object.keys(env).sort() : []
+}
+
 /** What an entry found under the server's name starts. */
 function startsOf(entry: unknown): ClientAgent {
   if (entry === undefined) return { at: 'none' }
   const args = argsOf(entry)
   const agent = args === null ? null : serverAgentOf(args)
-  return agent === null ? { at: 'other' } : { at: 'agent', agent }
+  return args === null || agent === null
+    ? { at: 'other' }
+    : { at: 'agent', agent, args, env: envOf(entry) }
 }
 
 /** The entry a JSON settings file holds under the server's name, in the key it keeps servers in. */
@@ -100,7 +118,7 @@ function fromJson(file: string, key: string, deps: ClientDeps): ClientAgent {
  * The words of a TOML list of strings, from just after its `[` up to its `]`, across lines, with
  * basic strings in double quotes and literal strings in single quotes, or null for anything else.
  */
-function tomlStrings(text: string): string[] | null {
+export function tomlStrings(text: string): string[] | null {
   const words: string[] = []
   let i = 0
   const skip = () => {
@@ -137,6 +155,9 @@ function tomlStrings(text: string): string[] | null {
   }
 }
 
+/** The table where Codex keeps the environment variables the server's entry sets. */
+const ENV_TABLE = new RegExp(`^\\s*\\[mcp_servers\\.["']?${SERVER_NAME}["']?\\.env\\]`, 'm')
+
 /**
  * What Codex's TOML settings start under the server's name, read from its table's `args`: a list of
  * strings on one line or several, quoted either way TOML allows. A form this doesn't read, such as
@@ -154,7 +175,10 @@ export function codexAgentOf(text: string, file: string): ClientAgent {
   const args = /^\s*args\s*=\s*\[/m.exec(body)
   if (args === null) return { at: 'other' }
   const words = tomlStrings(body.slice(args.index + args[0].length))
-  return words === null ? { at: 'unread', file } : startsOf({ args: words })
+  if (words === null) return { at: 'unread', file }
+  // The variables are in the table or in one of its own, and which they are isn't read.
+  const setsEnv = /^\s*env\s*=/m.test(body) || ENV_TABLE.test(text)
+  return startsOf({ args: words, env: setsEnv ? { env: '' } : {} })
 }
 
 /** What each client starts under Avow's server name in every folder. */
@@ -164,6 +188,11 @@ export function clientAgents(deps: ClientDeps): Record<McpClient, ClientAgent> {
     let text: string | null
     try {
       text = deps.read(file)
+    } catch {
+      return { at: 'unread', file }
+    }
+    try {
+      JSON.parse(text ?? '{}')
     } catch {
       return { at: 'unread', file }
     }
@@ -188,3 +217,35 @@ export function clientAgents(deps: ClientDeps): Record<McpClient, ClientAgent> {
     codex: codex(),
   }
 }
+
+/** The tool sets a server's line names after `--tools`, or null where it names none. */
+export function toolSetsOf(args: readonly string[]): ToolSet[] | null {
+  const words = args[args.indexOf('--tools') + 1]
+  return args.includes('--tools') && words !== undefined ? readToolSets(words).sets : null
+}
+
+/**
+ * The tool sets a client's line for this agent names now, which a line that takes its place keeps,
+ * or null where the client starts another agent or its line names none. Cursor keeps a folder
+ * agent in the folder's own file.
+ */
+export function toolSetsHeld(
+  client: McpClient,
+  place: AgentPlace,
+  deps: ClientDeps,
+): ToolSet[] | null {
+  const held =
+    client === 'cursor' && place.kind === 'folder'
+      ? fromJson(cursorProjectConfig(place.folder), 'mcpServers', deps)
+      : clientAgents(deps)[client]
+  if (held.at !== 'agent') return null
+  const same =
+    held.agent.kind === 'home'
+      ? place.kind === 'home' && held.agent.name === place.name
+      : place.kind === 'folder' && held.agent.folder === place.folder
+  return same ? toolSetsOf(held.args) : null
+}
+
+/** What a command says when the line it wrote kept the tool sets the one before it named. */
+export const keptToolSetsLine = (sets: readonly ToolSet[]): string =>
+  `It still lists the tool sets ${listed(sets)}, as before. Add --tools buying to list the buying tools alone.`

@@ -5,15 +5,15 @@ import {
   copyFileSync,
   existsSync,
   mkdirSync,
+  readdirSync,
   readFileSync,
   realpathSync,
   writeFileSync,
 } from 'node:fs'
 import { homedir } from 'node:os'
 import { delimiter, dirname, join, resolve } from 'node:path'
-import { fileURLToPath } from 'node:url'
 import { type AgentName, type AgentPlace, agentNameOf, agentWords, isFolder } from './agent-home.js'
-import { inFolder, shellLine } from './shell-words.js'
+import { inFolder, shellLine, windowsLine } from './shell-words.js'
 
 /** The MCP clients `avow-sandbox mcp add` sets up itself. Any other takes `mcp config`. */
 export const MCP_CLIENTS = ['claude-code', 'claude-desktop', 'cursor', 'vscode', 'codex'] as const
@@ -50,6 +50,10 @@ export interface ClientDeps {
   write(file: string, text: string): void
   backup(file: string): void
   isDir(path: string): boolean
+  /** The names in a folder, or none where it isn't there or can't be read. */
+  list(folder: string): string[]
+  /** Where a path leads once every link in it is followed, or null where nothing's there. */
+  real(path: string): string | null
   home: string
   platform: NodeJS.Platform
   appData: string | undefined
@@ -78,11 +82,27 @@ function onPath(command: string, env: NodeJS.ProcessEnv = process.env): boolean 
   return false
 }
 
+/**
+ * How a client's own command is started. It's often a .cmd file on Windows, which only the shell
+ * runs there, and Node hands that shell the words with no quotes, so a path with a space would
+ * come apart.
+ */
+export function clientStart(
+  platform: NodeJS.Platform,
+  command: string,
+  args: readonly string[],
+): { command: string; args: string[]; shell: boolean } {
+  return platform === 'win32'
+    ? { command: windowsLine([command, ...args]), args: [], shell: true }
+    : { command, args: [...args], shell: false }
+}
+
 export const machine: ClientDeps = {
   run(command, args, { quiet = false, cwd }: { quiet?: boolean; cwd?: string } = {}) {
-    const result = spawnSync(command, [...args], {
+    const start = clientStart(process.platform, command, args)
+    const result = spawnSync(start.command, start.args, {
       stdio: quiet ? 'ignore' : 'inherit',
-      shell: process.platform === 'win32',
+      shell: start.shell,
       cwd,
     })
     return !result.error && result.status === 0
@@ -94,6 +114,20 @@ export const machine: ClientDeps = {
   },
   backup: (file) => copyFileSync(file, `${file}.bak`),
   isDir: isFolder,
+  list(folder) {
+    try {
+      return readdirSync(folder)
+    } catch {
+      return []
+    }
+  },
+  real(path) {
+    try {
+      return realpathSync(path)
+    } catch {
+      return null
+    }
+  },
   home: homedir(),
   platform: process.platform,
   appData: process.env.APPDATA,
@@ -102,17 +136,11 @@ export const machine: ClientDeps = {
   onPath: (command) => onPath(command),
 }
 
-/**
- * The server's own script beside this module, as a client starts it, with any link in its path
- * followed, so the line names the file itself.
- */
-export function serverScript(): string {
-  const file = fileURLToPath(new URL('./mcp.js', import.meta.url))
-  try {
-    return realpathSync(file)
-  } catch {
-    return file
-  }
+/** The command and the server's file every line starts with, as `keepServer` gives them. */
+export interface ServerStart {
+  /** The script that finds Node, or Node itself on Windows. */
+  command: string
+  script: string
 }
 
 /** The server's name in every client. */
@@ -125,13 +153,13 @@ export const SERVER_NAME = 'avow-sandbox'
 export function serverLaunch(
   place: AgentPlace,
   toolSets: readonly string[] | null,
-  script: string = serverScript(),
+  start: ServerStart,
 ): ServerLaunch {
   const agent = place.kind === 'home' ? ['--agent', place.name] : ['--dir', place.folder]
   return {
     name: SERVER_NAME,
-    command: process.execPath,
-    args: [script, ...agent, ...(toolSets ? ['--tools', toolSets.join(',')] : [])],
+    command: start.command,
+    args: [start.script, ...agent, ...(toolSets ? ['--tools', toolSets.join(',')] : [])],
   }
 }
 
@@ -207,8 +235,8 @@ export function claudeCodeEntries(text: string, name: string): ClaudeCodeEntries
 }
 
 /**
- * Whether an entry starts Avow's MCP server against one agent, in either shape it's added in: node
- * running the package's `node/mcp.js` with `--dir <folder>` or `--agent <name>` right after it, as
+ * Whether an entry starts Avow's MCP server against one agent, in either shape it's added in: a
+ * command running a `node/mcp.js`, the kept copy's or the package's own, with `--dir <folder>` or `--agent <name>` right after it, as
  * `mcp add` and `init` write it, or `avow-sandbox mcp` with either, as the registry's listing runs
  * it. Anything else under the same name is someone's own, and `mcp add` leaves it alone.
  */
@@ -448,6 +476,9 @@ export interface Added {
 export const cursorGlobalConfig = (deps: Pick<ClientDeps, 'home'>) =>
   join(deps.home, '.cursor', 'mcp.json')
 
+/** Where Cursor keeps the servers it starts in one project. */
+export const cursorProjectConfig = (folder: string) => join(folder, '.cursor', 'mcp.json')
+
 /**
  * Adds the server to one MCP client, against the agent that `launch` names, which `r.place` says
  * where to find. A client with a command of its own for this gets that command, and a client whose
@@ -512,7 +543,7 @@ export function addToClient(
       // The project's own file, so the server reaches this folder's agent in this project only.
       // Cursor opens one project at a time, and the person opens the agent's folder to work with
       // it, so a second agent's folder keeps its own agent there with nothing to switch.
-      const file = join(r.place.folder, '.cursor', 'mcp.json')
+      const file = cursorProjectConfig(r.place.folder)
       const added = addToFile(file, launch, client, deps)
       return 'problem' in added
         ? { ok: false, message: added.problem }
@@ -559,7 +590,12 @@ interface Removed {
   /** The folder whose local entry it was, or null for the user-scope one. */
   folder: string | null
   restore: string
+  /** Whether it started the agent this command adds, so the new entry takes its place in full. */
+  sameAgent: boolean
 }
+
+const sameAgent = (a: readonly string[], b: readonly string[]): boolean =>
+  JSON.stringify(serverAgentOf(a)) === JSON.stringify(serverAgentOf(b))
 
 /**
  * Adds the server at Claude Code's user scope, so Claude Code starts this folder's agent in every
@@ -621,14 +657,22 @@ function addToClaudeCode(
     })
     if (!gone) stuck.push(folder)
     else if (!startsThis(entry.server, launch)) {
-      removed.push({ folder, restore: restoreLine(launch.name, entry.server, folder) })
+      removed.push({
+        folder,
+        restore: restoreLine(launch.name, entry.server, folder),
+        sameAgent: sameAgent(entry.server.args, launch.args),
+      })
     }
   }
   if (held.user !== null) {
     const was = held.user.server
     if (deps.run('claude', ['mcp', 'remove', '--scope', 'user', launch.name], { quiet: true })) {
       if (!startsThis(was, launch)) {
-        removed.push({ folder: null, restore: restoreLine(launch.name, was, null) })
+        removed.push({
+          folder: null,
+          restore: restoreLine(launch.name, was, null),
+          sameAgent: sameAgent(was.args, launch.args),
+        })
       }
     }
   }
@@ -652,7 +696,8 @@ function addToClaudeCode(
   const lines = [
     `Added. ${everywhereLine('claude-code', r.place)} ${PROJECT_FILE_NOTE} Start Claude Code in any folder by running claude, then ${r.next}.`,
     ...notes,
-    ...removedLines(removed),
+    // An older line for this same agent is one this command repaired, with nothing to put back.
+    ...removedLines(removed.filter((x) => !x.sameAgent)),
   ]
   for (const folder of stuck) {
     lines.push(

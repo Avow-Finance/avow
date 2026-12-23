@@ -56,6 +56,15 @@ describe("the agent's side of the SDK", () => {
     }
   })
 
+  it('leaves the same modules out of the one file every client starts', () => {
+    const text = readFileSync(join(DIST, 'server', 'mcp.js'), 'utf8')
+    // The build names each module it holds in a comment above it.
+    const held = new Set([...text.matchAll(/^\/\/ dist\/(.+\.js)$/gm)].map((m) => m[1] as string))
+    expect(held.has('node/mcp.js')).toBe(true)
+    expect(held.has('sandbox/agent.js')).toBe(true)
+    expect(BUSINESS_SIDE.filter((m) => held.has(m))).toEqual([])
+  })
+
   it('keeps the auction calls and the commands and tools that run them free of the business key', () => {
     for (const entry of [
       'sandbox/auctions.js',
@@ -97,7 +106,14 @@ describe("the agent's side of the SDK", () => {
   it('keeps the commands that make, list, switch and move named agents away from every key', () => {
     // init and agent make and move folders and write the clients' settings. They load neither the
     // business's key nor the agent's, so nothing they print can carry one.
-    for (const entry of ['node/agent-commands.js', 'node/client-agents.js', 'node/agent-home.js']) {
+    for (const entry of [
+      'node/agent-commands.js',
+      'node/client-agents.js',
+      'node/agent-home.js',
+      'node/lasting-server.js',
+      'node/update.js',
+      'node/remove.js',
+    ]) {
       const loaded = graph(entry)
       expect(
         BUSINESS_SIDE.filter((m) => loaded.has(m)),
