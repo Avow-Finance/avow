@@ -153,6 +153,22 @@ export function setRequestClient(label: string | null): void {
   requestClient = clientLabelOf(label)
 }
 
+/**
+ * `send` with every signed request to Avow naming the client `client` gives, in place of any this
+ * process set. A server that holds many agents gives each one its own, so no business's console ever
+ * shows the client another person works in. With no name, the request names none.
+ */
+export const fetchAsClient =
+  (send: typeof fetch, client: () => string | null): typeof fetch =>
+  (input, init) => {
+    const headers = new Headers(init?.headers)
+    if (!headers.has('authorization')) return send(input, init)
+    const label = clientLabelOf(client())
+    if (label) headers.set(CLIENT_HEADER, label)
+    else headers.delete(CLIENT_HEADER)
+    return send(input, { ...init, headers })
+  }
+
 export interface AvowRequestConfig {
   /**
    * The deployment's origin, such as `https://api.testnet.avow.finance`. It is the audience every

@@ -14,7 +14,7 @@ It lists the `avow-sandbox` package on npm, run over stdio as `npx avow-sandbox 
 
 ## After each release
 
-1. The version bump raises `version` and `packages[0].version` in `server.json`, and the server's own version in `packages/sdk/src/node/mcp.ts`, along with every public package. The SDK's tests fail until it does.
+1. The version bump raises `version` and `packages[0].version` in `server.json`, and the server's own version in `packages/sdk/src/node/mcp-version.ts`, along with every public package. The SDK's tests fail until it does.
 2. Once the Release workflow has published, check npm has the version with its name. `npm view avow-sandbox@<version> mcpName` prints `io.github.Avow-Finance/avow-sandbox`.
 3. Install `mcp-publisher` with `brew install mcp-publisher`, or from the [registry's releases](https://github.com/modelcontextprotocol/registry/releases).
 4. From the root of this repo, checked out at the release commit, run these in order.

@@ -1,4 +1,4 @@
-import type { MCP_TOOLS } from './mcp.js'
+import type { MCP_TOOLS } from './mcp-tools.js'
 
 /**
  * Where each MCP tool and each `avow-sandbox` command runs, in one place. `testnet` runs today on
