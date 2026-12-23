@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import { commandZone, exactTimeIn, mcpZone } from './local-time.js'
 import { NO_BROWSER_ENV } from './open-approval.js'
 
@@ -27,6 +27,39 @@ describe("the time zone of the person's computer", () => {
     }
     expect(mcpZone({ ...MAC, client: null })).toBeNull()
     expect(mcpZone({ ...MAC, client: 'batch-runner' })).toBeNull()
+  })
+})
+
+describe('a clock that belongs to no person', () => {
+  const DESKTOP = { platform: 'linux' as const, env: { DISPLAY: ':0' } }
+  const none = () => false
+  afterEach(() => vi.unstubAllEnvs())
+
+  it('reads a Linux desktop, which nothing marks as a container', () => {
+    expect(commandZone(DESKTOP, none)).toBe(HERE)
+    expect(mcpZone({ ...DESKTOP, client: 'claude-code' }, none)).toBe(HERE)
+  })
+
+  it.each(['/.dockerenv', '/run/.containerenv', '/run/systemd/container'])(
+    'reads no zone where %s marks a container, whatever display it was given',
+    (mark) => {
+      const exists = (path: string) => path === mark
+      expect(commandZone(DESKTOP, exists)).toBeNull()
+      expect(mcpZone({ ...DESKTOP, client: 'claude-code' }, exists)).toBeNull()
+    },
+  )
+
+  it.each(['container', 'KUBERNETES_SERVICE_HOST'])('reads no zone where %s is set', (name) => {
+    const place = { ...DESKTOP, env: { ...DESKTOP.env, [name]: 'podman' } }
+    expect(commandZone(place, none)).toBeNull()
+  })
+
+  it('takes a zone the computer never set for none', () => {
+    vi.stubEnv('TZ', '')
+    // Node names the zone of an empty TZ, and no calendar can read that name.
+    expect(Intl.DateTimeFormat().resolvedOptions().timeZone).toBe('Etc/Unknown')
+    expect(commandZone(MAC)).toBeNull()
+    expect(mcpZone({ ...MAC, client: 'claude-code' })).toBeNull()
   })
 })
 
