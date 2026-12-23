@@ -140,12 +140,7 @@ function isWritten(dir: string, name: string): boolean {
  * Writes a file whole: beside its place, onto the disk, then renamed over what was there. `ready`
  * runs just before the rename and throws where the file may no longer be replaced.
  */
-function writeWhole(
-  file: string,
-  content: Buffer | string,
-  mode: number,
-  ready: () => void,
-): void {
+function writeWhole(file: string, content: Buffer | string, mode: number, ready: () => void): void {
   const temporary = `${file}.${process.pid}-${randomBytes(4).toString('hex')}.tmp`
   try {
     const fd = openSync(temporary, 'wx', mode)

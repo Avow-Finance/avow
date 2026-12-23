@@ -183,11 +183,12 @@ export function judgeLock(
   }
 }
 
-/** A lock taken, or why it wasn't, with the file to remove once no listener runs. */
+/**
+ * A lock taken, or why it wasn't, with the file to remove once no listener runs. `holds` reads the
+ * lock again, and says whether it's still this process's.
+ */
 export type ListenLock =
-  /** `holds` reads the lock again, and says whether it's still this process's. */
-  | { ok: true; release: () => void; holds: () => boolean }
-  | { ok: false; why: string; file: string }
+  { ok: true; release: () => void; holds: () => boolean } | { ok: false; why: string; file: string }
 
 /** Writes the lock in one step, so nobody reads it half written: a hard link, or else a fresh file. */
 function create(file: string, temp: string, text: string): boolean {

@@ -367,7 +367,8 @@ describe('deleting the kept server', () => {
         link(at, join(agent, 'agent.json'))
         const before = readdirSync(dir, { recursive: true }).sort()
         const change = keepServer({ home, carried: carried('1.1.0') })
-        if (names.includes(name)) await expect(change, name).rejects.toThrow(`${at} holds something`)
+        if (names.includes(name))
+          await expect(change, name).rejects.toThrow(`${at} holds something`)
         else await change
         await expect(removeServer(home), `${how} ${name}`).rejects.toThrow(`${at} holds something`)
         expect(readFileSync(join(agent, 'agent.json'), 'utf8'), `${how} ${name}`).toBe(key)
@@ -391,7 +392,7 @@ describe('deleting the kept server', () => {
   })
 })
 
-describe.skipIf(process.platform === 'win32')('a command paused while it changes the server', () => {
+describe.skipIf(process.platform === 'win32')('a command paused part way', () => {
   /** Starts a command for 1.0.0 over 0.9.0 and stops it once it has compared the two. */
   const paused = async () => {
     const home = tempFolder('avow paused ')
