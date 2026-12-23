@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { TRIAL_SENTENCE } from '../sandbox/trial.js'
-import { INSTRUCTIONS, MCP_TOOLS, NOT_CONNECTED } from './mcp.js'
+import { MCP_TOOLS } from './mcp.js'
+import { INSTRUCTIONS, NOT_CONNECTED } from './mcp-instructions.js'
 import { setupAnswer } from './mcp-setup.js'
 import { SETUP_INPUT_SHAPE } from './setup-input.js'
 import {

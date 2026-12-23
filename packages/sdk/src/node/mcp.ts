@@ -147,6 +147,7 @@ import {
 } from './mcp-clients.js'
 import { COMMITMENTS_TOOL_DEF, commitmentsTool } from './mcp-commitments.js'
 import { type Connection, mcpConnection } from './mcp-connection.js'
+import { INSTRUCTIONS, NOT_CONNECTED } from './mcp-instructions.js'
 import { SETUP_TOOL_DEFS, SETUP_TOOLS, type SetupTool, setupTools } from './mcp-setup.js'
 import { SLICE_TOOL_DEFS, SLICE_TOOLS, type SliceTool, sliceTools } from './mcp-slices.js'
 import { WANT_TOOL_DEF, wantBooking } from './mcp-want.js'
@@ -202,7 +203,7 @@ import {
   toolsIn,
   WANT_NEEDS_NO_SET,
 } from './tool-sets.js'
-import { BUSINESS_IF_SAID, folderNamesDemoGpu, onceConnected, WANT_FIRST } from './want-first.js'
+import { folderNamesDemoGpu, onceConnected, WANT_FIRST } from './want-first.js'
 import { BOOK_PENDING_WANT, wantSetupTool } from './want-setup.js'
 import { wantTenderTool, withTenderDeferred, withTenderPick } from './want-tender.js'
 
@@ -1326,9 +1327,6 @@ function runnerSession(avowDir: string): string | null {
 }
 
 const when = (seconds: number) => new Date(seconds * 1000).toISOString()
-
-/** What the model hears when this folder's agent has asked no business for authority yet. */
-export const NOT_CONNECTED = `This agent isn't connected to a business yet. ${WANT_FIRST} Give want their sentence alone, and it proposes the business and that one booking, and books once they approve. ${BUSINESS_IF_SAID} Call set_up_avow only for a budget with no particular purchase, and connect only for a business your person already has, with no business unless they gave you its ID.`
 
 /**
  * What the model hears about the agent's connection. `asked` is the business a connect call named,
@@ -3332,9 +3330,6 @@ function sentWhole(output: NodeJS.WritableStream): Promise<void> {
     output.write('', over)
   })
 }
-
-/** What the server tells every client about its tools, after the agent's folder. */
-export const INSTRUCTIONS = `These tools act as one business's agent on Avow's sandbox, on Tempo's testnet, with test dollars. ${WANT_FIRST} With no business yet, want needs only their sentence and proposes the setup and that one booking behind one link, and with a business it books within the mandate. Otherwise, until the agent is connected, connect asks a business your person already has for authority, or set_up_avow sets a new business up with a budget and no particular purchase, and either gives a link for the person to approve on their phone, or opens that page in their browser when this server runs on the computer they're at. Only they approve, and the agent's key never leaves this machine. The server lists the buying tools first. When your person asks you to sell, to bargain, to start workers, to run an auction or for the advanced tools, call enable_tools with that set before you look for a tool. book books Avow's demo GPU supplier, avow-demo-gpu, alone, so call book when your person asks for that supplier by name and want for anything else. book is listed until the agent connects, then where its mandate names that supplier or a GPU booking waits on a person, and enable_tools with gpu_demo lists it otherwise. When your person asks what you committed them to, what's due, what they can still cancel free, how much is held, what's left, or why you chose a seller, call commitments. Call status or setup_status with wait_seconds to hear the moment the approval lands, then carry on with the task you were given, within the mandate, without waiting to be asked again. Once connected, the agent commits the business only within the mandate the business signed. A refusal comes from the SDK checking the mandate on this machine, from Avow, from Avow's relay, from the lock or from the account's keychain. It names which, gives the reason code and the amounts, and says when the same booking could pass. A reserve that never landed with no reason given comes back as a failure, and the same booking might pass on another try.`
 
 /**
  * Serves MCP over stdio, a JSON-RPC message per line, for the agent in `dir`. When the client
