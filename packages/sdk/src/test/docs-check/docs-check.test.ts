@@ -291,6 +291,10 @@ describe('a command line a page shows', () => {
     expect(argumentsProblem(['agent', 'use', 'buyer', 'claude-code'])).toBeNull()
     expect(argumentsProblem(['agent', 'switch', 'buyer'])).toMatch(/^agent takes list/)
     expect(argumentsProblem(['mcp', '--agent', 'buyer', '--dir', '.'])).toMatch(/not both\.$/)
+    expect(argumentsProblem(['update', '--allow-older'])).toBeNull()
+    expect(argumentsProblem(['update', '--allow-odler'])).toMatch(/^update takes nothing but/)
+    expect(argumentsProblem(['remove'])).toBeNull()
+    expect(argumentsProblem(['remove', 'claude-code'])).toBe('remove takes nothing after it.')
     const lines = pageCommands(
       page(
         [

@@ -13,6 +13,7 @@ import { readLoopArgs } from '../../node/loop.js'
 import { readOrderArgs } from '../../node/mailbox.js'
 import { readMcpAddArgs, readServerArgs } from '../../node/mcp.js'
 import { MCP_CLIENTS } from '../../node/mcp-clients.js'
+import { readRemoveArgs } from '../../node/remove.js'
 import { readSince } from '../../node/sales.js'
 import { readSellLoopArgs } from '../../node/sell-loop.js'
 import { readSellArgs } from '../../node/sell-setup.js'
@@ -29,6 +30,7 @@ import { readThen } from '../../node/then.js'
 import { readCounterFlags, readNegotiateFlags } from '../../node/thread-commands.js'
 import { readToolSets } from '../../node/tool-sets.js'
 import { readTryArgs } from '../../node/try.js'
+import { readUpdateArgs } from '../../node/update.js'
 import { readVerifyArgs } from '../../node/verify.js'
 import { readWantCommand } from '../../node/want-command.js'
 import { readWantWords } from '../../node/want-words.js'
@@ -339,6 +341,8 @@ export const READERS: Record<string, Reader> = {
   help: (args) => ({ all: args.includes('--all') }),
   init: (args) => readInitArgs(args),
   agent: (args) => readAgentArgs(args),
+  update: (args) => readUpdateArgs(args),
+  remove: (args) => readRemoveArgs(args),
   connect: withThen('connect', (args) => readConnectArgs(args)),
   'set-up': withThen('set-up', (args) => upToFile((readFile) => readSetUpArgs(args, readFile))),
   offer: (args) => readOfferArgs(args),
