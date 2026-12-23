@@ -216,13 +216,16 @@ describe('the guide to the reason codes', () => {
         /The business's administrator raises the price limit from the agent's page in the console, since `request_change` carries no field for it\./,
       'mandate.over_payment_limit':
         /The business's administrator changes the agent's limits from its page in the console, since no request lifts this one\./,
+      // One budget covers every agent of the business, and no agent asks for more of it.
+      'business.over_budget':
+        /^Wait until earlier bookings are 7 days old, .* only the business's administrator changes the budget, with the passkey, and no request raises it\./,
       // The keychain's limits sit on the chain, where no request and no approval from Avow reach.
       'keychain.over_daily_limit':
         /^Wait until the key's day starts again, .* The business's administrator sets a higher daily limit from the agent's page in the console, and no request lifts it\.$/,
       'keychain.over_one_time_limit':
         /^Waiting or sending it again changes nothing\. .* another booking takes new authority from the business's administrator\.$/,
     }
-    const limits = codes.filter((code) => /^(mandate|keychain)\.over_/.test(code))
+    const limits = codes.filter((code) => /^(mandate|keychain|business)\.over_/.test(code))
     expect(limits.sort()).toEqual(Object.keys(LIFTS).sort())
     expect(limits.filter((code) => !LIFTS[code]?.test(REASON_GUIDE[code].next))).toEqual([])
   })

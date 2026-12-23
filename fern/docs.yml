@@ -86,6 +86,8 @@ navigation:
             path: ./docs/pages/approval-requests.mdx
           - page: Price limits
             path: ./docs/pages/price-limits.mdx
+          - page: A budget for the whole business
+            path: ./docs/pages/business-budget.mdx
           - page: Slices for workers
             path: ./docs/pages/slices.mdx
           - page: Embeds

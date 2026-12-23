@@ -1,0 +1,77 @@
+---
+title: A budget for the whole business
+slug: docs/reference/business-budget
+subtitle: 'One amount for everything the agents of a business book in any 7 days, who sets it and who enforces it. Not live yet.'
+---
+
+**This isn't live yet.** No Avow deployment takes a business's budget, and nothing holds an agent to one today. This page describes the messages in `@avow-finance/spec`, so what gets built matches them. Until it's live, each agent is held to the limits in its own [mandate](/docs/concepts/mandate) alone.
+
+A business sets one amount, such as \$500, and everything its agents book in any 7 days has to fit inside it. Two agents with \$300 each can book \$600 between them today. With a \$500 budget, they stop at \$500. Each agent's own limits still hold, so the lower one decides.
+
+The budget is optional. A business that sets none is held to nothing here.
+
+## Who enforces it
+
+Avow's API alone. The lock takes no reserve without Avow's approval, so an agent that skips the SDK is refused all the same. The lock never reads a price, and the keychain knows only its own agent's key. Wherever the budget is shown, it carries one label, `BUSINESS_BUDGET_LABEL`.
+
+> Avow checks this before every booking an agent makes. The chain doesn't.
+
+It never carries the two-layer label a [price limit](/docs/reference/price-limits) has.
+
+## What counts
+
+- **The full price of each booking by any of the business's agents or their workers**, from the moment Avow approves its reserve. The price is the one `termsPrice` reads from the terms.
+- **A revoked agent's bookings still count**, so replacing an agent never starts the week again.
+- **A booking leaves the count 7 days after its approval.** The window rolls, so there's no day of the week when it resets.
+- **A price comes back sooner only when no commitment was ever made**, by the same [table](/docs/reference/price-limits#what-each-booking-counts-toward) as an agent's limit over a period. A free cancellation, a charge or a release gives nothing back.
+- **A booking the passkey approved by itself doesn't count.** The budget covers what agents book on their own. The agent's own limits still count that booking.
+
+## Asking whether a price fits
+
+An agent or a worker posts a `BusinessBudgetRead` to `SANDBOX_PATHS.businessBudget`, signed by the key that would ask for the reserve.
+
+| Field | What it is |
+| --- | --- |
+| `price` | The booking's whole price, in micros |
+| `excluding` | A commitment to leave out, for an agent about to fund one Avow already approved. Optional |
+
+Avow answers with a `BusinessBudgetStanding`. It's `{ "budget": null }` for a business with no budget, and otherwise carries three fields.
+
+```json
+{
+  "budget": { "number": "1", "amount": "500000000" },
+  "used": "380000000",
+  "fits": "1798358400"
+}
+```
+
+| Field | What it is |
+| --- | --- |
+| `budget` | The amount in micros, and the number of the change that set it |
+| `used` | What counts now, in micros. It can be above the amount after the budget is lowered |
+| `fits` | `now`, `never` for a price above the whole budget, or the unix time from which the price fits |
+
+The answer is a reading at that moment and holds no room. Another agent can take the room first, and a time in `fits` moves later when an agent books more. `businessBudgetStanding` holds the rule, and Avow's reserve check is to use the same one.
+
+A booking that doesn't fit is refused as [`business.over_budget`](/docs/reference/refusal-codes#businessover_budget), and no money moves. No agent can ask for a larger budget.
+
+## Setting, changing or removing it
+
+The business's administrator signs a `BusinessBudgetChange` with the account's passkey, on Avow's site. No tool, command or SDK call an agent can reach signs or sends one.
+
+| Field | Type | What it is |
+| --- | --- | --- |
+| `businessId` | `string` | The business |
+| `account` | `address` | The business's account |
+| `number` | `uint64` | This change's place among the business's changes, from 1 |
+| `amount` | `uint256` | The new amount in micros. In JSON, `null` removes the budget, and it signs as zero |
+| `expiry` | `uint64` | The unix time after which Avow won't take it, at most 5 minutes ahead |
+
+It's EIP-712 typed data at version 1, under the business's own lock. The passkey signs its digest, `businessBudgetChangeDigest`. An amount of zero is refused, so a removal and a budget can never be mistaken for each other.
+
+Two checks decide whether a change is taken.
+
+1. `businessBudgetChangeProofProblem` reads who signed. It takes only the account's own passkey, used on Avow's site, with the checks a [setup's approval](/docs/reference/business-activation) gets. An admin key's signature is refused, and so is a bare key's. A software passkey built on purpose passes these checks, so they don't prove a person approved.
+2. `businessBudgetChangeOrderProblem` reads when. The change can't have expired, and its number has to be the one after the newest change Avow holds, removals included. Any other number is refused as [`business.budget_changed`](/docs/reference/refusal-codes#businessbudget_changed), so an old approval can't be sent again or land over a newer budget.
+
+Lowering the budget below what's already booked undoes nothing. New bookings stop until enough of the earlier ones are 7 days old.

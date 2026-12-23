@@ -16,6 +16,11 @@ import type {
   TenderNotice,
   tenderNoticeTypedData,
 } from './auction-notice.js'
+import type {
+  BUSINESS_BUDGET_CHANGE_TYPES,
+  BusinessBudgetChange,
+  businessBudgetChangeTypedData,
+} from './business-budget-change.js'
 import type { FIRM_QUOTE_TYPES, FirmQuote, firmQuoteTypedData } from './firm-quote.js'
 import type {
   FIRM_QUOTE_OPT_IN_TYPES,
@@ -1171,6 +1176,7 @@ export type AvowTypedData =
   | ReturnType<typeof auctionAwardTypedData>
   | ReturnType<typeof firmQuoteTypedData>
   | ReturnType<typeof firmQuoteOptInTypedData>
+  | ReturnType<typeof businessBudgetChangeTypedData>
 
 export type MessageType = AvowTypedData['primaryType']
 
@@ -1215,6 +1221,10 @@ interface InterfacesMatchTables {
   FirmQuoteOptIn: SameFields<
     keyof FirmQuoteOptIn,
     FieldNames<typeof FIRM_QUOTE_OPT_IN_TYPES.FirmQuoteOptIn>
+  >
+  BusinessBudgetChange: SameFields<
+    keyof BusinessBudgetChange,
+    FieldNames<typeof BUSINESS_BUDGET_CHANGE_TYPES.BusinessBudgetChange>
   >
   SetupApproval: SameFields<
     keyof SetupApproval,
@@ -1313,6 +1323,7 @@ const _interfacesMatchTables: InterfacesMatchTables = {
   AuctionAward: true,
   FirmQuote: true,
   FirmQuoteOptIn: true,
+  BusinessBudgetChange: true,
   SetupApproval: true,
   SetupSigningKey: true,
   ApprovalDecision: true,
@@ -1410,6 +1421,8 @@ export function digestOf(td: AvowTypedData): Hex {
     case 'FirmQuote':
       return hashTypedData(td)
     case 'FirmQuoteOptIn':
+      return hashTypedData(td)
+    case 'BusinessBudgetChange':
       return hashTypedData(td)
   }
 }

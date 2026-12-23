@@ -3,6 +3,10 @@ import { describe, expect, it } from 'vitest'
 import { type ApprovalRequest, approvalDecisionTypedData } from './approval-request.js'
 import { type AuctionAward, auctionAwardTypedData } from './auction-award.js'
 import { auctionNoticeTypedData, tenderNoticeTypedData } from './auction-notice.js'
+import {
+  type BusinessBudgetChange,
+  businessBudgetChangeTypedData,
+} from './business-budget-change.js'
 import { testnetDemoTerms } from './demo.js'
 import {
   type Acceptance,
@@ -366,10 +370,19 @@ const firmQuoteOptIn: FirmQuoteOptIn = {
   signedAt: tender.closesAt,
 }
 
+const budgetChange: BusinessBudgetChange = {
+  businessId: 'biz_buyer',
+  account: tender.agentKey,
+  number: 1n,
+  amount: 500_000_000n,
+  expiry: tender.closesAt,
+}
+
 const builders = {
   award: (d = DOMAIN) => auctionAwardTypedData(auctionAward, d),
   firmQuote: (d = DOMAIN) => firmQuoteTypedData(firmQuote, d),
   firmQuoteOptIn: (d = DOMAIN) => firmQuoteOptInTypedData(firmQuoteOptIn, d),
+  budgetChange: (d = DOMAIN) => businessBudgetChangeTypedData(budgetChange, d),
   tender: (d = DOMAIN) => tenderNoticeTypedData(tender, d),
   auction: (d = DOMAIN) => auctionNoticeTypedData(auction, d),
   bid: (d = DOMAIN) => sealedBidTypedData(bid, d),
@@ -446,6 +459,7 @@ describe('signed messages', () => {
       AuctionAward: { typedData: builders.award(), from: auctionAward },
       FirmQuote: { typedData: builders.firmQuote(), from: firmQuote },
       FirmQuoteOptIn: { typedData: builders.firmQuoteOptIn(), from: firmQuoteOptIn },
+      BusinessBudgetChange: { typedData: builders.budgetChange(), from: budgetChange },
       SetupSigningKey: { typedData: builders.setupSigningKey(), from: setupKeys },
       Mandate: { typedData: builders.mandate(), from: mandate },
       SellerMandate: { typedData: builders.sellerMandate(), from: sellerMandate },
