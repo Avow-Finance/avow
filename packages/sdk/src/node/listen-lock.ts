@@ -188,7 +188,8 @@ export function judgeLock(
  * lock again, and says whether it's still this process's.
  */
 export type ListenLock =
-  { ok: true; release: () => void; holds: () => boolean } | { ok: false; why: string; file: string }
+  | { ok: true; release: () => void; holds: () => boolean }
+  | { ok: false; why: string; file: string }
 
 /** Writes the lock in one step, so nobody reads it half written: a hard link, or else a fresh file. */
 function create(file: string, temp: string, text: string): boolean {
