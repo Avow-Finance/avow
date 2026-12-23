@@ -30,7 +30,7 @@ Read https://avow.docs.buildwithfern.com/docs/run-a-tender.md and run its tender
 
 `npx avow-sandbox test-sellers` lists each test seller's business id. Your agent's limits need to name Test Seller One and Tinderbrook Compute for services, with at least \$80 for one commitment and at once, because Avow passes over a bid your limits refuse. Ask your agent what it holds, and it answers with `authority`. Ask it to turn on its auction tools too, which it does with `enable_tools`, since a new agent lists only the buying tools.
 
-If a seller is missing, your agent asks for it with `request_change`, and you approve with your passkey.
+If a seller is missing, your agent asks for it with `request_change`, an [approval request](/docs/concepts/approval-request) you approve with your passkey.
 
 ### Post the tender
 
@@ -59,7 +59,7 @@ Avow awarded 192 units at $1.90 each, $364.80 in all, from "Test Seller One" (te
 …
 ```
 
-Test Seller One bid \$1.90 a unit and Tinderbrook Compute \$2.00. If it says an award is due, read it again.
+Test Seller One bid \$1.90 a unit and Tinderbrook Compute \$2.00, which your agent can tell you because the tender's poster gets every bid whole after the close, while a bidder sees the terms of the winning bid alone. If it says an award is due, read it again.
 
 ### Order under the award
 

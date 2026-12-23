@@ -1313,4 +1313,55 @@ describe('how a quantity splits', () => {
       split: { count: 8, length: 24, unit: 'hour' },
     })
   })
+
+  it('splits a stated total when the words also give the one count and one length behind it', () => {
+    for (const words of [
+      '192 H100 hours (8 H100s for 24 hours) by Friday, no more than $400',
+      '8 H100s for 24 hours (192 H100 hours) by Friday, no more than $400',
+      '192 H100 hours, 8 H100s for a day',
+    ]) {
+      expect(readAskedQuantity({ what: 'H100 hour', quantity: 192 }, words), words).toEqual({
+        split: { count: 8, length: 24, unit: 'hour' },
+      })
+    }
+  })
+
+  it('leaves a stated total whole when the words give no one count and length that make it', () => {
+    const whole: [words: string, what: string, quantity: number][] = [
+      ['48 GPU hours over 3 days', 'GPU hour', 48],
+      ['192 H100 hours', 'H100 hour', 192],
+      ['192 H100 hours on 8 H100s', 'H100 hour', 192],
+      ['192 H100 hours, 8 H100s for 12 hours', 'H100 hour', 192],
+      ['192 H100 hours, 8 H100s for 24 hours, 2 runs', 'H100 hour', 192],
+      ['192 H100 hours, 2 nodes of 4 H100s for 24 hours', 'H100 hour', 192],
+      ['80 H100 hours, 8 H100s for 2 hours a day for 5 days', 'H100 hour', 80],
+      ['24 H100 hours, an H100 for 24 hours', 'H100 hour', 24],
+      ['192 H100 hours, 8 to 10 H100s for 24 hours', 'H100 hour', 192],
+      ['5,760 H100 hours, 8 H100s for a month', 'H100 hour', 5760],
+    ]
+    for (const [words, what, quantity] of whole) {
+      expect(readAskedQuantity({ what, quantity }, words), words).toEqual({ split: null })
+    }
+  })
+
+  it('passes and refuses the quantities it did before a stated total was split', () => {
+    // Every quantity up to 400 that each wording passed when a stated total never split.
+    const before: [words: string, passes: number[]][] = [
+      ['192 H100 hours (8 H100s for 24 hours)', [192]],
+      ['8 H100s for 24 hours (192 H100 hours) by Friday, no more than $400', [192]],
+      ['192 H100 hours, 8 H100s for 12 hours', [96, 192]],
+      ['192 H100 hours, 8 H100s for 24 hours, 2 runs', [48, 192, 384]],
+      ['192 H100 hours on 8 H100s', [192]],
+      ['48 H100 hours over 3 days', [48]],
+    ]
+    for (const [words, passes] of before) {
+      const now = Array.from({ length: 400 }, (_, i) => i + 1).filter(
+        (quantity) => verdict(words, 'H100 hour', null, quantity) === 'pass',
+      )
+      expect(now, words).toEqual(passes)
+    }
+    expect(verdict('192 H100 hours (8 H100s for 24 hours)', 'H100 hour', null, 8)).toBe(
+      'want.quantity_unaccounted',
+    )
+  })
 })

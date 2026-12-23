@@ -1,0 +1,47 @@
+---
+title: Slice
+slug: docs/concepts/slices
+subtitle: How an agent hands a worker a narrower piece of its own authority, what a slice may hold and who holds a worker to it.
+---
+
+A slice is a narrower piece of its own authority that an agent hands a worker it starts, so a person signs once for the agent and never for each worker. An agent that may hold \$1,000 at once hands two workers \$600 each, and when the first holds \$600 the second can hold only \$400, since together they never pass the agent's \$1,000.
+
+## Why slices
+
+An agent that splits a task among workers shouldn't hand each one its whole budget, and its person shouldn't have to approve every worker. A slice gives a worker just what its part needs. It only ever narrows authority, which is why an agent may hand one out without asking.
+
+## What a slice may hold
+
+A slice carries the kinds of limit a [mandate](/docs/concepts/mandate) carries, and each has to sit inside its parent's.
+
+- It names only suppliers and categories its parent names.
+- Its most for one commitment and its most at once are no larger.
+- It ends no later.
+- It sends at least as many bookings to a person as its parent does, never fewer.
+
+A worker can hand a slice of its slice to a worker of its own, down to four levels below the mandate. Every slice traces back to the mandate a person signed.
+
+## What workers hold together
+
+Slices can promise more on paper than their parent holds, as the two \$600 slices under \$1,000 do. What counts is what's actually held. A reserve passes only when every level above it has room, the worker's slice, each slice above it and the agent's mandate, so everything a parent's workers hold together never passes the parent.
+
+## Who holds a worker to it
+
+- **A slice's own limits** are held by two layers, the SDK and Avow's API, and wherever they're shown they're labelled with those two.
+- **The mandate above every slice** is still held by the lock and Tempo's keychain. No slice, and no number of slices, gets past what the person signed.
+
+A worker has a key of its own, which signs its requests to Avow so Avow knows which slice is acting. That key goes on no keychain and funds nothing. The [agent's key](/docs/concepts/agent-key) funds every reserve its workers make, from the agent's own process, and a worker never holds it.
+
+## Ending one
+
+An agent can narrow or end any slice in its own tree of workers. Ending is for good, and a worker's key that was ended never holds a slice again. An agent can revoke no other agent and nothing outside its own tree. Stopping the agent itself is the administrator's step, with the passkey, and since the agent's key funds every worker's reserve, its workers can fund nothing after that.
+
+## What it doesn't do yet
+
+A worker runs only on its agent's machine, in the agent's process or another process beside it. A worker on another machine can't reach the agent's key, so it needs a mandate of its own that a person signs.
+
+## Related
+
+- [Mandate](/docs/concepts/mandate), what a slice divides
+- [Agent's key](/docs/concepts/agent-key), the key that funds a worker's reserves
+- [Slices for workers](/docs/reference/slices), the tools, the calls and every check in full
