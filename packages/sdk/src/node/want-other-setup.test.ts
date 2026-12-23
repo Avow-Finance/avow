@@ -1,14 +1,18 @@
 import { SERVICE, type SetupRequest, termsHash } from '@avow-finance/spec'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { savedSetup } from '../sandbox/setup-request.js'
+import { type AgentItem, loadAgentItem, saveAgentItem } from '../sandbox/store.js'
 import {
   type BookedWant,
+  isWantSetup,
+  type KeptSetup,
   keepOpenWant,
   keepProposedWant,
   loadPendingWant,
   type PendingWant,
   savePendingWant,
 } from '../sandbox/want-setup.js'
+import { folderWithAgent } from '../test/agent-folder.js'
 import {
   budgetInput,
   closed,
@@ -18,7 +22,7 @@ import {
   unheardFolder,
   wanted,
 } from '../test/want-processes.js'
-import { avow } from '../test/want-setup-avow.js'
+import { avow, TINDERBROOK } from '../test/want-setup-avow.js'
 import type { mcpSetup } from './mcp-setup.js'
 import { readSetupInput } from './setup-input.js'
 
@@ -142,6 +146,19 @@ describe('a want asked again while a budget is open from its folder', () => {
     expect(await loadPendingWant(two.store)).toBeNull()
     await want.call(wanted(192))
     expect(booked).toEqual(['afresh'])
+  }, 20_000)
+
+  it("never takes the budget's approval for the kept booking's in the command either", async () => {
+    const { fake, two } = await budgetFolder('never heard')
+    expect((await loadPendingWant(two.store))?.booked).toBeDefined()
+    const { store: connected } = await folderWithAgent('sandbox-zushi', {
+      suppliers: [TINDERBROOK],
+      categories: ['service'],
+    })
+    await saveAgentItem(two.store, (await loadAgentItem(connected)) as AgentItem)
+    const said = await runCommand(two, fake.fetch, 192)
+    expect(said).not.toContain('Booking the one booking your person approved')
+    expect(await loadPendingWant(two.store)).toBeNull()
   }, 20_000)
 
   it('keeps the want while Avow can say nothing of the setup that connected the agent', async () => {
@@ -307,6 +324,23 @@ describe('which open setup is carried on for a want', () => {
     },
     20_000,
   )
+
+  it('is never one under another id or without its bookings, though it asks for the same', async () => {
+    const { store } = (await folder()).two
+    const kept = (await loadPendingWant(store)) as PendingWant
+    const { what, quantity, deliverBy, maxTotal } = kept.want
+    const asking = (id: string) =>
+      ({
+        id,
+        status: { state: 'waiting' },
+        terms: { asked: { what, quantity, deliverBy, maxTotal } },
+      }) as unknown as SetupRequest
+    expect(isWantSetup(kept, asking(FIRST))).toBe(false)
+    const { booked: _, options: __, ...bargain } = kept
+    const named = { ...bargain, setup: { ...(kept.setup as KeptSetup), requestId: FIRST } }
+    expect(isWantSetup(named, asking(FIRST))).toBe(true)
+    expect(isWantSetup(named, asking(SECOND))).toBe(false)
+  }, 20_000)
 
   it('is never a budget, for a want whose setup carried no booking either', async () => {
     const fake = avow()
