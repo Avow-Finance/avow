@@ -2,9 +2,9 @@ import {
   type ChainedJobTerms,
   type CommitmentReference,
   formatUsd,
+  isReasonCode,
   type JobVerification,
   type PinnedBlock,
-  REASON_CODES,
   type ReasonCode,
 } from '@avow-finance/spec'
 import type { Address, Hex } from 'viem'
@@ -193,7 +193,7 @@ export function readVerdict(json: unknown): Verdict | null {
   if (typeof v !== 'object' || v === null) return null
   if (v.start === false) {
     const code = v.code
-    if (typeof code !== 'string' || !Object.hasOwn(REASON_CODES, code)) return null
+    if (typeof code !== 'string' || !isReasonCode(code)) return null
     const block = v.block === null ? null : readBlock(v.block)
     if (v.block !== null && block === null) return null
     const index = v.index

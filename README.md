@@ -14,7 +14,7 @@ This repository holds the open parts of Avow that developers and suppliers run t
 | --- | --- | --- |
 | `avow-sandbox` | The command that connects an agent to the sandbox, run as `npx avow-sandbox connect` | First release, testnet only |
 | `@avow-finance/sdk` | TypeScript SDK for agents: book with a supplier, check Avow's approval against the terms, fund the reserve with the agent's own key while Avow pays the fee, then cancel, start or read a commitment | In progress, with limits and a list of commitments next |
-| MCP server, in `avow-sandbox` | Gives an agent in Claude Code, Claude Desktop, Cursor, VS Code, Codex or any other MCP client the same calls, added with `npx avow-sandbox mcp add <client>` | First release, testnet only |
+| MCP server, in `avow-sandbox` | Gives an agent in Claude Code, Claude Desktop, Cursor, VS Code, Codex or any other MCP client the same calls, added with `npx avow-sandbox init <client>` | First release, testnet only |
 | `@avow-finance/verifier` | Lets a supplier check a commitment's authorization, terms and on-chain reserve without calling Avow | In progress |
 | `@avow-finance/supplier` | The adapter a supplier runs beside its own booking system. It signs agreements for agents, checks and accepts each reserve with the verifier, calls the supplier's webhook as a reserve is held and accepted, and answers one local call that checks a commitment | In progress |
 | `@avow-finance/spec` | The commitment schema the others share: records, terms and their templates, references, signed messages, reason codes and the mandate check | In progress |
@@ -27,7 +27,7 @@ A supplier deciding whether to rely on an agent's commitment reads [When a deal 
 
 Tell your coding agent "Set up Avow from https://avow.docs.buildwithfern.com/docs/get-started/agent-setup.md and buy a test service". Always give it that address, since web search doesn't find Avow yet. It's the Markdown copy of [Use Avow with your agent](https://avow.docs.buildwithfern.com/docs/get-started/agent-setup) on the docs site, which holds every step it follows. It asks you before it runs an install or changes an MCP client's settings, adds Avow's MCP server, sets up a test business for you or connects to yours, and hands you a pairing code and a link. You approve its limits with your passkey, and nothing the agent does approves anything. The [`avow-commitments`](skills/avow-commitments) Agent Skill then tells it when a commitment is the right tool.
 
-To add the MCP server yourself, run `npx avow-sandbox mcp add claude-code` in the agent's folder, with `claude-desktop`, `cursor`, `vscode` or `codex` in place of `claude-code` for those clients, or `config` to print the block any other MCP client reads.
+To add the MCP server yourself, run `npx avow-sandbox@latest init` once, from any folder. It makes your agent, named `agent`, in your home folder, where its key stays, and gives your MCP client that agent in every folder. Name the client after `init` with `claude-code`, `claude-desktop`, `cursor`, `vscode` or `codex`, or `config` to print the block any other MCP client reads. Then tell your agent what you want to buy.
 
 ## How a commitment works
 

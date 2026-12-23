@@ -90,7 +90,7 @@ async function approveSetup(fake: ReturnType<typeof avow>, store: SandboxStore):
       termsHash: proposed.termsHash,
       supplier: TINDERBROOK,
       payee: proposed.payee,
-      amount: '192000000',
+      amount: '76800000',
       nonce: BigInt(`0x${'ab'.repeat(16)}`).toString(),
       expiry: String(Math.floor(Date.now() / 1000) + 600),
     },
@@ -114,6 +114,13 @@ const wantFlags = (deliverBy: string, what = 'H100 hour') => [
   '--country',
   'JP',
 ]
+
+/** The $2.20 hour whose price its seller bargains over. */
+const bargained: ServiceOfferVersion = {
+  ...h100,
+  unitPrice: 2_200_000n,
+  negotiation: { open: ['unitPrice'], leadTime: null },
+}
 
 describe('avow-sandbox want from a folder with no agent', () => {
   it('funds exactly the one booking the setup approved, with its approval, and sends no fresh order', async () => {
@@ -142,9 +149,9 @@ describe('avow-sandbox want from a folder with no agent', () => {
     })
     const said = out.join('\n')
 
-    // The fit is fixed-price, so the person hears the same six sentences the MCP server relays, and
-    // never that they can change the limits of a setup that approves one booking.
-    expect(said).toContain('Send your person the next six sentences as they are')
+    // The fit is fixed-price, so the person hears the same seven sentences the MCP server relays, the budget
+    // offered beside the booking among them, and never that they can change the limits of a setup that approves one booking.
+    expect(said).toContain('Send your person the next seven sentences as they are')
     expect(said).toMatch(
       /One approval with a new passkey sets up "Zushi Labs" [^\n]+\n {2}Then it books 192 H100 hours for \$384 in total [^\n]+ so it makes this one booking and no other\./,
     )
@@ -172,6 +179,23 @@ describe('avow-sandbox want from a folder with no agent', () => {
     expect(await loadPendingWant(store)).toBeNull()
   })
 
+  it('refuses a --pick the --asked words leave in doubt where the page shows one booking', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'avow-want-pick-'))
+    const fake = avow()
+    const err: string[] = []
+    const asked = '192 H100 hours, earlier than Friday'
+    const ok = await runWant([...wantFlags(by()), '--pick', 'soonest', '--asked', asked], {
+      store: fileStore(join(dir, SANDBOX_DIR)),
+      fetch: fake.fetch,
+      signal: new AbortController().signal,
+      out: () => {},
+      err: (text) => err.push(text),
+    })
+    expect(ok).toBe(false)
+    expect(err.join(' ')).toContain("Your person won't choose between sellers for this want")
+    expect(fake.asks).toHaveLength(0)
+  })
+
   it("refuses --asked words a setup page couldn't show, before anything is sent", async () => {
     const dir = mkdtempSync(join(tmpdir(), 'avow-want-command-'))
     const store = fileStore(join(dir, SANDBOX_DIR))
@@ -192,6 +216,72 @@ describe('avow-sandbox want from a folder with no agent', () => {
     )
     expect(fake.asks).toEqual([])
     expect(await loadPendingWant(store)).toBeNull()
+  })
+
+  it('runs no tender and proposes no setup from a folder with no agent', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'avow-want-command-'))
+    const store = fileStore(join(dir, SANDBOX_DIR))
+    const fake = avow()
+    const err: string[] = []
+    const ok = await runWant([...wantFlags(by()), '--tender'], {
+      store,
+      fetch: fake.fetch,
+      pollEvery: 20,
+      signal: new AbortController().signal,
+      out: () => undefined,
+      err: (text) => err.push(text),
+    })
+    expect(ok).toBe(false)
+    expect(err.join('\n')).toMatch(
+      /^A tender runs only for an agent that already holds a buyer's mandate/,
+    )
+    expect(fake.asks).toEqual([])
+    expect(fake.searches).toEqual([])
+    expect(await loadPendingWant(store)).toBeNull()
+  })
+
+  it('refuses a quantity the --asked words do not account for, and prints the reading first', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'avow-want-command-'))
+    const store = fileStore(join(dir, SANDBOX_DIR))
+    const fake = avow()
+    const io = (out: string[], err: string[]) => ({
+      store,
+      fetch: fake.fetch,
+      pollEvery: 20,
+      signal: new AbortController().signal,
+      out: (text: string) => out.push(text),
+      err: (text: string) => err.push(text),
+    })
+    const words = '8 H100s for 24 hours by Friday, no more than $400'
+    // The founder's run read 8 for 24 hours as 8 units, which books a twenty-fourth of the ask.
+    const short = [...wantFlags(by())]
+    short[short.indexOf('192')] = '8'
+    const err: string[] = []
+    const out: string[] = []
+    expect(await runWant([...short, '--asked', words], io(out, err))).toBe(false)
+    expect(err.join('\n')).toContain('such as 192 H100 hours (8 H100s for 24 hours)')
+    expect(out).toEqual([])
+    expect(fake.asks).toEqual([])
+    expect(fake.searches).toEqual([])
+    expect(await loadPendingWant(store)).toBeNull()
+    // A bare model name with the count as its quantity is refused once its best fit, which is
+    // sold by the hour, is read, and nothing is proposed.
+    const bare = [...wantFlags(by(), 'H100')]
+    bare[bare.indexOf('192')] = '8'
+    const refused: string[] = []
+    expect(await runWant([...bare, '--asked', words], io([], refused))).toBe(false)
+    expect(refused.join('\n')).toMatch(/^The best fit, "Test H100 hour", is sold by the hour/)
+    expect(fake.asks).toEqual([])
+    expect(await loadPendingWant(store)).toBeNull()
+    // Read right, the run opens with how it read the want. With no business named it then stops,
+    // having sent nothing.
+    const said: string[] = []
+    const noBusiness = wantFlags(by()).slice(0, 8)
+    expect(await runWant([...noBusiness, '--asked', words], io(said, []))).toBe(false)
+    expect(fake.asks).toEqual([])
+    expect(said[0]).toMatch(
+      /^8 H100s × 24 hours = 192 H100 hours, by \w{3} \d+ \w{3}, \d+:\d{2} [ap]m \(UTC\+9\), at most \$400\.$/,
+    )
   })
 
   it('carries on a setup the person approved after a stopped run, and funds its booking once', async () => {
@@ -226,9 +316,13 @@ describe('avow-sandbox want from a folder with no agent', () => {
     }
     const out: string[] = []
     const err: string[] = []
-    await runWant(wantFlags(deliverBy), io(out, err))
+    await runWant([...wantFlags(deliverBy), '--pick', 'soonest'], io(out, err))
     expect(out.join('\n')).toContain(
       'Carrying on the setup this folder started for this want, which your person approved.',
+    )
+    // A way to pick given now changes nothing in the booking the setup fixed, and the run says so once.
+    expect(out.join('\n').match(/proposed without --pick soonest, so it isn't used/g)).toHaveLength(
+      1,
     )
     expect(out.join('\n')).not.toContain('Send your person the next')
     expect(fake.asks).toHaveLength(1)
@@ -327,7 +421,7 @@ describe('avow-sandbox want from a folder with no agent', () => {
     expect(said).toContain(
       'The setup lapsed before anyone approved it, so nothing was set up. Start it again for a new link. Proposing a fresh setup for this want.',
     )
-    expect(said).toContain('Send your person the next six sentences')
+    expect(said).toContain('Send your person the next seven sentences')
     expect(fake.asks).toHaveLength(2)
     // Only the booking the new setup approved is ordered, under its own fixed id.
     const terms = fake.asks[1]?.terms as { booking: { commitmentId: string } }
@@ -376,6 +470,83 @@ describe('avow-sandbox want from a folder with no agent', () => {
     expect(fake.orders).toEqual([])
   })
 
+  it('withdraws the firm quote of a setup the person moved, and prints so', async () => {
+    const store = fileStore(join(mkdtempSync(join(tmpdir(), 'avow-want-moved-')), SANDBOX_DIR))
+    const fake = avow({ offer: bargained, ...quotingSeller(bargained), withdrawals: true })
+    const deliverBy = by()
+    const out: string[] = []
+    const io = {
+      store,
+      fetch: fake.fetch,
+      pollEvery: 20,
+      signal: new AbortController().signal,
+      out: (text: string) => out.push(text),
+      err: () => {},
+    }
+    person.approves = async () => {
+      fake.move()
+      throw new Error('Stopped waiting')
+    }
+    await expect(runWant(wantFlags(deliverBy), io)).rejects.toThrow('Stopped waiting')
+    expect(fake.withdrawnAsks).toEqual([])
+    // The next run carries the moved setup on.
+    await expect(runWant(wantFlags(deliverBy), io)).rejects.toThrow('Stopped waiting')
+    expect(fake.withdrawnAsks).toHaveLength(1)
+    expect(out.join('\n')).toContain("This agent withdrew 1 firm quote it won't take.")
+  })
+
+  it('withdraws the firm quote of a setup Avow refused, and says so', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'avow-want-command-'))
+    const store = fileStore(join(dir, SANDBOX_DIR))
+    const seller = quotingSeller(bargained)
+    const fake = avow({
+      offer: bargained,
+      ...seller,
+      withdrawals: true,
+      answerSetups: {
+        status: 409,
+        body: { error: { reason: 'setup.over_ceiling', message: 'Over the ceiling.' } },
+      },
+    })
+    const run = runWant(wantFlags(by()), {
+      store,
+      fetch: fake.fetch,
+      pollEvery: 20,
+      signal: new AbortController().signal,
+      out: () => {},
+      err: () => {},
+    })
+    await expect(run).rejects.toThrow(
+      "Over the ceiling. This agent withdrew 1 firm quote it won't take.",
+    )
+    expect(fake.withdrawnAsks).toHaveLength(1)
+    expect(await loadPendingWant(store)).toBeNull()
+  })
+
+  it('says what came of a quote it withdrew before proposing the setup', async () => {
+    const store = fileStore(join(mkdtempSync(join(tmpdir(), 'avow-want-command-')), SANDBOX_DIR))
+    const fake = avow({ offer: bargained, ...quotingSeller(bargained), withdrawals: true })
+    const out: string[] = []
+    person.approves = async () => {
+      throw new Error('stopped')
+    }
+    // The seller quotes $384, over a $350 budget, so the setup carries no quote.
+    const run = runWant(
+      wantFlags(by()).map((flag) => (flag === '400' ? '350' : flag)),
+      {
+        store,
+        fetch: fake.fetch,
+        pollEvery: 20,
+        signal: new AbortController().signal,
+        out: (text) => out.push(text),
+        err: () => {},
+      },
+    )
+    await expect(run).rejects.toThrow('stopped')
+    expect(fake.withdrawnAsks).toHaveLength(1)
+    expect(out.join('\n')).toContain("This agent withdrew 1 firm quote it won't take.")
+  })
+
   it('asks the seller for a firm quote on a bargain fit, and funds the booking at the price its agent signed', async () => {
     const dir = mkdtempSync(join(tmpdir(), 'avow-want-command-'))
     const store = fileStore(join(dir, SANDBOX_DIR))
@@ -413,14 +584,14 @@ describe('avow-sandbox want from a folder with no agent', () => {
       quantity: 192,
       buyerKey: fake.quoteAsks[0]?.buyerKey,
     })
-    expect(proposed.reserve).toBe('192000000')
+    expect(proposed.reserve).toBe('76800000')
 
     // The person hears the quote first, and the count of sentences follows it, as the MCP server's.
-    expect(said).toContain('Send your person the next eight sentences as they are')
+    expect(said).toContain('Send your person the next nine sentences as they are')
     expect(said).toMatch(
       /Tinderbrook Compute \(test business\) asked \$422\.40\.\n {2}Its agent agreed \$384\.\n {2}One approval with a new passkey/,
     )
-    expect(said).toContain('Then it books 192 H100 hours for $384 in total and holds $192')
+    expect(said).toContain('Then it books 192 H100 hours for $384 in total and holds $76.80')
     expect(said).not.toMatch(/verified/)
 
     // The setup's booking is funded through the one path, at the quoted price under its fixed id

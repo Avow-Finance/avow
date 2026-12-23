@@ -19,16 +19,18 @@ A coding agent can do this page's setup itself. Tell it to install Avow, and it 
 
 ## Let your agent connect itself
 
-An agent in any MCP client can ask for its own authority through Avow's MCP server. Run the line for your client in your agent's folder, since the client starts the server against that folder's agent and a second agent needs a folder of its own.
+An agent in any MCP client can ask for its own authority through Avow's MCP server. Run the line for your client once, from any folder. It makes your agent, named `agent` unless `--name` names it, in your home folder's `.avow/agents`, and the client starts the server against that agent by name wherever you open it. A second agent takes a name of its own, and `npx avow-sandbox agent use <name> <client>` switches a client to it, while a session already open keeps its agent until you restart the client.
 
-| Where your agent runs | Run in your agent's folder |
+| Where your agent runs | Run once |
 | --- | --- |
-| Claude Code | `npx avow-sandbox mcp add claude-code` |
-| Claude Desktop | Install the extension below, or run `npx avow-sandbox mcp add claude-desktop` |
-| Cursor | `npx avow-sandbox mcp add cursor`, which adds the server to the folder's `.cursor/mcp.json` |
-| VS Code with Copilot | `npx avow-sandbox mcp add vscode`, which adds it through `code --add-mcp` |
-| Codex | `npx avow-sandbox mcp add codex`, which adds it through `codex mcp add` |
-| Any other MCP client | `npx avow-sandbox mcp add config` prints the `mcpServers` block to paste into its settings |
+| Claude Code | `npx avow-sandbox@latest init claude-code`, which adds it at Claude Code's user scope |
+| Claude Desktop | Install the extension below, or run `npx avow-sandbox@latest init claude-desktop` |
+| Cursor | `npx avow-sandbox@latest init cursor`, which adds the server to Cursor's global `~/.cursor/mcp.json` |
+| VS Code with Copilot | `npx avow-sandbox@latest init vscode`, which adds it through `code --add-mcp` |
+| Codex | `npx avow-sandbox@latest init codex`, which adds it through `codex mcp add` |
+| Any other MCP client | `npx avow-sandbox@latest init config` prints the `mcpServers` block to paste into its settings |
+
+An agent set up before names, with `npx avow-sandbox mcp add <client>` in its folder, keeps its key in that folder's `.avow` and keeps working as before, and `mcp add` still sets one up that way.
 
 A client whose own command isn't on your path gets the exact line to run instead. A settings file that isn't valid JSON is left as it is, and the command prints what to add.
 
@@ -40,11 +42,11 @@ Then ask the agent to connect:
 Connect to Avow as "Research agent".
 ```
 
-It calls the `connect` tool, which makes the agent's key, keeps it in `.avow` in that folder and asks for authority. The agent hands you a pairing code and a link. Clients that show MCP Apps, Claude Desktop among them, also show a card with the code and a button that opens the link, and the card changes to approved once you approve. Every client gets the code and link as text, so nothing depends on the card. Open the link on your phone, sign in with your business's passkey or set up a business, check the console shows the same code, set the limits and approve. Your approval binds the request to your business. The link names the request and nothing more, so whoever opens it still needs a business's passkey to approve anything.
+It calls the `connect` tool, which makes the agent's key, keeps it in the agent's own folder and asks for authority. The agent hands you a pairing code and a link. Clients that show MCP Apps, Claude Desktop among them, also show a card with the code and a button that opens the link, and the card changes to approved once you approve. Every client gets the code and link as text, so nothing depends on the card. Open the link on your phone, sign in with your business's passkey or set up a business, check the console shows the same code, set the limits and approve. Your approval binds the request to your business. The link names the request and nothing more, so whoever opens it still needs a business's passkey to approve anything.
 
 ### Same computer
 
-When the agent runs on the computer you're at, it opens the approval page in your default browser itself, so you check the code and approve with the computer's passkey, such as Touch ID, without copying a link. The `connect`, `set_up_avow` and `want` tools do this for a request the call just made, once. The server opens only Avow's own console, at the page for that request, with a link it builds from the request's id or the agent's key and runs the system's own opener with no shell. Opening grants nothing, since the page still asks for your business's passkey and shows the pairing code.
+When the agent runs on the computer you're at, it opens the approval page in your default browser itself, so you check the code and approve with the computer's passkey, such as Touch ID, without copying a link. The `connect`, `set_up_avow` and `want` tools do this for a request the call just made, once. The server opens only Avow's own console, at the page for that request, with a link it builds from the request's id or the agent's key and runs the system's own opener with no shell. Opening grants nothing, since the page still asks for your business's passkey and shows the pairing code. Your eyes are on the page by then, so the agent's message opens with the code on a line of its own, "Pairing code: ZGNH-9X6V. Check the page shows the same code.", before anything else.
 
 It opens a browser only on a desktop, macOS, Windows or Linux with a display, from a client a person works in, such as Claude Code, Claude Desktop, Cursor, VS Code or Codex. It never opens one over SSH, in CI or when `AVOW_NO_BROWSER` is set to anything. Whenever it doesn't open, or opening fails, the agent sends you the link and the code as text, exactly as before, and the answer says which happened. A request picked up again after a restart sends the link.
 
@@ -56,15 +58,17 @@ The server waits in the background while you approve, and the agent's `status` t
 
 ## Connect from the terminal
 
-In your agent's project folder:
+From any folder, naming the agent `init` made:
 
 ```sh
-npx avow-sandbox connect --name "Research agent"
+npx avow-sandbox --agent agent connect --name "Research agent"
 ```
+
+Without `--agent`, it acts on the agent in the working folder's `.avow`, and makes one there, as before names. It stops in your home folder instead, whose `.avow` keeps your named agents, and says which one to name. An agent you connected from your home folder before names is still kept there, and `npx avow-sandbox --dir ~ connect` reaches it, as the stop says when that agent exists.
 
 The name is what the administrator reads on the card they approve, so it holds 1 to 60 UTF-16 code units on one line in any script, with most emoji counting as two, and a name with a double quote, two apostrophes or backticks side by side, emoji joined by a zero-width joiner, or a hidden character or mark that changes which way text reads is refused before anything is sent. A wide space from a Japanese, Chinese or Korean input method counts as a plain space.
 
-It makes the agent's key, keeps it in `.avow` in that folder, and asks for authority. Whoever opens its link signs in or sets up a business and approves, and that binds it to their business. Add `--business <id>` to ask one business only. It prints a pairing code and a link to the request, with a QR code for your phone when you're at the terminal:
+It makes the agent's key, keeps it in the agent's own folder, and asks for authority. Whoever opens its link signs in or sets up a business and approves, and that binds it to their business. Add `--business <id>` to ask one business only. It prints a pairing code and a link to the request, with a QR code for your phone when you're at the terminal:
 
 ```
   Pairing code  7K3Q-M9XD
@@ -81,7 +85,7 @@ The command waits while you approve, then enrolls the agent with Avow and exits.
 With the agent connected, one command books twice with Avow's demo GPU supplier, a test business, keeps one booking and cancels the other late, in about ten minutes.
 
 ```sh
-npx avow-sandbox loop
+npx avow-sandbox --agent agent loop
 ```
 
 {/* docs-check: says "The kept booking's <<sdk.LOOP_RESERVE as dollars>> reserve comes back whole" */}
@@ -93,7 +97,8 @@ The kept booking's \$10 reserve comes back whole at its release date. The late c
 ```ts
 import { connectToBusiness } from '@avow-finance/sdk'
 
-// In Node the key and mandate go in .avow in the working directory.
+// In Node the key and mandate go in the folder of the agent AVOW_AGENT names, or else in .avow
+// in the working directory.
 const agent = await connectToBusiness({
   businessId: 'sandbox-9df2eec2a472a1819d20fba1f8a6f70a232f6447',
   label: 'Research agent',
@@ -158,4 +163,4 @@ Revoking the agent in the console removes its key from your account. Its next tr
 
 ## On testnet
 
-Requests lapse after an hour unanswered. The agent's key sits in a plain file in `.avow`, readable by anything on that machine that can read the folder. An agent that also has a shell or file tools can reach it, so keep the folder out of the agent's reach if that matters to you. Nothing here moves real money.
+Requests lapse after an hour unanswered. The agent's key sits in a plain file in the agent's own folder, readable by anything on that machine that runs as your user. An agent that also has a shell or file tools can reach it, so keep the folder out of the agent's reach if that matters to you. Nothing here moves real money.

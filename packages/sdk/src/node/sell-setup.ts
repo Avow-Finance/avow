@@ -10,8 +10,10 @@ import {
   type ServiceOfferDraft,
   sandboxServices,
 } from '../sandbox/services.js'
+import { agentPlaceOf } from './agent-home.js'
 import { bargainWayOut } from './guided-bargain.js'
 import { listenCommand } from './listen.js'
+import { fromNpxCache } from './npx-cache.js'
 import { fileStore } from './platform.js'
 import {
   ASKED_INPUTS,
@@ -300,9 +302,6 @@ const unit = (s: string) => s.replace(/%/g, '%%')
 /** One argument of a systemd command line, quoted so a space or a quote stays in it. */
 const unitArg = (s: string) => `"${unit(s).replace(/\\/g, '\\\\').replace(/"/g, '\\"')}"`
 
-/** Whether the command runs from npx's own cache, which npx may clear or replace. */
-export const fromNpxCache = (cli: string) => /[\\/]_npx[\\/]/.test(cli)
-
 /**
  * What a process manager needs to keep `avow-sandbox listen` running in a folder, with the steps to
  * start it. Each restarts the listener after a failure and leaves it stopped after Ctrl+C or a stop,
@@ -438,7 +437,15 @@ export async function sellCommand(args: readonly string[]): Promise<void> {
     process.exit(1)
   }
   if (sell.verb === 'keep-running') {
-    console.log(keepRunningText(sell.manager, thisRunnable(process.cwd())).join('\n'))
+    const place = agentPlaceOf()
+    if (place.kind === 'home') {
+      // A unit runs in a folder, and a named agent has none to run in, so it isn't written yet.
+      console.error(
+        `sell keep-running writes a process manager's lines for an agent kept in a folder only. Run npx avow-sandbox --agent ${place.name} listen under your process manager yourself.`,
+      )
+      process.exit(1)
+    }
+    console.log(keepRunningText(sell.manager, thisRunnable(place.folder)).join('\n'))
     return
   }
   const read = sell.ask

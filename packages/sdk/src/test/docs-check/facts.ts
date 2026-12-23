@@ -15,17 +15,15 @@ import { WANT_CHANGE_STEPS, WANT_CHECKS_MAX } from '../../sandbox/want.js'
 import { OPENING_BPS as WANT_OPENING_BPS } from '../../sandbox/want-opening.js'
 
 /**
- * What a `says` or `prints` mark holds a page to. A mark's text is the page's own words with each
- * figure replaced by a hole, `<<name as format>>`, so the figure comes from where the product
- * keeps it and never from the page or the mark.
+ * What a `says` mark holds a page to. A mark's text is the page's own words with each figure
+ * replaced by a hole, `<<name as format>>`, so the figure comes from where the product keeps it
+ * and never from the page or the mark.
  *
  *   <<spec.THREAD_SECONDS as minutes>>       a constant `@avow-finance/spec` exports
  *   <<sdk.WANT_CHECKS_MAX as word>>          a constant of the SDK, from the list below
- *   <<live.total(Tinderbrook Compute; Test H100 hour; 24) as usd>>
- *                                            a figure the live tier reads from testnet
  *
- * A name that starts `live.` is read only by the live tier. Ordinary CI still holds the page to the
- * words around it, with something shaped like the figure in the hole.
+ * A figure only testnet holds, such as a test seller's price, has no name here, so no mark holds a
+ * page to one.
  */
 
 /** A fact's value: a count, seconds, basis points or micros, as the constant holds it. */
@@ -59,7 +57,7 @@ const nodeEngine = (): string => {
 }
 
 /** A constant a page states, by its name in a mark, or null when nothing has that name. */
-export function offlineFact(name: string): FactValue | string | null {
+export function constantNamed(name: string): FactValue | string | null {
   const [from, key, ...more] = name.split('.')
   if (key === undefined || more.length > 0) return null
   if (from === 'sdk' && key === 'NODE') return nodeEngine()
@@ -102,46 +100,28 @@ function per(value: bigint, size: bigint, unit: string): bigint {
   return value / size
 }
 
-/**
- * The ways a mark writes a value, each with the shape its text has, which is what ordinary CI
- * holds a figure only testnet knows to.
- */
-const FORMATS: Record<string, { shape: string; write: (value: bigint) => string }> = {
-  count: { shape: '[0-9][0-9,]*', write: (v) => v.toLocaleString('en-US') },
-  word: {
-    shape: '[a-z]+',
-    write: (v) => {
-      const word = WORDS[Number(v)]
-      if (word === undefined) throw new RangeError(`${v} has no word here, so write it as a count`)
-      return word
-    },
+/** The ways a mark writes a value. */
+const FORMATS: Record<string, (value: bigint) => string> = {
+  count: (v) => v.toLocaleString('en-US'),
+  word: (v) => {
+    const word = WORDS[Number(v)]
+    if (word === undefined) throw new RangeError(`${v} has no word here, so write it as a count`)
+    return word
   },
   /** Micros as dollars, such as `$52.80`. */
-  usd: { shape: '\\$[0-9][0-9,]*(?:\\.[0-9]{2})?', write: (v) => formatUsd(v) },
-  /** Micros as dollars and cents, such as `$2.00`. */
-  cents: {
-    shape: '\\$[0-9][0-9,]*\\.[0-9]{2}',
-    write: (v) => {
-      const said = formatUsd(v)
-      return said.includes('.') ? said : `${said}.00`
-    },
-  },
+  usd: (v) => formatUsd(v),
   /** Whole dollars, such as `$10`. */
-  dollars: { shape: '\\$[0-9][0-9,]*', write: (v) => `$${v.toLocaleString('en-US')}` },
+  dollars: (v) => `$${v.toLocaleString('en-US')}`,
   /** Basis points as a percentage, such as `20%`. */
-  percent: {
-    shape: '[0-9]+(?:\\.[0-9]+)?%',
-    write: (v) => `${v % 100n === 0n ? v / 100n : Number(v) / 100}%`,
-  },
+  percent: (v) => `${v % 100n === 0n ? v / 100n : Number(v) / 100}%`,
 }
 
 /** Seconds as a larger unit, written with the format that follows, a count unless one is named. */
 const UNITS: Record<string, bigint> = { minutes: 60n, hours: 3_600n, days: 86_400n }
 
-/** One hole of a mark's text: the fact it names, its arguments and how it's written. */
+/** One hole of a mark's text: the fact it names and how it's written. */
 export interface Hole {
   name: string
-  args: string[]
   formats: string[]
 }
 
@@ -154,11 +134,9 @@ export function readTemplate(template: string): Part[] | { error: string } {
   for (const m of template.matchAll(/<<(.*?)>>/g)) {
     if (m.index > at) parts.push({ text: template.slice(at, m.index) })
     at = m.index + m[0].length
-    const read = /^\s*([A-Za-z][A-Za-z0-9_.]*)(?:\(([^)]*)\))?(?:\s+as\s+([a-z ]+?))?\s*$/.exec(
-      m[1] as string,
-    )
+    const read = /^\s*([A-Za-z][A-Za-z0-9_.]*)(?:\s+as\s+([a-z ]+?))?\s*$/.exec(m[1] as string)
     if (!read) return { error: `<<${m[1]}>> isn't a fact's name, with "as" and a format after it` }
-    const formats = (read[3] ?? 'count').split(/\s+/)
+    const formats = (read[2] ?? 'count').split(/\s+/)
     const last = formats.at(-1) as string
     const unknown = formats.find(
       (f, i) => !(Object.hasOwn(UNITS, f) && i === 0) && !(Object.hasOwn(FORMATS, f) && f === last),
@@ -168,16 +146,7 @@ export function readTemplate(template: string): Part[] | { error: string } {
         error: `<<${m[1]}>> is written as ${unknown}, and the ways are ${Object.keys(UNITS).join(', ')}, then ${Object.keys(FORMATS).join(', ')}`,
       }
     }
-    parts.push({
-      hole: {
-        name: read[1] as string,
-        args: (read[2] ?? '')
-          .split(';')
-          .map((a) => a.trim())
-          .filter((a) => a !== ''),
-        formats,
-      },
-    })
+    parts.push({ hole: { name: read[1] as string, formats } })
   }
   if (at < template.length) parts.push({ text: template.slice(at) })
   if (template.includes('<<', at) || template.includes('>>', at)) {
@@ -193,65 +162,37 @@ export function writeFact(hole: Hole, value: FactValue | string): string {
   const [first] = hole.formats
   if (first !== undefined && Object.hasOwn(UNITS, first)) v = per(v, UNITS[first] as bigint, first)
   const last = hole.formats.at(-1) as string
-  return (Object.hasOwn(FORMATS, last) ? FORMATS[last] : FORMATS.count)?.write(v) as string
-}
-
-/** The shape of what a hole writes, as a regular expression's source. */
-const shapeOf = (hole: Hole): string => {
-  const last = hole.formats.at(-1) as string
-  return (Object.hasOwn(FORMATS, last) ? FORMATS[last] : FORMATS.count)?.shape as string
+  return (Object.hasOwn(FORMATS, last) ? FORMATS[last] : FORMATS.count)?.(v) as string
 }
 
 const literal = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
 
-/**
- * What reads a hole's value: null when nothing has its name, and undefined when it isn't known
- * yet. It throws with the reason when the hole names something that can't be read.
- */
-export type Resolve = (hole: Hole) => FactValue | string | null | undefined
+/** What reads a named constant: its value, or null when nothing has the name. */
+export type Resolve = (name: string) => FactValue | string | null
 
-/**
- * A mark's text with every hole filled, as the page has to state it. A hole whose value isn't
- * known yet leaves a pattern in its place, so the words around it are still held to the page.
- */
+/** A mark's text with every hole filled, as the page has to state it. */
 export function fillTemplate(
   template: string,
   resolve: Resolve,
-): { pattern: RegExp; said: string; exact: boolean } | { error: string } {
+): { pattern: RegExp; said: string } | { error: string } {
   const parts = readTemplate(template)
   if ('error' in parts) return parts
-  let source = ''
   let said = ''
-  let exact = true
   for (const part of parts) {
     if ('text' in part) {
-      source += literal(part.text)
       said += part.text
       continue
     }
-    let value: ReturnType<Resolve>
-    try {
-      value = resolve(part.hole)
-    } catch (error) {
-      return { error: (error as Error).message }
-    }
+    const value = resolve(part.hole.name)
     if (value === null) return { error: `Nothing is named ${part.hole.name}` }
-    if (value === undefined) {
-      exact = false
-      source += shapeOf(part.hole)
-      said += `<<${part.hole.name}>>`
-      continue
-    }
-    let written: string
     try {
-      written = writeFact(part.hole, value)
+      said += writeFact(part.hole, value)
     } catch (error) {
       return { error: `${part.hole.name}: ${(error as Error).message}` }
     }
-    source += literal(written)
-    said += written
   }
   // A figure that runs on into more digits is another figure, so `$2.20` never passes for
   // `$2.205`, nor `$384` for `$384.50` or `$1,384`.
-  return { pattern: new RegExp(`(?<![0-9$]|[0-9][.,])${source}(?![0-9]|[.,][0-9])`), said, exact }
+  const pattern = new RegExp(`(?<![0-9$]|[0-9][.,])${literal(said)}(?![0-9]|[.,][0-9])`)
+  return { pattern, said }
 }

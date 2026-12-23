@@ -1,16 +1,17 @@
-import { existsSync } from 'node:fs'
-import { join } from 'node:path'
 import { SERVICE_CATEGORY, type ServiceOfferVersion } from '@avow-finance/spec'
+import { AGENT_FLAGS, readAgentChoice } from '../../node/agent-choice.js'
+import { readAgentArgs, readInitArgs } from '../../node/agent-commands.js'
+import { agentNameProblem } from '../../node/agent-home.js'
 import { readAskToChangeArgs } from '../../node/ask-to-change.js'
 import { readAuctionArgs, readBidArgs, readTenderArgs } from '../../node/auction-commands.js'
 import { readConnectArgs } from '../../node/connect.js'
 import { type GUIDED_FLAGS, readGuidedArgs, readGuidedInput } from '../../node/guided-setup.js'
-import { HELP_ALL, helpFor } from '../../node/help.js'
+import { HELP_ALL } from '../../node/help.js'
 import { readJobFlags } from '../../node/job.js'
 import { readListenArgs } from '../../node/listen.js'
 import { readLoopArgs } from '../../node/loop.js'
 import { readOrderArgs } from '../../node/mailbox.js'
-import { readMcpAddArgs } from '../../node/mcp.js'
+import { readMcpAddArgs, readServerArgs } from '../../node/mcp.js'
 import { MCP_CLIENTS } from '../../node/mcp-clients.js'
 import { readSince } from '../../node/sales.js'
 import { readSellLoopArgs } from '../../node/sell-loop.js'
@@ -26,6 +27,7 @@ import {
 import { readSetUpArgs } from '../../node/set-up.js'
 import { readThen } from '../../node/then.js'
 import { readCounterFlags, readNegotiateFlags } from '../../node/thread-commands.js'
+import { readToolSets } from '../../node/tool-sets.js'
 import { readTryArgs } from '../../node/try.js'
 import { readVerifyArgs } from '../../node/verify.js'
 import { readWantArgs } from '../../node/want.js'
@@ -40,8 +42,7 @@ import { type Block, type DocPage, isHypothetical } from './pages.js'
  * command runs on its arguments, so a flag the command doesn't take, a value the reader refuses
  * or a word it doesn't know fails here as it would in a terminal. Nothing is sent and no folder is
  * read. A placeholder such as `<digest>` is filled with a value of the shape its words name, and
- * a time a line gives is read as a time still ahead, since whether it has passed is the live
- * tier's to say.
+ * a time a line gives is read as a time still ahead, so no page fails because a day passed.
  *
  * That is as far as it goes. A reader checks what it checks before the command does anything, so
  * a value only Avow or the folder would refuse passes here. A code span that only names a command
@@ -167,6 +168,7 @@ function sampleFor(placeholder: string): string {
   if (/address|payee/.test(words)) return `0x${'12'.repeat(20)}`
   if (/link/.test(words)) return 'https://try.testnet.avow.finance/#verify=e30'
   if (/file/.test(words)) return 'file.json'
+  if (/^name$/.test(words)) return 'buyer'
   if (/time|date/.test(words)) return '2099-01-01T00:00:00+00:00'
   if (/dollars|price/.test(words)) return '10'
   if (/^[nmh]$|number|units|quantity|minutes|hours/.test(words)) return '1'
@@ -180,10 +182,6 @@ function sampleFor(placeholder: string): string {
  * short with an ellipsis, such as `0x4b07...c1`.
  */
 const PLACEHOLDER = /<[^<>]*>|0x[0-9a-fA-F]*(?:\.\.\.|…)[0-9a-fA-F]*/g
-
-/** The placeholders a command line holds, as they're written. */
-export const placeholdersIn = (words: readonly string[]): string[] =>
-  words.flatMap((word) => word.match(PLACEHOLDER) ?? [])
 
 /** A command line with each placeholder replaced by what `fill` gives for it. */
 export const fillPlaceholders = (
@@ -335,7 +333,9 @@ export const READERS: Record<string, Reader> = {
   job: (args) => readJobFlags(args, {}),
   fresh: (args) => readJobFlags(args, {}),
   // Whichever help it prints, it prints one, so it refuses nothing.
-  help: (args) => helpFor(['help', ...args]),
+  help: (args) => args,
+  init: (args) => readInitArgs(args),
+  agent: (args) => readAgentArgs(args),
   connect: withThen('connect', (args) => readConnectArgs(args)),
   'set-up': withThen('set-up', (args) => upToFile((readFile) => readSetUpArgs(args, readFile))),
   offer: (args) => readOfferArgs(args),
@@ -367,8 +367,15 @@ export const READERS: Record<string, Reader> = {
   try: (args) => readTryArgs(args),
   'top-up': () => null,
   'test-sellers': () => null,
-  // Without `add` it serves the folder's agent, and nothing here reads what that takes.
-  mcp: ([verb, ...rest]) => (verb === 'add' ? readMcpAddArgs(rest) : null),
+  mcp: (args) => {
+    if (args[0] === 'add') return readMcpAddArgs(args.slice(1))
+    // Without `add` it serves an agent, and says a tool set it doesn't know without stopping.
+    const tools = args.indexOf('--tools')
+    const place = readServerArgs(args)
+    return 'error' in place
+      ? place
+      : { place, tools: tools >= 0 ? readToolSets(args[tools + 1] ?? '') : null }
+  },
 }
 
 /** Every command the full help describes, and `help`, which prints it. */
@@ -377,58 +384,29 @@ export const HELP_COMMANDS: ReadonlySet<string> = new Set([
   ...[...HELP_ALL.matchAll(/^ {2}([a-z][a-z-]*)\s/gm)].map((m) => m[1] as string),
 ])
 
-// The flags every command takes.
-
-/** Where the command line reads the flags every command takes, once it has any. */
-export const SHARED_FLAGS_MODULE = 'cli-output'
-
-/** What that module gives: the command's own arguments without the shared flags. */
-interface SharedFlags {
-  readCommandLine(argv: readonly string[]): { args: string[]; dryRun: boolean }
-  takesDryRun?(command: string | undefined): boolean
-  DRY_RUN_FLAG?: string
-}
-
-/**
- * The command line's own reader of the flags every command takes, such as `--json`, or null while
- * it has none. The harness reads them nowhere else, so the day the command line gets that module
- * every page's lines are read through it, with no list here to bring into step.
- */
-export const sharedFlags: SharedFlags | null = await (async () => {
-  if (!existsSync(join(import.meta.dirname, `../../node/${SHARED_FLAGS_MODULE}.ts`))) return null
-  const from: string = `../../node/${SHARED_FLAGS_MODULE}.js`
-  const loaded = (await import(/* @vite-ignore */ from)) as Partial<SharedFlags>
-  if (typeof loaded.readCommandLine !== 'function') {
-    throw new Error(
-      `${SHARED_FLAGS_MODULE} exports no readCommandLine for the docs check to read with`,
-    )
-  }
-  return loaded as SharedFlags
-})()
-
-/** The command a line names and its own arguments, without the flags every command takes. */
-function commandOf(given: readonly string[]): {
-  command: string
-  named: string | undefined
-  args: string[]
-  dryRun: boolean
-} {
-  const line = sharedFlags
-    ? sharedFlags.readCommandLine(given)
-    : { args: [...given], dryRun: false }
-  const [first, ...rest] = line.args
+/** The command a line names and its own arguments, past the agent it's told to act on. */
+function commandOf(given: readonly string[]): { command: string; args: string[] } {
+  const choice = readAgentChoice(given)
+  const line = 'error' in choice ? given : choice.args
+  const [first, ...rest] = line
   // A line with no command, or one that opens with a flag, starts the sample agent.
   const command = first === undefined || first.startsWith('--') ? 'start' : first
-  return { command, named: first, args: command === first ? rest : line.args, dryRun: line.dryRun }
+  return { command, args: command === first ? rest : [...line] }
+}
+
+/** Why a line's leading `--agent` or `--dir` doesn't read, or null when it does or has none. */
+function agentChoiceProblem(given: readonly string[]): string | null {
+  const choice = readAgentChoice(fillPlaceholders(given, sampleFor))
+  if ('error' in choice) return choice.error
+  return choice.by === 'name' ? agentNameProblem(choice.name) : null
 }
 
 /** Why the command line wouldn't read these words, or null when it would. */
 export function argumentsProblem(given: readonly string[]): string | null {
-  const { command, named, args, dryRun } = commandOf(given)
+  const chosen = agentChoiceProblem(given)
+  if (chosen !== null) return chosen
+  const { command, args } = commandOf(given)
   if (!Object.hasOwn(READERS, command)) return `avow-sandbox has no command ${command}`
-  if (dryRun && sharedFlags?.takesDryRun && !sharedFlags.takesDryRun(named)) {
-    return `${command} takes no ${sharedFlags.DRY_RUN_FLAG ?? 'dry run'}`
-  }
   return reading(READERS[command] as Reader, args).refused
 }
 
@@ -461,6 +439,8 @@ export function commandTakesFlag(
   flag: string,
   alongside: readonly string[] = [],
 ): boolean {
+  // Which agent a line acts on is named before any command.
+  if (AGENT_FLAGS.includes(flag)) return true
   const key = [command, flag, ...alongside].join(' ')
   const known = taken.get(key)
   if (known !== undefined) return known
@@ -524,8 +504,10 @@ function strayFlags(words: readonly string[]): string[] {
  * budget": bare words, each one the full help gives that command, and no flag or value.
  */
 export function namesCommand(words: readonly string[]): boolean {
-  const [command, ...rest] = words
-  if (command === undefined || !Object.hasOwn(READERS, command)) return false
+  const [first] = words
+  if (first === undefined) return false
+  const { command, args: rest } = commandOf(words)
+  if (!Object.hasOwn(READERS, command)) return false
   const known = helpWords(command)
   return rest.every((word) => /^[a-z][a-z-]*$/.test(word) && known.has(word))
 }
@@ -538,21 +520,22 @@ const clauseOf = (words: readonly string[]): string[] => {
 
 /**
  * Why the command line wouldn't read a line a page shows, or null when it would. A line whose
- * command is itself a placeholder stands for any command, so nothing reads it. A line in a shell
+ * command is itself a placeholder stands for any command, so nothing reads past the agent it names. A line in a shell
  * block is read whole, and every flag in it has to be one its command takes, which also catches
  * a flag a lenient reader would pass over. A code span is read the same way, unless it only names
  * a command. Among other text, where nothing says where the line ends, the command has to be one
  * there is and each flag before the clause ends one it takes.
  */
 export function commandProblem(command: DocCommand): string | null {
-  const [first] = command.words
-  if (first?.startsWith('<')) return null
+  if (commandOf(command.words).command.startsWith('<')) return agentChoiceProblem(command.words)
   if (command.from === 'text') {
-    if (first !== undefined && !first.startsWith('-') && !Object.hasOwn(READERS, first)) {
-      return `avow-sandbox has no command ${first}`
-    }
-    const [stray] = strayFlags(clauseOf(command.words))
-    return stray === undefined ? null : `${first} takes no ${stray}`
+    const words = clauseOf(command.words)
+    const chosen = agentChoiceProblem(words)
+    if (chosen !== null) return chosen
+    const { command: named } = commandOf(words)
+    if (!Object.hasOwn(READERS, named)) return `avow-sandbox has no command ${named}`
+    const [stray] = strayFlags(words)
+    return stray === undefined ? null : `${named} takes no ${stray}`
   }
   const filled = fillPlaceholders(command.words, sampleFor)
   const problem = argumentsProblem(filled)
@@ -560,7 +543,9 @@ export function commandProblem(command: DocCommand): string | null {
     return command.from === 'span' && namesCommand(command.words) ? null : problem
   }
   const [stray] = passedOver(filled)
-  return stray === undefined ? null : `${first} takes no ${stray}, and reads on past it`
+  return stray === undefined
+    ? null
+    : `${commandOf(filled).command} takes no ${stray}, and reads on past it`
 }
 
 // The flags a page names away from any command line.
@@ -578,7 +563,7 @@ export interface NamedFlag {
 
 /** The command a code span names, as `avow-sandbox want` or a table's `offer publish` does. */
 const commandIn = (span: string, bare: boolean): string | null => {
-  const named = /(?:^|\s)(?:npx\s+)?avow-sandbox(?:@\S+)?\s+([a-z][a-z-]*)/.exec(span)?.[1]
+  const named = /(?:^|\s)(?:npx\s+)?avow-sandbox(?:@\S+)?\s+(?:--(?:agent|dir)\s+\S+\s+)?([a-z][a-z-]*)/.exec(span)?.[1]
   const first = named ?? (bare ? /^([a-z][a-z-]*)(?:\s|$)/.exec(span)?.[1] : undefined)
   return first !== undefined && Object.hasOwn(READERS, first) ? first : null
 }
@@ -672,7 +657,7 @@ export function commandCoverage(pages: readonly DocPage[]): CommandCoverage {
       if (command.from === 'block') coverage.shellLinesRead += 1
       if (command.from !== 'span') continue
       coverage.spans += 1
-      if (command.words[0]?.startsWith('<') || namesCommand(command.words)) continue
+      if (commandOf(command.words).command.startsWith('<') || namesCommand(command.words)) continue
       coverage.spansRead += 1
     }
     for (const block of page.blocks) {
@@ -694,17 +679,3 @@ export function commandCoverage(pages: readonly DocPage[]): CommandCoverage {
   }
   return coverage
 }
-
-/** A time with its offset, as `want` and `offer search` take one. */
-const EXACT_TIME = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(?::\d{2})?(?:Z|[+-]\d{2}:\d{2})$/
-
-/** The times a command line gives that have passed at `now`, in seconds, as they're written. */
-export const pastTimes = (words: readonly string[], now: bigint): string[] =>
-  words.filter((word) => EXACT_TIME.test(word) && BigInt(Date.parse(word)) / 1000n <= now)
-
-/**
- * A command line with every time it gives read as the same word, so two pages that show one
- * command with two times still ahead show the same line.
- */
-export const withoutTimes = (words: readonly string[]): string[] =>
-  words.map((word) => (EXACT_TIME.test(word) ? '<time>' : word))

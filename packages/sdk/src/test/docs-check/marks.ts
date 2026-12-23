@@ -1,105 +1,40 @@
-import { type DocCommand, pageCommands } from './commands.js'
 import { fillTemplate, type Resolve } from './facts.js'
-import { isLiveStep, type LiveStep } from './live-facts.js'
 import { type Block, type DocPage, GUIDES, type Mark, type Problem, shownText } from './pages.js'
 
-/**
- * Holds each page to its own marks. Ordinary CI and the live tier run the same check with a
- * different reader of the holes: CI knows the constants and holds a figure from testnet to its
- * shape alone, and the live tier knows both.
- */
-
-type Stated = Extract<Mark, { kind: 'says' | 'prints' }>
+/** Holds each page to its own marks, with every figure read from the constant that holds it. */
 
 /** Why a block doesn't state what a mark says it does, or null when it does. */
-function statedProblem(block: Block, mark: Stated, resolve: Resolve): string | null {
+function statedProblem(
+  block: Block,
+  mark: Extract<Mark, { kind: 'says' }>,
+  resolve: Resolve,
+): string | null {
   const filled = fillTemplate(mark.template, resolve)
   if ('error' in filled) return `${filled.error}, in the mark "${mark.template}"`
-  if (filled.pattern.test(shownText(block))) return null
-  return filled.exact
-    ? `The page has to say "${filled.said}" here, and doesn't`
-    : `The page has to say "${filled.said}" here, with a figure in each hole, and doesn't`
+  return filled.pattern.test(shownText(block))
+    ? null
+    : `The page has to say "${filled.said}" here, and doesn't`
 }
 
-/** A step a page marks a command to run as, with the command and where the mark is. */
-export interface MarkedRun {
-  step: LiveStep
-  command: DocCommand
-  mark: Mark
-}
-
-/** What a page says a step's command prints, with where the mark is. */
-export interface MarkedOutput {
-  step: LiveStep
-  page: string
-  line: number
-  template: string
-}
-
-export interface MarksRead {
-  problems: Problem[]
-  runs: MarkedRun[]
-  outputs: MarkedOutput[]
-}
-
-/**
- * Every mark on the pages held to its block, with the commands the live tier runs and what the
- * pages say they print.
- */
-export function readMarks(pages: readonly DocPage[], resolve: Resolve): MarksRead {
+/** What's wrong with the pages' marks: ones that don't read, and ones whose block says otherwise. */
+export function markProblems(pages: readonly DocPage[], resolve: Resolve): Problem[] {
   const problems: Problem[] = []
-  const runs: MarkedRun[] = []
-  const outputs: MarkedOutput[] = []
   for (const page of pages) {
     problems.push(...page.problems)
-    const commands = pageCommands(page)
-    const at = (line: number, problem: string) => problems.push({ page: page.path, line, problem })
     for (const block of page.blocks) {
       for (const mark of block.marks) {
-        if (mark.kind === 'says' || mark.kind === 'prints') {
-          const wrong = statedProblem(block, mark, resolve)
-          if (wrong) at(mark.line, wrong)
-        }
-        if (
-          mark.kind === 'given' &&
-          !(block.kind === 'code' && /^(ts|typescript)$/.test(block.lang))
-        ) {
-          at(mark.line, 'A given mark puts a declaration before a block of TypeScript')
-        }
-        if (mark.kind !== 'run' && mark.kind !== 'prints') continue
-        if (!isLiveStep(mark.step)) {
-          at(mark.line, `The live tier runs no step named ${mark.step}`)
-          continue
-        }
-        if (mark.kind === 'prints') {
-          const { step, line, template } = mark
-          outputs.push({ step, page: page.path, line, template })
-          continue
-        }
-        const inBlock = commands.filter((c) => c.block === block)
-        const [command] = inBlock
-        if (inBlock.length !== 1 || !command) {
-          at(
-            mark.line,
-            `A run mark describes one command line, and its block has ${inBlock.length}`,
-          )
-          continue
-        }
-        runs.push({ step: mark.step, command, mark })
+        const wrong =
+          mark.kind === 'says'
+            ? statedProblem(block, mark, resolve)
+            : mark.kind === 'given' &&
+                !(block.kind === 'code' && /^(ts|typescript)$/.test(block.lang))
+              ? 'A given mark puts a declaration before a block of TypeScript'
+              : null
+        if (wrong) problems.push({ page: page.path, line: mark.line, problem: wrong })
       }
     }
   }
-  // What a step prints is read from a run of it, so some page has to mark the command.
-  for (const output of outputs) {
-    if (!runs.some((run) => run.step === output.step)) {
-      problems.push({
-        page: output.page,
-        line: output.line,
-        problem: `This says what ${output.step} prints, and no page marks a command to run as ${output.step}`,
-      })
-    }
-  }
-  return { problems, runs, outputs }
+  return problems
 }
 
 /** The guides that mark nothing, which nothing holds to the product yet beyond what every page gets. */

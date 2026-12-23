@@ -93,6 +93,14 @@ export const APPROVAL_DECISION_BOOKING_VERSION = '2'
  */
 export const APPROVAL_DECISION_MANDATE_CHANGE_VERSION = '3'
 
+/**
+ * The domain version of a setup's approval that binds the one booking the setup approves, by the
+ * digest of its `HumanApproval`, so the one passkey touch that approves the setup approves the
+ * booking too. An approval that binds none keeps version 1 byte for byte, so every setup approved
+ * before the field, with a booking's approval signed on its own, reads and hashes as before.
+ */
+export const SETUP_APPROVAL_BOOKING_VERSION = '2'
+
 type VersionedType = keyof typeof MESSAGE_VERSIONS
 
 /** The domain versions this package reads for each message type. */
@@ -126,7 +134,7 @@ export const SUPPORTED_MESSAGE_VERSIONS: { readonly [T in VersionedType]: readon
     APPROVAL_DECISION_BOOKING_VERSION,
     APPROVAL_DECISION_MANDATE_CHANGE_VERSION,
   ],
-  SetupApproval: [MESSAGE_VERSIONS.SetupApproval],
+  SetupApproval: [MESSAGE_VERSIONS.SetupApproval, SETUP_APPROVAL_BOOKING_VERSION],
   SetupSigningKey: [MESSAGE_VERSIONS.SetupSigningKey],
   TenderNotice: [MESSAGE_VERSIONS.TenderNotice],
   AuctionNotice: [MESSAGE_VERSIONS.AuctionNotice],

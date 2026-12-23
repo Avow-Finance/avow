@@ -26,6 +26,7 @@ import { SellerMandateRefusal } from '../sandbox/seller-mandate.js'
 import { sellerTermsFor, sellingOf } from '../sandbox/seller-terms.js'
 import type { ServiceBuyOutcome, ServiceBuyStep } from '../sandbox/services.js'
 import { SELLER, testPing, testSellersList } from '../test/test-sellers.js'
+import { withNextStep } from './next-step.js'
 import { readTryArgs } from './try.js'
 import { untilPasses, type WaitDeps } from './try-ask.js'
 import { DEAL_GOES_WRONG, runDealGoesWrong } from './try-deal-goes-wrong.js'
@@ -835,7 +836,11 @@ describe('try deal-goes-wrong', () => {
     })
     expect(end).toEqual({
       ok: false,
-      why: 'No supplier\nThe reason code is mandate.supplier_not_allowed.\nThe run booked nothing, so nothing is held.',
+      // What to do next comes last, after what the lock holds.
+      why: withNextStep(
+        'No supplier\nThe reason code is mandate.supplier_not_allowed.\nThe run booked nothing, so nothing is held.',
+        'mandate.supplier_not_allowed',
+      ),
       reason: 'mandate.supplier_not_allowed',
     })
   })

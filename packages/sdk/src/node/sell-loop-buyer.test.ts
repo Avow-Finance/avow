@@ -5,10 +5,10 @@ import { describe, expect, it } from 'vitest'
 import { AvowApiError } from '../http.js'
 import { loadAgentItem, memoryStore, type SandboxStore } from '../sandbox/store.js'
 import { deployment, LOCK, TOKEN } from '../test/sandbox-business.js'
+import { TEST_BUYER_FOLDER } from './platform.js'
 import {
   fundTestBuyer,
   readyTestBuyer,
-  TEST_BUYER_FOLDER,
   TestBuyerLimit,
   TestBuyerShort,
   type TestBuyerSteps,

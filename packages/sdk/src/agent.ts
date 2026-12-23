@@ -7,6 +7,7 @@ import {
   approvalPartiesProblem,
   approvalTermsProblem,
   approvalTokenProblem,
+  budgetDependenciesProblem,
   type ChainedTerms,
   type CheckedDependency,
   type CommittedInPeriod,
@@ -19,6 +20,7 @@ import {
   humanApprovalFits,
   isChainedTerms,
   isKeySignature,
+  isSetupBudgetMandate,
   isTermsV1,
   lockTerms,
   type Mandate,
@@ -131,6 +133,13 @@ interface AgentConfigFields<A extends AvowApi = AvowApi> {
    * transaction that put the agent's key on. It names the chain and lock.
    */
   mandate: MandateProof
+  /**
+   * The mandate the agent's key was put on with, first in its chain, when `mandate` replaced it.
+   * Left out, `mandate` is that first one. A key that began under a setup's weekly budget, as
+   * `isSetupBudgetMandate` reads this, books nothing that relies on another commitment for as long
+   * as its chain runs, so a replacement never lifts the rule.
+   */
+  keyMandate?: Mandate
   /** The token the business's lock holds reserves in, on the mandate's chain. */
   token: RailToken
   /** The rules the terms have to meet, the profile Avow and the supplier check them under. */
@@ -281,9 +290,11 @@ export interface SignedQuote {
    */
   disclosed?: readonly unknown[]
   /**
-   * The administrator's approval of exactly this booking, for version 2 terms whose reserve the
-   * mandate hands to a person, as a setup that approved one booking carries it. It's read only
-   * after every limit has passed, so it lifts none, and Avow's reserve check reads it again.
+   * The administrator's approval of exactly this booking, as a setup that approved one booking
+   * carries it. One the setup's approval bound comes with `BOUND_SIGNATURE` and goes to Avow
+   * unchanged. Where the mandate hands the reserve to a person it's read only after every limit has
+   * passed, so it lifts none, and Avow's reserve check reads it again, a bound one against Avow's
+   * record of the setup.
    */
   humanApproval?: Signed<HumanApproval>
 }
@@ -453,6 +464,9 @@ export function createAgent<A extends AvowApi>(config: AgentConfig<A>): Agent<A>
     throw new Error("The token isn't on the mandate's chain or in its currency")
   }
   const mHash = mandateHash(mandate, d)
+  // Read on the first mandate in the key's chain, so a replacement never lifts what the key began
+  // under.
+  const beganAsBudget = isSetupBudgetMandate(config.keyMandate ?? mandate)
   const now = config.now ?? systemClock
   const offerValidity = config.offerValidity ?? 600n
   const maxApprovalValidity = config.maxApprovalValidity ?? 300n
@@ -690,6 +704,7 @@ export function createAgent<A extends AvowApi>(config: AgentConfig<A>): Agent<A>
       token,
       openReserves: 0n,
       committedInPeriod: committed,
+      beganAsBudget,
       revoked: false,
       now: now(),
       profile: config.profile,
@@ -710,6 +725,9 @@ export function createAgent<A extends AvowApi>(config: AgentConfig<A>): Agent<A>
     if (allowed.result === 'denied' || !person || isChainedTerms(request.terms)) {
       return allowed.reason
     }
+    // The SDK reads no signature here, so a setup's bound approval, served with `BOUND_SIGNATURE`,
+    // reads as any other. Avow's reserve check takes a bound one only against its record of the
+    // setup, whose one proof proves it.
     const envelope = checkEnvelope(person.approval, {
       type: 'HumanApproval',
       chainId: d.chainId,
@@ -789,8 +807,11 @@ export function createAgent<A extends AvowApi>(config: AgentConfig<A>): Agent<A>
   }): Promise<QuoteResult> {
     // Version 3 terms meet the whole mandate check only once Avow's approval names the owner of
     // each booking they rely on. The limits on the price read no lock, so they're held here, before
-    // the agent signs anything or asks Avow.
+    // the agent signs anything or asks Avow, and so is the beta rule that a key that began under a
+    // setup's weekly budget books nothing that relies on another commitment, which `checkMandate`
+    // reads too.
     const overPrice =
+      budgetDependenciesProblem(beganAsBudget, a.terms) ??
       priceLimitProblem(mandate, a.terms) ??
       periodLimitProblem(mandate, a.terms, await committedFor(mandate))
     if (overPrice) return { ok: false, reason: overPrice, layer: 'sdk' }
@@ -823,6 +844,7 @@ export function createAgent<A extends AvowApi>(config: AgentConfig<A>): Agent<A>
       salt,
       agreement: signed,
       fundedBy: 'agent',
+      // A bound approval goes back exactly as Avow served it, with its empty signature.
       ...(a.humanApproval ? { humanApproval: a.humanApproval } : {}),
     })
     if (!answer.ok) {

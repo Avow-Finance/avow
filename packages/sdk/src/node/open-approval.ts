@@ -1,7 +1,7 @@
 import { spawn as nodeSpawn } from 'node:child_process'
 import { join } from 'node:path'
 import type { Address } from 'viem'
-import { approvalLink } from '../sandbox/connect.js'
+import { approvalLink, approvalRequestLink } from '../sandbox/connect.js'
 import { setupLink } from '../sandbox/setup-request.js'
 import { knownClient } from './agent-name.js'
 
@@ -25,10 +25,20 @@ export const NO_BROWSER_ENV = 'AVOW_NO_BROWSER'
 export type ApprovalTarget =
   | { kind: 'setup'; requestId: string }
   | { kind: 'connect'; agentKey: Address }
+  /** A request for a change, a seller's mandate, one sale or one booking, on its signing page. */
+  | { kind: 'request'; requestId: string }
 
 /** The approval page's link for a request, always on Avow's own console. */
-export const approvalTargetLink = (target: ApprovalTarget): string =>
-  target.kind === 'setup' ? setupLink(target.requestId) : approvalLink(target.agentKey)
+export function approvalTargetLink(target: ApprovalTarget): string {
+  switch (target.kind) {
+    case 'setup':
+      return setupLink(target.requestId)
+    case 'connect':
+      return approvalLink(target.agentKey)
+    case 'request':
+      return approvalRequestLink(target.requestId)
+  }
+}
 
 /** What the opener reads about where it runs. */
 export interface BrowserPlace {
@@ -62,7 +72,8 @@ export function browserProblem(place: BrowserPlace): string | null {
  * Avow's console links hold only these characters, so a link that passes can't carry a quote, a
  * space or anything an opener reads as another option.
  */
-const PLAIN_LINK = /^https:\/\/[a-z0-9.-]+\/#(setup-[0-9a-f]{32}|approve-0x[0-9a-f]{40})$/
+const PLAIN_LINK =
+  /^https:\/\/[a-z0-9.-]+\/#(setup-[0-9a-f]{32}|sign-[0-9a-f]{32}|approve-0x[0-9a-f]{40})$/
 
 /** The system's own command that opens a link in the default browser, with the link as one argument. */
 export function openCommand(
@@ -154,12 +165,30 @@ export function approvalOpener(o: { place: () => BrowserPlace; launch?: Launch }
 export type ApprovalOpener = ReturnType<typeof approvalOpener>
 
 /**
- * What the model hears once the page opened, in place of the request to send the link. The pairing
- * code stays, since the page shows it and the person checks it, and so does the link, in case the
- * window opened somewhere they can't see.
+ * The line a person reads first when the approval page opened by itself, so the pairing code
+ * isn't lost in a paragraph while their eyes are on the page. They check the page shows it.
  */
-export const openedSentence = (pairingCode: string, link: string): string =>
-  `Opened the approval page in the default browser on this computer. Tell your person it's open, to check it shows pairing code ${pairingCode}, and to approve with their passkey, such as Touch ID. If they don't see it, send them this link, which grants nothing by itself: ${link}`
+export const pairingHeadline = (pairingCode: string): string =>
+  `Pairing code: ${pairingCode}. Check the page shows the same code.`
+
+/**
+ * What the model does with `pairingHeadline`, said right after it. Every answer for a page that
+ * opened by itself leads with the two, through `openedLead`.
+ */
+export const PAIRING_LEADS =
+  "The approval page opened by itself on your person's screen, so start your message to them with the pairing code line above, on its own line and large, as a heading where your client shows Markdown, before anything else."
+
+/** How an answer opens when the approval page opened by itself, a paragraph of its own. */
+export const openedLead = (pairingCode: string): string =>
+  `${pairingHeadline(pairingCode)}\n\n${PAIRING_LEADS}`
+
+/**
+ * What the model hears once the page opened, in place of the request to send the link. The code
+ * leads the answer in `openedLead`, and the link stays, in case the window opened somewhere they
+ * can't see.
+ */
+export const openedSentence = (link: string): string =>
+  `Opened the approval page in the default browser on this computer. Tell your person it's open and to approve with their passkey, such as Touch ID, once the code matches. If they don't see it, send them this link, which grants nothing by itself: ${link}`
 
 /** An opener that never opens anything, for a server that takes no browser at all. */
 export const NO_OPENER: ApprovalOpener = {

@@ -157,9 +157,6 @@ describe('the lifecycle page', () => {
   ]
   const arrows = lines.filter((line) => line.includes('-->'))
 
-  // A counter-offer moves a draft to itself, which the page marks as coming, since no SDK call
-  // opens a thread order yet.
-  const COMING = ['draft draft']
   it('has diagrams to read', () => {
     expect(diagrams.length).toBeGreaterThan(0)
   })
@@ -177,8 +174,7 @@ describe('the lifecycle page', () => {
     const listed = Object.entries(TRANSITIONS).flatMap(([from, targets]) =>
       targets.map((to) => `${from} ${to}`),
     )
-    expect(edges.sort()).toEqual(listed.filter((e) => !COMING.includes(e)).sort())
-    expect(lines.some((line) => /^note (left|right) of draft: .*\bcoming\b/i.test(line))).toBe(true)
+    expect(edges.sort()).toEqual(listed.sort())
     for (const line of arrows) expect(line).toMatch(/: \S/)
   })
 

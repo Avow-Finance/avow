@@ -66,6 +66,7 @@ const limits = (change: Partial<AuthorityLimits> = {}): AuthorityLimits => ({
 
 function signer() {
   return createParentSigner({
+    beganAsBudget: false,
     key: f.key,
     domain: D,
     token: TOKEN,

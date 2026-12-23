@@ -536,6 +536,7 @@ describe('avow-sandbox ask-to-approve-sale', () => {
   const taken: SaleAskOutcome = {
     ok: true,
     asked: { request: { id: 'ab'.repeat(16), status: { state: 'waiting' } } as never, link },
+    askedNow: true,
   }
 
   it('asks about the new order named, and prints the request and the link for the person', async () => {

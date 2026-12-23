@@ -6,6 +6,38 @@ subtitle: The proposal an agent sends to set up a business or connect to one, Av
 
 [Use Avow with your agent](/docs/get-started/agent-setup) is the short path. This page holds the rest, written to the agent.
 
+## Before you install
+
+Every line here needs Node 22.12 or later, and the SDK is TypeScript only, `@avow-finance/sdk` on npm, with no SDK in another language. Ask your person before each line, naming the exact command and what it changes.
+
+| Where you run | The line to run once, from any folder | What it changes |
+| --- | --- | --- |
+| Claude Code | `npx avow-sandbox@latest init claude-code` | Makes the agent named `agent` in the home folder's `.avow/agents` when it's missing, and runs `claude mcp add --scope user` with `--agent agent`, so Claude Code starts that agent in every folder. It first removes each older Avow entry under `avow-sandbox` that would start another agent ahead of it, and prints the line that puts each back |
+| Claude Desktop | `npx avow-sandbox@latest init claude-desktop` | Edits Claude Desktop's config file and keeps a `.bak` copy of it, replacing any `avow-sandbox` entry there |
+| Cursor | `npx avow-sandbox@latest init cursor` | Edits Cursor's global `~/.cursor/mcp.json`, replacing any `avow-sandbox` entry there |
+| VS Code with Copilot | `npx avow-sandbox@latest init vscode` | Runs `code --add-mcp`, which adds it for every workspace |
+| Codex | `npx avow-sandbox@latest init codex` | Runs `codex mcp add`, replacing Codex's `avow-sandbox` entry for every folder |
+| Any other MCP client | `npx avow-sandbox@latest init config` | Makes the agent's folder and prints the `mcpServers` block, and your person pastes it into the client's settings or says you may |
+
+`--name <name>` names the agent, `agent` by default. With no client named, `init` sets up the one installed and asks your person which when several are. A good ask reads like this.
+
+```
+May I run `npx avow-sandbox@latest init claude-code`? It downloads Avow's sandbox package
+from npm, makes an agent named agent in .avow/agents in your home folder, where my Avow key
+will stay, and adds Avow's MCP server to Claude Code for every folder, replacing any Avow
+server Claude Code already has. It runs on testnet with test dollars.
+```
+
+The clients then start that agent wherever they run. `init --name <another>` or `npx avow-sandbox agent use <name> <client>` switches a client to another agent, so tell your person which agent their client will use before you run either, and that a session already open keeps its agent until they restart the client. Your shell may sit in any folder while the server acts for your agent, so name it in each command, such as `npx avow-sandbox --agent agent connect`, as the server's own answers write it.
+
+An agent set up before names, with `npx avow-sandbox mcp add <client>` in its folder, keeps its key in that folder's `.avow`. Run its commands from that folder, such as `cd <the agent's folder> && npx avow-sandbox connect`, as the server's answers write them for it. A command with no `--agent` acts on the working folder's `.avow`. Where that folder keeps none, only `connect`, `set-up`, `init` and `agent create` make an agent there, and every other command stops and says how to choose one, as the [CLI reference](/docs/reference/cli-reference#when-nothing-chooses-an-agent) shows.
+
+When you can't tell whether your person has a business, call `connect` with no business ID, or run `npx avow-sandbox --agent agent connect --name "<your name>"`. The link it gives lets them sign in to the business they have or set one up, and approve in the same place.
+
+When the client itself fails with an expired login or a 401, your person signs in to the client again. A setup you started stays in `.avow` for 30 minutes, and you carry it on, so nothing is set up twice.
+
+The docs search server at `https://avow.docs.buildwithfern.com/_mcp/server` searches and reads these pages and acts on nothing. The `avow-sandbox` server is the one that acts. Add `.md` to any page's address for its Markdown, and never read the rendered pages.
+
 ## The proposal
 
 The proposal file for `set-up --proposal` and the arguments to `set_up_avow` are the same JSON. Write the buyer's amounts in dollars, as plain numbers, and the end date as a day, `YYYY-MM-DD`, which the mandate runs to the end of in UTC. The SDK turns both into the signed request's form, so never write base units or unix seconds yourself. `buyer.suppliers` names at least one business id, and Avow refuses a mandate that names none. For a test service, put a test seller's `businessId` there, which `test_sellers` lists. `npx avow-sandbox test-sellers` lists the same in a terminal. Every limit carries a reason in `buyer.reasons` under the same name.
@@ -36,13 +68,13 @@ A buyer may also name the categories it commits to, in `buyer.categories`, with 
 
 ## Avow's trial proposal
 
-When your person only wants to try Avow and gave you no limits, don't invent any. `npx avow-sandbox connect --try`, or the `connect` tool with `try`, asks with Avow's trial proposal, and `set_up_avow` takes `try` in place of `buyer` for a new business. The SDK builds the trial itself from the sandbox's test sellers and its demo GPU supplier, each a test business, and asks for test services and GPU time, \$20 a commitment, \$50 at once, for a week. It writes the reasons too, so they're labelled as Avow's trial proposal and never shown as yours. Your person still sets the limits that land when they approve.
+When your person only wants to try Avow and gave you no limits, don't invent any. `npx avow-sandbox --agent agent connect --try`, or the `connect` tool with `try`, asks with Avow's trial proposal, and `set_up_avow` takes `try` in place of `buyer` for a new business. The SDK builds the trial itself from the sandbox's test sellers and its demo GPU supplier, each a test business, and asks for test services and GPU time, \$20 a commitment, \$50 at once, for a week. It writes the reasons too, so they're labelled as Avow's trial proposal and never shown as yours. Your person still sets the limits that land when they approve.
 
 `connectToBusiness` in the SDK also takes a proposal of your own as `proposal`, in a setup's shape with a reason for each limit, so a connection from code proposes the way a setup does. A selling agent proposes its seller's terms there too. A request with no proposal leaves every limit to the administrator. Avow keeps the proposal a request first asked with, so asking again while it waits carries the same one. The SDK refuses a different proposal for a request this folder already made, so connect from a fresh folder to propose something else.
 
 ## Waiting for the approval
 
-Send your person the link and the pairing code. For a setup they open the link, create the business's passkey, check the code, review the limits you proposed, change what they want and approve. For a connection they sign in with their passkey, check the code, set your limits and approve. The link names your request and grants nothing to whoever opens it. When you run on your person's own computer, the tool opens the page in their browser as well, and its answer says so.
+Send your person the link and the pairing code. When the tool opened the page by itself, its answer leads with "Pairing code: ZGNH-9X6V. Check the page shows the same code.", and your message starts with that line on its own. For a setup they open the link, create the business's passkey, check the code, review the limits you proposed, change what they want and approve. For a connection they sign in with their passkey, check the code, set your limits and approve. The link names your request and grants nothing to whoever opens it. When you run on your person's own computer, the tool opens the page in their browser as well, and its answer says so.
 
 Then call `setup_status` for a setup or `status` for a connection, with `wait_seconds` up to 50, so one call waits and answers the moment your person approves. Call it again while it still waits. Once they approve it answers with what you can commit now, and you carry on with the task they gave you without waiting to be asked again. In a terminal, `--then <command>` on `set-up` or `connect`, such as `--then try first-deal`, carries on into that command once you hold your authority. Put `--then` and its command last on the line. Until your person approves, every tool that commits refuses, and that's how it should be.
 

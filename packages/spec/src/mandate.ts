@@ -60,6 +60,15 @@ export interface MandateCheckInput {
    * when the mandate has a limit over a period. Read only then.
    */
   committedInPeriod: CommittedInPeriod
+  /**
+   * Whether the agent's key began under a setup's weekly budget: whether the first mandate in its
+   * chain, the one the key was put on with, has the shape `budgetBuyer` builds, as
+   * `isSetupBudgetMandate` reads it. In beta such a key books nothing that relies on another
+   * commitment, for as long as its chain runs, whatever replaced that first mandate since. A
+   * caller that holds no chain, such as a supplier's verifier, passes false, which leaves the rule
+   * to the SDK and Avow.
+   */
+  beganAsBudget: boolean
   revoked: boolean
   now: bigint
   profile: TermsProfile
@@ -117,6 +126,20 @@ export function priceLimitProblem(
 ): 'mandate.over_price_limit' | null {
   if (m.priceCapPerCommitment === undefined) return null
   return termsPrice(terms) > m.priceCapPerCommitment ? 'mandate.over_price_limit' : null
+}
+
+/**
+ * Why terms can't be booked by a key that began under a setup's weekly budget, or null when they
+ * can. In beta such a key books nothing that relies on another commitment, GPU time from a
+ * reseller among it, refused as `mandate.budget_dependencies`. It reads no lock, so the SDK runs
+ * it before it signs anything, and `checkMandate` makes the same check, which Avow's API is to run
+ * once it takes budgets.
+ */
+export function budgetDependenciesProblem(
+  beganAsBudget: boolean,
+  terms: unknown,
+): 'mandate.budget_dependencies' | null {
+  return beganAsBudget && isChainedTerms(terms) ? 'mandate.budget_dependencies' : null
 }
 
 /**
@@ -182,6 +205,8 @@ export function checkMandate(input: MandateCheckInput): MandateCheck {
   if (m.categories.length > 0 && !m.categories.includes(r.category)) {
     return deny('mandate.category_not_allowed')
   }
+  const budgeted = budgetDependenciesProblem(input.beganAsBudget, r.terms)
+  if (budgeted) return deny(budgeted)
 
   const amount = enforced.reserve
   const limit = m.paymentLimits.find((l) => isAddressEqual(l.token, token.token))

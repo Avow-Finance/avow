@@ -15,6 +15,35 @@ describe("the sandbox's test sellers", () => {
       sellers: [
         { businessId: SELLER, name: 'Test Seller One (test business)', offers: [testPing] },
       ],
+      // A file with no tender offers has none.
+      tenderOffers: { ok: true, value: [] },
+    })
+  })
+
+  it('read their tender offers from the key beside them, and leave the sellers be when it fails', async () => {
+    const tenderHour = { ...testPing, item: { ...testPing.item, name: 'Test ping tender' } }
+    const offered = await sandboxTestSellers({
+      fetch: sandbox({
+        testSellers: testSellersList,
+        testSellerTenderOffers: [
+          { businessId: SELLER, tendersFor: 'Test ping', offer: wire(tenderHour) },
+        ],
+      }),
+    })
+    expect(offered).toMatchObject({
+      listed: true,
+      tenderOffers: {
+        ok: true,
+        value: [{ businessId: SELLER, tendersFor: 'Test ping', offer: tenderHour }],
+      },
+    })
+    const unreadable = await sandboxTestSellers({
+      fetch: sandbox({ testSellers: testSellersList, testSellerTenderOffers: [{}] }),
+    })
+    expect(unreadable).toMatchObject({
+      listed: true,
+      sellers: [{ businessId: SELLER }],
+      tenderOffers: { ok: false, reason: 'message.invalid' },
     })
   })
 

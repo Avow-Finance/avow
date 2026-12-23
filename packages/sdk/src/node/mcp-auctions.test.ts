@@ -1,7 +1,14 @@
 import { mkdtempSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { formatUsd, quotedText, receiptExample, type ThreadOrder } from '@avow-finance/spec'
+import {
+  formatUsd,
+  quotedText,
+  REASON_GUIDE,
+  reasonUrl,
+  receiptExample,
+  type ThreadOrder,
+} from '@avow-finance/spec'
 import type { Hex } from 'viem'
 import { describe, expect, it } from 'vitest'
 import type { KeptAuction } from '../sandbox/auction-kept.js'
@@ -15,6 +22,7 @@ import {
 } from '../sandbox/auctions.js'
 import { SellerMandateRefusal } from '../sandbox/seller-mandate.js'
 import { AwardOrderRefusal } from '../sandbox/thread-buying.js'
+import { sendsAsJson } from '../test/sends-as-json.js'
 import { AWARD_APPROVES_NOTHING } from './auction-words.js'
 import { TOOL_AVAILABILITY } from './availability.js'
 import { BUSINESS_NAME_WORDS, TEST_SELLERS_UNREAD } from './business-words.js'
@@ -31,6 +39,7 @@ import {
   readBidInput,
   readTenderInput,
 } from './mcp-auctions.js'
+import { nextStepFacts } from './next-step.js'
 import { bargainReceipt } from './want-bargain.js'
 
 const NOW = 1_800_000_000n
@@ -104,12 +113,15 @@ const placed = (unitPrice: bigint, item?: string): KeptAuction =>
     },
   }) as never
 
+/** The auction tools over `calls`, with every answer shown to be one a client can read as JSON. */
 function tools(calls: Partial<SandboxAuctions>) {
-  return auctionTools({
+  const made = auctionTools({
     auctions: async () => calls as SandboxAuctions,
     testBusinesses: async () => TEST_SELLERS,
     now: () => NOW,
   })
+  const call: typeof made.call = async (name, args) => sendsAsJson(await made.call(name, args))
+  return { ...made, call }
 }
 
 describe("the MCP server's auction tools", () => {
@@ -363,7 +375,14 @@ describe('calling the auction tools', () => {
     expect(byMandate.isError).toBe(true)
     expect(byMandate.text).toContain('Nothing was signed or sent')
     expect(byMandate.text).toContain('tell your person')
-    expect(byMandate.structured).toEqual({ reason: 'mandate.supplier_not_allowed', by: 'mandate' })
+    expect(byMandate.structured).toEqual({
+      reason: 'mandate.supplier_not_allowed',
+      by: 'mandate',
+      nextStep: nextStepFacts('mandate.supplier_not_allowed'),
+    })
+    // The refusal ends with what to do next, which asks the administrator and works around nothing.
+    expect(byMandate.text).toContain(REASON_GUIDE['mandate.supplier_not_allowed'].next)
+    expect(byMandate.text).toContain(reasonUrl('mandate.supplier_not_allowed'))
 
     const cooling = await tools({
       bid: async () => {
@@ -374,6 +393,7 @@ describe('calling the auction tools', () => {
     expect(cooling.structured).toEqual({
       reason: 'auction.bidder_cooldown',
       retryAt: Number(NOW + 3600n),
+      nextStep: nextStepFacts('auction.bidder_cooldown'),
     })
     expect(cooling.text).not.toMatch(NEUTRAL)
 
@@ -663,7 +683,7 @@ describe('ordering under an award and declining one', () => {
       },
       requestedAt: AT,
       status,
-      reserve: { fundedIn: example.link.fundedIn, amount: 192_000_000n, acceptBy: AT + 900n },
+      reserve: { fundedIn: example.link.fundedIn, amount: 76_800_000n, acceptBy: AT + 900n },
       acceptedIn: null,
     }) as ThreadOrder
   const ordered = (o: Partial<AwardOrdered>): AwardOrdered =>
@@ -748,7 +768,11 @@ describe('ordering under an award and declining one', () => {
     }).call('order_award', { notice: HASH })
     expect(answer.isError).toBe(true)
     expect(answer.text).toContain("don't try to work around it")
-    expect(answer.structured).toEqual({ reason: 'mandate.supplier_not_allowed', by: 'mandate' })
+    expect(answer.structured).toEqual({
+      reason: 'mandate.supplier_not_allowed',
+      by: 'mandate',
+      nextStep: nextStepFacts('mandate.supplier_not_allowed'),
+    })
   })
 
   it('answers while the order is still being seen through, and waits on the same run when asked again', async () => {

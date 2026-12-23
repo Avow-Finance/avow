@@ -162,6 +162,7 @@ describe('the demo supplier’s four offers for a job', () => {
         token: TOKEN,
         openReserves: 0n,
         committedInPeriod: 0n,
+        beganAsBudget: false,
         revoked: false,
         now: NOW,
         profile: TESTNET_DEMO_PROFILE,

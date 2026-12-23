@@ -1,3 +1,4 @@
+import { refusalNextStep } from '@avow-finance/spec'
 import { describe, expect, it } from 'vitest'
 import type { SetupStanding } from '../sandbox/setup-request.js'
 import { momentWords } from '../sandbox/time-words.js'
@@ -24,6 +25,22 @@ describe('set-up status', () => {
       `The setup of "Zushi Labs" waits for your person until ${momentWords(EXPIRES, 540)}.`,
     )
     expect(line).toContain('Sat 12 Dec, 1:30 pm (UTC+9)')
+  })
+
+  it('ends a setup Avow failed with what to do next, and a lapsed one with its own words alone', () => {
+    const ended = (status: unknown) => standingLines({ ...waiting, request: { status } } as never)
+    const [failed] = ended({ state: 'failed', at: EXPIRES, reason: 'setup.proof_reverted' })
+    expect(failed).toMatch(/^The setup didn't finish/)
+    expect(failed?.endsWith(refusalNextStep('setup.proof_reverted') as string)).toBe(true)
+    const [cancelled] = ended({
+      state: 'cancelled',
+      at: EXPIRES,
+      reason: 'setup.cancelled_by_person',
+    })
+    expect(cancelled).toContain(refusalNextStep('setup.cancelled_by_person'))
+    expect(ended({ state: 'expired', at: EXPIRES })).toEqual([
+      'The setup lapsed before anyone approved it, so nothing was set up. Start it again for a new link.',
+    ])
   })
 
   it('says it in UTC, in the same form, when no want gave an offset', () => {

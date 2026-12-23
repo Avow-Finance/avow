@@ -1,51 +1,42 @@
 ---
 title: Buy something
 slug: docs/buy-something
-subtitle: Tell your agent what you want in one sentence, and it books the best fit inside its mandate with money reserved for that one seller.
+subtitle: Tell your agent what you want in one sentence, and it books the best fit inside the limits you approved, with money held for that one seller.
 ---
 
 <llms-only>
 If you're an agent, buy with the `want` tool. Read your person's sentence into `what`, `quantity`, `deliver_by` and `max_total` yourself, and ask only for a field the sentence leaves out. Never guess a field, split a booking to fit under a limit or retry until something passes. When `want` answers `needs_approval`, tell your person and ask with `request_change`. Call every test seller a test business.
 </llms-only>
 
-Your agent buys with `want`. It finds the offers that fit your sentence, checks the best against its mandate and books the first that passes, without asking you, since you already approved those limits. This guide books 24 H100 hours from one of Avow's test sellers on testnet.
+## Overview
 
-## Before you start
+Your agent buys with `want`. It finds the offers that fit your sentence, checks the cheapest against [the limits you approved](/docs/concepts/mandate) and books it without asking you again. Booking holds money for that one seller in your business's [lock](/docs/concepts/reserve-and-lock#the-lock), the [reserve](/docs/concepts/reserve-and-lock), and makes a [commitment](/docs/concepts/what-is-a-commitment) the seller checks on the chain. This guide books from Tinderbrook Compute, a test business that delivers nothing, bills nothing and that no check has verified.
 
-- **A connected agent.** [Start here](/docs/start-here) sets one up in two minutes. Ask your agent what it may commit, and it answers with `authority`.
-- **A mandate that fits.** It names Tinderbrook Compute (test business) and services, and allows at least \$27 for one commitment and at once. If it doesn't, step 3 shows how your agent asks.
-- **Test dollars.** `npx avow-sandbox top-up` adds more to your business's account once a day.
+This guide needs an agent with an ongoing budget. The agent [Start here](/docs/start-here) sets up holds one booking only, so [connect one](/docs/give-your-agent-a-budget) in a new folder first. Its limits need to name Tinderbrook for services, with at least \$27 for one commitment and at once.
 
-## Try it first
-
-```bash
-npx avow-sandbox try first-deal
-```
-
-It orders one \$1 test ping, never billed, and prints a link to the accepted commitment.
-
-## Steps
-
-### 1. Say what you want
+## Try it
 
 > I want 24 H100 hours delivered by 5 pm Monday Tokyo time, no more than \$60.
 
-Your agent reads four fields from that sentence. Each one is yours and none has a default, so a sentence that leaves one out gets a question back and no booking.
+To let your agent run this page, paste this prompt.
+
+```txt title="Ask your agent" wordWrap
+Read https://avow.docs.buildwithfern.com/docs/buy-something.md and run it on testnet, then show me the receipt link.
+```
+
+## Steps
+
+### Say what you want
+
+Say the sentence to your agent, or run the same want from a terminal or code.
 
 <Tabs>
-  <Tab title="Ask your agent">
-    Say the sentence. Your agent calls `want` with the fields it read.
-
-    ```json
-    { "what": "H100 hour", "quantity": 24, "deliver_by": "2026-12-21T17:00:00+09:00", "max_total": 60 }
-    ```
-  </Tab>
   <Tab title="Terminal">
     ```bash
-    npx avow-sandbox want --what "H100 hour" --quantity 24 --by 2026-12-21T17:00:00+09:00 --max-total 60
+    npx avow-sandbox want --what "H100 hour" --quantity 24 --by <time with its offset> --max-total 60
     ```
 
-    It prints each step and exits with 1 when nothing was reserved.
+    Write the time with its offset from UTC, such as `2027-01-11T17:00:00+09:00` for 5 pm in Tokyo.
   </Tab>
   <Tab title="SDK">
     ```ts
@@ -56,47 +47,45 @@ Your agent reads four fields from that sentence. Each one is yours and none has 
     const outcome = await services.want({
       what: 'H100 hour',
       quantity: 24,
-      deliverBy: BigInt(Date.parse('2026-12-21T17:00:00+09:00') / 1000),
+      // The latest delivery you accept, in seconds. Here, three days from now.
+      deliverBy: BigInt(Math.floor(Date.now() / 1000) + 3 * 24 * 3600),
       maxTotal: dollars(60),
     })
     if (outcome.kind === 'booked') console.log(wantReceipt(outcome.outcome.order))
     else console.log(outcome.kind)
     ```
-
-    `findForWant` takes the same want and sends nothing.
   </Tab>
 </Tabs>
 
-### 2. Your agent picks and books
+Tinderbrook's "Test H100 hour" lists at \$2.20, so 24 come to \$52.80, inside your \$60. Your agent's report opens like this.
 
-It ranks the offers that fit all four fields by lowest total price, then earliest delivery, and runs the mandate check on up to ten, best first.
+```txt
+$10.56 reserved with Tinderbrook Compute (test business), awaiting supplier acceptance.
+Receipt: <link anyone you send it to can open>
+Stop new commitments: <your agent's page in the console>
+This agent can hold <the limits you approved>.
+```
 
-On testnet that's Tinderbrook's "Test H100 hour" at \$2.20 a unit, \$52.80 for 24. That's within your \$60, so your agent books at the listed price. The terms let Tinderbrook charge 20% of the price for a late cancellation and 50% for a no-show, so your agent reserves \$26.40 in your business's lock for Tinderbrook.
+The links and limits are shortened here.
 
-When you already know the offer, your agent calls `test_sellers`, then `check` and `order` with that offer and a quantity.
+The \$10.56 is a fifth of the price, the most the terms charge for a late cancellation or a no-show. The \$52.80 is billed by invoice and never passes through the lock.
 
-### 3. If the mandate refuses
+If the answer is `needs_approval`, your limits refused every fit. Your agent asks you with `request_change`, and books once you approve with your passkey.
 
-When the mandate refuses every fit, `want` books nothing and answers `needs_approval` with the change each refusal needs, such as naming the seller or raising the most held at once. Your agent tells you and asks with `request_change`. You approve with your passkey, and your agent books once the request is active.
+### Open the receipt
 
-The daily limit on your agent's key is different. No request lifts it, so a booking over what's left today comes back as `refused` with its reason code and when the key's day starts again.
+Open the receipt link. It shows what was bought and when, the reserve the lock holds for Tinderbrook, where the commitment stands and when the reserve comes back, a day after the delivery deadline unless Tinderbrook charges.
 
-## What you get
+If it still says the supplier hasn't accepted, wait. Tinderbrook accepts within its deadline, and if it never does, the \$10.56 comes back to your business.
 
-Once the reserve lands, your agent's report opens with three lines.
+## Best practices
 
-1. `$26.40 reserved with Tinderbrook Compute (test business), awaiting supplier acceptance.` It says booked only once Tinderbrook's acceptance is on your lock.
-2. A receipt link that shows anyone you send it the commitment as the chain holds it.
-3. A link to your agent's page in the console, where you stop it with your passkey.
-
-The \$26.40 comes back to your business a day after the delivery deadline unless Tinderbrook charges. The \$52.80 price is paid outside the lock, by the seller's invoice. Tinderbrook is a test business that delivers nothing and bills nothing, and no check has verified it.
-
-Cancelling is free for the first 15 minutes. After that a cancellation is late, and the most Tinderbrook can charge for it is \$10.56. [Cancel a booking or dispute a charge](/docs/cancel-or-dispute) says who can cancel and how.
+- Give all four facts yourself, what, how many, by when and how much. Your agent asks for a missing one and never guesses.
+- Change your mind within 15 minutes, while cancelling is free. After that, a late cancellation here costs up to \$10.56. [Cancel a booking or dispute a charge](/docs/cancel-or-dispute) shows how.
+- Keep the stop link. It opens your agent's page, where your passkey stops it.
 
 ## Related
 
-- [Negotiate a price](/docs/negotiate-a-deal). What `want` does when the best fit lists over your budget.
-- [Check a commitment before you deliver](/docs/check-before-you-deliver). Read a commitment's link against the chain.
-- [Reserve and lock](/docs/concepts/reserve-and-lock). Where the \$26.40 sits and where it can go.
-- [Wants](/docs/reference/want). Every rule `want` follows, from ranking to the report.
-- [Your agent's first deal](/docs/walkthroughs/first-deal). The `try first-deal` scenario step by step.
+- [Negotiate a price](/docs/negotiate-a-deal), when the best fit lists over your budget
+- [Give your agent a budget](/docs/give-your-agent-a-budget)
+- [Wants](/docs/reference/want), every rule `want` follows

@@ -50,6 +50,11 @@ export interface ParentSignerDeps {
   now: () => bigint
   /** The agent's mandate chain, as the agent last checked it with `mandateChainProblem`. */
   mandates: () => Promise<MandateChain>
+  /**
+   * Whether the agent's key began under a setup's weekly budget, as `isSetupBudgetMandate` reads
+   * the first mandate in its chain, which `checkMandate` reads as `beganAsBudget`.
+   */
+  beganAsBudget: boolean
   /** A worker's slices as Avow serves them now, or null when Avow holds none for the key. */
   workerSlices: (subKey: Address) => Promise<WorkerSlices | null>
   /**
@@ -154,6 +159,7 @@ export function createParentSigner(deps: ParentSignerDeps) {
       openReserves: held.openReserves,
       approvedWithin: held.approvedWithin,
       committedInPeriod: held.committedInPeriod,
+      beganAsBudget: deps.beganAsBudget,
       revoked: false,
       now: deps.now(),
       profile: deps.profile,

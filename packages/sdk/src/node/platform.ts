@@ -1,13 +1,19 @@
-import { mkdirSync, readdirSync, writeFileSync } from 'node:fs'
+import { chmodSync, existsSync, mkdirSync, readdirSync, writeFileSync } from 'node:fs'
 import { mkdir, readFile, rename, writeFile } from 'node:fs/promises'
 import { join, resolve } from 'node:path'
 import { isSessionId } from '@avow-finance/spec'
 import type { SandboxPlatform } from '../sandbox/agent.js'
-import type { SandboxStore } from '../sandbox/store.js'
+import { type SandboxStore, type SandboxStoreItem, storeItemFile } from '../sandbox/store.js'
+import { agentPlaceOf, SANDBOX_DIR } from './agent-home.js'
 import { BUYING_LOCK, type LockFacts, machineFacts, takeListenLock } from './listen-lock.js'
 
-/** The folder in the working directory where the sandbox keeps its keys and its setup. */
-export const SANDBOX_DIR = '.avow'
+export { SANDBOX_DIR }
+
+/**
+ * The folder inside `.avow` that holds sell-loop's test buyer, a business of its own whose root key
+ * is kept there unsealed, and nothing else.
+ */
+export const TEST_BUYER_FOLDER = 'sell-loop-buyer'
 
 /** What a folder that keeps keys tells git, so nothing in it ever reaches a commit. */
 const IGNORE_ALL = '# Keys are kept here. Never commit them.\n*\n'
@@ -30,15 +36,28 @@ export function keepOutOfGit(dir: string): void {
 const BUYING_WAIT_MS = 30_000
 
 /**
+ * Makes an agent's folder only its user can enter, with the `.gitignore` every key folder holds,
+ * and says whether it was made just now. Each folder on the way that didn't exist is made the
+ * same way. Windows ignores the mode, and keeps a folder in the home folder to its user by default.
+ */
+export function makeAgentFolder(dir: string): boolean {
+  const made = !existsSync(dir)
+  mkdirSync(dir, { recursive: true, mode: 0o700 })
+  chmodSync(dir, 0o700)
+  keepOutOfGit(dir)
+  return made
+}
+
+/**
  * A sandbox store in a folder on this machine. Each item is a JSON file only its owner can read,
  * written whole through a temporary file, and the folder ignores itself in git. The business's
  * root key in it is sealed under the passphrase, so reading the folder doesn't give the key.
  */
 export function fileStore(
-  dir: string = join(process.cwd(), SANDBOX_DIR),
+  dir: string = agentPlaceOf().state,
   lock: { facts?: LockFacts; waitMs?: number } = {},
 ): SandboxStore {
-  const file = (item: string) => join(dir, `${item}.json`)
+  const file = (item: SandboxStoreItem) => join(dir, storeItemFile(item))
   return {
     place: resolve(dir),
     // Another process sending an order from the folder holds it for a moment, so this one waits.
@@ -128,7 +147,8 @@ export function takeRun(dir: string, session: string): number {
 }
 
 /**
- * The sandbox's defaults in Node. Everything goes in the working directory's `.avow` folder, and a
+ * The sandbox's defaults in Node. Everything goes in the folder of the agent `AVOW_AGENT` names, or
+ * else the working directory's `.avow` folder, and a
  * run the runner started reports to the session it opened.
  */
 export const nodePlatform: SandboxPlatform = {

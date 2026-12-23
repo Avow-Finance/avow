@@ -71,9 +71,9 @@ describe('the walkthrough', () => {
     expect(page).toContain(OFFER_FILE)
   })
 
-  it('marks negotiation as coming and claims only what the dependency check proves', () => {
-    expect(page).toMatch(/## Negotiation is coming/)
-    expect(page).toMatch(/No SDK call opens a thread order yet/)
+  it('says a job books at its listed terms and claims only what the dependency check proves', () => {
+    expect(page).toMatch(/A job offer opens no term to bargaining/)
+    expect(page).not.toMatch(/negotiation is coming|opens a thread order yet/i)
     expect(page).toMatch(
       /a booking matching the job was accepted in the seller's lock when it was checked, and nothing after that/,
     )

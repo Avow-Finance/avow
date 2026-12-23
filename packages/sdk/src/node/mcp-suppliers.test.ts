@@ -1,12 +1,19 @@
 import { mkdtempSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { DEMO_SUPPLIER_NAME, toWire } from '@avow-finance/spec'
+import {
+  DEMO_SUPPLIER_NAME,
+  REASON_GUIDE,
+  reasonUrl,
+  SANDBOX_PATHS,
+  toWire,
+} from '@avow-finance/spec'
 import { describe, expect, it, vi } from 'vitest'
 import { folderWithAgent, json, wire } from '../test/agent-folder.js'
 import { deployment, LOCK, supplier } from '../test/sandbox-business.js'
 import { SELLER, testPing, testSellersList } from '../test/test-sellers.js'
 import { BUSINESS_NAME_WORDS, TEST_SELLERS_UNREAD } from './business-words.js'
+import { nextStepFacts } from './next-step.js'
 import { fileStore, SANDBOX_DIR } from './platform.js'
 
 // The lock holds nothing under the agent's mandate, and its key can still move $1,000 today.
@@ -70,11 +77,39 @@ describe('a GPU booking that names no supplier when the mandate allows several',
           { id: supplier.id, name: null },
           { id: other.id, name: null },
         ],
+        nextStep: nextStepFacts('booking.supplier_required'),
       })
       expect(answer.text).toMatch(/Choose one of these suppliers and ask again/)
       expect(answer.text).toMatch(/Nothing was booked/)
       expect(answer.text).not.toMatch(/your person/)
     }
+  })
+
+  it('ends a refusal Avow threw with what to do next, and adds nothing to any other error', async () => {
+    const paths: string[] = []
+    const fetch = (async (input: string | URL | Request) => {
+      const path = new URL(String(input)).pathname
+      paths.push(path)
+      if (path === '/config.json') return json(wire(deployment))
+      if (path === SANDBOX_PATHS.topUps) {
+        return json({ error: { reason: 'sandbox.pool_empty', message: 'The pool is empty' } }, 409)
+      }
+      return json({ error: { reason: 'request.invalid', message: 'No such route' } }, 404)
+    }) as typeof globalThis.fetch
+    const agent = mcpAgent(await folder(), { fetch })
+    const refused = await agent.call('top_up', {})
+    expect(paths).toContain(SANDBOX_PATHS.topUps)
+    expect(refused.isError).toBe(true)
+    expect(refused.text).toContain(REASON_GUIDE['sandbox.pool_empty'].next)
+    expect(refused.text).toContain(
+      `More on sandbox.pool_empty at ${reasonUrl('sandbox.pool_empty')}`,
+    )
+    expect(refused.structured).toEqual({ nextStep: nextStepFacts('sandbox.pool_empty') })
+    // An error that carries no reason code says only what it said before.
+    const unread = await agent.call('check', {})
+    expect(unread.isError).toBe(true)
+    expect(unread.text).toBe('The check needs a reserve in dollars, or an offer to order from')
+    expect(unread.structured).toEqual({})
   })
 
   it('goes ahead with a supplier it names, and the mandate refuses one it leaves out', async () => {

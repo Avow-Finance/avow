@@ -116,6 +116,7 @@ export class AuctionRefusal extends Error {
  * lapsed within a day of each other. Nothing was taken, and the bid stays unsent.
  */
 export class BidderCooldown extends Error {
+  readonly reason = 'auction.bidder_cooldown' satisfies ReasonCode
   readonly retryAt: bigint
   constructor(retryAt: bigint) {
     super(
@@ -559,6 +560,19 @@ export function auctionCalls(deps: AuctionDeps) {
   const auctions = () => keptAuctions(store, chainId)
 
   /**
+   * Sends a notice this folder posted again, unchanged, so one whose send ended with no answer
+   * reaches Avow. Avow answers an identical repeat with the one it holds, so a notice it took
+   * already stays as it was.
+   */
+  async function postAgain(noticeHash: Hex): Promise<KeptAuction> {
+    const kept = await keptAuction(store, chainId, lower(noticeHash))
+    if (kept?.role !== 'poster') {
+      throw new RangeError(`This folder posted no notice ${noticeHash}, so nothing was sent.`)
+    }
+    return sendNotice(kept)
+  }
+
+  /**
    * Where a notice this agent posted or bid on stands, read from Avow and checked as
    * `auction-reading.ts` says before anything in it is reported. A bid whose send ended with no
    * answer is sent again unchanged first. The first read after the close makes the award, and the
@@ -706,6 +720,7 @@ export function auctionCalls(deps: AuctionDeps) {
   return {
     postTender,
     postAuction,
+    postAgain,
     bid,
     auctions,
     outcome,
@@ -732,6 +747,11 @@ export interface SandboxAuctions {
    * connected without `--sell`.
    */
   postAuction(a: AuctionDraft): Promise<KeptAuction>
+  /**
+   * Sends a notice this folder posted again, unchanged, after a send that ended with no answer.
+   * Avow answers an identical repeat with the one it holds.
+   */
+  postAgain(noticeHash: Hex): Promise<KeptAuction>
   /**
    * Places one sealed bid, checked against the bidder's own mandate before it's signed. A key Avow
    * cools down after two lapsed awards throws a `BidderCooldown` with when it takes bids again.

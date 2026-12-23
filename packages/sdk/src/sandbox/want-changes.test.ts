@@ -61,7 +61,7 @@ const extract: ServiceOfferVersion = {
   },
 }
 
-/** The incubator demo's mandate: Tinderbrook alone, services, at most $200 held at once. */
+/** The incubator demo's mandate: Tinderbrook alone, services, at most $80 held at once. */
 const demoMandate: Mandate = {
   mandateId: zeroHash,
   businessId: `sandbox-${'a1'.repeat(20)}`,
@@ -70,8 +70,8 @@ const demoMandate: Mandate = {
   agentKey: AGENT_KEY,
   actions: ['reserve', 'cancel'],
   currency: 'USD',
-  capPerCommitment: dollars(200),
-  capOpenReserves: dollars(200),
+  capPerCommitment: dollars(80),
+  capOpenReserves: dollars(80),
   suppliers: [TINDERBROOK],
   categories: [SERVICE_CATEGORY],
   paymentLimits: [{ token: TOKEN.token, amount: dollars(1000), period: 86_400n }],
@@ -145,6 +145,7 @@ function mandateDeps(o: {
         token: TOKEN,
         openReserves: o.open,
         committedInPeriod: 'not_counted',
+        beganAsBudget: false,
         revoked: false,
         now: builtAt,
         profile: TESTNET_DEMO_PROFILE,
@@ -170,26 +171,26 @@ function mandateDeps(o: {
 }
 
 describe('every change a want needs, in one request', () => {
-  it('names the supplier and raises what is held at once, after $192 is held under a $200 cap', async () => {
-    const { deps, assumed } = mandateDeps({ mandate: demoMandate, open: dollars(192) })
+  it('names the supplier and raises what is held at once, after $76.80 is held under an $80 cap', async () => {
+    const { deps, assumed } = mandateDeps({ mandate: demoMandate, open: 76_800_000n })
     const choice = await chooseForWant(deps, want)
     if (choice.kind !== 'needs_approval') throw new Error(`it needs approval, not ${choice.kind}`)
     expect(choice.best.candidate.quote.reserve).toBe(dollars(30))
     expect(choice.best.refusal.code).toBe('mandate.supplier_not_allowed')
-    // $192 held and $30 for this booking is $222, rounded up to $230 as a setup rounds.
+    // $76.80 held and $30 for this booking is $106.80, rounded up to $110 as a setup rounds.
     expect(choice.lift.changes).toEqual([
       { kind: 'name_supplier', supplier: BRAMBLECOTE },
-      { kind: 'raise_limit', limit: 'open_reserves', to: 230 },
+      { kind: 'raise_limit', limit: 'open_reserves', to: 110 },
     ])
     // No category change, since the mandate already commits to services.
     expect(choice.lift.request).toEqual({
       suppliers: { add: [BRAMBLECOTE], remove: [] },
-      capOpenReserves: dollars(230),
+      capOpenReserves: dollars(110),
       reasons: {
         suppliers:
           "This booking is with Bramblecote Data (test business), which the mandate doesn't name",
         capOpenReserves:
-          '$192 is already held and this booking holds $30, $222 in all, rounded up to $230',
+          '$76.80 is already held and this booking holds $30, $106.80 in all, rounded up to $110',
       },
     })
     // The first check, the one under the supplier named, and the one under both, which passes.
@@ -209,7 +210,7 @@ describe('every change a want needs, in one request', () => {
     if (ask.kind !== 'mandate_change') throw new Error('a mandate change')
     expect(ask.terms).toMatchObject({
       suppliers: { add: [BRAMBLECOTE], remove: [] },
-      capOpenReserves: { from: dollars(200), to: dollars(230) },
+      capOpenReserves: { from: dollars(80), to: dollars(110) },
     })
     expect(ask.terms.categories).toBeUndefined()
     const after = await deps.check({ offer: extract, quantity: 1, builtAt: NOW, assume: ask.terms })
@@ -217,7 +218,7 @@ describe('every change a want needs, in one request', () => {
   })
 
   it('says every change in plain words with one reason each, and how to ask for both at once', async () => {
-    const { deps } = mandateDeps({ mandate: demoMandate, open: dollars(192) })
+    const { deps } = mandateDeps({ mandate: demoMandate, open: 76_800_000n })
     const choice = await chooseForWant(deps, want)
     if (choice.kind !== 'needs_approval') throw new Error('it needs approval')
     const text = unsentLines(choice, want).join(' ')
@@ -227,7 +228,7 @@ describe('every change a want needs, in one request', () => {
         ") to your agent's suppliers, which also names it on your business's lock, because this booking is with Bramblecote Data (test business), which the mandate doesn't name.",
     )
     expect(text).toContain(
-      'Raise what can be held at once to $230, because $192 is already held and this booking holds $30, $222 in all, rounded up to $230.',
+      'Raise what can be held at once to $110, because $76.80 is already held and this booking holds $30, $106.80 in all, rounded up to $110.',
     )
     expect(text).toContain('these 2 changes together in one request')
     expect(text).toContain('call request_change with these arguments')
@@ -236,9 +237,9 @@ describe('every change a want needs, in one request', () => {
       status: 'needs_approval',
       changes: [
         { kind: 'name_supplier', supplier: BRAMBLECOTE },
-        { kind: 'raise_limit', limit: 'open_reserves', to: 230 },
+        { kind: 'raise_limit', limit: 'open_reserves', to: 110 },
       ],
-      request: { kind: 'change', add_suppliers: [BRAMBLECOTE], at_once: 230 },
+      request: { kind: 'change', add_suppliers: [BRAMBLECOTE], at_once: 110 },
     })
   })
 
@@ -264,28 +265,28 @@ describe('every change a want needs, in one request', () => {
   it('stops at a change past the setup ceilings, and proposes nothing above them', async () => {
     const { deps } = mandateDeps({
       mandate: demoMandate,
-      open: dollars(192),
-      ceilings: { ...NO_SETUP_CEILINGS, capOpenReserves: dollars(210) },
+      open: 76_800_000n,
+      ceilings: { ...NO_SETUP_CEILINGS, capOpenReserves: dollars(100) },
     })
     const choice = await chooseForWant(deps, want)
     if (choice.kind !== 'refused') throw new Error(`it is refused, not ${choice.kind}`)
     expect(choice.blocked?.stop).toMatchObject({
       kind: 'over_ceiling',
-      detail: expect.stringContaining('$210'),
+      detail: expect.stringContaining('$100'),
     })
   })
 
   it('holds a limit at the ceiling when only the rounding would pass it', async () => {
     const { deps } = mandateDeps({
       mandate: demoMandate,
-      open: dollars(192),
-      ceilings: { ...NO_SETUP_CEILINGS, capOpenReserves: dollars(225) },
+      open: 76_800_000n,
+      ceilings: { ...NO_SETUP_CEILINGS, capOpenReserves: dollars(108) },
     })
     const choice = await chooseForWant(deps, want)
     if (choice.kind !== 'needs_approval') throw new Error('it needs approval')
-    expect(choice.lift.request?.capOpenReserves).toBe(dollars(225))
+    expect(choice.lift.request?.capOpenReserves).toBe(dollars(108))
     expect(choice.lift.request?.reasons.capOpenReserves).toMatch(
-      /rounded up to the \$225 setup ceiling$/,
+      /rounded up to the \$108 setup ceiling$/,
     )
   })
 
@@ -341,7 +342,7 @@ describe('every change a want needs, in one request', () => {
 
   it(`looks for at most ${WANT_CHANGE_STEPS} changes`, async () => {
     // A check that keeps refusing for the same liftable reason never ends the loop by itself.
-    const { deps } = mandateDeps({ mandate: demoMandate, open: dollars(192) })
+    const { deps } = mandateDeps({ mandate: demoMandate, open: 76_800_000n })
     const stuck: WantDeps = {
       ...deps,
       check: async ({ assume: _ignored, ...o }) => {
@@ -373,7 +374,7 @@ describe('the changes for a fit the agent bargains for', () => {
       dailyCapacity: 400,
       freeCancelWindow: 900n,
       lateCancellationBps: 2_000,
-      noShowBps: 5_000,
+      noShowBps: 2_000,
       payment: { route: 'invoice', dueAfterDelivery: 7n * 24n * HOUR },
     },
     negotiation: { open: ['unitPrice'], leadTime: null },
@@ -388,7 +389,7 @@ describe('the changes for a fit the agent bargains for', () => {
   it('sizes the raise for the most the agent agrees within the budget, never for its opening', async () => {
     const { deps, prices } = mandateDeps({
       mandate: demoMandate,
-      open: dollars(192),
+      open: 76_800_000n,
       sellers: [
         { businessId: TINDERBROOK, name: 'Tinderbrook Compute (test business)', offers: [h100] },
       ],
@@ -396,21 +397,22 @@ describe('the changes for a fit the agent bargains for', () => {
     const choice = await chooseForWant(deps, h100Want)
     if (choice.kind !== 'needs_approval') throw new Error(`it needs approval, not ${choice.kind}`)
     expect(choice.best.candidate.bargain).toBe(true)
-    // The opening, $1.76 a unit, is $337.92 for 192 and reserves $168.96. A raise sized for it
-    // would be $192 + $168.96 = $360.96, rounded up to $370, under the $384 an agreed $384 needs.
-    expect(choice.best.refusal.amounts?.needed).toBe(168_960_000n)
-    // The most within $400 is $2.08 a unit, $399.36, which reserves $199.68. With $192 held that's
-    // $391.68, rounded up to $400.
-    expect(choice.lift.changes).toEqual([{ kind: 'raise_limit', limit: 'open_reserves', to: 400 }])
+    // The opening, $1.76 a unit, is $337.92 for 192 and reserves $67.584. A raise sized for it
+    // would be $76.80 + $67.584 = $144.384, rounded up to $150, under the $153.60 an agreed $384
+    // needs.
+    expect(choice.best.refusal.amounts?.needed).toBe(67_584_000n)
+    // The most within $400 is $2.08 a unit, $399.36, which reserves $79.872. With $76.80 held
+    // that's $156.672, rounded up to $160.
+    expect(choice.lift.changes).toEqual([{ kind: 'raise_limit', limit: 'open_reserves', to: 160 }])
     expect(choice.lift.request).toEqual({
-      capOpenReserves: dollars(400),
+      capOpenReserves: dollars(160),
       reasons: {
         capOpenReserves:
-          '$192 is already held and this booking holds at most $199.68, $391.68 in all, rounded up to $400',
+          '$76.80 is already held and this booking holds at most $79.872, $156.672 in all, rounded up to $160',
       },
     })
-    // An agreed $384 reserves $192, and $192 already held makes $384, which the raise covers.
-    expect(choice.lift.request?.capOpenReserves).toBeGreaterThanOrEqual(dollars(192) + dollars(192))
+    // An agreed $384 reserves $76.80, and $76.80 already held makes $153.60, which the raise covers.
+    expect(choice.lift.request?.capOpenReserves).toBeGreaterThanOrEqual(2n * 76_800_000n)
     // The opening first, then the budget's price, alone and under the change.
     expect(prices).toEqual([1_760_000n, 2_080_000n, 2_080_000n])
   })

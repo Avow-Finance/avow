@@ -245,13 +245,19 @@ export const OWN_READERS: Record<string, (args: Record<string, unknown>) => stri
   set_up_avow: (args) => refusal(() => readSetupInput(args)),
 }
 
+/**
+ * A block's text with each date the reader fills in, such as `<Friday's date>`, as a day still
+ * ahead, so a time written round one is read as the tool reads it.
+ */
+const withDates = (json: string): string => json.replace(/<[^<>"]*\bdate>/g, '2099-01-01')
+
 /** Why a JSON text isn't arguments the tool takes, or null when it is. */
 export function toolCallProblem(tool: string, json: string): string | null {
   const schema = SCHEMAS.get(tool)
   if (!schema) return `The server lists no tool ${tool}`
   let value: unknown
   try {
-    value = JSON.parse(json)
+    value = JSON.parse(withDates(json))
   } catch {
     return `The block marked as ${tool}'s arguments isn't JSON`
   }

@@ -27,6 +27,7 @@ import {
   type GpuReservationTerms,
   type HumanApproval,
   isSessionId,
+  isSetupBudgetMandate,
   lockTerms,
   type Mandate,
   type MandateChain,
@@ -716,7 +717,7 @@ export async function agentContext(
   const item = await loadAgentItem(store)
   if (!item) {
     throw new Error(
-      "This folder has no agent yet. Run npm start, which sets up your business and asks you before it signs your agent's mandate.",
+      "This agent has no authority yet. Connect it with avow-sandbox connect, or in a folder create-avow-agent made run npm start, which sets up your business and asks you before it signs your agent's mandate.",
     )
   }
   const screenUrl = options.screenUrl ?? SANDBOX_SCREEN_URL
@@ -1105,6 +1106,8 @@ function booker(m: {
       token,
       openReserves: open,
       committedInPeriod: committed,
+      // The folder's mandate is the one the key was put on with, first in its chain.
+      beganAsBudget: isSetupBudgetMandate(m.mandate.message),
       revoked: false,
       now: systemClock(),
       profile: TESTNET_DEMO_PROFILE,
@@ -1561,6 +1564,7 @@ function booker(m: {
         client,
         key: m.agentKey,
         mandate,
+        keyMandate: m.mandate.message,
         token,
         profile: TESTNET_DEMO_PROFILE,
         avow: watched,

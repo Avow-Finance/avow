@@ -1,10 +1,9 @@
-import { join } from 'node:path'
 import type { Address } from 'viem'
 import type { AgentDelegation, DelegatedWorker, WorkerLimitsAsk } from '../sandbox/delegation.js'
 import { toDollars } from '../sandbox/terms.js'
-import { delegationOnThisMachine, workerFolders } from './delegation.js'
+import { AGENT_ENV, type AgentPlace } from './agent-home.js'
+import { delegationIn, workerFolders } from './delegation.js'
 import type { ToolAnswer } from './mcp.js'
-import { SANDBOX_DIR } from './platform.js'
 
 /**
  * The tools for workers the agent starts. `delegate` hands a worker a narrower slice of the
@@ -129,14 +128,14 @@ const shownLimits = (w: DelegatedWorker) => {
 }
 
 /**
- * The slice tools for the agent in `dir`. The agent's signer for its workers starts with the first
+ * The slice tools for the agent at `place`. The agent's signer for its workers starts with the first
  * of them, or with `start` when the server finds workers already in the folder, and serves the
  * socket in `.avow` until the server stops.
  */
-export function sliceTools(dir: string, options: { fetch?: typeof fetch } = {}) {
+export function sliceTools(place: AgentPlace, options: { fetch?: typeof fetch } = {}) {
   let running: Promise<AgentDelegation & { close(): Promise<void> }> | null = null
   const delegation = () => {
-    running ??= delegationOnThisMachine(dir, options).catch((error: unknown) => {
+    running ??= delegationIn(place.state, options).catch((error: unknown) => {
       running = null
       throw error
     })
@@ -159,7 +158,7 @@ export function sliceTools(dir: string, options: { fetch?: typeof fetch } = {}) 
     const handed = await (await delegation()).delegate(ask)
     const s = handed.slice.message
     return {
-      text: `Handed worker ${handed.id}${label ? ` ("${label}")` : ''} a slice: up to ${toDollars(s.capPerCommitment)} dollars a commitment and ${toDollars(s.capOpenReserves)} dollars at once, until ${new Date(Number(s.expiry) * 1000).toISOString()}. Start it on this machine with sandboxWorkerOnThisMachine('${handed.id}'), and keep this server running so its bookings can be signed. ${HELD_BY}`,
+      text: `Handed worker ${handed.id}${label ? ` ("${label}")` : ''} a slice: up to ${toDollars(s.capPerCommitment)} dollars a commitment and ${toDollars(s.capOpenReserves)} dollars at once, until ${new Date(Number(s.expiry) * 1000).toISOString()}. Start it on this machine with ${place.kind === 'home' ? `sandboxWorkerOnThisMachine('${handed.id}'), with ${AGENT_ENV}=${place.name} set so it finds this agent` : `sandboxWorkerOnThisMachine('${handed.id}', ${JSON.stringify(place.folder)}), which names this agent's folder whatever ${AGENT_ENV} says`}, and keep this server running so its bookings can be signed. ${HELD_BY}`,
       structured: {
         id: handed.id,
         subKey: handed.subKey,
@@ -209,7 +208,7 @@ export function sliceTools(dir: string, options: { fetch?: typeof fetch } = {}) 
   return {
     /** Starts the signer at once when the folder already holds workers. */
     async start(): Promise<void> {
-      const ids = await workerFolders(join(dir, SANDBOX_DIR)).ids()
+      const ids = await workerFolders(place.state).ids()
       if (ids.length > 0) await delegation()
     },
     /** Closes the signer once every worker's request on its socket is answered. */

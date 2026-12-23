@@ -24,7 +24,7 @@ const h100 = (rules: Partial<ServiceOfferVersion['rules']>): ServiceOfferVersion
     dailyCapacity: 10,
     freeCancelWindow: 900n,
     lateCancellationBps: 2_000,
-    noShowBps: 5_000,
+    noShowBps: 2_000,
     payment: { route: 'invoice', dueAfterDelivery: 7n * DAY },
     ...rules,
   },
@@ -62,6 +62,10 @@ function relayFor(
     candidate,
     overCeiling: [],
     firmQuote: quoted,
+    bargains: [],
+    options: [],
+    picked: null,
+    withdrawn: [],
     // The booking's offer and units price it, and its terms say when it has to be approved by. A
     // fit the agent bargains for with no firm quote fixes no booking, so its setup carries none.
     booked:
@@ -85,7 +89,12 @@ function relayFor(
   return relayLines(
     choice,
     want,
-    { link: 'https://example.test/#setup-x', pairingCode: 'AB-12', bookingRefreshes: false },
+    {
+      link: 'https://example.test/#setup-x',
+      pairingCode: 'AB-12',
+      bookingRefreshes: false,
+      budget: null,
+    },
     opened,
   )
 }
@@ -97,7 +106,7 @@ const paymentSentence = (version: ServiceOfferVersion, testBusiness: boolean): s
 describe('the payment sentence a want relays', () => {
   it('reads the price, the due date, the route and the reserve from the offer and its quote', () => {
     expect(paymentSentence(h100({}), true)).toBe(
-      "The $384 is due 7 days after the delivery deadline, by the seller's invoice, and the $192 held comes back unless the seller charges a late cancellation or a no-show, and a test business bills nothing.",
+      "The $384 is due 7 days after the delivery deadline, by the seller's invoice, and the $76.80 held comes back unless the seller charges a late cancellation or a no-show, and a test business bills nothing.",
     )
   })
 
@@ -107,7 +116,7 @@ describe('the payment sentence a want relays', () => {
       payment: { route: 'transfer', dueAfterDelivery: DAY },
     })
     expect(paymentSentence(version, false)).toBe(
-      'The $384 is due 1 day after the delivery deadline, by transfer to the seller, and the $192 held comes back unless the seller charges a no-show.',
+      'The $384 is due 1 day after the delivery deadline, by transfer to the seller, and the $76.80 held comes back unless the seller charges a no-show.',
     )
   })
 
@@ -127,7 +136,7 @@ describe('the relay for a want the agent bargains for', () => {
       'Tinderbrook Compute (test business) asks $422.40 for 192 H100 hours, over your $400 budget, and opens its price to bargaining.',
     )
     expect(bargain).toBe(
-      'Then this agent bargains and books only at a price both agents agree within $400, and reserves at most $199.68 in your lock when it books.',
+      'Then this agent bargains and books only at a price both agents agree within $400, and reserves at most $79.872 in your lock when it books.',
     )
     expect(payment).toBe(
       "The agreed price is due 7 days after the delivery deadline, by the seller's invoice, and what's held comes back unless the seller charges a late cancellation or a no-show, and a test business bills nothing.",
@@ -137,14 +146,14 @@ describe('the relay for a want the agent bargains for', () => {
 
 describe('the relay once the page is open on this computer', () => {
   const OPENED =
-    'The page is open in your browser, so check it shows pairing code AB-12, then approve with your passkey, such as Touch ID.'
+    'The page is open in your browser, so check it shows that pairing code, then approve with your passkey, such as Touch ID.'
 
   it('keeps all six sentences of a fixed fit, the approve-by time among them, and swaps the link for the open page', () => {
     const sent = relayFor(h100({}), true)
     const opened = relayFor(h100({}), true, false, true)
     expect(opened).toHaveLength(6)
     expect(opened.slice(0, 4)).toEqual(sent.slice(0, 4))
-    expect(opened[1]).toMatch(/sets this agent's key to move that \$192 once/)
+    expect(opened[1]).toMatch(/sets this agent's key to move that \$76\.80 once/)
     expect(opened[3]).toMatch(/^Approve it by .+, since the booking lapses after that/)
     expect(opened[4]).toBe(OPENED)
     expect(sent[4]).toBe(
@@ -208,7 +217,7 @@ describe('the count of sentences a want sends its person', () => {
       'Its agent agreed $384.',
     ])
     expect(relay[3]).toMatch(
-      /^Then it books .+ for \$384 in total and holds \$192 in your lock now/,
+      /^Then it books .+ for \$384 in total and holds \$76\.80 in your lock now/,
     )
     expect(relay[5]).toMatch(/^Approve it by .+ \(UTC\+9\), since the booking lapses after that/)
   })

@@ -11,16 +11,9 @@ import { join } from 'node:path'
  *   {/* docs-check: tool want *\/}               the block is that MCP tool's arguments, as JSON
  *   {/* docs-check: says "lasts <<spec.THREAD_SECONDS as minutes>> minutes" *\/}
  *                                               the block states that, with each figure read from
- *                                               the constant, or from testnet by the live tier
+ *                                               the constant
  *   {/* docs-check: given "declare const orderId: string" *\/}
  *                                               the block's TypeScript is checked with that before it
- *   {/* docs-check: run buy.want *\/}            the block holds the one command of that step
- *   {/* docs-check: prints buy.want "<<live.reserve(Tinderbrook Compute; Test H100 hour; 24) as usd>> reserved" *\/}
- *                                               the block states that the step's command prints that
- *
- * Ordinary CI runs no command. It holds a `run` mark to a step there is and to one command line,
- * and a `prints` mark to the page's own words, as it holds a `says` mark. Running the command and
- * holding what it printed to the mark is the live tier's, on testnet.
  *
  * Marks stack, one to a line, and blank lines may sit between a mark and its block. A mark that
  * opens with `at "<words>"` describes the one block that holds those words, wherever the mark
@@ -101,9 +94,7 @@ export function guidesIn(docsYml: string): string[] {
 
 export type Mark =
   | { kind: 'hypothetical'; line: number }
-  | { kind: 'run'; step: string; line: number }
   | { kind: 'says'; template: string; line: number }
-  | { kind: 'prints'; step: string; template: string; line: number }
   | { kind: 'tool'; tool: string; line: number }
   | { kind: 'given'; code: string; line: number }
 
@@ -152,22 +143,14 @@ export const problemLines = (problems: readonly Problem[]): string[] => problems
 const COMMENT = /^\s*\{\/\*\s*docs-check:(.*?)\*\/\}\s*$/
 /** Anything that looks like it was meant as a mark, however it's spelt. */
 const MEANT_AS_MARK = /docs?-check/i
-const STEP = '[a-z][a-z0-9-]*(?:\\.[a-z][a-z0-9-]*)*'
-const KINDS =
-  'hypothetical, tool <name>, says "<text>", given "<code>", run <step> or prints <step> "<text>"'
+const KINDS = 'hypothetical, tool <name>, says "<text>" or given "<code>"'
 
 /** One mark read from the text after `docs-check:` and any `at`, or why it reads as none. */
 export function readMark(text: string, line: number): Mark | { error: string } {
   const said = text.trim()
   if (said === 'hypothetical') return { kind: 'hypothetical', line }
-  const run = new RegExp(`^run (${STEP})$`).exec(said)
-  if (run) return { kind: 'run', step: run[1] as string, line }
   const says = /^says "(.+)"$/.exec(said)
   if (says) return { kind: 'says', template: says[1] as string, line }
-  const prints = new RegExp(`^prints (${STEP}) "(.+)"$`).exec(said)
-  if (prints) {
-    return { kind: 'prints', step: prints[1] as string, template: prints[2] as string, line }
-  }
   const tool = /^tool ([a-z][a-z_]*)$/.exec(said)
   if (tool) return { kind: 'tool', tool: tool[1] as string, line }
   const given = /^given "(.+)"$/.exec(said)
@@ -176,7 +159,7 @@ export function readMark(text: string, line: number): Mark | { error: string } {
 }
 
 /** The words a mark names its block by, and the mark's own text after them. */
-const ANCHORED = /^at "(.+?)" (hypothetical$|(?:tool|says|given|run|prints) .+$)/
+const ANCHORED = /^at "(.+?)" (hypothetical$|(?:tool|says|given) .+$)/
 
 /** A page's text split into its blocks, with every mark on the block it describes. */
 export function parsePage(path: string, text: string): DocPage {

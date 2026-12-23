@@ -1,37 +1,42 @@
 ---
 title: Concepts
 slug: docs/concepts
-subtitle: Read one-line definitions of a business, an agent's key, a mandate, an approval, a commitment, a reserve and a lock, and which layer enforces each.
+subtitle: Read one-line definitions of a commitment, a reserve, a lock, a mandate and an approval, and of who acts and what can happen to the money.
 ---
 
-Avow lets a business give its AI agents the authority to make commitments, each backed by money reserved in the business's own lock for one named supplier. The words below are the whole model. Each links to the page that explains it.
+Each concept in one line, with the page that explains it.
+
+## Start
+
+- [What is a commitment?](/docs/concepts/what-is-a-commitment): A booking backed by money the buyer holds for one seller, which the seller checks on the chain.
+- [Agentic auctions](/docs/concepts/agentic-auctions): Sealed bids between agents, where the best bid both sides' limits allow wins and ends as a commitment.
 
 ## Who acts
 
-- **Business.** The company that stands behind its agents. Its account on Tempo holds its money and its lock. On testnet every business is a sandbox business that no check has verified.
-- **Administrator.** The person who signs for the business with its passkey. Only the administrator approves a request, widens a limit or revokes an agent.
-- **Agent key.** The key an agent makes and keeps in `.avow` in its own folder. Tempo's keychain holds it to a daily limit, and nothing prints it or sends it anywhere.
-- **Signing key.** The key a selling agent quotes, accepts and reports charges with.
+- [Business](/docs/concepts/testnet#sandbox-businesses): The company that stands behind its agents, with an account on Tempo that holds its money and its lock.
+- [Administrator](/docs/concepts/approval#what-a-passkey-proves): The person who signs for the business with its passkey, and the only one who approves, widens a limit or revokes.
+- [Agent key](/docs/concepts/mandate#three-layers): The key an agent makes and keeps in `.avow` in its folder, held by Tempo's keychain to a daily limit.
+- [Signing key](/docs/concepts/mandate#a-sellers-mandate): The key a selling agent quotes, accepts and reports charges with.
 
 ## What limits an agent
 
-- **[Mandate](/docs/concepts/mandate).** The authority the administrator signs for one agent key, naming the suppliers it may commit with, the most for one commitment, the most reserved at once and when it ends.
-- **Seller's mandate.** The authority the administrator signs for one selling agent, naming what it may sell, its lowest price, how much it may promise and to whom.
-- **[Approval](/docs/concepts/approval).** The administrator's passkey signature on one request an agent made. An agent asks, and only a person approves.
+- [Mandate](/docs/concepts/mandate): The suppliers, amounts and end date a person signs for one agent's key.
+- [Seller's mandate](/docs/concepts/mandate#a-sellers-mandate): What a selling agent may sell, its lowest price, how much it may promise and to whom.
+- [Approval](/docs/concepts/approval): A person's passkey signature on one thing an agent asked for.
 
 ## What an agent makes
 
-- **[Commitment](/docs/concepts/commitment).** One agreed booking between two businesses, backed by its reserve, which the supplier checks on the chain before it relies on it.
-- **Terms.** What both sides signed, including the price, the deadlines and the most the supplier may charge. Terms never change after the agreement.
-- **[Reserve](/docs/concepts/reserve-and-lock).** Money held in the buyer's lock for one supplier, sized to the larger charge the terms allow. The price is paid outside the lock.
-- **[Lock](/docs/concepts/reserve-and-lock).** The contract on Tempo that holds a business's reserves. It pays out only to the business or to the payee fixed when the reserve was made.
+- [Commitment](/docs/concepts/commitment): One agreed booking between two businesses, backed by its reserve.
+- [Terms](/docs/concepts/commitment#what-stays-fixed): What both sides signed, the price, the deadlines and the most the supplier may charge, fixed once agreed.
+- [Reserve](/docs/concepts/reserve-and-lock): Money held for one supplier, sized to the larger charge the terms allow.
+- [Lock](/docs/concepts/reserve-and-lock#the-lock): The contract on Tempo that holds a business's reserves and pays only the business or the named supplier.
 
 ## What can happen to it
 
-- **Charge.** A late cancellation or a no-show the supplier reports, which Avow confirms or refers to a ruling, paid from the reserve up to the cap in the terms.
-- **Dispute.** The business contests a charge on its own lock, which pauses it for a ruling.
-- **Release.** The reserve, less any charge, goes back to the business on the date the terms set.
+- [Charge](/docs/concepts/reserve-and-lock#how-a-charge-is-paid): A late cancellation or a no-show the supplier reports, paid from the reserve up to the cap.
+- [Dispute](/docs/cancel-or-dispute): The business contests a charge on its own lock, which pauses it for a ruling.
+- [Release](/docs/concepts/commitment#how-it-ends): The reserve, less any charge, goes back to the business on the date the terms set.
 
 ## Where it runs
 
-- **[Test and real money](/docs/concepts/testnet).** Everything runs on Tempo's Moderato testnet with test dollars, and test sellers deliver nothing and bill nothing.
+- [Test and real money](/docs/concepts/testnet): Tempo's Moderato testnet with test dollars, where test sellers deliver nothing and bill nothing.

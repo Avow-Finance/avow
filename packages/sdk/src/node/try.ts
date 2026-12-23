@@ -6,6 +6,7 @@ import { sandboxServices } from '../sandbox/services.js'
 import { sandboxTestSellers } from '../sandbox/test-sellers.js'
 import { listenCommand } from './listen.js'
 import { readLoopArgs } from './loop.js'
+import { withNextStep } from './next-step.js'
 import { fileStore } from './platform.js'
 import { writeOfferFile } from './services.js'
 import type { TryEnd, WaitDeps } from './try-ask.js'
@@ -102,10 +103,9 @@ export async function tryCommand(args: readonly string[]): Promise<void> {
   }
   const end = await run(read)
   if (!end.ok) {
-    console.error(end.why)
-    if (end.reason && !end.why.includes(end.reason)) {
-      console.error(`The reason code is ${end.reason}.`)
-    }
+    const named =
+      end.reason && !end.why.includes(end.reason) ? `\nThe reason code is ${end.reason}.` : ''
+    console.error(withNextStep(`${end.why}${named}`, end.reason))
     process.exitCode = 1
   }
 }

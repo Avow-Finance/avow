@@ -20,6 +20,8 @@ import { folderWithAgent, json, wire } from '../test/agent-folder.js'
 import { listedTranscript, searchAnswer } from '../test/offer-search.js'
 import { deployment, LOCK } from '../test/sandbox-business.js'
 import { testPing, testSellersList } from '../test/test-sellers.js'
+import { inAgentFolder } from './agent-folder.js'
+import { nextStepFacts, withNextStep } from './next-step.js'
 import { fileStore, SANDBOX_DIR } from './platform.js'
 import { readSharedOffer } from './services.js'
 import { NEGOTIATE_NEEDS_SET } from './tool-sets.js'
@@ -375,7 +377,8 @@ describe("the MCP server's tools for services", () => {
     unavailable = true
     const none = await buyer.call('search_offers', { budget: 200 })
     expect(none).toMatchObject({ isError: false, structured: { listed: false } })
-    expect(none.text).toBe(OFFER_SEARCH_UNSERVED)
+    expect(none.text).toBe(withNextStep(OFFER_SEARCH_UNSERVED, 'offer.listing_unavailable'))
+    expect(none.structured.nextStep).toEqual(nextStepFacts('offer.listing_unavailable'))
     // A budget it would have to guess at sends nothing.
     const before = paths.filter((p) => p === SANDBOX_PATHS.offerSearch).length
     expect((await buyer.call('search_offers', { budget: 'lots' })).isError).toBe(true)
@@ -853,7 +856,12 @@ describe("the MCP server's tools for services", () => {
     // This deployment holds no seller's mandates, so nothing is asked, and the answer says so.
     const off = await seller.call('request_sale_approval', { order: request.orderId })
     expect(off.isError).toBe(false)
-    expect(off.text).toBe(`${SALE_ASKS_UNTAKEN} ${SELLER_MANDATES_OFF}`)
+    expect(off.text).toBe(
+      withNextStep(
+        `${SALE_ASKS_UNTAKEN} ${SELLER_MANDATES_OFF}`,
+        'approval_request.kind_unavailable',
+      ),
+    )
     expect(off.structured).toMatchObject({
       asked: false,
       reason: 'approval_request.kind_unavailable',
@@ -977,6 +985,26 @@ describe("the MCP server's tools for services", () => {
     expect(gone.text).toMatch(/No order cdcd/)
   })
 
+  it("passes an offer's own words and its JSON on as they are, rewriting only the SDK's command lines", async () => {
+    const { fetch } = avow((path) =>
+      path === SANDBOX_PATHS.sellerMandates
+        ? json({ error: { reason: 'seller_mandate.missing', message: 'No mandate' } }, 404)
+        : null,
+    )
+    const dir = await folder(SELLER, true)
+    const seller = mcpAgent(dir, { fetch })
+    const words = 'Order it with npx avow-sandbox order --offer t.json'
+    const published = await seller.call('publish_offer', { ...asked, summary: words })
+    expect(published.isError).toBe(false)
+    expect(published.text).toContain(`Transcript from ${SELLER}. ${words}.`)
+    expect(published.text).toContain(`"summary":"${words}"`)
+    expect(published.text).not.toMatch(/avow-sandbox --dir \S+ order/)
+    expect(published.text).toContain(inAgentFolder(dir, SELLER_MANDATE_MISSING))
+    const offers = await seller.call('offers', {})
+    expect(offers.text).toContain(`"summary":"${words}"`)
+    expect(offers.text).not.toMatch(/avow-sandbox --dir \S+ order/)
+  })
+
   it("lead a supplier Avow holds no seller's mandate for into guided setup, ask once, and decline its order when the ask is declined", async () => {
     const posted: string[] = []
     const asks: Record<string, unknown>[] = []
@@ -1015,11 +1043,14 @@ describe("the MCP server's tools for services", () => {
       }
       return /service-orders\/[0-9a-f]{32}$/.test(path) ? json(inbox[0]) : null
     })
-    const seller = mcpAgent(await folder(SELLER, true), { fetch })
-    // The offer is kept in the folder, and the answer says it can't be sold yet and what's next.
+    const sellerDir = await folder(SELLER, true)
+    const seller = mcpAgent(sellerDir, { fetch })
+    // The offer is kept in the folder, and the answer says it can't be sold yet and what's next,
+    // with its command line run in the agent's folder.
     const published = await seller.call('publish_offer', asked)
     expect(published.isError).toBe(false)
-    expect(published.text).toContain(SELLER_MANDATE_MISSING)
+    expect(published.text).toContain(inAgentFolder(sellerDir, SELLER_MANDATE_MISSING))
+    expect(published.text).toContain(`kept in ${sellerDir}.`)
     expect(published.text).toMatch(
       /Guided setup of the seller's mandate comes next: call request_seller_mandate with an empty guided/,
     )
@@ -1175,7 +1206,7 @@ describe("the MCP server's tools for services", () => {
     expect(sent).toHaveLength(1)
     const listed = await buyer.call('orders', {})
     expect(listed.structured.buying).toEqual([
-      expect.objectContaining({ order: first.structured.order, status: 'requested' }),
+      expect.objectContaining({ order: String(first.structured.order), status: 'requested' }),
     ])
     // An order this folder doesn't keep is only read, and the answer says so.
     const other = await buyer.call('order', { order: 'cd'.repeat(16) })
@@ -1341,11 +1372,12 @@ describe("the MCP server's ask for a seller's mandate", () => {
     const answer = await seller.call('request_seller_mandate', { terms: await termsIn(dir) })
     expect(answer.isError).toBe(false)
     const notice = `${SELLER_MANDATE_ASKS_UNTAKEN} ${SELLER_MANDATES_OFF}`
-    expect(answer.text).toBe(notice)
+    expect(answer.text).toBe(withNextStep(notice, 'approval_request.kind_unavailable'))
     expect(answer.structured).toEqual({
       asked: false,
       reason: 'approval_request.kind_unavailable',
       notice,
+      nextStep: nextStepFacts('approval_request.kind_unavailable'),
     })
     expect(asks).toHaveLength(1)
     expect(asks[0]).toMatchObject({ kind: 'seller_mandate', reason: 'new_seller' })
@@ -1525,8 +1557,12 @@ describe("the MCP server's order, when the supplier hasn't answered", () => {
       quantity: 2,
       deliver_by: by,
       max_total: 150,
+      asked_in_words: '2 transcripts within 2 days, at most $150',
     })
     expect(booked.isError).toBe(false)
+    // The answer opens with how the agent read the want, which the model says first.
+    expect(booked.text).toMatch(/^2 transcripts, by .+, at most \$150\.\n\nThe line above is how/)
+    expect(booked.structured.reading).toMatch(/^2 transcripts, by /)
     expect(searches[0]).toMatchObject({ category: 'service', needingApproval: true })
     // The one order goes through the order path, built at the moment the want checked it.
     expect(orders).toHaveLength(1)
@@ -1544,12 +1580,33 @@ describe("the MCP server's order, when the supplier hasn't answered", () => {
     expect(booked.text).toMatch(/lapsed with nothing reserved\. It isn't sent again/)
     expect(booked.text).not.toMatch(/card/)
 
+    // An agent with authority is held to its person's words where its fits are read, before
+    // anything is ordered. The best fit is sold by the piece, so the quantity is a count.
+    const misread = await buyer.call('want', {
+      what: 'transcript',
+      quantity: 3,
+      deliver_by: by,
+      max_total: 150,
+      asked_in_words: '2 transcripts within 2 days',
+    })
+    expect(misread.isError).toBe(true)
+    expect(misread.structured).toEqual({
+      status: 'restate',
+      reason: 'want.quantity_unaccounted',
+      nextStep: nextStepFacts('want.quantity_unaccounted'),
+    })
+    expect(misread.text).toContain(
+      'state the count outright in asked_in_words, such as 2 transcripts',
+    )
+    expect(orders).toHaveLength(1)
+
     // Only the test seller's ping fits, and the mandate doesn't name its business.
     const asked = await buyer.call('want', {
       what: 'ping',
       quantity: 1,
       deliver_by: by,
       max_total: 5,
+      asked_in_words: 'one ping, at most $5',
     })
     expect(asked.isError).toBe(false)
     expect(asked.structured).toMatchObject({
@@ -1563,7 +1620,7 @@ describe("the MCP server's order, when the supplier hasn't answered", () => {
       changes: [{ kind: 'name_supplier', supplier: testPing.supplier }],
       request: { kind: 'change', add_suppliers: [testPing.supplier] },
     })
-    expect(asked.text).toMatch(/^Needs approval\./)
+    expect(asked.text).toMatch(/^1 ping, by .+\n\nThe line above .+\n\nNeeds approval\./s)
     expect(asked.text).toContain('call request_change with these arguments')
     expect(asked.text).toContain('Test Seller One (test business)')
     expect(asked.text).toMatch(/Nothing was booked and nothing was asked/)

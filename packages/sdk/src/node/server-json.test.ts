@@ -1,14 +1,13 @@
 import { spawnSync } from 'node:child_process'
-import { existsSync, mkdtempSync, readFileSync, realpathSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { Client } from '@modelcontextprotocol/sdk/client/index.js'
 import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js'
 import { afterEach, describe, expect, it } from 'vitest'
 import { folderWithAgent } from '../test/agent-folder.js'
-import { MCP_TOOLS } from './mcp.js'
 import { fileStore, SANDBOX_DIR } from './platform.js'
-import { TOOL_SET_OF } from './tool-sets.js'
+import { toolsIn } from './tool-sets.js'
 
 // The MCP Registry's listing of the server, read as the registry reads it, beside the packages it
 // names. A client starts the server from these fields alone, so they have to describe what the
@@ -86,6 +85,8 @@ describe('the MCP Registry listing', () => {
 
   it('passes the agent folder the way avow-sandbox mcp add does', () => {
     const dir = realpathSync(mkdtempSync(join(tmpdir(), 'avow-listing-')))
+    // mcp add gives a client the agent a folder keeps, so the folder keeps one.
+    mkdirSync(join(dir, '.avow'))
     const run = spawnSync(process.execPath, [MCP_SERVER, 'add', 'config'], {
       cwd: dir,
       encoding: 'utf8',
@@ -123,10 +124,9 @@ describe('the MCP Registry listing', () => {
       version: listing.version,
     })
     const { tools } = await client.listTools()
-    // A connected agent with nothing but its key lists the buying tools, the default set.
-    expect(tools.map((t) => t.name)).toEqual(
-      MCP_TOOLS.map((t) => t.name).filter((name) => TOOL_SET_OF[name] === 'buying'),
-    )
+    // A connected agent with nothing but its key lists the buying tools, the default set, and book,
+    // since this folder's mandate names Avow's demo GPU supplier, which only book reaches.
+    expect(tools.map((t) => t.name)).toEqual(toolsIn(['gpu_demo']))
     const status = await client.callTool({ name: 'status', arguments: {} })
     expect(status.structuredContent).toMatchObject({
       at: 'connected',

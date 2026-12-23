@@ -52,7 +52,7 @@ const inForce = (negotiable: string[] = ['unitPrice']): SellerStanding =>
   }) as unknown as SellerStanding
 
 const REPORT = [
-  "From .avow in this folder. Buyers aren't named, since the folder doesn't keep them.",
+  "From .avow in this folder. Buyers aren't named, since the agent's records don't keep them.",
   'Since 2026-12-12T00:00:00.000Z, 1 sale was accepted, $8 in all.',
 ]
 

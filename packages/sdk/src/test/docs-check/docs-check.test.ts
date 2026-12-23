@@ -2,10 +2,9 @@ import { execFile } from 'node:child_process'
 import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { NO_SETUP_CEILINGS, parseTestSellers, THREAD_SECONDS } from '@avow-finance/spec'
+import { THREAD_SECONDS } from '@avow-finance/spec'
 import { describe, expect, it } from 'vitest'
 import { WANT_CHECKS_MAX } from '../../sandbox/want.js'
-import { TINDERBROOK } from '../want-live.js'
 import {
   argumentsProblem,
   commandCoverage,
@@ -15,17 +14,12 @@ import {
   namedFlagProblem,
   namedFlags,
   pageCommands,
-  pastTimes,
-  placeholdersIn,
   READS_NOTHING,
   READS_ONE_ORDER,
-  SHARED_FLAGS_MODULE,
-  sharedFlags,
   shellWords,
 } from './commands.js'
-import { fillTemplate, readTemplate } from './facts.js'
-import { liveResolve, offlineResolve, type Published } from './live-facts.js'
-import { readMarks, unmarkedGuides } from './marks.js'
+import { constantNamed, fillTemplate, readTemplate } from './facts.js'
+import { markProblems, unmarkedGuides } from './marks.js'
 import {
   fernLeaves,
   fernStrip,
@@ -44,43 +38,6 @@ import { namedArguments, toolCallProblem, toolProblems, unreadNames } from './to
 
 const page = (text: string, path = 'guide.mdx') => parsePage(path, text)
 
-/** One test seller as a sandbox publishes it, with the H100 hour the guides buy. */
-const published: Published = (() => {
-  const sellers = parseTestSellers([
-    {
-      businessId: `sandbox-${'c0'.repeat(20)}`,
-      name: `${TINDERBROOK} (test business)`,
-      offers: [
-        {
-          item: {
-            name: 'Test H100 hour',
-            summary: 'A test hour of one H100. Nothing is delivered.',
-          },
-          currency: 'USD',
-          unitPrice: '2200000',
-          rules: {
-            evidence: 'None. This is a test item and nothing is delivered.',
-            leadTime: '3600',
-            maxPerBooking: 192,
-            dailyCapacity: 10,
-            freeCancelWindow: '900',
-            lateCancellationBps: 2000,
-            noShowBps: 5000,
-            payment: { route: 'invoice', dueAfterDelivery: '604800' },
-          },
-          negotiation: { open: ['unitPrice'], leadTime: null },
-          supplier: `sandbox-${'c0'.repeat(20)}`,
-        },
-      ],
-    },
-  ])
-  if (!sellers.ok) throw new Error(`The test seller here doesn't read: ${sellers.reason}`)
-  return {
-    sellers: sellers.value,
-    ceilings: { ...NO_SETUP_CEILINGS, capPerCommitment: 3_000_000_000n },
-  }
-})()
-
 describe('reading a page', () => {
   it('puts each mark on the block after it, across a blank line, with its line', () => {
     const read = page(
@@ -88,7 +45,7 @@ describe('reading a page', () => {
         'A paragraph.',
         '',
         '{/* docs-check: says "one" */}',
-        '{/* docs-check: run buy.want */}',
+        '{/* docs-check: says "two" */}',
         '',
         'The marked paragraph',
         'on two lines.',
@@ -102,7 +59,7 @@ describe('reading a page', () => {
     expect(read.problems).toEqual([])
     expect(read.blocks.map((b) => [b.kind, b.line, b.lines, b.marks.map((m) => m.kind)])).toEqual([
       ['prose', 1, ['A paragraph.'], []],
-      ['prose', 6, ['The marked paragraph', 'on two lines.'], ['says', 'run']],
+      ['prose', 6, ['The marked paragraph', 'on two lines.'], ['says', 'says']],
       // A block inside a tab is read without the tab's indent.
       ['code', 11, ['{ "what": "x" }'], ['tool']],
     ])
@@ -111,13 +68,11 @@ describe('reading a page', () => {
 
   it('says so when a comment that starts docs-check reads as no mark, or marks nothing', () => {
     const read = page(
-      ['{/* docs-check: runs buy.want */}', 'Text.', '', '{/* docs-check: hypothetical */}'].join(
-        '\n',
-      ),
+      ['{/* docs-check: run buy.want */}', 'Text.', '', '{/* docs-check: hypothetical */}'].join('\n'),
     )
     expect(said(read.problems)).toEqual([
       expect.stringMatching(
-        /^fern\/docs\/pages\/guide\.mdx:1 "docs-check: runs buy\.want" is no mark/,
+        /^fern\/docs\/pages\/guide\.mdx:1 "docs-check: run buy\.want" is no mark/,
       ),
       'fern/docs/pages/guide.mdx:4 This mark has no block after it.',
     ])
@@ -127,7 +82,7 @@ describe('reading a page', () => {
 describe('a figure a page states', () => {
   it('is written from the constant, in the way the mark names', () => {
     const fill = (template: string) => {
-      const filled = fillTemplate(template, offlineResolve)
+      const filled = fillTemplate(template, constantNamed)
       return 'error' in filled ? filled.error : filled.said
     }
     expect(fill('lasts <<spec.THREAD_SECONDS as minutes>> minutes')).toBe(
@@ -146,56 +101,13 @@ describe('a figure a page states', () => {
     )
   })
 
-  it('holds a figure only testnet knows to its shape in ordinary CI, and to its value live', () => {
-    const template =
-      'listed at <<live.price(Tinderbrook Compute; Test H100 hour) as usd>> a unit, <<live.total(Tinderbrook Compute; Test H100 hour; 24) as usd>> for 24'
-    const offline = fillTemplate(template, offlineResolve)
-    if ('error' in offline) throw new Error(offline.error)
-    expect(offline.exact).toBe(false)
-    expect(offline.pattern.test('It is listed at $9.99 a unit, $1,000 for 24.')).toBe(true)
-    expect(offline.pattern.test('It is listed at a price a unit, $1,000 for 24.')).toBe(false)
-
-    const live = fillTemplate(template, liveResolve(published))
-    if ('error' in live) throw new Error(live.error)
-    expect(live.said).toBe('listed at $2.20 a unit, $52.80 for 24')
-    expect(live.pattern.test('It is listed at $2.20 a unit, $52.80 for 24.')).toBe(true)
-    // Another figure that only starts or ends the same never passes for it.
-    expect(live.pattern.test('It is listed at $2.20 a unit, $52.80 for 240.')).toBe(false)
-    expect(live.pattern.test('It is listed at $2.25 a unit, $52.80 for 24.')).toBe(false)
-  })
-
-  it('reads charges, reserves, the opening and a ceiling from what testnet publishes', () => {
-    const fill = (hole: string) => {
-      const filled = fillTemplate(`<<${hole}>>`, liveResolve(published))
-      return 'error' in filled ? filled.error : filled.said
-    }
-    const offer = 'Tinderbrook Compute; Test H100 hour'
-    expect(fill(`live.reserve(${offer}; 24) as usd`)).toBe('$26.40')
-    expect(fill(`live.late(${offer}; 24) as usd`)).toBe('$10.56')
-    expect(fill(`live.noShowBps(${offer}) as percent`)).toBe('50%')
-    expect(fill(`live.freeCancel(${offer}) as minutes`)).toBe('15')
-    expect(fill(`live.openingUnit(${offer}) as usd`)).toBe('$1.76')
-    expect(fill(`live.openingTotal(${offer}; 192) as usd`)).toBe('$337.92')
-    expect(fill(`live.price(${offer}) as cents`)).toBe('$2.20')
-    expect(fill('live.ceiling(capPerCommitment) as usd')).toBe('$3,000')
-    expect(fill('live.ceiling(capOpenReserves) as usd')).toBe(
-      'Testnet sets no ceiling on capOpenReserves',
-    )
-    expect(fill('live.price(Nobody; Test H100 hour) as usd')).toMatch(/lists 0 test sellers/)
-    expect(fill('live.price(Tinderbrook Compute; Test ping) as usd')).toMatch(
-      /lists no service named/,
-    )
-  })
-
-  it('refuses a live figure nothing reads, or with the wrong arguments, before any run', () => {
+  it('refuses a figure nothing here holds, and a hole that never closes', () => {
     const wrong = (template: string) => {
-      const filled = fillTemplate(template, offlineResolve)
+      const filled = fillTemplate(template, constantNamed)
       return 'error' in filled ? filled.error : null
     }
-    expect(wrong('<<live.weather(Tokyo) as usd>>')).toBe('Nothing is named live.weather')
-    expect(wrong('<<live.price(Tinderbrook Compute) as usd>>')).toMatch(
-      /takes 2 arguments, and 1 are given/,
-    )
+    expect(wrong('<<live.weather as usd>>')).toBe('Nothing is named live.weather')
+    expect(wrong('<<live.price(Tinderbrook Compute) as usd>>')).toMatch(/isn't a fact's name/)
     expect(readTemplate('a << b')).toEqual({ error: 'A hole opens with << and closes with >>' })
   })
 })
@@ -207,92 +119,34 @@ describe("a page's marks", () => {
         '{/* docs-check: says "A thread lasts <<spec.THREAD_SECONDS as minutes>> minutes" */}',
         '',
         paragraph,
-        '',
-        '{/* docs-check: run buy.want */}',
-        '```bash',
-        'npx avow-sandbox want --what "H100 hour" --quantity 24 --by <time with its offset> --max-total 60',
-        '```',
-        '',
-        '{/* docs-check: prints buy.want "<<live.reserve(Tinderbrook Compute; Test H100 hour; 24) as usd>> reserved" */}',
-        '',
-        'It ends with "\\$26.40 reserved".',
       ].join('\n'),
       'buy-something.mdx',
     )
+  const problems = (paragraph: string, resolve = constantNamed) =>
+    said(markProblems([guide(paragraph)], resolve))
 
-  it('pass when the page says what the constants and testnet say', () => {
-    const read = readMarks(
-      [guide('A thread lasts 30 minutes and holds six proposals.')],
-      liveResolve(published),
-    )
-    expect(said(read.problems)).toEqual([])
-    expect(read.runs.map((r) => [r.step, r.command.line, r.command.words[0]])).toEqual([
-      ['buy.want', 7, 'want'],
-    ])
-    expect(read.outputs.map((o) => [o.step, o.line])).toEqual([['buy.want', 10]])
+  it('pass when the page says what the constant says', () => {
+    expect(problems('A thread lasts 30 minutes and holds six proposals.')).toEqual([])
   })
 
   it('fail with the page and line when the page states another figure than the constant', () => {
-    const read = readMarks(
-      [guide('A thread lasts 45 minutes and holds six proposals.')],
-      offlineResolve,
-    )
-    expect(said(read.problems)).toEqual([
+    expect(problems('A thread lasts 45 minutes and holds six proposals.')).toEqual([
       'fern/docs/pages/buy-something.mdx:1 The page has to say "A thread lasts 30 minutes" here, and doesn\'t',
     ])
   })
 
   it('fail when the constant moves and the page stays', () => {
-    const moved = readMarks([guide('A thread lasts 30 minutes.')], (hole) =>
-      hole.name === 'spec.THREAD_SECONDS' ? 45n * 60n : offlineResolve(hole),
-    )
-    expect(said(moved.problems)).toEqual([
+    const moved = (name: string) =>
+      name === 'spec.THREAD_SECONDS' ? 45n * 60n : constantNamed(name)
+    expect(problems('A thread lasts 30 minutes.', moved)).toEqual([
       'fern/docs/pages/buy-something.mdx:1 The page has to say "A thread lasts 45 minutes" here, and doesn\'t',
     ])
   })
 
-  it('fail when testnet publishes another price than the page states', () => {
-    const [seller] = published.sellers
-    const [offer] = seller?.offers ?? []
-    if (!seller || !offer) throw new Error('The test seller here has no offer')
-    const dearer: Published = {
-      ...published,
-      sellers: [{ ...seller, offers: [{ ...offer, unitPrice: 2_500_000n }] }],
-    }
-    const read = readMarks([guide('A thread lasts 30 minutes.')], liveResolve(dearer))
-    expect(said(read.problems)).toEqual([
-      'fern/docs/pages/buy-something.mdx:10 The page has to say "$30 reserved" here, and doesn\'t',
-    ])
-  })
-
-  it('fail for a step nothing runs, a run mark on no one command and output of a step no page runs', () => {
-    const read = readMarks(
-      [
-        page(
-          [
-            '{/* docs-check: run buy.wants */}',
-            '```bash',
-            'npx avow-sandbox top-up',
-            '```',
-            '',
-            '{/* docs-check: run top-up */}',
-            '```bash',
-            'npx avow-sandbox top-up',
-            'npx avow-sandbox test-sellers',
-            '```',
-            '',
-            '{/* docs-check: prints verify "holds" */}',
-            '',
-            'The lock holds the reserve.',
-          ].join('\n'),
-        ),
-      ],
-      offlineResolve,
-    )
-    expect(said(read.problems)).toEqual([
-      'fern/docs/pages/guide.mdx:1 The live tier runs no step named buy.wants',
-      'fern/docs/pages/guide.mdx:6 A run mark describes one command line, and its block has 2',
-      'fern/docs/pages/guide.mdx:12 This says what verify prints, and no page marks a command to run as verify',
+  it('fail for a declaration put before anything but TypeScript', () => {
+    const read = page('{/* docs-check: given "declare const a: string" */}\n\nA sentence.')
+    expect(said(markProblems([read], constantNamed))).toEqual([
+      'fern/docs/pages/guide.mdx:1 A given mark puts a declaration before a block of TypeScript',
     ])
   })
 
@@ -321,9 +175,6 @@ describe('a command line a page shows', () => {
       '--payee',
       '<your payout address>',
     ])
-    expect(placeholdersIn(['--invite', '<seller-one-id>,<tinderbrook-id>', '0x4b07...c1'])).toEqual(
-      ['<seller-one-id>', '<tinderbrook-id>', '0x4b07...c1'],
-    )
     expect(fillPlaceholders(['--invite', '<a>,<b>'], (p) => p.slice(1, -1).toUpperCase())).toEqual([
       '--invite',
       'A,B',
@@ -405,11 +256,34 @@ describe('a command line a page shows', () => {
     ])
   })
 
-  it('names the times it gives that have passed', () => {
-    const words = ['want', '--by', '2026-12-11T17:00:00+09:00', '--max-total', '400']
-    expect(pastTimes(words, BigInt(Date.parse('2026-12-11T07:59:59Z') / 1000))).toEqual([])
-    expect(pastTimes(words, BigInt(Date.parse('2026-12-11T08:00:00Z') / 1000))).toEqual([
-      '2026-12-11T17:00:00+09:00',
+  it('may name the agent it acts on first, and init and agent read what they take', () => {
+    expect(argumentsProblem(['--agent', 'buyer', 'top-up'])).toBeNull()
+    expect(argumentsProblem(['--dir', 'my-agent', 'loop'])).toBeNull()
+    expect(argumentsProblem(['--agent', 'My Buyer', 'top-up'])).not.toBeNull()
+    expect(argumentsProblem(['--agent', 'buyer', 'topup'])).toBe('avow-sandbox has no command topup')
+    expect(argumentsProblem(['top-up', '--agent', 'buyer'])).toMatch(
+      /^--agent goes before the command/,
+    )
+    expect(argumentsProblem(['--agent', 'buyer', 'init'])).toMatch(/^init takes the agent's name/)
+    expect(argumentsProblem(['init', '--name', 'seller', 'claude-code'])).toBeNull()
+    expect(argumentsProblem(['init', 'emacs'])).toMatch(/^There's no client named emacs/)
+    expect(argumentsProblem(['init', '--nmae', 'seller'])).toBe("--nmae isn't an option here.")
+    expect(argumentsProblem(['agent', 'use', 'buyer', 'claude-code'])).toBeNull()
+    expect(argumentsProblem(['agent', 'switch', 'buyer'])).toMatch(/^agent takes list/)
+    expect(argumentsProblem(['mcp', '--agent', 'buyer', '--dir', '.'])).toMatch(/not both\.$/)
+    const lines = pageCommands(
+      page(
+        [
+          '```bash',
+          'npx avow-sandbox --agent <name> <command>',
+          'npx avow-sandbox --agent buyer verify <link> --paye <address>',
+          '```',
+        ].join('\n'),
+      ),
+    )
+    expect(lines.map(commandProblem)).toEqual([
+      null,
+      'verify takes no --paye, and reads on past it',
     ])
   })
 })
@@ -451,6 +325,14 @@ describe('the MCP tools a page names', () => {
     expect(toolCallProblem('want', '{ "what": "H100 hour", "amount": 24 }')).toBe(
       'The call.amount is no argument of the tool (want)',
     )
+    // A date the reader fills in is read as a day still ahead, inside the time written round it.
+    const by = (time: string) =>
+      toolCallProblem(
+        'want',
+        `{ "what": "H100 hour", "quantity": 24, "deliver_by": "${time}", "max_total": 60 }`,
+      )
+    expect(by("<Friday's date>T17:00:00+09:00")).toBeNull()
+    expect(by("<Friday's date> at five")).toMatch(/^The want tool refuses the call/)
     expect(toolCallProblem('want', '{ what }')).toMatch(/isn't JSON/)
     expect(toolCallProblem('wants', '{}')).toBe('The server lists no tool wants')
   })
@@ -629,7 +511,7 @@ describe('what a review planted and saw pass', () => {
   })
 
   it('a figure that only starts the same: says and prints "$384" against $384.50, $1,384 and $3840', () => {
-    const filled = fillTemplate('$384', offlineResolve)
+    const filled = fillTemplate('$384', constantNamed)
     if ('error' in filled) throw new Error(filled.error)
     for (const text of ['It came down to $384.', 'Agreed at $384, within budget', '($384)']) {
       expect(filled.pattern.test(text), text).toBe(true)
@@ -682,7 +564,8 @@ describe('what a review planted and saw pass', () => {
       new Promise<{ code: number | null; err: string }>((done) => {
         execFile(
           process.execPath,
-          [CLI, ...args],
+          // The folder is named, so each command reads its arguments before it looks for an agent.
+          [CLI, '--dir', folder, ...args],
           { cwd: folder, encoding: 'utf8' },
           (error, _out, err) =>
             done({ code: error ? ((error as { code?: number }).code ?? null) : 0, err }),
@@ -711,21 +594,6 @@ describe('what a review planted and saw pass', () => {
       rmSync(folder, { recursive: true, force: true })
     }
   }, 60_000)
-
-  it('the flags every command takes are read from the command line itself, once it has them', () => {
-    const module = join(import.meta.dirname, `../../node/${SHARED_FLAGS_MODULE}.ts`)
-    const cli = readFileSync(join(import.meta.dirname, '../../node/cli.ts'), 'utf8')
-    // The command line and the check read them from the same module, or neither does.
-    expect(sharedFlags !== null).toBe(existsSync(module))
-    expect(cli.includes(`./${SHARED_FLAGS_MODULE}.js`)).toBe(existsSync(module))
-    const line = ['top-up', '--json']
-    if (sharedFlags === null) {
-      expect(commandTakesFlag('want', '--json')).toBe(false)
-    } else {
-      expect(sharedFlags.readCommandLine(line).args).toEqual(['top-up'])
-      expect(argumentsProblem(['want', '--json', '--what', 'x'])).not.toMatch(/--json/)
-    }
-  })
 
   it('an untyped object the code calls on: reported as unchecked, and checked once a given mark types it', () => {
     const untyped = page(
@@ -760,7 +628,7 @@ describe('what a review planted and saw pass', () => {
     expect(second.trusted).toEqual([])
     // A given mark on anything but TypeScript is a problem of its own.
     const misplaced = page('{/* docs-check: given "declare const x: string" */}\n\nA sentence.')
-    expect(said(readMarks([misplaced], offlineResolve).problems)).toEqual([
+    expect(said(readMarks([misplaced], constantNamed).problems)).toEqual([
       'fern/docs/pages/guide.mdx:1 A given mark puts a declaration before a block of TypeScript',
     ])
   }, 120_000)
@@ -869,7 +737,7 @@ describe('what a review planted and saw pass', () => {
     ])
     // A mark that names no one block says so.
     expect(
-      said(page('{/* docs-check: at "tab" run top-up */}\n\nA tab.\n\nAnother tab.').problems),
+      said(page('{/* docs-check: at "tab" says "tab" */}\n\nA tab.\n\nAnother tab.').problems),
     ).toEqual([
       'fern/docs/pages/guide.mdx:1 This mark names its block by "tab", and 2 blocks hold those words. It has to be exactly one.',
     ])

@@ -53,7 +53,7 @@ const h100: ServiceOfferVersion = {
     dailyCapacity: 10,
     freeCancelWindow: 15n * 60n,
     lateCancellationBps: 2_000,
-    noShowBps: 5_000,
+    noShowBps: 2_000,
     payment: { route: 'invoice', dueAfterDelivery: 7n * 24n * HOUR },
   },
   negotiation: { open: ['unitPrice'], leadTime: null },

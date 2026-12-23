@@ -1,6 +1,7 @@
 import {
   dollars,
   encodeApiBody,
+  enforceableTerms,
   NO_SETUP_CEILINGS,
   pairingCode,
   SANDBOX_PATHS,
@@ -8,10 +9,15 @@ import {
   SETUP_BOOKING_REFRESH_READ,
   SETUP_CANCELLATION_HEADER,
   SETUP_MOVE_READ,
+  type ServiceOfferVersion,
+  type SetupBooking,
   type SetupCeilings,
   sandboxBusinessId,
+  serviceOfferTerms,
   setupAskJson,
+  setupBudgetEnd,
   setupSigningKeyDigest,
+  termsHash,
   verifyApiRequest,
 } from '@avow-finance/spec'
 import { isAddressEqual, recoverAddress } from 'viem'
@@ -19,9 +25,11 @@ import { generatePrivateKey } from 'viem/accounts'
 import { Account } from 'viem/tempo'
 import { describe, expect, it, vi } from 'vitest'
 import { accountSigner, signMandate } from '../sign.js'
+import { setup as wantSetup } from '../test/quoted-want.js'
 import { deployment, domain, LOCK, supplier, TOKEN } from '../test/sandbox-business.js'
 import { approvalLink } from './connect.js'
 import { sandboxMandate } from './mandate.js'
+import type { SetupProposal } from './setup-request.js'
 import { loadAgentItem, memoryStore } from './store.js'
 import { momentWords } from './time-words.js'
 
@@ -87,6 +95,10 @@ function avow(
     reworded?: boolean
     /** The ceilings Avow publishes, or none, as a deployment from before them answers. */
     ceilings?: SetupCeilings
+    /** Whether Avow says it takes a budget, or nothing, as a deployment from before budgets. */
+    budgets?: boolean
+    /** The option the setup's page asks to refresh, said with every answer. */
+    refreshes?: string
   } = {},
 ) {
   const asks: { body: unknown; signer: string; lock: string }[] = []
@@ -118,6 +130,9 @@ function avow(
     const path = url.pathname
     if (path === '/config.json') return json(wire(deployment))
     if (path === SANDBOX_PATHS.setupCeilings && o.ceilings) return json(wire(o.ceilings))
+    if (path === SANDBOX_PATHS.setupChoices && o.budgets !== undefined) {
+      return json({ budget: o.budgets })
+    }
     if (path === SANDBOX_PATHS.supplier(BUSINESS)) {
       const held = asks.at(-1)?.body as { terms: { seller: { signingKey: string } | null } }
       return json({
@@ -157,6 +172,9 @@ function avow(
         basis: { mandate: null },
         requestedAt: String(NOW),
         expiresAt: String(NOW + 1800n),
+        ...(o.refreshes
+          ? { bookingRefresh: { revision: 0, wanted: true, option: o.refreshes } }
+          : {}),
       }
       return json({ ...request, status: state })
     }
@@ -275,6 +293,95 @@ describe("the deployment's ceilings", () => {
     const world = avow({ ceilings })
     await setUpAvow({ proposal, store: memoryStore(), fetch: world.fetch, pollEvery: 1 })
     expect(world.asks).toHaveLength(1)
+  })
+
+  describe('with a budget offered beside a booking', () => {
+    const offer: ServiceOfferVersion = {
+      supplier: supplier.id,
+      item: { name: 'Test hour', summary: 'A test hour from a test business.' },
+      currency: 'USD',
+      unitPrice: dollars(2),
+      rules: {
+        evidence: 'None. This is a test item and nothing is delivered.',
+        leadTime: 3600n,
+        maxPerBooking: 20,
+        dailyCapacity: 3,
+        freeCancelWindow: 900n,
+        lateCancellationBps: 2_000,
+        noShowBps: 2_000,
+        payment: { route: 'invoice', dueAfterDelivery: 7n * 86_400n },
+      },
+    }
+    const salt = `0x${'5a'.repeat(32)}` as const
+    const terms = serviceOfferTerms(offer, 10, NOW, {
+      arbiter: deployment.arbiter,
+      day90SupplierShareBps: deployment.day90SupplierShareBps,
+    })
+    const reserve = enforceableTerms(terms).reserve
+    const booking: SetupBooking = {
+      supplier: supplier.id,
+      payee: '0x000000000000000000000000000000000000beef',
+      category: 'service',
+      commitmentId: `0x${'c0'.repeat(32)}`,
+      salt,
+      terms,
+      termsHash: termsHash(terms, salt),
+      reserve,
+    }
+    const booked = (amount: bigint) => ({
+      ...proposal,
+      buyer: {
+        ...proposal.buyer,
+        categories: ['service' as const],
+        capPerCommitment: reserve,
+        capOpenReserves: reserve,
+      },
+      reasons: {
+        ...proposal.reasons,
+        buyer: { ...proposal.reasons.buyer, categories: 'Services alone' },
+      },
+      booking,
+      budget: {
+        amount,
+        weeklyTotal: amount * 3n,
+        suppliers: [supplier.id],
+        expiry: setupBudgetEnd(NOW),
+      },
+    })
+
+    /** The terms Avow was sent. */
+    const sentTerms = (world: ReturnType<typeof avow>) => {
+      const sent = world.asks[0]?.body as { terms: Record<string, unknown> } | undefined
+      if (!sent) throw new Error('Avow was sent a setup')
+      return sent.terms
+    }
+
+    it('drops a budget the ceilings now refuse, and sends the booking as Allow once', async () => {
+      const world = avow({ ceilings, budgets: true })
+      const store = memoryStore()
+      await setUpAvow({ proposal: booked(dollars(150)), store, fetch: world.fetch, pollEvery: 1 })
+      expect(world.asks).toHaveLength(1)
+      expect(sentTerms(world).budget).toBeUndefined()
+      expect(sentTerms(world).booking).toMatchObject({ commitmentId: booking.commitmentId })
+    })
+
+    it('drops the budget where Avow says nothing of budgets, or says it takes none', async () => {
+      for (const budgets of [undefined, false]) {
+        const world = avow({ ceilings, ...(budgets === undefined ? {} : { budgets }) })
+        const store = memoryStore()
+        await setUpAvow({ proposal: booked(dollars(50)), store, fetch: world.fetch, pollEvery: 1 })
+        expect(sentTerms(world).budget).toBeUndefined()
+        expect(sentTerms(world).booking).toBeDefined()
+      }
+    })
+
+    it('sends a budget within them, its total for the week beside its amount', async () => {
+      const world = avow({ ceilings, budgets: true })
+      const store = memoryStore()
+      await setUpAvow({ proposal: booked(dollars(50)), store, fetch: world.fetch, pollEvery: 1 })
+      const sent = world.asks[0]?.body as { terms: { budget: unknown } }
+      expect(sent.terms.budget).toMatchObject({ amount: '50000000', weeklyTotal: '150000000' })
+    })
   })
 })
 
@@ -615,6 +722,47 @@ describe('setting a business up from the agent', () => {
     ).rejects.toThrow('another setup')
   })
 
+  it('says whether Avow may hold a proposal, and takes it back only for a definite refusal', async () => {
+    const heard = async (send: typeof fetch, given = proposal) => {
+      const told: boolean[] = []
+      await setUpAvow({
+        proposal: given,
+        store: memoryStore(),
+        fetch: send,
+        pollEvery: 1,
+        onMayHold: (may) => told.push(may),
+      }).catch(() => {})
+      return told
+    }
+    const answering = (answer: () => Response): typeof fetch => {
+      const world = avow()
+      return (async (input, init) =>
+        new URL(String(input)).pathname === SANDBOX_PATHS.setupRequests
+          ? answer()
+          : world.fetch(input, init)) as typeof fetch
+    }
+    const refusal = { error: { reason: 'setup.over_ceiling', message: 'Over the ceiling' } }
+    expect(await heard(answering(() => Response.json(refusal, { status: 409 })))).toEqual([
+      true,
+      false,
+    ])
+    // Avow took the setup, or an answer nobody can read leaves that unknown.
+    expect(await heard(avow().fetch)).toEqual([true])
+    expect(await heard(avow({ reworded: true }).fetch)).toEqual([true])
+    expect(await heard(answering(() => Response.json({ id: 'odd' })))).toEqual([true])
+    // No answer came before the client gave up.
+    const clock = vi.spyOn(Date, 'now')
+    const lost = answering(() => {
+      clock.mockReturnValue(Number(NOW + 600n) * 1000)
+      throw new Error('socket closed')
+    })
+    expect(await heard(lost)).toEqual([true])
+    clock.mockRestore()
+    // Nothing is sent for a proposal the SDK refuses.
+    const ceilings = { ...NO_SETUP_CEILINGS, capPerCommitment: 1n }
+    expect(await heard(avow({ ceilings }).fetch)).toEqual([])
+  })
+
   it('refuses to start in a folder that already has an agent, or to resume one it never started', async () => {
     const world = avow()
     await expect(setUpAvow({ store: memoryStore(), fetch: world.fetch })).rejects.toThrow(
@@ -684,6 +832,42 @@ describe("refreshing a waiting setup's booking", () => {
       'approved',
       'enrolled',
     ])
+  })
+})
+
+describe('telling a refresh of one option', () => {
+  it("names the option the page asked about, and not the setup's own booking", async () => {
+    const OWN = `0x${'c1'.repeat(32)}`
+    const OPTION = `0x${'c2'.repeat(32)}`
+    const world = avow({ activeAfter: 2, refreshes: OPTION })
+    const told: string[] = []
+    let calls = 0
+    // Only a setup that approves a booking says where one stands for refreshing.
+    const { chainId: _, ...booking } = wantSetup(undefined).terms
+    await setUpAvow({
+      proposal: booking as SetupProposal,
+      store: memoryStore(),
+      fetch: world.fetch,
+      pollEvery: 1,
+      onEvent: (e) => {
+        if (e.type === 'booking_refreshed') told.push(e.booking.commitmentId)
+      },
+      refreshBooking: async (request) => {
+        calls += 1
+        if (calls > 1) return null
+        const alternative = { booking: { commitmentId: OPTION }, buyer: {}, reasons: {} }
+        return {
+          ...request,
+          terms: {
+            ...request.terms,
+            booking: { commitmentId: OWN },
+            alternatives: [alternative],
+          } as never,
+          bookingRefresh: { revision: 1, wanted: false },
+        }
+      },
+    })
+    expect(told).toEqual([OPTION])
   })
 })
 

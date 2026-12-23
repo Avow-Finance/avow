@@ -75,7 +75,7 @@ export function firmQuoteAskProblem(
 export const FIRM_QUOTE_ASK_LASTS = 120n
 
 /** A decline a seller may give its buyer as it is, the same list a thread's decline reads. */
-const sellerDecline = z
+export const firmQuoteDeclineJson = z
   .string()
   .refine((r) => isDeclineReason(r) && supplierMayDecline(r), 'a decline the buyer may hear')
   .transform((r) => r as DeclineReason)
@@ -83,7 +83,7 @@ const sellerDecline = z
 /** What a selling agent sends Avow to answer one ask: one signed quote, or one decline. */
 export const firmQuoteAnswerBodyJson = z.union([
   z.strictObject({ quote: signedFirmQuoteJson }),
-  z.strictObject({ decline: sellerDecline }),
+  z.strictObject({ decline: firmQuoteDeclineJson }),
 ])
 export type FirmQuoteAnswerBody = z.infer<typeof firmQuoteAnswerBodyJson>
 
@@ -103,10 +103,24 @@ export const firmQuoteAskStandingJson = z.strictObject({
     z.strictObject({ kind: z.literal('waiting') }),
     z.strictObject({ kind: z.literal('lapsed') }),
     z.strictObject({ kind: z.literal('quoted'), quote: signedFirmQuoteJson }),
-    z.strictObject({ kind: z.literal('declined'), reason: sellerDecline }),
+    z.strictObject({ kind: z.literal('declined'), reason: firmQuoteDeclineJson }),
+    /**
+     * The buyer withdrew its ask, as it does for every option its person didn't pick, with or
+     * without the seller's answer before it. Avow serves this only to a buyer that withdrew, so a
+     * reader from before withdrawals never meets it.
+     */
+    z.strictObject({ kind: z.literal('withdrawn') }),
   ]),
 })
 export type FirmQuoteAskStanding = z.infer<typeof firmQuoteAskStandingJson>
 
 /** What Avow answers a selling agent reading its firm quote asks: the asks that wait on it. */
 export const firmQuoteInboxJson = z.strictObject({ asks: z.array(firmQuoteAskStandingJson) })
+
+/**
+ * What a buying agent sends to withdraw its own firm quote ask, signed by the key that asked. It
+ * says nothing and needs nothing, as an order's withdrawal doesn't. A withdrawn ask leaves the
+ * seller's inbox, a quote already given for it stops standing for anyone, and withdrawing an ask
+ * that's already withdrawn answers the same.
+ */
+export const firmQuoteWithdrawalJson = z.strictObject({})

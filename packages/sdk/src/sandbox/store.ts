@@ -35,7 +35,10 @@ import { type Address, type Hex, isAddress } from 'viem'
  * own bid. `award-orders` holds the order the agent opened under each award it won, so from one
  * folder an award is ordered once, and an order whose send had no answer is carried on rather than
  * opened again. `tool-sets` holds the MCP server's tool sets the agent or its developer turned on, so
- * a client that doesn't refresh its list mid-session lists them once it starts again. `test-buyer`
+ * a client that doesn't refresh its list mid-session lists them once it starts again.
+ * `asked-requests` holds the ids of the approval requests the MCP server's tools asked for, newest
+ * last, so `request_status` with no id reads the one that waits, and a page opens only for a
+ * request the call just made. `test-buyer`
  * holds the root key of the test business `avow-sandbox sell-loop` buys with, and only ever in that
  * test buyer's own folder inside `.avow`, never beside a business's own items.
  */
@@ -57,12 +60,31 @@ export type SandboxStoreItem =
   | 'setup'
   | 'reports'
   | 'want'
+  | 'want-tender'
+  | 'want-pick'
   | 'auctions'
   | 'tool-sets'
   | 'firm-quotes'
   | 'firm-quote-opt-in'
   | 'award-orders'
+  | 'asked-requests'
   | 'test-buyer'
+
+/** The file name a folder store keeps an item under. */
+export const storeItemFile = (item: SandboxStoreItem): string => `${item}.json`
+
+/**
+ * The items that hold a key, so a folder with one of them keeps an agent or a business: the
+ * agent's own key, the key of an ask or a setup that waits, the business's sealed root key and the
+ * supplier's signing key. Every other item only follows what those keys did.
+ */
+export const KEY_ITEMS: readonly SandboxStoreItem[] = [
+  'agent',
+  'request',
+  'setup',
+  'business',
+  'supplier',
+]
 
 /**
  * Where a sandbox keeps its items, as text. In Node it's the `.avow` folder of the working
@@ -219,6 +241,14 @@ export async function loadAgentItem(store: SandboxStore): Promise<AgentItem | nu
 export const saveAgentItem = (store: SandboxStore, item: AgentItem) => write(store, 'agent', item)
 
 /**
+ * Whether the agent item keeps a GPU adapter, which `book` alone books through. The item keeps
+ * only adapters for suppliers its mandate names: connecting keeps the deployment's demo GPU
+ * supplier when the mandate names it, and `npm start` keeps the suppliers its config lists. Which
+ * supplier an adapter is for is its id, so this says nothing about Avow's demo GPU supplier itself.
+ */
+export const reachesGpuAdapter = (item: AgentItem): boolean => item.suppliers.length > 0
+
+/**
  * A worker's item, in the worker's own folder under the agent's: the worker's own key, which signs
  * its requests to Avow and nothing on the chain, the business, the agent's key by its addresses
  * only, the agent's mandate the slice traces back to, the slice's id and the agent's suppliers.
@@ -230,6 +260,13 @@ export interface WorkerItem {
   /** The agent's key on the business account, which funds every reserve the worker makes. */
   agentKey: Address
   mandate: MandateProof
+  /**
+   * The mandate the agent's key was put on with, first in its chain, so the worker's own check
+   * reads whether the key began under a setup's weekly budget. Null for a worker handed out before
+   * it was kept, whose own check then reads `mandate`, and the agent's signer, which holds the
+   * key's first mandate, still refuses what the rule refuses.
+   */
+  keyMandate: MandateProof | null
   sliceId: Hex
   label: string | null
   suppliers: SandboxSupplier[]
@@ -258,11 +295,18 @@ export async function loadWorkerItem(store: SandboxStore): Promise<WorkerItem | 
     lock: business.lock,
   })
   if (!mandate.ok) return null
+  const expected = { chainId: business.chainId, lock: business.lock }
+  const keyMandate =
+    json.keyMandate === undefined || json.keyMandate === null
+      ? null
+      : parseMandateProof(json.keyMandate, expected)
+  if (keyMandate !== null && !keyMandate.ok) return null
   return {
     workerKey: json.workerKey,
     business,
     agentKey: json.agentKey as Address,
     mandate: mandate.value,
+    keyMandate: keyMandate === null ? null : keyMandate.value,
     sliceId: json.sliceId,
     label: json.label,
     suppliers,

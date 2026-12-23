@@ -12,8 +12,8 @@ import {
   READERS,
   SHELLS,
 } from '../test/docs-check/commands.js'
-import { offlineResolve } from '../test/docs-check/live-facts.js'
-import { readMarks, unmarkedGuides } from '../test/docs-check/marks.js'
+import { constantNamed } from '../test/docs-check/facts.js'
+import { markProblems, unmarkedGuides } from '../test/docs-check/marks.js'
 import {
   DOCS_YML,
   type DocPage,
@@ -232,12 +232,11 @@ describe('the developer pages', () => {
   }, 120_000)
 
   it('states what each mark says, with every figure a constant holds read from the constant', () => {
-    const read = readMarks(pages, offlineResolve)
     report(
       'Guides that mark nothing yet, so only the checks every page gets hold them:',
       unmarkedGuides(pages),
     )
-    expect(problemLines(read.problems)).toEqual([])
+    expect(problemLines(markProblems(pages, constantNamed))).toEqual([])
   })
 
   it('lists as guides exactly the pages the site lists as guides', () => {

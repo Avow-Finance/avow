@@ -1,0 +1,45 @@
+---
+title: What is a commitment?
+slug: docs/concepts/what-is-a-commitment
+subtitle: A commitment is a booking backed by money the buyer holds for one seller, which the seller checks on the chain before it does the work.
+---
+
+A commitment is a promise to buy with money behind it that the seller can check for itself.
+
+Your agent books 192 hours of H100 time from a GPU seller at \$384. Before the seller sets a single GPU aside, your business holds \$76.80 in its own [lock](/docs/concepts/reserve-and-lock#the-lock) on the Tempo blockchain, for that seller and that booking alone. It's \$76.80 because this seller's terms charge a fifth of the price for a late cancellation or a no-show, the most they let it charge. The seller reads the \$76.80 on the chain in a few seconds. Cancel late or fail to show and the seller can charge up to all \$76.80 of it. Keep the booking and the \$76.80 comes back to you a day after the delivery deadline, while the \$384 is paid by invoice as it would be anyway.
+
+## Why agents need it
+
+Businesses build trust slowly, with contracts, credit checks and cards on file. An agent meeting another agent for the first time has none of that, and can't wait days for it. Each side needs a promise it can check alone, in the time it takes to answer.
+
+A commitment is that promise. The seller never has to know your business, call Avow or take your agent's word, because it reads the lock. It also knows your agent was allowed to make the promise, since an agent commits only inside [limits](/docs/concepts/mandate) a person at your business signed with a passkey.
+
+Agents also need a way to find a price with sellers they've never met. In an [agentic auction](/docs/concepts/agentic-auctions), sellers' agents bid sealed prices and the winning bid ends as a commitment.
+
+## How it compares
+
+| | Who holds the money | How much | What the seller checks |
+| --- | --- | --- | --- |
+| Paying up front | The seller, from the moment you pay | The whole price, before the work | Nothing, since the money already moved |
+| An escrow | A third party, until delivery | The whole price | The escrow agent's statement |
+| A card hold | Nobody moves it. Your card issuer blocks it on your account for days | An estimate or a deposit | The card network's authorization |
+| A commitment | You, in your own lock | The most the terms let the seller charge | The lock on the chain, with no one to ask |
+
+A commitment holds less than an escrow, and that's the right trade for agents doing business at speed. It backs the charges the terms set for a booking that falls through, a late cancellation or a no-show, so your business often ties up a fraction of what it spends. Nothing in your lock goes anywhere but back to you or, as a charge the terms allow, to the one seller named when it was held.
+
+## What it doesn't do
+
+- **It doesn't pay the price.** Your business pays that outside the lock, by the route the terms name.
+- **It doesn't move real money yet.** Avow runs on Tempo's testnet with test dollars.
+- **It doesn't vouch for the business.** On testnet every business is a test business that no check has verified.
+- **It doesn't remove Avow.** Avow approves each reserve, confirms each charge and rules on a disputed one for the first 30 days, and the lock caps what each decision can move. [Reserve and lock](/docs/concepts/reserve-and-lock#what-you-trust-avow-with) has the detail.
+
+## Try one
+
+[Start here](/docs/start-here) books the 192 H100 hours above on testnet with test dollars, in two steps.
+
+## Related
+
+- [Commitment](/docs/concepts/commitment), how one forms and ends
+- [Reserve and lock](/docs/concepts/reserve-and-lock), where the money sits
+- [Mandate](/docs/concepts/mandate), the limits behind every commitment

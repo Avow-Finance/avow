@@ -23,6 +23,9 @@ import { readOpenTerms } from './bargain.js'
  */
 
 /** What asking to bargain under a mandate in force comes to. */
+/** The command that asks for a seller's mandate with terms written whole in a file. */
+export const TERMS_COMMAND = 'npx avow-sandbox ask-to-sell --terms <file>'
+
 export type BargainAsk =
   /** The terms to ask for, and the lines that show them before they're sent. */
   | { terms: SellerMandateTerms; shown: string[] }
@@ -68,7 +71,7 @@ export function bargainAsk(
   }
   if (sellerMandateTermsProblem(terms) !== null) {
     return {
-      stop: "The seller's mandate in force can't be carried into a replacing one as it stands, so nothing was asked. Write the terms whole and run npx avow-sandbox ask-to-sell --terms <file>.",
+      stop: `The seller's mandate in force can't be carried into a replacing one as it stands, so nothing was asked. Write the terms whole and run ${TERMS_COMMAND}.`,
     }
   }
   return {

@@ -1,5 +1,6 @@
 import type { Address } from 'viem'
 import { checkShared, isPayee, sharedSentences } from '../sandbox/shared.js'
+import { withNextStep } from './next-step.js'
 
 /**
  * What `avow-sandbox verify` takes, read from its arguments, or why it can't run: the first word
@@ -35,6 +36,9 @@ export async function verifyCommand(args: readonly string[]): Promise<void> {
   }
   const { link, payee } = read
   const checked = await checkShared(payee ? { link, payee } : { link })
-  for (const line of sharedSentences(checked)) console.log(line)
+  // A commitment the chain doesn't back ends with what to do next about its reason code.
+  console.log(
+    withNextStep(sharedSentences(checked).join('\n'), checked.standing ? null : checked.reason),
+  )
   if (!checked.standing || checked.paysYou === false) process.exitCode = 1
 }

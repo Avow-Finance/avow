@@ -30,6 +30,7 @@ import { httpSupplier } from '../supplier.js'
 import { type AccountLock, accountLocks } from './account-lock.js'
 import { platformStore } from './agent.js'
 import { loadSandboxDeployment, trustedFactoryAddresses } from './deployment.js'
+import { AgentKeyRevoked, folderKeyStanding } from './key-standing.js'
 import { SANDBOX_SCREEN_URL } from './session.js'
 import {
   type AgentItem,
@@ -128,7 +129,7 @@ export interface ConnectOptions {
 }
 
 /** The agent's waiting request, kept so asking again after a restart uses the same key. */
-interface RequestItem {
+export interface RequestItem {
   agentKey: Hex
   /** The business it asked, or null for a request that named none and isn't bound yet. */
   businessId: string | null
@@ -145,7 +146,8 @@ interface RequestItem {
   proposal?: AgentProposal
 }
 
-async function loadRequestItem(store: SandboxStore): Promise<RequestItem | null> {
+/** The folder's kept connect request, read and checked here alone, or null when it holds none. */
+export async function loadRequestItem(store: SandboxStore): Promise<RequestItem | null> {
   const text = await store.read('request')
   if (text === null) return null
   const json = readJson(text, 'request')
@@ -302,7 +304,15 @@ export async function connectToBusiness(o: ConnectOptions): Promise<AgentItem> {
   const send = o.fetch ?? ((input, init) => fetch(input, init))
   const store = o.store ?? platformStore()
   if (!store) throw new Error('Pass a store to keep the agent key in, outside Node.')
-  if (await loadAgentItem(store)) {
+  const held = await loadAgentItem(store)
+  if (held) {
+    // A folder whose key its business revoked says so, since connecting again can't bring that
+    // key back. A read that fails says nothing either way, so the folder's agent stands.
+    const standing = await folderKeyStanding(held, {
+      fetch: send,
+      ...(o.screenUrl ? { screenUrl: o.screenUrl } : {}),
+    })
+    if (standing === 'revoked') throw new AgentKeyRevoked()
     throw new Error('This folder already has an agent. Connect a new agent from a fresh folder.')
   }
   const waiting = await loadRequestItem(store)
