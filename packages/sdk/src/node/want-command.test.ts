@@ -1,7 +1,7 @@
 import { mkdtempSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { SERVICE_CATEGORY, type ServiceOfferVersion } from '@avow-finance/spec'
+import { SANDBOX_PATHS, SERVICE_CATEGORY, type ServiceOfferVersion } from '@avow-finance/spec'
 import { describe, expect, it, vi } from 'vitest'
 import type { SetUpOptions } from '../sandbox/setup-request.js'
 import { loadAgentItem } from '../sandbox/store.js'
@@ -405,9 +405,15 @@ describe('avow-sandbox want from a folder with no agent', () => {
     const deliverBy = by()
     const out: string[] = []
     const err: string[] = []
+    const reports: { asked: unknown }[] = []
     const io = {
       store,
-      fetch: fake.fetch,
+      fetch: (async (input, init) => {
+        const reporting = new URL(String(input)).pathname === SANDBOX_PATHS.wants
+        if (!reporting) return fake.fetch(input, init)
+        reports.push(JSON.parse(new TextDecoder().decode(init?.body as Uint8Array)))
+        return Response.json({ recorded: true })
+      }) as typeof globalThis.fetch,
       pollEvery: 20,
       signal: new AbortController().signal,
       out: (text: string) => out.push(text),
@@ -436,6 +442,8 @@ describe('avow-sandbox want from a folder with no agent', () => {
     expect(said).toContain("so this want runs within that business's limits")
     expect(err.join('\n')).not.toContain('hands every booking')
     expect(fake.asks).toHaveLength(1)
+    // The setup isn't that business's, so the report says itself what was asked.
+    expect(reports).toMatchObject([{ asked: { want: { what: 'H100 hour' } } }])
     // One order of its own, checked against that business's mandate, and the want went with it.
     expect(fake.orders).toHaveLength(1)
     const terms = fake.asks[0]?.terms as { booking: { commitmentId: string } }

@@ -24,8 +24,8 @@ import type { Want, WantCandidate, WantChoice, WantRanked } from './want.js'
 import type { BookedWant } from './want-setup.js'
 
 /**
- * An agent's report of each want to Avow, which keeps it for the people of its business to read in
- * their console: what was asked, which offers were checked, which was picked and why, as this agent
+ * An agent's report of each want to Avow, which keeps it for the people of its business to
+ * read: what was asked, which offers were checked, which was picked and why, as this agent
  * says it. `want-report.ts` in the spec holds its form.
  *
  * It carries the agent's one-line phrasing of the request and the fields read from it, and nothing

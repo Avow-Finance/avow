@@ -11,7 +11,7 @@ import { isWantId } from './want-id.js'
 /**
  * A want's report: what an agent says it read, found and picked when its person asked for something.
  * The agent signs it as a request to Avow, and Avow keeps it for the people of its business to read
- * in their console, beside what Avow itself recorded of the orders and requests that followed.
+ * beside what Avow itself recorded of the orders and requests that followed.
  *
  * It's the agent's own account. Avow checks its form and none of its facts, it grants nothing, no
  * check of a booking reads it, and no agent can read one back. The one reason it holds for a pick

@@ -902,7 +902,8 @@ export interface SandboxServices {
    * bargains within the budget with `bargainForWant` instead, through `negotiate`, and funds the
    * agreed terms once they pass the mandate again. Anything that didn't pass comes back as
    * `findForWant` gave it, with nothing ordered. Either way it reports the want to Avow, for the
-   * people of the business to read, which holds nothing up and fails nothing.
+   * people of the business to read, which fails nothing and keeps a finished want waiting at most
+   * 5 seconds.
    */
   want(want: Want, o?: WantOptions & { tender?: false }): Promise<WantOutcome>
   /** The same, with a tender when `tender` is true, which can end as `WantTendered`. */
