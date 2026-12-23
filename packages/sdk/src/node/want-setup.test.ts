@@ -62,6 +62,10 @@ function relayFor(
     candidate,
     overCeiling: [],
     firmQuote: quoted,
+    bargains: [],
+    options: [],
+    picked: null,
+    withdrawn: [],
     // The booking's offer and units price it, and its terms say when it has to be approved by. A
     // fit the agent bargains for with no firm quote fixes no booking, so its setup carries none.
     booked:
@@ -88,6 +92,7 @@ function relayFor(
     {
       link: 'https://example.test/#setup-x',
       pairingCode: 'AB-12',
+      businessName: 'Zushi Labs',
       bookingRefreshes: false,
       budget: null,
     },

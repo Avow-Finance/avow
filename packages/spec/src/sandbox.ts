@@ -225,6 +225,12 @@ export const SANDBOX_PATHS = {
   setupBookingRefresh: (id: string) =>
     `/v1/sandbox/setup-requests/${approvalRequestId(id)}/booking-refresh`,
   /**
+   * Where the setup page reads where each option of a setup that offers several bookings stands,
+   * with no sign-in, as `SetupOptionsStanding`, just before a tap goes to the passkey. It names the
+   * request and grants nothing. A setup with one booking has no options to read.
+   */
+  setupOptions: (id: string) => `/v1/sandbox/setup-requests/${approvalRequestId(id)}/options`,
+  /**
    * Where an agent whose person has no business yet asks a seller once for a firm quote, signed by
    * its own key under the factory, with a `FirmQuoteAsk`. Avow answers with the ask as
    * `FirmQuoteAskStanding`, waiting. It reaches only a seller whose developer opted in to answer
@@ -233,6 +239,14 @@ export const SANDBOX_PATHS = {
   firmQuoteAsks: '/v1/sandbox/firm-quotes',
   /** Where the same key reads its ask and the seller's one answer, signed the same way with an empty object. */
   firmQuoteAsk: (id: string) => `/v1/sandbox/firm-quotes/${approvalRequestId(id)}`,
+  /**
+   * Where the same key withdraws its ask, signed the same way with a `FirmQuoteWithdrawal`, an empty
+   * object. The agent withdraws every option its person didn't pick as soon as it reads the pick.
+   * Avow answers with the ask as `FirmQuoteAskStanding`, withdrawn. A deployment from before
+   * withdrawals has no such route, and the agent then says the ask was left to lapse.
+   */
+  firmQuoteWithdrawal: (id: string) =>
+    `/v1/sandbox/firm-quotes/${approvalRequestId(id)}/withdrawal`,
   /**
    * Where a selling agent reads the firm quote asks waiting on its business, signed by its enrolled
    * key under its lock with an empty object, as `FirmQuoteAskStanding` items.

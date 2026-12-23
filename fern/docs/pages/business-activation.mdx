@@ -12,7 +12,7 @@ A setup is an approval request of the kind `setup`, so it has the same record, t
 
 | Part | What it holds |
 | --- | --- |
-| `business` | The legal name, plain text of at most 120 characters, and the country as two capital letters |
+| `business` | The legal name, plain text of at most 120 characters, and the country as two capital letters, each only when the person gave it, as [A business the person hasn't named](#a-business-the-person-hasnt-named) says |
 | `label` | The name the person sees for the agent, held to the same rule as `connect` |
 | `chainId` | The network the setup is for. Avow takes a setup only for its own chain |
 | `buyer` | A buyer's mandate: the suppliers, the most per commitment, the most reserved at once, an optional limit over a rolling period and the end date, or null |
@@ -22,6 +22,14 @@ A setup is an approval request of the kind `setup`, so it has the same record, t
 The spec lets an agent propose a buyer's mandate, a seller's or both, and the person approves each on its own terms, so they may approve the buyer's and leave the seller's out. Avow takes a setup only with a buyer's mandate for now, with a seller's beside it when the task sells. Every reason is one line of plain text, and a card shows each in quotes beside its limit, so a reason never reads as a limit or as the card's own words. In the signed request amounts are in the reserve token's base units, so $40 is `40000000`, and the end date is in unix seconds. An agent never writes that form. `set_up_avow` and `avow-sandbox set-up --proposal` take the buyer's amounts in dollars and the end date as a day, as [Agent setup in full](/docs/reference/agent-setup-in-full#the-proposal) shows with a whole example, and the SDK converts them before it signs.
 
 `setupTermsProblem` in `@avow-finance/spec` is the one check of what a setup may propose or approve. A buyer's mandate allows something above zero for one commitment, no more for one than at once, ends after now, and holds any period limit to one that can stand. A seller's mandate binds a signing key other than the agent's own. Each is then held to the deployment's ceilings by `setupCeilingProblem`.
+
+### A business the person hasn't named
+
+A person who asks for 8 H100s hasn't said what their business is called, and stopping to ask costs them the first run. So an agent leaves out a name or country its person didn't give, and never fills one in. The setup page then offers the name "Test business" with the first four characters of the request id, such as "Test business 3F2A", from `defaultBusinessName`, and reads the country from the browser's region. A name or country the person did give is used as they gave it. The approval always names both, so the person signs the name and country the page showed.
+
+A field left out is absent from the terms and from their hash, so whoever reads the request can tell what the person gave from what the page filled in. A setup that names both hashes exactly as it did before either could be left out.
+
+Two setups still need both. A setup with a seller's mandate does, as before. So does any setup on a deployment that doesn't say `businessOptional` at `GET /v1/sandbox/setup-choices`, since one from before this refuses a setup without them. The SDK reads that before it makes a key, asks a seller or sends anything. A read that fails is tried again twice, and then the setup stops with `SetupChoicesUnread`, which says the read failed and asks the person for nothing. Where the deployment needs them, `want` answers `needs_business` with the missing fields, and `setUpAvow` throws `SetupBusinessNeeded`, so the agent asks its person for those alone.
 
 ## Ceilings
 
@@ -173,6 +181,14 @@ Once the setup is active, Avow serves a bound approval to the agent as `booking`
 In beta a budget books nothing that relies on another commitment, GPU time from a reseller among it. The rule follows the agent's key. `isSetupBudgetMandate` reads the first mandate in the key's chain, the one the key was put on with, and `checkMandate` takes what it says as `beganAsBudget`, so a mandate that later replaces the budget never lifts it. The SDK refuses such terms as `mandate.budget_dependencies` before it signs anything, and Avow's API is to refuse them too once it takes budgets. Those two layers hold an agent to it, and the lock never reads it.
 
 A business set up this way can keep the name the page offers, `defaultBusinessName`, which is "Test business" and the first four characters of the setup's request id. Renaming a business in the console is coming too, and until it lands the name stays as set up.
+
+### Several bookings to pick from (coming)
+
+Once Avow takes them, a setup can offer its person up to three bookings, each a different seller's, as `alternatives` beside its `booking`, which `setupAlternativesJson` reads. Each alternative carries its booking, fixed with its own commitment id, salt and exact terms, the buyer's mandate allowing it once and a reason for each of that mandate's limits. A setup with one booking carries none, so its terms hash byte for byte as before. `setupTermsProblem` holds every alternative to the checks a setup's own booking passes, its mandate, the person's ask, its firm quote, the ceilings and the budget beside it, so whichever the person picks can be approved.
+
+The person's approval names the booking they picked as `SetupApproved.booking`, and `setupApprovedProblem` takes any booking the setup offered and no other. The setup's approval binds that booking's `HumanApproval` by its digest, as it does for one booking, so the signed messages are unchanged. Avow's API and the setup page don't take alternatives yet. A deployment says it takes them with `options: true` in its setup choices, and until it does the SDK sends the best booking alone, so no setup is refused for carrying them.
+
+`setupOptionFacts` gives the page each option's total, whether it was bargained, its delivery, free cancellation, what it holds and `setupOptionGoodUntil`, the moment the booking stops being approvable or its quote runs out. Just before a tap goes to the passkey, the page reads where each option stands at `SANDBOX_PATHS.setupOptions`, as `SetupOptionsStanding`, `open`, `lapsed`, `unavailable` with a reason its buyer may hear, or `withdrawn`. A tap on an option that isn't open shows a refresh in place of the passkey, and a refresh renews that one option as `setupBookingRefreshProblem` reads it, by the commitment id it keeps, checking that option alone beside its mandate, the budget and the ceilings, so another option that lapsed never stops it. The agent withdraws every option the person didn't pick with `SANDBOX_PATHS.firmQuoteWithdrawal` as soon as it reads the pick.
 
 ## A business that has Avow already
 

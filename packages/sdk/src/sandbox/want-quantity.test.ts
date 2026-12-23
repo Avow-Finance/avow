@@ -775,13 +775,14 @@ const ORDINARY_THIRD: Row[] = [
 ]
 
 describe('the reasons a want is refused with', () => {
-  it("are the spec's five want codes, each with a next step under its own area", () => {
+  it("are the spec's six want codes, each with a next step under its own area", () => {
     expect(WANT_REASONS).toEqual([
       'want.words_missing',
       'want.words_unreadable',
       'want.unit_missing',
       'want.length_unclear',
       'want.quantity_unaccounted',
+      'want.pick_unsaid',
     ])
     for (const code of WANT_REASONS) {
       expect(REASON_GUIDE[code].area).toBe('want')

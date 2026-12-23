@@ -140,8 +140,9 @@ const budget: SetupBudget = {
   suppliers: [booking.supplier, 'biz_other_seller'],
   expiry: setupBudgetEnd(NOW),
 }
+const business = { legalName: 'Acme Robotics', country: 'JP' }
 const terms: SetupTerms = {
-  business: { legalName: 'Acme Robotics', country: 'JP' },
+  business,
   label: 'Research agent',
   chainId: 42431,
   buyer: once,
@@ -423,7 +424,7 @@ describe('a booking released past the week', () => {
     const now = daysBefore(8n)
     const { budget: _g, ...offeredNone } = termsAt(now)
     const allowedOnce: SetupApproved = {
-      business: terms.business,
+      business,
       buyer: once,
       seller: null,
       booking,
@@ -441,7 +442,7 @@ describe('a booking released past the week', () => {
 
 describe("a setup's terms with a budget", () => {
   const ask = (t: unknown) => ({
-    terms: { ...wire(t), business: terms.business, label: terms.label },
+    terms: { ...wire(t), business, label: terms.label },
     reason: 'new_business',
     signingKeyProof: null,
   })
@@ -495,7 +496,7 @@ describe("a setup's terms with a budget", () => {
 
 describe('what the person approves for a booking with a budget', () => {
   const approvedOnce: SetupApproved = {
-    business: terms.business,
+    business,
     buyer: once,
     seller: null,
     booking,
@@ -505,7 +506,7 @@ describe('what the person approves for a booking with a budget', () => {
     amount: bigint,
     weeklyTotal = setupBudgetWeeklyDefault(amount),
   ): SetupApproved => ({
-    business: terms.business,
+    business,
     buyer: budgetBuyer(budget, { amount, weeklyTotal }),
     seller: null,
     booking,
@@ -727,7 +728,7 @@ describe("a setup's approval that binds its booking's approval", () => {
   const human = setupBookingApprovalOf(source, setupBookingApprovalExpiry(booking, NOW))
   const bound = setupBookingApprovalDigest(human, DOMAIN)
   const approved: SetupApproved = {
-    business: terms.business,
+    business,
     buyer: once,
     seller: null,
     booking,
@@ -803,7 +804,7 @@ describe("a setup's approval that binds its booking's approval", () => {
     const c = { now: NOW, ceilings: NO_SETUP_CEILINGS }
     const held = { ...request, terms: { ...terms } }
     const { booking: _b, budget: _g, ...plainTerms } = terms
-    const plainApproved = { business: terms.business, buyer: once, seller: null }
+    const plainApproved = { business, buyer: once, seller: null }
     const plainRequest = { ...held, terms: plainTerms }
     const mismatch = setupApprovalProblem(
       plainRequest,
@@ -852,7 +853,7 @@ describe("a setup's approval that binds its booking's approval", () => {
       ],
       [
         'no booking approved',
-        { ...kept, approved: { business: terms.business, buyer: once, seller: null } },
+        { ...kept, approved: { business, buyer: once, seller: null } },
         "An approval that binds a booking's approval comes with the booking and it alone",
       ],
       [
@@ -994,7 +995,7 @@ describe("a budget's total for the week", () => {
   const AMOUNT = 400_000_000n
   const weekly = (weeklyTotal: bigint): SetupBudget => ({ ...budget, weeklyTotal })
   const approved = (amount: bigint, weeklyTotal: bigint): SetupApproved => ({
-    business: terms.business,
+    business,
     buyer: budgetBuyer(budget, { amount, weeklyTotal }),
     seller: null,
     booking,
@@ -1313,17 +1314,47 @@ describe("a setup's booking approval as Avow serves it", () => {
 
 describe('the setup choices a deployment publishes', () => {
   it('reads budget true or false, ignoring fields it does not know', () => {
-    expect(parseSetupChoices({ budget: true })).toEqual({ budget: true })
-    expect(parseSetupChoices({ budget: false })).toEqual({ budget: false })
+    expect(parseSetupChoices({ budget: true })).toEqual({
+      budget: true,
+      options: false,
+      businessOptional: false,
+    })
+    expect(parseSetupChoices({ budget: false })).toEqual({
+      budget: false,
+      options: false,
+      businessOptional: false,
+    })
     expect(parseSetupChoices({ budget: true, later: 'a choice from a newer deployment' })).toEqual({
       budget: true,
+      options: false,
+      businessOptional: false,
     })
   })
 
-  it('reads anything else as no budgets, so a setup is offered as Allow once alone', () => {
+  it('reads options only where a deployment says so, so one from before takes one booking a setup', () => {
+    expect(parseSetupChoices({ budget: true, options: true, businessOptional: false })).toEqual({
+      budget: true,
+      options: true,
+      businessOptional: false,
+    })
+    expect(parseSetupChoices({ budget: false, options: false, businessOptional: false })).toEqual({
+      budget: false,
+      options: false,
+      businessOptional: false,
+    })
+    expect(parseSetupChoices({ budget: true, options: 'yes' })).toEqual(NO_SETUP_CHOICES)
+  })
+
+  it('takes a setup with no name or country only where a deployment says so', () => {
+    const read = parseSetupChoices({ budget: true, businessOptional: true })
+    expect(read).toEqual({ budget: true, options: false, businessOptional: true })
+    expect(parseSetupChoices({ budget: true, businessOptional: 'yes' })).toEqual(NO_SETUP_CHOICES)
+  })
+
+  it('reads anything else as no budgets and no options, so a setup offers one booking allowed once', () => {
     for (const json of [null, {}, { budget: 'yes' }, [], 'true']) {
       expect(parseSetupChoices(json)).toEqual(NO_SETUP_CHOICES)
     }
-    expect(NO_SETUP_CHOICES).toEqual({ budget: false })
+    expect(NO_SETUP_CHOICES).toEqual({ budget: false, options: false, businessOptional: false })
   })
 })

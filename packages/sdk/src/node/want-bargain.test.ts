@@ -10,7 +10,7 @@ import {
 } from '@avow-finance/spec'
 import { describe, expect, it } from 'vitest'
 import type { WantChoice } from '../sandbox/want.js'
-import { bargainedLines, bargainFacts, bargainStartWords } from './want-bargain.js'
+import { bargainedLines, bargainFacts, bargainingLines, bargainStartWords } from './want-bargain.js'
 
 const HOUR = 3600n
 const NOW = 1_800_000_000n
@@ -61,6 +61,7 @@ const choice = {
   },
   agentKey: '0x0000000000000000000000000000000000000a6e',
   passedOver: [],
+  picked: null,
 } satisfies Extract<WantChoice, { kind: 'bargain' }>
 
 describe('what a want says before it bargains', () => {
@@ -123,6 +124,29 @@ describe("a bargained booking's report", () => {
     }) as ThreadOrder
   const said = (status: 'reserved' | 'accepted') =>
     bargainedLines(tinderbrook, { ok: true, order: order(status) }, want, AT + 100n)
+
+  it('names the fits it checked and passed over when it picked this seller alone', () => {
+    const behind = {
+      ...choice.candidate,
+      supplier: { name: 'Fixed Compute (test business)', sandbox: true as const },
+    }
+    const picked = {
+      ...tinderbrook,
+      picked: { pick: 'soonest' as const, by: 'asked' as const, behind: [behind] },
+    }
+    const sentence =
+      /This agent picked the soonest delivered, as your person asked, and passed over Fixed Compute \(test business\).* at \$[0-9.,]+ listed\./
+    const booked = bargainedLines(picked, { ok: true, order: order('reserved') }, want, AT + 100n)
+    expect(booked.join(' ')).toMatch(sentence)
+    expect(bargainingLines(picked, order('reserved'), want).join(' ')).toMatch(sentence)
+    expect(bargainFacts(picked, order('reserved'), want, AT + 100n).picked).toMatchObject({
+      pick: 'soonest',
+      by: 'asked',
+      behind: [{ supplierName: 'Fixed Compute (test business)' }],
+    })
+    // A bargain the usual ranking chose names nothing.
+    expect(said('reserved').join(' ')).not.toContain('passed over')
+  })
 
   it('opens with where it stands, the receipt, the way to stop and the limits, then the moves', () => {
     const lines = said('reserved')

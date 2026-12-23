@@ -6,6 +6,7 @@ import {
   offerItemOf,
   type ReasonCode,
 } from '@avow-finance/spec'
+import { loadRequestItem } from '../sandbox/connect.js'
 import type { FirmQuoteOptInStep } from '../sandbox/firm-quote-opt-in.js'
 import type { FirmQuoteSellStep } from '../sandbox/firm-quote-selling.js'
 import { sandboxMailbox } from '../sandbox/mailbox.js'
@@ -16,12 +17,16 @@ import { SellerMandateRefusal } from '../sandbox/seller-mandate.js'
 import { type KeptJobSale, keptJobSales } from '../sandbox/seller-sales.js'
 import type { Quoted } from '../sandbox/service-quoted.js'
 import { SERVICE_ORDERS_UNSERVED, sandboxServices } from '../sandbox/services.js'
+import { savedSetup } from '../sandbox/setup-request.js'
+import { loadAgentItem, type SandboxStore } from '../sandbox/store.js'
 import type { ThreadSellStep } from '../sandbox/thread-selling.js'
 import { type AgentPlace, agentPlaceOf, placeOf, runOn } from './agent-home.js'
+import { UNNAMED_AGENT } from './agent-name.js'
 import { askLines, GUIDED_COMMAND, guidedSetup, soldCategory } from './guided-setup.js'
 import { type ListenLock, takeListenLock } from './listen-lock.js'
 import { fileStore } from './platform.js'
 import { declineSentence } from './services.js'
+import { shellLine } from './shell-words.js'
 import { threadSellSentence } from './thread-selling-words.js'
 
 /**
@@ -42,6 +47,8 @@ import { threadSellSentence } from './thread-selling-words.js'
 export type ListenStopCode =
   /** Ctrl+C or a process manager asked it to stop. */
   | 'listen.stopped'
+  /** No business has approved this agent yet, so it has nothing to sell for. */
+  | 'listen.not_connected'
   /** The agent in this folder holds no signing key, so it can't quote or accept. */
   | 'listen.not_seller'
   /** Another listener holds the folder, or may. */
@@ -69,6 +76,8 @@ export interface ListenStop {
 export const LISTEN_EXIT: Record<ListenStopCode, 0 | 1 | 2> = {
   'listen.stopped': 0,
   'listen.failed': 1,
+  // An approval that lands later lets a restart go on.
+  'listen.not_connected': 1,
   'listen.not_seller': 2,
   'listen.already_running': 2,
   'listen.no_mandate': 2,
@@ -199,6 +208,12 @@ export function stopLines(
   agent: AgentPlace | string,
 ): string[] {
   const place = placeOf(agent)
+  if (stop.code === 'listen.not_connected') {
+    return [
+      `${stop.detail} The listener didn't start (${stop.code}).`,
+      `Once it's approved, run ${runOn(place, 'npx avow-sandbox listen')} again.`,
+    ]
+  }
   const lines = [`The listener stopped with reason code ${stop.code}. ${stop.detail}`]
   if (outstanding && 'unread' in outstanding) {
     lines.push(
@@ -413,6 +428,40 @@ class NoMandate extends Error {
   }
 }
 
+/** What ends a listener whose agent no business has approved yet. */
+export class NotConnected extends Error {
+  constructor(message: string) {
+    super(message)
+    this.name = 'NotConnected'
+  }
+}
+
+/**
+ * Why the folder's agent can't sell for anyone yet, or null once a business approved it: its ask
+ * or its setup may still wait for its person, or it never asked.
+ */
+export async function notConnectedWords(
+  store: SandboxStore,
+  place: AgentPlace,
+): Promise<string | null> {
+  if (await loadAgentItem(store)) return null
+  const [ask, setup] = [await loadRequestItem(store), await savedSetup(store)]
+  if (ask) {
+    // The same words it was asked with, since other ones make another ask with another key.
+    const connect = shellLine([
+      'connect',
+      ...(ask.businessId ? ['--business', ask.businessId] : []),
+      ...(ask.label && ask.label !== UNNAMED_AGENT ? ['--name', ask.label] : []),
+      ...(ask.signingKey ? ['--sell'] : []),
+    ])
+    return `Your business hasn't approved this agent yet, so it can't sell. Run ${runOn(place, `npx avow-sandbox ${connect}`)} to see the link to approve it.`
+  }
+  if (setup?.requestId) {
+    return `This agent's setup isn't approved yet, so it can't sell. Run ${runOn(place, 'npx avow-sandbox set-up status')} to see where it stands.`
+  }
+  return `This agent isn't connected to a business yet, so it can't sell. Run ${runOn(place, 'npx avow-sandbox connect --sell')} and approve it from the link it prints.`
+}
+
 /** A service inbox that a sandbox carrying no service orders reads as empty, and fails otherwise. */
 const serviceInbox = (services: Services) =>
   services.inbox().catch((error: unknown) => {
@@ -435,6 +484,9 @@ export async function runListener(deps: ListenDeps): Promise<ListenStop> {
   try {
     opened = await deps.open()
   } catch (error) {
+    if (error instanceof NotConnected) {
+      return say({ code: 'listen.not_connected', detail: error.message }, null)
+    }
     return say(
       { code: 'listen.failed', detail: `It couldn't open the folder. ${message(error)}` },
       null,
@@ -771,6 +823,8 @@ export async function listenCommand(args: readonly string[] = []): Promise<void>
     asked: () => lines?.close(),
     agent: agentPlaceOf(),
     open: async () => {
+      const waits = await notConnectedWords(store, agentPlaceOf())
+      if (waits) throw new NotConnected(waits)
       const [mailbox, services] = await Promise.all([
         sandboxMailbox({ store }),
         sandboxServices({ store }),

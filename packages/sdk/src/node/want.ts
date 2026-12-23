@@ -15,7 +15,7 @@ import { cancellationTermsWords } from '../sandbox/cancellation.js'
 import { stopLink } from '../sandbox/connect.js'
 import type { ServiceBuyOutcome, WantOutcome } from '../sandbox/services.js'
 import { fromDollars } from '../sandbox/terms.js'
-import { momentWords, utcOffsetOf } from '../sandbox/time-words.js'
+import { DAY_FORM, EXACT_TIME_FORM, momentWords, utcOffsetOf } from '../sandbox/time-words.js'
 import {
   type PassedOver,
   type Want,
@@ -24,10 +24,12 @@ import {
   type WantChange,
   type WantChoice,
   type WantLift,
+  type WantRanked,
   type WantReceipt,
   type WantRefusal,
   wantReceipt,
 } from '../sandbox/want.js'
+import { isWantPick, pickedSentence, WANT_PICKS } from '../sandbox/want-pick.js'
 import { plannedQuote } from '../sandbox/want-setup.js'
 import {
   type Acceptance,
@@ -37,6 +39,7 @@ import {
   bookedHeadLines,
 } from './booked-report.js'
 import { changeInputArgs } from './change-input.js'
+import { exactTimeIn } from './local-time.js'
 import { readSearchInput, STRANGERS_WORDS } from './offer-search.js'
 import {
   orderLink,
@@ -60,6 +63,8 @@ export interface WantInput {
   quantity?: unknown
   deliver_by?: unknown
   max_total?: unknown
+  /** How the person said to pick between sellers, when they said so. */
+  pick?: unknown
 }
 
 /** Every field a want needs, in the order an answer names the missing ones. */
@@ -77,19 +82,48 @@ const FIELD_WORDS: Record<(typeof WANT_FIELDS)[number], string> = {
 const EXACT_TIME = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(:\d{2}(\.\d+)?)?(Z|[+-]\d{2}:\d{2})$/
 
 /**
+ * A delivery deadline as an exact time with its offset, and whether that offset is the person's
+ * computer's, since they named none, or why it can't be read.
+ */
+function readDeliverBy(
+  given: unknown,
+  zone: string | null,
+): { exact: string; assumed: boolean } | { error: string } {
+  if (typeof given === 'string') {
+    if (EXACT_TIME.test(given)) return { exact: given, assumed: false }
+    // Any zone tells a day or a time with no offset apart from words that are neither.
+    if (exactTimeIn(given, 'UTC') !== null) {
+      const exact = zone === null ? null : exactTimeIn(given, zone)
+      if (exact !== null) return { exact, assumed: true }
+      return {
+        error: `This agent can't tell your person's time zone, since it may not run on their computer. Give the delivery as ${EXACT_TIME_FORM}, from the time zone your person told you, and ask them for it only if they haven't. Nothing was booked.`,
+      }
+    }
+  }
+  return {
+    error: `The delivery time is ${DAY_FORM}, or ${EXACT_TIME_FORM}, so turn "by Friday" into that day.`,
+  }
+}
+
+/**
  * A want read from its fields at `now`, or why it can't be. A field left out is named, so the
  * agent asks its person for that one alone. The rest is held to the rules a search of Avow's
  * directory is held to, its words for what it wants to plain text by `setupAskedWhatFits`, and
- * the delivery has to be an exact time with its offset, after now.
+ * the delivery has to be after now. One given with no offset is read in `zone`, the time zone of the
+ * person's computer, and the want then says so, and with no `zone` it's refused, never guessed.
  */
-export function readWantInput(input: WantInput, now: bigint): Want | { error: string } {
+export function readWantInput(
+  input: WantInput,
+  now: bigint,
+  zone: string | null = null,
+): Want | { error: string } {
   const missing = WANT_FIELDS.filter((f) => input[f] === undefined || input[f] === null)
   if (missing.length > 0) {
     return {
       error: `Ask your person for ${missing.map((f) => FIELD_WORDS[f]).join(' and ')}, then call want again with ${missing.join(', ')}. Nothing was booked.`,
     }
   }
-  const { what, deliver_by: deliverBy } = input
+  const { what, deliver_by: given } = input
   if (typeof what !== 'string' || what.trim() === '') {
     return { error: 'what is the words for what your person wants, such as H100 hour.' }
   }
@@ -98,12 +132,9 @@ export function readWantInput(input: WantInput, now: bigint): Want | { error: st
   if (!setupAskedWhatFits(what.trim())) {
     return { error: `what can't be used. ${SETUP_ASKED_WHAT_RULE}.` }
   }
-  if (typeof deliverBy !== 'string' || !EXACT_TIME.test(deliverBy)) {
-    return {
-      error:
-        'deliver_by is an exact time with its offset, such as 2026-12-11T17:00:00+09:00, so turn "by Friday" into the time your person means in their zone.',
-    }
-  }
+  const when = readDeliverBy(given, zone)
+  if ('error' in when) return when
+  const deliverBy = when.exact
   const read = readSearchInput({
     query: what,
     budget: input.max_total,
@@ -115,6 +146,12 @@ export function readWantInput(input: WantInput, now: bigint): Want | { error: st
   if (read.deliverBy === null || read.deliverBy === undefined || read.deliverBy <= now) {
     return { error: 'deliver_by has to be later than now.' }
   }
+  const pick = input.pick
+  if (pick !== undefined && pick !== null && !isWantPick(pick)) {
+    return {
+      error: `pick is one of ${WANT_PICKS.join(', ')}, and only when your person said how to pick between sellers.`,
+    }
+  }
   const offset = utcOffsetOf(deliverBy)
   return {
     what: what.trim(),
@@ -122,6 +159,8 @@ export function readWantInput(input: WantInput, now: bigint): Want | { error: st
     deliverBy: read.deliverBy,
     maxTotal: read.budget,
     ...(offset === null ? {} : { offsetMinutes: offset }),
+    ...(when.assumed ? { computerZone: true as const } : {}),
+    ...(isWantPick(pick) ? { pick } : {}),
   }
 }
 
@@ -131,10 +170,15 @@ const WANT_FLAGS: Record<string, [keyof WantInput, 'text' | 'number']> = {
   '--quantity': ['quantity', 'number'],
   '--by': ['deliver_by', 'text'],
   '--max-total': ['max_total', 'number'],
+  '--pick': ['pick', 'text'],
 }
 
 /** A want read from `avow-sandbox want`'s flags, or why it can't run. */
-export function readWantArgs(args: readonly string[], now: bigint): Want | { error: string } {
+export function readWantArgs(
+  args: readonly string[],
+  now: bigint,
+  zone: string | null = null,
+): Want | { error: string } {
   const input: WantInput = {}
   for (let i = 0; i < args.length; i += 2) {
     const flag = args[i] as string
@@ -147,7 +191,7 @@ export function readWantArgs(args: readonly string[], now: bigint): Want | { err
     }
     input[known[0]] = known[1] === 'number' ? Number(value) : value
   }
-  const read = readWantInput(input, now)
+  const read = readWantInput(input, now, zone)
   if ('error' in read && WANT_FIELDS.some((f) => input[f] === undefined)) {
     return { error: 'want needs --what, --quantity, --by and --max-total' }
   }
@@ -405,8 +449,19 @@ export function bookedLines(
     ...(link ? [`Anyone can check the commitment against the chain at ${link}`] : []),
     ...cancelAndDisputeWords(r, offsetMinutes),
     ...passedOverWords(choice.passedOver),
+    ...rankedWords(choice.picked),
     STRANGERS_WORDS,
   ]
+}
+
+/**
+ * How the agent picked between sellers alone, naming the fits it checked and passed over, which
+ * the receipt says, in the words `want-pick.ts` holds for every want.
+ */
+export function rankedWords(picked: WantRanked | null): string[] {
+  if (picked === null) return []
+  const behind = picked.behind.map((c) => `${sellerWords(c)} at ${formatUsd(c.quote.total)} listed`)
+  return [pickedSentence(picked.pick, picked.by, behind)]
 }
 
 /** What a want says when nothing was sent: what needs approval, what was refused, or no fit. */
@@ -487,16 +542,7 @@ export function wantFacts(
   order: ServiceOrder | null,
   now: bigint,
 ): JsonFacts {
-  const candidate = (c: WantCandidate) => ({
-    offer: c.id,
-    item: c.version.item.name,
-    supplier: c.version.supplier,
-    supplierName: c.supplier.name,
-    testBusiness: c.testBusiness,
-    price: Number(c.quote.total) / 1_000_000,
-    reserve: Number(c.quote.reserve) / 1_000_000,
-    deliverBy: Number(c.deliverBy),
-  })
+  const candidate = candidateFacts
   const change = (c: WantChange) => ('until' in c ? { ...c, until: Number(c.until) } : c)
   const passed = (p: PassedOver) => ({
     ...candidate(p.candidate),
@@ -538,6 +584,7 @@ export function wantFacts(
     status: r ? 'booked' : 'ordered',
     chosen: candidate(choice.candidate),
     passedOver: choice.passedOver.map(passed),
+    picked: rankedFacts(choice.picked),
     order: order?.orderId ?? null,
     orderStatus: order?.status ?? null,
     reserved: r && Number(r.reserve) / 1_000_000,
@@ -569,3 +616,23 @@ export function wantOutcomeLines(
     ? bookedLines(choice, outcome.outcome.order, now, want.offsetMinutes)
     : unfundedLines(choice, outcome.outcome)
 }
+
+/** A fit as an answer's JSON carries it, priced at its listing. */
+const candidateFacts = (c: WantCandidate) => ({
+  offer: c.id,
+  item: c.version.item.name,
+  supplier: c.version.supplier,
+  supplierName: c.supplier.name,
+  testBusiness: c.testBusiness,
+  price: Number(c.quote.total) / 1_000_000,
+  reserve: Number(c.quote.reserve) / 1_000_000,
+  deliverBy: Number(c.deliverBy),
+})
+
+/** How the agent picked between sellers alone, as an answer's JSON carries it, or null. */
+export const rankedFacts = (picked: WantRanked | null) =>
+  picked && {
+    pick: picked.pick,
+    by: picked.by,
+    behind: picked.behind.map(candidateFacts),
+  }

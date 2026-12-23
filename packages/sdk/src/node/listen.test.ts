@@ -7,13 +7,17 @@ import { listenFor } from '../sandbox/mailbox-context.js'
 import type { KeptJobSale } from '../sandbox/seller-sales.js'
 import type { Quoted } from '../sandbox/service-quoted.js'
 import { SERVICE_ORDERS_UNSERVED } from '../sandbox/services.js'
+import { memoryStore, type SandboxStoreItem } from '../sandbox/store.js'
+import { folderAgent } from './agent-home.js'
 import {
   countRead,
   countStep,
   keptSales,
   LISTEN_EXIT,
   type ListenDeps,
+  NotConnected,
   newTally,
+  notConnectedWords,
   outstandingOf,
   runListener,
   statusLine,
@@ -353,6 +357,42 @@ describe('a listener', () => {
     const w = world({ stopRead: new Error(SERVICE_ORDERS_UNSERVED) })
     await runListener(w.deps)
     expect(w.logs.join('\n')).toContain('job-owed for fine-tune')
+  })
+
+  it('gives the reason first when no business has approved the agent yet, and how to go on', async () => {
+    const key = `0x${'11'.repeat(32)}`
+    const dir = folder()
+    const place = folderAgent(dir)
+    const said = async (items: Partial<Record<SandboxStoreItem, object>>) => {
+      const store = memoryStore()
+      for (const [item, held] of Object.entries(items)) {
+        await store.write(item as SandboxStoreItem, JSON.stringify(held))
+      }
+      const w = world({ folder: dir })
+      const words = await notConnectedWords(store, place)
+      const stop = await runListener({
+        ...w.deps,
+        open: async () => {
+          throw new NotConnected(words ?? '')
+        },
+      })
+      expect(stop.code).toBe('listen.not_connected')
+      expect(LISTEN_EXIT[stop.code]).toBe(1)
+      expect(w.logs.join('\n')).not.toContain("couldn't open the folder")
+      expect(w.logs.at(-1)).toContain("Once it's approved, run npx avow-sandbox listen")
+      return w.logs[0]
+    }
+    expect(await said({})).toMatch(
+      /^This agent isn't connected to a business yet, so it can't sell/,
+    )
+    const asked = { agentKey: key, businessId: 'sandbox-x', label: 'Night desk', signingKey: key }
+    const waits = await said({ request: asked })
+    expect(waits).toMatch(/^Your business hasn't approved this agent yet, so it can't sell/)
+    expect(waits).toContain("connect --business sandbox-x --name 'Night desk' --sell")
+    const setup = { agentKey: key, requestId: 'ab'.repeat(16), label: 'x' }
+    expect(await said({ setup })).toMatch(
+      /^This agent's setup isn't approved yet, so it can't sell/,
+    )
   })
 
   it("stops with exit code 2 and takes no lock when the agent can't sell", async () => {

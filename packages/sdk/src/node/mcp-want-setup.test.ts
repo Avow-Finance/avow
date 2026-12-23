@@ -59,12 +59,19 @@ describe('a want from an agent whose person has no business', () => {
       asked_in_words: WORDS,
     }
 
-    // With no business drafted, it asks for one and sends nothing.
-    // Asking is the next step, so it isn't an error.
+    // This Avow says nothing of taking a setup with no name or country, so the want asks for both
+    // and sends nothing. Asking is the next step, so it isn't an error.
     const unnamed = await agent.call('want', sentence)
     expect(unnamed.isError).toBe(false)
-    expect(unnamed.structured).toMatchObject({ status: 'needs_business' })
+    expect(unnamed.structured).toMatchObject({
+      status: 'needs_business',
+      fields: ['business_name', 'country'],
+    })
     expect(unnamed.text).toMatch(/Ask your person for the business's name and its country/)
+    // A name its person gave isn't asked for again.
+    const half = await agent.call('want', { ...sentence, business_name: 'Zushi Labs' })
+    expect(half.structured).toMatchObject({ status: 'needs_business', fields: ['country'] })
+    expect(half.text).toMatch(/Ask your person for the business's country,/)
     expect(fake.asks).toEqual([])
 
     const asked = await agent.call('want', {
@@ -152,9 +159,9 @@ describe('a want from an agent whose person has no business', () => {
     expect(waiting.text).toMatch(
       /^Still waiting for your person to approve the setup for this want, 192 H100 hours, and nothing was booked\./,
     )
-    // The person hears again when the booking has to be approved by.
+    // The person hears again what the link approves and when it has to be approved by.
     expect(waiting.text).toMatch(
-      /send them the next three sentences as they are\.\n\nApprove it by \w{3} \d+ \w{3}, \d+:\d{2} [ap]m \(UTC\+9\), since the booking lapses after that/,
+      /send them the next four sentences as they are\.\n\nThis setup books 192 H100 hours for \$384 in total, delivered by [^.]+\. Approve it by \w{3} \d+ \w{3}, \d+:\d{2} [ap]m \(UTC\+9\), since the booking lapses after that/,
     )
     expect(fake.orders).toEqual([])
     // setup_status says the setup's deadline in the same form and offset the want did.
@@ -644,6 +651,166 @@ describe('a want from an agent whose person has no business', () => {
     expect(right.structured.reading).toMatch(/^8 H100s × 24 hours = 192 H100 hours, by /)
   })
 
+  it('proposes from the sentence alone where Avow takes it, asking for no name or country', async () => {
+    const sentence = {
+      what: 'H100 hour',
+      quantity: 192,
+      deliver_by: by(),
+      max_total: 400,
+      asked_in_words: WORDS,
+    }
+    const given = [
+      {},
+      { country: 'JP' },
+      { business_name: 'Zushi Labs' },
+      { business_name: 'Zushi Labs', country: 'JP' },
+    ]
+    for (const said of given) {
+      const dir = mkdtempSync(join(tmpdir(), 'avow-mcp-want-setup-'))
+      const fake = avow({ businessOptional: true })
+      const agent = mcpAgent(dir, { fetch: fake.fetch, pollEvery: 20 })
+      const asked = await agent.call('want', { ...sentence, ...said })
+      expect(asked.structured).toMatchObject({ status: 'waiting_for_approval' })
+      expect(asked.text).not.toMatch(/ask your person/i)
+      // Only what the person said is sent as theirs, and nothing fills in the rest.
+      const terms = fake.asks[0]?.terms as { business: object }
+      expect(terms.business).toEqual({
+        ...(said.business_name ? { legalName: said.business_name } : {}),
+        ...(said.country ? { country: said.country } : {}),
+      })
+      // The person hears the name the setup page shows.
+      const name = said.business_name ?? 'Test business ABAB'
+      expect(asked.text).toContain(`sets up "${name}" and lets`)
+      expect(asked.structured).toMatchObject({ setup: { businessName: name } })
+    }
+  })
+
+  it('takes an empty or null name or country as left out', async () => {
+    for (const nothing of ['', '  ', null]) {
+      const dir = mkdtempSync(join(tmpdir(), 'avow-mcp-want-setup-'))
+      const fake = avow({ businessOptional: true })
+      const agent = mcpAgent(dir, { fetch: fake.fetch, pollEvery: 20 })
+      const asked = await agent.call('want', {
+        what: 'H100 hour',
+        quantity: 192,
+        deliver_by: by(),
+        max_total: 400,
+        asked_in_words: WORDS,
+        business_name: nothing,
+        country: nothing,
+      })
+      expect(asked.structured).toMatchObject({ status: 'waiting_for_approval' })
+      expect((fake.asks[0]?.terms as { business: object } | undefined)?.business).toEqual({})
+    }
+  })
+
+  describe('reading which setups Avow takes', () => {
+    const listed: ServiceOfferVersion = {
+      ...h100,
+      unitPrice: 2_200_000n,
+      negotiation: { open: ['unitPrice'], leadTime: null },
+    }
+    const run = async (choicesFail: number) => {
+      const seller = quotingSeller(listed)
+      const fake = avow({
+        offer: listed,
+        signingKey: seller.signingKey,
+        quote: seller.quote,
+        businessOptional: true,
+        choicesFail,
+      })
+      const dir = mkdtempSync(join(tmpdir(), 'avow-mcp-want-setup-'))
+      const agent = mcpAgent(dir, { fetch: fake.fetch, pollEvery: 20 })
+      const told = await agent.call('want', {
+        what: 'H100 hour',
+        quantity: 192,
+        deliver_by: by(),
+        max_total: 400,
+        asked_in_words: WORDS,
+      })
+      return { fake, told }
+    }
+
+    it('tries again after a failed read, and reads it once for the whole want', async () => {
+      const { fake, told } = await run(2)
+      expect(told.structured).toMatchObject({ status: 'waiting_for_approval' })
+      expect(fake.quoteAsks).toHaveLength(1)
+      // One answer serves the whole want, so no later read can fail once a quote is spent.
+      expect(fake.choiceReads).toEqual([503, 503, 200])
+    })
+
+    it('says the read failed before any seller is asked, and never asks the person', async () => {
+      const { fake, told } = await run(Number.POSITIVE_INFINITY)
+      expect(told.isError).toBe(true)
+      expect(told.text).toMatch(/couldn't read which setups Avow takes/)
+      expect(told.text).not.toMatch(/ask your person|only with its name/i)
+      expect(fake.quoteAsks).toHaveLength(0)
+      expect(fake.asks).toHaveLength(0)
+    })
+  })
+
+  describe('a delivery day with no time zone', () => {
+    const day = new Date(Date.now() + 72 * 3600_000).toISOString().slice(0, 10)
+    const want = (zone: string | null, deliverBy: string, what = 'H100 hour') => {
+      const dir = mkdtempSync(join(tmpdir(), 'avow-mcp-want-setup-'))
+      const fake = avow({ businessOptional: true })
+      const agent = mcpAgent(dir, { fetch: fake.fetch, pollEvery: 20, zone: () => zone })
+      return agent
+        .call('want', {
+          what,
+          quantity: 192,
+          deliver_by: deliverBy,
+          max_total: 400,
+          asked_in_words: WORDS,
+        })
+        .then((told) => ({ told, fake }))
+    }
+
+    it("is the end of that day on the person's computer, and the answer says so", async () => {
+      const { told, fake } = await want('Asia/Tokyo', day)
+      expect(told.structured).toMatchObject({ status: 'waiting_for_approval' })
+      expect(told.structured.reading).toMatch(
+        /by the end of \w{3} \d+ \w{3} \(UTC\+9, this computer's time zone\), at most \$400/,
+      )
+      expect(told.text).toContain(told.structured.reading as string)
+      const terms = fake.asks[0]?.terms as { asked: { deliverBy: string } }
+      expect(terms.asked.deliverBy).toBe(String(Date.parse(`${day}T23:59:59+09:00`) / 1000))
+    })
+
+    it('is said even where no offer was read, and never for a time given with its offset', async () => {
+      const none = await want('Asia/Tokyo', day, 'Q200')
+      expect(none.told.structured).toMatchObject({ status: 'no_fit' })
+      expect(none.told.structured.reading).toMatch(/^Delivered by .+this computer's time zone\)\.$/)
+      const exact = await want('Asia/Tokyo', `${day}T17:00:00-05:00`)
+      expect(exact.told.structured.reading).toMatch(/5:00 pm \(UTC-5\)/)
+      expect(exact.told.text).not.toContain("this computer's time zone")
+    })
+
+    it("is never guessed where the server isn't known to be on the person's computer", async () => {
+      const { told, fake } = await want(null, day)
+      expect(told.isError).toBe(true)
+      expect(told.text).toMatch(/can't tell your person's time zone/)
+      expect(fake.asks).toHaveLength(0)
+    })
+  })
+
+  it('still refuses a name or country it was given that no business could take', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'avow-mcp-want-setup-'))
+    const fake = avow({ businessOptional: true })
+    const agent = mcpAgent(dir, { fetch: fake.fetch })
+    const bad = await agent.call('want', {
+      what: 'H100 hour',
+      quantity: 192,
+      deliver_by: by(),
+      max_total: 400,
+      asked_in_words: WORDS,
+      country: 'Japan',
+    })
+    expect(bad.isError).toBe(true)
+    expect(bad.text).toMatch(/country two capital letters/)
+    expect(fake.asks).toEqual([])
+  })
+
   it('says when no test seller fits, sending nothing', async () => {
     const dir = mkdtempSync(join(tmpdir(), 'avow-mcp-want-setup-'))
     const fake = avow()
@@ -709,10 +876,12 @@ describe('a want from an agent whose person has no business', () => {
     if (!item) throw new Error('the folder holds an agent')
     fake.useMandate(item.mandateHash)
     await store.write('agent', (await made.store.read('agent')) as string)
-    fake.end()
+    fake.lapse()
     const refused = await agent.call('want', sentence)
     expect(refused.isError).toBe(true)
     expect(refused.structured).toMatchObject({ status: 'booking_unapproved' })
+    expect(refused.text).toContain('ask for the same want again')
+    expect(refused.text).not.toContain('hands every booking')
     expect(fake.orders).toEqual([])
     expect(await loadPendingWant(store)).toBeNull()
   })

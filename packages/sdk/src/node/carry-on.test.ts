@@ -7,6 +7,7 @@ import {
   waitFor,
   waitSentence,
 } from './carry-on.js'
+import { MCP_TOOLS } from './mcp.js'
 import { carryOnLine, readThen, THEN_COMMANDS } from './then.js'
 
 describe('a status call that waits', () => {
@@ -23,6 +24,26 @@ describe('a status call that waits', () => {
     }
     expect(WAIT_INPUT.properties.wait_seconds.minimum).toBe(0)
     expect(WAIT_INPUT.properties.wait_seconds.maximum).toBe(STATUS_WAIT_MAX)
+  })
+
+  it('is held to the same limit, named in the schema, in every tool that waits', () => {
+    const waits = MCP_TOOLS.flatMap((t) => {
+      const { wait_seconds: wait } = t.inputSchema.properties as Record<
+        string,
+        { maximum?: number; description?: string }
+      >
+      return wait ? [{ name: t.name, wait }] : []
+    })
+    expect(waits.map((t) => t.name).sort()).toEqual([
+      'request_status',
+      'setup_status',
+      'status',
+      'want',
+    ])
+    for (const { name, wait } of waits) {
+      expect(wait.maximum, name).toBe(STATUS_WAIT_MAX)
+      expect(wait.description, name).toContain(`from 0 to ${STATUS_WAIT_MAX}`)
+    }
   })
 
   it('stops waiting the moment the request ends, failed or not, or when the time runs out', async () => {

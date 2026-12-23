@@ -4,10 +4,11 @@ import { join } from 'node:path'
 import { SERVICE_CATEGORY, type ServiceOfferVersion } from '@avow-finance/spec'
 import { describe, expect, it, vi } from 'vitest'
 import type { SetUpOptions } from '../sandbox/setup-request.js'
-import { loadAgentItem, type SandboxStore } from '../sandbox/store.js'
+import { loadAgentItem } from '../sandbox/store.js'
 import { loadPendingWant } from '../sandbox/want-setup.js'
 import { folderWithAgent } from '../test/agent-folder.js'
-import { deployment, LOCK } from '../test/sandbox-business.js'
+import { LOCK } from '../test/sandbox-business.js'
+import { approveSetup } from '../test/want-approval.js'
 import { avow, BUYER, h100, quotingSeller, TINDERBROOK } from '../test/want-setup-avow.js'
 import { fileStore, SANDBOX_DIR } from './platform.js'
 import { readSharedOffer } from './services.js'
@@ -65,40 +66,6 @@ const { runWant } = await import('./want-command.js')
 const by = () =>
   `${new Date(Date.now() + 48 * 3600_000 + 9 * 3600_000).toISOString().slice(0, 19)}+09:00`
 
-/**
- * The person's approval as Avow carries it out: the agent's authority lands in the folder and Avow
- * serves the booking's approval the page signed.
- */
-async function approveSetup(fake: ReturnType<typeof avow>, store: SandboxStore): Promise<void> {
-  const terms = fake.asks.at(-1)?.terms as Record<string, unknown>
-  const proposed = terms.booking as Record<string, string>
-  const made = await folderWithAgent(BUYER, {
-    suppliers: [TINDERBROOK],
-    categories: [SERVICE_CATEGORY],
-  })
-  const item = await loadAgentItem(made.store)
-  if (!item) throw new Error('the folder holds an agent')
-  fake.useMandate(item.mandateHash)
-  fake.useBooking({
-    type: 'HumanApproval',
-    schemaVersion: '1',
-    chainId: deployment.chainId,
-    lock: LOCK,
-    message: {
-      mandateHash: item.mandateHash,
-      commitmentId: proposed.commitmentId,
-      termsHash: proposed.termsHash,
-      supplier: TINDERBROOK,
-      payee: proposed.payee,
-      amount: '76800000',
-      nonce: BigInt(`0x${'ab'.repeat(16)}`).toString(),
-      expiry: String(Math.floor(Date.now() / 1000) + 600),
-    },
-    signature: `0x${'00'.repeat(65)}`,
-  })
-  await store.write('agent', (await made.store.read('agent')) as string)
-}
-
 /** The flags of the want these tests make, delivered by `deliverBy`. */
 const wantFlags = (deliverBy: string, what = 'H100 hour') => [
   '--what',
@@ -114,6 +81,13 @@ const wantFlags = (deliverBy: string, what = 'H100 hour') => [
   '--country',
   'JP',
 ]
+
+/** The $2.20 hour whose price its seller bargains over. */
+const bargained: ServiceOfferVersion = {
+  ...h100,
+  unitPrice: 2_200_000n,
+  negotiation: { open: ['unitPrice'], leadTime: null },
+}
 
 describe('avow-sandbox want from a folder with no agent', () => {
   it('funds exactly the one booking the setup approved, with its approval, and sends no fresh order', async () => {
@@ -170,6 +144,23 @@ describe('avow-sandbox want from a folder with no agent', () => {
     expect(ok).toBe(false)
     expect(err.join('\n')).toMatch(/^The booking your person approved didn't go through/)
     expect(await loadPendingWant(store)).toBeNull()
+  })
+
+  it('refuses a --pick the --asked words leave in doubt where the page shows one booking', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'avow-want-pick-'))
+    const fake = avow()
+    const err: string[] = []
+    const asked = '192 H100 hours, earlier than Friday'
+    const ok = await runWant([...wantFlags(by()), '--pick', 'soonest', '--asked', asked], {
+      store: fileStore(join(dir, SANDBOX_DIR)),
+      fetch: fake.fetch,
+      signal: new AbortController().signal,
+      out: () => {},
+      err: (text) => err.push(text),
+    })
+    expect(ok).toBe(false)
+    expect(err.join(' ')).toContain("Your person won't choose between sellers for this want")
+    expect(fake.asks).toHaveLength(0)
   })
 
   it("refuses --asked words a setup page couldn't show, before anything is sent", async () => {
@@ -292,9 +283,13 @@ describe('avow-sandbox want from a folder with no agent', () => {
     }
     const out: string[] = []
     const err: string[] = []
-    await runWant(wantFlags(deliverBy), io(out, err))
+    await runWant([...wantFlags(deliverBy), '--pick', 'soonest'], io(out, err))
     expect(out.join('\n')).toContain(
       'Carrying on the setup this folder started for this want, which your person approved.',
+    )
+    // A way to pick given now changes nothing in the booking the setup fixed, and the run says so once.
+    expect(out.join('\n').match(/proposed without --pick soonest, so it isn't used/g)).toHaveLength(
+      1,
     )
     expect(out.join('\n')).not.toContain('Send your person the next')
     expect(fake.asks).toHaveLength(1)
@@ -403,7 +398,7 @@ describe('avow-sandbox want from a folder with no agent', () => {
     expect(await loadPendingWant(store)).toBeNull()
   })
 
-  it('funds nothing once the person moved the kept setup to a business they already have', async () => {
+  it('books within the limits of the business its person moved the kept setup to, and never as the booking they approved', async () => {
     const dir = mkdtempSync(join(tmpdir(), 'avow-want-moved-'))
     const store = fileStore(join(dir, SANDBOX_DIR))
     const fake = avow()
@@ -430,6 +425,7 @@ describe('avow-sandbox want from a folder with no agent', () => {
         suppliers: [TINDERBROOK],
         categories: [SERVICE_CATEGORY],
       })
+      fake.useMandate((await loadAgentItem(made.store))?.mandateHash ?? '')
       await store.write('agent', (await made.store.read('agent')) as string)
     }
     expect(await runWant(wantFlags(deliverBy), io)).toBe(false)
@@ -437,9 +433,91 @@ describe('avow-sandbox want from a folder with no agent', () => {
     expect(said).toContain('which your person moved to a business they already have')
     expect(said).not.toContain('which your person approved')
     expect(said).toContain("this agent's key asks that business for authority")
-    expect(err.join('\n')).toMatch(/^Avow holds no approval for this setup's booking/)
+    expect(said).toContain("so this want runs within that business's limits")
+    expect(err.join('\n')).not.toContain('hands every booking')
     expect(fake.asks).toHaveLength(1)
-    expect(fake.orders).toEqual([])
+    // One order of its own, checked against that business's mandate, and the want went with it.
+    expect(fake.orders).toHaveLength(1)
+    const terms = fake.asks[0]?.terms as { booking: { commitmentId: string } }
+    expect(fake.orders[0]?.commitmentId).not.toBe(terms.booking.commitmentId)
+    expect(await loadPendingWant(store)).toBeNull()
+  })
+
+  it('withdraws the firm quote of a setup the person moved, and prints so', async () => {
+    const store = fileStore(join(mkdtempSync(join(tmpdir(), 'avow-want-moved-')), SANDBOX_DIR))
+    const fake = avow({ offer: bargained, ...quotingSeller(bargained), withdrawals: true })
+    const deliverBy = by()
+    const out: string[] = []
+    const io = {
+      store,
+      fetch: fake.fetch,
+      pollEvery: 20,
+      signal: new AbortController().signal,
+      out: (text: string) => out.push(text),
+      err: () => {},
+    }
+    person.approves = async () => {
+      fake.move()
+      throw new Error('Stopped waiting')
+    }
+    await expect(runWant(wantFlags(deliverBy), io)).rejects.toThrow('Stopped waiting')
+    expect(fake.withdrawnAsks).toEqual([])
+    // The next run carries the moved setup on.
+    await expect(runWant(wantFlags(deliverBy), io)).rejects.toThrow('Stopped waiting')
+    expect(fake.withdrawnAsks).toHaveLength(1)
+    expect(out.join('\n')).toContain("This agent withdrew 1 firm quote it won't take.")
+  })
+
+  it('withdraws the firm quote of a setup Avow refused, and says so', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'avow-want-command-'))
+    const store = fileStore(join(dir, SANDBOX_DIR))
+    const seller = quotingSeller(bargained)
+    const fake = avow({
+      offer: bargained,
+      ...seller,
+      withdrawals: true,
+      answerSetups: {
+        status: 409,
+        body: { error: { reason: 'setup.over_ceiling', message: 'Over the ceiling.' } },
+      },
+    })
+    const run = runWant(wantFlags(by()), {
+      store,
+      fetch: fake.fetch,
+      pollEvery: 20,
+      signal: new AbortController().signal,
+      out: () => {},
+      err: () => {},
+    })
+    await expect(run).rejects.toThrow(
+      "Over the ceiling. This agent withdrew 1 firm quote it won't take.",
+    )
+    expect(fake.withdrawnAsks).toHaveLength(1)
+    expect(await loadPendingWant(store)).toBeNull()
+  })
+
+  it('says what came of a quote it withdrew before proposing the setup', async () => {
+    const store = fileStore(join(mkdtempSync(join(tmpdir(), 'avow-want-command-')), SANDBOX_DIR))
+    const fake = avow({ offer: bargained, ...quotingSeller(bargained), withdrawals: true })
+    const out: string[] = []
+    person.approves = async () => {
+      throw new Error('stopped')
+    }
+    // The seller quotes $384, over a $350 budget, so the setup carries no quote.
+    const run = runWant(
+      wantFlags(by()).map((flag) => (flag === '400' ? '350' : flag)),
+      {
+        store,
+        fetch: fake.fetch,
+        pollEvery: 20,
+        signal: new AbortController().signal,
+        out: (text) => out.push(text),
+        err: () => {},
+      },
+    )
+    await expect(run).rejects.toThrow('stopped')
+    expect(fake.withdrawnAsks).toHaveLength(1)
+    expect(out.join('\n')).toContain("This agent withdrew 1 firm quote it won't take.")
   })
 
   it('asks the seller for a firm quote on a bargain fit, and funds the booking at the price its agent signed', async () => {
@@ -503,5 +581,68 @@ describe('avow-sandbox want from a folder with no agent', () => {
     expect(ok).toBe(false)
     expect(err.join('\n')).toMatch(/^The booking your person approved didn't go through/)
     expect(await loadPendingWant(store)).toBeNull()
+  })
+  it('names no business of its own, and says which flags an Avow that needs them takes', async () => {
+    const listed: ServiceOfferVersion = {
+      ...h100,
+      unitPrice: 2_200_000n,
+      negotiation: { open: ['unitPrice'], leadTime: null },
+    }
+    const seller = quotingSeller(listed)
+    const flags = wantFlags(by()).slice(0, 8)
+    const run = async (businessOptional: boolean) => {
+      const store = fileStore(join(mkdtempSync(join(tmpdir(), 'avow-want-command-')), SANDBOX_DIR))
+      const fake = avow({
+        offer: listed,
+        signingKey: seller.signingKey,
+        quote: seller.quote,
+        businessOptional,
+      })
+      const said: string[] = []
+      person.approves = () => approveSetup(fake, store)
+      await runWant(flags, {
+        store,
+        fetch: fake.fetch,
+        pollEvery: 20,
+        signal: new AbortController().signal,
+        out: (text) => said.push(text),
+        err: (text) => said.push(text),
+      })
+      return { fake, said: said.join('\n') }
+    }
+    const taken = await run(true)
+    const sent = taken.fake.asks[0]?.terms as { business: object } | undefined
+    expect(sent?.business).toEqual({})
+    expect(taken.said).toContain('sets up "Test business ABAB" and lets')
+    // It stops before a seller is asked, so no quote is spent on a setup Avow would refuse.
+    const needed = await run(false)
+    expect(needed.said).toContain('--business <name> and --country <two letters>')
+    expect(needed.fake.quoteAsks).toHaveLength(0)
+    expect(needed.fake.asks).toHaveLength(0)
+  })
+  it("reads --by as a day in this computer's time zone and says so, or books nothing", async () => {
+    const day = new Date(Date.now() + 72 * 3600_000).toISOString().slice(0, 10)
+    const run = async (zone: string | null) => {
+      const store = fileStore(join(mkdtempSync(join(tmpdir(), 'avow-want-command-')), SANDBOX_DIR))
+      const fake = avow({ businessOptional: true })
+      const said: string[] = []
+      person.approves = () => approveSetup(fake, store)
+      await runWant(wantFlags(day), {
+        store,
+        fetch: fake.fetch,
+        pollEvery: 20,
+        zone,
+        signal: new AbortController().signal,
+        out: (text) => said.push(text),
+        err: (text) => said.push(text),
+      })
+      return { fake, said }
+    }
+    const here = await run('Asia/Tokyo')
+    expect(here.said[0]).toMatch(/by the end of .+ \(UTC\+9, this computer's time zone\)/)
+    expect(here.fake.asks).toHaveLength(1)
+    const away = await run(null)
+    expect(away.said.join(' ')).toContain("can't tell your person's time zone")
+    expect(away.fake.asks).toHaveLength(0)
   })
 })

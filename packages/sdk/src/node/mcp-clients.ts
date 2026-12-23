@@ -492,8 +492,13 @@ export function addToClient(
   r: { place: AgentPlace; next: string },
   deps: ClientDeps = machine,
 ): Added {
-  const fallback = (line: readonly string[]) =>
-    `didn't take it. Run this yourself:\n\n  ${line.map((a) => JSON.stringify(a)).join(' ')}\n`
+  const fallback = (line: readonly string[]) => {
+    const yourself = `\n\n  ${line.map((a) => JSON.stringify(a)).join(' ')}\n`
+    const command = line[0] as string
+    return deps.onPath(command)
+      ? `${CLIENT_NAMES[client]} didn't take it. Run this yourself:${yourself}`
+      : `Nothing was added, since ${CLIENT_NAMES[client]} isn't installed here, or its ${command} command isn't on your PATH.${client === 'vscode' ? " In VS Code, Shell Command: Install 'code' command in PATH puts it there." : ''} Once it is, run this:${yourself}`
+  }
   switch (client) {
     case 'claude-code':
       return addToClaudeCode(launch, r, deps, fallback)
@@ -507,7 +512,7 @@ export function addToClient(
             ok: true,
             message: `Added. ${everywhereLine('codex', r.place)} Start Codex in any folder, then ${r.next}.`,
           }
-        : { ok: false, message: `Codex ${fallback(line)}` }
+        : { ok: false, message: fallback(line) }
     }
     case 'vscode': {
       const spec = JSON.stringify({
@@ -522,7 +527,7 @@ export function addToClient(
             ok: true,
             message: `Added to VS Code. ${everywhereLine('vscode', r.place, false)} Open Copilot Chat in agent mode and ${r.next}.`,
           }
-        : { ok: false, message: `VS Code ${fallback(line)}` }
+        : { ok: false, message: fallback(line) }
     }
     case 'cursor': {
       if (r.place.kind === 'home') {
@@ -685,7 +690,7 @@ function addToClaudeCode(
   if (!deps.run(line[0] as string, line.slice(1))) {
     return {
       ok: false,
-      message: [`Claude Code ${fallback(line)}`, ...notes, ...removedLines(removed)].join('\n\n'),
+      message: [fallback(line), ...notes, ...removedLines(removed)].join('\n\n'),
     }
   }
   const lines = [

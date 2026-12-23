@@ -59,7 +59,7 @@ export type SetupBudgetCaseKind =
   | 'job'
   | 'other-seller'
 
-/** The bookings that came before a case's in the same seven days, each allowed by the check. */
+/** The bookings that came before a case's under the same budget, each allowed by the check. */
 export interface SetupBudgetCaseBefore {
   /** How many, the setup's own booking among them. */
   count: number

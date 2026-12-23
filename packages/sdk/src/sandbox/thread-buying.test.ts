@@ -20,6 +20,7 @@ import { generatePrivateKey, privateKeyToAccount } from 'viem/accounts'
 import { describe, expect, it } from 'vitest'
 import { AvowApiError } from '../http.js'
 import type { ServicePreflight } from './agent.js'
+import { choiceOf } from './choices.js'
 import type { SellerStanding } from './seller-mandate.js'
 import { memoryStore, write } from './store.js'
 import {
@@ -260,9 +261,11 @@ describe("a buyer's agent opening a thread order", () => {
       offer: base,
       quantity: 2,
       terms: { unitPrice: 42_000_000n, leadTime: 48n * HOUR },
+      chosen: 'why',
       onStep: (s) => steps.push(s.step),
       ...quick,
     })
+    expect(await choiceOf(m.store, m.opened[0]?.proposal.move.commitmentId as Hex)).toBe('why')
     // Sent only after the thread's rules and the buyer's mandate held the proposal.
     expect(
       m.buyerChecks.map((c) => [c.offer.unitPrice, c.offer.rules.leadTime, c.quantity]),
@@ -531,8 +534,10 @@ describe("a buyer's agent ordering under an award", () => {
       award,
       awardHash: AWARD_HASH,
       offer: version,
+      chosen: 'won',
     })
     expect(opened?.orderId).toBe(orderId)
+    expect(await choiceOf(m.store, m.opened[0]?.proposal.move.commitmentId as Hex)).toBe('won')
     expect(m.opened[0]?.awardHash).toBe(AWARD_HASH)
     expect(m.opened[0]?.proposal.move).toMatchObject({
       kind: 'propose',

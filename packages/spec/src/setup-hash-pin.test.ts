@@ -40,8 +40,9 @@ const buyer = {
   pricePeriodLimit: null,
   expiry: NOW + 30n * DAY,
 }
+const business = { legalName: 'Acme Robotics', country: 'JP' }
 const terms: SetupTerms = {
-  business: { legalName: 'Acme Robotics', country: 'JP' },
+  business,
   label: 'Research agent',
   chainId: 42431,
   buyer,
@@ -70,7 +71,7 @@ const request = (t: SetupTerms): SetupRequest => ({
   status: { state: 'waiting' },
 })
 const { booking: _, ...plainTerms } = terms
-const approved: SetupApproved = { business: terms.business, buyer, seller: null, booking }
+const approved: SetupApproved = { business, buyer, seller: null, booking }
 const approval: SetupApproval = {
   requestId: `0x${'cd'.repeat(16)}`,
   agentKey: AGENT,
@@ -119,6 +120,37 @@ describe('setups from before budgets and bound bookings', () => {
   it("keep their approval's digest", () => {
     expect(setupApprovalDigest(approval, DOMAIN)).toMatchInlineSnapshot(
       `"0xe4e012e216a76096df3a66283c09988457f9bd4ecec6d48e909855ea9fdf9f70"`,
+    )
+  })
+})
+
+describe('setups that offer one booking, once several could be offered', () => {
+  it('keep every hash where it was when alternatives are left out', () => {
+    const none = { ...terms, alternatives: undefined }
+    expect(approvalTermsHash(request(none))).toBe(approvalTermsHash(request(terms)))
+    expect(approvalTermsHash(request(none))).toBe(
+      '0xf4031992738b7e00747c51c00dcea22ee205532aee41621be82f4ddc23c85445',
+    )
+  })
+
+  it('pin the hash of a proposal that carries an alternative, and of the pick, apart from it', () => {
+    const other = { ...booking, supplier: 'sandbox-other', commitmentId: id('other commitment') }
+    const offered: SetupTerms = {
+      ...terms,
+      alternatives: [
+        {
+          booking: other,
+          buyer: { ...buyer, suppliers: [other.supplier] },
+          reasons: terms.reasons.buyer as NonNullable<SetupTerms['reasons']['buyer']>,
+        },
+      ],
+    }
+    expect(approvalTermsHash(request(offered))).toMatchInlineSnapshot(
+      `"0xd1cbe33aedcf6e9a57908076001f8ec05982c0f8dd4cc5390a9dcdb47a10d54e"`,
+    )
+    // The pick is what the person approved, so picking the setup's own booking hashes as before.
+    expect(setupApprovedHash(approved)).toBe(
+      '0x8992d6243d8627db60e06f3f14c7919b3db831111c17092e4560b40135c93e3d',
     )
   })
 })

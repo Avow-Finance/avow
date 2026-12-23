@@ -25,9 +25,11 @@ import { generatePrivateKey } from 'viem/accounts'
 import { Account } from 'viem/tempo'
 import { describe, expect, it, vi } from 'vitest'
 import { accountSigner, signMandate } from '../sign.js'
+import { setup as wantSetup } from '../test/quoted-want.js'
 import { deployment, domain, LOCK, supplier, TOKEN } from '../test/sandbox-business.js'
 import { approvalLink } from './connect.js'
 import { sandboxMandate } from './mandate.js'
+import type { SetupProposal } from './setup-request.js'
 import { loadAgentItem, memoryStore } from './store.js'
 import { momentWords } from './time-words.js'
 
@@ -49,6 +51,8 @@ const {
   setupLink,
   setupLinkWaitsSentence,
   readSetupCeilings,
+  SetupBusinessNeeded,
+  SetupChoicesUnread,
   SetupProposalRefused,
 } = await import('./setup-request.js')
 
@@ -81,6 +85,43 @@ const proposal = {
   },
 }
 
+/** What a selling agent proposes beside its buyer's mandate, without the signing key it makes. */
+const sellerTerms = {
+  currency: 'USD',
+  limits: [
+    {
+      category: 'service',
+      item: null,
+      minUnitPrice: 40_000_000n,
+      maxUnitsPerOrder: 4,
+      maxUnitsPerDay: 10,
+    },
+  ],
+  maxOrderValue: 500_000_000n,
+  maxOutstanding: 2_000_000_000n,
+  maxDeliveryHorizon: 604_800n,
+  minLateCancellationBps: 2000,
+  minNoShowBps: 5000,
+  maxFreeCancelWindow: 5_400n,
+  buyers: [],
+  excludedBuyers: [],
+  excludedCountries: [],
+  requiresBusinessCheck: false,
+  negotiable: [],
+  approvalRule: { kind: 'never' },
+  expiry: NOW + 30n * 86_400n,
+} as const
+
+/** The seller's part of a proposal, with lists of its own. */
+const sellerProposed = () => ({
+  ...sellerTerms,
+  limits: [...sellerTerms.limits],
+  negotiable: [],
+  buyers: [],
+  excludedBuyers: [],
+  excludedCountries: [],
+})
+
 /**
  * Avow as an agent starting a setup sees it. A setup waits for `activeAfter` reads, then reads as
  * active for the business, and the business then answers the agent's ask with its approval.
@@ -95,6 +136,10 @@ function avow(
     ceilings?: SetupCeilings
     /** Whether Avow says it takes a budget, or nothing, as a deployment from before budgets. */
     budgets?: boolean
+    /** Whether Avow says it takes a setup with no business name or country. */
+    businessOptional?: boolean
+    /** The option the setup's page asks to refresh, said with every answer. */
+    refreshes?: string
   } = {},
 ) {
   const asks: { body: unknown; signer: string; lock: string }[] = []
@@ -126,8 +171,14 @@ function avow(
     const path = url.pathname
     if (path === '/config.json') return json(wire(deployment))
     if (path === SANDBOX_PATHS.setupCeilings && o.ceilings) return json(wire(o.ceilings))
-    if (path === SANDBOX_PATHS.setupChoices && o.budgets !== undefined) {
-      return json({ budget: o.budgets })
+    if (
+      path === SANDBOX_PATHS.setupChoices &&
+      (o.budgets !== undefined || o.businessOptional !== undefined)
+    ) {
+      return json({
+        budget: o.budgets ?? false,
+        ...(o.businessOptional === undefined ? {} : { businessOptional: o.businessOptional }),
+      })
     }
     if (path === SANDBOX_PATHS.supplier(BUSINESS)) {
       const held = asks.at(-1)?.body as { terms: { seller: { signingKey: string } | null } }
@@ -168,6 +219,9 @@ function avow(
         basis: { mandate: null },
         requestedAt: String(NOW),
         expiresAt: String(NOW + 1800n),
+        ...(o.refreshes
+          ? { bookingRefresh: { revision: 0, wanted: true, option: o.refreshes } }
+          : {}),
       }
       return json({ ...request, status: state })
     }
@@ -254,6 +308,78 @@ function avow(
   }) as typeof globalThis.fetch
   return { fetch, asks, reads, heard, heardRefresh, refreshes, openAsks }
 }
+
+describe("a setup that leaves out the business's name or country", () => {
+  it('is sent as it is where Avow takes one, and is told by the name the page shows', async () => {
+    const world = avow({ businessOptional: true })
+    const names: string[] = []
+    await setUpAvow({
+      proposal: { ...proposal, business: {} },
+      store: memoryStore(),
+      fetch: world.fetch,
+      pollEvery: 1,
+      onEvent: (e) => {
+        if (e.type === 'asked') names.push(e.businessName)
+      },
+    })
+    expect(world.asks[0]?.body).toMatchObject({ terms: { business: {} } })
+    const sent = setupAskJson.parse(world.asks[0]?.body)
+    expect(sent.terms.business).toEqual({})
+    expect(names).toEqual(['Test business ABAB'])
+  })
+
+  it('stops before a key is made or anything is sent where Avow needs them, naming what', async () => {
+    // One says it needs them, one has no choices to say, and one says nothing of this one.
+    for (const says of [{ businessOptional: false }, {}, { budgets: true }]) {
+      const store = memoryStore()
+      const world = avow(says)
+      const refused = setUpAvow({
+        proposal: { ...proposal, business: { legalName: 'Acme Robotics' } },
+        store,
+        fetch: world.fetch,
+        pollEvery: 1,
+      })
+      await expect(refused).rejects.toBeInstanceOf(SetupBusinessNeeded)
+      await expect(refused).rejects.toMatchObject({ missing: ['country'] })
+      await expect(refused).rejects.toThrow(/Ask your person for the business's country/)
+      expect(world.asks).toHaveLength(0)
+      expect(await savedSetup(store)).toBeNull()
+    }
+  })
+
+  it('says a failed read failed, and never that Avow needs them', async () => {
+    const world = avow({ businessOptional: true })
+    const fetch = (async (input: string | URL | Request, init?: RequestInit) => {
+      if (new URL(String(input)).pathname === SANDBOX_PATHS.setupChoices) throw new Error('offline')
+      return world.fetch(input, init)
+    }) as typeof globalThis.fetch
+    const store = memoryStore()
+    const refused = setUpAvow({ proposal: { ...proposal, business: {} }, store, fetch })
+    await expect(refused).rejects.toBeInstanceOf(SetupChoicesUnread)
+    expect(world.asks).toHaveLength(0)
+    expect(await savedSetup(store)).toBeNull()
+    // A setup that names both needs nothing of the answer, so it goes ahead.
+    await setUpAvow({ proposal, store: memoryStore(), fetch, pollEvery: 1 })
+    expect(world.asks).toHaveLength(1)
+  })
+
+  it("needs both beside a seller's mandate, wherever it is sent", async () => {
+    const world = avow({ businessOptional: true })
+    const refused = setUpAvow({
+      proposal: {
+        ...proposal,
+        business: {},
+        seller: sellerProposed(),
+        reasons: { ...proposal.reasons, seller: { terms: 'It sells eval runs' } },
+      },
+      store: memoryStore(),
+      fetch: world.fetch,
+      pollEvery: 1,
+    })
+    await expect(refused).rejects.toMatchObject({ missing: ['legalName', 'country'] })
+    expect(world.asks).toHaveLength(0)
+  })
+})
 
 describe("the deployment's ceilings", () => {
   const ceilings: SetupCeilings = {
@@ -446,43 +572,11 @@ describe('setting a business up from the agent', () => {
   it('makes a signing key for a seller, proves it holds it, and keeps the registration Avow made', async () => {
     const store = memoryStore()
     const world = avow()
-    const sellerTerms = {
-      currency: 'USD',
-      limits: [
-        {
-          category: 'service',
-          item: null,
-          minUnitPrice: 40_000_000n,
-          maxUnitsPerOrder: 4,
-          maxUnitsPerDay: 10,
-        },
-      ],
-      maxOrderValue: 500_000_000n,
-      maxOutstanding: 2_000_000_000n,
-      maxDeliveryHorizon: 604_800n,
-      minLateCancellationBps: 2000,
-      minNoShowBps: 5000,
-      maxFreeCancelWindow: 5_400n,
-      buyers: [],
-      excludedBuyers: [],
-      excludedCountries: [],
-      requiresBusinessCheck: false,
-      negotiable: [],
-      approvalRule: { kind: 'never' },
-      expiry: NOW + 30n * 86_400n,
-    } as const
     const events: string[] = []
     await setUpAvow({
       proposal: {
         ...proposal,
-        seller: {
-          ...sellerTerms,
-          limits: [...sellerTerms.limits],
-          negotiable: [],
-          buyers: [],
-          excludedBuyers: [],
-          excludedCountries: [],
-        },
+        seller: sellerProposed(),
         reasons: { ...proposal.reasons, seller: { terms: 'It sells evaluation runs' } },
       },
       store,
@@ -715,6 +809,47 @@ describe('setting a business up from the agent', () => {
     ).rejects.toThrow('another setup')
   })
 
+  it('says whether Avow may hold a proposal, and takes it back only for a definite refusal', async () => {
+    const heard = async (send: typeof fetch, given = proposal) => {
+      const told: boolean[] = []
+      await setUpAvow({
+        proposal: given,
+        store: memoryStore(),
+        fetch: send,
+        pollEvery: 1,
+        onMayHold: (may) => told.push(may),
+      }).catch(() => {})
+      return told
+    }
+    const answering = (answer: () => Response): typeof fetch => {
+      const world = avow()
+      return (async (input, init) =>
+        new URL(String(input)).pathname === SANDBOX_PATHS.setupRequests
+          ? answer()
+          : world.fetch(input, init)) as typeof fetch
+    }
+    const refusal = { error: { reason: 'setup.over_ceiling', message: 'Over the ceiling' } }
+    expect(await heard(answering(() => Response.json(refusal, { status: 409 })))).toEqual([
+      true,
+      false,
+    ])
+    // Avow took the setup, or an answer nobody can read leaves that unknown.
+    expect(await heard(avow().fetch)).toEqual([true])
+    expect(await heard(avow({ reworded: true }).fetch)).toEqual([true])
+    expect(await heard(answering(() => Response.json({ id: 'odd' })))).toEqual([true])
+    // No answer came before the client gave up.
+    const clock = vi.spyOn(Date, 'now')
+    const lost = answering(() => {
+      clock.mockReturnValue(Number(NOW + 600n) * 1000)
+      throw new Error('socket closed')
+    })
+    expect(await heard(lost)).toEqual([true])
+    clock.mockRestore()
+    // Nothing is sent for a proposal the SDK refuses.
+    const ceilings = { ...NO_SETUP_CEILINGS, capPerCommitment: 1n }
+    expect(await heard(avow({ ceilings }).fetch)).toEqual([])
+  })
+
   it('refuses to start in a folder that already has an agent, or to resume one it never started', async () => {
     const world = avow()
     await expect(setUpAvow({ store: memoryStore(), fetch: world.fetch })).rejects.toThrow(
@@ -784,6 +919,42 @@ describe("refreshing a waiting setup's booking", () => {
       'approved',
       'enrolled',
     ])
+  })
+})
+
+describe('telling a refresh of one option', () => {
+  it("names the option the page asked about, and not the setup's own booking", async () => {
+    const OWN = `0x${'c1'.repeat(32)}`
+    const OPTION = `0x${'c2'.repeat(32)}`
+    const world = avow({ activeAfter: 2, refreshes: OPTION })
+    const told: string[] = []
+    let calls = 0
+    // Only a setup that approves a booking says where one stands for refreshing.
+    const { chainId: _, ...booking } = wantSetup(undefined).terms
+    await setUpAvow({
+      proposal: booking as SetupProposal,
+      store: memoryStore(),
+      fetch: world.fetch,
+      pollEvery: 1,
+      onEvent: (e) => {
+        if (e.type === 'booking_refreshed') told.push(e.booking.commitmentId)
+      },
+      refreshBooking: async (request) => {
+        calls += 1
+        if (calls > 1) return null
+        const alternative = { booking: { commitmentId: OPTION }, buyer: {}, reasons: {} }
+        return {
+          ...request,
+          terms: {
+            ...request.terms,
+            booking: { commitmentId: OWN },
+            alternatives: [alternative],
+          } as never,
+          bookingRefresh: { revision: 1, wanted: false },
+        }
+      },
+    })
+    expect(told).toEqual([OPTION])
   })
 })
 

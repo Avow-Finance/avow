@@ -534,6 +534,8 @@ export const REASON_CODES = {
     "The person's words name a length of time that can't be turned into the seller's unit",
   'want.quantity_unaccounted':
     "The want's quantity doesn't account for the person's words. It's none of their counts or totals, or it leaves out a length of time or a count they gave",
+  'want.pick_unsaid':
+    "The want asks the agent to pick between sellers in a way the person's words don't say",
 } as const
 
 export type ReasonCode = keyof typeof REASON_CODES

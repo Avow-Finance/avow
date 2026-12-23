@@ -47,12 +47,12 @@ import { bucketOf, noAgentChosen } from './command-buckets.js'
 import { connectCommand } from './connect.js'
 import { FIRST_RUN_STEPS } from './first-run.js'
 import { guidedCommand, guidedUntilSigned } from './guided-setup.js'
-import { HELP, helpFor } from './help.js'
+import { HELP, printedOnly } from './help.js'
 import { readJobFlags, runJobSession, SERVICE_FILE } from './job.js'
 import { listenCommand } from './listen.js'
 import { loopCommand } from './loop.js'
 import { orderCommand } from './mailbox.js'
-import { mcpCommand } from './mcp.js'
+import { mcpCommand, SERVER } from './mcp.js'
 import { refusalCodeOf, withNextStep } from './next-step.js'
 import { fileStore, latestRun, SANDBOX_DIR, takeRun } from './platform.js'
 import { removeCommand } from './remove.js'
@@ -80,6 +80,7 @@ import {
 } from './services.js'
 import { terminalInput } from './session-input.js'
 import { setUpCommand } from './set-up.js'
+import { setupWaits } from './setup-waits.js'
 import { testSellersCommand } from './test-sellers.js'
 import { carryOnLine, readThen } from './then.js'
 import { acceptCommand, counterCommand, negotiateCommand } from './thread-commands.js'
@@ -215,6 +216,12 @@ function sayForAgent(place: AgentPlace): void {
 }
 
 async function main(given: readonly string[]): Promise<void> {
+  // Asking for help or the version never acts, so it's answered before anything reads a folder.
+  const printed = printedOnly(given, SERVER.version)
+  if (printed !== null) {
+    console.log(printed)
+    return
+  }
   const chosen = chooseAgent(given)
   if ('error' in chosen) {
     console.error(chosen.error)
@@ -235,7 +242,7 @@ async function main(given: readonly string[]): Promise<void> {
         }
       : null
     const run = args[0] === 'init' ? initCommand : agentCommand
-    process.exitCode = await run(args.slice(1), machineDeps(ask))
+    process.exitCode = await run(args.slice(1), machineDeps(ask, setupWaits))
     return
   }
   // Replacing the server every client starts with the one this command carries.
@@ -326,11 +333,6 @@ async function main(given: readonly string[]): Promise<void> {
   if (args[0] === 'sell-loop') return sellLoopCommand(args.slice(1))
   // Four scenarios a developer runs to see their agent do something new, each approving nothing.
   if (args[0] === 'try') return tryCommand(args.slice(1))
-  const help = helpFor(args)
-  if (help !== null) {
-    console.log(help)
-    return
-  }
   const command = !args[0] || args[0].startsWith('--') ? 'start' : args[0]
   const flags = readJobFlags(args[0] === command ? args.slice(1) : args, process.env)
   if ('error' in flags) {

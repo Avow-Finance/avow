@@ -25,8 +25,12 @@ import { openRequestKey } from './connect.js'
 
 /** What came of asking. */
 export type FirmQuoteOutcome =
-  /** The seller's one answer, a quote for the agent to check before it trusts any of it. */
-  | { kind: 'quoted'; quote: Signed<FirmQuote> }
+  /**
+   * The seller's one answer, a quote for the agent to check before it trusts any of it, with the
+   * id Avow holds the ask under, which the agent withdraws it by. An asker from before withdrawals
+   * names none.
+   */
+  | { kind: 'quoted'; quote: Signed<FirmQuote>; askId?: string }
   /** The seller declined, with a reason its buyer may hear. */
   | { kind: 'declined'; reason: DeclineReason }
   /**
@@ -57,7 +61,22 @@ export interface FirmQuoteAsker {
   /** The chain and factory a quote signs under. */
   factory: AvowDomain
   ask(ask: FirmQuoteAsk): Promise<FirmQuoteOutcome>
+  /**
+   * Withdraws one ask this key made, with the buyer's withdrawal, so its seller's quote stops
+   * standing. Left out, the asker withdraws nothing, and every ask is left to lapse.
+   */
+  withdraw?(askId: string): Promise<FirmQuoteWithdrawn>
 }
+
+/**
+ * What came of withdrawing an ask: Avow took the withdrawal, it carries none on this deployment so
+ * the ask is left to lapse, or it refused or gave no definite answer, with the reason when it gave
+ * one.
+ */
+export type FirmQuoteWithdrawn =
+  | { kind: 'withdrawn' }
+  | { kind: 'unavailable' }
+  | { kind: 'failed'; reason: ReasonCode | null }
 
 /** How long the agent waits for the seller's answer. */
 export const FIRM_QUOTE_WAIT_MS = 30_000
@@ -138,9 +157,32 @@ export function sandboxFirmQuoteAsker(o: {
         return { kind: 'unusable', reason: 'firm_quote.mismatch' }
       }
       const { answer } = standing
-      if (answer.kind === 'quoted') return { kind: 'quoted', quote: answer.quote }
+      if (answer.kind === 'quoted') {
+        return { kind: 'quoted', quote: answer.quote, askId: standing.id }
+      }
       if (answer.kind === 'declined') return { kind: 'declined', reason: answer.reason }
       return { kind: 'no_answer' }
+    },
+    async withdraw(askId) {
+      try {
+        const standing = await send({
+          domain: factory,
+          path: SANDBOX_PATHS.firmQuoteWithdrawal(askId),
+          body: {},
+          read: readStanding,
+        })
+        if (standing.id !== askId || !isAddressEqual(standing.buyerKey, key.address)) {
+          return { kind: 'failed', reason: 'firm_quote.mismatch' }
+        }
+        return standing.answer.kind === 'withdrawn'
+          ? { kind: 'withdrawn' }
+          : { kind: 'failed', reason: null }
+      } catch (error) {
+        // A deployment from before withdrawals has no such route, so the ask lapses by itself.
+        if (routeAbsent(error)) return { kind: 'unavailable' }
+        if (error instanceof AvowApiError) return { kind: 'failed', reason: error.reason }
+        throw error
+      }
     },
   }
 }

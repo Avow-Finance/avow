@@ -171,6 +171,8 @@ const AGAIN_TOOL =
 export interface WantTenderToolDeps {
   store: SandboxStore
   clock: () => bigint
+  /** The time zone of the person's computer, or null where this may not run on it. */
+  zone?: () => string | null
   services: () => Promise<SandboxServices>
   /** Reads where a notice stands, as `auction_outcome` reads it. */
   outcome: (noticeHash: KeptWantTender['noticeHash']) => Promise<AuctionOutcome>
@@ -199,7 +201,7 @@ export function wantTenderTool(deps: WantTenderToolDeps) {
   })
 
   async function post(args: Record<string, unknown>): Promise<ToolAnswer> {
-    const read = readWantInput(fields(args), deps.clock())
+    const read = readWantInput(fields(args), deps.clock(), deps.zone?.() ?? null)
     if ('error' in read) throw new RangeError(read.error)
     // The quantity is held to the person's words before anything is posted.
     const words = readWantWords(read, args.asked_in_words, true)
@@ -327,12 +329,23 @@ export function wantTenderTool(deps: WantTenderToolDeps) {
         )
       }
       if (kept) {
-        const read = readWantInput(fields(args), deps.clock())
+        const read = readWantInput(fields(args), deps.clock(), deps.zone?.() ?? null)
         if (!('error' in read) && sameWant(kept.want, read)) {
           return isPosted(kept) ? carryOn(kept, readWait(args)) : post(args)
         }
       }
       return args.tender === true ? post(args) : null
     },
+  }
+}
+
+/** A tender's answer, saying `pick` and `keep_pick` weren't used when the call gave either. */
+export function withTenderPick(told: ToolAnswer, args: Record<string, unknown>): ToolAnswer {
+  const unused = ['pick', 'keep_pick'].filter((f) => args[f] !== undefined)
+  if (unused.length === 0) return told
+  return {
+    ...told,
+    text: `${told.text} A tender is awarded on price alone, so ${unused.join(' and ')} went unused and nothing was kept.`,
+    structured: { ...told.structured, unused },
   }
 }

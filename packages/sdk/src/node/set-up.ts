@@ -1,12 +1,12 @@
 import { readFileSync } from 'node:fs'
-import { quotedText } from '@avow-finance/spec'
+import { quotedText, setupBusinessName } from '@avow-finance/spec'
 import { renderUnicodeCompact } from 'uqr'
 import { sandboxBookingRefresher } from '../sandbox/booking-refresh.js'
 import {
-  cancelSetup,
   readSetupStanding,
   type SetupProposal,
   type SetupStanding,
+  SetupStillOpen,
   savedSetup,
   setUpAvow,
   setupEndedCode,
@@ -16,10 +16,19 @@ import {
 } from '../sandbox/setup-request.js'
 import type { SandboxStore } from '../sandbox/store.js'
 import { momentWords } from '../sandbox/time-words.js'
-import { loadPendingWant, personOffset } from '../sandbox/want-setup.js'
+import { withdrawnWords, withWords } from '../sandbox/want-options.js'
+import {
+  cancelWantSetup,
+  loadPendingWant,
+  personOffset,
+  setupOnItsWay,
+  setupUnheard,
+  withdrawSetupQuotes,
+} from '../sandbox/want-setup.js'
 import { withNextStep } from './next-step.js'
 import { fileStore } from './platform.js'
 import { readSetupInput } from './setup-input.js'
+import { NEVER_HEARD, onItsWayAnswer } from './unheard-want.js'
 import { bookingRefreshedLine } from './want-setup.js'
 
 /** What `avow-sandbox set-up` does, read from its arguments, or why it can't run. */
@@ -70,7 +79,7 @@ export function standingLines(s: SetupStanding, offsetMinutes?: number): string[
   if (setupMoved(r)) return [`${MOVED} Run set-up to wait for its administrator's approval.`]
   if (r.status.state === 'waiting') {
     return [
-      `The setup of ${quotedText(r.terms.business.legalName)} waits for your person until ${momentWords(r.expiresAt, offsetMinutes)}.`,
+      `The setup of ${quotedText(setupBusinessName(r))} waits for your person until ${momentWords(r.expiresAt, offsetMinutes)}.`,
       `  Pairing code  ${s.pairingCode}`,
       `  ${s.link}`,
     ]
@@ -87,6 +96,23 @@ export function standingLines(s: SetupStanding, offsetMinutes?: number): string[
 async function startedByWant(store: SandboxStore): Promise<boolean> {
   if ((await savedSetup(store))?.forWant) return true
   return (await loadPendingWant(store)) !== null
+}
+
+/** An error that says another setup is still open, with the command that ends it, or `error` as it is. */
+export const withCancelLine = (error: unknown): unknown =>
+  error instanceof SetupStillOpen && error.waits
+    ? withWords(error, [
+        'To ask for something else instead, run npx avow-sandbox set-up cancel first, which ends that one.',
+      ])
+    : error
+
+/** What a want's setup the folder hasn't heard of says in place of the one before it, or null. */
+async function unheardLine(store: SandboxStore): Promise<string | null> {
+  const pending = await loadPendingWant(store)
+  if (setupOnItsWay(store, pending)) return onItsWayAnswer(pending).text
+  return setupUnheard(store, pending)
+    ? `${NEVER_HEARD} Run want again to get the link for your person.`
+    : null
 }
 
 /** What a cancel that worked says, pointing back at whichever command proposed the setup. */
@@ -108,20 +134,34 @@ export async function setUpCommand(args: readonly string[]): Promise<void> {
   }
   const store = fileStore()
   const offset = await personOffset(store)
-  const fail = (error: unknown) => {
+  const fail = (given: unknown) => {
+    const error = withCancelLine(given)
     console.error(error instanceof Error ? error.message : String(error))
     process.exit(1)
   }
   if (read.action === 'status') {
     const s = await readSetupStanding({ store }).catch(fail)
-    console.log(s ? standingLines(s, offset).join('\n') : 'This folder has no setup.')
+    // What's read as over may be the setup before a want's that the folder hasn't heard of yet.
+    const unheard = !s || setupEndedSentence(s.request) !== null ? await unheardLine(store) : null
+    if (unheard) {
+      console.log(unheard)
+      return
+    }
+    if (!s) {
+      console.log('This folder has no setup.')
+      return
+    }
+    // A setup that ended or moved can never land, so the quotes it carried are withdrawn.
+    const over = setupMoved(s.request) || setupEndedSentence(s.request) !== null
+    const withdrawn = over ? await withdrawSetupQuotes(s.request, { store }).catch(() => []) : []
+    console.log([...standingLines(s, offset), ...withdrawnWords(withdrawn)].join('\n'))
     return
   }
   if (read.action === 'cancel') {
-    const s = await cancelSetup({ store }).catch(fail)
+    const { standing: s, withdrawn } = await cancelWantSetup({ store }).catch(fail)
     console.log(
       s.request.status.state === 'cancelled'
-        ? cancelledLine(await startedByWant(store))
+        ? [cancelledLine(await startedByWant(store)), ...withdrawnWords(withdrawn)].join(' ')
         : standingLines(s, offset).join('\n'),
     )
     return
@@ -135,6 +175,7 @@ export async function setUpCommand(args: readonly string[]): Promise<void> {
     signal: stop.signal,
     // A want's setup carried on from here still refreshes its booking's quote when its page asks.
     refreshBooking: sandboxBookingRefresher({ store }),
+    withdrawQuotes: (over) => withdrawSetupQuotes(over, { store }),
     onEvent: (event) => {
       if (event.type === 'asked') {
         console.log(
@@ -175,6 +216,7 @@ export async function setUpCommand(args: readonly string[]): Promise<void> {
             "If your person closed the page before approving, this link opens the agent's request in their business's console. It grants nothing by itself.",
             '',
             `  ${event.link}`,
+            ...withdrawnWords(event.withdrawn),
           ].join('\n'),
         )
       } else if (event.type === 'bound') {

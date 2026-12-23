@@ -1,3 +1,5 @@
+import { bucketOf } from './command-buckets.js'
+
 /**
  * What `avow-sandbox help` prints. The short help names the commands a developer reaches for in
  * their first hour and points at the rest, so first contact reads as a few steps. The full help
@@ -26,7 +28,7 @@ Start here
 Also here: update, remove, set-up, want, test-sellers, offer, order, negotiate, listen, sales,
 sell, sell-loop, ask-to-sell, ask-to-approve-sale, ask-to-change, decline, withdraw, thread,
 counter, accept, tender, auction, bid, job and fresh.
-avow-sandbox help --all describes each.
+<command> --help describes one, help --all describes each, and --version prints the version.
 
 It runs on Tempo's Moderato testnet with test dollars. Nothing here moves real money.`
 
@@ -68,35 +70,39 @@ export const HELP_ALL = `avow-sandbox [start | job | fresh] [--provider local|an
            --then <command> carries on as it does for connect
   offer    publish makes an offer of a service this business sells, from --name, --summary,
            --price, --evidence, --late-cancellation and --no-show, and writes the file a buyer's
-           agent orders from. --bargain price,quantity,lead-time opens those terms to bargaining,
-           with --lead-hours-min and --lead-hours-max for the lead time's band. An order books at
-           the listed terms, and only negotiate bargains. list shows what's published, and
-           withdraw <id> takes one back.
+           agent orders from. --lead-hours, --max, --per-day, --free-cancel-hours, --payment and
+           --due-days set the rest. --bargain price,quantity,lead-time opens those terms to
+           bargaining, with --lead-hours-min and --lead-hours-max for the lead time's band. An
+           order books at the listed terms, and only negotiate bargains. list shows what's
+           published, and withdraw <id> takes one back.
            list-with-avow <id> lists a published offer in Avow's directory, checked against the
            seller's mandate, withdraw-from-avow <id> takes it away, and listed-with-avow shows
            what Avow lists. search --budget <dollars> finds listed offers your agent's mandate
-           allows, with --query, --quantity, --deliver-by <date> and --needing-approval
-  want     gets what your person wants from --what <words>, --quantity <n>, --by <time with its
-           offset> and --max-total <dollars>. --what names the seller's unit, such as H100
-           hour, and --quantity counts it, so 8 H100s for 24 hours is 192. It prints how it
-           read the want first. With --asked <your person's request in a line> it holds the
-           quantity to those words before anything is sent: for a thing sold by time, by --what
-           or by the best offer, only a total the words state, such as 192 H100 hours, or a
-           count times a length they give passes, and for a thing sold by the piece a count
-           they give. It finds the standing offers that fit, checks the best against this
-           agent's mandate, books the first that passes and prints the reserve, what was bought
-           from whom and how to cancel or dispute. When the mandate refuses every fit it books
-           nothing, asks nothing and says what would have to change. For an agent with no
-           business yet, such as one agent create just made, give --business <legal name> and
-           --country <two letters>, and --name if you like: it proposes a setup built from the
+           allows, with --query, --kind, --quantity, --deliver-by <date> and --needing-approval
+  want     gets what your person wants from --what <words>, --quantity <n>, --by <day or time>
+           and --max-total <dollars>. A day ends at its last second, and a time with no offset
+           is read in this computer's time zone, which it says back. --what names the seller's
+           unit, such as H100 hour, and --quantity counts it, so 8 H100s for 24 hours is 192.
+           It prints how it read the want first. With --asked <your person's request in a line>
+           it holds the quantity to those words before anything is sent: for a thing sold by
+           time, by --what or by the best offer, only a total the words state, such as 192 H100
+           hours, or a count times a length they give passes, and for a thing sold by the piece
+           a count they give. It finds the standing offers that fit, checks the best against
+           this agent's mandate, books the first that passes and prints the reserve, what was
+           bought from whom and how to cancel or dispute. When the mandate refuses every fit it
+           books nothing, asks nothing and says what would have to change. For an agent with no
+           business yet, such as one agent create just made, it proposes a setup built from the
            best test seller's fit, prints one link for your person's passkey, and books once
-           the setup is active. With --tender, for an agent that holds a mandate already, it
-           runs a sealed tender among the test sellers whose tender offers for the item pass
-           the mandate, open 5 minutes with --max-total as the most a bid may total, waits for
-           the close and orders under the award instead of booking the first fit
+           the setup is active. --business <name>, --country <two letters> and --name are
+           optional, and the setup page fills in what you leave out. --pick cheapest or soonest,
+           only when your person said how to pick, says which fit to take. With --tender, for an
+           agent that holds a mandate already, it runs a sealed tender among the test sellers
+           whose tender offers for the item pass the mandate, open 5 minutes with --max-total
+           as the most a bid may total, waits for the close and orders under the award instead
+           of booking the first fit
   order    orders units of a supplier's offer with --offer <file> and --quantity, or the demo
            job from another business with --supplier <id>. Either way it checks the quote, funds
-           it and waits for the acceptance
+           it and waits for the acceptance. --expires-in <seconds> sets how long the order stands
   negotiate  opens a thread order on a supplier's offer with --offer <file>, --quantity, and
            --price <dollars> or --lead-hours <h> where the offer opens them, checked against the
            offer and this agent's mandate before it's signed. It waits on the seller, stops when
@@ -104,7 +110,8 @@ export const HELP_ALL = `avow-sandbox [start | job | fresh] [--provider local|an
   listen   reads the business's inbox and quotes and accepts each order, until you stop it. A
            service order it won't quote it declines with a reason the buyer hears. It keeps a status
            line, keeps a second listener off the folder, and when it stops says why, what still
-           waits and how to resume
+           waits and how to resume. --answer-firm-quotes also answers firm price asks from agents
+           whose person has no business yet
   sales    says what this folder's selling agent sold and at what price, beside the listing, how
            much of each offer's day is committed and what's due by when. --since <time> reads
            from then, a day back when left out. It reads the folder alone and sends nothing
@@ -117,8 +124,10 @@ export const HELP_ALL = `avow-sandbox [start | job | fresh] [--provider local|an
            your business, and the test buyer's own key signs everything on its side
   sell     setup asks for the item, its price, both charges and orders a day, publishes the offer,
            lists it with Avow with --list-with-avow, and starts listen. Flags answer the questions
-           where nobody can type. keep-running pm2|systemd|launchd prints what a process manager
-           needs to keep listen running unattended on macOS or Linux
+           where nobody can type: --name, --summary, --price, --evidence, --late-cancellation,
+           --no-show and --per-day, with --yes to publish without asking, --no-list-with-avow to
+           list nothing and --no-listen to stop before listen. keep-running pm2|systemd|launchd
+           prints what a process manager needs to keep listen running unattended on macOS or Linux
   decline  declines a service order to this business with <order> --reason <code>, and
            --retry-minutes <n> or --available <n> where the reason takes them
   withdraw takes back a service order or a thread order this business sent, with <order>,
@@ -148,7 +157,9 @@ export const HELP_ALL = `avow-sandbox [start | job | fresh] [--provider local|an
            date, the buyers, who decides each sale and, when the offer opens terms to
            bargaining, whether the agent may bargain over them, then asks the business's
            administrator and prints the link to decide it. Flags answer the questions where
-           nobody can type, and --terms <file> asks with terms written whole. Where Avow holds
+           nobody can type: --sells, --lowest-price, --per-day, --most-per-order,
+           --late-cancellation, --no-show, --most-outstanding, --horizon-hours, --ends, --buyers
+           and --decides, and --terms <file> asks with terms written whole. Where Avow holds
            seller's mandates, an agent sells nothing until one is signed. A deployment that
            holds none takes no such request, and says so. Under a mandate in force,
            --may-bargain price,lead-time asks for one that replaces it with those terms open to
@@ -208,12 +219,76 @@ flags.
 It runs on Tempo's Moderato testnet with test dollars. Your business's key stays in .avow on this
 machine, sealed under your passphrase.`
 
+const HELP_WORDS: ReadonlySet<string | undefined> = new Set(['--help', '-h'])
+const VERSION_WORDS: ReadonlySet<string | undefined> = new Set(['--version', '-v'])
+
+/** The entries of the full help that start with `words`, each with the lines under it. */
+function entries(words: string): string[] {
+  const found: string[] = []
+  let open = false
+  for (const line of HELP_ALL.split('\n')) {
+    if (/^ {2}\S/.test(line)) open = line.startsWith(`  ${words} `)
+    else if (!line.startsWith('   ')) open = false
+    if (open) found.push(line)
+  }
+  return found
+}
+
+/** The flags `start`, `job` and `fresh` take. */
+const RUNNER_FLAGS = ['--provider', '--model', '--scripted', '--details'] as const
+
+/** What goes before a command that acts on, reads or makes an agent, to choose which. */
+const AGENT_FLAGS = ['--agent', '--dir'] as const
+
+/** The commands that run the business and agent kept in their folder. */
+const RUNNER: ReadonlySet<string> = new Set(['start', 'job', 'fresh'])
+
+/** The flags beyond a command's own that its help describes. */
+function flagsBeside(command: string): readonly string[] {
+  if (RUNNER.has(command)) return RUNNER_FLAGS
+  const bucket = bucketOf([command])
+  return bucket === 'acts' || bucket === 'reads' || command === 'connect' || command === 'set-up'
+    ? AGENT_FLAGS
+    : []
+}
+
 /**
- * The help a command line asks for, or null when it asks for none. `help`, `--help` and `-h` give
- * the short help, and any of them with `--all` the full one.
+ * One command's own help: its entry in the full help, then the entries of the flags it takes
+ * beside its own, or null for a word that names no command.
  */
-export function helpFor(args: readonly string[]): string | null {
-  const [first] = args
-  if (first !== 'help' && first !== '--help' && first !== '-h') return null
-  return args.includes('--all') ? HELP_ALL : HELP
+export function commandHelp(command: string | undefined): string | null {
+  if (command === undefined || command.startsWith('-')) return null
+  const own = entries(command)
+  if (own.length === 0) return null
+  const beside = flagsBeside(command).flatMap(entries)
+  return [
+    `avow-sandbox ${command}`,
+    '',
+    ...own,
+    ...(beside.length > 0 ? ['', ...beside] : []),
+    '',
+    'avow-sandbox help --all describes every command. Everything runs on testnet with test dollars.',
+  ].join('\n')
+}
+
+/**
+ * What a command line that only asks to read something prints, or null for one that acts, so
+ * nothing else runs for one it answers. `--version` and `-v` give `version`. `help`, `--help` and
+ * `-h` give the short help, the full one with `--all`, or a command's own when they name one.
+ * `--help` or `-h` anywhere after a command gives that command's own help, whatever else the line
+ * holds, and `--version` or `-v` there gives the version. A leading `--agent <name>` or `--dir <folder>` is passed over.
+ */
+export function printedOnly(given: readonly string[], version: string): string | null {
+  const args = given[0] === '--agent' || given[0] === '--dir' ? given.slice(2) : given
+  const [first, ...rest] = args
+  if (VERSION_WORDS.has(first)) return version
+  if (first === 'help' || HELP_WORDS.has(first)) {
+    return rest.includes('--all') ? HELP_ALL : (commandHelp(rest[0]) ?? HELP)
+  }
+  if (first === undefined) return null
+  // Only the runner's flags, with no command, run the runner.
+  const command = commandHelp(first.startsWith('--') ? 'start' : first)
+  if (command === null) return null
+  if (rest.some((word) => HELP_WORDS.has(word))) return command
+  return rest.some((word) => VERSION_WORDS.has(word)) ? version : null
 }

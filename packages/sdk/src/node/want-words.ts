@@ -1,8 +1,10 @@
 import { SETUP_ASKED_WORDS_RULE, setupAskedWordsJson, type WantReason } from '@avow-finance/spec'
+import { momentWords } from '../sandbox/time-words.js'
 import type { Want } from '../sandbox/want.js'
 import { timeUnitOf } from '../sandbox/want-numbers.js'
+import { pickWordsProblem, type WantPick } from '../sandbox/want-pick.js'
 import { readAskedQuantity, WantWordsRefused } from '../sandbox/want-quantity.js'
-import { wantReading } from '../sandbox/want-reading.js'
+import { computerZoneReading, wantReading } from '../sandbox/want-reading.js'
 import { refusedAnswer } from './next-step.js'
 import type { ToolAnswer } from './tool-answer.js'
 
@@ -36,26 +38,37 @@ export const ASK_FOR_WORDS =
 /**
  * The line saying how the agent read a want, given the item of the offer it was checked against,
  * or null when no offer was read. A `what` that names no unit of time is said in its fit's unit,
- * so with no fit there's no line for it, since "192 H100s" would say what nobody asked for.
+ * so with no fit there's no line for it, since "192 H100s" would say what nobody asked for, but for
+ * a delivery read in the computer's time zone, which is said by itself.
  */
 export interface WantReadingFor {
   (fit: string): string
   (fit: string | null): string | null
 }
 
+/** Whether a want names its unit of time, so it can be read back whole before any offer is read. */
+export const wantNamesUnit = (want: Pick<Want, 'what'>): boolean => timeUnitOf(want.what) !== null
+
 /** `WantReadingFor` for `want`. */
 function readingFor(want: Want): WantReadingFor {
   function say(fit: string): string
   function say(fit: string | null): string | null
   function say(fit: string | null): string | null {
-    return fit === null && timeUnitOf(want.what) === null ? null : wantReading(want, fit)
+    return fit === null && !wantNamesUnit(want) ? computerZoneReading(want) : wantReading(want, fit)
   }
   return say
 }
 
 /** A want's words, read and checked, with the line saying how the agent read the want. */
 export type WantWords =
-  | { ok: true; reading: WantReadingFor; want: Want }
+  | {
+      ok: true
+      reading: WantReadingFor
+      /** The want carrying its words, without a `pick` they don't plainly say. */
+      want: Want
+      /** The `pick` left out of the want, with the refusal it gets where the person won't choose. */
+      unsaid: { pick: WantPick; detail: string } | null
+    }
   | { ok: false; answer: ToolAnswer }
 
 /**
@@ -75,12 +88,15 @@ export const restateFor = (error: unknown): ToolAnswer | null =>
  * the words are `required`, a want without them is refused, so a model can't leave the check out.
  * A want that names its unit of time is checked here, before anything is read. A want that names
  * none is checked once its best fit says what it's sold by, and its reading says that fit's unit.
+ * A `pick` the words don't plainly say is left out of the want and named in `unsaid`, and the caller
+ * refuses the want for it unless the person will choose from the bookings on the setup page.
  */
 export function readWantWords(want: Want, words: unknown, required: boolean): WantWords {
   if (words === undefined || words === null) {
-    return required
-      ? { ok: false, answer: restateAnswer(ASK_FOR_WORDS, 'want.words_missing') }
-      : { ok: true, reading: readingFor(want), want }
+    if (required) return { ok: false, answer: restateAnswer(ASK_FOR_WORDS, 'want.words_missing') }
+    // A way to pick is the person's, so it needs their words even where a want's words are optional.
+    const held = heldPick(want, undefined)
+    return { ok: true, reading: readingFor(held.want), ...held }
   }
   const parsed = setupAskedWordsJson.safeParse(words)
   if (!parsed.success) {
@@ -92,15 +108,31 @@ export function readWantWords(want: Want, words: unknown, required: boolean): Wa
       ),
     }
   }
-  const carried = { ...want, words: parsed.data }
+  // A way to pick is held to the person's words as a quantity is, so the agent can't choose one.
+  const held = heldPick(want, parsed.data)
+  const carried = { ...held.want, words: parsed.data }
   if (timeUnitOf(want.what) !== null) {
     const read = readAskedQuantity(want, parsed.data)
     if ('problem' in read) {
       return { ok: false, answer: restateAnswer(read.problem.detail, read.problem.code) }
     }
   }
-  return { ok: true, reading: readingFor(carried), want: carried }
+  return { ok: true, reading: readingFor(carried), want: carried, unsaid: held.unsaid }
 }
+
+/** The want with its `pick` when `words` plainly say it, and without it, saying so, when they don't. */
+function heldPick(want: Want, words: string | undefined): Pick<ReadWant, 'want' | 'unsaid'> {
+  const detail = want.pick ? pickWordsProblem(want.pick, words) : null
+  if (!want.pick || detail === null) return { want, unsaid: null }
+  const { pick, ...rest } = want
+  return { want: rest, unsaid: { pick, detail } }
+}
+
+type ReadWant = Extract<WantWords, { ok: true }>
+
+/** What a want says of a `pick` it went on without, before what came of the choice. */
+export const unsaidPickWords = (pick: WantPick): string =>
+  `pick ${pick} was left out, since your person's words in asked_in_words don't plainly say to pick that way.`
 
 /** An answer led by the reading line and what the model does with it, or as it is with no line. */
 export const withReading = (answer: ToolAnswer, reading: string | null): ToolAnswer =>
@@ -111,3 +143,7 @@ export const withReading = (answer: ToolAnswer, reading: string | null): ToolAns
         text: `${reading}\n\n${READING_SAYS}\n\n${answer.text}`,
         structured: { ...answer.structured, reading },
       }
+
+/** What a want hears while another app that uses its folder books what its person approved. */
+export const elsewhereWords = (until: bigint, offsetMinutes?: number): string =>
+  `Another app that uses this folder took up the booking your person approved, so nothing more was sent. If that app closed, this one can carry the booking on at ${momentWords(until, offsetMinutes)} at the latest.`

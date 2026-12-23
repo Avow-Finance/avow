@@ -9,6 +9,7 @@ import {
 } from 'node:fs'
 import { homedir } from 'node:os'
 import { join, relative, resolve } from 'node:path'
+import { storeItemFile } from '../sandbox/store.js'
 import {
   type AgentName,
   type AgentPlace,
@@ -54,7 +55,8 @@ import { workerSocketPath } from './worker-socket.js'
  * `avow-sandbox init`, `agent list`, `agent use` and `agent adopt`: the commands that make a named
  * agent, say which agent each MCP client starts, switch a client to another agent and move a
  * folder's agent under a name. None of them reads, prints or sends an agent's key. They make and
- * move folders, and write the clients' own settings, which name an agent and hold no key.
+ * move folders, and write the clients' own settings, which name an agent and hold no key. `init` is
+ * handed its line on a setup that waits, from `setup-waits.ts`, which reads that with the key.
  */
 
 /** What the commands use beyond their own logic, which a test replaces. */
@@ -68,12 +70,17 @@ export interface AgentCommandDeps {
   rename(from: string, to: string): void
   /** Asks one question at a terminal, or null where nobody can type. */
   ask: ((question: string) => Promise<string | null>) | null
+  /** The line on a setup the agent kept in `state` started and its person still waits on, or null. */
+  setupWaits(state: string): Promise<string | null>
   /** Keeps the server this command carries as the copy every client starts. */
   keep(): Promise<KeptServer>
 }
 
 /** This machine, with the terminal's question when one is open. */
-export function machineDeps(ask: AgentCommandDeps['ask']): AgentCommandDeps {
+export function machineDeps(
+  ask: AgentCommandDeps['ask'],
+  setupWaits: AgentCommandDeps['setupWaits'],
+): AgentCommandDeps {
   return {
     clients: machine,
     home: homedir(),
@@ -81,12 +88,20 @@ export function machineDeps(ask: AgentCommandDeps['ask']): AgentCommandDeps {
     print: (line) => console.log(line),
     rename: renameSync,
     ask,
+    setupWaits,
     keep: () => keepServer(),
   }
 }
 
-/** What to say to the agent once a client starts it, the last line `init` prints. */
-export const SAY_NEXT = `Tell your agent what you want to buy, such as "${WANT_EXAMPLE}"`
+/**
+ * What to say to the agent once a client starts it, the last line `init` prints. This machine can't
+ * tell whether the person has a business already, so the line covers both, since an agent told only
+ * what to buy sets up a new one. A connected agent already acts for its business.
+ */
+export const sayNext = (connected: boolean): string =>
+  connected
+    ? `Your agent is connected to your business. Tell it what you want to buy, such as "${WANT_EXAMPLE}"`
+    : `Tell your agent what you want to buy, such as "${WANT_EXAMPLE}" If you already have an Avow business, first say "Connect to my Avow business."`
 
 /** A command's flags and words, read with the flags each takes, or why they don't read. */
 function readArgs(
@@ -201,7 +216,7 @@ function register(
   const added = addToClient(
     client,
     launch,
-    { place, next: 'tell your agent what you want to buy' },
+    { place, next: 'talk to your agent there' },
     deps.clients,
   )
   deps.print(added.message)
@@ -237,7 +252,8 @@ export async function initCommand(
     `${made ? 'Made' : 'Using'} your agent named ${named.name}, kept in ${place.state}. Its key is made there when it first connects, and stays there.`,
   )
   if (!register(client.client, place, tools.sets, kept, deps)) return 1
-  deps.print(SAY_NEXT)
+  const connected = existsSync(join(place.state, storeItemFile('agent')))
+  deps.print((connected ? null : await deps.setupWaits(place.state)) ?? sayNext(connected))
   return 0
 }
 

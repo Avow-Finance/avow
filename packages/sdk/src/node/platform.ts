@@ -5,7 +5,15 @@ import { isSessionId } from '@avow-finance/spec'
 import type { SandboxPlatform } from '../sandbox/agent.js'
 import { type SandboxStore, type SandboxStoreItem, storeItemFile } from '../sandbox/store.js'
 import { agentPlaceOf, SANDBOX_DIR } from './agent-home.js'
-import { BUYING_LOCK, type LockFacts, waitForLock } from './listen-lock.js'
+import {
+  BUYING_LOCK,
+  holderEnded,
+  holderText,
+  type LockFacts,
+  machineFacts,
+  readHolder,
+  waitForLock,
+} from './listen-lock.js'
 
 export { SANDBOX_DIR }
 
@@ -45,6 +53,15 @@ export function makeAgentFolder(dir: string): boolean {
   return made
 }
 
+/** How many writes this process has begun, and the ones not yet in place. */
+let writes = 0
+const writing = new Set<Promise<void>>()
+
+/** Settles once every write this process has begun is in place or has failed, for a clean exit. */
+export async function writesInPlace(): Promise<void> {
+  while (writing.size > 0) await Promise.allSettled([...writing])
+}
+
 /**
  * A sandbox store in a folder on this machine. Each item is a JSON file only its owner can read,
  * written whole through a temporary file, and the folder ignores itself in git. The business's
@@ -57,6 +74,13 @@ export function fileStore(
   const file = (item: SandboxStoreItem) => join(dir, storeItemFile(item))
   return {
     place: resolve(dir),
+    process: {
+      name: () => holderText((lock.facts ?? machineFacts()).me).trim(),
+      ended(name) {
+        const held = readHolder(name)
+        return held !== null && holderEnded(held, lock.facts ?? machineFacts())
+      },
+    },
     // Another process sending an order from the folder holds it for a moment, so this one waits.
     async hold() {
       const taken = await waitForLock(dir, BUYING_LOCK, lock)
@@ -76,12 +100,21 @@ export function fileStore(
         throw error
       }
     },
-    async write(item, text) {
-      await mkdir(dir, { recursive: true, mode: 0o700 })
-      keepOutOfGit(dir)
-      const temporary = `${file(item)}.${process.pid}.tmp`
-      await writeFile(temporary, text, { mode: 0o600 })
-      await rename(temporary, file(item))
+    write(item, text) {
+      const write = async () => {
+        await mkdir(dir, { recursive: true, mode: 0o700 })
+        keepOutOfGit(dir)
+        // Each write has a file of its own, so two at once never take each other's away.
+        writes += 1
+        const temporary = `${file(item)}.${process.pid}.${writes}.tmp`
+        await writeFile(temporary, text, { mode: 0o600 })
+        await rename(temporary, file(item))
+      }
+      const done = write()
+      writing.add(done)
+      const over = () => writing.delete(done)
+      done.then(over, over)
+      return done
     },
   }
 }

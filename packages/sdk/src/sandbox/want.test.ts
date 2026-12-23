@@ -611,6 +611,22 @@ describe('a want whose best fit lists over the budget and opens its price', () =
     expect(await chooseForWant(d.deps, want)).toMatchObject({ kind: 'book' })
   })
 
+  it('names what it passed over when the soonest the person asked for is a seller to bargain with', async () => {
+    const [a, b] = [sellerId(1), sellerId(2)]
+    // The fixed fit delivers in 6 hours, and the one to bargain for in 1.
+    const d = deps({
+      tested: sellers(
+        { id: a, name: 'Open (test business)', offers: [open(a)] },
+        { id: b, name: 'Fixed (test business)', offers: [gpuHour(b, 5, 6n)] },
+      ),
+    })
+    const choice = await chooseForWant(d.deps, { ...want, pick: 'soonest' })
+    expect(choice).toMatchObject({ kind: 'bargain', picked: { pick: 'soonest', by: 'asked' } })
+    expect(
+      choice.kind === 'bargain' && choice.picked?.behind.map((c) => c.version.supplier),
+    ).toEqual([b])
+  })
+
   it('passes a fit to bargain for over when the mandate refuses the opening, saying what would change', async () => {
     const seller = sellerId(1)
     const d = deps({
@@ -622,5 +638,141 @@ describe('a want whose best fit lists over the budget and opens its price', () =
       kind: 'needs_approval',
       best: { candidate: { bargain: true }, change: { kind: 'name_supplier', supplier: seller } },
     })
+  })
+})
+
+describe('a want under a weekly budget with a way to pick set once', () => {
+  /** The mandate a weekly budget lands, $20 a booking and $60 in total. */
+  const BUDGET: Mandate = {
+    ...MANDATE,
+    categories: ['compute', 'service'],
+    capPerCommitment: dollars(20),
+    capOpenReserves: dollars(20),
+    priceCapPerCommitment: dollars(20),
+    pricePeriodLimit: { amount: dollars(60), period: 7n * 86_400n },
+  }
+  const cheapSlow = gpuHour(sellerId(1), 3, 6n)
+  const dearFast = gpuHour(sellerId(2), 4, 1n)
+  const middle = gpuHour(sellerId(3), 4, 3n)
+  const all = [cheapSlow, dearFast, middle]
+
+  it('books the soonest delivered among every fit it checked, naming the others it checked', async () => {
+    const { deps: d } = deps({ listed: all })
+    const choice = await chooseForWant(
+      {
+        ...d,
+        mandate: async () => BUDGET,
+        beganAsBudget: async () => true,
+        preference: async () => 'soonest',
+      },
+      want,
+    )
+    expect(choice.kind === 'book' && choice.candidate.version).toBe(dearFast)
+    expect(choice.kind === 'book' && choice.picked).toMatchObject({
+      pick: 'soonest',
+      by: 'preference',
+    })
+    expect(choice.kind === 'book' && choice.picked?.behind.map((c) => c.version)).toEqual([
+      cheapSlow,
+      middle,
+    ])
+  })
+
+  it('books the cheapest under a weekly budget with no way to pick set, naming what it passed over', async () => {
+    const { deps: d } = deps({ listed: all })
+    const choice = await chooseForWant(
+      { ...d, mandate: async () => BUDGET, beganAsBudget: async () => true },
+      want,
+    )
+    expect(choice.kind === 'book' && choice.candidate.version).toBe(cheapSlow)
+    expect(choice.kind === 'book' && choice.picked).toMatchObject({
+      pick: 'cheapest',
+      by: 'budget_default',
+    })
+    expect(choice.kind === 'book' && choice.picked?.behind.map((c) => c.version)).toEqual([
+      dearFast,
+      middle,
+    ])
+  })
+
+  it('names only fits the check passed, never one it refused or never read', async () => {
+    const { deps: d } = deps({
+      listed: all,
+      refuse: (offer) => (offer === dearFast ? {} : null),
+    })
+    const choice = await chooseForWant(
+      {
+        ...d,
+        mandate: async () => BUDGET,
+        beganAsBudget: async () => true,
+        preference: async () => 'soonest',
+      },
+      want,
+    )
+    // The soonest was refused, so the next soonest that passed is booked.
+    expect(choice.kind === 'book' && choice.candidate.version).toBe(middle)
+    expect(choice.kind === 'book' && choice.picked?.behind.map((c) => c.version)).toEqual([
+      cheapSlow,
+    ])
+  })
+
+  it('books the cheapest when the person said in this want to stop picking the kept way', async () => {
+    const { deps: d } = deps({ listed: all })
+    const choice = await chooseForWant(
+      {
+        ...d,
+        mandate: async () => BUDGET,
+        beganAsBudget: async () => true,
+        preference: async () => 'soonest',
+      },
+      { ...want, ignoreKeptPick: true },
+    )
+    expect(choice.kind === 'book' && choice.candidate.version).toBe(cheapSlow)
+    expect(choice.kind === 'book' && choice.picked?.by).toBe('budget_default')
+  })
+
+  it("ignores the preference under a mandate that isn't a weekly budget", async () => {
+    const { deps: d } = deps({ listed: all })
+    const choice = await chooseForWant({ ...d, preference: async () => 'soonest' }, want)
+    expect(choice.kind === 'book' && choice.candidate.version).toBe(cheapSlow)
+    expect(choice.kind === 'book' && choice.picked).toBeNull()
+  })
+
+  it('takes what the person said in this want over what they set once, under any mandate', async () => {
+    const { deps: d } = deps({ listed: all })
+    const choice = await chooseForWant(
+      { ...d, preference: async () => 'soonest' },
+      { ...want, pick: 'cheapest' },
+    )
+    expect(choice.kind === 'book' && choice.candidate.version).toBe(cheapSlow)
+    expect(choice.kind === 'book' && choice.picked?.by).toBe('asked')
+  })
+
+  it("reads the budget on the key's first mandate, so a replacement never changes how it picks", async () => {
+    const { deps: d } = deps({ listed: all })
+    // The key began under the budget, and a later mandate that replaced it isn't shaped as one.
+    const replaced = { ...BUDGET, replaces: `0x${'ab'.repeat(32)}` as `0x${string}` }
+    const began = await chooseForWant(
+      {
+        ...d,
+        mandate: async () => replaced,
+        beganAsBudget: async () => true,
+        preference: async () => 'soonest',
+      },
+      want,
+    )
+    expect(began.kind === 'book' && began.candidate.version).toBe(dearFast)
+    // A key that began otherwise picks by the usual ranking, whatever its mandate now looks like.
+    const not = await chooseForWant(
+      {
+        ...d,
+        mandate: async () => BUDGET,
+        beganAsBudget: async () => false,
+        preference: async () => 'soonest',
+      },
+      want,
+    )
+    expect(not.kind === 'book' && not.candidate.version).toBe(cheapSlow)
+    expect(not.kind === 'book' && not.picked).toBeNull()
   })
 })

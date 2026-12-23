@@ -67,8 +67,9 @@ const asked: SetupAsked = {
   words: '8 H100s for 24 hours by Friday, no more than $400',
 }
 
+const business = { legalName: 'Acme Robotics', country: 'JP' }
 const proposal: SetupTerms = {
-  business: { legalName: 'Acme Robotics', country: 'JP' },
+  business,
   label: 'Research agent',
   chainId: 42431,
   buyer,
@@ -149,7 +150,7 @@ describe("the person's ask a setup carries", () => {
     const changed = { ...asked, ...change }
     expect(setupAskedProblem(changed, booking)?.code).toBe(code)
     expect(setupTermsProblem({ ...proposal, asked: changed }, checks)?.code).toBe(code)
-    const approved = { business: proposal.business, buyer, seller: null, booking }
+    const approved = { business, buyer, seller: null, booking }
     expect(setupApprovedProblem({ ...proposal, asked: changed }, approved, checks)?.code).toBe(code)
   })
 

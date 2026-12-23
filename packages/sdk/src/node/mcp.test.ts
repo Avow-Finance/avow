@@ -263,9 +263,7 @@ describe('avow-sandbox-mcp', () => {
       expect(JSON.stringify(answer.content)).toMatch(/isn't connected to a business yet/)
       // Start here sets a business up through want, so that's named first, after a cancelled
       // setup too, with set_up_avow for a budget that books nothing.
-      expect(JSON.stringify(answer.content)).toContain(
-        "Give want their sentence, their business's name and country",
-      )
+      expect(JSON.stringify(answer.content)).toContain('Give want their sentence alone')
       expect(JSON.stringify(answer.content)).toContain(
         'Call set_up_avow only for a budget with no particular purchase',
       )
