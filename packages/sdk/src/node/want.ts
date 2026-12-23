@@ -10,6 +10,7 @@ import {
   type ServiceOrder,
   setupAskedWhatFits,
 } from '@avow-finance/spec'
+import type { JsonFacts } from '../json-facts.js'
 import { cancellationTermsWords } from '../sandbox/cancellation.js'
 import { stopLink } from '../sandbox/connect.js'
 import type { ServiceBuyOutcome, WantOutcome } from '../sandbox/services.js'
@@ -23,10 +24,12 @@ import {
   type WantChange,
   type WantChoice,
   type WantLift,
+  type WantRanked,
   type WantReceipt,
   type WantRefusal,
   wantReceipt,
 } from '../sandbox/want.js'
+import { isWantPick, pickedSentence, WANT_PICKS } from '../sandbox/want-pick.js'
 import { plannedQuote } from '../sandbox/want-setup.js'
 import {
   type Acceptance,
@@ -37,7 +40,13 @@ import {
 } from './booked-report.js'
 import { changeInputArgs } from './change-input.js'
 import { readSearchInput, STRANGERS_WORDS } from './offer-search.js'
-import { orderLink, orderReceipt, orderSentence, outcomeSentence } from './services.js'
+import {
+  orderLink,
+  orderReceipt,
+  orderSentence,
+  outcomeRefusal,
+  outcomeSentence,
+} from './services.js'
 import { changeSaid } from './try-ask.js'
 
 /**
@@ -53,6 +62,8 @@ export interface WantInput {
   quantity?: unknown
   deliver_by?: unknown
   max_total?: unknown
+  /** How the person said to pick between sellers, when they said so. */
+  pick?: unknown
 }
 
 /** Every field a want needs, in the order an answer names the missing ones. */
@@ -108,6 +119,12 @@ export function readWantInput(input: WantInput, now: bigint): Want | { error: st
   if (read.deliverBy === null || read.deliverBy === undefined || read.deliverBy <= now) {
     return { error: 'deliver_by has to be later than now.' }
   }
+  const pick = input.pick
+  if (pick !== undefined && pick !== null && !isWantPick(pick)) {
+    return {
+      error: `pick is one of ${WANT_PICKS.join(', ')}, and only when your person said how to pick between sellers.`,
+    }
+  }
   const offset = utcOffsetOf(deliverBy)
   return {
     what: what.trim(),
@@ -115,6 +132,7 @@ export function readWantInput(input: WantInput, now: bigint): Want | { error: st
     deliverBy: read.deliverBy,
     maxTotal: read.budget,
     ...(offset === null ? {} : { offsetMinutes: offset }),
+    ...(isWantPick(pick) ? { pick } : {}),
   }
 }
 
@@ -124,6 +142,7 @@ const WANT_FLAGS: Record<string, [keyof WantInput, 'text' | 'number']> = {
   '--quantity': ['quantity', 'number'],
   '--by': ['deliver_by', 'text'],
   '--max-total': ['max_total', 'number'],
+  '--pick': ['pick', 'text'],
 }
 
 /** A want read from `avow-sandbox want`'s flags, or why it can't run. */
@@ -283,6 +302,9 @@ const lowerFirst = (line: string) => line.charAt(0).toLowerCase() + line.slice(1
 const addedWords = (id: string, candidate: WantCandidate) =>
   id === candidate.version.supplier ? sellerWords(candidate) : id
 
+/** The command line that asks for a mandate change from a file of `request_change`'s arguments. */
+export const ASK_CHANGE_FROM_FILE = 'save them to a file for avow-sandbox ask-to-change --change'
+
 /**
  * Every change a want found as one sentence each, with the agent's reason for it, from the one
  * request that asks for all of them, in the order a card shows them.
@@ -329,7 +351,7 @@ function liftLines(lift: WantLift, candidate: WantCandidate, offsetMinutes?: num
   return [
     `To book it, your business's administrator would approve ${one ? 'this change' : `these ${lift.changes.length} changes together`} in one request.`,
     ...liftSentences(lift, candidate),
-    `Nothing was booked and nothing was asked. To ask for ${one ? 'it' : 'all of them'} in one request, call request_change with these arguments, or save them to a file for avow-sandbox ask-to-change --change, then tell your person. ${JSON.stringify(changeInputArgs(lift.request))}`,
+    `Nothing was booked and nothing was asked. To ask for ${one ? 'it' : 'all of them'} in one request, call request_change with these arguments, or ${ASK_CHANGE_FROM_FILE}, then tell your person. ${JSON.stringify(changeInputArgs(lift.request))}`,
   ]
 }
 
@@ -395,8 +417,19 @@ export function bookedLines(
     ...(link ? [`Anyone can check the commitment against the chain at ${link}`] : []),
     ...cancelAndDisputeWords(r, offsetMinutes),
     ...passedOverWords(choice.passedOver),
+    ...rankedWords(choice.picked),
     STRANGERS_WORDS,
   ]
+}
+
+/**
+ * How the agent picked between sellers alone, naming the fits it checked and passed over, which
+ * the receipt says, in the words `want-pick.ts` holds for every want.
+ */
+export function rankedWords(picked: WantRanked | null): string[] {
+  if (picked === null) return []
+  const behind = picked.behind.map((c) => `${sellerWords(c)} at ${formatUsd(c.quote.total)} listed`)
+  return [pickedSentence(picked.pick, picked.by, behind)]
 }
 
 /** What a want says when nothing was sent: what needs approval, what was refused, or no fit. */
@@ -443,6 +476,17 @@ export function unsentLines(
   }
 }
 
+/**
+ * The reason code a want that booked nothing names: the mandate's refusal of its best fit, or what
+ * its order ended with. Null for a want that booked, found no fit or still waits on its supplier.
+ */
+export function wantRefusal(outcome: Exclude<WantOutcome, { kind: 'bargained' }>): string | null {
+  if (outcome.kind === 'needs_approval' || outcome.kind === 'refused') {
+    return outcome.best.refusal.code
+  }
+  return outcome.kind === 'booked' ? outcomeRefusal(outcome.outcome) : null
+}
+
 /** What a want says once it chose an offer and its order ended without a funded reserve. */
 export function unfundedLines(
   choice: Extract<WantChoice, { kind: 'book' }>,
@@ -465,18 +509,9 @@ export function wantFacts(
   choice: Exclude<WantChoice, { kind: 'bargain' }>,
   order: ServiceOrder | null,
   now: bigint,
-): Record<string, unknown> {
-  const candidate = (c: WantCandidate) => ({
-    offer: c.id,
-    item: c.version.item.name,
-    supplier: c.version.supplier,
-    supplierName: c.supplier.name,
-    testBusiness: c.testBusiness,
-    price: Number(c.quote.total) / 1_000_000,
-    reserve: Number(c.quote.reserve) / 1_000_000,
-    deliverBy: Number(c.deliverBy),
-  })
-  const change = (c: WantChange) => ({ ...c, ...('until' in c ? { until: Number(c.until) } : {}) })
+): JsonFacts {
+  const candidate = candidateFacts
+  const change = (c: WantChange) => ('until' in c ? { ...c, until: Number(c.until) } : c)
   const passed = (p: PassedOver) => ({
     ...candidate(p.candidate),
     refusal: { code: p.refusal.code, layer: p.refusal.layer },
@@ -517,6 +552,7 @@ export function wantFacts(
     status: r ? 'booked' : 'ordered',
     chosen: candidate(choice.candidate),
     passedOver: choice.passedOver.map(passed),
+    picked: rankedFacts(choice.picked),
     order: order?.orderId ?? null,
     orderStatus: order?.status ?? null,
     reserved: r && Number(r.reserve) / 1_000_000,
@@ -548,3 +584,23 @@ export function wantOutcomeLines(
     ? bookedLines(choice, outcome.outcome.order, now, want.offsetMinutes)
     : unfundedLines(choice, outcome.outcome)
 }
+
+/** A fit as an answer's JSON carries it, priced at its listing. */
+const candidateFacts = (c: WantCandidate) => ({
+  offer: c.id,
+  item: c.version.item.name,
+  supplier: c.version.supplier,
+  supplierName: c.supplier.name,
+  testBusiness: c.testBusiness,
+  price: Number(c.quote.total) / 1_000_000,
+  reserve: Number(c.quote.reserve) / 1_000_000,
+  deliverBy: Number(c.deliverBy),
+})
+
+/** How the agent picked between sellers alone, as an answer's JSON carries it, or null. */
+export const rankedFacts = (picked: WantRanked | null) =>
+  picked && {
+    pick: picked.pick,
+    by: picked.by,
+    behind: picked.behind.map(candidateFacts),
+  }

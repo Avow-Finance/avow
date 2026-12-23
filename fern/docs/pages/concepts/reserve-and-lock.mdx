@@ -4,7 +4,7 @@ slug: docs/concepts/reserve-and-lock
 subtitle: What a reserve pays, how the lock holds it and where it can go, and what you trust Avow with.
 ---
 
-A reserve is money a business holds in its own lock for one named supplier, sized to the most the terms let that supplier charge. A \$384 booking holds \$192 in your lock for Tinderbrook Compute (test business), and a late cancellation can take at most \$76.80 of it, with the rest coming back.
+A reserve is money a business holds in its own lock for one named supplier, sized to the most the terms let that supplier charge. A \$384 booking holds \$76.80 in your lock for Tinderbrook Compute (test business), and a late cancellation or a no-show can take at most that \$76.80, with whatever isn't charged coming back.
 
 A reserve pays only the charges the terms list, a late cancellation or a no-show, and the price of the work is paid apart from it. Read it as the most your business can lose to that supplier on that booking.
 
@@ -16,7 +16,7 @@ The lock pulls a reserve only from the business account that calls it, and none 
 
 ## What a reserve pays
 
-Take 24 H100 hours at \$52.80, whose terms allow a charge of 20% of the price for a late cancellation and 50% for a no-show. The business reserves \$26.40, the larger of the two. The \$52.80 is billed by the supplier's invoice and never passes through the lock.
+Take 24 H100 hours at \$52.80, whose terms allow a charge of 20% of the price for a late cancellation and 20% for a no-show. The business reserves \$10.56, the larger of the two, which here are the same. The \$52.80 is billed by the supplier's invoice and never passes through the lock.
 
 A reserve leaves the price unbacked, along with the supplier's side, losses above the cap and facts the chain can't see, such as whether GPUs ran.
 

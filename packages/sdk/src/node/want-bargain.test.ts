@@ -10,7 +10,7 @@ import {
 } from '@avow-finance/spec'
 import { describe, expect, it } from 'vitest'
 import type { WantChoice } from '../sandbox/want.js'
-import { bargainedLines, bargainFacts, bargainStartWords } from './want-bargain.js'
+import { bargainedLines, bargainFacts, bargainingLines, bargainStartWords } from './want-bargain.js'
 
 const HOUR = 3600n
 const NOW = 1_800_000_000n
@@ -35,7 +35,7 @@ const choice = {
         dailyCapacity: 10,
         freeCancelWindow: 900n,
         lateCancellationBps: 2_000,
-        noShowBps: 5_000,
+        noShowBps: 2_000,
         payment: { route: 'invoice', dueAfterDelivery: 7n * 24n * HOUR },
       },
       negotiation: { open: ['unitPrice'], leadTime: null },
@@ -44,8 +44,8 @@ const choice = {
     quote: {
       total: 422_400_000n,
       lateCancellation: 84_480_000n,
-      noShow: 211_200_000n,
-      reserve: 211_200_000n,
+      noShow: 84_480_000n,
+      reserve: 84_480_000n,
     },
     deliverBy: NOW + HOUR,
     testBusiness: true,
@@ -54,13 +54,14 @@ const choice = {
   opening: 1_760_000n,
   builtAt: NOW,
   authorized: {
-    perCommitment: dollars(200),
-    atOnce: dollars(200),
+    perCommitment: dollars(80),
+    atOnce: dollars(80),
     suppliers: [`sandbox-${'7a'.repeat(20)}`],
     until: NOW + 72n * HOUR,
   },
   agentKey: '0x0000000000000000000000000000000000000a6e',
   passedOver: [],
+  picked: null,
 } satisfies Extract<WantChoice, { kind: 'bargain' }>
 
 describe('what a want says before it bargains', () => {
@@ -118,16 +119,39 @@ describe("a bargained booking's report", () => {
       },
       requestedAt: AT,
       status,
-      reserve: { fundedIn: example.link.fundedIn, amount: dollars(192), acceptBy: AT + 900n },
+      reserve: { fundedIn: example.link.fundedIn, amount: 76_800_000n, acceptBy: AT + 900n },
       acceptedIn: null,
     }) as ThreadOrder
   const said = (status: 'reserved' | 'accepted') =>
     bargainedLines(tinderbrook, { ok: true, order: order(status) }, want, AT + 100n)
 
+  it('names the fits it checked and passed over when it picked this seller alone', () => {
+    const behind = {
+      ...choice.candidate,
+      supplier: { name: 'Fixed Compute (test business)', sandbox: true as const },
+    }
+    const picked = {
+      ...tinderbrook,
+      picked: { pick: 'soonest' as const, by: 'asked' as const, behind: [behind] },
+    }
+    const sentence =
+      /This agent picked the soonest delivered, as your person asked, and passed over Fixed Compute \(test business\).* at \$[0-9.,]+ listed\./
+    const booked = bargainedLines(picked, { ok: true, order: order('reserved') }, want, AT + 100n)
+    expect(booked.join(' ')).toMatch(sentence)
+    expect(bargainingLines(picked, order('reserved'), want).join(' ')).toMatch(sentence)
+    expect(bargainFacts(picked, order('reserved'), want, AT + 100n).picked).toMatchObject({
+      pick: 'soonest',
+      by: 'asked',
+      behind: [{ supplierName: 'Fixed Compute (test business)' }],
+    })
+    // A bargain the usual ranking chose names nothing.
+    expect(said('reserved').join(' ')).not.toContain('passed over')
+  })
+
   it('opens with where it stands, the receipt, the way to stop and the limits, then the moves', () => {
     const lines = said('reserved')
     expect(lines[0]).toBe(
-      '$192 reserved with Tinderbrook Compute (test business), awaiting supplier acceptance.',
+      '$76.80 reserved with Tinderbrook Compute (test business), awaiting supplier acceptance.',
     )
     expect(lines[1]).toMatch(
       /^Receipt: https:\/\/\S+\/#receipt=\S+ Anyone you send it to can open it\./,
@@ -136,7 +160,7 @@ describe("a bargained booking's report", () => {
       /^Stop new commitments: \S+#agent-0x0000000000000000000000000000000000000a6e /,
     )
     expect(lines[3]).toBe(
-      'This agent can hold at most $200 at once, only with Tinderbrook Compute (test business), until Sat 16 Jan, 9:00 am (UTC).',
+      'This agent can hold at most $80 at once, only with Tinderbrook Compute (test business), until Sat 16 Jan, 9:00 am (UTC).',
     )
     expect(lines.slice(4, 9)).toEqual([
       'Tinderbrook Compute (test business) asked $422.40, over your $400 budget.',
@@ -150,7 +174,7 @@ describe("a bargained booking's report", () => {
 
   it('says booked only once the acceptance is on the lock', () => {
     expect(said('accepted')[0]).toBe(
-      'Booked with Tinderbrook Compute (test business). $192 reserved.',
+      'Booked with Tinderbrook Compute (test business). $76.80 reserved.',
     )
   })
 
@@ -162,7 +186,7 @@ describe("a bargained booking's report", () => {
       AT + 901n,
     )
     expect(late[0]).toBe(
-      "$192 reserved with Tinderbrook Compute (test business), which didn't accept in time, so the reserve goes back to your business.",
+      "$76.80 reserved with Tinderbrook Compute (test business), which didn't accept in time, so the reserve goes back to your business.",
     )
     expect(late.join(' ')).not.toMatch(/awaiting|has until/)
     expect(late.join(' ')).toContain("to accept on the lock and didn't, so the reserve goes back")
@@ -212,11 +236,11 @@ describe("a bargained booking's report", () => {
     const facts = bargainFacts(tinderbrook, order('reserved'), want, AT + 100n)
     expect(facts).toMatchObject({
       status: 'booked',
-      reserved: 192,
+      reserved: 76.8,
       price: 384,
       seller: 'Tinderbrook Compute (test business)',
       acceptance: 'awaited',
-      authorized: { perCommitment: 200, atOnce: 200, suppliers: [EXAMPLE_SELLER_ID] },
+      authorized: { perCommitment: 80, atOnce: 80, suppliers: [EXAMPLE_SELLER_ID] },
     })
     expect(facts.receipt).toBe(said('reserved')[1]?.split(' ')[1])
     expect(facts.stop).toMatch(/#agent-0x0000000000000000000000000000000000000a6e$/)

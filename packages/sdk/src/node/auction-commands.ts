@@ -9,6 +9,7 @@ import {
   outcomeSentence,
 } from './auction-words.js'
 import { type Namer, namerFrom, type TestBusinesses } from './business-words.js'
+import { refusalCodeOf, withNextStep } from './next-step.js'
 
 /**
  * The auction commands, `tender`, `auction` and `bid`. Each posts or bids once and exits, and each
@@ -158,7 +159,7 @@ async function run(io: AuctionCommandIo, step: (a: SandboxAuctions) => Promise<s
   } catch (error) {
     const said = auctionRefusalSentence(error, io.now())
     if (said === null) throw error
-    io.fail(said)
+    io.fail(withNextStep(said, refusalCodeOf(error)))
   }
 }
 

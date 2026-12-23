@@ -62,11 +62,11 @@ export function askedRows(r: GpuBookingRequest | ServiceBookingRequest, zone: st
 }
 
 /** One option on a card, numbered from 1 as the person picks it. */
-export interface CardOption {
+export type CardOption = {
   choice: number
   supplier: string
   offer: string
-  rows: (CardRow & { differs: boolean })[]
+  rows: (Pick<CardRow, keyof CardRow> & { differs: boolean })[]
   /** Whether the mandate check passes it now, and the reason when it doesn't. */
   passes: boolean
   /** Whether the mandate hands it to the administrator, who approves it before it's booked. */
@@ -196,7 +196,7 @@ export function cardOf(p: PendingBooking) {
     enforcement: CHAT_CONFIRMATION_ENFORCEMENT,
     sdkHolds: SDK_HOLDS,
     confirmationCheckedBy: null,
-    asked: askedRows(p.request, p.zone),
+    asked: askedRows(p.request, p.zone).map((row) => ({ ...row })),
     options: cardOptions(p.quotes, p.zone, p.madeAt),
   }
 }

@@ -17,6 +17,7 @@ import {
   mandateChangeBasisJson,
   mandateChangeTermsJson,
 } from './mandate-change.js'
+import { APPROVAL_REQUEST_ID, isApprovalRequestId } from './request-id.js'
 import {
   coversSale,
   SALE_APPROVAL_LASTS,
@@ -475,9 +476,7 @@ export const approvalStatusJson = z.discriminatedUnion('state', [
 ])
 export type ApprovalStatus = z.infer<typeof approvalStatusJson>
 
-/** A request id: 16 random bytes as 32 lower-case hex characters. */
-const ID = /^[0-9a-f]{32}$/
-export const isApprovalRequestId = (text: string): boolean => ID.test(text)
+export { isApprovalRequestId }
 
 /**
  * The hash of a console link that opens one request on its signing page. It names the request by
@@ -540,7 +539,7 @@ function bookingApprovalFits(s: ApprovalStatus, carries: boolean): boolean {
 }
 
 const recordBase = {
-  id: z.string().regex(ID),
+  id: z.string().regex(APPROVAL_REQUEST_ID),
   /** The key of the agent that asked. */
   agentKey: address,
   requestedAt: u64,

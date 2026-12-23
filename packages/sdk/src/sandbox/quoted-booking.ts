@@ -17,6 +17,8 @@ import {
   sameSetupBooking,
   serviceOfferTerms,
   setupBookingRefreshProblem,
+  setupOptionFor,
+  setupOptionsOf,
   termsHash,
 } from '@avow-finance/spec'
 import type { Address } from 'viem'
@@ -119,7 +121,9 @@ export async function checkedRefresh(
     ask?: Pick<FirmQuoteAsk, 'quantity' | 'builtAt' | 'commitmentId' | 'salt'>
   },
 ): Promise<BookedWant | null> {
-  const held = prev.booking
+  // The option the quote's commitment names, the setup's own booking for a setup with one.
+  const held =
+    setupOptionFor(setupOptionsOf(prev), signed.message.commitmentId)?.booking ?? prev.booking
   const quoted = held?.quote
   if (held === undefined || quoted === undefined) return null
   const built = await bookingFromQuote(signed, {
@@ -155,15 +159,34 @@ export async function bookingAvowHolds(
   request: Pick<SetupRequest, 'terms' | 'bookingRefresh' | 'agentKey'>,
   kept: BookedWant,
 ): Promise<BookedWant | null> {
-  const held = request.terms.booking
+  const held =
+    setupOptionFor(setupOptionsOf(request.terms), kept.booking.commitmentId)?.booking ??
+    request.terms.booking
   if (held === undefined || sameSetupBooking(held, kept.booking)) return kept
   const revision = request.bookingRefresh?.revision
   if (held.quote === undefined || revision === undefined || revision === 0) return null
   const taken = await checkedRefresh(
     deps,
-    { ...request.terms, booking: kept.booking },
+    withOption(request.terms, kept.booking),
     held.quote.signed,
     { revision: revision - 1, now: held.quote.signed.message.builtAt, agentKey: request.agentKey },
   )
   return taken && sameSetupBooking(taken.booking, held) ? taken : null
+}
+
+/** A setup's terms with the option whose commitment `booking` keeps replaced by it. */
+export function withOption<T extends Pick<SetupRequest['terms'], 'booking' | 'alternatives'>>(
+  terms: T,
+  booking: SetupBooking,
+): T {
+  const alt = terms.alternatives?.findIndex((a) =>
+    sameHex(a.booking.commitmentId, booking.commitmentId),
+  )
+  if (terms.alternatives === undefined || alt === undefined || alt < 0) {
+    return { ...terms, booking }
+  }
+  return {
+    ...terms,
+    alternatives: terms.alternatives.map((a, i) => (i === alt ? { ...a, booking } : a)),
+  }
 }

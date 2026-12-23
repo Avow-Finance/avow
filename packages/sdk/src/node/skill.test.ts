@@ -23,11 +23,15 @@ const toolLikeNames = (text: string) => new Set([...text.matchAll(/`([a-z_]+)`/g
 const ARGUMENTS = new Set<string>([
   'payee',
   'wait_seconds',
+  'asked_in_words',
+  'tender',
   'try',
   'proposal',
   'buyer',
   'compute',
   'service',
+  // The name init gives an agent when the person names none.
+  'agent',
   // The tool sets enable_tools takes.
   ...TOOL_SETS,
 ])
@@ -44,7 +48,7 @@ const npxLines = (text: string) =>
 // The one place the agent page says how an agent starts setup, so a change to it lands here and
 // nowhere else in the page.
 const START_SETUP =
-  'Start setup with the `set_up_avow` tool when your person has no Avow business yet, or with the `connect` tool and the business ID they gave you when they have one.'
+  'Start setup with the `set_up_avow` tool when your person has no Avow business yet and names nothing to buy, or with the `connect` tool and the business ID they gave you when they have one.'
 
 describe('the agent skill', () => {
   it('names every tool the MCP server has, and none it lacks', () => {
@@ -87,17 +91,17 @@ describe('the page for coding agents', () => {
     }
   })
 
-  it('gives the mcp add line for every client the command sets up, and none it lacks', () => {
+  it('gives the init line for every client the command sets up, and none it lacks', () => {
     const added = npxLines(AGENT_PAGE)
-      .filter((words) => words[1] === 'mcp' && words[2] === 'add')
-      .map((words) => words.slice(3).join(' '))
+      .filter((words) => words[1] === 'init' && words.length === 3)
+      .map((words) => words[2])
     expect(new Set(added)).toEqual(new Set([...MCP_CLIENTS, 'config']))
     // One code block for each, under the client's own heading, so a person or an agent finds its
     // client's line in one place.
     for (const client of [...MCP_CLIENTS, 'config']) {
       expect(AGENT_PAGE).toMatch(
         new RegExp(
-          `^### [^\\n]+\\n\\n(?:[^\\n]+\\n\\n)?\`\`\`bash\\nnpx avow-sandbox mcp add ${client}\\n\`\`\`$`,
+          `^### [^\\n]+\\n\\n(?:[^\\n]+\\n\\n)?\`\`\`bash\\nnpx avow-sandbox@latest init ${client}\\n\`\`\`$`,
           'm',
         ),
       )
@@ -108,7 +112,7 @@ describe('the page for coding agents', () => {
     const lines = npxLines(AGENT_PAGE).filter((words) => words[0] !== 'skills')
     expect(lines.length).toBeGreaterThan(0)
     for (const words of lines) {
-      expect(words[0]).toBe('avow-sandbox')
+      expect(words[0]).toMatch(/^avow-sandbox(@latest)?$/)
       // A bare `npx avow-sandbox` names the package, and anything after it is a command it has.
       if (words[1] !== undefined) {
         expect(HELP_ALL, words.join(' ')).toMatch(new RegExp(`^  ${words[1]}\\s`, 'm'))

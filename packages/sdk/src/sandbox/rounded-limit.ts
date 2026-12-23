@@ -1,8 +1,8 @@
 const MICROS = 1_000_000n
 
 /**
- * A reserve rounded up to whole dollars with two significant figures, such as $192 to $200 or
- * $76.80 to $77, so the limit a person reads is a round figure and never below the reserve. It's
+ * A reserve rounded up to whole dollars with two significant figures, such as $79.872 to $80 or
+ * $156.672 to $160, so the limit a person reads is a round figure and never below the reserve. It's
  * at least $1, since a mandate allows something above zero for one commitment.
  */
 export function roundedUpLimit(reserve: bigint): bigint {

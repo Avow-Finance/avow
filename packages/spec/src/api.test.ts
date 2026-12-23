@@ -26,6 +26,7 @@ import type {
   TermsAgreement,
   Timestamp,
 } from './eip712.js'
+import { BOUND_SIGNATURE } from './setup-booking.js'
 import { lockTerms, termsHash } from './terms.js'
 import {
   ARBITER,
@@ -121,6 +122,15 @@ describe('reserve approval requests', () => {
       { chainId: CHAIN_ID, lock: LOCK },
     )
     expect(withHuman.ok && withHuman.value.humanApproval?.message.amount).toBe(500_000_000n)
+  })
+
+  it("carry a setup booking's bound approval back unchanged, with its empty signature", () => {
+    const bound = { ...envelope('HumanApproval', human), signature: BOUND_SIGNATURE }
+    const parsed = parseReserveApprovalRequest(roundTrip({ ...request, humanApproval: bound }), {
+      chainId: CHAIN_ID,
+      lock: LOCK,
+    })
+    expect(parsed.ok && parsed.value.humanApproval).toEqual(bound)
   })
 
   it('refuses another chain or lock, an unknown field, a bad salt or a wrong funder', () => {

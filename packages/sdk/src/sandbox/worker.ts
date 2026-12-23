@@ -1,4 +1,9 @@
-import { type AvowDomain, type ReasonCode, TESTNET_DEMO_PROFILE } from '@avow-finance/spec'
+import {
+  type AvowDomain,
+  type Mandate,
+  type ReasonCode,
+  TESTNET_DEMO_PROFILE,
+} from '@avow-finance/spec'
 import { privateKeyToAccount } from 'viem/accounts'
 import { type AgentBuyer, type BookResult, createAgent } from '../agent.js'
 import { httpAvowApi } from '../http.js'
@@ -7,11 +12,19 @@ import type { WorkerKey } from '../slices/worker-request.js'
 import type { SandboxAgentOptions, SandboxBooking } from './agent.js'
 import { loadSandboxDeployment, madeOn } from './deployment.js'
 import { SANDBOX_SCREEN_URL } from './session.js'
-import { loadWorkerItem, type SandboxStore } from './store.js'
+import { loadWorkerItem, type SandboxStore, type WorkerItem } from './store.js'
 import { connectSupplier } from './suppliers.js'
 import { micros, sandboxTerms } from './terms.js'
 
 /** A worker's booking refused before any money moved, with the reason code. */
+
+/**
+ * The mandate a worker's own check reads `beganAsBudget` on: the one the agent's key was put on
+ * with, or, for a worker handed out before that was kept, the mandate the worker acts under.
+ */
+export const workerKeyMandate = (item: Pick<WorkerItem, 'mandate' | 'keyMandate'>): Mandate =>
+  (item.keyMandate ?? item.mandate).message
+
 export class WorkerBookingRefused extends Error {
   readonly code: ReasonCode
   constructor(code: ReasonCode) {
@@ -59,6 +72,7 @@ export async function sandboxWorker(
     key: { address: item.business.account, accessKeyAddress: item.agentKey },
     buyer: options.buyer(own),
     mandate: item.mandate,
+    keyMandate: workerKeyMandate(item),
     token: moderatoUsdToken(deployment.token),
     profile: TESTNET_DEMO_PROFILE,
     avow,

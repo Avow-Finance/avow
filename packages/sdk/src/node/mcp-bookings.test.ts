@@ -9,13 +9,16 @@ import {
   demoComputeOffers,
   GPU_RESERVATION,
   PENDING_BOOKING_TTL,
+  refusalNextStep,
   termsHash,
   toWire,
 } from '@avow-finance/spec'
 import { describe, expect, it, vi } from 'vitest'
 import { folderWithAgent, json, wire } from '../test/agent-folder.js'
 import { deployment, LOCK, supplier } from '../test/sandbox-business.js'
+import { inAgentFolder, stringsInAgentFolder } from './agent-folder.js'
 import { readGpuRequest } from './booking-input.js'
+import { nextStepFacts } from './next-step.js'
 import { fileStore, SANDBOX_DIR } from './platform.js'
 
 // The lock holds nothing under the agent's mandate, and its key can still move $1,000 today.
@@ -404,11 +407,27 @@ describe('a booking made from what a person typed', () => {
       })
     }
     try {
-      const agent = mcpAgent((await folder()).dir, { fetch, now: () => now })
+      const { dir } = await folder()
+      const agent = mcpAgent(dir, { fetch, now: () => now })
       const card = (await agent.call('book', asked)).structured as Card
       const refused = await agent.call('confirm_booking', { pending: card.pending, choice: 1 })
-      expect(refused.structured).toMatchObject({ status: 'refused', cardStands: false })
+      expect(refused.structured).toMatchObject({
+        status: 'refused',
+        cardStands: false,
+        code: 'mandate.over_commitment_cap',
+        layer: 'sdk',
+        // What to do next, beside the refusal's own facts, its command run in the agent's folder.
+        nextStep: stringsInAgentFolder(dir, nextStepFacts('mandate.over_commitment_cap')),
+      })
       expect(refused.text).toMatch(/call book for a new one/)
+      // The refusal ends with the next step and the code's own address in the docs.
+      expect(
+        refused.text.endsWith(
+          inAgentFolder(dir, refusalNextStep('mandate.over_commitment_cap') as string),
+        ),
+      ).toBe(true)
+      expect(refused.text).toMatch(/Never split a booking to fit under a limit/)
+      expect(refused.text).toContain('/docs/reference/refusal-codes#mandateover_commitment_cap')
       const again = await agent.call('confirm_booking', { pending: card.pending, choice: 1 })
       expect(again.structured.status).toBe('expired')
     } finally {

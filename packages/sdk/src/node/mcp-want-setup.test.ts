@@ -1,13 +1,23 @@
 import { mkdtempSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { SERVICE_CATEGORY, type ServiceOfferVersion, setupAskJson } from '@avow-finance/spec'
+import {
+  BOUND_SIGNATURE,
+  budgetBuyer,
+  isSetupBudgetMandate,
+  SERVICE_CATEGORY,
+  type ServiceOfferVersion,
+  type SetupBudget,
+  setupAskJson,
+  setupBudgetJson,
+} from '@avow-finance/spec'
 import { describe, expect, it, vi } from 'vitest'
 import { loadAgentItem } from '../sandbox/store.js'
 import { loadPendingWant } from '../sandbox/want-setup.js'
 import { folderWithAgent } from '../test/agent-folder.js'
 import { deployment, LOCK } from '../test/sandbox-business.js'
 import { avow, BUYER, h100, quotingSeller, TINDERBROOK } from '../test/want-setup-avow.js'
+import { nextStepFacts } from './next-step.js'
 import { approvalOpener } from './open-approval.js'
 import { fileStore, SANDBOX_DIR } from './platform.js'
 import { readSharedOffer } from './services.js'
@@ -32,13 +42,22 @@ const { mcpAgent } = await import('./mcp.js')
 const by = () =>
   `${new Date(Date.now() + 48 * 3600_000 + 9 * 3600_000).toISOString().slice(0, 19)}+09:00`
 
+/** The person's request, as the agent writes it with every new want. */
+const WORDS = '8 H100s for 24 hours by Friday, no more than $400'
+
 describe('a want from an agent whose person has no business', () => {
   it('proposes one setup from the want, waits for the passkey, and books through the one path once active', async () => {
     const dir = mkdtempSync(join(tmpdir(), 'avow-mcp-want-setup-'))
     const store = fileStore(join(dir, SANDBOX_DIR))
     const fake = avow()
     const agent = mcpAgent(dir, { fetch: fake.fetch, pollEvery: 20 })
-    const sentence = { what: 'H100 hour', quantity: 192, deliver_by: by(), max_total: 400 }
+    const sentence = {
+      what: 'H100 hour',
+      quantity: 192,
+      deliver_by: by(),
+      max_total: 400,
+      asked_in_words: WORDS,
+    }
 
     // With no business drafted, it asks for one and sends nothing.
     // Asking is the next step, so it isn't an error.
@@ -64,39 +83,51 @@ describe('a want from an agent whose person has no business', () => {
     expect(terms.buyer).toMatchObject({
       suppliers: [TINDERBROOK],
       categories: [SERVICE_CATEGORY],
-      capPerCommitment: '192000000',
-      capOpenReserves: '192000000',
+      capPerCommitment: '76800000',
+      capOpenReserves: '76800000',
       pricePeriodLimit: null,
     })
+    // Beside it the page offers a budget the person may choose instead: the want's $400 a booking,
+    // three bookings' worth over the whole budget, with the test sellers.
+    expect(terms.budget).toMatchObject({ amount: '400000000', weeklyTotal: '1200000000' })
+    expect((terms.budget as unknown as { suppliers: string[] }).suppliers).toContain(TINDERBROOK)
     // The setup approves one booking, fixed now: this seller, these units, its reserve.
     const proposedBooking = terms.booking as Record<string, string>
     expect(proposedBooking).toMatchObject({
       supplier: TINDERBROOK,
       category: SERVICE_CATEGORY,
-      reserve: '192000000',
+      reserve: '76800000',
     })
     expect(terms.reasons?.buyer).toMatchObject({
       capPerCommitment:
-        'Booking 192 H100 hours from Tinderbrook Compute (test business) reserves $192',
+        'Booking 192 H100 hours from Tinderbrook Compute (test business) reserves $76.80',
     })
     expect(asked.structured).toMatchObject({
       status: 'waiting_for_approval',
-      chosen: { supplier: TINDERBROOK, testBusiness: true, price: 384, reserve: 192 },
-      proposed: { perCommitment: 192, atOnce: 192, categories: ['service'] },
+      chosen: { supplier: TINDERBROOK, testBusiness: true, price: 384, reserve: 76.8 },
+      proposed: { perCommitment: 76.8, atOnce: 76.8, categories: ['service'] },
       setup: { at: 'waiting' },
     })
-    expect(asked.text).toMatch(/^Waiting for your person's approval to set up a business/)
-    // What the agent reads aloud is six short sentences: what one approval grants and until when
+    // The answer opens with how the agent read the want, then what to send.
+    const [reading, send] = asked.text.split('\n\n')
+    expect(reading).toMatch(
+      /^8 H100s × 24 hours = 192 H100 hours, by \w{3} \d+ \w{3}, \d+:\d{2} [ap]m \(UTC\+9\), at most \$400\.$/,
+    )
+    expect(asked.structured.reading).toBe(reading)
+    expect(send).toBe(
+      "Waiting for your person's approval to set up a business for this want, and nothing was booked. Send your person the line with how this agent read their want, then the next seven sentences as they are.",
+    )
+    // What the agent reads aloud is seven short sentences: what one approval grants and until when
     // in the person's own time, the one booking in their words with its total, what's held now and
-    // that the key moves it once, when and how the price is paid apart from the reserve, when the
-    // booking has to be approved by and that it lapses after, the link and code, and that the link
-    // grants nothing.
-    const relay = asked.text.split('\n\n')[1] ?? ''
+    // that the key moves it once, the budget the page offers instead, when and how the price is
+    // paid apart from the reserve, when the booking has to be approved by and that it lapses
+    // after, the link and code, and that the link grants nothing.
+    const relay = asked.text.split('\n\n')[2] ?? ''
     expect(relay).toMatch(
-      /^One approval with a new passkey sets up "Zushi Labs" and lets your agent commit only with Tinderbrook Compute \(test business\), only for services, holding at most \$192 at once, until \w{3} \d+ \w{3}, 8:59 am \(UTC\+9\)\. Then it books 192 H100 hours for \$384 in total and holds \$192 in your lock now, and the page sets this agent's key to move that \$192 once, so it makes this one booking and no other\. The \$384 is due 7 days after the delivery deadline, by the seller's invoice, and the \$192 held comes back unless the seller charges a late cancellation or a no-show, and a test business bills nothing\. Approve it by \w{3} \d+ \w{3}, \d+:\d{2} [ap]m \(UTC\+9\), since the booking lapses after that and this agent has to ask again\. Open https:\/\/testnet\.avow\.finance\/#setup-\S+ and check it shows pairing code [A-Z0-9-]+\. The link grants nothing by itself\.$/,
+      /^One approval with a new passkey sets up "Zushi Labs" and lets your agent commit only with Tinderbrook Compute \(test business\), only for services, holding at most \$76\.80 at once, until \w{3} \d+ \w{3}, 8:59 am \(UTC\+9\)\. Then it books 192 H100 hours for \$384 in total and holds \$76\.80 in your lock now, and the page sets this agent's key to move that \$76\.80 once, so it makes this one booking and no other\. Or the page lets you allow up to \$400 a booking and \$1,200 in total with Avow's test sellers, each a test business, until \w{3} \d+ \w{3}, 8:59 am \(UTC\+9\), so this agent books this one and later ones within those limits without asking, held to both by its SDK's check and Avow's API\. The \$384 is due 7 days after the delivery deadline, by the seller's invoice, and the \$76\.80 held comes back unless the seller charges a late cancellation or a no-show, and a test business bills nothing\. Approve it by \w{3} \d+ \w{3}, \d+:\d{2} [ap]m \(UTC\+9\), since the booking lapses after that and this agent has to ask again\. Open https:\/\/testnet\.avow\.finance\/#setup-\S+ and check it shows pairing code [A-Z0-9-]+\. The link grants nothing by itself\.$/,
     )
     expect(relay).not.toMatch(/in total, up to|spend up to|balance|a day/)
-    expect(relay.length).toBeLessThan(900)
+    expect(relay.length).toBeLessThan(1200)
     expect(asked.text).toMatch(
       /can be approved until .+ After that, call cancel_setup and want again/,
     )
@@ -105,7 +136,7 @@ describe('a want from an agent whose person has no business', () => {
     const needed = /Needed by (.+?)\. /.exec(reasons.expiry ?? '')?.[1] ?? 'missing'
     expect(asked.text).toContain(`your person needs it by ${needed}.`)
     expect(asked.text).toContain(
-      `192 units of "Test H100 hour" from Tinderbrook Compute (test business) (${TINDERBROOK}) costs $384 and reserves $192`,
+      `192 units of "Test H100 hour" from Tinderbrook Compute (test business) (${TINDERBROOK}) costs $384 and reserves $76.80`,
     )
     expect(asked.text).toContain('The approval moves no money by itself')
     expect(asked.text).toMatch(/Call want with wait_seconds 50 and no other arguments/)
@@ -137,7 +168,11 @@ describe('a want from an agent whose person has no business', () => {
     expect(await loadPendingWant(store)).not.toBeNull()
 
     // A different want while one waits is refused.
-    const other = await agent.call('want', { ...sentence, quantity: 100 })
+    const other = await agent.call('want', {
+      ...sentence,
+      quantity: 100,
+      asked_in_words: '100 H100 hours by Friday',
+    })
     expect(other.isError).toBe(true)
     expect(other.text).toMatch(/A setup for an earlier want/)
 
@@ -161,7 +196,7 @@ describe('a want from an agent whose person has no business', () => {
         termsHash: proposedBooking.termsHash,
         supplier: TINDERBROOK,
         payee: proposedBooking.payee,
-        amount: '192000000',
+        amount: '76800000',
         nonce: BigInt(`0x${'ab'.repeat(16)}`).toString(),
         expiry: String(Math.floor(Date.now() / 1000) + 600),
       },
@@ -198,6 +233,116 @@ describe('a want from an agent whose person has no business', () => {
     expect(await loadPendingWant(store)).toBeNull()
   })
 
+  /** The mandate each choice lands, as folder options, from the budget the setup offered. */
+  const allowOnce = () => ({
+    suppliers: [TINDERBROOK],
+    categories: [SERVICE_CATEGORY],
+    approvalRule: { kind: 'always' as const },
+  })
+  const theBudget = (offered: SetupBudget) => {
+    const b = budgetBuyer(offered, offered)
+    return {
+      suppliers: b.suppliers,
+      categories: b.categories ?? [],
+      caps: { perCommitment: b.capPerCommitment, atOnce: b.capOpenReserves },
+      ...(b.priceLimit === undefined ? {} : { priceCap: b.priceLimit }),
+      ...(b.pricePeriodLimit ? { period: b.pricePeriodLimit } : {}),
+      approvalRule: { kind: 'never' as const },
+    }
+  }
+
+  it.each([
+    ['Allow once', allowOnce, false],
+    ['the budget', theBudget, true],
+  ] as const)(
+    'funds the booking through the setup booking path with the approval its setup bound, for %s',
+    {
+      timeout: 20_000,
+    },
+    async (_, chosen, budgetShaped) => {
+      const dir = mkdtempSync(join(tmpdir(), 'avow-mcp-want-setup-'))
+      const store = fileStore(join(dir, SANDBOX_DIR))
+      const fake = avow()
+      const agent = mcpAgent(dir, { fetch: fake.fetch, pollEvery: 20 })
+      await agent.call('want', {
+        what: 'H100 hour',
+        quantity: 192,
+        deliver_by: by(),
+        max_total: 400,
+        asked_in_words: WORDS,
+        business_name: 'Zushi Labs',
+        country: 'JP',
+      })
+      const terms = fake.asks[0]?.terms as Record<string, Record<string, string>>
+      const proposed = terms.booking ?? {}
+      const offered = setupBudgetJson.parse(terms.budget)
+      // The person chose on the page, and the agent picks up the mandate their choice landed,
+      // built for the budget as budgetBuyer builds it, so the SDK reads it as a budget's.
+      const made = await folderWithAgent(BUYER, chosen(offered))
+      const item = await loadAgentItem(made.store)
+      if (!item) throw new Error('the folder holds an agent')
+      expect(isSetupBudgetMandate(item.mandate.message)).toBe(budgetShaped)
+      fake.useMandate(item.mandateHash)
+      // One touch signed the setup and bound the booking's approval, so Avow serves it with the empty
+      // signature.
+      fake.useBooking({
+        type: 'HumanApproval',
+        schemaVersion: '1',
+        chainId: deployment.chainId,
+        lock: LOCK,
+        message: {
+          mandateHash: item.mandateHash,
+          commitmentId: proposed.commitmentId,
+          termsHash: proposed.termsHash,
+          supplier: TINDERBROOK,
+          payee: proposed.payee,
+          amount: '76800000',
+          nonce: BigInt(`0x${'ab'.repeat(16)}`).toString(),
+          expiry: String(Math.floor(Date.now() / 1000) + 600),
+        },
+        signature: BOUND_SIGNATURE,
+      })
+      await store.write('agent', (await made.store.read('agent')) as string)
+      fake.end()
+      await agent.call('status', {})
+      await agent.call('want', {})
+      // Exactly the booking the person approved is ordered, once, under the id and salt fixed before.
+      expect(fake.searches).toHaveLength(0)
+      expect(fake.orders).toHaveLength(1)
+      expect(fake.orders[0]).toMatchObject({
+        quantity: 192,
+        commitmentId: proposed.commitmentId,
+        salt: proposed.salt,
+      })
+    },
+  )
+
+  it('offers Allow once alone where Avow takes no budget, so the setup is never refused for one', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'avow-mcp-want-setup-'))
+    const fake = avow({ budgets: false })
+    const agent = mcpAgent(dir, { fetch: fake.fetch, pollEvery: 20 })
+    const asked = await agent.call('want', {
+      what: 'H100 hour',
+      quantity: 192,
+      deliver_by: by(),
+      max_total: 400,
+      asked_in_words: WORDS,
+      business_name: 'Zushi Labs',
+      country: 'JP',
+    })
+    expect(asked.isError).toBe(false)
+    expect(fake.asks).toHaveLength(1)
+    const terms = fake.asks[0]?.terms as Record<string, unknown>
+    // The setup approves the one booking, and offers no budget the deployment would refuse.
+    expect(terms.booking).toBeDefined()
+    expect(terms.budget).toBeUndefined()
+    expect(setupAskJson.safeParse(fake.asks[0]).success).toBe(true)
+    expect(asked.text).toContain('then the next six sentences as they are')
+    expect(asked.text).toContain('so it makes this one booking and no other')
+    expect(asked.text).not.toMatch(/Or the page lets you|\$1,200/)
+    fake.end()
+  })
+
   it('opens the page it just asked for on this computer, and books the moment the approval lands', {
     timeout: 20_000,
   }, async () => {
@@ -218,7 +363,13 @@ describe('a want from an agent whose person has no business', () => {
       opener,
       client: () => 'claude-ai',
     })
-    const sentence = { what: 'H100 hour', quantity: 192, deliver_by: by(), max_total: 400 }
+    const sentence = {
+      what: 'H100 hour',
+      quantity: 192,
+      deliver_by: by(),
+      max_total: 400,
+      asked_in_words: WORDS,
+    }
     const asked = await agent.call('want', {
       ...sentence,
       business_name: 'Zushi Labs',
@@ -236,19 +387,26 @@ describe('a want from an agent whose person has no business', () => {
       },
     ])
     expect(asked.structured).toMatchObject({ status: 'waiting_for_approval', opened: true })
-    expect(asked.text).toContain(
-      'The approval page is open in the default browser on this computer. Send your person the next six sentences as they are.',
+    // The page opened by itself, so the answer leads with the pairing code on a line of its own,
+    // then what the model does with it, then the reading and what to send.
+    const [code, leads, reading, send] = asked.text.split('\n\n')
+    expect(code).toMatch(/^Pairing code: [A-Z0-9-]+\. Check the page shows the same code\.$/)
+    expect(asked.structured.sayFirst).toBe(code)
+    expect(leads).toMatch(/^The approval page opened by itself .+ before anything else\.$/)
+    expect(reading).toMatch(/^8 H100s × 24 hours = 192 H100 hours, by /)
+    expect(send).toBe(
+      "Waiting for your person's approval to set up a business for this want, and nothing was booked. Send your person the pairing code line first, then the line with how this agent read their want, then the next seven sentences as they are.",
     )
     expect(asked.text).toMatch(/Approve it by .+, since the booking lapses after that/)
     expect(asked.text).toMatch(
-      /The page is open in your browser, so check it shows pairing code [A-Z0-9-]+, then approve with your passkey/,
+      /The page is open in your browser, so check it shows that pairing code, then approve with your passkey/,
     )
     // The link stays in case the window opened where the person can't see it.
     expect(asked.text).toContain(`#setup-${'ab'.repeat(16)}`)
     // The fit is fixed-price, so the setup approves exactly one booking, fixed now.
     const terms = fake.asks[0]?.terms as Record<string, unknown>
     const proposedBooking = terms.booking as Record<string, string>
-    expect(proposedBooking).toMatchObject({ supplier: TINDERBROOK, reserve: '192000000' })
+    expect(proposedBooking).toMatchObject({ supplier: TINDERBROOK, reserve: '76800000' })
 
     // Reading the setup again never opens the page again.
     await agent.call('status', {})
@@ -275,7 +433,7 @@ describe('a want from an agent whose person has no business', () => {
         termsHash: proposedBooking.termsHash,
         supplier: TINDERBROOK,
         payee: proposedBooking.payee,
-        amount: '192000000',
+        amount: '76800000',
         nonce: BigInt(`0x${'cd'.repeat(16)}`).toString(),
         expiry: String(Math.floor(Date.now() / 1000) + 600),
       },
@@ -316,14 +474,20 @@ describe('a want from an agent whose person has no business', () => {
     const agent = mcpAgent(dir, { fetch: fake.fetch, pollEvery: 20 })
     // The person asked for "H100", and 192 units of the item are hours, so the words say units of
     // the item by its name, never 192 H100s or the search word.
-    const sentence = { what: 'H100', quantity: 192, deliver_by: by(), max_total: 400 }
+    const sentence = {
+      what: 'H100',
+      quantity: 192,
+      deliver_by: by(),
+      max_total: 400,
+      asked_in_words: '192 H100 hours by Friday, no more than $400',
+    }
     const asked = await agent.call('want', {
       ...sentence,
       business_name: 'Zushi Labs',
       country: 'JP',
       name: 'Ops',
     })
-    const relay = asked.text.split('\n\n')[1] ?? ''
+    const relay = asked.text.split('\n\n')[2] ?? ''
     expect(relay).toContain('lets "Ops" commit only with')
     expect(relay).toContain('Then it books 192 units of "Test H100 hour" for $384 in total')
     const waiting = await agent.call('status', {})
@@ -347,6 +511,7 @@ describe('a want from an agent whose person has no business', () => {
       quantity: 192,
       deliver_by: by(),
       max_total: 400,
+      asked_in_words: WORDS,
       business_name: 'Zushi Labs',
       country: 'JP',
     }
@@ -374,6 +539,111 @@ describe('a want from an agent whose person has no business', () => {
     expect(setupAskJson.safeParse(fake.asks[0]).success).toBe(true)
   })
 
+  it('runs no tender from the setup path, and proposes no setup when one is asked for', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'avow-mcp-want-setup-'))
+    const store = fileStore(join(dir, SANDBOX_DIR))
+    const fake = avow()
+    const agent = mcpAgent(dir, { fetch: fake.fetch })
+    const told = await agent.call('want', {
+      what: 'H100 hour',
+      quantity: 192,
+      deliver_by: by(),
+      max_total: 400,
+      asked_in_words: '192 H100 hours',
+      business_name: 'Zushi Labs',
+      country: 'JP',
+      tender: true,
+    })
+    expect(told.isError).toBe(true)
+    expect(told.text).toMatch(
+      /A tender runs only for an agent that already holds a buyer's mandate/,
+    )
+    expect(fake.asks).toEqual([])
+    expect(await loadPendingWant(store)).toBeNull()
+  })
+
+  it("refuses the founder's run whatever its words say, and a want with no words, with nothing sent", async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'avow-mcp-want-setup-'))
+    const fake = avow()
+    const agent = mcpAgent(dir, { fetch: fake.fetch })
+    const founder = {
+      what: 'H100',
+      quantity: 8,
+      deliver_by: by(),
+      max_total: 400,
+      business_name: "Shaun's Company",
+      country: 'JP',
+    }
+    // 8 H100s for 24 hours read as 8 of a bare model name. The best fit, "Test H100 hour", is
+    // sold by the hour, so the count alone is refused however the length was said.
+    for (const words of [
+      WORDS,
+      '8 H100s, 24h, by Friday',
+      'a 24-hour job on 8 H100s',
+      '8 H100s for a 24-hour window',
+      '8 H100s for 24 straight hours',
+      'twenty-four hours of 8 H100s',
+      '8 H100s by Friday',
+    ]) {
+      const bare = await agent.call('want', { ...founder, asked_in_words: words })
+      expect(bare.isError, words).toBe(true)
+      expect(bare.structured, words).toEqual({
+        status: 'restate',
+        reason: 'want.unit_missing',
+        nextStep: nextStepFacts('want.unit_missing'),
+      })
+      expect(bare.text, words).toMatch(
+        /^The best fit, "Test H100 hour", is sold by the hour, and what names no unit of time, so name it in what, as "H100 hour", and count quantity in it\./,
+      )
+      expect(bare.text, words).toMatch(/state the total in the seller's unit in asked_in_words/i)
+    }
+    // Naming the unit and still asking for 8 is refused before any offer is read.
+    const short = await agent.call('want', {
+      ...founder,
+      what: 'H100 hour',
+      asked_in_words: WORDS,
+    })
+    expect(short.structured).toEqual({
+      status: 'restate',
+      reason: 'want.quantity_unaccounted',
+      nextStep: nextStepFacts('want.quantity_unaccounted'),
+    })
+    expect(short.text).toContain('such as 192 H100 hours (8 H100s for 24 hours)')
+    // A want with no words can't be checked, so it's refused and asked for them, and words a page
+    // couldn't show are refused with how to write them.
+    const unsaid = await agent.call('want', { ...founder, what: 'H100 hour', quantity: 192 })
+    expect(unsaid.text).toContain(
+      "What to do next. Call `want` with `asked_in_words` holding your person's request",
+    )
+    expect(unsaid.structured).toEqual({
+      status: 'restate',
+      reason: 'want.words_missing',
+      nextStep: nextStepFacts('want.words_missing'),
+    })
+    expect(unsaid.text).toMatch(/^Give asked_in_words/)
+    const unreadable = await agent.call('want', {
+      ...founder,
+      what: 'H100 hour',
+      quantity: 192,
+      asked_in_words: '8 H100s\nfor 24 hours',
+    })
+    expect(unreadable.structured).toEqual({
+      status: 'restate',
+      reason: 'want.words_unreadable',
+      nextStep: nextStepFacts('want.words_unreadable'),
+    })
+    expect(unreadable.text).toContain("Write your person's request again in one plain line")
+    // None of them asked a seller, proposed a setup or kept a want.
+    expect(fake.asks).toEqual([])
+    expect(fake.quoteAsks).toEqual([])
+    expect(await loadPendingWant(fileStore(join(dir, SANDBOX_DIR)))).toBeNull()
+    // The total in the seller's unit passes, and the reading says it in the unit of the fit it
+    // passed against, never as 192 of a bare model name.
+    const right = await agent.call('want', { ...founder, quantity: 192, asked_in_words: WORDS })
+    expect(right.structured.status).toBe('waiting_for_approval')
+    expect(right.structured.reading).toMatch(/^8 H100s × 24 hours = 192 H100 hours, by /)
+  })
+
   it('says when no test seller fits, sending nothing', async () => {
     const dir = mkdtempSync(join(tmpdir(), 'avow-mcp-want-setup-'))
     const fake = avow()
@@ -383,16 +653,34 @@ describe('a want from an agent whose person has no business', () => {
       quantity: 192,
       deliver_by: by(),
       max_total: 300,
+      asked_in_words: WORDS,
       business_name: 'Zushi Labs',
       country: 'JP',
     })
     expect(none.isError).toBe(false)
     expect(none.structured).toMatchObject({ status: 'no_fit' })
-    expect(none.text).toMatch(/^No test seller's offer fits 192 units/)
+    expect(none.text).toMatch(/\n\nNo test seller's offer fits 192 units/)
+    expect(none.structured.reading).toMatch(/^8 H100s × 24 hours = 192 H100 hours/)
     expect(fake.asks).toEqual([])
     const bare = await agent.call('want', {})
     expect(bare.isError).toBe(true)
     expect(bare.text).toMatch(/^Call want with what, quantity, deliver_by and max_total/)
+    // A what that names no unit has no reading line until an offer is read, so neither the ask
+    // for the business nor the answer that nothing fits says "192 H100s".
+    const model = { what: 'H100', quantity: 192, deliver_by: by(), asked_in_words: WORDS }
+    const unnamed = await agent.call('want', { ...model, max_total: 300 })
+    expect(unnamed.structured).toMatchObject({ status: 'needs_business' })
+    expect(unnamed.structured.reading).toBeUndefined()
+    expect(unnamed.text).not.toMatch(/192 H100s/)
+    const unfit = await agent.call('want', {
+      ...model,
+      max_total: 300,
+      business_name: 'Zushi Labs',
+      country: 'JP',
+    })
+    expect(unfit.structured).toMatchObject({ status: 'no_fit' })
+    expect(unfit.structured.reading).toBeUndefined()
+    expect(unfit.text).not.toMatch(/192 H100s/)
   })
 
   it('orders nothing when Avow serves no approval for the setup booking', async () => {
@@ -400,7 +688,13 @@ describe('a want from an agent whose person has no business', () => {
     const store = fileStore(join(dir, SANDBOX_DIR))
     const fake = avow()
     const agent = mcpAgent(dir, { fetch: fake.fetch })
-    const sentence = { what: 'H100 hour', quantity: 192, deliver_by: by(), max_total: 400 }
+    const sentence = {
+      what: 'H100 hour',
+      quantity: 192,
+      deliver_by: by(),
+      max_total: 400,
+      asked_in_words: WORDS,
+    }
     const asked = await agent.call('want', {
       ...sentence,
       business_name: 'Zushi Labs',
@@ -438,6 +732,7 @@ describe('a want from an agent whose person has no business', () => {
       quantity: 192,
       deliver_by: by(),
       max_total: 400,
+      asked_in_words: WORDS,
       business_name: 'Zushi Labs',
       country: 'JP',
     })
@@ -448,22 +743,24 @@ describe('a want from an agent whose person has no business', () => {
     expect(fake.asks).toHaveLength(1)
     const terms = fake.asks[0]?.terms as Record<string, Record<string, unknown>>
     const booking = terms.booking as Record<string, Record<string, Record<string, unknown>>>
+    // A booking at the seller's firm quote carries the budget beside it too, at the want's $400.
+    expect(terms.budget).toMatchObject({ amount: '400000000', weeklyTotal: '1200000000' })
     expect(booking.quote?.signed?.message).toMatchObject({
       unitPrice: '2000000',
       quantity: 192,
       buyerKey: fake.quoteAsks[0]?.buyerKey,
     })
-    expect(booking.reserve).toBe('192000000')
-    expect(terms.buyer).toMatchObject({ capPerCommitment: '192000000' })
+    expect(booking.reserve).toBe('76800000')
+    expect(terms.buyer).toMatchObject({ capPerCommitment: '76800000' })
     expect(asked.structured).toMatchObject({
-      firmQuote: { outcome: 'agreed', opening: 337.92, agreed: 384, reserve: 192 },
+      firmQuote: { outcome: 'agreed', opening: 337.92, agreed: 384, reserve: 76.8 },
     })
-    expect(asked.text).toMatch(/Send your person the next eight sentences as they are\./)
-    const relay = asked.text.split('\n\n')[1] ?? ''
+    expect(asked.text).toMatch(/then the next nine sentences as they are\./)
+    const relay = asked.text.split('\n\n')[2] ?? ''
     expect(relay).toMatch(
       /^Tinderbrook Compute \(test business\) asked \$422\.40\. Its agent agreed \$384\. One approval with a new passkey/,
     )
-    expect(relay).toContain('Then it books 192 H100 hours for $384 in total and holds $192')
+    expect(relay).toContain('Then it books 192 H100 hours for $384 in total and holds $76.80')
     expect(asked.text).toContain(
       "The seller's agent signed a firm quote for these exact terms at $384",
     )
@@ -493,6 +790,7 @@ describe('a want from an agent whose person has no business', () => {
       quantity: 192,
       deliver_by: by(),
       max_total: 400,
+      asked_in_words: WORDS,
       business_name: 'Zushi Labs',
       country: 'JP',
     })
@@ -501,7 +799,7 @@ describe('a want from an agent whose person has no business', () => {
     expect(asked.structured).toMatchObject({
       firmQuote: { outcome: 'ask_refused', opening: 337.92, reason: 'offer.unknown' },
     })
-    const relay = asked.text.split('\n\n')[1] ?? ''
+    const relay = asked.text.split('\n\n')[2] ?? ''
     expect(relay).toMatch(
       /^This agent asked Tinderbrook Compute \(test business\) for a firm price, opening at \$337\.92, and Avow refused the ask before Tinderbrook Compute \(test business\) saw it, with offer\.unknown \(Avow holds no listing of that offer version for this business\), so nothing is agreed yet and this setup approves no booking\./,
     )

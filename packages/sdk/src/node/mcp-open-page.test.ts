@@ -11,7 +11,7 @@ vi.mock('../moderato.js', async (original) => ({
 }))
 
 const { mcpAgent } = await import('./mcp.js')
-const { approvalOpener } = await import('./open-approval.js')
+const { approvalOpener, PAIRING_LEADS } = await import('./open-approval.js')
 
 const json = (body: unknown, status = 200) =>
   new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } })
@@ -75,7 +75,13 @@ describe('connect on the same computer', () => {
     expect(launched).toEqual([[`https://testnet.avow.finance/#approve-${key}`]])
     expect(asked.structured).toMatchObject({ at: 'waiting', opened: true })
     expect(asked.text).toContain('Opened the approval page in the default browser on this computer')
-    expect(asked.text).toMatch(/pairing code [A-Z0-9-]+/)
+    // The code leads the answer on a line of its own, since the person is looking at the page.
+    const code = (asked.structured as { pairingCode: string }).pairingCode
+    expect(asked.text.split('\n\n')[0]).toBe(
+      `Pairing code: ${code}. Check the page shows the same code.`,
+    )
+    expect(asked.structured).toMatchObject({ sayFirst: asked.text.split('\n\n')[0] })
+    expect(asked.text.split('\n\n')[1]).toBe(PAIRING_LEADS)
     expect(asked.text).not.toContain('Send your person this link')
 
     // Asking again and reading where it stands open nothing more.
@@ -107,6 +113,7 @@ describe('connect on the same computer', () => {
       {},
     )
     expect(asked.structured).toMatchObject({ at: 'waiting', opened: false })
+    expect(asked.text).not.toMatch(/^Pairing code/)
     expect(asked.text).toContain('Send your person this link')
     expect(launched).toEqual([])
   })

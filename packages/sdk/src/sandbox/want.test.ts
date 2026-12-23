@@ -26,6 +26,7 @@ import {
   wantChange,
   wantSearch,
 } from './want.js'
+import { WantWordsRefused } from './want-quantity.js'
 
 const HOUR = 3600n
 const NOW = 1_800_000_000n
@@ -288,6 +289,103 @@ describe('what a want finds', () => {
   })
 })
 
+describe('a want held to its words where its fits are read', () => {
+  const hourly = gpuHour(sellerId(1), 3)
+  /** The same offer sold by the piece, at a lower price, so it ranks first. */
+  const pass: ServiceOfferVersion = {
+    ...gpuHour(sellerId(2), 2),
+    item: { ...hourly.item, name: 'Test GPU pass' },
+  }
+  const refusal = async (found: Promise<unknown>) => {
+    const error = await found.then(
+      () => null,
+      (e: unknown) => e,
+    )
+    return error instanceof WantWordsRefused ? error.problem.code : error
+  }
+
+  it('refuses a count sent as the quantity of an offer sold by the hour, whatever the words say', async () => {
+    const { deps: d } = deps({ listed: [hourly] })
+    for (const words of [
+      '2 GPUs for 2 hours by tomorrow, no more than $20',
+      '2 GPUs, 2h',
+      'a 2-hour job on 2 GPUs',
+      '2 GPUs for a 2-hour window',
+      '2 GPUs for 2 straight hours',
+      'two hours of 2 GPUs',
+      '2 GPUs by tomorrow',
+    ]) {
+      const asked = { ...want, what: 'gpu', quantity: 2, words }
+      expect(await refusal(discoverForWant(d, asked, NOW)), words).toBe('want.unit_missing')
+      // The same refusal reaches whatever would order, propose or bargain.
+      expect(await refusal(chooseForWant(d, asked)), words).toBe('want.unit_missing')
+    }
+  })
+
+  it('finds the fits once the quantity is the total, counted or stated', async () => {
+    const { deps: d } = deps({ listed: [hourly] })
+    for (const words of ['2 GPUs for 2 hours', '4 GPU hours by tomorrow']) {
+      const found = await discoverForWant(d, { ...want, what: 'gpu', quantity: 4, words }, NOW)
+      expect(
+        found.candidates.map((c) => c.version),
+        words,
+      ).toEqual([hourly])
+    }
+  })
+
+  it('refuses a want that names its unit before anything is read', async () => {
+    const { deps: d } = deps({ listed: [hourly] })
+    let searched = 0
+    const counting = {
+      ...d,
+      search: (input: Parameters<typeof d.search>[0]) => {
+        searched++
+        return d.search(input)
+      },
+    }
+    const asked = { ...want, quantity: 2, words: '2 GPUs for 2 hours' }
+    expect(await refusal(discoverForWant(counting, asked, NOW))).toBe('want.quantity_unaccounted')
+    expect(searched).toBe(0)
+  })
+
+  it('holds a thing sold by the piece to its count alone', async () => {
+    const { deps: d } = deps({ listed: [pass] })
+    const asked = { ...want, what: 'gpu', quantity: 2 }
+    const held = await discoverForWant(d, { ...asked, words: '2 GPU passes for 6 hours' }, NOW)
+    expect(held.candidates.map((c) => c.version)).toEqual([pass])
+    expect(await refusal(discoverForWant(d, { ...asked, words: '3 GPU passes' }, NOW))).toBe(
+      'want.quantity_unaccounted',
+    )
+  })
+
+  it('leaves out a lower fit the words do not account for, and refuses on the best alone', async () => {
+    const { deps: d } = deps({ listed: [hourly, pass] })
+    const asked = { ...want, what: 'gpu', quantity: 2, words: '2 GPU passes for 6 hours' }
+    // The pass ranks first and takes 2 as a count. The hourly offer would need 12.
+    const found = await discoverForWant(d, asked, NOW)
+    expect(found.candidates.map((c) => c.version)).toEqual([pass])
+  })
+
+  it('leaves out a fit sold by another unit of time than the one what names', async () => {
+    const daily: ServiceOfferVersion = {
+      ...gpuHour(sellerId(3), 1),
+      item: { ...hourly.item, name: 'Test GPU day' },
+    }
+    const { deps: d } = deps({ listed: [daily, hourly] })
+    const found = await discoverForWant(d, { ...want, what: 'GPU hour', quantity: 4 }, NOW)
+    expect(found.candidates.map((c) => c.version)).toEqual([hourly])
+    // A what that names no unit keeps both, and holds each to its own unit once words come.
+    const bare = await discoverForWant(d, { ...want, what: 'GPU', quantity: 4 }, NOW)
+    expect(bare.candidates.map((c) => c.version)).toEqual([daily, hourly])
+  })
+
+  it('holds a want that carries no words to nothing', async () => {
+    const { deps: d } = deps({ listed: [hourly] })
+    const found = await discoverForWant(d, { ...want, what: 'gpu', quantity: 2 }, NOW)
+    expect(found.candidates.map((c) => c.version)).toEqual([hourly])
+  })
+})
+
 describe('what a want chooses', () => {
   it('books the best fit the mandate check passes, built at the moment it was checked', async () => {
     const offer = gpuHour(sellerId(1), 4)
@@ -513,6 +611,22 @@ describe('a want whose best fit lists over the budget and opens its price', () =
     expect(await chooseForWant(d.deps, want)).toMatchObject({ kind: 'book' })
   })
 
+  it('names what it passed over when the soonest the person asked for is a seller to bargain with', async () => {
+    const [a, b] = [sellerId(1), sellerId(2)]
+    // The fixed fit delivers in 6 hours, and the one to bargain for in 1.
+    const d = deps({
+      tested: sellers(
+        { id: a, name: 'Open (test business)', offers: [open(a)] },
+        { id: b, name: 'Fixed (test business)', offers: [gpuHour(b, 5, 6n)] },
+      ),
+    })
+    const choice = await chooseForWant(d.deps, { ...want, pick: 'soonest' })
+    expect(choice).toMatchObject({ kind: 'bargain', picked: { pick: 'soonest', by: 'asked' } })
+    expect(
+      choice.kind === 'bargain' && choice.picked?.behind.map((c) => c.version.supplier),
+    ).toEqual([b])
+  })
+
   it('passes a fit to bargain for over when the mandate refuses the opening, saying what would change', async () => {
     const seller = sellerId(1)
     const d = deps({
@@ -524,5 +638,141 @@ describe('a want whose best fit lists over the budget and opens its price', () =
       kind: 'needs_approval',
       best: { candidate: { bargain: true }, change: { kind: 'name_supplier', supplier: seller } },
     })
+  })
+})
+
+describe('a want under a weekly budget with a way to pick set once', () => {
+  /** The mandate a weekly budget lands, $20 a booking and $60 in total. */
+  const BUDGET: Mandate = {
+    ...MANDATE,
+    categories: ['compute', 'service'],
+    capPerCommitment: dollars(20),
+    capOpenReserves: dollars(20),
+    priceCapPerCommitment: dollars(20),
+    pricePeriodLimit: { amount: dollars(60), period: 7n * 86_400n },
+  }
+  const cheapSlow = gpuHour(sellerId(1), 3, 6n)
+  const dearFast = gpuHour(sellerId(2), 4, 1n)
+  const middle = gpuHour(sellerId(3), 4, 3n)
+  const all = [cheapSlow, dearFast, middle]
+
+  it('books the soonest delivered among every fit it checked, naming the others it checked', async () => {
+    const { deps: d } = deps({ listed: all })
+    const choice = await chooseForWant(
+      {
+        ...d,
+        mandate: async () => BUDGET,
+        beganAsBudget: async () => true,
+        preference: async () => 'soonest',
+      },
+      want,
+    )
+    expect(choice.kind === 'book' && choice.candidate.version).toBe(dearFast)
+    expect(choice.kind === 'book' && choice.picked).toMatchObject({
+      pick: 'soonest',
+      by: 'preference',
+    })
+    expect(choice.kind === 'book' && choice.picked?.behind.map((c) => c.version)).toEqual([
+      cheapSlow,
+      middle,
+    ])
+  })
+
+  it('books the cheapest under a weekly budget with no way to pick set, naming what it passed over', async () => {
+    const { deps: d } = deps({ listed: all })
+    const choice = await chooseForWant(
+      { ...d, mandate: async () => BUDGET, beganAsBudget: async () => true },
+      want,
+    )
+    expect(choice.kind === 'book' && choice.candidate.version).toBe(cheapSlow)
+    expect(choice.kind === 'book' && choice.picked).toMatchObject({
+      pick: 'cheapest',
+      by: 'budget_default',
+    })
+    expect(choice.kind === 'book' && choice.picked?.behind.map((c) => c.version)).toEqual([
+      dearFast,
+      middle,
+    ])
+  })
+
+  it('names only fits the check passed, never one it refused or never read', async () => {
+    const { deps: d } = deps({
+      listed: all,
+      refuse: (offer) => (offer === dearFast ? {} : null),
+    })
+    const choice = await chooseForWant(
+      {
+        ...d,
+        mandate: async () => BUDGET,
+        beganAsBudget: async () => true,
+        preference: async () => 'soonest',
+      },
+      want,
+    )
+    // The soonest was refused, so the next soonest that passed is booked.
+    expect(choice.kind === 'book' && choice.candidate.version).toBe(middle)
+    expect(choice.kind === 'book' && choice.picked?.behind.map((c) => c.version)).toEqual([
+      cheapSlow,
+    ])
+  })
+
+  it('books the cheapest when the person said in this want to stop picking the kept way', async () => {
+    const { deps: d } = deps({ listed: all })
+    const choice = await chooseForWant(
+      {
+        ...d,
+        mandate: async () => BUDGET,
+        beganAsBudget: async () => true,
+        preference: async () => 'soonest',
+      },
+      { ...want, ignoreKeptPick: true },
+    )
+    expect(choice.kind === 'book' && choice.candidate.version).toBe(cheapSlow)
+    expect(choice.kind === 'book' && choice.picked?.by).toBe('budget_default')
+  })
+
+  it("ignores the preference under a mandate that isn't a weekly budget", async () => {
+    const { deps: d } = deps({ listed: all })
+    const choice = await chooseForWant({ ...d, preference: async () => 'soonest' }, want)
+    expect(choice.kind === 'book' && choice.candidate.version).toBe(cheapSlow)
+    expect(choice.kind === 'book' && choice.picked).toBeNull()
+  })
+
+  it('takes what the person said in this want over what they set once, under any mandate', async () => {
+    const { deps: d } = deps({ listed: all })
+    const choice = await chooseForWant(
+      { ...d, preference: async () => 'soonest' },
+      { ...want, pick: 'cheapest' },
+    )
+    expect(choice.kind === 'book' && choice.candidate.version).toBe(cheapSlow)
+    expect(choice.kind === 'book' && choice.picked?.by).toBe('asked')
+  })
+
+  it("reads the budget on the key's first mandate, so a replacement never changes how it picks", async () => {
+    const { deps: d } = deps({ listed: all })
+    // The key began under the budget, and a later mandate that replaced it isn't shaped as one.
+    const replaced = { ...BUDGET, replaces: `0x${'ab'.repeat(32)}` as `0x${string}` }
+    const began = await chooseForWant(
+      {
+        ...d,
+        mandate: async () => replaced,
+        beganAsBudget: async () => true,
+        preference: async () => 'soonest',
+      },
+      want,
+    )
+    expect(began.kind === 'book' && began.candidate.version).toBe(dearFast)
+    // A key that began otherwise picks by the usual ranking, whatever its mandate now looks like.
+    const not = await chooseForWant(
+      {
+        ...d,
+        mandate: async () => BUDGET,
+        beganAsBudget: async () => false,
+        preference: async () => 'soonest',
+      },
+      want,
+    )
+    expect(not.kind === 'book' && not.candidate.version).toBe(cheapSlow)
+    expect(not.kind === 'book' && not.picked).toBeNull()
   })
 })

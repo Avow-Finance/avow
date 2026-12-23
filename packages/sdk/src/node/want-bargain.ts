@@ -1,4 +1,5 @@
 import { formatUsd, quotedText, type ThreadOrder } from '@avow-finance/spec'
+import type { JsonFacts } from '../json-facts.js'
 import { threadAgreement } from '../sandbox/thread-agreement.js'
 import { momentWords } from '../sandbox/time-words.js'
 import type { Want, WantChoice, WantReceipt } from '../sandbox/want.js'
@@ -13,6 +14,8 @@ import {
   bookedFacts,
   cancelAndDisputeWords,
   fundedHead,
+  rankedFacts,
+  rankedWords,
   sellerWords,
 } from './want.js'
 
@@ -88,7 +91,14 @@ export function bargainedLines(
   const moves = bargainMoveWords(choice, order, want)
   const r = bargainReceipt(order, now)
   const head = bargainBookedHead(choice, order, now, want.offsetMinutes)
-  if (!r || !head) return [...moves, threadOutcomeSentence(outcome), STRANGERS_WORDS]
+  if (!r || !head) {
+    return [
+      ...moves,
+      threadOutcomeSentence(outcome),
+      ...rankedWords(choice.picked),
+      STRANGERS_WORDS,
+    ]
+  }
   const at = (unix: bigint) => momentWords(unix, want.offsetMinutes)
   return [
     ...bookedHeadLines(head),
@@ -97,13 +107,14 @@ export function bargainedLines(
     `The seller is ${sellerWords(choice.candidate)}. Bought ${units(r.quantity)} of ${quotedText(r.item)} for ${formatUsd(r.price)}, ${formatUsd(r.unitPrice)} a unit, the price both agents agreed. The price is paid outside the lock, by the route the offer names, and the reserve backs only the charges below.`,
     acceptanceSentence(head.acceptance, at(r.acceptBy)),
     ...cancelAndDisputeWords(r, want.offsetMinutes),
+    ...rankedWords(choice.picked),
     STRANGERS_WORDS,
   ]
 }
 
 /** Where a bargain stands while it runs, the moves first. */
 export function bargainingLines(choice: Bargain, order: ThreadOrder, want: Want): string[] {
-  return [...bargainMoveWords(choice, order, want), stands(order)]
+  return [...bargainMoveWords(choice, order, want), stands(order), ...rankedWords(choice.picked)]
 }
 
 /**
@@ -116,7 +127,7 @@ export function bargainFacts(
   order: ThreadOrder | null,
   want: Want,
   now: bigint,
-): Record<string, unknown> {
+): JsonFacts {
   const dollars = (micros: bigint) => Number(micros) / 1_000_000
   const r = order ? bargainReceipt(order, now) : null
   const steps = order ? bargainSteps(order.thread) : []
@@ -131,6 +142,7 @@ export function bargainFacts(
       asked: dollars(choice.candidate.quote.total),
       budget: dollars(want.maxTotal),
     },
+    picked: rankedFacts(choice.picked),
     moves: steps.map((s) => ({
       side: s.side,
       kind: s.kind,

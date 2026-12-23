@@ -1,4 +1,5 @@
 import {
+  DEMO_GPU_SUPPLIER,
   encodeApiBody,
   SANDBOX_PATHS,
   TRIAL_BUYER_REASONS,
@@ -9,7 +10,8 @@ import { generatePrivateKey, privateKeyToAccount } from 'viem/accounts'
 import { describe, expect, it, vi } from 'vitest'
 import { memoryStore } from '../sandbox/store.js'
 import { deployment, LOCK, supplier } from '../test/sandbox-business.js'
-import { approvalOpener } from './open-approval.js'
+import { SELLER, testPing, testSellersList } from '../test/test-sellers.js'
+import { approvalOpener, PAIRING_LEADS } from './open-approval.js'
 import { cancelledLine, readSetUpArgs } from './set-up.js'
 import { readSetupInput } from './setup-input.js'
 
@@ -18,7 +20,9 @@ vi.mock('../moderato.js', async (original) => ({
   moderatoClient: () => ({ readContract: async () => LOCK, getCode: async () => '0x6080' }),
 }))
 
-const { mcpSetup, setupAnswer, setupTools, SETUP_TOOL_DEFS } = await import('./mcp-setup.js')
+const { mcpSetup, setupAnswer, setupTools, SETUP_TOOL_DEFS, testSellerCategoryProblem } =
+  await import('./mcp-setup.js')
+const { onceConnected, SETUP_BOOKS_NOTHING, WANT_FIRST } = await import('./want-first.js')
 
 const NOW = Math.floor(Date.now() / 1000)
 const json = (body: unknown, status = 200) =>
@@ -217,6 +221,58 @@ describe("a setup's categories and trial", () => {
   })
 })
 
+describe('a setup set_up_avow proposes, beside want', () => {
+  it('says it approves no booking, which want would have, only where it proposed one', async () => {
+    const avow = waitingAvow()
+    const tools = setupTools({ store: memoryStore(), fetch: avow.fetch })
+    const started = await tools.call('set_up_avow', input)
+    expect(started.isError).toBe(false)
+    expect(started.text.endsWith(SETUP_BOOKS_NOTHING)).toBe(true)
+    // Reading where it stands proposes nothing, so it adds nothing.
+    const read = await tools.call('setup_status', {})
+    expect(read.structured).toMatchObject({ at: 'waiting' })
+    expect(read.text).not.toContain(SETUP_BOOKS_NOTHING)
+  })
+
+  it("names book for Avow's demo GPU supplier when the setup names it, and want for the rest", async () => {
+    const avow = waitingAvow()
+    const tools = setupTools({ store: memoryStore(), fetch: avow.fetch })
+    const started = await tools.call('set_up_avow', {
+      ...input,
+      buyer: { ...input.buyer, suppliers: [DEMO_GPU_SUPPLIER] },
+    })
+    expect(started.structured).toMatchObject({ at: 'waiting', demoGpu: true })
+    expect(started.text).toContain(onceConnected(true))
+    // The quickstart's setup books the demo supplier with book, so want isn't offered in its place.
+    expect(started.text).not.toContain(SETUP_BOOKS_NOTHING)
+    const read = await tools.call('setup_status', {})
+    expect(read.text).toContain(onceConnected(true))
+  })
+
+  it('refuses categories that hold none of what a named test seller sells, and only those', () => {
+    const service = testSellersList[0]
+    if (!service) throw new Error('no test seller')
+    const sellers = [{ ...service, offers: [testPing] }]
+    const problem = testSellerCategoryProblem(
+      { suppliers: [SELLER], categories: ['compute'] },
+      sellers,
+    )
+    expect(problem).toContain('sells only service')
+    expect(problem).toContain(WANT_FIRST)
+    // A category it sells, no categories at all, or a supplier the sandbox doesn't list, pass.
+    expect(
+      testSellerCategoryProblem(
+        { suppliers: [SELLER], categories: ['compute', 'service'] },
+        sellers,
+      ),
+    ).toBeNull()
+    expect(testSellerCategoryProblem({ suppliers: [SELLER] }, sellers)).toBeNull()
+    expect(
+      testSellerCategoryProblem({ suppliers: ['sandbox-gpu'], categories: ['compute'] }, sellers),
+    ).toBeNull()
+  })
+})
+
 describe('the setup tools', () => {
   it('are three, one to start or resume, one to read and one to cancel', () => {
     expect(SETUP_TOOL_DEFS.map((t) => t.name)).toEqual([
@@ -344,7 +400,13 @@ describe('the setup tools', () => {
     expect(launched).toEqual([[`https://testnet.avow.finance/#setup-${'ab'.repeat(16)}`]])
     expect(first.structured).toMatchObject({ at: 'waiting', opened: true })
     expect(first.text).toContain('Opened the approval page in the default browser on this computer')
-    expect(first.text).toContain('pairing code')
+    // The person's eyes are on the page, so the code leads, on a line of its own.
+    const code = (first.structured as { pairingCode: string }).pairingCode
+    expect(first.text.split('\n\n')[0]).toBe(
+      `Pairing code: ${code}. Check the page shows the same code.`,
+    )
+    expect(first.structured).toMatchObject({ sayFirst: first.text.split('\n\n')[0] })
+    expect(first.text.split('\n\n')[1]).toBe(PAIRING_LEADS)
     // A server started afresh resumes the same request, which it didn't make, so nothing opens.
     const resumed = await setupTools({ store, fetch: avow.fetch, opener }).call('set_up_avow', {})
     expect(resumed.structured).toMatchObject({ opened: false })
@@ -373,6 +435,8 @@ describe('the setup tools', () => {
       input,
     )
     expect(started.structured).toMatchObject({ opened: false })
+    expect(started.structured).not.toHaveProperty('sayFirst')
+    expect(started.text).not.toMatch(/^Pairing code/)
     expect(started.text).toContain('Send your person this link')
     expect(started.text).toContain(`#setup-${'ab'.repeat(16)}`)
   })

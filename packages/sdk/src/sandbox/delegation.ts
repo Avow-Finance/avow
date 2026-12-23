@@ -1,5 +1,6 @@
 import {
   type AuthorityLimits,
+  isSetupBudgetMandate,
   type Mandate,
   type MandateChain,
   type PricePeriodLimit,
@@ -177,6 +178,7 @@ export async function agentDelegation(
   })
 
   const signer: ParentSigner = createParentSigner({
+    beganAsBudget: isSetupBudgetMandate(item.mandate.message),
     key: agentKey,
     domain,
     token,
@@ -239,6 +241,8 @@ export async function agentDelegation(
         business: item.business,
         agentKey: agentKey.accessKeyAddress,
         mandate: chain.current.proof,
+        // The folder's mandate is the one the agent's key was put on with, first in its chain.
+        keyMandate: item.mandate,
         sliceId: slice.message.sliceId,
         label: ask.label ?? null,
         suppliers: item.suppliers,

@@ -28,7 +28,7 @@ import { deployment, LOCK } from './sandbox-business.js'
 export const TINDERBROOK = `sandbox-${'7a'.repeat(20)}`
 export const BUYER = 'sandbox-zushi'
 
-/** Tinderbrook's test H100 hour, $2 a unit with half the price charged for a no-show. */
+/** Tinderbrook's test H100 hour, $2 a unit with a fifth of the price charged for a no-show. */
 export const h100: ServiceOfferVersion = {
   supplier: TINDERBROOK,
   item: {
@@ -45,7 +45,7 @@ export const h100: ServiceOfferVersion = {
     dailyCapacity: 3,
     freeCancelWindow: 900n,
     lateCancellationBps: 2_000,
-    noShowBps: 5_000,
+    noShowBps: 2_000,
     payment: { route: 'invoice', dueAfterDelivery: 604_800n },
   },
 }
@@ -74,9 +74,27 @@ export function avow(
     quote?: (ask: FirmQuoteAsk, buyerKey: string) => Promise<FirmQuoteAskStanding>
     /** Refuses every firm quote ask with this reason, as Avow refuses one before any seller sees it. */
     refuseQuoteAsks?: { status: number; reason: string; message: string }
+    /** Whether Avow takes a buyer's withdrawal of its firm quote ask. Left out, it has no such route. */
+    withdrawals?: boolean
+    /** Answers every setup ask with this in place of a request that waits, such as a refusal. */
+    answerSetups?: { status: number; body: unknown }
+    /** Waited on before a setup ask is answered, so a test can read the folder with one in flight. */
+    beforeSetup?: (nth: number) => Promise<void>
+    /**
+     * Whether Avow takes a setup that offers a budget, as its setup choices say. Left out, it does.
+     * False answers as a deployment from before budgets, with no such route.
+     */
+    budgets?: boolean
+    /** Whether Avow takes a setup that offers several bookings. Left out, it says nothing of it. */
+    options?: boolean
+    /** Test sellers listed beside the one, each by its id with the offer it lists. */
+    others?: { businessId: string; name: string; offer: ServiceOfferVersion }[]
   } = {},
 ) {
   const quoteAsks: { ask: FirmQuoteAsk; buyerKey: string }[] = []
+  const standings = new Map<string, FirmQuoteAskStanding>()
+  const withdrawnAsks: string[] = []
+  const withdrawnBy: string[] = []
   const asks: Record<string, unknown>[] = []
   const orders: Record<string, unknown>[] = []
   const searches: unknown[] = []
@@ -96,10 +114,16 @@ export function avow(
             name: 'Tinderbrook Compute (test business)',
             offers: [toWire(o.offer ?? h100)],
           },
+          ...(o.others ?? []).map(({ offer, ...s }) => ({ ...s, offers: [toWire(offer)] })),
         ],
       })
     }
     if (path === SANDBOX_PATHS.setupCeilings) return json(CEILINGS)
+    if (path === SANDBOX_PATHS.setupChoices) {
+      return o.budgets === false
+        ? json({ error: { reason: 'request.invalid', message: 'No such route' } }, 404)
+        : json({ budget: true, ...(o.options === undefined ? {} : { options: o.options }) })
+    }
     const body = init?.body ? JSON.parse(new TextDecoder().decode(init.body as Uint8Array)) : {}
     if (path === SANDBOX_PATHS.firmQuoteAsks && o.refuseQuoteAsks) {
       const { status, reason, message } = o.refuseQuoteAsks
@@ -110,10 +134,22 @@ export function avow(
       const ask = firmQuoteAskJson.parse(body)
       const buyerKey = signer(path, init)
       quoteAsks.push({ ask, buyerKey })
-      return json(toWire(await o.quote(ask, buyerKey)))
+      const standing = await o.quote(ask, buyerKey)
+      standings.set(standing.id, standing)
+      return json(toWire(standing))
+    }
+    const withdrawing = [...standings.values()].find(
+      (s) => o.withdrawals && path === SANDBOX_PATHS.firmQuoteWithdrawal(s.id),
+    )
+    if (withdrawing) {
+      withdrawnAsks.push(withdrawing.id)
+      withdrawnBy.push(signer(path, init))
+      return json(toWire({ ...withdrawing, answer: { kind: 'withdrawn' } }))
     }
     if (path === SANDBOX_PATHS.setupRequests) {
       asks.push(body)
+      await o.beforeSetup?.(asks.length)
+      if (o.answerSetups) return json(o.answerSetups.body, o.answerSetups.status)
       // Asking again while the setup waits answers the same request, and once it lapsed a new one.
       const lapsed = (request?.status as { state: string } | undefined)?.state === 'expired'
       if (!request || lapsed) {
@@ -133,6 +169,10 @@ export function avow(
       return json(request)
     }
     if (request && path === SANDBOX_PATHS.setupRequest(request.id as string)) return json(request)
+    if (request && path === SANDBOX_PATHS.setupCancel(request.id as string)) {
+      request = { ...request, status: { state: 'cancelled', at: String(now()) } }
+      return json(request)
+    }
     if (request && path === SANDBOX_PATHS.setupBooking(request.id as string)) {
       return json({ booking })
     }
@@ -142,9 +182,11 @@ export function avow(
       if (!search.ok) throw new Error('the search parses')
       return json(searchAnswer(search.value, mandate as `0x${string}`, []))
     }
-    if (path === SANDBOX_PATHS.supplier(TINDERBROOK)) {
+    const listed = [TINDERBROOK, ...(o.others ?? []).map((s) => s.businessId)]
+    const profiled = listed.find((id) => path === SANDBOX_PATHS.supplier(id))
+    if (profiled) {
       return json({
-        businessId: TINDERBROOK,
+        businessId: profiled,
         account,
         payee: account,
         signingKey: o.signingKey ?? account,
@@ -189,6 +231,10 @@ export function avow(
     fetch,
     asks,
     quoteAsks,
+    /** The id of each firm quote ask withdrawn, in order. */
+    withdrawnAsks,
+    /** The key that signed each withdrawal. */
+    withdrawnBy,
     orders,
     searches,
     /** Ends the setup the background wait follows, so it stops polling. */
@@ -262,7 +308,7 @@ function sellerMandateFor(signingKey: string): SellerMandate {
     maxOutstanding: dollars(10_000),
     maxDeliveryHorizon: 7n * 86_400n,
     minLateCancellationBps: 2000,
-    minNoShowBps: 5000,
+    minNoShowBps: 2000,
     maxFreeCancelWindow: 86_400n,
     buyers: [],
     excludedBuyers: [],
@@ -286,9 +332,11 @@ export function quotingSeller(listed: ServiceOfferVersion) {
   const seller = privateKeyToAccount(generatePrivateKey())
   const mandate = sellerMandateFor(seller.address)
   const answered: FirmQuoteAnswerBody[] = []
+  let asked = 0
   const quote = async (ask: FirmQuoteAsk, buyerKey: string): Promise<FirmQuoteAskStanding> => {
     const waiting: FirmQuoteAskStanding = {
-      id: 'cd'.repeat(16),
+      // Each ask is its own, the first under the id the tests name.
+      id: (0xcd + asked++).toString(16).repeat(16),
       buyerKey: buyerKey as `0x${string}`,
       seller: TINDERBROOK,
       ask,

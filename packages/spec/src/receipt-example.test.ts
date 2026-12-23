@@ -18,7 +18,7 @@ const example = receiptExample({
 })
 
 describe('the receipt example', () => {
-  it('is 8 H100s for 24 hours, 192 GPU-hours opened at $1.76 against $2.20 and agreed at $2, so $384, with $192 held', () => {
+  it('is 8 H100s for 24 hours, 192 GPU-hours opened at $1.76 against $2.20 and agreed at $2, so $384, with $76.80 held', () => {
     const subject = example.link.subject?.content as ServiceSubject
     expect(subject.quantity).toBe(EXAMPLE_QUANTITY)
     const at = (unitPrice: bigint) =>
@@ -32,7 +32,7 @@ describe('the receipt example', () => {
       ['accept', 2_000_000n],
     ])
     expect(at(1_760_000n).total).toBe(337_920_000n)
-    expect(at(2_000_000n)).toMatchObject({ total: 384_000_000n, reserve: 192_000_000n })
+    expect(at(2_000_000n)).toMatchObject({ total: 384_000_000n, reserve: 76_800_000n })
   })
 
   it('replays as a thread and agrees on the terms hash its link names, and its link travels as a token', () => {

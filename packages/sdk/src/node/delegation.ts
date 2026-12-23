@@ -2,7 +2,8 @@ import { readdir } from 'node:fs/promises'
 import { join } from 'node:path'
 import { type AgentDelegation, agentDelegation, type WorkerFolders } from '../sandbox/delegation.js'
 import { sandboxWorker } from '../sandbox/worker.js'
-import { fileStore, SANDBOX_DIR } from './platform.js'
+import { agentPlaceOf, folderAgent } from './agent-home.js'
+import { fileStore } from './platform.js'
 import {
   serveWorkers,
   WORKERS_DIR,
@@ -31,15 +32,29 @@ export function workerFolders(avowDir: string): WorkerFolders {
 }
 
 /**
+ * The records of the agent in the working folder `dir`, or with none given, of the agent this
+ * process acts on: the one `AVOW_AGENT` names, else the working folder's.
+ */
+const agentRecords = (dir: string | undefined): string =>
+  (dir === undefined ? agentPlaceOf() : folderAgent(dir)).state
+
+/**
  * The agent in `dir` as the agent of its workers on this machine: its delegation, with the
  * agent's signer served to its workers on the socket in `.avow`, which only the agent's user can
  * open. The socket closes with `close`.
  */
 export async function delegationOnThisMachine(
-  dir: string = process.cwd(),
+  dir?: string,
   options: { fetch?: typeof fetch } = {},
 ): Promise<AgentDelegation & { close(): Promise<void> }> {
-  const avowDir = join(dir, SANDBOX_DIR)
+  return delegationIn(agentRecords(dir), options)
+}
+
+/** The agent whose records are in `avowDir` as the agent of its workers, as above. */
+export async function delegationIn(
+  avowDir: string,
+  options: { fetch?: typeof fetch } = {},
+): Promise<AgentDelegation & { close(): Promise<void> }> {
   const delegation = await agentDelegation({
     store: fileStore(avowDir),
     workers: workerFolders(avowDir),
@@ -63,10 +78,10 @@ export async function delegationOnThisMachine(
  */
 export function sandboxWorkerOnThisMachine(
   id: string,
-  dir: string = process.cwd(),
+  dir?: string,
   options: { fetch?: typeof fetch } = {},
 ) {
-  const avowDir = join(dir, SANDBOX_DIR)
+  const avowDir = agentRecords(dir)
   const socketPath = workerSocketPath(avowDir)
   return sandboxWorker({
     store: workerFolders(avowDir).store(id),

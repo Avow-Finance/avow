@@ -1,4 +1,4 @@
-import type { CommitmentReference } from '@avow-finance/spec'
+import { type CommitmentReference, refusalNextStep } from '@avow-finance/spec'
 import type { Hex } from 'viem'
 import { describe, expect, it } from 'vitest'
 import { type LoopOutcome, LoopStopped } from '../sandbox/loop.js'
@@ -174,6 +174,8 @@ describe('avow-sandbox loop', () => {
     expect(late).toContain('#verify=late')
     expect(kept).not.toContain('late-cancellation charge')
     expect(kept).toContain('#verify=kept')
+    // What to do next about the reason code comes last, after what the lock holds.
+    expect(kept?.endsWith(refusalNextStep('service.unavailable') as string)).toBe(true)
     expect(stoppedLines(new LoopStopped('No supplier', null))).toEqual([
       'No supplier',
       'The run booked nothing, so nothing is held.',

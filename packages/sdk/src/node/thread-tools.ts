@@ -19,6 +19,7 @@ import {
 import { type CounterChange, ThreadMoveRefusal } from '../sandbox/thread-moves.js'
 import { ThreadSellRefusal, type ThreadSellStep } from '../sandbox/thread-selling.js'
 import { RECEIPT_SHOWS } from './booked-report.js'
+import { refusedAnswer } from './next-step.js'
 import { threadReceipt } from './services.js'
 import { threadSellSentence } from './thread-selling-words.js'
 import type { ToolAnswer } from './tool-answer.js'
@@ -193,19 +194,32 @@ const BY: Record<ThreadMoveRefusal['by'], string> = {
  */
 export function refused(error: unknown): ToolAnswer | null {
   if (error instanceof ThreadCopyRefusal) {
-    return {
-      text: `${error.message} Tell your person before any further move on it.`,
-      structured: { step: null, reason: error.reason, by: 'copy' },
-      isError: true,
-    }
+    return refusedAnswer(
+      {
+        text: `${error.message} Tell your person before any further move on it.`,
+        structured: { step: null, reason: error.reason, by: 'copy' },
+        isError: true,
+      },
+      error.reason,
+    )
   }
   if (!(error instanceof ThreadMoveRefusal)) return null
-  return {
-    text: `${error.message} ${BY[error.by]}`,
-    structured: { step: null, reason: error.reason, by: error.by },
-    isError: true,
-  }
+  return refusedAnswer(
+    {
+      text: `${error.message} ${BY[error.by]}`,
+      structured: { step: null, reason: error.reason, by: error.by },
+      isError: true,
+    },
+    error.reason,
+  )
 }
+
+/**
+ * The reason code a thread that ended without a commitment names for its buyer. Null while the
+ * thread goes on, and for one that booked.
+ */
+export const threadRefusal = (outcome: ThreadBuyOutcome): string | null =>
+  outcome.ok || outcome.turn === 'buyer' ? null : outcome.reason
 
 /** A proposal's terms in words: the units, the unit price and the lead time. */
 function termsWords(move: Pick<NegotiationMove, 'quantity' | 'unitPrice' | 'leadTime'>): string {
@@ -347,18 +361,21 @@ export function threadMoveTools(
     const outcome = run.ended
     if (outcome) {
       runs.delete(orderId)
-      return {
-        text: [...said, threadOutcomeSentence(outcome)].join(' '),
-        structured: {
-          order: orderId,
-          status: outcome.order.status,
-          ended: outcome.ok ? 'accepted' : outcome.turn === 'buyer' ? null : outcome.reason,
-          turn: outcome.ok ? null : outcome.turn,
-          moves: outcome.order.thread.moves.length,
-          seeingThrough: false,
+      return refusedAnswer(
+        {
+          text: [...said, threadOutcomeSentence(outcome)].join(' '),
+          structured: {
+            order: orderId,
+            status: outcome.order.status,
+            ended: outcome.ok ? 'accepted' : outcome.turn === 'buyer' ? null : outcome.reason,
+            turn: outcome.ok ? null : outcome.turn,
+            moves: outcome.order.thread.moves.length,
+            seeingThrough: false,
+          },
+          isError: false,
         },
-        isError: false,
-      }
+        threadRefusal(outcome),
+      )
     }
     const { order } = await mine.readThread(orderId)
     return {
@@ -527,18 +544,24 @@ export async function sellThreadTool(
     })
   } catch (error) {
     if (error instanceof SellerMandateRefusal) {
-      return {
-        text: `${error.message} Nothing was signed or sent, so the thread waits on your business until it lapses.`,
-        structured: { order: orderId, step: null, refused: error.reason },
-        isError: true,
-      }
+      return refusedAnswer(
+        {
+          text: `${error.message} Nothing was signed or sent, so the thread waits on your business until it lapses.`,
+          structured: { order: orderId, step: null, refused: error.reason },
+          isError: true,
+        },
+        error.reason,
+      )
     }
     if (error instanceof ThreadSellRefusal) {
-      return {
-        text: `${error.message} Tell your person before any move on it.`,
-        structured: { order: orderId, step: null, reason: error.reason },
-        isError: true,
-      }
+      return refusedAnswer(
+        {
+          text: `${error.message} Tell your person before any move on it.`,
+          structured: { order: orderId, step: null, reason: error.reason },
+          isError: true,
+        },
+        error.reason,
+      )
     }
     // A move the thread's rules refused with no reason a buyer may hear went nowhere.
     const answer = refused(error)

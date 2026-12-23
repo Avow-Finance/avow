@@ -1,6 +1,6 @@
 # Listing the MCP server
 
-The [MCP Registry](https://registry.modelcontextprotocol.io) is where MCP clients and the registries built on it look for servers, so Avow's server belongs there from the next release on. `server.json` at the root of this repo is the listing. A maintainer publishes it by hand after a release, and nothing in CI publishes it.
+The [MCP Registry](https://registry.modelcontextprotocol.io) is where MCP clients and the registries built on it look for servers, so Avow's server belongs there. `server.json` at the root of this repo is the listing. A maintainer publishes it by hand after a release, and nothing in CI publishes it.
 
 ## What the listing says
 
@@ -8,7 +8,7 @@ It lists the `avow-sandbox` package on npm, run over stdio as `npx avow-sandbox 
 
 ## Before the first listing
 
-- The registry takes a listing only when the npm package it names carries an `mcpName` in its `package.json` equal to the listing's `name`. `packages/avow-sandbox/package.json` gained that field after 0.12.0 was published, so 0.12.0 can't be listed, and the first listing waits for the next release.
+- The registry takes a listing only when the npm package it names carries an `mcpName` in its `package.json` equal to the listing's `name`. `packages/avow-sandbox/package.json` gained that field after 0.12.0 was published, so 0.12.0 can't be listed, and any later version can.
 - The name `io.github.Avow-Finance/avow-sandbox` sits in the GitHub organization's namespace. The registry grants that namespace only to an Owner of the Avow-Finance organization, and only when it can read the organization's roles. The browser login can't do that for an organization, so an Owner logs in with a personal access token.
 - The token is a classic one with the `read:org` scope, or a fine-grained one for Avow-Finance with Organization permissions, Members, read-only. It needs no repository access. A registry login from it can publish or overwrite any `io.github.Avow-Finance/*` server, so make it short-lived, revoke it after the publish, and never store it as a repository secret.
 

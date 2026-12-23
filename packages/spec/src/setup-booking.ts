@@ -14,6 +14,7 @@ import { type QuotedBooking, quotedBookingJson } from './firm-quote.js'
 import { firmQuoteAskProblem } from './firm-quote-ask.js'
 import { sameHex } from './json-fields.js'
 import { proposedVersion } from './negotiation.js'
+import { termsPrice } from './price.js'
 import { toTokenUnits } from './rail.js'
 import type { ReasonCode } from './reasons.js'
 import {
@@ -92,8 +93,10 @@ export const setupBookingLapse = (b: Pick<SetupBooking, 'terms'>): bigint =>
  * it can. A booking comes with a buyer's mandate and no seller's, names exactly the booking's
  * supplier and, where the mandate names categories, exactly its category. Both caps are the
  * booking's reserve, so the lock holds the agent to that amount, and the mandate lasts until the
- * booking's reserve is released, since the reserve check refuses a mandate that ends before. The
- * booking has to be approvable still, with time left for the supplier to accept once it's funded.
+ * booking's reserve is released, since the reserve check refuses a mandate that ends before. A price
+ * limit the mandate holds is at least the booking's price, so nobody approves a booking the agent
+ * could never fund. The booking has to be approvable still, with time left for the supplier to
+ * accept once it's funded.
  */
 export function setupBookingProblem(
   booking: SetupBooking,
@@ -120,6 +123,9 @@ export function setupBookingProblem(
   }
   if (b.expiry < enforceableTerms(booking.terms).releaseDate) {
     return no("The buyer's mandate lasts until the booking's reserve is released")
+  }
+  if (b.priceLimit !== undefined && termsPrice(booking.terms) > b.priceLimit) {
+    return no("The booking's price is within the buyer's mandate's price limit")
   }
   if (setupBookingLapse(booking) <= now) return no("The booking's terms can no longer be accepted")
   return null
@@ -237,6 +243,20 @@ export function setupBookingApprovalProblem(
   return null
 }
 
+/**
+ * The signature a setup's booking approval travels with when the setup's approval binds it by its
+ * digest: none, `0x`. The setup's one proof is its proof, so Avow serves the agent the
+ * `HumanApproval` in its usual envelope with this signature, the agent sends that envelope back
+ * unchanged in its reserve request's `humanApproval`, and Avow takes it only as exactly the
+ * approval its record of the setup holds. It proves nothing by itself, so no reader takes it for
+ * an account's signature.
+ */
+export const BOUND_SIGNATURE = '0x' as const satisfies Hex
+
+/** Whether a setup's booking approval came bound by the setup's approval, with `BOUND_SIGNATURE`. */
+export const isBoundBookingApproval = (h: Pick<Signed<HumanApproval>, 'signature'>): boolean =>
+  sameHex(h.signature, BOUND_SIGNATURE)
+
 /** Why a reserve asked with a setup's booking approval isn't that booking, as Avow refuses it. */
 export type SetupBookingReserveProblem =
   | 'setup.booking_missing'
@@ -248,7 +268,8 @@ export type SetupBookingReserveProblem =
  * setup approved, or null when it is. `kept` is what Avow kept when the setup landed: the booking
  * the person approved and the approval the page signed for it, both absent for a setup that
  * approved no booking. The approval asked with has to be exactly the kept one, signature and all,
- * and the reserve has to be exactly the booking: its commitment, terms hash, supplier, payee and
+ * so a bound one, kept and sent with `BOUND_SIGNATURE`, never stands for a signed one, nor a signed
+ * one for it, and the reserve has to be exactly the booking: its commitment, terms hash, supplier, payee and
  * reserve, under the mandate the approval names. `now` is checked against the approval's expiry,
  * and a caller that reads its clock again later runs this again then. Whose agent and business
  * the setup was for are the caller's to compare, since only it holds the setup's record.

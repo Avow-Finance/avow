@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import {
-  CARRY_ON,
+  carryOn,
   readWait,
   STATUS_WAIT_MAX,
   WAIT_INPUT,
@@ -14,9 +14,14 @@ describe('a status call that waits', () => {
     expect(readWait({})).toBe(0)
     expect(readWait({ wait_seconds: 0 })).toBe(0)
     expect(readWait({ wait_seconds: STATUS_WAIT_MAX })).toBe(STATUS_WAIT_MAX * 1000)
-    for (const bad of [-1, 1.5, STATUS_WAIT_MAX + 1, '10', null]) {
-      expect(() => readWait({ wait_seconds: bad })).toThrow('wait_seconds')
+    // A whole number sent as text reads as that number, and null as left out, as some clients send.
+    expect(readWait({ wait_seconds: '10' })).toBe(10_000)
+    expect(readWait({ wait_seconds: ' 50 ' })).toBe(50_000)
+    expect(readWait({ wait_seconds: null })).toBe(0)
+    for (const bad of [-1, 1.5, STATUS_WAIT_MAX + 1, '120', '1.5', 'ten', '-1', true]) {
+      expect(() => readWait({ wait_seconds: bad })).toThrow(`from 0 to ${STATUS_WAIT_MAX}`)
     }
+    expect(WAIT_INPUT.properties.wait_seconds.minimum).toBe(0)
     expect(WAIT_INPUT.properties.wait_seconds.maximum).toBe(STATUS_WAIT_MAX)
   })
 
@@ -39,14 +44,14 @@ describe('a status call that waits', () => {
 
   it('tells the model to wait in one call, then carry on only within what the person signed', () => {
     expect(waitSentence('status')).toContain(`call status with wait_seconds ${STATUS_WAIT_MAX}`)
-    expect(CARRY_ON).toContain('carry on with the task they gave you')
-    expect(CARRY_ON).toContain('only within the limits they signed')
-    expect(CARRY_ON).toContain('request_change')
+    expect(carryOn(false)).toContain('carry on with the task they gave you')
+    expect(carryOn(false)).toContain('only within the limits they signed')
+    expect(carryOn(false)).toContain('request_change')
     // A model connected with no task beyond connecting asks its person, and books nothing.
-    expect(CARRY_ON).toContain(
+    expect(carryOn(false)).toContain(
       "If they gave you no task beyond connecting, tell them you're connected",
     )
-    expect(CARRY_ON).toContain('waits for their approval')
+    expect(carryOn(false)).toContain('waits for their approval')
   })
 })
 

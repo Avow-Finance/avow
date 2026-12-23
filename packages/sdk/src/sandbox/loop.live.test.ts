@@ -1,10 +1,12 @@
 import { mkdtempSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { DEMO_GPU_SUPPLIER } from '@avow-finance/spec'
 import { describe, expect, it } from 'vitest'
 import { LIVE_PASSPHRASE, LIVE_SUPPLIER } from '../../../../scripts/live/shared-business.mjs'
 import { fileStore } from '../node/platform.js'
-import { type LoopStep, sandboxLoop } from './loop.js'
+import { loadSandboxDeployment } from './deployment.js'
+import { demoSupplierId, type LoopStep, sandboxLoop } from './loop.js'
 import { prepareSandboxBusiness } from './setup.js'
 
 /**
@@ -52,4 +54,23 @@ describe.skipIf(!live)('the loop on Moderato', () => {
     },
     20 * 60_000,
   )
+})
+
+/**
+ * The id the SDK names Avow's demo GPU supplier by, in what it tells an agent and in the asks it
+ * reads, is the id the supplier serves in its profile, which is where every agent item takes it.
+ * The live checks' own supplier is pinned to the same id here, and the served profile on Moderato
+ * when AVOW_LIVE_TEMPO=1.
+ */
+describe("Avow's demo GPU supplier's id", () => {
+  it('is the one the live checks book', () => {
+    expect(LIVE_SUPPLIER.id).toBe(DEMO_GPU_SUPPLIER)
+  })
+
+  it.skipIf(!live)('is the one its profile serves on Moderato', async () => {
+    const send: typeof fetch = (input, init) => fetch(input, init)
+    expect(await demoSupplierId(await loadSandboxDeployment(undefined, send), send)).toBe(
+      DEMO_GPU_SUPPLIER,
+    )
+  })
 })

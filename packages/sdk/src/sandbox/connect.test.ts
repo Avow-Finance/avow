@@ -24,11 +24,23 @@ import { loadAgentItem, memoryStore, saveAgentItem, write } from './store.js'
  * factory answers the business's lock unless a test names another for a factory.
  */
 const factoryLocks = new Map<string, `0x${string}`>()
+/** The agent keys the account's keychain shows revoked. */
+const revokedKeys = new Set<string>()
 vi.mock('../moderato.js', async (original) => ({
   ...(await original<typeof import('../moderato.js')>()),
   moderatoClient: () => ({
-    readContract: async ({ address }: { address: string }) =>
-      factoryLocks.get(address.toLowerCase()) ?? LOCK,
+    readContract: async ({
+      address,
+      functionName,
+      args,
+    }: {
+      address: string
+      functionName: string
+      args: readonly string[]
+    }) =>
+      functionName === 'getKey'
+        ? { isRevoked: revokedKeys.has(String(args[1]).toLowerCase()) }
+        : (factoryLocks.get(address.toLowerCase()) ?? LOCK),
     getCode: async () => '0x6080',
   }),
 }))
@@ -583,14 +595,17 @@ describe('connecting an agent to a business', () => {
     expect(world.asks[0]?.body).toMatchObject({ label: 'リサーチ エージェント' })
   })
 
-  it('refuses to run in a folder that already has an agent', async () => {
-    const store = memoryStore()
-    const world = sandbox(store)
+  /** A folder holding an agent enrolled earlier, under `agentKey`. */
+  async function heldAgent(
+    store: ReturnType<typeof memoryStore>,
+    world: ReturnType<typeof sandbox>,
+    agentKey = privateKeyToAccount(generatePrivateKey()).address,
+  ) {
     const message = sandboxMandate({
       businessId: BUSINESS,
       agentId: 'agt_old',
       account: world.root.address,
-      agentKey: privateKeyToAccount(generatePrivateKey()).address,
+      agentKey,
       suppliers: [supplier.id],
       token: TOKEN,
       capPerCommitment: dollars(1),
@@ -606,6 +621,32 @@ describe('connecting an agent to a business', () => {
       keyAuthorizedIn: `0x${'ab'.repeat(32)}`,
       suppliers: [supplier],
     })
+  }
+
+  it('says a folder whose key its business revoked is stopped for good, and asks nothing', async () => {
+    const store = memoryStore()
+    const world = sandbox(store)
+    const agentKey = privateKeyToAccount(generatePrivateKey()).address
+    await heldAgent(store, world, agentKey)
+    revokedKeys.add(agentKey.toLowerCase())
+    const refused = connectToBusiness({
+      businessId: BUSINESS,
+      label: 'x',
+      store,
+      fetch: world.fetch,
+    })
+    await expect(refused).rejects.toThrow(/revoked by its business, which stopped it for good/)
+    await expect(refused).rejects.toThrow(/A stopped key never comes back/)
+    await expect(refused).rejects.toMatchObject({ code: 'agent.revoked' })
+    expect(world.asks).toEqual([])
+    expect(world.openAsks).toEqual([])
+    revokedKeys.delete(agentKey.toLowerCase())
+  })
+
+  it('refuses to run in a folder that already has an agent', async () => {
+    const store = memoryStore()
+    const world = sandbox(store)
+    await heldAgent(store, world)
     await expect(
       connectToBusiness({ businessId: BUSINESS, label: 'x', store, fetch: world.fetch }),
     ).rejects.toThrow(/already has an agent/)

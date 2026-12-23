@@ -206,6 +206,7 @@ describe('a person can approve only a booking within every limit', () => {
     token: TOKEN,
     openReserves: 0n,
     committedInPeriod: 'not_counted' as CommittedInPeriod,
+    beganAsBudget: false,
     revoked: false,
     now: NOW,
     profile: TESTNET_DEMO_PROFILE,
@@ -278,6 +279,7 @@ describe('a person can approve only a booking within every limit', () => {
         ...i,
         mandate: { ...m, pricePeriodLimit: { amount: price, period: 86_400n } },
         committedInPeriod: 1n,
+        beganAsBudget: false,
       }),
     ],
     [

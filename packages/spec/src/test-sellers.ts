@@ -133,6 +133,18 @@ const listJson = z
   .max(TEST_SELLERS_MAX)
 
 /**
+ * Whether an offer version is one a test seller may list: published under the seller's own
+ * business, for an item whose name starts "Test", with its item name, summary and evidence as test
+ * seller text.
+ */
+const isTestSellerOffer = (o: ServiceOfferVersion, businessId: string): boolean =>
+  o.supplier === businessId &&
+  o.item.name.startsWith(TEST_ITEM_PREFIX) &&
+  isTestSellerText(o.item.name, SERVICE_NAME_MAX) &&
+  isTestSellerText(o.item.summary, SERVICE_TEXT_MAX) &&
+  isTestSellerText(o.rules.evidence, SERVICE_TEXT_MAX)
+
+/**
  * Whether one seller keeps the rules. Its name ends "(test business)", and each offer is a version
  * the service template takes, published under the seller's own business, for an item whose name
  * starts "Test". Its name and each offer's item name, summary and evidence are test seller text,
@@ -143,17 +155,7 @@ function keepsRules(s: TestSeller): boolean {
     isTestSellerText(s.name, TEST_SELLER_NAME_MAX) &&
     s.name.endsWith(TEST_BUSINESS_SUFFIX) &&
     s.name.length > TEST_BUSINESS_SUFFIX.length
-  return (
-    named &&
-    s.offers.every(
-      (o) =>
-        o.supplier === s.businessId &&
-        o.item.name.startsWith(TEST_ITEM_PREFIX) &&
-        isTestSellerText(o.item.name, SERVICE_NAME_MAX) &&
-        isTestSellerText(o.item.summary, SERVICE_TEXT_MAX) &&
-        isTestSellerText(o.rules.evidence, SERVICE_TEXT_MAX),
-    )
-  )
+  return named && s.offers.every((o) => isTestSellerOffer(o, s.businessId))
 }
 
 /**
@@ -180,4 +182,80 @@ export function parseTestSellers(json: unknown): Parsed<TestSeller[]> {
     return { ok: false, reason: 'message.invalid' }
   }
   return { ok: true, value: sellers }
+}
+
+/**
+ * A fixed-price offer version a test seller bids with on a tender, and the standing item a want
+ * names for it. A bid on a tender is a whole fixed-price version of exactly the tender's item, so a
+ * seller whose standing item opens its price to bargaining bids with this version instead. A want
+ * that asks for a tender of `tendersFor` posts its tender for this version's item by its exact
+ * name. A plain want never reads one, so it never books or bargains for it.
+ *
+ * The deployment file lists them under their own key, `testSellerTenderOffers`, beside
+ * `testSellers`. An SDK from before them reads each entry of `testSellers` strictly and refuses the
+ * whole list for a field it doesn't know, and it never reads another key, so this key leaves it as
+ * it was.
+ */
+export interface TenderOffer {
+  /** The test seller that bids with it, one `testSellers` names. */
+  businessId: string
+  /** The name of the standing item a want names, such as "Test H100 hour". */
+  tendersFor: string
+  /** The version the seller bids, published under `businessId`, opening no term to bargaining. */
+  offer: ServiceOfferVersion
+}
+
+/** The key the deployment file lists tender offers under, beside `testSellers`. */
+export const TENDER_OFFERS_KEY = 'testSellerTenderOffers'
+
+/** The most tender offers a deployment lists, across every test seller. */
+export const TENDER_OFFERS_MAX = 20
+
+const tenderOffersJson = z
+  .array(
+    z.strictObject({
+      businessId: z.string().regex(/^sandbox-[0-9a-f]{40}$/),
+      tendersFor: z.string(),
+      offer: z.unknown(),
+    }),
+  )
+  .max(TENDER_OFFERS_MAX)
+
+/**
+ * Reads the deployment file's tender offers against the test sellers it lists. It refuses the whole
+ * list when any entry names a business `sellers` doesn't, offers a version that isn't one that
+ * seller may list or that opens any term to bargaining, names a `tendersFor` that isn't test seller
+ * text starting "Test", or when one seller lists two versions of the same item. A file that leaves
+ * the key out has none, which the caller reads as `undefined` and passes here as such.
+ */
+export function parseTenderOffers(
+  json: unknown,
+  sellers: readonly TestSeller[],
+): Parsed<TenderOffer[]> {
+  if (json === undefined) return { ok: true, value: [] }
+  const parsed = tenderOffersJson.safeParse(json)
+  if (!parsed.success) return { ok: false, reason: 'message.invalid' }
+  const listed = new Set(sellers.map((s) => s.businessId))
+  const offers: TenderOffer[] = []
+  const items = new Set<string>()
+  for (const entry of parsed.data) {
+    const version = parseServiceOfferVersion(entry.offer)
+    if (!version.ok) return { ok: false, reason: 'message.invalid' }
+    const offer = version.value
+    // One version for each tender item of a seller, so a bid on a tender for it names one version.
+    const item = `${entry.businessId} ${offer.item.name}`
+    if (
+      !listed.has(entry.businessId) ||
+      !isTestSellerOffer(offer, entry.businessId) ||
+      offer.negotiation !== undefined ||
+      !entry.tendersFor.startsWith(TEST_ITEM_PREFIX) ||
+      !isTestSellerText(entry.tendersFor, SERVICE_NAME_MAX) ||
+      items.has(item)
+    ) {
+      return { ok: false, reason: 'message.invalid' }
+    }
+    items.add(item)
+    offers.push({ businessId: entry.businessId, tendersFor: entry.tendersFor, offer })
+  }
+  return { ok: true, value: offers }
 }

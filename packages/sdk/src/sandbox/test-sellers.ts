@@ -1,4 +1,12 @@
-import { DEMO_SUPPLIER_NAME, parseTestSellers, type TestSeller } from '@avow-finance/spec'
+import {
+  DEMO_SUPPLIER_NAME,
+  type Parsed,
+  parseTenderOffers,
+  parseTestSellers,
+  TENDER_OFFERS_KEY,
+  type TenderOffer,
+  type TestSeller,
+} from '@avow-finance/spec'
 import { deploymentOf, readDeploymentFile } from './deployment.js'
 import { SANDBOX_SCREEN_URL } from './session.js'
 import type { SandboxSupplier } from './store.js'
@@ -11,9 +19,23 @@ import type { SandboxSupplier } from './store.js'
  * business's person approved, which has to name the seller's business, as for any supplier.
  */
 export type SandboxTestSellers =
-  | { listed: true; sellers: TestSeller[] }
+  | {
+      listed: true
+      sellers: TestSeller[]
+      /**
+       * The versions the test sellers bid with on tenders, from the file's own key beside the
+       * sellers, which only a want that asks for a tender reads. A file with none, or a list made
+       * before them, reads as none, and a list the SDK can't read stays unread here, so a plain
+       * want goes on without it and a tender refuses.
+       */
+      tenderOffers?: Parsed<TenderOffer[]>
+    }
   /** The sandbox lists none, which a deployment does until it hosts its test sellers. */
   | { listed: false }
+
+/** The business ids of the test sellers the sandbox lists, or none when it lists none. */
+export const testSellerIds = (t: SandboxTestSellers): string[] =>
+  t.listed ? t.sellers.map((s) => s.businessId) : []
 
 export async function sandboxTestSellers(
   o: { screenUrl?: string; fetch?: typeof fetch } = {},
@@ -60,9 +82,13 @@ async function readTestSellers(o: {
       `The SDK can't read the sandbox's list of test sellers at ${file.url}, so none is shown.`,
     )
   }
+  const json = file.json as Record<string, unknown>
+  const tenderOffers = parseTenderOffers(json[TENDER_OFFERS_KEY], sellers.value)
   return {
     supplierUrl,
     sellers:
-      sellers.value.length > 0 ? { listed: true, sellers: sellers.value } : { listed: false },
+      sellers.value.length > 0
+        ? { listed: true, sellers: sellers.value, tenderOffers }
+        : { listed: false },
   }
 }

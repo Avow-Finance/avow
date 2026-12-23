@@ -120,6 +120,8 @@ export const REASON_CODES = {
   'mandate.over_price_limit':
     "The commitment's price is above the mandate's price limit, which the SDK and Avow hold an agent to",
   'mandate.ends_before_window': 'The mandate expires before the booking window ends',
+  'mandate.budget_dependencies':
+    "The agent's key began under a setup's weekly budget, which in beta books nothing that relies on another commitment, as the SDK holds an agent to and Avow's API will once it takes budgets",
   'mandate.replaces_mismatch':
     "The new mandate doesn't name the agent's current mandate as the one it replaces, or one in the agent's chain of mandates doesn't name the one before it",
   'mandate.change_pending':
@@ -428,6 +430,8 @@ export const REASON_CODES = {
   'setup.over_ceiling': 'The setup asks for more than a setup on this deployment may allow',
   'setup.approval_mismatch':
     "The approval doesn't approve this setup as it was shown, so nothing was set up",
+  'setup.budget_past_week':
+    "The booking's reserve is released after a week, so a weekly budget can't carry it and the booking can be allowed once only",
   'setup.business_exists':
     'The account already has a business, and a setup only ever makes a new one, so nothing was set up',
   'setup.buyer_required':
@@ -520,9 +524,32 @@ export const REASON_CODES = {
   'booking.over_total': "The quote's whole price is above what the person said they'd pay",
   'booking.terms_changed':
     'The terms the offer builds now differ from the ones the card showed, so the person needs a new card',
+  'want.words_missing':
+    "The want came without the person's request in words, so its quantity can't be checked against them",
+  'want.words_unreadable':
+    "The person's request in words isn't plain text on one line of at most 160 characters",
+  'want.unit_missing':
+    'The offer is sold by a unit of time and the want names none, so its quantity may count something other than the seller counts',
+  'want.length_unclear':
+    "The person's words name a length of time that can't be turned into the seller's unit",
+  'want.quantity_unaccounted':
+    "The want's quantity doesn't account for the person's words. It's none of their counts or totals, or it leaves out a length of time or a count they gave",
+  'want.pick_unsaid':
+    "The want asks the agent to pick between sellers in a way the person's words don't say",
 } as const
 
 export type ReasonCode = keyof typeof REASON_CODES
+
+/** A reason `want` refuses a want's words with, which the SDK answers as status `restate`. */
+export type WantReason = Extract<ReasonCode, `want.${string}`>
+
+/** Every reason `want` refuses a want's words with, read from `REASON_CODES`. */
+export const WANT_REASONS: readonly WantReason[] = (
+  Object.keys(REASON_CODES) as ReasonCode[]
+).filter((code): code is WantReason => code.startsWith('want.'))
+
+/** Whether a string is one of the reason codes, such as one read from an answer or an error. */
+export const isReasonCode = (code: string): code is ReasonCode => Object.hasOwn(REASON_CODES, code)
 
 export function describeReason(code: ReasonCode): string {
   return REASON_CODES[code]

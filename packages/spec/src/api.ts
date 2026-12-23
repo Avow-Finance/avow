@@ -16,7 +16,7 @@ import {
 } from './eip712.js'
 import { address, bytes32, hexBytes, objectJson, signedJson, u64 } from './json-fields.js'
 import { isSignedMandate, type MandateProof, parseMandateProof } from './mandate-proof.js'
-import { REASON_CODES, type ReasonCode } from './reasons.js'
+import { isReasonCode, REASON_CODES, type ReasonCode } from './reasons.js'
 import type { ReserveRequest } from './types.js'
 import {
   approvalJson,
@@ -63,7 +63,10 @@ export interface ReserveApprovalRequest {
   agreement: SignedAgreement
   /** Which key funds the reserve, the agent's or the administrator's. */
   fundedBy: 'agent' | 'administrator'
-  /** The administrator's approval, when the mandate asks for one. */
+  /**
+   * The administrator's approval, when the mandate asks for one, or a setup's booking approval. One
+   * the setup's approval bound comes back exactly as Avow served it, with `BOUND_SIGNATURE`.
+   */
   humanApproval?: Signed<HumanApproval>
 }
 
@@ -260,7 +263,7 @@ export const reserveApprovalRequestJson = z.strictObject({
   agreement: signedJson('The terms agreement both sides signed, as a SignedAgreement'),
   fundedBy: z.enum(['agent', 'administrator']),
   humanApproval: signedJson(
-    "The administrator's approval of this reserve, as a signed HumanApproval, when the mandate asks for one",
+    "The administrator's approval of this reserve, as a signed HumanApproval, when the mandate asks for one. A setup's booking approval that the setup's approval bound comes back exactly as Avow served it, with the empty signature 0x, BOUND_SIGNATURE",
   ).optional(),
 })
 
@@ -616,7 +619,7 @@ export function parseApiError(
   const parsed = apiErrorJson.safeParse(json)
   if (!parsed.success) return null
   const { reason, message } = parsed.data.error
-  return { reason: Object.hasOwn(REASON_CODES, reason) ? (reason as ReasonCode) : null, message }
+  return { reason: isReasonCode(reason) ? reason : null, message }
 }
 
 /**

@@ -2,6 +2,7 @@
 import { spawn } from 'node:child_process'
 import { existsSync, renameSync } from 'node:fs'
 import { join, resolve } from 'node:path'
+import { createInterface } from 'node:readline/promises'
 import { formatUsd, JOB_CATEGORY, type SandboxDeployment } from '@avow-finance/spec'
 import {
   banner,
@@ -29,8 +30,20 @@ import {
 import { loadAgentItem } from '../sandbox/store.js'
 import { sandboxTestBusinesses } from '../sandbox/test-sellers.js'
 import { MIN_PASSPHRASE } from '../sandbox/vault.js'
+import { agentCommand, initCommand, machineDeps } from './agent-commands.js'
+import { linesForAgent } from './agent-folder.js'
+import {
+  AGENT_ENV,
+  type AgentPlace,
+  agentPlaceOf,
+  existingHomeAgent,
+  folderAgent,
+  isFolder,
+  isHomeFolder,
+} from './agent-home.js'
 import { askToChangeCommand } from './ask-to-change.js'
 import { auctionCommand, bidCommand, tenderCommand } from './auction-commands.js'
+import { bucketOf, noAgentChosen } from './command-buckets.js'
 import { connectCommand } from './connect.js'
 import { FIRST_RUN_STEPS } from './first-run.js'
 import { guidedCommand, guidedUntilSigned } from './guided-setup.js'
@@ -40,6 +53,7 @@ import { listenCommand } from './listen.js'
 import { loopCommand } from './loop.js'
 import { orderCommand } from './mailbox.js'
 import { mcpCommand } from './mcp.js'
+import { refusalCodeOf, withNextStep } from './next-step.js'
 import { fileStore, latestRun, SANDBOX_DIR, takeRun } from './platform.js'
 import {
   checkTerminal,
@@ -114,7 +128,114 @@ function openInBrowser(url: string): boolean {
   return true
 }
 
-async function main(args: readonly string[]): Promise<void> {
+/** Before the command, the folder whose agent a command acts on, whatever AVOW_AGENT names. */
+const DIR_FLAG = '--dir'
+
+/**
+ * The command line with a leading `--agent <name>` or `--dir <folder>` taken off, once it has set `AVOW_AGENT` for this
+ * process and everything it starts, so each command and the SDK find that agent from any folder.
+ * Without one, a command acts on the agent `AVOW_AGENT` names, or else on the working folder's.
+ */
+function chooseAgent(
+  args: readonly string[],
+): { args: readonly string[]; folderChosen?: true } | { error: string } {
+  // Only the first word names the agent, so one anywhere else would be read as nothing at all.
+  // The MCP server takes its own `--agent`, which a client's settings pass after `mcp`.
+  const later = args.indexOf('--agent', 1)
+  if (later >= 0 && !(args[0] === 'mcp' || (args[0] === DIR_FLAG && args[2] === 'mcp'))) {
+    return {
+      error: `--agent goes before the command, as in npx avow-sandbox --agent <name> ${args[0] === '--agent' ? (args[2] ?? '<command>') : (args[0] ?? '<command>')}, and nowhere else.`,
+    }
+  }
+  const [first] = args
+  if (first === DIR_FLAG) {
+    // The agent kept in that folder's `.avow`, whatever AVOW_AGENT names, as if run there.
+    const folder = resolve(args[1] ?? '')
+    if (args[1] === undefined || !isFolder(folder)) {
+      return { error: `--dir names a folder that holds an agent, and ${folder} isn't a folder.` }
+    }
+    process.chdir(folder)
+    delete process.env[AGENT_ENV]
+    // Each command line it prints names the folder too, so a person running one from elsewhere
+    // acts on the same agent, never one made in the folder they're in.
+    sayForAgent(folderAgent(folder))
+    return { args: args.slice(2), folderChosen: true }
+  }
+  if (args[0] === '--agent') {
+    const given = args[1] ?? ''
+    if (args[2] === 'init' || args[2] === 'agent') {
+      return {
+        error: `${args[2]} takes the agent's name itself, so give it without --agent first.`,
+      }
+    }
+    if (args[2] === 'mcp' && args[3] === 'add') {
+      return {
+        error: `mcp add gives a client the agent in this folder. For a named agent, run npx avow-sandbox agent use ${given} <client>.`,
+      }
+    }
+    // A name that names no agent made yet is refused, so a typo never makes a key.
+    const found = existingHomeAgent(given)
+    if ('error' in found) return { error: `--agent ${given}. ${found.error}` }
+    process.env[AGENT_ENV] = given
+    sayForAgent(found.place)
+    return { args: args.slice(2) }
+  }
+  // init and agent pick their agent themselves, so AVOW_AGENT naming one not made yet is no bar.
+  if (args[0] === 'init' || args[0] === 'agent') return { args }
+  // A word that names no command is refused before anything reads a folder.
+  if (bucketOf(args) === 'unknown') return { error: noCommandWords(args[0]) }
+  try {
+    // A command that acts, with nothing choosing its agent, stops before it makes one.
+    const stop = noAgentChosen(args)
+    if (stop !== null) return { error: stop }
+    const place = agentPlaceOf()
+    if (place.kind === 'home') sayForAgent(place)
+  } catch (error) {
+    return { error: error instanceof Error ? error.message : String(error) }
+  }
+  return { args }
+}
+
+/** What a word that names no command gets, with the short help. */
+const noCommandWords = (word: string | undefined): string =>
+  `There's no command ${word} here.\n\n${HELP}`
+
+/**
+ * Has every line the command prints name the agent in each command line it gives, so a person
+ * who runs one acts on the same agent from any folder.
+ */
+function sayForAgent(place: AgentPlace): void {
+  for (const stream of ['log', 'error'] as const) {
+    const write = console[stream].bind(console)
+    console[stream] = (...items: unknown[]) =>
+      write(...items.map((item) => (typeof item === 'string' ? linesForAgent(place, item) : item)))
+  }
+}
+
+async function main(given: readonly string[]): Promise<void> {
+  const chosen = chooseAgent(given)
+  if ('error' in chosen) {
+    console.error(chosen.error)
+    process.exit(1)
+  }
+  const args = chosen.args
+  // Making a named agent, listing which agent each client starts, switching one and moving a
+  // folder's agent under a name. None of these reads an agent's key.
+  if (args[0] === 'init' || args[0] === 'agent') {
+    const ask = process.stdin.isTTY
+      ? async (question: string) => {
+          const lines = createInterface({ input: process.stdin, output: process.stdout })
+          try {
+            return await lines.question(question)
+          } finally {
+            lines.close()
+          }
+        }
+      : null
+    const run = args[0] === 'init' ? initCommand : agentCommand
+    process.exitCode = await run(args.slice(1), machineDeps(ask))
+    return
+  }
   // An agent connecting to a business it doesn't hold the key of, from any folder, or setting up a
   // new business for its person, who approves from one link. Either can carry on into the job it
   // was started for once it holds its authority.
@@ -177,7 +298,9 @@ async function main(args: readonly string[]): Promise<void> {
   // One sale the seller's mandate hands to a person, asked about and never approved here.
   if (args[0] === 'ask-to-approve-sale') return askToApproveSaleCommand(args.slice(1))
   // The MCP server, so a model in Claude can connect the folder's agent and commit with it.
-  if (args[0] === 'mcp') return mcpCommand(args.slice(1))
+  if (args[0] === 'mcp') {
+    return mcpCommand(args.slice(1), { folderChosen: chosen.folderChosen === true })
+  }
   // Checking a commitment someone shared, which needs no agent or business.
   if (args[0] === 'verify') return verifyCommand(args.slice(1))
   // More test dollars for the agent's business, which widen nothing it may commit.
@@ -203,7 +326,21 @@ async function main(args: readonly string[]): Promise<void> {
     process.exit(1)
   }
   if (command !== 'start' && command !== 'fresh' && command !== 'job') {
-    console.error(`There's no command ${command} here.\n\n${HELP}`)
+    console.error(noCommandWords(command))
+    process.exit(1)
+  }
+  // fresh moves the folder's `.avow` aside, and in the home folder that holds every named agent.
+  if (command === 'fresh' && isHomeFolder(process.cwd())) {
+    console.error(
+      `avow-sandbox fresh moves this folder's ${SANDBOX_DIR} aside, and in your home folder that holds your named agents, so it runs only in a folder create-avow-agent made.`,
+    )
+    process.exit(1)
+  }
+  // The runner keeps a business and its agent together in the folder it runs in.
+  if (agentPlaceOf().kind === 'home') {
+    console.error(
+      `avow-sandbox ${command} runs the business and agent kept in the folder it runs in, so it takes no named agent. Run it without --agent, with ${AGENT_ENV} unset.`,
+    )
     process.exit(1)
   }
   // The job chapter runs when the folder has service.ts, and `job` needs it.
@@ -342,7 +479,7 @@ async function main(args: readonly string[]): Promise<void> {
       )
     }
   } catch (error) {
-    rail.fail(error instanceof Error ? error.message : String(error))
+    rail.fail(failureWords(error))
     rail.close(jobs ? 'Fix that and run it again.' : 'Fix that and press Enter to try again.')
   }
   // The link takes a line of its own, so the terminal never breaks it.
@@ -423,7 +560,7 @@ async function main(args: readonly string[]): Promise<void> {
       // business.ts is read again for each run, so an edit to it takes effect at the next Enter.
       await prepare(await readBusinessConfig(BUSINESS_FILE))
     } catch (error) {
-      rail.fail(error instanceof Error ? error.message : String(error))
+      rail.fail(failureWords(error))
       continue
     }
     rail.settle()
@@ -433,6 +570,14 @@ async function main(args: readonly string[]): Promise<void> {
   }
   process.exit(0)
 }
+
+/**
+ * What a failure says on the terminal: the error's own words, then what to do next when it carries
+ * a reason code. A supplier's or a relay's own words can end up in an error, so they're cleaned
+ * like any outside text.
+ */
+const failureWords = (error: unknown): string =>
+  withNextStep(clean(error instanceof Error ? error.message : String(error)), refusalCodeOf(error))
 
 /** What the agent's key can still move today, and a fresh business when that runs low. */
 async function showKeyLeft(
@@ -462,7 +607,6 @@ async function showKeyLeft(
 // The business's console shows the agent as run from the terminal.
 setRequestClient('Terminal')
 main(process.argv.slice(2)).catch((error: unknown) => {
-  // A supplier's or a relay's own words can end up in an error, so they're cleaned like any outside text.
-  console.error(clean(error instanceof Error ? error.message : String(error)))
+  console.error(failureWords(error))
   process.exit(1)
 })

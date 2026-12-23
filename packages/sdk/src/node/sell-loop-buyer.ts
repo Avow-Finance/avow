@@ -30,7 +30,7 @@ import {
 } from '../sandbox/store.js'
 import { sandboxSupplierProfile } from '../sandbox/supplier-profile.js'
 import { sandboxTopUp } from '../sandbox/top-up.js'
-import { fileStore } from './platform.js'
+import { fileStore, TEST_BUYER_FOLDER } from './platform.js'
 
 /**
  * The test buyer `avow-sandbox sell-loop` buys from the developer's seller with. It's a sandbox
@@ -48,9 +48,6 @@ import { fileStore } from './platform.js'
  * kept for a day and every run in that day reuses it. Its agent's mandate is replaced only when it
  * doesn't name this seller, its limits don't cover this offer or it ends too soon.
  */
-
-/** The folder inside `.avow` that holds the test buyer, and nothing else. */
-export const TEST_BUYER_FOLDER = 'sell-loop-buyer'
 
 /** The name the test buyer registers under, which says what it is wherever Avow shows it. */
 export const TEST_BUYER_NAME = 'sell-loop buyer (test business)'

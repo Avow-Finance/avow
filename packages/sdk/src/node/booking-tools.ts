@@ -11,6 +11,7 @@ import {
   type ServiceOfferVersion,
   toWire,
 } from '@avow-finance/spec'
+import { type JsonFacts, wireFacts } from '../json-facts.js'
 import {
   AwaitingAdministrator,
   BookingNotCovered,
@@ -35,6 +36,7 @@ import {
   refuserOf,
   retryFacts,
 } from './booking-words.js'
+import { refusedAnswer } from './next-step.js'
 import { type Claim, pendingBookings } from './pending-bookings.js'
 import { readSharedOffer } from './services.js'
 import type { ToolAnswer } from './tool-answer.js'
@@ -60,12 +62,17 @@ export function bookingTools(deps: {
   /** Carries an order on and sees it through, as `order` with an order's id does. */
   carryOn: (orderId: string) => Promise<ToolAnswer>
   screen: () => string | null
+  /**
+   * How an answer about a booking just put to the administrator opens, with its link, and whether
+   * its page opened in the person's browser.
+   */
+  askLead: (asked: AwaitingAdministrator['asked']) => Promise<{ lead: string; opened: boolean }>
 }) {
   const { clock, open, screen } = deps
   const held = pendingBookings(clock)
 
   /** The answer when nothing reached a card, with what missed and what the mandate refused. */
-  const noFit = (found: NoFit, extra: Record<string, unknown> = {}): ToolAnswer => ({
+  const noFit = (found: NoFit, extra: JsonFacts = {}): ToolAnswer => ({
     text: noFitSentence(found),
     structured: {
       status: 'no_fit',
@@ -195,18 +202,21 @@ export function bookingTools(deps: {
     }) => {
       const kept = held.restore(p)
       const sentence = refusalWords(r)
-      return {
-        text: `Refused by ${r.layer === 'sdk' ? 'the SDK' : r.layer}, with reason code ${r.code}. ${sentence} Nothing was sent${kept ? ', and the card stands until it lapses' : ', so call order again for a new card'}.`,
-        structured: {
-          status: 'refused',
-          cardStands: kept,
-          pending: p.id,
-          code: r.code,
-          layer: r.layer,
-          sentence,
+      return refusedAnswer(
+        {
+          text: `Refused by ${r.layer === 'sdk' ? 'the SDK' : r.layer}, with reason code ${r.code}. ${sentence} Nothing was sent${kept ? ', and the card stands until it lapses' : ', so call order again for a new card'}.`,
+          structured: {
+            status: 'refused',
+            cardStands: kept,
+            pending: p.id,
+            code: r.code,
+            layer: r.layer,
+            sentence,
+          },
+          isError: false,
         },
-        isError: false,
-      }
+        r.code,
+      )
     }
     if (!quote.preflight.passes) return refuse(quote.preflight)
     // The mandate is checked again now, on the terms the offer builds at the card's moment, which
@@ -264,16 +274,18 @@ export function bookingTools(deps: {
     } catch (error) {
       if (error instanceof AwaitingAdministrator) {
         const { request, link } = error.asked
+        const { lead, opened } = await deps.askLead(error.asked)
         return {
-          text: awaitingSentence(link, request.id),
+          text: `${lead}\n\n${awaitingSentence(link, request.id)}`,
           structured: {
             status: 'needs_administrator',
+            opened,
             ...extra,
             request: request.id,
             state: request.status.state,
             link,
             expiresAt: Number(request.expiresAt),
-            change: changeWords(request),
+            change: { ...changeWords(request) },
             startAt,
             screen: screen(),
           },
@@ -325,7 +337,7 @@ export function bookingTools(deps: {
     booking: { terms: GpuReservationTerms; supplier: string },
     lead: string,
     startAt: ReturnType<typeof momentOf>,
-    extra: Record<string, unknown>,
+    extra: JsonFacts,
   ): Promise<ToolAnswer> {
     const { resource } = booking.terms.subject
     const { supplier } = booking
@@ -346,8 +358,8 @@ export function bookingTools(deps: {
         ...extra,
         reserve: c.amount,
         startAt,
-        checks,
-        reference: toWire(c.reference),
+        checks: checks.map((k) => ({ ...k })),
+        reference: wireFacts(c.reference),
         link: c.link,
         ...bookedHeadFacts(head),
         left: c.left,
@@ -358,11 +370,7 @@ export function bookingTools(deps: {
   }
 
   /** A refusal as the tools answer it, saying whether the card still stands. */
-  function refused(
-    error: unknown,
-    restore: (e: Refusal) => boolean,
-    extra: Record<string, unknown>,
-  ): ToolAnswer {
+  function refused(error: unknown, restore: (e: Refusal) => boolean, extra: JsonFacts): ToolAnswer {
     if (!(error instanceof Refusal)) throw error
     const failed = error.layer === 'unknown'
     const kept = restore(error)
@@ -370,20 +378,23 @@ export function bookingTools(deps: {
       error.code === 'approval.human_required'
         ? refusalWords({ ...error, amounts: error.amounts })
         : error.message
-    return {
-      text: `${failed ? 'The booking failed' : `Refused by ${error.layer === 'sdk' ? 'the SDK' : error.layer}`}, with reason code ${error.code}. ${sentence} ${kept ? 'Nothing was signed, so the card stands until it lapses.' : 'Nothing on this card can be booked again, so call book for a new one.'}`,
-      structured: {
-        status: failed ? 'failed' : 'refused',
-        cardStands: kept,
-        ...extra,
-        code: error.code,
-        layer: error.layer,
-        sentence,
-        ...retryFacts(error, error.resumesAt),
-        screen: screen(),
+    return refusedAnswer(
+      {
+        text: `${failed ? 'The booking failed' : `Refused by ${error.layer === 'sdk' ? 'the SDK' : error.layer}`}, with reason code ${error.code}. ${sentence} ${kept ? 'Nothing was signed, so the card stands until it lapses.' : 'Nothing on this card can be booked again, so call book for a new one.'}`,
+        structured: {
+          status: failed ? 'failed' : 'refused',
+          cardStands: kept,
+          ...extra,
+          code: error.code,
+          layer: error.layer,
+          sentence,
+          ...retryFacts(error, error.resumesAt),
+          screen: screen(),
+        },
+        isError: false,
       },
-      isError: false,
-    }
+      error.code,
+    )
   }
 
   return { quoteGpu, quoteOrder, confirm }

@@ -11,7 +11,7 @@ import {
   trialProposal,
 } from '@avow-finance/spec'
 import { demoSupplierId } from './loop.js'
-import { sandboxTestSellers } from './test-sellers.js'
+import { sandboxTestSellers, testSellerIds } from './test-sellers.js'
 
 /**
  * Authority an agent proposes for itself when it asks a business that exists, with a reason for
@@ -37,7 +37,7 @@ export async function trialSuppliers(o: {
     sandboxTestSellers({ screenUrl: o.screenUrl, fetch: o.send }),
     demoSupplierId(o.deployment, o.send),
   ])
-  return [...(sellers.listed ? sellers.sellers.map((s) => s.businessId) : []), demo]
+  return [...testSellerIds(sellers), demo]
 }
 
 /**

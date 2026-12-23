@@ -28,7 +28,7 @@ Read https://avow.docs.buildwithfern.com/docs/run-a-tender.md and run its tender
 
 ### Check your limits name both sellers
 
-`npx avow-sandbox test-sellers` lists each test seller's business id. Your agent's limits need to name Test Seller One and Tinderbrook Compute for services, with at least \$200 for one commitment and at once, because Avow passes over a bid your limits refuse. Ask your agent what it holds, and it answers with `authority`. Ask it to turn on its auction tools too, which it does with `enable_tools`, since a new agent lists only the buying tools.
+`npx avow-sandbox test-sellers` lists each test seller's business id. Your agent's limits need to name Test Seller One and Tinderbrook Compute for services, with at least \$80 for one commitment and at once, because Avow passes over a bid your limits refuse. Ask your agent what it holds, and it answers with `authority`. Ask it to turn on its auction tools too, which it does with `enable_tools`, since a new agent lists only the buying tools.
 
 If a seller is missing, your agent asks for it with `request_change`, an [approval request](/docs/concepts/approval-request) you approve with your passkey.
 
@@ -72,14 +72,22 @@ From an MCP client your agent calls `order_award`. It replays the award, builds 
 ```txt
 Ordered under the award on <digest>, as order <id>. Waiting on the supplier.
 The supplier agreed. Reserving under your mandate.
-$182.40 reserved with "Test Seller One" (test business, <id>), awaiting supplier acceptance. Receipt: <link>
+$72.96 reserved with "Test Seller One" (test business, <id>), awaiting supplier acceptance. Receipt: <link>
 …
-The lock holds $182.40 against the $364.80 price because the reserve backs only the charges the terms allow, a late cancellation of up to $72.96 and a no-show of up to $182.40. The price is paid outside the lock, by the route the offer names.
+The lock holds $72.96 against the $364.80 price because the reserve backs only the charges the terms allow, a late cancellation of up to $72.96 and a no-show of up to $72.96. The price is paid outside the lock, by the route the offer names.
 ```
 
-The middle of that answer is shortened here. The \$182.40 is held in your business's [lock](/docs/concepts/reserve-and-lock#the-lock) for Test Seller One alone. Run the same line again to see the seller accept.
+The middle of that answer is shortened here. The \$72.96 is held in your business's [lock](/docs/concepts/reserve-and-lock#the-lock) for Test Seller One alone. Run the same line again to see the seller accept.
 
 If the award lapses after its ten minutes, the next bid gets an award of its own, at most twice, so Tinderbrook's \$384 is the fallback.
+
+## From one sentence
+
+From 0.16.14, an agent that already holds a budget can run a tender from what you want, without naming sellers or items. Say this to it.
+
+> 8 H100s for 24 hours by Friday, under \$400, run a tender.
+
+Your agent calls `want` with `tender` set, or runs `npx avow-sandbox want --tender` with the usual fields. It reads 192 units of `H100 hour` with \$400 as the most any bid may total. The test sellers bid on tenders for that item with "Test H100 tender hour", so your agent posts a tender for 192 "Test H100 tender hour" to Tinderbrook Compute (test business) and Test Seller One (test business), when your limits name both. Each seller's agent bids within its own mandate. At the close Avow awards the lowest bid both sides' mandates allow, and your agent orders under the award and reports the booking as any other, as [Wants](/docs/reference/want#run-a-tender-instead) describes. When fewer than two sellers pass, it books or bargains for the best fit as it would without a tender, and says why.
 
 ## Best practices
 

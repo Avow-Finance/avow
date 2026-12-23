@@ -1911,10 +1911,18 @@ describe('asking a person to approve one sale', () => {
 
   it('asks for a new order from code, with the request and link, and refuses one the mandate doesn’t hand to a person', async () => {
     const { services, version, asks } = await selling()
-    const outcome = await services.askToApproveSale(orderFor(version, 4))
+    const order = orderFor(version, 4)
+    const outcome = await services.askToApproveSale(order)
     if (!outcome.ok) throw new Error('the ask was taken')
     expect(outcome.asked.request).toMatchObject({ id: asks[0]?.id, kind: 'sale' })
     expect(outcome.asked.link).toContain(asks[0]?.id)
+    // This call sent the request, so a page for it may open. Asking again finds it waiting, sends
+    // nothing and says so, so no page opens a second time.
+    expect(outcome.askedNow).toBe(true)
+    const again = await services.askToApproveSale(order)
+    if (!again.ok) throw new Error('the ask still waits')
+    expect(again.asked.request.id).toBe(outcome.asked.request.id)
+    expect(again.askedNow).toBe(false)
     await expect(services.askToApproveSale(orderFor(version, 2))).rejects.toThrow(
       /doesn't hand this sale to a person/,
     )

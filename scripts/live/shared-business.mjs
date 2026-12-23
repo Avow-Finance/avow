@@ -43,7 +43,7 @@ export const OWN_BUSINESS = Object.freeze({
   'packages/sdk/src/sandbox/one-time-limit.live.test.ts':
     "Its reserve has to go through Avow's relay, and on the run's business it came after the relay had paid for all it does for one business in a day, so the relay refused it before the keychain's limit was reached.",
   'packages/sdk/src/sandbox/want-bargain.live.test.ts':
-    "Its $192 reserve goes through Avow's relay, and on the run's business it came after the relay had paid for all it does for one business in a day.",
+    "Its $76.80 reserve goes through Avow's relay, and on the run's business it came after the relay had paid for all it does for one business in a day.",
 })
 
 /**
