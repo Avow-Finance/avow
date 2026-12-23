@@ -25,7 +25,7 @@ import {
   reasonCodeJson,
   runJson,
 } from './session-fields.js'
-import { isWantId } from './want-report.js'
+import { isWantId } from './want-id.js'
 import type { Parsed } from './wire.js'
 
 export { formatPeriod, formatUsd, formatUtc }

@@ -6,6 +6,7 @@ import { isApprovalRequestId } from './request-id.js'
 import { reasonCodeJson } from './session-fields.js'
 import { setupAskedJson } from './setup-asked.js'
 import { setupReasonJson } from './setup-proposal.js'
+import { isWantId } from './want-id.js'
 
 /**
  * A want's report: what an agent says it read, found and picked when its person asked for something.
@@ -17,8 +18,7 @@ import { setupReasonJson } from './setup-proposal.js'
  * is the line the agent gave, and nothing in it says why a model chose anything.
  */
 
-/** Whether text is a want's id, 16 bytes in lower-case hex. */
-export const isWantId = (text: string): boolean => /^[0-9a-f]{32}$/.test(text)
+export { isWantId }
 
 /** The most offers a report names, which is the most a want checks against its mandate. */
 export const WANT_OPTIONS_MAX = 10
