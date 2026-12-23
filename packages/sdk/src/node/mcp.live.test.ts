@@ -75,7 +75,7 @@ describe.skipIf(!live)('the MCP agent on Moderato', () => {
           left: 300,
           seller: "Avow's demo GPU supplier (test business)",
           receipt: expect.stringContaining('#receipt='),
-          stop: expect.stringMatching(/^https:\/\/testnet\.avow\.finance\/#agent-0x[0-9a-f]{40}$/),
+          stop: expect.stringMatching(/^https:\/\/console-testnet\.avow\.finance\/#agent-0x[0-9a-f]{40}$/),
           acceptance: 'accepted',
           authorized: { atOnce: 500 },
         })
