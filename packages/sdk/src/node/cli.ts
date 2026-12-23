@@ -56,6 +56,7 @@ import { orderCommand } from './mailbox.js'
 import { mcpCommand, SERVER } from './mcp.js'
 import { refusalCodeOf, withNextStep } from './next-step.js'
 import { fileStore, latestRun, SANDBOX_DIR, takeRun } from './platform.js'
+import { removeCommand } from './remove.js'
 import {
   checkTerminal,
   ensureChildrenGone,
@@ -87,6 +88,7 @@ import { carryOnLine, readThen } from './then.js'
 import { acceptCommand, counterCommand, negotiateCommand } from './thread-commands.js'
 import { topUpCommand } from './top-up.js'
 import { tryCommand } from './try.js'
+import { updateCommand } from './update.js'
 import { verifyCommand } from './verify.js'
 import { wantCommand } from './want-command.js'
 
@@ -222,6 +224,16 @@ async function main(given: readonly string[]): Promise<void> {
       : null
     const run = args[0] === 'init' ? initCommand : agentCommand
     process.exitCode = await run(args.slice(1), machineDeps(ask, setupWaits))
+    return
+  }
+  // Replacing the server every client starts with the one this command carries.
+  if (args[0] === 'update') {
+    process.exitCode = await updateCommand(args.slice(1))
+    return
+  }
+  // Taking Avow's lines out of the clients and deleting that server, and never a key.
+  if (args[0] === 'remove') {
+    process.exitCode = await removeCommand(args.slice(1))
     return
   }
   // An agent connecting to a business it doesn't hold the key of, from any folder, or setting up a

@@ -25,7 +25,14 @@ import {
   isHomeFolder,
   SANDBOX_DIR,
 } from './agent-home.js'
-import { type ClientAgent, clientAgents, installedClients } from './client-agents.js'
+import {
+  type ClientAgent,
+  clientAgents,
+  installedClients,
+  keptToolSetsLine,
+  toolSetsHeld,
+} from './client-agents.js'
+import { type KeptServer, keepServer, notKeptWords, setUpLine } from './lasting-server.js'
 import { BUYING_LOCK, LISTEN_LOCK } from './listen-lock.js'
 import {
   addToClient,
@@ -37,14 +44,11 @@ import {
   type McpClient,
   machine,
   mcpServersJson,
-  type ServerLaunch,
   serverLaunch,
   WANT_EXAMPLE,
 } from './mcp-clients.js'
-import { fromNpxCache } from './npx-cache.js'
 import { keepOutOfGit, makeAgentFolder, TEST_BUYER_FOLDER } from './platform.js'
-import { shellLine } from './shell-words.js'
-import { readToolSets, TOOL_SETS_SENTENCE } from './tool-sets.js'
+import { readToolSets, TOOL_SETS_SENTENCE, type ToolSet } from './tool-sets.js'
 import { workerSocketPath } from './worker-socket.js'
 
 /**
@@ -68,8 +72,8 @@ export interface AgentCommandDeps {
   ask: ((question: string) => Promise<string | null>) | null
   /** The line on a setup the agent kept in `state` started and its person still waits on, or null. */
   setupWaits(state: string): Promise<string | null>
-  /** How a client starts the server for one agent. */
-  launch(place: AgentPlace, toolSets: readonly string[] | null): ServerLaunch
+  /** Keeps the server this command carries as the copy every client starts. */
+  keep(): Promise<KeptServer>
 }
 
 /** This machine, with the terminal's question when one is open. */
@@ -85,7 +89,7 @@ export function machineDeps(
     rename: renameSync,
     ask,
     setupWaits,
-    launch: (place, toolSets) => serverLaunch(place, toolSets),
+    keep: () => keepServer(),
   }
 }
 
@@ -130,7 +134,7 @@ function nameFrom(given: string): { name: AgentName } | { error: string } {
 }
 
 /** The tool sets `--tools` names, or why they don't read. */
-function toolSetsFrom(words: string | undefined): { sets: string[] | null } | { error: string } {
+function toolSetsFrom(words: string | undefined): { sets: ToolSet[] | null } | { error: string } {
   if (words === undefined) return { sets: null }
   const read = readToolSets(words)
   return read.unknown.length > 0
@@ -249,24 +253,36 @@ async function pickClient(
     : { error: `${answer || 'Nothing'} isn't one of the choices, so nothing was set up.` }
 }
 
+/** Keeps the server every client starts, or says why it couldn't and answers null. */
+async function keep(deps: AgentCommandDeps): Promise<KeptServer | null> {
+  try {
+    return await deps.keep()
+  } catch (error) {
+    deps.print(notKeptWords(error))
+    return null
+  }
+}
+
 /**
  * Gives one client the agent at `place`, where the client keeps servers for every folder, and says
- * how it went. `config` prints the block any other client reads. A server started from npx's cache
- * stops starting once npx clears it, so it then says which line sets it up again.
+ * how it went. `config` prints the block any other client reads. The client starts the copy of the
+ * server kept in the home folder, so running it again repairs a line that stopped working. A line this takes the place of keeps the tool sets it named.
  */
 function register(
   client: McpClient | 'config',
   place: Extract<AgentPlace, { kind: 'home' }>,
-  toolSets: readonly string[] | null,
+  toolSets: readonly ToolSet[] | null,
+  kept: KeptServer,
   deps: AgentCommandDeps,
 ): boolean {
-  const launch = deps.launch(place, toolSets)
-  const cached = cacheWarning(launch, client, place, toolSets)
+  const line = setUpLine(kept)
+  if (line !== null) deps.print(line)
   if (client === 'config') {
-    deps.print(mcpServersJson(launch).trimEnd())
-    if (cached !== null) deps.print(`${cached} and paste the new block.`)
+    deps.print(mcpServersJson(serverLaunch(place, toolSets, kept.start)).trimEnd())
     return true
   }
+  const sets = toolSets ?? toolSetsHeld(client, place, deps.clients)
+  const launch = serverLaunch(place, sets, kept.start)
   const added = addToClient(
     client,
     launch,
@@ -274,28 +290,8 @@ function register(
     deps.clients,
   )
   deps.print(added.message)
-  if (added.ok && cached !== null) deps.print(`${cached}.`)
+  if (added.ok && toolSets === null && sets !== null) deps.print(keptToolSetsLine(sets))
   return added.ok
-}
-
-/**
- * The warning a server that runs from npx's cache carries, up to the line that sets it up again,
- * or null for one installed anywhere else.
- */
-function cacheWarning(
-  launch: ServerLaunch,
-  client: McpClient | 'config',
-  place: Extract<AgentPlace, { kind: 'home' }>,
-  toolSets: readonly string[] | null,
-): string | null {
-  if (!launch.args.some(fromNpxCache)) return null
-  const again = shellLine([
-    'init',
-    ...(place.name === DEFAULT_AGENT ? [] : ['--name', place.name]),
-    ...(toolSets === null ? [] : ['--tools', toolSets.join(',')]),
-    client,
-  ])
-  return `The server runs from npx's cache, which npx can clear. If it stops starting, run npx avow-sandbox@latest ${again}`
 }
 
 /**
@@ -314,11 +310,14 @@ export async function initCommand(
   const client = await pickClient(read.client, again, deps)
   if ('error' in client) return fail(deps, client.error)
   const place = homeAgent(name, deps.home)
+  // The server first, so a command that can't keep it has made nothing.
+  const kept = await keep(deps)
+  if (kept === null) return 1
   const made = makeAgentFolder(place.state)
   deps.print(
     `${made ? 'Made' : 'Using'} your agent named ${name}, kept in ${place.state}. Its key is made there when it first connects, and stays there.`,
   )
-  if (!register(client.client, place, toolSets, deps)) return 1
+  if (!register(client.client, place, toolSets, kept, deps)) return 1
   const connected = existsSync(join(place.state, storeItemFile('agent')))
   deps.print((connected ? null : await deps.setupWaits(place.state)) ?? sayNext(connected))
   return 0
@@ -419,7 +418,9 @@ async function useAgent(
   }
   const client = await pickClient(given, `npx avow-sandbox agent use ${name}`, deps)
   if ('error' in client) return fail(deps, client.error)
-  return register(client.client, place, toolSets, deps) ? 0 : 1
+  const kept = await keep(deps)
+  if (kept === null) return 1
+  return register(client.client, place, toolSets, kept, deps) ? 0 : 1
 }
 
 /**

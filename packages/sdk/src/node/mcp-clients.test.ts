@@ -10,6 +10,7 @@ import {
   claudeCodeConfig,
   claudeCodeEntries,
   claudeDesktopConfig,
+  clientStart,
   folderNote,
   isAvowServer,
   isMcpClient,
@@ -52,6 +53,8 @@ function machineWith(
     },
     backup: (file) => backedUp.push(file),
     isDir: (path) => dirs.includes(path),
+    list: () => [],
+    real: () => null,
     home: '/home/dev',
     platform: 'linux',
     appData: undefined,
@@ -195,6 +198,18 @@ describe("adding the MCP server to Claude Code's user scope", () => {
     const added = addToClient('claude-code', launch, r, m.deps)
     expect(m.ran).toEqual([removeLocal, removeUser, addUser])
     expect(added.message).not.toMatch(/This command removed/)
+  })
+
+  it('repairs an older line for this same agent with nothing to put back', () => {
+    const m = machineWith(settings({}, avowEntry('/work/agent')))
+    const added = addToClient('claude-code', launch, r, m.deps)
+    expect(m.ran).toEqual([removeUser, addUser])
+    expect(added.message).not.toMatch(/This command removed/)
+    // Where the add fails the old line is gone all the same, so the way back is given.
+    const failing = machineWith(settings({}, avowEntry('/work/agent')), (a) => a[1] !== 'add')
+    const failed = addToClient('claude-code', launch, r, failing.deps)
+    expect(failed.ok).toBe(false)
+    expect(failed.message).toContain('claude mcp add --scope user avow-sandbox -- /usr/bin/node')
   })
 
   it('names what it removed and how to put it back when the final add fails', () => {
@@ -347,6 +362,16 @@ describe('adding the MCP server to a client', () => {
       command: '/usr/bin/node',
       args: ['/srv/dist/node/mcp.js', '--dir', '/work/agent'],
     })
+  })
+
+  it("quotes a client's own command for the shell on Windows, and runs it with none elsewhere", () => {
+    const args = ['mcp', 'add', 'C:\\Program Files\\nodejs\\node.exe']
+    expect(clientStart('win32', 'claude', args)).toEqual({
+      command: 'claude mcp add ^"C:\\Program^ Files\\nodejs\\node.exe^"',
+      args: [],
+      shell: true,
+    })
+    expect(clientStart('darwin', 'claude', args)).toEqual({ command: 'claude', args, shell: false })
   })
 
   it('gives the exact line to run when a client command fails', () => {

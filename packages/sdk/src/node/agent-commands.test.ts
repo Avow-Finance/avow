@@ -3,36 +3,39 @@ import {
   chmodSync,
   existsSync,
   mkdirSync,
-  mkdtempSync,
   readFileSync,
-  realpathSync,
   renameSync,
   statSync,
   symlinkSync,
   writeFileSync,
 } from 'node:fs'
-import { tmpdir } from 'node:os'
 import { dirname, join, sep } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { describe, expect, it } from 'vitest'
+import { tempFolder } from '../test/temp.js'
 import { processOn, wanted } from '../test/want-processes.js'
 import { avow } from '../test/want-setup-avow.js'
 import { type AgentCommandDeps, agentCommand, initCommand, sayNext } from './agent-commands.js'
-import {
-  type AgentPlace,
-  agentsRoot,
-  existingHomeAgent,
-  folderHoldsAgent,
-  homeAgentNames,
-} from './agent-home.js'
-import { claudeCodeConfig, type McpClient, serverLaunch } from './mcp-clients.js'
+import { agentsRoot, existingHomeAgent, folderHoldsAgent, homeAgentNames } from './agent-home.js'
+import type { KeptServer } from './lasting-server.js'
+import { claudeCodeConfig, type McpClient } from './mcp-clients.js'
 import { fileStore } from './platform.js'
 import { setupWaits } from './setup-waits.js'
 
 const DIST = join(dirname(fileURLToPath(import.meta.url)), '..', '..', 'dist', 'node')
 
+/** The copy of the server the commands keep, already there and unchanged. */
+const KEPT: KeptServer = {
+  did: 'same',
+  version: '1.0.0',
+  dir: '/srv',
+  node: '/usr/bin/node',
+  passedOver: null,
+  start: { command: '/srv/find-node', script: '/srv/node/mcp.js' },
+}
+
 /** A home folder of its own, so no test touches the real one. */
-const tempHome = () => realpathSync(mkdtempSync(join(tmpdir(), 'avow-home-')))
+const tempHome = () => tempFolder('avow-home-')
 
 /**
  * Commands over a temporary home folder, with the clients this machine has, the commands run and
@@ -78,7 +81,7 @@ function world(
             return answers.shift() ?? null
           },
     setupWaits: o.setupWaits ?? (async () => null),
-    launch: (place: AgentPlace, sets) => serverLaunch(place, sets, '/srv/dist/node/mcp.js'),
+    keep: async () => KEPT,
     clients: {
       run(command, args) {
         ran.push([command, ...args])
@@ -91,6 +94,8 @@ function world(
       backup: () => {},
       isDir: (path) =>
         (o.installed ?? []).includes('claude-desktop') && path === join(home, '.config', 'Claude'),
+      list: () => [],
+      real: () => null,
       home,
       platform: 'linux',
       appData: undefined,
@@ -139,7 +144,7 @@ describe('init', () => {
 
   it('names a setup that waits for the person before it says to buy anything', async () => {
     const fake = avow()
-    const from = mkdtempSync(join(tmpdir(), 'avow-init-setup-'))
+    const from = tempFolder('avow-init-setup-')
     const asked = processOn(from, fake.fetch, 1001)
     await asked.want.call(wanted(192))
     const w = world({
@@ -220,8 +225,8 @@ describe('init', () => {
       'user',
       'avow-sandbox',
       '--',
-      process.execPath,
-      '/srv/dist/node/mcp.js',
+      '/srv/find-node',
+      '/srv/node/mcp.js',
       '--agent',
       'buyer',
     ])
@@ -242,7 +247,7 @@ describe('init', () => {
     expect(await initCommand(['cursor'], w.deps)).toBe(0)
     const file = join(w.home, '.cursor', 'mcp.json')
     expect(JSON.parse(w.written[file] as string).mcpServers['avow-sandbox'].args).toEqual([
-      '/srv/dist/node/mcp.js',
+      '/srv/node/mcp.js',
       '--agent',
       'agent',
     ])
@@ -276,27 +281,45 @@ describe('init', () => {
     expect(w.text()).toContain('"--agent",\n        "agent"')
   })
 
-  it("says how to set the server up again only when it runs from npx's cache", async () => {
-    const cached = '/home/me/.npm/_npx/1a2b/node_modules/@avow-finance/sdk/dist/node/mcp.js'
+  it('says when it kept or updated the server, before what the client starts now', async () => {
     const w = world({ installed: ['cursor'] })
-    w.deps.launch = (place, sets) => serverLaunch(place, sets, cached)
-    expect(await initCommand(['--name', 'seller', '--tools', 'selling', 'cursor'], w.deps)).toBe(0)
-    expect(w.text()).toContain("The server runs from npx's cache, which npx can clear.")
-    expect(w.text()).toMatch(
-      /run npx avow-sandbox@latest init --name seller --tools [a-z,_]*selling[a-z,_]* cursor\./,
-    )
+    w.deps.keep = async () => ({ ...KEPT, did: 'updated', other: '0.9.0' })
+    expect(await initCommand([], w.deps)).toBe(0)
+    const at = w.printed.findIndex((l) => l.includes("Updated Avow's server from 0.9.0 to 1.0.0"))
+    expect(at).toBeGreaterThan(0)
+    expect(w.printed[at + 1]).toContain('Cursor now uses your agent named agent')
     expect(w.printed.at(-1)).toBe(sayNext(false))
+  })
 
-    const config = world()
-    config.deps.launch = (place, sets) => serverLaunch(place, sets, cached)
-    expect(await initCommand(['config'], config.deps)).toBe(0)
-    expect(config.text()).toContain(
-      'run npx avow-sandbox@latest init config and paste the new block.',
-    )
+  it('gives no client a line when the server could not be kept', async () => {
+    for (const client of ['codex', 'config']) {
+      const w = world()
+      w.deps.keep = async () => {
+        throw new Error('EROFS')
+      }
+      expect(await initCommand([client], w.deps)).toBe(1)
+      expect(w.ran).toEqual([])
+      expect(w.text()).toContain('EROFS')
+      expect(w.text()).not.toContain('mcpServers')
+    }
+  })
 
-    const installed = world({ installed: ['cursor'] })
-    expect(await initCommand([], installed.deps)).toBe(0)
-    expect(installed.text()).not.toContain("npx's cache")
+  it("keeps the tool sets of the line it takes the place of, for the same agent's alone", async () => {
+    const codex = (agent: string) => ({
+      '.codex/config.toml': `[mcp_servers.avow-sandbox]\ncommand = "/gone/node"\nargs = ["/gone/_npx/1a/node/mcp.js", "--agent", "${agent}", "--tools", "selling"]\n`,
+    })
+    const line = async (agent: string, argv: string[]) => {
+      const w = world()
+      const held = codex(agent)['.codex/config.toml']
+      w.deps.clients.read = (f) => (f === join(w.home, '.codex', 'config.toml') ? held : null)
+      expect(await initCommand([...argv, 'codex'], w.deps)).toBe(0)
+      return { args: w.ran.at(-1)?.slice(-4), text: w.text() }
+    }
+    const repaired = await line('agent', [])
+    expect(repaired.args).toEqual(['--agent', 'agent', '--tools', 'selling'])
+    expect(repaired.text).toContain('It still lists the tool sets selling, as before.')
+    expect((await line('other', [])).args?.slice(-2)).toEqual(['--agent', 'agent'])
+    expect((await line('agent', ['--tools', 'buying'])).args?.at(-1)).toBe('buying')
   })
 
   it('refuses a name that breaks the rule, an unknown client and an unknown flag', async () => {
@@ -362,7 +385,7 @@ describe('agent list and agent use', () => {
     async () => {
       const w = world({ installed: ['codex'] })
       await initCommand(['--name', 'real'], w.deps)
-      const elsewhere = realpathSync(mkdtempSync(join(tmpdir(), 'avow-elsewhere-')))
+      const elsewhere = tempFolder('avow-elsewhere-')
       symlinkSync(elsewhere, join(agentsRoot(w.home), 'linked'))
       expect(homeAgentNames(w.home)).toEqual(['real'])
       expect(await agentCommand(['use', 'linked', 'codex'], w.deps)).toBe(1)
@@ -401,7 +424,7 @@ describe('agent list and agent use', () => {
 describe('agent adopt', () => {
   /** A project folder with an agent kept in its `.avow`. */
   const project = (files: Record<string, string> = { 'agent.json': '{}' }) => {
-    const dir = realpathSync(mkdtempSync(join(tmpdir(), 'avow-project-')))
+    const dir = tempFolder('avow-project-')
     mkdirSync(join(dir, '.avow'), { mode: 0o700 })
     for (const [name, text] of Object.entries(files)) {
       mkdirSync(dirname(join(dir, '.avow', name)), { recursive: true })
@@ -489,7 +512,7 @@ describe('agent adopt', () => {
 
   it.skipIf(process.platform === 'win32')('leaves a .avow that is a link', async () => {
     const real = project()
-    const dir = realpathSync(mkdtempSync(join(tmpdir(), 'avow-linked-')))
+    const dir = tempFolder('avow-linked-')
     symlinkSync(join(real, '.avow'), join(dir, '.avow'))
     const w = world({ cwd: dir })
     expect(await agentCommand(['adopt', 'buyer'], w.deps)).toBe(1)
@@ -498,7 +521,7 @@ describe('agent adopt', () => {
   })
 
   it('refuses a folder with no agent', async () => {
-    const w = world({ cwd: realpathSync(mkdtempSync(join(tmpdir(), 'avow-empty-'))) })
+    const w = world({ cwd: tempFolder('avow-empty-') })
     expect(await agentCommand(['adopt', 'buyer'], w.deps)).toBe(1)
   })
 
@@ -534,7 +557,7 @@ describe('the command line', () => {
   it.skipIf(process.platform === 'win32')(
     'init gives the one installed client the named agent and ends with what to say',
     () => {
-      const bin = mkdtempSync(join(tmpdir(), 'avow-bin-'))
+      const bin = tempFolder('avow-bin-')
       const log = join(bin, 'calls')
       writeFileSync(join(bin, 'claude'), `#!/bin/sh\necho "$@" >> "${log}"\n`)
       chmodSync(join(bin, 'claude'), 0o755)
@@ -579,7 +602,7 @@ describe('the command line', () => {
 
   it('names the --dir folder in each command line a folder agent prints', () => {
     const home = tempHome()
-    const folder = realpathSync(mkdtempSync(join(tmpdir(), 'avow-folder-')))
+    const folder = tempFolder('avow-folder-')
     const done = spawnSync(
       process.execPath,
       [CLI, '--dir', folder, 'order', '--supplier', 'biz_x'],
@@ -595,7 +618,7 @@ describe('the command line', () => {
 
   it('acts on the agent in the folder --dir names, whatever AVOW_AGENT says', () => {
     const home = tempHome()
-    const folder = realpathSync(mkdtempSync(join(tmpdir(), 'avow-folder-')))
+    const folder = tempFolder('avow-folder-')
     const done = spawnSync(process.execPath, [CLI, '--dir', folder, 'sales'], {
       cwd: home,
       env: { ...process.env, HOME: home, USERPROFILE: home, AVOW_AGENT: 'nobody' },
@@ -619,7 +642,7 @@ describe('the command line', () => {
   it('serves MCP for a named agent, found in the home folder from any working folder', () => {
     const home = tempHome()
     mkdirSync(join(home, '.avow', 'agents', 'buyer'), { recursive: true })
-    const elsewhere = realpathSync(mkdtempSync(join(tmpdir(), 'avow-cwd-')))
+    const elsewhere = tempFolder('avow-cwd-')
     const served = spawnSync(process.execPath, [join(DIST, 'mcp.js'), '--agent', 'buyer'], {
       cwd: elsewhere,
       env: { ...process.env, HOME: home, USERPROFILE: home, AVOW_AGENT: '' },

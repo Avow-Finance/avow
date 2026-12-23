@@ -14,7 +14,6 @@
   },
   "devDependencies": {
     "@anthropic-ai/mcpb": "2.1.2",
-    "@avow-finance/sdk": "workspace:*",
-    "esbuild": "0.25.12"
+    "@avow-finance/sdk": "workspace:*"
   }
 }
