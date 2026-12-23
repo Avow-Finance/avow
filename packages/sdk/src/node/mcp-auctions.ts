@@ -23,6 +23,7 @@ import {
 import { SellerMandateRefusal } from '../sandbox/seller-mandate.js'
 import { toDollars } from '../sandbox/terms.js'
 import { AwardOrderRefusal, type ThreadBuyStep } from '../sandbox/thread-buying.js'
+import { DELIVER_BY_WORDS } from '../sandbox/time-words.js'
 import { NOTICE_HASH, OFFER_ID } from './auction-commands.js'
 import {
   AWARD_APPROVES_NOTHING,
@@ -120,8 +121,7 @@ export const AUCTION_TOOL_DEFS = [
         quantity: { type: 'integer', minimum: 1, description: 'How many units' },
         deliver_by: {
           type: 'string',
-          description:
-            'The latest delivery your person accepts, as an exact time with its offset, such as 2026-12-11T17:00:00+09:00',
+          description: DELIVER_BY_WORDS,
         },
         invite: {
           type: 'array',

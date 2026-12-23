@@ -9,6 +9,7 @@ import { ToolListChangedNotificationSchema } from '@modelcontextprotocol/sdk/typ
 import { afterEach, describe, expect, it } from 'vitest'
 import { loadAgentItem, memoryStore, saveAgentItem } from '../sandbox/store.js'
 import { folderWithAgent } from '../test/agent-folder.js'
+import { machineFacts } from './listen-lock.js'
 import { MCP_TOOLS, toolSetsLine } from './mcp.js'
 import { fileStore, SANDBOX_DIR } from './platform.js'
 import {
@@ -95,6 +96,38 @@ describe('the tool sets', () => {
       sets: ['selling', 'negotiation'],
       unknown: [],
     })
+  })
+
+  it('keep both sets when two calls turn one on at once, from two stores on one folder', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'avow-sets-'))
+    for (let i = 0; i < 5; i += 1) {
+      const state = join(dir, String(i))
+      await Promise.all([
+        keepToolSets(fileStore(state), ['selling']),
+        keepToolSets(fileStore(state), ['auctions']),
+      ])
+      expect(await keptToolSets(fileStore(state))).toEqual(['selling', 'auctions'])
+    }
+  })
+
+  it('keep both sets when two servers on one folder turn one on at once', async () => {
+    const facts = machineFacts()
+    /** A store as another process has it: a name of its own on the lock, and no shared turn. */
+    const server = (state: string, pid: number) => ({
+      ...fileStore(state, {
+        facts: { ...facts, me: { ...facts.me, pid }, exists: () => true, startOf: () => null },
+      }),
+      place: `process ${pid}`,
+    })
+    const dir = mkdtempSync(join(tmpdir(), 'avow-sets-'))
+    for (let i = 0; i < 5; i += 1) {
+      const state = join(dir, String(i))
+      await Promise.all([
+        keepToolSets(server(state, 1001), ['selling']),
+        keepToolSets(server(state, 1002), ['auctions']),
+      ])
+      expect(await keptToolSets(fileStore(state))).toEqual(['selling', 'auctions'])
+    }
   })
 
   it('keep the sets turned on in the folder, adding to what it kept', async () => {

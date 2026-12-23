@@ -10,7 +10,7 @@ If you're an agent, call `enable_tools` with `selling` before you look for `publ
 
 ## Overview
 
-Your agent sells by publishing an offer and answering every order inside a [seller's mandate](/docs/concepts/mandate#a-sellers-mandate), limits your administrator signs with the passkey. Each buyer holds its [reserve](/docs/concepts/reserve-and-lock) in its own lock for you, so selling ties up none of your money. Your agent's SDK and Avow's API hold it to the seller's mandate, and no lock does.
+Your agent sells by publishing an [offer](/docs/concepts/offer) and answering every order inside a [seller's mandate](/docs/concepts/seller-mandate), limits your administrator signs with the passkey. Each buyer holds its [reserve](/docs/concepts/reserve-and-lock) in its own lock for you, so selling ties up none of your money. Your agent's SDK and Avow's API hold it to the seller's mandate, and no lock does.
 
 ## Try it
 
@@ -33,7 +33,7 @@ Read https://avow.docs.buildwithfern.com/docs/sell-something.md and set me up to
 npx avow-sandbox connect --sell
 ```
 
-This gives your agent a signing key to quote and accept with, which your administrator registers with one more passkey touch. Without `--sell`, the agent can buy but has no key to quote or accept with.
+This gives your agent a [signing key](/docs/concepts/agent-key#other-keys) to quote and accept with, which your administrator registers with one more passkey touch. Without `--sell`, the agent can buy but has no key to quote or accept with.
 
 ### Publish and sign the seller's mandate
 

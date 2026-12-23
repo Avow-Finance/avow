@@ -422,7 +422,9 @@ describe('a pick the words leave in doubt', () => {
     const booked: Want[] = []
     const tool = wantSetupTool({
       store,
-      setup: { status: async () => ({ at: 'connected', businessId: 'sandbox-buyer' }) } as never,
+      setup: {
+        standing: async () => ({ state: { at: 'connected', businessId: 'sandbox-buyer' } }),
+      } as never,
       book: async (w) => {
         booked.push(w)
         return { text: 'Booked.', structured: { status: 'booked' }, isError: false }

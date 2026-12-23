@@ -27,8 +27,10 @@ import {
   type SetupCeilings,
   type SetupTerms,
   setupApprovedHash,
+  setupApprovedJson,
   setupApprovedProblem,
   setupAskJson,
+  setupBusinessName,
   setupCeilingProblem,
   setupDailyLimitProblem,
   setupKeyLimitProblem,
@@ -63,14 +65,14 @@ const reasons = {
   },
   seller: null,
 }
-const terms: SetupTerms = {
+const terms = {
   business: { legalName: 'Acme Robotics', country: 'JP' },
   label: 'Research agent',
   chainId: 42431,
   buyer,
   seller: null,
   reasons,
-}
+} satisfies SetupTerms
 const checks = { agentKey: agent.address, now: NOW, ceilings: NO_SETUP_CEILINGS }
 
 const request: SetupRequest = {
@@ -174,6 +176,73 @@ describe("a setup's ask", () => {
         terms: toWire({ ...terms, business: { legalName: 'Acme', country: 'jp' } }),
       }).success,
     ).toBe(false)
+  })
+
+  it("takes a setup that leaves out the business's name, its country or both", () => {
+    for (const business of [{}, { legalName: 'Acme Robotics' }, { country: 'JP' }]) {
+      const read = setupAskJson.safeParse({ ...ask, terms: toWire({ ...terms, business }) })
+      expect(read.success).toBe(true)
+      // What the agent left out stays left out, so no reader takes a default for its person's word.
+      expect(read.data?.terms.business).toEqual(business)
+      const held = parseApprovalRequest(toWire({ ...request, terms: { ...terms, business } }))
+      expect(held.ok && held.value.kind === 'setup' && held.value.terms.business).toEqual(business)
+    }
+    for (const business of [{ legalName: '' }, { country: null }, { country: 'jp' }]) {
+      const bad = { ...(ask.terms as object), business }
+      expect(setupAskJson.safeParse({ ...ask, terms: bad }).success).toBe(false)
+    }
+  })
+
+  it('hashes a setup that names both exactly as before either could be left out', () => {
+    const fixed = {
+      ...terms,
+      buyer: { ...buyer, expiry: 1_800_000_000n },
+      reasons: {
+        buyer: {
+          suppliers: 'It books GPUs',
+          capPerCommitment: 'One run costs about $40',
+          capOpenReserves: 'Four runs at once',
+          expiry: 'The project ends then',
+        },
+        seller: null,
+      },
+    }
+    const hashOf = (business: object) => {
+      const { reason, terms: read } = setupAskJson.parse({
+        ...ask,
+        terms: toWire({ ...fixed, business }),
+      })
+      return approvalTermsHash({ kind: 'setup', reason, terms: read })
+    }
+    // Read from the release before this change, for the same terms.
+    expect(hashOf(terms.business)).toBe(
+      '0x60824ed790c0652b94ad8a3d24d4f0b9fcca2db205cc6721bed7836cb4beccf3',
+    )
+    expect(hashOf({})).not.toBe(hashOf(terms.business))
+  })
+
+  it("keeps the name and country required beside a seller's mandate", () => {
+    const sells = (business: object) =>
+      setupAskJson.safeParse({
+        terms: toWire({
+          ...terms,
+          business,
+          seller,
+          reasons: { ...reasons, seller: { terms: 'It sells eval runs' } },
+        }),
+        reason: 'new_business',
+        signingKeyProof: '0x1234',
+      }).success
+    expect(sells(terms.business)).toBe(true)
+    expect(sells({ legalName: 'Acme Robotics' })).toBe(false)
+    expect(sells({ country: 'JP' })).toBe(false)
+    expect(sells({})).toBe(false)
+  })
+
+  it("names the business as its agent did, or by the setup page's default", () => {
+    expect(setupBusinessName(request)).toBe('Acme Robotics')
+    const unnamed = { ...request, terms: { ...terms, business: { country: 'JP' } } }
+    expect(setupBusinessName(unnamed)).toBe('Test business CDCD')
   })
 
   it("asks for a signing key's proof exactly when it proposes a seller's mandate", () => {
@@ -314,6 +383,16 @@ describe('what the person approves', () => {
     expect(setupApprovedProblem(terms, renamed, checks)).toBeNull()
     const broken = { ...approved, buyer: { ...buyer, capPerCommitment: 0n } }
     expect(setupApprovedProblem(terms, broken, checks)?.code).toBe('setup.terms_invalid')
+  })
+
+  it('names the business and its country, whatever the agent left out', () => {
+    const unnamed = { ...terms, business: {} }
+    expect(setupApprovedProblem(unnamed, approved, checks)).toBeNull()
+    expect(setupApprovedJson.safeParse(toWire(approved)).success).toBe(true)
+    for (const business of [{}, { legalName: 'Acme Robotics' }, { country: 'JP' }]) {
+      const wire = toWire({ ...approved, business })
+      expect(setupApprovedJson.safeParse(wire).success).toBe(false)
+    }
   })
 
   it('approves each mandate on its own terms, and never one nobody proposed', () => {

@@ -36,11 +36,11 @@ Start your agent and say this.
 
 > I want 8 H100s for 24 hours by Friday, no more than \$400.
 
-You should see your agent ask for your business's name and country, get a firm price, and send you one link with a pairing code such as `7KQ2-MX4P`. It says Tinderbrook Compute (test business) asked \$422.40 and its agent agreed \$384.
+You should see your agent get a firm price and send you one link with a pairing code such as `7KQ2-MX4P`. It asks for your business's name and country first only where Avow still needs them from the agent. It says Tinderbrook Compute (test business) asked \$422.40 and its agent agreed \$384.
 
 ## What you'll see
 
-**The approval page.** Create your business's passkey, check the pairing code matches, and approve "one booking for \$384 with Tinderbrook Compute (test business)" within about 10 minutes, while the quote stands. That approves that booking and nothing else.
+**The approval page.** Create your business's passkey, check the pairing code matches, and approve "one booking for \$384 with Tinderbrook Compute (test business)" within about 10 minutes, while the quote stands. **Allow once** approves that booking and nothing else. **Set a weekly budget** opens a screen with the most for each booking and for the week. **Allow this week** there approves this booking and lets your agent book more within those figures, with the test sellers it names.
 
 **The booked report.** Your agent books on its own and reports this.
 
@@ -53,7 +53,7 @@ Stop new commitments: <your agent's page in the console>
 
 The \$76.80 is held in your business's own [lock](/docs/concepts/reserve-and-lock) for Tinderbrook alone, and comes back a day after the delivery deadline unless Tinderbrook charges for a late cancellation or a no-show. The \$384 is billed separately. Tinderbrook is a test business that delivers nothing and bills nothing, and no check has verified it.
 
-Your approval covered that one booking, and this agent can make no other. For the guides below, connect an agent with an ongoing budget from a new empty folder, and set its limits with the passkey you just made, as [Give your agent a budget](/docs/give-your-agent-a-budget) shows.
+With **Allow once**, your approval covered that one booking, and this agent can make no other. For the guides below, connect an agent with an ongoing budget from a new empty folder, and set its limits with the passkey you just made, as [Give your agent a budget](/docs/give-your-agent-a-budget) shows.
 
 ```bash
 mkdir avow-buyer && cd avow-buyer

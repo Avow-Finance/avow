@@ -101,7 +101,7 @@ function deps(
     ceilings: async () => ceilings,
     settlement: async () => SETTLEMENT,
     payeeOf: async () => PAYEE,
-    choices: async () => ({ budget: true, options: true }),
+    choices: async () => ({ budget: true, options: true, businessOptional: false }),
     random: () => `0x${(++n).toString(16).padStart(2, '0').repeat(32)}`,
   }
 }
@@ -531,7 +531,10 @@ describe('the budget a want offers beside its booking', () => {
   })
 
   it('offers none where Avow takes no budget, or says nothing of one, so the page offers Allow once', async () => {
-    for (const choices of [async () => ({ budget: false, options: false }), undefined]) {
+    for (const choices of [
+      async () => ({ budget: false, options: false, businessOptional: false }),
+      undefined,
+    ]) {
       const { choices: _, ...rest } = deps([tinderbrook([h100(TINDERBROOK, 2)])])
       const choice = await chooseForSetup(choices ? { ...rest, choices } : rest, want, draft)
       if (choice.kind !== 'propose' || !choice.booked) throw new Error('expected a booking')

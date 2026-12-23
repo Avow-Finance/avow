@@ -25,6 +25,7 @@ import {
 } from './agent.js'
 import { type CancellationTerms, cancellationTermsOf, lateWindowOf } from './cancellation.js'
 import { askForLateCharge, type LateChargeOutcome, type LateChargeReport } from './late-charge.js'
+import { keepCancellation, type SandboxStore } from './store.js'
 import { fromDollars, micros, sandboxTerms } from './terms.js'
 
 /**
@@ -591,6 +592,19 @@ export async function demoSupplierId(
 }
 
 /**
+ * A late cancellation that the folder keeps once Avow recorded it, since the lock never shows one and
+ * the agent is asked later what's still due. Avow holds it either way, so a folder that can't keep it
+ * stops nothing.
+ */
+export const keepingCancellation =
+  (store: SandboxStore, cancel: LoopDeps['cancel']): LoopDeps['cancel'] =>
+  async (commitmentId) => {
+    const recorded = await cancel(commitmentId)
+    await keepCancellation(store, commitmentId, recorded.cancelledAt).catch(() => {})
+    return recorded
+  }
+
+/**
  * Runs the loop from the agent in the store, with only the agent's own key, against the demo GPU
  * supplier the deployment names.
  */
@@ -620,7 +634,7 @@ export async function sandboxLoop(options: SandboxLoopOptions = {}): Promise<Loo
     ...(options.shape ? { shape: options.shape } : {}),
     clockMargin: deployment.clockMargin ?? DEFAULT_CLOCK_MARGIN,
     agent,
-    cancel: (commitmentId) => records.cancel({ commitmentId }),
+    cancel: keepingCancellation(store, (commitmentId) => records.cancel({ commitmentId })),
     askForLateCharge: (commitmentId, mandate) =>
       askForLateCharge({
         supplierUrl: deployment.supplierUrl,

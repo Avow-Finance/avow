@@ -64,6 +64,11 @@ export interface Want {
    */
   offsetMinutes?: number
   /**
+   * Set when the person named no time zone, so the delivery was read in their computer's. The line
+   * saying how the agent read the want then says so, and nothing else reads it.
+   */
+  computerZone?: true
+  /**
    * The person's request in one line of the agent's words, such as "8 H100s for 24 hours by
    * Friday". When a want carries it, the quantity is held to it before anything is ordered,
    * proposed or bargained for, as `want-reading.ts` says, and a quantity it doesn't account for

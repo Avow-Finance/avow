@@ -133,8 +133,8 @@ export function priceLimitProblem(
  * Why terms can't be booked by a key that began under a setup's weekly budget, or null when they
  * can. In beta such a key books nothing that relies on another commitment, GPU time from a
  * reseller among it, refused as `mandate.budget_dependencies`. It reads no lock, so the SDK runs
- * it before it signs anything, and `checkMandate` makes the same check, which Avow's API is to run
- * once it takes budgets.
+ * it before it signs anything, and `checkMandate` makes the same check, which Avow's API runs before
+ * it approves a reserve.
  */
 export function budgetDependenciesProblem(
   beganAsBudget: boolean,

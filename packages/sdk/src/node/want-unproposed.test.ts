@@ -1,13 +1,29 @@
 import { mkdtempSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { SERVICE_CATEGORY, type ServiceOfferVersion } from '@avow-finance/spec'
+import { dollars, SERVICE_CATEGORY, type ServiceOfferVersion } from '@avow-finance/spec'
 import { describe, expect, it, vi } from 'vitest'
+import { loadAgentItem } from '../sandbox/store.js'
 import { loadPendingWant } from '../sandbox/want-setup.js'
 import { folderWithAgent } from '../test/agent-folder.js'
+import { LOCK } from '../test/sandbox-business.js'
 import { avow, BUYER, h100, quotingSeller, TINDERBROOK } from '../test/want-setup-avow.js'
 import { mcpAgent } from './mcp.js'
 import { fileStore, SANDBOX_DIR } from './platform.js'
+
+// The lock holds nothing under the agent's mandate, and its key can still move $1,000 today.
+vi.mock('../lock.js', async (original) => ({
+  ...(await original<typeof import('../lock.js')>()),
+  readOpenReserves: async () => 0n,
+}))
+vi.mock('../moderato.js', async (original) => ({
+  ...(await original<typeof import('../moderato.js')>()),
+  moderatoClient: () => ({
+    readContract: async (call: { functionName: string }) =>
+      call.functionName === 'getRemainingLimitWithPeriod' ? [1_000_000_000n, 0n] : LOCK,
+    getCode: async () => '0x6080',
+  }),
+}))
 
 /** The $2.20 hour whose price its seller bargains over. */
 const listed: ServiceOfferVersion = {
@@ -92,9 +108,18 @@ describe('a want whose setup its person moved to a business they already have', 
     const made = await folderWithAgent(BUYER, {
       suppliers: [TINDERBROOK],
       categories: [SERVICE_CATEGORY],
+      // Too little for the want, so that business would have to change its limits first.
+      caps: { perCommitment: dollars(5), atOnce: dollars(5) },
     })
+    fake.useMandate((await loadAgentItem(made.store))?.mandateHash ?? '')
     await store.write('agent', (await made.store.read('agent')) as string)
-    expect((await agent.call('want', {})).text).toContain(WITHDREW)
+    const told = await agent.call('want', {})
+    expect(told.text).toContain(WITHDREW)
+    expect(told.structured).toMatchObject({ status: 'needs_approval' })
+    // It says why the business's limits refuse it, and keeps the want for when they change.
+    expect(told.text).toContain('the business your person already has')
+    expect(told.text).not.toContain('hands every booking')
+    expect(await loadPendingWant(store)).toMatchObject({ want: { quantity: 192 }, moved: true })
     expect(fake.withdrawnAsks).toHaveLength(1)
     fake.end()
   }, 20_000)

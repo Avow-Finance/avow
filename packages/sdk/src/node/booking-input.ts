@@ -6,6 +6,7 @@ import {
   type ServiceBookingRequest,
 } from '@avow-finance/spec'
 import { micros } from '../sandbox/terms.js'
+import { EXACT_TIME_FORM, isTimeZone } from '../sandbox/time-words.js'
 
 /**
  * Where a booking a person confirms enters the MCP server. Each tool call's arguments become a
@@ -210,9 +211,7 @@ const EXACT_TIME =
 export function exactTime(v: unknown, key: string, now: bigint): bigint {
   const m = typeof v === 'string' ? EXACT_TIME.exec(v) : null
   if (typeof v !== 'string' || !m) {
-    throw new RangeError(
-      `${key} has to be an exact time with its offset, such as 2026-11-30T18:00:00+09:00 for 6pm in Tokyo`,
-    )
+    throw new RangeError(`${key} has to be ${EXACT_TIME_FORM}`)
   }
   const ms = Date.parse(v)
   const offset = m[4] === 'Z' ? 0 : (m[5] === '-' ? -1 : 1) * (Number(m[6]) * 60 + Number(m[7]))
@@ -231,17 +230,8 @@ export function exactTime(v: unknown, key: string, now: bigint): bigint {
 /** The person's IANA zone from a tool call, UTC when it named none. */
 function readZone(args: Record<string, unknown>): string {
   const zone = args.timeZone === undefined ? 'UTC' : args.timeZone
-  if (typeof zone !== 'string' || !isZone(zone)) {
+  if (!isTimeZone(zone)) {
     throw new RangeError('timeZone has to be an IANA time zone, such as Asia/Tokyo')
   }
   return zone
-}
-
-function isZone(zone: string): boolean {
-  try {
-    new Intl.DateTimeFormat('en-US', { timeZone: zone })
-    return true
-  } catch {
-    return false
-  }
 }

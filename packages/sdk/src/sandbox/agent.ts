@@ -89,6 +89,7 @@ import {
   countedLimits,
 } from './agent-count.js'
 import { findGpuQuotes, type GpuQuote, type GpuQuotes } from './booking-quotes.js'
+import { type BoughtItem, boughtItem, keptSubject } from './bought.js'
 import { type CancellationStanding, cancellationStanding } from './cancellation.js'
 import { stopLink } from './connect.js'
 import { loadSandboxDeployment, madeOn, trustedFactory } from './deployment.js'
@@ -120,8 +121,10 @@ import {
   addCommitment,
   loadAgentItem,
   loadCommitments,
+  onLock,
   type SandboxStore,
   type SandboxSupplier,
+  storedCommitments,
 } from './store.js'
 import { sandboxSupplierProfile } from './supplier-profile.js'
 import { connectSupplier } from './suppliers.js'
@@ -412,13 +415,45 @@ export interface SandboxCommitment {
 export interface SandboxCommitmentRecord {
   reference: CommitmentReference
   link: string
-  /** The reserve, in dollars. */
+  /** The reserve in dollars, as the lock holds it, or as the folder says while the lock is `unread`. */
   amount: number
+  /** The supplier's business id, as the folder recorded it. The lock holds only its account. */
   supplier: string
   /** Unix seconds. */
   madeAt: bigint
   /** The lock's state for it now, or `unread` when the chain didn't answer. */
   state: RailState | 'unread'
+  /**
+   * Whether this agent's own key funded it, as the lock records the key that did, or null while the
+   * lock wasn't read or holds nothing for it. One another key funded is another agent's, or was made
+   * under a key this folder held before.
+   */
+  mine: boolean | null
+  /** The key that funded it, as the lock records it, or null where `mine` is. */
+  fundedBy: Address | null
+  /** Whether a charge its supplier reported stands on the lock, once it's read. */
+  reported: boolean | null
+  /** What the lock still holds for it, in dollars, once it's read. */
+  held: number | null
+  /** Until when the supplier can accept on the lock, in unix seconds, once it's read. */
+  acceptBy: bigint | null
+  /**
+   * What was bought and by when, from the folder's copy of the terms' subject, which hashes to the
+   * terms hash the lock holds, or to the reference's while the lock is `unread`. Null when the
+   * folder kept none, as before the SDK did, or its copy matches no such hash.
+   */
+  bought: BoughtItem | null
+  /** The price the folder recorded, in dollars, which the lock never reads, or null for none. */
+  price: number | null
+  /**
+   * When Avow recorded this agent's late cancellation, as the folder kept it, or null for none kept.
+   * The lock never shows one, so null doesn't say there was none.
+   */
+  cancelledAt: bigint | null
+  /** Why the agent chose this supplier, in the words the SDK wrote as it ordered, or null for none. */
+  chosen: string | null
+  /** The `#receipt=` link anyone can open to read the commitment. */
+  receipt: string
   /** Whether it was made under the agent's current mandate, or under an earlier authority. */
   current: boolean
   /** When the lock gives back what it still holds, in unix seconds, once it's read. */
@@ -515,8 +550,26 @@ export interface SandboxAgent {
   limits(): Promise<MandateLimits>
   /** What the agent's key can still move today, in dollars, as the account's keychain counts it. */
   dailyLeft(): Promise<number | null>
-  /** Every commitment the business's agents made, each with its state on the lock now. */
+  /**
+   * What the key has left of a one-time limit, in dollars, or null when its mandate sets it none.
+   * It never refills, so once a booking spends it the key moves nothing more.
+   */
+  oneTimeLeft(): Promise<number | null>
+  /**
+   * Why Avow's newest mandate for this agent couldn't be read, or null when it was. Until it's
+   * read the limits here are the last ones the agent held, and it checks and books nothing.
+   */
+  limitsProblem(): Promise<string | null>
+  /**
+   * Every commitment this folder's agent made, each with its state on the lock now. Another
+   * agent's commitments, and those of this agent's workers, are kept in their own folders.
+   */
   commitments(): Promise<SandboxCommitmentRecord[]>
+  /**
+   * How many of the folder's records `commitments` leaves out, since they don't read as a commitment
+   * or name a lock that isn't the business's own.
+   */
+  unreadableRecords(): Promise<number>
   /**
    * Whether a booking would pass now, without moving money or signing anything: the mandate check
    * Avow runs, against what the lock holds under the mandate and every one it replaced, and what
@@ -878,6 +931,8 @@ function booker(m: {
   const { deployment, client, run, source, report, send } = m
   const { lock, account } = m.business
   const domain: AvowDomain = { chainId: deployment.chainId, verifyingContract: lock }
+  /** The one place this agent's commitments sit, whatever the folder's records name. */
+  const here = { chainId: deployment.chainId, lock }
   const token = moderatoUsdToken(deployment.token)
   const asking = { apiUrl: deployment.apiUrl, agentKey: m.agentKey, domain, send }
   /** The commitments Avow was asked to fund in this run, by commitment id in lower case. */
@@ -1029,13 +1084,11 @@ function booker(m: {
     }
     if (code === 'mandate.over_open_reserves_cap') {
       const hashes = new Set([h.hash, ...h.earlier].map((x) => x.toLowerCase()))
-      const mine = (await loadCommitments(m.store)).filter((c) =>
+      const mine = onLock(await loadCommitments(m.store), here).commitments.filter((c) =>
         hashes.has(c.mandateHash.toLowerCase()),
       )
       const read = await Promise.all(
-        mine.map((c) =>
-          readBacking(client, c.reference.lock, c.reference.commitmentId, c.reference.side),
-        ),
+        mine.map((c) => readBacking(client, lock, c.reference.commitmentId, 'buyer')),
       )
       return heldComesBackBy(
         read.flatMap((b) => (b ? [b] : [])),
@@ -1314,31 +1367,60 @@ function booker(m: {
       const left = await dailyLeftNow(await current())
       return left === null ? null : toDollars(left)
     },
+    oneTimeLeft: async () => {
+      const left = await oneTimeLeftUnder(await current())
+      return left === null ? null : toDollars(left)
+    },
+    limitsProblem: async () => {
+      await current()
+      return problem
+    },
 
     async commitments() {
-      const stored = await loadCommitments(m.store)
+      const stored = onLock(await loadCommitments(m.store), here).commitments
       const { hash } = await current()
       return Promise.all(
         stored.map(async (c): Promise<SandboxCommitmentRecord> => {
-          const backing = await readBacking(
-            client,
-            c.reference.lock,
-            c.reference.commitmentId,
-            c.reference.side,
-          ).catch(() => undefined)
+          const backing = await readBacking(client, lock, c.reference.commitmentId, 'buyer').catch(
+            () => undefined,
+          )
           return {
             reference: c.reference,
             link: verifyUrl(c.reference, m.screenUrl),
-            amount: toDollars(c.amount),
+            amount: toDollars(backing ? backing.amount : c.amount),
             supplier: c.supplier,
             madeAt: c.madeAt,
             state: backing === undefined ? 'unread' : (backing?.state ?? 'none'),
+            mine: backing ? isAddressEqual(backing.fundingKey, m.agentKey.accessKeyAddress) : null,
+            fundedBy: backing ? backing.fundingKey : null,
+            reported: backing === undefined ? null : (backing?.hasReport ?? false),
+            held: backing === undefined ? null : toDollars(backing?.held ?? 0n),
+            acceptBy: backing ? backing.acceptBy : null,
+            bought: c.subject
+              ? boughtItem(c.subject, backing ? backing.termsHash : c.reference.termsHash)
+              : null,
+            price: c.price === undefined ? null : toDollars(c.price),
+            chosen: c.chosen ?? null,
+            cancelledAt: c.cancelledAt ?? null,
+            receipt: receiptUrl(
+              {
+                reference: c.reference,
+                subject: c.subject ?? null,
+                fundedIn: c.fundedIn ?? null,
+              },
+              m.screenUrl,
+            ),
             current: c.mandateHash.toLowerCase() === hash.toLowerCase(),
             releaseDate: backing ? backing.releaseDate : null,
             cancellation: backing ? cancellationStanding(backing, systemClock()) : null,
           }
         }),
       )
+    },
+
+    async unreadableRecords() {
+      const { commitments, unreadable } = await storedCommitments(m.store)
+      return unreadable.length + onLock(commitments, here).elsewhere
     },
 
     async check(b: SandboxBooking): Promise<SandboxPreflight> {
@@ -1724,6 +1806,8 @@ function booker(m: {
         mandateHash,
         madeAt: systemClock(),
         price,
+        ...keptSubject(commitment.terms, commitment.salt),
+        ...(commitment.reservedIn ? { fundedIn: commitment.reservedIn } : {}),
       }).catch((error: unknown) => {
         throw new UnsettledCommitment(
           `The reserve is funded, and saving the commitment in the agent's folder failed: ${describe(error)}`,

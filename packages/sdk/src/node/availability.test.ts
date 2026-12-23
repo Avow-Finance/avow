@@ -102,4 +102,12 @@ describe('the tools and CLI references', () => {
   it('shows each command as available where availability says', () => {
     expectColumn(CLI_PAGE, '## Terminal commands', COMMAND_AVAILABILITY)
   })
+
+  it('says of --by what the command takes, a time with no offset among them', () => {
+    const says = rows(CLI_PAGE, '## Terminal commands').get('want')?.[2] ?? ''
+    expect(HELP_ALL).toContain('--by <day or time>')
+    expect(says).toContain('`--by <day or time>`')
+    expect(says).toContain("Without an offset it's read in this computer's time zone")
+    expect(says).not.toContain('time with its offset')
+  })
 })

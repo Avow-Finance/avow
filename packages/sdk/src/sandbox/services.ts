@@ -59,12 +59,15 @@ import {
   toWire,
 } from '@avow-finance/spec'
 import { type Address, type Hex, isAddressEqual, toHex } from 'viem'
-import { AvowApiError, routeAbsent, signingRequestKey } from '../http.js'
+import { AvowApiError, refusedOutright, routeAbsent, signingRequestKey } from '../http.js'
 import { quoteService } from '../service/quote.js'
 import { type SandboxAgent, sandboxAgent } from './agent.js'
 import type { KeptAuction } from './auction-kept.js'
 import type { SandboxAuctions } from './auctions.js'
 import { awardedClearing } from './awarded-sale.js'
+import { keptSubject } from './bought.js'
+import { wantChosenWords } from './choice-words.js'
+import { choiceOf, keepChoice } from './choices.js'
 import { pause } from './connect.js'
 import { firmQuotedVersion, keepFirmQuote } from './firm-quote-kept.js'
 import {
@@ -84,6 +87,7 @@ import {
   systemClock,
 } from './mailbox-context.js'
 import { type MandateLimits, mandateLimitsOf } from './mandate-limits.js'
+import type { OrderClaim, TakenAs } from './order-claim.js'
 import {
   acceptableOffers,
   publishedAfter,
@@ -226,8 +230,25 @@ export interface WantTendered {
   end: WantTenderEnd
 }
 
+/**
+ * Avow couldn't be reached to say which limits hold or to approve a reserve, so nothing was
+ * reserved. That decides nothing about the order, which stays in the folder to carry on.
+ */
+export class ReserveUndecided extends Error {
+  readonly reason = 'service.unavailable' as const
+
+  constructor() {
+    super(
+      "Avow couldn't be reached while the reserve was being set up, so nothing was reserved. The order is kept.",
+    )
+    this.name = 'ReserveUndecided'
+  }
+}
+
 /** How a want ran, as `want` on `sandboxServices` takes it. */
 export interface WantOptions {
+  /** Sends at most one order for the want a folder keeps, given the way it goes out. */
+  claim?: (as: TakenAs) => OrderClaim
   /**
    * Runs a sealed tender among the test sellers whose tender offers answer the want, as
    * `tenderForWant` posts it, and orders under the award, instead of booking the first fit. With
@@ -561,6 +582,13 @@ export interface SandboxServices {
      * the supplier its salt.
      */
     fixed?: FixedBooking
+    /**
+     * Why the agent chose this seller, in words the SDK wrote from its choice. The folder keeps
+     * them before the order is sent, and the commitment holds them once it's funded.
+     */
+    chosen?: string
+    /** Sends at most one order for the want it's for, as `buy` takes it. */
+    claim?: OrderClaim
   }): Promise<ServiceOrder>
   /** The orders this agent sent and hasn't seen through, oldest first, for `buy` to resume. */
   unfinished(): Promise<ServiceOrderRequest[]>
@@ -594,6 +622,13 @@ export interface SandboxServices {
           builtAt?: bigint
           againFor?: string
           fixed?: FixedBooking
+          /** Why the agent chose this seller, as `order` takes it. */
+          chosen?: string
+          /**
+           * Sends at most one order for the want a folder keeps, checked and changed under the
+           * folder's sending line with the order itself.
+           */
+          claim?: OrderClaim
         }
       | { resume: string }
     ) & {
@@ -681,6 +716,8 @@ export interface SandboxServices {
     award: AuctionAward
     awardHash: Hex
     offer: ServiceOfferVersion
+    /** Why this seller has the order, as `order` takes it. */
+    chosen?: string
     onStep?: (step: ThreadBuyStep) => void
     pollEvery?: number
     signal?: AbortSignal
@@ -833,6 +870,8 @@ export interface SandboxServices {
     choice: Extract<WantChoice, { kind: 'bargain' }>,
     want: Want,
     o?: {
+      /** Opens at most one thread for the want a folder keeps. */
+      claim?: OrderClaim
       onMove?: (order: ThreadOrder) => void
       onThreadStep?: (step: ThreadBuyStep) => void
       pollEvery?: number
@@ -1294,8 +1333,23 @@ export async function sandboxServices(o: MailboxOptions = {}): Promise<SandboxSe
   const send = (p: Parameters<SandboxServices['order']>[0], lapsed?: ServiceOrder) =>
     whileSending(store, () => sendNow(p, lapsed))
 
-  async function sendNow(p: Parameters<SandboxServices['order']>[0], lapsed?: ServiceOrder) {
+  async function sendNow(
+    p: Parameters<SandboxServices['order']>[0],
+    lapsed?: ServiceOrder,
+  ): Promise<{ request: ServiceOrderRequest; order: ServiceOrder; purchase: Purchase | null }> {
     const now = systemClock()
+    await p.claim?.check()
+    // The lock holds one reserve for a commitment, so one fixed before is ordered once. An order
+    // kept for it by a run that stopped is sent again unchanged.
+    const { commitmentId: fixed } = p.fixed ?? {}
+    const already = fixed
+      ? (await unfinished()).find((r) => r.commitmentId.toLowerCase() === fixed.toLowerCase())
+      : undefined
+    if (already) {
+      await p.claim?.taken(already.orderId)
+      const order = await place(already)
+      return { request: already, order, purchase: await bought.of(already.orderId, now) }
+    }
     const purchase = await carriedOn(p, now, lapsed)
     const builtAt = p.builtAt ?? now
     if (p.fixed && p.builtAt === undefined) {
@@ -1330,13 +1384,16 @@ export async function sandboxServices(o: MailboxOptions = {}): Promise<SandboxSe
           orders: [request.orderId],
         }
     await keepNow((k) => ({ buying: [...k.buying, request] }))
+    await keepChoice(store, request.commitmentId, p.chosen)
     await bought.put(next, now)
+    await p.claim?.taken(request.orderId)
     const order = await place(request).catch(async (error: unknown) => {
       // An order Avow refused outright was never held, so there's nothing to pick up later.
-      if (!(error instanceof AvowApiError) || error.definite) {
+      if (refusedOutright(error)) {
         await finishNow(request.orderId)
         if (purchase) await bought.put(purchase, now)
         else await bought.drop(next.first, now)
+        await p.claim?.refused(request.orderId)
       }
       throw error
     })
@@ -1476,7 +1533,7 @@ export async function sandboxServices(o: MailboxOptions = {}): Promise<SandboxSe
       await finish(replaces)
       mine = again.request
       current = again.order
-      purchase = again.purchase
+      purchase = again.purchase ?? purchase
       p.onStep?.({ step: 'ordered_again', order: current, replaces, purchase: purchase.first })
     }
     if (current.status === 'expired')
@@ -1554,16 +1611,18 @@ export async function sandboxServices(o: MailboxOptions = {}): Promise<SandboxSe
       if (result.ok) {
         fundedIn = result.commitment.reservedIn ?? null
       } else if (!(await context.held(commitmentId))) {
+        // Avow or the chain couldn't be read, which refuses nothing, so the order stays to carry on.
+        if (result.reason === 'service.unavailable') throw new ReserveUndecided()
         return { ok: false, reason: result.reason }
       }
       // Refused with the reserve on the lock means another run of this agent funded it meanwhile.
     }
-    await record(commitmentId, supplier, quote)
+    await record(commitmentId, supplier, quote, fundedIn)
     return { ok: true, fundedIn }
   }
 
   /** Adds the commitment to the ones this agent made, once, so it's listed with the others. */
-  const record = (commitmentId: Hex, supplier: string, quote: ServiceQuote) =>
+  const record = (commitmentId: Hex, supplier: string, quote: ServiceQuote, fundedIn: Hex | null) =>
     inTurn(store, async () => {
       const reference: CommitmentReference = {
         kind: 'commitment',
@@ -1575,6 +1634,7 @@ export async function sandboxServices(o: MailboxOptions = {}): Promise<SandboxSe
       }
       const made = await loadCommitments(store)
       if (made.some((c) => c.reference.commitmentId === reference.commitmentId)) return
+      const chosen = await choiceOf(store, commitmentId)
       await addCommitment(store, {
         reference,
         amount: quote.terms.backing.amount,
@@ -1582,6 +1642,9 @@ export async function sandboxServices(o: MailboxOptions = {}): Promise<SandboxSe
         mandateHash: quote.agreement.mandateHash,
         madeAt: systemClock(),
         price: termsPrice(quote.terms),
+        ...keptSubject(quote.terms, quote.salt),
+        ...(fundedIn === null ? {} : { fundedIn }),
+        ...(chosen === null ? {} : { chosen }),
       })
     })
 
@@ -2079,6 +2142,8 @@ export async function sandboxServices(o: MailboxOptions = {}): Promise<SandboxSe
       {
         offer: choice.candidate.version,
         want: w,
+        chosen: wantChosenWords(choice, w),
+        ...(p.claim ? { claim: p.claim } : {}),
         ...(p.onThreadStep ? { onStep: p.onThreadStep } : {}),
         ...(p.onMove ? { onMove: p.onMove } : {}),
         ...(p.pollEvery === undefined ? {} : { pollEvery: p.pollEvery }),
@@ -2112,6 +2177,7 @@ export async function sandboxServices(o: MailboxOptions = {}): Promise<SandboxSe
       p.onChoice?.(choice)
       const { onMove, onThreadStep, pollEvery, signal } = p
       const outcome = await bargain(choice, w, {
+        ...(p.claim ? { claim: p.claim('thread') } : {}),
         ...(onMove ? { onMove } : {}),
         ...(onThreadStep ? { onThreadStep } : {}),
         ...(pollEvery === undefined ? {} : { pollEvery }),
@@ -2126,6 +2192,8 @@ export async function sandboxServices(o: MailboxOptions = {}): Promise<SandboxSe
       offer: choice.candidate.version,
       quantity: w.quantity,
       builtAt: choice.builtAt,
+      chosen: wantChosenWords(choice, w),
+      ...(p.claim ? { claim: p.claim('order') } : {}),
       ...(onStep ? { onStep } : {}),
       ...(pollEvery === undefined ? {} : { pollEvery }),
       ...(signal ? { signal } : {}),
@@ -2447,8 +2515,13 @@ export async function sandboxServices(o: MailboxOptions = {}): Promise<SandboxSe
   async function orderUnderAward(
     o: Parameters<SandboxServices['orderUnderAward']>[0],
   ): Promise<AwardOrderSeen> {
-    const { award, awardHash, offer, ...seeing } = o
-    const { orderId, opened } = await buyingThreads.openAwarded({ award, awardHash, offer })
+    const { award, awardHash, offer, chosen, ...seeing } = o
+    const { orderId, opened } = await buyingThreads.openAwarded({
+      award,
+      awardHash,
+      offer,
+      ...(chosen === undefined ? {} : { chosen }),
+    })
     if (opened) o.onStep?.({ step: 'opened', order: opened })
     const mandate = (await buyerAgent()).mandate.message
     const facts = { authorized: mandateLimitsOf(mandate), agentKey: mandate.agentKey }

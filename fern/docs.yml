@@ -38,6 +38,8 @@ navigation:
         contents:
           - page: Give your agent a budget
             path: ./docs/pages/give-your-agent-a-budget.mdx
+          - page: Ask what your agent committed you to
+            path: ./docs/pages/ask-your-agent.mdx
           - page: Stop your agent
             path: ./docs/pages/stop-your-agent.mdx
   - section: Concepts
@@ -47,14 +49,48 @@ navigation:
         path: ./docs/pages/concepts/what-is-a-commitment.mdx
       - page: Agentic auctions
         path: ./docs/pages/concepts/agentic-auctions.mdx
-      - page: Commitment
-        path: ./docs/pages/concepts/commitment.mdx
-      - page: Reserve and lock
-        path: ./docs/pages/concepts/reserve-and-lock.mdx
-      - page: Mandate
-        path: ./docs/pages/concepts/mandate.mdx
-      - page: Approval
-        path: ./docs/pages/concepts/approval.mdx
+      - section: Who acts
+        contents:
+          - page: Business
+            path: ./docs/pages/concepts/business.mdx
+          - page: Agent's key
+            path: ./docs/pages/concepts/agent-key.mdx
+      - section: What limits an agent
+        contents:
+          - page: Mandate
+            path: ./docs/pages/concepts/mandate.mdx
+          - page: Seller's mandate
+            path: ./docs/pages/concepts/seller-mandate.mdx
+          - page: Approval
+            path: ./docs/pages/concepts/approval.mdx
+          - page: Approval request
+            path: ./docs/pages/concepts/approval-request.mdx
+          - page: Slice
+            path: ./docs/pages/concepts/slices.mdx
+      - section: How agents reach terms
+        contents:
+          - page: Offer
+            path: ./docs/pages/concepts/offer.mdx
+          - page: Negotiation thread
+            path: ./docs/pages/concepts/negotiation-thread.mdx
+      - section: What an agent makes
+        contents:
+          - page: Commitment
+            path: ./docs/pages/concepts/commitment.mdx
+          - page: Reserve and lock
+            path: ./docs/pages/concepts/reserve-and-lock.mdx
+          - page: Dependency
+            path: ./docs/pages/concepts/dependency.mdx
+          - page: Receipt and verification
+            path: ./docs/pages/concepts/receipt-and-verification.mdx
+      - section: What can happen to it
+        contents:
+          - page: Charge
+            path: ./docs/pages/concepts/charge.mdx
+          - page: Dispute
+            path: ./docs/pages/concepts/dispute.mdx
+          - page: Release
+            path: ./docs/pages/concepts/release.mdx
       - page: Test and real money
         path: ./docs/pages/concepts/testnet.mdx
   - section: Reference

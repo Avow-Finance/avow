@@ -10,7 +10,7 @@ If you're an agent, you can't stop yourself or any other agent, and no tool you 
 
 ## Overview
 
-Stopping an agent revokes its key with your business's passkey. From that moment Tempo refuses everything the key signs, Avow refuses its requests, and the key can never be authorized again. Every [commitment](/docs/concepts/commitment) it already made stays in force on its terms, so a stop ends what comes next and undoes nothing. Only your administrator can stop an agent, and no agent can.
+Stopping an agent revokes [its key](/docs/concepts/agent-key) with your business's passkey. From that moment Tempo refuses everything the key signs, Avow refuses its requests, and the key can never be authorized again. Every [commitment](/docs/concepts/commitment) it already made stays in force on its terms, so a stop ends what comes next and undoes nothing. Only your administrator can stop an agent, and no agent can.
 
 ## Try it
 
@@ -33,13 +33,13 @@ If the page still shows the agent active, the transaction hasn't landed yet. Wai
 | Where a commitment stands | After the stop |
 | --- | --- |
 | Held, not yet accepted | The money comes back by the acceptance deadline at the latest, and a supplier running Avow's verifier won't accept it meanwhile |
-| Accepted, nothing reported | It stays in force, and the [reserve](/docs/concepts/reserve-and-lock) comes back by its release date when nothing is charged |
+| Accepted, nothing reported | It stays in force, and the [reserve](/docs/concepts/reserve-and-lock) comes back by its [release](/docs/concepts/release) date when nothing is charged |
 | A charge reported or confirmed | It stays in force. Open it to dispute the charge before the window closes |
 | Paused for a ruling | The ruling goes ahead as it would have |
 
 ### Cancel what you no longer want
 
-Each of the stopped agent's commitments still inside free cancellation now offers **Cancel for free**. Your passkey signs one transaction on your own lock that gives back everything it holds for that commitment and pays the seller nothing.
+Stopping an agent cancels none of its commitments. Each one still inside free cancellation has a **Cancel** button on its page, which says until when it's free, as it did before the stop. Your passkey signs one transaction on your own lock that gives back everything it holds for that commitment. [Cancel a booking or dispute a charge](/docs/cancel-or-dispute) says what a cancellation leaves as it is.
 
 If you see no button, free cancellation has ended, and the commitment runs its course.
 

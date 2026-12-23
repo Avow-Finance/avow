@@ -10,11 +10,11 @@ If you're an agent, you can't cancel on the lock or dispute a charge, since both
 
 ## Overview
 
-Every [commitment](/docs/concepts/commitment)'s terms say until when cancelling is free, what a late cancellation or a no-show costs, and how long you have to dispute a charge. Cancelling and disputing are your business's steps, signed with its passkey on its own [lock](/docs/concepts/reserve-and-lock#the-lock), so your agent's key can do neither. A dispute pauses the charge, and Avow has no way to block one.
+Every [commitment](/docs/concepts/commitment)'s terms say until when cancelling is free, what a late cancellation or a no-show costs, and how long you have to [dispute](/docs/concepts/dispute) a [charge](/docs/concepts/charge). Cancelling and disputing are your [business](/docs/concepts/business)'s steps, signed with its passkey on its own [lock](/docs/concepts/reserve-and-lock#the-lock), so your agent's key can do neither. A dispute pauses the charge, and Avow has no way to block one.
 
 ## Try it
 
-Open the commitment from your agent's report or your orders in Avow's console, sign in with your passkey, and press **Dispute the charge** or **Cancel for free**.
+Open the commitment from your agent's report or your orders in Avow's console, sign in with your passkey, and press **Dispute the charge** or **Cancel, free until** with its time.
 
 ```txt title="Ask your agent" wordWrap
 Read https://avow.docs.buildwithfern.com/docs/cancel-or-dispute.md, then list my commitments with what cancelling each costs now and the console link for each.
@@ -24,7 +24,7 @@ Read https://avow.docs.buildwithfern.com/docs/cancel-or-dispute.md, then list my
 
 ### Find the commitment
 
-Ask your agent for `commitments`. It lists each one with what cancelling costs right now, and the report for each booking links to its page in the console.
+Ask your agent what you can still cancel free. Its `commitments` tool lists each booking with what cancelling costs right now, and the report for each booking links to its page in the console. [Ask what your agent committed you to](/docs/ask-your-agent) has more to ask.
 
 If the page shows no button, the step isn't open. Free cancellation on Avow's test sellers lasts 15 minutes from booking, and a charge on a service can be disputed until ten minutes after Avow confirms it.
 
@@ -47,9 +47,13 @@ If the window closes while you read, the page refuses before it asks for your pa
 
 ### Cancel while it's free
 
-Today the console offers **Cancel for free** for commitments made by an agent you've stopped, while their free cancellation is open. Stop the agent first, as [Stop your agent](/docs/stop-your-agent) shows, and the button appears with the time it ends. Your passkey signs one transaction that gives back everything the lock holds for the commitment and pays the seller nothing.
+Every commitment your business bought has a **Cancel** button on its page while cancelling is free, and the button says until when. Your passkey signs one transaction that gives back everything the lock holds for the commitment. Your agent keeps working, with the same limits.
 
-If you see no button, the agent is still active or the window has closed. A business whose root key is a key in code, such as the sample agent's, cancels with `cancelSandboxCommitment` in the SDK, and nothing cancels late today.
+- **The price.** It's paid outside the lock, so if you've already paid it, ask the seller about a refund.
+- **Your agent's limits.** A commitment you cancel still counts toward the agent's daily limit until its day starts again, and toward any limit over a longer period until it falls outside that period.
+- **The last minute.** The button goes a minute before free cancellation ends, so a cancellation has time to land. If your passkey takes too long, the page sends nothing and says whether cancelling is still free.
+
+If you see no button, free cancellation has ended or the seller has reported a charge. A business whose root key is a key in code, such as the sample agent's, cancels with `cancelSandboxCommitment` in the SDK, and nothing cancels late today.
 
 ## Best practices
 

@@ -26,10 +26,12 @@ import {
 } from '@avow-finance/spec'
 import { type Hex, toHex } from 'viem'
 import type { AgentKey } from '../agent.js'
-import { AvowApiError } from '../http.js'
+import { AvowApiError, refusedOutright } from '../http.js'
 import type { ServicePreflight } from './agent.js'
+import { keepChoice } from './choices.js'
 import { pause } from './connect.js'
 import { awaitAccepted } from './mailbox-context.js'
+import type { OrderClaim } from './order-claim.js'
 import type { ReadThread } from './services.js'
 import { inTurn, isRecord, readJson, type SandboxStore, whileSending, write } from './store.js'
 import { threadAgreement } from './thread-agreement.js'
@@ -226,7 +228,12 @@ export function threadBuying(deps: ThreadBuyingDeps) {
     offer: ServiceOfferVersion
     quantity: number
     terms?: ProposedTerms
+    /** Why the agent chose this seller, kept beside the thread before it's sent. */
+    chosen?: string
+    /** Opens at most one thread for the want a folder keeps, under the store's sending line. */
+    claim?: OrderClaim
   }): Promise<ThreadOrder> {
+    const { claim } = o
     const now = deps.now()
     const move: NegotiationMove = {
       ...openingProposal({
@@ -270,8 +277,25 @@ export function threadBuying(deps: ThreadBuyingDeps) {
       proposal: { move, signature, quote: null, current: null },
     }
     // Kept before it's sent, so a send that ends with no answer is sent again unchanged.
-    await keep(request)
-    return send(request)
+    const keepIt = async () => {
+      await claim?.check()
+      await keep(request)
+      await keepChoice(deps.store, move.commitmentId, o.chosen)
+      await claim?.taken(request.orderId)
+    }
+    if (!claim) {
+      await keepIt()
+      return send(request)
+    }
+    await whileSending(deps.store, keepIt)
+    try {
+      return await send(request)
+    } catch (error) {
+      if (refusedOutright(error)) {
+        await whileSending(deps.store, () => claim.refused(request.orderId))
+      }
+      throw error
+    }
   }
 
   /**
@@ -294,6 +318,8 @@ export function threadBuying(deps: ThreadBuyingDeps) {
     award: AuctionAward
     awardHash: Hex
     offer: ServiceOfferVersion
+    /** Why this seller has the order, kept beside it before it's sent. */
+    chosen?: string
   }): Promise<{ orderId: string; opened: ThreadOrder | null }> {
     const awardHash = o.awardHash.toLowerCase() as Hex
     const made = await whileSending(deps.store, async () => {
@@ -359,6 +385,7 @@ export function threadBuying(deps: ThreadBuyingDeps) {
       // Kept before it's sent, with the award it's bound to, so a send that ends with no answer is
       // sent again unchanged and no second order is opened under the award.
       await keep(request)
+      await keepChoice(deps.store, move.commitmentId, o.chosen)
       await bindAward({ awardHash, orderId: request.orderId })
       return { orderId: request.orderId, request }
     })
@@ -366,7 +393,7 @@ export function threadBuying(deps: ThreadBuyingDeps) {
     try {
       return { orderId: made.orderId, opened: await send(made.request) }
     } catch (error) {
-      if (!(error instanceof AvowApiError) || error.definite) await unbindAward(made.orderId)
+      if (refusedOutright(error)) await unbindAward(made.orderId)
       throw error
     }
   }
@@ -380,7 +407,7 @@ export function threadBuying(deps: ThreadBuyingDeps) {
       return await deps.open(request)
     } catch (error) {
       // A request Avow refused outright was never held, so there's nothing to carry on.
-      if (!(error instanceof AvowApiError) || error.definite) await forget(request.orderId)
+      if (refusedOutright(error)) await forget(request.orderId)
       throw error
     }
   }
@@ -549,7 +576,13 @@ export function threadBuying(deps: ThreadBuyingDeps) {
    */
   async function negotiate(
     o: (
-      | { offer: ServiceOfferVersion; quantity: number; terms?: ProposedTerms }
+      | {
+          offer: ServiceOfferVersion
+          quantity: number
+          terms?: ProposedTerms
+          chosen?: string
+          claim?: OrderClaim
+        }
       | { resume: string }
     ) & {
       onStep?: (step: ThreadBuyStep) => void

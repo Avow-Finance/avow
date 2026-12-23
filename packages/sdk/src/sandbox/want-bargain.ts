@@ -11,6 +11,7 @@ import {
   type ThreadOrder,
   threadStateAt,
 } from '@avow-finance/spec'
+import type { OrderClaim } from './order-claim.js'
 import type { ProposedTerms, ThreadBuyOutcome, ThreadBuyStep } from './thread-buying.js'
 import type { CounterChange } from './thread-moves.js'
 import { type Want, wantRequest } from './want.js'
@@ -161,7 +162,7 @@ export function bargainSentences(o: {
 export interface WantBargainDeps {
   negotiate(
     o: (
-      | { offer: ServiceOfferVersion; quantity: number; terms?: ProposedTerms }
+      | { offer: ServiceOfferVersion; quantity: number; terms?: ProposedTerms; chosen?: string }
       | { resume: string }
     ) & {
       onStep?: (step: ThreadBuyStep) => void
@@ -190,6 +191,10 @@ export async function bargainForWant(
   o: {
     offer: ServiceOfferVersion
     want: Want
+    /** Why the agent bargains with this seller, which the folder keeps with the thread. */
+    chosen?: string
+    /** Opens at most one thread for the want a folder keeps. */
+    claim?: OrderClaim
     onStep?: (step: ThreadBuyStep) => void
     onMove?: (order: ThreadOrder) => void
     pollEvery?: number
@@ -206,6 +211,8 @@ export async function bargainForWant(
     offer,
     quantity: want.quantity,
     terms: openingTerms(offer, want),
+    ...(o.chosen === undefined ? {} : { chosen: o.chosen }),
+    ...(o.claim ? { claim: o.claim } : {}),
     ...seeing,
   })
   while (!outcome.ok && outcome.turn === 'buyer') {

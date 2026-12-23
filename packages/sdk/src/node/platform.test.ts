@@ -1,5 +1,13 @@
 import { execFileSync } from 'node:child_process'
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, statSync, writeFileSync } from 'node:fs'
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  statSync,
+  writeFileSync,
+} from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { newSessionId } from '@avow-finance/spec'
@@ -12,6 +20,7 @@ import {
   nodePlatform,
   RUNNER_ENV,
   takeRun,
+  writesInPlace,
 } from './platform.js'
 
 describe('takeRun', () => {
@@ -34,6 +43,17 @@ afterEach(() => {
 })
 
 describe('fileStore', () => {
+  it('takes two writes of one item at once, and says when every write is in place', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'avow-writes-'))
+    const store = fileStore(dir)
+    const both = Promise.all([store.write('want', 'one'), store.write('want', 'two')])
+    await writesInPlace()
+    expect(['one', 'two']).toContain(readFileSync(join(dir, 'want.json'), 'utf8'))
+    // No half-written file is left beside it.
+    expect(readdirSync(dir).sort()).toEqual(['.gitignore', 'want.json'])
+    await both
+  })
+
   it('takes the changes of two stores over the same folder in one turn', async () => {
     const dir = mkdtempSync(join(tmpdir(), 'avow-turn-'))
     // Two calls of fileStore, as sandboxServices and sandboxMailbox each make in one process.

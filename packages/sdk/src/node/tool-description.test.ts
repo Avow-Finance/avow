@@ -1,5 +1,9 @@
 import { describe, expect, it } from 'vitest'
-import { MCP_TOOLS, NOT_CONNECTED } from './mcp.js'
+import { TRIAL_SENTENCE } from '../sandbox/trial.js'
+import { MCP_TOOLS } from './mcp.js'
+import { INSTRUCTIONS, NOT_CONNECTED } from './mcp-instructions.js'
+import { setupAnswer } from './mcp-setup.js'
+import { SETUP_INPUT_SHAPE } from './setup-input.js'
 import {
   type GuidedTool,
   listedTool,
@@ -8,7 +12,8 @@ import {
   TOOL_DESCRIPTION_SENTENCES,
 } from './tool-description.js'
 import { TOOL_SET_OF } from './tool-sets.js'
-import { ASK_FOR_BUSINESS, BUSINESS_FROM_PERSON, WANT_SETUP_PROPERTIES } from './want-setup.js'
+import { BUSINESS_IF_SAID } from './want-first.js'
+import { WANT_SETUP_PROPERTIES } from './want-setup.js'
 
 /** Everything the model reads about a tool, its description and then its guidance. */
 const modelText = (tool: GuidedTool): string =>
@@ -95,22 +100,180 @@ describe('the tool list', () => {
   })
 })
 
-describe("a business's name and country for a setup", () => {
-  it('come from the person, who is asked, and never from a guess', () => {
-    const { business_name: name, country } = WANT_SETUP_PROPERTIES
-    expect(name.description).toContain('exactly as your person told you it')
-    expect(name.description).toContain('never make one up or use a placeholder')
-    expect(country.description).toContain('never guess it')
-    expect(ASK_FOR_BUSINESS).toContain(
-      'unless they already told you both, and never make either up',
+/** Every text a schema carries, its fields' descriptions at any depth. */
+function schemaTexts(schema: unknown): string[] {
+  if (typeof schema !== 'object' || schema === null) return []
+  return Object.entries(schema).flatMap(([key, value]) =>
+    key === 'description' && typeof value === 'string' ? [value] : schemaTexts(value),
+  )
+}
+
+/** The tools a model may meet before its person's first booking, and what the server says first. */
+const FIRST_RUN = [
+  'want',
+  'set_up_avow',
+  'setup_status',
+  'cancel_setup',
+  'connect',
+  'status',
+  'test_sellers',
+  'enable_tools',
+]
+const firstRunTexts = (): [string, string][] => [
+  ['instructions', INSTRUCTIONS],
+  ['not connected', NOT_CONNECTED],
+  ['no setup', setupAnswer({ at: 'none' }).text],
+  ...FIRST_RUN.flatMap((name) =>
+    [modelText(tool(name)), ...schemaTexts(tool(name).inputSchema)].map(
+      (text): [string, string] => [name, text],
+    ),
+  ),
+]
+
+/** Whoever a text calls the person the agent works for. */
+const PERSON = '(?:(?:your|the) (?:person|user|human|developer|customer)|the user|them)\\b'
+/**
+ * Ways a text sends a model to its person for something: asking them, getting it from them, or
+ * having them say it. Each is matched whatever the sentence around it says, so a question put in
+ * other words is still caught. Being told never to is no question.
+ */
+const ASKS = new RegExp(
+  [
+    `(?:ask|asking|prompt|question|query|consult|poll) ${PERSON}`,
+    `(?:check|confirm|clarify|verify|agree)(?: \\w+){0,4}? with ${PERSON}`,
+    `(?:get|take|collect|obtain|request|gather|need|learn|find out|hear|fetch|elicit)\\b[^.,;:]{0,60}? from ${PERSON}`,
+    `(?:have|let|wait for|get|tell|invite) ${PERSON} (?:to )?(?:say|tell|give|choose|pick|confirm|name|type|provide|answer|decide)`,
+    `(?:ask|asking) (?:for|which|what|whether|when|where|how|if)\\b`,
+  ]
+    .map((way) => `(?<!never )(?<!don't )(?<!without )\\b${way}`)
+    .join('|'),
+  'gi',
+)
+const asksIn = (text: string): string[] =>
+  sentencesIn(text).flatMap((sentence) =>
+    [...sentence.matchAll(ASKS)].map((m) => sentence.slice(m.index)),
+  )
+
+describe('the check for a question to the person', () => {
+  it.each([
+    'Get it from your person.',
+    "Get the business's country from your person first.",
+    'Ask the user for a country.',
+    'Check with your person before you send it.',
+    'Confirm the zone with them.',
+    'Have your person tell you the zone.',
+    'Find out the zone from your person.',
+    'Ask which time zone they are in.',
+    'Prompt them for a name.',
+  ])('catches %s', (text) => {
+    expect(asksIn(text)).toHaveLength(1)
+  })
+
+  it.each([
+    'Never ask your person for a country.',
+    "Don't ask them for it.",
+    'It books without asking your person.',
+    'Send the sentences to your person as they are.',
+    'Only when your person told you it.',
+  ])('leaves %s', (text) => {
+    expect(asksIn(text)).toEqual([])
+  })
+})
+
+describe('the texts a model reads on a first run', () => {
+  it('send it to its person with a question only where the first sentence leaves one', () => {
+    const asks = firstRunTexts().flatMap(([from, text]) =>
+      asksIn(text).map((asked) => `${from}: ${asked}`),
     )
-    expect(ASK_FOR_BUSINESS).not.toMatch(/you already know/)
-    expect(tool('want').guidance).not.toMatch(/what you know/)
-    expect(tool('want').guidance).toContain('never make one up')
-    expect(tool('set_up_avow').guidance).toContain('never make one up or use a placeholder')
-    // An agent with no connection hears it too, wherever it's told to give the two.
-    expect(BUSINESS_FROM_PERSON).toContain('never make one up or use a placeholder')
-    expect(NOT_CONNECTED).toContain("their business's name and country")
-    expect(NOT_CONNECTED).toContain(BUSINESS_FROM_PERSON)
+    // "8 H100s for 24 hours by Friday, no more than $400" leaves none of these open. A new line
+    // here is a new question a model may stop a first run for, so add one only when it has to.
+    const toPerson = [
+      'want: ask your person only for a field their sentence leaves out.',
+      "want: ask your person how long or how many when you can't tell.",
+      'want: ask your person for exactly the fields it names and call want again with them.',
+      "set_up_avow: ask your person for the ones they haven't told you.",
+      'set_up_avow: take every limit from your person or the task, never a guess.',
+      'test_sellers: ask your person with request_change to name it.',
+    ]
+    // These ask Avow, or say what the person may ask the agent, so none is a question to them.
+    const toOthers = [
+      'want: ask for every one at once, so your person approves them with one passkey touch.',
+      `set_up_avow: asking for ${TRIAL_SENTENCE}.`,
+      `connect: asking for ${TRIAL_SENTENCE}.`,
+      "enable_tools: ask for a tender, an auction or a bid, gpu_demo to book Avow's demo GPU supplier with book, and advanced to search Avow's directory, withdraw an order or read a lock's events.",
+      "enable_tools: asking for a seller's mandate or one sale's approval.",
+    ]
+    expect(asks.filter((a) => !toOthers.includes(a))).toEqual(toPerson)
+    expect(asks).toEqual(expect.arrayContaining(toOthers))
+  })
+
+  it("never ask for the business's name or country up front, and never fill either in", () => {
+    const { business_name: name, country } = WANT_SETUP_PROPERTIES
+    const setUp = SETUP_INPUT_SHAPE.properties
+    for (const text of [
+      name.description,
+      country.description,
+      setUp.businessName.description,
+      setUp.country.description,
+    ]) {
+      expect(text).toContain('Only when your person told you it')
+      expect(text).toContain('never ask for it first')
+      expect(text).toMatch(/never (?:make one up|guess it)/)
+    }
+    for (const text of [tool('want').guidance, tool('set_up_avow').guidance, NOT_CONNECTED]) {
+      expect(text).toContain(BUSINESS_IF_SAID)
+    }
+    expect(BUSINESS_IF_SAID).toContain('only when your person told you it')
+    expect(BUSINESS_IF_SAID).toContain('never make one up')
+    // Neither is required, so a client that enforces the schema asks for neither.
+    for (const name of ['want', 'set_up_avow']) {
+      expect((tool(name).inputSchema as { required?: string[] }).required ?? []).toEqual([])
+    }
+  })
+
+  it('settle what a first sentence leaves unsaid without a question', () => {
+    const want = tool('want')
+    expect(want.guidance).toContain('Never ask whether your person has a business')
+    const { deliver_by: by, name } = (
+      want.inputSchema as { properties: Record<string, { description: string }> }
+    ).properties
+    expect(by?.description).toContain('means the end of that day')
+    expect(by?.description).toContain("this computer's time zone")
+    expect(by?.description).toContain('Never ask for a time of day or a time zone first')
+    expect(name?.description).toContain('never ask for it')
+  })
+})
+
+describe("a person's questions about what's already booked", () => {
+  it('are named by commitments, in the words people ask them with', () => {
+    const { description, guidance = '' } = tool('commitments')
+    for (const said of ['committed you to', "what's due", 'cancel free', 'held and left', 'why']) {
+      expect(description, said).toContain(said)
+    }
+    for (const asked of [
+      'what have my agents committed me to',
+      "what's due tomorrow",
+      'what can I still cancel free and until when',
+      'how much of my budget is left',
+      'why did you choose this seller',
+    ]) {
+      expect(guidance, asked).toContain(asked)
+    }
+    expect(guidance).toContain('It covers this agent alone')
+    expect(guidance).toContain("Never give a reason for a seller the answer doesn't hold")
+  })
+
+  it("sends what's left there and never to authority", () => {
+    expect(tool('commitments').guidance).toContain("what's left")
+    const { description, guidance = '' } = tool('authority')
+    expect(description).not.toMatch(/\bleft\b|\bright now\b|\bbudget\b/)
+    expect(guidance).toContain("asks what's left, what's held or how much of a budget remains")
+    expect(guidance).toContain('call commitments and never this')
+  })
+
+  it('are sent on to commitments by the tools a model could take for it', () => {
+    for (const name of ['status', 'authority', 'orders']) {
+      expect(modelText(tool(name)), name).toMatch(/\bcommitments\b/)
+    }
   })
 })

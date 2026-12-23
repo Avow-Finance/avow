@@ -1,9 +1,11 @@
+import { spawnSync } from 'node:child_process'
 import { existsSync, mkdtempSync, readFileSync, rmSync, utimesSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
 import {
   BUYING_LOCK,
+  holderEnded,
   judgeLock,
   LISTEN_LOCK,
   type LockFacts,
@@ -27,6 +29,7 @@ const holder = (h: Partial<LockHolder> = {}): LockHolder => ({
   host: 'seller-box',
   boot: 'boot-a',
   start: '5000',
+  ns: 'pid:[1]',
   ...h,
 })
 
@@ -41,7 +44,41 @@ const facts = (
   nowMs: () => 1_000_000,
 })
 
+describe('telling whether a process ended', () => {
+  it('knows only of this machine in this boot, and never says so of one that may run', () => {
+    expect(holderEnded(holder(), facts())).toBe(true)
+    expect(holderEnded(holder(), facts({}, { 100: '7777' }))).toBe(true)
+    expect(holderEnded(holder(), facts({}, { 100: '5000' }))).toBe(false)
+    expect(holderEnded(holder(), facts({}, { 100: null }))).toBe(false)
+    expect(holderEnded(holder({ host: 'elsewhere' }), facts())).toBe(false)
+    expect(holderEnded(holder({ boot: 'boot-b' }), facts())).toBe(false)
+    expect(holderEnded(holder({ ns: 'pid:[2]' }), facts())).toBe(false)
+    // This process is running, and an earlier one that had its id isn't.
+    expect(holderEnded(holder({ pid: 200, start: '9000' }), facts())).toBe(false)
+    expect(holderEnded(holder({ pid: 200, start: '1' }), facts())).toBe(true)
+  })
+
+  it('is what a folder says of the process that named itself there', () => {
+    const { process } = fileStore(folder())
+    const name = process?.name() ?? ''
+    expect(process?.ended(name)).toBe(false)
+    const child = spawnSync(globalThis.process.execPath, ['-e', ''])
+    expect(process?.ended(JSON.stringify({ ...JSON.parse(name), pid: child.pid }))).toBe(true)
+    expect(process?.ended('nothing it wrote')).toBe(false)
+  })
+})
+
 describe('judging a lock someone holds', () => {
+  it('refuses one from another container on this machine, whatever its id says here', () => {
+    for (const pid of [100, 200]) {
+      const judged = judgeLock(holder({ pid, ns: 'pid:[2]' }), 0, facts())
+      expect(judged).toMatchObject({ take: false })
+      if (!judged.take) expect(judged.why).toContain('another container')
+    }
+    // One an earlier release wrote names none, and is judged as it was.
+    expect(judgeLock(holder({ ns: null }), 0, facts())).toEqual({ take: true })
+  })
+
   it('takes over from a holder that no longer runs', () => {
     expect(judgeLock(holder(), 0, facts())).toEqual({ take: true })
   })

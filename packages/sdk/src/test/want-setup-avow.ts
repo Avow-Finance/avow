@@ -78,6 +78,11 @@ export function avow(
     withdrawals?: boolean
     /** Answers every setup ask with this in place of a request that waits, such as a refusal. */
     answerSetups?: { status: number; body: unknown }
+    /**
+     * Refuses another ask while one waits and names the one that does, as Avow does. Left out, every
+     * ask is answered with the one that waits.
+     */
+    oneSetupAtATime?: boolean
     /** Waited on before a setup ask is answered, so a test can read the folder with one in flight. */
     beforeSetup?: (nth: number) => Promise<void>
     /**
@@ -87,16 +92,25 @@ export function avow(
     budgets?: boolean
     /** Whether Avow takes a setup that offers several bookings. Left out, it says nothing of it. */
     options?: boolean
+    /**
+     * Whether Avow takes a setup with no business name or country. Left out, it says nothing of it,
+     * as a deployment from before they could be left out.
+     */
+    businessOptional?: boolean
+    /** How many reads of the setup choices fail before one is answered. Left out, none does. */
+    choicesFail?: number
     /** Test sellers listed beside the one, each by its id with the offer it lists. */
     others?: { businessId: string; name: string; offer: ServiceOfferVersion }[]
   } = {},
 ) {
+  const choiceReads: number[] = []
   const quoteAsks: { ask: FirmQuoteAsk; buyerKey: string }[] = []
   const standings = new Map<string, FirmQuoteAskStanding>()
   const withdrawnAsks: string[] = []
   const withdrawnBy: string[] = []
   const asks: Record<string, unknown>[] = []
   const orders: Record<string, unknown>[] = []
+  const cancels: string[] = []
   const searches: unknown[] = []
   let request: Record<string, unknown> | null = null
   let mandate = `0x${'00'.repeat(32)}`
@@ -120,9 +134,17 @@ export function avow(
     }
     if (path === SANDBOX_PATHS.setupCeilings) return json(CEILINGS)
     if (path === SANDBOX_PATHS.setupChoices) {
+      choiceReads.push(choiceReads.length < (o.choicesFail ?? 0) ? 503 : 200)
+      if (choiceReads.at(-1) === 503) {
+        return json({ error: { reason: 'service.unavailable', message: 'Try again' } }, 503)
+      }
       return o.budgets === false
         ? json({ error: { reason: 'request.invalid', message: 'No such route' } }, 404)
-        : json({ budget: true, ...(o.options === undefined ? {} : { options: o.options }) })
+        : json({
+            budget: true,
+            ...(o.options === undefined ? {} : { options: o.options }),
+            ...(o.businessOptional === undefined ? {} : { businessOptional: o.businessOptional }),
+          })
     }
     const body = init?.body ? JSON.parse(new TextDecoder().decode(init.body as Uint8Array)) : {}
     if (path === SANDBOX_PATHS.firmQuoteAsks && o.refuseQuoteAsks) {
@@ -151,7 +173,14 @@ export function avow(
       await o.beforeSetup?.(asks.length)
       if (o.answerSetups) return json(o.answerSetups.body, o.answerSetups.status)
       // Asking again while the setup waits answers the same request, and once it lapsed a new one.
-      const lapsed = (request?.status as { state: string } | undefined)?.state === 'expired'
+      const state = (request?.status as { state: string } | undefined)?.state
+      const lapsed = state === 'expired' || (o.oneSetupAtATime === true && state === 'cancelled')
+      if (o.oneSetupAtATime && request && !lapsed) {
+        if (JSON.stringify(request.terms) !== JSON.stringify(body.terms)) {
+          const reason = 'approval_request.already_waiting'
+          return json({ error: { reason, message: 'One waits', requestId: request.id } }, 409)
+        }
+      }
       if (!request || lapsed) {
         request = {
           id: (lapsed ? 'cd' : 'ab').repeat(16),
@@ -170,6 +199,7 @@ export function avow(
     }
     if (request && path === SANDBOX_PATHS.setupRequest(request.id as string)) return json(request)
     if (request && path === SANDBOX_PATHS.setupCancel(request.id as string)) {
+      cancels.push(request.id as string)
       request = { ...request, status: { state: 'cancelled', at: String(now()) } }
       return json(request)
     }
@@ -228,8 +258,12 @@ export function avow(
     return json({ error: { reason: 'request.invalid', message: 'No such route' } }, 404)
   }) as typeof globalThis.fetch
   return {
+    /** The status each read of the setup choices was answered with. */
+    choiceReads,
     fetch,
     asks,
+    /** The id of each setup the agent cancelled, in order. */
+    cancels,
     quoteAsks,
     /** The id of each firm quote ask withdrawn, in order. */
     withdrawnAsks,
@@ -384,5 +418,9 @@ export function quotingSeller(listed: ServiceOfferVersion) {
           : { kind: 'declined', reason: body?.decline ?? 'supplier.not_authorized' },
     }
   }
-  return { signingKey: seller.address, quote, answered }
+  return {
+    signingKey: seller.address,
+    quote,
+    answered,
+  }
 }
