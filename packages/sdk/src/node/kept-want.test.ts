@@ -133,6 +133,12 @@ describe('a booking its person approved', () => {
     expect(kept?.order?.id).toBe(fake.orders[0]?.orderId)
     closed.add(1001)
 
+    // Its approval is reached through the want alone, so order points there and funds nothing.
+    const order = kept?.order?.id
+    const pointed = await mcpAgent(dir, { fetch: fake.fetch }).call('order', { order })
+    expect(pointed.structured).toMatchObject({ status: 'approved_booking' })
+    expect(pointed.text).toContain('Call want with no arguments')
+
     await runCommand(processOn(dir, fake.fetch, 1002), fake.fetch, 192)
     expect(fake.orders).toHaveLength(1)
     expect(fake.orders[0]?.commitmentId).toBe(approved)

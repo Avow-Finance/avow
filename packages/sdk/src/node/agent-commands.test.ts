@@ -15,7 +15,6 @@ import { tmpdir } from 'node:os'
 import { dirname, join, sep } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { describe, expect, it } from 'vitest'
-import { readSetupStanding } from '../sandbox/setup-request.js'
 import { processOn, wanted } from '../test/want-processes.js'
 import { avow } from '../test/want-setup-avow.js'
 import { type AgentCommandDeps, agentCommand, initCommand, sayNext } from './agent-commands.js'
@@ -28,6 +27,7 @@ import {
 } from './agent-home.js'
 import { claudeCodeConfig, type McpClient, serverLaunch } from './mcp-clients.js'
 import { fileStore } from './platform.js'
+import { setupWaits } from './setup-waits.js'
 
 const DIST = join(dirname(fileURLToPath(import.meta.url)), '..', '..', 'dist', 'node')
 
@@ -46,7 +46,7 @@ function world(
     cwd?: string
     /** Fails the first rename of the source folder as moving to another disk does. */
     otherDisk?: boolean
-    setupStanding?: AgentCommandDeps['setupStanding']
+    setupWaits?: AgentCommandDeps['setupWaits']
   } = {},
 ) {
   const home = tempHome()
@@ -77,7 +77,7 @@ function world(
             printed.push(q)
             return answers.shift() ?? null
           },
-    setupStanding: o.setupStanding ?? (async () => null),
+    setupWaits: o.setupWaits ?? (async () => null),
     launch: (place: AgentPlace, sets) => serverLaunch(place, sets, '/srv/dist/node/mcp.js'),
     clients: {
       run(command, args) {
@@ -144,7 +144,7 @@ describe('init', () => {
     await asked.want.call(wanted(192))
     const w = world({
       installed: ['claude-code'],
-      setupStanding: (store) => readSetupStanding({ store, fetch: fake.fetch }),
+      setupWaits: (state) => setupWaits(state, { fetch: fake.fetch }),
     })
     await initCommand([], w.deps)
     expect(w.printed.at(-1)).toBe(sayNext(false))
@@ -168,12 +168,20 @@ describe('init', () => {
     expect(await says()).toMatch(
       /^This agent waits for the business you already have to approve it/,
     )
-    w.deps.setupStanding = async () => {
-      throw new Error('offline')
-    }
+    // Offline it says so at once, after one try.
+    let tries = 0
+    w.deps.setupWaits = (state) =>
+      setupWaits(state, {
+        fetch: async (input, init) => {
+          if (String(input).endsWith('/config.json')) return fake.fetch(input, init)
+          tries += 1
+          throw new TypeError('fetch failed')
+        },
+      })
     expect(await says()).toContain('may still wait for your approval')
+    expect(tries).toBe(1)
     // A setup that ended waits for nobody.
-    w.deps.setupStanding = (store) => readSetupStanding({ store, fetch: fake.fetch })
+    w.deps.setupWaits = (state) => setupWaits(state, { fetch: fake.fetch })
     fake.lapse()
     expect(await says()).toBe(sayNext(false))
   })

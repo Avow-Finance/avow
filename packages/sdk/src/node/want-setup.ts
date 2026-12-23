@@ -71,7 +71,6 @@ import {
   proposeForWant,
   SetupBookingOver,
   sameWant,
-  savePendingWant,
   setupOnItsWay,
   setupUnheard,
   unproposedError,

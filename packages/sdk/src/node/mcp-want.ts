@@ -7,12 +7,7 @@ import type { SandboxStore } from '../sandbox/store.js'
 import { WANT_BY_WORDS } from '../sandbox/time-words.js'
 import { fitOf, type Want, type WantChoice, wantReceipt } from '../sandbox/want.js'
 import { WANT_PICKS } from '../sandbox/want-pick.js'
-import {
-  type BookedWant,
-  optionWithdrawer,
-  type PendingWant,
-  sameWant,
-} from '../sandbox/want-setup.js'
+import { type BookedWant, optionWithdrawer, type PendingWant } from '../sandbox/want-setup.js'
 import { STATUS_WAIT_MAX, WAIT_INPUT } from './carry-on.js'
 import { refusedAnswer } from './next-step.js'
 import { orderSentence } from './services.js'

@@ -9,15 +9,7 @@ import {
 } from 'node:fs'
 import { homedir } from 'node:os'
 import { join, relative, resolve } from 'node:path'
-import {
-  readSetupStanding,
-  type SetupStanding,
-  savedSetup,
-  setupMoved,
-} from '../sandbox/setup-request.js'
-import { type SandboxStore, storeItemFile } from '../sandbox/store.js'
-import { momentWords } from '../sandbox/time-words.js'
-import { personOffset } from '../sandbox/want-setup.js'
+import { storeItemFile } from '../sandbox/store.js'
 import {
   type AgentName,
   type AgentPlace,
@@ -50,7 +42,7 @@ import {
   WANT_EXAMPLE,
 } from './mcp-clients.js'
 import { fromNpxCache } from './npx-cache.js'
-import { fileStore, keepOutOfGit, makeAgentFolder, TEST_BUYER_FOLDER } from './platform.js'
+import { keepOutOfGit, makeAgentFolder, TEST_BUYER_FOLDER } from './platform.js'
 import { shellLine } from './shell-words.js'
 import { readToolSets, TOOL_SETS_SENTENCE } from './tool-sets.js'
 import { workerSocketPath } from './worker-socket.js'
@@ -58,9 +50,9 @@ import { workerSocketPath } from './worker-socket.js'
 /**
  * `avow-sandbox init`, `agent list`, `agent use` and `agent adopt`: the commands that make a named
  * agent, say which agent each MCP client starts, switch a client to another agent and move a
- * folder's agent under a name. None of them prints or sends an agent's key. They make and move
- * folders, and write the clients' own settings, which name an agent and hold no key. `init` signs one
- * read with it, of where a setup that agent started stands.
+ * folder's agent under a name. None of them reads, prints or sends an agent's key. They make and
+ * move folders, and write the clients' own settings, which name an agent and hold no key. `init` is
+ * handed its line on a setup that waits, from `setup-waits.ts`, which reads that with the key.
  */
 
 /** What the commands use beyond their own logic, which a test replaces. */
@@ -74,14 +66,17 @@ export interface AgentCommandDeps {
   rename(from: string, to: string): void
   /** Asks one question at a terminal, or null where nobody can type. */
   ask: ((question: string) => Promise<string | null>) | null
-  /** Where the setup an agent's folder started stands with Avow, or null when it started none. */
-  setupStanding(store: SandboxStore): Promise<SetupStanding | null>
+  /** The line on a setup the agent kept in `state` started and its person still waits on, or null. */
+  setupWaits(state: string): Promise<string | null>
   /** How a client starts the server for one agent. */
   launch(place: AgentPlace, toolSets: readonly string[] | null): ServerLaunch
 }
 
 /** This machine, with the terminal's question when one is open. */
-export function machineDeps(ask: AgentCommandDeps['ask']): AgentCommandDeps {
+export function machineDeps(
+  ask: AgentCommandDeps['ask'],
+  setupWaits: AgentCommandDeps['setupWaits'],
+): AgentCommandDeps {
   return {
     clients: machine,
     home: homedir(),
@@ -89,7 +84,7 @@ export function machineDeps(ask: AgentCommandDeps['ask']): AgentCommandDeps {
     print: (line) => console.log(line),
     rename: renameSync,
     ask,
-    setupStanding: (store) => readSetupStanding({ store }),
+    setupWaits,
     launch: (place, toolSets) => serverLaunch(place, toolSets),
   }
 }
@@ -103,38 +98,6 @@ export const sayNext = (connected: boolean): string =>
   connected
     ? `Your agent is connected to your business. Tell it what you want to buy, such as "${WANT_EXAMPLE}"`
     : `Tell your agent what you want to buy, such as "${WANT_EXAMPLE}" If you already have an Avow business, first say "Connect to my Avow business."`
-
-/**
- * What waits for the person before anything else, or null when nothing does: a setup this agent
- * started that they can still approve, that Avow is carrying out, or that the business they already
- * have hasn't approved. When Avow can't be read, it says the folder's setup may still wait.
- */
-async function setupWaits(state: string, deps: AgentCommandDeps): Promise<string | null> {
-  const store = fileStore(state)
-  const saved = await savedSetup(store)
-  if (!saved?.requestId) return null
-  let standing: SetupStanding | null
-  try {
-    standing = await deps.setupStanding(store)
-  } catch {
-    return `This agent started a setup that may still wait for your approval, and Avow couldn't be reached to check. Ask your agent, "What's my Avow status?"`
-  }
-  if (!standing) return null
-  const { request, link, pairingCode } = standing
-  if (setupMoved(request)) {
-    return `This agent waits for the business you already have to approve it. Open ${link} and check it shows pairing code ${pairingCode}. The link grants nothing by itself.`
-  }
-  switch (request.status.state) {
-    case 'waiting':
-      return `A setup from this agent already waits for you. Open ${link} and check it shows pairing code ${pairingCode}. It ends at ${momentWords(request.expiresAt, await personOffset(store))}. The link grants nothing by itself.`
-    case 'executing':
-      return `You approved this agent's setup, and Avow is finishing it. Ask your agent, "What's my Avow status?"`
-    case 'active':
-      return `You approved this agent's setup. Ask your agent, "What's my Avow status?"`
-    default:
-      return null
-  }
-}
 
 /** A command's flags and words, read with the flags each takes, or why they don't read. */
 function readArgs(
@@ -291,7 +254,7 @@ export async function initCommand(
   )
   if (!register(client.client, place, tools.sets, deps)) return 1
   const connected = existsSync(join(place.state, storeItemFile('agent')))
-  deps.print((connected ? null : await setupWaits(place.state, deps)) ?? sayNext(connected))
+  deps.print((connected ? null : await deps.setupWaits(place.state)) ?? sayNext(connected))
   return 0
 }
 
