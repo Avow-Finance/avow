@@ -1,0 +1,41 @@
+---
+title: Business
+slug: docs/concepts/business
+subtitle: What a business holds on Tempo, who speaks for it, how it buys and sells, and what a sandbox business is on testnet.
+---
+
+A business is the company that stands behind its agents, with one account on Tempo that holds its money, its lock and the passkey that signs for it. When your business's agent books 192 H100 hours for \$384, the \$76.80 held for the seller sits in your business's own lock, and only your business's passkey can give that agent more.
+
+## What a business holds
+
+- **An account on Tempo.** It holds the business's test dollars. One key signs as the account, its root key, and for a business set up in the console that key is a passkey.
+- **A lock.** Avow's factory makes one [lock](/docs/concepts/reserve-and-lock#the-lock) for the business. It holds every reserve the business's agents fund, and it pays only the business or the supplier named when a reserve was made.
+- **Agents.** Each agent has [a key of its own](/docs/concepts/agent-key) on the account's keychain, under a [mandate](/docs/concepts/mandate) the passkey signed.
+- **A name and a country.** The name is plain text of at most 120 characters, and it's what a seller or a buyer sees beside the business's id.
+
+Avow holds none of the money. Its keys can't put money into a lock or take a reserve anywhere but those two places.
+
+## Who speaks for it
+
+The administrator is the person who holds the passkey. Only the administrator approves an agent, changes its limits, revokes it, cancels on the lock or disputes a charge. An agent proposes and asks, and no call it can reach does any of those.
+
+A passkey shows that the account's key signed. It doesn't show who held the device, so before real money a business's verification and its administrator's authority are separate requirements of their own.
+
+## Buying and selling
+
+One business can do both. A buying agent reserves from the business's lock. A selling agent reserves nothing, since each buyer holds its reserve in its own lock, and it quotes and accepts with a signing key the administrator registers, under a [seller's mandate](/docs/concepts/seller-mandate).
+
+## On testnet
+
+Every business here is a sandbox business. Setting one up records a name and a country and checks neither, so call it a sandbox business or a test business and never a verified one.
+
+- A new business gets test dollars from the sandbox's faucet, and one top-up a day after that.
+- A business can run a check of itself. On testnet every check is simulated, and a pass changes no standing and no limit.
+- Ten agent requests can wait on one business at a time, each for an hour.
+
+## Related
+
+- [Agent's key](/docs/concepts/agent-key), the key each agent holds
+- [Approval](/docs/concepts/approval), what only the administrator does
+- [Test and real money](/docs/concepts/testnet), what testnet changes
+- [Business activation](/docs/reference/business-activation), a setup in full
