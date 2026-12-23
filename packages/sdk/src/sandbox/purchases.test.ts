@@ -7,7 +7,7 @@ import {
   type ServiceOrder,
 } from '@avow-finance/spec'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { folderWithAgent, json, wire } from '../test/agent-folder.js'
+import { folderWithAgent, json, noPurchaseRoute, wire } from '../test/agent-folder.js'
 import { deployment, LOCK } from '../test/sandbox-business.js'
 import { orderAgainBefore, PURCHASE_WINDOW, RESEND_LEAST } from './purchases.js'
 
@@ -15,7 +15,10 @@ const commits = vi.fn()
 
 vi.mock('../moderato.js', async (original) => ({
   ...(await original<typeof import('../moderato.js')>()),
-  moderatoClient: () => ({ readContract: async () => LOCK }),
+  moderatoClient: () => ({
+    readContract: async () => LOCK,
+    getBlock: async () => ({ timestamp: BigInt(Math.floor(Date.now() / 1000)) }),
+  }),
 }))
 // Funding goes to Avow and the chain, so the tests stand in for the two calls that do.
 vi.mock('./mailbox-context.js', async (original) => {
@@ -124,6 +127,8 @@ async function mailbox() {
   const expired = () => json({ error: { reason: 'message.expired', message: 'Lapsed' } }, 410)
   const fetch = (async (input: string | URL | Request, init?: RequestInit) => {
     const path = new URL(String(input)).pathname
+    const absent = noPurchaseRoute(path)
+    if (absent) return absent
     if (path === '/config.json') return json(wire(deployment))
     if (path === SANDBOX_PATHS.sellerMandates) {
       return json({ error: { reason: 'request.invalid', message: 'No such route' } }, 404)

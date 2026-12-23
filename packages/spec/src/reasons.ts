@@ -217,6 +217,13 @@ export const REASON_CODES = {
     'The booking names no supplier and the mandate allows several, so the agent chooses one of them and asks again',
   'order.already_open':
     'An order for the same offer and quantity is already open, so a second one was not sent',
+  'purchase.superseded':
+    'Another attempt of the same purchase took its place, so this one takes no reserve',
+  'purchase.unknown': 'The business has no purchase with that id',
+  'purchase.unsettled':
+    'Avow approved the reserve and it can still land on the lock, so nothing new was sent',
+  'purchase.limit_reached':
+    'Too many purchases were opened in the last hour, by the agent, its business, the network it was registered from or the sandbox',
   'order.out_of_step':
     "The order isn't at the step this request is for, such as a second quote or a delivery before acceptance",
   'order.terms_changed':

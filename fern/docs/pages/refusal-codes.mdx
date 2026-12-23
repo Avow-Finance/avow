@@ -749,6 +749,30 @@ These are the refusals and errors a new developer meets first.
 
 **What to do.** Read the open order with `order` and its id, and see it through or withdraw it before ordering again.
 
+### `purchase.superseded`
+
+**What happened.** Another attempt of the same purchase took its place, so this one takes no reserve. Nothing was reserved for it.
+
+**What to do.** Ask for the same thing again. The answer says where the attempt that took its place stands.
+
+### `purchase.unknown`
+
+**What happened.** The business has no purchase with that id.
+
+**What to do.** Use the purchase id an earlier answer gave, or leave it out to start a new purchase.
+
+### `purchase.unsettled`
+
+**What happened.** Avow approved the reserve, and it can still land on the lock, so nothing new was sent.
+
+**What to do.** Wait three minutes and ask for the same thing again. The answer reads the lock first.
+
+### `purchase.limit_reached`
+
+**What happened.** Too many purchases were opened in the last hour, by the agent, its business, the network it was registered from or the whole sandbox.
+
+**What to do.** Wait until some of them are an hour old, then ask again. Nothing was sent.
+
 ### `order.out_of_step`
 
 **What happened.** The order or thread isn't at the step this request is for, such as a second quote, a delivery before acceptance or a move at a place already taken.
@@ -1929,7 +1953,7 @@ These are the refusals and errors a new developer meets first.
 
 **What happened.** The message has been used before, and a message is taken once.
 
-**What to do.** Sign a new message.
+**What to do.** Read where the first one got to before you sign a new message. A reserve it asked for may still land on the lock.
 
 ### `message.signature_invalid`
 

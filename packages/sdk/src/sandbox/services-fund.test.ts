@@ -11,7 +11,7 @@ import {
   termsHash,
 } from '@avow-finance/spec'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-import { folderWithAgent, json, wire } from '../test/agent-folder.js'
+import { folderWithAgent, json, noPurchaseRoute, wire } from '../test/agent-folder.js'
 import { deployment, LOCK } from '../test/sandbox-business.js'
 import { loadCommitments } from './store.js'
 
@@ -107,6 +107,8 @@ async function twoAgents() {
     })
   const fetch = (async (input: string | URL | Request, init?: RequestInit) => {
     const path = new URL(String(input)).pathname
+    const absent = noPurchaseRoute(path)
+    if (absent) return absent
     if (path === '/config.json') return json(wire(deployment))
     // Avow serves no seller's mandate yet, so a seller sells as it did before.
     if (path === SANDBOX_PATHS.sellerMandates) {
@@ -395,6 +397,8 @@ describe('what a folder keeps', () => {
     let refuse = false
     const fetch = (async (input: string | URL | Request, init?: RequestInit) => {
       const path = new URL(String(input)).pathname
+      const absent = noPurchaseRoute(path)
+      if (absent) return absent
       if (path === '/config.json') return json(wire(deployment))
       // Avow serves no seller's mandate yet, so a seller sells as it did before.
       if (path === SANDBOX_PATHS.sellerMandates) {
