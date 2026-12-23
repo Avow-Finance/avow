@@ -318,6 +318,9 @@ describe('the MCP tools a page names', () => {
       { tool: 'want', argument: 'wait_seconds' },
       { tool: 'verify', argument: 'payee' },
     ])
+    expect(
+      namedArguments('`want` with `wait_seconds` answers `other_setup_open` for another setup.'),
+    ).toEqual([{ tool: 'want', argument: 'wait_seconds' }])
     const read = page(
       [
         'Your agent calls `want` with `wait_seconds` and `max_totle`, or the `wants` tool.',

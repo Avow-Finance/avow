@@ -122,14 +122,16 @@ export function toolTableNames(block: Block): string[] {
 
 /**
  * The arguments a line gives a tool: each snake case name in backticks after "`tool` with" or
- * "`tool` takes", up to the end of the sentence or the next tool it names.
+ * "`tool` takes", up to the end of the sentence, the next tool it names or what the tool answers.
  */
 export function namedArguments(line: string): { tool: string; argument: string }[] {
   const found: { tool: string; argument: string }[] = []
   for (const m of line.matchAll(/`([a-z][a-z_]*)`(?: tool)?(?: again)? (?:with|takes) /g)) {
     const tool = m[1] as string
     if (!isTool(tool)) continue
-    const sentence = /^[^.|]*/.exec(line.slice(m.index + m[0].length))?.[0] ?? ''
+    // What the tool answers is named after its arguments, and is none of them.
+    const sentence =
+      /^[^.|]*?(?= answers | gives |[.|]|$)/.exec(line.slice(m.index + m[0].length))?.[0] ?? ''
     for (const n of sentence.matchAll(/`([a-z][a-z_]*)`( tools?\b)?/g)) {
       // Another tool named later in the sentence takes what comes after it.
       if (isTool(n[1] as string) || n[2] !== undefined) break
