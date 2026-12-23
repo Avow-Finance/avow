@@ -1,20 +1,12 @@
 import { spawnSync } from 'node:child_process'
-import {
-  chmodSync,
-  existsSync,
-  mkdirSync,
-  mkdtempSync,
-  readFileSync,
-  realpathSync,
-  writeFileSync,
-} from 'node:fs'
-import { tmpdir } from 'node:os'
+import { chmodSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { Script } from 'node:vm'
 import { Client } from '@modelcontextprotocol/sdk/client/index.js'
 import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js'
 import { afterEach, describe, expect, it } from 'vitest'
+import { tempFolder } from '../test/temp.js'
 import { WANT_FIRST } from './want-first.js'
 
 // The server as Claude Code and Claude Desktop start it, from the build.
@@ -40,7 +32,7 @@ async function connect(dir: string, extra: readonly string[] = []): Promise<Clie
 
 describe('avow-sandbox-mcp', () => {
   it("names the agent's folder in its instructions and in the command lines its tools give", async () => {
-    const dir = realpathSync(mkdtempSync(join(tmpdir(), 'avow-mcp-')))
+    const dir = tempFolder('avow-mcp-')
     const c = await connect(dir, ['--tools', 'all'])
     expect(c.getInstructions()).toContain(
       `the agent kept in ${dir}, whichever folder your client runs in`,
@@ -52,7 +44,7 @@ describe('avow-sandbox-mcp', () => {
   }, 30_000)
 
   it('speaks MCP to the official client, with every tool under --tools all and no others', async () => {
-    const c = await connect(mkdtempSync(join(tmpdir(), 'avow-mcp-')), ['--tools', 'all'])
+    const c = await connect(tempFolder('avow-mcp-'), ['--tools', 'all'])
     expect(c.getServerVersion()?.name).toBe('avow-sandbox')
     const { tools } = await c.listTools()
     // Listed in the order the tool sets give, so want leads.
@@ -192,7 +184,7 @@ describe('avow-sandbox-mcp', () => {
   }, 30_000)
 
   it('offers the approval card with connect and the three asks, and the booking card with book, confirm_booking and order, for a client that renders MCP Apps, and only then', async () => {
-    const c = await connect(mkdtempSync(join(tmpdir(), 'avow-mcp-')), ['--tools', 'all'])
+    const c = await connect(tempFolder('avow-mcp-'), ['--tools', 'all'])
     const { tools } = await c.listTools()
     // Only the tools that ask or book name a card, so no other answer turns into one.
     expect(tools.filter((t) => t._meta?.ui).map((t) => [t.name, t._meta?.ui])).toEqual([
@@ -246,7 +238,7 @@ describe('avow-sandbox-mcp', () => {
   }, 30_000)
 
   it('tells a model in a folder with no agent to connect it, and the tools that commit refuse', async () => {
-    const c = await connect(mkdtempSync(join(tmpdir(), 'avow-mcp-')))
+    const c = await connect(tempFolder('avow-mcp-'))
     const status = await c.callTool({ name: 'status', arguments: {} })
     expect(status.isError).toBe(false)
     // A client that hands the model the structured answer alone still points it at want.
@@ -281,7 +273,7 @@ describe('avow-sandbox-mcp', () => {
   }, 30_000)
 
   it('checks a shared commitment without connecting, and refuses a link or payee that is no such thing', async () => {
-    const c = await connect(mkdtempSync(join(tmpdir(), 'avow-mcp-')))
+    const c = await connect(tempFolder('avow-mcp-'))
     // A link that carries no commitment is answered without reading the chain, and not as an error,
     // since the answer is that the chain doesn't back it.
     const bad = await c.callTool({ name: 'verify', arguments: { link: 'not a link' } })
@@ -294,14 +286,14 @@ describe('avow-sandbox-mcp', () => {
   }, 30_000)
 
   it('refuses a blank business ID rather than asking anyone with it', async () => {
-    const c = await connect(mkdtempSync(join(tmpdir(), 'avow-mcp-')))
+    const c = await connect(tempFolder('avow-mcp-'))
     const answer = await c.callTool({ name: 'connect', arguments: { business: ' ' } })
     expect(answer.isError).toBe(true)
     expect(JSON.stringify(answer.content)).toMatch(/Leave business out/)
   }, 30_000)
 
   it('refuses a name with a hidden or direction-changing character before asking anyone', async () => {
-    const dir = mkdtempSync(join(tmpdir(), 'avow-mcp-'))
+    const dir = tempFolder('avow-mcp-')
     const c = await connect(dir)
     const answer = await c.callTool({
       name: 'connect',
@@ -319,12 +311,12 @@ describe('avow-sandbox-mcp', () => {
     "adds to Claude Code's user scope, replacing the entries an earlier version added",
     () => {
       // A stand-in for the claude command, which records each call it gets and where it ran.
-      const bin = mkdtempSync(join(tmpdir(), 'avow-claude-'))
+      const bin = tempFolder('avow-claude-')
       const log = join(bin, 'calls')
       writeFileSync(join(bin, 'claude'), `#!/bin/sh\necho "$(pwd -P) $@" >> "${log}"\n`)
       chmodSync(join(bin, 'claude'), 0o755)
-      const home = realpathSync(mkdtempSync(join(tmpdir(), 'avow-home-')))
-      const old = realpathSync(mkdtempSync(join(tmpdir(), 'avow-old-agent-')))
+      const home = tempFolder('avow-home-')
+      const old = tempFolder('avow-old-agent-')
       const entry = {
         'avow-sandbox': {
           type: 'stdio',
@@ -337,7 +329,7 @@ describe('avow-sandbox-mcp', () => {
         join(home, '.claude.json'),
         JSON.stringify({ projects: { [old]: { mcpServers: entry } } }),
       )
-      const dir = realpathSync(mkdtempSync(join(tmpdir(), 'avow-mcp-')))
+      const dir = tempFolder('avow-mcp-')
       // mcp add gives a client the agent a folder keeps, so the folder keeps one.
       mkdirSync(join(dir, '.avow'))
       const { CLAUDE_CONFIG_DIR: _moved, ...env } = process.env
