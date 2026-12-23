@@ -20,6 +20,8 @@ export interface Held {
   triedAt: bigint
   after: string | null
   closed: boolean
+  /** Who opened it first, whose words the ask holds. */
+  openedBy: string
   signer: string
   commitmentId: Hex
   expiresAt: bigint
@@ -49,7 +51,10 @@ export function avowPurchases(now: () => bigint) {
   const stage = (p: Held): PurchaseStanding['stage'] => {
     if (p.closed || over.has(p.commitmentId)) return { at: 'over' }
     const a = approvals.get(p.commitmentId)
-    if (a) return { at: 'approved', ...a, termsHash: zeroHash, subject: null }
+    if (a) {
+      const acceptedAt = accepted.get(p.commitmentId) ?? null
+      return { at: 'approved', ...a, acceptedAt, termsHash: zeroHash, subject: null }
+    }
     return p.expiresAt > now() ? { at: 'waiting', expiresAt: p.expiresAt } : { at: 'over' }
   }
   /** Whether the newest thing that happened to it, or still can, is within the hour. */
@@ -67,7 +72,7 @@ export function avowPurchases(now: () => bigint) {
   const standing = (p: Held, reader: string): PurchaseStanding => ({
     purchaseId: p.purchaseId,
     // Another agent's words are its own person's.
-    ask: p.signer === reader ? p.ask : { ...p.ask, words: null },
+    ask: p.openedBy === reader ? p.ask : { ...p.ask, words: null },
     wordsKey: purchaseWordsKey(p.ask.words, p.ask.quantity),
     openedAt: p.openedAt,
     newestAt: newest(p),
@@ -97,12 +102,16 @@ export function avowPurchases(now: () => bigint) {
     }
     const after = body.match.by === 'ask' ? body.match.after : null
     if (body.match.by === 'ask') {
+      const { past = [] } = body.match
       const from = after === null ? -1 : purchases.findIndex((p) => p.purchaseId === after)
       if (after !== null && from === -1) return refuse(404, 'purchase.unknown')
       for (const p of purchases.slice(from + 1).reverse()) {
         const likeness = comparePurchases(purchaseKeys(p.ask), purchaseKeys(body.ask))
         if (p.closed || likeness === 'different') continue
         if (!recent(p) && !(after !== null && p.after === after)) continue
+        // The chain shows it came to nothing, which Avow takes once its approval has ended.
+        const { expiry } = approvals.get(p.commitmentId) ?? {}
+        if (past.includes(p.purchaseId) && expiry !== undefined && expiry <= now()) continue
         const at = stage(p).at
         if (at === 'over') p.closed = likeness === 'same'
         else if (at === 'waiting' && p.signer === signer && likeness === 'same') return take(p)
@@ -116,6 +125,7 @@ export function avowPurchases(now: () => bigint) {
       triedAt: now(),
       after,
       closed: false,
+      openedBy: signer,
       signer,
       commitmentId: body.commitmentId,
       expiresAt: body.expiresAt,

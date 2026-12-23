@@ -18,11 +18,11 @@ An earlier purchase counts for an hour. The hour runs from the newest thing that
 | --- | --- |
 | The same words for the same quantity, or the same quantity of the same item from the same supplier | Reads the first purchase back |
 | The same item, quantity and supplier, asked for in other words | Buys nothing, names what was booked, when and from whom, and asks whether the person wants another |
-| Another quantity, start time or place | Buys it, as a new purchase |
+| Another quantity, start time or place | Buys it, as a new purchase. A yes to 11:00 buys 11:00, whatever was bought for 10:00 |
 
 Only spacing and case are evened out, so C++ and C# stay two things. A GPU booking has a start time and a region of its own when the person chose them. A service's offer names neither, so an errand to another address shows up as other words, and the agent asks.
 
-The price, the budget and the delivery deadline don't tell two asks apart, since a model works those out afresh each time. A purchase that ended with nothing booked, or that the agent cancelled, doesn't count. One the lock has released since, such as a free cancellation in the console, is shown first.
+The price, the budget and the delivery deadline don't tell two asks apart, since a model works those out afresh each time. A purchase that ended with nothing booked, or that the agent cancelled, doesn't count. One the lock has released since, such as a free cancellation in the console, is shown first. The agent says it was booked only when it or Avow saw the seller accept.
 
 ## Buy another
 
@@ -53,15 +53,15 @@ The tools and the command line take `purchase` instead, which carries on a purch
 
 When a different agent of the business asks for the same thing, it's shown the earlier purchase and stops, even while that purchase is still under way. Its person decides whether to buy another. An agent given the purchase id carries on that same purchase instead.
 
-It sees the item, the quantity, any start time and place, the seller, when it was bought, where it stands, its purchase and commitment ids, and the receipt once there is one. It never sees the words of the want. Avow gives it two fingerprints in their place, one of the want's words and one of the person's whole request, which match only the same text. Someone who guesses the exact text can confirm the guess. The person's whole request never leaves the agent that heard it.
+It sees the item, the quantity, any start time and place, the seller, when it was bought, where it stands, its purchase and commitment ids, and the receipt once there is one. It never sees the words of the want, even after it carries the purchase on. Avow gives those only to the agent that first asked, and gives any other two fingerprints in their place, one of the want's words and one of the person's whole request, which match only the same text. Someone who guesses the exact text can confirm the guess. The person's whole request never leaves the agent that heard it.
 
 ## When a run stops part way
 
 | Where it stopped | What the next ask does |
 | --- | --- |
-| Before Avow approved a reserve | Carries the order on, or starts again in its place. The earlier attempt can no longer reserve |
+| Before Avow approved a reserve | Carries on an order the folder keeps, or starts again in its place. An attempt that was replaced can no longer reserve |
 | Avow approved the reserve and the lock doesn't show it yet | Sends nothing and says the reserve may still land. `buy` throws `PurchaseUnsettled` and keeps the order |
-| The chain shows the reserve never landed, a minute after its approval ended | Goes ahead as a new purchase |
+| The chain shows the reserve never landed, a minute after its approval ended | Goes ahead as a new purchase, unless an earlier one was booked within the hour |
 | The reserve is on the lock | Reads it back, with the receipt and whether the seller has accepted |
 
 In code, a purchase already made throws `AlreadyBought`. Its `earlier` field holds the purchase id, the state, the receipt, whether this agent made it, and whether the ask was the `same` or only `alike`.

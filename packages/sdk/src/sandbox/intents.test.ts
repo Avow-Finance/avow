@@ -1,7 +1,14 @@
-import { discloseSection, newPurchaseId, purchaseTextKey, SANDBOX_PATHS } from '@avow-finance/spec'
+import {
+  discloseSection,
+  newPurchaseId,
+  parsePurchases,
+  purchaseTextKey,
+  SANDBOX_PATHS,
+} from '@avow-finance/spec'
 import type { LockedBacking } from '@avow-finance/verifier'
 import { type Hex, toHex } from 'viem'
 import { beforeEach, describe, expect, it } from 'vitest'
+import { AvowApiError } from '../http.js'
 import { avowPurchases } from '../test/avow-purchases.js'
 import { deployment } from '../test/sandbox-business.js'
 import {
@@ -23,14 +30,18 @@ const HOUR = 3_600n
 let now: bigint
 let avow: ReturnType<typeof avowPurchases>
 let lock: Map<Hex, Pick<LockedBacking, 'state' | 'acceptBy'>>
-let live: Set<string>
+/** The orders Avow can still fund, and with null, the ones it never heard of. */
+let live: Map<string, boolean | null>
+/** What happens on the chain between the read of its time and the read of the lock. */
+let landing: (() => void) | null
 let paths: string[]
 
 beforeEach(() => {
   now = T0
   avow = avowPurchases(() => now)
   lock = new Map()
-  live = new Set()
+  live = new Map()
+  landing = null
   paths = []
 })
 
@@ -45,8 +56,12 @@ function agent(store: SandboxStore = memoryStore(), signer = 'agent-1') {
       return send(r)
     },
     held: async (id) => (lock.get(id) as LockedBacking | undefined) ?? null,
-    finalizedTime: async () => now,
-    orderLive: async (o) => live.has(o.orderId),
+    finalizedTime: async () => {
+      const at = now
+      landing?.()
+      return at
+    },
+    orderLive: async (o) => live.get(o.orderId) ?? (live.has(o.orderId) ? null : false),
     now: () => now,
   })
 }
@@ -224,7 +239,7 @@ describe('the same goods asked for in other words', () => {
   it("never takes the place of this agent's own open order, nor carries it on", async () => {
     const store = memoryStore()
     const order = { kind: 'service', orderId: 'ab'.repeat(16) } as const
-    live.add(order.orderId)
+    live.set(order.orderId, true)
     await agent(store).begin({ ...slot(), order }, courier('a courier to the airport'))
     const found = await stopped(agent(store).begin(slot(), courier('a courier to Osaka')))
     expect(found.earlier).toMatchObject({ state: 'under_way', likeness: 'alike' })
@@ -279,6 +294,43 @@ describe('buying another on purpose', () => {
     expect(avow.purchases).toHaveLength(3)
   })
 
+  it('buys what the person said yes to, though something else was bought beside the same first', async () => {
+    for (const served of [true, false]) {
+      avow = avowPurchases(() => now)
+      if (!served) avow.unserved()
+      const store = memoryStore()
+      const at = (startsAt: bigint | null) => attempt({ ask: { ...attempt().ask, startsAt } })
+      const buys = async (a: Attempt, intent: BuyingIntent = {}) => {
+        await agent(store).begin(a, intent)
+        avow.approve(a.commitmentId)
+        lands(a.commitmentId)
+      }
+      await buys(at(null))
+      const [ten, eleven] = [now + 36_000n, now + 39_600n]
+      await buys(at(ten), { another: await codeFrom(agent(store).begin(at(ten), {})) })
+      // The person says yes to 11:00 as well, and gets it at once, never the 10:00 one back.
+      const another = await codeFrom(agent(store).begin(at(eleven), {}))
+      await buys(at(eleven), { another })
+      // The same call again finds the 11:00 one it made.
+      const again = await earlier(agent(store).begin(at(eleven), { another }))
+      expect(again.ask.startsAt).toBe(eleven)
+      if (served) expect(avow.purchases).toHaveLength(3)
+    }
+  })
+
+  it('stands beside a newer purchase another agent made, with one of its own from this hour', async () => {
+    const mine = memoryStore()
+    await bought(agent(mine))
+    const theirs = memoryStore()
+    const beside = await codeFrom(agent(theirs, 'agent-2').begin(attempt(), asked()))
+    await bought(agent(theirs, 'agent-2'), asked({ another: beside }))
+    // The first answer names this folder's own, and Avow then names the newer one.
+    const first = await codeFrom(agent(mine).begin(attempt(), asked()))
+    const second = await codeFrom(agent(mine).begin(attempt(), asked({ another: first })))
+    await agent(mine).begin(attempt(), asked({ another: second }))
+    expect(avow.purchases).toHaveLength(3)
+  })
+
   it('lapses in ten minutes, and then asks again', async () => {
     const store = memoryStore()
     await bought(agent(store))
@@ -311,7 +363,7 @@ describe('buying another on purpose', () => {
   it('is offered only where the answer says to ask the person', async () => {
     const store = memoryStore()
     const order = { kind: 'service', orderId: 'ab'.repeat(16) } as const
-    live.add(order.orderId)
+    live.set(order.orderId, true)
     const a = attempt({ order })
     await agent(store).begin(a, asked())
     const open = await stopped(agent(store).before(want, {}))
@@ -413,13 +465,62 @@ describe('a run that stopped', () => {
     await expect(cut.begin(a, asked())).rejects.toThrow('no answer')
     expect(heard).toBeDefined()
     // The kept order is carried on, and registered before anything of it is sent.
-    live.add('ab'.repeat(16))
+    live.set('ab'.repeat(16), true)
     expect(await earlier(desk.before(want, {}))).toMatchObject({
       state: 'under_way',
       order: { orderId: 'ab'.repeat(16) },
     })
     await desk.resume(a.commitmentId)
     expect(avow.purchases).toMatchObject([{ commitmentId: a.commitmentId }])
+  })
+
+  it('carries on an order still on its way to Avow, and starts afresh once it lapsed', async () => {
+    for (const kind of ['service', 'thread'] as const) {
+      const store = memoryStore()
+      const orderId = newPurchaseId()
+      const ask = { ...attempt().ask, item: `Item by ${kind}` }
+      await agent(store).begin(attempt({ ask, order: { kind, orderId } }), {})
+      // Another run of the folder kept the order and is sending it, so Avow hasn't heard of it.
+      const kept = [{ orderId }]
+      if (kind === 'service') await store.write('services', JSON.stringify({ buying: kept }))
+      else await store.write('threads', JSON.stringify({ threads: kept }))
+      live.set(orderId, null)
+      expect(await stopped(agent(store).begin(attempt({ ask }), {}))).toMatchObject({
+        another: null,
+        earlier: { state: 'under_way', order: { kind, orderId } },
+      })
+      now += 601n
+      await agent(store).begin(attempt({ ask }), {})
+      // One the folder doesn't keep was never sent, so nothing waits for it.
+      const gone = { ...ask, item: `Another by ${kind}` }
+      const lost = newPurchaseId()
+      live.set(lost, null)
+      const unsent = attempt({ ask: gone, order: { kind, orderId: lost } })
+      await agent(store).begin(unsent, {})
+      await agent(store).begin(attempt({ ask: gone }), {})
+    }
+  })
+
+  it('keeps an attempt whose answer from Avow could not be read', async () => {
+    const store = memoryStore()
+    const a = attempt()
+    const send = avow.asAgent('agent-1')
+    const desk = intentDesk({
+      store,
+      domain: { chainId: 42431, verifyingContract: LOCK },
+      asAgent: async (r) => {
+        await send(r)
+        const details = { status: 200, reason: null, requestId: id(), definite: true }
+        throw new AvowApiError("Avow's answer can't be used", details)
+      },
+      held: async () => null,
+      finalizedTime: async () => now,
+      orderLive: async () => false,
+      now: () => now,
+    })
+    await expect(desk.begin(a, asked())).rejects.toThrow("can't be used")
+    expect(await desk.idOf(a.commitmentId)).not.toBeNull()
+    expect(avow.purchases).toHaveLength(1)
   })
 
   it('takes over an attempt no reserve was approved for, which then takes none', async () => {
@@ -469,6 +570,55 @@ describe('a run that stopped', () => {
       lands(b.commitmentId)
       expect((await earlier(retry().begin(attempt(), asked()))).purchaseId).toBe(second.purchaseId)
       expect(avow.purchases).toHaveLength(2)
+    }
+  })
+
+  it('finds one that was booked behind a newer one that never landed', async () => {
+    const mine = memoryStore()
+    const first = await bought(agent(mine))
+    const another = await codeFrom(agent(mine).begin(attempt(), asked()))
+    const second = attempt()
+    await agent(mine).begin(second, asked({ another }))
+    avow.approve(second.commitmentId)
+    now += 200n
+    // Another agent asks on a path that opens its purchase with no read of the list first.
+    const desk = agent(memoryStore(), 'agent-2')
+    const found = await stopped(desk.begin(attempt(), asked()))
+    expect(found.earlier).toMatchObject({ ...first, state: 'booked' })
+    // Once its person says yes, the one that never landed stops nothing.
+    await desk.begin(attempt(), asked({ another: found.another as string }))
+  })
+
+  it('finds a reserve that lands between the two reads of the chain', async () => {
+    const a = attempt()
+    await agent().begin(a, asked())
+    avow.approve(a.commitmentId)
+    now += 500n
+    landing = () => lands(a.commitmentId)
+    const found = await earlier(agent(memoryStore(), 'agent-2').begin(attempt(), asked()))
+    expect(found.state).toBe('booked')
+  })
+
+  it('never calls a reserve booked that was released with no sign the seller accepted', async () => {
+    for (const served of [true, false]) {
+      avow = avowPurchases(() => now)
+      if (!served) avow.unserved()
+      const store = memoryStore()
+      const { commitmentId } = await bought(agent(store))
+      lands(commitmentId, 'released')
+      const { earlier: unknown, message } = await stopped(agent(store).begin(attempt(), asked()))
+      expect(unknown).toMatchObject({ state: 'ended', accepted: false })
+      expect(message).not.toContain('booked')
+      expect(message).toContain('Nothing here shows the seller accepted it.')
+      // Whoever saw the seller accept, this folder or Avow, says so.
+      if (served) avow.accept(commitmentId)
+      else await agent(store).accepted(commitmentId)
+      const known = await stopped(agent(store).begin(attempt(), asked()))
+      expect(known.earlier.accepted).toBe(true)
+      expect(known.message).toMatch(
+        /^You booked this .+, and the reserve has been released since\./,
+      )
+      now += 90_000n
     }
   })
 
@@ -534,6 +684,15 @@ describe('another agent of the business', () => {
       atAvow: true,
     })
     expect(avow.purchases).toHaveLength(1)
+    // Carrying it on gives it the purchase, and never the words the first agent's person used.
+    const send = avow.asAgent('agent-2')
+    const listed = await send({
+      domain: { chainId: 42431, verifyingContract: LOCK },
+      path: SANDBOX_PATHS.purchasesRecent,
+      body: { purchaseId: null },
+      read: parsePurchases,
+    })
+    expect(listed[0]).toMatchObject({ yours: true, ask: { words: null } })
   })
 })
 
@@ -589,7 +748,7 @@ describe('a deployment without the routes', () => {
     const store = memoryStore()
     const newPurchase = newPurchaseId()
     const order = { kind: 'service', orderId: 'ab'.repeat(16) } as const
-    live.add(order.orderId)
+    live.set(order.orderId, true)
     const a = attempt({ order })
     await agent(store).begin(a, { newPurchase })
     const open = await earlier(agent(store).begin(attempt(), { newPurchase }))

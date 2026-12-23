@@ -79,6 +79,7 @@ export function takeIntentFlags(args: readonly string[]): { intent: NamedIntent;
 const earlierFacts = (p: EarlierPurchase, another: string | null) => ({
   purchase: p.purchaseId,
   state: p.state,
+  accepted: p.accepted,
   sameWords: p.likeness === 'same',
   boughtAt: Number(p.at),
   byThisAgent: p.yours,

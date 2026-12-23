@@ -28,6 +28,7 @@ const earlier = (change: Partial<EarlierPurchase> = {}): EarlierPurchase => ({
   likeness: 'same',
   commitmentId: `0x${'cd'.repeat(32)}`,
   state: 'booked',
+  accepted: true,
   receipt: 'https://testnet.avow.finance/#receipt=abc',
   order: null,
   ...change,
