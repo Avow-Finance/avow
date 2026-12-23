@@ -316,7 +316,7 @@ describe('deleting the kept server', () => {
     writeFileSync(`${finder}.12-0123abcd.tmp`, half(finder))
     writeFileSync(join(dir, 'package.json.12-0123abcd.tmp'), '{ "ty')
     writeFileSync(join(dir, `${SERVER_LOCK}.98.tmp`), '{"pid":98,"ho')
-    writeFileSync(join(dir, `${SERVER_LOCK}.99.tmp`), '')
+    writeFileSync(join(dir, `${SERVER_LOCK}.99-0123abcd.tmp`), '')
     expect(await removeServer(home)).toBe(true)
     expect(existsSync(dir)).toBe(false)
     expect(await removeServer(home)).toBe(false)
@@ -349,6 +349,7 @@ describe('deleting the kept server', () => {
       'package.json.1-0123abcd.tmp',
       'node/mcp.js.1-0123abcd.tmp',
       `${SERVER_LOCK}.1.tmp`,
+      `${SERVER_LOCK}.${process.pid}.tmp`,
     ]
     for (const [link, how] of [
       [symlinkSync, 'soft'],
@@ -375,6 +376,30 @@ describe('deleting the kept server', () => {
         expect(readFileSync(at, 'utf8'), `${how} ${name}`).toBe(key)
         expect(readdirSync(dir, { recursive: true }).sort(), `${how} ${name}`).toEqual(before)
       }
+    }
+  }, 60_000)
+
+  it("keeps an agent's key linked there while the command waits for another to finish", async () => {
+    const key = '{"signingKey":"the key"}\n'
+    for (const name of ['package.json', 'node/mcp.js', 'find-node', SERVER_LOCK]) {
+      const home = tempFolder('avow waiting ')
+      const { dir } = lastingPaths(home)
+      await keepServer({ home, carried: carried('1.0.0') })
+      const lock = join(dir, SERVER_LOCK)
+      // This test's own parent runs, so the command waits for it.
+      const holder = { pid: process.ppid, host: hostname(), boot: null, start: null }
+      writeFileSync(lock, `${JSON.stringify(holder)}\n`)
+      const change = keepServer({ home, carried: carried('1.1.0') }).catch((e: Error) => e.message)
+      await new Promise((next) => setTimeout(next, 300))
+      const at = join(dir, name)
+      const agent = join(home, 'agent.json')
+      // The key is whole before it takes the name, as a file moved there is.
+      writeFileSync(`${agent}.new`, key, { mode: 0o600 })
+      renameSync(`${agent}.new`, at)
+      symlinkSync(at, agent)
+      if (name !== SERVER_LOCK) rmSync(lock)
+      expect(await change, name).toContain(`${at} holds something`)
+      expect(readFileSync(agent, 'utf8'), name).toBe(key)
     }
   }, 60_000)
 

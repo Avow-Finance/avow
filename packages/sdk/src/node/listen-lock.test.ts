@@ -1,4 +1,13 @@
-import { existsSync, mkdtempSync, readFileSync, rmSync, utimesSync, writeFileSync } from 'node:fs'
+import {
+  existsSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  symlinkSync,
+  utimesSync,
+  writeFileSync,
+} from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
@@ -97,7 +106,7 @@ describe("a folder's listener lock", () => {
     const taken = await takeListenLock(dir, facts())
     expect(taken.ok).toBe(true)
     expect(JSON.parse(readFileSync(join(dir, LISTEN_LOCK), 'utf8'))).toMatchObject({ pid: 200 })
-    expect(existsSync(join(dir, `${LISTEN_LOCK}.200.tmp`))).toBe(false)
+    expect(readdirSync(dir)).toEqual([LISTEN_LOCK])
   })
 
   it('is left alone on release once another listener has taken it over', async () => {
@@ -106,6 +115,21 @@ describe("a folder's listener lock", () => {
     await takeListenLock(dir, facts())
     if (first.ok) first.release()
     expect(JSON.parse(readFileSync(join(dir, LISTEN_LOCK), 'utf8'))).toMatchObject({ pid: 200 })
+  })
+
+  it("never writes over an agent's key linked under the lock's name or its temporary one", async () => {
+    for (const name of [LISTEN_LOCK, `${LISTEN_LOCK}.200.tmp`]) {
+      const dir = folder()
+      const at = join(dir, name)
+      const key = '{"signingKey":"the key"}\n'
+      writeFileSync(at, key)
+      utimesSync(at, new Date(0), new Date(0))
+      symlinkSync(at, join(dir, 'agent.json'))
+      const taking = takeListenLock(dir, facts())
+      if (name === LISTEN_LOCK) await expect(taking).rejects.toThrow(`${at} holds something`)
+      else expect((await taking).ok).toBe(true)
+      expect(readFileSync(join(dir, 'agent.json'), 'utf8'), name).toBe(key)
+    }
   })
 
   it('waits on a lock that does not read yet, and takes it once it has been left that way', async () => {

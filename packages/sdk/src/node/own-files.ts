@@ -6,6 +6,10 @@ import { lstatSync, type Stats } from 'node:fs'
  * file or folder or the command stops.
  */
 
+/** What a command says of a file under one of its own names that holds something else. */
+export const foreignWords = (file: string): string =>
+  `${file} holds something Avow's commands didn't write there, which could be an agent's key, so nothing in that folder was changed or deleted. Move it somewhere else, then run this again.`
+
 const statOf = (path: string): Stats | null => {
   try {
     return lstatSync(path)

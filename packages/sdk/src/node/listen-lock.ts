@@ -1,3 +1,4 @@
+import { randomBytes } from 'node:crypto'
 import {
   linkSync,
   mkdirSync,
@@ -10,6 +11,7 @@ import {
 import { hostname } from 'node:os'
 import { join } from 'node:path'
 import { setTimeout as sleep } from 'node:timers/promises'
+import { foreignWords } from './own-files.js'
 
 /**
  * The lock that keeps a second `avow-sandbox listen` off a folder. The day's capacity is counted in
@@ -118,9 +120,13 @@ const lockText = (h: LockHolder) => `${JSON.stringify(h)}\n`
 /** What every lock starts with, since the process id is written first. */
 const LOCK_OPENING = '{"pid":'
 
-/** Whether a file's text is a lock, whole or cut short, and nothing else a person may need. */
+/**
+ * Whether a file's text is a lock, whole or cut short, and nothing else a person may need. A power
+ * cut can leave one of zeros.
+ */
 export const isLockText = (text: string): boolean =>
   readHolder(text) !== null ||
+  text.replaceAll('\0', '') === '' ||
   (text.length < LOCK_OPENING.length
     ? LOCK_OPENING.startsWith(text)
     : text.startsWith(LOCK_OPENING) && !text.trimEnd().endsWith('}'))
@@ -216,7 +222,8 @@ function create(file: string, temp: string, text: string): boolean {
  * Takes the folder's listener lock for this process, or answers with why not. A lock whose holder
  * is gone is replaced in one rename, and the listener reads it back a moment later, so of two that
  * take over at once only the one whose lock stands goes on. `name` takes another lock in the
- * folder the same way, such as `BUYING_LOCK`.
+ * folder the same way, such as `BUYING_LOCK`. It throws where the lock's name holds something else,
+ * since taking it over would lose what's there.
  */
 export async function takeListenLock(
   dir: string,
@@ -241,8 +248,9 @@ export async function takeListenLock(
     }
   }
   mkdirSync(dir, { recursive: true, mode: 0o700 })
-  const temp = join(dir, `${name}.${facts.me.pid}.tmp`)
-  writeFileSync(temp, mine, { mode: 0o600 })
+  // A new name each time, and only where nothing has it, so this never writes over another file.
+  const temp = join(dir, `${name}.${facts.me.pid}-${randomBytes(4).toString('hex')}.tmp`)
+  writeFileSync(temp, mine, { flag: 'wx', mode: 0o600 })
   try {
     if (create(file, temp, mine)) return { ok: true, release, holds }
     let text: string
@@ -256,9 +264,9 @@ export async function takeListenLock(
         ? { ok: true, release, holds }
         : { ok: false, why: `Another ${who} took the folder just now.`, file }
     }
+    if (!isLockText(text)) throw new Error(foreignWords(file))
     const judged = judgeLock(readHolder(text), writtenMs, facts, who, BRIEF_LOCKS.has(name))
     if (!judged.take) return { ok: false, why: judged.why, file }
-    writeFileSync(temp, mine, { mode: 0o600 })
     renameSync(temp, file)
     await sleep(TAKEOVER_SETTLE_MS)
     if (holds()) return { ok: true, release, holds }

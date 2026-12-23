@@ -20,7 +20,7 @@ import { chooseNode, inProjectAt, startFolders } from './choose-node.js'
 import { findNodeScript, nodePlaces } from './find-node.js'
 import { isLockText, SERVER_LOCK, waitForLock } from './listen-lock.js'
 import type { ServerStart } from './mcp-clients.js'
-import { ownPath } from './own-files.js'
+import { foreignWords, ownPath } from './own-files.js'
 import { opensAs, sealedVersion } from './sealed-file.js'
 
 /**
@@ -119,7 +119,10 @@ const WRITTEN: readonly { name: RegExp; ours: (bytes: Buffer) => boolean }[] = [
     name: /^package\.json(?:\.\d+-[0-9a-f]+\.tmp)?$/,
     ours: (b) => MANIFEST.startsWith(b.toString('utf8')),
   },
-  { name: /^server\.lock(?:\.\d+\.tmp)?$/, ours: (b) => isLockText(b.toString('utf8')) },
+  {
+    name: /^server\.lock(?:\.\d+(?:-[0-9a-f]+)?\.tmp)?$/,
+    ours: (b) => isLockText(b.toString('utf8')),
+  },
 ]
 
 /**
@@ -198,10 +201,6 @@ function checkOwn(home: string): void {
   }
 }
 
-/** What a command says of a file in the copy's folder that holds something else. */
-const foreignWords = (file: string): string =>
-  `${file} holds something Avow's commands didn't write there, which could be an agent's key, so nothing in that folder was changed or deleted. Move it somewhere else, then run this again.`
-
 /**
  * Runs `change` while no other command changes the copy, once each step to it is checked. `change`
  * calls what it's given just before each file it replaces or deletes, which throws once another
@@ -218,6 +217,8 @@ async function changingServer<T>(home: string, change: (ready: () => void) => T)
     throw new Error(`${lock.why} Once you're sure none is, remove ${lock.file} and run this again.`)
   }
   try {
+    // Something else can have arrived under one of these names while this waited for the lock.
+    checkOwn(home)
     return change(() => {
       if (lock.holds()) return
       throw new Error(
