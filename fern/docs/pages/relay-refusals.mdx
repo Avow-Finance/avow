@@ -77,6 +77,7 @@ The agent has three ways forward. It can wait, it can sign the transaction again
 
 The SDK also checks the bytes the relay hands back against the transaction the key signed, and sends nothing when they differ. That `SendError` has the stage `altered`, and the sandbox names it `sponsorship.altered`, a refusal by the relay that the relay itself never sends. Nothing reached the chain, so the agent can sign and send the same reserve again.
 
+{/* docs-check: given "declare const error: unknown" */}
 ```ts
 import { AvowApiError, SendError } from '@avow-finance/sdk'
 

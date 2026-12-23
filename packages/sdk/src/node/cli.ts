@@ -30,6 +30,7 @@ import {
 import { loadAgentItem } from '../sandbox/store.js'
 import { sandboxTestBusinesses } from '../sandbox/test-sellers.js'
 import { MIN_PASSPHRASE } from '../sandbox/vault.js'
+import { readAgentChoice } from './agent-choice.js'
 import { agentCommand, initCommand, machineDeps } from './agent-commands.js'
 import { linesForAgent } from './agent-folder.js'
 import {
@@ -67,6 +68,7 @@ import { salesCommand } from './sales.js'
 import { sellLoopCommand } from './sell-loop.js'
 import { sellCommand } from './sell-setup.js'
 import {
+  asksWithTerms,
   askToApproveSaleCommand,
   askToSellCommand,
   declineCommand,
@@ -129,9 +131,6 @@ function openInBrowser(url: string): boolean {
   return true
 }
 
-/** Before the command, the folder whose agent a command acts on, whatever AVOW_AGENT names. */
-const DIR_FLAG = '--dir'
-
 /**
  * The command line with a leading `--agent <name>` or `--dir <folder>` taken off, once it has set `AVOW_AGENT` for this
  * process and everything it starts, so each command and the SDK find that agent from any folder.
@@ -140,19 +139,12 @@ const DIR_FLAG = '--dir'
 function chooseAgent(
   args: readonly string[],
 ): { args: readonly string[]; folderChosen?: true } | { error: string } {
-  // Only the first word names the agent, so one anywhere else would be read as nothing at all.
-  // The MCP server takes its own `--agent`, which a client's settings pass after `mcp`.
-  const later = args.indexOf('--agent', 1)
-  if (later >= 0 && !(args[0] === 'mcp' || (args[0] === DIR_FLAG && args[2] === 'mcp'))) {
-    return {
-      error: `--agent goes before the command, as in npx avow-sandbox --agent <name> ${args[0] === '--agent' ? (args[2] ?? '<command>') : (args[0] ?? '<command>')}, and nowhere else.`,
-    }
-  }
-  const [first] = args
-  if (first === DIR_FLAG) {
+  const chosen = readAgentChoice(args)
+  if ('error' in chosen) return chosen
+  if (chosen.by === 'folder') {
     // The agent kept in that folder's `.avow`, whatever AVOW_AGENT names, as if run there.
-    const folder = resolve(args[1] ?? '')
-    if (args[1] === undefined || !isFolder(folder)) {
+    const folder = resolve(chosen.folder)
+    if (!isFolder(folder)) {
       return { error: `--dir names a folder that holds an agent, and ${folder} isn't a folder.` }
     }
     process.chdir(folder)
@@ -160,26 +152,15 @@ function chooseAgent(
     // Each command line it prints names the folder too, so a person running one from elsewhere
     // acts on the same agent, never one made in the folder they're in.
     sayForAgent(folderAgent(folder))
-    return { args: args.slice(2), folderChosen: true }
+    return { args: chosen.args, folderChosen: true }
   }
-  if (args[0] === '--agent') {
-    const given = args[1] ?? ''
-    if (args[2] === 'init' || args[2] === 'agent') {
-      return {
-        error: `${args[2]} takes the agent's name itself, so give it without --agent first.`,
-      }
-    }
-    if (args[2] === 'mcp' && args[3] === 'add') {
-      return {
-        error: `mcp add gives a client the agent in this folder. For a named agent, run npx avow-sandbox agent use ${given} <client>.`,
-      }
-    }
+  if (chosen.by === 'name') {
     // A name that names no agent made yet is refused, so a typo never makes a key.
-    const found = existingHomeAgent(given)
-    if ('error' in found) return { error: `--agent ${given}. ${found.error}` }
-    process.env[AGENT_ENV] = given
+    const found = existingHomeAgent(chosen.name)
+    if ('error' in found) return { error: `--agent ${chosen.name}. ${found.error}` }
+    process.env[AGENT_ENV] = chosen.name
     sayForAgent(found.place)
-    return { args: args.slice(2) }
+    return { args: chosen.args }
   }
   // init and agent pick their agent themselves, so AVOW_AGENT naming one not made yet is no bar.
   if (args[0] === 'init' || args[0] === 'agent') return { args }
@@ -298,7 +279,7 @@ async function main(given: readonly string[]): Promise<void> {
   if (args[0] === 'sell') return sellCommand(args.slice(1))
   // Terms written whole are asked for as they are, and anything else is guided setup.
   if (args[0] === 'ask-to-sell') {
-    return args.includes('--terms') ? askToSellCommand(args.slice(1)) : guidedCommand(args.slice(1))
+    return asksWithTerms(args) ? askToSellCommand(args.slice(1)) : guidedCommand(args.slice(1))
   }
   // Several changes to the agent's mandate in one request, asked for and never approved here.
   if (args[0] === 'ask-to-change') return askToChangeCommand(args.slice(1))

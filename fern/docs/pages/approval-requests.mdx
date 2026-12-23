@@ -49,8 +49,10 @@ An agent asks for every change its task needs in one `mandate_change` request, a
 
 An agent asks with `askToChange` on its `SandboxAgent`, the MCP server's `request_change` tool with kind `change`, or `npx avow-sandbox ask-to-change --change <file>`, where the file holds the same JSON the tool takes. The SDK reads each value it replaces from the mandate the agent holds now, leaves out a value that already stands, and refuses before sending a change the spec won't read or that can't apply to that mandate, as `mandateChangeProblem` says. A change can't remove every supplier a mandate names, since a mandate that names none commits with any supplier its categories allow. `all_test_sellers` in place of the suppliers to add is one word the SDK expands to every test seller the sandbox lists. Each of them is a test business nobody has verified.
 
+{/* docs-check: tool request_change */}
 ```json
 {
+  "kind": "change",
   "add_suppliers": "all_test_sellers",
   "categories": ["compute", "service"],
   "per_commitment": 20,

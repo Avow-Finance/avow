@@ -10,6 +10,8 @@ A setup is an approval request of the kind `setup`, so it has the same record, t
 
 ## What an agent proposes
 
+{/* docs-check: says "plain text of at most <<spec.BUSINESS_NAME_MAX>> characters" */}
+
 | Part | What it holds |
 | --- | --- |
 | `business` | The legal name, plain text of at most 120 characters, and the country as two capital letters, each only when the person gave it, as [A business the person hasn't named](#a-business-the-person-hasnt-named) says |
@@ -19,7 +21,7 @@ A setup is an approval request of the kind `setup`, so it has the same record, t
 | `seller` | A seller's mandate's terms, with the signing key the agent made, or null |
 | `reasons` | One line in the agent's own words for each limit it proposes, kept apart from the limits |
 
-The spec lets an agent propose a buyer's mandate, a seller's or both, and the person approves each on its own terms, so they may approve the buyer's and leave the seller's out. Avow takes a setup only with a buyer's mandate for now, with a seller's beside it when the task sells. Every reason is one line of plain text, and a card shows each in quotes beside its limit, so a reason never reads as a limit or as the card's own words. In the signed request amounts are in the reserve token's base units, so $40 is `40000000`, and the end date is in unix seconds. An agent never writes that form. `set_up_avow` and `avow-sandbox set-up --proposal` take the buyer's amounts in dollars and the end date as a day, as [Agent setup in full](/docs/reference/agent-setup-in-full#the-proposal) shows with a whole example, and the SDK converts them before it signs.
+The spec lets an agent propose a buyer's mandate, a seller's or both, and the person approves each on its own terms, so they may approve the buyer's and leave the seller's out. Avow takes a setup only with a buyer's mandate for now, with a seller's beside it when the task sells. Every reason is one line of plain text, and a card shows each in quotes beside its limit, so a reason never reads as a limit or as the card's own words. In the signed request amounts are in the reserve token's base units, so $40 is `40000000`, and the end date is in unix seconds. An agent never writes that form. `set_up_avow` and `avow-sandbox set-up --proposal <file>` take the buyer's amounts in dollars and the end date as a day, as [Agent setup in full](/docs/reference/agent-setup-in-full#the-proposal) shows with a whole example, and the SDK converts them before it signs.
 
 `setupTermsProblem` in `@avow-finance/spec` is the one check of what a setup may propose or approve. A buyer's mandate allows something above zero for one commitment, no more for one than at once, ends after now, and holds any period limit to one that can stand. A seller's mandate binds a signing key other than the agent's own. Each is then held to the deployment's ceilings by `setupCeilingProblem`.
 
@@ -269,6 +271,8 @@ An agent should go back to the job it was started for the moment its person appr
 MCP clients don't generally put a server's notifications in front of the model, so the server answers through the tool call, which every client does. A client that drops a long call can call again, since the server keeps waiting either way.
 
 ## States
+
+{/* docs-check: says "Nobody approved it within <<spec.SETUP_LIFETIME as minutes>> minutes" */}
 
 | State | What it means |
 | --- | --- |

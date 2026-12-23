@@ -6,6 +6,8 @@ subtitle: 'How a customer''s agent commits to terms the supplier signed first, w
 
 `book` has the agent propose terms and ask the supplier to sign them. Some suppliers quote first. A business taking a job quotes its customer with terms it already signed, naming the compute booking the job relies on, and the customer's agent commits to that quote. `commitToQuote`, on the agent `createAgent` makes, is that path. It takes version 2 terms, or [version 3](/docs/composable-commitments/terms-v3) terms in full, and refuses version 1.
 
+{/* docs-check: given "import { createAgent as theAgent } from '@avow-finance/sdk'" */}
+{/* docs-check: given "declare const agent: ReturnType<typeof theAgent>" */}
 ```ts
 const result = await agent.commitToQuote({
   supplier,           // the supplier as Avow registered it
