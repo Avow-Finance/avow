@@ -4,7 +4,7 @@ slug: docs/concepts/offer
 subtitle: What an offer version holds, how its charges set the buyer's reserve, how a seller opens terms to bargaining and where offers live.
 ---
 
-An offer is one fixed version of what a business sells, with the price of one unit and the seller's rules for booking it. Tinderbrook Compute (test business) offers "Test H100 hour" at \$2.20 a unit, up to 192 units a booking, so 192 units list at \$422.40 and a buyer at that price holds \$211.20, half of it, for a no-show.
+An offer is one fixed version of what a business sells, with the price of one unit and the seller's rules for booking it. Tinderbrook Compute (test business) offers "Test H100 hour" at \$2.20 a unit, up to 192 units a booking, so 192 units list at \$422.40 and a buyer at that price holds \$84.48, a fifth of it, for a late cancellation or a no-show.
 
 ## What a version holds
 
@@ -16,7 +16,7 @@ An offer is one fixed version of what a business sells, with the price of one un
 | Most units in one booking | 192 |
 | Free cancellation | 15 minutes from booking |
 | Late cancellation charge | 20% of the price |
-| No-show charge | 50% of the price |
+| No-show charge | 20% of the price |
 | Payment | By invoice, outside the lock |
 | Evidence | What counts as proof it delivered |
 
@@ -24,7 +24,7 @@ A version never changes. A new price or any change to a rule is a new version wi
 
 ## Why the charges matter
 
-The two charges set the buyer's [reserve](/docs/concepts/reserve-and-lock). The buyer holds the larger of them, here the no-show's 50%, and that's the most the seller can ever take through the lock. At least one charge has to be above zero, since a reserve with nothing to charge would back nothing.
+The two charges set the buyer's [reserve](/docs/concepts/reserve-and-lock). The buyer holds the larger of them, here 20% for either, and that's the most the seller can ever take through the lock. At least one charge has to be above zero, since a reserve with nothing to charge would back nothing.
 
 A higher charge protects the seller's held capacity and asks the buyer to tie up more. A lower one does the reverse. That's the seller's call, inside the lowest charges its [seller's mandate](/docs/concepts/seller-mandate) allows.
 

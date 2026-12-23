@@ -4,7 +4,7 @@ slug: docs/concepts/receipt-and-verification
 subtitle: The two links every commitment has, what the check reads from the lock, what a receipt shows a person and what neither shows.
 ---
 
-Verification is the check that reads a commitment straight from its lock without asking Avow, and a receipt is a link that shows a person the same commitment. The receipt for a \$384 booking shows 192 units of "Test H100 hour", \$192 held for Tinderbrook Compute (test business) and charge limits of \$76.80 and \$192, and it never states the \$384.
+Verification is the check that reads a commitment straight from its lock without asking Avow, and a receipt is a link that shows a person the same commitment. The receipt for a \$384 booking shows 192 units of "Test H100 hour", \$76.80 held for Tinderbrook Compute (test business) and a charge limit of \$76.80 for a late cancellation and for a no-show, and it never states the \$384.
 
 ## Two links
 
@@ -41,7 +41,7 @@ The page asks Avow nothing and reads the lock each time it opens, so it stays cu
 
 ## What neither shows
 
-- **The price.** It sits in a part of the terms the receipt keeps closed. The charge limits are public on the chain, though, so a reader who knows a no-show costs half the price can work \$384 out from \$192.
+- **The price.** It sits in a part of the terms the receipt keeps closed. The charge limits are public on the chain, though, so a reader who knows a no-show costs a fifth of the price can work \$384 out from \$76.80.
 - **Any bargaining.** No offer or counter-offer travels with a receipt.
 - **The buyer's limits.** A [mandate](/docs/concepts/mandate)'s limits stay with the business.
 - **Who the business is.** On testnet every business is a sandbox business that no check has verified.

@@ -4,11 +4,11 @@ slug: docs/concepts/agent-key
 subtitle: Where an agent's key lives, what Tempo's keychain holds it to, what a key for one booking can do, and how the other keys differ.
 ---
 
-An agent's key is the key an agent makes for itself and keeps in `.avow` in its own folder, which funds every reserve it makes inside a daily limit Tempo enforces. With a daily limit of \$1,000, a key that funds a \$192 reserve has \$808 left that day, and a \$900 reserve is refused as `keychain.over_daily_limit` until its day starts again.
+An agent's key is the key an agent makes for itself and keeps on its own machine, which funds every reserve it makes inside a limit Tempo enforces. With a daily limit of \$1,000, a key that funds a \$76.80 reserve has \$923.20 left that day, and a \$950 reserve is refused as `keychain.over_daily_limit` until its day starts again.
 
 ## Where it lives
 
-The agent makes the key on the machine it runs on, and the key never leaves the `.avow` folder that made it. Nothing prints it, returns it from a tool or sends it anywhere, and you never need it yourself. Give each agent a folder of its own.
+The agent makes the key on the machine it runs on. `npx avow-sandbox init` keeps it in your home folder, in `.avow/agents` under the agent's name, and an agent set up inside a project keeps it in that folder's `.avow`. Nothing prints it, returns it from a tool or sends it anywhere, and you never need it yourself. Each agent has a key of its own.
 
 The agent's entry points and the MCP server load no code that holds the business's own key, so an agent can't sign as the business even by mistake.
 
@@ -16,7 +16,7 @@ The agent's entry points and the MCP server load no code that holds the business
 
 The business's passkey puts the key on the business account's keychain when the administrator approves the agent, having matched the [pairing code](/docs/concepts/approval#what-a-link-does) the agent showed. From then on Tempo itself refuses what the key isn't allowed.
 
-- **A daily limit.** The most the key moves in a day. The setup page starts it at \$1,000, and a setup can't set it above \$5,000 on testnet.
+- **A daily limit.** The most the key moves in a day, which you set when you approve. A setup can't set it above \$5,000 on testnet.
 - **An expiry.** The key stops signing when its authority ends.
 - **One call.** The key can fund a reserve on the business's [lock](/docs/concepts/reserve-and-lock#the-lock) and call nothing else there. It can't cancel, dispute or move money out.
 
@@ -24,7 +24,7 @@ The [mandate](/docs/concepts/mandate) is bound to the same key. The agent's SDK 
 
 ## A key for one booking
 
-A setup that approves one booking gives the key a one-time limit equal to that booking's reserve. It never refills. After a \$192 booking the key can move nothing more, a second reserve is refused as `keychain.over_one_time_limit`, and the console won't raise it. Connect a new agent for an ongoing budget.
+A setup you approve for one booking alone gives the key a one-time limit equal to that booking's reserve. It never refills. Once that reserve is funded the key can move nothing more, a second reserve is refused as `keychain.over_one_time_limit`, and the console won't raise it. Connect a new agent for an ongoing budget.
 
 ## When it ends
 

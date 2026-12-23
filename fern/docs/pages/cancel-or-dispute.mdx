@@ -47,7 +47,7 @@ If the window closes while you read, the page refuses before it asks for your pa
 
 ### Cancel while it's free
 
-Today the console offers **Cancel for free** for commitments made by an agent you've stopped, while their free cancellation is open. Stop the agent first, as [Stop your agent](/docs/stop-your-agent) shows, and the button appears with the time it ends. Your passkey signs one transaction that [releases](/docs/concepts/release) everything the lock holds for the commitment and pays the seller nothing.
+Today the console offers **Cancel for free** for commitments made by an agent you've stopped, while their free cancellation is open. Stop the agent first, as [Stop your agent](/docs/stop-your-agent) shows, and the button appears with the time it ends. Your passkey signs one transaction that gives back everything the lock holds for the commitment and pays the seller nothing.
 
 If you see no button, the agent is still active or the window has closed. A business whose root key is a key in code, such as the sample agent's, cancels with `cancelSandboxCommitment` in the SDK, and nothing cancels late today.
 
