@@ -14,7 +14,7 @@ const askingOnce =
   (send: typeof fetch): typeof fetch =>
   async (input, init) => {
     const unanswered = (why: string) =>
-      new AvowApiError(why, { status: 0, reason: null, requestId: '', definite: false })
+      new AvowApiError(why, { status: 0, reason: null, requestId: '0x', definite: false })
     const answer = await send(input, init).catch((error: unknown) => {
       throw unanswered(String(error))
     })
