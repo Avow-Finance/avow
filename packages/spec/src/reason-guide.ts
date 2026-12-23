@@ -1232,7 +1232,7 @@ export const REASON_GUIDE: Record<ReasonCode, ReasonGuide> = {
     area: 'disputes',
     happened:
       "Free cancellation hasn't ended, so Avow has nothing to record. The business cancels on its own lock and gets the whole reserve back.",
-    next: "The business cancels on its own lock while cancelling is free. The console offers that on the page of a commitment whose agent the administrator has stopped, and a business whose root key is a key in code calls `cancelSandboxCommitment`. An agent's key cancels nothing on the lock.",
+    next: "The business cancels on its own lock while cancelling is free. The console offers that on the page of each commitment the business bought, and a business whose root key is a key in code calls `cancelSandboxCommitment`. An agent's key cancels nothing on the lock.",
   },
   'commitment.cancel_closed': {
     area: 'disputes',
