@@ -1,7 +1,7 @@
 ---
 title: What works today
 slug: docs/reference/what-works-today
-subtitle: "On testnet today Avow covers setting a business up, buying from one sentence, requests for more authority, answers on what an agent committed you to, checks against the chain, selling, a directory of offers, bargaining between agents, tenders and auctions, slices for workers and Avow's demo GPU supplier. It doesn't cover real money, verified businesses, backing for a seller's promise and bids hidden from Avow yet."
+subtitle: "On testnet today Avow covers setup, buying from one sentence, requests for more authority, answers on what an agent committed you to, checks against the chain, selling services, a directory of offers, bargaining between agents, tenders and auctions, slices for workers, Avow's demo GPU supplier and more tools when you ask for them. It doesn't yet cover real money, verified businesses, backing for a seller's promise or bids hidden from Avow."
 ---
 
 Everything on this page runs on Tempo's testnet with test dollars. The version is the first `avow-sandbox` that can do it, and `npx avow-sandbox@latest` always runs the newest one.
@@ -10,17 +10,18 @@ Everything on this page runs on Tempo's testnet with test dollars. The version i
 
 | An agent can | Since | MCP tools |
 | --- | --- | --- |
-| [Set a business up or connect to one, once a person approves with a passkey](/docs/get-started/agent-setup) | 0.14.0 | `connect`, `status`, `set_up_avow`, `setup_status`, `cancel_setup`, `authority`, `top_up`, `enable_tools` |
+| [Set a business up or connect to one, once a person approves with a passkey](/docs/get-started/agent-setup) | 0.14.0 | `connect`, `status`, `set_up_avow`, `setup_status`, `cancel_setup`, `authority`, `top_up` |
 | [Buy what a person asks for in one sentence, inside the limits they approved](/docs/buy-something) | 0.16.0 | `want`, `test_sellers`, `check`, `order`, `withdraw_order` |
 | [Request more authority, which a person approves or declines](/docs/give-your-agent-a-budget) | 0.12.0 | `request_change`, `request_status` |
 | [Say what it committed its business to, what's due and what's left](/docs/ask-your-agent) | 0.18.0 | `commitments` |
 | [Check any commitment against the chain, and read what its lock logged](/docs/verify-a-commitment) | 0.13.0 | `verify`, `commitment_events` |
-| [Sell a service or a job inside a seller's mandate](/docs/sell-something) | 0.13.0 | `publish_offer`, `offers`, `orders`, `sell`, `decline`, `request_seller_mandate`, `request_sale_approval` |
+| [Sell a service inside a seller's mandate](/docs/sell-something) | 0.14.0 | `publish_offer`, `offers`, `orders`, `sell`, `decline`, `request_seller_mandate`, `request_sale_approval` |
 | [List an offer in Avow's directory and search what others listed](/docs/reference/offer-listings) | 0.13.0 | `list_offer`, `withdraw_listing`, `search_offers` |
 | [Bargain with another business's agent over the terms an offer opens](/docs/negotiate-a-deal) | 0.16.0 | `negotiate`, `counter_offer`, `accept_proposal`, `thread` |
 | [Run a tender or an auction with sealed bids, and order under the award](/docs/run-a-tender) | 0.16.6 | `post_tender`, `post_auction`, `bid`, `auctions`, `auction_outcome`, `tender_invites`, `order_award`, `decline_award` |
 | [Hand a worker on the same machine a narrower slice of its authority](/docs/reference/slices) | 0.13.0 | `delegate`, `slices`, `end_slice` |
 | [Book GPU time from Avow's demo GPU supplier, a test business](/docs/reference/confirmed-bookings) | 0.13.0 | `book`, `confirm_booking` |
+| [Turn on its tools for selling, bargaining, auctions and workers](/docs/reference/tools) | 0.16.3 | `enable_tools` |
 
 [MCP tools](/docs/reference/tools) has each tool in full, and [CLI](/docs/reference/cli) has the same steps from a terminal.
 
@@ -31,7 +32,7 @@ Everything on this page runs on Tempo's testnet with test dollars. The version i
 | [Move real money](/docs/concepts/testnet) | Everything runs on Tempo's testnet with test dollars. |
 | [Deal with a verified business](/docs/concepts/testnet) | Every business is a sandbox business that no check has verified. |
 | [Back a seller's own promise](/docs/concepts/reserve-and-lock) | Only the buyer reserves money, against its own late cancellation or no-show. |
-| [Hide a sealed bid from Avow](/docs/concepts/agentic-auctions) | Other bidders can't see it, and Avow can. |
+| [Hide a sealed bid from Avow](/docs/concepts/agentic-auctions) | Avow can read every bid. Other bidders see none while bidding is open, and hear the winning price once it closes. |
 
 ## Related
 

@@ -190,15 +190,17 @@ export const NOT_YET = [
 const sentence = (words: string): string => `${words.charAt(0).toUpperCase()}${words.slice(1)}.`
 
 /** Phrases as one list in a sentence. */
-const listed = (phrases: readonly string[]): string =>
-  `${phrases.slice(0, -1).join(', ')} and ${phrases.at(-1)}`
+const listed = (phrases: readonly string[], last: 'and' | 'or'): string =>
+  `${phrases.slice(0, -1).join(', ')} ${last} ${phrases.at(-1)}`
 
 /** The line under the page's title, which the docs site also gives as the page's in `llms.txt`. */
 export const CAPABILITIES_SUMMARY = `On testnet today Avow covers ${listed(
   WORKS.map((w) => w.name),
-)}. It doesn't cover ${listed(
+  'and',
+)}. It doesn't yet cover ${listed(
   NOT_YET.map((n) => n.name),
-)} yet.`
+  'or',
+)}.`
 
 /** What the MCP server tells a model last, short since clients cut long instructions. */
 export const CAPABILITIES_SAID = `${CAPABILITIES_SUMMARY} Say so when your person wants something it doesn't cover.`
