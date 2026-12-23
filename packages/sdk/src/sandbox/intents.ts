@@ -667,7 +667,12 @@ export function intentDesk(deps: IntentDeskDeps) {
     if (i.receipt && chain === null) return null
     const live = i.order && (await deps.orderLive(i.order))
     if (live) return as('under_way')
-    if (i.order && live === null && i.expiresAt > deps.now() && (await keepsOrder(store, i.order))) {
+    if (
+      i.order &&
+      live === null &&
+      i.expiresAt > deps.now() &&
+      (await keepsOrder(store, i.order))
+    ) {
       return as('under_way')
     }
     // Avow approved nothing for it, and holds nothing back for an attempt that takes its place.

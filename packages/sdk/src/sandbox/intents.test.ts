@@ -1,4 +1,10 @@
-import { discloseSection, newPurchaseId, parsePurchases, purchaseTextKey, SANDBOX_PATHS } from '@avow-finance/spec'
+import {
+  discloseSection,
+  newPurchaseId,
+  parsePurchases,
+  purchaseTextKey,
+  SANDBOX_PATHS,
+} from '@avow-finance/spec'
 import type { LockedBacking } from '@avow-finance/verifier'
 import { type Hex, toHex } from 'viem'
 import { beforeEach, describe, expect, it } from 'vitest'
@@ -609,7 +615,9 @@ describe('a run that stopped', () => {
       else await agent(store).accepted(commitmentId)
       const known = await stopped(agent(store).begin(attempt(), asked()))
       expect(known.earlier.accepted).toBe(true)
-      expect(known.message).toMatch(/^You booked this .+, and the reserve has been released since\./)
+      expect(known.message).toMatch(
+        /^You booked this .+, and the reserve has been released since\./,
+      )
       now += 90_000n
     }
   })

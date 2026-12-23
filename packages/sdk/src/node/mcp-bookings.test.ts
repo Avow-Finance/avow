@@ -325,6 +325,7 @@ describe('a booking made from what a person typed', () => {
       likeness: 'same',
       commitmentId: `0x${'cd'.repeat(32)}`,
       state: 'booked',
+      accepted: true,
       receipt: null,
       order: null,
     }
