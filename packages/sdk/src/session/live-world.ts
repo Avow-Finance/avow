@@ -5,6 +5,7 @@ import {
   computeOffersPath,
   computeOfferTerms,
   DEMO_GPU_SUPPLIER,
+  newPurchaseId,
   parseComputeOffers,
   type SandboxDeployment,
   standInComputeBooking,
@@ -162,7 +163,12 @@ export async function liveWorld(options: {
       const terms = computeOfferTerms(offer, gpus, deployment)
       const { reserve, price } = computeOfferCost(offer, gpus)
       try {
-        const booked = await agent.bookTerms({ supplier: offer.supplier, terms })
+        // Each job books compute of its own, once, however many jobs want the same.
+        const booked = await agent.bookTerms({
+          supplier: offer.supplier,
+          terms,
+          newPurchase: order?.orderId ?? newPurchaseId(),
+        })
         // The supplier accepts on its own lock-side check, and the booking counts once it has.
         const accepted = await booked.accepted()
         const reference = booked.reference as BuyerSideReference

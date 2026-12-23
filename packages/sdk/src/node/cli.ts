@@ -44,6 +44,7 @@ import {
 } from './agent-home.js'
 import { askToChangeCommand } from './ask-to-change.js'
 import { auctionCommand, bidCommand, tenderCommand } from './auction-commands.js'
+import { namerFrom } from './business-words.js'
 import { bucketOf, noAgentChosen } from './command-buckets.js'
 import { connectCommand } from './connect.js'
 import { FIRST_RUN_STEPS } from './first-run.js'
@@ -608,11 +609,12 @@ async function showKeyLeft(
 
 // The business's console shows the agent as run from the terminal.
 setRequestClient('Terminal')
-main(process.argv.slice(2)).catch((error: unknown) => {
+main(process.argv.slice(2)).catch(async (error: unknown) => {
   // A run that finds the purchase already made did what it was for, so it isn't a failure.
   if (error instanceof AlreadyBought) {
     const now = BigInt(Math.floor(Date.now() / 1000))
-    for (const line of alreadyBoughtLines(error, now)) console.log(clean(line))
+    const { name } = await namerFrom(() => sandboxTestBusinesses())
+    for (const line of alreadyBoughtLines(error, now, name)) console.log(clean(line))
     process.exit(0)
   }
   console.error(failureWords(error))

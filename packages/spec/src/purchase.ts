@@ -22,14 +22,18 @@ import { type Parsed, parseSectionDisclosure } from './wire.js'
  * it always was.
  */
 
-/** How long the same ask counts as the one before it asked again, in seconds. */
+/**
+ * How long the same ask counts as the one before it asked again, in seconds, from the newest thing
+ * that happened to that purchase: its last attempt, its reserve or its supplier's acceptance.
+ */
 export const PURCHASE_RETRY_WINDOW = 3600n
 
 /** The longest an attempt may wait for its reserve to be approved, in seconds from its opening. */
 export const PURCHASE_ATTEMPT_MAX = 3600n
 
-/** The most characters of a person's words a purchase keeps. */
+/** The most characters of a want's words a purchase keeps, and of the place it names. */
 export const PURCHASE_WORDS_MAX = 500
+export const PURCHASE_PLACE_MAX = 100
 
 /** The most purchases one read lists, newest first, and how far back it reaches, in seconds. */
 export const PURCHASES_LISTED_MAX = 20
@@ -58,48 +62,86 @@ export const purchaseIdOf = (unique: Hex): string => {
 
 /** What an agent is buying, in the few facts that say whether two asks are the same one. */
 export interface PurchaseAsk {
-  /** The person's own words for it, where the agent was given a want, or null for a named offer. */
+  /** The words of the want it answers, or null for a named offer. */
   words: string | null
+  /**
+   * A fingerprint of the person's whole request in one line, from `purchaseTextKey`, where the agent
+   * was given it. The line itself stays with the agent.
+   */
+  asked: Hex | null
   /** The business id of the supplier the attempt is with. */
   supplier: string
   /** The item, in its supplier's words. */
   item: string
   quantity: number
+  /** When it has to start, in unix seconds, where the ask names a time. */
+  startsAt: bigint | null
+  /** Where it has to be, where the ask names a place. */
+  place: string | null
 }
 
-/** Text as asks are compared: letters, digits and decimal points, in one case and one form. */
-const plain = (text: string): string =>
-  text
-    .normalize('NFKC')
-    .toLowerCase()
-    .replace(/(?<!\p{N})\.|\.(?!\p{N})/gu, ' ')
-    .replace(/[^\p{L}\p{N}.]+/gu, ' ')
-    .trim()
+/**
+ * Text as asks are compared: its spacing and its case are evened out and nothing else is, since any
+ * other mark can tell two things apart, as in C++ and C#.
+ */
+const plain = (text: string): string => text.trim().replace(/\s+/gu, ' ').toLowerCase()
 
 const keyOf = (value: object): Hex => keccak256(stringToHex(canonicalJson(value)))
 
-/** The person's words and the quantity as one hash, or null for words that say nothing. */
+/** A text as one hash, whatever its spacing and case, or null for none. */
+export const purchaseTextKey = (text: string | null): Hex | null => {
+  const said = text === null ? '' : plain(text)
+  return said === '' ? null : keyOf({ text: said })
+}
+
+/** A want's words and the quantity as one hash, or null for no words. */
 export function purchaseWordsKey(words: string | null, quantity: number): Hex | null {
   const said = words === null ? '' : plain(words)
   return said === '' ? null : keyOf({ words: said, quantity })
 }
 
 /** What's bought as one hash: the supplier, the item and the quantity. */
-export const purchaseGoodsKey = (a: Omit<PurchaseAsk, 'words'>): Hex =>
+export const purchaseGoodsKey = (a: Pick<PurchaseAsk, 'supplier' | 'item' | 'quantity'>): Hex =>
   keyOf({ supplier: a.supplier, item: plain(a.item), quantity: a.quantity })
 
+/** What two asks are compared by. A null is something the ask doesn't say. */
+export interface PurchaseKeys {
+  words: Hex | null
+  goods: Hex | null
+  asked: Hex | null
+  startsAt: bigint | null
+  place: Hex | null
+}
+
+export const purchaseKeys = (a: PurchaseAsk): PurchaseKeys => ({
+  words: purchaseWordsKey(a.words, a.quantity),
+  goods: purchaseGoodsKey(a),
+  asked: a.asked,
+  startsAt: a.startsAt,
+  place: purchaseTextKey(a.place),
+})
+
+/** How an ask compares with an earlier purchase, as `comparePurchases` says. */
+export type PurchaseLikeness = 'same' | 'alike' | 'different'
+
+/** Whether two asks both say something and say it differently. */
+const unlike = <T>(a: T | null, b: T | null) => a !== null && b !== null && a !== b
+
 /**
- * Whether two asks are the same one: the same words for the same quantity, or the same quantity of
- * the same item from the same supplier. Neither the price, the budget nor the delivery time tells
- * two asks apart, since a model that asks again works each of them out afresh. An ask that only
- * looks the same costs its person one word, and one missed costs them a second purchase.
+ * Whether two asks are for the same thing. They can be when they use the same words for the same
+ * quantity, or name the same quantity of the same item from the same supplier, and another start
+ * time or place makes them different whatever else they share. Of those, asks that say anything in
+ * other words are only `alike`: a courier to the airport and one to Osaka can be the same item from
+ * the same supplier, and so can one errand told twice, so only the person can say which it is.
+ * Neither the price, the budget nor the delivery time tells two asks apart, since a model that asks
+ * again works each of them out afresh.
  */
-export function samePurchaseAsk(a: PurchaseAsk, b: PurchaseAsk): boolean {
-  const words = purchaseWordsKey(a.words, a.quantity)
-  return (
-    (words !== null && words === purchaseWordsKey(b.words, b.quantity)) ||
-    purchaseGoodsKey(a) === purchaseGoodsKey(b)
-  )
+export function comparePurchases(a: PurchaseKeys, b: PurchaseKeys): PurchaseLikeness {
+  if (unlike(a.startsAt, b.startsAt) || unlike(a.place, b.place)) return 'different'
+  const words = a.words !== null && a.words === b.words
+  const goods = a.goods !== null && a.goods === b.goods
+  if (!words && !goods) return 'different'
+  return unlike(a.words, b.words) || unlike(a.asked, b.asked) ? 'alike' : 'same'
 }
 
 const text = (max: number) =>
@@ -114,14 +156,17 @@ export const purchaseIdJson = z.string().regex(PURCHASE_ID)
 
 export const purchaseAskJson = z.strictObject({
   words: text(PURCHASE_WORDS_MAX).nullable(),
+  asked: bytes32.nullable(),
   supplier: businessIdJson,
   item: text(SERVICE_NAME_MAX),
   quantity: z.number().int().min(1).max(SERVICE_QUANTITY_MAX),
+  startsAt: u64.nullable(),
+  place: text(PURCHASE_PLACE_MAX).nullable(),
 })
 
 /**
  * What an attempt is held against before it opens. `ask` holds it to every purchase of the business
- * that asks for the same thing within the hour, and `after` names the newest one the person has seen
+ * within the hour that `comparePurchases` doesn't call different, and `after` names the newest one the person has seen
  * when they said to buy another, so only a purchase opened since then counts. A request sent again
  * with the same `after` finds the purchase it made the first time. `id` holds it to its own intent
  * id alone, for a purchase its caller already names one of a kind.
@@ -171,9 +216,16 @@ export type PurchaseStage =
 /** A purchase as Avow tells an active agent of its business. */
 export interface PurchaseStanding {
   purchaseId: string
+  /** What was asked for. Another agent's `words` are null, since they're its own person's. */
   ask: PurchaseAsk
+  /** The want's words and quantity from `purchaseWordsKey`, so the same words still match. */
+  wordsKey: Hex | null
   /** When it was first opened, in unix seconds by Avow's clock. */
   openedAt: bigint
+  /** When the newest thing Avow knows of happened to it, its booking included. */
+  newestAt: bigint
+  /** Whether the same ask made now counts as this one asked again. */
+  recent: boolean
   /** Whether the key that signed the read opened its newest attempt. */
   yours: boolean
   commitmentId: Hex
@@ -196,7 +248,10 @@ const stageJson = z.discriminatedUnion('at', [
 export const purchaseStandingJson = z.strictObject({
   purchaseId: purchaseIdJson,
   ask: purchaseAskJson,
+  wordsKey: bytes32.nullable(),
   openedAt: u64,
+  newestAt: u64,
+  recent: z.boolean(),
   yours: z.boolean(),
   commitmentId: bytes32,
   stage: stageJson,
@@ -225,6 +280,12 @@ export interface PurchaseOpened {
 }
 
 const openedJson = z.strictObject({ opened: z.boolean(), purchase: purchaseStandingJson })
+
+/** What Avow's purchase is compared by, whoever made it. */
+export const standingKeys = (p: Pick<PurchaseStanding, 'ask' | 'wordsKey'>): PurchaseKeys => ({
+  ...purchaseKeys(p.ask),
+  words: p.wordsKey,
+})
 
 /** Reads Avow's answer to `sent`. An attempt it says opened has to be the one that was sent. */
 export function parsePurchaseOpened(

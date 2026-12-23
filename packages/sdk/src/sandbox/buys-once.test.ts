@@ -1,21 +1,10 @@
-import {
-  dollars,
-  newPurchaseId,
-  parseApiAuthorization,
-  parseServiceOrder,
-  SANDBOX_PATHS,
-  SERVICE_CATEGORY,
-  type ServiceOfferVersion,
-  type ServiceOrderRequest,
-} from '@avow-finance/spec'
+import { newPurchaseId } from '@avow-finance/spec'
 import type { Hex } from 'viem'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-import { AvowApiError } from '../http.js'
-import { folderWithAgent, json, wire } from '../test/agent-folder.js'
-import { avowPurchases } from '../test/avow-purchases.js'
-import { deployment, LOCK } from '../test/sandbox-business.js'
-import { AlreadyBought, PurchaseUnsettled } from './intents.js'
-import type { SandboxStore } from './store.js'
+import { sameKeyElsewhere } from '../test/killed-process.js'
+import { LOCK } from '../test/sandbox-business.js'
+import { FUNDED, offer, sharedSandbox } from '../test/shared-sandbox.js'
+import { AlreadyBought, PurchaseUnknown, PurchaseUnsettled } from './intents.js'
 
 /** What the business's one lock holds, by commitment, whichever agent or folder reads it. */
 const lock = new Map<Hex, { state: string; acceptBy: bigint }>()
@@ -40,102 +29,15 @@ vi.mock('./mailbox-context.js', async (original) => {
   }
 })
 
+// The buyer's mandate check of a thread's terms reads Avow and the chain.
+vi.mock('./agent.js', async (original) => ({
+  ...(await original<typeof import('./agent.js')>()),
+  sandboxAgent: async () => ({ checkOrder: async () => ({ passes: true }) }),
+}))
+
 const { sandboxServices } = await import('./services.js')
 
-const BUYER = 'sandbox-buyer'
-const SELLER = 'sandbox-seller'
-const FUNDED = `0x${'aa'.repeat(32)}` as Hex
-const MANDATE = `0x${'cd'.repeat(32)}`
-
-const draft = {
-  item: { name: 'Transcript', summary: 'One hour of audio transcribed into English text' },
-  currency: 'USD',
-  unitPrice: dollars(50),
-  rules: {
-    evidence: 'The transcript is delivered to the buyer as a text file',
-    leadTime: 86_400n,
-    maxPerBooking: 10,
-    dailyCapacity: 20,
-    freeCancelWindow: 7_200n,
-    lateCancellationBps: 2_000,
-    noShowBps: 5_000,
-    payment: { route: 'transfer', dueAfterDelivery: 604_800n },
-  },
-} as const
-const offer: ServiceOfferVersion = { ...draft, supplier: SELLER }
-
-/** One Avow for every folder: the mailbox, the purchases and a seller that quotes on sight. */
-async function sandbox() {
-  const avow = avowPurchases(clock)
-  const orders = new Map<string, Record<string, unknown>>()
-  const seller = await folderWithAgent(SELLER, {
-    sells: true,
-    suppliers: [SELLER],
-    categories: [SERVICE_CATEGORY],
-  })
-  const sent: ServiceOrderRequest[] = []
-  /** Paths whose answer is lost on the way back, once each. */
-  const lost = new Set<string>()
-  const fetch = (async (input: string | URL | Request, init?: RequestInit) => {
-    const path = new URL(String(input)).pathname
-    if (path === '/config.json') return json(wire(deployment))
-    if (path === SANDBOX_PATHS.sellerMandates) {
-      return json({ error: { reason: 'request.invalid', message: 'No such route' } }, 404)
-    }
-    const body = init?.body ? JSON.parse(new TextDecoder().decode(init.body as Uint8Array)) : {}
-    const headers = init?.headers as Record<string, string>
-    const signed = parseApiAuthorization(headers.authorization ?? '')
-    const signer = signed?.signer.toLowerCase() ?? ''
-    try {
-      const answered = avow.answer(path, body, signer)
-      if (answered) return json(answered)
-    } catch (error) {
-      if (!(error instanceof AvowApiError)) throw error
-      return json({ error: { reason: error.reason, message: error.message } }, error.status)
-    }
-    if (path === SANDBOX_PATHS.serviceOrders) {
-      if (!orders.has(body.orderId)) {
-        sent.push(body)
-        orders.set(body.orderId, {
-          ...body,
-          buyer: {
-            businessId: BUYER,
-            account: LOCK,
-            lock: LOCK,
-            chainId: deployment.chainId,
-            mandateHash: MANDATE,
-          },
-          requestedAt: String(clock()),
-          status: 'requested',
-        })
-        const waiting = parseServiceOrder(orders.get(body.orderId))
-        if (!waiting) throw new Error("the mailbox's order didn't parse")
-        await selling.sell(waiting)
-      }
-      return json(orders.get(body.orderId))
-    }
-    const id = path.split('/').find((part) => orders.has(part)) ?? ''
-    const order = orders.get(id)
-    if (!order) return json({ error: { reason: 'order.unknown', message: 'No order' } }, 404)
-    if (path.endsWith('/quote')) Object.assign(order, { status: 'quoted', quote: body })
-    if (path.endsWith('/reserved')) {
-      const reserve = { ...body, amount: String(dollars(50)), acceptBy: String(clock() + 600n) }
-      Object.assign(order, { status: 'accepted', reserve, acceptedIn: FUNDED })
-      lock.set(order.commitmentId as Hex, { state: 'accepted', acceptBy: clock() + 600n })
-      if (lost.delete('/reserved')) throw new Error('the answer was lost')
-    }
-    return json(order)
-  }) as typeof globalThis.fetch
-  const selling = await sandboxServices({ store: seller.store, fetch })
-  await selling.publish(draft)
-  return {
-    avow,
-    sent,
-    folder: async () =>
-      (await folderWithAgent(BUYER, { suppliers: [SELLER], categories: [SERVICE_CATEGORY] })).store,
-    agent: (store: SandboxStore) => sandboxServices({ store, fetch }),
-  }
-}
+const sandbox = () => sharedSandbox({ sandboxServices, lock, clock })
 
 /** Avow approves the reserve for a current attempt and the transaction lands, as `commit` does. */
 const landing =
@@ -181,14 +83,36 @@ describe('an order bought once', () => {
     const s = await sandbox()
     commits.mockImplementation(landing(s))
     const agent = await s.agent(await s.folder())
-    const first = await agent.buy(units)
-    const another = (await agent.purchaseId(first.order.commitmentId)) ?? ''
+    expect((await agent.buy(units)).ok).toBe(true)
+    const again = (await agent.buy(units).catch((e: unknown) => e)) as AlreadyBought
+    const another = again.another ?? ''
     expect((await agent.buy({ ...units, another })).ok).toBe(true)
     await expect(agent.buy({ ...units, another })).rejects.toBeInstanceOf(AlreadyBought)
-    const purchase = newPurchaseId()
-    expect((await agent.buy({ ...units, purchase })).ok).toBe(true)
-    await expect(agent.buy({ ...units, purchase })).rejects.toBeInstanceOf(AlreadyBought)
+    const newPurchase = newPurchaseId()
+    expect((await agent.buy({ ...units, newPurchase })).ok).toBe(true)
+    await expect(agent.buy({ ...units, newPurchase })).rejects.toBeInstanceOf(AlreadyBought)
     expect(s.sent).toHaveLength(3)
+  })
+
+  it('sends nothing under a purchase id nobody opened, whichever way it is asked for', async () => {
+    const s = await sandbox()
+    commits.mockImplementation(landing(s))
+    const agent = await s.agent(await s.folder())
+    expect((await agent.buy(units)).ok).toBe(true)
+    const purchase = newPurchaseId()
+    const want = { what: 'Transcript', quantity: 2, deliverBy: clock() + 300_000n, maxTotal: 1n }
+    for (const call of [
+      agent.order({ ...units, purchase }),
+      agent.buy({ ...units, purchase }),
+      agent.openThread({ offer, quantity: 2, purchase }),
+      agent.negotiate({ offer, quantity: 2, purchase }),
+      agent.checkWant(want, { purchase }),
+      agent.want(want, { purchase }),
+      agent.want(want, { purchase, tender: true }),
+    ]) {
+      await expect(call).rejects.toBeInstanceOf(PurchaseUnknown)
+    }
+    expect(s.sent).toHaveLength(1)
   })
 })
 
@@ -274,13 +198,7 @@ describe('two at once', () => {
     commits.mockImplementation(landing(s))
     const one = await s.folder()
     // The same folder copied to a second machine before either bought anything.
-    const items = new Map<string, string>()
-    const agentItem = await one.read('agent')
-    if (agentItem) items.set('agent', agentItem)
-    const two: SandboxStore = {
-      read: async (i) => items.get(i) ?? null,
-      write: async (i, text) => void items.set(i, text),
-    }
+    const two = await sameKeyElsewhere(one)
     const placed = await (await s.agent(one)).order(units)
     expect((await (await s.agent(two)).buy(units)).ok).toBe(true)
     // The first machine's order gave way, so it reserves nothing and hears why.

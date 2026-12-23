@@ -52,6 +52,7 @@ import {
   type FirmQuoteWithdrawn,
   sandboxFirmQuoteAsker,
 } from './firm-quote-buying.js'
+import type { BuyingIntent } from './intents.js'
 import type { MandateLimits } from './mandate-limits.js'
 import { bookingAvowHolds, bookingFromQuote } from './quoted-booking.js'
 import { roundedUpLimit, roundedUpWithin } from './rounded-limit.js'
@@ -1451,11 +1452,11 @@ export async function bookSetupBooking(
       options?: readonly KeptOption[]
       /** Withdraws the firm quote asks of the options the person didn't pick. */
       withdraw?: Pick<FirmQuoteAsker, 'withdraw'>
-      /** The want's own words, so asking for it again finds this booking. */
-      words?: string
+      /** What the want says of itself, so asking for it again finds this booking. */
+      said?: Pick<BuyingIntent, 'words' | 'asked'>
     },
 ): Promise<ApprovedBookingOutcome> {
-  const { onStep, signal, pollEvery, options, withdraw, words, ...read } = o
+  const { onStep, signal, pollEvery, options, withdraw, said, ...read } = o
   const approval = await readSetupBooking(read)
   if (!approval) return { kind: 'unapproved' }
   const reach = {
@@ -1517,8 +1518,8 @@ export async function bookSetupBooking(
     fixed: { commitmentId: ordered.booking.commitmentId, salt: ordered.booking.salt },
     humanApproval: approval,
     // The person approved this one booking, so it's one purchase on every machine that carries it out.
-    purchase: purchaseIdOf(ordered.booking.commitmentId),
-    ...(words === undefined ? {} : { words }),
+    ...said,
+    newPurchase: purchaseIdOf(ordered.booking.commitmentId),
     ...(onStep ? { onStep } : {}),
     ...(signal ? { signal } : {}),
     ...(pollEvery === undefined ? {} : { pollEvery }),

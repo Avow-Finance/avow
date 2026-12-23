@@ -353,7 +353,7 @@ async function bargain(
       quantity: 1,
       terms: { unitPrice: opening },
       // Each run is a purchase of its own, so running it again buys again.
-      purchase: newPurchaseId(),
+      newPurchase: newPurchaseId(),
     })
     orderId = opened.orderId
   } catch (error) {
@@ -496,7 +496,7 @@ async function fixed(
     .buy({
       offer,
       quantity: 1,
-      purchase: newPurchaseId(),
+      newPurchase: newPurchaseId(),
       pollEvery: every,
       signal: stopBuyer.signal,
       onStep: (step) => {

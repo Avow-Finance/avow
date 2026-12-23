@@ -31,7 +31,7 @@ const booking = (reserve: number) => ({
   resource: { gpu: 'H100', count: 8, hours: 1 },
   reserve,
   // Each of these is a purchase of its own, though each asks for the same GPUs.
-  purchase: newPurchaseId(),
+  newPurchase: newPurchaseId(),
 })
 
 describe.skipIf(!live)('the two limits on Moderato', () => {

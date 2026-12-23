@@ -720,12 +720,12 @@ export const REASON_GUIDE: Record<ReasonCode, ReasonGuide> = {
     area: 'booking',
     happened:
       'Avow approved the reserve, and it can still land on the lock, so nothing new was sent.',
-    next: 'Wait two minutes and ask for the same thing again. The answer reads the lock first.',
+    next: 'Wait three minutes and ask for the same thing again. The answer reads the lock first.',
   },
   'purchase.limit_reached': {
     area: 'booking',
     happened:
-      'Too many purchases were opened in the last hour, by the agent, its business or the whole sandbox.',
+      'Too many purchases were opened in the last hour, by the agent, its business, the network it was registered from or the whole sandbox.',
     next: 'Wait until some of them are an hour old, then ask again. Nothing was sent.',
   },
   'order.out_of_step': {

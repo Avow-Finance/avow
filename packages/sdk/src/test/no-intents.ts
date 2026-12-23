@@ -4,5 +4,6 @@ import type { ThreadBuyingDeps } from '../sandbox/thread-buying.js'
 export const noIntents: ThreadBuyingDeps['intents'] = {
   begin: async () => ({ purchaseId: '0'.repeat(32), atAvow: false }),
   resume: async () => {},
+  accepted: async () => {},
   over: async () => {},
 }

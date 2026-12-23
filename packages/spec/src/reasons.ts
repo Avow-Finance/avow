@@ -223,7 +223,7 @@ export const REASON_CODES = {
   'purchase.unsettled':
     'Avow approved the reserve and it can still land on the lock, so nothing new was sent',
   'purchase.limit_reached':
-    'Too many purchases were opened in the last hour, by the agent, its business or the sandbox',
+    'Too many purchases were opened in the last hour, by the agent, its business, the network it was registered from or the sandbox',
   'order.out_of_step':
     "The order isn't at the step this request is for, such as a second quote or a delivery before acceptance",
   'order.terms_changed':

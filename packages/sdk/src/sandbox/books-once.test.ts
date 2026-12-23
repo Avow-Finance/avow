@@ -1,15 +1,23 @@
-import { dollars, mandateHash } from '@avow-finance/spec'
+import { mkdtempSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { dollars, mandateHash, newPurchaseId, parseApiAuthorization } from '@avow-finance/spec'
 import type { Hex } from 'viem'
 import { toHex } from 'viem'
 import { generatePrivateKey, privateKeyToAccount } from 'viem/accounts'
 import { Account } from 'viem/tempo'
-import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { AvowApiError } from '../http.js'
+import { fileStore, SANDBOX_DIR } from '../node/platform.js'
 import { accountSigner, signMandate } from '../sign.js'
-import { json, noPurchaseRoute } from '../test/agent-folder.js'
+import { json, noPurchaseRoute, wire } from '../test/agent-folder.js'
+import { avowPurchases } from '../test/avow-purchases.js'
+import { run, sameKeyElsewhere, steppedFetch, steppedStore } from '../test/killed-process.js'
 import { deployment, domain, LOCK, supplier, TOKEN } from '../test/sandbox-business.js'
-import { AlreadyBought, PurchaseUnsettled } from './intents.js'
+import { AlreadyBought, PurchaseUnknown, PurchaseUnsettled } from './intents.js'
 import { sandboxMandate } from './mandate.js'
 import { memoryStore, type SandboxStore, saveAgentItem } from './store.js'
+import { sandboxTerms } from './terms.js'
 
 /** The business's lock, and what funding a prepared booking does in the test at hand. */
 const chain = vi.hoisted(() => ({
@@ -64,6 +72,7 @@ vi.mock('../moderato.js', async (original) => ({
 }))
 
 const { sandboxAgent } = await import('./agent.js')
+const { mcpAgent } = await import('../node/mcp.js')
 
 async function folder(): Promise<SandboxStore> {
   const store = memoryStore()
@@ -100,12 +109,26 @@ async function folder(): Promise<SandboxStore> {
   })
   return store
 }
-const agentIn = (store: SandboxStore) => {
-  const absent = json({ error: { reason: 'request.invalid', message: 'No such route' } }, 404)
-  const fetch = (async (input: string | URL | Request) =>
-    noPurchaseRoute(new URL(String(input)).pathname) ?? absent.clone()) as typeof globalThis.fetch
-  return sandboxAgent({ store, deployment, session: null, fetch, log: () => {} })
-}
+/** Avow as an agent reaches it: the purchases where the test holds some, and no other route. */
+const reaching = (avow?: ReturnType<typeof avowPurchases>) =>
+  (async (input: string | URL | Request, init?: RequestInit) => {
+    const { pathname } = new URL(String(input))
+    const absent = json({ error: { reason: 'request.invalid', message: 'No such route' } }, 404)
+    if (pathname === '/config.json') return json(wire(deployment))
+    if (!avow) return noPurchaseRoute(pathname) ?? absent
+    const headers = init?.headers as Record<string, string> | undefined
+    const signer = parseApiAuthorization(headers?.authorization ?? '')?.signer.toLowerCase() ?? ''
+    const body = init?.body ? JSON.parse(new TextDecoder().decode(init.body as Uint8Array)) : {}
+    try {
+      const answer = avow.answer(pathname, body, signer)
+      return answer ? json(answer) : absent
+    } catch (error) {
+      if (!(error instanceof AvowApiError)) throw error
+      return json({ error: { reason: error.reason, message: error.message } }, error.status)
+    }
+  }) as typeof globalThis.fetch
+const agentIn = (store: SandboxStore, fetch = reaching()) =>
+  sandboxAgent({ store, deployment, session: null, fetch, log: () => {} })
 
 const gpus = {
   supplier: supplier.id,
@@ -143,7 +166,7 @@ describe('a GPU booking', () => {
     })
     // Nothing was signed to find that out.
     expect(chain.prepared).toBe(1)
-    await (await agentIn(store)).book({ ...gpus, another: earlier.purchaseId })
+    await (await agentIn(store)).book({ ...gpus, another: (error as AlreadyBought).another ?? '' })
     expect(chain.lock.size).toBe(2)
     const other = { ...gpus, resource: { ...gpus.resource, hours: 2 } }
     await (await agentIn(store)).book(other)
@@ -182,4 +205,147 @@ describe('a GPU booking', () => {
     await (await agentIn(second)).book(gpus)
     expect(chain.lock.size).toBe(1)
   })
+
+  it('is another booking at another start or in another region, where one was asked for', async () => {
+    const store = await folder()
+    const at = (change: { startsAt?: bigint; region?: string } = {}) => {
+      const now = chain.time + (change.startsAt ?? 0n)
+      const terms = sandboxTerms({ ...gpus, deployment, reserve: dollars(10), now })
+      const resource = { ...terms.subject.resource, region: change.region ?? 'demo' }
+      return {
+        supplier: supplier.id,
+        terms: { ...terms, subject: { ...terms.subject, resource } },
+      }
+    }
+    await (await agentIn(store)).bookTerms(at())
+    await expect((await agentIn(store)).bookTerms(at())).rejects.toBeInstanceOf(AlreadyBought)
+    await (await agentIn(store)).bookTerms(at({ startsAt: 86_400n }))
+    await (await agentIn(store)).bookTerms(at({ region: 'eu-west' }))
+    expect(chain.lock.size).toBe(3)
+    // A region the person left to the supplier tells no two quotes apart.
+    const request = {
+      template: 'gpu-reservation/1',
+      startAt: at().terms.subject.windowStart,
+      duration: 3600n,
+      count: 1,
+      gpus: ['H100'],
+    } as const
+    const elsewhere = { ...at({ region: 'us-east' }), request }
+    await expect((await agentIn(store)).bookTerms(elsewhere)).rejects.toBeInstanceOf(AlreadyBought)
+  })
+
+  it('is never made under a purchase id nobody opened', async () => {
+    const store = await folder()
+    await (await agentIn(store)).book(gpus)
+    const booked = (await agentIn(store)).book({ ...gpus, purchase: newPurchaseId() })
+    await expect(booked).rejects.toBeInstanceOf(PurchaseUnknown)
+    expect(chain.prepared).toBe(1)
+  })
+})
+
+describe('the tools a model books with', () => {
+  /** The MCP server on a folder that holds the agent. */
+  async function server() {
+    const dir = mkdtempSync(join(tmpdir(), 'avow-books-once-'))
+    const store = fileStore(join(dir, SANDBOX_DIR))
+    await store.write('agent', (await (await folder()).read('agent')) ?? '')
+    return { store, mcp: mcpAgent(dir, { fetch: reaching() }) }
+  }
+  const booking = { supplier: supplier.id, gpu: 'H100', count: 1, hours: 1, reserve: 10 }
+
+  it('book nothing under an invented purchase id, and one more only with the code', async () => {
+    const { mcp } = await server()
+    await mcp.call('book', booking)
+    const again = await mcp.call('book', booking)
+    expect(again.structured).toMatchObject({
+      status: 'already_bought',
+      alreadyBought: { askYourPerson: true },
+    })
+    const { purchase, another } = again.structured.alreadyBought as Record<string, string>
+    for (const invented of [{ purchase: newPurchaseId() }, { another: purchase ?? '' }]) {
+      const answer = await mcp.call('book', { ...booking, ...invented })
+      expect(answer.isError).toBe(true)
+      expect(chain.lock.size).toBe(1)
+    }
+    await mcp.call('book', { ...booking, another: another ?? '' })
+    expect(chain.lock.size).toBe(2)
+  })
+})
+
+describe('a run killed at every step of a GPU booking', () => {
+  const real = Date.now.bind(Date)
+  let offset = 0
+  afterEach(() => vi.restoreAllMocks())
+
+  for (const who of ['same folder', 'same key elsewhere', 'another agent'] as const) {
+    for (const when of ['before', 'after'] as const) {
+      it(`leaves one commitment, asked again from ${who}, killed ${when} the step`, async () => {
+        vi.spyOn(Date, 'now').mockImplementation(() => real() + offset)
+        const clock = () => BigInt(Math.floor(Date.now() / 1000))
+        for (let at = 1; ; at++) {
+          offset = 0
+          chain.lock.clear()
+          chain.time = clock()
+          const avow = avowPurchases(clock)
+          const inFlight = new Map<string, bigint>()
+          const pass = (seconds: number) => {
+            offset += seconds * 1000
+            chain.time = clock()
+            for (const [id, lands] of inFlight) {
+              if (lands > clock()) continue
+              inFlight.delete(id)
+              chain.lock.set(id, { state: 'accepted', acceptBy: clock() + 900n })
+            }
+          }
+          const book = async (store: SandboxStore, r: ReturnType<typeof run>) => {
+            chain.fund = async (id) => {
+              const refused = await r.step('approve', async () => {
+                if (!avow.approve(id as Hex)) return 'purchase.superseded'
+                return null
+              })
+              if (refused) return { ok: false, reason: refused }
+              // It lands as late as its approval lets it.
+              await r.step('send', async () => void inFlight.set(id, clock() + 115n))
+              await r.step('receipt', async () => pass(116))
+              const salt = `0x${'5a'.repeat(32)}`
+              const { terms } = chain
+              const commitment = { commitmentId: id, termsHash: id, reservedIn: null, terms, salt }
+              return { ok: true, commitment }
+            }
+            const [folder, fetch] = [steppedStore(store, r), steppedFetch(reaching(avow), r)]
+            await r.live(async () => (await agentIn(folder, fetch)).book(gpus))
+          }
+          const store = await folder()
+          const r = run(at, when)
+          const whole = await book(store, r).then(
+            () => true,
+            () => false,
+          )
+          if (whole) {
+            expect(at, 'the steps of a whole booking').toBeGreaterThan(8)
+            break
+          }
+          const retrying =
+            who === 'same folder'
+              ? store
+              : who === 'same key elsewhere'
+                ? await sameKeyElsewhere(store)
+                : await folder()
+          const heard: string[] = []
+          for (let n = 0; n < 45 && !/^(ok|booked)$/.test(heard.at(-1) ?? ''); n++) {
+            heard.push(
+              await book(retrying, run()).then(
+                () => 'ok',
+                (e: unknown) => (e instanceof AlreadyBought ? e.earlier.state : String(e)),
+              ),
+            )
+            pass(60)
+          }
+          const story = `killed at ${r.steps.at(-1)}, step ${at}: ${heard.join(', ')}`
+          expect(chain.lock.size, story).toBe(1)
+          expect(heard.at(-1), story).toMatch(/^(ok|booked)$/)
+        }
+      }, 240_000)
+    }
+  }
 })

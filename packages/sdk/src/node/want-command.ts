@@ -1,7 +1,7 @@
 import { quotedText } from '@avow-finance/spec'
 import type { Hex } from 'viem'
 import { sandboxBookingRefresher } from '../sandbox/booking-refresh.js'
-import { AlreadyBought, earlierSentence } from '../sandbox/intents.js'
+import { AlreadyBought, earlierSentence, saidOf } from '../sandbox/intents.js'
 import {
   type SandboxServices,
   type ServiceBuyStep,
@@ -42,7 +42,7 @@ import {
 } from '../sandbox/want-setup.js'
 import { AWARD_COMMANDS, awardBookedHead } from './auction-words.js'
 import { namerFrom } from './business-words.js'
-import { alreadyBoughtLines, type NamedIntent, takeIntentFlags } from './intent-input.js'
+import { alreadyBoughtLines, carriesOn, type NamedIntent, takeIntentFlags } from './intent-input.js'
 import { withNextStep } from './next-step.js'
 import { fileStore } from './platform.js'
 import { orderSentence, outcomeSentence } from './services.js'
@@ -329,12 +329,15 @@ async function resumeKeptSetup(
 async function carryOnEarlier(
   services: SandboxServices,
   error: AlreadyBought,
-  io: Pick<WantCommandIo, 'out' | 'signal' | 'pollEvery'>,
+  io: Pick<WantCommandIo, 'out' | 'signal' | 'pollEvery' | 'fetch'>,
 ): Promise<boolean> {
   const { earlier } = error
   const clock = () => BigInt(Math.floor(Date.now() / 1000))
-  if (earlier.state !== 'under_way' || !earlier.order) {
-    for (const line of alreadyBoughtLines(error, clock())) io.out(line)
+  if (!carriesOn(earlier)) {
+    const { name } = await namerFrom(() =>
+      sandboxTestBusinesses(io.fetch ? { fetch: io.fetch } : {}),
+    )
+    for (const line of alreadyBoughtLines(error, clock(), name)) io.out(line)
     return true
   }
   io.out(`${earlierSentence(earlier, clock())} Carrying it on.`)
@@ -479,7 +482,7 @@ async function runRead(
       ...reach,
       ...(kept.options ? { options: kept.options } : {}),
       ...(withdraw ? { withdraw } : {}),
-      words: kept.want.what,
+      said: saidOf(kept.want),
       signal,
       ...(io.pollEvery ? { pollEvery: io.pollEvery } : {}),
       onStep: (step) => io.out(stepLine(step)),

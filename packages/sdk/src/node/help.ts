@@ -88,7 +88,8 @@ export const HELP_ALL = `avow-sandbox [start | job | fresh] [--provider local|an
            the mandate, open 5 minutes with --max-total as the most a bid may total, waits for
            the close and orders under the award instead of booking the first fit. The same want
            asked again within the hour prints the purchase already made and its receipt, and
-           --another <purchase id> buys one more. order and negotiate do the same
+           --another <code>, with the code it prints, buys one more. order and
+           negotiate do the same
   order    orders units of a supplier's offer with --offer <file> and --quantity, or the demo
            job from another business with --supplier <id>. Either way it checks the quote, funds
            it and waits for the acceptance

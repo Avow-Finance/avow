@@ -247,7 +247,7 @@ export interface SandboxAgentOptions {
 }
 
 /** One booking: the supplier's id, what it's for, and the reserve backing it, in dollars. */
-export interface SandboxBooking extends Omit<BuyingIntent, 'words'> {
+export interface SandboxBooking extends Omit<BuyingIntent, 'words' | 'asked'> {
   supplier: string
   resource: SandboxResource
   reserve: number
@@ -575,7 +575,7 @@ export interface SandboxAgent {
        * with its `booking.*` code before anything is signed.
        */
       request?: GpuBookingRequest
-    } & Omit<BuyingIntent, 'words'>,
+    } & Omit<BuyingIntent, 'words' | 'asked'>,
   ): Promise<SandboxCommitment>
   /**
    * Asks each of the agent's suppliers for offers over the request's window, or only the one named,
@@ -1417,11 +1417,16 @@ function booker(m: {
     book(b: SandboxBooking): Promise<SandboxCommitment> {
       const reserve = micros(b.reserve, 'reserve')
       const terms = sandboxTerms({ deployment, resource: b.resource, reserve, now: systemClock() })
-      return bookOn(b.supplier, terms, reserve, b)
+      // The window opens as soon as it can, so its time and place are nobody's choice.
+      return bookOn(b.supplier, terms, reserve, b, { startsAt: null, place: null })
     },
 
     bookTerms(b): Promise<SandboxCommitment> {
-      return bookOn(b.supplier, b.terms, b.terms.backing.amount, b, b.request)
+      const { windowStart, resource } = b.terms.subject
+      // A region the person didn't name is the supplier's pick, which another quote can change.
+      const place = b.request ? (b.request.region ?? null) : resource.region
+      const chosen = { startsAt: windowStart, place }
+      return bookOn(b.supplier, b.terms, b.terms.backing.amount, b, chosen, b.request)
     },
 
     async bookable(): Promise<SandboxSupplier[]> {
@@ -1458,8 +1463,9 @@ function booker(m: {
       const terms = prepared.terms as GpuReservationTerms
       try {
         // The person approved this one booking, so it's a purchase of its own, on every machine.
-        const intent = { purchase: purchaseIdOf(t.commitmentId) }
-        return await bookOn(t.supplier, terms, terms.backing.amount, intent, undefined, {
+        const intent = { newPurchase: purchaseIdOf(t.commitmentId) }
+        const chosen = { startsAt: terms.subject.windowStart, place: null }
+        return await bookOn(t.supplier, terms, terms.backing.amount, intent, chosen, undefined, {
           prepared,
           humanApproval: request.humanApproval,
         })
@@ -1544,12 +1550,14 @@ function booker(m: {
     terms: GpuReservationTerms,
     reserve: bigint,
     intent: BuyingIntent,
+    /** The start time and the place that were asked for, where they were. */
+    chosen: Pick<PurchaseAsk, 'startsAt' | 'place'>,
     request?: GpuBookingRequest,
     approved?: { prepared: PreparedBooking; humanApproval: Signed<HumanApproval> },
   ): Promise<SandboxCommitment> {
     {
       // A retry hears where its booking stands before anything else is checked or signed.
-      const ask = gpuPurchase(supplierId, terms)
+      const ask = { ...gpuGoods(supplierId, terms), ...chosen }
       await intents.before(ask, intent)
       // One mandate for the whole booking, so a refusal reports the limits it ran under.
       const h = await current()
@@ -1760,7 +1768,9 @@ function booker(m: {
             keyAuthorizedIn: m.keyAuthorizedIn,
           }),
         accepted() {
-          acceptance ??= waitForAcceptance(client, lock, commitment).then((accepted) => {
+          acceptance ??= waitForAcceptance(client, lock, commitment).then(async (accepted) => {
+            // The hour a retry counts in runs from here, and the answer stands without the note.
+            if (accepted) await intents.accepted(commitment.commitmentId).catch(() => {})
             if (accepted) report({ type: 'accepted', run, source, reference })
             return accepted
           })
@@ -1771,9 +1781,8 @@ function booker(m: {
   }
 }
 
-/** A GPU booking as a purchase: how many of which GPU, for how long. */
-const gpuPurchase = (supplier: string, { subject: s }: GpuReservationTerms): PurchaseAsk => ({
-  words: null,
+/** What a GPU booking buys: how many of which GPU, for how long. */
+const gpuGoods = (supplier: string, { subject: s }: GpuReservationTerms) => ({
   supplier,
   item: `${s.resource.gpu} for ${s.windowDuration / 60n} minutes`.slice(-SERVICE_NAME_MAX),
   quantity: s.resource.count,

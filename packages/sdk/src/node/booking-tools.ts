@@ -20,7 +20,7 @@ import {
   type SandboxAgent,
   type SandboxCommitment,
 } from '../sandbox/agent.js'
-import { AlreadyBought } from '../sandbox/intents.js'
+import { AlreadyBought, PurchaseUnknown } from '../sandbox/intents.js'
 import { changeWords } from '../sandbox/requests.js'
 import { bookedHeadFacts, bookedHeadLines, commitmentHead } from './booked-report.js'
 import { readConfirm, readGpuRequest, readServiceRequest } from './booking-input.js'
@@ -192,7 +192,9 @@ export function bookingTools(deps: {
       return await (claim.kind === 'service' ? sendOrder(claim, intent) : bookGpu(claim, intent))
     } catch (error) {
       // Nothing was sent, so the card stands for the person's word on buying another.
-      if (error instanceof AlreadyBought) held.restore(claim.pending)
+      if (error instanceof AlreadyBought || error instanceof PurchaseUnknown) {
+        held.restore(claim.pending)
+      }
       throw error
     }
   }

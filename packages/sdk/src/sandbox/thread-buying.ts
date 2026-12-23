@@ -31,7 +31,7 @@ import type { AgentKey } from '../agent.js'
 import { AvowApiError } from '../http.js'
 import type { ServicePreflight } from './agent.js'
 import { pause } from './connect.js'
-import type { BuyingIntent, IntentDesk } from './intents.js'
+import { type BuyingIntent, type IntentDesk, unitsOf } from './intents.js'
 import { awaitAccepted } from './mailbox-context.js'
 import type { ReadThread } from './services.js'
 import { inTurn, isRecord, readJson, type SandboxStore, whileSending, write } from './store.js'
@@ -120,7 +120,7 @@ export interface ThreadBuyingDeps {
   /** Whether the agent's lock already holds a reserve for the commitment. */
   held(commitmentId: Hex): Promise<boolean>
   /** What holds a thread to one purchase with every other way of buying the same thing. */
-  intents: Pick<IntentDesk, 'begin' | 'resume' | 'over'>
+  intents: Pick<IntentDesk, 'begin' | 'resume' | 'accepted' | 'over'>
   /**
    * Funds a checked quote as a service order's quote is funded, under the agent's mandate, unless
    * the lock already holds its reserve, and adds the commitment to the ones the agent made.
@@ -228,12 +228,7 @@ export function threadBuying(deps: ThreadBuyingDeps) {
   ) =>
     deps.intents.begin(
       {
-        ask: {
-          words: null,
-          supplier: base.supplier,
-          item: base.item.name,
-          quantity: move.quantity,
-        },
+        ask: unitsOf(base, move.quantity),
         commitmentId: move.commitmentId,
         expiresAt: move.builtAt + THREAD_SECONDS,
         order: { kind: 'thread', orderId: request.orderId },
@@ -329,8 +324,8 @@ export function threadBuying(deps: ThreadBuyingDeps) {
     award: AuctionAward
     awardHash: Hex
     offer: ServiceOfferVersion
-    /** The words of the want the award answers, where one asked for it. */
-    words?: string
+    /** What the want the award answers says of itself, where one asked for it. */
+    said?: Pick<BuyingIntent, 'words' | 'asked'>
   }): Promise<{ orderId: string; opened: ThreadOrder | null }> {
     const awardHash = o.awardHash.toLowerCase() as Hex
     const made = await whileSending(deps.store, async () => {
@@ -390,8 +385,8 @@ export function threadBuying(deps: ThreadBuyingDeps) {
       }
       // The award names the purchase, so every folder and machine reaches the same intent id.
       await beginThread(unsigned, move, o.offer, {
-        purchase: purchaseIdOf(awardHash),
-        ...(o.words === undefined ? {} : { words: o.words }),
+        ...o.said,
+        newPurchase: purchaseIdOf(awardHash),
       })
       const signature = await deps.agentKey.sign({ hash: moveDigest(move, deps.domain), raw: true })
       const request: ThreadOrderRequest = {
@@ -539,7 +534,7 @@ export function threadBuying(deps: ThreadBuyingDeps) {
     const { commitmentId } = mine.proposal.move
     const ended = async (outcome: ThreadBuyOutcome) => {
       await forget(orderId)
-      if (!outcome.ok) await deps.intents.over(commitmentId)
+      await (outcome.ok ? deps.intents.accepted(commitmentId) : deps.intents.over(commitmentId))
       return outcome
     }
     await deps.intents.resume(commitmentId).catch(async (error: unknown) => {

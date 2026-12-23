@@ -92,7 +92,7 @@ describe.skipIf(!live)('a one-time limit of exactly one reserve, on Moderato', (
       // booking before it signs anything. The lock would hold both reserves within its cap, so the
       // cap isn't what refuses.
       const second = await agent
-        .book({ ...booking, reserve: 1, purchase: newPurchaseId() })
+        .book({ ...booking, reserve: 1, newPurchase: newPurchaseId() })
         .catch((e: unknown) => e)
       expect(second).toBeInstanceOf(Refusal)
       expect(second).toMatchObject({ code: 'keychain.over_one_time_limit', layer: 'keychain' })

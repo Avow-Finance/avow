@@ -328,13 +328,21 @@ describe("a buyer's agent opening a thread order", () => {
     await expect(opening).rejects.toThrow('already bought')
     expect(begin).toHaveBeenCalledWith(
       expect.objectContaining({
-        ask: { words: null, supplier: base.supplier, item: base.item.name, quantity: 2 },
+        ask: expect.objectContaining({ item: base.item.name, quantity: 2 }),
         order: expect.objectContaining({ kind: 'thread' }),
       }),
       expect.objectContaining({ words: 'two hours' }),
     )
     expect(m.opened).toEqual([])
     expect(await m.buying.threads()).toEqual([])
+  })
+
+  it('notes when the seller accepted, which the hour of a retry runs from', async () => {
+    const accepted = vi.fn(async () => {})
+    const m = mailbox({ intents: { ...noIntents, accepted } })
+    m.onRead(() => m.seller.acceptProposal(m.order()?.orderId ?? ''))
+    expect((await m.buying.negotiate({ offer: base, quantity: 2, ...quick })).ok).toBe(true)
+    expect(accepted).toHaveBeenCalledWith(m.opened[0]?.proposal.move.commitmentId)
   })
 
   it('lets its purchase go once the thread ends with nothing booked', async () => {
@@ -582,6 +590,20 @@ describe("a buyer's agent ordering under an award", () => {
     expect(done.ok).toBe(true)
     expect(m.commits.map((q) => termsPrice(q.terms))).toEqual([132_000_000n])
     expect(m.reports).toEqual([FUNDED])
+  })
+
+  it('names its purchase by the award, so every machine that orders under it reaches the same one', async () => {
+    const begin = vi.fn(async () => ({ purchaseId: '0'.repeat(32), atAvow: true }))
+    for (const awardHash of [AWARD_HASH, `0x${'a8'.repeat(32)}`] as const) {
+      const m = mailbox({ published: [version], intents: { ...noIntents, begin } })
+      const award = awardTo(m.buyerKey.accessKeyAddress)
+      const said = { words: 'Transcript', asked: 'three transcripts' }
+      await m.buying.openAwarded({ award, awardHash, offer: version, said })
+      expect(begin).toHaveBeenLastCalledWith(expect.anything(), {
+        ...said,
+        newPurchase: awardHash.slice(2, 34),
+      })
+    }
   })
 
   it('opens one order under an award from a folder, and carries that one on when asked again', async () => {

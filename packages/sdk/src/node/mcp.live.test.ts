@@ -88,10 +88,10 @@ describe.skipIf(!live)('the MCP agent on Moderato', () => {
         // The same booking asked for again is read back, and a person's word books another.
         const again = await client.callTool({ name: 'book', arguments: { reserve: 200 } })
         expect(again.structuredContent).toMatchObject({ status: 'already_bought' })
-        const { purchase } = first.structuredContent as { purchase: string }
+        const { alreadyBought } = again.structuredContent as { alreadyBought: { another: string } }
         const second = await client.callTool({
           name: 'book',
-          arguments: { reserve: 400, another: purchase },
+          arguments: { reserve: 400, another: alreadyBought.another },
         })
         expect(second.structuredContent).toMatchObject({
           status: 'refused',

@@ -20,7 +20,6 @@ import {
   offerListingRequestOf,
   offerVersionId,
   offerVersionProblem,
-  type PurchaseAsk,
   parseAuctionRead,
   parseOfferListing,
   parseOfferListings,
@@ -82,6 +81,8 @@ import {
   intentDesk,
   orderLiveAt,
   PurchaseUnsettled,
+  saidOf,
+  unitsOf,
 } from './intents.js'
 import { listsNothing } from './listings-unavailable.js'
 import {
@@ -236,7 +237,7 @@ export interface WantTendered {
 }
 
 /** How a want ran, as `want` on `sandboxServices` takes it. */
-export interface WantOptions extends Omit<BuyingIntent, 'words'> {
+export interface WantOptions extends Omit<BuyingIntent, 'words' | 'asked'> {
   /**
    * Runs a sealed tender among the test sellers whose tender offers answer the want, as
    * `tenderForWant` posts it, and orders under the award, instead of booking the first fit. With
@@ -408,19 +409,13 @@ export type JobOfferDraft = Omit<JobOfferVersion, 'supplier'>
 /** Either kind of offer as its supplier writes it. A job's names `job/1` as its template. */
 export type OfferDraft = ServiceOfferDraft | JobOfferDraft
 
-/** What a purchase of these units is, as Avow and the folder compare it. */
-const askOf = (offer: ServiceOfferVersion, quantity: number): PurchaseAsk => ({
-  words: null,
-  supplier: offer.supplier,
-  item: offer.item.name,
-  quantity,
-})
-
 /** The fields of a call that say which purchase it is, for the call it hands on to. */
 const intentOf = (p: BuyingIntent): BuyingIntent => ({
   ...(p.another === undefined ? {} : { another: p.another }),
   ...(p.purchase === undefined ? {} : { purchase: p.purchase }),
+  ...(p.newPurchase === undefined ? {} : { newPurchase: p.newPurchase }),
   ...(p.words === undefined ? {} : { words: p.words }),
+  ...(p.asked === undefined ? {} : { asked: p.asked }),
 })
 
 /** What publishing a draft answers: the version, its id and where the agent stands as a seller. */
@@ -607,7 +602,7 @@ export interface SandboxServices {
    * for it is on its way, by the person's words and the quantity. `want` runs it first by itself, and
    * code that calls `findForWant` and then buys runs it before it searches. It sends nothing.
    */
-  checkWant(want: Want, intent?: Omit<BuyingIntent, 'words'>): Promise<void>
+  checkWant(want: Want, intent?: Omit<BuyingIntent, 'words' | 'asked'>): Promise<void>
   /**
    * The intent id of a purchase this folder's agent made or is making, by the id of its commitment
    * or its order, or null for none.
@@ -882,7 +877,7 @@ export interface SandboxServices {
   bargain(
     choice: Extract<WantChoice, { kind: 'bargain' }>,
     want: Want,
-    o?: Omit<BuyingIntent, 'words'> & {
+    o?: Omit<BuyingIntent, 'words' | 'asked'> & {
       onMove?: (order: ThreadOrder) => void
       onThreadStep?: (step: ThreadBuyStep) => void
       pollEvery?: number
@@ -911,7 +906,10 @@ export interface SandboxServices {
    * ends. Posting checks no mandate beyond choosing whom to invite, since a tender commits the
    * business to nothing until its order is funded.
    */
-  tenderForWant(want: Want, intent?: Omit<BuyingIntent, 'words'>): Promise<WantTenderStarted | null>
+  tenderForWant(
+    want: Want,
+    intent?: Omit<BuyingIntent, 'words' | 'asked'>,
+  ): Promise<WantTenderStarted | null>
   /**
    * Reads the inbox every few seconds and takes each order's next step, until the signal stops it.
    * An order the handler turns away is left to lapse, and `sell` declines the ones it won't quote.
@@ -1385,7 +1383,7 @@ export async function sandboxServices(o: MailboxOptions = {}): Promise<SandboxSe
     // Held to every purchase of the same thing, and registered with Avow, before anything is sent.
     const opened = await intents.begin(
       {
-        ask: askOf(p.offer, p.quantity),
+        ask: unitsOf(p.offer, p.quantity),
         commitmentId: request.commitmentId,
         expiresAt: request.expiry,
         order: { kind: 'service', orderId: request.orderId },
@@ -1690,6 +1688,7 @@ export async function sandboxServices(o: MailboxOptions = {}): Promise<SandboxSe
   ): Promise<ServiceBuyOutcome> {
     const waited = await awaitAccepted(from, read, every, p.signal)
     if (!waited.ok) return waited
+    await intents.accepted(from.commitmentId)
     p.onStep?.({ step: 'accepted', acceptedIn: waited.acceptedIn })
     return { ok: true, order: waited.order }
   }
@@ -2114,7 +2113,7 @@ export async function sandboxServices(o: MailboxOptions = {}): Promise<SandboxSe
   // record kept under the folder's buying lock, and the record is kept before anything is signed.
   const tenderForWant = (
     w: Want,
-    intent: Omit<BuyingIntent, 'words'> = {},
+    intent: Omit<BuyingIntent, 'words' | 'asked'> = {},
   ): Promise<WantTenderStarted | null> =>
     whileSending(store, async () => {
       const earlier = await loadWantTenderRecord(store)
@@ -2138,7 +2137,7 @@ export async function sandboxServices(o: MailboxOptions = {}): Promise<SandboxSe
         }
       }
       // A want already bought runs no tender. One this folder posted before is carried on above.
-      await intents.before({ words: w.what, quantity: w.quantity }, intent)
+      await intents.before({ words: w.what, quantity: w.quantity }, { ...intent, ...saidOf(w) })
       const plan = await planWantTender(wantDeps, w)
       if (!plan) {
         if (earlier) await saveWantTender(store, null)
@@ -2182,7 +2181,7 @@ export async function sandboxServices(o: MailboxOptions = {}): Promise<SandboxSe
       {
         offer: choice.candidate.version,
         want: w,
-        intent: { ...intentOf(p), words: w.what },
+        intent: { ...intentOf(p), ...saidOf(w) },
         ...(p.onThreadStep ? { onStep: p.onThreadStep } : {}),
         ...(p.onMove ? { onMove: p.onMove } : {}),
         ...(p.pollEvery === undefined ? {} : { pollEvery: p.pollEvery }),
@@ -2192,7 +2191,7 @@ export async function sandboxServices(o: MailboxOptions = {}): Promise<SandboxSe
   function want(w: Want, p?: WantOptions & { tender?: false }): Promise<WantOutcome>
   function want(w: Want, p: WantOptions): Promise<WantOutcome | WantTendered>
   async function want(w: Want, p: WantOptions = {}): Promise<WantOutcome | WantTendered> {
-    const asked = { ...p, words: w.what }
+    const asked = { ...p, ...saidOf(w) }
     if (!p.tender) await intents.before({ words: w.what, quantity: w.quantity }, asked)
     else {
       const started = await tenderForWant(w, intentOf(p))
@@ -2559,15 +2558,15 @@ export async function sandboxServices(o: MailboxOptions = {}): Promise<SandboxSe
     const { award, awardHash, offer, ...seeing } = o
     // The words of the want this folder ran a tender for, so asking for it again finds this order.
     const tender = await loadWantTenderRecord(store)
-    const words =
+    const said =
       tender && isPosted(tender) && tender.noticeHash === award.noticeHash.toLowerCase()
-        ? tender.want.what
-        : undefined
+        ? saidOf(tender.want)
+        : {}
     const { orderId, opened } = await buyingThreads.openAwarded({
       award,
       awardHash,
       offer,
-      ...(words === undefined ? {} : { words }),
+      said,
     })
     if (opened) o.onStep?.({ step: 'opened', order: opened })
     const mandate = (await buyerAgent()).mandate.message
@@ -2632,12 +2631,9 @@ export async function sandboxServices(o: MailboxOptions = {}): Promise<SandboxSe
     read,
     purchaseOf,
     checkWant: (w, intent = {}) =>
-      intents.before({ words: w.what, quantity: w.quantity }, { ...intent, words: w.what }),
+      intents.before({ words: w.what, quantity: w.quantity }, { ...intent, ...saidOf(w) }),
     purchaseId: intents.idOf,
-    purchaseAt: async (purchaseId) => {
-      const { known, at } = await intents.named(purchaseId)
-      return known ? { standing: at } : null
-    },
+    purchaseAt: intents.standing,
     buy,
     withdrawOrder,
     findForWant,

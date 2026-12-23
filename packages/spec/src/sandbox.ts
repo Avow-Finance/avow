@@ -534,15 +534,16 @@ export const SANDBOX_PATHS = {
    *
    * It opens when nothing the business already has stands in its way: no earlier attempt of the
    * same purchase that was approved and can still become a commitment, and, matched by `ask`, no
-   * other purchase of the same thing within `PURCHASE_RETRY_WINDOW`. Otherwise nothing opens and the
-   * answer is the earlier purchase. An attempt that opens takes the place of the one before it,
+   * other purchase `comparePurchases` calls the same or alike within `PURCHASE_RETRY_WINDOW` of the
+   * newest thing that happened to it. Otherwise nothing opens and the answer is the earlier purchase. An attempt that opens takes the place of the one before it,
    * whose reserve Avow then refuses as `purchase.superseded`. The same request sent again is
    * answered the same, whatever its request id.
    *
    * An attempt that already gave way is refused as `purchase.superseded`, and a commitment id
    * another purchase holds as `sandbox.taken`, both with status 409. An `after` the business has no
-   * purchase for is `purchase.unknown`, with status 404. Past the limits on purchases opened in an
-   * hour it answers `purchase.limit_reached`, with status 429.
+   * purchase for is `purchase.unknown`, with status 404, as for a purchase made before Avow kept
+   * any, and the attempt can be sent again with `after` null. Past the limits on purchases opened in
+   * an hour, by the agent, its business, the client that registered it and the sandbox, it answers `purchase.limit_reached`, with status 429.
    *
    * Avow holds a reserve to its purchase only where its commitment id was registered here. An agent
    * that registers nothing is served as before, and a deployment from before purchases has no such
@@ -551,9 +552,9 @@ export const SANDBOX_PATHS = {
   purchases: '/v1/sandbox/purchases',
   /**
    * Where any active agent of a business reads its purchases, with a `PurchasesRead` signed the same
-   * way: one by its intent id, or the newest `PURCHASES_LISTED_MAX` opened within
+   * way: one by its intent id, or the newest `PURCHASES_LISTED_MAX` tried or approved within
    * `PURCHASES_LISTED_WITHIN`, as `{ purchases }`. An id the business has no purchase under answers
-   * an empty list. Avow says only what its records show, and the lock decides what stands.
+   * an empty list. An agent reads another's purchase without the words of its want. Avow says only what its records show, and the lock decides what stands.
    */
   purchasesRecent: '/v1/sandbox/purchases/recent',
   /**

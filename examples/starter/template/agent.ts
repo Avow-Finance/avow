@@ -12,7 +12,7 @@ try {
     reserve: 200,
     // Each run is a purchase of its own. Left out, the same booking within an hour is a retry, and
     // the SDK answers with the one it already made.
-    purchase: newPurchaseId(),
+    newPurchase: newPurchaseId(),
   })
   console.log(
     `Committed $${commitment.amount}, with $${commitment.left} left of its $${agent.authority} held at once.`,

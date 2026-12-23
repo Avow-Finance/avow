@@ -1,10 +1,12 @@
 import {
+  comparePurchases,
   PURCHASE_RETRY_WINDOW,
   type PurchaseAsk,
   type PurchaseStanding,
+  purchaseKeys,
   purchaseOpenJson,
+  purchaseWordsKey,
   SANDBOX_PATHS,
-  samePurchaseAsk,
   toWire,
 } from '@avow-finance/spec'
 import { type Hex, zeroHash } from 'viem'
@@ -14,6 +16,8 @@ export interface Held {
   purchaseId: string
   ask: PurchaseAsk
   openedAt: bigint
+  /** When its newest attempt opened. */
+  triedAt: bigint
   after: string | null
   closed: boolean
   signer: string
@@ -30,6 +34,8 @@ export function avowPurchases(now: () => bigint) {
   const approvals = new Map<Hex, { approvedAt: bigint; expiry: bigint; acceptBy: bigint }>()
   const over = new Set<Hex>()
   const superseded = new Set<Hex>()
+  /** When settlement saw a seller's acceptance, by commitment. */
+  const accepted = new Map<Hex, bigint>()
   let served = true
 
   const refuse = (status: number, reason: string, message = reason): never => {
@@ -46,10 +52,26 @@ export function avowPurchases(now: () => bigint) {
     if (a) return { at: 'approved', ...a, termsHash: zeroHash, subject: null }
     return p.expiresAt > now() ? { at: 'waiting', expiresAt: p.expiresAt } : { at: 'over' }
   }
+  /** Whether the newest thing that happened to it, or still can, is within the hour. */
+  const recent = (p: Held): boolean => {
+    const a = approvals.get(p.commitmentId)
+    const least = (x: bigint, y: bigint) => (x < y ? x : y)
+    const until = a ? (accepted.get(p.commitmentId) ?? a.acceptBy) : p.expiresAt
+    return (
+      least(now(), until) > now() - PURCHASE_RETRY_WINDOW ||
+      newest(p) > now() - PURCHASE_RETRY_WINDOW
+    )
+  }
+  const newest = (p: Held): bigint =>
+    accepted.get(p.commitmentId) ?? approvals.get(p.commitmentId)?.approvedAt ?? p.triedAt
   const standing = (p: Held, reader: string): PurchaseStanding => ({
     purchaseId: p.purchaseId,
-    ask: p.ask,
+    // Another agent's words are its own person's.
+    ask: p.signer === reader ? p.ask : { ...p.ask, words: null },
+    wordsKey: purchaseWordsKey(p.ask.words, p.ask.quantity),
     openedAt: p.openedAt,
+    newestAt: newest(p),
+    recent: recent(p),
     yours: p.signer === reader,
     commitmentId: p.commitmentId,
     stage: stage(p),
@@ -62,7 +84,8 @@ export function avowPurchases(now: () => bigint) {
     if (same) return { opened: true, purchase: standing(same, signer) }
     const take = (p: Held) => {
       superseded.add(p.commitmentId)
-      Object.assign(p, { signer, commitmentId: body.commitmentId, expiresAt: body.expiresAt })
+      const { commitmentId, expiresAt } = body
+      Object.assign(p, { signer, commitmentId, expiresAt, triedAt: now() })
       return { opened: true, purchase: standing(p, signer) }
     }
     const named = purchases.find((p) => p.purchaseId === body.purchaseId)
@@ -77,12 +100,12 @@ export function avowPurchases(now: () => bigint) {
       const from = after === null ? -1 : purchases.findIndex((p) => p.purchaseId === after)
       if (after !== null && from === -1) return refuse(404, 'purchase.unknown')
       for (const p of purchases.slice(from + 1).reverse()) {
-        const recent = p.openedAt > now() - PURCHASE_RETRY_WINDOW
-        if (p.closed || !samePurchaseAsk(p.ask, body.ask)) continue
-        if (!recent && !(after !== null && p.after === after)) continue
+        const likeness = comparePurchases(purchaseKeys(p.ask), purchaseKeys(body.ask))
+        if (p.closed || likeness === 'different') continue
+        if (!recent(p) && !(after !== null && p.after === after)) continue
         const at = stage(p).at
-        if (at === 'over') p.closed = true
-        else if (at === 'waiting' && p.signer === signer) return take(p)
+        if (at === 'over') p.closed = likeness === 'same'
+        else if (at === 'waiting' && p.signer === signer && likeness === 'same') return take(p)
         else return { opened: false, purchase: standing(p, signer) }
       }
     }
@@ -90,6 +113,7 @@ export function avowPurchases(now: () => bigint) {
       purchaseId: body.purchaseId,
       ask: body.ask,
       openedAt: now(),
+      triedAt: now(),
       after,
       closed: false,
       signer,
@@ -128,11 +152,13 @@ export function avowPurchases(now: () => bigint) {
       approvals.set(commitmentId, { approvedAt: at, expiry: at + lasts, acceptBy: at + 900n })
       return true
     },
+    /** Settlement saw the seller accept. */
+    accept: (commitmentId: Hex) => void accepted.set(commitmentId, now()),
     /** Settlement saw that nothing of a commitment can stand. */
     settle: (commitmentId: Hex) => over.add(commitmentId),
-    /** A deployment from before the routes. */
-    unserved() {
-      served = false
+    /** A deployment from before the routes, or with `false`, one that serves them since. */
+    unserved(absent = true) {
+      served = !absent
     },
   }
 }

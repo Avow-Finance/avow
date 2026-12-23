@@ -425,7 +425,7 @@ async function followPayment(d: LoopDeps, id: Hex, charge: LoopCharge): Promise<
 async function book(d: LoopDeps, role: LoopRole, booking: SandboxBooking, held: LoopHeld[]) {
   d.onStep({ type: 'booking', role })
   const commitment: SandboxCommitment = await d.agent
-    .book({ ...booking, purchase: newPurchaseId() })
+    .book({ ...booking, newPurchase: newPurchaseId() })
     .catch((error: unknown) => {
       // A reserve that may sit in the lock is reported as held, though the booking didn't finish.
       if (error instanceof UnsettledCommitment) {
