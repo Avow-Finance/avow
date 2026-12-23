@@ -1,4 +1,4 @@
-import { newPurchaseId } from '@avow-finance/spec'
+import { newPurchaseId, SANDBOX_PATHS } from '@avow-finance/spec'
 import type { Hex } from 'viem'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { sameKeyElsewhere } from '../test/killed-process.js'
@@ -209,6 +209,53 @@ describe('two at once', () => {
       earlier: { state: 'booked', yours: true },
     })
   })
+})
+
+/** Something one run waits on until the test gives it. */
+function signal() {
+  let give = () => {}
+  const given = new Promise<void>((resolve) => {
+    give = resolve
+  })
+  return { given, give: () => give() }
+}
+
+describe('a second run that asks while the first registers its attempt', () => {
+  for (const served of [true, false]) {
+    it(`buys nothing more, with the routes ${served ? 'served' : 'absent'}`, async () => {
+      const s = await sandbox()
+      if (!served) s.avow.unserved()
+      commits.mockImplementation(async (q: { agreement: { commitmentId: Hex } }) => {
+        if (served) return landing(s)(q)
+        lock.set(q.agreement.commitmentId, { state: 'reserved', acceptBy: clock() + 900n })
+        return { ok: true, commitment: { reservedIn: FUNDED }, dependencies: [] }
+      })
+      const reached = signal()
+      const gate = signal()
+      let registering = true
+      const slow = (async (url: string, init?: RequestInit) => {
+        if (registering && new URL(url).pathname === SANDBOX_PATHS.purchases) {
+          registering = false
+          reached.give()
+          await gate.given
+        }
+        return s.fetch(url, init)
+      }) as typeof fetch
+      const store = await s.folder()
+      const words = 'two transcripts'
+      const one = await sandboxServices({ store, fetch: slow })
+      const two = await s.agent(store)
+      const buying = one.buy({ ...units, words, builtAt: clock() })
+      await reached.given
+      // The MCP server's `want` asks this first, while the other run is still registering.
+      await two.checkWant({ what: words, quantity: 2 } as Parameters<typeof two.checkWant>[0])
+      gate.give()
+      const second = two.buy({ ...units, words, builtAt: clock() })
+      await expect(second).rejects.toBeInstanceOf(AlreadyBought)
+      expect((await buying).ok).toBe(true)
+      expect(lock.size).toBe(1)
+    })
+  }
 })
 
 describe('a deployment without the routes', () => {

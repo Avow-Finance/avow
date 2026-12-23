@@ -1704,12 +1704,13 @@ function booker(m: {
       /** Registers the booking as one purchase, then has Avow approve its reserve and funds it. */
       const commit = async (p: PreparedBooking, person?: Signed<HumanApproval>) => {
         const { commitmentId, termsHash, expiry } = p.agreement.message
-        await whileSending(m.store, () =>
-          intents.begin({ ask, commitmentId, expiresAt: expiry, order: null }, intent),
-        )
         const { acceptBy } = terms.remedies
         const subject = discloseSection(terms, p.salt, 'subject')
-        await intents.agreed(commitmentId, { termsHash, subject, acceptBy })
+        // A booking has no order to keep, so its receipt is what shows another run it's under way.
+        await whileSending(m.store, async () => {
+          await intents.begin({ ask, commitmentId, expiresAt: expiry, order: null }, intent)
+          await intents.agreed(commitmentId, { termsHash, subject, acceptBy })
+        })
         const result = await agent.commitPrepared(p, person).catch(async (error: unknown) => {
           // One that failed holds nothing on the lock. Any other may, so the folder keeps it.
           const failed = error instanceof BookingError && error.outcome === 'failed'
