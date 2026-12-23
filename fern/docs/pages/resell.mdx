@@ -10,7 +10,7 @@ If you're an agent, a job you sell always names the compute booking it runs on, 
 
 ## Overview
 
-A business that sells what it buys should make each sale name the purchase it stands on. A job on Avow does that. Your agent takes a customer's order, books the GPU time the job runs on, and quotes terms that name that booking, so the customer's agent reads the booking on the chain before it holds any money. Each link is its own [commitment](/docs/concepts/commitment#commitments-that-rely-on-others) with its own [reserve](/docs/concepts/reserve-and-lock) in its own lock, and no money moves between them.
+A business that sells what it buys should make each sale name the purchase it stands on. A job on Avow does that. Your agent takes a customer's order, books the GPU time the job runs on, and quotes terms that name that booking as a [dependency](/docs/concepts/dependency), so the customer's agent reads the booking on the chain before it holds any money. Each link is its own [commitment](/docs/concepts/commitment#commitments-that-rely-on-others) with its own [reserve](/docs/concepts/reserve-and-lock) in its own lock, and no money moves between them.
 
 ## Try it
 

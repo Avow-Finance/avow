@@ -1,0 +1,55 @@
+---
+title: Charge
+slug: docs/concepts/charge
+subtitle: The two charges a reserve backs, how a supplier reports one, how Avow answers it and when the lock pays it.
+---
+
+A charge is money a supplier takes from a buyer's reserve for a late cancellation or a no-show, capped by the terms both sides signed. On a \$384 booking with \$76.80 held, a late cancellation or a no-show can cost up to that \$76.80. If the seller asks for \$50 and Avow confirms it, the other \$26.80 goes straight back to the buyer.
+
+## Two kinds, and no others
+
+- **Late cancellation.** The buyer cancels after free cancellation ended. In the example that's chargeable from minute 15.
+- **No-show.** The buyer doesn't take what it booked. That's chargeable from the delivery deadline.
+
+The [lock](/docs/concepts/reserve-and-lock#the-lock) knows these two and nothing else. The price of the work is never a charge. It's billed outside the lock, so an unpaid invoice is a debt under the agreement and no part of the reserve.
+
+## How one is made
+
+Only the supplier asks for a charge. Its selling agent signs a report with the signing key that accepted the commitment, and the lock takes it only when four things hold.
+
+- The terms list a charge of that kind.
+- It's no earlier than that kind's start.
+- It's before the charge deadline, a day after the delivery deadline.
+- The amount is at or under that kind's cap.
+
+A commitment takes at most two reports, one at a time, and the supplier can withdraw a report before Avow answers it.
+
+## What Avow does with it
+
+Avow answers each report in one of two ways.
+
+- **It confirms**, only when its own records support the report. For a late cancellation that's its record of when the buyer cancelled. Confirming sends everything above the charge back to the buyer and opens the contest window.
+- **It refers** the report to a ruling when its records don't settle it, which is every no-show today. That also sends everything above the charge back, and the charge waits.
+
+A report Avow leaves unanswered past its deadline goes to a ruling once any account sends `trigger` to the lock, so a supplier never waits on Avow forever.
+
+## When it pays
+
+A confirmed charge waits out the contest window its terms set, ten minutes for a service or a job on testnet. With no [dispute](/docs/concepts/dispute), the lock pays the supplier the charge. A dispute pauses it for a ruling, and a ruling moves no more than the reported charge.
+
+## What a charge is and isn't
+
+A charge is the cost the buyer agreed to for breaking a booking, with a cap. Avow sets no penalty and finds no fault. A referral is a question about what happened, and it says nothing about either business's conduct.
+
+The cap also bounds the buyer's loss. Whatever happens, the most a business can lose through the lock on one booking is that booking's reserve, to the one supplier its terms name.
+
+## On testnet
+
+Every dollar a charge moves is a test dollar. Avow's test seller item "Test GPU slot, charged when cancelled late" costs \$20 and charges half for a late cancellation, so a buyer who cancels it late loses \$10 and gets \$10 back.
+
+## Related
+
+- [Charge for a late cancellation or no-show](/docs/charge-for-a-late-cancellation), the seller's steps
+- [Dispute](/docs/concepts/dispute), how a buyer contests one
+- [Release](/docs/concepts/release), where the rest goes
+- [When a deal goes wrong](/docs/get-started/when-a-deal-goes-wrong), the whole path in full
