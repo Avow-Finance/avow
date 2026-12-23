@@ -102,15 +102,15 @@ describe('an order bought once', () => {
     const purchase = newPurchaseId()
     const want = { what: 'Transcript', quantity: 2, deliverBy: clock() + 300_000n, maxTotal: 1n }
     for (const call of [
-      agent.order({ ...units, purchase }),
-      agent.buy({ ...units, purchase }),
-      agent.openThread({ offer, quantity: 2, purchase }),
-      agent.negotiate({ offer, quantity: 2, purchase }),
-      agent.checkWant(want, { purchase }),
-      agent.want(want, { purchase }),
-      agent.want(want, { purchase, tender: true }),
+      () => agent.order({ ...units, purchase }),
+      () => agent.buy({ ...units, purchase }),
+      () => agent.openThread({ offer, quantity: 2, purchase }),
+      () => agent.negotiate({ offer, quantity: 2, purchase }),
+      () => agent.checkWant(want, { purchase }),
+      () => agent.want(want, { purchase }),
+      () => agent.want(want, { purchase, tender: true }),
     ]) {
-      await expect(call).rejects.toBeInstanceOf(PurchaseUnknown)
+      await expect(call()).rejects.toBeInstanceOf(PurchaseUnknown)
     }
     expect(s.sent).toHaveLength(1)
   })
