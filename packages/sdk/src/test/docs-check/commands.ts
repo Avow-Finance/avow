@@ -570,7 +570,12 @@ export interface NamedFlag {
   commands: string[]
   /** The other flags the same line names, which the flag may only be read beside. */
   alongside: string[]
+  /** Whether the words just before it say it's another program's, such as Node's, which nothing reads. */
+  elsewhere: boolean
 }
+
+/** Words just before a flag that give it to a program that isn't `avow-sandbox`. */
+const ANOTHER_PROGRAM = /\b(?:node|npm|pnpm|git|docker|curl|pm2)(?:'s)?\b[^.`]{0,30}$/i
 
 /** The command a code span names, as `avow-sandbox want` or a table's `offer publish` does. */
 const commandIn = (span: string, bare: boolean): string | null => {
@@ -610,6 +615,7 @@ export function namedFlags(page: DocPage): NamedFlag[] {
           flag,
           commands: [...before],
           alongside: [],
+          elsewhere: ANOTHER_PROGRAM.test(content.slice(0, span.index)),
         })
       }
       // Each flag a line names may be one its command reads only beside another the line names.
@@ -624,6 +630,7 @@ export function namedFlags(page: DocPage): NamedFlag[] {
 
 /** Why a named flag is none of its commands', or null when one takes it or none is known. */
 export const namedFlagProblem = (named: NamedFlag): string | null =>
+  named.elsewhere ||
   named.commands.length === 0 ||
   named.commands.some((c) => commandTakesFlag(c, named.flag, named.alongside))
     ? null
