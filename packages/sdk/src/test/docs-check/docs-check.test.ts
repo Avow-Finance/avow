@@ -494,9 +494,7 @@ describe('what a review planted and saw pass', () => {
       )
     expect(call({})).toBeNull()
     expect(call({ quantity: 0 })).toMatch(/^The want tool refuses the call: /)
-    expect(call({ deliver_by: 'friday' })).toMatch(
-      /an exact time with its offset/,
-    )
+    expect(call({ deliver_by: 'friday' })).toMatch(/an exact time with its offset/)
     expect(call({ max_total: -5 })).toMatch(/^The want tool refuses the call: /)
     // The server needs the person's words, and holds the quantity to them.
     expect(call({ asked_in_words: undefined })).toMatch(/^The want tool refuses the call: /)
