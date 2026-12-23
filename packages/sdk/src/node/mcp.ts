@@ -13,8 +13,10 @@ import {
   folderAgent,
   placeOf,
 } from './agent-home.js'
+import { toolSetsHeld } from './client-agents.js'
 import { addRefusal, serverNoAgentWords } from './command-buckets.js'
 import { printedOnly } from './help.js'
+import { type KeptServer, keepServer, notKeptWords, setUpLine } from './lasting-server.js'
 import { mcpZone } from './local-time.js'
 import { mcpAgentOn } from './mcp-agent.js'
 import {
@@ -22,6 +24,7 @@ import {
   addToClient,
   isMcpClient,
   MCP_CLIENTS,
+  machine,
   mcpServersJson,
   nextAfterAdd,
   serverLaunch,
@@ -163,19 +166,35 @@ export function serve(
  * Adds the server to one MCP client, or prints the block any other client reads, against this
  * folder's agent.
  */
-function add(client: string | undefined, dir: string, toolSets: readonly ToolSet[] | null): number {
-  const place = folderAgent(dir)
-  const launch = serverLaunch(place, toolSets, realpathSync(fileURLToPath(import.meta.url)))
-  if (client === 'config') {
-    process.stdout.write(mcpServersJson(launch))
-    return 0
-  }
-  if (!isMcpClient(client)) {
+async function add(
+  client: string | undefined,
+  dir: string,
+  given: readonly ToolSet[] | null,
+): Promise<number> {
+  if (client !== 'config' && !isMcpClient(client)) {
     console.error(
       `Use avow-sandbox mcp add with one of ${MCP_CLIENTS.join(', ')}, or avow-sandbox mcp add config for the block any other MCP client reads.`,
     )
     return 1
   }
+  const place = folderAgent(dir)
+  let kept: KeptServer
+  try {
+    kept = await keepServer()
+  } catch (error) {
+    console.error(notKeptWords(error))
+    return 1
+  }
+  const line = setUpLine(kept)
+  if (client === 'config') {
+    // Standard output holds the block alone, for a program that reads it.
+    if (line !== null) console.error(line)
+    process.stdout.write(mcpServersJson(serverLaunch(place, given, kept.start)))
+    return 0
+  }
+  if (line !== null) console.log(`\n${line}`)
+  const toolSets = given ?? toolSetsHeld(client, place, machine)
+  const launch = serverLaunch(place, toolSets, kept.start)
   const next = nextAfterAdd(existsSync(join(place.state, 'agent.json')), client)
   const added = addToClient(client, launch, { place, next })
   for (const line of addedLines(added, dir, homedir())) console.log(`\n${line}`)
@@ -236,10 +255,10 @@ export function serverPlace(
  * `avow-sandbox-mcp [add <client> | add config | --agent <name> | --dir <folder>] [--tools <sets>]`, which `avow-sandbox mcp` runs too, so npx
  * finds it with nothing installed first.
  */
-export function mcpCommand(
+export async function mcpCommand(
   argv: readonly string[],
   options: { folderChosen?: boolean } = {},
-): void {
+): Promise<void> {
   const tools = argv.indexOf('--tools')
   const named = tools >= 0 ? readToolSets(argv[tools + 1] ?? '') : null
   const folderChosen = options.folderChosen === true
@@ -259,7 +278,7 @@ export function mcpCommand(
       process.exitCode = 1
       return
     }
-    process.exitCode = add(argv[1], process.cwd(), named ? named.sets : null)
+    process.exitCode = await add(argv[1], process.cwd(), named ? named.sets : null)
     return
   }
   const place = serverPlace(argv, process.env, process.cwd(), homedir(), folderChosen)
@@ -287,7 +306,7 @@ if (isMain) {
   // Asking for help or the version starts no server.
   const printed = printedOnly(['mcp', ...argv], SERVER.version)
   if (printed !== null) console.log(printed)
-  else mcpCommand(argv)
+  else void mcpCommand(argv)
 }
 
 export { readGpuBooking } from './mcp-agent.js'

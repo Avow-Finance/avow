@@ -324,7 +324,7 @@ function namedAgent(): AgentPlace & { kind: 'home' } {
 const agentWordsIn = (text: string): string[] =>
   [...text.matchAll(/(?<![\w/@:-])avow-sandbox(?:@\S+)? (\S+)/g)]
     .map((m) => m[1] as string)
-    .filter((w) => w !== 'init' && w !== 'agent')
+    .filter((w) => w !== 'init' && w !== 'agent' && w !== 'update' && w !== 'remove')
 
 describe('want first, for an agent kept anywhere', () => {
   const places: [string, () => { place: AgentPlace; flag: string }][] = [

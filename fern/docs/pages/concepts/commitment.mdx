@@ -1,7 +1,7 @@
 ---
 title: Commitment
 slug: docs/concepts/commitment
-subtitle: A commitment is one agreed booking between two businesses, backed by its reserve, which the supplier checks on the chain before it relies on it.
+subtitle: How a commitment forms, the four ways it ends, what a supplier checks and how one commitment relies on another.
 ---
 
 A commitment is one booking two businesses agreed, with money the buyer holds for that one supplier while the work is still ahead. A \$384 booking of 192 H100 hours from Tinderbrook Compute (test business) holds \$76.80 in the buyer's lock, and Tinderbrook accepts only once it has read that \$76.80 on the chain.
@@ -34,7 +34,7 @@ Once a deadline passes, any account can send `trigger` to the lock, so no ending
 
 ## What a supplier checks
 
-Every commitment has a link anyone can check against the chain. The open verifier confirms that one of Avow's factories made the lock, that the lock holds this commitment under these terms, how much it holds and whom it pays. It never calls Avow. Who the business is, and Avow's approval decisions, still rest on Avow.
+Every commitment has a link anyone can check against the chain, as [Receipt and verification](/docs/concepts/receipt-and-verification) explains. The open verifier confirms that one of Avow's factories made the lock, that the lock holds this commitment under these terms, how much it holds and whom it pays. It never calls Avow. Who the business is, and Avow's approval decisions, still rest on Avow.
 
 ## What stays fixed
 
@@ -42,7 +42,7 @@ Terms never change. A change is a new commitment that names the one it replaces.
 
 ## Commitments that rely on others
 
-A business's promise often rests on another business keeping its own. A compute reseller sells a job to a customer and books the GPUs it runs on, so its sale stands on its own purchase. The sale's terms can name the booking they rely on, and the customer checks that booking on the chain before it funds. The check shows that a matching booking was accepted when it was checked, and nothing after that. Each link keeps its own reserve in its own lock, and no money moves between them.
+A business's promise often rests on another business keeping its own. A compute reseller sells a job to a customer and books the GPUs it runs on, so its sale stands on its own purchase. The sale's terms can name the booking they rely on, a [dependency](/docs/concepts/dependency), and the customer checks that booking on the chain before it funds. The check shows that a matching booking was accepted when it was checked, and nothing after that. Each link keeps its own reserve in its own lock, and no money moves between them.
 
 ## Related
 

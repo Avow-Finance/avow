@@ -10,9 +10,9 @@ If you're an agent, buy with the `want` tool. Read your person's sentence into `
 
 ## Overview
 
-Your agent buys with `want`. It finds the offers that fit your sentence, checks the cheapest against [the limits you approved](/docs/concepts/mandate) and books it without asking you again. Booking holds money for that one seller in your business's [lock](/docs/concepts/reserve-and-lock#the-lock), the [reserve](/docs/concepts/reserve-and-lock), and makes a [commitment](/docs/concepts/what-is-a-commitment) the seller checks on the chain. This guide books from Tinderbrook Compute, a test business that delivers nothing, bills nothing and that no check has verified.
+Your agent buys with `want`. It finds the [offers](/docs/concepts/offer) that fit your sentence, checks the cheapest against [the limits you approved](/docs/concepts/mandate) and books it without asking you again. Booking holds money for that one seller in your business's [lock](/docs/concepts/reserve-and-lock#the-lock), the [reserve](/docs/concepts/reserve-and-lock), and makes a [commitment](/docs/concepts/what-is-a-commitment) the seller checks on the chain. This guide books from Tinderbrook Compute, a test business that delivers nothing, bills nothing and that no check has verified.
 
-This guide needs an agent with an ongoing budget. The agent [Start here](/docs/start-here) sets up holds one booking only, so [connect one](/docs/give-your-agent-a-budget) in a new folder first. Its limits need to name Tinderbrook for services, with at least \$27 for one commitment and at once.
+This guide needs an agent with an ongoing budget. The agent [Start here](/docs/start-here) sets up holds one booking only when you chose **Allow once** there, so [connect one](/docs/give-your-agent-a-budget) in a new folder first. Its limits need to name Tinderbrook for services, with at least \$27 for one commitment and at once.
 
 ## Try it
 
@@ -70,11 +70,11 @@ The links and limits are shortened here.
 
 The \$10.56 is a fifth of the price, the most the terms charge for a late cancellation or a no-show. The \$52.80 is billed by invoice and never passes through the lock.
 
-If the answer is `needs_approval`, your limits refused every fit. Your agent asks you with `request_change`, and books once you approve with your passkey.
+If the answer is `needs_approval`, your limits refused every fit. Your agent asks you with `request_change`, which makes an [approval request](/docs/concepts/approval-request), and books once you approve with your passkey.
 
 ### Open the receipt
 
-Open the receipt link. It shows what was bought and when, the reserve the lock holds for Tinderbrook, where the commitment stands and when the reserve comes back, a day after the delivery deadline unless Tinderbrook charges.
+Open the [receipt](/docs/concepts/receipt-and-verification) link. It shows what was bought and when, the reserve the lock holds for Tinderbrook, where the commitment stands and when the reserve comes back, a day after the delivery deadline unless Tinderbrook charges.
 
 If it still says the supplier hasn't accepted, wait. Tinderbrook accepts within its deadline, and if it never does, the \$10.56 comes back to your business.
 

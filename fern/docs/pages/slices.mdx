@@ -8,7 +8,7 @@ An agent that starts other agents hands each one a slice of its own authority, s
 
 In Beta a worker runs only on its agent's machine, in the agent's process or another process beside it. A worker on another machine can't reach the agent's key, so it needs a mandate a person signs for it.
 
-This page covers the messages and checks in `@avow-finance/spec`, the calls in `@avow-finance/sdk/slices`, and the MCP server's `delegate`, `slices` and `end_slice` tools. A slice works only once Avow's API takes it, and Avow refuses every request from a worker's key until then.
+This page covers the messages and checks in `@avow-finance/spec`, the calls in `@avow-finance/sdk/slices`, and the MCP server's `delegate`, `slices` and `end_slice` tools. A slice works only once Avow's API takes it, and Avow refuses every request from a worker's key until then. The three tools sit in a tool set of their own, which an agent turns on with `enable_tools`, naming the set `workers`.
 
 ## From code
 

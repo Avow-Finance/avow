@@ -532,7 +532,7 @@ export const REASON_GUIDE: Record<ReasonCode, ReasonGuide> = {
   'mandate.budget_dependencies': {
     area: 'mandate',
     happened:
-      "The booking relies on another commitment, and the agent's key began under a setup's weekly budget, which in beta books none for as long as the key's authority runs, as the SDK's check holds the agent to and Avow's API will once it takes budgets.",
+      "The booking relies on another commitment, and the agent's key began under a setup's weekly budget, which in beta books none for as long as the key's authority runs, as the SDK's check and Avow's API both hold the agent to.",
     next: "Tell your person. Book a plain service or GPU booking instead. A replaced mandate doesn't lift this, so a booking that relies on another commitment takes an agent whose key began some other way, connected and approved by the business's administrator. Never call the refusal a fault of the seller.",
   },
   'mandate.ends_before_window': {
@@ -1255,7 +1255,7 @@ export const REASON_GUIDE: Record<ReasonCode, ReasonGuide> = {
     area: 'disputes',
     happened:
       "Free cancellation hasn't ended, so Avow has nothing to record. The business cancels on its own lock and gets the whole reserve back.",
-    next: "The business cancels on its own lock while cancelling is free. The console offers that on the page of a commitment whose agent the administrator has stopped, and a business whose root key is a key in code calls `cancelSandboxCommitment`. An agent's key cancels nothing on the lock.",
+    next: "The business cancels on its own lock while cancelling is free. The console offers that on the page of each commitment the business bought, and a business whose root key is a key in code calls `cancelSandboxCommitment`. An agent's key cancels nothing on the lock.",
   },
   'commitment.cancel_closed': {
     area: 'disputes',
