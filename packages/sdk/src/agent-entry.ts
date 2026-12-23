@@ -8,6 +8,7 @@ import { sandboxAgent } from './sandbox/agent.js'
 
 export {
   type BidPreflight,
+  type CountedNow,
   Refusal,
   type SandboxAgent,
   type SandboxAgentOptions,

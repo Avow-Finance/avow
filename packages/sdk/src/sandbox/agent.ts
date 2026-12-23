@@ -465,6 +465,16 @@ export class UnsettledCommitment extends Error {
   }
 }
 
+/** What counts toward an agent's limits at one moment, in dollars, all from one count. */
+export interface CountedNow {
+  /** Whose count it is, Avow's or the agent's own folder's. */
+  by: CountedLimits['by']
+  /** What the agent committed within its limit's period, or null when its mandate has no such limit. */
+  committedInPeriod: number | null
+  /** What the agent's key can still move today, or null when its mandate sets no daily limit. */
+  dailyLeft: number | null
+}
+
 /** An agent with authority to commit a sandbox business, within the mandate it holds. */
 export interface SandboxAgent {
   /** The most the agent can hold in bookings at once, in dollars. */
@@ -486,11 +496,11 @@ export interface SandboxAgent {
   /**
    * What the agent committed within that window, in dollars, or null when its mandate has no such
    * limit. It's Avow's count, the one that binds, or the folder's own where Avow's can't be read,
-   * as `countedBy` says.
+   * as `counted` says.
    */
   committedInPeriod(): Promise<number | null>
-  /** Whose count the agent's figures come from now, Avow's or its own folder's. */
-  countedBy(): Promise<CountedLimits['by']>
+  /** What counts toward the agent's limits now, from one read of the count, with whose count it is. */
+  counted(): Promise<CountedNow>
   readonly suppliers: readonly SandboxSupplier[]
   readonly business: { account: Address; lock: Address; businessId: string }
   /** The mandate the business's root key authorized for the agent. */
@@ -965,8 +975,11 @@ function booker(m: {
       : keyLeftToday(client, account, m.agentKey.accessKeyAddress, deployment.token)
 
   /** What the key can still move today, by the keychain's count and by Avow's, the lesser one. */
-  async function dailyLeftNow(h: Held): Promise<bigint | null> {
-    const [onChain, counted] = await Promise.all([dailyLeftUnder(h), countedShown(h)])
+  async function dailyLeftNow(
+    h: Held,
+    count: Promise<CountedLimits> = countedShown(h),
+  ): Promise<bigint | null> {
+    const [onChain, counted] = await Promise.all([dailyLeftUnder(h), count])
     const room = approvalRoom(h.mandate.message, deployment.token, counted)
     return onChain !== null && room !== null && room < onChain ? room : onChain
   }
@@ -1253,8 +1266,15 @@ function booker(m: {
       const { committed } = await countedShown(await current())
       return committed === 'not_counted' ? null : toDollars(committed)
     },
-    async countedBy() {
-      return (await countedShown(await current())).by
+    async counted() {
+      const h = await current()
+      const count = countedShown(h)
+      const [{ by, committed }, left] = await Promise.all([count, dailyLeftNow(h, count)])
+      return {
+        by,
+        committedInPeriod: committed === 'not_counted' ? null : toDollars(committed),
+        dailyLeft: left === null ? null : toDollars(left),
+      }
     },
     suppliers: m.suppliers,
     business: m.business,

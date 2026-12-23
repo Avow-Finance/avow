@@ -32,7 +32,7 @@ Version 3 terms count as the plain booking they make. A booking they rely on is 
 
 ## How a period counts
 
-The period is a rolling window of `period` seconds, counted back from the moment Avow is asked to approve a reserve. Every commitment Avow approved for the agent's key within that window counts at its full price, under the mandate the agent holds now and every one it replaced. A booking gives its price back only when no commitment was ever made, because its reserve never landed or its supplier never accepted. A commitment that was made and then cancelled, charged or released still counts, so cancelling and booking again never makes room.
+The period is a rolling window of `period` seconds, counted back from the moment Avow is asked to approve a reserve. Every commitment Avow approved for the agent's key within that window counts at its full price, under the mandate the agent holds now and every one it replaced. A booking gives its price back only when no commitment was ever made, because its reserve never landed or its supplier hadn't accepted by the acceptance deadline. One the business took back before that deadline, while the supplier could still accept, keeps counting. A commitment that was made and then cancelled, charged or released still counts, so cancelling and booking again never makes room.
 
 - Avow counts its own record of the approvals it signed, by the time it signed each. A reserve over the limit is refused as `mandate.over_price_period_limit`.
 - The SDK reads Avow's count before it answers `check` and before it books, from the signed route at `SANDBOX_PATHS.agentCount`, so `check` and the reserve check read one number. While a count Avow serves can't be read, `check` refuses with `service.unavailable`.

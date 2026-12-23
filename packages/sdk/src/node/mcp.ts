@@ -285,7 +285,7 @@ const periodOfAmounts = (p: RefusalAmounts['pricePeriodLimit'] | undefined) =>
 
 /** Whose count a figure comes from, as a sentence says it. */
 const COUNTED_BY = {
-  avow: "by Avow's count, which counts every booking but one whose reserve never landed or that its seller never accepted",
+  avow: "by Avow's count, which leaves a booking out only once it can never become a commitment, so one your business took back before the seller's deadline to accept still counts",
   folder:
     "by this folder's own count, since Avow gave none, so Avow may count more when it decides",
 }
@@ -1718,8 +1718,8 @@ export function mcpAgent(
   async function authorityAnswer(agent: SandboxAgent): Promise<ToolAnswer> {
     const rule = agent.mandate.message.approvalRule
     const left = await agent.left()
-    const dailyLeft = await agent.dailyLeft()
-    const [committed, countedBy] = await Promise.all([agent.committedInPeriod(), agent.countedBy()])
+    // One read, so a figure is never told as the other's count.
+    const { by: countedBy, committedInPeriod: committed, dailyLeft } = await agent.counted()
     const now = dailyLeft === null ? left : Math.min(left, dailyLeft)
     const limits = await agent.limits()
     const named = await namerFrom(() =>
