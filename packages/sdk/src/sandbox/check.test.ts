@@ -678,7 +678,25 @@ describe("Avow's count toward the agent's limits", () => {
       resumesAt: null,
     })
     expect(await agent.committedInPeriod()).toBe(300)
-    expect(await agent.countedBy()).toBe('avow')
+    expect(await agent.counted()).toEqual({ by: 'avow', committedInPeriod: 300, dailyLeft: 1000 })
+  })
+
+  it('gives every figure and whose count it is from one read, so a read that fails next changes none', async () => {
+    let reads = 0
+    const agent = await enrolled({
+      period: week,
+      made: [{ price: dollars(100), ago: 60n }],
+      count: (mandate) => {
+        reads += 1
+        return reads === 1
+          ? counts(300, 950)(mandate)
+          : Response.json({ error: { reason: 'request.invalid', message: 'No' } }, { status: 400 })
+      },
+    })
+    expect(await agent.counted()).toEqual({ by: 'avow', committedInPeriod: 300, dailyLeft: 50 })
+    expect(reads).toBe(1)
+    // With Avow's count unread, every figure is the folder's or the keychain's.
+    expect(await agent.counted()).toEqual({ by: 'folder', committedInPeriod: 100, dailyLeft: 1000 })
   })
 
   it('passes a booking Avow would take, though the folder still counts one its seller never accepted', async () => {
@@ -692,7 +710,7 @@ describe("Avow's count toward the agent's limits", () => {
       passes: false,
       code: 'mandate.over_price_period_limit',
     })
-    expect(await older.countedBy()).toBe('folder')
+    expect(await older.counted()).toMatchObject({ by: 'folder', committedInPeriod: 300 })
   })
 
   it("refuses a reserve past what Avow approves in a day, though the keychain hasn't seen it move", async () => {

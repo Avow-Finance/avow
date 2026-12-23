@@ -40,6 +40,7 @@ export {
 export {
   agentRequest,
   type BidPreflight,
+  type CountedNow,
   dailyLimitOf,
   fundingRefusal,
   keyLeftToday,
