@@ -2,7 +2,6 @@ import { APPROVAL_CARD_MIME } from './approval-card.js'
 import { INVALID_REQUEST, PARSE_ERROR, readMessage } from './json-rpc.js'
 
 import type { mcpAgentOn } from './mcp-agent.js'
-import { APPROVAL_CARD, BOOKING_CARD, CARDS } from './mcp-cards.js'
 import { MCP_SERVER } from './mcp-version.js'
 
 const PROTOCOL = '2025-06-18'
@@ -14,7 +13,7 @@ const written = (message: object) => JSON.stringify({ jsonrpc: '2.0', ...message
  * a line, and over HTTP it's a request's body.
  */
 export function mcpMessages(o: {
-  agent: Pick<ReturnType<typeof mcpAgentOn>, 'listed' | 'call'>
+  agent: Pick<ReturnType<typeof mcpAgentOn>, 'listed' | 'call' | 'cards'>
   /** What `initialize` tells the client about the agent and its tools. */
   instructions: string
   /** Told what the client calls itself in `initialize`, or null when it gives no name. */
@@ -120,11 +119,11 @@ export function mcpMessages(o: {
         return
       }
       case 'resources/list':
-        reply({ result: { resources: [APPROVAL_CARD, BOOKING_CARD] } })
+        reply({ result: { resources: agent.cards().map((c) => c.card) } })
         return
       case 'resources/read': {
-        const card = CARDS[String(params.uri)]
-        if (!card) {
+        const served = agent.cards().find((c) => c.card.uri === params.uri)
+        if (!served) {
           reply({
             error: { code: -32002, message: `Resource not found: ${String(params.uri)}` },
           })
@@ -134,9 +133,9 @@ export function mcpMessages(o: {
           result: {
             contents: [
               {
-                uri: card.uri,
+                uri: served.card.uri,
                 mimeType: APPROVAL_CARD_MIME,
-                text: card.html(),
+                text: served.html(),
                 // The card loads nothing from anywhere and opens the link through the client.
                 _meta: {
                   ui: { prefersBorder: true, csp: { connectDomains: [], resourceDomains: [] } },

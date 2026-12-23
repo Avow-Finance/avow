@@ -52,6 +52,7 @@ run('node', [
     "await import('@avow-finance/sdk')",
     "await import('@avow-finance/sdk/agent')",
     "await import('@avow-finance/sdk/service')",
+    "await import('@avow-finance/sdk/mcp')",
   ].join(';'),
 ])
 console.log('Every entry point loads')

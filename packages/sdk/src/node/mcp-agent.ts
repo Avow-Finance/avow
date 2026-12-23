@@ -100,6 +100,7 @@ import {
 } from './guided-setup.js'
 import { alreadyBoughtAnswer, readIntentArgs } from './intent-input.js'
 import { AUCTION_TOOLS, type AuctionTool, auctionTools } from './mcp-auctions.js'
+import { CARDS, type ServedCard } from './mcp-cards.js'
 import { commitmentsTool } from './mcp-commitments.js'
 import { type Connection, mcpConnection } from './mcp-connection.js'
 import { KEY_STAYS, type McpHost, type McpWords } from './mcp-host.js'
@@ -116,7 +117,7 @@ import {
   type RequestTool,
   SERVICE_TOOLS,
   type ServiceTool,
-  TEST_SELLERS_TO_READ,
+  testSellersTool,
 } from './mcp-tools.js'
 import { wantBooking } from './mcp-want.js'
 import { refusalCodeOf, refusedAnswer } from './next-step.js'
@@ -435,6 +436,8 @@ export function mcpAgentOn(host: McpHost) {
   const has = (name: string) =>
     (options.tools === undefined || options.tools.includes(name)) &&
     (workers !== undefined || !isSliceTool(name))
+  /** Whether an offer that opens terms may name the tool that bargains over them. */
+  const bargains = () => ({ negotiate: has('negotiate') })
   const noteStanding = (at: string) => {
     // A revoked key held authority once and never will again, so no approval is on its way.
     if (at !== 'connected' && at !== 'revoked') approval.unconnected = true
@@ -1458,7 +1461,7 @@ export function mcpAgentOn(host: McpHost) {
       text: [
         `Published offer ${id}, kept in ${words.keptIn}. The offer wasn't sent to Avow, and list_offer lists it there.`,
         ...(standing ? [standing.notice] : []),
-        ...offerSentences(version),
+        ...offerSentences(version, bargains()),
         `${
           standing?.state === 'missing'
             ? `Guided setup of the seller's mandate comes next: call ${GUIDED_TOOL} with an empty guided, and it names each answer to ask your person for. Once the mandate is signed, hand the buyer's agent the offer below`
@@ -1479,9 +1482,11 @@ export function mcpAgentOn(host: McpHost) {
           ? `Your business has published no offers from ${words.keptIn}. Call publish_offer to make one.`
           : published
               .map((v) =>
-                [`Offer ${offerIdOf(v)}.`, ...offerSentences(v), JSON.stringify(toWire(v))].join(
-                  ' ',
-                ),
+                [
+                  `Offer ${offerIdOf(v)}.`,
+                  ...offerSentences(v, bargains()),
+                  JSON.stringify(toWire(v)),
+                ].join(' '),
               )
               .join('\n'),
       structured: { offers: published.map(shared) },
@@ -1543,13 +1548,27 @@ export function mcpAgentOn(host: McpHost) {
     if ('error' in input) throw new RangeError(input.error)
     const outcome = await (await open(null)).searchOffers(input)
     const answer = {
-      text: searchSentences(outcome).join(' '),
+      text: searchSentences(outcome, bargains()).join(' '),
       structured: outcome.ok
         ? { listed: true, ...wireFacts(outcome.result) }
         : { listed: false, reason: outcome.reason, notice: outcome.notice },
       isError: false,
     }
     return outcome.ok ? answer : refusedAnswer(answer, outcome.reason)
+  }
+
+  /** How to buy one of the test sellers' offers, with the tools this server has for it. */
+  function howToBuy(): string[] {
+    const steps = [
+      has('want') && WANT_FIRST,
+      has('check') &&
+        has('order') &&
+        'To order one of these offers by hand, call check with it, whole, and a quantity, then order with the same two once it would pass.',
+      has('check') &&
+        has('request_change') &&
+        "Your mandate has to name the seller's business. When check says it isn't allowed, ask your person with request_change to name it.",
+    ].filter((step) => step !== false)
+    return steps.length > 0 ? [steps.join(' ')] : []
   }
 
   /**
@@ -1560,7 +1579,9 @@ export function mcpAgentOn(host: McpHost) {
     const found = await sandboxTestSellers(options.fetch ? { fetch: options.fetch } : {})
     if (!found.listed) {
       return {
-        text: 'The sandbox lists no test sellers, so there is none to order from here. Order from an offer another business gave you instead.',
+        text: has('order')
+          ? 'The sandbox lists no test sellers, so there is none to order from here. Order from an offer another business gave you instead.'
+          : 'The sandbox lists no test sellers right now.',
         structured: { sellers: [] },
         isError: false,
       }
@@ -1571,18 +1592,15 @@ export function mcpAgentOn(host: McpHost) {
           [
             `${s.name}, the ${TEST_BUSINESS_LABEL} ${s.businessId}. Nothing it sells is delivered or billed.`,
             ...s.offers.map((v) =>
-              [`Offer ${offerVersionId(v)}.`, ...offerSentences(v), JSON.stringify(toWire(v))].join(
-                ' ',
-              ),
+              [
+                `Offer ${offerVersionId(v)}.`,
+                ...offerSentences(v, bargains()),
+                JSON.stringify(toWire(v)),
+              ].join(' '),
             ),
           ].join('\n'),
         ),
-        // A server that has no tool to buy with names none.
-        ...(has('want')
-          ? [
-              `${WANT_FIRST} To order one of these offers by hand, call check with it, whole, and a quantity, then order with the same two once it would pass. Your mandate has to name the seller's business. When check says it isn't allowed, ask your person with request_change to name it.`,
-            ]
-          : []),
+        ...howToBuy(),
         ...(has('enable_tools' satisfies ToolSetTool) &&
         found.sellers.some((s) => s.offers.some(opensTerms)) &&
         !(await agentSets()).includes('negotiation')
@@ -2183,10 +2201,12 @@ export function mcpAgentOn(host: McpHost) {
      */
     async listed() {
       // Listed in the order the sets give, so want leads what a new folder shows.
-      const byName = new Map<string, (typeof MCP_TOOLS)[number] | typeof TEST_SELLERS_TO_READ>(
-        MCP_TOOLS.filter((t) => has(t.name)).map((t) => [t.name, t]),
+      const byName = new Map<string, (typeof MCP_TOOLS)[number]>(
+        MCP_TOOLS.filter((t) => has(t.name)).map((t) => [
+          t.name,
+          t.name === 'test_sellers' ? testSellersTool(has) : t,
+        ]),
       )
-      if (has('test_sellers') && !has('want')) byName.set('test_sellers', TEST_SELLERS_TO_READ)
       return toolsIn(await agentSets())
         .flatMap((name) => {
           const t = byName.get(name)
@@ -2194,6 +2214,11 @@ export function mcpAgentOn(host: McpHost) {
         })
         .map((t) => words.tool(listedTool(t)))
     },
+    /** The cards the tools this server has are shown on, and no others. */
+    cards: (): readonly ServedCard[] =>
+      CARDS.filter(({ card }) =>
+        MCP_TOOLS.some((t) => has(t.name) && '_meta' in t && t._meta.ui.resourceUri === card.uri),
+      ),
     /**
      * Answers one tool call, with every command line in the answer starting in the agent's folder,
      * since the client may run the model's shell anywhere. Every answer the server sends comes from

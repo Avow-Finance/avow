@@ -5,9 +5,12 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { setRequestClient } from '../http.js'
 import { mcpServed, placeWords } from '../mcp-entry.js'
 import { memoryStore, type SandboxStore } from '../sandbox/store.js'
-import { avow } from '../test/want-setup-avow.js'
+import { avow, h100 } from '../test/want-setup-avow.js'
 import { mcpAgent } from './mcp.js'
+import { CARDS } from './mcp-cards.js'
 import { INSTRUCTIONS } from './mcp-instructions.js'
+import { testSellersTool } from './mcp-tools.js'
+import { TOOL_SET_OF } from './tool-sets.js'
 
 /** The tools a person can browse with before anything is signed in or set up. */
 const BROWSING = ['want', 'status', 'test_sellers'] as const
@@ -117,27 +120,109 @@ describe('the MCP tools on a server of your own', () => {
     }
   })
 
-  it('names no tool to buy with where it has none', async () => {
-    const fake = avow()
-    const served = mcpServed({
-      store: memoryStore(),
-      words,
-      tools: ['test_sellers'],
-      fetch: fake.fetch,
-    })
-    const send = async (method: string, params?: object) =>
-      JSON.parse((await served.handle(ask(method, params))) ?? 'null').result
-    const listed = JSON.stringify((await send('tools/list')).tools)
-    const answer = (await send('tools/call', { name: 'test_sellers' })).content[0].text as string
-    expect(answer).toContain('(test business)')
-    for (const text of [listed, answer]) {
-      expect(text).not.toMatch(
-        /call (want|check|order|enable_tools|connect)|request_change|set_up_avow/,
-      )
+  /** Every string in a value, at any depth. */
+  const stringsIn = (value: unknown): string[] =>
+    typeof value === 'string'
+      ? [value]
+      : typeof value === 'object' && value !== null
+        ? Object.values(value).flatMap(stringsIn)
+        : []
+
+  /**
+   * The tools a text sends a model to. A name with an underscore is a tool wherever it stands, and
+   * one that is also a plain word, such as order, is one where the text says to use it.
+   */
+  const toolsNamedIn = (text: string) =>
+    Object.keys(TOOL_SET_OF).filter((name) =>
+      (name.includes('_')
+        ? new RegExp(`\\b${name}\\b`)
+        : new RegExp(
+            `\\b(?:call|calling|with|give|giving|use|using|after|when|then|through) ${name}\\b`,
+          )
+      ).test(text),
+    )
+
+  const opened = { ...h100, negotiation: { open: ['unitPrice' as const], leadTime: null } }
+
+  /** Everything a server can send a client that only lists the test sellers, by what it answers. */
+  async function everythingSaid(tools?: readonly string[]) {
+    const fake = avow({ offer: opened })
+    const file = async () =>
+      (await (await fake.fetch('https://sandbox.example/config.json')).json()) as Record<
+        string,
+        unknown
+      >
+    /** The sandbox's published file, changed as `edit` says. */
+    const publishing = (edit: (file: Record<string, unknown>) => unknown) =>
+      (async () => Response.json(edit(await file()))) as unknown as typeof fetch
+    const sandboxes = {
+      listed: fake.fetch,
+      none: publishing(({ testSellers: _, ...rest }) => rest),
+      unreadable: publishing((f) => ({ ...f, testSellers: 'nothing' })),
+      down: (async () => {
+        throw new Error('connect ECONNREFUSED')
+      }) as typeof fetch,
     }
-    // With want beside it, the answer says to call it.
-    expect((await connection(fake).call('test_sellers')).content[0]?.text).toContain('call want')
+    const said: Record<string, string[]> = {}
+    for (const [state, fetch] of Object.entries(sandboxes)) {
+      const served = mcpServed({ store: memoryStore(), words, ...(tools ? { tools } : {}), fetch })
+      const send = async (method: string, params?: object) =>
+        JSON.parse((await served.handle(ask(method, params))) ?? 'null')
+      said[`test_sellers, ${state}`] = stringsIn(await send('tools/call', { name: 'test_sellers' }))
+      if (state !== 'listed') continue
+      for (const method of ['initialize', 'tools/list', 'resources/list', 'prompts/list', 'ping']) {
+        said[method] = stringsIn(await send(method))
+      }
+      for (const { card } of CARDS) {
+        said[card.uri] = stringsIn(await send('resources/read', { uri: card.uri })).filter(
+          (text) => text !== `Resource not found: ${card.uri}`,
+        )
+      }
+      for (const name of tools ? Object.keys(TOOL_SET_OF) : []) {
+        if (tools?.includes(name)) continue
+        // The one answer that has to hold the name is the one that says it isn't there.
+        said[`calling ${name}`] = stringsIn(await send('tools/call', { name })).filter(
+          (text) => text !== `There's no tool named ${name}.`,
+        )
+      }
+    }
     fake.end()
+    return said
+  }
+
+  it('sends a model to no tool it lacks, in any string a server that only browses can send', async () => {
+    const said = await everythingSaid(['test_sellers'])
+    // Each answer was the one meant, so none passes for having said nothing.
+    expect(said['test_sellers, listed']?.join()).toContain('to bargaining')
+    // Nothing here orders, so it never sends anyone to order somewhere else.
+    expect(said['test_sellers, none']).toContain('The sandbox lists no test sellers right now.')
+    expect(said['test_sellers, unreadable']?.join()).toContain("can't read the sandbox's list")
+    expect(said['test_sellers, down']?.join()).toContain("didn't answer")
+    expect(said['tools/list']?.join()).toContain('This server orders nothing.')
+    for (const [from, texts] of Object.entries(said)) {
+      const named = texts.flatMap(toolsNamedIn).filter((name) => name !== 'test_sellers')
+      expect(named, from).toEqual([])
+    }
+  })
+
+  it('names the tools to buy and bargain with where the server has them', async () => {
+    const said = await everythingSaid()
+    const named = (from: string) => new Set((said[from] ?? []).flatMap(toolsNamedIn))
+    // The reader finds each in the answers it has to be missing from above.
+    for (const name of ['want', 'check', 'order', 'request_change', 'negotiate', 'enable_tools']) {
+      expect(named('test_sellers, listed'), name).toContain(name)
+    }
+    expect(named('ui://avow-sandbox/booking')).toContain('confirm_booking')
+    expect(said['test_sellers, none']?.join()).toContain('Order from an offer')
+  })
+
+  it('says how to order by hand, and nothing of want, where it has order and check alone', async () => {
+    const said = await everythingSaid(['test_sellers', 'check', 'order'])
+    const sellers = said['test_sellers, listed'] ?? []
+    expect(new Set(sellers.flatMap(toolsNamedIn))).toEqual(new Set(['check', 'order']))
+    expect(testSellersTool((n) => ['check', 'order'].includes(n)).guidance).not.toMatch(
+      /orders nothing|call want|request_change/,
+    )
   })
 
   it("speaks of no folder, command or machine, and keeps a seller's own words", async () => {

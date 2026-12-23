@@ -20,8 +20,14 @@ export const BOOKING_CARD = {
   mimeType: APPROVAL_CARD_MIME,
 } as const
 
-/** Each card the server serves, by its address, with the page it serves. */
-export const CARDS: Record<string, { uri: string; html: () => string }> = {
-  [APPROVAL_CARD_URI]: { uri: APPROVAL_CARD_URI, html: approvalCardHtml },
-  [BOOKING_CARD_URI]: { uri: BOOKING_CARD_URI, html: bookingCardHtml },
+/** A card as the server lists it, with the page it serves. */
+export interface ServedCard {
+  card: typeof APPROVAL_CARD | typeof BOOKING_CARD
+  html: () => string
 }
+
+/** Every card, in the order the server lists them. */
+export const CARDS: readonly ServedCard[] = [
+  { card: APPROVAL_CARD, html: approvalCardHtml },
+  { card: BOOKING_CARD, html: bookingCardHtml },
+]

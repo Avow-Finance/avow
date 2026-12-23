@@ -129,29 +129,43 @@ export type EventTool = (typeof EVENT_TOOLS)[number]
  */
 export type ConfirmTool = 'confirm_booking'
 
-const TEST_SELLERS_TOOL_DEF = {
-  name: 'test_sellers' as const,
-  title: 'List the test sellers',
-  annotations: {
-    readOnlyHint: true,
-    destructiveHint: false,
-    idempotentHint: true,
-    openWorldHint: true,
-  },
-  description:
-    "Lists Avow's test sellers and their offers, each a test business whose sales are neither delivered nor billed. For something your person wants to buy, call want with their words, which reads these itself.",
-  guidance:
-    "When your person says what they want to buy, call want with their words instead, which reads these sellers itself, picks the best fit, bargains within their budget and books, and with no business yet proposes the setup and that one booking together. Lists Avow's test sellers, labelled test businesses that sell simple services through the sandbox at any hour, each with its business ID and its offers, whole. Nothing a test seller sells is delivered or billed, and no test business is verified, so call each one a test business. Order from one by giving order one of its offers as it is, after check says it would pass. Your mandate has to name the seller's business, so when check says it isn't allowed, ask your person with request_change to name it. It needs no connection.",
-  inputSchema: noInput,
-}
-
-/** `test_sellers` on a server that has no tool to buy with, so it names none. */
-export const TEST_SELLERS_TO_READ = {
-  ...TEST_SELLERS_TOOL_DEF,
-  description:
-    "Lists Avow's test sellers with what each offers and its prices. Each is a test business whose sales are neither delivered nor billed.",
-  guidance:
-    "Call it when your person asks who sells something, what it costs or what a seller's terms are, and answer from the offers it gives. Call each seller a test business and never verified, and say that nothing they sell is delivered or billed. This server orders nothing. It needs no connection.",
+/**
+ * `test_sellers`, naming only the tools the server that lists it has. A server that has them all says
+ * how to buy from what it lists, and one that only reads says it orders nothing.
+ */
+export function testSellersTool(has: (name: string) => boolean) {
+  const said = (...sentences: (string | false)[]) => sentences.filter(Boolean).join(' ')
+  return {
+    name: 'test_sellers' as const,
+    title: 'List the test sellers',
+    annotations: {
+      readOnlyHint: true,
+      destructiveHint: false,
+      idempotentHint: true,
+      openWorldHint: true,
+    },
+    description: said(
+      "Lists Avow's test sellers and their offers, each a test business whose sales are neither delivered nor billed.",
+      has('want') &&
+        'For something your person wants to buy, call want with their words, which reads these itself.',
+    ),
+    guidance: said(
+      has('want') &&
+        'When your person says what they want to buy, call want with their words instead, which reads these sellers itself, picks the best fit, bargains within their budget and books, and with no business yet proposes the setup and that one booking together.',
+      "Lists Avow's test sellers, labelled test businesses that sell simple services through the sandbox at any hour, each with its business ID and its offers, whole. Nothing a test seller sells is delivered or billed, and no test business is verified, so call each one a test business.",
+      has('order') &&
+        has('check') &&
+        'Order from one by giving order one of its offers as it is, after check says it would pass.',
+      has('check') &&
+        has('request_change') &&
+        "Your mandate has to name the seller's business, so when check says it isn't allowed, ask your person with request_change to name it.",
+      !has('want') &&
+        !has('order') &&
+        'When your person asks who sells something or what it costs, answer from these offers. This server orders nothing.',
+      'It needs no connection.',
+    ),
+    inputSchema: noInput,
+  }
 }
 
 /** The tools, kept to what shows the authority model and nothing more. */
@@ -723,7 +737,7 @@ export const MCP_TOOLS = [
       additionalProperties: false,
     },
   },
-  TEST_SELLERS_TOOL_DEF,
+  testSellersTool(() => true),
   WANT_TOOL_DEF,
   {
     name: 'order',
