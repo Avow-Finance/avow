@@ -124,6 +124,7 @@ import { connectSupplier } from './suppliers.js'
 import { micros, type SandboxResource, sandboxTerms, toDollars } from './terms.js'
 import { sandboxTestSellers } from './test-sellers.js'
 import { sandboxTopUp } from './top-up.js'
+import { wantLinker, wantOfChange } from './want-report.js'
 import { trustedChainReader } from './trusted-readers.js'
 import { dropWaitingBooking, keepWaitingBooking, waitingBooking } from './waiting-bookings.js'
 
@@ -916,6 +917,12 @@ function booker(m: {
   const here = { chainId: deployment.chainId, lock }
   const token = moderatoUsdToken(deployment.token)
   const asking = { apiUrl: deployment.apiUrl, agentKey: m.agentKey, domain, send }
+  const linkWant = wantLinker({
+    baseUrl: deployment.apiUrl,
+    key: agentRequestKey(m.agentKey),
+    domain,
+    fetch: send,
+  })
   /** The commitments Avow was asked to fund in this run, by commitment id in lower case. */
   const askedAvow = new Set<string>()
 
@@ -1285,7 +1292,11 @@ function booker(m: {
         now: BigInt(Math.floor(Date.now() / 1000)),
         ceilings,
       })
-      return askForChange(asking, ask)
+      const asked = await askForChange(asking, ask)
+      // The want that found it needs this change names the request, and never holds it up.
+      const wantId = await wantOfChange(m.store, named)
+      if (wantId) void linkWant(wantId, { requestId: asked.request.id })
+      return asked
     },
     dailyLeft: async () => {
       const left = await dailyLeftUnder(await current())

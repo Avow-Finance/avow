@@ -176,8 +176,21 @@ export interface WantBlocked {
   stop: WantStop
 }
 
+/** What a want read of the standing offers, whatever it chose. */
+export interface WantRead {
+  /** Whether Avow's directory answered, which a deployment with listings off doesn't. */
+  listed?: boolean
+  /** Whether the sandbox lists test sellers. */
+  testSellers?: boolean
+  /** How many offers fitted, those past the ones it checked included. */
+  fits?: number
+}
+
 /** What a want found before anything is sent. */
-export type WantChoice =
+export type WantChoice = WantRead & WantFound
+
+/** What a want chose from the offers it read. */
+type WantFound =
   /** The best fitting offer the mandate check passed, with the terms it built at `builtAt`. */
   | {
       kind: 'book'
@@ -488,6 +501,16 @@ export function wantChange(
  */
 export async function chooseForWant(deps: WantDeps, want: Want): Promise<WantChoice> {
   const found = await discoverForWant(deps, want, deps.clock())
+  const { listed, testSellers, candidates } = found
+  return { listed, testSellers, fits: candidates.length, ...(await chooseAmong(deps, want, found)) }
+}
+
+/** `chooseForWant` once the offers that fit were read. */
+async function chooseAmong(
+  deps: WantDeps,
+  want: Want,
+  found: Awaited<ReturnType<typeof discoverForWant>>,
+): Promise<WantFound> {
   const request = wantRequest(want)
   const passedOver: PassedOver[] = []
   const termsOf = new Map<PassedOver, ServiceTerms | null>()

@@ -152,10 +152,14 @@ export type KeptBookingOutcome =
   /** It went out already and its order ended, or the folder let it go. */
   | { kind: 'taken'; order: WantTaken['order'] }
 
+/** What booking a kept want calls, and what reports it, which a caller may leave out. */
+type KeptWantServices = Pick<SandboxServices, 'buy' | 'unfinished' | 'read'> &
+  Partial<Pick<SandboxServices, 'reportWant'>>
+
 type Bookable = PendingWant & { booked: BookedWant }
 type BookingOptions = Omit<
   Parameters<typeof bookSetupBooking>[2],
-  'store' | 'options' | 'passedOver' | 'claim' | 'resume'
+  'store' | 'options' | 'passedOver' | 'claim' | 'resume' | 'reports'
 > & { store: SandboxStore }
 
 /** The bookings this process is seeing through, by place and proposal, so a second call joins one. */
@@ -169,7 +173,7 @@ const running = new Map<string, Promise<KeptBookingOutcome>>()
  * any more, which `SetupBookingOver` says.
  */
 export function bookKeptBooking(
-  services: Pick<SandboxServices, 'buy' | 'unfinished' | 'read'>,
+  services: KeptWantServices,
   pending: Bookable,
   o: BookingOptions,
 ): Promise<KeptBookingOutcome> {
@@ -186,7 +190,7 @@ export function bookKeptBooking(
 }
 
 async function book(
-  services: Pick<SandboxServices, 'buy' | 'unfinished' | 'read'>,
+  services: KeptWantServices,
   pending: Bookable,
   o: BookingOptions,
 ): Promise<KeptBookingOutcome> {
@@ -212,10 +216,11 @@ async function book(
       await whileSending(store, () => claim.refused(got.order?.id ?? ''))
     }
     const outcome = await bookSetupBooking(
-      typeof from === 'object' && from !== null ? { buy: async () => from.ended } : services,
+      typeof from === 'object' && from !== null ? { ...services, buy: async () => from.ended } : services,
       booked,
       {
         ...o,
+        reports: got,
         ...(options ? { options } : {}),
         ...(passedOver === undefined ? {} : { passedOver }),
         ...(got.order && from === 'open' ? { resume: got.order.id } : { claim }),

@@ -31,7 +31,9 @@ import { type Address, type Hex, isAddress, isAddressEqual } from 'viem'
  * after a restart keeps the same keys and pairing code. `reports` holds each report of a charge a
  * selling agent filed, with the transaction that sent it, so a report is never sent twice.
  * `want` holds the want an agent with no business started a setup for, with the offer it chose,
- * so the agent books it once the setup is active, after a restart too. `auctions` holds each
+ * so the agent books it once the setup is active, after a restart too. `want-change` holds the change
+ * the last want its limits refused would need, with that want's id, so the request that asks for it is
+ * named under the want. `auctions` holds each
  * notice the agent posted and each bid it signed, with Avow's receipt once it came back, so a send
  * that ends with no answer is sent again unchanged and the agent can check the outcome against its
  * own bid. `award-orders` holds the order the agent opened under each award it won, so from one
@@ -65,6 +67,7 @@ export type SandboxStoreItem =
   | 'want'
   | 'want-tender'
   | 'want-pick'
+  | 'want-change'
   | 'auctions'
   | 'tool-sets'
   | 'firm-quotes'

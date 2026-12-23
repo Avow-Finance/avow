@@ -48,6 +48,7 @@ import {
   proposeForWant,
   SetupBookingOver,
   sameWant,
+  setupOfWant,
   setupOnItsWay,
   setupUnheard,
   unproposedError,
@@ -603,6 +604,7 @@ async function runRead(
   const outcome = await services
     .want(want, {
       ...(claims ? { claim: (as: TakenAs) => wantClaim(store, claims, as) } : {}),
+      ...(claims && setupOfWant(claims) ? { setup: setupOfWant(claims) as string } : {}),
       signal,
       ...(tender
         ? {

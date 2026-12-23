@@ -12,6 +12,7 @@ import type { SandboxStore } from '../sandbox/store.js'
 import { WANT_BY_WORDS } from '../sandbox/time-words.js'
 import { fitOf, type Want, type WantChoice, wantReceipt } from '../sandbox/want.js'
 import { WANT_PICKS } from '../sandbox/want-pick.js'
+import { commitmentOfThread, type WantTrace } from '../sandbox/want-report.js'
 import { type BookedWant, optionWithdrawer, type PendingWant } from '../sandbox/want-setup.js'
 import { STATUS_WAIT_MAX, WAIT_INPUT } from './carry-on.js'
 import { refusedAnswer } from './next-step.js'
@@ -125,15 +126,18 @@ export function wantBooking(o: {
    * checked, and reads where it got to, so this server keeps seeing it through as it does any
    * order. It approves nothing and asks for nothing. A want the folder keeps comes with its
    * `claim`, so it goes out once, and one that went out already answers with how to carry it on.
+   * The want is reported to Avow as it books, naming the setup that holds what was asked, if any.
    */
   async function bookWant(
     read: Want,
     reading?: WantReadingFor,
     claim?: (as: TakenAs) => OrderClaim,
+    setup?: string,
   ): Promise<ToolAnswer> {
     const mine = await services()
     const choice = await mine.findForWant(read)
-    const told = await bookChosen(mine, read, choice, claim).catch((error: unknown) => {
+    const trace = mine.reportChoice(read, choice, setup)
+    const told = await bookChosen(mine, read, choice, trace, claim).catch((error: unknown) => {
       if (error instanceof WantTaken) return takenAnswer(error.order)
       throw error
     })
@@ -146,9 +150,10 @@ export function wantBooking(o: {
     mine: SandboxServices,
     read: Want,
     choice: WantChoice,
+    trace: WantTrace | null,
     claim?: (as: TakenAs) => OrderClaim,
   ): Promise<ToolAnswer> {
-    if (choice.kind === 'bargain') return bargainWant(mine, read, choice, claim?.('thread'))
+    if (choice.kind === 'bargain') return bargainWant(mine, read, choice, trace, claim?.('thread'))
     if (choice.kind !== 'book') {
       return refusedAnswer(
         {
@@ -183,6 +188,7 @@ export function wantBooking(o: {
     // Carried on as `order` carries on any order, which keeps seeing it through while it runs.
     await order({ order: sent.orderId })
     const now = await mine.read(sent.orderId)
+    trace?.followed({ commitmentId: now.commitmentId })
     const open = now.status === 'requested' || now.status === 'quoted'
     // One moment for the text and the structured answer, so both read the deadline the same way.
     const at = clock()
@@ -216,6 +222,7 @@ export function wantBooking(o: {
     mine: SandboxServices,
     read: Want,
     choice: Extract<WantChoice, { kind: 'bargain' }>,
+    trace: WantTrace | null,
     claim?: OrderClaim,
   ): Promise<ToolAnswer> {
     const stop = new AbortController()
@@ -231,6 +238,7 @@ export function wantBooking(o: {
           orderId = o.orderId
         },
         onThreadStep: (step) => {
+          if (step.step === 'opened') trace?.followed(commitmentOfThread(step.order))
           if (step.step === 'opened' || step.step === 'agreed') orderId = step.order.orderId
           if (step.step === 'reserved') reserved = true
         },
