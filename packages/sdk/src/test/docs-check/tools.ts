@@ -96,13 +96,33 @@ export function toolNames(line: string): string[] {
 
 /**
  * The names a line says to call, as in "your agent calls `want`", and never one that only says what
- * a thing is called. A tool is called and so is a function of the SDK, so one that is no tool is the server's to answer for only when it's
- * written as tools are, in snake case. Any other is listed as a name nothing read.
+ * a thing is called. A tool is called, and so is a function of the SDK or the reader's own, so one
+ * that is no tool is listed as a name nothing read. `agentCalls` holds the ones an agent calls.
  */
 export function calledNames(line: string): string[] {
   return [...line.matchAll(new RegExp(`\\b[Cc]all(?:s|ing)? (${LIST})`, 'g'))].flatMap((m) =>
     [...(m[1] as string).matchAll(/`([a-z_]+)`/g)].map((n) => n[1] as string),
   )
+}
+
+/** What between "agent" and "calls" says someone else calls it, or that nobody does. */
+const NOT_THE_AGENT =
+  /\b(?:never|not|cannot|no|code|function|handler|script|server|app|program|you|we)\b|n't\b/i
+
+/**
+ * The names a line says the agent itself calls, which have to be tools when they're written as
+ * tools are, in snake case. A name something else calls, such as the reader's own code, or that
+ * nothing calls, is only listed by `unreadNames`.
+ */
+export function agentCalls(line: string): string[] {
+  return [...line.matchAll(new RegExp(`\\bcalls? (${LIST})`, 'g'))].flatMap((m) => {
+    const sentence = line.slice(0, m.index).split(/[.!?]\s/).at(-1) as string
+    const since = /\bagents?\b(?!.*\bagents?\b)(.*)$/i.exec(sentence)?.[1]
+    if (since === undefined || NOT_THE_AGENT.test(since)) return []
+    return [...(m[1] as string).matchAll(/`([a-z_]+)`/g)]
+      .map((n) => n[1] as string)
+      .filter((name) => name.includes('_'))
+  })
 }
 
 /** The first column of every table a block heads with `| Tool |`. */
@@ -122,11 +142,11 @@ export function toolTableNames(block: Block): string[] {
 
 /** Words that open what a tool does or answers, so a name after one is no argument of it. */
 const OUTCOME =
-  /\b(answers?|returns?|gives?|reports?|says?|shows?|tells?|sees?|gets?|hears?|becomes?|means?|is|are|then|until|when|while|before|after|for)\b/
+  /\b(answers?|returns?|gives?|reports?|says?|shows?|tells?|sees?|gets?|hears?|becomes?|means?|names?|lists?|holds?|prints?|keeps?|sends?|refuses?|is|are|then|until|when|while|before|after|for)\b/
 
 /**
  * The arguments a line gives a tool: the names in backticks listed right after "`tool` with" or
- * "`tool` takes", each joined to the one before by a comma, "and" or "or". The list ends at the
+ * "`tool` takes", each joined to the one before by a comma, "and", "or" or a second "takes". The list ends at the
  * first name that isn't joined so, at a word that opens what the tool does with them and at another
  * tool. A name past that end is no argument here, and `unreadNames` lists it.
  */
@@ -139,7 +159,7 @@ export function namedArguments(line: string): { tool: string; argument: string }
     let end = 0
     for (const n of sentence.matchAll(/`([a-z][a-z_]*)`( tools?\b)?/g)) {
       const between = sentence.slice(end, n.index)
-      const joined = end === 0 || /,|\b(and|or)\b/.test(between)
+      const joined = end === 0 || /,|\b(and|or)\b|^ takes $/.test(between)
       // Another tool named later in the sentence takes what comes after it.
       const another = isTool(n[1] as string) || n[2] !== undefined
       if (!joined || OUTCOME.test(between) || another) break
@@ -308,7 +328,7 @@ export function toolProblems(page: DocPage): Problem[] {
     block.lines.forEach((content, i) => {
       const presented = [
         ...toolNames(content),
-        ...calledNames(content).filter((name) => name.includes('_')),
+        ...agentCalls(content),
       ]
       for (const name of new Set(presented)) {
         if (!isTool(name)) at(block.line + i, `The server lists no tool ${name}`)

@@ -485,8 +485,8 @@ describe('what a review planted and saw pass', () => {
       [5, '--kind', ['offer'], null],
       [7, '--payee', ['verify'], null],
       [7, '--paye', ['verify'], 'verify takes no --paye'],
-      // A flag with no command on its line is held to none, and the run lists it.
-      [7, '--scripted', ['verify'], 'verify takes no --scripted'],
+      // A flag the line gives to no command is held to none, and the run lists it.
+      [7, '--scripted', ['verify'], null],
     ])
     // A flag of another program, which the words before it name, is that program's.
     const node = namedFlags(
@@ -736,6 +736,76 @@ describe('what a review planted and saw pass', () => {
       'wants_more',
       'needs_approval',
     ])
+  })
+
+  /** What the check says of a page, over its command lines, its flags and its tools. */
+  const refused = (text: string) => [
+    ...problemsOf(text).filter((problem) => problem !== null),
+    ...namedFlags(page(text)).flatMap((named) => namedFlagProblem(named) ?? []),
+    ...toolProblems(page(text)).map(({ problem }) => problem),
+  ]
+  const shell = (line: string) => `\`\`\`bash\n${line}\n\`\`\``
+
+  it.each([
+    '`check` takes an offer and a `quantity`, and names the `reason` when it refuses.',
+    'Your code calls `my_handler` when an event lands.',
+    'Run `npx avow-sandbox listen` and keep it up with systemd, whose `--user` flag needs no root.',
+    "After `npx avow-sandbox loop`, `npm test -- --run` still passes, and `--run` is vitest's own.",
+    'Start `npx avow-sandbox listen`, then your server with `--port 3000`.',
+    'Before `npx avow-sandbox top-up`, no flag such as `--now` is needed.',
+    'It never calls `transfer_funds`, since Avow has no such tool.',
+    'Your agent calls `want` with `wait_seconds` and it returns `needs_approval` when your limits refuse it.',
+    '`want` with `wait_seconds` returns `needs_approval`.',
+    'The request sits in a state called `waiting_for_approval` until you decide.',
+    'Call `status` with `wait_seconds` 50, and it answers `connected` once the approval lands.',
+    '`commitments` takes `after` and `timeZone`, and its answer holds `dueTomorrow` and `cancelFree`.',
+    'Your agent calls `order` with `quantity` and `deliverBy`, or `confirm_booking` for a card.',
+    'The refusal is called `mandate.over_commitment_cap`, and the tool `want` says so.',
+    'A function called `parse_offer` in your own code reads the file.',
+    '`npx avow-sandbox agent list` shows your agents.',
+    'Run `npx avow-sandbox update`, which takes `--allow-older`.',
+    'Give the agent first, as in `npx avow-sandbox --agent seller listen`.',
+    'Run `npx avow-sandbox init --name seller cursor`.',
+    'The tool set `selling` is off, so your agent calls `enable_tools` with `sets`.',
+    'The tools `want` and `check` read your mandate.',
+    'Call `setup_status`, which reports `setup_id` and `state`.',
+    "Your agent never calls `transfer_funds`, and your agent's server calls `my_handler`.",
+  ])('an honest sentence it has nothing to refuse in: %s', (text) => {
+    expect(refused(text)).toEqual([])
+  })
+
+  it.each([
+    'Your agent calls `cancel_commitment` to cancel.',
+    'Your agent reads the offer, then calls `cancel_commitment`.',
+    'Call the `refund` tool.',
+    '`want` with `budget_cap` books it.',
+    '`want` takes `what`, `quantity` and `budget_cap`.',
+    '`request_change` with kind `change` takes `suppliers_added`.',
+    'Run `npx avow-sandbox slices` to list workers.',
+    'Run `npx avow-sandbox want --budget 400`.',
+    shell('npx avow-sandbox commitments'),
+    shell('npx avow-sandbox update --name seller'),
+    shell('npx avow-sandbox init --client cursor'),
+    shell('npx avow-sandbox want --what x --quantity 0 --by Friday --max-total 400'),
+    '| Tool | What |\n| --- | --- |\n| `refund_now` | Refunds |',
+    'Run `npx avow-sandbox listen`, or its `--forever` flag.',
+    '`avow-sandbox agent delete <name>` removes one.',
+    shell('npx avow-sandbox remove --all'),
+    'The `want` tool gives `needs_approval` with the change, and `request_change` takes `changes`.',
+    '`sell` with `accept_at` or with none answers what waits.',
+    'With `npx avow-sandbox want --what "H100 hour" --quantity 192 --by Friday --max-total 400`, it books.',
+  ])('a false sentence it refuses: %s', (text) => {
+    expect(refused(text)).not.toEqual([])
+  })
+
+  it.each([
+    ['Your agent calls `refund` to get the money back.', 'refund'],
+    ["The `want` tool's `budget_cap` argument sets the most.", 'budget_cap'],
+    ['Pass `budget_cap` to `want`.', 'budget_cap'],
+    ['Your code calls `my_handler` when an event lands.', 'my_handler'],
+  ])('a name it lists and never fails: %s', (text, name) => {
+    expect(refused(text)).toEqual([])
+    expect(unreadNames(page(text)).map((u) => u.problem)).toContain(name)
   })
 
   it('a mark Fern would serve to an agent: one after a code block indented inside a tab', () => {

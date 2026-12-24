@@ -6,6 +6,7 @@ import {
   commandCoverage,
   commandProblem,
   HELP_COMMANDS,
+  isTaken,
   namedFlagProblem,
   namedFlags,
   pageCommands,
@@ -160,10 +161,10 @@ describe('the developer pages', () => {
       for (const named of namedFlags(page)) {
         const problem = namedFlagProblem(named)
         if (problem) wrong.push({ page: page.path, line: named.line, problem })
-        if (named.commands.length > 0 && !named.elsewhere) continue
-        // With no command to hold it to, it has to be a flag some program here reads.
+        if (named.commands.length > 0 && !named.elsewhere && (named.tied || isTaken(named))) continue
+        // With no command on its line, it has to be a flag some program here reads.
         loose.push(problemLine({ page: page.path, line: named.line, problem: named.flag }))
-        if (!named.elsewhere && !FLAGS.has(named.flag)) {
+        if (named.commands.length === 0 && !named.elsewhere && !FLAGS.has(named.flag)) {
           wrong.push({
             page: page.path,
             line: named.line,
@@ -173,7 +174,7 @@ describe('the developer pages', () => {
       }
     }
     report(
-      'Flags named where no command is, held only to being a flag some program here reads:',
+      'Flags held to no command, since the line names none, gives them to another program or names one that takes no such flag further back:',
       loose,
     )
     expect(problemLines(wrong)).toEqual([])

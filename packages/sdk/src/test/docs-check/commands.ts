@@ -583,12 +583,22 @@ export interface NamedFlag {
   commands: string[]
   /** The other flags the same line names, which the flag may only be read beside. */
   alongside: string[]
+  /**
+   * Whether the line gives the flag to a command: in the command's own table row, or right after
+   * it, as in "with `--payee`" or "or its `--payee`". Any other may be another program's, so it's
+   * listed where no command before it takes it, and never failed.
+   */
+  tied: boolean
   /** Whether the words just before it say it's another program's, such as Node's, which nothing reads. */
   elsewhere: boolean
 }
 
 /** Words just before a flag that give it to a program that isn't `avow-sandbox`. */
 const ANOTHER_PROGRAM = /\b(?:node|npm|pnpm|git|docker|curl|pm2)(?:'s)?\b[^.`]{0,30}$/i
+
+/** The words that may stand between a command and a flag given to it, or between two such flags. */
+const GIVES =
+  /^(?:[\s,]|\b(?:with|without|and|or|its|it|the|a|an|takes?|which|that|also|plus|both|either|then|add|adding|give|given|flags?|options?|as)\b|<[^<>]*>)*$/
 
 /** The command a code span names, as `avow-sandbox want` or a table's `offer publish` does. */
 const commandIn = (span: string, bare: boolean): string | null => {
@@ -603,8 +613,8 @@ const commandIn = (span: string, bare: boolean): string | null => {
 /**
  * Every flag a page names in a code span of its own, in a sentence or a table. In a table whose
  * rows open with a command, a flag is the row's command's. Anywhere, it may be a command's that a
- * span before it on the line names with `avow-sandbox`. A flag with no command to hold it to is
- * listed with none, which the run reports.
+ * span before it on the line names with `avow-sandbox`, and `tied` says whether the line gives it
+ * to that one. The run reports the ones held to no command.
  */
 export function namedFlags(page: DocPage): NamedFlag[] {
   const found: NamedFlag[] = []
@@ -614,20 +624,27 @@ export function namedFlags(page: DocPage): NamedFlag[] {
       const row = /^\|\s*`([^`]+)`\s*\|/.exec(content)?.[1]
       const rowCommand = row === undefined ? null : commandIn(row, true)
       const before: string[] = rowCommand === null ? [] : [rowCommand]
+      // Where the last command, or the last flag given to one, ended on the line.
+      let given: number | null = null
       for (const span of content.matchAll(/`([^`]+)`/g)) {
         const text = span[1] as string
         const flag = /^(--[a-z][a-z-]*)/.exec(text)?.[1]
         if (flag === undefined) {
           const named = commandIn(text, false)
           if (named !== null && !before.includes(named)) before.push(named)
+          if (named !== null) given = span.index + span[0].length
           continue
         }
+        const tied =
+          rowCommand !== null || (given !== null && GIVES.test(content.slice(given, span.index)))
+        if (tied) given = span.index + span[0].length
         found.push({
           page: page.path,
           line: block.line + at,
           flag,
           commands: [...before],
           alongside: [],
+          tied,
           elsewhere: ANOTHER_PROGRAM.test(content.slice(0, span.index)),
         })
       }
@@ -641,11 +658,13 @@ export function namedFlags(page: DocPage): NamedFlag[] {
   return found
 }
 
-/** Why a named flag is none of its commands', or null when one takes it or none is known. */
-export const namedFlagProblem = (named: NamedFlag): string | null =>
-  named.elsewhere ||
-  named.commands.length === 0 ||
+/** Whether a command the line names before a flag takes it. */
+export const isTaken = (named: NamedFlag): boolean =>
   named.commands.some((c) => commandTakesFlag(c, named.flag, named.alongside))
+
+/** Why a named flag is none of its commands', or null when one takes it or the line gives it to none. */
+export const namedFlagProblem = (named: NamedFlag): string | null =>
+  named.elsewhere || !named.tied || isTaken(named)
     ? null
     : `${named.commands.join(' and ')} ${named.commands.length === 1 ? 'takes' : 'take'} no ${named.flag}`
 
