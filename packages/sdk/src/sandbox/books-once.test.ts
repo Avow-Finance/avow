@@ -192,6 +192,26 @@ describe('a GPU booking', () => {
     expect(chain.lock.size).toBe(1)
   })
 
+  it('is made once by two runs of one folder at once, where Avow serves no purchases', async () => {
+    const kept = await folder()
+    // Keeping what the receipt shows takes long enough for the other run to look.
+    const store: SandboxStore = {
+      ...kept,
+      write: async (item, text) => {
+        if (item === 'intents' && text.includes('termsHash')) {
+          await new Promise((r) => setTimeout(r, 50))
+        }
+        await kept.write(item, text)
+      },
+    }
+    const runs = [await agentIn(store), await agentIn(store)]
+    const got = await Promise.allSettled(runs.map((r) => r.book(gpus)))
+    expect(got.map((g) => g.status).sort()).toEqual(['fulfilled', 'rejected'])
+    const refused = got.find((g) => g.status === 'rejected')
+    expect(refused?.reason).toBeInstanceOf(AlreadyBought)
+    expect(chain.lock.size).toBe(1)
+  })
+
   it('refused as a replay with nothing on the lock is unsettled, and refused outright is over', async () => {
     const store = await folder()
     chain.fund = async () => ({ ok: false, reason: 'message.replayed' })

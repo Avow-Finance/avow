@@ -12,6 +12,8 @@ A coding agent can do this page's setup itself. Tell it to install Avow, and it 
 
 ## Before you start
 
+{/* docs-check: says "Node <<sdk.NODE>> or later" */}
+
 - A passkey on the device where you'll approve. If you don't have a sandbox business yet, the agent's link sets one up for you. An agent you ask to set up Avow proposes the business and its limits itself with `set_up_avow`, as [Business activation](/docs/reference/business-activation) describes.
 - Node 22.12 or later in your agent's project, for the terminal and every client but Claude Desktop's extension.
 
@@ -85,6 +87,8 @@ With the agent connected, one command books twice with Avow's demo GPU supplier,
 ```sh
 npx avow-sandbox --agent agent loop
 ```
+
+{/* docs-check: says "The kept booking's <<sdk.LOOP_RESERVE as dollars>> reserve comes back whole" */}
 
 The kept booking's \$10 reserve comes back whole at its release date. The late cancellation costs your business \$5 of its test dollars, the charge its terms allow, which Avow confirms from its own record of when your agent cancelled. The run needs a mandate that names the demo supplier and permits cancelling, and it says so before booking anything when yours doesn't. [Run all four in an hour](/docs/walkthroughs/overview) sets out each step.
 

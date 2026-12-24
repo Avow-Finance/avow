@@ -500,22 +500,35 @@ export async function wantCommand(args: readonly string[]): Promise<void> {
   if (!ok) process.exit(1)
 }
 
+/** What `avow-sandbox want` takes, read from its arguments, or why it can't run. */
+export function readWantCommand(
+  args: readonly string[],
+  now: bigint,
+  zone: string | null = null,
+):
+  | { want: Want; draft: Record<string, string>; tender: boolean; intent: NamedIntent }
+  | { error: string } {
+  // --tender takes no value, so it's read apart from the flags that do.
+  const tender = args.includes('--tender')
+  const { intent, rest } = takeIntentFlags(args)
+  const split = splitSetupFlags(rest.filter((a) => a !== '--tender'))
+  if ('error' in split) return split
+  const want = readWantArgs(split.rest, now, zone)
+  return 'error' in want ? want : { want, draft: split.draft, tender, intent }
+}
+
 /** `avow-sandbox want` against the folder and printer given, true once it booked. */
 export async function runWant(args: readonly string[], io: WantCommandIo): Promise<boolean> {
   const fail = (message: string) => {
     io.err(message)
     return false
   }
-  // --tender takes no value, so it's read apart from the flags that do.
-  const tender = args.includes('--tender')
-  const named = takeIntentFlags(args)
-  const split = splitSetupFlags(named.rest.filter((a) => a !== '--tender'))
-  if ('error' in split) return fail(split.error)
-  const read = readWantArgs(split.rest, BigInt(Math.floor(Date.now() / 1000)), io.zone ?? null)
+  const read = readWantCommand(args, BigInt(Math.floor(Date.now() / 1000)), io.zone ?? null)
   if ('error' in read) return fail(read.error)
+  const { draft, tender } = read
   // The person's request in words, when given, is checked against the quantity before anything
   // is sent, and the run opens with how it read the want either way.
-  const words = readWantWords(read, split.draft.asked_in_words, false)
+  const words = readWantWords(read.want, draft.asked_in_words, false)
   if (!words.ok) return fail(words.answer.text)
   // A want that names its unit of time is read back at once, and one that names none once its
   // best fit says the unit it's sold by.
@@ -526,15 +539,7 @@ export async function runWant(args: readonly string[], io: WantCommandIo): Promi
     if (!whole) io.out(words.reading(fit))
   }
   try {
-    return await runRead(
-      words.want,
-      split.draft,
-      io,
-      sayReading,
-      tender,
-      words.unsaid,
-      named.intent,
-    )
+    return await runRead(words.want, draft, io, sayReading, tender, words.unsaid, read.intent)
   } catch (error) {
     // The words don't account for the quantity against what the best fit is sold by.
     const refused = restateFor(error)

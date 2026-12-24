@@ -695,8 +695,17 @@ export function intentDesk(deps: IntentDeskDeps) {
     return { after: given.purchaseId, lapsed: given.lapsesAt <= deps.now() }
   }
 
-  /** The newest purchase the folder keeps that stands in the way of `keys`, or null. */
-  async function newestInFolder(keys: PurchaseKeys, after: string | null): Promise<Found | null> {
+  /**
+   * The newest purchase the folder keeps that stands in the way of `keys`, or null. One that came
+   * to nothing is let go only while `sending`. Another run of this folder registers its attempt,
+   * and keeps its order, under the store's sending line, so outside it an attempt with no order yet
+   * may be that run's.
+   */
+  async function newestInFolder(
+    keys: PurchaseKeys,
+    after: string | null,
+    sending: boolean,
+  ): Promise<Found | null> {
     const all = await kept()
     const from = after === null ? -1 : all.findIndex((i) => i.purchaseId === after)
     for (let n = all.length - 1; n > from; n--) {
@@ -709,7 +718,7 @@ export function intentDesk(deps: IntentDeskDeps) {
       if (comparePurchases(purchaseKeys(i.ask), keys) === 'different') continue
       const stands = await fromFolder(i)
       if (stands && (sameCall || stands.recent)) return stands
-      if (!stands) await drop(i.purchaseId)
+      if (!stands && sending) await drop(i.purchaseId)
     }
     return null
   }
@@ -718,11 +727,12 @@ export function intentDesk(deps: IntentDeskDeps) {
   async function inFolder(
     keys: PurchaseKeys,
     code: string | undefined,
+    sending: boolean,
   ): Promise<{ mine: Found | null; after: string | null }> {
     const beside = await vouched(code, keys)
-    const mine = await newestInFolder(keys, beside?.after ?? null)
+    const mine = await newestInFolder(keys, beside?.after ?? null, sending)
     if (mine || !beside?.lapsed) return { mine, after: beside?.after ?? null }
-    return { mine: await newestInFolder(keys, null), after: null }
+    return { mine: await newestInFolder(keys, null, sending), after: null }
   }
 
   /** The purchase with this id, wherever it was made, with what stands of it. */
@@ -810,7 +820,7 @@ export function intentDesk(deps: IntentDeskDeps) {
     checkedIds(intent)
     const keys = keysOf(want, intent)
     if ((await ownPurchase(intent, keys)) !== undefined) return
-    const { mine, after } = await inFolder(keys, intent.another)
+    const { mine, after } = await inFolder(keys, intent.another, false)
     if (mine) throw await already(mine, keys)
     const list = await readAtAvow(null)
     if (!list) return
@@ -843,7 +853,7 @@ export function intentDesk(deps: IntentDeskDeps) {
     const own = carriesOn ?? (await ownPurchase(intent, keys))
     let after: string | null = null
     if (own === undefined) {
-      const found = await inFolder(keys, intent.another)
+      const found = await inFolder(keys, intent.another, true)
       if (found.mine) throw await already(found.mine, keys)
       after = found.after
     }
