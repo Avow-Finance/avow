@@ -1,5 +1,5 @@
 import { join } from 'node:path'
-import { type AgentPlace, agentWords, folderAgent, homeAgent, SANDBOX_DIR } from './agent-home.js'
+import { type AgentPlace, agentWords, folderAgent, homeAgent, isAgentFolder, SANDBOX_DIR } from './agent-home.js'
 import {
   type ClientAgent,
   clientAgents,
@@ -17,6 +17,8 @@ import {
   isAvowServer,
   type McpClient,
   machine,
+  mcpServersJson,
+  ownEntryWords,
   replacedAgentWords,
   SERVER_NAME,
   type ServerLaunch,
@@ -69,10 +71,14 @@ export function agentToKeep(
   const held = heldBy(client, deps.clients)
   if (held.at === 'unread') {
     return {
-      error: `${who}'s settings at ${held.file} didn't read, so this can't say which agent it starts, and nothing changed. ${nameOne}`,
+      error: `${who}'s settings at ${held.file} didn't read, so this can't say which agent it starts, and nothing changed. To add an agent by hand, run npx avow-sandbox@latest init --name <name> ${client}, which leaves those settings as they are and prints the entry to add. npx avow-sandbox agent list shows your agents.`,
     }
   }
-  if (held.at === 'other') return null
+  if (held.at === 'other') {
+    return {
+      error: `${who} keeps a server named ${SERVER_NAME} that doesn't start an Avow agent this command knows, so nothing changed. Remove that entry yourself and run this command again.`,
+    }
+  }
   const lines =
     held.at === 'agent'
       ? [held.args]
@@ -100,10 +106,16 @@ export function agentToKeep(
   }
   const place =
     agent.kind === 'folder' ? folderAgent(agent.folder) : homeAgent(agent.name, deps.home)
+  const already =
+    place.kind === 'home' && !isAgentFolder(place.state)
+      ? `${who} starts your agent named ${place.name}, which this machine doesn't keep, so this makes it anew, with no authority until a business approves it.`
+      : held.at === 'agent'
+        ? `${who} already starts ${agentWords(place)}, so it keeps that one.`
+        : `${who} starts ${agentWords(place)} in ${lines.length === 1 ? 'one folder' : `${lines.length} folders`} alone, so it keeps that one and now starts it in every folder.`
   return {
     place,
     toolSets: toolSetsOf(args),
-    says: `${who} already starts ${agentWords(place)}, so it keeps that one. To give it another, run npx avow-sandbox@latest init --name <name> ${client}.`,
+    says: `${already} To give it another, run npx avow-sandbox@latest init --name <name> ${client}.`,
   }
 }
 
@@ -113,11 +125,23 @@ const settingsOf = {
   vscode: vscodeUserConfig,
 }
 
+/** The entry for a client's own settings file, as a person adds it by hand. */
+function entryByHand(client: McpClient, launch: ServerLaunch): string {
+  const { name, command, args } = launch
+  if (client === 'codex') {
+    return `[mcp_servers.${name}]\ncommand = ${JSON.stringify(command)}\nargs = ${JSON.stringify(args)}\n`
+  }
+  return client === 'vscode'
+    ? `${JSON.stringify({ servers: { [name]: { type: 'stdio', command, args } } }, null, 2)}\n`
+    : mcpServersJson(launch)
+}
+
 /**
  * Gives a client the agent `launch` starts, as `addToClient` does, and says when that took the
- * place of another. The clients whose files this package writes, and Claude Code, are answered for
- * there. Codex and VS Code take a server through a command of their own that says nothing of the
- * entry it replaces, so that entry is read first, and one that's someone's own is left alone.
+ * place of another. Settings that don't read and name Avow may hold someone's own entry, so nothing
+ * is added over them. The clients whose files this package writes, and Claude Code, are answered
+ * for there. Codex and VS Code take a server through a command of their own that says nothing of
+ * the entry it replaces, so that entry is read first, and one that's someone's own is left alone.
  */
 export function giveAgent(
   client: McpClient,
@@ -125,34 +149,35 @@ export function giveAgent(
   r: { place: AgentPlace; next: string; keeping?: boolean },
   deps: ClientDeps = machine,
 ): Added {
-  if (client !== 'codex' && client !== 'vscode') return addToClient(client, launch, r, deps)
+  // Cursor keeps a folder's agent in that folder's own file, which `addToClient` reads.
+  if (client === 'cursor' && r.place.kind === 'folder' && !r.keeping) {
+    return addToClient(client, launch, r, deps)
+  }
   const who = CLIENT_NAMES[client]
   const held = heldBy(client, deps)
-  if (held.at === 'other' || (held.at === 'agent' && held.env.length > 0)) {
-    const why =
-      held.at === 'other'
-        ? "that doesn't start an Avow agent this command knows"
-        : 'that sets environment variables, which this command never sets'
+  if (held.at === 'unread') {
     return {
       ok: false,
-      message: `${settingsOf[client](deps)} already holds a server named ${SERVER_NAME} ${why}, so it was left as it is and nothing was added. Remove that entry yourself and run this command again to use this agent.`,
+      message: `${who}'s settings at ${held.file} didn't read, so they were left as they are and nothing was added. Add this to them yourself, in place of any entry named ${launch.name}:\n\n${entryByHand(client, launch)}`,
+    }
+  }
+  if (client !== 'codex' && client !== 'vscode') return addToClient(client, launch, r, deps)
+  if (held.at === 'other' || (held.at === 'agent' && held.env.length > 0)) {
+    const [was, why] =
+      held.at === 'other'
+        ? [null, "that doesn't start an Avow agent this command knows"]
+        : [held.agent, 'that sets environment variables, which this command never sets']
+    return {
+      ok: false,
+      message: `${settingsOf[client](deps)} already holds a server named ${SERVER_NAME} ${why}, so it was left as it is and nothing was added. ${ownEntryWords(was, launch, client)}`,
     }
   }
   const added = addToClient(client, launch, r, deps)
-  const note = (words: string): Added => ({ ...added, message: `${added.message}\n\n${words}` })
-  if (held.at === 'unread') {
-    return added.ok
-      ? note(
-          `${who}'s settings at ${held.file} didn't read before this, so it can't say which agent this took the place of, if any. npx avow-sandbox agent list shows your agents, and npx avow-sandbox agent use <name> ${client} switches to one.`,
-        )
-      : added
-  }
   const now = serverAgentOf(launch.args)
   if (held.at === 'none' || JSON.stringify(held.agent) === JSON.stringify(now)) return added
   // Codex's old entry goes before the new one is tried, so a failed try can leave it with none.
   if (!added.ok && heldBy(client, deps).at !== 'none') return added
   const { which, goOn } = replacedAgentWords(held.agent, client)
-  return note(
-    `This ${added.ok ? 'replaced' : 'took out'} the Avow entry ${who} kept, which started ${which}. That agent keeps its key where it was, which this command leaves alone. ${goOn}`,
-  )
+  const gone = `This ${added.ok ? 'replaced' : 'took out'} the Avow entry ${who} kept, which started ${which}. That agent keeps its key where it was, which this command leaves alone. ${goOn}`
+  return { ...added, message: `${added.message}\n\n${gone}` }
 }

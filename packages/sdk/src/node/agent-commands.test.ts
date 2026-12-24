@@ -17,6 +17,7 @@ import { processOn, wanted } from '../test/want-processes.js'
 import { avow } from '../test/want-setup-avow.js'
 import { type AgentCommandDeps, agentCommand, initCommand, sayNext } from './agent-commands.js'
 import { agentsRoot, existingHomeAgent, folderHoldsAgent, homeAgentNames } from './agent-home.js'
+import { clientAgents } from './client-agents.js'
 import type { KeptServer } from './lasting-server.js'
 import { CLIENT_NAMES, claudeCodeConfig, MCP_CLIENTS, type McpClient } from './mcp-clients.js'
 import { fileStore } from './platform.js'
@@ -350,7 +351,8 @@ describe('init over a client that starts an agent already', () => {
         return [join(home, '.config', 'Code', 'User', 'mcp.json'), json('servers')]
       case 'codex': {
         const table = '[mcp_servers.avow-sandbox]'
-        const vars = env === undefined ? '' : `env = { ${Object.keys(env)[0]} = "x" }\n`
+        const vars =
+          env === undefined ? '' : `env = { API_TOKEN = ${JSON.stringify(env.API_TOKEN)} }\n`
         return [
           join(home, '.codex', 'config.toml'),
           `${table}\ncommand = "node"\nargs = ${JSON.stringify(args)}\n${vars}`,
@@ -433,11 +435,11 @@ describe('init over a client that starts an agent already', () => {
     }
   })
 
-  it.each(['claude-code', 'vscode', 'codex'] as const)(
-    'changes nothing where %s keeps settings it cannot read, and asks for a name',
+  it.each(MCP_CLIENTS)(
+    'changes no settings of %s that it cannot read, named or not, and says how to add it by hand',
     async (c) => {
       const broken = (home: string): [string, string][] => [
-        [settingsWith(c, home, { args: [] })[0], '{ avow-sandbox = '],
+        [settingsWith(c, home, { args: [] })[0], '{ avow-sandbox = sk-secret'],
       ]
       const w = over(broken)
       expect(await initCommand([c], w.deps)).toBe(1)
@@ -445,15 +447,44 @@ describe('init over a client that starts an agent already', () => {
       expect(w.text()).toContain(`init --name <name> ${c}`)
       expect(w.ran).toEqual([])
       expect(existsSync(join(w.home, '.avow'))).toBe(false)
+      expect(w.text()).not.toContain('sk-secret')
       const named = over(broken)
-      expect(await initCommand(['--name', 'seller', c], named.deps)).toBe(0)
-      expect(named.text()).toMatch(/didn't read before this|couldn't be read|isn't JSON|now uses/)
+      expect(await initCommand(['--name', 'seller', c], named.deps)).toBe(1)
+      expect(named.ran).toEqual([])
+      expect(named.written).toEqual({})
+      expect(named.text()).toContain('so they were left as they are and nothing was added')
+      expect(named.text()).not.toContain('sk-secret')
+      // The entry to add is one the client itself would then start.
+      const block = named.text().split('in place of any entry named avow-sandbox:\n\n')[1] ?? ''
+      const byHand = block.slice(0, block.indexOf('\n\n') < 0 ? undefined : block.indexOf('\n\n'))
+      const [file] = settingsWith(c, named.home, { args: [] })
+      named.deps.clients.read = (f) => (f === file ? byHand : null)
+      expect(clientAgents(named.deps.clients)[c]).toMatchObject({
+        at: 'agent',
+        agent: { kind: 'home', name: 'seller' },
+      })
     },
   )
 
+  it("keeps the agent VS Code's settings name among comments and trailing commas", async () => {
+    const w = over((home) => {
+      const [file, text] = settingsWith('vscode', home, { args: [...OLD, '--agent', 'buyer'] })
+      const entry = JSON.stringify(JSON.parse(text).servers['avow-sandbox'])
+      return [
+        [
+          file,
+          `{\n  // mine, at https://example.com\n  "servers": {\n    /* Avow's */ "avow-sandbox": ${entry},\n    "mine": { "url": "https://example.com/a,]", }, // last\n  },\n}\n`,
+        ],
+      ]
+    })
+    expect(await initCommand(['vscode'], w.deps)).toBe(0)
+    expect(given(w, 'vscode')).toEqual(['--agent', 'buyer'])
+    expect(homeAgentNames(w.home)).toEqual(['buyer'])
+  })
+
   it('takes settings it cannot read for starting none when they never name Avow', async () => {
     const w = over((home) => [
-      [settingsWith('vscode', home, { args: [] })[0], '{ // mine\n "servers": {} }'],
+      [settingsWith('vscode', home, { args: [] })[0], '{ "servers": broken }'],
     ])
     expect(await initCommand(['vscode'], w.deps)).toBe(0)
     expect(given(w, 'vscode')).toEqual(['--agent', 'agent'])
@@ -486,6 +517,77 @@ describe('init over a client that starts an agent already', () => {
     },
   )
 
+  it.each(MCP_CLIENTS)(
+    'names the agent of an entry of %s that sets variables, so the run after keeps it',
+    async (c) => {
+      const env = { API_TOKEN: 'sk-secret' }
+      for (const [agent, keeps] of [
+        [['--agent', 'buyer'], `npx avow-sandbox@latest init --name buyer ${c}`],
+        [['--dir', '/work/shop'], `npx avow-sandbox@latest mcp add ${c}`],
+      ] as const) {
+        const entry = { args: [...OLD, ...agent], env }
+        const plain = over((home) => [settingsWith(c, home, entry)])
+        expect(await initCommand([c], plain.deps)).toBe(1)
+        expect(plain.text()).toContain(keeps)
+        expect(plain.text()).toContain('goes on with the same agent')
+        expect(plain.text()).not.toContain('run this command again')
+        const named = over((home) => [settingsWith(c, home, entry)])
+        expect(await initCommand(['--name', 'seller', c], named.deps)).toBe(1)
+        expect(named.text()).toContain('run this command again to use this agent')
+        expect(named.text()).toContain(keeps)
+        for (const w of [plain, named]) {
+          expect(w.ran).toEqual([])
+          expect(w.written).toEqual({})
+          expect(w.text()).not.toContain('sk-secret')
+        }
+      }
+    },
+  )
+
+  it('leaves an entry whose variables are written another way, or kept in a file', async () => {
+    const [file, table] = settingsWith('codex', '', { args: [...OLD, '--agent', 'buyer'] })
+    const codex = [
+      `${table}env.API_TOKEN = "sk-secret"\n`,
+      `${table}env_vars = ["API_TOKEN"]\n`,
+      `${table}\n[mcp_servers.avow-sandbox.env]\nAPI_TOKEN = "sk-secret"\n`,
+    ]
+    const withFile = (client: McpClient, home: string): [string, string] => {
+      const [at, text] = settingsWith(client, home, { args: [...OLD, '--agent', 'buyer'] })
+      return [at, text.replace('"command"', '"envFile":"/work/sk-secret.env","command"')]
+    }
+    const cases = [
+      ...codex.map((text) => ['codex', (home: string) => [join(home, file), text]] as const),
+      ...(['vscode', 'cursor'] as const).map(
+        (c) => [c, (home: string) => withFile(c, home)] as const,
+      ),
+    ]
+    for (const [client, held] of cases) {
+      const w = over((home) => [held(home) as [string, string]])
+      expect(await initCommand(['--name', 'seller', client], w.deps), client).toBe(1)
+      expect(w.ran).toEqual([])
+      expect(w.written).toEqual({})
+      expect(w.text()).toContain('sets environment variables')
+      expect(w.text()).not.toContain('sk-secret')
+    }
+  })
+
+  it("stops over an entry that isn't Avow's before it makes an agent nobody named", async () => {
+    for (const c of MCP_CLIENTS) {
+      const w = over((home) => [settingsWith(c, home, { args: ['server.js'] })])
+      expect(await initCommand([c], w.deps), c).toBe(1)
+      expect(w.text()).toContain("doesn't start an Avow agent this command knows")
+      expect(homeAgentNames(w.home)).toEqual([])
+      expect(w.ran).toEqual([])
+    }
+  })
+
+  it('says when the agent a client starts is made anew, since its folder is gone', async () => {
+    const w = starting('codex', '--agent', 'buyer')
+    expect(await initCommand(['codex'], w.deps)).toBe(0)
+    expect(w.text()).toContain("which this machine doesn't keep, so this makes it anew")
+    expect(homeAgentNames(w.home)).toEqual(['buyer'])
+  })
+
   it('says what Codex lost when it takes the old entry out and refuses the new one', async () => {
     const w = starting('codex', '--agent', 'buyer')
     const read = w.deps.clients.read
@@ -517,6 +619,7 @@ describe('init over a client that starts an agent already', () => {
       expect(await initCommand(['claude-code'], w.deps)).toBe(0)
       expect(given(w, 'claude-code')).toEqual(['--dir', '/work/shop'])
       expect(homeAgentNames(w.home)).toEqual([])
+      expect(w.text()).toContain('in one folder alone, so it keeps that one and now starts it in')
     })
 
     it('asks for a name when they start different agents', async () => {

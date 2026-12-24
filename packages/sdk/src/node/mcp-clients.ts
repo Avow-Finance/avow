@@ -191,14 +191,17 @@ const isStrings = (v: unknown): v is string[] =>
 
 function entryOf(value: unknown): ClaudeCodeEntry {
   if (typeof value !== 'object' || value === null) return { kind: 'other' }
-  const e = value as { type?: unknown; command?: unknown; args?: unknown; env?: unknown }
+  const e = value as Record<'type' | 'command' | 'args' | 'env' | 'envFile', unknown>
   if (e.type !== undefined && e.type !== 'stdio') return { kind: 'other' }
   if (typeof e.command !== 'string') return { kind: 'other' }
   const args = e.args ?? []
   const env = e.env ?? {}
   if (!isStrings(args) || typeof env !== 'object' || env === null) return { kind: 'other' }
   if (!Object.values(env).every((v) => typeof v === 'string')) return { kind: 'other' }
-  return { kind: 'stdio', server: { command: e.command, args, env: env as Record<string, string> } }
+  // A file of variables counts as setting some, whatever is in it.
+  const file: Record<string, string> = e.envFile === undefined ? {} : { envFile: '' }
+  const set = { ...(env as Record<string, string>), ...file }
+  return { kind: 'stdio', server: { command: e.command, args, env: set } }
 }
 
 /**
@@ -392,15 +395,16 @@ function addToFile(
   let note = ''
   if (Object.hasOwn(servers, launch.name)) {
     const entry = entryOf(servers[launch.name])
+    const was = entry.kind === 'stdio' ? serverAgentOf(entry.server.args) : null
     if (!isAvowServer(entry) || envNames(entry).length > 0) {
       const why = !isAvowServer(entry)
         ? "that doesn't start an Avow agent"
         : `that sets environment variables (${envNames(entry).join(', ')}), which this command never sets`
       return {
-        problem: `${file} already holds a server named ${launch.name} ${why}, so it was left as it is and nothing was added. Remove that entry yourself and run this command again to use this agent.`,
+        problem: `${file} already holds a server named ${launch.name} ${why}, so it was left as it is and nothing was added. ${ownEntryWords(was, launch, client)}`,
       }
     }
-    note = replacedNote(file, client, serverAgentOf(entry.server.args), serverAgentOf(launch.args))
+    note = replacedNote(file, client, was, serverAgentOf(launch.args))
   }
   if (before !== null) deps.backup(file)
   const next = {
@@ -441,6 +445,27 @@ export function replacedAgentWords(
         which: `your agent named ${was.name}`,
         goOn: `To switch back to it, run npx avow-sandbox agent use ${was.name} ${client}.`,
       }
+}
+
+/**
+ * What to do about an entry left as it is, since it's someone's own or sets variables. Where it
+ * starts an Avow agent, the line that goes on with that one names it, since a plain `init` run once
+ * the entry is gone would find a client with no agent and make a new one.
+ */
+export function ownEntryWords(
+  was: ServerAgent | null,
+  launch: ServerLaunch,
+  client: McpClient,
+): string {
+  const again = 'Remove that entry yourself and run this command again to use this agent.'
+  if (was === null) return again
+  const keep =
+    was.kind === 'folder'
+      ? inFolder(was.folder, `npx avow-sandbox@latest mcp add ${client}`)
+      : `npx avow-sandbox@latest init --name ${was.name} ${client}`
+  return JSON.stringify(was) === JSON.stringify(serverAgentOf(launch.args))
+    ? `Remove that entry yourself, then run ${keep}, which goes on with the same agent and sets no variables.`
+    : `${again} To go on with the agent that entry starts, run ${keep} instead once it's removed.`
 }
 
 /** The sentence Start here has a newcomer say to their agent, word for word. */
@@ -640,10 +665,11 @@ function addToClaudeCode(
     const why = !isAvowServer(held.user)
       ? "that doesn't start an Avow agent"
       : `that sets environment variables (${envNames(held.user).join(', ')}), which this command never sets`
+    const was = held.user.kind === 'stdio' ? serverAgentOf(held.user.server.args) : null
     return {
       ok: false,
       message: [
-        `Claude Code already holds a user-scope server named ${launch.name} ${why}, so it was left as it is and nothing was added or removed. Run claude mcp get ${launch.name} to see it. To use this agent, remove it yourself with claude mcp remove --scope user ${launch.name} and run this command again.`,
+        `Claude Code already holds a user-scope server named ${launch.name} ${why}, so it was left as it is and nothing was added or removed. Run claude mcp get ${launch.name} to see it, and claude mcp remove --scope user ${launch.name} to remove it. ${ownEntryWords(was, launch, 'claude-code')}`,
         ...notes,
       ].join('\n\n'),
     }

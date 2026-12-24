@@ -8,6 +8,7 @@ import {
   folderHoldsAgent,
   homeAgentNames,
   isHomeFolder,
+  mainAgent,
   noAgentChosenLines,
 } from './agent-home.js'
 import { shellLine } from './shell-words.js'
@@ -125,6 +126,13 @@ const runNpmStartFirst = (command: string): string =>
   `Run npm start here first, which sets up this folder's business and its agent, then run ${command} again.`
 
 /**
+ * Makes the main agent and runs a command with it. `init` makes none for a client that starts an
+ * agent already, so this names the command that makes one whatever any client starts.
+ */
+const makeThen = (command: string): string =>
+  `npx avow-sandbox agent create ${DEFAULT_AGENT}, then npx avow-sandbox --agent ${DEFAULT_AGENT} ${command}`
+
+/**
  * Why a command line given no `--agent` and no `--dir` stops, or null when it goes on. It goes on
  * for a command that makes an agent, needs none or chooses for itself, and for any other once
  * `chosenAgentPlace` finds an agent, so the two read one rule. Only the working folder is read,
@@ -153,8 +161,8 @@ export function noAgentChosen(
     first,
     ...noAgentChosenLines(
       {
-        useMain: `npx avow-sandbox --agent ${DEFAULT_AGENT} ${command}`,
-        makeMain: `npx avow-sandbox init, then npx avow-sandbox --agent ${DEFAULT_AGENT} ${command}`,
+        use: (name) => `npx avow-sandbox --agent ${name} ${command}`,
+        makeMain: makeThen(command),
         own: `npx avow-sandbox agent create <name> (or init --name <name>), then npx avow-sandbox --agent <name> ${command}`,
       },
       home,
@@ -164,20 +172,18 @@ export function noAgentChosen(
 
 /**
  * What `connect` or `set-up` says in the home folder with no agent named: the named agent to run
- * it as, the main one first, or `init` when there's none yet.
+ * it as, the main one first, or how to make one when there's none yet.
  */
 function inHomeWords(args: readonly string[], command: string, home: string): string {
   const names = homeAgentNames(home)
-  const pick = names.includes(DEFAULT_AGENT as (typeof names)[number])
-    ? DEFAULT_AGENT
-    : (names[0] ?? null)
+  const pick = mainAgent(home)
   const first = onlyReads(args)
     ? `No agent is named and this is your home folder, where .avow keeps your named agents, so ${args[0]} ${args[1]} has no agent to read.`
     : `${args[0]} makes its agent in the folder it runs in, and this is your home folder, where .avow keeps your named agents, so it stops and makes nothing.`
   return [
     first,
     pick === null
-      ? `Run npx avow-sandbox init to make your main agent, then npx avow-sandbox --agent ${DEFAULT_AGENT} ${command}.`
+      ? `Run ${makeThen(command)}.`
       : `Run npx avow-sandbox --agent ${pick} ${command}${names.length > 1 ? `, or name another of ${names.join(', ')}` : ''}.`,
     // An agent made in the home folder before names stays where it is, and a leading --dir reaches it.
     ...(folderHoldsAgent(home, home)
@@ -206,7 +212,7 @@ export function clientNoAgentLines(
   const to = `${client}${toolsFlag(toolSets)}`
   return noAgentChosenLines(
     {
-      useMain: `npx avow-sandbox agent use ${DEFAULT_AGENT} ${to}`,
+      use: (name) => `npx avow-sandbox agent use ${name} ${to}`,
       makeMain: `npx avow-sandbox init ${to}`,
       own: `npx avow-sandbox init --name <name> ${to}`,
     },
