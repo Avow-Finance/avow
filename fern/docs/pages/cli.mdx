@@ -12,13 +12,13 @@ The `avow-sandbox` command connects an agent, buys, sells, bids and checks commi
 npx avow-sandbox@latest help
 ```
 
-`npx` fetches the command each time, so there's nothing to install beyond Node 22.12 or later. `npx avow-sandbox@latest init` makes your agent, named `agent`, in your home folder and gives your MCP client that agent. Name it in any command with `--agent <name>` before the command, from any folder. A command with no name acts on the agent in the working folder's `.avow`, as before names, and the [CLI reference](/docs/reference/cli-reference#which-agent-a-command-acts-on) gives the order in full. Where that folder keeps none, only `connect`, `set-up`, `init` and `agent create` make one, and every other command stops and says how to choose an agent. In your home folder `connect` and `set-up` stop too, unless `--agent` or `--dir` names one.
+`npx` fetches the command each time, so there's nothing to install beyond Node 22.12 or later. `npx avow-sandbox@latest init` makes your agent, named `agent`, in your home folder and gives your MCP client that agent. If your client starts an agent already, add `--name` with that agent's name, so the client keeps it. Name an agent in any command with `--agent <name>` before the command, from any folder. A command with no name acts on the agent in the working folder's `.avow`, as before names, and the [CLI reference](/docs/reference/cli-reference#which-agent-a-command-acts-on) gives the order in full. Where that folder keeps none, only `connect`, `set-up`, `init` and `agent create` make one, and every other command stops and says how to choose an agent. In your home folder `connect` and `set-up` stop too, unless `--agent` or `--dir` names one.
 
 ## Commands
 
 ### Set up
 
-- `init`: Makes your named agent in your home folder and gives your MCP client that agent in every folder.
+- `init`: Makes the agent you name in your home folder, or one named `agent` for a client that starts none, and gives your MCP client that agent in every folder.
 - `update`: Updates the server your MCP clients start, which nothing does by itself.
 - `remove`: Takes Avow out of your MCP clients, and keeps your agents and their keys.
 - `agent`: Lists which agent each client starts, makes one with `create`, switches a client with `use`, and moves a folder's agent under a name with `adopt`.

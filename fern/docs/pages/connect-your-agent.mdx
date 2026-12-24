@@ -19,7 +19,7 @@ A coding agent can do this page's setup itself. Tell it to install Avow, and it 
 
 ## Let your agent connect itself
 
-An agent in any MCP client can ask for its own authority through Avow's MCP server. Run the line for your client once, from any folder. It makes your agent, named `agent` unless `--name` names it, in your home folder's `.avow/agents`, and the client starts the server against that agent by name wherever you open it. A second agent takes a name of its own, and `npx avow-sandbox agent use <name> <client>` switches a client to it, while a session already open keeps its agent until you restart the client.
+An agent in any MCP client can ask for its own authority through Avow's MCP server. Run the line for your client once, from any folder. It makes your agent, named `agent` unless `--name` names it, in your home folder's `.avow/agents`, and the client starts the server against that agent by name wherever you open it. If your client starts an agent already, add `--name` with that agent's name, so the client keeps it. A second agent takes a name of its own, and `npx avow-sandbox agent use <name> <client>` switches a client to it, while a session already open keeps its agent until you restart the client.
 
 | Where your agent runs | Run once |
 | --- | --- |

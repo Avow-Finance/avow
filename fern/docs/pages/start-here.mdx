@@ -26,7 +26,7 @@ With Node 22.12 or later, run this from any folder.
 npx avow-sandbox@latest init
 ```
 
-It makes your agent, named `agent`, in your home folder's `.avow/agents`, where its key stays, and gives your MCP client that agent in every folder. With one client installed it sets that one up, and with several it asks which. Name one yourself with `claude-code`, `claude-desktop`, `cursor`, `vscode`, `codex` or `config` after `init`.
+It makes your agent, named `agent`, in your home folder's `.avow/agents`, where its key stays, and gives your MCP client that agent in every folder. If your client starts an agent already, add `--name` with that agent's name, so the client keeps it. With one client installed it sets that one up, and with several it asks which. Name one yourself with `claude-code`, `claude-desktop`, `cursor`, `vscode`, `codex` or `config` after `init`.
 
 You should see a line that starts with `Added`, naming your agent, and a last line that says what to tell it.
 

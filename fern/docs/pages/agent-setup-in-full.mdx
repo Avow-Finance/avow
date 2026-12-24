@@ -12,7 +12,7 @@ Every line here needs Node 22.12 or later, and the SDK is TypeScript only, `@avo
 
 | Where you run | The line to run once, from any folder | What it changes |
 | --- | --- | --- |
-| Claude Code | `npx avow-sandbox@latest init claude-code` | Where Claude Code starts no agent yet, makes the one named `agent` in the home folder's `.avow/agents`. It runs `claude mcp add --scope user`, so Claude Code starts your agent in every folder, and prints the line that puts back each Avow entry it removed for that |
+| Claude Code | `npx avow-sandbox@latest init claude-code` | Where Claude Code starts no agent yet, makes the one named `agent` in the home folder's `.avow/agents`. It runs `claude mcp add --scope user`, so Claude Code starts your agent in every folder, and prints the line that puts back each entry it removed for another agent |
 | Claude Desktop | `npx avow-sandbox@latest init claude-desktop` | Edits Claude Desktop's config file and keeps a `.bak` copy of it, with the new entry in place of an Avow one there |
 | Cursor | `npx avow-sandbox@latest init cursor` | Edits Cursor's global `~/.cursor/mcp.json`, with the new entry in place of an Avow one there |
 | VS Code with Copilot | `npx avow-sandbox@latest init vscode` | Runs `code --add-mcp`, which adds it for every workspace |
