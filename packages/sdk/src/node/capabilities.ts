@@ -25,8 +25,8 @@ export interface Works {
   /** What an agent can do, as the words after "It can", with no full stop. */
   readonly does: string
   /**
-   * The first version of `avow-sandbox` whose agents can do all of it, so never one from before any
-   * of its tools.
+   * The first version of `avow-sandbox` that has every one of its tools and whose agents can do all
+   * of it. A tool that did less at first makes it later than the last tool to arrive.
    */
   readonly since: Version
   /** The MCP tools it's done with. Every tool belongs to exactly one entry. */
@@ -212,7 +212,7 @@ slug: docs/reference/what-works-today
 subtitle: ${JSON.stringify(CAPABILITIES_SUMMARY)}
 ---
 
-Everything on this page runs on Tempo's testnet with test dollars. The version is the first \`avow-sandbox\` that can do it, and \`npx avow-sandbox@latest\` always runs the newest one.
+Everything on this page runs on Tempo's testnet with test dollars. The version is the first \`avow-sandbox\` that has every tool in the row and does all the row says, so a tool in it can be older. \`npx avow-sandbox@latest\` always runs the newest one.
 
 ## What an agent can do
 
@@ -220,7 +220,7 @@ Everything on this page runs on Tempo's testnet with test dollars. The version i
 | --- | --- | --- |
 ${WORKS.map((w) => `| [${sentence(w.does).slice(0, -1)}](${w.page}) | ${w.since} | ${w.tools.map((t) => `\`${t}\``).join(', ')} |`).join('\n')}
 
-[MCP tools](/docs/reference/tools) has each tool in full, and [CLI](/docs/reference/cli) has the same steps from a terminal.
+[MCP tools](/docs/reference/tools) has each tool in full, and [CLI](/docs/reference/cli) has most of these steps from a terminal.
 
 ## What it can't do yet
 
@@ -238,7 +238,14 @@ ${NOT_YET.map((n) => `| [${sentence(n.does).slice(0, -1)}](${n.page}) | ${n.toda
 export const CAPABILITIES_HEADING = '## What works today'
 export const capabilitiesSection = (): string => `${CAPABILITIES_HEADING}
 
-This is what runs on testnet, with the version of \`avow-sandbox\` it came with. When your tools are older than a line, tell your person to run \`npx avow-sandbox@latest init\` again and restart their client.
+This is what runs on testnet. Each line names the first version of \`avow-sandbox\` that has every tool in it and does all it says.
+
+When your tools are older than a line, ask your person to update the server and keep the agent they approved. \`npx avow-sandbox@latest agent list\` shows which agent each client starts.
+
+- For an agent with a name, they run \`npx avow-sandbox@latest init --name <your agent> <client>\`.
+- For an agent kept in a folder, they run \`npx avow-sandbox@latest mcp add <client>\` in that folder.
+
+Then they restart the client. Always give the name, since \`init\` without one switches the client to the agent named \`agent\`, which may be a new one with no authority.
 
 ${WORKS.map((w) => `- ${sentence(w.does)} From ${w.since}, with ${w.tools.map((t) => `\`${t}\``).join(', ')}.`).join('\n')}
 

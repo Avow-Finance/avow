@@ -15,7 +15,14 @@ A commitment is the wrong tool for paying as you go. When you pay for what you'v
 
 ## What works today
 
-This is what runs on testnet, with the version of `avow-sandbox` it came with. When your tools are older than a line, tell your person to run `npx avow-sandbox@latest init` again and restart their client.
+This is what runs on testnet. Each line names the first version of `avow-sandbox` that has every tool in it and does all it says.
+
+When your tools are older than a line, ask your person to update the server and keep the agent they approved. `npx avow-sandbox@latest agent list` shows which agent each client starts.
+
+- For an agent with a name, they run `npx avow-sandbox@latest init --name <your agent> <client>`.
+- For an agent kept in a folder, they run `npx avow-sandbox@latest mcp add <client>` in that folder.
+
+Then they restart the client. Always give the name, since `init` without one switches the client to the agent named `agent`, which may be a new one with no authority.
 
 - Set a business up or connect to one, once a person approves with a passkey. From 0.14.0, with `connect`, `status`, `set_up_avow`, `setup_status`, `cancel_setup`, `authority`, `top_up`.
 - Buy what a person asks for in one sentence, inside the limits they approved. From 0.16.0, with `want`, `test_sellers`, `check`, `order`, `withdraw_order`.

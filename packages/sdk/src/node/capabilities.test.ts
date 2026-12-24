@@ -169,6 +169,14 @@ describe('the texts written from it', () => {
     expect(readFileSync(SKILL, 'utf8')).toBe(skillWritten(skill))
   })
 
+  it('never send a person to init without the name of the agent they approved', () => {
+    for (const text of [capabilitiesPage(), capabilitiesSection()]) {
+      const inits = [...text.matchAll(/`npx avow-sandbox@latest init([^`]*)`/g)].map((m) => m[1])
+      for (const rest of inits) expect(rest).toMatch(/^ --name <your agent> <client>$/)
+    }
+    expect(capabilitiesSection()).toContain('init --name <your agent> <client>')
+  })
+
   it('are what the MCP server tells a model first', () => {
     expect(INSTRUCTIONS).toContain(CAPABILITIES_SAID)
     for (const { name } of [...WORKS, ...NOT_YET]) expect(CAPABILITIES_SAID).toContain(name)
