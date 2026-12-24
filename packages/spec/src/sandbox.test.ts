@@ -190,6 +190,29 @@ describe('session events', () => {
 })
 
 describe('refusalSentence', () => {
+  it("says a one-time limit's reserve on its way leaves too little, and never that the mandate allows less", () => {
+    const amounts = {
+      needed: 300_000_000n,
+      left: 1_000_000_000n,
+      authority: 1_000_000_000n,
+      capPerCommitment: 500_000_000n,
+      price: null,
+      priceCapPerCommitment: null,
+      pricePeriodLimit: null,
+      dailyLimit: null,
+      dailyLeft: null,
+    }
+    const said = refusalReason({ code: 'mandate.over_payment_limit', layer: 'avow', amounts })
+    expect(said).toContain(
+      "This booking needs $300, more than is left of the one-time limit on your agent's key once what Avow already approved is counted",
+    )
+    expect(said).not.toContain('mandate lets')
+    const daily = { ...amounts, dailyLimit: 1_000_000_000n }
+    expect(
+      refusalReason({ code: 'mandate.over_payment_limit', layer: 'avow', amounts: daily }),
+    ).toContain("more than is left of the $1,000 your agent's key may move within a day")
+  })
+
   it('gives the refusal, then when the same booking could pass, in one sentence for every side', () => {
     const amounts = {
       needed: dollars(400),

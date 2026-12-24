@@ -271,6 +271,9 @@ const periodOfAmounts = (p: RefusalAmounts['pricePeriodLimit'] | undefined) =>
         p.committed === null ? null : Number(p.committed) / 1_000_000,
       )
 
+/** The figures of a count that couldn't be read. */
+const NOTHING_COUNTED = { committedInPeriod: null, dailyLeft: null, oneTimeLeft: null } as const
+
 /** Whose count a figure comes from, as a sentence says it. */
 const COUNTED_BY = {
   avow: "by Avow's count, which leaves a booking out only once it can never become a commitment, so one your business took back before the seller's deadline to accept still counts",
@@ -1646,15 +1649,13 @@ export function mcpAgent(
     const rule = agent.mandate.message.approvalRule
     const left = await agent.left()
     // One read, so a figure is never told as the other's count.
-    const { by: countedBy, committedInPeriod: committed, dailyLeft } = await agent.counted()
-    const oneTimeLeft = await agent.oneTimeLeft()
+    const counted = await agent.counted()
+    const read = counted.by === 'unread' ? null : counted
+    const { committedInPeriod: committed, dailyLeft, oneTimeLeft } = read ?? NOTHING_COUNTED
     const limit = agent.pricePeriodLimit
-    const now = reservable({
-      left,
-      dailyLeft,
-      oneTimeLeft,
-      period: limit && { ...limit, committed },
-    })
+    // A count Avow couldn't give leaves what the agent can commit unknown, never all of it.
+    const now =
+      read && reservable({ left, dailyLeft, oneTimeLeft, period: limit && { ...limit, committed } })
     const limits = await agent.limits()
     const named = await namerFrom(() =>
       sandboxTestBusinesses({
@@ -1665,14 +1666,16 @@ export function mcpAgent(
     const suppliers = mandateSuppliers(limits.suppliers, agent.suppliers, named)
     return {
       text: [
-        `Your agent can commit up to ${usd(now)} more right now.`,
+        now === null
+          ? "How much more your agent can commit right now isn't known, since Avow's count of what it committed and had approved can't be read. Try again in a minute."
+          : `Your agent can commit up to ${usd(now)} more right now.`,
         `It holds at most ${usd(agent.authority)} in bookings at once, which Avow refuses past and the lock checks against Avow's approval, and ${usd(left)} of that is free.`,
-        `Its key moves at most ${usd(agent.dailyLimit)} a day, a limit your business set on chain, and ${usd(dailyLeft)} of today's is left.`,
+        `Its key moves at most ${usd(agent.dailyLimit)} a day, a limit your business set on chain${read ? `, and ${usd(dailyLeft)} of today's is left` : ''}.`,
         ...(oneTimeLeft === null
           ? []
           : [`Its key has a one-time limit too, with ${usd(oneTimeLeft)} of it left for good.`]),
         priceLimitSentence(agent.priceCapPerCommitment),
-        ...periodLimitSentence(agent.pricePeriodLimit, committed, countedBy),
+        ...periodLimitSentence(agent.pricePeriodLimit, committed, read?.by),
         suppliers.length === 0
           ? 'Its mandate names no supplier.'
           : `Its mandate lets it commit only with ${listed(suppliers.map((s) => s.said))}.`,
@@ -1684,7 +1687,7 @@ export function mcpAgent(
         heldAtOnce: { limit: agent.authority, left },
         movedPerDay: { limit: agent.dailyLimit, left: dailyLeft },
         movedOnceLeft: oneTimeLeft,
-        countedBy,
+        countedBy: counted.by,
         pricePerCommitment: priceLimit(agent.priceCapPerCommitment),
         pricePerPeriod: periodLimit(agent.pricePeriodLimit, committed),
         suppliers: suppliers.map(({ said: _, ...s }) => s),

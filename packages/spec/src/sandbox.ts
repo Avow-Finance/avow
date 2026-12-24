@@ -935,7 +935,15 @@ export function refusalReason(r: Pick<Refused, 'code' | 'layer' | 'amounts'>): s
     case 'keychain.over_one_time_limit':
       return `This booking needs ${formatUsd(needed)}. Your agent had ${formatUsd(left)} left of its ${formatUsd(authority)} held at once, but its key has less of its one-time limit left than that, so ${who} refused it and no money moved. Your business set that one-time limit on chain, it never refills, and no approval from Avow lifts it.`
     case 'mandate.over_payment_limit':
-      return dailyLimit === null || dailyLeft === null || needed > dailyLimit
+      // With no daily limit it's a one-time one, whose figure isn't among the amounts.
+      if (dailyLimit === null || dailyLeft === null) {
+        const limit =
+          dailyLimit === null
+            ? "the one-time limit on your agent's key"
+            : `the ${formatUsd(dailyLimit)} your agent's key may move within a day`
+        return `This booking needs ${formatUsd(needed)}, more than is left of ${limit} once what Avow already approved is counted, so ${who} refused it and no money moved.${onChain}`
+      }
+      return needed > dailyLimit
         ? `This booking needs ${formatUsd(needed)}, more than your mandate lets your agent's key move, so ${who} refused it and no money moved.${onChain}`
         : `This booking needs ${formatUsd(needed)}, and Avow has already approved all but ${formatUsd(dailyLeft)} of the ${formatUsd(dailyLimit)} your agent's key may move within a day, so ${who} refused it and no money moved.${onChain}`
     case 'mandate.over_open_reserves_cap':

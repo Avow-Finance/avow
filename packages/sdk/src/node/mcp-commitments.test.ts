@@ -78,7 +78,9 @@ async function folder(connected = true, oneTimeLimit?: bigint) {
     })
     await store.write('agent', (await made.store.read('agent')) ?? '')
   }
-  const agent = (api: () => Response = () => json({}, 404), zone: string | null = null) =>
+  const noRoute = () =>
+    json({ error: { reason: 'request.invalid', message: 'No such route' } }, 404)
+  const agent = (api: () => Response = noRoute, zone: string | null = null) =>
     mcpAgent(dir, {
       zone: () => zone,
       fetch: (async (input: string | URL | Request) =>

@@ -10,7 +10,7 @@ import {
 } from '@avow-finance/spec'
 import { type Address, type Hex, isAddressEqual } from 'viem'
 import type { AgentKey } from '../agent.js'
-import { AvowApiError, agentRequestKey, avowRequests } from '../http.js'
+import { agentRequestKey, avowRequests, routeAbsent } from '../http.js'
 import { committedWithin, type SandboxStore } from './store.js'
 
 /** What reading an agent's count from Avow takes. */
@@ -41,6 +41,17 @@ export class CountedUnderAnother extends Error {
   }
 }
 
+/** Avow serves a count and couldn't give it now, so nothing says how much is left. */
+export class CountUnread extends Error {
+  constructor(options?: ErrorOptions) {
+    super(
+      "Avow's count of what your agent committed and had approved can't be read right now, so nothing says how much is left. Try again in a minute.",
+      options,
+    )
+    this.name = 'CountUnread'
+  }
+}
+
 /**
  * Reads what Avow counts toward the agent's limits, or null where the deployment has no such route.
  * Anything else that fails throws, so a caller never takes a failed read for room left. Each try
@@ -60,7 +71,7 @@ async function readAgentCount(m: AgentCountInput, excluding?: Hex): Promise<Agen
     body: excluding === undefined ? {} : { excluding },
     read: parseAgentCount,
   }).catch((error: unknown) => {
-    if (error instanceof AvowApiError && error.definite && error.status === 404) return null
+    if (routeAbsent(error)) return null
     throw error
   })
 }
@@ -102,6 +113,7 @@ export async function countedLimits(
 /**
  * What Avow still approves for the key under the mandate's payment limits for the token, in base
  * units, the least any of them leaves, or null when the folder counted or no limit names the token.
+ * It counts a reserve from its approval, so one on its way to the lock already leaves less.
  */
 export function approvalRoom(
   mandate: Mandate,

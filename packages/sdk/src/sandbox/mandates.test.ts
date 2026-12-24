@@ -97,7 +97,10 @@ async function started(suppliers: SandboxSupplier[] = [supplier]) {
   // supplier counts as reached when anything asks it.
   const fetch = (async (input: string | URL | Request) => {
     if (String(input).endsWith(SANDBOX_PATHS.agentCount)) {
-      return Response.json({ error: { code: 'request.invalid' } }, { status: 404 })
+      return Response.json(
+        { error: { reason: 'request.invalid', message: 'No such route' } },
+        { status: 404 },
+      )
     }
     if (!String(input).endsWith(SANDBOX_PATHS.agentMandates)) {
       chain.supplierAsked++
@@ -115,7 +118,10 @@ function mandatesAnswer(): Response {
   }
   return chain.served
     ? Response.json(chain.served)
-    : Response.json({ error: { code: 'request.invalid' } }, { status: 404 })
+    : Response.json(
+        { error: { reason: 'request.invalid', message: 'No such route' } },
+        { status: 404 },
+      )
 }
 
 /** The agent's folder item, enrolled under the first mandate, reaching the suppliers given. */
@@ -276,7 +282,10 @@ describe('the suppliers an agent can book after its mandate is replaced', () => 
       if (path === '/config.json')
         return Response.json(JSON.parse(JSON.stringify(toWire(deployment))))
       if (path === SANDBOX_PATHS.agentMandates) return mandatesAnswer()
-      return Response.json({ error: { code: 'request.invalid' } }, { status: 404 })
+      return Response.json(
+        { error: { reason: 'request.invalid', message: 'No such route' } },
+        { status: 404 },
+      )
     }) as typeof globalThis.fetch
     const server = mcpAgent(dir, { fetch })
     chain.served = await served(first)

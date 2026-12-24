@@ -1,7 +1,7 @@
 import { mkdtempSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { type ApprovalRule, dollars } from '@avow-finance/spec'
+import { type ApprovalRule, dollars, SANDBOX_PATHS } from '@avow-finance/spec'
 import { describe, expect, it, vi } from 'vitest'
 import { folderWithAgent, json, wire } from '../test/agent-folder.js'
 import { deployment, LOCK, supplier } from '../test/sandbox-business.js'
@@ -22,7 +22,11 @@ vi.mock('../moderato.js', async (original) => ({
 
 const { mcpAgent } = await import('./mcp.js')
 
-async function agentWith(approvalRule?: ApprovalRule) {
+async function agentWith(
+  approvalRule?: ApprovalRule,
+  /** What Avow answers when it's asked what it counts, or no such route when left out. */
+  count?: () => Response,
+) {
   const made = await folderWithAgent('sandbox-buyer', {
     suppliers: [supplier.id],
     categories: ['compute'],
@@ -34,12 +38,32 @@ async function agentWith(approvalRule?: ApprovalRule) {
   const fetch = (async (input: string | URL | Request) =>
     new URL(String(input)).pathname === '/config.json'
       ? json(wire(deployment))
-      : json(
-          { error: { reason: 'request.invalid', message: 'No such route' } },
-          404,
-        )) as typeof globalThis.fetch
+      : count && new URL(String(input)).pathname === SANDBOX_PATHS.agentCount
+        ? count()
+        : json(
+            { error: { reason: 'request.invalid', message: 'No such route' } },
+            404,
+          )) as typeof globalThis.fetch
   return mcpAgent(dir, { fetch })
 }
+
+describe("what authority says when Avow's count fails", () => {
+  it("says what's left can't be read, and shows no figure of it", async () => {
+    const agent = await agentWith(undefined, () =>
+      json({ error: { reason: 'request.invalid', message: 'No' } }, 400),
+    )
+    const answer = await agent.call('authority', {})
+    expect(answer.isError).toBe(false)
+    expect(answer.text).toContain("isn't known, since Avow's count")
+    expect(answer.text).not.toMatch(/can commit up to|of today's is left/)
+    expect(answer.structured).toMatchObject({
+      canCommitNow: null,
+      movedPerDay: { left: null },
+      movedOnceLeft: null,
+      countedBy: 'unread',
+    })
+  })
+})
 
 describe('what authority says about asking before a booking', () => {
   it('says nothing of it when the mandate asks no one', async () => {

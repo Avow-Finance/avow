@@ -1,11 +1,11 @@
-import type { CountedNow, SandboxAgent } from '../sandbox/agent.js'
+import type { Counted, SandboxAgent } from '../sandbox/agent.js'
 
 /** What the agent can still reserve, or why nothing says so. */
 export type Allowance =
   /** The business revoked the agent's key, for good. */
   | { at: 'stopped' }
   | { at: 'ended'; until: bigint }
-  /** The mandate, the lock or the keychain couldn't be read. */
+  /** The mandate, the lock, the keychain or Avow's count couldn't be read. */
   | { at: 'unread' }
   | {
       at: 'open'
@@ -21,7 +21,7 @@ export type Allowance =
         limit: number
         periodSeconds: bigint
         committed: number | null
-        from: CountedNow['by']
+        from: Counted['by']
       } | null
       /** Whether a person approves some or all of its bookings first. */
       asksFirst: boolean
@@ -40,11 +40,9 @@ export async function readAllowance(
     if ((await agent.limitsProblem()) !== null) return { at: 'unread' }
     const { until } = await agent.limits()
     if (now >= until) return { at: 'ended', until }
-    const [left, oneTimeLeft, { by, committedInPeriod, dailyLeft }] = await Promise.all([
-      agent.left(),
-      agent.oneTimeLeft(),
-      agent.counted(),
-    ])
+    const [left, counted] = await Promise.all([agent.left(), agent.counted()])
+    if (counted.by === 'unread') return { at: 'unread' }
+    const { by, committedInPeriod, dailyLeft, oneTimeLeft } = counted
     const period = agent.pricePeriodLimit
     return {
       at: 'open',
