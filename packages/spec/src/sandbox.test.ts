@@ -207,6 +207,9 @@ describe('refusalSentence', () => {
       "This booking needs $300, more than is left of the one-time limit on your agent's key once what Avow already approved is counted",
     )
     expect(said).not.toContain('mandate lets')
+    const retry = whenRetryPasses({ code: 'mandate.over_payment_limit', layer: 'avow', amounts })
+    expect(retry).toContain('one-time limit never refills')
+    expect(retry).not.toContain('new mandate')
     const daily = { ...amounts, dailyLimit: 1_000_000_000n }
     expect(
       refusalReason({ code: 'mandate.over_payment_limit', layer: 'avow', amounts: daily }),

@@ -38,7 +38,7 @@ vi.mock('../moderato.js', async (original) => ({
 }))
 
 const { sandboxAgent } = await import('./agent.js')
-const { chooseForWant } = await import('./want.js')
+const { chooseForWant, wantChange } = await import('./want.js')
 
 const SELLER = 'sandbox-00000000000000000000000000000000000000c3'
 const STRANGER = 'sandbox-00000000000000000000000000000000000000d4'
@@ -735,10 +735,11 @@ describe("Avow's count toward the agent's limits", () => {
     })
     expect(await agent.oneTimeLeft()).toBe(0)
     expect(await agent.counted()).toMatchObject({ by: 'avow', dailyLeft: null, oneTimeLeft: 0 })
-    expect(await agent.check(booking(100))).toMatchObject({
-      passes: false,
-      code: 'mandate.over_payment_limit',
-    })
+    const refused = await agent.check(booking(100))
+    expect(refused).toMatchObject({ passes: false, code: 'mandate.over_payment_limit' })
+    // The limit covers the booking, so raising it is no way on.
+    const { code, layer, amounts } = refused as Extract<typeof refused, { passes: false }>
+    expect(wantChange({ code, layer, amounts }, supplier.id, null)).toBeNull()
   })
 
   it('passes a booking Avow would take, though the folder still counts one its seller never accepted', async () => {

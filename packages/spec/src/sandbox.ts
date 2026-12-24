@@ -1087,6 +1087,10 @@ export function whenRetryPasses(
   ) {
     return 'The same booking can pass once enough of what Avow approved is more than a day old, or sooner if one of those reserves turns out never to have landed.'
   }
+  // With no daily limit it's a one-time one, and Avow refuses for what it already approved under it.
+  if (r.code === 'mandate.over_payment_limit' && r.layer === 'avow' && a?.dailyLimit === null) {
+    return "The key's one-time limit never refills, so the same booking can pass only if a reserve Avow already approved for this key turns out never to have landed."
+  }
   if (r.code.startsWith('mandate.')) {
     return 'The same booking can pass only once the business signs a new mandate that allows it.'
   }

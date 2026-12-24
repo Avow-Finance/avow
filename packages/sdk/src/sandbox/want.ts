@@ -471,13 +471,11 @@ export function wantChange(
     const committed = amounts.pricePeriodLimit.committed ?? 0n
     return { kind: 'raise_price_period_limit', to: toDollars(committed + amounts.price) }
   }
-  // A reserve the whole limit covers waits for what Avow already approved to leave its period, and
-  // no higher limit is needed for it.
+  // A reserve the whole limit covers waits for what Avow already approved, to leave a daily limit's
+  // period or, under a one-time limit, never to land. No higher limit is needed for it.
   const { dailyLimit } = amounts
-  if (
-    code === 'mandate.over_payment_limit' &&
-    (dailyLimit === null || amounts.needed > dailyLimit)
-  ) {
+  const covered = dailyLimit === null ? refusal.layer === 'avow' : amounts.needed <= dailyLimit
+  if (code === 'mandate.over_payment_limit' && !covered) {
     return { kind: 'raise_payment_limit', to: toDollars(amounts.needed) }
   }
   return null
