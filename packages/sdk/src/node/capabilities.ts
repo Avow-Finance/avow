@@ -245,7 +245,7 @@ When your tools are older than a line, ask your person to update the server and 
 - For an agent with a name, they run \`npx avow-sandbox@latest init --name <your agent> <client>\`.
 - For an agent kept in a folder, they run \`npx avow-sandbox@latest mcp add <client>\` in that folder.
 
-Then they restart the client. Always give the name, since init without one switches the client to the agent named agent, which may be a new one with no authority.
+Then they restart the client. Always give the name, so the client keeps the agent your person approved.
 
 ${WORKS.map((w) => `- ${sentence(w.does)} From ${w.since}, with ${w.tools.map((t) => `\`${t}\``).join(', ')}.`).join('\n')}
 

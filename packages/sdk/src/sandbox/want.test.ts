@@ -520,12 +520,14 @@ describe('what a want chooses', () => {
       kind: 'no_fit',
       listed: false,
       testSellers: true,
+      fits: 0,
     })
     const { deps: none } = deps({ listed: [testPing] })
     expect(await chooseForWant(none, want)).toEqual({
       kind: 'no_fit',
       listed: true,
       testSellers: false,
+      fits: 0,
     })
   })
 })

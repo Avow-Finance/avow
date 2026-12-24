@@ -25,6 +25,7 @@ import {
   reasonCodeJson,
   runJson,
 } from './session-fields.js'
+import { isWantId } from './want-id.js'
 import type { Parsed } from './wire.js'
 
 export { formatPeriod, formatUsd, formatUtc }
@@ -446,6 +447,21 @@ export const SANDBOX_PATHS = {
   approvalPolicy: '/v1/sandbox/approval-policy',
   /** Where the same key reads the policy the business has, as an `ApprovalPolicy`. */
   approvalPolicyCurrent: '/v1/sandbox/approval-policy/current',
+  /**
+   * Where an agent reports one of its wants, signed by its key under its business's lock, with a
+   * `WantReport`. Avow keeps it for the business's own console, for 90 days, and answers
+   * `{ recorded: true }`. The same report sent again is answered the same, and another under its id
+   * is `sandbox.taken`. A deployment that keeps no reports answers 404. It grants nothing.
+   */
+  wants: '/v1/sandbox/wants',
+  /**
+   * Where the same agent names one commitment or request the want led to, with a `WantLink`. Avow
+   * shows only a record this agent's own key made.
+   */
+  wantLinks: (wantId: string) => {
+    if (!isWantId(wantId)) throw new RangeError(`${wantId} isn't a want's id`)
+    return `/v1/sandbox/wants/${wantId}/links`
+  },
   /** Where a buyer's agent sends an order to another business. */
   mailboxOrders: '/v1/sandbox/mailbox/orders',
   /** Where a supplier's agent reads the orders waiting on it. */

@@ -60,7 +60,13 @@ import {
   toWire,
 } from '@avow-finance/spec'
 import { type Address, type Hex, isAddressEqual, toHex } from 'viem'
-import { AvowApiError, refusedOutright, routeAbsent, signingRequestKey } from '../http.js'
+import {
+  AvowApiError,
+  agentRequestKey,
+  refusedOutright,
+  routeAbsent,
+  signingRequestKey,
+} from '../http.js'
 import { quoteService } from '../service/quote.js'
 import { type SandboxAgent, sandboxAgent } from './agent.js'
 import type { KeptAuction } from './auction-kept.js'
@@ -154,6 +160,14 @@ import { type ThreadSellStep, threadSelling } from './thread-selling.js'
 import { chooseForWant, type Want, type WantChoice, type WantDeps } from './want.js'
 import { bargainForWant, type WantBargainOutcome } from './want-bargain.js'
 import { loadWantPreference } from './want-pick.js'
+import {
+  commitmentOfThread,
+  keepWantChange,
+  type ReportWant,
+  type WantTrace,
+  wantReport,
+  wantReporter,
+} from './want-report.js'
 import { sameWant } from './want-setup.js'
 import {
   inviteeOf,
@@ -257,6 +271,8 @@ export class ReserveUndecided extends Error {
 
 /** How a want ran, as `want` on `sandboxServices` takes it. */
 export interface WantOptions extends Omit<BuyingIntent, 'words' | 'asked'> {
+  /** The setup that already holds what was asked, which the want's report names in its place. */
+  setup?: string
   /** Sends at most one order for the want a folder keeps, given the way it goes out. */
   claim?: (as: TakenAs) => OrderClaim
   /**
@@ -930,7 +946,9 @@ export interface SandboxServices {
    * deadlines are the person's. When the best fit lists over the budget and opens its price, it
    * bargains within the budget with `bargainForWant` instead, through `negotiate`, and funds the
    * agreed terms once they pass the mandate again. Anything that didn't pass comes back as
-   * `findForWant` gave it, with nothing sent.
+   * `findForWant` gave it, with nothing ordered. Either way it reports the want to Avow, for the
+   * people of the business to read, which fails nothing and keeps a finished want waiting at most
+   * 5 seconds.
    */
   want(want: Want, o?: WantOptions & { tender?: false }): Promise<WantOutcome>
   /** The same, with a tender when `tender` is true, which can end as `WantTendered`. */
@@ -949,6 +967,13 @@ export interface SandboxServices {
     want: Want,
     intent?: Omit<BuyingIntent, 'words' | 'asked'>,
   ): Promise<WantTenderStarted | null>
+  /** Sends Avow a want's report, for the people of the business to read. It holds up nothing. */
+  reportWant: ReportWant
+  /**
+   * Reports what `findForWant` chose for a want, as `want` does by itself, for a caller that books
+   * the choice through `order` or `bargain`. `setup` names the setup that holds what was asked.
+   */
+  reportChoice(want: Want, choice: WantChoice, setup?: string): WantTrace | null
   /**
    * Reads the inbox every few seconds and takes each order's next step, until the signal stops it.
    * An order the handler turns away is left to lapse, and `sell` declines the ones it won't quote.
@@ -2167,6 +2192,19 @@ export async function sandboxServices(o: MailboxOptions = {}): Promise<SandboxSe
     beganAsBudget: async () => isSetupBudgetMandate((await buyerAgent()).mandate.message),
   }
   const findForWant = (w: Want) => chooseForWant(wantDeps, w)
+  const reportWant = wantReporter({
+    baseUrl: deployment.apiUrl,
+    key: agentRequestKey(context.agentKey),
+    domain,
+    fetch: context.send,
+  })
+  const reportChoice: SandboxServices['reportChoice'] = (w, choice, setup) => {
+    const trace = reportWant(wantReport(random(16).slice(2), w, choice, setup))
+    if (trace && choice.kind === 'needs_approval' && choice.lift.request) {
+      void keepWantChange(store, trace.wantId, choice.lift.request)
+    }
+    return trace
+  }
 
   // The auction calls load this module themselves, so they're reached once a tender is asked for.
   let auctionsHere: Promise<SandboxAuctions> | undefined
@@ -2279,14 +2317,32 @@ export async function sandboxServices(o: MailboxOptions = {}): Promise<SandboxSe
       }
     }
     const choice = await findForWant(w)
+    const trace = reportChoice(w, choice, p.setup)
+    try {
+      return await carryOut(w, choice, trace, asked)
+    } finally {
+      await trace?.sent()
+    }
+  }
+
+  /** Books or bargains for what a want chose, and names the commitment in its report. */
+  async function carryOut(
+    w: Want,
+    choice: WantChoice,
+    trace: WantTrace | null,
+    p: WantOptions & BuyingIntent,
+  ): Promise<WantOutcome> {
     if (choice.kind === 'bargain') {
       p.onChoice?.(choice)
       const { onMove, onThreadStep, pollEvery, signal } = p
       const outcome = await bargain(choice, w, {
         ...(p.claim ? { claim: p.claim('thread') } : {}),
-        ...intentOf(asked),
+        ...intentOf(p),
         ...(onMove ? { onMove } : {}),
-        ...(onThreadStep ? { onThreadStep } : {}),
+        onThreadStep: (step) => {
+          if (step.step === 'opened') trace?.followed(commitmentOfThread(step.order))
+          onThreadStep?.(step)
+        },
         ...(pollEvery === undefined ? {} : { pollEvery }),
         ...(signal ? { signal } : {}),
       })
@@ -2301,8 +2357,11 @@ export async function sandboxServices(o: MailboxOptions = {}): Promise<SandboxSe
       builtAt: choice.builtAt,
       chosen: wantChosenWords(choice, w),
       ...(p.claim ? { claim: p.claim('order') } : {}),
-      ...intentOf(asked),
-      ...(onStep ? { onStep } : {}),
+      ...intentOf(p),
+      onStep: (step) => {
+        if (step.step === 'ordered') trace?.followed({ commitmentId: step.order.commitmentId })
+        onStep?.(step)
+      },
       ...(pollEvery === undefined ? {} : { pollEvery }),
       ...(signal ? { signal } : {}),
     })
@@ -2708,6 +2767,8 @@ export async function sandboxServices(o: MailboxOptions = {}): Promise<SandboxSe
     withdrawOrder,
     findForWant,
     tenderForWant,
+    reportWant,
+    reportChoice,
     bargain,
     want,
     readThread,

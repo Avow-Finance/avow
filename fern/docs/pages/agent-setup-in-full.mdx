@@ -12,14 +12,14 @@ Every line here needs Node 22.12 or later, and the SDK is TypeScript only, `@avo
 
 | Where you run | The line to run once, from any folder | What it changes |
 | --- | --- | --- |
-| Claude Code | `npx avow-sandbox@latest init claude-code` | Makes the agent named `agent` in the home folder's `.avow/agents` when it's missing, and runs `claude mcp add --scope user` with `--agent agent`, so Claude Code starts that agent in every folder. It first removes each older Avow entry under `avow-sandbox` that would start another agent ahead of it, and prints the line that puts each back |
-| Claude Desktop | `npx avow-sandbox@latest init claude-desktop` | Edits Claude Desktop's config file and keeps a `.bak` copy of it, replacing any `avow-sandbox` entry there |
-| Cursor | `npx avow-sandbox@latest init cursor` | Edits Cursor's global `~/.cursor/mcp.json`, replacing any `avow-sandbox` entry there |
+| Claude Code | `npx avow-sandbox@latest init claude-code` | Where Claude Code starts no agent yet, makes the one named `agent` in the home folder's `.avow/agents`. It runs `claude mcp add --scope user`, so Claude Code starts your agent in every folder, and prints the line that puts back each Avow entry it removed for that |
+| Claude Desktop | `npx avow-sandbox@latest init claude-desktop` | Edits Claude Desktop's config file and keeps a `.bak` copy of it, with the new entry in place of an Avow one there |
+| Cursor | `npx avow-sandbox@latest init cursor` | Edits Cursor's global `~/.cursor/mcp.json`, with the new entry in place of an Avow one there |
 | VS Code with Copilot | `npx avow-sandbox@latest init vscode` | Runs `code --add-mcp`, which adds it for every workspace |
-| Codex | `npx avow-sandbox@latest init codex` | Runs `codex mcp add`, replacing Codex's `avow-sandbox` entry for every folder |
+| Codex | `npx avow-sandbox@latest init codex` | Runs `codex mcp add`, with the new entry in place of Codex's Avow one for every folder |
 | Any other MCP client | `npx avow-sandbox@latest init config` | Makes the agent's folder and prints the `mcpServers` block, and your person pastes it into the client's settings or says you may |
 
-Each line also keeps a copy of the server in the home folder's `.avow-server`, which the client starts, and `npx avow-sandbox@latest update` is the one line that updates it later. `npx avow-sandbox@latest init --name <name>` names the agent, `agent` by default. From the next release, a client that starts an agent already keeps that one unless you name another. Until then, give your agent's name each time you run `init` again. With no client named, `init` sets up the one installed and asks your person which when several are. A good ask reads like this.
+Each line also keeps a copy of the server in the home folder's `.avow-server`, which the client starts, and `npx avow-sandbox@latest update` is the one line that updates it later. `npx avow-sandbox@latest init --name <name>` names the agent, and a client that starts none gets one named `agent` by default. When your client starts an agent already, always give its name, so the client keeps the agent your person approved. With no client named, `init` sets up the one installed and asks your person which when several are. A good ask reads like this.
 
 ```
 May I run `npx avow-sandbox@latest init claude-code`? It downloads Avow's sandbox package

@@ -50,6 +50,10 @@
       "types": "./dist/service-entry.d.ts",
       "default": "./dist/service-entry.js"
     },
+    "./mcp": {
+      "types": "./dist/mcp-entry.d.ts",
+      "default": "./dist/mcp-entry.js"
+    },
     "./cli": "./dist/node/cli.js"
   },
   "bin": {

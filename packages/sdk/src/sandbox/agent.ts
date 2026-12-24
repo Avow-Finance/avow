@@ -139,6 +139,7 @@ import { sandboxTestSellers } from './test-sellers.js'
 import { sandboxTopUp } from './top-up.js'
 import { trustedChainReader } from './trusted-readers.js'
 import { dropWaitingBooking, keepWaitingBooking, waitingBooking } from './waiting-bookings.js'
+import { wantLinker, wantOfChange } from './want-report.js'
 
 /**
  * A booking refused before any money moved, by the SDK, Avow, Avow's relay, the lock or the
@@ -959,6 +960,12 @@ function booker(m: {
   const here = { chainId: deployment.chainId, lock }
   const token = moderatoUsdToken(deployment.token)
   const asking = { apiUrl: deployment.apiUrl, agentKey: m.agentKey, domain, send }
+  const linkWant = wantLinker({
+    baseUrl: deployment.apiUrl,
+    key: agentRequestKey(m.agentKey),
+    domain,
+    fetch: send,
+  })
   /** What holds every way of booking to one purchase, with this folder's service orders too. */
   const asAgent = avowRequests({
     baseUrl: deployment.apiUrl,
@@ -1437,7 +1444,11 @@ function booker(m: {
         now: BigInt(Math.floor(Date.now() / 1000)),
         ceilings,
       })
-      return askForChange(asking, ask)
+      const asked = await askForChange(asking, ask)
+      // The want that found it needs this change names the request, and never holds it up.
+      const wantId = await wantOfChange(m.store, named)
+      if (wantId) void linkWant(wantId, { requestId: asked.request.id })
+      return asked
     },
     dailyLeft: async () => {
       const left = await dailyLeftNow()

@@ -97,6 +97,7 @@ import {
   withWords,
 } from './want-options.js'
 import { isWantPick } from './want-pick.js'
+import { setupWantReport, type WantTrace } from './want-report.js'
 
 /**
  * A want from an agent whose person has no business yet. The agent can't search Avow's directory,
@@ -1601,6 +1602,13 @@ export const carriedBookings = (
 const keptBookings = (pending: PendingWant): readonly BookedWant[] =>
   pending.options?.map((k) => k.booked) ?? (pending.booked ? [pending.booked] : [])
 
+/** The setup that holds what a kept want asked, or nothing once its person moved it elsewhere. */
+export const setupOfWant = ({
+  setup,
+  moved,
+}: Pick<PendingWant, 'setup'> & { moved?: boolean }): string | undefined =>
+  moved ? undefined : (setup?.requestId ?? undefined)
+
 /** Whether two wants ask for the same thing. The zone a time was written in doesn't change it. */
 export const sameWant = (a: Want, b: Want): boolean =>
   a.what === b.what &&
@@ -1642,7 +1650,7 @@ export class SetupBookingOver extends Error {
  * `avow-sandbox want` both fund a setup's booking here.
  */
 export async function bookSetupBooking(
-  services: Pick<SandboxServices, 'buy'>,
+  services: Pick<SandboxServices, 'buy'> & Partial<Pick<SandboxServices, 'reportWant'>>,
   kept: BookedWant,
   o: SetupCallOptions &
     Pick<Parameters<SandboxServices['buy']>[0], 'onStep' | 'signal' | 'pollEvery'> & {
@@ -1652,6 +1660,8 @@ export async function bookSetupBooking(
       passedOver?: string
       /** Withdraws the firm quote asks of the options the person didn't pick. */
       withdraw?: Pick<FirmQuoteAsker, 'withdraw'>
+      /** The kept want, which is reported to Avow under its setup as it's ordered. */
+      reports?: PendingWant
       /** Sends at most one order for the kept want. Left out, whoever calls keeps to that itself. */
       claim?: OrderClaim
       /** The order the booking went out as already, to carry on in place of sending one. */
@@ -1660,8 +1670,19 @@ export async function bookSetupBooking(
       said?: Pick<BuyingIntent, 'words' | 'asked'>
     },
 ): Promise<ApprovedBookingOutcome> {
-  const { onStep, signal, pollEvery, options, passedOver, withdraw, claim, resume, said, ...read } =
-    o
+  const {
+    onStep,
+    signal,
+    pollEvery,
+    options,
+    passedOver,
+    withdraw,
+    claim,
+    resume,
+    said,
+    reports,
+    ...read
+  } = o
   const approval = await readSetupBooking(read)
   if (!approval) return { kind: 'unapproved' }
   const reach = {
@@ -1716,6 +1737,7 @@ export async function bookSetupBooking(
   const seller = listed
     ? { name: listed.name, testBusiness: true }
     : { name: supplier, testBusiness: false }
+  const trace = reports ? reportSetupWant(services, reports, ordered) : null
   const outcome = await services.buy({
     ...(resume === undefined
       ? {
@@ -1736,6 +1758,7 @@ export async function bookSetupBooking(
     ...(signal ? { signal } : {}),
     ...(pollEvery === undefined ? {} : { pollEvery }),
   })
+  await trace?.sent()
   return {
     kind: 'ordered',
     booked: ordered,
@@ -1745,6 +1768,21 @@ export async function bookSetupBooking(
     agentKey: agent.mandate.message.agentKey,
     withdrawn,
   }
+}
+
+/** Reports the want a setup was approved for, with the setup and the booking it led to. */
+function reportSetupWant(
+  services: Partial<Pick<SandboxServices, 'reportWant'>>,
+  kept: PendingWant,
+  ordered: BookedWant,
+): WantTrace | null {
+  const setup = setupOfWant(kept)
+  if (setup === undefined) return null
+  const report = setupWantReport(setup, kept.want, ordered, keptBookings(kept))
+  const trace = report && services.reportWant ? services.reportWant(report) : null
+  trace?.followed({ requestId: setup })
+  trace?.followed({ commitmentId: ordered.booking.commitmentId })
+  return trace
 }
 
 /**

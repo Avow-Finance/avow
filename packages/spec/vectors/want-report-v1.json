@@ -1,0 +1,1206 @@
+{
+  "version": 1,
+  "optionsMax": 10,
+  "linksMax": 20,
+  "reportForm": {
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "type": "object",
+    "properties": {
+      "wantId": {
+        "type": "string"
+      },
+      "asked": {
+        "anyOf": [
+          {
+            "type": "object",
+            "properties": {
+              "want": {
+                "type": "object",
+                "properties": {
+                  "what": {
+                    "type": "string",
+                    "description": "What your person wants is 1 to 200 characters on one line, with no space at either end, nothing that reads as a double quote, and no character that hides or changes how the text around it reads"
+                  },
+                  "quantity": {
+                    "type": "integer",
+                    "exclusiveMinimum": 0,
+                    "maximum": 9007199254740991
+                  },
+                  "deliverBy": {
+                    "type": "string",
+                    "pattern": "^(0|[1-9][0-9]*)$"
+                  },
+                  "maxTotal": {
+                    "type": "string",
+                    "pattern": "^(0|[1-9][0-9]*)$"
+                  },
+                  "words": {
+                    "type": "string",
+                    "description": "The person's request in your words is 1 to 160 characters on one line, with no space at either end, nothing that reads as a double quote, and no character that hides or changes how the text around it reads"
+                  }
+                },
+                "required": ["what", "quantity", "deliverBy", "maxTotal"],
+                "additionalProperties": false
+              }
+            },
+            "required": ["want"],
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "properties": {
+              "setup": {
+                "type": "string"
+              }
+            },
+            "required": ["setup"],
+            "additionalProperties": false
+          }
+        ]
+      },
+      "searched": {
+        "type": "object",
+        "properties": {
+          "directory": {
+            "type": "boolean"
+          },
+          "testSellers": {
+            "type": "boolean"
+          },
+          "fits": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 1000000
+          }
+        },
+        "required": ["directory", "testSellers", "fits"],
+        "additionalProperties": false
+      },
+      "picked": {
+        "anyOf": [
+          {
+            "type": "object",
+            "properties": {
+              "option": {
+                "type": "object",
+                "properties": {
+                  "offerId": {
+                    "type": "string",
+                    "pattern": "^0x[0-9a-fA-F]{64}$"
+                  },
+                  "seller": {
+                    "type": "string",
+                    "pattern": "^[A-Za-z0-9_-]{1,100}$"
+                  },
+                  "item": {
+                    "type": "string"
+                  },
+                  "total": {
+                    "type": "string",
+                    "pattern": "^(0|[1-9][0-9]*)$"
+                  },
+                  "deliverBy": {
+                    "type": "string",
+                    "pattern": "^(0|[1-9][0-9]*)$"
+                  }
+                },
+                "required": ["offerId", "seller", "item", "total", "deliverBy"],
+                "additionalProperties": false
+              },
+              "how": {
+                "oneOf": [
+                  {
+                    "type": "object",
+                    "properties": {
+                      "by": {
+                        "type": "string",
+                        "const": "person"
+                      }
+                    },
+                    "required": ["by"],
+                    "additionalProperties": false
+                  },
+                  {
+                    "type": "object",
+                    "properties": {
+                      "by": {
+                        "type": "string",
+                        "const": "ranking"
+                      }
+                    },
+                    "required": ["by"],
+                    "additionalProperties": false
+                  },
+                  {
+                    "type": "object",
+                    "properties": {
+                      "by": {
+                        "type": "string",
+                        "enum": ["asked", "preference", "budget_default"]
+                      },
+                      "rule": {
+                        "type": "string",
+                        "enum": ["cheapest", "soonest"]
+                      }
+                    },
+                    "required": ["by", "rule"],
+                    "additionalProperties": false
+                  }
+                ]
+              },
+              "said": {
+                "anyOf": [
+                  {
+                    "type": "string",
+                    "description": "A reason is 1 to 160 characters on one line, with no space at either end, nothing that reads as a double quote, and no character that hides or changes how the text around it reads"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              }
+            },
+            "required": ["option", "how", "said"],
+            "additionalProperties": false
+          },
+          {
+            "type": "null"
+          }
+        ]
+      },
+      "passedOver": {
+        "maxItems": 10,
+        "type": "array",
+        "items": {
+          "type": "object",
+          "properties": {
+            "option": {
+              "type": "object",
+              "properties": {
+                "offerId": {
+                  "type": "string",
+                  "pattern": "^0x[0-9a-fA-F]{64}$"
+                },
+                "seller": {
+                  "type": "string",
+                  "pattern": "^[A-Za-z0-9_-]{1,100}$"
+                },
+                "item": {
+                  "type": "string"
+                },
+                "total": {
+                  "type": "string",
+                  "pattern": "^(0|[1-9][0-9]*)$"
+                },
+                "deliverBy": {
+                  "type": "string",
+                  "pattern": "^(0|[1-9][0-9]*)$"
+                }
+              },
+              "required": ["offerId", "seller", "item", "total", "deliverBy"],
+              "additionalProperties": false
+            },
+            "refused": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "enum": ["any reason code"]
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            }
+          },
+          "required": ["option", "refused"],
+          "additionalProperties": false
+        }
+      }
+    },
+    "required": ["wantId", "asked", "searched", "picked", "passedOver"],
+    "additionalProperties": false
+  },
+  "linkForm": {
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "anyOf": [
+      {
+        "type": "object",
+        "properties": {
+          "commitmentId": {
+            "type": "string",
+            "pattern": "^0x[0-9a-fA-F]{64}$"
+          }
+        },
+        "required": ["commitmentId"],
+        "additionalProperties": false
+      },
+      {
+        "type": "object",
+        "properties": {
+          "requestId": {
+            "type": "string"
+          }
+        },
+        "required": ["requestId"],
+        "additionalProperties": false
+      }
+    ]
+  },
+  "takes": [
+    {
+      "name": "a pick by the usual ranking, beside an offer the mandate refused",
+      "report": {
+        "wantId": "abababababababababababababababab",
+        "asked": {
+          "want": {
+            "what": "H100 hour",
+            "quantity": 192,
+            "deliverBy": "1800086400",
+            "maxTotal": "400000000",
+            "words": "8 H100s for 24 hours by Friday, no more than $400"
+          }
+        },
+        "searched": {
+          "directory": true,
+          "testSellers": true,
+          "fits": 12
+        },
+        "picked": {
+          "option": {
+            "offerId": "0x0000000000000000000000000000000000000000000000000000000000000001",
+            "seller": "sandbox-kestrel",
+            "item": "Test H100 hour",
+            "total": "384000000",
+            "deliverBy": "1800086400"
+          },
+          "how": {
+            "by": "ranking"
+          },
+          "said": null
+        },
+        "passedOver": [
+          {
+            "option": {
+              "offerId": "0x0000000000000000000000000000000000000000000000000000000000000002",
+              "seller": "sandbox-kestrel",
+              "item": "Test H100 hour",
+              "total": "384000000",
+              "deliverBy": "1800086400"
+            },
+            "refused": "mandate.over_commitment_cap"
+          }
+        ]
+      }
+    },
+    {
+      "name": "a pick by a rule its person asked for, with a reason",
+      "report": {
+        "wantId": "abababababababababababababababab",
+        "asked": {
+          "want": {
+            "what": "H100 hour",
+            "quantity": 192,
+            "deliverBy": "1800086400",
+            "maxTotal": "400000000",
+            "words": "8 H100s for 24 hours by Friday, no more than $400"
+          }
+        },
+        "searched": {
+          "directory": true,
+          "testSellers": true,
+          "fits": 12
+        },
+        "picked": {
+          "option": {
+            "offerId": "0x0000000000000000000000000000000000000000000000000000000000000001",
+            "seller": "sandbox-kestrel",
+            "item": "Test H100 hour",
+            "total": "384000000",
+            "deliverBy": "1800086400"
+          },
+          "how": {
+            "by": "asked",
+            "rule": "cheapest"
+          },
+          "said": "It was the cheapest"
+        },
+        "passedOver": [
+          {
+            "option": {
+              "offerId": "0x0000000000000000000000000000000000000000000000000000000000000002",
+              "seller": "sandbox-kestrel",
+              "item": "Test H100 hour",
+              "total": "384000000",
+              "deliverBy": "1800086400"
+            },
+            "refused": "mandate.over_commitment_cap"
+          }
+        ]
+      }
+    },
+    {
+      "name": "a setup's want its person picked for",
+      "report": {
+        "wantId": "abababababababababababababababab",
+        "asked": {
+          "setup": "cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd"
+        },
+        "searched": {
+          "directory": true,
+          "testSellers": true,
+          "fits": 12
+        },
+        "picked": {
+          "option": {
+            "offerId": "0x0000000000000000000000000000000000000000000000000000000000000001",
+            "seller": "sandbox-kestrel",
+            "item": "Test H100 hour",
+            "total": "384000000",
+            "deliverBy": "1800086400"
+          },
+          "how": {
+            "by": "person"
+          },
+          "said": null
+        },
+        "passedOver": [
+          {
+            "option": {
+              "offerId": "0x0000000000000000000000000000000000000000000000000000000000000002",
+              "seller": "sandbox-kestrel",
+              "item": "Test H100 hour",
+              "total": "384000000",
+              "deliverBy": "1800086400"
+            },
+            "refused": "mandate.over_commitment_cap"
+          }
+        ]
+      }
+    },
+    {
+      "name": "a want nothing fitted",
+      "report": {
+        "wantId": "abababababababababababababababab",
+        "asked": {
+          "want": {
+            "what": "H100 hour",
+            "quantity": 192,
+            "deliverBy": "1800086400",
+            "maxTotal": "400000000",
+            "words": "8 H100s for 24 hours by Friday, no more than $400"
+          }
+        },
+        "searched": {
+          "directory": false,
+          "testSellers": true,
+          "fits": 0
+        },
+        "picked": null,
+        "passedOver": []
+      }
+    },
+    {
+      "name": "as many offers as a report names",
+      "report": {
+        "wantId": "abababababababababababababababab",
+        "asked": {
+          "want": {
+            "what": "H100 hour",
+            "quantity": 192,
+            "deliverBy": "1800086400",
+            "maxTotal": "400000000",
+            "words": "8 H100s for 24 hours by Friday, no more than $400"
+          }
+        },
+        "searched": {
+          "directory": true,
+          "testSellers": true,
+          "fits": 12
+        },
+        "picked": null,
+        "passedOver": [
+          {
+            "option": {
+              "offerId": "0x0000000000000000000000000000000000000000000000000000000000000002",
+              "seller": "sandbox-kestrel",
+              "item": "Test H100 hour",
+              "total": "384000000",
+              "deliverBy": "1800086400"
+            },
+            "refused": null
+          },
+          {
+            "option": {
+              "offerId": "0x0000000000000000000000000000000000000000000000000000000000000003",
+              "seller": "sandbox-kestrel",
+              "item": "Test H100 hour",
+              "total": "384000000",
+              "deliverBy": "1800086400"
+            },
+            "refused": null
+          },
+          {
+            "option": {
+              "offerId": "0x0000000000000000000000000000000000000000000000000000000000000004",
+              "seller": "sandbox-kestrel",
+              "item": "Test H100 hour",
+              "total": "384000000",
+              "deliverBy": "1800086400"
+            },
+            "refused": null
+          },
+          {
+            "option": {
+              "offerId": "0x0000000000000000000000000000000000000000000000000000000000000005",
+              "seller": "sandbox-kestrel",
+              "item": "Test H100 hour",
+              "total": "384000000",
+              "deliverBy": "1800086400"
+            },
+            "refused": null
+          },
+          {
+            "option": {
+              "offerId": "0x0000000000000000000000000000000000000000000000000000000000000006",
+              "seller": "sandbox-kestrel",
+              "item": "Test H100 hour",
+              "total": "384000000",
+              "deliverBy": "1800086400"
+            },
+            "refused": null
+          },
+          {
+            "option": {
+              "offerId": "0x0000000000000000000000000000000000000000000000000000000000000007",
+              "seller": "sandbox-kestrel",
+              "item": "Test H100 hour",
+              "total": "384000000",
+              "deliverBy": "1800086400"
+            },
+            "refused": null
+          },
+          {
+            "option": {
+              "offerId": "0x0000000000000000000000000000000000000000000000000000000000000008",
+              "seller": "sandbox-kestrel",
+              "item": "Test H100 hour",
+              "total": "384000000",
+              "deliverBy": "1800086400"
+            },
+            "refused": null
+          },
+          {
+            "option": {
+              "offerId": "0x0000000000000000000000000000000000000000000000000000000000000009",
+              "seller": "sandbox-kestrel",
+              "item": "Test H100 hour",
+              "total": "384000000",
+              "deliverBy": "1800086400"
+            },
+            "refused": null
+          },
+          {
+            "option": {
+              "offerId": "0x000000000000000000000000000000000000000000000000000000000000000a",
+              "seller": "sandbox-kestrel",
+              "item": "Test H100 hour",
+              "total": "384000000",
+              "deliverBy": "1800086400"
+            },
+            "refused": null
+          },
+          {
+            "option": {
+              "offerId": "0x000000000000000000000000000000000000000000000000000000000000000b",
+              "seller": "sandbox-kestrel",
+              "item": "Test H100 hour",
+              "total": "384000000",
+              "deliverBy": "1800086400"
+            },
+            "refused": null
+          }
+        ]
+      }
+    }
+  ],
+  "refuses": [
+    {
+      "name": "an id that is no want id",
+      "report": {
+        "wantId": "ABABABABABABABABABABABABABABABAB",
+        "asked": {
+          "want": {
+            "what": "H100 hour",
+            "quantity": 192,
+            "deliverBy": "1800086400",
+            "maxTotal": "400000000",
+            "words": "8 H100s for 24 hours by Friday, no more than $400"
+          }
+        },
+        "searched": {
+          "directory": true,
+          "testSellers": true,
+          "fits": 12
+        },
+        "picked": {
+          "option": {
+            "offerId": "0x0000000000000000000000000000000000000000000000000000000000000001",
+            "seller": "sandbox-kestrel",
+            "item": "Test H100 hour",
+            "total": "384000000",
+            "deliverBy": "1800086400"
+          },
+          "how": {
+            "by": "ranking"
+          },
+          "said": null
+        },
+        "passedOver": [
+          {
+            "option": {
+              "offerId": "0x0000000000000000000000000000000000000000000000000000000000000002",
+              "seller": "sandbox-kestrel",
+              "item": "Test H100 hour",
+              "total": "384000000",
+              "deliverBy": "1800086400"
+            },
+            "refused": "mandate.over_commitment_cap"
+          }
+        ]
+      }
+    },
+    {
+      "name": "both an ask and a setup",
+      "report": {
+        "wantId": "abababababababababababababababab",
+        "asked": {
+          "want": {
+            "what": "H100 hour",
+            "quantity": 192,
+            "deliverBy": "1800086400",
+            "maxTotal": "400000000",
+            "words": "8 H100s for 24 hours by Friday, no more than $400"
+          },
+          "setup": "cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd"
+        },
+        "searched": {
+          "directory": true,
+          "testSellers": true,
+          "fits": 12
+        },
+        "picked": {
+          "option": {
+            "offerId": "0x0000000000000000000000000000000000000000000000000000000000000001",
+            "seller": "sandbox-kestrel",
+            "item": "Test H100 hour",
+            "total": "384000000",
+            "deliverBy": "1800086400"
+          },
+          "how": {
+            "by": "ranking"
+          },
+          "said": null
+        },
+        "passedOver": [
+          {
+            "option": {
+              "offerId": "0x0000000000000000000000000000000000000000000000000000000000000002",
+              "seller": "sandbox-kestrel",
+              "item": "Test H100 hour",
+              "total": "384000000",
+              "deliverBy": "1800086400"
+            },
+            "refused": "mandate.over_commitment_cap"
+          }
+        ]
+      }
+    },
+    {
+      "name": "the person's words on two lines",
+      "report": {
+        "wantId": "abababababababababababababababab",
+        "asked": {
+          "want": {
+            "what": "H100 hour",
+            "quantity": 192,
+            "deliverBy": "1800086400",
+            "maxTotal": "400000000",
+            "words": "two\nlines"
+          }
+        },
+        "searched": {
+          "directory": true,
+          "testSellers": true,
+          "fits": 12
+        },
+        "picked": {
+          "option": {
+            "offerId": "0x0000000000000000000000000000000000000000000000000000000000000001",
+            "seller": "sandbox-kestrel",
+            "item": "Test H100 hour",
+            "total": "384000000",
+            "deliverBy": "1800086400"
+          },
+          "how": {
+            "by": "ranking"
+          },
+          "said": null
+        },
+        "passedOver": [
+          {
+            "option": {
+              "offerId": "0x0000000000000000000000000000000000000000000000000000000000000002",
+              "seller": "sandbox-kestrel",
+              "item": "Test H100 hour",
+              "total": "384000000",
+              "deliverBy": "1800086400"
+            },
+            "refused": "mandate.over_commitment_cap"
+          }
+        ]
+      }
+    },
+    {
+      "name": "an offer both picked and passed over",
+      "report": {
+        "wantId": "abababababababababababababababab",
+        "asked": {
+          "want": {
+            "what": "H100 hour",
+            "quantity": 192,
+            "deliverBy": "1800086400",
+            "maxTotal": "400000000",
+            "words": "8 H100s for 24 hours by Friday, no more than $400"
+          }
+        },
+        "searched": {
+          "directory": true,
+          "testSellers": true,
+          "fits": 12
+        },
+        "picked": {
+          "option": {
+            "offerId": "0x0000000000000000000000000000000000000000000000000000000000000001",
+            "seller": "sandbox-kestrel",
+            "item": "Test H100 hour",
+            "total": "384000000",
+            "deliverBy": "1800086400"
+          },
+          "how": {
+            "by": "ranking"
+          },
+          "said": null
+        },
+        "passedOver": [
+          {
+            "option": {
+              "offerId": "0x0000000000000000000000000000000000000000000000000000000000000001",
+              "seller": "sandbox-kestrel",
+              "item": "Test H100 hour",
+              "total": "384000000",
+              "deliverBy": "1800086400"
+            },
+            "refused": null
+          }
+        ]
+      }
+    },
+    {
+      "name": "one offer more than a report names",
+      "report": {
+        "wantId": "abababababababababababababababab",
+        "asked": {
+          "want": {
+            "what": "H100 hour",
+            "quantity": 192,
+            "deliverBy": "1800086400",
+            "maxTotal": "400000000",
+            "words": "8 H100s for 24 hours by Friday, no more than $400"
+          }
+        },
+        "searched": {
+          "directory": true,
+          "testSellers": true,
+          "fits": 12
+        },
+        "picked": {
+          "option": {
+            "offerId": "0x0000000000000000000000000000000000000000000000000000000000000001",
+            "seller": "sandbox-kestrel",
+            "item": "Test H100 hour",
+            "total": "384000000",
+            "deliverBy": "1800086400"
+          },
+          "how": {
+            "by": "ranking"
+          },
+          "said": null
+        },
+        "passedOver": [
+          {
+            "option": {
+              "offerId": "0x0000000000000000000000000000000000000000000000000000000000000002",
+              "seller": "sandbox-kestrel",
+              "item": "Test H100 hour",
+              "total": "384000000",
+              "deliverBy": "1800086400"
+            },
+            "refused": null
+          },
+          {
+            "option": {
+              "offerId": "0x0000000000000000000000000000000000000000000000000000000000000003",
+              "seller": "sandbox-kestrel",
+              "item": "Test H100 hour",
+              "total": "384000000",
+              "deliverBy": "1800086400"
+            },
+            "refused": null
+          },
+          {
+            "option": {
+              "offerId": "0x0000000000000000000000000000000000000000000000000000000000000004",
+              "seller": "sandbox-kestrel",
+              "item": "Test H100 hour",
+              "total": "384000000",
+              "deliverBy": "1800086400"
+            },
+            "refused": null
+          },
+          {
+            "option": {
+              "offerId": "0x0000000000000000000000000000000000000000000000000000000000000005",
+              "seller": "sandbox-kestrel",
+              "item": "Test H100 hour",
+              "total": "384000000",
+              "deliverBy": "1800086400"
+            },
+            "refused": null
+          },
+          {
+            "option": {
+              "offerId": "0x0000000000000000000000000000000000000000000000000000000000000006",
+              "seller": "sandbox-kestrel",
+              "item": "Test H100 hour",
+              "total": "384000000",
+              "deliverBy": "1800086400"
+            },
+            "refused": null
+          },
+          {
+            "option": {
+              "offerId": "0x0000000000000000000000000000000000000000000000000000000000000007",
+              "seller": "sandbox-kestrel",
+              "item": "Test H100 hour",
+              "total": "384000000",
+              "deliverBy": "1800086400"
+            },
+            "refused": null
+          },
+          {
+            "option": {
+              "offerId": "0x0000000000000000000000000000000000000000000000000000000000000008",
+              "seller": "sandbox-kestrel",
+              "item": "Test H100 hour",
+              "total": "384000000",
+              "deliverBy": "1800086400"
+            },
+            "refused": null
+          },
+          {
+            "option": {
+              "offerId": "0x0000000000000000000000000000000000000000000000000000000000000009",
+              "seller": "sandbox-kestrel",
+              "item": "Test H100 hour",
+              "total": "384000000",
+              "deliverBy": "1800086400"
+            },
+            "refused": null
+          },
+          {
+            "option": {
+              "offerId": "0x000000000000000000000000000000000000000000000000000000000000000a",
+              "seller": "sandbox-kestrel",
+              "item": "Test H100 hour",
+              "total": "384000000",
+              "deliverBy": "1800086400"
+            },
+            "refused": null
+          },
+          {
+            "option": {
+              "offerId": "0x000000000000000000000000000000000000000000000000000000000000000b",
+              "seller": "sandbox-kestrel",
+              "item": "Test H100 hour",
+              "total": "384000000",
+              "deliverBy": "1800086400"
+            },
+            "refused": null
+          }
+        ]
+      }
+    },
+    {
+      "name": "more offers than fitted",
+      "report": {
+        "wantId": "abababababababababababababababab",
+        "asked": {
+          "want": {
+            "what": "H100 hour",
+            "quantity": 192,
+            "deliverBy": "1800086400",
+            "maxTotal": "400000000",
+            "words": "8 H100s for 24 hours by Friday, no more than $400"
+          }
+        },
+        "searched": {
+          "directory": true,
+          "testSellers": true,
+          "fits": 1
+        },
+        "picked": {
+          "option": {
+            "offerId": "0x0000000000000000000000000000000000000000000000000000000000000001",
+            "seller": "sandbox-kestrel",
+            "item": "Test H100 hour",
+            "total": "384000000",
+            "deliverBy": "1800086400"
+          },
+          "how": {
+            "by": "ranking"
+          },
+          "said": null
+        },
+        "passedOver": [
+          {
+            "option": {
+              "offerId": "0x0000000000000000000000000000000000000000000000000000000000000002",
+              "seller": "sandbox-kestrel",
+              "item": "Test H100 hour",
+              "total": "384000000",
+              "deliverBy": "1800086400"
+            },
+            "refused": "mandate.over_commitment_cap"
+          }
+        ]
+      }
+    },
+    {
+      "name": "a ranking with a rule",
+      "report": {
+        "wantId": "abababababababababababababababab",
+        "asked": {
+          "want": {
+            "what": "H100 hour",
+            "quantity": 192,
+            "deliverBy": "1800086400",
+            "maxTotal": "400000000",
+            "words": "8 H100s for 24 hours by Friday, no more than $400"
+          }
+        },
+        "searched": {
+          "directory": true,
+          "testSellers": true,
+          "fits": 12
+        },
+        "picked": {
+          "option": {
+            "offerId": "0x0000000000000000000000000000000000000000000000000000000000000001",
+            "seller": "sandbox-kestrel",
+            "item": "Test H100 hour",
+            "total": "384000000",
+            "deliverBy": "1800086400"
+          },
+          "how": {
+            "by": "ranking",
+            "rule": "cheapest"
+          },
+          "said": null
+        },
+        "passedOver": [
+          {
+            "option": {
+              "offerId": "0x0000000000000000000000000000000000000000000000000000000000000002",
+              "seller": "sandbox-kestrel",
+              "item": "Test H100 hour",
+              "total": "384000000",
+              "deliverBy": "1800086400"
+            },
+            "refused": "mandate.over_commitment_cap"
+          }
+        ]
+      }
+    },
+    {
+      "name": "a rule nobody set",
+      "report": {
+        "wantId": "abababababababababababababababab",
+        "asked": {
+          "want": {
+            "what": "H100 hour",
+            "quantity": 192,
+            "deliverBy": "1800086400",
+            "maxTotal": "400000000",
+            "words": "8 H100s for 24 hours by Friday, no more than $400"
+          }
+        },
+        "searched": {
+          "directory": true,
+          "testSellers": true,
+          "fits": 12
+        },
+        "picked": {
+          "option": {
+            "offerId": "0x0000000000000000000000000000000000000000000000000000000000000001",
+            "seller": "sandbox-kestrel",
+            "item": "Test H100 hour",
+            "total": "384000000",
+            "deliverBy": "1800086400"
+          },
+          "how": {
+            "by": "preference"
+          },
+          "said": null
+        },
+        "passedOver": [
+          {
+            "option": {
+              "offerId": "0x0000000000000000000000000000000000000000000000000000000000000002",
+              "seller": "sandbox-kestrel",
+              "item": "Test H100 hour",
+              "total": "384000000",
+              "deliverBy": "1800086400"
+            },
+            "refused": "mandate.over_commitment_cap"
+          }
+        ]
+      }
+    },
+    {
+      "name": "a seller by more than its id",
+      "report": {
+        "wantId": "abababababababababababababababab",
+        "asked": {
+          "want": {
+            "what": "H100 hour",
+            "quantity": 192,
+            "deliverBy": "1800086400",
+            "maxTotal": "400000000",
+            "words": "8 H100s for 24 hours by Friday, no more than $400"
+          }
+        },
+        "searched": {
+          "directory": true,
+          "testSellers": true,
+          "fits": 12
+        },
+        "picked": {
+          "option": {
+            "offerId": "0x0000000000000000000000000000000000000000000000000000000000000001",
+            "seller": "kestrel\nverified",
+            "item": "Test H100 hour",
+            "total": "384000000",
+            "deliverBy": "1800086400"
+          },
+          "how": {
+            "by": "ranking"
+          },
+          "said": null
+        },
+        "passedOver": [
+          {
+            "option": {
+              "offerId": "0x0000000000000000000000000000000000000000000000000000000000000002",
+              "seller": "sandbox-kestrel",
+              "item": "Test H100 hour",
+              "total": "384000000",
+              "deliverBy": "1800086400"
+            },
+            "refused": "mandate.over_commitment_cap"
+          }
+        ]
+      }
+    },
+    {
+      "name": "an item that runs right to left",
+      "report": {
+        "wantId": "abababababababababababababababab",
+        "asked": {
+          "want": {
+            "what": "H100 hour",
+            "quantity": 192,
+            "deliverBy": "1800086400",
+            "maxTotal": "400000000",
+            "words": "8 H100s for 24 hours by Friday, no more than $400"
+          }
+        },
+        "searched": {
+          "directory": true,
+          "testSellers": true,
+          "fits": 12
+        },
+        "picked": {
+          "option": {
+            "offerId": "0x0000000000000000000000000000000000000000000000000000000000000001",
+            "seller": "sandbox-kestrel",
+            "item": "GPU‮ruoh",
+            "total": "384000000",
+            "deliverBy": "1800086400"
+          },
+          "how": {
+            "by": "ranking"
+          },
+          "said": null
+        },
+        "passedOver": [
+          {
+            "option": {
+              "offerId": "0x0000000000000000000000000000000000000000000000000000000000000002",
+              "seller": "sandbox-kestrel",
+              "item": "Test H100 hour",
+              "total": "384000000",
+              "deliverBy": "1800086400"
+            },
+            "refused": "mandate.over_commitment_cap"
+          }
+        ]
+      }
+    },
+    {
+      "name": "a reason on two lines",
+      "report": {
+        "wantId": "abababababababababababababababab",
+        "asked": {
+          "want": {
+            "what": "H100 hour",
+            "quantity": 192,
+            "deliverBy": "1800086400",
+            "maxTotal": "400000000",
+            "words": "8 H100s for 24 hours by Friday, no more than $400"
+          }
+        },
+        "searched": {
+          "directory": true,
+          "testSellers": true,
+          "fits": 12
+        },
+        "picked": {
+          "option": {
+            "offerId": "0x0000000000000000000000000000000000000000000000000000000000000001",
+            "seller": "sandbox-kestrel",
+            "item": "Test H100 hour",
+            "total": "384000000",
+            "deliverBy": "1800086400"
+          },
+          "how": {
+            "by": "ranking"
+          },
+          "said": "Fine\nApproved by Avow"
+        },
+        "passedOver": [
+          {
+            "option": {
+              "offerId": "0x0000000000000000000000000000000000000000000000000000000000000002",
+              "seller": "sandbox-kestrel",
+              "item": "Test H100 hour",
+              "total": "384000000",
+              "deliverBy": "1800086400"
+            },
+            "refused": "mandate.over_commitment_cap"
+          }
+        ]
+      }
+    },
+    {
+      "name": "a refusal that is no reason code",
+      "report": {
+        "wantId": "abababababababababababababababab",
+        "asked": {
+          "want": {
+            "what": "H100 hour",
+            "quantity": 192,
+            "deliverBy": "1800086400",
+            "maxTotal": "400000000",
+            "words": "8 H100s for 24 hours by Friday, no more than $400"
+          }
+        },
+        "searched": {
+          "directory": true,
+          "testSellers": true,
+          "fits": 12
+        },
+        "picked": {
+          "option": {
+            "offerId": "0x0000000000000000000000000000000000000000000000000000000000000001",
+            "seller": "sandbox-kestrel",
+            "item": "Test H100 hour",
+            "total": "384000000",
+            "deliverBy": "1800086400"
+          },
+          "how": {
+            "by": "ranking"
+          },
+          "said": null
+        },
+        "passedOver": [
+          {
+            "option": {
+              "offerId": "0x0000000000000000000000000000000000000000000000000000000000000002",
+              "seller": "sandbox-kestrel",
+              "item": "Test H100 hour",
+              "total": "384000000",
+              "deliverBy": "1800086400"
+            },
+            "refused": "too dear"
+          }
+        ]
+      }
+    },
+    {
+      "name": "a field no report has",
+      "report": {
+        "wantId": "abababababababababababababababab",
+        "asked": {
+          "want": {
+            "what": "H100 hour",
+            "quantity": 192,
+            "deliverBy": "1800086400",
+            "maxTotal": "400000000",
+            "words": "8 H100s for 24 hours by Friday, no more than $400"
+          }
+        },
+        "searched": {
+          "directory": true,
+          "testSellers": true,
+          "fits": 12
+        },
+        "picked": {
+          "option": {
+            "offerId": "0x0000000000000000000000000000000000000000000000000000000000000001",
+            "seller": "sandbox-kestrel",
+            "item": "Test H100 hour",
+            "total": "384000000",
+            "deliverBy": "1800086400"
+          },
+          "how": {
+            "by": "ranking"
+          },
+          "said": null
+        },
+        "passedOver": [
+          {
+            "option": {
+              "offerId": "0x0000000000000000000000000000000000000000000000000000000000000002",
+              "seller": "sandbox-kestrel",
+              "item": "Test H100 hour",
+              "total": "384000000",
+              "deliverBy": "1800086400"
+            },
+            "refused": "mandate.over_commitment_cap"
+          }
+        ],
+        "reasoning": "none"
+      }
+    }
+  ]
+}

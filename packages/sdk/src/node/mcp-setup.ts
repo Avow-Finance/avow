@@ -35,6 +35,7 @@ import { readTrialProposal } from '../sandbox/trial.js'
 import { type WantWithdrawal, withdrawnWords } from '../sandbox/want-options.js'
 import { cancelWantSetup, personOffset, withdrawSetupQuotes } from '../sandbox/want-setup.js'
 import { carryOn, readWait, WAIT_INPUT, waitFor, waitSentence } from './carry-on.js'
+import { KEY_STAYS } from './mcp-host.js'
 import { refusalCodeOf, refusedAnswer } from './next-step.js'
 import {
   type ApprovalOpener,
@@ -63,9 +64,6 @@ import {
  */
 export const SETUP_TOOLS = ['set_up_avow', 'setup_status', 'cancel_setup'] as const
 export type SetupTool = (typeof SETUP_TOOLS)[number]
-
-const KEY_STAYS =
-  'Your key stays in .avow on this machine. Never print it or send it to anyone, your person included.'
 
 export const SETUP_TOOL_DEFS = [
   {

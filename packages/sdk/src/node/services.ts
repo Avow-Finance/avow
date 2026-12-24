@@ -48,7 +48,7 @@ import {
   sandboxServices,
 } from '../sandbox/services.js'
 import { receiptUrl, verifyUrl } from '../sandbox/session.js'
-import { HOW_TO_BARGAIN, openTermsSentence, readOpenTerms } from './bargain.js'
+import { howToBargain, openTermsSentence, readOpenTerms } from './bargain.js'
 import { bargainWayOut } from './guided-bargain.js'
 import { takeIntentFlags } from './intent-input.js'
 import { withNextStep } from './next-step.js'
@@ -244,9 +244,12 @@ const percent = (bps: number) => `${bps / 100}%`
 
 /**
  * An offer in sentences, with every rule that sets what a booking costs and reserves, for a
- * service or a job.
+ * service or a job. A server that leaves the `negotiate` tool out says so, and none is named.
  */
-export function offerSentences(v: OfferVersion): string[] {
+export function offerSentences(
+  v: OfferVersion,
+  has: { negotiate: boolean } = { negotiate: true },
+): string[] {
   if (isJobOfferVersion(v)) return jobOfferSentences(v)
   const r = v.rules
   const charges = [
@@ -265,14 +268,14 @@ export function offerSentences(v: OfferVersion): string[] {
       ? 'No booking is free to cancel.'
       : `Cancelling is free for ${span(r.freeCancelWindow)} after booking.`,
     ...(v.spec === undefined ? [] : [specSentence(v.spec)]),
-    ...bargainSentences(v),
+    ...bargainSentences(v, has.negotiate),
   ]
 }
 
 /** What an offer opens to bargaining and what stands between that and a bargained booking. */
-function bargainSentences(v: ServiceOfferVersion): string[] {
+function bargainSentences(v: ServiceOfferVersion, withNegotiate: boolean): string[] {
   const open = openTermsSentence(v)
-  return open ? [open, HOW_TO_BARGAIN] : []
+  return open ? [open, howToBargain(withNegotiate)] : []
 }
 
 /** A job offer in sentences, with every rule that sets what a job costs and reserves. */

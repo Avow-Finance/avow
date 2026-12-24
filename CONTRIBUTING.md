@@ -42,7 +42,7 @@ Each package lives in `packages/`. A package stays marked private until it's rea
 
 ### Releasing
 
-1. Bump every public package to the same new version in one pull request, along with both versions in `server.json` and the MCP server's version in `packages/sdk/src/node/mcp.ts`.
+1. Bump every public package to the same new version in one pull request, along with both versions in `server.json` and the MCP server's version in `packages/sdk/src/node/mcp-version.ts`.
 2. Once it merges, a maintainer runs the Release workflow from the Actions tab. It runs the checks, packs each public package, installs the packs into an empty project to prove they run, and publishes whatever npm doesn't have yet.
 3. A package's first publish uses the `NPM_TOKEN` secret in the `npm` environment. Then the package is set on npm to trust this repository's Release workflow, and the token is deleted, so later releases carry no token at all.
 4. Once every package is on npm, the Release workflow publishes the docs site from the same commit, after checking that npm serves every package at that version. A release that stops before npm leaves the docs as they were.
