@@ -161,7 +161,8 @@ describe('the developer pages', () => {
       for (const named of namedFlags(page)) {
         const problem = namedFlagProblem(named)
         if (problem) wrong.push({ page: page.path, line: named.line, problem })
-        if (named.commands.length > 0 && !named.elsewhere && (named.tied || isTaken(named))) continue
+        const held = named.tied || isTaken(named)
+        if (named.commands.length > 0 && !named.elsewhere && held) continue
         // With no command on its line, it has to be a flag some program here reads.
         loose.push(problemLine({ page: page.path, line: named.line, problem: named.flag }))
         if (named.commands.length === 0 && !named.elsewhere && !FLAGS.has(named.flag)) {
