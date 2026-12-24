@@ -9,6 +9,7 @@ import {
   offerDeliveryAfter,
   offerQuote,
   proposedVersion,
+  purchaseIdOf,
   type ReasonCode,
   SERVICE_CATEGORY,
   SERVICE_CHARGE_AFTER,
@@ -53,6 +54,7 @@ import {
   type FirmQuoteWithdrawn,
   sandboxFirmQuoteAsker,
 } from './firm-quote-buying.js'
+import type { BuyingIntent } from './intents.js'
 import type { MandateLimits } from './mandate-limits.js'
 import type { OrderClaim } from './order-claim.js'
 import { bookingAvowHolds, bookingFromQuote } from './quoted-booking.js'
@@ -1664,6 +1666,8 @@ export async function bookSetupBooking(
       claim?: OrderClaim
       /** The order the booking went out as already, to carry on in place of sending one. */
       resume?: string
+      /** What the want says of itself, so asking for it again finds this booking. */
+      said?: Pick<BuyingIntent, 'words' | 'asked'>
     },
 ): Promise<ApprovedBookingOutcome> {
   const {
@@ -1675,6 +1679,7 @@ export async function bookSetupBooking(
     withdraw,
     claim,
     resume,
+    said,
     reports,
     ...read
   } = o
@@ -1742,6 +1747,10 @@ export async function bookSetupBooking(
           fixed: { commitmentId: ordered.booking.commitmentId, salt: ordered.booking.salt },
           chosen: setupChosenWords(options?.length ?? 1, passedOver),
           ...(claim ? { claim } : {}),
+          // The person approved this one booking, so it's one purchase on every machine that
+          // carries it out.
+          ...said,
+          newPurchase: purchaseIdOf(ordered.booking.commitmentId),
         }
       : { resume }),
     humanApproval: approval,

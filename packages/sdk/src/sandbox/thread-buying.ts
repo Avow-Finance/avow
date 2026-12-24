@@ -13,12 +13,14 @@ import {
   openingProposal,
   parseThreadOrderRequest,
   proposedVersion,
+  purchaseIdOf,
   type ReasonCode,
   type ServiceOfferVersion,
   type ServiceQuote,
   type ServiceSettlement,
   serviceQuoteProblem,
   THREAD_MOVE_SECONDS,
+  THREAD_SECONDS,
   type ThreadOrder,
   type ThreadOrderRequest,
   threadStateAt,
@@ -30,6 +32,7 @@ import { AvowApiError, refusedOutright } from '../http.js'
 import type { ServicePreflight } from './agent.js'
 import { keepChoice } from './choices.js'
 import { pause } from './connect.js'
+import { type BuyingIntent, type IntentDesk, unitsOf } from './intents.js'
 import { awaitAccepted } from './mailbox-context.js'
 import type { OrderClaim } from './order-claim.js'
 import type { ReadThread } from './services.js'
@@ -118,6 +121,8 @@ export interface ThreadBuyingDeps {
   }): Promise<ServicePreflight>
   /** Whether the agent's lock already holds a reserve for the commitment. */
   held(commitmentId: Hex): Promise<boolean>
+  /** What holds a thread to one purchase with every other way of buying the same thing. */
+  intents: Pick<IntentDesk, 'begin' | 'resume' | 'accepted' | 'over'>
   /**
    * Funds a checked quote as a service order's quote is funded, under the agent's mandate, unless
    * the lock already holds its reserve, and adds the commitment to the ones the agent made.
@@ -216,23 +221,43 @@ export function threadBuying(deps: ThreadBuyingDeps) {
       ),
     )
 
+  /** Holds an opening to one purchase, and registers it, before it's signed or sent. While sending. */
+  const beginThread = (
+    request: Pick<ThreadOrderRequest, 'orderId'>,
+    move: NegotiationMove,
+    base: ServiceOfferVersion,
+    intent: BuyingIntent,
+  ) =>
+    deps.intents.begin(
+      {
+        ask: unitsOf(base, move.quantity),
+        commitmentId: move.commitmentId,
+        expiresAt: move.builtAt + THREAD_SECONDS,
+        order: { kind: 'thread', orderId: request.orderId },
+      },
+      intent,
+    )
+
   /**
    * Opens a thread order on an offer with the agent's first proposal: the quantity, and a unit
    * price and lead time that default to the offer's own. The proposal is checked against the
    * thread's rules, so it moves only terms the offer opens, keeps a moved lead time in its band and
    * asks no more than the listed price, and against the agent's mandate on the terms it builds.
    * Only then is it signed, kept in the folder and sent. A refusal is a `ThreadMoveRefusal`, and
-   * nothing is signed or sent.
+   * nothing is signed or sent. A purchase of the same thing within the hour throws `AlreadyBought`
+   * the same way.
    */
-  async function openThread(o: {
-    offer: ServiceOfferVersion
-    quantity: number
-    terms?: ProposedTerms
-    /** Why the agent chose this seller, kept beside the thread before it's sent. */
-    chosen?: string
-    /** Opens at most one thread for the want a folder keeps, under the store's sending line. */
-    claim?: OrderClaim
-  }): Promise<ThreadOrder> {
+  async function openThread(
+    o: {
+      offer: ServiceOfferVersion
+      quantity: number
+      terms?: ProposedTerms
+      /** Why the agent chose this seller, kept beside the thread before it's sent. */
+      chosen?: string
+      /** Opens at most one thread for the want a folder keeps, under the store's sending line. */
+      claim?: OrderClaim
+    } & BuyingIntent,
+  ): Promise<ThreadOrder> {
     const { claim } = o
     const now = deps.now()
     const move: NegotiationMove = {
@@ -270,29 +295,27 @@ export function threadBuying(deps: ThreadBuyingDeps) {
         "The buyer's mandate doesn't let this agent propose these terms",
       )
     }
-    const signature = await deps.agentKey.sign({ hash: moveDigest(move, deps.domain), raw: true })
-    const request: ThreadOrderRequest = {
-      orderId: random(16).slice(2),
-      base: o.offer,
-      proposal: { move, signature, quote: null, current: null },
-    }
-    // Kept before it's sent, so a send that ends with no answer is sent again unchanged.
-    const keepIt = async () => {
+    const orderId = random(16).slice(2)
+    const request = await whileSending(deps.store, async (): Promise<ThreadOrderRequest> => {
       await claim?.check()
-      await keep(request)
+      await beginThread({ orderId }, move, o.offer, o)
+      const signature = await deps.agentKey.sign({ hash: moveDigest(move, deps.domain), raw: true })
+      const made = {
+        orderId,
+        base: o.offer,
+        proposal: { move, signature, quote: null, current: null },
+      }
+      // Kept before it's sent, so a send that ends with no answer is sent again unchanged.
+      await keep(made)
       await keepChoice(deps.store, move.commitmentId, o.chosen)
-      await claim?.taken(request.orderId)
-    }
-    if (!claim) {
-      await keepIt()
-      return send(request)
-    }
-    await whileSending(deps.store, keepIt)
+      await claim?.taken(orderId)
+      return made
+    })
     try {
       return await send(request)
     } catch (error) {
-      if (refusedOutright(error)) {
-        await whileSending(deps.store, () => claim.refused(request.orderId))
+      if (claim && refusedOutright(error)) {
+        await whileSending(deps.store, () => claim.refused(orderId))
       }
       throw error
     }
@@ -320,6 +343,8 @@ export function threadBuying(deps: ThreadBuyingDeps) {
     offer: ServiceOfferVersion
     /** Why this seller has the order, kept beside it before it's sent. */
     chosen?: string
+    /** What the want the award answers says of itself, where one asked for it. */
+    said?: Pick<BuyingIntent, 'words' | 'asked'>
   }): Promise<{ orderId: string; opened: ThreadOrder | null }> {
     const awardHash = o.awardHash.toLowerCase() as Hex
     const made = await whileSending(deps.store, async () => {
@@ -377,6 +402,11 @@ export function threadBuying(deps: ThreadBuyingDeps) {
           "The buyer's mandate doesn't let this agent order under the award",
         )
       }
+      // The award names the purchase, so every folder and machine reaches the same intent id.
+      await beginThread(unsigned, move, o.offer, {
+        ...o.said,
+        newPurchase: purchaseIdOf(awardHash),
+      })
       const signature = await deps.agentKey.sign({ hash: moveDigest(move, deps.domain), raw: true })
       const request: ThreadOrderRequest = {
         ...unsigned,
@@ -407,7 +437,10 @@ export function threadBuying(deps: ThreadBuyingDeps) {
       return await deps.open(request)
     } catch (error) {
       // A request Avow refused outright was never held, so there's nothing to carry on.
-      if (refusedOutright(error)) await forget(request.orderId)
+      if (refusedOutright(error)) {
+        await forget(request.orderId)
+        await deps.intents.over(request.proposal.move.commitmentId)
+      }
       throw error
     }
   }
@@ -518,10 +551,18 @@ export function threadBuying(deps: ThreadBuyingDeps) {
     const every = p.pollEvery ?? 3000
     const mine = (await threads()).find((r) => r.orderId === orderId)
     if (!mine) throw new Error(`This agent opened no thread order ${orderId} it's still seeing.`)
+    const { commitmentId } = mine.proposal.move
     const ended = async (outcome: ThreadBuyOutcome) => {
       await forget(orderId)
+      await (outcome.ok ? deps.intents.accepted(commitmentId) : deps.intents.over(commitmentId))
       return outcome
     }
+    await deps.intents.resume(commitmentId).catch(async (error: unknown) => {
+      // Another attempt took this thread's place before a reserve was approved for it, so none is.
+      const replaced = error instanceof AvowApiError && error.reason === 'purchase.superseded'
+      if (replaced && !(await deps.held(commitmentId))) await forget(orderId)
+      throw error
+    })
     let order = await trusted(mine)
     let agreedSaid = false
     for (;;) {
@@ -576,13 +617,13 @@ export function threadBuying(deps: ThreadBuyingDeps) {
    */
   async function negotiate(
     o: (
-      | {
+      | ({
           offer: ServiceOfferVersion
           quantity: number
           terms?: ProposedTerms
           chosen?: string
           claim?: OrderClaim
-        }
+        } & BuyingIntent)
       | { resume: string }
     ) & {
       onStep?: (step: ThreadBuyStep) => void

@@ -1,7 +1,12 @@
 import { mkdtempSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { COMPUTE_CATEGORY, type ReasonCode, TESTNET_DEMO_PROFILE } from '@avow-finance/spec'
+import {
+  COMPUTE_CATEGORY,
+  newPurchaseId,
+  type ReasonCode,
+  TESTNET_DEMO_PROFILE,
+} from '@avow-finance/spec'
 import { encodeFunctionData, erc20Abi } from 'viem'
 import { Account } from 'viem/tempo'
 import { describe, expect, it } from 'vitest'
@@ -86,7 +91,9 @@ describe.skipIf(!live)('a one-time limit of exactly one reserve, on Moderato', (
       // The SDK reads what's left of the one-time limit from the keychain and refuses a second
       // booking before it signs anything. The lock would hold both reserves within its cap, so the
       // cap isn't what refuses.
-      const second = await agent.book({ ...booking, reserve: 1 }).catch((e: unknown) => e)
+      const second = await agent
+        .book({ ...booking, reserve: 1, newPurchase: newPurchaseId() })
+        .catch((e: unknown) => e)
       expect(second).toBeInstanceOf(Refusal)
       expect(second).toMatchObject({ code: 'keychain.over_one_time_limit', layer: 'keychain' })
       expect(await left()).toBe(0n)

@@ -5,9 +5,23 @@
 // file and the code disagree.
 import { writeFileSync } from 'node:fs'
 import { z } from 'zod'
-import { WANT_LINKS_MAX, WANT_OPTIONS_MAX, wantLinkJson, wantReportJson } from '../dist/index.js'
+import {
+  reasonCodeJson,
+  WANT_LINKS_MAX,
+  WANT_OPTIONS_MAX,
+  wantLinkJson,
+  wantReportJson,
+} from '../dist/index.js'
 
-const form = (schema) => z.toJSONSchema(schema, { io: 'input', unrepresentable: 'any' })
+// Reason codes are added all the time, so the form says only where one goes.
+const form = (schema) =>
+  z.toJSONSchema(schema, {
+    io: 'input',
+    unrepresentable: 'any',
+    override: ({ zodSchema, jsonSchema }) => {
+      if (zodSchema === reasonCodeJson) jsonSchema.enum = ['any reason code']
+    },
+  })
 const option = (n, o = {}) => ({
   offerId: `0x${n.toString(16).padStart(64, '0')}`,
   seller: 'sandbox-kestrel',

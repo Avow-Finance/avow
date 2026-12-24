@@ -23,7 +23,8 @@ import {
 import type { Hex } from 'viem'
 import type { JsonFacts } from '../json-facts.js'
 import { SANDBOX_DAILY_LIMIT } from '../sandbox/daily-limit.js'
-import { letWantGo, wantClaim } from '../sandbox/kept-want.js'
+import { AlreadyBought } from '../sandbox/intents.js'
+import { letBoughtGo, letWantGo, wantClaim } from '../sandbox/kept-want.js'
 import type { OrderClaim, TakenAs } from '../sandbox/order-claim.js'
 import {
   type SetupBusinessNeeded,
@@ -83,6 +84,7 @@ import {
 import { UNNAMED_AGENT } from './agent-name.js'
 import { acceptanceAt, bookedHeadLines } from './booked-report.js'
 import { readWait, STATUS_WAIT_MAX } from './carry-on.js'
+import { type NamedIntent, readIntentArgs } from './intent-input.js'
 import type { Followed, mcpSetup, SetupState } from './mcp-setup.js'
 import { openNewSetup, setupAnswer, setupFacts, withdrawnFacts } from './mcp-setup.js'
 import { STRANGERS_WORDS } from './offer-search.js'
@@ -942,6 +944,7 @@ export function wantSetupTool(o: {
   book: (
     want: Want,
     reading?: WantReadingFor,
+    intent?: NamedIntent,
     claim?: (as: TakenAs) => OrderClaim,
     /** The setup that already holds what was asked, for a want kept from one. */
     setup?: string,
@@ -987,7 +990,11 @@ export function wantSetupTool(o: {
    * failure or a closed app loses nothing, and the answer to a failure says what to call next. A
    * want its person has to say again in other words, or whose time has passed, is let go.
    */
-  async function bookKept(pending: PendingWant, businessId: string): Promise<ToolAnswer> {
+  async function bookKept(
+    pending: PendingWant,
+    businessId: string,
+    intent: NamedIntent,
+  ): Promise<ToolAnswer> {
     const { want, booked } = pending
     let moved = pending.moved === true
     let told: ToolAnswer
@@ -1000,9 +1007,15 @@ export function wantSetupTool(o: {
         told = tooLateAnswer(want)
       } else {
         const claim = (as: TakenAs) => wantClaim(store, pending, as)
-        told = await o.book(want, undefined, claim, setupOfWant({ ...pending, moved }))
+        const setup = setupOfWant({ ...pending, moved })
+        told = await o.book(want, undefined, intent, claim, setup)
       }
     } catch (error) {
+      // It was bought already, which the answer says with its receipt.
+      if (error instanceof AlreadyBought) {
+        await letBoughtGo(store, pending, error)
+        throw error
+      }
       // A want booked afresh is held to its kept words against whatever fit it reads now.
       const refused = restateFor(error)
       if (refused) {
@@ -1032,7 +1045,11 @@ export function wantSetupTool(o: {
    * Carries a kept want on: books it once the setup is active, forgets it once the setup ended, or
    * says where the setup stands. Only `want` calls this, since it's the one place a kept want books.
    */
-  async function carryOn(pending: PendingWant, waitMs: number): Promise<ToolAnswer> {
+  async function carryOn(
+    pending: PendingWant,
+    waitMs: number,
+    intent: NamedIntent,
+  ): Promise<ToolAnswer> {
     const now = await setup.standing(waitMs)
     const s = now.state
     if (!(await isOwn(pending, now))) {
@@ -1041,7 +1058,7 @@ export function wantSetupTool(o: {
       if (s.at === 'connected') await letWantGo(store, pending)
       return otherSetupAnswer(s, pending)
     }
-    if (s.at === 'connected') return bookKept(pending, s.businessId)
+    if (s.at === 'connected') return bookKept(pending, s.businessId, intent)
     const told = standingAnswer(s, pending, now.request)
     if (told.structured.status !== 'setup_ended') return told
     // The setup read as over may be the one before this want's, whose own is still on its way, or
@@ -1087,7 +1104,7 @@ export function wantSetupTool(o: {
       // Waiting only carries a kept want on, so a want that proposes or books answers at once.
       const waitMs = readWait(args)
       if (!given) {
-        if (pending) return carryOn(pending, waitMs)
+        if (pending) return carryOn(pending, waitMs, readIntentArgs(args))
         const underWay = await o.wantUnderWay?.(null)
         if (underWay) return underWay
         throw new RangeError(
@@ -1108,7 +1125,7 @@ export function wantSetupTool(o: {
         const limited = args.keep_pick === true && saysOnlyNow(pending.want.words)
         const keep = limited ? undefined : args.keep_pick
         const unused = await unusedPick(pending.want, want.pick, keep)
-        return withUnusedPick(await carryOn(pending, waitMs), unused)
+        return withUnusedPick(await carryOn(pending, waitMs, readIntentArgs(args)), unused)
       }
       // A new want is checked against the person's words before anything is sent, and every
       // answer to it leads with how the agent read it.
@@ -1226,7 +1243,10 @@ export function wantSetupTool(o: {
       // the want here.
       if (unsaid) return restateAnswer(unsaid.detail, 'want.pick_unsaid')
       // The same want asked again while its order is open is carried on, never ordered twice.
-      const underWay = pending ? null : await o.wantUnderWay?.(want)
+      // A call that names a purchase of its own says which it means.
+      const intent = readIntentArgs(args)
+      const names = Object.keys(intent).length > 0
+      const underWay = pending || names ? null : await o.wantUnderWay?.(want)
       if (underWay) return underWay
       // A different want once the agent holds authority books on its own, and the kept one is let
       // go, since the person asked for something else. A booking they approved stays theirs.
@@ -1235,7 +1255,7 @@ export function wantSetupTool(o: {
         !pending.moved &&
         (await isOwn(pending, now).catch(() => true))
       if (pending && !stays) await letWantGo(store, pending)
-      const told = await o.book(worded, reading)
+      const told = await o.book(worded, reading, intent)
       if (!pending || !stays) return told
       return {
         ...told,

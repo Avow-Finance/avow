@@ -2,6 +2,7 @@ import { readFileSync } from 'node:fs'
 import { keccak256, toHex } from 'viem'
 import { describe, expect, it } from 'vitest'
 import { z } from 'zod'
+import { reasonCodeJson } from './session-fields.js'
 import { WANT_LINKS_MAX, WANT_OPTIONS_MAX, wantLinkJson, wantReportJson } from './want-report.js'
 
 /**
@@ -21,12 +22,23 @@ describe('pinned want report vectors', () => {
   }
   // Through JSON, so a field left undefined reads as the file has it, which is not at all.
   const form = (schema: z.ZodType) =>
-    JSON.parse(JSON.stringify(z.toJSONSchema(schema, { io: 'input', unrepresentable: 'any' })))
+    JSON.parse(
+      JSON.stringify(
+        z.toJSONSchema(schema, {
+          io: 'input',
+          unrepresentable: 'any',
+          // Reason codes are added all the time, so the file says only where one goes.
+          override: ({ zodSchema, jsonSchema }) => {
+            if (Object.is(zodSchema, reasonCodeJson)) jsonSchema.enum = ['any reason code']
+          },
+        }),
+      ),
+    )
   const takes = (report: unknown) => wantReportJson.safeParse(report).success
 
   it('stay byte for byte as version 1 has them', () => {
     expect(keccak256(toHex(bytes))).toBe(
-      '0x7077009e697d6b118719aceaee518fb1c08002e8f71cad76d1e4d70c1e96a401',
+      '0x7fbaac1bcee214895b9c572aa29760ae91b57159356c9e9e1c7aea2dc5c043df',
     )
   })
 

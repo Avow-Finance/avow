@@ -20,7 +20,7 @@ import {
 } from '@avow-finance/spec'
 import type { Hex } from 'viem'
 import { describe, expect, it, vi } from 'vitest'
-import { folderWithAgent, json, wire } from '../test/agent-folder.js'
+import { folderWithAgent, json, noPurchaseRoute, wire } from '../test/agent-folder.js'
 import { deployment, LOCK } from '../test/sandbox-business.js'
 
 vi.mock('../moderato.js', async (original) => ({
@@ -100,6 +100,8 @@ function avow(answer: (path: string, body: Record<string, unknown>) => Response 
   const fetch = (async (input: string | URL | Request, init?: RequestInit) => {
     const path = new URL(String(input)).pathname
     paths.push(path)
+    const absent = noPurchaseRoute(path)
+    if (absent) return absent
     if (path === '/config.json') return json(wire(deployment))
     // Avow serves no seller's mandate yet, so a seller sells as it did before.
     if (path === SANDBOX_PATHS.sellerMandates) {
