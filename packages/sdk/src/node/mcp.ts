@@ -123,6 +123,7 @@ import { addRefusal, serverNoAgentWords } from './command-buckets.js'
 import { reservable } from './commitments-allowance.js'
 import { workerFolders } from './delegation.js'
 import { eventSentence } from './event-words.js'
+import { giveAgent } from './give-agent.js'
 import { bargainAsk, bargainWayOut, ignoredWords, openedByAll } from './guided-bargain.js'
 import {
   askLines,
@@ -142,7 +143,6 @@ import { mcpZone } from './local-time.js'
 import { AUCTION_TOOL_DEFS, AUCTION_TOOLS, type AuctionTool, auctionTools } from './mcp-auctions.js'
 import {
   addedLines,
-  addToClient,
   isMcpClient,
   MCP_CLIENTS,
   machine,
@@ -3576,7 +3576,7 @@ async function add(
   const toolSets = given ?? toolSetsHeld(client, place, machine)
   const launch = serverLaunch(place, toolSets, kept.start)
   const next = nextAfterAdd(existsSync(join(place.state, 'agent.json')), client)
-  const added = addToClient(client, launch, { place, next })
+  const added = giveAgent(client, launch, { place, next })
   for (const line of addedLines(added, dir, homedir())) console.log(`\n${line}`)
   if (added.ok) console.log(`\n${toolSetsLine(toolSets)}`)
   return added.ok ? 0 : 1

@@ -18,7 +18,7 @@ import { avow } from '../test/want-setup-avow.js'
 import { type AgentCommandDeps, agentCommand, initCommand, sayNext } from './agent-commands.js'
 import { agentsRoot, existingHomeAgent, folderHoldsAgent, homeAgentNames } from './agent-home.js'
 import type { KeptServer } from './lasting-server.js'
-import { claudeCodeConfig, type McpClient } from './mcp-clients.js'
+import { CLIENT_NAMES, claudeCodeConfig, MCP_CLIENTS, type McpClient } from './mcp-clients.js'
 import { fileStore } from './platform.js'
 import { setupWaits } from './setup-waits.js'
 
@@ -318,7 +318,7 @@ describe('init', () => {
     const repaired = await line('agent', [])
     expect(repaired.args).toEqual(['--agent', 'agent', '--tools', 'selling'])
     expect(repaired.text).toContain('It still lists the tool sets selling, as before.')
-    expect((await line('other', [])).args?.slice(-2)).toEqual(['--agent', 'agent'])
+    expect((await line('other', ['--name', 'agent'])).args?.slice(-2)).toEqual(['--agent', 'agent'])
     expect((await line('agent', ['--tools', 'buying'])).args?.at(-1)).toBe('buying')
   })
 
@@ -328,6 +328,214 @@ describe('init', () => {
       expect(await initCommand(argv, w.deps), argv.join(' ')).toBe(1)
       expect(w.ran).toEqual([])
     }
+  })
+})
+
+describe('init over a client that starts an agent already', () => {
+  type Entry = { args: readonly string[]; env?: Record<string, string> }
+  const OLD = ['/gone/node_modules/@avow-finance/sdk/dist/node/mcp.js']
+
+  /** A client's own settings file, holding one entry under Avow's name for every folder. */
+  function settingsWith(client: McpClient, home: string, { args, env }: Entry): [string, string] {
+    const entry = { type: 'stdio', command: 'node', args, env: env ?? {} }
+    const json = (key: string) => JSON.stringify({ [key]: { 'avow-sandbox': entry } })
+    switch (client) {
+      case 'claude-code':
+        return [claudeCodeConfig({ home, claudeConfigDir: undefined }), json('mcpServers')]
+      case 'claude-desktop':
+        return [join(home, '.config', 'Claude', 'claude_desktop_config.json'), json('mcpServers')]
+      case 'cursor':
+        return [join(home, '.cursor', 'mcp.json'), json('mcpServers')]
+      case 'vscode':
+        return [join(home, '.config', 'Code', 'User', 'mcp.json'), json('servers')]
+      case 'codex': {
+        const table = '[mcp_servers.avow-sandbox]'
+        const vars = env === undefined ? '' : `env = { ${Object.keys(env)[0]} = "x" }\n`
+        return [
+          join(home, '.codex', 'config.toml'),
+          `${table}\ncommand = "node"\nargs = ${JSON.stringify(args)}\n${vars}`,
+        ]
+      }
+    }
+  }
+
+  /** A machine whose clients keep these files, and whose folders are all there. */
+  function over(files: (home: string) => [string, string][], gone: readonly string[] = []) {
+    const w = world()
+    const held = new Map(files(w.home))
+    w.deps.clients.read = (file) => w.written[file] ?? held.get(file) ?? null
+    w.deps.clients.isDir = (path) => !gone.includes(path)
+    return w
+  }
+  const starting = (client: McpClient, ...agent: string[]) =>
+    over((home) => [settingsWith(client, home, { args: [...OLD, ...agent] })])
+
+  /** The arguments after the server's file that the client was given, or null for none. */
+  function given(w: ReturnType<typeof world>, client: McpClient): readonly string[] | null {
+    if (client === 'claude-desktop' || client === 'cursor') {
+      const [file] = settingsWith(client, w.home, { args: [] })
+      const text = w.written[file]
+      return text === undefined ? null : JSON.parse(text).mcpServers['avow-sandbox'].args.slice(1)
+    }
+    const add = w.ran.find((c) => c.includes('add') || c.includes('--add-mcp'))
+    if (add === undefined) return null
+    return client === 'vscode'
+      ? JSON.parse(add[2] as string).args.slice(1)
+      : add.slice(add.indexOf('--') + 3)
+  }
+
+  it.each(MCP_CLIENTS)('keeps the named agent %s starts, says so and makes no other', async (c) => {
+    const w = starting(c, '--agent', 'buyer', '--tools', 'selling')
+    await agentCommand(['create', 'buyer'], w.deps)
+    expect(await initCommand([c], w.deps)).toBe(0)
+    expect(given(w, c)).toEqual(['--agent', 'buyer', '--tools', 'selling'])
+    expect(homeAgentNames(w.home)).toEqual(['buyer'])
+    expect(w.text()).toContain(`${CLIENT_NAMES[c]} already starts your agent named buyer, kept in`)
+    expect(w.text()).toContain(`init --name <name> ${c}`)
+    expect(w.text()).not.toMatch(/This replaced|This command removed/)
+  })
+
+  it.each(MCP_CLIENTS)('keeps the agent in a folder that %s starts everywhere', async (c) => {
+    const w = starting(c, '--dir', '/work/shop')
+    expect(await initCommand([c], w.deps)).toBe(0)
+    expect(given(w, c)).toEqual(['--dir', '/work/shop'])
+    expect(homeAgentNames(w.home)).toEqual([])
+    expect(w.text()).toContain(`${CLIENT_NAMES[c]} already starts the agent in /work/shop`)
+    expect(w.text()).toContain(`${CLIENT_NAMES[c]} now uses the agent in /work/shop`)
+    expect(w.text()).toContain(`agent use <name> ${c} switches`)
+  })
+
+  it.each(MCP_CLIENTS)('makes the agent named agent where %s starts none', async (c) => {
+    const w = over(() => [])
+    expect(await initCommand([c], w.deps)).toBe(0)
+    expect(given(w, c)).toEqual(['--agent', 'agent'])
+    expect(homeAgentNames(w.home)).toEqual(['agent'])
+    expect(w.text()).not.toMatch(/already starts|This replaced|This command removed/)
+  })
+
+  it.each(MCP_CLIENTS)('gives %s the agent named, and says how to go back', async (c) => {
+    for (const [was, back] of [
+      [['--agent', 'buyer'], `agent use buyer ${c}`],
+      [['--dir', '/work/shop'], `agent use <name> ${c}`],
+    ] as const) {
+      const w = starting(c, ...was)
+      expect(await initCommand(['--name', 'seller', c], w.deps)).toBe(0)
+      expect(given(w, c)).toEqual(['--agent', 'seller'])
+      expect(w.text()).not.toContain('already starts')
+      if (c === 'claude-code') {
+        expect(w.text()).toContain('This command removed the older Avow entry')
+        expect(w.text()).toContain(`${OLD[0]} ${was.join(' ')}`)
+        continue
+      }
+      expect(w.text()).toMatch(/This replaced the Avow entry .*which started /)
+      expect(w.text()).toContain(was[0] === '--dir' ? was[1] : 'your agent named buyer')
+      expect(w.text()).toContain(back)
+    }
+  })
+
+  it.each(['claude-code', 'vscode', 'codex'] as const)(
+    'changes nothing where %s keeps settings it cannot read, and asks for a name',
+    async (c) => {
+      const broken = (home: string): [string, string][] => [
+        [settingsWith(c, home, { args: [] })[0], '{ avow-sandbox = '],
+      ]
+      const w = over(broken)
+      expect(await initCommand([c], w.deps)).toBe(1)
+      expect(w.text()).toContain("so this can't say which agent it starts, and nothing changed.")
+      expect(w.text()).toContain(`init --name <name> ${c}`)
+      expect(w.ran).toEqual([])
+      expect(existsSync(join(w.home, '.avow'))).toBe(false)
+      const named = over(broken)
+      expect(await initCommand(['--name', 'seller', c], named.deps)).toBe(0)
+      expect(named.text()).toMatch(/didn't read before this|couldn't be read|isn't JSON|now uses/)
+    },
+  )
+
+  it('takes settings it cannot read for starting none when they never name Avow', async () => {
+    const w = over((home) => [
+      [settingsWith('vscode', home, { args: [] })[0], '{ // mine\n "servers": {} }'],
+    ])
+    expect(await initCommand(['vscode'], w.deps)).toBe(0)
+    expect(given(w, 'vscode')).toEqual(['--agent', 'agent'])
+  })
+
+  it('changes nothing when the folder of the agent a client starts is gone', async () => {
+    const w = over(
+      (home) => [settingsWith('codex', home, { args: [...OLD, '--dir', '/work/shop'] })],
+      ['/work/shop'],
+    )
+    expect(await initCommand(['codex'], w.deps)).toBe(1)
+    expect(w.text()).toContain("the agent in /work/shop, and that folder isn't there now")
+    expect(w.ran).toEqual([])
+    expect(homeAgentNames(w.home)).toEqual([])
+  })
+
+  it.each(['vscode', 'codex'] as const)(
+    "leaves an entry of %s's that is someone's own, or sets variables, as it is",
+    async (c) => {
+      for (const entry of [
+        { args: ['server.js'] },
+        { args: [...OLD, '--agent', 'buyer'], env: { API_TOKEN: 'sk-secret' } },
+      ]) {
+        const w = over((home) => [settingsWith(c, home, entry)])
+        expect(await initCommand(['--name', 'seller', c], w.deps)).toBe(1)
+        expect(w.ran).toEqual([])
+        expect(w.text()).toContain('so it was left as it is and nothing was added')
+        expect(w.text()).not.toContain('sk-secret')
+      }
+    },
+  )
+
+  it('says what Codex lost when it takes the old entry out and refuses the new one', async () => {
+    const w = starting('codex', '--agent', 'buyer')
+    const read = w.deps.clients.read
+    let removed = false
+    w.deps.clients.read = (file) => (removed ? null : read(file))
+    w.deps.clients.run = (_command, args) => {
+      if (args.includes('remove')) removed = true
+      return args.includes('remove')
+    }
+    expect(await initCommand(['--name', 'seller', 'codex'], w.deps)).toBe(1)
+    expect(w.text()).toContain('This took out the Avow entry Codex kept')
+    expect(w.text()).toContain('agent use buyer codex')
+  })
+
+  describe("with the entries Claude Code keeps for one folder's agent", () => {
+    const entry = (...agent: string[]) => ({
+      mcpServers: { 'avow-sandbox': { command: 'node', args: [...OLD, ...agent] } },
+    })
+    const claude = (projects: Record<string, unknown>, user: object = {}) =>
+      over((home) => [
+        [
+          claudeCodeConfig({ home, claudeConfigDir: undefined }),
+          JSON.stringify({ ...user, projects }),
+        ],
+      ])
+
+    it('keeps the one agent they start, in every folder', async () => {
+      const w = claude({ '/work/shop': entry('--dir', '/work/shop') })
+      expect(await initCommand(['claude-code'], w.deps)).toBe(0)
+      expect(given(w, 'claude-code')).toEqual(['--dir', '/work/shop'])
+      expect(homeAgentNames(w.home)).toEqual([])
+    })
+
+    it('asks for a name when they start different agents', async () => {
+      const w = claude({
+        '/work/shop': entry('--dir', '/work/shop'),
+        '/work/farm': entry('--agent', 'buyer'),
+      })
+      expect(await initCommand(['claude-code'], w.deps)).toBe(1)
+      expect(w.text()).toContain('starts a different agent in each of 2 folders')
+      expect(w.ran).toEqual([])
+    })
+
+    it("leaves another agent's folder as it is while it repairs the one kept", async () => {
+      const w = claude({ '/work/shop': entry('--dir', '/work/shop') }, entry('--agent', 'buyer'))
+      expect(await initCommand(['claude-code'], w.deps)).toBe(0)
+      expect(given(w, 'claude-code')).toEqual(['--agent', 'buyer'])
+      expect(w.ran.some((c) => c.includes('local'))).toBe(false)
+      expect(w.text()).toContain('Claude Code still starts another agent in /work/shop')
+    })
   })
 })
 

@@ -304,11 +304,15 @@ const envNames = (entry: ClaudeCodeEntry): string[] =>
  * What a client that keeps one server for every folder says once it holds an agent: which agent it
  * now starts wherever it runs, and how to switch it to another.
  */
-export function everywhereLine(client: McpClient, place: AgentPlace, folders = true): string {
+export function everywhereLine(
+  client: McpClient,
+  { place, keeping = false }: { place: AgentPlace; keeping?: boolean },
+  folders = true,
+): string {
   const name = CLIENT_NAMES[client]
   const where = folders ? ', whichever folder you start it in' : ''
   const switching =
-    place.kind === 'home'
+    place.kind === 'home' || keeping
       ? `npx avow-sandbox agent use <name> ${client} switches ${name} to another agent`
       : `Running this command in another agent's folder switches ${name} to that agent`
   return `${name} now uses ${agentWords(place)}${where}. ${switching}, and a session already open keeps the agent it started with until you restart ${name}.`
@@ -419,17 +423,24 @@ function replacedNote(
   now: ServerAgent | null,
 ): string {
   if (was === null || JSON.stringify(was) === JSON.stringify(now)) return ''
-  const [which, goOn] =
-    was.kind === 'folder'
-      ? [
-          `the agent in ${was.folder}`,
-          `To use that agent by name here instead, run ${inFolder(was.folder, 'npx avow-sandbox agent adopt <name>')}, then npx avow-sandbox agent use <name> ${client}.`,
-        ]
-      : [
-          `your agent named ${was.name}`,
-          `To switch back to it, run npx avow-sandbox agent use ${was.name} ${client}.`,
-        ]
+  const { which, goOn } = replacedAgentWords(was, client)
   return ` This replaced the Avow entry there, which started ${which}, and the file as it was is kept in ${file}.bak. That agent keeps its key where it was, which this command leaves alone. ${goOn}`
+}
+
+/** An agent a client no longer starts, in words, and how to have the client start it again. */
+export function replacedAgentWords(
+  was: ServerAgent,
+  client: McpClient,
+): { which: string; goOn: string } {
+  return was.kind === 'folder'
+    ? {
+        which: `the agent in ${was.folder}`,
+        goOn: `To use that agent by name here instead, run ${inFolder(was.folder, 'npx avow-sandbox agent adopt <name>')}, then npx avow-sandbox agent use <name> ${client}.`,
+      }
+    : {
+        which: `your agent named ${was.name}`,
+        goOn: `To switch back to it, run npx avow-sandbox agent use ${was.name} ${client}.`,
+      }
 }
 
 /** The sentence Start here has a newcomer say to their agent, word for word. */
@@ -484,12 +495,14 @@ export const cursorProjectConfig = (folder: string) => join(folder, '.cursor', '
  * where to find. A client with a command of its own for this gets that command, and a client whose
  * command fails gets the exact line to run. `next` is what to ask the agent once the client has the
  * server. A named agent goes where the client keeps servers for every folder, Cursor's own global
- * file among them, and a folder agent goes where `mcp add` always put it.
+ * file among them, and a folder agent goes where `mcp add` always put it. `keeping` is for an agent
+ * nobody named, which the client starts already: it stays where the client keeps servers for every
+ * folder, and an entry Claude Code keeps for one folder's other agent stays too.
  */
 export function addToClient(
   client: McpClient,
   launch: ServerLaunch,
-  r: { place: AgentPlace; next: string },
+  r: { place: AgentPlace; next: string; keeping?: boolean },
   deps: ClientDeps = machine,
 ): Added {
   const fallback = (line: readonly string[]) => {
@@ -510,7 +523,7 @@ export function addToClient(
       return deps.run(line[0] as string, line.slice(1))
         ? {
             ok: true,
-            message: `Added. ${everywhereLine('codex', r.place)} Start Codex in any folder, then ${r.next}.`,
+            message: `Added. ${everywhereLine('codex', r)} Start Codex in any folder, then ${r.next}.`,
           }
         : { ok: false, message: fallback(line) }
     }
@@ -525,19 +538,19 @@ export function addToClient(
       return deps.run(line[0] as string, line.slice(1))
         ? {
             ok: true,
-            message: `Added to VS Code. ${everywhereLine('vscode', r.place, false)} Open Copilot Chat in agent mode and ${r.next}.`,
+            message: `Added to VS Code. ${everywhereLine('vscode', r, false)} Open Copilot Chat in agent mode and ${r.next}.`,
           }
         : { ok: false, message: fallback(line) }
     }
     case 'cursor': {
-      if (r.place.kind === 'home') {
+      if (r.place.kind === 'home' || r.keeping) {
         const file = cursorGlobalConfig(deps)
         const added = addToFile(file, launch, client, deps)
         return 'problem' in added
           ? { ok: false, message: added.problem }
           : {
               ok: true,
-              message: `Added to ${file}.${added.note} ${everywhereLine('cursor', r.place)} A project whose own .cursor/mcp.json names an avow-sandbox server starts that one there instead. Restart Cursor and ${r.next}.`,
+              message: `Added to ${file}.${added.note} ${everywhereLine('cursor', r)} A project whose own .cursor/mcp.json names an avow-sandbox server starts that one there instead. Restart Cursor and ${r.next}.`,
             }
       }
       // The project's own file, so the server reaches this folder's agent in this project only.
@@ -559,7 +572,7 @@ export function addToClient(
         ? { ok: false, message: added.problem }
         : {
             ok: true,
-            message: `Added to ${file}.${added.note} ${everywhereLine('claude-desktop', r.place, false)} Restart Claude Desktop and ${r.next}.`,
+            message: `Added to ${file}.${added.note} ${everywhereLine('claude-desktop', r, false)} Restart Claude Desktop and ${r.next}.`,
           }
     }
   }
@@ -607,7 +620,7 @@ const sameAgent = (a: readonly string[], b: readonly string[]): boolean =>
  */
 function addToClaudeCode(
   launch: ServerLaunch,
-  r: { place: AgentPlace; next: string },
+  r: { place: AgentPlace; next: string; keeping?: boolean },
   deps: ClientDeps,
   fallback: (line: readonly string[]) => string,
 ): Added {
@@ -639,6 +652,7 @@ function addToClaudeCode(
   const stuck: string[] = []
   const leftAlone: string[] = []
   const withEnv: { folder: string; names: string[] }[] = []
+  const otherAgents: string[] = []
   for (const { folder, entry } of held.local) {
     if (!isAvowServer(entry)) {
       leftAlone.push(folder)
@@ -651,6 +665,10 @@ function addToClaudeCode(
       continue
     }
     if (!deps.isDir(folder)) continue
+    if (r.keeping && !sameAgent(entry.server.args, launch.args)) {
+      otherAgents.push(folder)
+      continue
+    }
     const gone = deps.run('claude', ['mcp', 'remove', '--scope', 'local', launch.name], {
       quiet: true,
       cwd: folder,
@@ -694,7 +712,7 @@ function addToClaudeCode(
     }
   }
   const lines = [
-    `Added. ${everywhereLine('claude-code', r.place)} ${PROJECT_FILE_NOTE} Start Claude Code in any folder by running claude, then ${r.next}.`,
+    `Added. ${everywhereLine('claude-code', r)} ${PROJECT_FILE_NOTE} Start Claude Code in any folder by running claude, then ${r.next}.`,
     ...notes,
     // An older line for this same agent is one this command repaired, with nothing to put back.
     ...removedLines(removed.filter((x) => !x.sameAgent)),
@@ -702,6 +720,11 @@ function addToClaudeCode(
   for (const folder of stuck) {
     lines.push(
       `Claude Code still keeps an older Avow entry for ${folder}, and starts that folder's agent there in place of this one. Run ${inFolder(folder, `claude mcp remove --scope local ${launch.name}`)} to use this agent there too.`,
+    )
+  }
+  for (const folder of otherAgents) {
+    lines.push(
+      `Claude Code still starts another agent in ${folder}, from the entry it keeps for that folder, which this command left as it is.`,
     )
   }
   for (const { folder, names } of withEnv) {
