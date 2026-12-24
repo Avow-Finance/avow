@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { MCP_TOOLS } from './mcp.js'
-import { SLICE_TOOL_DEFS, SLICE_TOOLS } from './mcp-slices.js'
+import { SLICE_TOOL_DEFS, SLICE_TOOLS } from './slice-tool-defs.js'
 
 describe("the MCP server's tools for workers", () => {
   it('serves delegate, slices and end_slice, and nothing that narrows or widens another way', () => {

@@ -128,6 +128,35 @@ describe("the agent's side of the SDK", () => {
     expect(graph('node/mcp.js').has('node/agent-commands.js')).toBe(false)
   })
 
+  it('keeps the MCP tools for a server of your own free of every key and folder but the agent it is given', () => {
+    const loaded = graph('mcp-entry.js')
+    expect(loaded.has('sandbox/agent.js')).toBe(true)
+    expect(loaded.has('node/mcp-agent.js')).toBe(true)
+    expect(BUSINESS_SIDE.filter((m) => loaded.has(m))).toEqual([])
+    // The stdio server answers through the same tools and the same messages.
+    for (const m of ['node/mcp-agent.js', 'node/mcp-messages.js']) {
+      expect(graph('node/mcp.js').has(m), m).toBe(true)
+    }
+    for (const m of [
+      // The entries that make the working folder's .avow the store of an agent that names none.
+      'node.js',
+      'node-agent.js',
+      // The agent kept in a folder, its workers' signer and the clients' own settings.
+      'node/mcp.js',
+      'node/mcp-folder.js',
+      'node/mcp-slices.js',
+      'node/delegation.js',
+      'node/worker-socket.js',
+      'slices/hand-out.js',
+      'slices/parent-signer.js',
+      'node/mcp-clients.js',
+      'node/agent-commands.js',
+      'node/runner.js',
+    ]) {
+      expect(loaded.has(m), m).toBe(false)
+    }
+  })
+
   it("keeps sell-loop to the test buyer's own key, and never the developer's business key", () => {
     // sell-loop sets up a test buyer, a business of its own, whose root key registers it, puts its
     // buying agent's key on and names the seller on its own lock. Those modules load only through

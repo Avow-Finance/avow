@@ -73,7 +73,7 @@ export function openTermsSentence(v: ServiceOfferVersion): string | null {
 
 /**
  * How a buyer's agent reaches an open term, said wherever an offer that opens one is, so nobody
- * reads an open term as a price an order gets.
+ * reads an open term as a price an order gets. It names `negotiate` only where the reader has it.
  */
-export const HOW_TO_BARGAIN =
-  "A term opens only where the seller's newest mandate also lets its agent move it. An order books at the listed terms, and a buyer's agent bargains only by opening a thread order with negotiate."
+export const howToBargain = (withNegotiate: boolean): string =>
+  `A term opens only where the seller's newest mandate also lets its agent move it. An order books at the listed terms, and a buyer's agent bargains only by opening a thread order${withNegotiate ? ' with negotiate' : ''}.`

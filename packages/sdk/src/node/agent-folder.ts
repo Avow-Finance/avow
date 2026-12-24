@@ -5,6 +5,7 @@ import { type AgentPlace, placeOf } from './agent-home.js'
 import { COMMAND_AVAILABILITY } from './availability.js'
 import { TERMS_COMMAND } from './guided-bargain.js'
 import { PUBLISH_FIRST } from './guided-setup.js'
+import { quotedSpans } from './quoted-spans.js'
 import { shellWord } from './shell-words.js'
 import { ASK_CHANGE_FROM_FILE } from './want.js'
 
@@ -99,32 +100,6 @@ const SDK_WORDS = new RegExp(
   SDK_COMMAND_WORDS.map((w) => w.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('|'),
   'g',
 )
-
-/**
- * Text with the spans between double quotes kept apart, since a name another party wrote reaches
- * an answer in double quotes and every string in JSON sits between them. A backslash inside one
- * escapes the next character, as JSON writes a quote inside a string.
- */
-function quotedSpans(text: string): { text: string; quoted: boolean }[] {
-  const parts: { text: string; quoted: boolean }[] = []
-  let start = 0
-  let i = 0
-  while (i < text.length) {
-    if (text[i] !== '"') {
-      i++
-      continue
-    }
-    if (i > start) parts.push({ text: text.slice(start, i), quoted: false })
-    let end = i + 1
-    while (end < text.length && text[end] !== '"') end += text[end] === '\\' ? 2 : 1
-    end = Math.min(end + 1, text.length)
-    parts.push({ text: text.slice(i, end), quoted: true })
-    start = end
-    i = end
-  }
-  if (start < text.length) parts.push({ text: text.slice(start), quoted: false })
-  return parts
-}
 
 /**
  * An answer's text with the command lines in the SDK's own words starting in the agent's folder,
