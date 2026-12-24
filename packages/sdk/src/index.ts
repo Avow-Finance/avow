@@ -38,6 +38,7 @@ export {
   currentLock,
   isAccountLock,
 } from './sandbox/account-lock.js'
+export { CountUnread } from './sandbox/agent-count.js'
 export {
   agentRequest,
   type BidPreflight,
