@@ -277,6 +277,21 @@ export function unitWords(what: string, sold: SoldBy | null): UnitWords | null {
 }
 
 /**
+ * How a total the words state splits, or null unless they also give exactly one count and one
+ * length that multiply to it, as "192 H100 hours (8 H100s for 24 hours)" does. The total alone
+ * passed the quantity, so this only says it back and never decides what passes.
+ */
+function splitOfTotal(read: AskedNumbers, total: number, unit: TimeUnit): QuantitySplit | null {
+  const [counted] = read.counts
+  const count = one(read.counts)
+  const [length] = read.lengths
+  if (!counted || counted.measure || count === null) return null
+  if (!length || read.lengths.length !== 1 || !isPoint(length.amount)) return null
+  const inUnit = inUnitOf(length.amount.low, length.unit, unit)
+  return inUnit !== null && near(count * inUnit, total) ? { count, length: inUnit, unit } : null
+}
+
+/**
  * Whether `want`'s quantity accounts for its person's `words`, and how it splits when the
  * quantity is one count the words gave times one length. The rules are this file's, above.
  */
@@ -331,7 +346,7 @@ export function readAskedQuantity(
   for (const t of read.totals) {
     const inUnit = t.unit === null ? t.amount : inUnitOf(t.amount, t.unit, unit)
     if (inUnit === null) continue
-    if (near(inUnit, q)) return { split: null }
+    if (near(inUnit, q)) return { split: splitOfTotal(read, q, unit) }
     stated.push(inUnit)
   }
   // A total the words state in the seller's unit is no count of things, and the one to suggest.

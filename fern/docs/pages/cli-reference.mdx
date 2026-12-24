@@ -48,8 +48,10 @@ Run each with `npx avow-sandbox <command>`. They need Node 22.12 or later. The A
 
 | Command | Available | What it does |
 | --- | --- | --- |
-| `init [--name <name>] [<client>]` | Testnet | Makes the agent named `agent`, or the name `--name` gives, in your home folder's `.avow/agents`, or picks it when it's there, then gives a client that agent in every folder, the same registration `mcp add` makes. Claude Code gets it at user scope, Cursor in its global `~/.cursor/mcp.json`, and Claude Desktop, VS Code and Codex where they keep servers for every folder. With no client named it sets up the one installed and asks which when several are. `config` prints the `mcpServers` block any other client reads, and `--tools` names the [tool sets](/docs/reference/tools#tool-sets) listed. It ends with what to tell your agent, which is to connect first when you already have an Avow business. When the client's own command isn't installed here, it says so and prints the line to run once it is |
-| `agent list \| create <name> \| use <name> <client> \| adopt <name>` | Testnet | `list` shows your named agents and which agent each client starts. `create` makes a named agent and gives no client it. `use` switches a client to a named agent that exists. `adopt` moves this folder's `.avow` to a named agent in your home folder, deleting nothing, and refuses a name already taken, a `.avow` that is a link, a folder that also keeps a business's key or sell-loop's test buyer, and a folder a listener, an order or a running server's workers signer is using. It names each client that still starts the folder, with the `agent use` line that switches it |
+| `init [--name <name>] [<client>]` | Testnet. The next release adds a kept copy of the server | Makes the agent named `agent`, or the name `--name` gives, in your home folder's `.avow/agents`, or picks it when it's there, then gives a client that agent in every folder, the same registration `mcp add` makes. Claude Code gets it at user scope, Cursor in its global `~/.cursor/mcp.json`, and Claude Desktop, VS Code and Codex where they keep servers for every folder. With no client named it sets up the one installed and asks which when several are. `config` prints the `mcpServers` block any other client reads, and `--tools` names the [tool sets](/docs/reference/tools#tool-sets) listed. The client starts a [kept copy of the server](#the-server-your-clients-start), and running `init` again repairs a line or a copy that stopped working. It ends with what to tell your agent, which is to connect first when you already have an Avow business. When the client's own command isn't installed here, it says so and prints the line to run once it is |
+| `agent list \| create <name> \| use <name> <client> \| adopt <name>` | Testnet. The next release adds a kept copy of the server | `list` shows your named agents and which agent each client starts. `create` makes a named agent and gives no client it. `use` switches a client to a named agent that exists. `adopt` moves this folder's `.avow` to a named agent in your home folder, deleting nothing, and refuses a name already taken, a `.avow` that is a link, a folder that also keeps a business's key or sell-loop's test buyer, and a folder a listener, an order or a running server's workers signer is using. It names each client that still starts the folder, with the `agent use` line that switches it |
+| `update` | Next release | Replaces the [server your clients start](#the-server-your-clients-start) with the one this command carries, so run it as `npx avow-sandbox@latest update`. It says both versions, which clients to restart, and how to move each client still starting another copy, a Claude Code entry for one folder and this folder's Cursor file among them. It changes no client's settings and needs no agent. It exits with 1 rather than go back to an older version, unless you add `--allow-older` |
+| `remove` | Next release | Takes Avow's lines out of your MCP clients and deletes the server they started, and keeps every agent and its key, as [Removing Avow](#removing-avow) says. It exits with 1 when something is left for you to take out |
 | `connect` | Testnet | Connects the agent in this folder to a business through a link where the person signs in or sets up the business and approves. `--business <id>` names one up front, `--name` sets what the console calls it, `--sell` also lets it quote and accept jobs and service orders, and `--try` asks with Avow's trial proposal. `--then <command>` carries on into `try`, `loop`, `order` or `listen` once the agent holds its authority. It stops in your home folder unless an agent is named, as [When nothing chooses an agent](#when-nothing-chooses-an-agent) says |
 | `set-up` | Testnet | Sets up a new business from the agent in this folder. `--proposal <file>` holds the proposal in the shape `set_up_avow` takes, and it prints one link and a pairing code and waits until the agent is connected. With nothing it resumes the folder's setup, `status` reads it and `cancel` takes it back while it waits. `--then <command>` carries on as it does for `connect`. It stops in your home folder unless an agent is named, as `connect` does |
 | `verify <link>` | Testnet | Checks a commitment someone shared against the chain, with `--payee <address>` to check it pays you. It needs no agent or business, and exits with 1 when the chain doesn't back the commitment or it pays someone else |
@@ -57,7 +59,7 @@ Run each with `npx avow-sandbox <command>`. They need Node 22.12 or later. The A
 | `try` | Testnet | Runs one of four scenarios with the agent in this folder, `first-deal`, `limits`, `deal-goes-wrong` or `salesperson`, saying first what it spends in test dollars and what the person will be asked to approve. It approves nothing, and the [walkthroughs](/docs/walkthroughs/overview) describe each |
 | `test-sellers` | Testnet | Lists Avow's test sellers, each a test business, with its business ID and each item it sells at its price per unit, so a proposal's `buyer.suppliers` can name one before setup. Nothing a test seller sells is delivered or billed. It needs no agent or business |
 | `top-up` | Testnet | Asks the sandbox faucet for more test dollars for the business of the agent in this folder, sent to its account and never its lock. A business gets one a day |
-| `mcp add <client>` | Testnet | Adds the agent in this folder's `.avow` as an MCP server to `claude-code`, `claude-desktop`, `cursor`, `vscode` or `codex`, the way agents were added before `init`. It adds nothing for a folder that keeps no agent, and in a folder create-avow-agent made it says to run `npm start` first. Claude Code, Claude Desktop, VS Code and Codex then start this agent in every folder, and running it in another agent's folder switches them to that agent. Cursor reads `.cursor/mcp.json` in this folder alone. `mcp add config` prints the `mcpServers` block any other client reads. `--tools selling,workers` lists those [tool sets](/docs/reference/tools#tool-sets) beside buying, and `--tools all` lists every tool |
+| `mcp add <client>` | Testnet. The next release adds a kept copy of the server | Adds the agent in this folder's `.avow` as an MCP server to `claude-code`, `claude-desktop`, `cursor`, `vscode` or `codex`, the way agents were added before `init`. It adds nothing for a folder that keeps no agent, and in a folder create-avow-agent made it says to run `npm start` first. Claude Code, Claude Desktop, VS Code and Codex then start this agent in every folder, and running it in another agent's folder switches them to that agent. Cursor reads `.cursor/mcp.json` in this folder alone. `mcp add config` prints the `mcpServers` block any other client reads. `--tools selling,workers` lists those [tool sets](/docs/reference/tools#tool-sets) beside buying, and `--tools all` lists every tool |
 | `offer publish` | Testnet | Publishes an offer of a service from `--name`, `--summary`, `--price`, `--evidence`, `--late-cancellation` and `--no-show`, and writes the file a buyer's agent orders from. `--lead-hours`, `--max`, `--per-day`, `--free-cancel-hours`, `--payment` and `--due-days` set the rest, and `--bargain` with `--lead-hours-min` and `--lead-hours-max` opens terms to bargaining. `offer list` shows what's published, and `offer withdraw <id>` takes one back. `offer list-with-avow <id>` lists a published offer with Avow, `offer withdraw-from-avow <id>` takes the listing away, and `offer listed-with-avow` shows what Avow lists. `offer search --budget <dollars>` searches Avow's directory as `search_offers` does, with `--query`, `--kind`, `--quantity`, `--deliver-by` and `--needing-approval` |
 | `want` | Testnet | Does what the `want` tool does from `--what <words>`, `--quantity <n>`, `--by <day or time>` and `--max-total <dollars>`, and prints each step of the order, or of the bargain when it bargains. `--by` takes a day such as `2027-01-15`, or a time with or without its offset from UTC. Without an offset it's read in this computer's time zone, and where that may not be yours, such as over SSH or in a container, it books nothing and asks for the offset. It exits with 1 when nothing was reserved, a needs approval answer and a bargain with no agreement among those. For an agent with no business yet, named with `--agent <name>`, such as one `agent create` just made, it proposes a setup built from the best test seller's fit, prints the link and waits for the person. `--name` is optional there, and `--business` and `--country` are needed only where Avow still needs them from the agent, which the command then says. Where it doesn't, the setup page fills in what's left out. Once the setup is active it funds exactly the one booking a setup approved, through the same path as the `want` tool and with no other order, or bargains and then books for a fit it bargains for. With no agent named, in a folder that keeps none, it stops before it makes one |
 | `order` | Testnet | Orders units of a supplier's offer with `--offer <file>` and `--quantity`, or the demo job from another business with `--supplier <id>`. Either way it checks the quote, funds it and waits for the acceptance. An order of an offer the supplier hasn't answered is withdrawn and sent again for up to an hour from the first, and a later run carries on the same hour |
@@ -82,3 +84,58 @@ Run each with `npx avow-sandbox <command>`. They need Node 22.12 or later. The A
 | `fresh` | Testnet | Moves the sample business aside, keys and all, and sets up a fresh one |
 
 `npx avow-sandbox help` prints the commands a developer starts with, `npx avow-sandbox <command> --help` prints one command's own help and runs nothing, and `npx avow-sandbox help --all` prints this whole list with every option. `npx avow-sandbox --version` prints the version.
+
+## The server your clients start
+
+`init`, `agent use` and `mcp add` keep one copy of Avow's MCP server in `.avow-server` in your home folder, and every client you set up starts that copy. Clearing npm's cache doesn't touch it, and it starts with no network.
+
+| File | What it is |
+| --- | --- |
+| `node/mcp.js` | The server and everything it imports, in one file. Its first line gives its version and the sha256 of the rest |
+| `find-node` | On macOS and Linux, a short script the client runs. It starts the server with the Node that set the client up, or another on your computer from 22.12 on when that one is gone. It passes over a [project's own Node](#a-projects-own-node), and one that a version manager would have to download |
+| `package.json` | Tells Node the server is an ES module |
+
+**Updating.** Nothing updates the copy by itself. `npx avow-sandbox@latest update` replaces it, and each client uses the new one after a restart. `init`, `agent use` and `mcp add` from a newer version replace it too and say so. From an older version they leave it, and `find-node` with it. One command changes the copy at a time, and another waits up to 30 seconds for it. If a computer lost power part way and the lock still stands, the command names the file to remove.
+
+**Going back.** `npx avow-sandbox@<version> update --allow-older` puts an older version back, for any version that has `update`.
+
+**Who can write there.** The commands stop when someone else owns or can write to your home folder, `.avow-server` or a file in it, and when `.avow-server` or a file in it is a link. They say what to fix, and change nothing. Your home folder itself may be a link.
+
+**Checking it.** `node/mcp.js` is the same as `dist/server/mcp.js` in the `@avow-finance/sdk` package at that version, which npm lists with its provenance, the workflow and commit that built it.
+
+**On Windows** the client runs the copy with Node itself, by its full path. Run `init` again if you move Node.
+
+A client set up before this keeps the line it has, which can stop when npm clears its cache or Node moves. Run `init` again, or `mcp add` in an older agent's folder, to move it to the copy.
+
+### A project's own Node
+
+A project can carry a Node of its own, as npm's `node` package does in `node_modules`, and `npx` run in that project uses it. Avow doesn't have your clients run one of these beside your agent's key.
+
+- A Node under any `node_modules`, or in a Python virtual environment.
+- A Node under the folder you ran the command in, or under a folder above it. Your home folder, the folders it's in, and shared folders such as `/usr/local` and `/opt` don't count.
+
+It picks another Node on your computer and says which. When there's no other it stops, and running the command from your home folder can find one.
+
+## Removing Avow
+
+```bash
+npx avow-sandbox@latest remove
+```
+
+It takes every entry that starts Avow's server out of Claude Code, Claude Desktop, Cursor, VS Code and Codex, whatever its name, then deletes the files Avow put in `.avow-server`. A settings file it edits is kept as it was beside it, ending in `.bak`.
+
+It names what it leaves for you to take out, and the server stays until you have.
+
+- An entry that sets environment variables, or that someone wrote in a form of their own, such as one that starts the server from a folder it names in `cwd`.
+- An entry in a project's `.mcp.json`, `.vscode/mcp.json` or `.codex/config.toml`, which others may share. It looks in the folder you run it in, and in each one Claude Code or Codex keeps a record of.
+- A settings file it can't read or write.
+
+It deletes nothing in `.avow-server` while that folder holds anything Avow didn't put there, going by what each file holds as well as its name. Cursor and VS Code don't list their projects, so run it in each project whose own `.cursor/mcp.json` or `.vscode/mcp.json` starts Avow. If you pasted Avow's block into another client, take it out there too.
+
+It keeps your agents and their keys, in `.avow` in your home folder and in the `.avow` of any folder you set an agent up in.
+
+<Warning>
+Deleting an `.avow` folder deletes the keys of the agents in it for good. Nothing brings a key back, and a new agent needs a new approval.
+</Warning>
+
+Removing Avow from a computer ends no agent's authority. Your business's administrator revokes an agent in the console.

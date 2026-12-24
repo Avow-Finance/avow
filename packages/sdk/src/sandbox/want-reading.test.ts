@@ -23,6 +23,13 @@ describe('wantReading', () => {
     )
   })
 
+  it('says the split when the words state the total beside the count and length', () => {
+    const words = '192 H100 hours (8 H100s for 24 hours) by Friday, no more than $400'
+    expect(wantReading(want('H100 hour', 192, words))).toBe(
+      '8 H100s × 24 hours = 192 H100 hours, by Fri 18 Dec, 11:59 pm (UTC+9), at most $400.',
+    )
+  })
+
   it('says the units alone when the words gave no count to split by', () => {
     expect(wantReading(want('H100 hour', 100, '100 H100 hours by Friday'))).toBe(
       '100 H100 hours, by Fri 18 Dec, 11:59 pm (UTC+9), at most $400.',
