@@ -7,7 +7,14 @@ import {
 } from '@avow-finance/spec'
 import type { Hex } from 'viem'
 import { sandboxBookingRefresher } from '../sandbox/booking-refresh.js'
-import { bookKeptBooking, letWantGo, wantClaim, wantUnderWay } from '../sandbox/kept-want.js'
+import { AlreadyBought, earlierSentence } from '../sandbox/intents.js'
+import {
+  bookKeptBooking,
+  letBoughtGo,
+  letWantGo,
+  wantClaim,
+  wantUnderWay,
+} from '../sandbox/kept-want.js'
 import { type TakenAs, WantTaken } from '../sandbox/order-claim.js'
 import {
   type SandboxServices,
@@ -56,11 +63,14 @@ import {
 } from '../sandbox/want-setup.js'
 import { AWARD_COMMANDS, awardBookedHead } from './auction-words.js'
 import { namerFrom } from './business-words.js'
+import { alreadyBoughtLines, carriesOn, type NamedIntent, takeIntentFlags } from './intent-input.js'
 import { commandZone } from './local-time.js'
 import { withNextStep } from './next-step.js'
 import { fileStore } from './platform.js'
-import { orderSentence } from './services.js'
+import { orderSentence, outcomeSentence } from './services.js'
 import { withCancelLine } from './set-up.js'
+import { COMMAND_MOVES } from './thread-commands.js'
+import { threadOutcomeSentence } from './thread-tools.js'
 import { NEVER_HEARD } from './unheard-want.js'
 import { candidateWords, readWantArgs, wantOutcomeLines, wantRefusal } from './want.js'
 import { bargainedLines, bargainReceipt, bargainStartWords } from './want-bargain.js'
@@ -415,6 +425,61 @@ async function resumeKeptSetup(
 }
 
 /**
+ * Carries on an order a run of this folder stopped in the middle of, and says where it got to, or
+ * says what the purchase already made is. True unless the order ended with nothing booked.
+ */
+async function carryOnEarlier(
+  services: SandboxServices,
+  error: AlreadyBought,
+  io: Pick<WantCommandIo, 'store' | 'out' | 'signal' | 'pollEvery' | 'fetch'>,
+): Promise<boolean> {
+  const { earlier } = error
+  const clock = () => BigInt(Math.floor(Date.now() / 1000))
+  if (!carriesOn(earlier)) {
+    const { name } = await namerFrom(() =>
+      sandboxTestBusinesses(io.fetch ? { fetch: io.fetch } : {}),
+    )
+    for (const line of alreadyBoughtLines(error, clock(), name)) io.out(line)
+    return true
+  }
+  // Funding what a person approved takes their approval, which only the kept want leads to.
+  const waits = await loadPendingWant(io.store)
+  if (waits?.order?.id === earlier.order.orderId) {
+    io.out(
+      `${earlierSentence(earlier, clock())} It's the booking your person approved with the setup, for ${quotedText(waits.want.what)}. Run avow-sandbox want with that want's flags to carry it on.`,
+    )
+    return false
+  }
+  io.out(`${earlierSentence(earlier, clock())} Carrying it on.`)
+  const seeing = {
+    signal: io.signal,
+    ...(io.pollEvery ? { pollEvery: io.pollEvery } : {}),
+  }
+  const { kind, orderId } = earlier.order
+  if (kind === 'thread') {
+    const outcome = await services.negotiate({ resume: orderId, ...seeing })
+    if (!outcome.ok) {
+      const next = outcome.turn === 'buyer' ? ` Then run negotiate ${orderId} to carry it on.` : ''
+      io.out(`${threadOutcomeSentence(outcome, COMMAND_MOVES)}${next}`)
+      return outcome.turn === 'buyer'
+    }
+  } else {
+    const outcome = await services.buy({
+      resume: orderId,
+      ...seeing,
+      onStep: (step) => io.out(stepLine(step)),
+    })
+    if (!outcome.ok) {
+      io.out(outcomeSentence(outcome))
+      return false
+    }
+  }
+  const now = await services.purchaseAt(earlier.purchaseId)
+  if (now?.standing) io.out(earlierSentence(now.standing, clock()))
+  return true
+}
+
+/**
  * `avow-sandbox want --what <words> --quantity <n> --by <time> --max-total <dollars>`. Finds the
  * standing offers that fit, checks them against the agent's mandate and books the best that
  * passes, or says what needs approval. It approves nothing and asks for nothing. From a folder with
@@ -435,21 +500,35 @@ export async function wantCommand(args: readonly string[]): Promise<void> {
   if (!ok) process.exit(1)
 }
 
+/** What `avow-sandbox want` takes, read from its arguments, or why it can't run. */
+export function readWantCommand(
+  args: readonly string[],
+  now: bigint,
+  zone: string | null = null,
+):
+  | { want: Want; draft: Record<string, string>; tender: boolean; intent: NamedIntent }
+  | { error: string } {
+  // --tender takes no value, so it's read apart from the flags that do.
+  const tender = args.includes('--tender')
+  const { intent, rest } = takeIntentFlags(args)
+  const split = splitSetupFlags(rest.filter((a) => a !== '--tender'))
+  if ('error' in split) return split
+  const want = readWantArgs(split.rest, now, zone)
+  return 'error' in want ? want : { want, draft: split.draft, tender, intent }
+}
+
 /** `avow-sandbox want` against the folder and printer given, true once it booked. */
 export async function runWant(args: readonly string[], io: WantCommandIo): Promise<boolean> {
   const fail = (message: string) => {
     io.err(message)
     return false
   }
-  // --tender takes no value, so it's read apart from the flags that do.
-  const tender = args.includes('--tender')
-  const split = splitSetupFlags(args.filter((a) => a !== '--tender'))
-  if ('error' in split) return fail(split.error)
-  const read = readWantArgs(split.rest, BigInt(Math.floor(Date.now() / 1000)), io.zone ?? null)
+  const read = readWantCommand(args, BigInt(Math.floor(Date.now() / 1000)), io.zone ?? null)
   if ('error' in read) return fail(read.error)
+  const { draft, tender } = read
   // The person's request in words, when given, is checked against the quantity before anything
   // is sent, and the run opens with how it read the want either way.
-  const words = readWantWords(read, split.draft.asked_in_words, false)
+  const words = readWantWords(read.want, draft.asked_in_words, false)
   if (!words.ok) return fail(words.answer.text)
   // A want that names its unit of time is read back at once, and one that names none once its
   // best fit says the unit it's sold by.
@@ -460,7 +539,7 @@ export async function runWant(args: readonly string[], io: WantCommandIo): Promi
     if (!whole) io.out(words.reading(fit))
   }
   try {
-    return await runRead(words.want, split.draft, io, sayReading, tender, words.unsaid)
+    return await runRead(words.want, draft, io, sayReading, tender, words.unsaid, read.intent)
   } catch (error) {
     // The words don't account for the quantity against what the best fit is sold by.
     const refused = restateFor(error)
@@ -509,12 +588,14 @@ async function bookApproved(
       onStep: (step) => io.out(stepLine(step)),
     })
   })().catch((error: unknown) => {
+    if (error instanceof AlreadyBought) return error
     throw withWords(error, [
       error instanceof SetupBookingOver
         ? 'That want is let go. If your person still wants it, run it again to ask afresh.'
         : 'The booking your person approved is still kept. Run this want again to try again.',
     ])
   })
+  if (ended instanceof AlreadyBought) return carryOnEarlier(services, ended, io)
   if (ended.kind === 'moved') return 'moved'
   if (ended.kind === 'elsewhere') {
     return fail(
@@ -538,6 +619,7 @@ async function runRead(
   tender: boolean,
   /** The --pick the --asked words don't plainly say, which `want` leaves out. */
   unsaid: { pick: WantPick; detail: string } | null,
+  intent: NamedIntent,
 ): Promise<boolean> {
   const fail = (message: string) => {
     io.err(message)
@@ -596,12 +678,15 @@ async function runRead(
   } else if (kept && !same) await letWantGo(store, kept)
   else if (kept?.moved) io.out(MOVED_LINE)
   const claims = kept && same ? kept : null
-  const underWay = claims ? null : await wantUnderWay(store, services, want)
+  // A run that names a purchase of its own says which it means.
+  const names = Object.keys(intent).length > 0
+  const underWay = claims || names ? null : await wantUnderWay(store, services, want)
   if (underWay) return fail(takenLine(underWay))
   // A tender is kept by itself and carried on by the same want, so a kept want goes with it.
   let gone: Promise<void> | null = null
   const outcome = await services
     .want(want, {
+      ...intent,
       ...(claims ? { claim: (as: TakenAs) => wantClaim(store, claims, as) } : {}),
       signal,
       ...(tender
@@ -632,7 +717,7 @@ async function runRead(
       onStep: (step) => io.out(stepLine(step)),
     })
     .catch(async (error: unknown) => {
-      if (error instanceof WantTaken) return error
+      if (error instanceof WantTaken || error instanceof AlreadyBought) return error
       await gone
       if (!claims || gone) throw error
       // A want its person has to say again in other words is let go, as the MCP server does.
@@ -644,6 +729,10 @@ async function runRead(
     })
   await gone
   if (outcome instanceof WantTaken) return fail(takenLine(outcome.order))
+  if (outcome instanceof AlreadyBought) {
+    if (claims) await letBoughtGo(store, claims, outcome)
+    return carryOnEarlier(services, outcome, io)
+  }
   const now = BigInt(Math.floor(Date.now() / 1000))
   if (outcome.kind === 'bargained') {
     const said = bargainedLines(outcome.choice, outcome.outcome, want, now).join('\n')

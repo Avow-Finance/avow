@@ -11,6 +11,7 @@ import {
 import { type Hex, keccak256, stringToHex } from 'viem'
 import { generatePrivateKey, privateKeyToAccount } from 'viem/accounts'
 import { describe, expect, it } from 'vitest'
+import { noIntents } from '../test/no-intents.js'
 import type { ServicePreflight } from './agent.js'
 import { sellerBargainMove } from './seller-bargain.js'
 import type { SellerStanding } from './seller-mandate.js'
@@ -165,6 +166,7 @@ function market(acceptAt?: bigint, offer = h100, mandate = sellerMandate) {
     store: memoryStore(),
     domain,
     settlement,
+    intents: noIntents,
     agentKey: buyerKey,
     open: async (request) => {
       order = {

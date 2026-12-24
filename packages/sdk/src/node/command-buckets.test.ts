@@ -51,14 +51,11 @@ const COMMANDS = (() => {
  * until it's listed here and its commands have a bucket.
  */
 const OTHER_USES = [
-  "args[0] === '--agent' ? (args[2] ?? '<command>') : (args[0] ?? '<command>')",
-  "args[0] === '--agent'",
   'readThen(args[0], args.slice(1))',
   '{ tender: tenderCommand, auction: auctionCommand, bid: bidCommand }[args[0]]',
   "!args[0] || args[0].startsWith('--') ? 'start' : args[0]",
   'args[0] === command',
   'noCommandWords(args[0])',
-  'args[0] === DIR_FLAG',
 ]
 
 const ACTS = Object.entries(COMMAND_BUCKETS)
@@ -99,9 +96,7 @@ describe('which commands may make an agent', () => {
     rest = rest.replaceAll(/args\[0\] === '[a-z-]+'/g, '')
     expect(rest.match(/.*args\[0\].*/g) ?? []).toEqual([])
     // Nor does it take the first word under another name.
-    expect(CLI_SOURCE.match(/const \[\w+\] = (args|given)\b/g) ?? []).toEqual([
-      'const [first] = args',
-    ])
+    expect(CLI_SOURCE.match(/const \[\w+\] = (args|given)\b/g) ?? []).toEqual([])
   })
 
   it('stops a word that names no command by default', () => {

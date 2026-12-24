@@ -63,18 +63,29 @@ function moveWords(line: AvowLine, start: ServerStart): string {
   return `set its command to ${start.command} and its first argument to ${start.script} in ${place.file}`
 }
 
+/** What `avow-sandbox update` takes, read from its arguments, or why it can't run. */
+export const readUpdateArgs = (
+  argv: readonly string[],
+): { allowOlder: boolean } | { error: string } =>
+  argv.some((a) => a !== '--allow-older')
+    ? {
+        error: 'update takes nothing but --allow-older, which lets it go back to an older version.',
+      }
+    : { allowOlder: argv.length > 0 }
+
 /** Runs the command and answers with its exit code. */
 export async function updateCommand(
   argv: readonly string[],
   deps: UpdateDeps = machineDeps(),
 ): Promise<number> {
-  if (argv.some((a) => a !== '--allow-older')) {
-    deps.print('update takes nothing but --allow-older, which lets it go back to an older version.')
+  const read = readUpdateArgs(argv)
+  if ('error' in read) {
+    deps.print(read.error)
     return 1
   }
   let kept: KeptServer
   try {
-    kept = await deps.keep({ allowOlder: argv.includes('--allow-older') })
+    kept = await deps.keep(read)
   } catch (error) {
     deps.print(notKeptWords(error))
     return 1

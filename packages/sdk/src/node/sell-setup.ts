@@ -412,15 +412,31 @@ starts the listener. --name, --summary, --evidence, --price, --late-cancellation
 without asking. sell keep-running pm2|systemd|launchd prints what a process manager needs to keep
 the listener running unattended, on macOS or Linux.`
 
-/** `avow-sandbox sell setup | keep-running <manager>`. */
-export async function sellCommand(args: readonly string[]): Promise<void> {
+/** What `avow-sandbox sell` takes, read from its arguments, or why it can't run. */
+export function readSellArgs(
+  args: readonly string[],
+):
+  | { verb: 'keep-running'; manager: Manager }
+  | { verb: 'setup'; ask: SellSetupAsk }
+  | { error: string } {
   const [verb, ...rest] = args
   if (verb === 'keep-running') {
     const read = readKeepRunningArgs(rest)
-    if ('error' in read) {
-      console.error(read.error)
-      process.exit(1)
-    }
+    return 'error' in read ? read : { verb, manager: read.manager }
+  }
+  if (verb !== 'setup') return { error: SELL_HELP }
+  const ask = readSellSetupArgs(rest)
+  return 'error' in ask ? ask : { verb, ask }
+}
+
+/** `avow-sandbox sell setup | keep-running <manager>`. */
+export async function sellCommand(args: readonly string[]): Promise<void> {
+  const sell = readSellArgs(args)
+  if ('error' in sell) {
+    console.error(sell.error)
+    process.exit(1)
+  }
+  if (sell.verb === 'keep-running') {
     const place = agentPlaceOf()
     if (place.kind === 'home') {
       // A unit runs in a folder, and a named agent has none to run in, so it isn't written yet.
@@ -429,18 +445,10 @@ export async function sellCommand(args: readonly string[]): Promise<void> {
       )
       process.exit(1)
     }
-    console.log(keepRunningText(read.manager, thisRunnable(place.folder)).join('\n'))
+    console.log(keepRunningText(sell.manager, thisRunnable(place.folder)).join('\n'))
     return
   }
-  if (verb !== 'setup') {
-    console.error(SELL_HELP)
-    process.exit(1)
-  }
-  const read = readSellSetupArgs(rest)
-  if ('error' in read) {
-    console.error(read.error)
-    process.exit(1)
-  }
+  const read = sell.ask
   const tty = process.stdin.isTTY === true && process.stdout.isTTY === true
   const lines = tty ? createInterface({ input: process.stdin, output: process.stdout }) : null
   let closed = false

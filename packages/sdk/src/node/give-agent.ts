@@ -1,5 +1,12 @@
 import { join } from 'node:path'
-import { type AgentPlace, agentWords, folderAgent, homeAgent, isAgentFolder, SANDBOX_DIR } from './agent-home.js'
+import {
+  type AgentPlace,
+  agentWords,
+  folderAgent,
+  homeAgent,
+  isAgentFolder,
+  SANDBOX_DIR,
+} from './agent-home.js'
 import {
   type ClientAgent,
   clientAgents,

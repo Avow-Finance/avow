@@ -3,6 +3,7 @@ import {
   DEFAULT_CLOCK_MARGIN,
   DEMO_SUPPLIER_NAME,
   type Mandate,
+  newPurchaseId,
   type RailState,
   type ReasonCode,
   type SandboxDeployment,
@@ -424,21 +425,23 @@ async function followPayment(d: LoopDeps, id: Hex, charge: LoopCharge): Promise<
 /** One booking, with the mandate it was made under and the times its terms set. */
 async function book(d: LoopDeps, role: LoopRole, booking: SandboxBooking, held: LoopHeld[]) {
   d.onStep({ type: 'booking', role })
-  const commitment: SandboxCommitment = await d.agent.book(booking).catch((error: unknown) => {
-    // A reserve that may sit in the lock is reported as held, though the booking didn't finish.
-    if (error instanceof UnsettledCommitment) {
-      held.push({
-        role,
-        link: error.link,
-        reference: error.reference,
-        reserve: error.amount,
-        releaseDate: error.releaseDate,
-        chargeAsked: false,
-        landed: error.landed,
-      })
-    }
-    throw error
-  })
+  const commitment: SandboxCommitment = await d.agent
+    .book({ ...booking, newPurchase: newPurchaseId() })
+    .catch((error: unknown) => {
+      // A reserve that may sit in the lock is reported as held, though the booking didn't finish.
+      if (error instanceof UnsettledCommitment) {
+        held.push({
+          role,
+          link: error.link,
+          reference: error.reference,
+          reserve: error.amount,
+          releaseDate: error.releaseDate,
+          chargeAsked: false,
+          landed: error.landed,
+        })
+      }
+      throw error
+    })
   const { terms, agreement } = commitment.commitment
   const mandate = d.agent.mandate
   const { opens: freeCancelBy, closes: noShowFrom } = lateWindowOfTerms(terms)

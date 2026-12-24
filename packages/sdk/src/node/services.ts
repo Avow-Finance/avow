@@ -50,6 +50,7 @@ import {
 import { receiptUrl, verifyUrl } from '../sandbox/session.js'
 import { HOW_TO_BARGAIN, openTermsSentence, readOpenTerms } from './bargain.js'
 import { bargainWayOut } from './guided-bargain.js'
+import { takeIntentFlags } from './intent-input.js'
 import { withNextStep } from './next-step.js'
 import { readSearchArgs, searchSentences } from './offer-search.js'
 import { fileStore } from './platform.js'
@@ -721,6 +722,9 @@ export function publishedLines(published: Published<ServiceOfferVersion>, file: 
 /** Whether `order` orders from a service offer, which `--offer` names, or the demo job. */
 export const ordersService = (args: readonly string[]): boolean => args.includes('--offer')
 
+/** Whether `ask-to-sell` asks with terms written whole, which `--terms` names, or runs guided setup. */
+export const asksWithTerms = (args: readonly string[]): boolean => args.includes('--terms')
+
 /** What `order --offer` takes, read from its arguments, or why it can't run. */
 export function readServiceOrderArgs(
   args: readonly string[],
@@ -750,7 +754,8 @@ export function readServiceOrderArgs(
  * agent sent and didn't see through is picked up instead.
  */
 export async function orderServiceCommand(args: readonly string[]): Promise<void> {
-  const read = readServiceOrderArgs(args)
+  const { intent, rest } = takeIntentFlags(args)
+  const read = readServiceOrderArgs(rest)
   if ('error' in read) return fail(read.error)
   let text: string
   try {
@@ -767,7 +772,7 @@ export async function orderServiceCommand(args: readonly string[]): Promise<void
   const left = await unfinishedFor(services, offer, read.quantity)
   if (left) console.log(`Picking up order ${left.orderId}, sent before this agent stopped.`)
   const outcome = await services.buy({
-    ...(left ? { resume: left.orderId } : { offer, quantity: read.quantity }),
+    ...(left ? { resume: left.orderId } : { offer, quantity: read.quantity, ...intent }),
     ...(read.expiresIn === null ? {} : { expiresIn: read.expiresIn }),
     signal: stop.signal,
     onStep: (step) => {

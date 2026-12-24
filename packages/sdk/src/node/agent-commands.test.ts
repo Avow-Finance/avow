@@ -270,6 +270,12 @@ describe('init', () => {
     expect(w.ran).toEqual([])
   })
 
+  it('carries a name given into the line to run again, agent among them', async () => {
+    const w = world({ installed: ['claude-code', 'vscode'], answers: null })
+    expect(await initCommand(['--name', 'agent'], w.deps)).toBe(1)
+    expect(w.text()).toContain('npx avow-sandbox@latest init --name agent <client>')
+  })
+
   it('says so when no client is installed, and offers config', async () => {
     const w = world()
     expect(await initCommand([], w.deps)).toBe(1)

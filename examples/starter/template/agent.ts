@@ -1,4 +1,4 @@
-import { Refusal, sandbox } from '@avow-finance/sdk/agent'
+import { newPurchaseId, Refusal, sandbox } from '@avow-finance/sdk/agent'
 
 // Your agent, under the mandate your business signed from business.ts. It holds only its own key,
 // so nothing here can change what it's allowed to commit you to.
@@ -10,6 +10,9 @@ try {
     supplier: 'avow-demo-gpu',
     resource: { gpu: 'H100', count: 8, hours: 1 },
     reserve: 200,
+    // Each run is a purchase of its own. Left out, the same booking within an hour is a retry, and
+    // the SDK answers with the one it already made.
+    newPurchase: newPurchaseId(),
   })
   console.log(
     `Committed $${commitment.amount}, with $${commitment.left} left of its $${agent.authority} held at once.`,

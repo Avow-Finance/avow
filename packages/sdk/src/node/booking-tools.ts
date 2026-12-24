@@ -20,6 +20,7 @@ import {
   type SandboxAgent,
   type SandboxCommitment,
 } from '../sandbox/agent.js'
+import { AlreadyBought, PurchaseUnknown } from '../sandbox/intents.js'
 import { changeWords } from '../sandbox/requests.js'
 import { bookedHeadFacts, bookedHeadLines, commitmentHead } from './booked-report.js'
 import { readConfirm, readGpuRequest, readServiceRequest } from './booking-input.js'
@@ -36,6 +37,7 @@ import {
   refuserOf,
   retryFacts,
 } from './booking-words.js'
+import { type NamedIntent, readIntentArgs } from './intent-input.js'
 import { refusedAnswer } from './next-step.js'
 import { type Claim, pendingBookings } from './pending-bookings.js'
 import { readSharedOffer } from './services.js'
@@ -54,11 +56,13 @@ export function bookingTools(deps: {
    * Sends a card's order built at the card's moment, through the one send `order` uses, or says
    * which order is already open for the same offer and quantity, built at another moment.
    */
-  sendCard: (o: {
-    offer: ServiceOfferVersion
-    quantity: number
-    builtAt: bigint
-  }) => Promise<{ orderId: string } | { open: string }>
+  sendCard: (
+    o: {
+      offer: ServiceOfferVersion
+      quantity: number
+      builtAt: bigint
+    } & NamedIntent,
+  ) => Promise<{ orderId: string } | { open: string }>
   /** Carries an order on and sees it through, as `order` with an order's id does. */
   carryOn: (orderId: string) => Promise<ToolAnswer>
   screen: () => string | null
@@ -183,17 +187,26 @@ export function bookingTools(deps: {
         isError: false,
       }
     }
-    return claim.kind === 'service' ? sendOrder(claim) : bookGpu(claim)
+    const intent = readIntentArgs(args)
+    try {
+      return await (claim.kind === 'service' ? sendOrder(claim, intent) : bookGpu(claim, intent))
+    } catch (error) {
+      // Nothing was sent, so the card stands for the person's word on buying another.
+      if (error instanceof AlreadyBought || error instanceof PurchaseUnknown) {
+        held.restore(claim.pending)
+      }
+      throw error
+    }
   }
 
   /**
    * Sends the order on a card, built at the moment the card was, so the seller's quote has to
    * carry exactly the terms the card showed, and sees it through as `order` does.
    */
-  async function sendOrder({
-    pending: p,
-    quote,
-  }: Extract<Claim, { kind: 'service' }>): Promise<ToolAnswer> {
+  async function sendOrder(
+    { pending: p, quote }: Extract<Claim, { kind: 'service' }>,
+    intent: NamedIntent,
+  ): Promise<ToolAnswer> {
     // Refused before anything is sent, so the card stands for another try while it lasts.
     const refuse = (r: {
       code: ReasonCode
@@ -238,6 +251,7 @@ export function bookingTools(deps: {
       offer: p.offer,
       quantity: p.request.quantity,
       builtAt: p.builtAt,
+      ...intent,
     })
     // An order for the same offer and quantity is open already, so a second isn't sent.
     if ('open' in sent) return refuse({ code: 'order.already_open', layer: 'sdk', amounts: null })
@@ -250,11 +264,10 @@ export function bookingTools(deps: {
   }
 
   /** Books the GPU quote picked, with the request beside it for the SDK to hold. */
-  async function bookGpu({
-    pending: p,
-    quote,
-    choice,
-  }: Extract<Claim, { kind: 'gpu' }>): Promise<ToolAnswer> {
+  async function bookGpu(
+    { pending: p, quote, choice }: Extract<Claim, { kind: 'gpu' }>,
+    intent: NamedIntent,
+  ): Promise<ToolAnswer> {
     const agent = await open('book')
     const startAt = momentOf(quote.terms.subject.windowStart, p.zone)
     const extra = { pending: p.id, choice, supplier: quote.supplier, offer: quote.offer }
@@ -263,6 +276,7 @@ export function bookingTools(deps: {
         supplier: quote.supplier,
         terms: quote.terms,
         request: p.request,
+        ...intent,
       })
       return await committed(
         c,

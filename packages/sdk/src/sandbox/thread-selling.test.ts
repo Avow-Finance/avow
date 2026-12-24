@@ -21,7 +21,7 @@ import {
 } from '@avow-finance/spec'
 import { type Address, type Hex, keccak256, recoverAddress, stringToHex } from 'viem'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-import { folderWithAgent, json, wire } from '../test/agent-folder.js'
+import { folderWithAgent, json, noPurchaseRoute, wire } from '../test/agent-folder.js'
 import { deployment, domain, LOCK } from '../test/sandbox-business.js'
 import { privateAcceptAt } from './seller-bargain.js'
 import type { ThreadSellStep } from './thread-selling.js'
@@ -204,6 +204,8 @@ async function twoAgents(
       o.thread.moves.at(-1)?.move.side === 'buyer')
   const fetch = (async (input: string | URL | Request, init?: RequestInit) => {
     const path = new URL(String(input)).pathname
+    const absent = noPurchaseRoute(path)
+    if (absent) return absent
     if (path === '/config.json') return json(wire(deployment))
     if (path === SANDBOX_PATHS.sellerMandates) {
       return served

@@ -1,6 +1,7 @@
 import type { ServiceOfferVersion } from '@avow-finance/spec'
 import type { SandboxServices } from '../sandbox/services.js'
 import type { ThreadBuyOutcome, ThreadBuyStep } from '../sandbox/thread-buying.js'
+import { takeIntentFlags } from './intent-input.js'
 import { withNextStep } from './next-step.js'
 import {
   type MoveNames,
@@ -20,7 +21,11 @@ import type { ToolAnswer } from './tool-answer.js'
  */
 
 /** The buyer's next moves as a terminal names them. */
-const COMMAND_MOVES: MoveNames = { counter: 'counter', accept: 'accept', withdraw: 'withdraw' }
+export const COMMAND_MOVES: MoveNames = {
+  counter: 'counter',
+  accept: 'accept',
+  withdraw: 'withdraw',
+}
 
 /** The flags that name a move's terms, as the thread tools' inputs. */
 const TERM_FLAGS: Record<string, string> = {
@@ -121,7 +126,8 @@ export async function negotiateCommand(
     signal?: AbortSignal
   },
 ): Promise<void> {
-  const read = readNegotiateFlags(args)
+  const { intent, rest } = takeIntentFlags(args)
+  const read = readNegotiateFlags(rest)
   const mine = await o.services()
   const onStep = (step: ThreadBuyStep) => {
     if (step.step === 'opened')
@@ -135,7 +141,7 @@ export async function negotiateCommand(
     outcome = await mine.negotiate({
       ...('order' in read
         ? { resume: read.order }
-        : { offer: o.readOffer(read.offer), ...readProposalArgs(read.proposal) }),
+        : { offer: o.readOffer(read.offer), ...readProposalArgs(read.proposal), ...intent }),
       onStep,
       ...(o.signal ? { signal: o.signal } : {}),
     })

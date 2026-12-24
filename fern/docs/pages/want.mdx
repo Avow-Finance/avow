@@ -98,6 +98,7 @@ It splits the quantity into a count and a length only when the quantity is one c
 
 The model calls `want` with the fields it read.
 
+{/* docs-check: tool want */}
 ```json
 {
   "what": "H100 hour",
@@ -118,6 +119,7 @@ A person with no Avow business says one sentence to their agent.
 
 The agent reads it as 192 units of `H100 hour`, delivered by the end of Friday in the person's zone, for at most \$400. It has no authority yet, so `want` proposes a setup built from the want and books once the person approves it.
 
+{/* docs-check: tool want */}
 ```json
 {
   "what": "H100 hour",
@@ -255,11 +257,15 @@ A want reads two sources. One is Avow's directory of listed offers, searched und
 
 The fits are ranked by `rankOffers` in `@avow-finance/spec`, the ranking Avow's directory uses too. The lowest total price comes first, then the earliest delivery, then the offer's id so the order never depends on where an offer came from.
 
+{/* docs-check: says "at most <<sdk.WANT_CHECKS_MAX as word>> of them" */}
+
 From the best fit down, at most ten of them, the agent runs the mandate check `check` runs on an order, under the mandate it holds now and against what its lock holds. It holds the terms each check builds to the want again, since a deadline can slip between the search and the check. The first that passes is booked through the same order path as `order`, built at the moment it was checked, so the seller's quote has to carry exactly the terms that were checked against the want. That order is never sent again, since its deadlines are the person's. A fit to bargain for goes through a thread order instead, as the next section says.
 
 ## How it bargains
 
 A test seller's offer that opens its unit price to bargaining, and fits the want in everything but a listed total over `max_total`, is a fit to bargain for, ranked at its listed total. Avow's directory answers within the budget alone, so only a test seller's offer is found this way. The mandate check runs on the agent's opening, the terms it would sign first, and when that passes, `want` opens a thread order with the seller in place of an order. It bargains by three rules, and they read only the want and the thread.
+
+{/* docs-check: says "It opens at <<sdk.WANT_OPENING_BPS as percent>> of the listed unit price" */}
 
 1. It opens at 80% of the listed unit price, `OPENING_BPS`, and never above the budget's unit price.
 2. It accepts the seller's counter-offer once its terms fit the want, which means the quantity, the delivery and a total within the budget, at a unit price no higher than the budget's.
@@ -295,6 +301,10 @@ Then the rest, in this order.
 The MCP server's `book` and `confirm_booking` open a GPU booking's report with the same three lines, and `negotiate` adds the receipt once the seller accepts on the lock. `negotiate` also tells the agent every offer and counter-offer that reached the terms, for its person alone, since the receipt doesn't state the price, though its charge limits can reveal it, and shows none of the bargaining. The structured answer of `want`, fixed-price or bargained, carries them as `reserved`, `seller`, `acceptance`, `receipt`, `stop` and `authorized`. Its `status` reads `booked` from the moment the reserve lands, so read `acceptance` before saying booked. It's `awaited` until the seller accepts, `accepted` once the acceptance is on the lock and, from 0.16.4, `missed` once the deadline passes without one, exactly as the first line says it. `receiptUrl` and `stopLink` in `@avow-finance/sdk` build the two links from code.
 
 When better fits were refused first, the report says so.
+
+## Asking again
+
+The same want within an hour is one purchase. The agent answers with what it already booked and the receipt, and buys another only once its person says so. [Buying once](/docs/reference/buying-once) has the rules.
 
 ## Needs approval
 

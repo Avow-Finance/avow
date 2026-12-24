@@ -23,6 +23,7 @@ const toolLikeNames = (text: string) => new Set([...text.matchAll(/`([a-z_]+)`/g
 const ARGUMENTS = new Set<string>([
   'payee',
   'wait_seconds',
+  'another',
   'asked_in_words',
   'tender',
   'try',
