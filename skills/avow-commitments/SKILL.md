@@ -22,7 +22,7 @@ When your tools are older than a line, ask your person to update the server and 
 - For an agent with a name, they run `npx avow-sandbox@latest init --name <your agent> <client>`.
 - For an agent kept in a folder, they run `npx avow-sandbox@latest mcp add <client>` in that folder.
 
-Then they restart the client. Always give the name, since `init` without one switches the client to the agent named `agent`, which may be a new one with no authority.
+Then they restart the client. Always give the name, since init without one switches the client to the agent named agent, which may be a new one with no authority.
 
 - Set a business up or connect to one, once a person approves with a passkey. From 0.14.0, with `connect`, `status`, `set_up_avow`, `setup_status`, `cancel_setup`, `authority`, `top_up`.
 - Buy what a person asks for in one sentence, inside the limits they approved. From 0.16.0, with `want`, `test_sellers`, `check`, `order`, `withdraw_order`.
