@@ -116,7 +116,10 @@ const NOT_THE_AGENT =
  */
 export function agentCalls(line: string): string[] {
   return [...line.matchAll(new RegExp(`\\bcalls? (${LIST})`, 'g'))].flatMap((m) => {
-    const sentence = line.slice(0, m.index).split(/[.!?]\s/).at(-1) as string
+    const sentence = line
+      .slice(0, m.index)
+      .split(/[.!?]\s/)
+      .at(-1) as string
     const since = /\bagents?\b(?!.*\bagents?\b)(.*)$/i.exec(sentence)?.[1]
     if (since === undefined || NOT_THE_AGENT.test(since)) return []
     return [...(m[1] as string).matchAll(/`([a-z_]+)`/g)]
@@ -326,10 +329,7 @@ export function toolProblems(page: DocPage): Problem[] {
       if (!isTool(name)) at(block.line, `The server lists no tool ${name}`)
     }
     block.lines.forEach((content, i) => {
-      const presented = [
-        ...toolNames(content),
-        ...agentCalls(content),
-      ]
+      const presented = [...toolNames(content), ...agentCalls(content)]
       for (const name of new Set(presented)) {
         if (!isTool(name)) at(block.line + i, `The server lists no tool ${name}`)
       }
