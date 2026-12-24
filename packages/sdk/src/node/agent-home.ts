@@ -211,29 +211,38 @@ export function chosenAgentPlace(
   return folderHoldsAgent(cwd, home) ? folderAgent(cwd) : null
 }
 
-/** Whether the person has a main agent, the one `init` makes when no name is given. */
-export const hasMainAgent = (home: string = homedir()): boolean =>
-  isAgentFolder(homeAgentDir(DEFAULT_AGENT as AgentName, home))
+/**
+ * The named agent to offer first, or null with none: the one `init` makes for a client that starts
+ * none, or else the first by name, since `init` keeps the agent a client has and then makes no other.
+ */
+export function mainAgent(home: string = homedir()): AgentName | null {
+  const names = homeAgentNames(home)
+  return names.find((name) => name === DEFAULT_AGENT) ?? names[0] ?? null
+}
 
 /** The three command lines `noAgentChosenLines` offers, each as the place it's said in runs it. */
 export interface NoAgentChoices {
-  /** Acts with the main agent, which exists. */
-  readonly useMain: string
-  /** Makes the main agent and acts with it. */
+  /** Acts with a named agent, which exists. */
+  readonly use: (name: AgentName) => string
+  /** Makes the main agent and acts with it, or gives it to a client. */
   readonly makeMain: string
   /** Makes an agent for this project alone and acts with it. */
   readonly own: string
 }
 
 /**
- * The two lines a command says when nothing chose an agent: the main agent, or `init` to make it
- * when the person has none, and a new agent just for this project.
+ * The two lines a command says when nothing chose an agent: an agent the person has, or how to
+ * make the main one when they have none by name, and a new agent just for this project.
  */
 export function noAgentChosenLines(choices: NoAgentChoices, home: string = homedir()): string[] {
+  const main = mainAgent(home)
+  const names = homeAgentNames(home)
+  const which = main === DEFAULT_AGENT ? 'main agent' : `agent named ${main}`
+  const others = main === DEFAULT_AGENT || names.length < 2 ? '' : ` You have ${names.join(', ')}.`
   return [
-    hasMainAgent(home)
-      ? `For your main agent, use ${choices.useMain}.`
-      : `For your main agent, run ${choices.makeMain}.`,
+    main === null
+      ? `For your main agent, run ${choices.makeMain}.`
+      : `For your ${which}, use ${choices.use(main)}.${others}`,
     `For an agent just for this project, run ${choices.own}.`,
   ]
 }

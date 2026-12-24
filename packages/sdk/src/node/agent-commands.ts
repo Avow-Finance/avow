@@ -16,6 +16,7 @@ import {
   agentNameOf,
   agentNameProblem,
   agentsRoot,
+  agentWords,
   DEFAULT_AGENT,
   folderHoldsAgent,
   HOME_STATE_OWN,
@@ -32,10 +33,10 @@ import {
   keptToolSetsLine,
   toolSetsHeld,
 } from './client-agents.js'
+import { agentToKeep, giveAgent } from './give-agent.js'
 import { type KeptServer, keepServer, notKeptWords, setUpLine } from './lasting-server.js'
 import { BUYING_LOCK, LISTEN_LOCK } from './listen-lock.js'
 import {
-  addToClient,
   CLIENT_NAMES,
   type ClientDeps,
   isMcpClient,
@@ -142,6 +143,9 @@ function toolSetsFrom(words: string | undefined): { sets: ToolSet[] | null } | {
     : { sets: read.sets }
 }
 
+/** The agent `init` makes for a client that starts none, when nobody names one. */
+const DEFAULT_NAME = DEFAULT_AGENT as AgentName
+
 const CLIENT_CHOICES = `${MCP_CLIENTS.join(', ')} or config`
 
 /** The client a command names, undefined when it names none, or why it isn't one. */
@@ -156,7 +160,8 @@ function clientFrom(
 /** What `avow-sandbox init` takes, read from its arguments, or why it can't run. */
 export function readInitArgs(argv: readonly string[]):
   | {
-      name: AgentName
+      /** The agent `--name` names, or null when the command names none. */
+      name: AgentName | null
       toolSets: ToolSet[] | null
       client: McpClient | 'config' | undefined
     }
@@ -164,7 +169,8 @@ export function readInitArgs(argv: readonly string[]):
   const read = readArgs(argv, ['--name', '--tools'])
   if ('error' in read) return read
   if (read.words.length > 1) return { error: `init takes one client, of ${CLIENT_CHOICES}.` }
-  const named = nameFrom(read.flags['--name'] ?? DEFAULT_AGENT)
+  const given = read.flags['--name']
+  const named = given === undefined ? { name: null } : nameFrom(given)
   if ('error' in named) return named
   const tools = toolSetsFrom(read.flags['--tools'])
   if ('error' in tools) return tools
@@ -263,14 +269,33 @@ async function keep(deps: AgentCommandDeps): Promise<KeptServer | null> {
   }
 }
 
+/** An agent to give a client, with what the client's line for that same agent names now. */
+interface ToGive {
+  place: AgentPlace
+  was: readonly ToolSet[] | null
+  keeping?: boolean
+}
+
+/** An agent its person named, to give a client. */
+const namedFor = (
+  client: McpClient | 'config',
+  place: AgentPlace,
+  deps: AgentCommandDeps,
+): ToGive => ({
+  place,
+  was: client === 'config' ? null : toolSetsHeld(client, place, deps.clients),
+})
+
 /**
- * Gives one client the agent at `place`, where the client keeps servers for every folder, and says
+ * Gives one client an agent, where the client keeps servers for every folder, and says
  * how it went. `config` prints the block any other client reads. The client starts the copy of the
- * server kept in the home folder, so running it again repairs a line that stopped working. A line this takes the place of keeps the tool sets it named.
+ * server kept in the home folder, so running it again repairs a line that stopped working. `was`
+ * holds the tool sets the line this takes the place of names for the same agent, which stay unless
+ * the command names others. `keeping` is for the agent the client starts already, which nobody named.
  */
 function register(
   client: McpClient | 'config',
-  place: Extract<AgentPlace, { kind: 'home' }>,
+  { place, was, keeping = false }: ToGive,
   toolSets: readonly ToolSet[] | null,
   kept: KeptServer,
   deps: AgentCommandDeps,
@@ -281,12 +306,12 @@ function register(
     deps.print(mcpServersJson(serverLaunch(place, toolSets, kept.start)).trimEnd())
     return true
   }
-  const sets = toolSets ?? toolSetsHeld(client, place, deps.clients)
+  const sets = toolSets ?? was
   const launch = serverLaunch(place, sets, kept.start)
-  const added = addToClient(
+  const added = giveAgent(
     client,
     launch,
-    { place, next: 'talk to your agent there' },
+    { place, next: 'talk to your agent there', keeping },
     deps.clients,
   )
   deps.print(added.message)
@@ -297,7 +322,9 @@ function register(
 /**
  * `avow-sandbox init [--name <name>] [--tools <sets>] [<client>]`. It makes the named agent in the
  * home folder, or picks it when it's there, then gives the client that agent as `mcp add` does,
- * where the client keeps servers for every folder, and ends with what to say to the agent.
+ * where the client keeps servers for every folder, and ends with what to say to the agent. With no
+ * name, a client that starts an agent already keeps that one, and only a client that starts none is
+ * given the one named `agent`, so running it again to repair a line never switches agents.
  */
 export async function initCommand(
   argv: readonly string[],
@@ -306,18 +333,29 @@ export async function initCommand(
   const read = readInitArgs(argv)
   if ('error' in read) return fail(deps, read.error)
   const { name, toolSets } = read
-  const again = `npx avow-sandbox@latest init${name === DEFAULT_AGENT ? '' : ` --name ${name}`}`
+  const again = `npx avow-sandbox@latest init${name === null ? '' : ` --name ${name}`}`
   const client = await pickClient(read.client, again, deps)
   if ('error' in client) return fail(deps, client.error)
-  const place = homeAgent(name, deps.home)
+  // Nobody named an agent, so a client that starts one goes on with it.
+  const held =
+    name !== null || client.client === 'config'
+      ? null
+      : agentToKeep(client.client, { home: deps.home, clients: deps.clients })
+  if (held !== null && 'error' in held) return fail(deps, held.error)
+  const give: ToGive =
+    held === null
+      ? namedFor(client.client, homeAgent(name ?? DEFAULT_NAME, deps.home), deps)
+      : { place: held.place, was: held.toolSets, keeping: true }
+  const { place } = give
   // The server first, so a command that can't keep it has made nothing.
   const kept = await keep(deps)
   if (kept === null) return 1
-  const made = makeAgentFolder(place.state)
+  if (held !== null) deps.print(held.says)
+  const made = place.kind === 'home' && makeAgentFolder(place.state)
   deps.print(
-    `${made ? 'Made' : 'Using'} your agent named ${name}, kept in ${place.state}. Its key is made there when it first connects, and stays there.`,
+    `${made ? 'Made' : 'Using'} ${agentWords(place)}. Its key is made there when it first connects, and stays there.`,
   )
-  if (!register(client.client, place, toolSets, kept, deps)) return 1
+  if (!register(client.client, give, toolSets, kept, deps)) return 1
   const connected = existsSync(join(place.state, storeItemFile('agent')))
   deps.print((connected ? null : await deps.setupWaits(place.state)) ?? sayNext(connected))
   return 0
@@ -420,7 +458,8 @@ async function useAgent(
   if ('error' in client) return fail(deps, client.error)
   const kept = await keep(deps)
   if (kept === null) return 1
-  return register(client.client, place, toolSets, kept, deps) ? 0 : 1
+  const give = namedFor(client.client, place, deps)
+  return register(client.client, give, toolSets, kept, deps) ? 0 : 1
 }
 
 /**

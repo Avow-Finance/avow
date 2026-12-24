@@ -191,14 +191,17 @@ const isStrings = (v: unknown): v is string[] =>
 
 function entryOf(value: unknown): ClaudeCodeEntry {
   if (typeof value !== 'object' || value === null) return { kind: 'other' }
-  const e = value as { type?: unknown; command?: unknown; args?: unknown; env?: unknown }
+  const e = value as Record<'type' | 'command' | 'args' | 'env' | 'envFile', unknown>
   if (e.type !== undefined && e.type !== 'stdio') return { kind: 'other' }
   if (typeof e.command !== 'string') return { kind: 'other' }
   const args = e.args ?? []
   const env = e.env ?? {}
   if (!isStrings(args) || typeof env !== 'object' || env === null) return { kind: 'other' }
   if (!Object.values(env).every((v) => typeof v === 'string')) return { kind: 'other' }
-  return { kind: 'stdio', server: { command: e.command, args, env: env as Record<string, string> } }
+  // A file of variables counts as setting some, whatever is in it.
+  const file: Record<string, string> = e.envFile === undefined ? {} : { envFile: '' }
+  const set = { ...(env as Record<string, string>), ...file }
+  return { kind: 'stdio', server: { command: e.command, args, env: set } }
 }
 
 /**
@@ -304,11 +307,15 @@ const envNames = (entry: ClaudeCodeEntry): string[] =>
  * What a client that keeps one server for every folder says once it holds an agent: which agent it
  * now starts wherever it runs, and how to switch it to another.
  */
-export function everywhereLine(client: McpClient, place: AgentPlace, folders = true): string {
+export function everywhereLine(
+  client: McpClient,
+  { place, keeping = false }: { place: AgentPlace; keeping?: boolean },
+  folders = true,
+): string {
   const name = CLIENT_NAMES[client]
   const where = folders ? ', whichever folder you start it in' : ''
   const switching =
-    place.kind === 'home'
+    place.kind === 'home' || keeping
       ? `npx avow-sandbox agent use <name> ${client} switches ${name} to another agent`
       : `Running this command in another agent's folder switches ${name} to that agent`
   return `${name} now uses ${agentWords(place)}${where}. ${switching}, and a session already open keeps the agent it started with until you restart ${name}.`
@@ -388,15 +395,16 @@ function addToFile(
   let note = ''
   if (Object.hasOwn(servers, launch.name)) {
     const entry = entryOf(servers[launch.name])
+    const was = entry.kind === 'stdio' ? serverAgentOf(entry.server.args) : null
     if (!isAvowServer(entry) || envNames(entry).length > 0) {
       const why = !isAvowServer(entry)
         ? "that doesn't start an Avow agent"
         : `that sets environment variables (${envNames(entry).join(', ')}), which this command never sets`
       return {
-        problem: `${file} already holds a server named ${launch.name} ${why}, so it was left as it is and nothing was added. Remove that entry yourself and run this command again to use this agent.`,
+        problem: `${file} already holds a server named ${launch.name} ${why}, so it was left as it is and nothing was added. ${ownEntryWords(was, launch, client)}`,
       }
     }
-    note = replacedNote(file, client, serverAgentOf(entry.server.args), serverAgentOf(launch.args))
+    note = replacedNote(file, client, was, serverAgentOf(launch.args))
   }
   if (before !== null) deps.backup(file)
   const next = {
@@ -419,17 +427,45 @@ function replacedNote(
   now: ServerAgent | null,
 ): string {
   if (was === null || JSON.stringify(was) === JSON.stringify(now)) return ''
-  const [which, goOn] =
-    was.kind === 'folder'
-      ? [
-          `the agent in ${was.folder}`,
-          `To use that agent by name here instead, run ${inFolder(was.folder, 'npx avow-sandbox agent adopt <name>')}, then npx avow-sandbox agent use <name> ${client}.`,
-        ]
-      : [
-          `your agent named ${was.name}`,
-          `To switch back to it, run npx avow-sandbox agent use ${was.name} ${client}.`,
-        ]
+  const { which, goOn } = replacedAgentWords(was, client)
   return ` This replaced the Avow entry there, which started ${which}, and the file as it was is kept in ${file}.bak. That agent keeps its key where it was, which this command leaves alone. ${goOn}`
+}
+
+/** An agent a client no longer starts, in words, and how to have the client start it again. */
+export function replacedAgentWords(
+  was: ServerAgent,
+  client: McpClient,
+): { which: string; goOn: string } {
+  return was.kind === 'folder'
+    ? {
+        which: `the agent in ${was.folder}`,
+        goOn: `To use that agent by name here instead, run ${inFolder(was.folder, 'npx avow-sandbox agent adopt <name>')}, then npx avow-sandbox agent use <name> ${client}.`,
+      }
+    : {
+        which: `your agent named ${was.name}`,
+        goOn: `To switch back to it, run npx avow-sandbox agent use ${was.name} ${client}.`,
+      }
+}
+
+/**
+ * What to do about an entry left as it is, since it's someone's own or sets variables. Where it
+ * starts an Avow agent, the line that goes on with that one names it, since a plain `init` run once
+ * the entry is gone would find a client with no agent and make a new one.
+ */
+export function ownEntryWords(
+  was: ServerAgent | null,
+  launch: ServerLaunch,
+  client: McpClient,
+): string {
+  const again = 'Remove that entry yourself and run this command again to use this agent.'
+  if (was === null) return again
+  const keep =
+    was.kind === 'folder'
+      ? inFolder(was.folder, `npx avow-sandbox@latest mcp add ${client}`)
+      : `npx avow-sandbox@latest init --name ${was.name} ${client}`
+  return JSON.stringify(was) === JSON.stringify(serverAgentOf(launch.args))
+    ? `Remove that entry yourself, then run ${keep}, which goes on with the same agent and sets no variables.`
+    : `${again} To go on with the agent that entry starts, run ${keep} instead once it's removed.`
 }
 
 /** The sentence Start here has a newcomer say to their agent, word for word. */
@@ -484,12 +520,14 @@ export const cursorProjectConfig = (folder: string) => join(folder, '.cursor', '
  * where to find. A client with a command of its own for this gets that command, and a client whose
  * command fails gets the exact line to run. `next` is what to ask the agent once the client has the
  * server. A named agent goes where the client keeps servers for every folder, Cursor's own global
- * file among them, and a folder agent goes where `mcp add` always put it.
+ * file among them, and a folder agent goes where `mcp add` always put it. `keeping` is for an agent
+ * nobody named, which the client starts already: it stays where the client keeps servers for every
+ * folder, and an entry Claude Code keeps for one folder's other agent stays too.
  */
 export function addToClient(
   client: McpClient,
   launch: ServerLaunch,
-  r: { place: AgentPlace; next: string },
+  r: { place: AgentPlace; next: string; keeping?: boolean },
   deps: ClientDeps = machine,
 ): Added {
   const fallback = (line: readonly string[]) => {
@@ -510,7 +548,7 @@ export function addToClient(
       return deps.run(line[0] as string, line.slice(1))
         ? {
             ok: true,
-            message: `Added. ${everywhereLine('codex', r.place)} Start Codex in any folder, then ${r.next}.`,
+            message: `Added. ${everywhereLine('codex', r)} Start Codex in any folder, then ${r.next}.`,
           }
         : { ok: false, message: fallback(line) }
     }
@@ -525,19 +563,19 @@ export function addToClient(
       return deps.run(line[0] as string, line.slice(1))
         ? {
             ok: true,
-            message: `Added to VS Code. ${everywhereLine('vscode', r.place, false)} Open Copilot Chat in agent mode and ${r.next}.`,
+            message: `Added to VS Code. ${everywhereLine('vscode', r, false)} Open Copilot Chat in agent mode and ${r.next}.`,
           }
         : { ok: false, message: fallback(line) }
     }
     case 'cursor': {
-      if (r.place.kind === 'home') {
+      if (r.place.kind === 'home' || r.keeping) {
         const file = cursorGlobalConfig(deps)
         const added = addToFile(file, launch, client, deps)
         return 'problem' in added
           ? { ok: false, message: added.problem }
           : {
               ok: true,
-              message: `Added to ${file}.${added.note} ${everywhereLine('cursor', r.place)} A project whose own .cursor/mcp.json names an avow-sandbox server starts that one there instead. Restart Cursor and ${r.next}.`,
+              message: `Added to ${file}.${added.note} ${everywhereLine('cursor', r)} A project whose own .cursor/mcp.json names an avow-sandbox server starts that one there instead. Restart Cursor and ${r.next}.`,
             }
       }
       // The project's own file, so the server reaches this folder's agent in this project only.
@@ -559,7 +597,7 @@ export function addToClient(
         ? { ok: false, message: added.problem }
         : {
             ok: true,
-            message: `Added to ${file}.${added.note} ${everywhereLine('claude-desktop', r.place, false)} Restart Claude Desktop and ${r.next}.`,
+            message: `Added to ${file}.${added.note} ${everywhereLine('claude-desktop', r, false)} Restart Claude Desktop and ${r.next}.`,
           }
     }
   }
@@ -607,7 +645,7 @@ const sameAgent = (a: readonly string[], b: readonly string[]): boolean =>
  */
 function addToClaudeCode(
   launch: ServerLaunch,
-  r: { place: AgentPlace; next: string },
+  r: { place: AgentPlace; next: string; keeping?: boolean },
   deps: ClientDeps,
   fallback: (line: readonly string[]) => string,
 ): Added {
@@ -627,10 +665,11 @@ function addToClaudeCode(
     const why = !isAvowServer(held.user)
       ? "that doesn't start an Avow agent"
       : `that sets environment variables (${envNames(held.user).join(', ')}), which this command never sets`
+    const was = held.user.kind === 'stdio' ? serverAgentOf(held.user.server.args) : null
     return {
       ok: false,
       message: [
-        `Claude Code already holds a user-scope server named ${launch.name} ${why}, so it was left as it is and nothing was added or removed. Run claude mcp get ${launch.name} to see it. To use this agent, remove it yourself with claude mcp remove --scope user ${launch.name} and run this command again.`,
+        `Claude Code already holds a user-scope server named ${launch.name} ${why}, so it was left as it is and nothing was added or removed. Run claude mcp get ${launch.name} to see it, and claude mcp remove --scope user ${launch.name} to remove it. ${ownEntryWords(was, launch, 'claude-code')}`,
         ...notes,
       ].join('\n\n'),
     }
@@ -639,6 +678,7 @@ function addToClaudeCode(
   const stuck: string[] = []
   const leftAlone: string[] = []
   const withEnv: { folder: string; names: string[] }[] = []
+  const otherAgents: string[] = []
   for (const { folder, entry } of held.local) {
     if (!isAvowServer(entry)) {
       leftAlone.push(folder)
@@ -651,6 +691,10 @@ function addToClaudeCode(
       continue
     }
     if (!deps.isDir(folder)) continue
+    if (r.keeping && !sameAgent(entry.server.args, launch.args)) {
+      otherAgents.push(folder)
+      continue
+    }
     const gone = deps.run('claude', ['mcp', 'remove', '--scope', 'local', launch.name], {
       quiet: true,
       cwd: folder,
@@ -694,7 +738,7 @@ function addToClaudeCode(
     }
   }
   const lines = [
-    `Added. ${everywhereLine('claude-code', r.place)} ${PROJECT_FILE_NOTE} Start Claude Code in any folder by running claude, then ${r.next}.`,
+    `Added. ${everywhereLine('claude-code', r)} ${PROJECT_FILE_NOTE} Start Claude Code in any folder by running claude, then ${r.next}.`,
     ...notes,
     // An older line for this same agent is one this command repaired, with nothing to put back.
     ...removedLines(removed.filter((x) => !x.sameAgent)),
@@ -702,6 +746,11 @@ function addToClaudeCode(
   for (const folder of stuck) {
     lines.push(
       `Claude Code still keeps an older Avow entry for ${folder}, and starts that folder's agent there in place of this one. Run ${inFolder(folder, `claude mcp remove --scope local ${launch.name}`)} to use this agent there too.`,
+    )
+  }
+  for (const folder of otherAgents) {
+    lines.push(
+      `Claude Code still starts another agent in ${folder}, from the entry it keeps for that folder, which this command left as it is.`,
     )
   }
   for (const { folder, names } of withEnv) {

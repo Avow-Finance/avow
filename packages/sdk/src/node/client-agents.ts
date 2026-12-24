@@ -73,10 +73,11 @@ function argsOf(entry: unknown): string[] | null {
   return Array.isArray(args) && args.every((a) => typeof a === 'string') ? args : null
 }
 
-/** The names of the environment variables a JSON entry sets. */
+/** The names of the environment variables a JSON entry sets, and `envFile` for a file of them. */
 export function envOf(entry: unknown): string[] {
-  const env = (entry as { env?: unknown } | null)?.env
-  return typeof env === 'object' && env !== null ? Object.keys(env).sort() : []
+  const { env, envFile } = (entry ?? {}) as { env?: unknown; envFile?: unknown }
+  const names = typeof env === 'object' && env !== null ? Object.keys(env).sort() : []
+  return envFile === undefined ? names : [...names, 'envFile']
 }
 
 /** What an entry found under the server's name starts. */
@@ -89,8 +90,21 @@ function startsOf(entry: unknown): ClientAgent {
     : { at: 'agent', agent, args, env: envOf(entry) }
 }
 
+/** A string, a comment, or a comma nothing follows but the end of its list. */
+const COMMENTS =
+  /"(?:[^"\\\n]|\\.)*"|\/\/[^\n]*|\/\*[\s\S]*?\*\/|,(?=(?:\s|\/\/[^\n]*|\/\*[\s\S]*?\*\/)*[}\]])/g
+
+/** Reads JSON as VS Code keeps its settings, with comments and trailing commas. */
+export const readWithComments = (text: string): unknown =>
+  JSON.parse(text.replace(COMMENTS, (found) => (found.startsWith('"') ? found : ' ')))
+
 /** The entry a JSON settings file holds under the server's name, in the key it keeps servers in. */
-function fromJson(file: string, key: string, deps: ClientDeps): ClientAgent {
+function fromJson(
+  file: string,
+  key: string,
+  deps: ClientDeps,
+  parse: (text: string) => unknown = JSON.parse,
+): ClientAgent {
   let text: string | null
   try {
     text = deps.read(file)
@@ -100,7 +114,7 @@ function fromJson(file: string, key: string, deps: ClientDeps): ClientAgent {
   if (text === null) return { at: 'none' }
   let config: unknown
   try {
-    config = JSON.parse(text)
+    config = parse(text)
   } catch {
     return { at: 'unread', file }
   }
@@ -155,8 +169,17 @@ export function tomlStrings(text: string): string[] | null {
   }
 }
 
-/** The table where Codex keeps the environment variables the server's entry sets. */
-const ENV_TABLE = new RegExp(`^\\s*\\[mcp_servers\\.["']?${SERVER_NAME}["']?\\.env\\]`, 'm')
+/**
+ * Whether a server in Codex's settings sets environment variables or passes any on: `env` and
+ * `env_vars` in its own table's `body`, `env` key by key there, or a table of its own in `text`.
+ */
+export function codexSetsEnv(name: string, body: string, text: string): boolean {
+  const quoted = name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+  return (
+    /^[ \t]*["']?env(?:_vars)?["']?[ \t]*[=.]/m.test(body) ||
+    new RegExp(`^[ \\t]*\\[mcp_servers\\.["']?${quoted}["']?\\.["']?env["']?[.\\]]`, 'm').test(text)
+  )
+}
 
 /**
  * What Codex's TOML settings start under the server's name, read from its table's `args`: a list of
@@ -176,9 +199,8 @@ export function codexAgentOf(text: string, file: string): ClientAgent {
   if (args === null) return { at: 'other' }
   const words = tomlStrings(body.slice(args.index + args[0].length))
   if (words === null) return { at: 'unread', file }
-  // The variables are in the table or in one of its own, and which they are isn't read.
-  const setsEnv = /^\s*env\s*=/m.test(body) || ENV_TABLE.test(text)
-  return startsOf({ args: words, env: setsEnv ? { env: '' } : {} })
+  // Which variables they are isn't read.
+  return startsOf({ args: words, env: codexSetsEnv(SERVER_NAME, body, text) ? { env: '' } : {} })
 }
 
 /** What each client starts under Avow's server name in every folder. */
@@ -213,7 +235,7 @@ export function clientAgents(deps: ClientDeps): Record<McpClient, ClientAgent> {
     'claude-code': claudeCode(),
     'claude-desktop': fromJson(claudeDesktopConfig(deps), 'mcpServers', deps),
     cursor: fromJson(cursorGlobalConfig(deps), 'mcpServers', deps),
-    vscode: fromJson(vscodeUserConfig(deps), 'servers', deps),
+    vscode: fromJson(vscodeUserConfig(deps), 'servers', deps, readWithComments),
     codex: codex(),
   }
 }

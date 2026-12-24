@@ -160,7 +160,9 @@ describe.skipIf(process.platform === 'win32')('the script that finds Node', () =
     const done = start({ recorded: process.execPath, args: ['/nowhere/node/mcp.js'] })
     expect(done.status).toBe(1)
     expect(done.stderr).toContain("Avow's server is missing at /nowhere/node/mcp.js.")
-    expect(done.stderr).toContain('npx avow-sandbox@latest init')
+    // The one command that puts it back and touches no client's agent.
+    expect(done.stderr).toContain('npx avow-sandbox@latest update')
+    expect(done.stderr).not.toContain('init')
   })
 })
 

@@ -15,13 +15,13 @@ import {
 } from './agent-home.js'
 import { toolSetsHeld } from './client-agents.js'
 import { addRefusal, serverNoAgentWords } from './command-buckets.js'
+import { giveAgent } from './give-agent.js'
 import { printedOnly } from './help.js'
 import { type KeptServer, keepServer, notKeptWords, setUpLine } from './lasting-server.js'
 import { mcpZone } from './local-time.js'
 import { mcpAgentOn } from './mcp-agent.js'
 import {
   addedLines,
-  addToClient,
   isMcpClient,
   MCP_CLIENTS,
   type McpClient,
@@ -191,7 +191,7 @@ async function add(
   const toolSets = given ?? toolSetsHeld(client, place, machine)
   const launch = serverLaunch(place, toolSets, kept.start)
   const next = nextAfterAdd(existsSync(join(place.state, 'agent.json')), client)
-  const added = addToClient(client, launch, { place, next })
+  const added = giveAgent(client, launch, { place, next })
   for (const line of addedLines(added, dir, homedir())) console.log(`\n${line}`)
   if (added.ok) console.log(`\n${toolSetsLine(toolSets)}`)
   return added.ok ? 0 : 1

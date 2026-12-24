@@ -1,6 +1,7 @@
 import { dirname, isAbsolute, join, resolve } from 'node:path'
 import {
   codexHome,
+  codexSetsEnv,
   envOf,
   installedClients,
   tomlStrings,
@@ -187,12 +188,8 @@ function fromCodex(
     const command = /^[ \t]*command[ \t]*=[ \t]*(["'])(.*?)\1/m.exec(body)?.[2] ?? ''
     const cwd = /^[ \t]*cwd[ \t]*=[ \t]*(["'])(.*?)\1/m.exec(body)?.[2]
     if (args === null) continue
-    const quoted = name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
-    // The variables are in the table or in one of its own, and which they are isn't read.
-    const setsEnv =
-      /^[ \t]*env[ \t]*=/m.test(body) ||
-      new RegExp(`^[ \\t]*\\[mcp_servers\\.["']?${quoted}["']?\\.env\\]`, 'm').test(text)
-    const env = setsEnv ? ['env'] : []
+    // Which variables they are isn't read.
+    const env = codexSetsEnv(name, body, text) ? ['env'] : []
     const line = lineOf('codex', place, name, { command, args, cwd, env, text: body }, deps)
     if (line !== null) lines.push(line)
     // What's read is done with, so only a form nothing here reads is left to speak of Avow.

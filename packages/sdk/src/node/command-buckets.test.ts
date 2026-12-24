@@ -106,7 +106,7 @@ describe('which commands may make an agent', () => {
 })
 
 describe('a command that acts with nothing choosing its agent', () => {
-  it('stops every command that acts, with init when there is no main agent', () => {
+  it('stops every command that acts, and says how to make the main agent when there is none', () => {
     const work = temp('avow-work-')
     const home = homeWith()
     for (const command of ACTS) {
@@ -118,7 +118,7 @@ describe('a command that acts with nothing choosing its agent', () => {
         `No agent is named and ${work} keeps none in .avow, so ${command} stops before it makes one.`,
       )
       expect(lines[1]).toBe(
-        `For your main agent, run npx avow-sandbox init, then npx avow-sandbox --agent agent ${command}.`,
+        `For your main agent, run npx avow-sandbox agent create agent, then npx avow-sandbox --agent agent ${command}.`,
       )
       expect(lines[2]).toBe(
         `For an agent just for this project, run npx avow-sandbox agent create <name> (or init --name <name>), then npx avow-sandbox --agent <name> ${command}.`,
@@ -194,6 +194,18 @@ describe('a command that acts with nothing choosing its agent', () => {
     expect(words).not.toContain('npx avow-sandbox init,')
   })
 
+  it('names an agent the person has when none is named agent, which init makes for no client with one', () => {
+    const work = temp('avow-work-')
+    const one = noAgentChosen(['loop'], {}, work, homeWith('buyer')) as string
+    expect(one).toContain('For your agent named buyer, use npx avow-sandbox --agent buyer loop.')
+    expect(one).not.toContain('--agent agent')
+    const two = noAgentChosen(['loop'], {}, work, homeWith('buyer', 'seller')) as string
+    expect(two).toContain('--agent buyer loop. You have buyer, seller.')
+    expect(addRefusal('codex', work, homeWith('buyer'))).toContain(
+      'For your agent named buyer, use npx avow-sandbox agent use buyer codex.',
+    )
+  })
+
   it('goes on with AVOW_AGENT, or with an agent kept in the working folder', () => {
     const work = temp('avow-work-')
     const home = homeWith('buyer')
@@ -256,13 +268,13 @@ function bothHomes(...names: string[]): { real: string; given: string }[] {
 }
 
 describe('connect and set-up in the home folder', () => {
-  it('stop with no agent named, under a plain and a linked HOME, and point to init', () => {
+  it('stop with no agent named, under a plain and a linked HOME, and say how to make one', () => {
     for (const { real, given } of bothHomes()) {
       for (const command of ['connect', 'set-up']) {
         const words = noAgentChosen([command], {}, real, given) as string
         expect(words, `${command} ${given}`).toContain('this is your home folder')
         expect(words).toContain(
-          `Run npx avow-sandbox init to make your main agent, then npx avow-sandbox --agent agent ${command}.`,
+          `Run npx avow-sandbox agent create agent, then npx avow-sandbox --agent agent ${command}.`,
         )
       }
     }

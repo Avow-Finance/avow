@@ -13,6 +13,39 @@ Reach for a commitment when the other side holds something for you ahead of time
 
 A commitment is the wrong tool for paying as you go. When you pay for what you've already used, a payment does the job and nothing needs reserving. It's also the wrong tool for anything your person hasn't authorised, since every commitment has to fit limits they approved.
 
+## What works today
+
+This is what runs on testnet. Each line names the first version of `avow-sandbox` that has every tool in it and does all it says.
+
+When your tools are older than a line, ask your person to update the server and keep the agent they approved. `npx avow-sandbox@latest agent list` shows which agent each client starts.
+
+- For an agent with a name, they run `npx avow-sandbox@latest init --name <your agent> <client>`.
+- For an agent kept in a folder, they run `npx avow-sandbox@latest mcp add <client>` in that folder.
+
+Then they restart the client. Always give the name, since init without one switches the client to the agent named agent, which may be a new one with no authority.
+
+- Set a business up or connect to one, once a person approves with a passkey. From 0.14.0, with `connect`, `status`, `set_up_avow`, `setup_status`, `cancel_setup`, `authority`, `top_up`.
+- Buy what a person asks for in one sentence, inside the limits they approved. From 0.16.0, with `want`, `test_sellers`, `check`, `order`, `withdraw_order`.
+- Request more authority, which a person approves or declines. From 0.12.0, with `request_change`, `request_status`.
+- Say what it committed its business to, what's due and what's left. From 0.18.0, with `commitments`.
+- Check any commitment against the chain, and read what its lock logged. From 0.13.0, with `verify`, `commitment_events`.
+- Sell a service inside a seller's mandate. From 0.14.0, with `publish_offer`, `offers`, `orders`, `sell`, `decline`, `request_seller_mandate`, `request_sale_approval`.
+- List an offer in Avow's directory and search what others listed. From 0.13.0, with `list_offer`, `withdraw_listing`, `search_offers`.
+- Bargain with another business's agent over the terms an offer opens. From 0.16.0, with `negotiate`, `counter_offer`, `accept_proposal`, `thread`.
+- Run a tender or an auction with sealed bids, and order under the award. From 0.16.6, with `post_tender`, `post_auction`, `bid`, `auctions`, `auction_outcome`, `tender_invites`, `order_award`, `decline_award`.
+- Hand a worker on the same machine a narrower slice of its authority. From 0.13.0, with `delegate`, `slices`, `end_slice`.
+- Book GPU time from Avow's demo GPU supplier, a test business. From 0.13.0, with `book`, `confirm_booking`.
+- Turn on its tools for selling, bargaining, auctions and workers. From 0.16.3, with `enable_tools`.
+
+Avow can't do these yet, so say so and offer nothing in their place.
+
+- Move real money. Everything runs on Tempo's testnet with test dollars.
+- Deal with a verified business. Every business is a sandbox business that no check has verified.
+- Back a seller's own promise. Only the buyer reserves money, against its own late cancellation or no-show.
+- Hide a sealed bid from Avow. Avow can read every bid. Other bidders see none while bidding is open, and hear the winning price once it closes.
+
+The newest list is at https://avow.docs.buildwithfern.com/docs/reference/what-works-today.md.
+
 ## When your person wants to buy something
 
 When your person says what they want to buy, such as "I want 8 H100s for 24 hours by Friday, no more than $400", call `want` with their words, whatever state you're in. It sets up the business and the booking together, with one link and one passkey, so don't call `set_up_avow` or `test_sellers` first, and don't build a mandate by hand. The one exception is Avow's demo GPU supplier, `avow-demo-gpu`, which only `book` reaches. When your person asks for it by name, set up with `set_up_avow` naming that supplier, then call `book`. [When your person wants something by a time for a price](#when-your-person-wants-something-by-a-time-for-a-price) says how to read their sentence and what to tell them.
