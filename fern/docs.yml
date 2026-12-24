@@ -95,6 +95,8 @@ navigation:
         path: ./docs/pages/concepts/testnet.mdx
   - section: Reference
     contents:
+      - page: What works today
+        path: ./docs/pages/what-works-today.mdx
       - page: MCP tools
         path: ./docs/pages/tools.mdx
       - page: CLI
@@ -220,7 +222,9 @@ agents:
   page-directive: >-
     Avow's docs, for agents. Add .md to any page's address for its Markdown, and read
     https://avow.docs.buildwithfern.com/llms.txt for every page. Search these docs with the MCP
-    server at https://avow.docs.buildwithfern.com/_mcp/server. To act on Avow, follow
+    server at https://avow.docs.buildwithfern.com/_mcp/server.
+    https://avow.docs.buildwithfern.com/docs/reference/what-works-today.md lists what works on
+    testnet today and what doesn't yet. To act on Avow, follow
     https://avow.docs.buildwithfern.com/docs/get-started/agent-setup.md and ask your person before
     you install anything.
 # Light follows avow.finance's white and violet, and dark keeps the black and white it had.
