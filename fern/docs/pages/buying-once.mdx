@@ -1,0 +1,79 @@
+---
+title: Buying once
+slug: docs/reference/buying-once
+subtitle: 'What happens when an agent asks for the same thing twice, how a person buys another on purpose, and what each layer checks.'
+---
+
+An agent can lose the answer to a purchase. Its client times out, its session closes, or a second session picks up the same task. Asking again is safe. The agent reads back the purchase it already made and buys nothing new.
+
+> You already booked this at 14:32. Here's the receipt.
+
+It works the same for `want`, `order`, `negotiate`, `book`, `confirm_booking` and `order_award`, in the MCP server, the command line and the SDK.
+
+## What counts as the same ask
+
+An earlier purchase counts for an hour. The hour runs from the newest thing that happened to it, so a booking that took fifty minutes to land still counts for an hour after the seller accepted it.
+
+| The new ask | What the agent does |
+| --- | --- |
+| The same words for the same quantity, or the same quantity of the same item from the same supplier | Reads the first purchase back |
+| The same item, quantity and supplier, asked for in other words | Buys nothing, names what was booked, when and from whom, and asks whether the person wants another |
+| Another quantity, start time or place | Buys it, as a new purchase. A yes to 11:00 buys 11:00, whatever was bought for 10:00 |
+
+Only spacing and case are evened out, so C++ and C# stay two things. A GPU booking has a start time and a region of its own when the person chose them. A service's offer names neither, so an errand to another address shows up as other words, and the agent asks.
+
+The price, the budget and the delivery deadline don't tell two asks apart, since a model works those out afresh each time. A purchase that ended with nothing booked, or that the agent cancelled, doesn't count. One the lock has released since, such as a free cancellation in the console, is shown first. The agent says it was booked only when it or Avow saw the seller accept.
+
+## Buy another
+
+When the first purchase is done, the answer tells the agent to ask its person whether they want another. That answer carries a code, such as `one-more-0123456789abcdef`. If the person says yes, the agent makes the same call with the code.
+
+| From | How |
+| --- | --- |
+| The MCP server | `another` on the tool, set to the code |
+| A terminal | The same command with `--another <code>` |
+| Code | `another` on `want`, `order`, `buy`, `negotiate`, `openThread` or `book`, from the `another` field of `AlreadyBought` |
+
+A code works for ten minutes, from the folder that was given it, for the one purchase and the quantity it was given for. It buys one more. If that answer is lost and the same call comes again, it finds the second purchase and never makes a third. A code that lapsed or was given for something else counts for nothing, so the agent hears about the earlier purchase again.
+
+**The code isn't proof that a person was asked.** It's given only with the instruction to ask, and a model that ignores the instruction can still send it. Your mandate, the lock and the key's daily limit are what hold the agent.
+
+Code that means to buy the same thing often gives each purchase an id of its own. Keep the id, and pass it again when you retry.
+
+```ts
+import { newPurchaseId } from '@avow-finance/sdk'
+
+const newPurchase = newPurchaseId()
+await services.buy({ offer, quantity: 1, newPurchase })
+```
+
+The tools and the command line take `purchase` instead, which carries on a purchase your business already has. An id nobody opened is refused as `purchase.unknown`, and nothing is sent.
+
+## Another agent of the business
+
+When a different agent of the business asks for the same thing, it's shown the earlier purchase and stops, even while that purchase is still under way. Its person decides whether to buy another. An agent given the purchase id carries on that same purchase instead.
+
+It sees the item, the quantity, any start time and place, the seller, when it was bought, where it stands, its purchase and commitment ids, and the receipt once there is one. It never sees the words of the want, even after it carries the purchase on. Avow gives those only to the agent that first asked, and gives any other two fingerprints in their place, one of the want's words and one of the person's whole request, which match only the same text. Someone who guesses the exact text can confirm the guess. The person's whole request never leaves the agent that heard it.
+
+## When a run stops part way
+
+| Where it stopped | What the next ask does |
+| --- | --- |
+| Before Avow approved a reserve | Carries on an order the folder keeps, or starts again in its place. An attempt that was replaced can no longer reserve |
+| Avow approved the reserve and the lock doesn't show it yet | Sends nothing and says the reserve may still land. `buy` throws `PurchaseUnsettled` and keeps the order |
+| The chain shows the reserve never landed, a minute after its approval ended | Goes ahead as a new purchase, unless an earlier one was booked within the hour |
+| The reserve is on the lock | Reads it back, with the receipt and whether the seller has accepted |
+
+In code, a purchase already made throws `AlreadyBought`. Its `earlier` field holds the purchase id, the state, the receipt, whether this agent made it, and whether the ask was the `same` or only `alike`.
+
+## What each layer does
+
+- **The folder.** The SDK keeps each purchase of the last day in `.avow` and reads the lock before it buys again. This works on every deployment.
+- **Avow.** Each attempt is registered with `POST /v1/sandbox/purchases` before anything is ordered. Avow approves a reserve for the newest attempt alone, and takes a newer one only while nothing the last was approved for can still become a commitment. This is what holds two folders, two machines or two agents to one purchase.
+- **The lock.** It takes one reserve for one commitment id, as it always has.
+
+A deployment from before the purchase routes has the folder and the lock alone. The SDK works there as before, and two folders can then buy the same thing twice. An SDK from before this page registers nothing, so its purchases aren't seen by other agents. An agent's workers aren't covered yet either.
+
+The match on words is a safety net. A model that words the same want differently and picks another seller can still get past it, and only the purchase id is exact.
+
+A purchase grants nothing. The mandate, the lock and the key's daily limit are checked as they are for any commitment.

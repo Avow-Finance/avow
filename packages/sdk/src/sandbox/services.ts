@@ -3,6 +3,7 @@ import {
   type CommitmentReference,
   canonicalJson,
   type DeclineReason,
+  discloseSection,
   type FirmQuoteAskStanding,
   firmQuoteInboxJson,
   firmQuoteOptInStandingJson,
@@ -77,6 +78,15 @@ import {
   syncFirmQuoteOptIn,
 } from './firm-quote-opt-in.js'
 import { sellFirmQuote as answerFirmQuote, type FirmQuoteSellStep } from './firm-quote-selling.js'
+import {
+  type BuyingIntent,
+  type EarlierPurchase,
+  intentDesk,
+  orderLiveAt,
+  PurchaseUnsettled,
+  saidOf,
+  unitsOf,
+} from './intents.js'
 import { listsNothing } from './listings-unavailable.js'
 import {
   awaitAccepted,
@@ -246,7 +256,7 @@ export class ReserveUndecided extends Error {
 }
 
 /** How a want ran, as `want` on `sandboxServices` takes it. */
-export interface WantOptions {
+export interface WantOptions extends Omit<BuyingIntent, 'words' | 'asked'> {
   /** Sends at most one order for the want a folder keeps, given the way it goes out. */
   claim?: (as: TakenAs) => OrderClaim
   /**
@@ -420,6 +430,15 @@ export type JobOfferDraft = Omit<JobOfferVersion, 'supplier'>
 /** Either kind of offer as its supplier writes it. A job's names `job/1` as its template. */
 export type OfferDraft = ServiceOfferDraft | JobOfferDraft
 
+/** The fields of a call that say which purchase it is, for the call it hands on to. */
+const intentOf = (p: BuyingIntent): BuyingIntent => ({
+  ...(p.another === undefined ? {} : { another: p.another }),
+  ...(p.purchase === undefined ? {} : { purchase: p.purchase }),
+  ...(p.newPurchase === undefined ? {} : { newPurchase: p.newPurchase }),
+  ...(p.words === undefined ? {} : { words: p.words }),
+  ...(p.asked === undefined ? {} : { asked: p.asked }),
+})
+
 /** What publishing a draft answers: the version, its id and where the agent stands as a seller. */
 export interface Published<V extends OfferVersion> {
   version: V
@@ -556,40 +575,44 @@ export interface SandboxServices {
   listedWithAvow(): Promise<OfferListing[]>
   /**
    * Sends an order for units of an offer, with nothing reserved. The order is kept in the store
-   * before it's sent, so `buy` can pick it up after a restart.
+   * before it's sent, so `buy` can pick it up after a restart. When the business already bought the
+   * same thing within the hour, or an earlier order for it is on its way, nothing is sent and it
+   * throws an `AlreadyBought` that says where that purchase stands.
    */
-  order(o: {
-    offer: ServiceOfferVersion
-    quantity: number
-    expiresIn?: bigint
-    /**
-     * When the order's terms are built, in unix seconds, now when left out. A card the person
-     * confirmed passes the moment it built its terms at, so the order carries exactly those, and
-     * the order is never sent again.
-     */
-    builtAt?: bigint
-    /**
-     * The first order of a purchase to send again, whose last order lapsed with no answer from
-     * the supplier. Without it, an order of the same units of the same offer version carries on
-     * the purchase the folder keeps for them, while its hour lasts. Either way the hour runs from
-     * the purchase's first order, and an order built at a given moment carries on none.
-     */
-    againFor?: string
-    /**
-     * The commitment id and salt a person already approved the terms hash of, as a setup that
-     * approved one booking fixed them, with `builtAt` given too. The supplier quotes under that
-     * salt, so the terms hash is the one approved. Left out, the order picks a new commitment id and
-     * the supplier its salt.
-     */
-    fixed?: FixedBooking
-    /**
-     * Why the agent chose this seller, in words the SDK wrote from its choice. The folder keeps
-     * them before the order is sent, and the commitment holds them once it's funded.
-     */
-    chosen?: string
-    /** Sends at most one order for the want it's for, as `buy` takes it. */
-    claim?: OrderClaim
-  }): Promise<ServiceOrder>
+  order(
+    o: {
+      offer: ServiceOfferVersion
+      quantity: number
+      expiresIn?: bigint
+      /**
+       * When the order's terms are built, in unix seconds, now when left out. A card the person
+       * confirmed passes the moment it built its terms at, so the order carries exactly those, and
+       * the order is never sent again.
+       */
+      builtAt?: bigint
+      /**
+       * The first order of a purchase to send again, whose last order lapsed with no answer from
+       * the supplier. Without it, an order of the same units of the same offer version carries on
+       * the purchase the folder keeps for them, while its hour lasts. Either way the hour runs from
+       * the purchase's first order, and an order built at a given moment carries on none.
+       */
+      againFor?: string
+      /**
+       * The commitment id and salt a person already approved the terms hash of, as a setup that
+       * approved one booking fixed them, with `builtAt` given too. The supplier quotes under that
+       * salt, so the terms hash is the one approved. Left out, the order picks a new commitment id and
+       * the supplier its salt.
+       */
+      fixed?: FixedBooking
+      /**
+       * Why the agent chose this seller, in words the SDK wrote from its choice. The folder keeps
+       * them before the order is sent, and the commitment holds them once it's funded.
+       */
+      chosen?: string
+      /** Sends at most one order for the want it's for, as `buy` takes it. */
+      claim?: OrderClaim
+    } & BuyingIntent,
+  ): Promise<ServiceOrder>
   /** The orders this agent sent and hasn't seen through, oldest first, for `buy` to resume. */
   unfinished(): Promise<ServiceOrderRequest[]>
   /** Reads one order, as either side. */
@@ -603,6 +626,22 @@ export interface SandboxServices {
     orderId: string,
   ): Promise<{ first: string; fixed: boolean; orderAgainBefore: bigint | null } | null>
   /**
+   * Throws `AlreadyBought` when the business already bought this want within the hour, or an order
+   * for it is on its way, by the person's words and the quantity. `want` runs it first by itself, and
+   * code that calls `findForWant` and then buys runs it before it searches. It sends nothing.
+   */
+  checkWant(want: Want, intent?: Omit<BuyingIntent, 'words' | 'asked'>): Promise<void>
+  /**
+   * The intent id of a purchase this folder's agent made or is making, by the id of its commitment
+   * or its order, or null for none.
+   */
+  purchaseId(made: string): Promise<string | null>
+  /**
+   * Where a purchase of the business stands, by its intent id, with a null `standing` for one that
+   * ended with nothing bought. Null when neither this folder nor Avow knows the id.
+   */
+  purchaseAt(purchaseId: string): Promise<{ standing: EarlierPurchase | null } | null>
+  /**
    * Orders units of an offer and sees it through: waits for the quote, checks it against the
    * order, funds the commitment, tells the mailbox, and waits for the supplier to accept. An order
    * nobody quotes lapses unfunded. With `resume`, it picks up an unfinished order from where it
@@ -613,10 +652,14 @@ export interface SandboxServices {
    * order, with at least a minute left, and each is reported as an `ordered_again` step. An order
    * built at a given moment is never sent again. An order it resumed isn't sent again here, and
    * ends with `againFor` and `orderAgainBefore` while its purchase can still be sent again.
+   *
+   * The same thing bought twice within an hour is one purchase: it throws `AlreadyBought` as `order`
+   * does. A reserve Avow approved that may still land throws `PurchaseUnsettled`, and the order is
+   * kept to resume.
    */
   buy(
     o: (
-      | {
+      | ({
           offer: ServiceOfferVersion
           quantity: number
           builtAt?: bigint
@@ -629,7 +672,7 @@ export interface SandboxServices {
            * folder's sending line with the order itself.
            */
           claim?: OrderClaim
-        }
+        } & BuyingIntent)
       | { resume: string }
     ) & {
       /**
@@ -693,7 +736,7 @@ export interface SandboxServices {
    */
   negotiate(
     o: (
-      | { offer: ServiceOfferVersion; quantity: number; terms?: ProposedTerms }
+      | ({ offer: ServiceOfferVersion; quantity: number; terms?: ProposedTerms } & BuyingIntent)
       | { resume: string }
     ) & {
       onStep?: (step: ThreadBuyStep) => void
@@ -726,11 +769,13 @@ export interface SandboxServices {
    * Opens a thread order with this agent's first proposal, after the same checks as `negotiate`,
    * and answers with the thread as Avow holds it, without waiting on the supplier.
    */
-  openThread(o: {
-    offer: ServiceOfferVersion
-    quantity: number
-    terms?: ProposedTerms
-  }): Promise<ThreadOrder>
+  openThread(
+    o: {
+      offer: ServiceOfferVersion
+      quantity: number
+      terms?: ProposedTerms
+    } & BuyingIntent,
+  ): Promise<ThreadOrder>
   /** The thread orders this agent opened and hasn't seen end, oldest first, as the folder keeps them. */
   threads(): Promise<ThreadOrderRequest[]>
   /**
@@ -869,7 +914,7 @@ export interface SandboxServices {
   bargain(
     choice: Extract<WantChoice, { kind: 'bargain' }>,
     want: Want,
-    o?: {
+    o?: Omit<BuyingIntent, 'words' | 'asked'> & {
       /** Opens at most one thread for the want a folder keeps. */
       claim?: OrderClaim
       onMove?: (order: ThreadOrder) => void
@@ -900,7 +945,10 @@ export interface SandboxServices {
    * ends. Posting checks no mandate beyond choosing whom to invite, since a tender commits the
    * business to nothing until its order is funded.
    */
-  tenderForWant(want: Want): Promise<WantTenderStarted | null>
+  tenderForWant(
+    want: Want,
+    intent?: Omit<BuyingIntent, 'words' | 'asked'>,
+  ): Promise<WantTenderStarted | null>
   /**
    * Reads the inbox every few seconds and takes each order's next step, until the signal stops it.
    * An order the handler turns away is left to lapse, and `sell` declines the ones it won't quote.
@@ -1243,6 +1291,18 @@ export async function sandboxServices(o: MailboxOptions = {}): Promise<SandboxSe
 
   const bought = purchases(store)
 
+  /** What holds every buying path to one purchase, whichever of them the same ask comes by. */
+  const intents = intentDesk({
+    store,
+    domain,
+    asAgent,
+    held: context.held,
+    finalizedTime: context.finalizedTime,
+    orderLive: orderLiveAt({ asAgent, domain, now: systemClock }),
+    now: systemClock,
+    ...(o.screenUrl === undefined ? {} : { screenUrl: o.screenUrl }),
+  })
+
   /**
    * Ends an order that lapsed with no quote before its purchase is sent again, and leaves the
    * folder's copy for the caller to finish once the new order is kept. Avow refuses to
@@ -1346,6 +1406,7 @@ export async function sandboxServices(o: MailboxOptions = {}): Promise<SandboxSe
       ? (await unfinished()).find((r) => r.commitmentId.toLowerCase() === fixed.toLowerCase())
       : undefined
     if (already) {
+      await intents.resume(already.commitmentId)
       await p.claim?.taken(already.orderId)
       const order = await place(already)
       return { request: already, order, purchase: await bought.of(already.orderId, now) }
@@ -1361,6 +1422,7 @@ export async function sandboxServices(o: MailboxOptions = {}): Promise<SandboxSe
     if (wait > SERVICE_ORDER_SECONDS) wait = SERVICE_ORDER_SECONDS
     // An order sent again lapses with its purchase's hour at the latest.
     const left = purchase ? purchase.firstBuiltAt + PURCHASE_WINDOW - now : wait
+    const own = purchase?.intent ?? undefined
     const request: ServiceOrderRequest = {
       orderId: random(16).slice(2),
       commitmentId: p.fixed?.commitmentId ?? random(32),
@@ -1373,6 +1435,17 @@ export async function sandboxServices(o: MailboxOptions = {}): Promise<SandboxSe
     // An order the mailbox would refuse is refused here, before it's kept or sent.
     const problem = serviceOrderProblem(request, systemClock())
     if (problem) throw new RangeError(`The order can't be sent: ${problem}`)
+    // Held to every purchase of the same thing, and registered with Avow, before anything is sent.
+    const opened = await intents.begin(
+      {
+        ask: unitsOf(p.offer, p.quantity),
+        commitmentId: request.commitmentId,
+        expiresAt: request.expiry,
+        order: { kind: 'service', orderId: request.orderId },
+      },
+      p,
+      own ?? null,
+    )
     const next: Purchase = purchase
       ? { ...purchase, orders: [...purchase.orders, request.orderId] }
       : {
@@ -1382,6 +1455,7 @@ export async function sandboxServices(o: MailboxOptions = {}): Promise<SandboxSe
           quantity: p.quantity,
           fixed: p.builtAt !== undefined,
           orders: [request.orderId],
+          intent: opened.purchaseId,
         }
     await keepNow((k) => ({ buying: [...k.buying, request] }))
     await keepChoice(store, request.commitmentId, p.chosen)
@@ -1391,6 +1465,7 @@ export async function sandboxServices(o: MailboxOptions = {}): Promise<SandboxSe
       // An order Avow refused outright was never held, so there's nothing to pick up later.
       if (refusedOutright(error)) {
         await finishNow(request.orderId)
+        await intents.over(request.commitmentId)
         if (purchase) await bought.put(purchase, now)
         else await bought.drop(next.first, now)
         await p.claim?.refused(request.orderId)
@@ -1469,6 +1544,12 @@ export async function sandboxServices(o: MailboxOptions = {}): Promise<SandboxSe
       const resumed = (await unfinished()).find((r) => r.orderId === p.resume)
       if (!resumed) throw new Error(`This agent has no unfinished order ${p.resume}.`)
       mine = resumed
+      await intents.resume(mine.commitmentId).catch(async (error: unknown) => {
+        // Another attempt took this order's place before a reserve was approved for it, so none is.
+        const replaced = error instanceof AvowApiError && error.reason === 'purchase.superseded'
+        if (replaced && !(await context.held(mine.commitmentId))) await finish(mine.orderId)
+        throw error
+      })
       // Sending a kept order again is answered with where it stands.
       current = await place(mine).catch(async (error: unknown) => {
         // An order Avow refuses, past its expiry, with nothing on the lock, can never be funded.
@@ -1493,6 +1574,7 @@ export async function sandboxServices(o: MailboxOptions = {}): Promise<SandboxSe
       await whileSending(store, async () => {
         await finishNow(mine.orderId)
         if (ended && !lapsed) await bought.drop(ended.first, systemClock())
+        if (!outcome.ok && !lapsed) await intents.over(mine.commitmentId)
       })
       return outcome
     }
@@ -1599,6 +1681,13 @@ export async function sandboxServices(o: MailboxOptions = {}): Promise<SandboxSe
   }): Promise<{ ok: true; fundedIn: Hex | null } | { ok: false; reason: ReasonCode }> {
     const { commitmentId, supplier, quote } = o
     let fundedIn: Hex | null = null
+    const { acceptBy } = quote.terms.remedies
+    // Kept before the reserve is asked for, so a run that stops after it can still show the receipt.
+    await intents.agreed(commitmentId, {
+      termsHash: quote.agreement.termsHash,
+      subject: discloseSection(quote.terms, quote.salt, 'subject'),
+      acceptBy,
+    })
     if (!(await context.held(commitmentId))) {
       const result = await context.commit({
         supplier: await context.supplierProfile(supplier),
@@ -1613,10 +1702,18 @@ export async function sandboxServices(o: MailboxOptions = {}): Promise<SandboxSe
       } else if (!(await context.held(commitmentId))) {
         // Avow or the chain couldn't be read, which refuses nothing, so the order stays to carry on.
         if (result.reason === 'service.unavailable') throw new ReserveUndecided()
-        return { ok: false, reason: result.reason }
+        // Avow already approved this reserve for an earlier run, whose transaction may still land.
+        // It's refused only once the chain shows it never can.
+        const replay = result.reason === 'message.replayed'
+        if (!replay) return { ok: false, reason: result.reason }
+        if (!(await intents.neverLands(commitmentId, acceptBy))) {
+          throw new PurchaseUnsettled(commitmentId)
+        }
+        return { ok: false, reason: 'chain.reserve_missing' }
       }
       // Refused with the reserve on the lock means another run of this agent funded it meanwhile.
     }
+    if (fundedIn) await intents.funded(commitmentId, fundedIn)
     await record(commitmentId, supplier, quote, fundedIn)
     return { ok: true, fundedIn }
   }
@@ -1655,6 +1752,7 @@ export async function sandboxServices(o: MailboxOptions = {}): Promise<SandboxSe
   ): Promise<ServiceBuyOutcome> {
     const waited = await awaitAccepted(from, read, every, p.signal)
     if (!waited.ok) return waited
+    await intents.accepted(from.commitmentId)
     p.onStep?.({ step: 'accepted', acceptedIn: waited.acceptedIn })
     return { ok: true, order: waited.order }
   }
@@ -2077,7 +2175,10 @@ export async function sandboxServices(o: MailboxOptions = {}): Promise<SandboxSe
 
   // One want's tender at a time from a folder: the record is read, the notice posted and the
   // record kept under the folder's buying lock, and the record is kept before anything is signed.
-  const tenderForWant = (w: Want): Promise<WantTenderStarted | null> =>
+  const tenderForWant = (
+    w: Want,
+    intent: Omit<BuyingIntent, 'words' | 'asked'> = {},
+  ): Promise<WantTenderStarted | null> =>
     whileSending(store, async () => {
       const earlier = await loadWantTenderRecord(store)
       if (earlier && !sameWant(earlier.want, w)) {
@@ -2099,6 +2200,8 @@ export async function sandboxServices(o: MailboxOptions = {}): Promise<SandboxSe
           return { tender: await keepPosted(earlier, again), carried: true }
         }
       }
+      // A want already bought runs no tender. One this folder posted before is carried on above.
+      await intents.before({ words: w.what, quantity: w.quantity }, { ...intent, ...saidOf(w) })
       const plan = await planWantTender(wantDeps, w)
       if (!plan) {
         if (earlier) await saveWantTender(store, null)
@@ -2144,6 +2247,7 @@ export async function sandboxServices(o: MailboxOptions = {}): Promise<SandboxSe
         want: w,
         chosen: wantChosenWords(choice, w),
         ...(p.claim ? { claim: p.claim } : {}),
+        intent: { ...intentOf(p), ...saidOf(w) },
         ...(p.onThreadStep ? { onStep: p.onThreadStep } : {}),
         ...(p.onMove ? { onMove: p.onMove } : {}),
         ...(p.pollEvery === undefined ? {} : { pollEvery: p.pollEvery }),
@@ -2153,8 +2257,10 @@ export async function sandboxServices(o: MailboxOptions = {}): Promise<SandboxSe
   function want(w: Want, p?: WantOptions & { tender?: false }): Promise<WantOutcome>
   function want(w: Want, p: WantOptions): Promise<WantOutcome | WantTendered>
   async function want(w: Want, p: WantOptions = {}): Promise<WantOutcome | WantTendered> {
-    if (p.tender) {
-      const started = await tenderForWant(w)
+    const asked = { ...p, ...saidOf(w) }
+    if (!p.tender) await intents.before({ words: w.what, quantity: w.quantity }, asked)
+    else {
+      const started = await tenderForWant(w, intentOf(p))
       if (started) {
         p.onTender?.(started)
         const calls = await auctions()
@@ -2178,6 +2284,7 @@ export async function sandboxServices(o: MailboxOptions = {}): Promise<SandboxSe
       const { onMove, onThreadStep, pollEvery, signal } = p
       const outcome = await bargain(choice, w, {
         ...(p.claim ? { claim: p.claim('thread') } : {}),
+        ...intentOf(asked),
         ...(onMove ? { onMove } : {}),
         ...(onThreadStep ? { onThreadStep } : {}),
         ...(pollEvery === undefined ? {} : { pollEvery }),
@@ -2194,6 +2301,7 @@ export async function sandboxServices(o: MailboxOptions = {}): Promise<SandboxSe
       builtAt: choice.builtAt,
       chosen: wantChosenWords(choice, w),
       ...(p.claim ? { claim: p.claim('order') } : {}),
+      ...intentOf(asked),
       ...(onStep ? { onStep } : {}),
       ...(pollEvery === undefined ? {} : { pollEvery }),
       ...(signal ? { signal } : {}),
@@ -2321,6 +2429,7 @@ export async function sandboxServices(o: MailboxOptions = {}): Promise<SandboxSe
     readThread,
     checkBuyer,
     held: async (commitmentId) => (await context.held(commitmentId)) !== null,
+    intents,
     reserve,
     reportReserved: (orderId, fundedIn, signal) =>
       context.reportReserved(
@@ -2516,10 +2625,17 @@ export async function sandboxServices(o: MailboxOptions = {}): Promise<SandboxSe
     o: Parameters<SandboxServices['orderUnderAward']>[0],
   ): Promise<AwardOrderSeen> {
     const { award, awardHash, offer, chosen, ...seeing } = o
+    // The words of the want this folder ran a tender for, so asking for it again finds this order.
+    const tender = await loadWantTenderRecord(store)
+    const said =
+      tender && isPosted(tender) && tender.noticeHash === award.noticeHash.toLowerCase()
+        ? saidOf(tender.want)
+        : {}
     const { orderId, opened } = await buyingThreads.openAwarded({
       award,
       awardHash,
       offer,
+      said,
       ...(chosen === undefined ? {} : { chosen }),
     })
     if (opened) o.onStep?.({ step: 'opened', order: opened })
@@ -2584,6 +2700,10 @@ export async function sandboxServices(o: MailboxOptions = {}): Promise<SandboxSe
     unfinished,
     read,
     purchaseOf,
+    checkWant: (w, intent = {}) =>
+      intents.before({ words: w.what, quantity: w.quantity }, { ...intent, ...saidOf(w) }),
+    purchaseId: intents.idOf,
+    purchaseAt: intents.standing,
     buy,
     withdrawOrder,
     findForWant,

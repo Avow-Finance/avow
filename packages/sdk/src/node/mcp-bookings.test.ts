@@ -14,6 +14,7 @@ import {
   toWire,
 } from '@avow-finance/spec'
 import { describe, expect, it, vi } from 'vitest'
+import { AlreadyBought, type EarlierPurchase, PurchaseUnknown } from '../sandbox/intents.js'
 import { folderWithAgent, json, wire } from '../test/agent-folder.js'
 import { deployment, LOCK, supplier } from '../test/sandbox-business.js'
 import { inAgentFolder, stringsInAgentFolder } from './agent-folder.js'
@@ -301,6 +302,50 @@ describe('a booking made from what a person typed', () => {
       const used = await agent.call('confirm_booking', { pending: card.pending, choice: 1 })
       expect(used.structured.status).toBe('expired')
       expect(booked).toHaveLength(1)
+    } finally {
+      fake.book = null
+    }
+  })
+
+  it('keeps the card when the same thing was already bought or its purchase id is unknown', async () => {
+    const { fetch } = world()
+    const earlier: EarlierPurchase = {
+      purchaseId: 'ab'.repeat(16),
+      ask: {
+        words: null,
+        asked: null,
+        supplier: supplier.id,
+        item: 'H100 for 180 minutes',
+        quantity: 4,
+        startsAt: START,
+        place: null,
+      },
+      at: NOW,
+      yours: true,
+      likeness: 'same',
+      commitmentId: `0x${'cd'.repeat(32)}`,
+      state: 'booked',
+      accepted: true,
+      receipt: null,
+      order: null,
+    }
+    const code = 'one-more-0123456789abcdef'
+    const stops = [new AlreadyBought(earlier, NOW, code), new PurchaseUnknown('ef'.repeat(16))]
+    fake.book = async () => {
+      const stop = stops.shift()
+      if (stop) throw stop
+      return funded
+    }
+    try {
+      const agent = mcpAgent((await folder()).dir, { fetch })
+      const card = (await agent.call('book', asked)).structured as Card
+      const confirm = { pending: card.pending, choice: 1 }
+      const told = await agent.call('confirm_booking', confirm)
+      expect(told.structured).toMatchObject({ alreadyBought: { another: code } })
+      expect((await agent.call('confirm_booking', confirm)).text).toContain('has no purchase')
+      // Nothing was sent either time, so the person's word still books the very card they saw.
+      const done = await agent.call('confirm_booking', { ...confirm, another: code })
+      expect(done.structured.status).toBe('committed')
     } finally {
       fake.book = null
     }

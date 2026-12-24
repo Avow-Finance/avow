@@ -67,6 +67,8 @@ export interface MailboxContext {
   supplierProfile(businessId: string): Promise<SupplierProfile>
   /** What the business's own lock holds for a commitment it made, or null when it holds nothing. */
   held(commitmentId: Hex): Promise<LockedBacking | null>
+  /** The time of the chain's finalized block, which no later block changes what came before. */
+  finalizedTime(): Promise<bigint>
   /**
    * Commits to a supplier's signed quote under the agent's current mandate, and funds its reserve.
    * The mandate is read from Avow and checked for each quote, since the administrator can replace
@@ -305,6 +307,7 @@ export async function mailboxContext(o: MailboxOptions = {}): Promise<MailboxCon
     asAgent,
     supplierProfile,
     held: (commitmentId) => readBacking(client, business.lock, commitmentId, 'buyer'),
+    finalizedTime: async () => (await client.getBlock({ blockTag: 'finalized' })).timestamp,
     commit,
     reportReserved,
     needSupplier,

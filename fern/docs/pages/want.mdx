@@ -302,6 +302,10 @@ The MCP server's `book` and `confirm_booking` open a GPU booking's report with t
 
 When better fits were refused first, the report says so.
 
+## Asking again
+
+The same want within an hour is one purchase. The agent answers with what it already booked and the receipt, and buys another only once its person says so. [Buying once](/docs/reference/buying-once) has the rules.
+
 ## Needs approval
 
 When the mandate refuses every fit it checked, the want books nothing and asks for nothing. It answers `needs_approval` with the best fit that changes the administrator approves would let through, the exact reason code and the layer that refused first, and every change the booking needs.

@@ -442,7 +442,12 @@ export async function sandboxMailbox(o: MailboxOptions = {}): Promise<SandboxMai
     })
     const { offer, gpus } = await computeFor(job)
     const terms = computeOfferTerms(offer, gpus, deployment)
-    const booked = await agent.bookTerms({ supplier: offer.supplier, terms })
+    // Each job books compute of its own, once, however many jobs want the same.
+    const booked = await agent.bookTerms({
+      supplier: offer.supplier,
+      terms,
+      newPurchase: job.orderId,
+    })
     if (!(await booked.accepted())) throw new Error('The compute supplier never accepted')
     const compute: ComputeBooking = {
       reference: booked.reference as BuyerSideReference,

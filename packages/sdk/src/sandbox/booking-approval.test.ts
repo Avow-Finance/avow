@@ -79,6 +79,7 @@ function world() {
   const supplierKey = privateKeyToAccount(generatePrivateKey())
   const seen = {
     asks: [] as unknown[],
+    purchases: [] as unknown[],
     reserves: [] as Record<string, unknown>[],
     /** The mandate the agent holds, which Avow names as the basis of each ask. */
     mandate: `0x${'33'.repeat(32)}` as Hex,
@@ -134,6 +135,7 @@ function world() {
       }
       return json(kept, 201)
     }
+    if (url.pathname === SANDBOX_PATHS.purchases) seen.purchases.push(body)
     if (url.pathname === SANDBOX_PATHS.approvalRequest(REQUEST) && kept) return json(kept)
     return json({ error: { reason: 'request.invalid', message: 'No such route' } }, 404)
   }) as typeof globalThis.fetch
@@ -245,6 +247,19 @@ describe('a booking the mandate hands to the administrator', () => {
     w.approve()
     return { ...w, ...asking }
   }
+
+  it('names its purchase by the approved booking, so no machine makes it twice', async () => {
+    const { agent, seen } = await approvedBooking()
+    await agent.confirmBooking(REQUEST).catch(() => {})
+    const { terms: asked } = seen.asks[0] as { terms: { commitmentId: string } }
+    expect(seen.purchases).toEqual([
+      expect.objectContaining({
+        purchaseId: asked.commitmentId.slice(2, 34),
+        commitmentId: asked.commitmentId,
+        match: { by: 'id' },
+      }),
+    ])
+  })
 
   it('refuses an approved booking once a mandate replaced the one it was asked under, and asks Avow nothing', async () => {
     const { agent, item, root, seen } = await approvedBooking()

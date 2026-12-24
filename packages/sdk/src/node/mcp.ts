@@ -59,6 +59,7 @@ import {
 } from '../sandbox/agent.js'
 import { sandboxAuctions } from '../sandbox/auctions.js'
 import { sandboxCommitmentEvents } from '../sandbox/commitment-events.js'
+import { AlreadyBought, type BuyingIntent } from '../sandbox/intents.js'
 import { REVOKED_KEY_LEAD } from '../sandbox/key-standing.js'
 import type { OrderClaim } from '../sandbox/order-claim.js'
 import {
@@ -136,6 +137,12 @@ import {
   waitingAskLines,
 } from './guided-setup.js'
 import { printedOnly } from './help.js'
+import {
+  alreadyBoughtAnswer,
+  INTENT_PROPERTIES,
+  type NamedIntent,
+  readIntentArgs,
+} from './intent-input.js'
 import { INVALID_REQUEST, PARSE_ERROR, readMessage } from './json-rpc.js'
 import { type KeptServer, keepServer, notKeptWords, setUpLine } from './lasting-server.js'
 import { mcpZone } from './local-time.js'
@@ -650,6 +657,7 @@ export const MCP_TOOLS = [
             "For a plain booking, the supplier's business id. It can be left out when your agent has one supplier. With several, the answer lists them and you choose one. A booking with constraints asks every supplier the mandate names, or only this one when it's given",
         },
         ...CONSTRAINT_PROPERTIES,
+        ...INTENT_PROPERTIES,
       },
       required: [],
       additionalProperties: false,
@@ -688,6 +696,7 @@ export const MCP_TOOLS = [
           description:
             'The option your person picked, numbered from 1 as the card shows them. Needed when the card shows more than one',
         },
+        another: INTENT_PROPERTIES.another,
       },
       required: [],
       additionalProperties: false,
@@ -1140,6 +1149,7 @@ export const MCP_TOOLS = [
           type: 'number',
           description: 'The most your person pays for the whole order, in dollars, such as 100',
         },
+        ...INTENT_PROPERTIES,
       },
       required: [],
       additionalProperties: false,
@@ -1845,7 +1855,8 @@ export function mcpAgent(
     const { gpu, count, hours, supplier } = readGpuBooking(args, eligible)
     if (supplier === null) return supplierRequired(eligible)
     try {
-      const c = await agent.book({ supplier, resource: { gpu, count, hours }, reserve })
+      const intent = readIntentArgs(args)
+      const c = await agent.book({ supplier, resource: { gpu, count, hours }, reserve, ...intent })
       const checks = await c.verify()
       const accepted = await Promise.race([
         c.accepted(),
@@ -2660,7 +2671,7 @@ export function mcpAgent(
       againFor?: string
       chosen?: string
       claim?: OrderClaim
-    },
+    } & BuyingIntent,
   ): Promise<{ orderId: string; carried: boolean; joined: boolean; builtAt: bigint | null }> {
     const key = `${offerVersionId(o.offer)}:${o.quantity}`
     const from = o.builtAt === undefined ? 'order' : 'card'
@@ -2681,6 +2692,24 @@ export function mcpAgent(
     })().finally(() => sending.delete(key))
     sending.set(key, sent)
     return { ...(await sent), joined: false }
+  }
+
+  /**
+   * An answer about a purchase with its id beside the rest, by the order or the commitment the
+   * answer names, so the agent can carry it on or buy another. One this folder didn't make gets none.
+   */
+  async function namingPurchase(name: string, answer: ToolAnswer): Promise<ToolAnswer> {
+    if (!BUYING_TOOLS.has(name)) return answer
+    const { order: sent, reference } = answer.structured as {
+      order?: unknown
+      reference?: { commitmentId?: unknown }
+    }
+    const made = [sent, reference?.commitmentId].find((id) => typeof id === 'string')
+    if (made === undefined) return answer
+    const purchase = await (await services()).purchaseId(made).catch(() => null)
+    return purchase === null
+      ? answer
+      : { ...answer, structured: { ...answer.structured, purchase } }
   }
 
   function seeThrough(mine: SandboxServices, orderId: string) {
@@ -2740,9 +2769,11 @@ export function mcpAgent(
       // An order for the same offer and quantity that's still open is carried on, so asking twice
       // while it's open sends one order. Once it has ended, asking again is a new order, of the
       // same purchase while its hour lasts.
+      const intent = readIntentArgs(args)
       const got = await sendOnce(mine, {
         offer,
         quantity,
+        ...intent,
         ...(againFor === undefined ? {} : { againFor }),
       })
       orderId = got.orderId
@@ -3195,7 +3226,7 @@ export function mcpAgent(
      * here, so none leaves with facts JSON can't carry.
      */
     async call(name: string, args: Record<string, unknown>): Promise<ToolAnswer> {
-      const answer = await this.answerHere(name, args)
+      const answer = await namingPurchase(name, await this.answerHere(name, args))
       const next = answer.structured.nextStep
       return sendable(name, {
         ...answer,
@@ -3303,6 +3334,16 @@ export function mcpAgent(
         if (name === 'confirm_booking') return await tools.confirm(args)
         return { text: `There's no tool named ${name}.`, structured: {}, isError: true }
       } catch (error) {
+        if (error instanceof AlreadyBought) {
+          const { name } = await namerFrom(() =>
+            sandboxTestBusinesses(options.fetch ? { fetch: options.fetch } : {}),
+          )
+          return await alreadyBoughtAnswer(error, clock(), name, (at) =>
+            at.kind === 'service'
+              ? order({ order: at.orderId })
+              : threadTools.negotiate({ order: at.orderId }),
+          )
+        }
         // A refusal thrown with its reason code ends with what to do next about that code.
         return refusedAnswer(
           {
@@ -3316,6 +3357,16 @@ export function mcpAgent(
     },
   }
 }
+
+/** The tools whose answer can name a purchase. */
+const BUYING_TOOLS: ReadonlySet<string> = new Set([
+  'want',
+  'order',
+  'negotiate',
+  'book',
+  'confirm_booking',
+  'order_award',
+])
 
 /** Where `serve` reads and writes, and how it leaves once its input closes. */
 export interface ServeIo {

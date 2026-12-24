@@ -1,5 +1,6 @@
 import type { ServiceOrder } from '@avow-finance/spec'
 import { AvowApiError } from '../http.js'
+import { AlreadyBought, saidOf } from './intents.js'
 import { type OrderClaim, type TakenAs, WantTaken } from './order-claim.js'
 import type { SandboxServices, ServiceBuyOutcome } from './services.js'
 import { readSetupStanding, setupMoved } from './setup-request.js'
@@ -142,6 +143,20 @@ export const letWantGo = (store: SandboxStore, pending: PendingWant): Promise<vo
     if (await stillKept(store, pending)) await savePendingWant(store, null)
   })
 
+/**
+ * Lets a kept want go once the purchase that answers the very same ask is on the lock, so nothing
+ * tells its person it still waits. One worded differently may be another errand, and one that
+ * hasn't landed may still come to nothing, so both leave the want kept.
+ */
+export async function letBoughtGo(
+  store: SandboxStore,
+  pending: PendingWant,
+  { earlier }: AlreadyBought,
+): Promise<void> {
+  const landed = ['booked', 'awaiting_seller', 'ended'].includes(earlier.state)
+  if (landed && earlier.likeness === 'same') await letWantGo(store, pending)
+}
+
 /** How booking what a person approved ended, or why this call didn't book it. */
 export type KeptBookingOutcome =
   | ApprovedBookingOutcome
@@ -155,7 +170,7 @@ export type KeptBookingOutcome =
 type Bookable = PendingWant & { booked: BookedWant }
 type BookingOptions = Omit<
   Parameters<typeof bookSetupBooking>[2],
-  'store' | 'options' | 'passedOver' | 'claim' | 'resume'
+  'store' | 'options' | 'passedOver' | 'claim' | 'resume' | 'said'
 > & { store: SandboxStore }
 
 /** The bookings this process is seeing through, by place and proposal, so a second call joins one. */
@@ -216,6 +231,7 @@ async function book(
       booked,
       {
         ...o,
+        said: saidOf(pending.want),
         ...(options ? { options } : {}),
         ...(passedOver === undefined ? {} : { passedOver }),
         ...(got.order && from === 'open' ? { resume: got.order.id } : { claim }),
@@ -232,6 +248,12 @@ async function book(
     if (error instanceof WantTaken) {
       const now = await stillKept(store, pending)
       return now?.order ? elsewhere(now.order) : { kind: 'taken', order: error.order }
+    }
+    if (error instanceof AlreadyBought) {
+      // Another folder or machine of the business bought what the person approved.
+      await letBoughtGo(store, pending, error)
+      await letOrderGo(store, pending)
+      throw error
     }
     // An order its own rules refuse, such as one past its deadlines, is never sent later either.
     // One that went out is still there to carry on, whatever failed since.
