@@ -72,6 +72,7 @@ import {
   proposeForWant,
   SetupBookingOver,
   sameWant,
+  setupOfWant,
   setupOnItsWay,
   setupUnheard,
   unproposedError,
@@ -945,6 +946,8 @@ export function wantSetupTool(o: {
     reading?: WantReadingFor,
     intent?: NamedIntent,
     claim?: (as: TakenAs) => OrderClaim,
+    /** The setup that already holds what was asked, for a want kept from one. */
+    setup?: string,
   ) => Promise<ToolAnswer>
   /**
    * Orders and funds the one booking the setup approved, with the approval the setup page signed,
@@ -1002,7 +1005,11 @@ export function wantSetupTool(o: {
       else if (want.deliverBy <= o.clock()) {
         await letWantGo(store, pending)
         told = tooLateAnswer(want)
-      } else told = await o.book(want, undefined, intent, (as) => wantClaim(store, pending, as))
+      } else {
+        const claim = (as: TakenAs) => wantClaim(store, pending, as)
+        const setup = setupOfWant({ ...pending, moved })
+        told = await o.book(want, undefined, intent, claim, setup)
+      }
     } catch (error) {
       // It was bought already, which the answer says with its receipt.
       if (error instanceof AlreadyBought) {

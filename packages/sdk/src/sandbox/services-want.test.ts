@@ -14,6 +14,7 @@ import { folderWithAgent, json, wire } from '../test/agent-folder.js'
 import { deployment, LOCK } from '../test/sandbox-business.js'
 import { testPing, testSellersList } from '../test/test-sellers.js'
 import { choiceOf } from './choices.js'
+import { wantOfChange } from './want-report.js'
 import { saveWantTender } from './want-tender.js'
 
 const checks = vi.fn()
@@ -75,6 +76,8 @@ async function buyer(listed: unknown = testSellersList) {
     categories: [SERVICE_CATEGORY],
   })
   const sent: Record<string, unknown>[] = []
+  /** What the agent told Avow of its wants, each by the path it went to. */
+  const reported: { path: string; body: Record<string, unknown> }[] = []
   const declined = (order: Record<string, unknown>) => ({
     ...order,
     buyer: {
@@ -103,13 +106,17 @@ async function buyer(listed: unknown = testSellersList) {
       sent.push(body)
       return json(declined(body))
     }
+    if (path.startsWith(SANDBOX_PATHS.wants)) {
+      reported.push({ path, body })
+      return json({ recorded: true })
+    }
     const order = sent[0]
     if (order && path === SANDBOX_PATHS.serviceOrder(String(order.orderId))) {
       return json(declined(order))
     }
     return json({ error: { reason: 'request.invalid', message: 'No such route' } }, 404)
   }) as typeof globalThis.fetch
-  return { services: await sandboxServices({ store, fetch }), sent, store }
+  return { services: await sandboxServices({ store, fetch }), sent, store, reported }
 }
 
 describe('a want from code', () => {
@@ -132,7 +139,7 @@ describe('a want from code', () => {
       },
       terms: serviceOfferTerms(o.offer, o.quantity, o.builtAt, settlement),
     }))
-    const { services, sent, store } = await buyer()
+    const { services, sent, store, reported } = await buyer()
     const chosen: unknown[] = []
     const outcome = await services.want(want, {
       pollEvery: 10,
@@ -153,6 +160,21 @@ describe('a want from code', () => {
     expect(outcome).toMatchObject({
       kind: 'booked',
       outcome: { ok: false, reason: 'proposal.unacceptable' },
+    })
+    // Avow hears what was asked and picked, then the commitment the order named.
+    const [report, link, ...rest] = reported
+    expect(rest).toEqual([])
+    expect(report).toMatchObject({
+      path: SANDBOX_PATHS.wants,
+      body: {
+        asked: { want: { what: 'ping', quantity: 1 } },
+        searched: { directory: false, testSellers: true, fits: 1 },
+        picked: { option: { seller: testPing.supplier }, how: { by: 'ranking' } },
+      },
+    })
+    expect(link).toEqual({
+      path: SANDBOX_PATHS.wantLinks(String(report?.body.wantId)),
+      body: { commitmentId: sent[0]?.commitmentId },
     })
   })
 
@@ -211,8 +233,14 @@ describe('a want from code', () => {
             terms,
           }
     })
-    const { services, sent } = await buyer()
+    const { services, sent, store, reported } = await buyer()
     const outcome = await services.want(want)
+    expect(reported.map((r) => r.body)).toMatchObject([
+      { picked: null, passedOver: [{ refused: 'mandate.supplier_not_allowed' }] },
+    ])
+    // The request that asks for exactly this change is then named under the want.
+    const change = outcome.kind === 'needs_approval' ? outcome.lift.request : null
+    expect(change && (await wantOfChange(store, change))).toBe(reported[0]?.body.wantId)
     expect(outcome).toMatchObject({
       kind: 'needs_approval',
       best: { change: { kind: 'name_supplier', supplier: testPing.supplier } },

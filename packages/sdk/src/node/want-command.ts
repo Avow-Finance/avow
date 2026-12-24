@@ -55,6 +55,7 @@ import {
   proposeForWant,
   SetupBookingOver,
   sameWant,
+  setupOfWant,
   setupOnItsWay,
   setupUnheard,
   unproposedError,
@@ -663,12 +664,14 @@ async function runRead(
   const kept = last && (await connectedByWant(last, { store, ...reach })) ? last : null
   if (last && !kept) await letWantGo(store, last)
   const same = kept !== null && sameWant(kept.want, want)
-  if (kept?.booked && !kept.moved) {
+  let moved = kept?.moved === true
+  if (kept?.booked && !moved) {
     if (same) {
       // A setup carried on in this run said so already.
       if (connected) sayUnusedPick(io, kept, asked)
       const booked = await bookApproved(io, services, { ...kept, booked: kept.booked })
       if (booked !== 'moved') return booked
+      moved = true
       io.out(MOVED_LINE)
     } else {
       io.out(
@@ -676,8 +679,9 @@ async function runRead(
       )
     }
   } else if (kept && !same) await letWantGo(store, kept)
-  else if (kept?.moved) io.out(MOVED_LINE)
+  else if (moved) io.out(MOVED_LINE)
   const claims = kept && same ? kept : null
+  const setup = claims ? setupOfWant({ ...claims, moved }) : undefined
   // A run that names a purchase of its own says which it means.
   const names = Object.keys(intent).length > 0
   const underWay = claims || names ? null : await wantUnderWay(store, services, want)
@@ -688,6 +692,7 @@ async function runRead(
     .want(want, {
       ...intent,
       ...(claims ? { claim: (as: TakenAs) => wantClaim(store, claims, as) } : {}),
+      ...(setup ? { setup } : {}),
       signal,
       ...(tender
         ? {

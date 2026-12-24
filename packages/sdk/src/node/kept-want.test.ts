@@ -66,6 +66,18 @@ const answering = (fake: Fake, path: string, answer: () => Promise<Response>): S
   (async (input, init) =>
     new URL(String(input)).pathname.endsWith(path) ? answer() : fake.fetch(input, init)) as Send
 
+/** Keeps what the agent tells Avow of its wants, and answers the rest as Avow does. */
+function hearing(fake: Fake) {
+  const heard: { path: string; body: Record<string, unknown> }[] = []
+  const fetch = (async (input, init) => {
+    const { pathname: path } = new URL(String(input))
+    if (!path.startsWith(SANDBOX_PATHS.wants)) return fake.fetch(input, init)
+    heard.push({ path, body: JSON.parse(new TextDecoder().decode(init?.body as Uint8Array)) })
+    return Response.json({ recorded: true })
+  }) as Send
+  return { heard, fetch }
+}
+
 const refused = async () =>
   new Response(JSON.stringify({ error: { reason: 'request.invalid', message: 'Not now' } }), {
     status: 400,
@@ -124,6 +136,19 @@ describe('a booking its person approved', () => {
     await mcpAgent(dir, { fetch: fake.fetch, pollEvery: 20 }).call('want', {})
     expect(fake.orders.map((o) => o.commitmentId)).toEqual([approved])
     expect(await loadPendingWant(store)).toBeNull()
+  }, 20_000)
+
+  it('is reported under its setup, which holds what was asked, with what followed', async () => {
+    const { dir, store, fake, approved } = await approvedFolder()
+    const setup = (await loadPendingWant(store))?.setup?.requestId
+    const { heard, fetch } = hearing(fake)
+    await mcpAgent(dir, { fetch, pollEvery: 20 }).call('want', {})
+    const links = SANDBOX_PATHS.wantLinks(String(setup))
+    expect(heard).toMatchObject([
+      { path: SANDBOX_PATHS.wants, body: { wantId: setup, asked: { setup } } },
+      { path: links, body: { requestId: setup } },
+      { path: links, body: { commitmentId: approved } },
+    ])
   }, 20_000)
 
   it('stays kept in the command too, which says to run it again', async () => {
@@ -305,20 +330,25 @@ describe('a kept want with no approved booking', () => {
   }, 20_000)
 })
 
+/** A folder whose app closed before it heard its person moved the setup, and whose agent is approved. */
+async function movedFolder() {
+  const dir = mkdtempSync(join(tmpdir(), 'avow-kept-want-'))
+  const store = fileStore(join(dir, SANDBOX_DIR))
+  const fake = avow()
+  let open = true
+  const asking = ((input, init) =>
+    open ? fake.fetch(input, init) : new Promise<Response>(() => {})) as Send
+  await processOn(dir, asking, 1001).want.call(wanted(192))
+  open = false
+  fake.move()
+  await connect(fake, store)
+  expect(await loadPendingWant(store)).not.toHaveProperty('moved')
+  return { dir, store, fake }
+}
+
 describe('a want whose setup its person moved to a business they already have', () => {
   it('books within that business, though the app that asked closed before it heard of the move', async () => {
-    const dir = mkdtempSync(join(tmpdir(), 'avow-kept-want-'))
-    const store = fileStore(join(dir, SANDBOX_DIR))
-    const fake = avow()
-    let open = true
-    const asking = ((input, init) =>
-      open ? fake.fetch(input, init) : new Promise<Response>(() => {})) as Send
-    await processOn(dir, asking, 1001).want.call(wanted(192))
-    open = false
-    fake.move()
-    await connect(fake, store)
-    expect(await loadPendingWant(store)).not.toHaveProperty('moved')
-
+    const { dir, store, fake } = await movedFolder()
     const told = await mcpAgent(dir, { fetch: fake.fetch, pollEvery: 20 }).call('want', {})
     expect(told.text).toContain(
       `connected to ${BUYER}, the business your person already has. They approved no booking there`,
@@ -329,4 +359,18 @@ describe('a want whose setup its person moved to a business they already have', 
     expect(fake.orders[0]?.commitmentId).not.toBe(terms.booking.commitmentId)
     expect(await loadPendingWant(store)).toBeNull()
   }, 20_000)
+
+  it.each(['the MCP server', 'the command'])(
+    'is reported by %s with what was asked, since the setup is no part of that business',
+    async (by) => {
+      const { dir, fake } = await movedFolder()
+      const { heard, fetch } = hearing(fake)
+      if (by === 'the command') await runCommand(processOn(dir, fetch, 1002), fetch, 192)
+      else await mcpAgent(dir, { fetch, pollEvery: 20 }).call('want', {})
+      const [report] = heard.filter((h) => h.path === SANDBOX_PATHS.wants)
+      expect(report?.body).toMatchObject({ asked: { want: { quantity: 192 } } })
+      expect(fake.orders).toHaveLength(1)
+    },
+    20_000,
+  )
 })
