@@ -769,6 +769,7 @@ describe('what a review planted and saw pass', () => {
     'The tool set `selling` is off, so your agent calls `enable_tools` with `sets`.',
     'The tools `want` and `check` read your mandate.',
     'Call `setup_status`, which reports `setup_id` and `state`.',
+    'In your handler, call `save_order`.',
     "Your agent never calls `transfer_funds`, and your agent's server calls `my_handler`.",
   ])('an honest sentence it has nothing to refuse in: %s', (text) => {
     expect(refused(text)).toEqual([])
@@ -777,6 +778,8 @@ describe('what a review planted and saw pass', () => {
   it.each([
     'Your agent calls `cancel_commitment` to cancel.',
     'Your agent reads the offer, then calls `cancel_commitment`.',
+    'Call `cancel_commitment` to cancel.',
+    'When your person agrees, call `cancel_commitment`.',
     'Call the `refund` tool.',
     '`want` with `budget_cap` books it.',
     '`want` takes `what`, `quantity` and `budget_cap`.',

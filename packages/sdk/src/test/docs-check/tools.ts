@@ -80,6 +80,13 @@ export function toolArguments(tool: string): ReadonlySet<string> | null {
 const NAME = '`[a-z][a-z_]*`'
 const LIST = `(?:${NAME}(?:,? (?:and|or) |, ))*${NAME}`
 
+/** A call of one or more names, such as "calls `want` and `check`". */
+const CALLS = new RegExp(`\\b[Cc]all(?:s|ing)? (${LIST})`, 'g')
+
+/** The names in a list of code spans. */
+const namesIn = (list: string): string[] =>
+  [...list.matchAll(/`([a-z_]+)`/g)].map((n) => n[1] as string)
+
 /**
  * The names a line presents as MCP tools: "the `x` tool", "tools `x` and `y`", "MCP server's `x`".
  */
@@ -89,42 +96,38 @@ export function toolNames(line: string): string[] {
     ...line.matchAll(new RegExp(`\\btools? (${LIST})`, 'g')),
     ...line.matchAll(new RegExp(`MCP server's (${LIST})`, 'g')),
   ]
-  return lists.flatMap((m) =>
-    [...(m[1] as string).matchAll(/`([a-z_]+)`/g)].map((n) => n[1] as string),
-  )
+  return lists.flatMap((m) => namesIn(m[1] as string))
 }
 
 /**
  * The names a line says to call, as in "your agent calls `want`", and never one that only says what
  * a thing is called. A tool is called, and so is a function of the SDK or the reader's own, so one
- * that is no tool is listed as a name nothing read. `agentCalls` holds the ones an agent calls.
+ * that is no tool is listed as a name nothing read. `agentCalls` holds the ones that are the agent's.
  */
 export function calledNames(line: string): string[] {
-  return [...line.matchAll(new RegExp(`\\b[Cc]all(?:s|ing)? (${LIST})`, 'g'))].flatMap((m) =>
-    [...(m[1] as string).matchAll(/`([a-z_]+)`/g)].map((n) => n[1] as string),
-  )
+  return [...line.matchAll(CALLS)].flatMap((m) => namesIn(m[1] as string))
 }
 
-/** What between "agent" and "calls" says someone else calls it, or that nobody does. */
-const NOT_THE_AGENT =
-  /\b(?:never|not|cannot|no|code|function|handler|script|server|app|program|you|we)\b|n't\b/i
+/** Words that say, before a call, that the sentence is about the reader's own code. */
+const OWN_CODE = /\b(?:code|function|handler|script)\b/i
+
+/** A clause, up to a call, in which something other than the agent calls, or nothing does. */
+const NOT_THE_AGENT = /\b(?:never|code|function|handler|script|server|app|program)\b[^,;:]*$/i
 
 /**
- * The names a line says the agent itself calls, which have to be tools when they're written as
- * tools are, in snake case. A name something else calls, such as the reader's own code, or that
- * nothing calls, is only listed by `unreadNames`.
+ * The names a line says to call that have to be tools, which are the ones written as tools are, in
+ * snake case. The guides speak to the agent, as in "call `test_sellers`", so a call is the agent's
+ * unless the sentence says the reader's own code makes it or that it's never made. Those are only
+ * listed, by `unreadNames`.
  */
 export function agentCalls(line: string): string[] {
-  return [...line.matchAll(new RegExp(`\\bcalls? (${LIST})`, 'g'))].flatMap((m) => {
-    const sentence = line
+  return [...line.matchAll(CALLS)].flatMap((m) => {
+    const before = line
       .slice(0, m.index)
       .split(/[.!?]\s/)
       .at(-1) as string
-    const since = /\bagents?\b(?!.*\bagents?\b)(.*)$/i.exec(sentence)?.[1]
-    if (since === undefined || NOT_THE_AGENT.test(since)) return []
-    return [...(m[1] as string).matchAll(/`([a-z_]+)`/g)]
-      .map((n) => n[1] as string)
-      .filter((name) => name.includes('_'))
+    if (OWN_CODE.test(before) || NOT_THE_AGENT.test(before)) return []
+    return namesIn(m[1] as string).filter((name) => name.includes('_'))
   })
 }
 
