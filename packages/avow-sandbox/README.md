@@ -6,7 +6,7 @@ The command that connects your agent to Avow's testnet sandbox.
 npx avow-sandbox@latest init
 ```
 
-Run it once, from any folder. It makes your agent, named `agent` and kept in your home folder, and your MCP client has Avow's tools for that agent in every folder. Then tell your agent what you want to buy, such as "I want 8 H100s for 24 hours by Friday, no more than $400", and approve once from the link it sends. A coding agent should start from [For coding agents](https://avow.docs.buildwithfern.com/docs/get-started/agent-setup).
+Run it once, from any folder. It makes your agent, named `agent` and kept in your home folder, and your MCP client has Avow's tools for that agent in every folder. If your client starts an agent already, add `--name` with that agent's name, so the client keeps it. Then tell your agent what you want to buy, such as "I want 8 H100s for 24 hours by Friday, no more than $400", and approve once from the link it sends. A coding agent should start from [For coding agents](https://avow.docs.buildwithfern.com/docs/get-started/agent-setup).
 
 To connect to a business from the terminal instead, make the agent, unless `init` already has, and connect it.
 

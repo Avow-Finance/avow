@@ -18,7 +18,7 @@ Run this once, from any folder, with Node 22.12 or later.
 npx avow-sandbox@latest init
 ```
 
-It makes your agent, named `agent`, in your home folder's `.avow/agents/agent`, where its key stays, and gives your MCP client that agent wherever you open it. With one client installed it sets that one up, and with several it asks which. Restart a session that was already open, since it keeps the agent it started with. It ends by saying what to tell your agent.
+It makes your agent, named `agent`, in your home folder's `.avow/agents/agent`, where its key stays, and gives your MCP client that agent wherever you open it. If your client starts an agent already, add `--name` with that agent's name, so the client keeps it. With one client installed it sets that one up, and with several it asks which. Restart a session that was already open, since it keeps the agent it started with. It ends by saying what to tell your agent.
 
 The client starts a copy of Avow's server kept in `.avow-server` in your home folder, so it goes on working after npm clears its cache or you upgrade Node. Nothing updates that copy by itself. This does.
 
