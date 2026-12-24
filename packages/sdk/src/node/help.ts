@@ -10,8 +10,8 @@ import { bucketOf } from './command-buckets.js'
 export const HELP = `avow-sandbox <command>
 
 Start here
-  init      makes your agent, named agent unless --name names it, kept in your home folder, and
-            gives claude-code, claude-desktop, cursor, vscode or codex that agent in every folder
+  init      gives claude-code, claude-desktop, cursor, vscode or codex your agent in every folder,
+            the one it starts now, the one --name names or a new one named agent in your home folder
   agent     list shows which agent each client starts, use <name> <client> switches one, and
             --agent <name> before any command acts on that named agent from any folder
   connect   connects this agent to a business. It prints a link and a pairing code, and you
@@ -40,7 +40,8 @@ export const HELP_ALL = `avow-sandbox [start | job | fresh] [--provider local|an
            Cursor in its global file. --name names it, agent by default, and --tools names the
            tool sets listed. With no client named it sets up the one installed, and asks which
            when several are. config prints the block any other client reads. The client starts a
-           copy of the server kept in .avow-server there, and running init again repairs it
+           copy of the server kept in .avow-server there, and running init again repairs it. With no
+           --name, a client that starts an agent already keeps that one, and init says which
   agent    list shows your named agents and which agent each client starts. create <name> makes
            one without giving a client it. use <name> <client> switches a client to a named
            agent. adopt <name> moves this folder's .avow to a named agent, deleting nothing, and

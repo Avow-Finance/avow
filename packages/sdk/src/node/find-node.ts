@@ -115,7 +115,7 @@ export function findNodeScript({ version, node, places }: FindNode): string {
   const { major, minor } = MIN_NODE
   const body = `# Starts Avow's MCP server with a Node that can run it, so the server keeps starting after Node is
 # upgraded or moved. An MCP client runs this file. It downloads nothing and writes nothing.
-# Avow wrote it, and npx avow-sandbox@latest init writes it again.
+# Avow wrote it, and npx avow-sandbox@latest update writes it again.
 
 HOME=\${HOME:-/nonexistent}
 which=
@@ -123,7 +123,7 @@ if [ "\${1:-}" = ${WHICH} ]; then
   which=1
   shift
 elif [ ! -f "\${1:-}" ]; then
-  echo "Avow's server is missing at \${1:-the path this was given}. Run npx avow-sandbox@latest init to put it back." >&2
+  echo "Avow's server is missing at \${1:-the path this was given}. Run npx avow-sandbox@latest update to put it back, which changes no agent." >&2
   exit 1
 fi
 

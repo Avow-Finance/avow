@@ -116,7 +116,7 @@ For anything about Avow, read https://avow.docs.buildwithfern.com/llms.txt and t
 | Problem | Fix |
 | --- | --- |
 | The agent answers from memory | Add the lines from [Make your agent use it](#make-your-agent-use-it), or name Avow's MCP server in your prompt |
-| The server doesn't appear | Restart the client, then check its MCP list, such as `/mcp` in Claude Code or `codex mcp list`. If it's listed and doesn't start, run `npx avow-sandbox@latest init` again, which repairs it |
+| The server doesn't appear | Restart the client, then check its MCP list, such as `/mcp` in Claude Code or `codex mcp list`. If it's listed and doesn't start, run `npx avow-sandbox@latest init --name <your agent> <client>`, which repairs it and keeps that agent. `npx avow-sandbox@latest agent list` shows which agent each client starts. For an agent kept in a folder, run `npx avow-sandbox@latest mcp add <client>` there |
 | The approval page didn't open | Open the link your agent sent as text and check the pairing code matches |
 | A refusal says `sandbox.pool_empty` | The test-dollar faucet has run low. Avow refills it, so try again later |
 | An `npx avow-sandbox` line fails with `ETARGET` right after a release | npm hasn't served the new version for install yet. Wait a few minutes and run the line again |
