@@ -11,7 +11,7 @@ import {
   termsHash,
 } from '@avow-finance/spec'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-import { folderWithAgent, json, wire } from '../test/agent-folder.js'
+import { folderWithAgent, json, noPurchaseRoute, wire } from '../test/agent-folder.js'
 import { deployment, LOCK } from '../test/sandbox-business.js'
 import { loadCommitments } from './store.js'
 
@@ -107,6 +107,8 @@ async function twoAgents() {
     })
   const fetch = (async (input: string | URL | Request, init?: RequestInit) => {
     const path = new URL(String(input)).pathname
+    const absent = noPurchaseRoute(path)
+    if (absent) return absent
     if (path === '/config.json') return json(wire(deployment))
     // Avow serves no seller's mandate yet, so a seller sells as it did before.
     if (path === SANDBOX_PATHS.sellerMandates) {
@@ -273,10 +275,13 @@ describe('an order whose reserve nobody could decide', () => {
     let answer = () => json({ odd: true })
     const buying = await sandboxServices({
       store: buyer.store,
-      fetch: (async (input) =>
-        new URL(String(input)).pathname === '/config.json'
-          ? json(wire(deployment))
-          : answer()) as typeof globalThis.fetch,
+      fetch: (async (input) => {
+        const { pathname } = new URL(String(input))
+        if (pathname === '/config.json') return json(wire(deployment))
+        if (pathname === SANDBOX_PATHS.serviceOrders) return answer()
+        // This deployment serves no purchases, so the order is the first thing Avow answers.
+        return json({ error: { reason: 'request.invalid', message: 'No such route' } }, 404)
+      }) as typeof globalThis.fetch,
     })
     await expect(buying.order({ offer, quantity: 2 })).rejects.toThrow("can't be used")
     expect(await buying.unfinished()).toHaveLength(1)
@@ -433,6 +438,8 @@ describe('what a folder keeps', () => {
     let refuse = false
     const fetch = (async (input: string | URL | Request, init?: RequestInit) => {
       const path = new URL(String(input)).pathname
+      const absent = noPurchaseRoute(path)
+      if (absent) return absent
       if (path === '/config.json') return json(wire(deployment))
       // Avow serves no seller's mandate yet, so a seller sells as it did before.
       if (path === SANDBOX_PATHS.sellerMandates) {

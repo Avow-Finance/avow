@@ -87,13 +87,18 @@ function takeOut(
   }
 }
 
+/** What `avow-sandbox remove` takes, which is nothing: why it can't run, or null when it can. */
+export const readRemoveArgs = (argv: readonly string[]): { error: string } | null =>
+  argv.length > 0 ? { error: 'remove takes nothing after it.' } : null
+
 /** Runs the command and answers with its exit code. */
 export async function removeCommand(
   argv: readonly string[],
   deps: RemoveDeps = machineDeps(),
 ): Promise<number> {
-  if (argv.length > 0) {
-    deps.print('remove takes nothing after it.')
+  const read = readRemoveArgs(argv)
+  if (read !== null) {
+    deps.print(read.error)
     return 1
   }
   const { lines, others, unread } = avowLines(deps.clients, deps.cwd)

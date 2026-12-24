@@ -6,6 +6,7 @@
  */
 import { sandboxAgent } from './sandbox/agent.js'
 
+export { newPurchaseId } from '@avow-finance/spec'
 export {
   type BidPreflight,
   type CountedNow,
@@ -26,3 +27,9 @@ export type { SandboxResource } from './sandbox/terms.js'
 
 /** The sandbox as an agent sees it. */
 export const sandbox = { agent: sandboxAgent } as const
+export {
+  AlreadyBought,
+  type BuyingIntent,
+  type EarlierPurchase,
+  PurchaseUnsettled,
+} from './sandbox/intents.js'

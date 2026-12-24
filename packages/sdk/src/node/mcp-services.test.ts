@@ -16,7 +16,7 @@ import { OFFER_SEARCH_UNSERVED } from '../sandbox/offer-search.js'
 import { SELLER_MANDATE_MISSING, SELLER_MANDATES_OFF } from '../sandbox/seller-mandate.js'
 import { SALE_ASKS_UNTAKEN, SELLER_MANDATE_ASKS_UNTAKEN } from '../sandbox/services.js'
 import { loadAgentItem } from '../sandbox/store.js'
-import { folderWithAgent, json, wire } from '../test/agent-folder.js'
+import { folderWithAgent, json, noPurchaseRoute, wire } from '../test/agent-folder.js'
 import { listedTranscript, searchAnswer } from '../test/offer-search.js'
 import { deployment, LOCK } from '../test/sandbox-business.js'
 import { testPing, testSellersList } from '../test/test-sellers.js'
@@ -101,6 +101,8 @@ function avow(answer: (path: string, body: Record<string, unknown>) => Response 
   const fetch = (async (input: string | URL | Request, init?: RequestInit) => {
     const path = new URL(String(input)).pathname
     paths.push(path)
+    const absent = noPurchaseRoute(path)
+    if (absent) return absent
     if (path === '/config.json') return json(wire(deployment))
     const body = init?.body ? JSON.parse(new TextDecoder().decode(init.body as Uint8Array)) : {}
     return (

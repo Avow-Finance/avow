@@ -144,20 +144,90 @@ function toolSetsFrom(words: string | undefined): { sets: ToolSet[] | null } | {
 
 const CLIENT_CHOICES = `${MCP_CLIENTS.join(', ')} or config`
 
+/** The client a command names, undefined when it names none, or why it isn't one. */
+function clientFrom(
+  given: string | undefined,
+): { client: McpClient | 'config' | undefined } | { error: string } {
+  return given === undefined || given === 'config' || isMcpClient(given)
+    ? { client: given }
+    : { error: `There's no client named ${given}. Name one of ${CLIENT_CHOICES}.` }
+}
+
+/** What `avow-sandbox init` takes, read from its arguments, or why it can't run. */
+export function readInitArgs(argv: readonly string[]):
+  | {
+      name: AgentName
+      toolSets: ToolSet[] | null
+      client: McpClient | 'config' | undefined
+    }
+  | { error: string } {
+  const read = readArgs(argv, ['--name', '--tools'])
+  if ('error' in read) return read
+  if (read.words.length > 1) return { error: `init takes one client, of ${CLIENT_CHOICES}.` }
+  const named = nameFrom(read.flags['--name'] ?? DEFAULT_AGENT)
+  if ('error' in named) return named
+  const tools = toolSetsFrom(read.flags['--tools'])
+  if ('error' in tools) return tools
+  const client = clientFrom(read.words[0])
+  return 'error' in client
+    ? client
+    : { name: named.name, toolSets: tools.sets, client: client.client }
+}
+
+/** What `avow-sandbox agent` does, read from its arguments. */
+type AgentAsk =
+  | { verb: 'list' }
+  | { verb: 'create' | 'adopt'; name: AgentName }
+  | {
+      verb: 'use'
+      name: AgentName
+      client: McpClient | 'config' | undefined
+      toolSets: ToolSet[] | null
+    }
+
+/** What `avow-sandbox agent` takes, read from its arguments, or why it can't run. */
+export function readAgentArgs(argv: readonly string[]): AgentAsk | { error: string } {
+  const [verb, ...rest] = argv
+  if (verb === 'list' && rest.length === 0) return { verb }
+  if (verb === 'create' || verb === 'adopt') {
+    if (rest.length !== 1) {
+      return { error: `agent ${verb} takes one name, such as agent ${verb} buyer.` }
+    }
+    const named = nameFrom(rest[0] as string)
+    return 'error' in named ? named : { verb, name: named.name }
+  }
+  if (verb === 'use') {
+    const read = readArgs(rest, ['--tools'])
+    if ('error' in read) return read
+    const [given, clientName, ...more] = read.words
+    if (given === undefined || more.length > 0) {
+      return { error: 'agent use takes a name and a client, such as agent use buyer claude-code.' }
+    }
+    const named = nameFrom(given)
+    if ('error' in named) return named
+    const tools = toolSetsFrom(read.flags['--tools'])
+    if ('error' in tools) return tools
+    const client = clientFrom(clientName)
+    return 'error' in client
+      ? client
+      : { verb, name: named.name, client: client.client, toolSets: tools.sets }
+  }
+  return {
+    error:
+      "agent takes list, create <name> to make a named agent, use <name> <client> to switch a client to one, or adopt <name> to move this folder's agent under a name.",
+  }
+}
+
 /**
  * The client a command sets up: the one named, the only one installed, or the one the person picks
  * at the terminal when several are. Where nobody can type, it says how to name one.
  */
 async function pickClient(
-  given: string | undefined,
+  given: McpClient | 'config' | undefined,
   again: string,
   deps: AgentCommandDeps,
 ): Promise<{ client: McpClient | 'config' } | { error: string }> {
-  if (given !== undefined) {
-    return given === 'config' || isMcpClient(given)
-      ? { client: given }
-      : { error: `There's no client named ${given}. Name one of ${CLIENT_CHOICES}.` }
-  }
+  if (given !== undefined) return { client: given }
   const found = installedClients(deps.clients)
   if (found.length === 1) return { client: found[0] as McpClient }
   if (found.length === 0) {
@@ -233,25 +303,21 @@ export async function initCommand(
   argv: readonly string[],
   deps: AgentCommandDeps,
 ): Promise<number> {
-  const read = readArgs(argv, ['--name', '--tools'])
+  const read = readInitArgs(argv)
   if ('error' in read) return fail(deps, read.error)
-  if (read.words.length > 1) return fail(deps, `init takes one client, of ${CLIENT_CHOICES}.`)
-  const named = nameFrom(read.flags['--name'] ?? DEFAULT_AGENT)
-  if ('error' in named) return fail(deps, named.error)
-  const tools = toolSetsFrom(read.flags['--tools'])
-  if ('error' in tools) return fail(deps, tools.error)
-  const again = `npx avow-sandbox@latest init${named.name === DEFAULT_AGENT ? '' : ` --name ${named.name}`}`
-  const client = await pickClient(read.words[0], again, deps)
+  const { name, toolSets } = read
+  const again = `npx avow-sandbox@latest init${name === DEFAULT_AGENT ? '' : ` --name ${name}`}`
+  const client = await pickClient(read.client, again, deps)
   if ('error' in client) return fail(deps, client.error)
-  const place = homeAgent(named.name, deps.home)
+  const place = homeAgent(name, deps.home)
   // The server first, so a command that can't keep it has made nothing.
   const kept = await keep(deps)
   if (kept === null) return 1
   const made = makeAgentFolder(place.state)
   deps.print(
-    `${made ? 'Made' : 'Using'} your agent named ${named.name}, kept in ${place.state}. Its key is made there when it first connects, and stays there.`,
+    `${made ? 'Made' : 'Using'} your agent named ${name}, kept in ${place.state}. Its key is made there when it first connects, and stays there.`,
   )
-  if (!register(client.client, place, tools.sets, kept, deps)) return 1
+  if (!register(client.client, place, toolSets, kept, deps)) return 1
   const connected = existsSync(join(place.state, storeItemFile('agent')))
   deps.print((connected ? null : await deps.setupWaits(place.state)) ?? sayNext(connected))
   return 0
@@ -262,15 +328,18 @@ export async function agentCommand(
   argv: readonly string[],
   deps: AgentCommandDeps,
 ): Promise<number> {
-  const [verb, ...rest] = argv
-  if (verb === 'list' && rest.length === 0) return listAgents(deps)
-  if (verb === 'create') return createAgent(rest, deps)
-  if (verb === 'use') return useAgent(rest, deps)
-  if (verb === 'adopt') return adoptAgent(rest, deps)
-  return fail(
-    deps,
-    "agent takes list, create <name> to make a named agent, use <name> <client> to switch a client to one, or adopt <name> to move this folder's agent under a name.",
-  )
+  const read = readAgentArgs(argv)
+  if ('error' in read) return fail(deps, read.error)
+  switch (read.verb) {
+    case 'list':
+      return listAgents(deps)
+    case 'create':
+      return createAgent(read.name, deps)
+    case 'use':
+      return useAgent(read, deps)
+    case 'adopt':
+      return adoptAgent(read.name, deps)
+  }
 }
 
 function fail(deps: AgentCommandDeps, line: string): number {
@@ -336,47 +405,36 @@ function listAgents(deps: AgentCommandDeps): number {
 }
 
 /** `agent use <name> <client>`: gives a client a named agent that already exists. */
-async function useAgent(argv: readonly string[], deps: AgentCommandDeps): Promise<number> {
-  const read = readArgs(argv, ['--tools'])
-  if ('error' in read) return fail(deps, read.error)
-  const [given, clientName, ...more] = read.words
-  if (given === undefined || more.length > 0) {
-    return fail(deps, `agent use takes a name and a client, such as agent use buyer claude-code.`)
-  }
-  const named = nameFrom(given)
-  if ('error' in named) return fail(deps, named.error)
-  const place = homeAgent(named.name, deps.home)
+async function useAgent(
+  { name, client: given, toolSets }: Extract<AgentAsk, { verb: 'use' }>,
+  deps: AgentCommandDeps,
+): Promise<number> {
+  const place = homeAgent(name, deps.home)
   if (!isAgentFolder(place.state)) {
     return fail(
       deps,
-      `There's no agent named ${named.name}. Run npx avow-sandbox@latest init --name ${named.name} to make it.`,
+      `There's no agent named ${name}. Run npx avow-sandbox@latest init --name ${name} to make it.`,
     )
   }
-  const tools = toolSetsFrom(read.flags['--tools'])
-  if ('error' in tools) return fail(deps, tools.error)
-  const client = await pickClient(clientName, `npx avow-sandbox agent use ${named.name}`, deps)
+  const client = await pickClient(given, `npx avow-sandbox agent use ${name}`, deps)
   if ('error' in client) return fail(deps, client.error)
   const kept = await keep(deps)
   if (kept === null) return 1
-  return register(client.client, place, tools.sets, kept, deps) ? 0 : 1
+  return register(client.client, place, toolSets, kept, deps) ? 0 : 1
 }
 
 /**
  * `agent create <name>`: makes a named agent's folder in the home folder, and gives no client it.
  * Its key is made there when it first connects or sets up.
  */
-function createAgent(argv: readonly string[], deps: AgentCommandDeps): number {
-  if (argv.length !== 1)
-    return fail(deps, 'agent create takes one name, such as agent create buyer.')
-  const named = nameFrom(argv[0] as string)
-  if ('error' in named) return fail(deps, named.error)
-  const place = homeAgent(named.name, deps.home)
+function createAgent(name: AgentName, deps: AgentCommandDeps): number {
+  const place = homeAgent(name, deps.home)
   if (existsSync(place.state)) {
-    return fail(deps, `You already have an agent named ${named.name}, in ${place.state}.`)
+    return fail(deps, `You already have an agent named ${name}, in ${place.state}.`)
   }
   makeAgentFolder(place.state)
   deps.print(
-    `Made your agent named ${named.name}, kept in ${place.state}. Name it in a command with npx avow-sandbox --agent ${named.name} <command>, and give a client it with npx avow-sandbox agent use ${named.name} <client>.`,
+    `Made your agent named ${name}, kept in ${place.state}. Name it in a command with npx avow-sandbox --agent ${name} <command>, and give a client it with npx avow-sandbox agent use ${name} <client>.`,
   )
   return 0
 }
@@ -397,10 +455,7 @@ function filesUnder(dir: string): string[] {
  * refuses a name already taken, and leaves a folder that also keeps a business's sealed key, which
  * the runner there reads.
  */
-function adoptAgent(argv: readonly string[], deps: AgentCommandDeps): number {
-  if (argv.length !== 1) return fail(deps, 'agent adopt takes one name, such as agent adopt buyer.')
-  const named = nameFrom(argv[0] as string)
-  if ('error' in named) return fail(deps, named.error)
+function adoptAgent(name: AgentName, deps: AgentCommandDeps): number {
   const source = join(resolve(deps.cwd), SANDBOX_DIR)
   const inHome = isHomeFolder(deps.cwd, deps.home)
   // A link would move the link and leave the records where it points, or the reverse, so the
@@ -414,11 +469,11 @@ function adoptAgent(argv: readonly string[], deps: AgentCommandDeps): number {
   if (!folderHoldsAgent(deps.cwd, deps.home)) {
     return fail(deps, `There's no agent kept in ${source}, so there's nothing to adopt.`)
   }
-  const target = homeAgent(named.name, deps.home)
+  const target = homeAgent(name, deps.home)
   if (existsSync(target.state)) {
     return fail(
       deps,
-      `You already have an agent named ${named.name}, in ${target.state}, so nothing moved. Adopt this one under another name.`,
+      `You already have an agent named ${name}, in ${target.state}, so nothing moved. Adopt this one under another name.`,
     )
   }
   if (existsSync(join(source, 'business.json'))) {
@@ -470,14 +525,14 @@ function adoptAgent(argv: readonly string[], deps: AgentCommandDeps): number {
         recursive: true,
         filter: (from) => !lstatSync(from).isSocket(),
       })
-      copiedFrom = `${source}-moved-to-${named.name}`
+      copiedFrom = `${source}-moved-to-${name}`
       deps.rename(source, copiedFrom)
     }
   }
   chmodSync(target.state, 0o700)
   keepOutOfGit(target.state)
   deps.print(
-    `Moved the agent kept in ${source} to your agent named ${named.name}, kept in ${target.state}. Commands run in ${resolve(deps.cwd)} no longer find it there, so name it, as in npx avow-sandbox --agent ${named.name} <command>.`,
+    `Moved the agent kept in ${source} to your agent named ${name}, kept in ${target.state}. Commands run in ${resolve(deps.cwd)} no longer find it there, so name it, as in npx avow-sandbox --agent ${name} <command>.`,
   )
   if (copiedFrom !== null) {
     deps.print(
@@ -494,7 +549,7 @@ function adoptAgent(argv: readonly string[], deps: AgentCommandDeps): number {
   })
   for (const client of stale) {
     deps.print(
-      `${CLIENT_NAMES[client]} still starts the agent in ${resolve(deps.cwd)}, where none is kept now, and would make a fresh one there. Run npx avow-sandbox agent use ${named.name} ${client} to switch it.`,
+      `${CLIENT_NAMES[client]} still starts the agent in ${resolve(deps.cwd)}, where none is kept now, and would make a fresh one there. Run npx avow-sandbox agent use ${name} ${client} to switch it.`,
     )
   }
   deps.print(

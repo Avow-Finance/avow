@@ -13,6 +13,7 @@ export const packageName = '@avow-finance/sdk'
 export {
   type HashSigner,
   keychainV2Hash,
+  newPurchaseId,
   readKeychainEnvelope,
   signForAccount,
   WANT_REASONS,
@@ -114,6 +115,14 @@ export {
   NO_BUSINESS_YET,
   sellFirmQuote,
 } from './sandbox/firm-quote-selling.js'
+export {
+  AlreadyBought,
+  type BuyingIntent,
+  type EarlierPurchase,
+  type EarlierState,
+  earlierSentence,
+  PurchaseUnsettled,
+} from './sandbox/intents.js'
 export {
   AgentKeyRevoked,
   agentKeyStanding,

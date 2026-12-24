@@ -16,6 +16,7 @@ import { Account } from 'viem/tempo'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { fileStore, SANDBOX_DIR } from '../node/platform.js'
 import { accountSigner, signMandate } from '../sign.js'
+import { noPurchaseRoute } from '../test/agent-folder.js'
 import { deployment, domain, LOCK, supplier, TOKEN } from '../test/sandbox-business.js'
 import { sandboxMandate } from './mandate.js'
 import { memoryStore, type SandboxSupplier, saveAgentItem } from './store.js'
@@ -96,6 +97,8 @@ async function started(suppliers: SandboxSupplier[] = [supplier]) {
   // An API with no mandates route answers 404, as one from before replacements does, and a
   // supplier counts as reached when anything asks it.
   const fetch = (async (input: string | URL | Request) => {
+    const absent = noPurchaseRoute(new URL(String(input)).pathname)
+    if (absent) return absent
     if (String(input).endsWith(SANDBOX_PATHS.agentCount)) {
       return Response.json(
         { error: { reason: 'request.invalid', message: 'No such route' } },
@@ -279,6 +282,8 @@ describe('the suppliers an agent can book after its mandate is replaced', () => 
     await saveAgentItem(fileStore(join(dir, SANDBOX_DIR)), await agentItem([supplier, other]))
     const fetch = (async (input: string | URL | Request) => {
       const path = new URL(String(input)).pathname
+      const absent = noPurchaseRoute(path)
+      if (absent) return absent
       if (path === '/config.json')
         return Response.json(JSON.parse(JSON.stringify(toWire(deployment))))
       if (path === SANDBOX_PATHS.agentMandates) return mandatesAnswer()

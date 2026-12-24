@@ -265,7 +265,11 @@ describe('try limits', () => {
       { kind: 'raise_limit', terms: { limit: 'per_commitment', from: micros(10), to: micros(11) } },
     ])
     // The refused booking moved nothing, so the one booking made is the one after the raise.
-    expect(booked).toEqual([{ supplier: DEMO, resource: expect.any(Object), reserve: 11 }])
+    // Each run of the try buys again, so it books under an id of its own.
+    const newPurchase = expect.stringMatching(/^[0-9a-f]{32}$/)
+    expect(booked).toEqual([
+      { supplier: DEMO, resource: expect.any(Object), reserve: 11, newPurchase },
+    ])
   })
 
   it('asks for what it may hold at once too, when the raised booking would not fit', async () => {
