@@ -9,6 +9,7 @@ import { sandboxAgent } from './sandbox/agent.js'
 export { newPurchaseId } from '@avow-finance/spec'
 export {
   type BidPreflight,
+  type CountedNow,
   Refusal,
   type SandboxAgent,
   type SandboxAgentOptions,

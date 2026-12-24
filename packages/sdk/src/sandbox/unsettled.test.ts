@@ -98,7 +98,7 @@ async function enrolled(store: SandboxStore) {
     keyAuthorizedIn: `0x${'ab'.repeat(32)}`,
     suppliers: [supplier],
   })
-  // The agent asks Avow for its mandates once, which this API has no route for.
+  // The agent asks Avow for its mandates and its count, which this API has no routes for.
   const fetch = (async () =>
     Response.json(
       { error: { reason: 'request.invalid', message: 'No such route' } },

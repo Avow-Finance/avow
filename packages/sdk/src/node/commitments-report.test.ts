@@ -403,10 +403,13 @@ describe('what can still be cancelled free, held and left', () => {
     expect(said({ dailyLeft: 40 })).toContain('It can reserve up to $40 more today.')
     // A key put on for one booking moves nothing more once it's spent, though the mandate has room.
     expect(said({ oneTimeLeft: 0 })).toContain('It can reserve nothing more')
-    const period = { limit: 600, periodSeconds: 604_800n, committed: 380 }
+    const period = { limit: 600, periodSeconds: 604_800n, committed: 380, from: 'folder' }
     expect(said({ period })).toContain(
       'It can reserve up to $310 more, at prices up to $220 by its own count.',
     )
+    const byAvow = left({ period: { ...period, from: 'avow' } })
+    expect(byAvow.answers.heldAndLeft).toContain("at prices up to $220 by Avow's count.")
+    expect(byAvow.structured).toMatchObject({ allowance: { pricePerPeriod: { from: 'avow' } } })
     // Every booking has a price, so a price limit that's used up leaves nothing to reserve.
     const used = left({ period: { ...period, committed: 600 } })
     expect(used.answers.heldAndLeft).toContain('It can reserve nothing more')
@@ -566,8 +569,16 @@ describe('the spoken part', () => {
   const words = (s: string) => s.split(/\s+/).length
   const ALLOWANCES: Allowance[] = [
     OPEN,
-    { ...OPEN, period: { limit: 600, periodSeconds: 604_800n, committed: 380 }, asksFirst: true },
-    { ...OPEN, period: { limit: 600, periodSeconds: 604_800n, committed: null }, dailyLeft: 4 },
+    {
+      ...OPEN,
+      period: { limit: 600, periodSeconds: 604_800n, committed: 380, from: 'avow' },
+      asksFirst: true,
+    },
+    {
+      ...OPEN,
+      period: { limit: 600, periodSeconds: 604_800n, committed: null, from: 'folder' },
+      dailyLeft: 4,
+    },
     { at: 'stopped' },
     { at: 'ended', until: NOW },
     { at: 'unread' },

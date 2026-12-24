@@ -307,7 +307,7 @@ function leftSentence(a: Allowance): string {
       if (a.period === null) return `${most}.`
       return prices === null
         ? `${most}, but I don't know how much its limit on prices still allows.`
-        : `${most}, at prices up to ${usd(prices)} by its own count.`
+        : `${most}, at prices up to ${usd(prices)} by ${a.period.from === 'avow' ? "Avow's" : 'its own'} count.`
     }
   }
 }

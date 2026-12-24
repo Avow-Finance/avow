@@ -36,7 +36,8 @@ export const isPricePeriodLimit = (p: { amount: bigint; period: bigint }): boole
  * What the agent's key committed within its mandate's rolling window before this commitment, as
  * the sum of each commitment's price, or that the caller doesn't count it. Avow counts every
  * commitment it approved for the key, under every mandate the key held, by when it approved each,
- * whatever became of it after. The SDK counts the commitments it made. A supplier's verifier holds
+ * but one the lock's finalized record proves was never made, as `bookingCounts` says. The SDK reads
+ * Avow's count, and counts the commitments its folder keeps where it can't. A supplier's verifier holds
  * no such count, and checks the rest of the mandate with `not_counted`, which leaves the limit to
  * the SDK and Avow.
  */

@@ -99,6 +99,12 @@ async function started(suppliers: SandboxSupplier[] = [supplier]) {
   const fetch = (async (input: string | URL | Request) => {
     const absent = noPurchaseRoute(new URL(String(input)).pathname)
     if (absent) return absent
+    if (String(input).endsWith(SANDBOX_PATHS.agentCount)) {
+      return Response.json(
+        { error: { reason: 'request.invalid', message: 'No such route' } },
+        { status: 404 },
+      )
+    }
     if (!String(input).endsWith(SANDBOX_PATHS.agentMandates)) {
       chain.supplierAsked++
       return new Response('{}', { status: 500 })
@@ -115,7 +121,10 @@ function mandatesAnswer(): Response {
   }
   return chain.served
     ? Response.json(chain.served)
-    : Response.json({ error: { code: 'request.invalid' } }, { status: 404 })
+    : Response.json(
+        { error: { reason: 'request.invalid', message: 'No such route' } },
+        { status: 404 },
+      )
 }
 
 /** The agent's folder item, enrolled under the first mandate, reaching the suppliers given. */
@@ -278,7 +287,10 @@ describe('the suppliers an agent can book after its mandate is replaced', () => 
       if (path === '/config.json')
         return Response.json(JSON.parse(JSON.stringify(toWire(deployment))))
       if (path === SANDBOX_PATHS.agentMandates) return mandatesAnswer()
-      return Response.json({ error: { code: 'request.invalid' } }, { status: 404 })
+      return Response.json(
+        { error: { reason: 'request.invalid', message: 'No such route' } },
+        { status: 404 },
+      )
     }) as typeof globalThis.fetch
     const server = mcpAgent(dir, { fetch })
     chain.served = await served(first)

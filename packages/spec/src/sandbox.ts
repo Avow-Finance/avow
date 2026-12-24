@@ -276,6 +276,11 @@ export const SANDBOX_PATHS = {
   /** Where an agent reads every mandate it has held, the current one first, as `AgentMandates`. */
   agentMandates: '/v1/sandbox/agents/mandates',
   /**
+   * Where an agent reads what Avow counts toward its limits now, as an `AgentCountRead` signed by its
+   * enrolled key. Avow answers with an `AgentCount`.
+   */
+  agentCount: '/v1/sandbox/agents/count',
+  /**
    * Where a key that hands out a slice posts it, or a new version of it, as a signed `Slice`, with
    * a request the slice's issuer signs: the agent's key, or the key of a worker whose own slice is
    * live. Avow answers with the worker's slices as a `WorkerSlicesAnswer`. It takes a first
@@ -974,6 +979,18 @@ export function refusalReason(r: Pick<Refused, 'code' | 'layer' | 'amounts'>): s
       }, so ${who} refused it and no money moved. Your business set that daily limit on chain, and no approval from Avow lifts it.`
     case 'keychain.over_one_time_limit':
       return `This booking needs ${formatUsd(needed)}. Your agent had ${formatUsd(left)} left of its ${formatUsd(authority)} held at once, but its key has less of its one-time limit left than that, so ${who} refused it and no money moved. Your business set that one-time limit on chain, it never refills, and no approval from Avow lifts it.`
+    case 'mandate.over_payment_limit':
+      // With no daily limit it's a one-time one, whose figure isn't among the amounts.
+      if (dailyLimit === null || dailyLeft === null) {
+        const limit =
+          dailyLimit === null
+            ? "the one-time limit on your agent's key"
+            : `the ${formatUsd(dailyLimit)} your agent's key may move within a day`
+        return `This booking needs ${formatUsd(needed)}, more than is left of ${limit} once what Avow already approved is counted, so ${who} refused it and no money moved.${onChain}`
+      }
+      return needed > dailyLimit
+        ? `This booking needs ${formatUsd(needed)}, more than your mandate lets your agent's key move, so ${who} refused it and no money moved.${onChain}`
+        : `This booking needs ${formatUsd(needed)}, and Avow has already approved all but ${formatUsd(dailyLeft)} of the ${formatUsd(dailyLimit)} your agent's key may move within a day, so ${who} refused it and no money moved.${onChain}`
     case 'mandate.over_open_reserves_cap':
       return `This booking needs ${formatUsd(needed)} and your agent has ${formatUsd(left)} left of its ${formatUsd(authority)} held at once, so ${who} refused the reserve and no money moved.${onChain}`
     case 'mandate.over_commitment_cap':
@@ -1078,6 +1095,17 @@ export function whenRetryPasses(
       return `The same booking can pass from ${formatUtc(at)}, when enough of what the agent committed leaves the rolling ${held === null ? 'period' : formatPeriod(held.period)} as its own records count it, or once the business signs a new mandate that allows it. Avow's count is the one that binds.`
     }
     return 'The same booking can pass once enough of what the agent committed leaves the rolling period, or once the business signs a new mandate that allows it.'
+  }
+  if (
+    r.code === 'mandate.over_payment_limit' &&
+    a?.dailyLimit != null &&
+    a.needed <= a.dailyLimit
+  ) {
+    return 'The same booking can pass once enough of what Avow approved is more than a day old, or sooner if one of those reserves turns out never to have landed.'
+  }
+  // With no daily limit it's a one-time one, and Avow refuses for what it already approved under it.
+  if (r.code === 'mandate.over_payment_limit' && r.layer === 'avow' && a?.dailyLimit === null) {
+    return "The key's one-time limit never refills, so the same booking can pass only if a reserve Avow already approved for this key turns out never to have landed."
   }
   if (r.code.startsWith('mandate.')) {
     return 'The same booking can pass only once the business signs a new mandate that allows it.'

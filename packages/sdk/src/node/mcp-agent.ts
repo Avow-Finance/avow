@@ -177,7 +177,7 @@ const priceLimit = (dollars: number | null) =>
 
 /**
  * A mandate's limit over a period as a tool's structured answer gives it, in dollars, with what
- * the agent committed within it as its own records count it, or null when it has none.
+ * the agent committed within it, or null when it has none.
  */
 const periodLimit = (
   limit: { limit: number; periodSeconds: bigint } | null,
@@ -201,15 +201,29 @@ const periodOfAmounts = (p: RefusalAmounts['pricePeriodLimit'] | undefined) =>
         p.committed === null ? null : Number(p.committed) / 1_000_000,
       )
 
-/** What a mandate's limit over a period means for the agent, in a sentence, or nothing. */
+/** The figures of a count that couldn't be read. */
+const NOTHING_COUNTED = { committedInPeriod: null, dailyLeft: null, oneTimeLeft: null } as const
+
+/** Whose count a figure comes from, as a sentence says it. */
+const COUNTED_BY = {
+  avow: "by Avow's count, which leaves a booking out only once it can never become a commitment, so one your business took back before the seller's deadline to accept still counts",
+  folder:
+    "by this folder's own count, since Avow gave none, so Avow may count more when it decides",
+}
+
+/**
+ * What a mandate's limit over a period means for the agent, in a sentence that names whose count
+ * the figure is where the caller knows it, or nothing.
+ */
 const periodLimitSentence = (
   limit: { limit: number; periodSeconds: bigint } | null,
   committed: number | null,
+  countedBy: keyof typeof COUNTED_BY | null = null,
 ) =>
   limit === null
     ? []
     : [
-        `What it commits within any ${formatPeriod(limit.periodSeconds)} can come to at most ${usd(limit.limit)}, a limit ${PRICE_LIMIT_LAYERS} hold it to${committed === null ? '' : `, and ${usd(committed)} is committed now by its own count`}.`,
+        `What it commits within any ${formatPeriod(limit.periodSeconds)} can come to at most ${usd(limit.limit)}, a limit ${PRICE_LIMIT_LAYERS} hold it to${committed === null ? '' : `, and ${usd(committed)} is committed now${countedBy === null ? '' : `, ${COUNTED_BY[countedBy]}`}`}.`,
       ]
 
 /** The period sentence for a check's answer, from the limit as its structured answer gives it. */
@@ -614,16 +628,14 @@ export function mcpAgentOn(host: McpHost) {
   async function authorityAnswer(agent: SandboxAgent): Promise<ToolAnswer> {
     const rule = agent.mandate.message.approvalRule
     const left = await agent.left()
-    const dailyLeft = await agent.dailyLeft()
-    const oneTimeLeft = await agent.oneTimeLeft()
-    const committed = await agent.committedInPeriod()
+    // One read, so a figure is never told as the other's count.
+    const counted = await agent.counted()
+    const read = counted.by === 'unread' ? null : counted
+    const { committedInPeriod: committed, dailyLeft, oneTimeLeft } = read ?? NOTHING_COUNTED
     const limit = agent.pricePeriodLimit
-    const now = reservable({
-      left,
-      dailyLeft,
-      oneTimeLeft,
-      period: limit && { ...limit, committed },
-    })
+    // A count Avow couldn't give leaves what the agent can commit unknown, never all of it.
+    const now =
+      read && reservable({ left, dailyLeft, oneTimeLeft, period: limit && { ...limit, committed } })
     const limits = await agent.limits()
     const named = await namerFrom(() =>
       sandboxTestBusinesses({
@@ -634,14 +646,16 @@ export function mcpAgentOn(host: McpHost) {
     const suppliers = mandateSuppliers(limits.suppliers, agent.suppliers, named)
     return {
       text: [
-        `Your agent can commit up to ${usd(now)} more right now.`,
+        now === null
+          ? "How much more your agent can commit right now isn't known, since Avow's count of what it committed and had approved can't be read. Try again in a minute."
+          : `Your agent can commit up to ${usd(now)} more right now.`,
         `It holds at most ${usd(agent.authority)} in bookings at once, which Avow refuses past and the lock checks against Avow's approval, and ${usd(left)} of that is free.`,
-        `Its key moves at most ${usd(agent.dailyLimit)} a day, a limit your business set on chain, and ${usd(dailyLeft)} of today's is left.`,
+        `Its key moves at most ${usd(agent.dailyLimit)} a day, a limit your business set on chain${read ? `, and ${usd(dailyLeft)} of today's is left` : ''}.`,
         ...(oneTimeLeft === null
           ? []
           : [`Its key has a one-time limit too, with ${usd(oneTimeLeft)} of it left for good.`]),
         priceLimitSentence(agent.priceCapPerCommitment),
-        ...periodLimitSentence(agent.pricePeriodLimit, committed),
+        ...periodLimitSentence(agent.pricePeriodLimit, committed, read?.by),
         suppliers.length === 0
           ? 'Its mandate names no supplier.'
           : `Its mandate lets it commit only with ${listed(suppliers.map((s) => s.said))}.`,
@@ -653,6 +667,7 @@ export function mcpAgentOn(host: McpHost) {
         heldAtOnce: { limit: agent.authority, left },
         movedPerDay: { limit: agent.dailyLimit, left: dailyLeft },
         movedOnceLeft: oneTimeLeft,
+        countedBy: counted.by,
         pricePerCommitment: priceLimit(agent.priceCapPerCommitment),
         pricePerPeriod: periodLimit(agent.pricePeriodLimit, committed),
         suppliers: suppliers.map(({ said: _, ...s }) => s),

@@ -253,6 +253,31 @@ describe("the MCP server's tools for services", () => {
     const period = { amount: 120_000_000n, period: 7n * 86_400n }
     const limited = mcpAgent(await folder(BUYER, false, undefined, period), { fetch })
     const authority = await limited.call('authority', {})
+    // Avow answers the first read of its count and refuses the next, and the figure keeps its owner.
+    let reads = 0
+    let held: unknown = null
+    const counted = mcpAgent(await folder(BUYER, false, undefined, period), {
+      fetch: avow((path) => {
+        if (path !== SANDBOX_PATHS.agentCount || held === null) return null
+        reads += 1
+        return reads === 1
+          ? json({
+              mandateHash: held,
+              committedInPeriod: '70000000',
+              approvedWithin: [{ period: '86400', units: '0' }],
+            })
+          : json({ error: { reason: 'request.invalid', message: 'No' } }, 400)
+      }).fetch,
+    })
+    held = (await counted.call('authority', {})).structured.mandateHash
+    const byAvow = await counted.call('authority', {})
+    expect(byAvow.structured).toMatchObject({
+      pricePerPeriod: { committed: 70 },
+      countedBy: 'avow',
+    })
+    expect(byAvow.text).toMatch(
+      /and \$70 is committed now, by Avow's count, .* so one your business took back before the seller's deadline to accept still counts/,
+    )
     expect(authority.structured).toMatchObject({
       pricePerPeriod: {
         limit: 120,
@@ -260,9 +285,10 @@ describe("the MCP server's tools for services", () => {
         committed: 0,
         enforcedBy: ['sdk', 'avow'],
       },
+      countedBy: 'folder',
     })
     expect(authority.text).toMatch(
-      /What it commits within any 7 days can come to at most \$120, a limit the SDK and Avow hold it to, and \$0 is committed now by its own count\./,
+      /What it commits within any 7 days can come to at most \$120, a limit the SDK and Avow hold it to, and \$0 is committed now, by this folder's own count, since Avow gave none/,
     )
     // Two units come to $100, within the $120, and three to $150, past it.
     const fits = await limited.call('check', { offer: structured.offer, quantity: 2 })

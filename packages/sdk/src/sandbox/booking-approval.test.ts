@@ -12,6 +12,7 @@ import {
   SANDBOX_PATHS,
   SUPPLIER_ADAPTER_PATHS,
   termsAgreementTypedData,
+  termsPrice,
   toWire,
 } from '@avow-finance/spec'
 import type { Hex } from 'viem'
@@ -84,6 +85,8 @@ function world() {
     /** The mandate the agent holds, which Avow names as the basis of each ask. */
     mandate: `0x${'33'.repeat(32)}` as Hex,
   }
+  /** The commitments Avow counts toward the week, or null where it serves no count. */
+  const counts = { held: null as string[] | null, asked: [] as (string | undefined)[] }
   let kept: Record<string, unknown> | null = null as Record<string, unknown> | null
   const fetch = (async (input: string | URL | Request, init?: RequestInit) => {
     const url = new URL(String(input))
@@ -96,6 +99,17 @@ function world() {
       return chain.served
         ? json(chain.served)
         : json({ error: { reason: 'request.invalid', message: 'No such route' } }, 404)
+    }
+    if (url.pathname === SANDBOX_PATHS.agentCount && counts.held) {
+      counts.asked.push(body.excluding)
+      const held = counts.held.filter((id) => id !== body.excluding)
+      return json({
+        mandateHash: seen.mandate,
+        committedInPeriod: (termsPrice(terms) * BigInt(held.length)).toString(),
+        approvedWithin: [
+          { period: '86400', units: (terms.backing.amount * BigInt(held.length)).toString() },
+        ],
+      })
     }
     if (url.origin === supplier.url && url.pathname === SUPPLIER_ADAPTER_PATHS.profile) {
       return json(
@@ -157,14 +171,18 @@ function world() {
       }),
     }
   }
-  return { fetch, seen, approve }
+  return { fetch, seen, approve, counts }
 }
 
-async function agentAsking(fetch: typeof globalThis.fetch) {
+async function agentAsking(
+  fetch: typeof globalThis.fetch,
+  period?: { amount: bigint; period: bigint },
+) {
   const { store, root } = await folderWithAgent('sandbox-buyer', {
     suppliers: [supplier.id],
     categories: ['compute'],
     approvalRule: { kind: 'always' },
+    ...(period ? { period } : {}),
   })
   const item = await loadAgentItem(store)
   if (!item) throw new Error('no agent')
@@ -239,9 +257,9 @@ describe('a booking the mandate hands to the administrator', () => {
   })
 
   /** Asks about a booking, has the administrator approve it, and answers what each test needs. */
-  async function approvedBooking() {
+  async function approvedBooking(period?: { amount: bigint; period: bigint }) {
     const w = world()
-    const asking = await agentAsking(w.fetch)
+    const asking = await agentAsking(w.fetch, period)
     w.seen.mandate = asking.agent.mandateHash
     await asking.agent.bookTerms({ supplier: supplier.id, terms }).catch(() => {})
     w.approve()
@@ -281,6 +299,28 @@ describe('a booking the mandate hands to the administrator', () => {
       state: 'approved',
     })
     expect(seen.reserves).toHaveLength(0)
+  })
+
+  it("funds an approved booking Avow already counts, by leaving that one out of Avow's count", async () => {
+    // The week fits this booking alone, and Avow approved its reserve before the answer was lost.
+    const w = await approvedBooking({ amount: termsPrice(terms), period: 7n * 86_400n })
+    const { commitmentId } = (await waitingBooking(w.store, domain, REQUEST))?.agreement
+      .message ?? { commitmentId: '' }
+    w.counts.held = [commitmentId]
+    await expect(w.agent.confirmBooking(REQUEST)).rejects.toMatchObject({
+      code: 'approval.human_invalid',
+      layer: 'avow',
+    })
+    expect(w.seen.reserves).toHaveLength(1)
+    // The check before anything is signed and the one just before Avow's both leave it out.
+    expect(w.counts.asked.slice(0, 2)).toEqual([commitmentId, commitmentId])
+    // Another booking in the same week is over the limit.
+    const full = await approvedBooking({ amount: termsPrice(terms), period: 7n * 86_400n })
+    full.counts.held = [`0x${'ee'.repeat(32)}`]
+    await expect(full.agent.confirmBooking(REQUEST)).rejects.toMatchObject({
+      code: 'mandate.over_price_period_limit',
+    })
+    expect(full.seen.reserves).toHaveLength(0)
   })
 
   it('refuses an approved booking the lock or the key can no longer take, before Avow is asked', async () => {

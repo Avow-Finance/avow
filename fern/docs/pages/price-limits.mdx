@@ -32,13 +32,48 @@ Version 3 terms count as the plain booking they make. A booking they rely on is 
 
 ## How a period counts
 
-The period is a rolling window of `period` seconds, counted back from the moment Avow is asked to approve a reserve. Every commitment Avow approved for the agent's key within that window counts at its full price, under the mandate the agent holds now and every one it replaced, whatever became of it after. A commitment that lapsed, was cancelled or was released still counts, so cancelling and booking again never makes room.
+The period is a rolling window of `period` seconds, counted back from the moment Avow is asked to approve a reserve. Every commitment Avow approved for the agent's key within that window counts at its full price, under the mandate the agent holds now and every one it replaced. A booking gives its price back only when no commitment was ever made, because its reserve never landed or its supplier hadn't accepted by the acceptance deadline. One the business took back before that deadline, while the supplier could still accept, keeps counting. A commitment that was made and then cancelled, charged or released still counts, so cancelling and booking again never makes room.
 
 - Avow counts its own record of the approvals it signed, by the time it signed each. A reserve over the limit is refused as `mandate.over_price_period_limit`.
-- The SDK counts the commitments its agent stored in its `.avow` folder, by when it stored each, a moment after Avow approved it. A commitment stored before the SDK kept prices counts nothing there. Avow also counts approvals the SDK never stored, such as one whose reserve never landed, and the SDK counts each commitment a moment longer than Avow does, so the two counts can differ at the edges. Avow's is the one that binds, since the lock takes no reserve without its approval. An agent built with `createAgent` holds the limit over a period only when the caller passes `committedInPeriod`, and without it the SDK counts nothing and leaves the limit to Avow.
+- The SDK reads Avow's count before it answers `check` and before it books, from the signed route at `SANDBOX_PATHS.agentCount`, so `check` and the reserve check read one number. While a count Avow serves can't be read, `check` refuses with `service.unavailable`.
+- Where a deployment serves no count, the SDK counts the commitments its agent stored in its `.avow` folder and `authority` says so. That count can miss an approval the folder never stored, and Avow's is the one that binds, since the lock takes no reserve without its approval. An agent built with `createAgent` holds the limit over a period only when the caller passes `committedInPeriod`, and without it the SDK counts nothing and leaves the limit to Avow.
 - A supplier's verifier holds no such count, and checks the rest of the mandate with `committedInPeriod: 'not_counted'`.
 
+Room `check` shows is a reading at that moment. Another booking by the same agent can take it first, and Avow then refuses the later one.
+
 The window can be at most 366 days. A limit over a period has to be above zero, and a price limit for one commitment can't be above it.
+
+## What each booking counts toward
+
+`bookingCounts` in `@avow-finance/spec` holds this table, and Avow's counts read it. Each column is one limit. A slice's limit over a period and its payment limit count what the agent's do, for the bookings made under that slice and every slice below it.
+
+| Booking | Limit over a period | Reserves held at once | Held at once in a slice | Payment limit |
+| --- | --- | --- | --- | --- |
+| `ordered` | Nothing | Nothing | Nothing | Nothing |
+| `declined` | Nothing | Nothing | Nothing | Nothing |
+| `approved` | Price | Nothing | Reserve | Reserve |
+| `never_landed` | Nothing | Nothing | Nothing | Nothing |
+| `reserved` | Price | Reserve | Reserve | Reserve |
+| `acceptance_missed` | Nothing | Reserve | Reserve | Reserve |
+| `never_accepted` | Nothing | Nothing | Nothing | Reserve |
+| `cancelled_unaccepted` | Price | Nothing | Nothing | Reserve |
+| `cancelled_after_deadline` | Nothing | Nothing | Nothing | Reserve |
+| `committed` | Price | Reserve | Reserve | Reserve |
+| `cancelled` | Price | Nothing | Nothing | Reserve |
+| `charge_reported` | Price | Reserve | Reserve | Reserve |
+| `charge_confirmed` | Price | Still held | Reserve | Reserve |
+| `disputed` | Price | Still held | Reserve | Reserve |
+| `charged` | Price | Nothing | Nothing | Reserve |
+| `resolved` | Price | Nothing | Nothing | Reserve |
+| `released` | Price | Nothing | Nothing | Reserve |
+
+- `approved` is a reserve Avow approved that the lock doesn't hold yet. It counts in full, since it can still land.
+- `never_landed` needs the approval's expiry to have passed with no log of a reserve on the lock, and a read of the lock at or past the expiry that finds none. No later block can take an expired approval.
+- `acceptance_missed`, `never_accepted` and `cancelled_after_deadline` follow one rule. Once the acceptance deadline has passed with no acceptance logged, no commitment can ever be made, so the price comes back whoever takes the reserve back and whenever they do. Until someone does, the lock still holds it. A reserve Avow returns before any acceptance is `never_accepted` at once.
+- `cancelled_unaccepted` is a reserve the business took back before that deadline, while the supplier could still accept. It keeps counting.
+- Avow asks each of its RPC endpoints for the lock's logs, and a deadline has passed only at a finalized block they agree on by its hash and its time. Two have to agree where two are configured. With one, Avow also waits until the deadline is two minutes past by its own clock.
+- A timeout, a missing receipt or an agent that stopped proves none of these, so the booking keeps counting until the lock's record arrives.
+- The payment limit gives a reserve back only when it never landed, since the agent's key moved every other one. The keychain keeps its own count, and Avow's never lifts it.
 
 ## The message
 
@@ -60,4 +95,4 @@ A commitment that would take what the agent committed within the window past the
 
 ## Where it stands
 
-The SDK holds an agent to the price limit of any mandate it reads, and its `authority` and `check` tools give the limit with the two layers that hold the agent to it. `authority` also gives the limit over a period and what the agent committed within it by its own count. `sandboxMandate` takes `priceCapPerCommitment` and `pricePeriodLimit` for a business that signs its own.
+The SDK holds an agent to the price limit of any mandate it reads, and its `authority` and `check` tools give the limit with the two layers that hold the agent to it. `authority` also gives the limit over a period and what the agent committed within it, with whose count that is. `sandboxMandate` takes `priceCapPerCommitment` and `pricePeriodLimit` for a business that signs its own.

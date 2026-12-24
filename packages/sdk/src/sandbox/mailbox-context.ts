@@ -24,12 +24,13 @@ import { moderatoClient, moderatoUsdToken } from '../moderato.js'
 import type { ReportChain } from '../report.js'
 import { sendOwn, sendSponsored } from '../send.js'
 import { platformStore } from './agent.js'
+import { countedInFolder, countedLimits } from './agent-count.js'
 import { pause } from './connect.js'
 import { loadSandboxDeployment } from './deployment.js'
 import { fundFees } from './fees.js'
 import { actingMandates } from './mandates.js'
 import { SANDBOX_SCREEN_URL } from './session.js'
-import { type AgentItem, committedWithin, loadAgentItem, type SandboxStore } from './store.js'
+import { type AgentItem, loadAgentItem, type SandboxStore } from './store.js'
 import { loadSupplierItem, type SupplierItem } from './supplier-key.js'
 import { sandboxSupplierProfile } from './supplier-profile.js'
 import { trustedChainReader, trustedLockReaders } from './trusted-readers.js'
@@ -144,6 +145,7 @@ export async function mailboxContext(o: MailboxOptions = {}): Promise<MailboxCon
     // agent's current one, so the folder's mandate from enrollment would refuse every quote after
     // a replacement. A read that fails commits nothing, since the limits may have been lowered.
     let mandate: AgentItem['mandate']
+    let mandateHash: Hex
     try {
       const chain = await actingMandates({
         apiUrl: deployment.apiUrl,
@@ -157,6 +159,7 @@ export async function mailboxContext(o: MailboxOptions = {}): Promise<MailboxCon
         enrolled: item,
       })
       mandate = chain.current.proof
+      mandateHash = chain.current.hash
     } catch {
       return { ok: false, reason: 'service.unavailable', layer: 'avow' }
     }
@@ -186,7 +189,22 @@ export async function mailboxContext(o: MailboxOptions = {}): Promise<MailboxCon
         return { transactionHash: receipt.transactionHash, blockNumber: receipt.blockNumber }
       },
       dependencies: { readers: lockReaders },
-      committedInPeriod: (period) => committedWithin(store, period, systemClock()),
+      committedInPeriod: async (_period, excluding) => {
+        const counting = {
+          apiUrl: deployment.apiUrl,
+          agentKey,
+          domain,
+          send,
+          store,
+          now: systemClock,
+        }
+        const held = { mandate: mandate.message, hash: mandateHash }
+        // Avow makes the same check on its own count next, so the folder's stands in here.
+        const counted = await countedLimits(counting, held, excluding).catch(() =>
+          countedInFolder(counting, mandate.message),
+        )
+        return counted.committed
+      },
     }).commitToQuote(quote)
   }
 

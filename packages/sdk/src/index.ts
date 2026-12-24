@@ -41,6 +41,7 @@ export {
 export {
   agentRequest,
   type BidPreflight,
+  type CountedNow,
   dailyLimitOf,
   fundingRefusal,
   keyLeftToday,
@@ -57,6 +58,7 @@ export {
   sandboxAgent,
   setSandboxPlatform,
 } from './sandbox/agent.js'
+export { CountUnread } from './sandbox/agent-count.js'
 export type { KeptAuction, KeptBid } from './sandbox/auction-kept.js'
 export {
   AuctionCopyRefusal,
