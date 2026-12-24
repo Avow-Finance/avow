@@ -19,7 +19,7 @@ Every line here needs Node 22.12 or later, and the SDK is TypeScript only, `@avo
 | Codex | `npx avow-sandbox@latest init codex` | Runs `codex mcp add`, replacing Codex's `avow-sandbox` entry for every folder |
 | Any other MCP client | `npx avow-sandbox@latest init config` | Makes the agent's folder and prints the `mcpServers` block, and your person pastes it into the client's settings or says you may |
 
-Each line also keeps a copy of the server in the home folder's `.avow-server`, which the client starts, and `npx avow-sandbox@latest update` is the one line that updates it later. `--name <name>` names the agent, `agent` by default. With no client named, `init` sets up the one installed and asks your person which when several are. A good ask reads like this.
+Each line also keeps a copy of the server in the home folder's `.avow-server`, which the client starts, and `npx avow-sandbox@latest update` is the one line that updates it later. `npx avow-sandbox@latest init --name <name>` names the agent, `agent` by default. With no client named, `init` sets up the one installed and asks your person which when several are. A good ask reads like this.
 
 ```
 May I run `npx avow-sandbox@latest init claude-code`? It downloads Avow's sandbox package

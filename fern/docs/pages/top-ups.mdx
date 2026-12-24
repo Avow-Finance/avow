@@ -10,6 +10,7 @@ A sandbox business starts with test dollars from Avow's sandbox faucet, and can 
 
 The business account's root key can ask, and so can any agent the business approved and hasn't revoked. A revoked agent, or one whose mandate was revoked, can't. Letting an agent ask is safe because a top-up widens nothing it may commit. The dollars land in the business's account and never in its lock, and an agent still reserves only what its mandate allows, within its key's daily limit.
 
+
 | From | How |
 | --- | --- |
 | An agent in Claude | The MCP server's `top_up` tool |
@@ -25,6 +26,8 @@ A request is a signed `POST /v1/sandbox/top-ups` with an empty body, under the b
 - `not_yet` means the business had its top-up within the last day, and nothing was sent.
 
 Both carry `nextAt`, the unix time the business can ask again. Asking again early is harmless, so an agent can call `top_up` whenever its business runs low.
+
+{/* docs-check: says "A business gets <<spec.TOP_UP_EVERY as days word>> top-up a day" */}
 
 The faucet's own limits still apply, and top-ups count apart from registrations, so agents topping up never take a place a developer needs to register a business. A business gets one top-up a day. The businesses one client registered share a daily amount of top-up dollars, and the whole sandbox has a daily top-up total. Each is the same size as the matching registration limit and counted on its own. A client is the network address that registered the business, which a whole office or hackathon can share. Top-ups and registrations still share the faucet's total budget.
 

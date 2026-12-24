@@ -25,6 +25,8 @@ import { type Address, type Hex, isAddress, isAddressEqual } from 'viem'
  * that wait on each and the order an approval was used for, so no approval is used twice.
  * `purchases` holds each service a buying agent is buying, by its first order, with the orders it
  * sent again while the supplier hadn't answered, so the hour runs from the first order.
+ * `intents` holds each purchase of the last day by its intent id, with the commitment id of its newest
+ * attempt and what its receipt shows, so the same ask reads back the purchase it already made.
  * `threads` holds the request of each thread order a buying agent opened and hasn't seen end, with
  * the proposal it signed, so the opening is sent again unchanged and the thread carried on.
  * `setup` holds the keys of an agent that started a setup and the request Avow took, so resuming it
@@ -58,6 +60,7 @@ export type SandboxStoreItem =
   | 'seller-ask'
   | 'sale-asks'
   | 'purchases'
+  | 'intents'
   | 'threads'
   | 'worker'
   | 'setup'

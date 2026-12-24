@@ -138,7 +138,13 @@ describe("the agent's process", () => {
       authority: string
     }
     // The agent's entry point has the agent and its refusals, and nothing of the business's.
-    expect(seen.exports).toEqual(['Refusal', 'sandbox'])
+    expect(seen.exports).toEqual([
+      'AlreadyBought',
+      'PurchaseUnsettled',
+      'Refusal',
+      'newPurchaseId',
+      'sandbox',
+    ])
     expect(seen.sandbox).toEqual(['agent'])
     // Nothing in its environment is the key or the passphrase.
     const secret = rootKey.slice(2).toLowerCase()

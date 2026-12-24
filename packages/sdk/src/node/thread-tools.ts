@@ -19,6 +19,7 @@ import {
 import { type CounterChange, ThreadMoveRefusal } from '../sandbox/thread-moves.js'
 import { ThreadSellRefusal, type ThreadSellStep } from '../sandbox/thread-selling.js'
 import { RECEIPT_SHOWS } from './booked-report.js'
+import { INTENT_PROPERTIES, readIntentArgs } from './intent-input.js'
 import { refusedAnswer } from './next-step.js'
 import { threadReceipt } from './services.js'
 import { threadSellSentence } from './thread-selling-words.js'
@@ -68,6 +69,7 @@ export const THREAD_MOVE_TOOLS = [
           type: 'string',
           description: 'The id of a thread order you opened, to carry it on',
         },
+        ...INTENT_PROPERTIES,
       },
       required: [],
       additionalProperties: false,
@@ -427,7 +429,12 @@ export function threadMoveTools(
         }
         const { quantity, terms } = readProposalArgs(args)
         try {
-          const opened = await mine.openThread({ offer, quantity, terms })
+          const opened = await mine.openThread({
+            offer,
+            quantity,
+            terms,
+            ...readIntentArgs(args),
+          })
           orderId = opened.orderId
           const first = opened.thread.moves[0]?.move
           said.push(

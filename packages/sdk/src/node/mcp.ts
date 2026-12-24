@@ -59,6 +59,7 @@ import {
 } from '../sandbox/agent.js'
 import { sandboxAuctions } from '../sandbox/auctions.js'
 import { sandboxCommitmentEvents } from '../sandbox/commitment-events.js'
+import { AlreadyBought, type BuyingIntent } from '../sandbox/intents.js'
 import { REVOKED_KEY_LEAD } from '../sandbox/key-standing.js'
 import type { OrderClaim } from '../sandbox/order-claim.js'
 import {
@@ -136,6 +137,12 @@ import {
   waitingAskLines,
 } from './guided-setup.js'
 import { printedOnly } from './help.js'
+import {
+  alreadyBoughtAnswer,
+  INTENT_PROPERTIES,
+  type NamedIntent,
+  readIntentArgs,
+} from './intent-input.js'
 import { INVALID_REQUEST, PARSE_ERROR, readMessage } from './json-rpc.js'
 import { type KeptServer, keepServer, notKeptWords, setUpLine } from './lasting-server.js'
 import { mcpZone } from './local-time.js'
@@ -145,6 +152,7 @@ import {
   addToClient,
   isMcpClient,
   MCP_CLIENTS,
+  type McpClient,
   machine,
   mcpServersJson,
   nextAfterAdd,
@@ -649,6 +657,7 @@ export const MCP_TOOLS = [
             "For a plain booking, the supplier's business id. It can be left out when your agent has one supplier. With several, the answer lists them and you choose one. A booking with constraints asks every supplier the mandate names, or only this one when it's given",
         },
         ...CONSTRAINT_PROPERTIES,
+        ...INTENT_PROPERTIES,
       },
       required: [],
       additionalProperties: false,
@@ -687,6 +696,7 @@ export const MCP_TOOLS = [
           description:
             'The option your person picked, numbered from 1 as the card shows them. Needed when the card shows more than one',
         },
+        another: INTENT_PROPERTIES.another,
       },
       required: [],
       additionalProperties: false,
@@ -1139,6 +1149,7 @@ export const MCP_TOOLS = [
           type: 'number',
           description: 'The most your person pays for the whole order, in dollars, such as 100',
         },
+        ...INTENT_PROPERTIES,
       },
       required: [],
       additionalProperties: false,
@@ -1844,7 +1855,8 @@ export function mcpAgent(
     const { gpu, count, hours, supplier } = readGpuBooking(args, eligible)
     if (supplier === null) return supplierRequired(eligible)
     try {
-      const c = await agent.book({ supplier, resource: { gpu, count, hours }, reserve })
+      const intent = readIntentArgs(args)
+      const c = await agent.book({ supplier, resource: { gpu, count, hours }, reserve, ...intent })
       const checks = await c.verify()
       const accepted = await Promise.race([
         c.accepted(),
@@ -2659,7 +2671,7 @@ export function mcpAgent(
       againFor?: string
       chosen?: string
       claim?: OrderClaim
-    },
+    } & BuyingIntent,
   ): Promise<{ orderId: string; carried: boolean; joined: boolean; builtAt: bigint | null }> {
     const key = `${offerVersionId(o.offer)}:${o.quantity}`
     const from = o.builtAt === undefined ? 'order' : 'card'
@@ -2680,6 +2692,24 @@ export function mcpAgent(
     })().finally(() => sending.delete(key))
     sending.set(key, sent)
     return { ...(await sent), joined: false }
+  }
+
+  /**
+   * An answer about a purchase with its id beside the rest, by the order or the commitment the
+   * answer names, so the agent can carry it on or buy another. One this folder didn't make gets none.
+   */
+  async function namingPurchase(name: string, answer: ToolAnswer): Promise<ToolAnswer> {
+    if (!BUYING_TOOLS.has(name)) return answer
+    const { order: sent, reference } = answer.structured as {
+      order?: unknown
+      reference?: { commitmentId?: unknown }
+    }
+    const made = [sent, reference?.commitmentId].find((id) => typeof id === 'string')
+    if (made === undefined) return answer
+    const purchase = await (await services()).purchaseId(made).catch(() => null)
+    return purchase === null
+      ? answer
+      : { ...answer, structured: { ...answer.structured, purchase } }
   }
 
   function seeThrough(mine: SandboxServices, orderId: string) {
@@ -2739,9 +2769,11 @@ export function mcpAgent(
       // An order for the same offer and quantity that's still open is carried on, so asking twice
       // while it's open sends one order. Once it has ended, asking again is a new order, of the
       // same purchase while its hour lasts.
+      const intent = readIntentArgs(args)
       const got = await sendOnce(mine, {
         offer,
         quantity,
+        ...intent,
         ...(againFor === undefined ? {} : { againFor }),
       })
       orderId = got.orderId
@@ -3194,7 +3226,7 @@ export function mcpAgent(
      * here, so none leaves with facts JSON can't carry.
      */
     async call(name: string, args: Record<string, unknown>): Promise<ToolAnswer> {
-      const answer = await this.answerHere(name, args)
+      const answer = await namingPurchase(name, await this.answerHere(name, args))
       const next = answer.structured.nextStep
       return sendable(name, {
         ...answer,
@@ -3302,6 +3334,16 @@ export function mcpAgent(
         if (name === 'confirm_booking') return await tools.confirm(args)
         return { text: `There's no tool named ${name}.`, structured: {}, isError: true }
       } catch (error) {
+        if (error instanceof AlreadyBought) {
+          const { name } = await namerFrom(() =>
+            sandboxTestBusinesses(options.fetch ? { fetch: options.fetch } : {}),
+          )
+          return await alreadyBoughtAnswer(error, clock(), name, (at) =>
+            at.kind === 'service'
+              ? order({ order: at.orderId })
+              : threadTools.negotiate({ order: at.orderId }),
+          )
+        }
         // A refusal thrown with its reason code ends with what to do next about that code.
         return refusedAnswer(
           {
@@ -3315,6 +3357,16 @@ export function mcpAgent(
     },
   }
 }
+
+/** The tools whose answer can name a purchase. */
+const BUYING_TOOLS: ReadonlySet<string> = new Set([
+  'want',
+  'order',
+  'negotiate',
+  'book',
+  'confirm_booking',
+  'order_award',
+])
 
 /** Where `serve` reads and writes, and how it leaves once its input closes. */
 export interface ServeIo {
@@ -3547,16 +3599,10 @@ export function serve(
  * folder's agent.
  */
 async function add(
-  client: string | undefined,
+  client: McpClient | 'config',
   dir: string,
   given: readonly ToolSet[] | null,
 ): Promise<number> {
-  if (client !== 'config' && !isMcpClient(client)) {
-    console.error(
-      `Use avow-sandbox mcp add with one of ${MCP_CLIENTS.join(', ')}, or avow-sandbox mcp add config for the block any other MCP client reads.`,
-    )
-    return 1
-  }
   const place = folderAgent(dir)
   let kept: KeptServer
   try {
@@ -3598,6 +3644,41 @@ const isMain = (() => {
     return false
   }
 })()
+
+/**
+ * What `avow-sandbox mcp add` takes, read from the words after `add`, or why it can't run: the
+ * client first, and the tool sets `--tools` names wherever it stands. Any other word is left unread.
+ */
+export function readMcpAddArgs(
+  args: readonly string[],
+): { client: McpClient | 'config'; toolSets: ToolSet[] | null } | { error: string } {
+  const tools = args.indexOf('--tools')
+  const named = tools >= 0 ? readToolSets(args[tools + 1] ?? '') : null
+  if (named && named.unknown.length > 0) {
+    return { error: `There's no tool set named ${named.unknown.join(', ')}. ${TOOL_SETS_SENTENCE}` }
+  }
+  const [client] = args
+  if (client !== 'config' && !isMcpClient(client)) {
+    return {
+      error: `Use avow-sandbox mcp add with one of ${MCP_CLIENTS.join(', ')}, or avow-sandbox mcp add config for the block any other MCP client reads.`,
+    }
+  }
+  return { client, toolSets: named ? named.sets : null }
+}
+
+/** Which agent a server's own arguments name, read with nothing opened, or why they don't read. */
+export function readServerArgs(
+  argv: readonly string[],
+): { by: 'name' | 'folder'; given: string } | { by: 'default' } | { error: string } {
+  const dir = argv.indexOf('--dir')
+  const named = argv.indexOf('--agent')
+  if (dir >= 0 && named >= 0) {
+    return { error: 'Give --agent <name> or --dir <folder>, not both.' }
+  }
+  if (named >= 0) return { by: 'name', given: argv[named + 1] ?? '' }
+  return dir >= 0 ? { by: 'folder', given: argv[dir + 1] ?? '.' } : { by: 'default' }
+}
+
 /**
  * The agent a server started with these arguments acts as: the one `--agent` names, the folder
  * `--dir` names, or else the one `AVOW_AGENT` names or the working folder's when it keeps one, as
@@ -3612,15 +3693,12 @@ export function serverPlace(
   home: string = homedir(),
   folderChosen = false,
 ): { place: AgentPlace } | { error: string } {
-  const dir = argv.indexOf('--dir')
-  const named = argv.indexOf('--agent')
-  if (dir >= 0 && named >= 0) {
-    return { error: 'Give --agent <name> or --dir <folder>, not both.' }
-  }
+  const read = readServerArgs(argv)
+  if ('error' in read) return read
   // A name that names no agent made yet is refused, so a mistyped name in a client's settings
   // never makes a fresh key.
-  if (named >= 0) return existingHomeAgent(argv[named + 1] ?? '', home)
-  if (dir >= 0) return { place: folderAgent(resolve(argv[dir + 1] ?? '.')) }
+  if (read.by === 'name') return existingHomeAgent(read.given, home)
+  if (read.by === 'folder') return { place: folderAgent(resolve(read.given)) }
   if (folderChosen) return { place: folderAgent(cwd) }
   try {
     const place = chosenAgentPlace(env, cwd, home)
@@ -3643,22 +3721,19 @@ export async function mcpCommand(
   const named = tools >= 0 ? readToolSets(argv[tools + 1] ?? '') : null
   const folderChosen = options.folderChosen === true
   if (argv[0] === 'add') {
-    if (named && named.unknown.length > 0) {
-      console.error(`There's no tool set named ${named.unknown.join(', ')}. ${TOOL_SETS_SENTENCE}`)
+    const read = readMcpAddArgs(argv.slice(1))
+    if ('error' in read) {
+      console.error(read.error)
       process.exitCode = 1
       return
     }
-    // A client named nothing gets the usage line first, which names every client.
-    const refused =
-      argv[1] === 'config' || isMcpClient(argv[1])
-        ? addRefusal(argv[1], process.cwd(), homedir(), folderChosen, argv[tools + 1])
-        : null
+    const refused = addRefusal(read.client, process.cwd(), homedir(), folderChosen, argv[tools + 1])
     if (refused !== null) {
       console.error(refused)
       process.exitCode = 1
       return
     }
-    process.exitCode = await add(argv[1], process.cwd(), named ? named.sets : null)
+    process.exitCode = await add(read.client, process.cwd(), read.toolSets)
     return
   }
   const place = serverPlace(argv, process.env, process.cwd(), homedir(), folderChosen)
