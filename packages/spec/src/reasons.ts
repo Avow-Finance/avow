@@ -6,6 +6,10 @@ export const REASON_CODES = {
   approved: 'Every check passed',
   'business.unverified': 'The business has no current KYB attestation',
   'business.test_data': 'The KYB attestation is test data, which only testnet accepts',
+  'business.over_budget':
+    "The booking would take what the business's agents booked in the last 7 days above the business's weekly budget. Avow checks this before every booking an agent makes. The chain doesn't",
+  'business.budget_changed':
+    "The business's weekly budget isn't the one this change was made against, so nothing changed",
   'administrator.no_authority': "The administrator's authority to bind the business isn't recorded",
   'agent.revoked': "The agent's key is revoked",
   'agent.key_mismatch': "The request didn't come from the mandate's agent key",

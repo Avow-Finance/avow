@@ -426,6 +426,18 @@ export const REASON_GUIDE: Record<ReasonCode, ReasonGuide> = {
     happened: 'Avow has no record of this business.',
     next: 'Check the business ID. For a new business, start a setup with `set_up_avow` or `npx avow-sandbox set-up`.',
   },
+  'business.over_budget': {
+    area: 'mandate',
+    happened:
+      "On a deployment that takes a weekly budget for a whole business, the price would take what all the business's agents booked in the last 7 days above it. Avow checks this before every booking an agent makes. The chain doesn't.",
+    next: "Wait until earlier bookings are 7 days old, unless the price is above the whole budget. Otherwise tell your person, since only the business's administrator changes the budget, with the passkey, and no request raises it. Never split a booking to fit under a limit.",
+  },
+  'business.budget_changed': {
+    area: 'mandate',
+    happened:
+      "The business's weekly budget was set, changed or removed after this change to it was prepared, so nothing changed.",
+    next: "The business's administrator looks at the budget as it stands now and approves the change again if it's still the one they want.",
+  },
   'administrator.no_authority': {
     area: 'mandate',
     happened: 'Avow has no record that the administrator may act for the business.',

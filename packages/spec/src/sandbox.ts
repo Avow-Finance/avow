@@ -281,6 +281,12 @@ export const SANDBOX_PATHS = {
    */
   agentCount: '/v1/sandbox/agents/count',
   /**
+   * Where an agent or a worker is to ask whether a price fits its business's weekly budget, as a
+   * `BusinessBudgetRead` signed by the key that would ask for the reserve. Avow doesn't take this
+   * route yet. It is to answer with a `BusinessBudgetStanding`, by the count its reserve check reads.
+   */
+  businessBudget: '/v1/sandbox/agents/business-budget',
+  /**
    * Where a key that hands out a slice posts it, or a new version of it, as a signed `Slice`, with
    * a request the slice's issuer signs: the agent's key, or the key of a worker whose own slice is
    * live. Avow answers with the worker's slices as a `WorkerSlicesAnswer`. It takes a first
