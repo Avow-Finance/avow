@@ -189,6 +189,34 @@ describe('how often the deployment file is read', () => {
     expect(seen.reads).toBe(3)
   })
 
+  it.each<[string, () => Response]>([
+    ['a sign-in page', () => new Response('<html>Sign in to the wifi</html>', { status: 200 })],
+    [
+      'a body cut short',
+      () => new Response(JSON.stringify(toWire(deployment)).slice(0, 40), { status: 200 }),
+    ],
+    [
+      "a factory the SDK doesn't trust",
+      () => Response.json(toWire({ ...deployment, factory: STRANGER })),
+    ],
+  ])('is again after %s, though it came with a 200', async (_what, bad) => {
+    const answers = [bad, () => Response.json(toWire(deployment))]
+    const { seen, send } = screen(() => (answers.shift() as () => Response)())
+    await expect(loadSandboxDeployment(undefined, send)).rejects.toThrow()
+    expect((await loadSandboxDeployment(undefined, send)).chainId).toBe(42431)
+    expect(seen.reads).toBe(2)
+  })
+
+  it('is again when the clock was set back, and that read is then shared', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] })
+    const { seen, send } = screen()
+    await loadSandboxDeployment(undefined, send)
+    vi.setSystemTime(Date.now() - 3_600_000)
+    await loadSandboxDeployment(undefined, send)
+    await loadSandboxDeployment(undefined, send)
+    expect(seen.reads).toBe(2)
+  })
+
   it('never makes a caller content with an older read wait on a newer one', async () => {
     vi.useFakeTimers({ toFake: ['Date'] })
     let slow = false

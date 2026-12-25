@@ -78,8 +78,9 @@ const filesRead = new WeakMap<typeof fetch, Map<string, FileReads>>()
  * The deployment file the sandbox's screen publishes, as JSON, with the URL it came from. A read
  * this process made with the same fetch at most `maxAge` milliseconds ago answers again, and a
  * read on its way is shared, so a caller content with an older read never waits on another's newer
- * one. A read that failed, or that the screen answered with an error, is never kept. With `maxAge`
- * 0 the file is always read.
+ * one. Only a file that describes a deployment the SDK takes is kept, so a sign-in page, a body cut
+ * short or a factory it doesn't trust is read again by the next call. With `maxAge` 0 the file is
+ * always read.
  */
 export async function readDeploymentFile(
   screenUrl: string = SANDBOX_SCREEN_URL,
@@ -95,16 +96,30 @@ export async function readDeploymentFile(
   byUrl.set(url, reads)
   const at = Date.now()
   const { held, coming } = reads
-  if (held && at - held.at < maxAge) return held.file
-  if (coming && at - coming.at < maxAge) return coming.file
+  if (held && isWithin(at - held.at, maxAge)) return held.file
+  if (coming && isWithin(at - coming.at, maxAge)) return coming.file
   const read = { at, file: fetchDeploymentFile(url, send) }
   reads.coming = read
   try {
     const file = await read.file
-    if (file.ok && (reads.held === null || reads.held.at <= at)) reads.held = { at, file }
+    const newest = reads.held === null || reads.held.at <= at || reads.held.at > Date.now()
+    if (newest && describesDeployment(file)) reads.held = { at, file }
     return file
   } finally {
     if (reads.coming === read) reads.coming = null
+  }
+}
+
+/** Whether a read is young enough. A clock set back makes an age negative, which counts as old. */
+const isWithin = (age: number, maxAge: number) => age >= 0 && age < maxAge
+
+/** Whether `deploymentOf` takes the file, which is the one rule for what a usable file is. */
+function describesDeployment(file: DeploymentFile): boolean {
+  try {
+    deploymentOf(file)
+    return true
+  } catch {
+    return false
   }
 }
 
