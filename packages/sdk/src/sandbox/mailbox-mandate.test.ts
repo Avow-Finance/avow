@@ -140,6 +140,9 @@ async function context() {
     const url = new URL(String(input))
     if (url.pathname === '/config.json') return json(wire(deployment))
     if (url.pathname === SANDBOX_PATHS.agentMandates) {
+      if (chain.served === 'revoked') {
+        return json({ error: { reason: 'agent.revoked', message: 'The key is revoked' } }, 403)
+      }
       if (chain.served === 'refused') return json({ error: { code: 'request.invalid' } }, 400)
       return chain.served ? json(chain.served) : json({ error: { code: 'request.invalid' } }, 404)
     }
@@ -169,6 +172,16 @@ describe('funding an order after the administrator replaced the mandate', () => 
       ok: false,
       reason: 'agreement.parties_mismatch',
       layer: 'sdk',
+    })
+  })
+
+  it('says the agent was revoked, never that Avow is away, once its business stopped it', async () => {
+    const c = await context()
+    chain.served = 'revoked'
+    expect(await c.commit(quoteNaming(replacementHash))).toMatchObject({
+      ok: false,
+      reason: 'agent.revoked',
+      layer: 'avow',
     })
   })
 
