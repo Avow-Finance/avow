@@ -12,7 +12,8 @@ vi.mock('../send.js', () => ({
   },
 }))
 
-const { authorizeSandboxKey, sandboxKeyCalls, sandboxMandate } = await import('./mandate.js')
+const { authorizeSandboxKey, sandboxKeyCalls, sandboxMandate, setupJoinKeyCalls } = await import('./mandate.js')
+const { ADMINISTRATOR_ABI } = await import('../lock.js')
 
 const root = Account.fromSecp256k1(generatePrivateKey())
 const agent = Account.fromP256(generatePrivateKey(), { access: root })
@@ -165,6 +166,35 @@ describe('authorizeSandboxKey', () => {
     // The key goes on with a limit that names no period, which Tempo reads as one that never refills.
     expect(built.calls[0]?.data).not.toBe(daily.calls[0]?.data)
     expect(built.mandateHash).not.toBe(daily.mandateHash)
+  })
+
+  it("joins a business with the key and the seller's guarded place, and never an open change", () => {
+    const mandate = sandboxMandate({
+      businessId: 'sandbox-customer',
+      agentId: 'agt_test',
+      account: root.address,
+      agentKey: agent.accessKeyAddress,
+      suppliers: [],
+      token: TOKEN,
+      capPerCommitment: dollars(192),
+      capOpenReserves: dollars(192),
+      oneTimeLimit: dollars(192),
+      approvalRule: { kind: 'always' },
+      expiry: 1_900_000_000n,
+    })
+    const at = { deployment: { chainId: 42431 }, agent, lock: LOCK, mandate }
+    const account = '0x00000000000000000000000000000000000000C1' as const
+    const joined = setupJoinKeyCalls({ ...at, supplier: { account, changes: 3n }, expiry: 77n })
+    const plain = sandboxKeyCalls({ ...at, suppliers: [] })
+    expect(joined.calls).toHaveLength(2)
+    expect(joined.calls[0]).toEqual(plain.calls[0])
+    expect(joined.mandateHash).toBe(plain.mandateHash)
+    const guard = joined.calls[1]
+    expect(guard?.to).toBe(LOCK)
+    expect(decodeFunctionData({ abi: ADMINISTRATOR_ABI, data: guard?.data ?? '0x' })).toEqual({
+      functionName: 'approveSupplierIf',
+      args: [account, 3n, 77n],
+    })
   })
 
   it('refuses a mandate for another account than the root key', async () => {

@@ -29,6 +29,7 @@ import {
   setUpAvow,
   setupBusinessNeeded,
   setupEndedSentence,
+  setupLandedSentence,
   setupLinkWaitsSentence,
   setupMoved,
 } from '../sandbox/setup-request.js'
@@ -148,7 +149,7 @@ function approvedLine(event: SetupEvent, offsetMinutes?: number): string | null 
     return "Approved. Avow is carrying the setup out, and the agent holds nothing until it's done."
   }
   if (event.type === 'active')
-    return `Set up ${event.businessId}. Picking up the agent's authority.`
+    return `${setupLandedSentence(event)} Picking up the agent's authority.`
   if (event.type === 'booking_refreshed') return bookingRefreshedLine(event.booking, offsetMinutes)
   return null
 }

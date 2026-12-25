@@ -99,6 +99,17 @@ export const ADMINISTRATOR_ABI = [
   },
   {
     type: 'function',
+    name: 'approveSupplierIf',
+    inputs: [
+      { name: 'supplier', type: 'address' },
+      { name: 'expectedChanges', type: 'uint256' },
+      { name: 'expiry', type: 'uint64' },
+    ],
+    outputs: [],
+    stateMutability: 'nonpayable',
+  },
+  {
+    type: 'function',
     name: 'removeSupplier',
     inputs: [{ name: 'supplier', type: 'address' }],
     outputs: [],
@@ -220,6 +231,30 @@ export function approveSupplierCall(lock: Address, supplier: Address): Call {
       abi: ADMINISTRATOR_ABI,
       functionName: 'approveSupplier',
       args: [supplier],
+    }),
+  }
+}
+
+/** A supplier's place on a lock as it was read, which a guarded change has to find unchanged. */
+export interface SupplierPlace {
+  account: Address
+  /** How many times the account's place on the lock had changed. */
+  changes: bigint
+}
+
+/**
+ * The call that names a supplier on the lock only while its place there is still the one read, and
+ * before `expiry`. The lock reverts with `StaleChange` otherwise, and with it every other call in
+ * the transaction. It holds for a supplier the lock names already too, since a removal moves the
+ * count. Only a lock of version 2 has it.
+ */
+export function approveSupplierIfCall(lock: Address, supplier: SupplierPlace, expiry: bigint): Call {
+  return {
+    to: lock,
+    data: encodeFunctionData({
+      abi: ADMINISTRATOR_ABI,
+      functionName: 'approveSupplierIf',
+      args: [supplier.account, supplier.changes, expiry],
     }),
   }
 }

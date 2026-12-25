@@ -11,6 +11,7 @@ import {
   setUpAvow,
   setupEndedCode,
   setupEndedSentence,
+  setupLandedSentence,
   setupLinkWaitsSentence,
   setupMoved,
 } from '../sandbox/setup-request.js'
@@ -203,7 +204,7 @@ export async function setUpCommand(args: readonly string[]): Promise<void> {
           "Approved. Avow is carrying the setup out, and the agent holds nothing until it's done.",
         )
       } else if (event.type === 'active') {
-        console.log(`Set up ${event.businessId}. Picking up the agent's authority.`)
+        console.log(`${setupLandedSentence(event)} Picking up the agent's authority.`)
       } else if (event.type === 'booking_refreshed') {
         console.log(bookingRefreshedLine(event.booking, offset))
       } else if (event.type === 'moved') {

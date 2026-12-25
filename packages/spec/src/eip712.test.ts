@@ -53,6 +53,7 @@ import { type SealedBid, sealedBidTypedData } from './sealed-bid.js'
 import { type SellerKeyRevocation, sellerKeyRevocationTypedData } from './seller-key-revocation.js'
 import { sellerMandateTypedData } from './seller-mandate.js'
 import { type SetupApproval, setupApprovalTypedData } from './setup-approval.js'
+import { type SetupJoin, setupJoinTypedData } from './setup-join.js'
 import { setupSigningKeyTypedData } from './setup-request.js'
 import {
   type Slice,
@@ -300,6 +301,22 @@ const decided: ApprovalRequest = {
   status: { state: 'waiting' },
 }
 
+const setupJoin: SetupJoin = {
+  requestId: `0x${'ab'.repeat(16)}`,
+  agentKey: agent.address,
+  account: admin.address,
+  businessId: 'sandbox-acme',
+  legalName: 'Acme Robotics',
+  proposal: id('proposal'),
+  approved: id('approved'),
+  buyerMandate: id('buyer mandate'),
+  bookingApproval: id('booking approval'),
+  supplier: agent.address,
+  supplierChanges: 1n,
+  session: id('session'),
+  expiry: NOW + 240n,
+}
+
 const setupApproval: SetupApproval = {
   requestId: `0x${'ab'.repeat(16)}`,
   agentKey: agent.address,
@@ -374,6 +391,7 @@ const builders = {
   auction: (d = DOMAIN) => auctionNoticeTypedData(auction, d),
   bid: (d = DOMAIN) => sealedBidTypedData(bid, d),
   setupApproval: (d = DOMAIN) => setupApprovalTypedData(setupApproval, d),
+  setupJoin: (d = DOMAIN) => setupJoinTypedData(setupJoin, d),
   setupSigningKey: (d = DOMAIN) => setupSigningKeyTypedData(setupKeys, d),
   decision: (d = DOMAIN) =>
     approvalDecisionTypedData(decided, { businessId: 'sandbox-test', decision: 'approve' }, d),
@@ -440,6 +458,7 @@ describe('signed messages', () => {
     const samples: { [T in MessageType]: { typedData: AvowTypedData; from: object } } = {
       ApprovalDecision: { typedData: builders.decision(), from: builders.decision().message },
       SetupApproval: { typedData: builders.setupApproval(), from: setupApproval },
+      SetupJoin: { typedData: builders.setupJoin(), from: setupJoin },
       TenderNotice: { typedData: builders.tender(), from: tender },
       AuctionNotice: { typedData: builders.auction(), from: auction },
       SealedBid: { typedData: builders.bid(), from: bid },

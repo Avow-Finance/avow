@@ -231,6 +231,18 @@ These are the refusals and errors a new developer meets first.
 
 **What to do.** Update the agent's SDK with `npx avow-sandbox@latest` and ask again, or the person creates a new business's passkey on the setup page.
 
+### `setup.join_unavailable`
+
+**What happened.** The setup can't join a business its person already has. Its agent asked with an earlier SDK, it sells or offers no booking, or the business's lock is from before guarded changes.
+
+**What to do.** The person signs in and adds the agent to their business instead, or updates the SDK with `npx avow-sandbox@latest` and asks again.
+
+### `setup.join_short`
+
+**What happened.** The business's account holds less than the booking's reserve, so the agent didn't join it and nothing was booked.
+
+**What to do.** The person tops up the business with test dollars in the console, then opens the link again and allows the booking.
+
 ### `setup.proof_replaced`
 
 **What happened.** Another transaction already replaced the one this request names, so this request changes nothing.

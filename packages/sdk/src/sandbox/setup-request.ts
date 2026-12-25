@@ -15,6 +15,8 @@ import {
   SETUP_BOOKING_REFRESH_HEADER,
   SETUP_BOOKING_REFRESH_READ,
   SETUP_CANCELLATION_HEADER,
+  SETUP_JOIN_HEADER,
+  SETUP_JOIN_READ,
   SETUP_MOVE_READ,
   type SellerMandateTerms,
   type SetupAlternative,
@@ -79,7 +81,10 @@ import { wantReading } from './want-reading.js'
  * their root key signs, and what lands is what they approved. Once the setup is active the agent
  * picks up its authority the way any connected agent does.
  *
- * A person whose business has Avow already signs in to it from the page instead. Avow then moves
+ * A person whose business has Avow already signs in to it from the page. Where the setup proposed a
+ * booking they can allow it for that business, once, and the agent joins it: the setup turns active
+ * naming that business, and the agent picks up its authority and books as it does for a new one.
+ * Otherwise they add the agent from their console. Avow then moves
  * the setup to a request from the same key that names no business, as `connect` asks without one,
  * and the agent waits for that business's administrator to approve it, so nothing makes a second
  * business.
@@ -199,7 +204,11 @@ export type SetupEvent =
   | { type: 'booking_refreshed'; revision: number; booking: SetupBooking }
   /** The account's root key approved, and Avow is carrying the setup out. */
   | { type: 'executing' }
-  | { type: 'active'; businessId: string }
+  /**
+   * The setup landed. `joined` says its person allowed the booking for a business they already had,
+   * so the agent joined that one and nothing was set up.
+   */
+  | { type: 'active'; businessId: string; joined: boolean }
   /**
    * The person signed in to a business they already have from the setup page, so the agent asks
    * for authority from whichever business approves its key, with the link that opens its request.
@@ -405,8 +414,8 @@ const readBookingAnswer = (json: unknown) => {
 
 function setupClient(deployment: SandboxDeployment, keyHex: Hex, send: typeof fetch) {
   const key = openRequestKey(keyHex)
-  // It reads why a setup was cancelled and where its booking stands for refreshing, so it asks
-  // Avow to say both.
+  // It reads why a setup was cancelled, where its booking stands for refreshing and whether it
+  // joined a business its person has, so it asks Avow to say each.
   const ask = avowRequests({
     baseUrl: deployment.apiUrl,
     key,
@@ -415,6 +424,7 @@ function setupClient(deployment: SandboxDeployment, keyHex: Hex, send: typeof fe
     headers: {
       [SETUP_CANCELLATION_HEADER]: SETUP_MOVE_READ,
       [SETUP_BOOKING_REFRESH_HEADER]: SETUP_BOOKING_REFRESH_READ,
+      [SETUP_JOIN_HEADER]: SETUP_JOIN_READ,
     },
   })
   const domain = { chainId: deployment.chainId, verifyingContract: deployment.factory }
@@ -649,6 +659,12 @@ export class SetupProposalRefused extends Error {
  */
 export const setupMoved = (request: ApprovalRequest): boolean =>
   request.status.state === 'cancelled' && request.status.reason === 'setup.moved_to_connect'
+
+/** What a landed setup did, for the line that says the agent is picking up its authority. */
+export const setupLandedSentence = (e: { businessId: string; joined: boolean }): string =>
+  e.joined
+    ? `Your person allowed the booking for a business they already have, so this agent joined ${e.businessId} for that one booking.`
+    : `Set up ${e.businessId}.`
 
 /**
  * Why a setup that ended without being carried out ended, in words the agent passes on, or null
@@ -929,7 +945,7 @@ export async function setUpAvow(o: SetUpOptions): Promise<AgentItem> {
   }
   const businessId = request.businessId
   if (businessId === null) throw new Error('Avow answered an active setup that names no business.')
-  o.onEvent?.({ type: 'active', businessId })
+  o.onEvent?.({ type: 'active', businessId, joined: request.joined === true })
 
   return pickUpAuthority({
     store,

@@ -685,15 +685,24 @@ export const approvalRequestJson = z
          * an SDK from before it reads a setup strictly and would refuse the field.
          */
         bookingRefresh: setupBookingRefreshStandingJson.optional(),
+        /**
+         * True once the setup joined a business its person already had, and absent for one that made
+         * its business. Avow serves it only to a read that carries `SETUP_JOIN_HEADER`.
+         */
+        joined: z.literal(true).optional(),
       })
+      .refine(
+        (r) => r.joined === undefined || r.status.state === 'active',
+        'only an active setup says it joined a business',
+      )
       .refine(
         (r) => r.bookingRefresh === undefined || r.terms.booking !== undefined,
         'only a setup that approves a booking says where its booking stands for refreshing',
       )
-      // A setup makes its business, so it names one exactly once it's active, and never before.
+      // A setup makes its business, or joins one its person has, and names it exactly once it's active.
       .refine(
         (r) => (r.status.state === 'active') === (r.businessId !== null),
-        'a setup names the business it made once it is active',
+        'a setup names the business it made or joined once it is active',
       )
       // No business exists to decline a setup, so its person leaves it to lapse.
       .refine((r) => r.status.state !== 'declined', 'a setup lapses or is cancelled'),

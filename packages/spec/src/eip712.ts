@@ -41,6 +41,7 @@ import type {
   SetupApprovalTypedData,
   setupApprovalTypedData,
 } from './setup-approval.js'
+import type { SETUP_JOIN_TYPES, SetupJoin, setupJoinTypedData } from './setup-join.js'
 import type { SETUP_SIGNING_KEY_TYPES, setupSigningKeyTypedData } from './setup-request.js'
 import type {
   SLICE_REVOCATION_TYPES,
@@ -1164,6 +1165,7 @@ export type AvowTypedData =
   | ReturnType<typeof sliceTypedData>
   | ReturnType<typeof sliceRevocationTypedData>
   | ReturnType<typeof setupApprovalTypedData>
+  | ReturnType<typeof setupJoinTypedData>
   | ReturnType<typeof setupSigningKeyTypedData>
   | ReturnType<typeof tenderNoticeTypedData>
   | ReturnType<typeof auctionNoticeTypedData>
@@ -1220,6 +1222,7 @@ interface InterfacesMatchTables {
     keyof SetupApproval,
     FieldNames<typeof SETUP_APPROVAL_BOOKING_TYPES.SetupApproval>
   >
+  SetupJoin: SameFields<keyof SetupJoin, FieldNames<typeof SETUP_JOIN_TYPES.SetupJoin>>
   SetupSigningKey: SameFields<
     keyof ReturnType<typeof setupSigningKeyTypedData>['message'],
     FieldNames<typeof SETUP_SIGNING_KEY_TYPES.SetupSigningKey>
@@ -1314,6 +1317,7 @@ const _interfacesMatchTables: InterfacesMatchTables = {
   FirmQuote: true,
   FirmQuoteOptIn: true,
   SetupApproval: true,
+  SetupJoin: true,
   SetupSigningKey: true,
   ApprovalDecision: true,
   Mandate: true,
@@ -1397,6 +1401,8 @@ export function digestOf(td: AvowTypedData): Hex {
       return hashTypedData(td)
     case 'SetupApproval':
       return hashSetupApprovalTypedData(td)
+    case 'SetupJoin':
+      return hashTypedData(td)
     case 'SetupSigningKey':
       return hashTypedData(td)
     case 'TenderNotice':

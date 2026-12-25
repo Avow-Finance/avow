@@ -8,6 +8,7 @@ import {
   SETUP_BOOKING_REFRESH_HEADER,
   SETUP_BOOKING_REFRESH_READ,
   SETUP_CANCELLATION_HEADER,
+  SETUP_JOIN_HEADER,
   SETUP_MOVE_READ,
   type ServiceOfferVersion,
   type SetupBooking,
@@ -45,6 +46,7 @@ vi.mock('../moderato.js', async (original) => ({
 
 const {
   setUpAvow,
+  setupLandedSentence,
   readSetupStanding,
   cancelSetup,
   savedSetup,
@@ -128,6 +130,8 @@ const sellerProposed = () => ({
  */
 function avow(
   o: {
+    /** The person allowed the booking for a business they already had. */
+    joined?: boolean
     activeAfter?: number
     /** How the setup ends, where `moved` is its person signing in to a business they have. */
     end?: 'expired' | 'cancelled' | 'failed' | 'moved'
@@ -164,6 +168,7 @@ function avow(
   const heard: (string | undefined)[] = []
   // What each signed request said in the header asking where a booking stands for refreshing.
   const heardRefresh: (string | undefined)[] = []
+  const heardJoin: (string | undefined)[] = []
   // The refreshes sent, which a deployment from before them has no route for.
   const refreshes: unknown[] = []
   const fetch = (async (input: string | URL | Request, init?: RequestInit) => {
@@ -193,6 +198,7 @@ function avow(
     heard.push((init.headers as Record<string, string>)[SETUP_CANCELLATION_HEADER])
     if (path.startsWith(SANDBOX_PATHS.setupRequests)) {
       heardRefresh.push((init.headers as Record<string, string>)[SETUP_BOOKING_REFRESH_HEADER])
+      heardJoin.push((init.headers as Record<string, string>)[SETUP_JOIN_HEADER])
     }
     const body = JSON.parse(new TextDecoder().decode(init.body as Uint8Array))
     if (path === SANDBOX_PATHS.setupRequests) {
@@ -241,7 +247,8 @@ function avow(
           : { state: 'active', at: String(NOW), transaction: `0x${'ab'.repeat(32)}` }
       }
       const businessId = state.state === 'active' ? BUSINESS : null
-      return json({ ...request, businessId, status: state })
+      const joined = o.joined && businessId ? { joined: true } : {}
+      return json({ ...request, businessId, status: state, ...joined })
     }
     if (request && path === SANDBOX_PATHS.setupBookingRefresh(request.id as string)) {
       signed(path, init)
@@ -306,8 +313,45 @@ function avow(
     }
     return json({ error: { reason: 'request.invalid' } }, 404)
   }) as typeof globalThis.fetch
-  return { fetch, asks, reads, heard, heardRefresh, refreshes, openAsks }
+  return { fetch, asks, reads, heard, heardRefresh, heardJoin, refreshes, openAsks }
 }
+
+describe('a setup its person allowed for a business they already have', () => {
+  const landed = async (joined: boolean) => {
+    const world = avow({ joined })
+    const events: SetupEvent[] = []
+    const item = await setUpAvow({
+      proposal,
+      store: memoryStore(),
+      fetch: world.fetch,
+      pollEvery: 1,
+      onEvent: (e) => events.push(e),
+    })
+    return { world, item, active: events.find((e) => e.type === 'active') }
+  }
+
+  it('says it joined that business and picks up its authority there', async () => {
+    const { item, active, world } = await landed(true)
+    expect(active).toEqual({ type: 'active', businessId: BUSINESS, joined: true })
+    expect(item.mandate.message.businessId).toBe(BUSINESS)
+    // It never asks the business again as an agent that connects does.
+    expect(world.openAsks).toEqual([])
+  })
+
+  it('is told apart from one that made its business', async () => {
+    const { active } = await landed(false)
+    expect(active).toEqual({ type: 'active', businessId: BUSINESS, joined: false })
+    const at = { businessId: BUSINESS }
+    expect(setupLandedSentence({ ...at, joined: false })).toBe(`Set up ${BUSINESS}.`)
+    expect(setupLandedSentence({ ...at, joined: true })).not.toMatch(/Set up/)
+  })
+
+  it('is asked for on every call, since Avow lets a business join only an SDK that hears it', async () => {
+    const { world } = await landed(true)
+    expect(world.heardJoin.length).toBeGreaterThan(1)
+    expect(new Set(world.heardJoin)).toEqual(new Set(['booking']))
+  })
+})
 
 describe("a setup that leaves out the business's name or country", () => {
   it('is sent as it is where Avow takes one, and is told by the name the page shows', async () => {

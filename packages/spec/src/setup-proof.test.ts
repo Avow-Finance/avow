@@ -11,6 +11,7 @@ import {
   setupProofCheck,
   setupProofReplacementCheck,
   setupProofWindowProblem,
+  transactionMakesOnly,
   transactionValidBefore,
 } from './setup-proof.js'
 import { id, newKey } from './test-helpers.js'
@@ -69,6 +70,36 @@ const bySignature = async (signer: Signer) =>
   setupProofCheck({ kind: 'signature', signature: await signer.sign({ hash: digest }) }, c)
 
 const reasonOf = (check: ReturnType<typeof setupProofCheck>) => (check.ok ? null : check.reason)
+
+describe('a transaction read whole', () => {
+  const said = digestCall({ account, digest, token: TOKEN })
+  const [key, guard] = [keyCall('0x01'), keyCall('0x02')]
+  const calls = [key, guard, said]
+  const signed = (o: Parameters<typeof transactionBy>[2]) =>
+    transactionBy(passkey({}, root), digest, o)
+
+  it('makes exactly the calls it should, in order', async () => {
+    const only = async (before: { to: Address; data: Hex }[]) =>
+      transactionMakesOnly(await signed({ before }), calls, CHAIN_ID)
+    expect(await only([key, guard])).toBe(true)
+    // The guard left out, moved, changed, or something more beside it.
+    expect(await only([key])).toBe(false)
+    expect(await only([guard, key])).toBe(false)
+    expect(await only([key, keyCall('0x03')])).toBe(false)
+    expect(await only([key, guard, keyCall('0x04')])).toBe(false)
+  })
+
+  it('carries nothing beside them, such as a list of addresses', async () => {
+    const accessList = [{ address: TOKEN, storageKeys: [] }]
+    const more = await signed({ before: [key, guard], extra: { accessList } })
+    expect(transactionMakesOnly(more, calls, CHAIN_ID)).toBe(false)
+  })
+
+  it('is for this chain', async () => {
+    const transaction = await signed({ before: [key, guard] })
+    expect(transactionMakesOnly(transaction, calls, CHAIN_ID + 1)).toBe(false)
+  })
+})
 
 describe("a setup approval's passkey", () => {
   it("takes the account's passkey on the site, as a signature or as the transaction, and says which", async () => {

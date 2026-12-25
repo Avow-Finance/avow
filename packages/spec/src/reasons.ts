@@ -487,6 +487,10 @@ export const REASON_CODES = {
     "The person added the agent to a business they already have, so the setup made nothing and the agent's key asks that business for authority instead",
   'setup.move_unavailable':
     "The agent asked with an SDK that can't carry a setup on as connect, so the setup can't move to a business its person already has. Create the business's passkey on the setup page, or update the agent's SDK and ask again",
+  'setup.join_unavailable':
+    "This setup can't join a business its person already has, since its agent asked with an earlier SDK, it sells or offers no booking, or the business's lock is from before guarded changes",
+  'setup.join_short':
+    "The business's account holds less than the booking's reserve, so the agent didn't join it and nothing was booked",
   'setup.proof_replaced':
     "The setup's transaction isn't the one named any more, since another replaced it first, so this changes nothing",
   'setup.proposal_refreshed':

@@ -625,7 +625,7 @@ function alternativeProblem(
  */
 export function setupApprovedProblem(
   proposed: Pick<SetupTerms, 'buyer' | 'seller' | 'booking' | 'asked' | 'budget' | 'alternatives'>,
-  approved: SetupApproved,
+  approved: Omit<SetupApproved, 'business'>,
   c: { agentKey: Address; now: bigint; ceilings: SetupCeilings },
 ): SetupProblem | null {
   const no = (detail: string): SetupProblem => ({ code: 'setup.approval_mismatch', detail })

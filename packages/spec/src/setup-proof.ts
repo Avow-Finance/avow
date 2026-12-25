@@ -248,8 +248,18 @@ function fixedFieldDiffering(
   return [...fields].sort().find((k) => !MAY_DIFFER.has(k) && at(a, k) !== at(b, k)) ?? null
 }
 
+/** One call of a transaction, as an envelope holds it and as a builder of calls gives it. */
+interface TransactionCall {
+  to?: Address | null | undefined
+  data?: Hex | undefined
+  value?: bigint | undefined
+}
+
 /** Whether two transactions make exactly the same calls, in the same order. */
-function sameCalls(a: TxEnvelopeTempo.TxEnvelopeTempo, b: TxEnvelopeTempo.TxEnvelopeTempo) {
+function sameCalls(
+  a: { calls: readonly TransactionCall[] },
+  b: { calls: readonly TransactionCall[] },
+) {
   return (
     a.calls.length === b.calls.length &&
     a.calls.every((call, i) => {
@@ -319,4 +329,36 @@ export function setupProofReplacementCheck(
   }
   const keptValidBefore = was.validBefore === undefined ? null : BigInt(was.validBefore)
   return { ...said, keptValidBefore }
+}
+
+/** The fields a join's transaction may carry beside its calls and the ones in `MAY_DIFFER`. */
+const JOIN_FIELDS: ReadonlySet<string> = new Set([
+  ...MAY_DIFFER,
+  'type',
+  'chainId',
+  'calls',
+  'nonceKey',
+  'feeToken',
+])
+
+/**
+ * Whether a signed transaction does exactly `calls`, in order, and nothing beside them. A passkey
+ * signs a whole transaction, so one that joins a business is read whole: a call left out could be
+ * the guard on the lock, and one added, a key authorization or a delegation of the account's code
+ * would be something its person never saw. Any field this doesn't know is refused.
+ */
+export function transactionMakesOnly(
+  transaction: Hex,
+  calls: readonly { to: Address; data: Hex }[],
+  chainId: number,
+): boolean {
+  const tx = transactionOf(transaction, chainId)
+  if (!tx || !sameCalls(tx, { calls })) return false
+  return Object.entries(tx).every(
+    ([field, value]) =>
+      JOIN_FIELDS.has(field) ||
+      value === undefined ||
+      value === null ||
+      (Array.isArray(value) && value.length === 0),
+  )
 }

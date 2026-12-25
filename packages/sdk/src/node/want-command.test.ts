@@ -52,7 +52,7 @@ vi.mock('../sandbox/setup-request.js', async (original) => {
         })
       await person.approves()
       o.onEvent?.({ type: 'executing' })
-      o.onEvent?.({ type: 'active', businessId: BUYER })
+      o.onEvent?.({ type: 'active', businessId: BUYER, joined: false })
       const item = o.store ? await loadAgentItem(o.store) : null
       if (!item) throw new Error('the approval put the agent in the folder')
       return item

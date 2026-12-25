@@ -17,7 +17,13 @@ import { Abis, type Account, Addresses } from 'viem/tempo'
 import type { AgentKey } from '../agent.js'
 import { agentKeyTerms, authorizeKeyCall } from '../agent-key.js'
 import { agentRequestKey, enrollAgent } from '../http.js'
-import { approveSupplierCall, RESERVE_SELECTOR, removeSupplierCall } from '../lock.js'
+import {
+  approveSupplierCall,
+  approveSupplierIfCall,
+  RESERVE_SELECTOR,
+  removeSupplierCall,
+  type SupplierPlace,
+} from '../lock.js'
 import { sendOwn } from '../send.js'
 import { SANDBOX_DAILY_LIMIT } from './daily-limit.js'
 import type { SandboxClient } from './fees.js'
@@ -186,9 +192,8 @@ export interface SandboxKeyCalls {
 export function sandboxKeyCalls(
   deps: Omit<SandboxAuthorizeDeps, 'client' | 'root'>,
 ): SandboxKeyCalls {
-  const { deployment, agent, lock, mandate } = deps
-  const d: AvowDomain = { chainId: deployment.chainId, verifyingContract: lock }
-  const terms = agentKeyTerms(mandate, d, { lock, lockSelectors: [RESERVE_SELECTOR] })
+  const { lock } = deps
+  const { authorize, ...built } = keyUnder(deps)
   const calls = [
     ...(deps.revoke
       ? [
@@ -202,12 +207,49 @@ export function sandboxKeyCalls(
           },
         ]
       : []),
-    authorizeKeyCall(agent, terms),
+    authorize,
     ...(deps.remove ?? []).map((s) => removeSupplierCall(lock, s)),
     ...deps.suppliers.map((s) => approveSupplierCall(lock, s.account)),
   ]
+  return { calls, ...built }
+}
+
+/**
+ * Builds, without sending, the calls that let an agent join a business that exists for one booking:
+ * the agent's key put on the account with the mandate's hash as its witness, and the booking's
+ * seller named on the lock only while its place there is still the one read. The setup page signs
+ * exactly these with the join's digest call after them, and Avow takes a join's transaction only
+ * when it makes exactly these, so the lock's own guard is always in it. If the seller's place moved,
+ * the whole transaction reverts and no key goes on.
+ */
+export function setupJoinKeyCalls(
+  deps: Pick<SandboxAuthorizeDeps, 'deployment' | 'agent' | 'lock' | 'mandate'> & {
+    supplier: SupplierPlace
+    /** The join's own expiry, after which the lock refuses the change. */
+    expiry: bigint
+  },
+): SandboxKeyCalls {
+  const { authorize, ...built } = keyUnder(deps)
   return {
-    calls,
+    calls: [authorize, approveSupplierIfCall(deps.lock, deps.supplier, deps.expiry)],
+    ...built,
+  }
+}
+
+/** The call that puts an agent's key on under its mandate, with what that mandate is. */
+function keyUnder({
+  deployment,
+  agent,
+  lock,
+  mandate,
+}: Pick<SandboxAuthorizeDeps, 'deployment' | 'agent' | 'lock' | 'mandate'>): Omit<
+  SandboxKeyCalls,
+  'calls'
+> & { authorize: SandboxKeyCalls['calls'][number] } {
+  const d: AvowDomain = { chainId: deployment.chainId, verifyingContract: lock }
+  const terms = agentKeyTerms(mandate, d, { lock, lockSelectors: [RESERVE_SELECTOR] })
+  return {
+    authorize: authorizeKeyCall(agent, terms),
     mandateHash: terms.witness,
     mandate: {
       type: 'Mandate',

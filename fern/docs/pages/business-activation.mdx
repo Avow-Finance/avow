@@ -204,6 +204,18 @@ The move grants nothing. Only a root key signing the agent's mandate approves th
 
 The agent hears the move when it next reads its setup. `setUpAvow`, `set_up_avow` and `avow-sandbox set-up` then carry on as `connect` does with no business named, with the same key and pairing code, and give the person the approval link again in case they closed the page before approving. Avow names the reason only to an SDK whose requests carry `avow-setup-cancellation: moved`, so an SDK from before the move reads a plain cancellation. Such an SDK couldn't pick up the approval either, so Avow moves only a setup whose ask carried that header. The page offers to sign in instead only for those, and Avow refuses a move of any other as `setup.move_unavailable`. A moved setup is final, and a setup page opened later says the agent's request waits in the business's console.
 
+### Allowing the booking for that business
+
+A setup that proposes a booking can also join the person's business for that one booking, with no second request and no limits to set. Avow's testnet doesn't take a join yet, so there the page moves the setup as above.
+
+1. The person signs in with the business's passkey, which approves nothing. The page shows the same booking again, now named for their business.
+2. They allow it once. The business's root key signs a `SetupJoin` under the business's own lock, which names the business by its ID and name, the agent's key, the booking, the mandate that holds the agent to it and an expiry. It's a message of its own, so an approval that makes a business never joins one, and a join never makes one. It has no place for a budget or a seller's mandate.
+3. The proof is always the transaction. It puts the agent's key on with a one-time limit of the booking's reserve, names the seller on the lock with `approveSupplierIf` and carries the join's digest. `setupJoinKeyCalls` builds the first two, and Avow takes a transaction only when it makes exactly those calls.
+
+`approveSupplierIf` names the seller only while its place on the lock is still the one the page read, by its change count. If the business named or removed the seller since, the lock reverts the whole transaction and no key goes on. Naming a seller lets every agent of the business whose mandate allows it commit with that seller, and the page says so. A lock from before that call can't be joined, and neither can a setup that sells or proposes no booking, which Avow refuses as `setup.join_unavailable`.
+
+The setup then turns active naming that business, and the agent picks up its authority and books as it does for a business the setup made. Avow serves `joined: true` beside it, and joins only a setup whose ask carried `avow-setup-join: booking`, since an earlier SDK would refuse the field. The business's other agents, mandates and limits stay as they are.
+
 ## The passkey
 
 A setup is approved only with a passkey on Avow's site. `setupProofCheck` in `@avow-finance/spec` reads the proof, and Avow's API runs it with the console's origin and relying party from its own settings, never from the request. The root key's signature, in either form, has to be a WebAuthn assertion, and each of these refuses with its own reason.
