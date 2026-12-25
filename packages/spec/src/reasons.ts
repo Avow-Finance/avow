@@ -440,7 +440,7 @@ export const REASON_CODES = {
   'setup.budget_past_week':
     "The booking's reserve is released after a week, so a weekly budget can't carry it and the booking can be allowed once only",
   'setup.business_exists':
-    'The account already has a business, and a setup only ever makes a new one, so nothing was set up',
+    'The account already has a business, and this approval only ever makes a new one, so nothing was set up',
   'setup.buyer_required':
     "Avow doesn't take a setup without a buyer's mandate yet, so nothing was asked",
   'setup.approval_used':

@@ -137,7 +137,7 @@ export const REASON_GUIDE: Record<ReasonCode, ReasonGuide> = {
   'setup.business_exists': {
     area: 'setup',
     happened:
-      'The account already has a business, and a setup only ever makes a new one, so nothing was set up.',
+      'The account already has a business, and this approval only ever makes a new one, so nothing was set up.',
     next: 'Connect to the business that exists, with `connect` or `npx avow-sandbox connect`. Its administrator approves the agent.',
   },
   'setup.buyer_required': {
