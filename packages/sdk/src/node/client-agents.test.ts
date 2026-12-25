@@ -116,7 +116,7 @@ describe('the agent a server acts as', () => {
     expect(none).toHaveProperty('error')
     const words = (none as { error: string }).error
     expect(words).toContain('no --agent and no --dir')
-    expect(words).toContain('npx avow-sandbox init <client>')
+    expect(words).toContain('npx avow-sandbox init --name agent <client>')
     expect(words).not.toContain('agent use agent')
     // With a main agent, it points there first.
     const withMain = serverPlace([], {}, work, homeWith('agent')) as { error: string }

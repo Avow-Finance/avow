@@ -192,7 +192,7 @@ async function add(
   const launch = serverLaunch(place, toolSets, kept.start)
   const next = nextAfterAdd(existsSync(join(place.state, 'agent.json')), client)
   const added = giveAgent(client, launch, { place, next })
-  for (const line of addedLines(added, dir, homedir())) console.log(`\n${line}`)
+  for (const line of addedLines(added, client, dir, homedir())) console.log(`\n${line}`)
   if (added.ok) console.log(`\n${toolSetsLine(toolSets)}`)
   return added.ok ? 0 : 1
 }
