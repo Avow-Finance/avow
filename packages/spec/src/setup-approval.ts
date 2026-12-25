@@ -359,7 +359,7 @@ export const setupBookingAnswerJson = z.strictObject({
   /**
    * The transaction the person's passkey funded the booking's reserve in, when it did. The agent
    * then sends no order and asks for no reserve, and reads the commitment from the lock. Avow
-   * serves it only to a read that carries `SETUP_PASSKEY_FUNDS_HEADER`, since a reader from before
+   * serves it only to a read that carries `PASSKEY_FUNDS_HEADER`, since a reader from before
    * it refuses a field it doesn't know. It's Avow's word and proves nothing by itself.
    */
   fundedIn: bytes32.optional(),

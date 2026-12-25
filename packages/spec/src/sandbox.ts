@@ -255,8 +255,10 @@ export const SANDBOX_PATHS = {
   firmQuoteInbox: '/v1/sandbox/firm-quote-inbox',
   /**
    * Where a selling agent reads its firm quotes whose booking the buyer's passkey funded and it
-   * hasn't accepted yet, signed the same way, as `FirmQuoteFunded`. A deployment whose setup page
-   * funds no booking has no such route, and the agent then reads its orders alone.
+   * hasn't accepted yet, signed the same way, as `FirmQuoteFunded`. Avow lets a passkey fund only a
+   * quote whose answer carried `PASSKEY_FUNDS_HEADER`, so a seller that never reads this is never
+   * left holding one. A deployment whose setup page funds no booking has no such route, and the
+   * agent then reads its orders alone.
    */
   firmQuoteFunded: '/v1/sandbox/firm-quote-inbox/funded',
   /**

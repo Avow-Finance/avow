@@ -405,7 +405,7 @@ export function setupWeeklyTotalBounds(amount: bigint): {
  * pick from, as `alternatives`. `businessOptional` says whether it takes one whose agent left out the
  * business's name or country, which its setup page then fills in. `passkeyFunds` says whether its
  * setup page can fund a setup's booking with the person's passkey, in the transaction that sets the
- * business up, for an agent whose ask says it follows one. A deployment that serves no such
+ * business up, for an agent and a seller that each said they follow one. A deployment that serves no such
  * answer, or one that can't be read, takes none of them, so the SDK offers one booking, allowed
  * once, there, asks its person for the name and country before it proposes, and funds the booking
  * itself.

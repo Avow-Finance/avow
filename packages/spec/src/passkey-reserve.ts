@@ -111,17 +111,25 @@ export function passkeyReserveProblem(
 }
 
 /**
- * The header an agent's setup ask and its reads of the setup carry to say it follows a booking its
- * person's passkey funded, with `SETUP_PASSKEY_FUNDS_READ` as its value. An SDK from before it funds
- * a setup's booking itself once the setup is active, so a deployment lets the passkey fund one only
- * for a setup whose ask carried it, and serves `fundedIn` only to a read that carries it.
+ * The header an agent's request carries to say it follows a booking the person's passkey funded,
+ * with `PASSKEY_FUNDS_READ` as its value. Both sides say it, each for itself, and a deployment lets
+ * the passkey fund a setup's booking only where both did.
+ *
+ * - A buying agent sends it on its setup ask and on every read of the setup. An SDK from before it
+ *   funds a setup's booking itself once the setup is active, and Avow serves `fundedIn` only to a
+ *   read that carries the header.
+ * - A selling agent sends it on its answer to a firm quote ask. One from before it accepts only an
+ *   order from its mailbox, so a reserve that landed on its quote would wait on a seller that never
+ *   looks.
+ *
+ * It says what the agent's software does and grants nothing.
  */
-export const SETUP_PASSKEY_FUNDS_HEADER = 'avow-setup-passkey-funds'
-export const SETUP_PASSKEY_FUNDS_READ = 'follows'
+export const PASSKEY_FUNDS_HEADER = 'avow-passkey-funds'
+export const PASSKEY_FUNDS_READ = 'follows'
 
 /** Whether a request says its agent follows a booking the passkey funded. */
 export const followsPasskeyFunding = (header: string | undefined): boolean =>
-  header === SETUP_PASSKEY_FUNDS_READ
+  header === PASSKEY_FUNDS_READ
 
 /**
  * Why a mandate can't be the one a hosted connector's key acts under, or null when it can. Every

@@ -9,7 +9,7 @@ import {
   passkeyBookingJson,
   passkeyReserveAskJson,
   passkeyReserveProblem,
-  SETUP_PASSKEY_FUNDS_READ,
+  PASSKEY_FUNDS_READ,
 } from './passkey-reserve.js'
 import { SANDBOX_PATHS } from './sandbox.js'
 import { setupBookingAnswerJson } from './setup-approval.js'
@@ -152,7 +152,7 @@ describe('what a page asks with', () => {
 
 describe('an agent that follows a booking the passkey funded', () => {
   it('says so with one header value, and nothing else reads as it', () => {
-    expect(followsPasskeyFunding(SETUP_PASSKEY_FUNDS_READ)).toBe(true)
+    expect(followsPasskeyFunding(PASSKEY_FUNDS_READ)).toBe(true)
     for (const other of [undefined, '', 'true', 'reason']) {
       expect(followsPasskeyFunding(other)).toBe(false)
     }
