@@ -23,6 +23,7 @@ export {
 export * from './agent.js'
 export * from './agent-key.js'
 export * from './avow-api.js'
+export * from './connector-key.js'
 export * from './contest.js'
 export * from './event-delivery.js'
 export * from './http.js'
