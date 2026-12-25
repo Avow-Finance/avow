@@ -438,6 +438,11 @@ export const REASON_GUIDE: Record<ReasonCode, ReasonGuide> = {
     happened: 'Avow has no record of this business.',
     next: 'Check the business ID. For a new business, start a setup with `set_up_avow` or `npx avow-sandbox set-up`.',
   },
+  'business.frozen': {
+    area: 'mandate',
+    happened: 'The business stopped all its agents, so none of them commits to anything.',
+    next: "An agent can't change this. Tell your person, whose administrator lifts it in the console.",
+  },
   'administrator.no_authority': {
     area: 'mandate',
     happened: 'Avow has no record that the administrator may act for the business.',

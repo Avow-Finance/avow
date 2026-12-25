@@ -200,6 +200,8 @@ export const REASON_CODES = {
   'sponsorship.budget_spent':
     "Paying for the transaction would take one of Avow's relay budgets past the gas it allows in 24 hours",
   'business.unknown': 'Avow has no record of this business',
+  'business.frozen':
+    'The business stopped all its agents, so none of them commits to anything until its administrator lifts that',
   'supplier.unknown': 'Avow has no profile for this supplier',
   'supplier.not_named':
     "The business's lock doesn't name this supplier, and isn't open to suppliers the registry lists",

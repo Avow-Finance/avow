@@ -30,7 +30,7 @@ import { setup as wantSetup } from '../test/quoted-want.js'
 import { deployment, domain, LOCK, supplier, TOKEN } from '../test/sandbox-business.js'
 import { approvalLink } from './connect.js'
 import { sandboxMandate } from './mandate.js'
-import type { SetupProposal } from './setup-request.js'
+import type { SetupEvent, SetupProposal } from './setup-request.js'
 import { loadAgentItem, memoryStore } from './store.js'
 import { momentWords } from './time-words.js'
 

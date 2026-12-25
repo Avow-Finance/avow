@@ -12,7 +12,9 @@ vi.mock('../send.js', () => ({
   },
 }))
 
-const { authorizeSandboxKey, sandboxKeyCalls, sandboxMandate, setupJoinKeyCalls } = await import('./mandate.js')
+const { authorizeSandboxKey, sandboxKeyCalls, sandboxMandate, setupJoinKeyCalls } = await import(
+  './mandate.js'
+)
 const { ADMINISTRATOR_ABI } = await import('../lock.js')
 
 const root = Account.fromSecp256k1(generatePrivateKey())
@@ -182,7 +184,7 @@ describe('authorizeSandboxKey', () => {
       approvalRule: { kind: 'always' },
       expiry: 1_900_000_000n,
     })
-    const at = { deployment: { chainId: 42431 }, agent, lock: LOCK, mandate }
+    const at = { deployment: { chainId: 42431 }, agent, lock: LOCK, mandate } as const
     const account = '0x00000000000000000000000000000000000000C1' as const
     const joined = setupJoinKeyCalls({ ...at, supplier: { account, changes: 3n }, expiry: 77n })
     const plain = sandboxKeyCalls({ ...at, suppliers: [] })

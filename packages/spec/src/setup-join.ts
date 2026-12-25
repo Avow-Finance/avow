@@ -152,7 +152,10 @@ export const setupJoinCompletionJsonWith = <
   E extends z.ZodRawShape & { [K in keyof typeof completionFields]?: never },
 >(
   extra: E,
-) => z.strictObject({ ...extra, ...completionFields })
+) =>
+  z
+    .strictObject({ ...extra, ...completionFields })
+    .transform((c) => c as unknown as SetupJoinCompletion & z.output<z.ZodObject<E>>)
 
 export function parseSetupJoinCompletion(json: unknown): Parsed<SetupJoinCompletion> {
   const parsed = setupJoinCompletionJson.safeParse(json)
@@ -190,7 +193,7 @@ export function setupJoinProblem(
     return no('It names another business than the one that signed it')
   }
   if (m.legalName !== c.business.legalName) {
-    return no("It names the business by another name than the one Avow holds")
+    return no('It names the business by another name than the one Avow holds')
   }
   if (!sameHex(m.proposal, approvalTermsHash(request))) {
     return no('It approves another proposal than the one the request holds')

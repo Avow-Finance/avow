@@ -248,7 +248,11 @@ export interface SupplierPlace {
  * the transaction. It holds for a supplier the lock names already too, since a removal moves the
  * count. Only a lock of version 2 has it.
  */
-export function approveSupplierIfCall(lock: Address, supplier: SupplierPlace, expiry: bigint): Call {
+export function approveSupplierIfCall(
+  lock: Address,
+  supplier: SupplierPlace,
+  expiry: bigint,
+): Call {
   return {
     to: lock,
     data: encodeFunctionData({
