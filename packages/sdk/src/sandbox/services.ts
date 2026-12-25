@@ -882,7 +882,17 @@ export interface SandboxServices {
    * holds seller's mandates and none for the agent's key, it throws a `SellerMandateRefusal`
    * before it signs or sends anything.
    */
-  sellFirmQuote(ask: FirmQuoteAskStanding, policy?: BargainPolicy): Promise<FirmQuoteSellStep>
+  sellFirmQuote(
+    ask: FirmQuoteAskStanding,
+    policy?: BargainPolicy,
+    /**
+     * True only from a loop of the caller's own that also reads `fundedFirmQuotes` and calls
+     * `acceptFundedQuote` on each, every few seconds. The quote is then sent saying the agent
+     * follows a reserve the buyer's passkey funds, and Avow lets a passkey fund only such a quote.
+     * Left out, the quote doesn't say so, and its buyer orders it as before.
+     */
+    followsPasskeyFunds?: boolean,
+  ): Promise<FirmQuoteSellStep>
   /**
    * The firm quotes of this business that Avow lists as funded by a buyer's passkey and not yet
    * accepted. The list is a notice. A deployment whose setup page funds no booking lists nothing.
@@ -2909,7 +2919,7 @@ export async function sandboxServices(o: MailboxOptions = {}): Promise<SandboxSe
     sellThread: sellingThreads.sellThread,
     listenThreads,
     firmQuoteInbox,
-    sellFirmQuote: (ask, policy) => sellFirmQuote(ask, policy),
+    sellFirmQuote,
     fundedFirmQuotes: fundedQuotes.funded,
     acceptFundedQuote: fundedQuotes.accept,
     answerFirmQuotes,
