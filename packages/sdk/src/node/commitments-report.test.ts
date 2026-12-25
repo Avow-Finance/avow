@@ -27,6 +27,7 @@ const OPEN: Allowance = {
   dailyLeft: null,
   oneTimeLeft: null,
   period: null,
+  business: null,
   asksFirst: false,
 }
 
