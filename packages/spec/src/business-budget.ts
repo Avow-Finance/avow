@@ -23,6 +23,12 @@ export const BUSINESS_BUDGET_PERIOD = 7n * 86_400n
 export const BUSINESS_BUDGET_LABEL =
   "Avow checks this before every booking an agent makes. The chain doesn't."
 
+/**
+ * The hash of the console's page for the budget, where the administrator sees who used it and sets,
+ * changes or removes it with the passkey. A link to it names nothing and grants nothing.
+ */
+export const BUSINESS_BUDGET_HASH = '#budget'
+
 /** A business's budget as it stands: which change set it, and its amount in micros. */
 export interface BusinessBudget {
   /** The number of the change that set it, counted from 1. */

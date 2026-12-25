@@ -5,6 +5,7 @@ import {
   reasonUrl,
   refusalNextStep,
 } from '@avow-finance/spec'
+import { budgetLink } from '../sandbox/connect.js'
 import type { ToolAnswer } from './tool-answer.js'
 
 /**
@@ -39,15 +40,34 @@ export function refusalCodeOf(error: unknown): ReasonCode | null {
  */
 export function withNextStep(text: string, code: string | null | undefined): string {
   const step = refusalNextStep(code)
-  return step === null || text.includes(step) ? text : `${text}\n\n${step}`
+  if (step === null || text.includes(step)) return text
+  const page = personsPage(code)
+  return page === null ? `${text}\n\n${step}` : `${text}\n\n${step}\n\n${page.words}`
+}
+
+/**
+ * The console page where the agent's person acts on a refusal no request of the agent's can lift,
+ * or null for a code with no such page. The link grants nothing, and the words say so.
+ */
+function personsPage(code: string | null | undefined): { link: string; words: string } | null {
+  if (code !== 'business.over_budget') return null
+  const link = budgetLink()
+  return {
+    link,
+    words: `Send your person this link. It shows who used the budget and when room comes back, and it's where they change it with their passkey. The link grants nothing. ${link}`,
+  }
 }
 
 /** The next step as a tool's structured answer carries it: the code, what to do and its docs. */
-export const nextStepFacts = (code: ReasonCode) => ({
-  code,
-  whatToDo: REASON_GUIDE[code].next,
-  docs: reasonUrl(code),
-})
+export const nextStepFacts = (code: ReasonCode) => {
+  const page = personsPage(code)
+  return {
+    code,
+    whatToDo: REASON_GUIDE[code].next,
+    docs: reasonUrl(code),
+    ...(page === null ? {} : { personsPage: page.link }),
+  }
+}
 
 /**
  * A tool's answer to a refusal, with the next step for its code after its text and beside its

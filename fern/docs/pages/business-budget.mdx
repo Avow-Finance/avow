@@ -61,6 +61,9 @@ The SDK asks this for you.
 | `authority` | Says what all the business's agents have left together, with the label above |
 | `commitments` | Says it where the budget leaves less than the agent's own limit on prices |
 | `check` and `book` | Refuse a price the budget has no room for before anything is signed. While Avow can't say, they refuse with `service.unavailable` |
+| `budgetLink` | Gives the link to the budget's page in the console, which the agent sends its person. The link grants nothing |
+
+A bid and a move in a negotiation aren't checked against the budget early. Avow checks the reserve that follows them. `want` never answers a budget refusal with a change to the agent's own limits, since none lifts it.
 
 A booking that doesn't fit is refused as [`business.over_budget`](/docs/reference/refusal-codes#businessover_budget), and no money moves. The refusal says what the booking costs, what's left and when there's room, in the words `overBudgetSentence` gives. No agent can ask for a larger budget.
 

@@ -207,6 +207,12 @@ describe("checking a booking before it's made", () => {
       resumesAt: roomFrom,
     })
     expect(new Set(asked)).toEqual(new Set([dollars(24)]))
+    // No higher limit of the agent's own lifts it, so a want asks its person for none.
+    const refused = (await over.check(booking(300))) as Extract<
+      Awaited<ReturnType<typeof over.check>>,
+      { passes: false }
+    >
+    expect(wantChange(refused, supplier.id, null)).toBeNull()
     expect(await over.businessBudget()).toEqual({ limit: 100, left: 10, roomFrom })
     const never = await enrolled({ budget: standing('never') })
     expect(await never.check(booking(300))).toMatchObject({ passes: false, resumesAt: null })

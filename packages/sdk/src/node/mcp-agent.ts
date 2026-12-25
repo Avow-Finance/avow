@@ -51,6 +51,7 @@ import {
 import { sandboxAuctions } from '../sandbox/auctions.js'
 import type { BusinessBudgetNow } from '../sandbox/business-budget.js'
 import { sandboxCommitmentEvents } from '../sandbox/commitment-events.js'
+import { budgetLink } from '../sandbox/connect.js'
 import { AlreadyBought, type BuyingIntent } from '../sandbox/intents.js'
 import { REVOKED_KEY_LEAD } from '../sandbox/key-standing.js'
 import type { OrderClaim } from '../sandbox/order-claim.js'
@@ -234,7 +235,7 @@ const businessBudgetSentence = (b: BusinessBudgetNow | null) =>
   b === null
     ? []
     : [
-        `All your business's agents together can book at most ${usd(b.limit)} in any 7 days, and ${usd(b.left)} of that is left${b.roomFrom === null ? '' : ` until ${formatUtc(b.roomFrom)}, when some comes back unless they book more`}. ${BUSINESS_BUDGET_LABEL}`,
+        `All your business's agents together can book at most ${usd(b.limit)} in any 7 days, and ${usd(b.left)} of that is left${b.roomFrom === null ? '' : ` until ${formatUtc(b.roomFrom)}, when some comes back unless they book more`}. ${BUSINESS_BUDGET_LABEL} Only your person changes it, with their passkey, at ${budgetLink()}, and no request raises it.`,
       ]
 
 /** The period sentence for a check's answer, from the limit as its structured answer gives it. */

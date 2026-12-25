@@ -1,6 +1,7 @@
 import { BUSINESS_BUDGET_LABEL } from '@avow-finance/spec'
 import type { Counted, SandboxAgent } from '../sandbox/agent.js'
 import type { BusinessBudgetNow } from '../sandbox/business-budget.js'
+import { budgetLink } from '../sandbox/connect.js'
 
 /** What the agent can still reserve, or why nothing says so. */
 export type Allowance =
@@ -95,6 +96,7 @@ export const businessBudgetFacts = (b: BusinessBudgetNow | null) =>
     left: b.left,
     roomFrom: b.roomFrom === null ? null : Number(b.roomFrom),
     enforcedBy: BUSINESS_BUDGET_LABEL,
+    page: budgetLink(),
   }
 
 /** The allowance as the structured answer gives it. */

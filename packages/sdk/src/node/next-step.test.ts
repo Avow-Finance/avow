@@ -22,6 +22,18 @@ describe("a refusal's next step", () => {
     expect(withNextStep(once, CAP)).toBe(once)
   })
 
+  it("gives the link to the budget's page where only the person can lift the refusal", () => {
+    const over = 'business.over_budget' satisfies ReasonCode
+    const link = 'https://testnet.avow.finance/#budget'
+    const said = withNextStep('Refused.', over)
+    expect(said).toMatch(
+      /passkey\. The link grants nothing\. https:\/\/testnet\.avow\.finance\/#budget$/,
+    )
+    expect(withNextStep(said, over)).toBe(said)
+    expect(nextStepFacts(over)).toMatchObject({ code: over, personsPage: link })
+    expect(nextStepFacts(CAP)).not.toHaveProperty('personsPage')
+  })
+
   it('adds nothing for no code, for approved and for a code the spec does not list', () => {
     for (const code of [null, undefined, '', 'approved', 'listen.not_seller', 'order.expired']) {
       expect(withNextStep('Stopped.', code)).toBe('Stopped.')

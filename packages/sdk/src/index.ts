@@ -90,6 +90,7 @@ export {
 export {
   approvalLink,
   approvalRequestLink,
+  budgetLink,
   type ConnectEvent,
   type ConnectOptions,
   connectToBusiness,

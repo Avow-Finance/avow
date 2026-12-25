@@ -84,9 +84,14 @@ describe("what authority says of the business's weekly budget", () => {
   it("says what all the agents have left together, and that Avow's API alone holds them to it", async () => {
     const some = await saying(standing(dollars(380), 'now'))
     expect(some.text).toContain(
-      "All your business's agents together can book at most $500 in any 7 days, and $120 of that is left. Avow checks this before every booking an agent makes. The chain doesn't.",
+      "All your business's agents together can book at most $500 in any 7 days, and $120 of that is left. Avow checks this before every booking an agent makes. The chain doesn't. Only your person changes it, with their passkey, at https://testnet.avow.finance/#budget, and no request raises it.",
     )
-    expect(some.structured.businessBudget).toMatchObject({ limit: 500, left: 120, roomFrom: null })
+    expect(some.structured.businessBudget).toMatchObject({
+      limit: 500,
+      left: 120,
+      roomFrom: null,
+      page: 'https://testnet.avow.finance/#budget',
+    })
     expect(some.structured.canCommitNow).toBeGreaterThan(0)
     const roomFrom = 1_798_358_400
     const spent = await saying(standing(dollars(510), `${roomFrom}`))

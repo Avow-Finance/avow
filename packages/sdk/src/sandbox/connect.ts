@@ -8,6 +8,7 @@ import {
   agentPageHash,
   agentProposalJson,
   approvalHash,
+  BUSINESS_BUDGET_HASH,
   canonicalJson,
   type Enrollment,
   heldAgentLabelJson,
@@ -64,6 +65,14 @@ export const approvalLink = (agentKey: Address, consoleUrl: string = SANDBOX_CON
  */
 export const stopLink = (agentKey: Address, consoleUrl: string = SANDBOX_CONSOLE_URL): string =>
   `${new URL(consoleUrl).origin}/${agentPageHash(agentKey)}`
+
+/**
+ * The console link to the weekly budget a business sets for all its agents, where its administrator
+ * sees who used it and sets, changes or removes it with the passkey. No agent can ask for a higher
+ * one, so an agent only offers the link, which grants nothing.
+ */
+export const budgetLink = (consoleUrl: string = SANDBOX_CONSOLE_URL): string =>
+  `${new URL(consoleUrl).origin}/${BUSINESS_BUDGET_HASH}`
 
 /**
  * The console link that opens one approval request on its signing page. Like the agent's link, it
