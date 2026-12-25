@@ -31,15 +31,42 @@ In the SDK a cursor carries the version from one read to the next.
 
 ```ts
 import { avowRequests, newReadCursor } from '@avow-finance/sdk'
+import {
+  type AvowDomain,
+  parseServiceOrder,
+  type RequestKey,
+  SANDBOX_PATHS,
+  type ServiceOrder,
+} from '@avow-finance/spec'
 
-const cursor = newReadCursor()
-let order = await send({ domain, path, body: {}, read, cursor })
-while (order.status === 'requested') {
-  order = await send({ domain, path, body: {}, read, cursor })
+/** Reads an order until its seller answers, held by Avow in between. */
+export async function untilAnswered(
+  baseUrl: string,
+  key: RequestKey,
+  domain: AvowDomain,
+  orderId: string,
+): Promise<ServiceOrder> {
+  const send = avowRequests({ baseUrl, key })
+  const cursor = newReadCursor()
+  for (;;) {
+    const order = await send({
+      domain,
+      path: SANDBOX_PATHS.serviceOrder(orderId),
+      body: {},
+      read: (json) => {
+        const read = parseServiceOrder(json)
+        return read ? { ok: true, value: read } : { ok: false, reason: 'message.invalid' }
+      },
+      cursor,
+    })
+    if (order.status !== 'requested') return order
+    // This deployment held nothing, so rest before asking again.
+    if (cursor.state === 'untold') await new Promise((done) => setTimeout(done, 3000))
+  }
 }
 ```
 
-Use one cursor for one path. When `cursor.state` is `untold` after a read, pause before the next one, as the SDK's own loops do.
+Use one cursor for one path. `cursor.state` is `untold` when the last answer carried no version, so the loop pauses for itself, as the SDK's own loops do.
 
 ## What it doesn't change
 
