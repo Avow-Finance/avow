@@ -441,6 +441,21 @@ export const SANDBOX_PATHS = {
   approvalBookingApproval: (id: string) =>
     `/v1/sandbox/approval-requests/${approvalRequestId(id)}/booking-approval`,
   /**
+   * Where the page a person approves a booking on asks for Avow's approval of the reserve, so their
+   * passkey can fund it in the one transaction it signs, with a `PasskeyReserveAsk`. It needs no
+   * signature, since the approval Avow answers with, as a `ReserveApproval`, is one only the
+   * account's root key can use. An agent funds its own reserves at `API_PATHS.reserveApprovals`.
+   */
+  passkeyReserve: (id: string) =>
+    `/v1/sandbox/approval-requests/${approvalRequestId(id)}/passkey-reserve`,
+  /**
+   * Where the page sends a `booking` request's `PasskeyBooking` once the passkey signed it: the
+   * transaction that funds the reserve, which is the person's approval of the booking. It needs no
+   * other signature.
+   */
+  passkeyBooking: (id: string) =>
+    `/v1/sandbox/approval-requests/${approvalRequestId(id)}/passkey-booking`,
+  /**
    * Where a business sets which changes its agents may ask for, signed by its account's root key
    * under its lock, with an `ApprovalPolicy`. Avow answers with the policy it holds.
    */

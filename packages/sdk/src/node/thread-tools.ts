@@ -8,6 +8,8 @@ import {
   type ThreadOrder,
   threadStateAt,
 } from '@avow-finance/spec'
+import { AwaitingAdministrator } from '../sandbox/agent.js'
+import type { AskedChange } from '../sandbox/requests.js'
 import { SellerMandateRefusal } from '../sandbox/seller-mandate.js'
 import type { SandboxServices } from '../sandbox/services.js'
 import { micros } from '../sandbox/terms.js'
@@ -19,6 +21,7 @@ import {
 import { type CounterChange, ThreadMoveRefusal } from '../sandbox/thread-moves.js'
 import { ThreadSellRefusal, type ThreadSellStep } from '../sandbox/thread-selling.js'
 import { RECEIPT_SHOWS } from './booked-report.js'
+import { orderAwaitingAnswer } from './booking-words.js'
 import { INTENT_PROPERTIES, readIntentArgs } from './intent-input.js'
 import { refusedAnswer } from './next-step.js'
 import { threadReceipt } from './services.js'
@@ -317,6 +320,8 @@ export function threadMoveTools(
      * and a terminal command, which exits once it answers, doesn't.
      */
     carryOn?: boolean
+    /** Opens the approval page where it can, and leads the answer about a booking put to a person. */
+    askLead?: (asked: AskedChange) => Promise<{ lead: string; opened: boolean }>
   } = {},
 ) {
   const runs = new Map<string, Run>()
@@ -356,9 +361,18 @@ export function threadMoveTools(
     }
     if (run.failed) {
       runs.delete(orderId)
-      const answer = refused(run.failed.error)
+      const { error } = run.failed
+      if (error instanceof AwaitingAdministrator && options.askLead) {
+        return orderAwaitingAnswer(
+          error.asked,
+          await options.askLead(error.asked),
+          'negotiate',
+          orderId,
+        )
+      }
+      const answer = refused(error)
       if (answer) return { ...answer, text: [...said, answer.text].join(' ') }
-      throw run.failed.error
+      throw error
     }
     const outcome = run.ended
     if (outcome) {

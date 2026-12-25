@@ -38,6 +38,7 @@ import {
 import type { Hex } from 'viem'
 import { type JsonFacts, wireFacts } from '../json-facts.js'
 import {
+  AwaitingAdministrator,
   agentRequest,
   agentTopUp,
   PREFLIGHT_UNCHECKED,
@@ -80,7 +81,7 @@ import { askedRequests, keepAsked } from './asked-requests.js'
 import { bookedHeadFacts, bookedHeadLines, commitmentHead } from './booked-report.js'
 import { namesConstraints, orderNamesConstraints } from './booking-input.js'
 import { bookingTools } from './booking-tools.js'
-import { retryFacts } from './booking-words.js'
+import { orderAwaitingAnswer, retryFacts } from './booking-words.js'
 import { type Namer, namerFrom } from './business-words.js'
 import { approvedFirst, carryOn, readWait, waitSentence } from './carry-on.js'
 import { readChangeArgs, readChangeInput } from './change-input.js'
@@ -1022,7 +1023,12 @@ export function mcpAgentOn(host: McpHost) {
     // One sale changes no limit, so none of the words about a change landing fit it.
     if (request.kind === 'sale') return saleSentence(request.status.state, link)
     if (request.kind === 'booking')
-      return bookingRequestSentence(request.id, request.status.state, link)
+      return bookingRequestSentence(
+        request.id,
+        request.status.state,
+        link,
+        request.terms.terms.template === GPU_RESERVATION,
+      )
     switch (s.state) {
       case 'waiting':
         return `It waits for your business's administrator until ${new Date(Number(request.expiresAt) * 1000).toISOString()}. Send your person this link to decide it with their passkey: ${link}. Keep within your current limits until it's active.`
@@ -1078,18 +1084,27 @@ export function mcpAgentOn(host: McpHost) {
     id: string,
     state: ApprovalRequest['status']['state'],
     link: string,
+    /** A GPU booking waits in the folder for `confirm_booking`. Any other is an order or a thread. */
+    gpu: boolean,
   ): string {
     switch (state) {
       case 'waiting':
         return `It waits for your business's administrator. Send your person this link to review it on Avow, where they approve or decline it with their passkey: ${link}. Nothing is booked until it's approved.`
       case 'approved':
+        if (!gpu) {
+          return "Your administrator approved this one booking, and none of your limits changed. Call order, or negotiate for a thread, with the order's id to carry it on. The approval lasts an hour at most, and less where the seller's terms lapse sooner."
+        }
         return `Your administrator approved this one booking, and none of your limits changed. Call confirm_booking with request ${id} to book it. The approval lasts an hour at most.`
       case 'active':
-        return 'This booking was funded on its approval, which is now used up.'
+        return gpu
+          ? 'This booking was funded on its approval, which is now used up.'
+          : "This booking's reserve was sent on its approval, which is now used up. Call order, or negotiate for a thread, with the order's id to read where it got to."
       case 'declined':
         return 'Your business declined this booking, so nothing was booked.'
       case 'expired':
-        return 'It lapsed, so nothing was booked. Call book again for a new card.'
+        return gpu
+          ? 'It lapsed, so nothing was booked. Call book again for a new card.'
+          : 'It lapsed, so nothing was booked. Order again for fresh terms.'
       case 'stale':
         return "Your agent's mandate changed since it asked, so this approval can never be used. Call book again for a new card."
       case 'executing':
@@ -1827,7 +1842,11 @@ export function mcpAgentOn(host: McpHost) {
     if (run?.failed) {
       // An order the folder still keeps is picked up by the next call.
       buying.delete(orderId)
-      throw run.failed.error
+      const { error } = run.failed
+      if (error instanceof AwaitingAdministrator) {
+        return orderAwaitingAnswer(error.asked, await askLead(error.asked), 'order', orderId)
+      }
+      throw error
     }
     const outcome = run?.ended ?? null
     if (outcome) buying.delete(orderId)
@@ -2106,6 +2125,7 @@ export function mcpAgentOn(host: McpHost) {
   const threadTools = threadMoveTools(services, {
     readOffer: readSharedOffer,
     wait: options.orderWait ?? ORDER_WAIT_MS,
+    askLead: (asked) => askLead(asked),
     ...(options.pollEvery ? { pollEvery: options.pollEvery } : {}),
   })
 

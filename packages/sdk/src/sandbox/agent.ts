@@ -99,6 +99,7 @@ import { stopLink } from './connect.js'
 import { loadSandboxDeployment, madeOn, trustedFactory } from './deployment.js'
 import type { SandboxClient } from './fees.js'
 import { type BuyingIntent, intentDesk, orderLiveAt, PurchaseUnsettled } from './intents.js'
+import { keySignsOnly } from './key-standing.js'
 import { type MandateLimits, mandateLimitsOf } from './mandate-limits.js'
 import { heldMandates } from './mandates.js'
 import {
@@ -334,6 +335,11 @@ export type ServicePreflight =
       terms: ServiceTerms
       /** The limits of the mandate the check ran under. */
       authorized: MandateLimits
+      /**
+       * Set when the order is within every limit and the mandate hands it to a person, so it books
+       * only once they approve it. Only a check asked with `forPerson` answers so.
+       */
+      needsAdministrator?: true
     }
   | {
       passes: false
@@ -618,6 +624,12 @@ export interface SandboxAgent {
      * `book` never pass one.
      */
     assume?: MandateChangeTerms
+    /**
+     * Passes an order the mandate hands to a person, marked `needsAdministrator`, for a caller that
+     * puts it to one, as `buy` and `negotiate` do. Left out, it's refused as
+     * `approval.human_required`.
+     */
+    forPerson?: boolean
   }): Promise<ServicePreflight>
   /**
    * Whether the agent's mandate lets it stand behind a bid on an offer auction, as the buyer, by
@@ -1080,9 +1092,24 @@ function booker(m: {
     }
   }
 
-  const dailyLeftUnder = (h: Held) =>
-    dailyLimitOf_(h) === null
-      ? Promise.resolve(null)
+  /**
+   * Whether the key only signs, so a person's passkey funds what it agrees and the keychain's
+   * limits, which let the key move nothing, say nothing about it. Such a key's mandate hands every
+   * booking to a person, so the chain is read only under one that does, and once it answers.
+   */
+  let onlySigns: Promise<boolean> | null = null
+  const signsOnly = (h: Held): Promise<boolean> => {
+    if (h.mandate.message.approvalRule.kind !== 'always') return Promise.resolve(false)
+    onlySigns ??= keySignsOnly(client, account, m.agentKey.accessKeyAddress).catch((e: unknown) => {
+      onlySigns = null
+      throw e
+    })
+    return onlySigns
+  }
+
+  const dailyLeftUnder = async (h: Held) =>
+    dailyLimitOf_(h) === null || (await signsOnly(h))
+      ? null
       : keyLeftToday(client, account, m.agentKey.accessKeyAddress, deployment.token)
 
   /**
@@ -1104,9 +1131,9 @@ function booker(m: {
    * limit, or null when the mandate sets the key no one-time limit. It never refills, so once a
    * booking spends it nothing more moves with this key.
    */
-  const oneTimeLeftUnder = (h: Held) =>
-    oneTimeLimitOf(h.mandate.message, deployment.token) === null
-      ? Promise.resolve(null)
+  const oneTimeLeftUnder = async (h: Held) =>
+    oneTimeLimitOf(h.mandate.message, deployment.token) === null || (await signsOnly(h))
+      ? null
       : keyLeftToday(client, account, m.agentKey.accessKeyAddress, deployment.token)
   /** What's left of the key's one-time limit once each reserve on its way is counted, or null. */
   async function oneTimeLeftNow(): Promise<bigint | null> {
@@ -1565,12 +1592,12 @@ function booker(m: {
             } as MandateProof,
           }
         : held
-      const { refused, amounts, price, resumesAt } = await limits(h, {
+      const { refused, amounts, price, needsPerson, resumesAt } = await limits(h, {
         supplier,
         category: SERVICE_CATEGORY,
         terms,
         unreachable: false,
-        forPerson: false,
+        forPerson: o.forPerson ?? false,
       })
       // Avow refuses an order a business sends itself, or one for a seller it doesn't know.
       const outright: ReasonCode | null =
@@ -1593,7 +1620,14 @@ function booker(m: {
       }
       return refused
         ? { passes: false, ...refused, price, amounts, terms, resumesAt }
-        : { passes: true, price, amounts, terms, authorized: mandateLimitsOf(h.mandate.message) }
+        : {
+            passes: true,
+            price,
+            amounts,
+            terms,
+            authorized: mandateLimitsOf(h.mandate.message),
+            ...(needsPerson ? { needsAdministrator: true as const } : {}),
+          }
     },
 
     async checkBid(base): Promise<BidPreflight> {

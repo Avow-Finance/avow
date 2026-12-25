@@ -39,7 +39,11 @@ vi.mock('./mailbox-context.js', async (original) => {
   }
 })
 
+const decides = vi.fn()
+vi.mock('./order-approvals.js', () => ({ orderApprovals: () => ({ decide: decides }) }))
+
 const { sandboxServices } = await import('./services.js')
+const { AwaitingAdministrator } = await import('./agent.js')
 
 const BUYER = 'sandbox-buyer'
 const SELLER = 'sandbox-seller'
@@ -159,6 +163,7 @@ async function twoAgents() {
 
 beforeEach(() => {
   commits.mockReset()
+  decides.mockReset()
   accepts.mockReset()
   onLock = null
   vi.restoreAllMocks()
@@ -217,6 +222,66 @@ describe('a service order between two agents', () => {
       }),
     ])
     expect(await two.buying.unfinished()).toEqual([])
+  })
+
+  it('waits on a person its mandate hands it to, and is funded once with their approval', async () => {
+    const two = await twoAgents()
+    const { orderId } = await two.buying.order({ offer, quantity: 1 })
+    await two.selling.publish(draft)
+    await two.selling.sell(await two.selling.read(orderId))
+    const handed = { ok: false, reason: 'approval.human_required', layer: 'sdk' }
+    const asked = { request: { id: 'ab'.repeat(16) }, link: 'https://review.test' } as never
+    commits.mockResolvedValue(handed)
+    decides.mockRejectedValueOnce(new AwaitingAdministrator(asked))
+    await expect(two.buying.buy({ resume: orderId, pollEvery: 1 })).rejects.toThrow(
+      /nothing was booked/,
+    )
+    // The order stays open to carry on, and nothing was told to the seller.
+    expect((await two.buying.unfinished()).map((r) => r.orderId)).toEqual([orderId])
+    expect(two.reported).toEqual([])
+
+    const humanApproval = { signature: '0x01' }
+    decides.mockResolvedValue({ ok: true, humanApproval, asked })
+    commits.mockImplementation(async (q: { humanApproval?: unknown }) =>
+      q.humanApproval ? { ok: true, commitment: { reservedIn: FUNDED } } : handed,
+    )
+    expect(await two.buying.buy({ resume: orderId, pollEvery: 1 })).toMatchObject({ ok: true })
+    expect(commits.mock.lastCall?.[0]).toMatchObject({ humanApproval })
+    expect(two.reported).toHaveLength(1)
+  })
+
+  it("keeps waiting when its key only signs, until the person's passkey put the reserve on the lock", async () => {
+    const two = await twoAgents()
+    const { orderId } = await two.buying.order({ offer, quantity: 1 })
+    await two.selling.publish(draft)
+    await two.selling.sell(await two.selling.read(orderId))
+    const asked = { request: { id: 'ab'.repeat(16) }, link: 'https://review.test' } as never
+    // The commit refuses such a key even with an approval in hand.
+    commits.mockResolvedValue({ ok: false, reason: 'approval.human_required', layer: 'sdk' })
+    decides.mockResolvedValue({ ok: true, humanApproval: { signature: '0x01' }, asked })
+    await expect(two.buying.buy({ resume: orderId, pollEvery: 1 })).rejects.toBeInstanceOf(
+      AwaitingAdministrator,
+    )
+    const tries = commits.mock.calls.length
+    onLock = { state: 'reserved' }
+    expect(await two.buying.buy({ resume: orderId, pollEvery: 1 })).toMatchObject({ ok: true })
+    expect(commits.mock.calls.length).toBe(tries)
+    expect(two.reported).toHaveLength(1)
+  })
+
+  it('ends with nothing reserved when the person declines it', async () => {
+    const two = await twoAgents()
+    const { orderId } = await two.buying.order({ offer, quantity: 1 })
+    await two.selling.publish(draft)
+    await two.selling.sell(await two.selling.read(orderId))
+    commits.mockResolvedValue({ ok: false, reason: 'approval.human_required', layer: 'sdk' })
+    decides.mockResolvedValue({ ok: false, reason: 'approval.human_required' })
+    expect(await two.buying.buy({ resume: orderId, pollEvery: 1 })).toMatchObject({
+      ok: false,
+      reason: 'approval.human_required',
+    })
+    expect(await two.buying.unfinished()).toEqual([])
+    expect(two.reported).toEqual([])
   })
 
   it('never funds a commitment the lock already holds, after a run that stopped part way', async () => {

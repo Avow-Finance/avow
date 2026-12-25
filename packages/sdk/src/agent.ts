@@ -383,6 +383,13 @@ export interface AgentCalls {
    */
   commitToQuote(q: SignedQuote): Promise<QuoteResult>
   /**
+   * Signs the agent's side of a quote the supplier already signed, and asks nobody else, so the
+   * agent can put exactly this booking to a person. It refuses what `commitToQuote` refuses before
+   * Avow is asked, except a reserve the mandate hands to a person, which it marks. It takes version
+   * 2 terms alone, and moves no money.
+   */
+  prepareQuote(q: Omit<SignedQuote, 'humanApproval' | 'disclosed'>): Promise<PrepareResult>
+  /**
    * Reads the lock for a commitment `book` or `commitToQuote` approved but couldn't settle, once
    * Avow's approval can no longer land, so the agent learns whether that same booking was funded.
    * It takes what a `BookingError` carries.
@@ -1003,6 +1010,28 @@ export function createAgent<A extends AvowApi>(config: AgentConfig<A>): Agent<A>
     }
   }
 
+  /** Why a supplier's signed quote isn't one this agent can agree to, before anything is signed. */
+  function quoteProblem({
+    terms,
+    salt,
+    agreement: a,
+    supplier,
+  }: Pick<SignedQuote, 'terms' | 'salt' | 'agreement' | 'supplier'>): ReasonCode | null {
+    if (isTermsV1(terms)) return 'terms.version_unknown'
+    const shape = isChainedTerms(terms) ? chainedTermsShapeProblem(terms) : termsShapeProblem(terms)
+    if (shape) return shape
+    if (termsHash(terms, salt).toLowerCase() !== a.termsHash.toLowerCase()) {
+      return 'terms.hash_mismatch'
+    }
+    const parties =
+      a.buyerBusinessId === mandate.businessId &&
+      a.mandateHash.toLowerCase() === mHash.toLowerCase() &&
+      a.supplierBusinessId === supplier.businessId
+    if (!parties) return 'agreement.parties_mismatch'
+    if (a.expiry <= now()) return 'message.expired'
+    return a.expiry > now() + offerValidity ? 'message.validity_too_long' : null
+  }
+
   const agent: AgentCalls & AgentRecordCalls = {
     account: mandate.account,
     lock: d.verifyingContract,
@@ -1058,25 +1087,28 @@ export function createAgent<A extends AvowApi>(config: AgentConfig<A>): Agent<A>
         : { ok: false, reason: done.reason, decisionId: done.decisionId }
     },
 
+    async prepareQuote(q): Promise<PrepareResult> {
+      const { terms, agreement: a, supplier, salt, supplierSignature } = q
+      const problem = quoteProblem(q)
+      if (problem) return { ok: false, reason: problem }
+      if (isTermsV1(terms) || isChainedTerms(terms)) {
+        return { ok: false, reason: 'terms.version_unknown' }
+      }
+      const allowed = await mandateResult(requestOf(a.commitmentId, supplier, a.category, terms))
+      if (allowed.result === 'denied') return { ok: false, reason: allowed.reason }
+      const agreement = await signAsBuyer({ supplier, agreement: a, supplierSignature, terms, salt })
+      if (typeof agreement === 'string') return { ok: false, reason: agreement }
+      return {
+        ok: true,
+        prepared: { supplier, category: a.category, terms, salt, agreement },
+        needsPerson: allowed.result === 'needs_human',
+      }
+    },
+
     async commitToQuote(q: SignedQuote): Promise<QuoteResult> {
       const { terms, agreement: a } = q
-      if (isTermsV1(terms)) return { ok: false, reason: 'terms.version_unknown', layer: 'sdk' }
-      const shape = isChainedTerms(terms)
-        ? chainedTermsShapeProblem(terms)
-        : termsShapeProblem(terms)
-      if (shape) return { ok: false, reason: shape, layer: 'sdk' }
-      if (termsHash(terms, q.salt).toLowerCase() !== a.termsHash.toLowerCase()) {
-        return { ok: false, reason: 'terms.hash_mismatch', layer: 'sdk' }
-      }
-      const parties =
-        a.buyerBusinessId === mandate.businessId &&
-        a.mandateHash.toLowerCase() === mHash.toLowerCase() &&
-        a.supplierBusinessId === q.supplier.businessId
-      if (!parties) return { ok: false, reason: 'agreement.parties_mismatch', layer: 'sdk' }
-      if (a.expiry <= now()) return { ok: false, reason: 'message.expired', layer: 'sdk' }
-      if (a.expiry > now() + offerValidity) {
-        return { ok: false, reason: 'message.validity_too_long', layer: 'sdk' }
-      }
+      const problem = quoteProblem(q)
+      if (problem) return { ok: false, reason: problem, layer: 'sdk' }
       // Version 2 terms go through the mandate check before anything is signed, as in `book`.
       // Version 3 terms go through it once their bookings are checked, since it takes them only as
       // checked terms.

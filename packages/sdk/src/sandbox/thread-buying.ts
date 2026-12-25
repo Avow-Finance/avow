@@ -402,6 +402,14 @@ export function threadBuying(deps: ThreadBuyingDeps) {
           "The buyer's mandate doesn't let this agent order under the award",
         )
       }
+      // Avow takes no person's approval for an awarded order, so none is asked for.
+      if (checked.needsAdministrator) {
+        throw new AwardOrderRefusal(
+          'approval.human_required',
+          'mandate',
+          "The buyer's mandate hands this order to a person, and an award's order can't be put to one",
+        )
+      }
       // The award names the purchase, so every folder and machine reaches the same intent id.
       await beginThread(unsigned, move, o.offer, {
         ...o.said,

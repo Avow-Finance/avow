@@ -18,7 +18,9 @@ import {
   whenIn,
   whenRetryPasses,
 } from '@avow-finance/spec'
+import type { AskedChange } from '../sandbox/requests.js'
 import type { CardQuote, PendingBooking } from './pending-bookings.js'
+import type { ToolAnswer } from './tool-answer.js'
 
 /**
  * What a booking card and its text say: the request as the agent understood it, each quote's
@@ -93,6 +95,39 @@ export const ASKS_ADMINISTRATOR =
 export function awaitingSentence(link: string, requestId: string): string {
   return `Nothing is booked yet. Your mandate asks your administrator before this booking, so your agent asked them about this one booking. Send your person this link to review it on Avow, where the administrator approves or declines it with their passkey: ${link}. Once request_status says request ${requestId} is approved, call confirm_booking with request ${requestId} to book it. The approval changes none of your agent's limits and lasts an hour at most.`
 }
+
+/**
+ * What an agent hears once it put an order or an agreed thread to its administrator: the order is
+ * kept, and the same call carries it on. The reserve may come from the agent or from the person's
+ * passkey, so it promises neither.
+ */
+export const orderAwaitingSentence = (
+  link: string,
+  requestId: string,
+  tool: 'order' | 'negotiate',
+  orderId: string,
+): string =>
+  `Nothing is booked yet. Your mandate asks your administrator before this booking, so your agent asked them about this one booking. Send your person this link to review it on Avow, where the administrator approves or declines it with their passkey: ${link}. Once request_status says request ${requestId} is no longer waiting, call ${tool} with order ${orderId} to carry it on. The approval changes none of your agent's limits, and the seller's terms lapse soon, so your person needs to decide within minutes.`
+
+/** The same as a tool answers it, with the lead that says whether the page opened. */
+export const orderAwaitingAnswer = (
+  asked: AskedChange,
+  told: { lead: string; opened: boolean },
+  tool: 'order' | 'negotiate',
+  orderId: string,
+): ToolAnswer => ({
+  text: `${told.lead}\n\n${orderAwaitingSentence(asked.link, asked.request.id, tool, orderId)}`,
+  structured: {
+    status: 'needs_administrator',
+    opened: told.opened,
+    order: orderId,
+    request: asked.request.id,
+    state: asked.request.status.state,
+    link: asked.link,
+    expiresAt: Number(asked.request.expiresAt),
+  },
+  isError: false,
+})
 
 /**
  * The limit a request for a change would lift, as `request_change` takes it, for the refusals an

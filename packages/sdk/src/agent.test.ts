@@ -577,6 +577,45 @@ const budgetMandate = (() => {
   }
 })()
 
+describe("signing the agent's side of a quote, to put it to a person", () => {
+  const plain = { terms: testnetDemoTerms(START, ARBITER) }
+
+  it('signs exactly the terms the supplier signed, marks it for a person, and asks nobody', async () => {
+    const s = await setup({ mandate: { approvalRule: { kind: 'always' } } })
+    const quote = await quoteFor(s, plain)
+    const ready = await s.agent.prepareQuote(quote)
+    if (!ready.ok) throw new Error(ready.reason)
+    expect(ready).toMatchObject({ needsPerson: true, prepared: { terms: plain.terms } })
+    expect(ready.prepared.agreement.message).toEqual(quote.agreement)
+    const digest = digestOf(termsAgreementTypedData(quote.agreement, D))
+    const buyer = await recoverAddress({
+      hash: digest,
+      signature: ready.prepared.agreement.buyerSignature,
+    })
+    expect(buyer.toLowerCase()).toBe(s.key.accessKeyAddress.toLowerCase())
+    expect(s.calls).toEqual([])
+  })
+
+  it('refuses one over a limit, for another mandate, or that relies on another booking', async () => {
+    const s = await setup({
+      mandate: { approvalRule: { kind: 'always' }, capPerCommitment: 1n, capOpenReserves: 1n },
+    })
+    expect(await s.agent.prepareQuote(await quoteFor(s, plain))).toEqual({
+      ok: false,
+      reason: 'mandate.over_commitment_cap',
+    })
+    const other = await quoteFor(s, { ...plain, agreement: { mandateHash: id('another') } })
+    expect(await s.agent.prepareQuote(other)).toEqual({
+      ok: false,
+      reason: 'agreement.parties_mismatch',
+    })
+    expect(await s.agent.prepareQuote(await quoteFor(s))).toEqual({
+      ok: false,
+      reason: 'terms.version_unknown',
+    })
+  })
+})
+
 describe('committing to a quote the supplier signed', () => {
   it('checks the compute on Avow’s approval, then funds, and says which block it read', async () => {
     const s = await quoting()

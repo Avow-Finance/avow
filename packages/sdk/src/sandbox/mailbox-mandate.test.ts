@@ -33,6 +33,15 @@ vi.mock('@avow-finance/verifier', async (original) => ({
   readAgentKey: async () => ({ active: true, expiry: null, witness: chain.witness }),
 }))
 
+const keychain = vi.hoisted(() => ({ signsOnly: false as boolean | null }))
+vi.mock('./key-standing.js', async (original) => ({
+  ...(await original<typeof import('./key-standing.js')>()),
+  keySignsOnly: async () => {
+    if (keychain.signsOnly === null) throw new Error('offline')
+    return keychain.signsOnly
+  },
+}))
+
 const { mailboxContext } = await import('./mailbox-context.js')
 
 const BUYER = 'sandbox-business'
@@ -193,6 +202,34 @@ describe('funding an order after the administrator replaced the mandate', () => 
     expect(await c.commit(quoteNaming(firstHash))).toMatchObject({ reason: 'message.expired' })
     expect(await c.commit(quoteNaming(replacementHash))).toMatchObject({
       reason: 'agreement.parties_mismatch',
+    })
+  })
+})
+
+describe("funding with a person's approval in hand", () => {
+  const always: Mandate = { ...replacement, approvalRule: { kind: 'always' } }
+  const alwaysHash = mandateHash(always, domain)
+  const approved = () => ({ ...quoteNaming(alwaysHash), humanApproval: {} as never })
+
+  beforeEach(async () => {
+    chain.served = await served(always, first)
+  })
+
+  it('never funds with a key that only signs, since the passkey sends that reserve', async () => {
+    keychain.signsOnly = true
+    expect(await (await context()).commit(approved())).toEqual({
+      ok: false,
+      reason: 'approval.human_required',
+      layer: 'sdk',
+    })
+  })
+
+  it('goes on for a key that can spend, and funds nothing while the chain cannot say which it is', async () => {
+    keychain.signsOnly = false
+    expect(await (await context()).commit(approved())).toMatchObject({ reason: 'message.expired' })
+    keychain.signsOnly = null
+    expect(await (await context()).commit(approved())).toMatchObject({
+      reason: 'service.unavailable',
     })
   })
 })

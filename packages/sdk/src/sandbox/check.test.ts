@@ -20,7 +20,15 @@ import { sandboxMandate } from './mandate.js'
 import { addCommitment, memoryStore, saveAgentItem } from './store.js'
 
 // What the lock holds under the mandate and what the key can still move today, in base units.
-const chain = vi.hoisted(() => ({ open: 0n, leftToday: 0n, periodEnd: 0n, sent: 0, toSeller: 0 }))
+const chain = vi.hoisted(() => ({
+  open: 0n,
+  leftToday: 0n,
+  periodEnd: 0n,
+  sent: 0,
+  toSeller: 0,
+  /** The calls the keychain lets the agent's key make. */
+  scopes: [{ target: '0x' }] as unknown[],
+}))
 vi.mock('../lock.js', async (original) => ({
   ...(await original<typeof import('../lock.js')>()),
   readOpenReserves: async () => chain.open,
@@ -32,6 +40,8 @@ vi.mock('../moderato.js', async (original) => ({
       if (call.functionName === 'getRemainingLimitWithPeriod') {
         return [chain.leftToday, chain.periodEnd]
       }
+      if (call.functionName === 'getKey') return { enforceLimits: true }
+      if (call.functionName === 'getAllowedCalls') return [true, chain.scopes]
       throw new Error(`unexpected read ${call.functionName}`)
     },
   }),
@@ -56,6 +66,8 @@ async function enrolled(
     period?: { amount: bigint; period: bigint }
     /** A one-time limit on the key in place of its daily limit, as a setup with a booking gives. */
     oneTime?: bigint
+    /** Whether the mandate hands every reserve to a person. */
+    always?: boolean
     /** Commitments the agent already made, each with its price and how long ago, in seconds. */
     made?: { price: bigint; ago: bigint }[]
     /**
@@ -81,6 +93,7 @@ async function enrolled(
     ...(o.priceCap === undefined ? {} : { priceCapPerCommitment: o.priceCap }),
     ...(o.period === undefined ? {} : { pricePeriodLimit: o.period }),
     ...(o.oneTime === undefined ? { dailyLimit: dollars(1000) } : { oneTimeLimit: o.oneTime }),
+    ...(o.always ? { approvalRule: { kind: 'always' as const } } : {}),
     expiry: BigInt(Math.floor(Date.now() / 1000)) + (o.days ?? 300n) * 86_400n,
   })
   const store = memoryStore()
@@ -155,6 +168,7 @@ const booking = (reserve: number, s = supplier.id) => ({
 
 beforeEach(() => {
   chain.open = 0n
+  chain.scopes = [{ target: '0x' }]
   chain.leftToday = dollars(1000)
   chain.periodEnd = 0n
   chain.sent = 0
@@ -339,6 +353,7 @@ const buyer = (
     days?: bigint
     priceCap?: bigint
     oneTime?: bigint
+    always?: boolean
   } = {},
 ) =>
   enrolled({
@@ -582,6 +597,49 @@ describe("checking a bid on an offer auction before it's signed", () => {
       passes: false,
       code: 'mandate.over_open_reserves_cap',
       layer: 'avow',
+    })
+  })
+})
+
+describe('an order the mandate hands to a person', () => {
+  const order = () => ({ offer: transcripts(), quantity: 1 })
+
+  it('is refused, unless whoever asks can put it to one', async () => {
+    const agent = await buyer({ always: true })
+    expect(await agent.checkOrder(order())).toMatchObject({
+      passes: false,
+      code: 'approval.human_required',
+    })
+    expect(await agent.checkOrder({ ...order(), forPerson: true })).toMatchObject({
+      passes: true,
+      needsAdministrator: true,
+    })
+    const alone = await (await buyer()).checkOrder({ ...order(), forPerson: true })
+    expect(alone.passes).toBe(true)
+    expect(alone).not.toHaveProperty('needsAdministrator')
+  })
+
+  it("passes for a key that only signs, whose keychain limits say nothing of its person's passkey", async () => {
+    chain.leftToday = 0n
+    const spends = await buyer({ always: true })
+    expect(await spends.checkOrder({ ...order(), forPerson: true })).toMatchObject({
+      code: 'keychain.over_daily_limit',
+    })
+    chain.scopes = []
+    const signs = await buyer({ always: true })
+    expect(await signs.checkOrder({ ...order(), forPerson: true })).toMatchObject({
+      passes: true,
+      needsAdministrator: true,
+    })
+  })
+
+  it('still holds a key that only signs to every limit of its mandate', async () => {
+    chain.scopes = []
+    chain.open = dollars(1000)
+    const agent = await buyer({ always: true })
+    expect(await agent.checkOrder({ ...order(), forPerson: true })).toMatchObject({
+      passes: false,
+      code: 'mandate.over_open_reserves_cap',
     })
   })
 })

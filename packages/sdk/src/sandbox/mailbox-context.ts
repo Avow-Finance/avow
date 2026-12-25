@@ -10,7 +10,13 @@ import { type ChainReader, type LockedBacking, readBacking } from '@avow-finance
 import { type Address, type Hex, parseAbi } from 'viem'
 import { type PrivateKeyAccount, privateKeyToAccount } from 'viem/accounts'
 import { Account } from 'viem/tempo'
-import { type AgentKey, createAgent, type QuoteResult, type SignedQuote } from '../agent.js'
+import {
+  type AgentKey,
+  createAgent,
+  type PrepareResult,
+  type QuoteResult,
+  type SignedQuote,
+} from '../agent.js'
 import {
   AvowApiError,
   agentRequestKey,
@@ -28,6 +34,7 @@ import { countedInFolder, countedLimits } from './agent-count.js'
 import { pause } from './connect.js'
 import { loadSandboxDeployment } from './deployment.js'
 import { fundFees } from './fees.js'
+import { keySignsOnly } from './key-standing.js'
 import { actingMandates } from './mandates.js'
 import { SANDBOX_SCREEN_URL } from './session.js'
 import { type AgentItem, loadAgentItem, type SandboxStore } from './store.js'
@@ -76,6 +83,11 @@ export interface MailboxContext {
    * it after the folder was made, and Avow names the current one in every quote it carries.
    */
   commit(quote: SignedQuote): Promise<QuoteResult>
+  /**
+   * Signs the agent's side of a supplier's signed quote under the agent's current mandate, so the
+   * booking can be put to a person. It funds nothing.
+   */
+  prepare(quote: SignedQuote): Promise<PrepareResult>
   /**
    * Tells the mailbox a reserve landed, and answers with the order as the mailbox then holds it.
    * A node that lags can hide a reserve that landed for a few seconds, so Avow is asked again.
@@ -140,7 +152,8 @@ export async function mailboxContext(o: MailboxOptions = {}): Promise<MailboxCon
     return profile
   }
 
-  async function commit(quote: SignedQuote): Promise<QuoteResult> {
+  /** The agent under the mandate Avow names now, or null when that can't be read. */
+  async function agentNow() {
     // The quote has to name the mandate the agent commits under, and Avow fills it with the
     // agent's current one, so the folder's mandate from enrollment would refuse every quote after
     // a replacement. A read that fails commits nothing, since the limits may have been lowered.
@@ -161,7 +174,7 @@ export async function mailboxContext(o: MailboxOptions = {}): Promise<MailboxCon
       mandate = chain.current.proof
       mandateHash = chain.current.hash
     } catch {
-      return { ok: false, reason: 'service.unavailable', layer: 'avow' }
+      return null
     }
     const avow = httpAvowApi({
       baseUrl: deployment.apiUrl,
@@ -170,7 +183,7 @@ export async function mailboxContext(o: MailboxOptions = {}): Promise<MailboxCon
       retryFor: 120n,
       fetch: send,
     })
-    return createAgent({
+    const agent = createAgent({
       client,
       key: agentKey,
       mandate,
@@ -205,7 +218,29 @@ export async function mailboxContext(o: MailboxOptions = {}): Promise<MailboxCon
         )
         return counted.committed
       },
-    }).commitToQuote(quote)
+    })
+    return { agent, mandate: mandate.message }
+  }
+
+  async function commit(quote: SignedQuote): Promise<QuoteResult> {
+    const now = await agentNow()
+    if (!now) return { ok: false, reason: 'service.unavailable', layer: 'avow' }
+    // A key that only signs funds nothing, whatever a person approved. Their passkey does.
+    if (quote.humanApproval && now.mandate.approvalRule.kind === 'always') {
+      const signsOnly = await keySignsOnly(
+        client,
+        business.account,
+        agentKey.accessKeyAddress,
+      ).catch(() => null)
+      if (signsOnly === null) return { ok: false, reason: 'service.unavailable', layer: 'avow' }
+      if (signsOnly) return { ok: false, reason: 'approval.human_required', layer: 'sdk' }
+    }
+    return now.agent.commitToQuote(quote)
+  }
+
+  async function prepare(quote: SignedQuote): Promise<PrepareResult> {
+    const now = await agentNow()
+    return now ? now.agent.prepareQuote(quote) : { ok: false, reason: 'service.unavailable' }
   }
 
   async function reportReserved<Order>(
@@ -327,6 +362,7 @@ export async function mailboxContext(o: MailboxOptions = {}): Promise<MailboxCon
     held: (commitmentId) => readBacking(client, business.lock, commitmentId, 'buyer'),
     finalizedTime: async () => (await client.getBlock({ blockTag: 'finalized' })).timestamp,
     commit,
+    prepare,
     reportReserved,
     needSupplier,
     accept,

@@ -515,15 +515,18 @@ export const signedHumanApprovalJson = z.strictObject({
 })
 
 /**
- * Whether a booking request in this state carries a person's approval: always once approved or
- * used, never while it waits, once declined or when it lapsed unanswered, and either way once stale
- * or lapsed after an approval, since both can follow an approval or come without one.
+ * Whether a booking request in this state carries a person's approval: always once approved, never
+ * while it waits, once declined or when it lapsed unanswered, and either way once stale or lapsed
+ * after an approval, since both can follow an approval or come without one. One that was used
+ * carries it where the agent funded the reserve. Where the person's passkey funded it, the status
+ * names that transaction, which is the approval, and nothing was signed beside it.
  */
 function bookingApprovalFits(s: ApprovalStatus, carries: boolean): boolean {
   switch (s.state) {
     case 'approved':
-    case 'active':
       return carries
+    case 'active':
+      return (s.transaction === null) === carries
     case 'waiting':
     case 'declined':
     case 'cancelled':
@@ -651,12 +654,11 @@ export const approvalRequestJson = z
          */
         humanApproval: signedHumanApprovalJson.nullable(),
       })
-      // An approved booking is funded by the agent's reserve. It has no change of its own to land.
+      // A booking is funded by the agent's reserve or the person's passkey. It has no change of its
+      // own to land.
       .refine(
         ({ status: s }) =>
-          s.state !== 'executing' &&
-          s.state !== 'failed' &&
-          (s.state !== 'active' || s.transaction === null),
+          s.state !== 'executing' && s.state !== 'failed',
         'a booking has no change to land',
       )
       .refine(

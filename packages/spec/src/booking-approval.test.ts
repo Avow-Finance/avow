@@ -315,6 +315,11 @@ describe('a request to approve one booking', () => {
     expect(
       reads({ status: { state: 'active', at: NOW, transaction: null }, humanApproval: h }),
     ).toBe(true)
+    // One the person's passkey funded names that transaction, with nothing signed beside it.
+    const funded = { state: 'active', at: NOW, transaction: `0x${'f0'.repeat(32)}` }
+    expect(reads({ status: funded })).toBe(true)
+    expect(reads({ status: funded, humanApproval: h })).toBe(false)
+    expect(reads({ status: { ...funded, transaction: null } })).toBe(false)
     expect(reads({ status: { state: 'declined', at: NOW }, humanApproval: h })).toBe(false)
     expect(reads({ status: { state: 'declined', at: NOW } })).toBe(true)
     expect(reads({ status: { state: 'expired', approvedAt: null }, humanApproval: h })).toBe(false)

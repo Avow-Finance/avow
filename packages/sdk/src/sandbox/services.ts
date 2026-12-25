@@ -68,7 +68,7 @@ import {
   signingRequestKey,
 } from '../http.js'
 import { quoteService } from '../service/quote.js'
-import { type SandboxAgent, sandboxAgent } from './agent.js'
+import { AwaitingAdministrator, type SandboxAgent, sandboxAgent } from './agent.js'
 import type { KeptAuction } from './auction-kept.js'
 import type { SandboxAuctions } from './auctions.js'
 import { awardedClearing } from './awarded-sale.js'
@@ -103,6 +103,7 @@ import {
   systemClock,
 } from './mailbox-context.js'
 import { type MandateLimits, mandateLimitsOf } from './mandate-limits.js'
+import { orderApprovals } from './order-approvals.js'
 import type { OrderClaim, TakenAs } from './order-claim.js'
 import {
   acceptableOffers,
@@ -672,6 +673,10 @@ export interface SandboxServices {
    * The same thing bought twice within an hour is one purchase: it throws `AlreadyBought` as `order`
    * does. A reserve Avow approved that may still land throws `PurchaseUnsettled`, and the order is
    * kept to resume.
+   *
+   * A quote the mandate hands to a person is put to the administrator, once, and throws
+   * `AwaitingAdministrator` with the link while they haven't decided. The order is kept, and
+   * `resume` funds it once they approve, or finds the reserve their passkey sent.
    */
   buy(
     o: (
@@ -1094,6 +1099,10 @@ export async function sandboxServices(o: MailboxOptions = {}): Promise<SandboxSe
   // Asking a person to approve one sale.
 
   const sales = saleAsks(store, asking, systemClock)
+
+  // Asking a person to approve one order this agent made.
+
+  const orderAsks = orderApprovals(store, asking, systemClock)
 
   async function askToSell(
     terms: SellerMandateTerms,
@@ -1714,14 +1723,33 @@ export async function sandboxServices(o: MailboxOptions = {}): Promise<SandboxSe
       acceptBy,
     })
     if (!(await context.held(commitmentId))) {
-      const result = await context.commit({
+      const signed = {
         supplier: await context.supplierProfile(supplier),
         terms: quote.terms,
         salt: quote.salt,
         agreement: quote.agreement,
         supplierSignature: quote.supplierSignature,
+      }
+      let result = await context.commit({
+        ...signed,
         ...(o.humanApproval ? { humanApproval: o.humanApproval } : {}),
       })
+      const handed = (r: typeof result) => !r.ok && r.reason === 'approval.human_required'
+      // The mandate hands this booking to a person, which it says only of one within every limit.
+      if (!o.humanApproval && handed(result)) {
+        const decided = await orderAsks.decide({
+          commitmentId,
+          mandateHash: quote.agreement.mandateHash,
+          prepare: () => context.prepare(signed),
+        })
+        if (!decided.ok) {
+          if (decided.reason === 'service.unavailable') throw new ReserveUndecided()
+          return decided
+        }
+        result = await context.commit({ ...signed, humanApproval: decided.humanApproval })
+        // This agent's key only signs, so the reserve waits for the person's passkey to send it.
+        if (handed(result)) throw new AwaitingAdministrator(decided.asked)
+      }
       if (result.ok) {
         fundedIn = result.commitment.reservedIn ?? null
       } else if (!(await context.held(commitmentId))) {
@@ -2171,7 +2199,7 @@ export async function sandboxServices(o: MailboxOptions = {}): Promise<SandboxSe
   const buyerAgent = () =>
     (buyerChecks ??= sandboxAgent({ store, deployment, session: null, fetch: context.send }))
   const checkBuyer = async (o: Parameters<SandboxAgent['checkOrder']>[0]) =>
-    (await buyerAgent()).checkOrder(o)
+    (await buyerAgent()).checkOrder({ ...o, forPerson: true })
 
   // A want, which reads the same offers a search and the test sellers give, checks them with the
   // buyer's mandate check and books through `buy`, the one order path.

@@ -48,6 +48,24 @@ export async function agentKeyStanding(
   }
 }
 
+/**
+ * Whether the keychain lets a key only sign, as `signOnlyKeyTerms` puts one on: its limits are
+ * enforced and it may make no call at all. A read that fails throws, since taking such a key for
+ * one that spends, or the reverse, would send a person's booking down the wrong path.
+ */
+export async function keySignsOnly(
+  client: Pick<SandboxClient, 'readContract'>,
+  account: Address,
+  key: Address,
+): Promise<boolean> {
+  const keychain = { address: Addresses.accountKeychain, abi: Abis.accountKeychain } as const
+  const [stored, [isScoped, scopes]] = await Promise.all([
+    client.readContract({ ...keychain, functionName: 'getKey', args: [account, key] }),
+    client.readContract({ ...keychain, functionName: 'getAllowedCalls', args: [account, key] }),
+  ])
+  return stored.enforceLimits && isScoped && scopes.length === 0
+}
+
 /** Reads where the key of the agent a folder holds stands, on the chain its business is on. */
 export async function folderKeyStanding(
   item: AgentItem,

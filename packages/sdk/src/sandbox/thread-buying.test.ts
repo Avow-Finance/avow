@@ -687,7 +687,19 @@ describe("a buyer's agent ordering under an award", () => {
       reason: 'mandate.supplier_not_allowed',
       by: 'mandate',
     })
-    for (const m of [other, lapsed, refused]) {
+    // Avow takes no person's approval for an awarded order, so one the mandate hands over is refused.
+    const handed = mailbox({
+      buyerCheck: { ...passes, needsAdministrator: true } as ServicePreflight,
+      published: [version],
+    })
+    await expect(
+      handed.buying.openAwarded({
+        award: awardTo(handed.buyerKey.accessKeyAddress),
+        awardHash: AWARD_HASH,
+        offer: version,
+      }),
+    ).rejects.toMatchObject({ reason: 'approval.human_required', by: 'mandate' })
+    for (const m of [other, lapsed, refused, handed]) {
       expect(m.opened).toEqual([])
       expect(await keptAwardOrders(m.store)).toEqual([])
       expect(await m.buying.threads()).toEqual([])
