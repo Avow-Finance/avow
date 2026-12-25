@@ -243,7 +243,7 @@ export const REASON_GUIDE: Record<ReasonCode, ReasonGuide> = {
   'setup.join_bought': {
     area: 'setup',
     happened:
-      "An agent of the business bought this, or something that may be the same, within the hour, and your person hadn't said to buy another, so nothing was booked.",
+      "An agent of the business bought or asked for this, or something that may be the same, within the hour, and your person hadn't said to buy another, so nothing was booked.",
     next: 'Ask your person to look at the setup page again. It shows what was bought and when, and they choose there whether to buy another.',
   },
   'setup.join_lapsed': {

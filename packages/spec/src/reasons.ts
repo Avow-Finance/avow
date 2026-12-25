@@ -494,7 +494,7 @@ export const REASON_CODES = {
   'setup.join_short':
     "The business's account holds less than the booking's reserve, so the agent didn't join it and nothing was booked",
   'setup.join_bought':
-    'An agent of the business bought this, or something that may be the same, within the hour, and the approval names no answer to that, so nothing was booked',
+    'An agent of the business bought or asked for this, or something that may be the same, within the hour, and the approval names no answer to that, so nothing was booked',
   'setup.join_lapsed':
     "The approval ran out before its transaction reached the business's lock, so the agent joined nothing and nothing was booked",
   'setup.proof_replaced':
