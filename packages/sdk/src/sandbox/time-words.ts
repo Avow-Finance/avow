@@ -103,6 +103,13 @@ export const dateWords = (day: number): string => {
   return `${WEEKDAYS[at.getUTCDay()]} ${at.getUTCDate()} ${MONTHS[at.getUTCMonth()]}`
 }
 
+/** A moment's time of day alone, such as "5:00 pm", for a sentence that already names its day. */
+export function clockWords(unix: bigint, offsetMinutes: number): string {
+  const at = new Date((Number(unix) + offsetMinutes * 60) * 1000)
+  const [h, m] = [at.getUTCHours(), at.getUTCMinutes()]
+  return `${h % 12 === 0 ? 12 : h % 12}:${String(m).padStart(2, '0')} ${h < 12 ? 'am' : 'pm'}`
+}
+
 /**
  * A moment in the person's time, such as "Fri 11 Dec, 5:00 pm (UTC+9)", or "the end of Sat 12 Dec
  * (UTC)" for the last second of a day there. Seconds are dropped, so it never reads later than the
@@ -114,6 +121,5 @@ export function momentWords(unix: bigint, offsetMinutes = 0): string {
   const zone = zoneWords(offsetMinutes)
   const [h, m, s] = [at.getUTCHours(), at.getUTCMinutes(), at.getUTCSeconds()]
   if (h === 23 && m === 59 && s === 59) return `the end of ${date} (${zone})`
-  const clock = `${h % 12 === 0 ? 12 : h % 12}:${String(m).padStart(2, '0')} ${h < 12 ? 'am' : 'pm'}`
-  return `${date}, ${clock} (${zone})`
+  return `${date}, ${clockWords(unix, offsetMinutes)} (${zone})`
 }

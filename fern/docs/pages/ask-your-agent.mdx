@@ -5,7 +5,7 @@ subtitle: Ask your agent in your own words what it booked, what's due, what you 
 ---
 
 <llms-only>
-If you're an agent, call `commitments` with your person's `timeZone`. Say the one short answer under `answers` that fits their question, as it is. When it says more bookings aren't listed, call it again with the `after` it names. Where it says "I don't know", say so. Give a reason for a seller only from `whyThisSeller`, and never from memory. The answer covers you alone, so say that when your person asks about all their agents.
+If you're an agent, call `commitments` with your person's `timeZone`. Say the one short answer under `answers` that fits their question, as it is. When it says more bookings aren't listed, call it again with the `after` it names. Where it says "I don't know", say so. Give a reason for a seller only from `whyThisSeller`, and never from memory. The answer covers you alone. When your person asks about all their agents, set `allAgents`, and when the answer opens by saying you can only see your own bookings, say that first.
 </llms-only>
 
 ## Overview
@@ -32,6 +32,20 @@ What have you committed me to, and what's due tomorrow?
 
 Each booking also comes with its receipt link, which anyone you send it to can open. A long history comes ten bookings at a time, the newest first and what has ended last.
 
+## Ask about all your agents
+
+```txt title="Ask any of your agents" wordWrap
+What have all my agents committed me to?
+```
+
+Any active agent can answer for every agent of your business and their workers. You hear the same four answers, and which agent made each booking, by the name it asked for authority under. The agent asks Avow which bookings there are and then reads each one on your lock.
+
+It never hears another agent's price, its reason for a seller, its limits or the words you asked it in. A job another agent booked is listed without its details, since its terms hold your words for the work.
+
+- **How much is left** is this agent's own figure. It can't see what your other agents have left.
+- **A booking missing from the list** doesn't go unsaid. The agent compares what your lock holds with what the listed bookings hold, and says how much it can't account for.
+- **When Avow can't tell it**, the agent says it can only see its own bookings and answers for those. That's so for an agent you stopped, one whose authority ended and every agent of a frozen business.
+
 ## Where each answer comes from
 
 | From | What it says |
@@ -43,7 +57,7 @@ Each booking also comes with its receipt link, which anyone you send it to can o
 
 ## What it can't tell you
 
-- **Your other agents.** An agent reads its own bookings alone, and its workers keep theirs in their own folders. Ask each agent.
+- **Why another agent chose a seller, or what it paid.** Ask that agent, or open Avow's console.
 - **A reason nobody recorded.** An agent keeps a reason when `want`, a setup or an award chose the seller. An order from an offer you handed it holds none, and neither does a booking made before 0.18.0.
 - **A late cancellation, when Avow doesn't answer.** The agent asks Avow about each accepted booking of its own past free cancellation. When Avow doesn't answer, or your business stopped the agent, it uses the record its folder kept of one, and otherwise says it can't see whether you cancelled late.
 - **A booking another key funded.** The answer counts one agent key only. An agent you connect again gets a new key, and what its earlier key booked is on that key's own page in Avow's console. When the folder records such a booking, the answer says how many it left out and gives the link to that page. A new folder knows of none, so it says where to look.

@@ -40,16 +40,24 @@ export interface Row {
   phase: Phase
 }
 
-export const isOpen = (r: Row): boolean =>
+export const isOpen = (r: Pick<Row, 'phase'>): boolean =>
   r.phase === 'waiting' || r.phase === 'accepted' || r.phase === 'charge' || r.phase === 'cancelled'
 
 /** Whether nothing says where the commitment stands. */
-export const isUnaccounted = (r: Row): boolean => r.phase === 'unread' || r.phase === 'absent'
+export const isUnaccounted = (r: Pick<Row, 'phase'>): boolean =>
+  r.phase === 'unread' || r.phase === 'absent'
 
 /** Whether a commitment can still be delivered, so its due date still counts. */
-export const isComing = (r: Row): boolean => r.phase === 'waiting' || r.phase === 'accepted'
+export const isComing = (r: Pick<Row, 'phase'>): boolean =>
+  r.phase === 'waiting' || r.phase === 'accepted'
 
-function phaseOf(c: SandboxCommitmentRecord, now: bigint): Phase {
+/** What a booking's phase rests on, whichever agent made it. */
+export type Standing = Pick<
+  SandboxCommitmentRecord,
+  'state' | 'acceptBy' | 'reported' | 'releaseDate' | 'cancellation' | 'lateCancellation'
+>
+
+export function phaseOf(c: Standing, now: bigint): Phase {
   switch (c.state) {
     case 'unread':
       return 'unread'
@@ -92,7 +100,7 @@ function byStanding(a: Row, b: Row): number {
  * that or the folder's record can say yes. Before then a cancellation would be on the lock, whatever
  * the folder says.
  */
-export function cancelledLate(c: SandboxCommitmentRecord): 'yes' | 'no' | 'unknown' {
+export function cancelledLate(c: Standing): 'yes' | 'no' | 'unknown' {
   if (c.state === 'reserved' || c.cancellation?.kind === 'free') return 'no'
   const { seen } = c.lateCancellation
   return seen === 'cancelled' ? 'yes' : seen === 'none' ? 'no' : 'unknown'
@@ -157,7 +165,7 @@ export function pageOf(
 }
 
 /** Where a commitment stands on the lock, opening with the lock's own word for its state. */
-function standsWords({ c, phase }: Row): string {
+export function standsWords({ c, phase }: { c: Pick<Standing, 'state'>; phase: Phase }): string {
   switch (c.state) {
     case 'unread':
       return "I couldn't read it on the lock just now, so I don't know where it stands."

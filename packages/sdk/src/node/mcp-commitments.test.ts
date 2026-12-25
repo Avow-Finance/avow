@@ -46,12 +46,15 @@ vi.mock('../lock.js', async (original) => ({
 vi.mock('../moderato.js', async (original) => ({
   ...(await original<typeof import('../moderato.js')>()),
   moderatoClient: () => ({
+    getBlock: async () => ({ number: 1n, timestamp: now() }),
     readContract: async (call: { functionName: string }) =>
-      call.functionName === 'getKey'
-        ? { isRevoked: lock.revoked }
-        : call.functionName === 'getRemainingLimitWithPeriod'
-          ? [lock.keyLeft, 0n]
-          : LOCK,
+      call.functionName === 'balanceOf'
+        ? 0n
+        : call.functionName === 'getKey'
+          ? { isRevoked: lock.revoked }
+          : call.functionName === 'getRemainingLimitWithPeriod'
+            ? [lock.keyLeft, 0n]
+            : LOCK,
   }),
 }))
 
@@ -308,6 +311,31 @@ describe('the commitments tool', () => {
       expect(unseen.isError).toBe(false)
       expect(unseen.text).toContain("I can't see that")
     }
+  }, 60_000)
+
+  it('asks Avow for every agent only when told to, and says when it can see only its own', async () => {
+    const { store, agent } = await folder()
+    await booked(store, 'a1')
+    const asked: string[] = []
+    const avow = (path: string) => {
+      asked.push(path)
+      return path === SANDBOX_PATHS.businessBookings
+        ? json({ bookings: [], more: false })
+        : noRoute()
+    }
+    const own = await agent(avow).call('commitments', {})
+    expect(asked).not.toContain(SANDBOX_PATHS.businessBookings)
+    expect(own.structured).toMatchObject({ covers: 'this_agent' })
+    const all = await agent(avow).call('commitments', { allAgents: true })
+    expect(asked).toContain(SANDBOX_PATHS.businessBookings)
+    expect(all.structured).toMatchObject({ covers: 'all_agents' })
+    const alone = await agent().call('commitments', {
+      allAgents: true,
+      after: `0x${'1'.repeat(64)}`,
+    })
+    expect(alone.text).toMatch(/^I can only see my own bookings right now/)
+    expect(alone.structured).toMatchObject({ covers: 'this_agent', total: 1, ownOnly: {} })
+    expect((await agent().call('commitments', { allAgents: 'yes' })).isError).toBe(true)
   }, 60_000)
 
   it('still answers once the agent was stopped, since its commitments stand', async () => {

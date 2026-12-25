@@ -40,7 +40,7 @@ const count = (rows: readonly Row[], phase: Row['phase']) =>
   rows.filter((r) => r.phase === phase).length
 
 /** A lead with as many of `items` as fit named after it, then with none. */
-const naming = (lead: string, items: readonly string[]): string[] => {
+export const naming = (lead: string, items: readonly string[]): string[] => {
   const most = Math.min(NAMED_MOST, items.length)
   const some = Array.from({ length: most }, (_, i) => most - i).map((n) =>
     n === items.length
@@ -287,25 +287,26 @@ export function heldAnswer(a: Counted): string {
   )
 }
 
-function leftSentence(a: Allowance): string {
+/** What the agent can still reserve, said of `who`. */
+export function leftSentence(a: Allowance, who: 'It' | 'This agent' = 'It'): string {
   switch (a.at) {
     case 'stopped':
-      return 'It was stopped, so it can reserve nothing more.'
+      return `${who} was stopped, so it can reserve nothing more.`
     case 'ended':
-      return 'Its authority has ended, so it can reserve nothing more.'
+      return `${who === 'It' ? 'Its' : "This agent's"} authority has ended, so it can reserve nothing more.`
     case 'unread':
-      return "I don't know how much more it can reserve."
+      return `I don't know how much more ${who === 'It' ? 'it' : 'this agent'} can reserve.`
     case 'open': {
       const now = reservable(a)
       const prices = pricesLeft(a.period)
       if (now === 0) {
         return prices === 0
-          ? 'It can reserve nothing more, since its limit on prices is used up.'
-          : 'It can reserve nothing more right now.'
+          ? `${who} can reserve nothing more, since its limit on prices is used up.`
+          : `${who} can reserve nothing more right now.`
       }
       // The day's limit is said only where it's the one that leaves the least.
       const today = a.dailyLeft === now && a.dailyLeft < a.left ? ' today' : ''
-      const most = `It can reserve up to ${usd(now)} more${today}`
+      const most = `${who} can reserve up to ${usd(now)} more${today}`
       if (a.period === null) return `${most}.`
       return prices === null
         ? `${most}, but I don't know how much its limit on prices still allows.`

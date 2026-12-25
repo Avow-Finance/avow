@@ -20,6 +20,7 @@ export {
   type SandboxSession,
   type ServicePreflight,
 } from './sandbox/agent.js'
+export type { BusinessBookingRecord, BusinessBookingsRead } from './sandbox/business-bookings.js'
 export type { SandboxCommitmentEvents } from './sandbox/commitment-events.js'
 export type { LateCancellationSeen } from './sandbox/late-cancellations.js'
 export type { OfferSearchInput, OfferSearchOutcome } from './sandbox/offer-search.js'

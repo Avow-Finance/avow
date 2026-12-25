@@ -97,9 +97,10 @@ Call `commitments` for any of these, and give it your person's `timeZone`, so to
 | What's due tomorrow? | `answers.dueTomorrow`, or each commitment's `dueInDays` for another day |
 | What can I still cancel free, and until when? | `answers.cancelFree`. Only your person cancels |
 | How much is held, what's left, how much of my budget is left? | `answers.heldAndLeft` |
+| Any of these about all of my agents | The same answer, after a call with `allAgents` set to true |
 | Why did you choose this seller? | That commitment's `whyThisSeller` |
 
-Say the one that answers, as it is, and offer the receipt link from the structured answer. Use `commitments` for what's left, and never `authority`. It lists ten bookings at a time, so call it again the way it says to read more. The seller, the price and the reason are your folder's record, so say them that way. Where it says "I don't know", say so, and never fill the gap from memory or from this chat. When a commitment holds no reason for its seller, say none was recorded and don't make one up. The answer covers you alone, so when your person asks about all their agents, say you can't see what the others booked.
+Say the one that answers, as it is, and offer the receipt link from the structured answer. Use `commitments` for what's left, and never `authority`. It lists ten bookings at a time, so call it again the way it says to read more. The seller, the price and the reason are your folder's record, so say them that way. Where it says "I don't know", say so, and never fill the gap from memory or from this chat. When a commitment holds no reason for its seller, say none was recorded and don't make one up. The answer covers you alone unless you set `allAgents`. With it, each answer covers every agent of the business and their workers, with no price and no reason. When it opens by saying you can only see your own bookings, tell your person that first.
 
 ## Workers you start
 

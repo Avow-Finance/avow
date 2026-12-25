@@ -105,9 +105,9 @@ export function commitmentsReport(asked: CommitmentsAsked): ToolAnswer {
 }
 
 const THIS_AGENT_ONLY =
-  "This covers this agent alone, and counts one agent key only, the one it holds now. It can't read what another agent of your business or one of its own workers booked, so ask each of those. An agent connected again has a new key, and what its earlier key booked is on that key's own page in Avow's console, at the link in console."
+  "This covers this agent alone, and counts one agent key only, the one it holds now. When your person asks about all their agents or its workers, call commitments again with allAgents. An agent connected again has a new key, and what its earlier key booked is on that key's own page in Avow's console, at the link in console."
 
-const ZONE_WORDS: Record<ClockFrom, readonly string[]> = {
+export const ZONE_WORDS: Record<ClockFrom, readonly string[]> = {
   call: [],
   computer: [
     "Times and days here are in this computer's time zone. When your person is somewhere else, call commitments again with timeZone.",

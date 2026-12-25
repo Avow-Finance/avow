@@ -94,6 +94,7 @@ import {
 } from './agent-count.js'
 import { findGpuQuotes, type GpuQuote, type GpuQuotes } from './booking-quotes.js'
 import { type BoughtItem, boughtItem, keptSubject } from './bought.js'
+import { type BusinessBookingsRead, businessBookings } from './business-bookings.js'
 import { type CancellationStanding, cancellationStanding } from './cancellation.js'
 import { stopLink } from './connect.js'
 import { loadSandboxDeployment, madeOn, processFetch, trustedFactory } from './deployment.js'
@@ -598,6 +599,12 @@ export interface SandboxAgent {
    * agent's commitments, and those of this agent's workers, are kept in their own folders.
    */
   commitments(): Promise<SandboxCommitmentRecord[]>
+  /**
+   * What every agent of the business booked, this one and its workers among them, each as the lock
+   * holds it now. It holds no price, no reason, no words of another agent's want and nobody's
+   * limits. Where this agent can't see the others it says so and never throws.
+   */
+  businessBookings(): Promise<BusinessBookingsRead>
   /**
    * How many of the folder's records `commitments` leaves out, since they don't read as a commitment
    * or name a lock that isn't the business's own.
@@ -1553,6 +1560,20 @@ function booker(m: {
           cancellation,
         }),
       )
+    },
+
+    async businessBookings() {
+      const { commitments } = await storedCommitments(m.store).catch(() => ({ commitments: [] }))
+      return businessBookings({
+        ...asking,
+        client,
+        token: deployment.token,
+        kept: new Map(
+          commitments.flatMap((c) =>
+            c.subject ? [[c.reference.commitmentId.toLowerCase(), c.subject] as const] : [],
+          ),
+        ),
+      })
     },
 
     async unreadableRecords() {
