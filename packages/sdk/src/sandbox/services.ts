@@ -1747,15 +1747,24 @@ export async function sandboxServices(o: MailboxOptions = {}): Promise<SandboxSe
       subject: discloseSection(quote.terms, quote.salt, 'subject'),
       acceptBy,
     })
+    // The lock, the seller's profile and the agent's newest mandate are read together, each afresh
+    // for this one reserve. Nothing is signed or asked for until all three are in.
+    const acting = context.acting()
+    const profile = context.supplierProfile(supplier)
+    acting.catch(() => {})
+    profile.catch(() => {})
     if (!(await context.held(commitmentId))) {
-      const result = await context.commit({
-        supplier: await context.supplierProfile(supplier),
-        terms: quote.terms,
-        salt: quote.salt,
-        agreement: quote.agreement,
-        supplierSignature: quote.supplierSignature,
-        ...(o.humanApproval ? { humanApproval: o.humanApproval } : {}),
-      })
+      const result = await context.commit(
+        {
+          supplier: await profile,
+          terms: quote.terms,
+          salt: quote.salt,
+          agreement: quote.agreement,
+          supplierSignature: quote.supplierSignature,
+          ...(o.humanApproval ? { humanApproval: o.humanApproval } : {}),
+        },
+        acting,
+      )
       if (result.ok) {
         fundedIn = result.commitment.reservedIn ?? null
       } else if (!(await context.held(commitmentId))) {

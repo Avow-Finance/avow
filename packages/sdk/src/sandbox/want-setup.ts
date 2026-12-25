@@ -28,6 +28,7 @@ import {
   type SetupDraftBusiness,
   type SetupProblem,
   type SetupRequest,
+  type SupplierProfile,
   sameHex,
   sameSetupBooking,
   serviceOfferTerms,
@@ -48,7 +49,7 @@ import {
 import { type Address, type Hex, isHash, toHex } from 'viem'
 import { sandboxAgent } from './agent.js'
 import { setupChosenWords } from './choice-words.js'
-import { loadSandboxDeployment } from './deployment.js'
+import { DEPLOYMENT_FILE_LASTS_MS, loadSandboxDeployment, processFetch } from './deployment.js'
 import {
   type FirmQuoteAsker,
   type FirmQuoteWithdrawn,
@@ -944,13 +945,21 @@ export async function proposeForWant(
     store?: SandboxStore
   } = {},
 ): Promise<WantSetupChoice> {
-  const send = o.fetch ?? ((input, init) => fetch(input, init))
+  const send = o.fetch ?? processFetch
   const screenUrl = o.screenUrl ?? SANDBOX_SCREEN_URL
   const deployment = () => loadSandboxDeployment(screenUrl, send)
   const profileOf = async (supplier: string) => {
     const profile = await sandboxSupplierProfile((await deployment()).apiUrl, supplier, send)
     if (!profile) throw new Error(`Avow has no sandbox supplier ${supplier}`)
     return profile
+  }
+  // The key a seller's quote is checked against is read once the quote is in, and the payee its
+  // booking names comes from that same answer. Avow checks both again when it takes the setup.
+  const checked = new Map<string, SupplierProfile>()
+  const signingKeyOf = async (supplier: string) => {
+    const profile = await profileOf(supplier)
+    checked.set(supplier, profile)
+    return profile.signingKey
   }
   const { store } = o
   return chooseForSetup(
@@ -962,8 +971,8 @@ export async function proposeForWant(
         const d = await deployment()
         return { arbiter: d.arbiter, day90SupplierShareBps: d.day90SupplierShareBps }
       },
-      payeeOf: async (supplier) => (await profileOf(supplier)).payee,
-      signingKeyOf: async (supplier) => (await profileOf(supplier)).signingKey,
+      payeeOf: async (supplier) => (checked.get(supplier) ?? (await profileOf(supplier))).payee,
+      signingKeyOf,
       choices: async () => o.choices ?? readSetupChoices(await deployment(), send),
       ...(store
         ? {
@@ -1705,6 +1714,18 @@ export async function bookSetupBooking(
   // The picked booking keeps the ask its approved terms rest on, and any other it held, such as a
   // quote a refresh replaced, goes too. With no ask known for those terms, none of its own does.
   const standing = picked && askFor(picked, approval.message.termsHash)
+  // The agent's limits and the sellers' names are read while the withdrawals go. All of it is in
+  // before anything is ordered.
+  const starting = sandboxAgent({
+    ...reach,
+    ...(read.store ? { store: read.store } : {}),
+    session: null,
+    log: () => {},
+  }).then(async (agent) => ({ agent, authorized: await agent.limits() }))
+  // Only the seller's name is taken from the list, never an offer or a price.
+  const listing = sandboxTestSellers({ ...reach, maxAge: DEPLOYMENT_FILE_LASTS_MS })
+  starting.catch(() => {})
+  listing.catch(() => {})
   const withdrawn = await withdrawOptions(
     withdraw ?? null,
     (options ?? []).flatMap((k) =>
@@ -1722,17 +1743,11 @@ export async function bookSetupBooking(
   const ordered = sameHex(approved, booked.booking.termsHash)
     ? booked
     : await bookingToOrder(booked, read, approved)
-  const agent = await sandboxAgent({
-    ...reach,
-    ...(read.store ? { store: read.store } : {}),
-    session: null,
-    log: () => {},
-  })
-  const authorized = await agent.limits()
+  const { agent, authorized } = await starting
   const supplier = ordered.offer.supplier
   // A setup books a test seller, named as the sandbox lists it, and one it no longer lists is
   // named by its id as a sandbox business no check has verified.
-  const sellers = await sandboxTestSellers(reach)
+  const sellers = await listing
   const listed = sellers.listed ? sellers.sellers.find((t) => t.businessId === supplier) : undefined
   const seller = listed
     ? { name: listed.name, testBusiness: true }
@@ -1796,7 +1811,7 @@ export async function optionWithdrawer(
 ): Promise<Pick<FirmQuoteAsker, 'withdraw'> | null> {
   const keyHex = (await loadAgentItem(store))?.agentKey ?? (await setupAskingKey(store))
   if (!keyHex) return null
-  const send = o.fetch ?? ((input, init) => fetch(input, init))
+  const send = o.fetch ?? processFetch
   const deployment = await loadSandboxDeployment(o.screenUrl ?? SANDBOX_SCREEN_URL, send)
   return sandboxFirmQuoteAsker({ deployment, keyHex, fetch: send })
 }
@@ -1920,7 +1935,7 @@ async function bookingToOrder(
   const standing = await readSetupStanding(read)
   const held = standing?.request.terms.booking
   if (!standing || held === undefined || sameSetupBooking(held, booked.booking)) throw unapproved()
-  const send = read.fetch ?? ((input, init) => fetch(input, init))
+  const send = read.fetch ?? processFetch
   const deployment = () => loadSandboxDeployment(read.screenUrl ?? SANDBOX_SCREEN_URL, send)
   const taken = await bookingAvowHolds(
     {

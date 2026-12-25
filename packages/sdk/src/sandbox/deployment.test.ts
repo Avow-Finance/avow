@@ -1,6 +1,6 @@
 import { toWire } from '@avow-finance/spec'
 import { type Address, getAddress } from 'viem'
-import { describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import {
   MODERATO_FACTORIES,
   MODERATO_FACTORY,
@@ -10,6 +10,7 @@ import {
 import { fakeChain } from '../test/fake-chain.js'
 import { deployment, LOCK, LOCK_BLOCK } from '../test/sandbox-business.js'
 import {
+  DEPLOYMENT_FILE_LASTS_MS,
   factoriesToRead,
   loadSandboxDeployment,
   oldestTrustedBlock,
@@ -17,6 +18,7 @@ import {
   trustedFactory,
 } from './deployment.js'
 import { liveKeys, lockCreatedIn } from './keys.js'
+import { sandboxTestSellers } from './test-sellers.js'
 import { trustedChainReader, trustedLockReaders } from './trusted-readers.js'
 
 const STRANGER: Address = '0x00000000000000000000000000000000000000ff'
@@ -119,6 +121,96 @@ describe('loading the sandbox deployment', () => {
         publishing({ ...deployment, factory: STRANGER }),
       ),
     ).rejects.toThrow(`the SDK trusts only ${MODERATO_FACTORY}`)
+  })
+})
+
+describe('how often the deployment file is read', () => {
+  afterEach(() => {
+    vi.useRealTimers()
+  })
+
+  /** A screen that counts its reads and answers each with what `answers` gives. */
+  function screen(answers: () => Response = () => Response.json(toWire(deployment))) {
+    const seen = { reads: 0 }
+    const send: typeof fetch = async () => {
+      seen.reads += 1
+      return answers()
+    }
+    return { seen, send }
+  }
+
+  it('is once for every call of a process, reads at the same moment among them', async () => {
+    const { seen, send } = screen()
+    const both = await Promise.all([
+      loadSandboxDeployment(undefined, send),
+      loadSandboxDeployment(undefined, send),
+    ])
+    expect(both[0]).toEqual(both[1])
+    await loadSandboxDeployment(undefined, send)
+    expect(seen.reads).toBe(1)
+    // Another screen, or another way of reaching it, is read for itself.
+    await loadSandboxDeployment('https://other.example.test', send)
+    expect(seen.reads).toBe(2)
+    const other = screen()
+    await loadSandboxDeployment(undefined, other.send)
+    expect(other.seen.reads).toBe(1)
+  })
+
+  it('is again once the read is old, so a server that runs for days finds a new deployment', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] })
+    let settings: unknown = deployment
+    const { seen, send } = screen(() => Response.json(toWire(settings)))
+    await loadSandboxDeployment(undefined, send)
+    const newer = (MODERATO_FACTORIES[2] as TrustedFactory).address
+    settings = { ...deployment, factory: newer }
+    vi.setSystemTime(Date.now() + DEPLOYMENT_FILE_LASTS_MS - 1)
+    expect(getAddress((await loadSandboxDeployment(undefined, send)).factory)).toBe(
+      getAddress(deployment.factory),
+    )
+    vi.setSystemTime(Date.now() + 1)
+    expect(getAddress((await loadSandboxDeployment(undefined, send)).factory)).toBe(
+      getAddress(newer),
+    )
+    expect(seen.reads).toBe(2)
+  })
+
+  it('is again after a read that failed or that the screen answered with an error', async () => {
+    const answers = [
+      () => {
+        throw new TypeError('fetch failed')
+      },
+      () => new Response('down', { status: 503 }),
+      () => Response.json(toWire(deployment)),
+    ]
+    const { seen, send } = screen(() => (answers.shift() as () => Response)())
+    await expect(loadSandboxDeployment(undefined, send)).rejects.toThrow("didn't answer")
+    await expect(loadSandboxDeployment(undefined, send)).rejects.toThrow("doesn't describe")
+    expect((await loadSandboxDeployment(undefined, send)).chainId).toBe(42431)
+    expect(seen.reads).toBe(3)
+  })
+
+  it('never makes a caller content with an older read wait on a newer one', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] })
+    let slow = false
+    const send: typeof fetch = () =>
+      slow ? new Promise(() => {}) : Promise.resolve(Response.json(toWire(deployment)))
+    await loadSandboxDeployment(undefined, send)
+    vi.setSystemTime(Date.now() + 6_000)
+    slow = true
+    // The sellers' list is read again and never answers, and the deployment is known all the same.
+    void sandboxTestSellers({ fetch: send })
+    expect((await loadSandboxDeployment(undefined, send)).chainId).toBe(42431)
+  })
+
+  it("is again within seconds for the test sellers' offers, whose prices can change", async () => {
+    vi.useFakeTimers({ toFake: ['Date'] })
+    const { seen, send } = screen()
+    await sandboxTestSellers({ fetch: send })
+    await sandboxTestSellers({ fetch: send })
+    expect(seen.reads).toBe(1)
+    vi.setSystemTime(Date.now() + 5_000)
+    await sandboxTestSellers({ fetch: send })
+    expect(seen.reads).toBe(2)
   })
 })
 

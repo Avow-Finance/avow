@@ -44,12 +44,71 @@ export function trustedFactory(chainId: number, address: Address): TrustedFactor
   return trustedFactories(chainId).find((f) => isAddressEqual(f.address, address)) ?? null
 }
 
-/** The deployment file the sandbox's screen publishes, as JSON, with the URL it came from. */
+/** The deployment file as it was read, with the URL it came from. */
+export interface DeploymentFile {
+  url: string
+  ok: boolean
+  json: unknown
+}
+
+/**
+ * The process's own fetch, for every call given none. It's one function, so the calls of one
+ * process share the deployment file they read, and it calls whatever `fetch` is when it's called.
+ */
+export const processFetch: typeof fetch = (input, init) => fetch(input, init)
+
+/**
+ * How long a process works from one read of the deployment file, in milliseconds. The file names
+ * the API, the chain and the factory, and grants nothing: the SDK checks the factory against the
+ * ones it trusts at every use, and Avow and the lock check the rest. It isn't kept for the life of
+ * the process, so a server that runs for days still finds a new deployment.
+ */
+export const DEPLOYMENT_FILE_LASTS_MS = 10 * 60_000
+
+/** What one fetch knows of the file at one URL: its last whole read, and the one on its way. */
+interface FileReads {
+  held: { at: number; file: DeploymentFile } | null
+  coming: { at: number; file: Promise<DeploymentFile> } | null
+}
+
+/** The reads each fetch made, by URL. */
+const filesRead = new WeakMap<typeof fetch, Map<string, FileReads>>()
+
+/**
+ * The deployment file the sandbox's screen publishes, as JSON, with the URL it came from. A read
+ * this process made with the same fetch at most `maxAge` milliseconds ago answers again, and a
+ * read on its way is shared, so a caller content with an older read never waits on another's newer
+ * one. A read that failed, or that the screen answered with an error, is never kept. With `maxAge`
+ * 0 the file is always read.
+ */
 export async function readDeploymentFile(
   screenUrl: string = SANDBOX_SCREEN_URL,
-  send: typeof fetch = (input, init) => fetch(input, init),
-): Promise<{ url: string; ok: boolean; json: unknown }> {
+  send: typeof fetch = processFetch,
+  maxAge: number = 0,
+): Promise<DeploymentFile> {
   const url = `${new URL(screenUrl).origin}${SANDBOX_DEPLOYMENT_PATH}`
+  // Kept by the fetch that ran, so one put in place of the process's own never meets its answers.
+  const by = send === processFetch ? globalThis.fetch : send
+  const byUrl = filesRead.get(by) ?? new Map<string, FileReads>()
+  filesRead.set(by, byUrl)
+  const reads = byUrl.get(url) ?? { held: null, coming: null }
+  byUrl.set(url, reads)
+  const at = Date.now()
+  const { held, coming } = reads
+  if (held && at - held.at < maxAge) return held.file
+  if (coming && at - coming.at < maxAge) return coming.file
+  const read = { at, file: fetchDeploymentFile(url, send) }
+  reads.coming = read
+  try {
+    const file = await read.file
+    if (file.ok && (reads.held === null || reads.held.at <= at)) reads.held = { at, file }
+    return file
+  } finally {
+    if (reads.coming === read) reads.coming = null
+  }
+}
+
+async function fetchDeploymentFile(url: string, send: typeof fetch): Promise<DeploymentFile> {
   let response: Response
   try {
     response = await send(url, { signal: AbortSignal.timeout(15_000) })
@@ -64,7 +123,7 @@ export async function readDeploymentFile(
  * SDK trusts on that chain, so a changed settings file can't point the sandbox, or its verifier,
  * at another factory's locks.
  */
-export function deploymentOf(file: { url: string; ok: boolean; json: unknown }): SandboxDeployment {
+export function deploymentOf(file: DeploymentFile): SandboxDeployment {
   const parsed = parseSandboxDeployment(file.json)
   if (!file.ok || !parsed.ok) throw new Error(`${file.url} doesn't describe a testnet deployment`)
   const { chainId, factory } = parsed.value
@@ -77,12 +136,15 @@ export function deploymentOf(file: { url: string; ok: boolean; json: unknown }):
   return parsed.value
 }
 
-/** The facts of the deployment the sandbox's screen runs against, as it publishes them. */
+/**
+ * The facts of the deployment the sandbox's screen runs against, as it publishes them, from a read
+ * at most `DEPLOYMENT_FILE_LASTS_MS` old.
+ */
 export async function loadSandboxDeployment(
   screenUrl: string = SANDBOX_SCREEN_URL,
-  send: typeof fetch = (input, init) => fetch(input, init),
+  send: typeof fetch = processFetch,
 ): Promise<SandboxDeployment> {
-  return deploymentOf(await readDeploymentFile(screenUrl, send))
+  return deploymentOf(await readDeploymentFile(screenUrl, send, DEPLOYMENT_FILE_LASTS_MS))
 }
 
 /**
