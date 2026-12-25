@@ -4,7 +4,7 @@ import { type Address, createClient, custom, type Hex, keccak256, maxUint256 } f
 import { generatePrivateKey, privateKeyToAccount } from 'viem/accounts'
 import { tempoModerato } from 'viem/chains'
 import { Account, Relay } from 'viem/tempo'
-import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 /**
  * A fake chain behind viem's actions, so the sender's own logic runs without a node. It moves on
@@ -58,6 +58,8 @@ const node = vi.hoisted(() => {
     /** How many calls after its block is made a rewrite adds the transaction to it. */
     reorgDelay: 2,
     receiptErrors: 0,
+    /** When the node was asked for a receipt, in epoch milliseconds. */
+    receiptAsked: [] as number[],
     blockErrors: 0,
     blockNumberErrors: 0,
     /** Reads of a block the node fails, by number, counting down. */
@@ -227,6 +229,7 @@ vi.mock('viem/actions', () => ({
   getTransactionReceipt: async (_client: unknown, { hash }: { hash: string }) => {
     node.tick()
     const s = node.state
+    s.receiptAsked.push(Date.now())
     if (s.receiptErrors > 0) {
       s.receiptErrors--
       throw new Error('502 Bad Gateway')
@@ -243,6 +246,7 @@ vi.mock('viem/actions', () => ({
 }))
 
 const {
+  SEND_LIMITS,
   SendError,
   SPONSORED_PRIORITY_FEE_PERCENT,
   sendOwn,
@@ -706,6 +710,72 @@ describe('signing a transaction now and sending it later', () => {
     const e = await failure(sendSigned({ client, transaction: again, limits }))
     expect(e.outcome).toBe('failed')
     expect(node.state.sent.filter((b) => b === again)).toHaveLength(1)
+  })
+})
+
+describe('how soon a landed transaction is heard', () => {
+  /** The limits every caller sends with unless it names its own, with a shorter time to give up. */
+  const paced = { ...SEND_LIMITS, receiptTimeout: 20_000 }
+  afterEach(() => {
+    vi.useRealTimers()
+  })
+
+  it.each([
+    [
+      "a business's reserve",
+      () =>
+        sendSponsored({
+          client,
+          account: sender as never,
+          calls: CALLS,
+          sponsor: cosign,
+          limits: paced,
+        }),
+    ],
+    [
+      "a seller's acceptance",
+      () => sendOwn({ client, account: sender as never, calls: CALLS, limits: paced }),
+    ],
+  ])('is within half a second for %s, where it was two', async (_what, sending) => {
+    vi.useFakeTimers()
+    node.state.outcomes = ['success']
+    // The node has no receipt at the first look and has it from the next.
+    node.state.receiptErrors = 1
+    const started = Date.now()
+    const landed = sending()
+    await vi.runAllTimersAsync()
+    expect((await landed).status).toBe('success')
+    expect(Date.now() - started).toBe(500)
+    expect(node.state.signings).toBe(1)
+    expect(node.state.sent).toHaveLength(1)
+  })
+
+  it('looks often for ten seconds only, and gives up when it always did', async () => {
+    vi.useFakeTimers()
+    node.state.outcomes = ['success']
+    node.state.receiptErrors = 1_000_000
+    const started = Date.now()
+    const failed = failure(
+      sendSponsored({
+        client,
+        account: sender as never,
+        calls: CALLS,
+        sponsor: cosign,
+        limits: paced,
+      }),
+    )
+    await vi.runAllTimersAsync()
+    expect((await failed).outcome).toBe('unknown')
+    // The first rest that ends past the twenty seconds, as with a plain two-second pause.
+    expect(Date.now() - started).toBe(22_000)
+    const looks = node.state.receiptAsked.map((at) => at - started)
+    // Four looks in each two seconds while it's fresh, then one, so fifteen reads more at most.
+    expect(looks.filter((at) => at < 10_000)).toHaveLength(20)
+    expect(looks.filter((at) => at >= 10_000)).toEqual([
+      10_000, 12_000, 14_000, 16_000, 18_000, 20_000, 22_000,
+    ])
+    expect(node.state.signings).toBe(1)
+    expect(node.state.sent).toHaveLength(1)
   })
 })
 
