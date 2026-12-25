@@ -42,7 +42,9 @@ export function refusalCodeOf(error: unknown): ReasonCode | null {
 export function withNextStep(text: string, code: string | null | undefined): string {
   const step = refusalNextStep(code)
   if (step === null || text.includes(step)) return text
-  const said = code === 'agent.revoked' && !text.startsWith(REVOKED_KEY_LEAD) ? STOPPED_AGENT : text
+  // A funded order's own words say what's reserved beside that it was stopped, so they stay.
+  const told = text.startsWith(REVOKED_KEY_LEAD) || text.includes(STOPPED_AGENT)
+  const said = code === 'agent.revoked' && !told ? STOPPED_AGENT : text
   return `${said}\n\n${step}`
 }
 

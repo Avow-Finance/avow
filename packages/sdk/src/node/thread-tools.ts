@@ -8,6 +8,7 @@ import {
   type ThreadOrder,
   threadStateAt,
 } from '@avow-finance/spec'
+import { STOPPED_AGENT } from '../sandbox/key-standing.js'
 import { SellerMandateRefusal } from '../sandbox/seller-mandate.js'
 import type { SandboxServices } from '../sandbox/services.js'
 import { micros } from '../sandbox/terms.js'
@@ -292,7 +293,7 @@ export function threadOutcomeSentence(
     return 'The thread ran out of time with no answer, and nothing was reserved.'
   }
   return outcome.order.status === 'reserved'
-    ? `The thread stopped after it was funded, with reason code ${outcome.reason}.`
+    ? `The thread stopped after it was funded, with reason code ${outcome.reason}.${outcome.reason === 'agent.revoked' ? ` ${STOPPED_AGENT}` : ''}`
     : `The thread ended with reason code ${outcome.reason}, and nothing was reserved.`
 }
 

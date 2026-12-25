@@ -28,6 +28,9 @@ vi.mock('../lock.js', async (original) => ({
 }))
 
 const { mcpAgent } = await import('./mcp.js')
+const { refusedAnswer, withNextStep } = await import('./next-step.js')
+const { outcomeSentence } = await import('./services.js')
+const { threadOutcomeSentence } = await import('./thread-tools.js')
 
 /** An MCP agent in a folder holding an agent the business approved earlier. */
 async function folderAgent(avowKnows = false) {
@@ -109,6 +112,9 @@ describe('an agent its person stopped, asked to act', () => {
     ['book', { ...gpu, reserve: 10 }],
     ['order', { offer, quantity: 1 }],
     ['negotiate', { offer, quantity: 1 }],
+    // Reading an order, which may hold money, books nothing and says nothing of whether it does.
+    ['order', { order: 'ab'.repeat(16) }],
+    ['negotiate', { order: 'ab'.repeat(16) }],
     ['search_offers', { query: 'ping', budget: 5 }],
     ['top_up', {}],
     ['request_change', { kind: 'raise_limit', limit: 'open_reserves', to: 2000 }],
@@ -126,11 +132,39 @@ describe('an agent its person stopped, asked to act', () => {
     const { agent } = await folderAgent(true)
     const answer = await agent.call(tool, args)
     expect(answer.text).toMatch(
-      /^Your person stopped this agent, so nothing was booked, and booking again takes a new agent connected to the business\.\n\n/,
+      /^Your person stopped this agent, so it can't book anything new, and booking again takes a new agent connected to the business\. What it already reserved or booked keeps its terms\.\n\n/,
     )
     expect(answer.text).toContain(REASON_GUIDE['agent.revoked'].next)
-    expect(answer.text).not.toMatch(/service\.unavailable|again in a little while/)
+    expect(answer.text).not.toMatch(
+      /nothing was (?:booked|reserved)|service\.unavailable|again in a little while/,
+    )
     expect(answer.structured.nextStep).toMatchObject({ code: 'agent.revoked' })
+  })
+})
+
+describe('an order or a thread its person stopped the agent in the middle of', () => {
+  const ended = (status: string) =>
+    ({ ok: false, reason: 'agent.revoked', turn: null, order: { status } }) as never
+
+  it.each([
+    ['order', outcomeSentence],
+    ['thread', threadOutcomeSentence],
+  ] as const)('keeps saying the %s was funded', (what, sentence) => {
+    const { text } = refusedAnswer(
+      { text: `Order ab. ${sentence(ended('reserved'))}`, structured: {}, isError: true },
+      'agent.revoked',
+    )
+    expect(text).toMatch(
+      new RegExp(
+        `^Order ab\\. The ${what} stopped after it was funded, .+ Your person stopped this`,
+      ),
+    )
+    expect(text).toContain('What it already reserved or booked keeps its terms.')
+    expect(text).not.toMatch(/nothing was (?:booked|reserved)/)
+    expect(text).toContain(REASON_GUIDE['agent.revoked'].next)
+    // One that ended with nothing reserved hears that the agent was stopped, and no more.
+    const none = withNextStep(sentence(ended('closed')), 'agent.revoked')
+    expect(none).toMatch(/^Your person stopped this agent, /)
   })
 })
 

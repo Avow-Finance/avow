@@ -24,10 +24,11 @@ export const REVOKED_KEY_LEAD =
 
 /**
  * What a stopped agent hears first when it tries to check, book or ask for anything, whichever call
- * it made. It says who stopped it, that nothing was booked and what booking again takes.
+ * it made. It says who stopped it and what booking again takes. An order it reads may hold money, so it
+ * says what stands and never that nothing was booked.
  */
 export const STOPPED_AGENT =
-  'Your person stopped this agent, so nothing was booked, and booking again takes a new agent connected to the business.'
+  "Your person stopped this agent, so it can't book anything new, and booking again takes a new agent connected to the business. What it already reserved or booked keeps its terms."
 
 /** The lead and the guide's next step, as one refusal reads them. */
 export const revokedKeyText = (): string =>
