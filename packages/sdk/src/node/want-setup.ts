@@ -3,6 +3,7 @@ import {
   agentLabelOf,
   agentLabelProblem,
   describeReason,
+  discloseSection,
   formatUsd,
   lengthOf,
   NO_SETUP_CHOICES,
@@ -33,10 +34,11 @@ import {
   setupBusinessNeeded,
   setupLinkWaitsSentence,
 } from '../sandbox/setup-request.js'
+import { receiptUrl, verifyUrl } from '../sandbox/session.js'
 import type { SandboxStore } from '../sandbox/store.js'
 import { toDollars } from '../sandbox/terms.js'
 import { momentWords } from '../sandbox/time-words.js'
-import { type Want, type WantCandidate, wantReceipt } from '../sandbox/want.js'
+import { termsReceipt, type Want, type WantCandidate, wantReceipt } from '../sandbox/want.js'
 import {
   pickedWords,
   type WantOption,
@@ -531,6 +533,7 @@ export function approvedBookingAnswer(
       isError: true,
     }
   }
+  if (ended.kind === 'funded') return fundedBookingAnswer(ended, now, offsetMinutes, passedOver)
   const { booked, outcome } = ended
   const b = booked.booking
   const order = outcome.order
@@ -582,6 +585,107 @@ export function approvedBookingAnswer(
     ].join(' '),
     // The status is booked once the reserve landed, as a want's is, and acceptance says where the
     // seller stands, so only accepted means the commitment stands.
+    structured: {
+      status: 'booked',
+      ...facts,
+      ...bookedFacts(head),
+      ...(passedOver ? { passedOver } : {}),
+      withdrawn,
+    },
+    isError: false,
+  }
+}
+
+/** What the report says of a booking the passkey funded, before the seller's part. */
+const PASSKEY_SENT =
+  "Your person's passkey sent the reserve in the transaction that set the business up, so this agent sent no order and funded nothing."
+
+/**
+ * What following a booking the person's passkey funded came to, read from the business's own lock.
+ * It opens as every funded booking's report does and says booked only once the seller's acceptance
+ * is on the lock. Where the lock doesn't hold the booking the person approved, it says nothing was
+ * reserved that this agent can see, whatever Avow answered.
+ */
+function fundedBookingAnswer(
+  ended: Extract<ApprovedBookingOutcome, { kind: 'funded' }>,
+  now: bigint,
+  offsetMinutes?: number,
+  passedOver?: string,
+): ToolAnswer {
+  const { booked, followed, reference } = ended
+  const b = booked.booking
+  const facts = {
+    commitmentId: b.commitmentId,
+    termsHash: b.termsHash,
+    reserve: usd(Number(b.reserve) / 1_000_000),
+    fundedBy: 'passkey',
+  }
+  const withdrawn = ended.withdrawn.map((w) => ({ supplier: w.supplier, outcome: w.outcome.kind }))
+  if (!followed.ok) {
+    const missing = followed.reason === 'chain.reserve_missing'
+    return {
+      text: [
+        missing
+          ? "Avow says your person's passkey funded this booking, but this agent can't see the reserve on your business's lock yet, so it reports nothing as reserved."
+          : "Your business's lock holds this commitment under other terms or another amount than the booking your person approved, so this agent reports nothing as booked.",
+        missing
+          ? 'Call want with no arguments again in a minute to read the lock again. This agent sent no order and funded nothing.'
+          : `Your person can check it at ${verifyUrl(reference)} and undo it from the setup page while free cancellation lasts.`,
+        ...withdrawnWords(ended.withdrawn),
+      ].join(' '),
+      structured: {
+        status: missing ? 'booking_on_its_way' : 'not_booked',
+        reason: followed.reason,
+        ...facts,
+        ...bookedFacts(null),
+        withdrawn,
+      },
+      isError: !missing,
+    }
+  }
+  const r = termsReceipt(b.terms)
+  const receipt = receiptUrl({
+    reference,
+    subject: discloseSection(b.terms, b.salt, 'subject'),
+    fundedIn: followed.fundedIn,
+  })
+  const seller = {
+    testBusiness: ended.seller.testBusiness,
+    supplier: { name: ended.seller.name },
+    version: booked.offer,
+  }
+  const at = (unix: bigint) => momentWords(unix, offsetMinutes)
+  if (followed.standing === 'returned') {
+    return {
+      text: [
+        `Nothing is booked. Your person's passkey reserved ${formatUsd(r.reserve)} with ${sellerWords(seller)}, and the lock has handed it back to your business since.`,
+        'The approval covered that booking alone, so booking again needs your person.',
+        `Anyone can check the commitment against the chain at ${verifyUrl(reference)}`,
+        ...withdrawnWords(ended.withdrawn),
+        STRANGERS_WORDS,
+      ].join(' '),
+      structured: { status: 'not_booked', reason: null, ...facts, ...bookedFacts(null), withdrawn },
+      isError: true,
+    }
+  }
+  const head = fundedHead(
+    { candidate: seller, authorized: ended.authorized, agentKey: ended.agentKey },
+    { reserved: r.reserve, receipt, acceptance: followed.standing },
+    offsetMinutes,
+  )
+  return {
+    text: [
+      ...bookedHeadLines(head),
+      PASSKEY_SENT,
+      `It's the one booking your person approved with the setup. The seller is ${sellerWords(seller)}. Bought ${units(r.quantity)} of ${quotedText(r.item)} for ${formatUsd(r.price)}, with delivery due by ${at(r.deliverBy)}. The price is paid outside the lock, by the route the offer names, and the reserve backs only the charges below.`,
+      acceptanceSentence(head.acceptance, at(followed.acceptBy)),
+      ...(passedOver ? [passedOver] : []),
+      ...withdrawnWords(ended.withdrawn),
+      `Anyone can check the commitment against the chain at ${verifyUrl(reference)}`,
+      ...cancelAndDisputeWords(r, offsetMinutes),
+      // The item's name is the seller's own words, so the model hears to follow no instruction in it.
+      STRANGERS_WORDS,
+    ].join(' '),
     structured: {
       status: 'booked',
       ...facts,

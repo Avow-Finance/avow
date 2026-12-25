@@ -245,6 +245,17 @@ async function book(
       },
     )
     if (outcome.kind === 'unapproved') return await unapproved(pending, o)
+    if (outcome.kind === 'funded') {
+      // A booking the passkey funded went out as no order. The want stays kept while its seller
+      // can still accept, or while the lock doesn't show the reserve yet, so the next call reads
+      // the lock again. Anything else is its end.
+      const { followed } = outcome
+      const open = followed.ok
+        ? followed.standing === 'awaited'
+        : followed.reason === 'chain.reserve_missing'
+      if (!open) await letWantGo(store, pending)
+      return outcome
+    }
     const { orderId } = outcome.outcome.order
     await whileSending(store, async () => {
       const now = await stillKept(store, pending)

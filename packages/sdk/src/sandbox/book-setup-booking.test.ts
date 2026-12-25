@@ -9,23 +9,29 @@ const served: {
   approved: Hex | null
   commitment: Hex | null
   request: SetupRequest | null
+  /** The transaction Avow says the person's passkey funded the booking in, when it did. */
+  fundedIn: Hex | null
 } = {
   approved: null,
   commitment: null,
   request: null,
+  fundedIn: null,
 }
 
 vi.mock('./setup-request.js', async (original) => ({
   ...(await original<typeof import('./setup-request.js')>()),
-  readSetupBooking: async () =>
-    served.approved === null
-      ? null
-      : {
-          message: {
-            termsHash: served.approved,
-            ...(served.commitment ? { commitmentId: served.commitment } : {}),
+  readSetupBookingAnswer: async () => ({
+    booking:
+      served.approved === null
+        ? null
+        : {
+            message: {
+              termsHash: served.approved,
+              ...(served.commitment ? { commitmentId: served.commitment } : {}),
+            },
           },
-        },
+    ...(served.fundedIn ? { fundedIn: served.fundedIn } : {}),
+  }),
   readSetupStanding: async () =>
     served.request && { request: served.request, link: '', pairingCode: '' },
   readSetupCeilings: async () => NO_SETUP_CEILINGS,
@@ -45,7 +51,11 @@ vi.mock('./supplier-profile.js', () => ({
 vi.mock('./agent.js', () => ({
   sandboxAgent: async () => ({
     limits: async () => ({}),
-    mandate: { message: { agentKey: '0x00000000000000000000000000000000000a6e47' } },
+    mandate: {
+      chainId: 42431,
+      lock: '0x00000000000000000000000000000000000010c4',
+      message: { agentKey: '0x00000000000000000000000000000000000a6e47' },
+    },
   }),
 }))
 vi.mock('./test-sellers.js', () => ({ sandboxTestSellers: async () => ({ listed: false }) }))
@@ -84,6 +94,7 @@ describe("funding a setup's booking", () => {
     served.approved = null
     served.commitment = null
     served.request = null
+    served.fundedIn = null
   })
 
   it('orders the refresh Avow holds when the approval names it, though the folder kept the first', async () => {
@@ -136,6 +147,52 @@ describe("funding a setup's booking", () => {
     const ended = await bookSetupBooking(s.services, first, {})
     expect(ended.kind === 'ordered' && ended.booked).toBe(first)
     expect(s.bought).toHaveLength(1)
+  })
+
+  it('sends no order for a booking the passkey funded, and follows it on the lock', async () => {
+    served.approved = first.booking.termsHash
+    served.fundedIn = `0x${'f0'.repeat(32)}`
+    const s = services()
+    const followed: unknown[] = []
+    const ended = await bookSetupBooking(
+      {
+        ...s.services,
+        followFunded: async (p) => {
+          followed.push(p)
+          return { ok: true, fundedIn: p.fundedIn, standing: 'awaited', acceptBy: NOW + 900n }
+        },
+      },
+      first,
+      {},
+    )
+    expect(s.bought).toEqual([])
+    expect(followed).toEqual([
+      expect.objectContaining({
+        booking: first.booking,
+        offer: first.offer,
+        quantity: first.quantity,
+        fundedIn: served.fundedIn,
+      }),
+    ])
+    expect(ended).toMatchObject({
+      kind: 'funded',
+      booked: first,
+      followed: { ok: true, standing: 'awaited' },
+      reference: {
+        commitmentId: first.booking.commitmentId,
+        termsHash: first.booking.termsHash,
+        lock: '0x00000000000000000000000000000000000010c4',
+        side: 'buyer',
+      },
+    })
+  })
+
+  it("orders nothing for a funded booking where the services can't follow one", async () => {
+    served.approved = first.booking.termsHash
+    served.fundedIn = `0x${'f0'.repeat(32)}`
+    const s = services()
+    await expect(bookSetupBooking(s.services, first, {})).rejects.toThrow(/can't follow/)
+    expect(s.bought).toEqual([])
   })
 
   it('orders the option the person picked and withdraws every other before it orders', async () => {

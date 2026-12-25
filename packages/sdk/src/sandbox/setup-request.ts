@@ -12,6 +12,8 @@ import {
   type ReasonCode,
   SANDBOX_PATHS,
   type SandboxDeployment,
+  PASSKEY_FUNDS_HEADER,
+  PASSKEY_FUNDS_READ,
   SETUP_BOOKING_REFRESH_HEADER,
   SETUP_BOOKING_REFRESH_READ,
   SETUP_CANCELLATION_HEADER,
@@ -406,7 +408,8 @@ const readBookingAnswer = (json: unknown) => {
 function setupClient(deployment: SandboxDeployment, keyHex: Hex, send: typeof fetch) {
   const key = openRequestKey(keyHex)
   // It reads why a setup was cancelled and where its booking stands for refreshing, so it asks
-  // Avow to say both.
+  // Avow to say both. It also follows a booking its person's passkey funded, and says so, since
+  // Avow lets a passkey fund one only for an agent that won't then try to fund it again.
   const ask = avowRequests({
     baseUrl: deployment.apiUrl,
     key,
@@ -415,6 +418,7 @@ function setupClient(deployment: SandboxDeployment, keyHex: Hex, send: typeof fe
     headers: {
       [SETUP_CANCELLATION_HEADER]: SETUP_MOVE_READ,
       [SETUP_BOOKING_REFRESH_HEADER]: SETUP_BOOKING_REFRESH_READ,
+      [PASSKEY_FUNDS_HEADER]: PASSKEY_FUNDS_READ,
     },
   })
   const domain = { chainId: deployment.chainId, verifyingContract: deployment.factory }
@@ -1107,6 +1111,18 @@ export async function cancelSetup(o: SetupCallOptions = {}): Promise<SetupStandi
 export async function readSetupBooking(
   o: SetupCallOptions = {},
 ): Promise<SetupBookingAnswer['booking']> {
+  return (await readSetupBookingAnswer(o))?.booking ?? null
+}
+
+/**
+ * Avow's whole answer about the one booking the folder's setup approved, or null when the folder
+ * started no setup: the approval `readSetupBooking` gives and, where the person's passkey funded
+ * the reserve itself, the transaction Avow says it landed in. That transaction is Avow's word, so
+ * whoever follows it reads the lock before it says anything was reserved.
+ */
+export async function readSetupBookingAnswer(
+  o: SetupCallOptions = {},
+): Promise<SetupBookingAnswer | null> {
   const held = await folderSetup(o)
-  return held ? (await held.client.booking(held.requestId)).booking : null
+  return held ? held.client.booking(held.requestId) : null
 }

@@ -75,7 +75,9 @@ import { awardedClearing } from './awarded-sale.js'
 import { keptSubject } from './bought.js'
 import { wantChosenWords } from './choice-words.js'
 import { choiceOf, keepChoice } from './choices.js'
+import { moderatoUsdToken } from '../moderato.js'
 import { pause } from './connect.js'
+import { type FundedBooking, type FundedFollow, followFunded } from './funded-follow.js'
 import { firmQuotedVersion, keepFirmQuote } from './firm-quote-kept.js'
 import {
   type FirmQuoteOptInDeps,
@@ -702,6 +704,13 @@ export interface SandboxServices {
       signal?: AbortSignal
     },
   ): Promise<ServiceBuyOutcome>
+  /**
+   * Follows a booking the person's passkey funded, which a setup's page sends in the transaction
+   * that sets the business up. It sends no order, asks for no reserve and signs nothing. It reads
+   * the commitment from the business's own lock, holds it to the booking the person approved,
+   * keeps it with the commitments this agent lists, and waits for the seller's acceptance.
+   */
+  followFunded(p: FundedBooking): Promise<FundedFollow>
   /**
    * Withdraws an order this agent's business sent, before it's funded, which any active agent of
    * the business can do, and answers with the order as it now stands. Nothing is reserved, and a
@@ -1782,6 +1791,48 @@ export async function sandboxServices(o: MailboxOptions = {}): Promise<SandboxSe
     return { ok: true, order: waited.order }
   }
 
+  /** Adds a commitment the passkey funded to the ones this agent lists, once, as `record` does. */
+  const recordFunded: Parameters<typeof followFunded>[0]['record'] = (booking, held, fundedIn) =>
+    inTurn(store, async () => {
+      const reference: CommitmentReference = {
+        kind: 'commitment',
+        chainId: deployment.chainId,
+        lock: business.lock,
+        commitmentId: booking.commitmentId,
+        side: 'buyer',
+        termsHash: booking.termsHash,
+      }
+      const made = await loadCommitments(store)
+      if (made.some((c) => c.reference.commitmentId === reference.commitmentId)) return
+      const chosen = await choiceOf(store, booking.commitmentId)
+      await addCommitment(store, {
+        reference,
+        amount: booking.terms.backing.amount,
+        supplier: booking.supplier,
+        // The mandate the lock counts the reserve under, which the agent never signed for.
+        mandateHash: held.mandateHash,
+        madeAt: systemClock(),
+        price: termsPrice(booking.terms),
+        ...keptSubject(booking.terms, booking.salt),
+        fundedIn,
+        ...(chosen === null ? {} : { chosen }),
+      })
+    })
+
+  const follow = (p: FundedBooking): Promise<FundedFollow> =>
+    followFunded(
+      {
+        held: context.held,
+        decimals: moderatoUsdToken(deployment.token).decimals,
+        intents,
+        goods: unitsOf,
+        record: recordFunded,
+        now: systemClock,
+        pause: (ms, signal) => pause(ms, signal).catch(() => {}),
+      },
+      p,
+    )
+
   // The supplier's side.
 
   async function inbox(): Promise<ServiceOrder[]> {
@@ -2764,6 +2815,7 @@ export async function sandboxServices(o: MailboxOptions = {}): Promise<SandboxSe
     purchaseId: intents.idOf,
     purchaseAt: intents.standing,
     buy,
+    followFunded: follow,
     withdrawOrder,
     findForWant,
     tenderForWant,

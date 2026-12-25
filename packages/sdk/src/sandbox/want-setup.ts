@@ -1,4 +1,5 @@
 import {
+  type CommitmentReference,
   type DeclineReason,
   enforceableTerms,
   formatUsd,
@@ -59,12 +60,14 @@ import type { MandateLimits } from './mandate-limits.js'
 import type { OrderClaim } from './order-claim.js'
 import { bookingAvowHolds, bookingFromQuote } from './quoted-booking.js'
 import { roundedUpLimit, roundedUpWithin } from './rounded-limit.js'
+import type { FundedFollow } from './funded-follow.js'
 import type { SandboxServices, ServiceBuyOutcome } from './services.js'
 import { SANDBOX_SCREEN_URL } from './session.js'
 import {
   cancelSetup,
   prepareSetupKey,
   readSetupBooking,
+  readSetupBookingAnswer,
   readSetupCeilings,
   readSetupChoices,
   readSetupStanding,
@@ -1635,6 +1638,22 @@ export type ApprovedBookingOutcome =
       /** What came of withdrawing each option the person didn't pick, none for one booking. */
       withdrawn: WantWithdrawal[]
     }
+  /**
+   * The person's passkey funded the booking in the transaction that set the business up, so the
+   * agent sent no order and asked for no reserve. `followed` is what its business's lock shows of
+   * it, or that the lock doesn't hold the booking the person approved.
+   */
+  | {
+      kind: 'funded'
+      booked: BookedWant
+      followed: FundedFollow
+      /** Where the commitment sits on the business's lock, for the receipt and the check link. */
+      reference: CommitmentReference
+      seller: { name: string; testBusiness: boolean }
+      authorized: MandateLimits
+      agentKey: Address
+      withdrawn: WantWithdrawal[]
+    }
 
 /** Nothing can book what a setup approved any more, for the reason said, so asking again is no use. */
 export class SetupBookingOver extends Error {
@@ -1650,7 +1669,8 @@ export class SetupBookingOver extends Error {
  * `avow-sandbox want` both fund a setup's booking here.
  */
 export async function bookSetupBooking(
-  services: Pick<SandboxServices, 'buy'> & Partial<Pick<SandboxServices, 'reportWant'>>,
+  services: Pick<SandboxServices, 'buy'> &
+    Partial<Pick<SandboxServices, 'reportWant' | 'followFunded'>>,
   kept: BookedWant,
   o: SetupCallOptions &
     Pick<Parameters<SandboxServices['buy']>[0], 'onStep' | 'signal' | 'pollEvery'> & {
@@ -1683,8 +1703,10 @@ export async function bookSetupBooking(
     reports,
     ...read
   } = o
-  const approval = await readSetupBooking(read)
+  const answer = await readSetupBookingAnswer(read)
+  const approval = answer?.booking ?? null
   if (!approval) return { kind: 'unapproved' }
+  const fundedIn = answer?.fundedIn
   const reach = {
     ...(read.screenUrl === undefined ? {} : { screenUrl: read.screenUrl }),
     ...(read.fetch ? { fetch: read.fetch } : {}),
@@ -1738,6 +1760,40 @@ export async function bookSetupBooking(
     ? { name: listed.name, testBusiness: true }
     : { name: supplier, testBusiness: false }
   const trace = reports ? reportSetupWant(services, reports, ordered) : null
+  // The passkey funded this booking with the setup, so there's nothing to order or to fund. An
+  // order sent now would be refused, since the commitment is already on the lock.
+  if (fundedIn !== undefined) {
+    if (!services.followFunded) {
+      throw new Error("These services can't follow a booking the passkey funded.")
+    }
+    const followed = await services.followFunded({
+      booking: ordered.booking,
+      offer: ordered.offer,
+      quantity: ordered.quantity,
+      fundedIn,
+      intent: { ...said, newPurchase: purchaseIdOf(ordered.booking.commitmentId) },
+      ...(signal ? { signal } : {}),
+      ...(pollEvery === undefined ? {} : { pollEvery }),
+    })
+    if (followed.ok) await trace?.sent()
+    return {
+      kind: 'funded',
+      booked: ordered,
+      followed,
+      reference: {
+        kind: 'commitment',
+        chainId: agent.mandate.chainId,
+        lock: agent.mandate.lock,
+        commitmentId: ordered.booking.commitmentId,
+        side: 'buyer',
+        termsHash: ordered.booking.termsHash,
+      },
+      seller,
+      authorized,
+      agentKey: agent.mandate.message.agentKey,
+      withdrawn,
+    }
+  }
   const outcome = await services.buy({
     ...(resume === undefined
       ? {
