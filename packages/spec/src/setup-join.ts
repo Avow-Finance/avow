@@ -49,6 +49,8 @@ export const SETUP_JOIN_TYPES = {
     { name: 'bookingApproval', type: 'bytes32' },
     { name: 'supplier', type: 'address' },
     { name: 'supplierChanges', type: 'uint256' },
+    { name: 'restoresSupplier', type: 'bool' },
+    { name: 'boughtBefore', type: 'bytes16' },
     { name: 'session', type: 'bytes32' },
     { name: 'expiry', type: 'uint64' },
   ],
@@ -76,19 +78,39 @@ export interface SetupJoin {
   supplier: Address
   /** How many times that account's place on the lock had changed when the page read it. */
   supplierChanges: bigint
+  /**
+   * Whether the business removed that seller before and its person said to put it back, which they
+   * were asked before they approved. A join that doesn't say so never puts a removed seller back.
+   */
+  restoresSupplier: boolean
+  /**
+   * The purchase its person was shown as bought already and chose to buy another beside, as `0x` and
+   * its intent id, or `NOTHING_BOUGHT` when they were shown none. It's the `after` the booking's own
+   * purchase opens with, so any purchase like it made since still stops the join.
+   */
+  boughtBefore: Hex
   /** The digest of the console session its person signed in with. A join starts no session. */
   session: Hex
   /** Unix seconds after which neither Avow nor the lock takes it. */
   expiry: bigint
 }
 
+/** What `boughtBefore` holds when the person was shown no purchase like this booking. */
+export const NOTHING_BOUGHT: Hex = `0x${'0'.repeat(32)}`
+
+/** The purchase a join's person chose to buy another beside, by its intent id, or null for none. */
+export const joinBuysBeside = ({ boughtBefore }: Pick<SetupJoin, 'boughtBefore'>): string | null =>
+  sameHex(boughtBefore, NOTHING_BOUGHT) ? null : boughtBefore.slice(2).toLowerCase()
+
+const bytes16 = z
+  .string()
+  .regex(/^0x[0-9a-f]{32}$/)
+  .transform((v) => v as Hex)
+
 const nonzero = bytes32.refine((h) => h !== zeroHash, 'a join names each hash')
 
 export const setupJoinJson = z.strictObject({
-  requestId: z
-    .string()
-    .regex(/^0x[0-9a-f]{32}$/)
-    .transform((v) => v as Hex),
+  requestId: bytes16,
   agentKey: address,
   account: address,
   businessId: z.string().min(1).max(200),
@@ -99,6 +121,8 @@ export const setupJoinJson = z.strictObject({
   bookingApproval: nonzero,
   supplier: address,
   supplierChanges: u256,
+  restoresSupplier: z.boolean(),
+  boughtBefore: bytes16,
   session: nonzero,
   expiry: u64,
 })

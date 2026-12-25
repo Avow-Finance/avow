@@ -313,6 +313,8 @@ const setupJoin: SetupJoin = {
   bookingApproval: id('booking approval'),
   supplier: agent.address,
   supplierChanges: 1n,
+  restoresSupplier: false,
+  boughtBefore: `0x${'0'.repeat(32)}`,
   session: id('session'),
   expiry: NOW + 240n,
 }

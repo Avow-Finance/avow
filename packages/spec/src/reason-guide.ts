@@ -240,6 +240,18 @@ export const REASON_GUIDE: Record<ReasonCode, ReasonGuide> = {
       "The business's account holds less than the booking's reserve, so the agent didn't join it and nothing was booked.",
     next: 'The person tops up the business with test dollars in the console, then opens the link again and allows the booking.',
   },
+  'setup.join_bought': {
+    area: 'setup',
+    happened:
+      "An agent of the business bought this, or something that may be the same, within the hour, and your person hadn't said to buy another, so nothing was booked.",
+    next: 'Ask your person to look at the setup page again. It shows what was bought and when, and they choose there whether to buy another.',
+  },
+  'setup.join_lapsed': {
+    area: 'setup',
+    happened:
+      "The approval ran out before its transaction reached the business's lock, so nothing was booked.",
+    next: 'Start the setup again and send your person the new link to allow.',
+  },
   'setup.proof_replaced': {
     area: 'setup',
     happened:

@@ -1,8 +1,11 @@
 import { type Hex, keccak256, stringToHex } from 'viem'
 import { z } from 'zod'
 import { canonicalJson } from './canonical.js'
+import { GPU_RESERVATION, type GpuReservationTerms } from './gpu-reservation.js'
 import { businessIdJson, bytes32, u64 } from './json-fields.js'
-import { SERVICE_NAME_MAX, SERVICE_QUANTITY_MAX } from './service.js'
+import { SERVICE, SERVICE_NAME_MAX, SERVICE_QUANTITY_MAX } from './service.js'
+import type { SetupAsked } from './setup-asked.js'
+import type { SetupBooking } from './setup-booking.js'
 import type { SectionDisclosure } from './terms.js'
 import { type Parsed, parseSectionDisclosure } from './wire.js'
 
@@ -81,6 +84,42 @@ export interface PurchaseAsk {
   startsAt: bigint | null
   /** Where it has to be, where the ask names a place. */
   place: string | null
+}
+
+/** What GPU terms buy: how many of which GPU, for how long. */
+export const gpuGoods = (supplier: string, { subject: s }: GpuReservationTerms) => ({
+  supplier,
+  item: `${s.resource.gpu} for ${s.windowDuration / 60n} minutes`.slice(-SERVICE_NAME_MAX),
+  quantity: s.resource.count,
+})
+
+/**
+ * What a booking a setup proposed buys, as the ask its agent would open a purchase with, or null for
+ * a booking whose goods can't be told. Avow compares it with what a business bought already before
+ * that business's person allows the booking, so the words are the want's the setup was proposed for,
+ * as the agent's own ask carries them.
+ */
+export function setupPurchaseAsk(
+  booking: Pick<SetupBooking, 'supplier' | 'terms'>,
+  asked: Pick<SetupAsked, 'what' | 'words'> | undefined,
+): PurchaseAsk | null {
+  const { supplier, terms } = booking
+  const said = { words: asked?.what ?? null, asked: purchaseTextKey(asked?.words ?? null) }
+  switch (terms.template) {
+    case SERVICE: {
+      const { item, quantity } = terms.subject
+      return { ...said, supplier, item: item.name, quantity, startsAt: null, place: null }
+    }
+    case GPU_RESERVATION:
+      return {
+        ...said,
+        ...gpuGoods(supplier, terms),
+        startsAt: terms.subject.windowStart,
+        place: null,
+      }
+    default:
+      return null
+  }
 }
 
 /**

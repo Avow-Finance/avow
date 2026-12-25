@@ -1,6 +1,8 @@
 import { zeroHash } from 'viem'
 import { describe, expect, it } from 'vitest'
 import { approvalTermsHash, parseApprovalRequest } from './approval-request.js'
+import type { GpuReservationTerms } from './gpu-reservation.js'
+import { gpuGoods, purchaseAskJson, purchaseTextKey, setupPurchaseAsk } from './purchase.js'
 import {
   type SetupRequest,
   setupApprovalDigest,
@@ -9,6 +11,8 @@ import {
 } from './setup-approval.js'
 import { type SetupBooking, setupBookingApprovalOf } from './setup-booking.js'
 import {
+  joinBuysBeside,
+  NOTHING_BOUGHT,
   type SetupJoin,
   type SetupJoinApproved,
   setupCanJoin,
@@ -95,6 +99,8 @@ const join: SetupJoin = {
   bookingApproval: setupBookingApprovalDigest(boundBooking, DOMAIN),
   supplier: SELLER,
   supplierChanges: 1n,
+  restoresSupplier: false,
+  boughtBefore: NOTHING_BOUGHT,
   session: id('session'),
   expiry: NOW + 240n,
 }
@@ -169,7 +175,7 @@ describe("a join's digest", () => {
     const fixed = { ...join, proposal: id('proposal'), approved: id('approved') }
     expect(
       setupJoinDigest({ ...fixed, bookingApproval: id('booking approval') }, DOMAIN),
-    ).toMatchInlineSnapshot(`"0xf715a45ddd5b9610a923601e139cd0790a202c88f5860149b1bde151eb1b5dff"`)
+    ).toMatchInlineSnapshot(`"0x2fb490ff982b2702f2cccb2d2cf16fa0906f39783b2999cd60ea5d1b9b504242"`)
   })
 
   it('moves with every field it names', () => {
@@ -257,5 +263,44 @@ describe('a setup that joined', () => {
   it('is told only to an SDK that asks to hear it', () => {
     expect(setupJoinHeard('booking')).toBe(true)
     expect(setupJoinHeard(undefined)).toBe(false)
+  })
+})
+
+describe("the person's answers in a join", () => {
+  const digest = (change: Partial<SetupJoin>) => setupJoinDigest({ ...join, ...change }, DOMAIN)
+  const purchase = `0x${'ab'.repeat(16)}` as const
+
+  it('are signed, so another answer is another approval', () => {
+    const said = [{}, { restoresSupplier: true }, { boughtBefore: purchase }].map(digest)
+    expect(new Set(said).size).toBe(3)
+  })
+
+  it('name the purchase to buy another beside, or none', () => {
+    expect(joinBuysBeside(join)).toBeNull()
+    expect(joinBuysBeside({ boughtBefore: purchase })).toBe('ab'.repeat(16))
+  })
+
+  it('are never left out', () => {
+    for (const field of ['restoresSupplier', 'boughtBefore']) {
+      const { [field]: _, ...rest } = toWire(join) as Record<string, unknown>
+      expect(setupJoinJson.safeParse(rest).success).toBe(false)
+    }
+  })
+})
+
+describe('what a setup booking buys', () => {
+  it('is its goods with the words it was asked in, as the agent opens its purchase', () => {
+    const { subject } = reserve.terms as GpuReservationTerms
+    const asked = { what: 'H100 hours', words: 'Eight H100s tonight' }
+    const ask = setupPurchaseAsk(booking, asked)
+    expect(ask).toEqual({
+      ...gpuGoods(booking.supplier, reserve.terms as GpuReservationTerms),
+      words: 'H100 hours',
+      asked: purchaseTextKey('Eight H100s tonight'),
+      startsAt: subject.windowStart,
+      place: null,
+    })
+    expect(purchaseAskJson.safeParse(toWire(ask)).success).toBe(true)
+    expect(setupPurchaseAsk(booking, undefined)).toMatchObject({ words: null, asked: null })
   })
 })

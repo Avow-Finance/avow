@@ -25,6 +25,7 @@ import {
   GPU_RESERVATION,
   type GpuBookingRequest,
   type GpuReservationTerms,
+  gpuGoods,
   type HumanApproval,
   isSessionId,
   isSetupBudgetMandate,
@@ -48,7 +49,6 @@ import {
   type SandboxDeployment,
   type SandboxTool,
   SERVICE_CATEGORY,
-  SERVICE_NAME_MAX,
   type ServiceOfferVersion,
   type ServiceTerms,
   type SessionEvent,
@@ -2007,13 +2007,6 @@ function booker(m: {
     }
   }
 }
-
-/** What a GPU booking buys: how many of which GPU, for how long. */
-const gpuGoods = (supplier: string, { subject: s }: GpuReservationTerms) => ({
-  supplier,
-  item: `${s.resource.gpu} for ${s.windowDuration / 60n} minutes`.slice(-SERVICE_NAME_MAX),
-  quantity: s.resource.count,
-})
 
 /** Whether the account's keychain refused somewhere in an error's causes, over the key's limit. */
 function keychainRefused(error: unknown): boolean {

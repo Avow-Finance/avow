@@ -201,7 +201,7 @@ export const REASON_CODES = {
     "Paying for the transaction would take one of Avow's relay budgets past the gas it allows in 24 hours",
   'business.unknown': 'Avow has no record of this business',
   'business.frozen':
-    'The business stopped all its agents, so none of them commits to anything until its administrator lifts that',
+    "The business froze its agents, so Avow takes no enrollment, order, offer, bid, reserve or sponsored fee from them. Stop and tell your person. It ends when the business's administrator lifts the freeze with their passkey, and an agent whose key was revoked has to connect again with a new one",
   'supplier.unknown': 'Avow has no profile for this supplier',
   'supplier.not_named':
     "The business's lock doesn't name this supplier, and isn't open to suppliers the registry lists",
@@ -493,6 +493,10 @@ export const REASON_CODES = {
     "This setup can't join a business its person already has, since its agent asked with an earlier SDK, it sells or offers no booking, or the business's lock is from before guarded changes",
   'setup.join_short':
     "The business's account holds less than the booking's reserve, so the agent didn't join it and nothing was booked",
+  'setup.join_bought':
+    'An agent of the business bought this, or something that may be the same, within the hour, and the approval names no answer to that, so nothing was booked',
+  'setup.join_lapsed':
+    "The approval ran out before its transaction reached the business's lock, so the agent joined nothing and nothing was booked",
   'setup.proof_replaced':
     "The setup's transaction isn't the one named any more, since another replaced it first, so this changes nothing",
   'setup.proposal_refreshed':

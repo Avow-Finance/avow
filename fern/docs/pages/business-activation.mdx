@@ -214,6 +214,13 @@ A setup that proposes a booking can also join the person's business for that one
 
 `approveSupplierIf` names the seller only while its place on the lock is still the one the page read, by its change count. If the business named or removed the seller since, the lock reverts the whole transaction and no key goes on. Naming a seller lets every agent of the business whose mandate allows it commit with that seller, and the page says so. A lock from before that call can't be joined, and neither can a setup that sells or proposes no booking, which Avow refuses as `setup.join_unavailable`.
 
+The page stops and asks first in two cases, and signs nothing until the person answers. Their answer is a field of the `SetupJoin`, so the passkey approves it with the booking.
+
+- **The business bought the same thing within the hour, or something that may be the same.** Avow compares the booking with what the business's agents bought, as [buying once](/buying-once) describes. The page says what was bought, when and from whom, and the person buys another or leaves it. `boughtBefore` names the purchase they were shown, and the booking's own purchase opens after that one, so anything like it bought since still stops the join. Without that answer, Avow refuses the join as `setup.join_bought`.
+- **The business removed the seller before.** The page says so and asks before it puts the seller back. `restoresSupplier` carries the answer, and without it Avow refuses the join as `supplier.removed`.
+
+Avow opens the booking's purchase as it takes the join, so no other agent of the business buys the same thing while the transaction lands. A join whose approval runs out before its transaction lands ends as `setup.join_lapsed`, since the lock would refuse it.
+
 The setup then turns active naming that business, and the agent picks up its authority and books as it does for a business the setup made. Avow serves `joined: true` beside it, and joins only a setup whose ask carried `avow-setup-join: booking`, since an earlier SDK would refuse the field. The business's other agents, mandates and limits stay as they are.
 
 ## The passkey
