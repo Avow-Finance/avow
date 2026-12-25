@@ -4,8 +4,8 @@ import {
   lockReceiptEvents,
   type ReceiptLog,
 } from '@avow-finance/spec'
-import { type Address, type Client, type Hex, toEventSelector } from 'viem'
-import { getBlock, getLogs, getTransactionReceipt } from 'viem/actions'
+import { type Address, type Client, type Hex, numberToHex, toEventSelector } from 'viem'
+import { getBlock, getTransactionReceipt } from 'viem/actions'
 
 /**
  * The most blocks one log query covers. RPC endpoints refuse a query over too wide a range, and
@@ -137,13 +137,19 @@ export function tempoLockEventSource(client: Client, chainId: number): LockEvent
       return (await getBlock(client, { blockNumber: number })).timestamp
     },
     async transactions(lock, commitmentId, from, to) {
-      const logs = await getLogs(client, {
-        address: lock,
-        // Every log of the lock names the commitment as its first indexed argument.
-        topics: [SELECTORS, commitmentId],
-        fromBlock: from,
-        toBlock: to,
-      } as Parameters<typeof getLogs>[1])
+      // Asked for by the node's own method, since viem's `getLogs` takes no topics and drops them
+      // unsaid. Every commitment log of the lock names the commitment as its first indexed argument.
+      const logs = await client.request({
+        method: 'eth_getLogs',
+        params: [
+          {
+            address: lock,
+            topics: [SELECTORS, commitmentId],
+            fromBlock: numberToHex(from),
+            toBlock: numberToHex(to),
+          },
+        ],
+      })
       return logs.flatMap((l) => (l.transactionHash ? [l.transactionHash] : []))
     },
     async receipt(hash) {

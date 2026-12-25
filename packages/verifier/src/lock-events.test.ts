@@ -2,6 +2,8 @@ import { type LockLogName, lockLogSignature, type ReceiptLog } from '@avow-finan
 import {
   type AbiEvent,
   type Address,
+  createClient,
+  custom,
   encodeAbiParameters,
   encodeEventTopics,
   type Hex,
@@ -14,6 +16,7 @@ import {
   LOCK_EVENTS_RANGE,
   type LockEventSource,
   readLockEvents,
+  tempoLockEventSource,
 } from './lock-events.js'
 
 const LOCK = '0x00000000000000000000000000000000000010c4' as Address
@@ -152,6 +155,73 @@ describe('readLockEvents', () => {
     const read = await readLockEvents(source, { lock: LOCK, commitmentId: ID, from: 0n })
     expect(read.events).toEqual([])
     expect(read.unread).toEqual([{ transactionHash: h('03'), logIndex: 2 }])
+  })
+})
+
+describe('tempoLockEventSource', () => {
+  /** A node that keeps to the filter it's sent, as the real ones do, and counts what it's asked. */
+  function node(held: { block: number; hash: Hex; logs: ReceiptLog[] }[]) {
+    const asked: { method: string; params: unknown }[] = []
+    const hex = (n: number) => `0x${n.toString(16)}` as Hex
+    const whole = (r: (typeof held)[number]) =>
+      r.logs.map((l) => ({
+        ...l,
+        logIndex: hex(l.logIndex),
+        blockNumber: hex(r.block),
+        blockHash: h('bb'),
+        transactionHash: r.hash,
+        transactionIndex: '0x0',
+        removed: false,
+      }))
+    const request = async ({ method, params }: { method: string; params?: unknown }) => {
+      asked.push({ method, params })
+      const [first] = params as [never]
+      if (method === 'eth_getBlockByNumber') {
+        const number = first === 'finalized' ? hex(50) : (first as Hex)
+        return { number, hash: h('bb'), timestamp: number, transactions: [] }
+      }
+      if (method === 'eth_getTransactionReceipt') {
+        const r = held.find((x) => x.hash === first)
+        return r && { transactionHash: r.hash, blockNumber: hex(r.block), logs: whole(r) }
+      }
+      if (method !== 'eth_getLogs') throw new Error(`Not a method this node has: ${method}`)
+      const { topics = [], fromBlock, toBlock } = first as {
+        topics?: (Hex | Hex[] | null)[]
+        fromBlock: Hex
+        toBlock: Hex
+      }
+      return held
+        .filter((r) => r.block >= Number(fromBlock) && r.block <= Number(toBlock))
+        .flatMap(whole)
+        .filter((l) => topics.every((t, i) => t === null || [t].flat().includes(l.topics[i] as Hex)))
+    }
+    const client = createClient({ transport: custom({ request }, { retryCount: 0 }) })
+    return { source: tempoLockEventSource(client, 42431), asked }
+  }
+
+  it("asks the node for one commitment's logs, and reads no other commitment's receipt", async () => {
+    const others = [21, 22, 23].map((block) => ({
+      block,
+      hash: h(String(block)),
+      logs: [reserved(OTHER)],
+    }))
+    const { source, asked } = node([
+      { block: 10, hash: h('01'), logs: [reserved(ID)] },
+      ...others,
+      { block: 30, hash: h('02'), logs: [accepted(OTHER, 0), accepted(ID, 1)] },
+    ])
+    const read = await readLockEvents(source, { lock: LOCK, commitmentId: ID, from: 0n })
+    expect(read.events.map((e) => [e.code, e.blockNumber])).toEqual([
+      ['reserve.locked', 10n],
+      ['reserve.accepted', 30n],
+    ])
+    expect(read).toMatchObject({ readTo: 50n, next: null, unread: [] })
+    const receipts = asked.filter((a) => a.method === 'eth_getTransactionReceipt')
+    expect(receipts.map((a) => a.params)).toEqual([[h('01')], [h('02')]])
+    const [query] = asked.filter((a) => a.method === 'eth_getLogs')
+    expect(query?.params).toMatchObject([
+      { address: LOCK, fromBlock: '0x0', toBlock: '0x32', topics: [expect.any(Array), ID] },
+    ])
   })
 })
 
