@@ -67,9 +67,9 @@ describe('what a seller tells Avow of a funded quote', () => {
   })
 
   it('declines only with a reason a buyer may hear', () => {
-    expect(firmQuoteFundedDeclineJson.safeParse({ reason: 'supplier.not_authorized' }).success).toBe(
-      true,
-    )
+    expect(
+      firmQuoteFundedDeclineJson.safeParse({ reason: 'supplier.not_authorized' }).success,
+    ).toBe(true)
     expect(
       firmQuoteFundedDeclineJson.safeParse({ reason: 'seller_mandate.over_daily_units' }).success,
     ).toBe(false)

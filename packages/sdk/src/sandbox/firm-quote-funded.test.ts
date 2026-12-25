@@ -209,7 +209,10 @@ async function quotedFolder(o: { follows?: boolean; offer?: ServiceOfferVersion 
     answer: { kind: 'waiting' },
   }
   const step = await sellFirmQuote(deps, ask, QUOTING)
-  if (step.step !== "quoted") throw new Error(`the seller quoted, and it ${JSON.stringify(step, (_k, v) => (typeof v === "bigint" ? String(v) : v)).slice(0, 300)}`)
+  if (step.step !== 'quoted')
+    throw new Error(
+      `the seller quoted, and it ${JSON.stringify(step, (_k, v) => (typeof v === 'bigint' ? String(v) : v)).slice(0, 300)}`,
+    )
   return { store, quote: step.quote, answers }
 }
 
@@ -619,13 +622,13 @@ describe('the seller’s mandate at acceptance, with the buyer known', () => {
     [
       'a revoked key',
       async () => {
-        throw new SellerMandateRefusal('seller_mandate.key_revoked', 'chain')
+        throw new SellerMandateRefusal('seller_mandate.revoked', 'chain')
       },
     ],
     [
       'mandates that don’t read as one chain',
       async () => {
-        throw new SellerMandateRefusal('seller_mandate.chain_broken', 'chain')
+        throw new SellerMandateRefusal('seller_mandate.chain_mismatch', 'chain')
       },
     ],
     ['no mandate where Avow holds them', async () => ({ state: 'missing', notice: '' }) as const],
@@ -691,16 +694,19 @@ describe('what the agent accepts', () => {
     ['another amount', { amount: 1n, held: 1n }],
     ['a later acceptance deadline', { acceptBy: NOW + 30n * DAY }],
     ['a later release', { releaseDate: NOW + 300n * DAY }],
-  ] as const)('signs nothing for a reserve with %s than the quote’s terms take', async (_name, change) => {
-    const s = await scene({ lock: change })
-    const refused = await s.run().catch((error: unknown) => error)
-    expect(refused).toBeInstanceOf(FundedQuoteRefused)
-    expect(refused).toMatchObject({ code: 'chain.reserve_mismatch', layer: 'service' })
-    expect(s.sent).toEqual([])
-    expect(s.told).toEqual([])
-    // A refusal that may pass later is no decline.
-    expect(s.declined).toEqual([])
-  })
+  ] as const)(
+    'signs nothing for a reserve with %s than the quote’s terms take',
+    async (_name, change) => {
+      const s = await scene({ lock: change })
+      const refused = await s.run().catch((error: unknown) => error)
+      expect(refused).toBeInstanceOf(FundedQuoteRefused)
+      expect(refused).toMatchObject({ code: 'chain.reserve_mismatch', layer: 'service' })
+      expect(s.sent).toEqual([])
+      expect(s.told).toEqual([])
+      // A refusal that may pass later is no decline.
+      expect(s.declined).toEqual([])
+    },
+  )
 
   it('accepts a reserve that landed while the quote stood, read after the quote ended', async () => {
     const folder = await quotedFolder()
@@ -789,11 +795,15 @@ describe('the selling agent’s requests to Avow', () => {
   /** A stand-in for Avow that records each request's path, body and passkey-funds header. */
   function avowAt(funded: (() => unknown) | null) {
     const posted: { path: string; body: unknown; follows: string | null }[] = []
-    const fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+    const fetch = (async (input: string | URL | Request, init?: RequestInit) => {
       const path = new URL(String(input)).pathname
       posted.push({
         path,
-        body: JSON.parse(String(init?.body)),
+        body: JSON.parse(
+          typeof init?.body === 'string'
+            ? init.body
+            : new TextDecoder().decode(init?.body as Uint8Array),
+        ),
         follows: new Headers(init?.headers).get(PASSKEY_FUNDS_HEADER),
       })
       if (path === SANDBOX_PATHS.firmQuoteFunded) {

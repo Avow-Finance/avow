@@ -7,8 +7,8 @@ import {
   type ReasonCode,
 } from '@avow-finance/spec'
 import { loadRequestItem } from '../sandbox/connect.js'
-import type { FirmQuoteOptInStep } from '../sandbox/firm-quote-opt-in.js'
 import type { FundedQuoteStep } from '../sandbox/firm-quote-funded.js'
+import type { FirmQuoteOptInStep } from '../sandbox/firm-quote-opt-in.js'
 import type { FirmQuoteSellStep } from '../sandbox/firm-quote-selling.js'
 import { sandboxMailbox } from '../sandbox/mailbox.js'
 import type { InboxRead } from '../sandbox/mailbox-context.js'

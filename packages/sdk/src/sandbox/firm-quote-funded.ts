@@ -80,7 +80,12 @@ export type FundedQuoteStep =
    * The agent declined with a reason its buyer may hear. `refusal` is the agent's own reason when
    * it differs, for the agent and nobody else.
    */
-  | { step: 'declined'; reason: DeclineReason; refusal: ReasonCode | null; standing: SellerStanding }
+  | {
+      step: 'declined'
+      reason: DeclineReason
+      refusal: ReasonCode | null
+      standing: SellerStanding
+    }
   | { step: 'left'; why: FundedQuoteLeft }
 
 /** An acceptance Avow, the verifier, the relay or the lock refused, which signed or landed nothing. */
@@ -215,10 +220,7 @@ export async function acceptFundedQuote(
   try {
     await deps.places(async (quoted) => {
       const mandate = held?.chain.current.signed.message
-      if (
-        mandate &&
-        termsMovedFrom(base, null, q).some((t) => !mandate.negotiable.includes(t))
-      ) {
+      if (mandate && termsMovedFrom(base, null, q).some((t) => !mandate.negotiable.includes(t))) {
         throw new SellerMandateRefusal('seller_mandate.term_not_negotiable', 'sale')
       }
       await holdToMandate(deps.store, standing, sale, now)
@@ -285,7 +287,10 @@ export async function acceptFundedQuote(
 
 /** What `sandboxServices` hands over so a folder's selling agent follows its funded quotes. */
 export interface FundedQuoteWiring
-  extends Pick<FundedQuoteDeps, 'store' | 'published' | 'sellerStanding' | 'settlement' | 'places'> {
+  extends Pick<
+    FundedQuoteDeps,
+    'store' | 'published' | 'sellerStanding' | 'settlement' | 'places'
+  > {
   context: Pick<
     MailboxContext,
     'needSupplier' | 'acceptReserve' | 'chain' | 'send' | 'deployment' | 'domain'

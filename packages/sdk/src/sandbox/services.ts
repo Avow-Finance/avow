@@ -78,6 +78,7 @@ import { keptSubject } from './bought.js'
 import { wantChosenWords } from './choice-words.js'
 import { choiceOf, keepChoice } from './choices.js'
 import { pause } from './connect.js'
+import { type FundedQuoteStep, fundedQuoteSelling } from './firm-quote-funded.js'
 import { firmQuotedVersion, keepFirmQuote } from './firm-quote-kept.js'
 import {
   type FirmQuoteOptInDeps,
@@ -85,7 +86,6 @@ import {
   sendFirmQuoteOptIn,
   syncFirmQuoteOptIn,
 } from './firm-quote-opt-in.js'
-import { type FundedQuoteStep, fundedQuoteSelling } from './firm-quote-funded.js'
 import { sellFirmQuote as answerFirmQuote, type FirmQuoteSellStep } from './firm-quote-selling.js'
 import { type FundedBooking, type FundedFollow, followFunded } from './funded-follow.js'
 import {
