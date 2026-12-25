@@ -28,10 +28,9 @@ import {
   testnetDemoJobTerms,
 } from '@avow-finance/spec'
 import { type Hex, toHex } from 'viem'
-import { AvowApiError, signingRequestKey } from '../http.js'
+import { AvowApiError, newReadCursor, type ReadCursor, signingRequestKey } from '../http.js'
 import { type ComputeBooking, jobQuoteTerms, quoteJob } from '../job/quote.js'
 import { sandboxAgent } from './agent.js'
-import { pause } from './connect.js'
 import {
   awaitAccepted,
   type InboxRead,
@@ -52,6 +51,7 @@ import {
   releaseJob,
 } from './seller-sales.js'
 import { isRecord, readJson, write } from './store.js'
+import { pauseUnlessTold } from './told.js'
 
 /**
  * The sandbox mailbox from an agent's side. A buyer's agent orders a job from another business,
@@ -275,8 +275,15 @@ export async function sandboxMailbox(o: MailboxOptions = {}): Promise<SandboxMai
 
   const unfinished = async () => (await kept()).buying
 
-  const read = (orderId: string) =>
-    asAgent({ domain, path: SANDBOX_PATHS.mailboxOrder(orderId), body: {}, read: orderReader })
+  /** Reads an order. With a cursor, Avow holds the read until the order changes. */
+  const read = (orderId: string, cursor?: ReadCursor) =>
+    asAgent({
+      domain,
+      path: SANDBOX_PATHS.mailboxOrder(orderId),
+      body: {},
+      read: orderReader,
+      ...(cursor ? { cursor } : {}),
+    })
 
   async function buy(p: Parameters<SandboxMailbox['buy']>[0]): Promise<BuyOutcome> {
     const every = p.pollEvery ?? 3000
@@ -289,9 +296,10 @@ export async function sandboxMailbox(o: MailboxOptions = {}): Promise<SandboxMai
       await finish(current.orderId)
       return outcome
     }
+    const cursor = newReadCursor()
     while (current.status === 'requested') {
-      await pause(every, p.signal)
-      current = await read(current.orderId)
+      await pauseUnlessTold(cursor, every, p.signal)
+      current = await read(current.orderId, cursor)
     }
     if (current.status === 'expired')
       return end({ ok: false, reason: 'order.expired', order: current })
@@ -307,7 +315,7 @@ export async function sandboxMailbox(o: MailboxOptions = {}): Promise<SandboxMai
       if ('reason' in funded) return end(funded)
       current = funded.order
     }
-    return end(await awaitAcceptance(current, every, p))
+    return end(await awaitAcceptance(current, every, p, cursor))
   }
 
   /** Checks the quote and funds it, unless the lock already holds it, and tells the mailbox. */
@@ -356,8 +364,9 @@ export async function sandboxMailbox(o: MailboxOptions = {}): Promise<SandboxMai
     from: MailboxOrder,
     every: number,
     p: Parameters<SandboxMailbox['buy']>[0],
+    cursor: ReadCursor,
   ): Promise<BuyOutcome> {
-    const waited = await awaitAccepted(from, read, every, p.signal)
+    const waited = await awaitAccepted(from, read, every, p.signal, cursor)
     if (!waited.ok) return waited
     p.onStep?.({ step: 'accepted', acceptedIn: waited.acceptedIn })
     return { ok: true, order: waited.order }

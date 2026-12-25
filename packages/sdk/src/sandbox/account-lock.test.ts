@@ -62,6 +62,26 @@ describe("an account's locks", () => {
     ).toEqual([])
   })
 
+  it('asks every factory at once', async () => {
+    const asked: Address[] = []
+    let answer = () => {}
+    const all = new Promise<void>((resolve) => {
+      answer = resolve
+    })
+    const client = {
+      readContract: async (call: { address: Address }) => {
+        asked.push(call.address)
+        // Nobody is answered until everybody was asked.
+        if (asked.length === 2) answer()
+        await all
+        return lockOf(call.address)
+      },
+      getCode: async () => '0x6080' as const,
+    } as never
+    const locks = await accountLocks({ client, factories: [FIRST, SECOND], account: ACCOUNT })
+    expect(locks.map((l) => l.factory)).toEqual([FIRST, SECOND])
+  })
+
   it('asks only the factories it is given', async () => {
     expect(
       await accountLocks({ client: chain([FIRST]), factories: [SECOND], account: ACCOUNT }),

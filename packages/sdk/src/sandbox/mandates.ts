@@ -50,6 +50,15 @@ export async function heldMandates(m: HeldMandatesInput): Promise<MandateChain |
     fetch: m.send,
   })
   const expected = { chainId: m.domain.chainId, lock: m.domain.verifyingContract }
+  // Read beside Avow's answer, since neither needs the other. Its failure is told only once Avow's
+  // answer is in, as when it was read after it.
+  const onAccount = readAgentKey(
+    m.client,
+    m.account,
+    m.agentKey.accessKeyAddress,
+    m.keyAuthorizedIn,
+  )
+  onAccount.catch(() => {})
   const served = await ask({
     domain: m.domain,
     path: SANDBOX_PATHS.agentMandates,
@@ -60,12 +69,7 @@ export async function heldMandates(m: HeldMandatesInput): Promise<MandateChain |
     throw error
   })
   if (served === null) return null
-  const key = await readAgentKey(
-    m.client,
-    m.account,
-    m.agentKey.accessKeyAddress,
-    m.keyAuthorizedIn,
-  )
+  const key = await onAccount
   if (!key?.active || key.witness === null) {
     throw new Error(
       "The agent's key isn't active on the account, so it can't act under any mandate",

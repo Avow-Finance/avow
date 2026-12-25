@@ -96,7 +96,7 @@ import { findGpuQuotes, type GpuQuote, type GpuQuotes } from './booking-quotes.j
 import { type BoughtItem, boughtItem, keptSubject } from './bought.js'
 import { type CancellationStanding, cancellationStanding } from './cancellation.js'
 import { stopLink } from './connect.js'
-import { loadSandboxDeployment, madeOn, trustedFactory } from './deployment.js'
+import { loadSandboxDeployment, madeOn, processFetch, trustedFactory } from './deployment.js'
 import type { SandboxClient } from './fees.js'
 import { type BuyingIntent, intentDesk, orderLiveAt, PurchaseUnsettled } from './intents.js'
 import {
@@ -815,7 +815,7 @@ export async function keyLimitNow(
 export async function agentContext(
   options: Pick<SandboxAgentOptions, 'fetch' | 'store' | 'screenUrl' | 'deployment'>,
 ) {
-  const send = options.fetch ?? ((input, init) => fetch(input, init))
+  const send = options.fetch ?? processFetch
   const store = options.store ?? platform.store?.()
   if (!store) {
     throw new Error(
