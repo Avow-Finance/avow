@@ -54,6 +54,8 @@ export const SANDBOX_LIMITS = {
     "One network address can ask one seller for a limited number of firm quotes a day, and the one you're on has reached it for this seller.",
   client_firm_quote_reads:
     "One network address can read a limited number of firm quote asks each minute, and the one you're on has reached it.",
+  client_late_cancellation_reads:
+    "One network address can ask which bookings were cancelled late a limited number of times each minute, and the one you're on has reached it.",
 } as const satisfies Record<string, string>
 
 export type SandboxLimit = keyof typeof SANDBOX_LIMITS
