@@ -99,7 +99,9 @@ describe("what authority says of the business's weekly budget", () => {
       canCommitNow: 0,
       businessBudget: { left: 0, roomFrom },
     })
-    expect(spent.text).toMatch(/and \$0 of that is left until .* UTC, when some comes back/)
+    expect(spent.text).toMatch(
+      /and \$0 of that is left until .* UTC on .*, when some comes back unless they book more\./,
+    )
   })
 
   it('says nothing of one nobody set, and gives no figure while it is unread', async () => {

@@ -99,7 +99,9 @@ async function started(suppliers: SandboxSupplier[] = [supplier]) {
   const fetch = (async (input: string | URL | Request) => {
     const absent = noPurchaseRoute(new URL(String(input)).pathname)
     if (absent) return absent
-    if (String(input).endsWith(SANDBOX_PATHS.agentCount)) {
+    // Neither Avow's count nor a business's budget is served, as on a deployment from before them.
+    const unserved = [SANDBOX_PATHS.agentCount, SANDBOX_PATHS.businessBudget]
+    if (unserved.some((path) => String(input).endsWith(path))) {
       return Response.json(
         { error: { reason: 'request.invalid', message: 'No such route' } },
         { status: 404 },
