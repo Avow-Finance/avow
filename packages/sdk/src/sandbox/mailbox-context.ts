@@ -28,6 +28,7 @@ import { countedInFolder, countedLimits } from './agent-count.js'
 import { pause } from './connect.js'
 import { loadSandboxDeployment } from './deployment.js'
 import { fundFees } from './fees.js'
+import { saysRevoked } from './key-standing.js'
 import { actingMandates } from './mandates.js'
 import { SANDBOX_SCREEN_URL } from './session.js'
 import { type AgentItem, loadAgentItem, type SandboxStore } from './store.js'
@@ -160,8 +161,9 @@ export async function mailboxContext(o: MailboxOptions = {}): Promise<MailboxCon
       })
       mandate = chain.current.proof
       mandateHash = chain.current.hash
-    } catch {
-      return { ok: false, reason: 'service.unavailable', layer: 'avow' }
+    } catch (error) {
+      const reason = saysRevoked(error) ? 'agent.revoked' : 'service.unavailable'
+      return { ok: false, reason, layer: 'avow' }
     }
     const avow = httpAvowApi({
       baseUrl: deployment.apiUrl,

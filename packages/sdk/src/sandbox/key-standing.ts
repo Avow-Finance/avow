@@ -1,6 +1,7 @@
 import { refusalNextStep } from '@avow-finance/spec'
 import { type Address, isAddressEqual } from 'viem'
 import { Abis, Addresses } from 'viem/tempo'
+import { AvowApiError } from '../http.js'
 import { moderatoClient } from '../moderato.js'
 import { loadSandboxDeployment } from './deployment.js'
 import type { SandboxClient } from './fees.js'
@@ -20,6 +21,13 @@ export type KeyStanding = 'live' | 'revoked' | 'unread'
  */
 export const REVOKED_KEY_LEAD =
   "This folder's agent key was revoked by its business, which stopped it for good."
+
+/**
+ * What a stopped agent hears first when it tries to check, book or ask for anything, whichever call
+ * it made. It says who stopped it, that nothing was booked and what booking again takes.
+ */
+export const STOPPED_AGENT =
+  'Your person stopped this agent, so nothing was booked, and booking again takes a new agent connected to the business.'
 
 /** The lead and the guide's next step, as one refusal reads them. */
 export const revokedKeyText = (): string =>
@@ -76,3 +84,11 @@ export class AgentKeyRevoked extends Error {
     this.name = 'AgentKeyRevoked'
   }
 }
+
+/**
+ * Whether a read failed because the business revoked the agent's key, by Avow's answer or by the
+ * chain's. Any other failure says nothing of the key, and may pass when it's tried again.
+ */
+export const saysRevoked = (error: unknown): boolean =>
+  error instanceof AgentKeyRevoked ||
+  (error instanceof AvowApiError && error.definite && error.reason === 'agent.revoked')

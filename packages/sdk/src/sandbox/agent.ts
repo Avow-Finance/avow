@@ -99,6 +99,7 @@ import { stopLink } from './connect.js'
 import { loadSandboxDeployment, madeOn, trustedFactory } from './deployment.js'
 import type { SandboxClient } from './fees.js'
 import { type BuyingIntent, intentDesk, orderLiveAt, PurchaseUnsettled } from './intents.js'
+import { saysRevoked } from './key-standing.js'
 import { type MandateLimits, mandateLimitsOf } from './mandate-limits.js'
 import { heldMandates } from './mandates.js'
 import {
@@ -875,10 +876,11 @@ export async function sandboxAgent(options: SandboxAgentOptions = {}): Promise<S
   // starts under the one Avow holds now. With no such route on Avow it keeps the one it enrolled
   // with, and when the read fails it checks and books nothing until a later read succeeds.
   const started = await mandates().then(
-    (chain) => ({ chain, problem: null }),
+    (chain) => ({ chain, problem: null, revoked: false }),
     (error: unknown) => ({
       chain: null,
       problem: error instanceof Error ? error.message : String(error),
+      revoked: saysRevoked(error),
     }),
   )
   if (started.problem) log(`Couldn't read this agent's mandates: ${started.problem}`)
@@ -950,7 +952,7 @@ function booker(m: {
   /** Every mandate the agent has held, from Avow, or null when Avow has no such route. */
   mandates: () => Promise<MandateChain | null>
   /** What reading the chain gave when the agent started. */
-  started: { chain: MandateChain | null; problem: string | null }
+  started: { chain: MandateChain | null; problem: string | null; revoked: boolean }
   log: (line: string) => void
 }): SandboxAgent {
   const { deployment, client, run, source, report, send } = m
@@ -997,6 +999,10 @@ function booker(m: {
     earlier: [],
   }
   let problem = m.started.problem
+  /** Whether the read failed since the business revoked this agent's key, which is for good. */
+  let revoked = m.started.revoked
+  /** Why nothing is checked or booked while the mandates can't be read. */
+  const unread = (): ReasonCode => (revoked ? 'agent.revoked' : 'service.unavailable')
   let readAt = Date.now()
   async function current(fresh = false): Promise<Held> {
     if (!fresh && Date.now() - readAt < 30_000) return held
@@ -1013,6 +1019,7 @@ function booker(m: {
       else if (next) problem = 'Avow served mandates that leave out the one this agent holds'
     } catch (error) {
       problem = error instanceof Error ? error.message : String(error)
+      revoked ||= saysRevoked(error)
     }
     if (problem && problem !== before) m.log(`Couldn't read this agent's mandates: ${problem}`)
     return held
@@ -1236,6 +1243,8 @@ function booker(m: {
           // The mandate was replaced since the agent read it, so the next check starts from the
           // new one.
           if (error instanceof CountedUnderAnother) await current(true)
+          // Its mandates are kept for half a minute, so the count can be the first to say it.
+          revoked ||= saysRevoked(error)
           return null
         })
     const [open, onChainToday, oneTimeLeft, count, inFolder] = await Promise.all([
@@ -1270,7 +1279,7 @@ function booker(m: {
       price,
       needsPerson: false,
     })
-    if (problem || count === null) return no('service.unavailable', 'avow')
+    if (problem || count === null) return no(unread(), 'avow')
     if (ask.unreachable) return no('mandate.supplier_not_allowed', 'sdk')
     const allowed = checkMandate({
       mandate: mandate.message,
@@ -1598,7 +1607,7 @@ function booker(m: {
 
     async checkBid(base): Promise<BidPreflight> {
       const h = await current()
-      if (problem) return { passes: false, code: 'service.unavailable', layer: 'avow' }
+      if (problem) return { passes: false, code: unread(), layer: 'avow' }
       const { supplier } = bidParties(base.posted, base.bid.bid.message)
       const profile = await sandboxSupplierProfile(deployment.apiUrl, supplier, send)
       if (!profile) return { passes: false, code: 'supplier.unknown', layer: 'avow' }

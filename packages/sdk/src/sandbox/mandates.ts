@@ -15,6 +15,7 @@ import type { Address, Hex } from 'viem'
 import type { AgentKey } from '../agent.js'
 import { AvowApiError, agentRequestKey, avowRequests } from '../http.js'
 import type { SandboxClient } from './fees.js'
+import { AgentKeyRevoked, agentKeyStanding } from './key-standing.js'
 
 /** What reading an agent's mandates from Avow takes. */
 export interface HeldMandatesInput {
@@ -67,6 +68,9 @@ export async function heldMandates(m: HeldMandatesInput): Promise<MandateChain |
     m.keyAuthorizedIn,
   )
   if (!key?.active || key.witness === null) {
+    // The chain shows a revoked key before Avow records it, and a revoked key never comes back.
+    const standing = await agentKeyStanding(m.client, m.account, m.agentKey.accessKeyAddress)
+    if (standing === 'revoked') throw new AgentKeyRevoked()
     throw new Error(
       "The agent's key isn't active on the account, so it can't act under any mandate",
     )
