@@ -61,7 +61,9 @@ describe('an agent whose person approved one booking, asked for another', () => 
     expect(lines[1]).toMatch(
       /^The new agent is one made with npx avow-sandbox init .+, and its connect tool gets the link you approve it on\.$/,
     )
-    expect(lines[2]).toMatch(/^Its limits have to allow .+ held in reserve and a price of .+, for services from /)
+    expect(lines[2]).toMatch(
+      /^Its limits have to allow .+ held in reserve and a price of .+, for services from /,
+    )
     expect(lines[3]).toContain("Raising this agent's limits can't help")
     expect(lines.join(' ')).not.toMatch(/Raise the most|payment limit|come back/)
     // A first figure comes only after the two sentences and the next step.
