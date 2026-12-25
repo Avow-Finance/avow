@@ -53,6 +53,15 @@ Avow answers with a `BusinessBudgetStanding`. It's `{ "budget": null }` for a bu
 
 The answer is a reading at that moment and holds no room. Another agent can take the room first, and a time in `fits` moves later when an agent books more. `businessBudgetStanding` holds the rule, and Avow's reserve check is to use the same one.
 
+The SDK asks this for you.
+
+| Where | What it does |
+| --- | --- |
+| `businessBudget` on `sandboxAgent` | Gives the limit, what's left and when some comes back, or null for a business with no budget |
+| `authority` | Says what all the business's agents have left together, with the label above |
+| `commitments` | Says it where the budget leaves less than the agent's own limit on prices |
+| `check` and `book` | Refuse a price the budget has no room for before anything is signed. While Avow can't say, they refuse with `service.unavailable` |
+
 A booking that doesn't fit is refused as [`business.over_budget`](/docs/reference/refusal-codes#businessover_budget), and no money moves. The refusal says what the booking costs, what's left and when there's room, in the words `overBudgetSentence` gives. No agent can ask for a larger budget.
 
 ## Setting, changing or removing it
