@@ -76,7 +76,13 @@ const FIRST_MET: readonly FirstMet[] = [
     sees: '`want` answers `needs_approval`',
     happened:
       'The mandate refuses the best fit, and the answer lists every change that would let it through. Nothing was booked and nothing was asked.',
-    next: "Pass the arguments it gives to `request_change` and tell your person. The business's administrator approves with the passkey, and the agent books once `request_status` says the request is active.",
+    next: "Pass the arguments it gives to `request_change` and tell your person. The business's administrator approves with the passkey, and the agent books once `request_status` says the request is active. When it gives a page in the console instead, the administrator makes the changes there.",
+  },
+  {
+    sees: '`want` answers `refused` with `oneBooking`',
+    happened:
+      "The person approved one booking, and this is another. The agent's key can hold money for that one only.",
+    next: "Tell your person to connect a new agent to the business and approve it. Don't call `request_change`, since no change to this agent helps.",
   },
   'mandate.supplier_not_allowed',
   'mandate.over_commitment_cap',

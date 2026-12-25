@@ -8,7 +8,7 @@ import {
   stringsInAgentFolder,
 } from './agent-folder.js'
 import type { AgentPlace } from './agent-home.js'
-import type { McpHost, McpWords } from './mcp-host.js'
+import { ANOTHER_FOLDER_AGENT, type McpHost, type McpWords } from './mcp-host.js'
 import { INSTRUCTIONS } from './mcp-instructions.js'
 import { sliceTools } from './mcp-slices.js'
 import { fileStore, takeRun } from './platform.js'
@@ -35,8 +35,7 @@ export const folderWords = (place: AgentPlace): McpWords => ({
   instructions: `${agentFolderInstructions(place)} ${INSTRUCTIONS}`,
   // In full, since the model's shell may be anywhere: a folder agent's folder, or a named agent's own.
   keptIn: place.kind === 'folder' ? place.folder : place.state,
-  anotherAgent:
-    'one made with npx avow-sandbox init --name <another name> or one in a fresh folder',
+  anotherAgent: ANOTHER_FOLDER_AGENT,
   tool: (tool) => stringsInAgentFolder(place, tool),
   answer: (text) => answerInAgentFolder(place, text),
   strings: (value) => stringsInAgentFolder(place, value),

@@ -149,7 +149,6 @@ export function awardBookedHead(
   return {
     reserved: funded.reserve,
     seller: named(r.award.message.supplier),
-    sellerId: r.award.message.supplier,
     acceptance: acceptanceAt(r.order, now),
     receipt,
     stop: stopLink(r.agentKey),

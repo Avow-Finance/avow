@@ -491,6 +491,7 @@ export function mcpAgentOn(host: McpHost) {
   const { bookWant, bookApproved, carryUnderWay } = wantBooking({
     store,
     clock,
+    anotherAgent: words.anotherAgent,
     services: () => services(),
     sendOnce,
     order,

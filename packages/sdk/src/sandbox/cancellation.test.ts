@@ -121,15 +121,22 @@ describe('after a late cancellation', () => {
 })
 
 describe('the terms as a booking tells them', () => {
-  it('names who cancels, the late charge, who may ask for it, and the contest window', () => {
-    const words = cancellationTermsWords(DEMO, at).join(' ')
-    expect(words).toContain('before T+15m and the whole $76.80 reserve comes back')
-    expect(words).toContain('From then until T+60m a cancellation is late')
-    expect(words).toContain('only the seller can ask for a charge')
-    expect(words).toContain('up to $76.80 of the reserve and until T+1500m')
-    expect(words).toContain('a no-show of up to $76.80')
-    expect(words).toContain('within 10 minutes of Avow confirming it')
-    expect(words).toContain('before Avow answers the report')
-    expect(words).toContain('comes back at T+1500m')
+  it('says until when it holds the reserve and cancelling is free, what it can cost and who cancels', () => {
+    expect(cancellationTermsWords(DEMO, at)).toEqual([
+      'Your lock holds $76.80 until T+1500m, then it comes back if nothing was charged.',
+      "Cancelling is free until T+15m. After that the seller can ask for up to $76.80 of it for a late cancellation or a no-show. Only your person can cancel, in Avow's console.",
+    ])
+  })
+
+  it('names each charge apart when they differ, and none the terms leave out', () => {
+    const said = (charges: typeof DEMO.charges) =>
+      cancellationTermsWords({ ...DEMO, charges }, at)[1]
+    const late = DEMO.charges.filter((c) => c.kind === 'lateCancellation')
+    const noShow = DEMO.charges.filter((c) => c.kind === 'noShow')
+    expect(said([...late, ...noShow.map((c) => ({ ...c, most: c.most / 2n }))])).toContain(
+      'up to $76.80 of it for a late cancellation, or up to $38.40 of it for a no-show.',
+    )
+    expect(said(noShow)).toContain('can ask for up to $76.80 of it for a no-show.')
+    expect(said([])).toContain('The terms set no charge after that.')
   })
 })

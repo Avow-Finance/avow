@@ -154,26 +154,25 @@ export function afterLateCancelWords(
 }
 
 /**
- * What a booking's terms say about cancelling, told when the booking is made: until when it's free
- * and who cancels, what a late cancellation can cost and until when, that only the seller can ask
- * for a charge and against what record Avow confirms one, how the business contests a charge, and
- * when the reserve comes back with nothing charged.
+ * What a booking's terms say about cancelling, told when the booking is made: until when it's free,
+ * the most a late cancellation or a no-show can take from the reserve, how long the reserve is held
+ * and who cancels. `beforeCancelWords` and `afterLateCancelWords` say the rest once a person asks to
+ * cancel.
  */
 export function cancellationTermsWords(terms: CancellationTerms, at: MomentWords): string[] {
   const late = most(terms, 'lateCancellation')
   const noShow = most(terms, 'noShow')
-  const { closes } = lateWindowOf(terms)
-  const lateWords =
-    late > 0n
-      ? `From then until ${at(closes)} a cancellation is late, and only the seller can ask for a charge, by reporting it on the lock with its signing key, up to ${formatUsd(late)} of the reserve and until ${at(terms.chargeDeadline)}. Avow confirms a late-cancellation charge only against its own record of when your business cancelled, and everything above the charge comes back.`
-      : 'After that the terms set no late-cancellation charge.'
-  const noShowWords =
-    noShow > 0n
-      ? ` If nobody cancels and the delivery deadline passes, the seller can report a no-show of up to ${formatUsd(noShow)} instead.`
-      : ''
+  const charges =
+    late === noShow
+      ? late > 0n
+        ? [`up to ${formatUsd(late)} of it for a late cancellation or a no-show`]
+        : []
+      : [
+          ...(late > 0n ? [`up to ${formatUsd(late)} of it for a late cancellation`] : []),
+          ...(noShow > 0n ? [`up to ${formatUsd(noShow)} of it for a no-show`] : []),
+        ]
   return [
-    `To cancel for free, your person cancels from your business before ${at(terms.freeCancelBy)} and the whole ${formatUsd(terms.amount)} reserve comes back. Your agent's key can't cancel on the lock.`,
-    `${lateWords}${noShowWords}`,
-    `If the seller reports a charge your business disputes, the business contests it on its own lock with its root key, before Avow answers the report or within ${span(terms.contestWindow)} of Avow confirming it, which pauses the charge for a ruling. With nothing charged, the reserve comes back at ${at(terms.releaseDate)}.`,
+    `Your lock holds ${formatUsd(terms.amount)} until ${at(terms.releaseDate)}, then it comes back if nothing was charged.`,
+    `Cancelling is free until ${at(terms.freeCancelBy)}. ${charges.length > 0 ? `After that the seller can ask for ${charges.join(', or ')}.` : 'The terms set no charge after that.'} Only your person can cancel, in Avow's console.`,
   ]
 }

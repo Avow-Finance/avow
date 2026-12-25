@@ -1,174 +1,20 @@
-import {
-  applyMandateChange,
-  checkMandate,
-  dollars,
-  type Mandate,
-  type MandateChangeTerms,
-  NO_SETUP_CEILINGS,
-  type RailToken,
-  type RefusalAmounts,
-  SERVICE_CATEGORY,
-  type ServiceOfferVersion,
-  type SetupCeilings,
-  serviceOfferTerms,
-  TESTNET_DEMO_PROFILE,
-} from '@avow-finance/spec'
-import { zeroAddress, zeroHash } from 'viem'
+import { dollars, NO_SETUP_CEILINGS } from '@avow-finance/spec'
 import { describe, expect, it } from 'vitest'
 import { changeInputArgs, readChangeInput } from '../node/change-input.js'
 import { unsentLines, wantFacts } from '../node/want.js'
-import { deployment } from '../test/sandbox-business.js'
-import type { ServicePreflight } from './agent.js'
-import { mandateLimitsOf } from './mandate-limits.js'
+import {
+  BRAMBLECOTE,
+  demoMandate,
+  extract,
+  h100,
+  h100Want,
+  mandateDeps,
+  NOW,
+  TINDERBROOK,
+  want,
+} from '../test/want-mandate.js'
 import { mandateChangeAsk, namedChange } from './requests.js'
-import { chooseForWant, WANT_CHANGE_STEPS, type Want, type WantDeps } from './want.js'
-
-const HOUR = 3600n
-const NOW = 1_800_000_000n
-const settlement = {
-  arbiter: deployment.arbiter,
-  day90SupplierShareBps: deployment.day90SupplierShareBps,
-}
-const TOKEN: RailToken = {
-  rail: 'tempo',
-  chainId: deployment.chainId,
-  token: '0x20c0000000000000000000000000000000000001',
-  currency: 'USD',
-  decimals: 6,
-}
-const AGENT_KEY = '0x00000000000000000000000000000000000a6e47'
-const TINDERBROOK = `sandbox-${'b2'.repeat(20)}`
-const BRAMBLECOTE = `sandbox-${'c3'.repeat(20)}`
-
-/** Bramblecote's test dataset extract, whose no-show charge makes a $30 reserve for one unit. */
-const extract: ServiceOfferVersion = {
-  supplier: BRAMBLECOTE,
-  item: {
-    name: 'Test dataset extract',
-    summary: 'A test extract from a test business. Nothing is delivered and nothing is billed.',
-  },
-  currency: 'USD',
-  unitPrice: dollars(60),
-  rules: {
-    evidence: 'None. This is a test item and nothing is delivered.',
-    leadTime: HOUR,
-    maxPerBooking: 4,
-    dailyCapacity: 30,
-    freeCancelWindow: 900n,
-    lateCancellationBps: 2_000,
-    noShowBps: 5_000,
-    payment: { route: 'invoice', dueAfterDelivery: 7n * 24n * HOUR },
-  },
-}
-
-/** The incubator demo's mandate: Tinderbrook alone, services, at most $80 held at once. */
-const demoMandate: Mandate = {
-  mandateId: zeroHash,
-  businessId: `sandbox-${'a1'.repeat(20)}`,
-  agentId: 'agt_demo',
-  account: zeroAddress,
-  agentKey: AGENT_KEY,
-  actions: ['reserve', 'cancel'],
-  currency: 'USD',
-  capPerCommitment: dollars(80),
-  capOpenReserves: dollars(80),
-  suppliers: [TINDERBROOK],
-  categories: [SERVICE_CATEGORY],
-  paymentLimits: [{ token: TOKEN.token, amount: dollars(1000), period: 86_400n }],
-  approvalRule: { kind: 'never' },
-  expiry: NOW + 30n * 24n * HOUR,
-  nonce: 1n,
-}
-
-const want: Want = {
-  what: 'dataset extract',
-  quantity: 1,
-  deliverBy: NOW + 24n * HOUR,
-  maxTotal: dollars(100),
-}
-
-/**
- * A want's dependencies whose check is the spec's `checkMandate` over `mandate`, with what the
- * lock holds open, under the mandate as a change would leave it when the check is given one. The
- * key's daily limit refuses as the keychain does when `dailyLeft` is below the reserve.
- */
-function mandateDeps(o: {
-  mandate: Mandate
-  open: bigint
-  ceilings?: SetupCeilings
-  dailyLeft?: bigint
-  /** The test sellers' offers, Bramblecote's extract alone unless given. */
-  sellers?: { businessId: string; name: string; offers: ServiceOfferVersion[] }[]
-}) {
-  const assumed: (MandateChangeTerms | undefined)[] = []
-  /** The unit price of each offer the check read, in the order it read them. */
-  const prices: bigint[] = []
-  const d: WantDeps = {
-    clock: () => NOW,
-    search: async () => ({ ok: false, reason: 'offer.listing_unavailable', notice: 'none' }),
-    testSellers: async () => ({
-      listed: true,
-      sellers: o.sellers ?? [
-        { businessId: BRAMBLECOTE, name: 'Bramblecote Data (test business)', offers: [extract] },
-      ],
-    }),
-    mandate: async () => o.mandate,
-    ceilings: async () => o.ceilings ?? NO_SETUP_CEILINGS,
-    agentKey: async () => AGENT_KEY,
-    check: async ({ offer, quantity, builtAt, assume }): Promise<ServicePreflight> => {
-      assumed.push(assume)
-      prices.push(offer.unitPrice)
-      const m = assume ? applyMandateChange(o.mandate, assume) : o.mandate
-      const terms = serviceOfferTerms(offer, quantity, builtAt, settlement)
-      const reserve = terms.backing.amount
-      const amounts: RefusalAmounts = {
-        needed: reserve,
-        left: o.open >= m.capOpenReserves ? 0n : m.capOpenReserves - o.open,
-        authority: m.capOpenReserves,
-        capPerCommitment: m.capPerCommitment,
-        price: terms.consideration.amount * BigInt(quantity),
-        priceCapPerCommitment: null,
-        pricePeriodLimit: null,
-        dailyLimit: null,
-        dailyLeft: o.dailyLeft ?? null,
-      }
-      const checked = checkMandate({
-        mandate: m,
-        request: {
-          commitmentId: zeroHash,
-          agentKey: AGENT_KEY,
-          supplier: offer.supplier,
-          payee: zeroAddress,
-          category: SERVICE_CATEGORY,
-          terms,
-        },
-        token: TOKEN,
-        openReserves: o.open,
-        committedInPeriod: 'not_counted',
-        beganAsBudget: false,
-        revoked: false,
-        now: builtAt,
-        profile: TESTNET_DEMO_PROFILE,
-      })
-      const price = amounts.price ?? 0n
-      if (checked.result !== 'approved') {
-        return { passes: false, code: checked.reason, layer: 'sdk', price, amounts, terms }
-      }
-      if (o.dailyLeft !== undefined && reserve > o.dailyLeft) {
-        return {
-          passes: false,
-          code: 'keychain.over_daily_limit',
-          layer: 'keychain',
-          price,
-          amounts,
-          terms,
-        }
-      }
-      return { passes: true, price, amounts, terms, authorized: mandateLimitsOf(m) }
-    },
-  }
-  return { deps: d, assumed, prices }
-}
+import { chooseForWant, WANT_CHANGE_STEPS, type WantDeps } from './want.js'
 
 describe('every change a want needs, in one request', () => {
   it('names the supplier and raises what is held at once, after $76.80 is held under an $80 cap', async () => {
@@ -222,15 +68,12 @@ describe('every change a want needs, in one request', () => {
     const choice = await chooseForWant(deps, want)
     if (choice.kind !== 'needs_approval') throw new Error('it needs approval')
     const text = unsentLines(choice, want).join(' ')
-    expect(text).toContain(
-      'Add Bramblecote Data (test business) (' +
-        BRAMBLECOTE +
-        ") to your agent's suppliers, which also names it on your business's lock, because this booking is with Bramblecote Data (test business), which the mandate doesn't name.",
+    expect(text).toMatch(
+      /^This agent's limits don't allow this booking, so nothing was booked\. Your business can allow it by approving 2 changes together with its passkey\. Let it book with Bramblecote Data \(test business\)\./,
     )
-    expect(text).toContain(
-      'Raise what can be held at once to $110, because $76.80 is already held and this booking holds $30, $106.80 in all, rounded up to $110.',
-    )
-    expect(text).toContain('these 2 changes together in one request')
+    expect(text).toContain('Raise the most it may hold in reserve at once to $110.')
+    // Each reason goes with the arguments, for the page the administrator approves on.
+    expect(text).toContain('$76.80 is already held and this booking holds $30')
     expect(text).toContain('call request_change with these arguments')
     expect(text).not.toMatch(/verified|—/)
     expect(wantFacts(choice, null, 0n)).toMatchObject({
@@ -331,7 +174,7 @@ describe('every change a want needs, in one request', () => {
       capOpenReserves: dollars(45),
     })
     const text = unsentLines(choice, want).join(' ')
-    expect(text).toContain('these 2 changes together in one request')
+    expect(text).toContain('approving 2 changes together')
     expect(wantFacts(choice, null, 0n)).toMatchObject({
       changes: [
         { kind: 'raise_limit', limit: 'per_commitment', to: 30 },
@@ -357,35 +200,6 @@ describe('every change a want needs, in one request', () => {
 })
 
 describe('the changes for a fit the agent bargains for', () => {
-  /** Tinderbrook's H100 hour at $2.20, 192 for $422.40, over a $400 budget, its price open. */
-  const h100: ServiceOfferVersion = {
-    supplier: TINDERBROOK,
-    item: {
-      name: 'Test H100 hour',
-      summary:
-        'A test hour of H100 time from a test business. Nothing is delivered and nothing is billed.',
-    },
-    currency: 'USD',
-    unitPrice: 2_200_000n,
-    rules: {
-      evidence: 'None. This is a test item and nothing is delivered.',
-      leadTime: HOUR,
-      maxPerBooking: 200,
-      dailyCapacity: 400,
-      freeCancelWindow: 900n,
-      lateCancellationBps: 2_000,
-      noShowBps: 2_000,
-      payment: { route: 'invoice', dueAfterDelivery: 7n * 24n * HOUR },
-    },
-    negotiation: { open: ['unitPrice'], leadTime: null },
-  }
-  const h100Want: Want = {
-    what: 'H100 hour',
-    quantity: 192,
-    deliverBy: NOW + 24n * HOUR,
-    maxTotal: dollars(400),
-  }
-
   it('sizes the raise for the most the agent agrees within the budget, never for its opening', async () => {
     const { deps, prices } = mandateDeps({
       mandate: demoMandate,

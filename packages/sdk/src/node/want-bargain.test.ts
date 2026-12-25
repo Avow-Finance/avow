@@ -148,21 +148,18 @@ describe("a bargained booking's report", () => {
     expect(said('reserved').join(' ')).not.toContain('passed over')
   })
 
-  it('opens with where it stands, the receipt, the way to stop and the limits, then the moves', () => {
+  it('opens with where it stands, the receipt and the way to stop, then the moves', () => {
     const lines = said('reserved')
     expect(lines[0]).toBe(
       '$76.80 reserved with Tinderbrook Compute (test business), awaiting supplier acceptance.',
     )
     expect(lines[1]).toMatch(
-      /^Receipt: https:\/\/\S+\/#receipt=\S+ Anyone you send it to can open it\./,
+      /^Receipt: https:\/\/\S+\/#receipt=\S+ Anyone with the link can open it\./,
     )
     expect(lines[2]).toMatch(
       /^Stop new commitments: \S+#agent-0x0000000000000000000000000000000000000a6e /,
     )
-    expect(lines[3]).toBe(
-      'This agent can hold at most $80 at once, only with Tinderbrook Compute (test business), until Sat 16 Jan, 9:00 am (UTC).',
-    )
-    expect(lines.slice(4, 9)).toEqual([
+    expect(lines.slice(3, 8)).toEqual([
       'Tinderbrook Compute (test business) asked $422.40, over your $400 budget.',
       'Your agent offered $337.92.',
       'Its agent came down to $384.',
@@ -188,8 +185,7 @@ describe("a bargained booking's report", () => {
     expect(late[0]).toBe(
       "$76.80 reserved with Tinderbrook Compute (test business), which didn't accept in time, so the reserve goes back to your business.",
     )
-    expect(late.join(' ')).not.toMatch(/awaiting|has until/)
-    expect(late.join(' ')).toContain("to accept on the lock and didn't, so the reserve goes back")
+    expect(late.join(' ')).not.toMatch(/awaiting|has until|Cancelling is free/)
     expect(bargainFacts(tinderbrook, order('reserved'), want, AT + 901n)).toMatchObject({
       acceptance: 'missed',
     })
@@ -218,7 +214,7 @@ describe("a bargained booking's report", () => {
       AT + 901n,
     )
     expect(accepted[0]).toMatch(/^Booked with/)
-    expect(accepted).toContain('The seller accepted on the lock, so the commitment stands.')
+    expect(accepted.join(' ')).not.toMatch(/awaiting|has until/)
   })
 
   it('shares a receipt that carries only the reference, the subject and the funding', () => {
