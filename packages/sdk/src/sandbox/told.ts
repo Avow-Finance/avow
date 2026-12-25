@@ -42,41 +42,76 @@ export const watchedInbox = (held: WatchedInbox['held']): WatchedInbox => ({
 })
 
 /**
+ * The news one loop was last woken by, for each list it rests on. `from` is where the list's own
+ * cursor stood then and `to` the version the loop was woken with, so while nobody has read the list
+ * since, the loop waits past `to` and is woken once for each new version.
+ */
+export type Heard = Map<WatchedInbox, { from: string | null; to: string | null }>
+
+/** The version a loop's next held read of a list waits past. */
+function waitsPast(inbox: WatchedInbox, heard: Heard): string | null {
+  const last = heard.get(inbox)
+  return last && last.from === inbox.cursor.version ? last.to : inbox.cursor.version
+}
+
+/**
  * Rests for `ms`, and ends the rest early when one of the lists changes. It stands where a selling
  * agent's loop paused between passes, so a step that failed is still tried again every `ms`, and
  * an order, a move or a reserve that arrives is taken up when it arrives.
  *
  * Each list the agent has read is read again, held by Avow until it differs from what the agent
- * last saw. The held reads move no cursor, so the loop's next pass still reads each list itself.
+ * last saw. The held reads move no cursor, so the loop's next pass still reads each list itself. A
+ * list whose cursor nobody moves, since whoever reads it is busy or gone, wakes a loop once for
+ * each new version and never again for the same one, which `heard` keeps for that loop. News that
+ * comes at once leaves a rest of `QUICK_ANSWER_MS` all the same.
+ *
  * A list Avow doesn't hold reads of, or a read that fails, leaves the rest as long as it was. It
  * rejects with the signal's reason once it aborts, as a pause does.
  */
 export async function restUntilNews(
   inboxes: readonly WatchedInbox[],
   ms: number,
-  signal?: AbortSignal,
-  sleep: (ms: number, signal?: AbortSignal) => Promise<void> = pause,
+  o: {
+    signal?: AbortSignal | undefined
+    /** What this loop has been woken by, one map kept for as long as the loop runs. */
+    heard?: Heard
+    sleep?: (ms: number, signal?: AbortSignal) => Promise<void>
+  } = {},
 ): Promise<void> {
+  const { signal, heard = new Map(), sleep = pause } = o
   const watched = inboxes.filter((inbox) => inbox.cursor.state === 'told')
   if (watched.length === 0) return sleep(ms, signal)
   const started = Date.now()
   const stop = new AbortController()
   const either = signal ? AbortSignal.any([signal, stop.signal]) : stop.signal
+  // Ends with the first list that has news, or once every held read is over with none.
+  const news = new Promise<boolean>((resolve) => {
+    let left = watched.length
+    for (const inbox of watched) {
+      const from = inbox.cursor.version
+      const past = waitsPast(inbox, heard)
+      const seen: ReadCursor = { ...inbox.cursor, version: past }
+      inbox
+        .held(seen, ms, either)
+        .then(
+          () => {
+            if (seen.state !== 'told' || seen.version === past) return
+            heard.set(inbox, { from, to: seen.version })
+            resolve(true)
+          },
+          () => {},
+        )
+        .finally(() => {
+          left -= 1
+          if (left === 0) resolve(false)
+        })
+    }
+  })
   try {
-    const news = await Promise.race(
-      watched.map(async (inbox) => {
-        const seen = { ...inbox.cursor }
-        try {
-          await inbox.held(seen, ms, either)
-        } catch {
-          return false
-        }
-        return seen.state === 'told' && seen.version !== inbox.cursor.version
-      }),
-    )
+    const told = await news
     if (signal?.aborted) throw signal.reason
-    const left = ms - (Date.now() - started)
-    if (!news && left > 0) await sleep(left, signal)
+    const rest = (told ? Math.min(QUICK_ANSWER_MS, ms) : ms) - (Date.now() - started)
+    if (rest > 0) await sleep(rest, signal)
   } finally {
     stop.abort()
   }

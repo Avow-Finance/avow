@@ -159,7 +159,13 @@ import {
 } from './thread-buying.js'
 import { type CounterChange, threadMoves } from './thread-moves.js'
 import { type ThreadSellStep, threadSelling } from './thread-selling.js'
-import { pauseUnlessTold, restUntilNews, type WatchedInbox, watchedInbox } from './told.js'
+import {
+  type Heard,
+  pauseUnlessTold,
+  restUntilNews,
+  type WatchedInbox,
+  watchedInbox,
+} from './told.js'
 import { chooseForWant, type Want, type WantChoice, type WantDeps } from './want.js'
 import { bargainForWant, type WantBargainOutcome } from './want-bargain.js'
 import { loadWantPreference } from './want-pick.js'
@@ -199,13 +205,13 @@ import {
 /** What a sandbox with no route for service orders is told, whichever call found out. */
 export const SERVICE_ORDERS_UNSERVED = "This Avow sandbox doesn't carry service orders yet."
 
+/** Takes whatever Avow answered, for a read whose answer only its version matters of. */
+const anyAnswer = () => ({ ok: true as const, value: null })
+
 /**
  * A request to the mailbox, with the answer of a sandbox that has no route for service orders said
  * plainly. Any other failure passes through as it came, a missing order included.
  */
-/** Takes whatever Avow answered, for a read whose answer only its version matters of. */
-const anyAnswer = () => ({ ok: true as const, value: null })
-
 const carried = <T>(sent: Promise<T>): Promise<T> =>
   sent.catch((error: unknown) => {
     throw routeAbsent(error) ? new Error(SERVICE_ORDERS_UNSERVED) : error
@@ -866,7 +872,8 @@ export interface SandboxServices {
   /**
    * Rests for `ms` between two passes over the inboxes, and ends the rest early when the order
    * inbox, the thread inbox or the firm quote inbox changes, each of them once this agent has read
-   * it. Avow holds a read of each until it does. Where a deployment holds no reads, it rests the
+   * it. Each new version of an inbox ends one rest, so an inbox nobody reads again never ends the
+   * next. Avow holds a read of each until it changes. Where a deployment holds no reads, it rests the
    * whole `ms`, so a loop that calls it reads as often as one that paused. It rejects with the
    * signal's reason once it aborts.
    */
@@ -1529,7 +1536,9 @@ export async function sandboxServices(o: MailboxOptions = {}): Promise<SandboxSe
       asAgent({ domain, path, body: {}, read: orderReader, ...waits }).catch((error: unknown) => {
         const unknown = error instanceof AvowApiError && error.status === 404
         if (!unknown || !sells) throw error
-        return context.needSupplier().asSupplier({ domain, path, body: {}, read: orderReader })
+        return context
+          .needSupplier()
+          .asSupplier({ domain, path, body: {}, read: orderReader, ...waits })
       }),
     )
   }
@@ -1833,8 +1842,12 @@ export async function sandboxServices(o: MailboxOptions = {}): Promise<SandboxSe
   }
   /** What a pass's own read of a list carries: its cursor, and no wait. */
   const seenAt = (inbox: WatchedInbox) => ({ cursor: inbox.cursor, waitMs: 0 })
-  const untilNews = (ms: number, signal?: AbortSignal) =>
-    restUntilNews(Object.values(watched), ms, signal)
+  /** How one loop rests: on the lists given alone, woken once for each new version of one. */
+  const restingOn = (...inboxes: WatchedInbox[]) => {
+    const heard: Heard = new Map()
+    return (ms: number, signal?: AbortSignal) => restUntilNews(inboxes, ms, { signal, heard })
+  }
+  const untilNews = restingOn(...Object.values(watched))
 
   async function inbox(): Promise<ServiceOrder[]> {
     const { asSupplier } = context.needSupplier()
@@ -2211,7 +2224,12 @@ export async function sandboxServices(o: MailboxOptions = {}): Promise<SandboxSe
   const quotes = async () => (await kept()).quoted
 
   const listen = (p: Parameters<SandboxServices['listen']>[0] = {}) =>
-    listenFor<ServiceOrder, ServiceSellStep>({ ...p, inbox, sell, rest: untilNews })
+    listenFor<ServiceOrder, ServiceSellStep>({
+      ...p,
+      inbox,
+      sell,
+      rest: restingOn(watched.orders),
+    })
 
   // A thread's moves, built and checked here and signed by the side that makes them.
   let buyerChecks: Promise<SandboxAgent> | null = null
@@ -2696,6 +2714,7 @@ export async function sandboxServices(o: MailboxOptions = {}): Promise<SandboxSe
   async function listenFirmQuotes(
     p: Parameters<SandboxServices['listenThreads']>[0] & { policy: BargainPolicy },
   ): Promise<void> {
+    const rest = restingOn(watched.asks)
     for (;;) {
       if (p.signal?.aborted) return
       const asks = await firmQuoteInbox().catch(() => [])
@@ -2706,7 +2725,7 @@ export async function sandboxServices(o: MailboxOptions = {}): Promise<SandboxSe
           (error: unknown) => p.onFirmQuoteError?.(ask, error),
         )
       }
-      await untilNews(p.every ?? 5000, p.signal).catch(() => {})
+      await rest(p.every ?? 5000, p.signal).catch(() => {})
     }
   }
 
@@ -2728,7 +2747,7 @@ export async function sandboxServices(o: MailboxOptions = {}): Promise<SandboxSe
     const threads = listenFor<ThreadOrder, ThreadSellStep>({
       ...rest,
       inbox: threadInbox,
-      rest: untilNews,
+      rest: restingOn(watched.threads),
       sell: (order, onStep) => sellingThreads.sellThread(order, onStep, policy),
     })
     // A seller that never opted in reads no firm quote ask, and so answers none.

@@ -9,7 +9,7 @@ import {
 import { generatePrivateKey, privateKeyToAccount } from 'viem/accounts'
 import { describe, expect, it } from 'vitest'
 import { AvowApiError, avowRequests, newReadCursor, QUICK_ANSWER_MS } from './http.js'
-import { pauseUnlessTold, restUntilNews, watchedInbox } from './sandbox/told.js'
+import { type Heard, pauseUnlessTold, restUntilNews, watchedInbox } from './sandbox/told.js'
 
 // The key is generated for the run and held only in memory.
 const account = privateKeyToAccount(generatePrivateKey())
@@ -193,8 +193,10 @@ describe('a selling agent’s rest between passes', () => {
     const fresh = watchedInbox(async () => {
       throw new Error('never read')
     })
-    await restUntilNews([fresh], 5_000, undefined, async (ms) => {
-      slept.push(ms)
+    await restUntilNews([fresh], 5_000, {
+      sleep: async (ms) => {
+        slept.push(ms)
+      },
     })
     expect(slept).toEqual([5_000])
   })
@@ -225,6 +227,50 @@ describe('a selling agent’s rest between passes', () => {
     expect(busy.cursor.version).toBe(V1)
   })
 
+  it('is woken once by a list whose cursor nobody moves, and never spins on it', async () => {
+    // Avow, 20 ms away: a held read past the version it has now waits, and any other is answered.
+    let version = V2
+    const reads: (string | null)[] = []
+    const over = (stand: string) => {
+      const inbox = watchedInbox(async (cursor, waitMs, signal) => {
+        reads.push(cursor.version)
+        await new Promise((r) => setTimeout(r, 20))
+        const until = Date.now() + waitMs
+        while (cursor.version === version && Date.now() < until) {
+          if (signal.aborted) throw signal.reason
+          await new Promise((r) => setTimeout(r, 5))
+        }
+        Object.assign(cursor, told(version))
+      })
+      Object.assign(inbox.cursor, told(stand))
+      return inbox
+    }
+    // The list changed and whoever reads it is busy, so its cursor stays at V1.
+    const stale = over(V1)
+    const heard: Heard = new Map()
+    let passes = 0
+    const started = Date.now()
+    while (Date.now() - started < 2_000) {
+      await restUntilNews([stale], 600, { heard })
+      passes += 1
+    }
+    // One pass for the news, then one each 600 ms, as a plain pause gives.
+    expect(passes).toBeLessThanOrEqual(5)
+    expect(reads.length).toBe(passes)
+    // The next version still wakes it early.
+    const next = Date.now()
+    setTimeout(() => {
+      version = '3'.repeat(32)
+    }, 300)
+    await restUntilNews([stale], 5_000, { heard })
+    expect(Date.now() - next).toBeLessThan(1_000)
+    // Once the list is read again, the loop waits past what was read.
+    Object.assign(stale.cursor, told(version))
+    const quiet = Date.now()
+    await restUntilNews([stale], 400, { heard })
+    expect(Date.now() - quiet).toBeGreaterThanOrEqual(380)
+  })
+
   it('rests the time that’s left when a read fails or comes back with nothing new', async () => {
     const slept: number[] = []
     const sleep = async (ms: number) => {
@@ -234,10 +280,10 @@ describe('a selling agent’s rest between passes', () => {
       throw new Error('no answer')
     })
     Object.assign(failing.cursor, told(V1))
-    await restUntilNews([failing], 5_000, undefined, sleep)
+    await restUntilNews([failing], 5_000, { sleep })
     const unchanged = watchedInbox(async () => {})
     Object.assign(unchanged.cursor, told(V1))
-    await restUntilNews([unchanged], 5_000, undefined, sleep)
+    await restUntilNews([unchanged], 5_000, { sleep })
     expect(slept).toHaveLength(2)
     for (const ms of slept) expect(ms).toBeGreaterThan(4_000)
   })
@@ -251,7 +297,7 @@ describe('a selling agent’s rest between passes', () => {
         }),
     )
     Object.assign(held.cursor, told(V1))
-    const rest = restUntilNews([held], 5_000, stop.signal)
+    const rest = restUntilNews([held], 5_000, { signal: stop.signal })
     setTimeout(() => stop.abort(new Error('stopped')), 20)
     await expect(rest).rejects.toThrow('stopped')
   })
