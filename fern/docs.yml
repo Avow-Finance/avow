@@ -164,6 +164,8 @@ navigation:
             path: ./docs/pages/verify-a-commitment.mdx
           - page: Commitment events
             path: ./docs/pages/commitment-events.mdx
+          - page: Reads that wait
+            path: ./docs/pages/waiting-reads.mdx
       - section: Money and disputes
         contents:
           - page: Trust model

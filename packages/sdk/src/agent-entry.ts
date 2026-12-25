@@ -21,6 +21,7 @@ export {
   type ServicePreflight,
 } from './sandbox/agent.js'
 export type { SandboxCommitmentEvents } from './sandbox/commitment-events.js'
+export type { LateCancellationSeen } from './sandbox/late-cancellations.js'
 export type { OfferSearchInput, OfferSearchOutcome } from './sandbox/offer-search.js'
 export type { SandboxStore, SandboxSupplier } from './sandbox/store.js'
 export type { SandboxResource } from './sandbox/terms.js'

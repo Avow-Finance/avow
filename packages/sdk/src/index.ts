@@ -141,6 +141,7 @@ export {
   revokeKeyCalls,
   revokeOtherKeys,
 } from './sandbox/keys.js'
+export type { LateCancellationSeen } from './sandbox/late-cancellations.js'
 export type { LiftingChange } from './sandbox/lifting-change.js'
 export {
   type BuyOutcome,

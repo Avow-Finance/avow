@@ -28,10 +28,9 @@ import {
 } from '@avow-finance/spec'
 import { type Hex, toHex } from 'viem'
 import type { AgentKey } from '../agent.js'
-import { AvowApiError, refusedOutright } from '../http.js'
+import { AvowApiError, newReadCursor, type ReadCursor, refusedOutright } from '../http.js'
 import type { ServicePreflight } from './agent.js'
 import { keepChoice } from './choices.js'
-import { pause } from './connect.js'
 import { type BuyingIntent, type IntentDesk, unitsOf } from './intents.js'
 import { awaitAccepted } from './mailbox-context.js'
 import type { OrderClaim } from './order-claim.js'
@@ -39,6 +38,7 @@ import type { ReadThread } from './services.js'
 import { inTurn, isRecord, readJson, type SandboxStore, whileSending, write } from './store.js'
 import { threadAgreement } from './thread-agreement.js'
 import { ThreadMoveRefusal } from './thread-moves.js'
+import { pauseUnlessTold } from './told.js'
 
 /**
  * A buyer's agent opening a thread order and seeing it through. The agent proposes terms on a
@@ -112,7 +112,8 @@ export interface ThreadBuyingDeps {
   agentKey: Pick<AgentKey, 'sign' | 'accessKeyAddress'>
   /** Sends the opening request with the agent's key, and answers with Avow's thread order. */
   open(request: ThreadOrderRequest): Promise<ThreadOrder>
-  readThread(orderId: string): Promise<ReadThread>
+  /** Reads a thread. With a cursor, Avow holds the read until the thread changes. */
+  readThread(orderId: string, cursor?: ReadCursor): Promise<ReadThread>
   /** Whether the agent's mandate lets it stand behind units of an offer built at a moment. */
   checkBuyer(o: {
     offer: ServiceOfferVersion
@@ -452,8 +453,8 @@ export function threadBuying(deps: ThreadBuyingDeps) {
    * The thread as Avow holds it, once it replays and opens with the very proposal this agent kept,
    * or the refusal that says why it can't be trusted.
    */
-  async function trusted(mine: ThreadOrderRequest): Promise<ThreadOrder> {
-    const { order, problem } = await readOrSend(mine)
+  async function trusted(mine: ThreadOrderRequest, cursor?: ReadCursor): Promise<ThreadOrder> {
+    const { order, problem } = await readOrSend(mine, cursor)
     if (problem) {
       throw new ThreadCopyRefusal(problem, "Avow's copy of the thread doesn't replay")
     }
@@ -490,13 +491,13 @@ export function threadBuying(deps: ThreadBuyingDeps) {
    * Reads the thread. When Avow holds no thread for the opening this agent kept, since the send
    * ended with no answer before Avow took it, it sends the opening again unchanged first.
    */
-  async function readOrSend(mine: ThreadOrderRequest): Promise<ReadThread> {
+  async function readOrSend(mine: ThreadOrderRequest, cursor?: ReadCursor): Promise<ReadThread> {
     try {
-      return await deps.readThread(mine.orderId)
+      return await deps.readThread(mine.orderId, cursor)
     } catch (error) {
       if (!(error instanceof AvowApiError) || error.status !== 404) throw error
       await send(mine)
-      return deps.readThread(mine.orderId)
+      return deps.readThread(mine.orderId, cursor)
     }
   }
 
@@ -563,12 +564,20 @@ export function threadBuying(deps: ThreadBuyingDeps) {
       if (replaced && !(await deps.held(commitmentId))) await forget(orderId)
       throw error
     })
-    let order = await trusted(mine)
+    // Avow holds each read of the thread until it changes, so the seller's move is heard at once.
+    const cursor = newReadCursor()
+    let order = await trusted(mine, cursor)
     let agreedSaid = false
     for (;;) {
       if (order.status === 'reserved' || order.status === 'accepted') {
         // From the reserve on, the lock's deadlines govern, as for any order.
-        const waited = await awaitAccepted(order, () => trusted(mine), every, p.signal)
+        const waited = await awaitAccepted(
+          order,
+          (_id, at) => trusted(mine, at),
+          every,
+          p.signal,
+          cursor,
+        )
         if (!waited.ok) {
           return ended({ ok: false, turn: null, reason: waited.reason, order: waited.order })
         }
@@ -579,8 +588,8 @@ export function threadBuying(deps: ThreadBuyingDeps) {
       const state = threadStateAt(order.thread, now)
       if (state.status === 'open') {
         if (state.turn === 'buyer') return { ok: false, turn: 'buyer', order }
-        await pause(every, p.signal)
-        order = await trusted(mine)
+        await pauseUnlessTold(cursor, every, p.signal)
+        order = await trusted(mine, cursor)
         continue
       }
       const agreed = threadAgreement(order.thread, now)

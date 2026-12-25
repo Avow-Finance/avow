@@ -30,7 +30,7 @@ import { moderatoClient } from '../moderato.js'
 import { httpSupplier } from '../supplier.js'
 import { type AccountLock, accountLocks } from './account-lock.js'
 import { platformStore } from './agent.js'
-import { loadSandboxDeployment, trustedFactoryAddresses } from './deployment.js'
+import { loadSandboxDeployment, processFetch, trustedFactoryAddresses } from './deployment.js'
 import { AgentKeyRevoked, folderKeyStanding } from './key-standing.js'
 import { SANDBOX_SCREEN_URL } from './session.js'
 import {
@@ -310,7 +310,7 @@ export async function waitToBeBound(o: {
  * It refuses when the store already holds an agent, and gives back the agent item once enrolled.
  */
 export async function connectToBusiness(o: ConnectOptions): Promise<AgentItem> {
-  const send = o.fetch ?? ((input, init) => fetch(input, init))
+  const send = o.fetch ?? processFetch
   const store = o.store ?? platformStore()
   if (!store) throw new Error('Pass a store to keep the agent key in, outside Node.')
   const held = await loadAgentItem(store)
@@ -507,6 +507,11 @@ export async function pickUpAuthority(o: {
   const notHeld = (error: unknown) =>
     error instanceof AvowApiError && error.reason === 'business.unknown'
 
+  // The demo supplier's public profile, read beside everything below, since none of it needs the
+  // answer and the answer grants nothing. It's kept only once the enrollment stands.
+  const demoSupplier = () => httpSupplier(deployment.supplierUrl, send).catch(() => null)
+  let reachable = demoSupplier()
+
   let held: { at: AccountLock; status: AgentRequestStatus } | null = null
   const factories = trustedFactoryAddresses(deployment.chainId)
   for (const at of await accountLocks({ client, factories, account })) {
@@ -538,6 +543,8 @@ export async function pickUpAuthority(o: {
         `Avow no longer holds the request for ${businessId}, so the business or its request went away. Connect again to ask afresh.`,
       )
     })
+    // A person can take hours to approve, so the profile is read again once they have.
+    if (status.state === 'approved') reachable = demoSupplier()
   }
 
   const approval = parseEnrollmentRequest(status.approval, { chainId: deployment.chainId, lock })
@@ -549,9 +556,8 @@ export async function pickUpAuthority(o: {
   o.onEvent?.({ type: 'approved', agentId: m.agentId })
   const enrollment = await enrollAgent({ ...config, retryFor: 180n }, approval.value)
   o.onEvent?.({ type: 'enrolled', enrollment })
-
   // The suppliers the mandate allows that this deployment can reach, which is its demo supplier.
-  const demo = await httpSupplier(deployment.supplierUrl, send).catch(() => null)
+  const demo = await reachable
   const suppliers =
     demo && m.suppliers.includes(demo.profile.businessId)
       ? [{ id: demo.profile.businessId, url: deployment.supplierUrl }]

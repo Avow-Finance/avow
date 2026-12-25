@@ -10,7 +10,7 @@ import {
 } from '@avow-finance/spec'
 import type { JsonFacts } from '../json-facts.js'
 import { sandboxBookingRefresher } from '../sandbox/booking-refresh.js'
-import { loadSandboxDeployment } from '../sandbox/deployment.js'
+import { loadSandboxDeployment, processFetch } from '../sandbox/deployment.js'
 import { SANDBOX_SCREEN_URL } from '../sandbox/session.js'
 import {
   type EarlierLink,
@@ -535,7 +535,7 @@ export function setupTools(o: {
 }) {
   const setup = mcpSetup(o)
   const opener = o.opener ?? NO_OPENER
-  const send: typeof fetch = o.fetch ?? ((input, init) => fetch(input, init))
+  const send: typeof fetch = o.fetch ?? processFetch
   async function trialOf() {
     const screenUrl = o.screenUrl ?? SANDBOX_SCREEN_URL
     const deployment = await loadSandboxDeployment(screenUrl, send)

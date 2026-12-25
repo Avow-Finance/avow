@@ -36,9 +36,22 @@ let made = 0
 function record(
   item: string,
   state: RailState | 'unread',
-  o: Partial<SandboxCommitmentRecord> & { due?: bigint; freeUntil?: bigint } = {},
+  o: Partial<SandboxCommitmentRecord> & {
+    due?: bigint
+    freeUntil?: bigint
+    /** When it was cancelled late, as the folder kept it unless `avow` says Avow answered. */
+    cancelledAt?: bigint
+    /** Whether Avow answered about it, with a late cancellation or with none. */
+    avow?: boolean
+  } = {},
 ): SandboxCommitmentRecord {
-  const { due = at('2026-12-26T08:00:00Z'), freeUntil = NOW - 60n, ...rest } = o
+  const {
+    due = at('2026-12-26T08:00:00Z'),
+    freeUntil = NOW - 60n,
+    cancelledAt,
+    avow = false,
+    ...rest
+  } = o
   made += 1
   const over = ['released', 'charged', 'resolved', 'none'].includes(state)
   const read = state !== 'unread' && state !== 'none'
@@ -59,7 +72,10 @@ function record(
     state,
     reported: state === 'unread' ? null : state === 'charge_pending' || state === 'paused',
     held: state === 'unread' ? null : over ? 0 : 190,
-    cancelledAt: null,
+    lateCancellation:
+      cancelledAt === undefined
+        ? { seen: avow ? 'none' : 'unseen' }
+        : { seen: 'cancelled', at: cancelledAt, from: avow ? 'avow' : 'folder' },
     mine: read ? true : null,
     fundedBy: read ? (o.mine === false ? EARLIER_KEY : THIS_KEY) : null,
     acceptBy: read ? NOW + 300n : null,
@@ -322,6 +338,38 @@ describe("what's due tomorrow", () => {
     expect(sure.commitments[0]).toMatchObject({ cancelledLate: 'no' })
   })
 
+  it("says a late cancellation as Avow's record, and hedges nothing once Avow said there's none", () => {
+    const due = at('2026-12-24T03:00:00Z')
+    const late = { cancelledAt: NOW - 30n, avow: true }
+    const cancelled = answer([record('A', 'accepted', { due, ...late })])
+    expect(cancelled.answers.dueTomorrow).toBe(
+      'Nothing this agent booked is due tomorrow, Thu 24 Dec (UTC+9). This skips 1 Avow recorded as cancelled late.',
+    )
+    // The lock holds the reserve until a charge or the release, so it still counts as open.
+    expect(cancelled.answers.committed).toMatch(/^This agent has committed you to 1 open booking, /)
+    expect(cancelled.answers.committed).toContain('Avow recorded 1 cancelled late.')
+    expect(cancelled.text).toContain('Avow recorded it as cancelled late at')
+    expect(cancelled.text).not.toMatch(/folder (says|records).{0,20}cancelled late/)
+    expect(cancelled.commitments[0]).toMatchObject({
+      cancelledLate: 'yes',
+      open: true,
+      fromAvow: ['cancelledLate'],
+    })
+    const kept = answer([record('A', 'accepted', { due, avow: true })])
+    expect(kept.answers.dueTomorrow).toMatch(/^1 booking is due tomorrow/)
+    expect(kept.text).not.toContain('cancelled it late')
+    expect(kept.commitments[0]).toMatchObject({ cancelledLate: 'no' })
+    // Avow's word on one booking says nothing of another it wasn't heard on.
+    const some = answer([
+      record('A', 'accepted', { due, ...late }),
+      record('B', 'accepted', { due, cancelledAt: NOW - 30n }),
+      record('C', 'accepted', { due }),
+    ])
+    expect(some.answers.committed).toContain(
+      "The records show 2 cancelled late. I can't see others.",
+    )
+  })
+
   it("names the next one when nothing is due, past free cancellation too, and what it can't tell", () => {
     const next =
       'Nothing this agent booked is due tomorrow, Thu 24 Dec (UTC+9). Next is 2 units of "Friday", due by Sat 26 Dec, 5:00 pm (UTC+9).'
@@ -393,8 +441,10 @@ describe('what can still be cancelled free, held and left', () => {
       record('Late', 'accepted'),
     ])
     expect(a.answers.cancelFree).toBe(
-      'You can still cancel 1 booking free, 2 units of "Free" until Wed 23 Dec, 3:30 am (UTC+9). Stop this agent in Avow\'s console first, then cancel there.',
+      'You can still cancel 1 booking free, 2 units of "Free" until Wed 23 Dec, 3:30 am (UTC+9). You do that in Avow\'s console.',
     )
+    // Cancelling takes the passkey and never the agent's authority, so no answer asks to stop it.
+    expect(a.answers.cancelFree).not.toContain('Stop')
     expect(a.structured).toMatchObject({ stop: STOP })
   })
 
@@ -595,6 +645,8 @@ describe('the spoken part', () => {
       () => record(long, 'accepted', { due, freeUntil: NOW + 60n }),
       () => record(long, 'accepted', { bought: null, price: null }),
       () => record('Short', 'accepted', { due, cancelledAt: NOW }),
+      () => record('Short', 'accepted', { due, cancelledAt: NOW, avow: true }),
+      () => record(long, 'accepted', { due, avow: true }),
       () => record('Short', 'accepted', { due: NOW - 90_000n, releaseDate: NOW }),
       () => record('Short', 'accepted', { due, reported: true }),
       () => record('Short', 'accepted', { due, mine: false }),
