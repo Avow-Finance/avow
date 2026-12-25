@@ -77,6 +77,7 @@ export {
 } from './sandbox/auctions.js'
 export { sandboxBookingRefresher } from './sandbox/booking-refresh.js'
 export * from './sandbox/business.js'
+export type { BusinessBudgetNow } from './sandbox/business-budget.js'
 export * from './sandbox/business-check.js'
 export {
   readCommitmentEvents,

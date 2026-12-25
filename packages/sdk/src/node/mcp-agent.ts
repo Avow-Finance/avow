@@ -4,12 +4,14 @@ import {
   type ApprovalRule,
   agentLabelOf,
   agentLabelProblem,
+  BUSINESS_BUDGET_LABEL,
   buyerApprovalWords,
   DECLINE_RETRY_MAX,
   type DeclineReason,
   describeReason,
   formatPeriod,
   formatUsd,
+  formatUtc,
   isApprovalRequestId,
   isJobOfferVersion,
   isOrderId,
@@ -47,6 +49,7 @@ import {
   sandboxAgent,
 } from '../sandbox/agent.js'
 import { sandboxAuctions } from '../sandbox/auctions.js'
+import type { BusinessBudgetNow } from '../sandbox/business-budget.js'
 import { sandboxCommitmentEvents } from '../sandbox/commitment-events.js'
 import { AlreadyBought, type BuyingIntent } from '../sandbox/intents.js'
 import { REVOKED_KEY_LEAD } from '../sandbox/key-standing.js'
@@ -84,7 +87,7 @@ import { retryFacts } from './booking-words.js'
 import { type Namer, namerFrom } from './business-words.js'
 import { approvedFirst, carryOn, readWait, waitSentence } from './carry-on.js'
 import { readChangeArgs, readChangeInput } from './change-input.js'
-import { reservable } from './commitments-allowance.js'
+import { businessBudgetFacts, reservable } from './commitments-allowance.js'
 import { eventSentence } from './event-words.js'
 import { bargainAsk, bargainWayOut, ignoredWords, openedByAll } from './guided-bargain.js'
 import {
@@ -224,6 +227,14 @@ const periodLimitSentence = (
     ? []
     : [
         `What it commits within any ${formatPeriod(limit.periodSeconds)} can come to at most ${usd(limit.limit)}, a limit ${PRICE_LIMIT_LAYERS} hold it to${committed === null ? '' : `, and ${usd(committed)} is committed now${countedBy === null ? '' : `, ${COUNTED_BY[countedBy]}`}`}.`,
+      ]
+
+/** What the weekly budget the business set for all its agents means for this one, or nothing. */
+const businessBudgetSentence = (b: BusinessBudgetNow | null) =>
+  b === null
+    ? []
+    : [
+        `All your business's agents together can book at most ${usd(b.limit)} in any 7 days, and ${usd(b.left)} of that is left${b.roomFrom === null ? '' : ` until ${formatUtc(b.roomFrom)}, when some comes back unless they book more`}. ${BUSINESS_BUDGET_LABEL}`,
       ]
 
 /** The period sentence for a check's answer, from the limit as its structured answer gives it. */
@@ -647,9 +658,15 @@ export function mcpAgentOn(host: McpHost) {
     const read = counted.by === 'unread' ? null : counted
     const { committedInPeriod: committed, dailyLeft, oneTimeLeft } = read ?? NOTHING_COUNTED
     const limit = agent.pricePeriodLimit
+    const budget = await agent.businessBudget().catch(() => 'unread' as const)
     // A count Avow couldn't give leaves what the agent can commit unknown, never all of it.
     const now =
-      read && reservable({ left, dailyLeft, oneTimeLeft, period: limit && { ...limit, committed } })
+      read && budget !== 'unread'
+        ? reservable({
+            ...{ left, dailyLeft, oneTimeLeft, business: budget },
+            period: limit && { ...limit, committed },
+          })
+        : null
     const limits = await agent.limits()
     const named = await namerFrom(() =>
       sandboxTestBusinesses({
@@ -661,7 +678,7 @@ export function mcpAgentOn(host: McpHost) {
     return {
       text: [
         now === null
-          ? "How much more your agent can commit right now isn't known, since Avow's count of what it committed and had approved can't be read. Try again in a minute."
+          ? `How much more your agent can commit right now isn't known, since ${read ? "what's left of your business's weekly budget" : "Avow's count of what it committed and had approved"} can't be read. Try again in a minute.`
           : `Your agent can commit up to ${usd(now)} more right now.`,
         `It holds at most ${usd(agent.authority)} in bookings at once, which Avow refuses past and the lock checks against Avow's approval, and ${usd(left)} of that is free.`,
         // A key with a one-time limit has no daily one, so nothing is said of a day.
@@ -677,6 +694,7 @@ export function mcpAgentOn(host: McpHost) {
             ]),
         priceLimitSentence(agent.priceCapPerCommitment),
         ...periodLimitSentence(agent.pricePeriodLimit, committed, read?.by),
+        ...(budget === 'unread' ? [] : businessBudgetSentence(budget)),
         suppliers.length === 0
           ? 'Its mandate names no supplier.'
           : `Its mandate lets it commit only with ${listed(suppliers.map((s) => s.said))}.`,
@@ -691,6 +709,7 @@ export function mcpAgentOn(host: McpHost) {
         countedBy: counted.by,
         pricePerCommitment: priceLimit(agent.priceCapPerCommitment),
         pricePerPeriod: periodLimit(agent.pricePeriodLimit, committed),
+        businessBudget: budget === 'unread' ? budget : businessBudgetFacts(budget),
         suppliers: suppliers.map(({ said: _, ...s }) => s),
         askBefore: {
           kind: rule.kind,

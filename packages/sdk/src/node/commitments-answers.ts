@@ -297,6 +297,9 @@ function leftSentence(a: Allowance): string {
       const now = reservable(a)
       const prices = pricesLeft(a.period)
       if (now === 0) {
+        if (a.business?.left === 0) {
+          return "It can reserve nothing more, since your agents used up your business's weekly budget."
+        }
         return prices === 0
           ? 'It can reserve nothing more, since its limit on prices is used up.'
           : 'It can reserve nothing more right now.'
@@ -304,6 +307,10 @@ function leftSentence(a: Allowance): string {
       // The day's limit is said only where it's the one that leaves the least.
       const today = a.dailyLeft === now && a.dailyLeft < a.left ? ' today' : ''
       const most = `It can reserve up to ${usd(now)} more${today}`
+      // The business's budget is said only where it's what holds the price down.
+      if (a.business && (a.period === null || (prices !== null && a.business.left < prices))) {
+        return `${most}, at prices up to ${usd(a.business.left)}, all your agents have left of your weekly budget.`
+      }
       if (a.period === null) return `${most}.`
       return prices === null
         ? `${most}, but I don't know how much its limit on prices still allows.`

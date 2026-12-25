@@ -5,6 +5,7 @@ import {
   discloseSection,
   dollars,
   enforceableTerms,
+  SANDBOX_PATHS,
   SERVICE_CATEGORY,
   serviceOfferTerms,
   termsHash,
@@ -80,13 +81,18 @@ async function folder(connected = true, oneTimeLimit?: bigint) {
   }
   const noRoute = () =>
     json({ error: { reason: 'request.invalid', message: 'No such route' } }, 404)
-  const agent = (api: () => Response = noRoute, zone: string | null = null) =>
+  const agent = (
+    api: () => Response = noRoute,
+    zone: string | null = null,
+    /** What Avow answers at a path of its own, or null for what `api` answers. */
+    at: (path: string) => Response | null = () => null,
+  ) =>
     mcpAgent(dir, {
       zone: () => zone,
       fetch: (async (input: string | URL | Request) =>
         new URL(String(input)).pathname === '/config.json'
           ? json({ ...wire(deployment), testSellers: testSellersList })
-          : api()) as typeof globalThis.fetch,
+          : (at(new URL(String(input)).pathname) ?? api())) as typeof globalThis.fetch,
     })
   return { store, agent }
 }
@@ -267,6 +273,30 @@ describe('the commitments tool', () => {
     const told = await agent().call('commitments', {})
     expect(told.text).toMatch(/^This folder holds a record of 1 booking, and I don't know where/)
     expect(told.text).not.toContain("hasn't committed")
+  })
+
+  it("names the business's weekly budget where it is what holds the price down", async () => {
+    const { store, agent } = await folder()
+    await booked(store, 'a1')
+    const standing = (used: bigint, fits: string) => () =>
+      json({ budget: { number: '1', amount: `${dollars(500)}` }, used: `${used}`, fits })
+    const onBudget = (answer: () => Response) => (path: string) =>
+      path === SANDBOX_PATHS.businessBudget ? answer() : null
+    const some = await agent(undefined, null, onBudget(standing(dollars(380), 'now'))).call(
+      'commitments',
+      {},
+    )
+    expect(some.text).toContain(
+      'at prices up to $120, all your agents have left of your weekly budget.',
+    )
+    const spent = await agent(undefined, null, onBudget(standing(dollars(500), '1798358400'))).call(
+      'commitments',
+      {},
+    )
+    expect(spent.structured).toMatchObject({
+      allowance: { canReserveNow: 0, businessBudget: { limit: 500, left: 0 } },
+    })
+    expect(spent.text).toContain("your agents used up your business's weekly budget")
   })
 
   it('still answers once the agent was stopped, since its commitments stand', async () => {

@@ -63,6 +63,8 @@ async function enrolled(
      * when left out, as an API from before the count answers.
      */
     count?: (mandate: `0x${string}`) => Response
+    /** What Avow answers of the business's weekly budget for a price, or no such route when left out. */
+    budget?: (price: bigint) => Response
   } = {},
 ) {
   const root = Account.fromSecp256k1(generatePrivateKey())
@@ -121,7 +123,11 @@ async function enrolled(
   // Anything sent anywhere is counted, since a check sends nothing. The agent reads its mandates
   // from Avow once when it starts, which this API answers it has no route for, so the agent keeps
   // the one it was enrolled with.
-  const fetch = (async (input: string | URL | Request) => {
+  const fetch = (async (input: string | URL | Request, init?: RequestInit) => {
+    if (String(input).endsWith(SANDBOX_PATHS.businessBudget)) {
+      const { price } = JSON.parse(new TextDecoder().decode(init?.body as Uint8Array))
+      return o.budget?.(BigInt(price)) ?? NO_ROUTE()
+    }
     if (String(input).endsWith(SANDBOX_PATHS.agentMandates)) {
       return NO_ROUTE()
     }
@@ -182,6 +188,43 @@ describe("checking a booking before it's made", () => {
       },
     })
     expect(chain.sent).toBe(0)
+  })
+
+  it("refuses a price the business's weekly budget has no room for, and names when there is", async () => {
+    const roomFrom = BigInt(Math.floor(Date.now() / 1000)) + 86_400n
+    const asked: bigint[] = []
+    const standing = (fits: string) => (price: bigint) => {
+      asked.push(price)
+      const budget = { number: '1', amount: dollars(100).toString() }
+      return Response.json({ budget, used: dollars(90).toString(), fits })
+    }
+    const over = await enrolled({ budget: standing(roomFrom.toString()) })
+    expect(await over.check(booking(300))).toMatchObject({
+      passes: false,
+      code: 'business.over_budget',
+      layer: 'avow',
+      amounts: { price: dollars(24) },
+      resumesAt: roomFrom,
+    })
+    expect(new Set(asked)).toEqual(new Set([dollars(24)]))
+    expect(await over.businessBudget()).toEqual({ limit: 100, left: 10, roomFrom })
+    const never = await enrolled({ budget: standing('never') })
+    expect(await never.check(booking(300))).toMatchObject({ passes: false, resumesAt: null })
+    const fits = await enrolled({ budget: standing('now') })
+    expect((await fits.check(booking(300))).passes).toBe(true)
+  })
+
+  it('holds nobody to a budget nobody set, and promises nothing while it is unread', async () => {
+    const none = await enrolled({ budget: () => Response.json({ budget: null }) })
+    expect((await none.check(booking(300))).passes).toBe(true)
+    expect(await none.businessBudget()).toBeNull()
+    const no = { error: { reason: 'request.invalid', message: 'No' } }
+    const unread = await enrolled({ budget: () => Response.json(no, { status: 400 }) })
+    expect(await unread.check(booking(300))).toMatchObject({
+      passes: false,
+      code: 'service.unavailable',
+    })
+    await expect(unread.businessBudget()).rejects.toThrow()
   })
 
   it('holds a booking to the limit over a period, counting what it made within the window', async () => {

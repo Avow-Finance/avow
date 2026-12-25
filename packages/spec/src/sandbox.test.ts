@@ -277,6 +277,19 @@ describe('when a limit refuses', () => {
   // 14:05 UTC on 12 Dec 2026.
   const at = BigInt(Date.UTC(2026, 11, 12, 14, 5) / 1000)
 
+  it("names the business's budget, when it has room and who alone changes it", () => {
+    const over = {
+      code: 'business.over_budget',
+      layer: 'avow',
+      amounts: { ...amounts, price: 12_000_000n },
+    } as const
+    expect(refusalSentence(over, at)).toBe(
+      "This booking's price of $12 would take what all your business's agents booked in the last 7 days past the weekly budget your business set for them together, so Avow refused it and no money moved. Avow checks this before every booking an agent makes. The chain doesn't. The same booking can pass from 14:05 UTC on 12 Dec 2026, when enough of what the business's agents booked is 7 days old, unless they book more before then. It can pass sooner once the administrator raises or removes the budget. " +
+        "For now it can book one that costs less, within what's left of the budget, and never by splitting this one to fit. Only the business's administrator changes the budget, with the passkey, and no request the agent sends raises it.",
+    )
+    expect(whenRetryPasses(over)).toContain('One priced above the whole budget never passes')
+  })
+
   it('names the time each limit lets the same booking pass, where the SDK read one', () => {
     const daily = { code: 'keychain.over_daily_limit', layer: 'keychain', amounts } as const
     expect(whenRetryPasses(daily, at)).toMatch(

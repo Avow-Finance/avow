@@ -8,6 +8,7 @@ import {
 import { formatPeriod, formatUsd, formatUtc } from './amount-words.js'
 import { isApiAudience } from './api-request.js'
 import { isApprovalRequestId } from './approval-request.js'
+import { BUSINESS_BUDGET_LABEL } from './business-budget.js'
 import { BUSINESS_ID } from './fields.js'
 import { JOB_EVENT_SCHEMAS, JOB_EVENT_TYPES, type JobEvent } from './job-session.js'
 import { address, businessIdJson, bytes32, u64, u256 } from './json-fields.js'
@@ -1014,6 +1015,8 @@ export function refusalReason(r: Pick<Refused, 'code' | 'layer' | 'amounts'>): s
     }
     case 'mandate.over_price_limit':
       return `This booking's price is ${price === null ? 'more than your mandate allows' : `${formatUsd(price)}, more than ${priceCap === null ? 'your mandate allows' : `the ${formatUsd(priceCap)} your mandate allows`}`} for one commitment, so ${who} refused it and no money moved. The lock never reads a price, so ${PRICE_LIMIT_LAYERS} are what hold your agent to this limit.`
+    case 'business.over_budget':
+      return `This booking's price ${price === null ? '' : `of ${formatUsd(price)} `}would take what all your business's agents booked in the last 7 days past the weekly budget your business set for them together, so ${who} refused it and no money moved. ${BUSINESS_BUDGET_LABEL}`
     default:
       return `${who.charAt(0).toUpperCase()}${who.slice(1)} refused this ${formatUsd(needed)} booking and no money moved. ${describeReason(r.code)}.${onChain}`
   }
@@ -1102,6 +1105,11 @@ export function whenRetryPasses(
     }
     return 'The same booking can pass once enough of what the agent committed leaves the rolling period, or once the business signs a new mandate that allows it.'
   }
+  if (r.code === 'business.over_budget') {
+    return at === null
+      ? "The same booking can pass once enough of what the business's agents booked is more than 7 days old, or once the administrator raises or removes the budget. One priced above the whole budget never passes under it."
+      : `The same booking can pass from ${formatUtc(at)}, when enough of what the business's agents booked is 7 days old, unless they book more before then. It can pass sooner once the administrator raises or removes the budget.`
+  }
   if (
     r.code === 'mandate.over_payment_limit' &&
     a?.dailyLimit != null &&
@@ -1172,6 +1180,8 @@ export function nextStepNow(
         ? 'For now it can commit nothing more within the period, or ask its person for a higher limit over the period, which they approve with their passkey.'
         : `For now it can commit up to ${formatUsd(room)} more in price within the period, or ask its person for a higher limit over the period, which they approve with their passkey.`
     }
+    case 'business.over_budget':
+      return "For now it can book one that costs less, within what's left of the budget, and never by splitting this one to fit. Only the business's administrator changes the budget, with the passkey, and no request the agent sends raises it."
     case 'mandate.over_price_limit':
       return a.priceCapPerCommitment === null
         ? 'For now it can book one priced lower. Only the business changes this limit, by signing a new mandate.'

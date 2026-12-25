@@ -27,6 +27,8 @@ async function agentWith(
   /** What Avow answers when it's asked what it counts, or no such route when left out. */
   count?: () => Response,
   oneTimeLimit?: bigint,
+  /** What Avow answers of the business's weekly budget, or no such route when left out. */
+  budget?: () => Response,
 ) {
   const made = await folderWithAgent('sandbox-buyer', {
     suppliers: [supplier.id],
@@ -42,10 +44,12 @@ async function agentWith(
       ? json(wire(deployment))
       : count && new URL(String(input)).pathname === SANDBOX_PATHS.agentCount
         ? count()
-        : json(
-            { error: { reason: 'request.invalid', message: 'No such route' } },
-            404,
-          )) as typeof globalThis.fetch
+        : budget && new URL(String(input)).pathname === SANDBOX_PATHS.businessBudget
+          ? budget()
+          : json(
+              { error: { reason: 'request.invalid', message: 'No such route' } },
+              404,
+            )) as typeof globalThis.fetch
   return mcpAgent(dir, { fetch })
 }
 
@@ -64,6 +68,44 @@ describe("what authority says when Avow's count fails", () => {
       movedOnceLeft: null,
       countedBy: 'unread',
     })
+  })
+})
+
+describe("what authority says of the business's weekly budget", () => {
+  const standing = (used: bigint, fits: string) => () =>
+    json({
+      budget: { number: '2', amount: dollars(500).toString() },
+      used: used.toString(),
+      fits,
+    })
+  const saying = (budget?: () => Response) =>
+    agentWith(undefined, undefined, undefined, budget).then((a) => a.call('authority', {}))
+
+  it("says what all the agents have left together, and that Avow's API alone holds them to it", async () => {
+    const some = await saying(standing(dollars(380), 'now'))
+    expect(some.text).toContain(
+      "All your business's agents together can book at most $500 in any 7 days, and $120 of that is left. Avow checks this before every booking an agent makes. The chain doesn't.",
+    )
+    expect(some.structured.businessBudget).toMatchObject({ limit: 500, left: 120, roomFrom: null })
+    expect(some.structured.canCommitNow).toBeGreaterThan(0)
+    const roomFrom = 1_798_358_400
+    const spent = await saying(standing(dollars(510), `${roomFrom}`))
+    expect(spent.structured).toMatchObject({
+      canCommitNow: 0,
+      businessBudget: { left: 0, roomFrom },
+    })
+    expect(spent.text).toMatch(/and \$0 of that is left until .* UTC, when some comes back/)
+  })
+
+  it('says nothing of one nobody set, and gives no figure while it is unread', async () => {
+    const none = await saying()
+    expect(none.structured.businessBudget).toBeNull()
+    expect(none.text).not.toContain('agents together')
+    const unread = await saying(() =>
+      json({ error: { reason: 'request.invalid', message: 'No' } }, 400),
+    )
+    expect(unread.structured).toMatchObject({ canCommitNow: null, businessBudget: 'unread' })
+    expect(unread.text).toContain("what's left of your business's weekly budget can't be read")
   })
 })
 

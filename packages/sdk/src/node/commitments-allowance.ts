@@ -1,4 +1,6 @@
+import { BUSINESS_BUDGET_LABEL } from '@avow-finance/spec'
 import type { Counted, SandboxAgent } from '../sandbox/agent.js'
+import type { BusinessBudgetNow } from '../sandbox/business-budget.js'
 
 /** What the agent can still reserve, or why nothing says so. */
 export type Allowance =
@@ -23,6 +25,8 @@ export type Allowance =
         committed: number | null
         from: Counted['by']
       } | null
+      /** What all the business's agents have left of its weekly budget together, or null for none. */
+      business: BusinessBudgetNow | null
       /** Whether a person approves some or all of its bookings first. */
       asksFirst: boolean
     }
@@ -40,7 +44,11 @@ export async function readAllowance(
     if ((await agent.limitsProblem()) !== null) return { at: 'unread' }
     const { until } = await agent.limits()
     if (now >= until) return { at: 'ended', until }
-    const [left, counted] = await Promise.all([agent.left(), agent.counted()])
+    const [left, counted, business] = await Promise.all([
+      agent.left(),
+      agent.counted(),
+      agent.businessBudget(),
+    ])
     if (counted.by === 'unread') return { at: 'unread' }
     const { by, committedInPeriod, dailyLeft, oneTimeLeft } = counted
     const period = agent.pricePeriodLimit
@@ -52,6 +60,7 @@ export async function readAllowance(
       dailyLeft,
       oneTimeLeft,
       period: period && { ...period, committed: committedInPeriod, from: by },
+      business,
       asksFirst: agent.mandate.message.approvalRule.kind !== 'never',
     }
   } catch {
@@ -67,15 +76,26 @@ export const pricesLeft = (
 
 /**
  * The most the agent can reserve now, in dollars, under whichever limit leaves the least. A limit
- * on prices holds no reserve to its figure, but every booking has a price, so one that's used up
- * leaves nothing to reserve.
+ * on prices, its own or the business's weekly budget, holds no reserve to its figure, but every
+ * booking has a price, so one that's used up leaves nothing to reserve.
  */
 export const reservable = (
-  a: Pick<OpenAllowance, 'left' | 'dailyLeft' | 'oneTimeLeft'> & {
+  a: Pick<OpenAllowance, 'left' | 'dailyLeft' | 'oneTimeLeft' | 'business'> & {
     period: Parameters<typeof pricesLeft>[0]
   },
 ): number =>
-  pricesLeft(a.period) === 0 ? 0 : Math.min(a.left, a.dailyLeft ?? a.left, a.oneTimeLeft ?? a.left)
+  pricesLeft(a.period) === 0 || a.business?.left === 0
+    ? 0
+    : Math.min(a.left, a.dailyLeft ?? a.left, a.oneTimeLeft ?? a.left)
+
+/** The business's weekly budget as a structured answer gives it, with who enforces it. */
+export const businessBudgetFacts = (b: BusinessBudgetNow | null) =>
+  b && {
+    limit: b.limit,
+    left: b.left,
+    roomFrom: b.roomFrom === null ? null : Number(b.roomFrom),
+    enforcedBy: BUSINESS_BUDGET_LABEL,
+  }
 
 /** The allowance as the structured answer gives it. */
 export function allowanceFacts(a: Allowance) {
@@ -100,6 +120,7 @@ export function allowanceFacts(a: Allowance) {
           left: pricesLeft(a.period),
           from: a.period.from,
         },
+        businessBudget: businessBudgetFacts(a.business),
         asksFirst: a.asksFirst,
       }
   }

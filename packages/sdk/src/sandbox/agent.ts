@@ -14,6 +14,7 @@ import {
   bidParties,
   bookingRequestCovers,
   bookingRequestMismatch,
+  businessBudgetProblem,
   COMPUTE_CATEGORY,
   type CommitmentReference,
   type CommittedInPeriod,
@@ -94,6 +95,7 @@ import {
 } from './agent-count.js'
 import { findGpuQuotes, type GpuQuote, type GpuQuotes } from './booking-quotes.js'
 import { type BoughtItem, boughtItem, keptSubject } from './bought.js'
+import { type BusinessBudgetNow, businessBudgetNow, readBusinessBudget } from './business-budget.js'
 import { type CancellationStanding, cancellationStanding } from './cancellation.js'
 import { stopLink } from './connect.js'
 import { loadSandboxDeployment, madeOn, trustedFactory } from './deployment.js'
@@ -552,6 +554,12 @@ export interface SandboxAgent {
   committedInPeriod(): Promise<number | null>
   /** What counts toward the agent's limits now, from one read of the count, with whose count it is. */
   counted(): Promise<CountedNow>
+  /**
+   * What's left of the weekly budget the business set for all its agents together, or null when it
+   * set none. Avow's API alone holds the agents to it, before every booking, and another agent's
+   * booking can take what this shows. It throws when Avow couldn't say.
+   */
+  businessBudget(): Promise<BusinessBudgetNow | null>
   readonly suppliers: readonly SandboxSupplier[]
   readonly business: { account: Address; lock: Address; businessId: string }
   /** The mandate the business's root key authorized for the agent. */
@@ -1160,6 +1168,11 @@ function booker(m: {
         { needed: amounts.needed, left: amounts.left, cap: amounts.authority },
       )
     }
+    if (code === 'business.over_budget') {
+      if (amounts.price === null) return null
+      const budget = await readBusinessBudget(counting, amounts.price)
+      return budget.budget !== null && typeof budget.fits === 'bigint' ? budget.fits : null
+    }
     if (code === 'mandate.over_price_period_limit') {
       const limit = h.mandate.message.pricePeriodLimit
       if (!limit || amounts.price === null) return null
@@ -1198,8 +1211,9 @@ function booker(m: {
    * mandate, with the amounts behind the answer. It's the same check Avow runs, with the open
    * reserves the lock holds under that mandate and every one it replaced and what Avow counts
    * toward its other limits, then the keychain's daily limit or what's left of its one-time limit.
-   * A count Avow serves but can't give now refuses, since a booking promised without it could be
-   * one Avow refuses. `check` answers with it, and `book` runs it first.
+   * A booking it passes that no person approves is then held to the weekly budget the business set
+   * for all its agents. A count Avow serves but can't give now refuses, since a booking promised
+   * without it could be one Avow refuses. `check` answers with it, and `book` runs it first.
    */
   async function limitsNow(
     h: Held,
@@ -1312,6 +1326,14 @@ function booker(m: {
     // Avow counts each reserve it approved from when it approved it, so it can hold the key to less
     // than the keychain has left, such as while an approved reserve is still on its way.
     if (room !== null && units > room) return no('mandate.over_payment_limit', 'avow')
+    // The business's weekly budget covers what its agents book by themselves, so one a person
+    // approves isn't held to it. It's asked last, as Avow's own check reads it.
+    if (!needsPerson) {
+      const budget = await readBusinessBudget(counting, price, excluding).catch(() => null)
+      if (budget === null) return no('service.unavailable', 'avow')
+      const over = businessBudgetProblem(budget)
+      if (over) return no(over, 'avow')
+    }
     return { refused: null, amounts, price, needsPerson }
   }
 
@@ -1412,6 +1434,7 @@ function booker(m: {
         oneTimeLeft: left(once),
       }
     },
+    businessBudget: () => businessBudgetNow(counting),
     suppliers: m.suppliers,
     business: m.business,
     get mandate() {
