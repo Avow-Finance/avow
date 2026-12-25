@@ -14,7 +14,7 @@ import {
 } from '@avow-finance/spec'
 import type { Address, Hex } from 'viem'
 import { routeAbsent } from '../http.js'
-import { loadSandboxDeployment } from './deployment.js'
+import { loadSandboxDeployment, processFetch } from './deployment.js'
 import { type FirmQuoteAsker, sandboxFirmQuoteAsker } from './firm-quote-buying.js'
 import { bookingAvowHolds, checkedRefresh, type RefreshCheckDeps } from './quoted-booking.js'
 import { SANDBOX_SCREEN_URL } from './session.js'
@@ -218,7 +218,7 @@ export function sandboxBookingRefresher(o: {
   fetch?: typeof fetch
   clock?: () => bigint
 }): SetupBookingRefresher {
-  const send = o.fetch ?? ((input, init) => fetch(input, init))
+  const send = o.fetch ?? processFetch
   const screenUrl = o.screenUrl ?? SANDBOX_SCREEN_URL
   const deployment = () => loadSandboxDeployment(screenUrl, send)
   return wantBookingRefresher({

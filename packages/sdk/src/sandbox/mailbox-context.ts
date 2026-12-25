@@ -1,6 +1,7 @@
 import {
   buyerStoppedSentence,
   type JobBuyer,
+  type MandateChain,
   type SandboxDeployment,
   type SupplierProfile,
   TESTNET_DEMO_PROFILE,
@@ -28,7 +29,7 @@ import { sendOwn, sendSponsored } from '../send.js'
 import { platformStore } from './agent.js'
 import { countedInFolder, countedLimits } from './agent-count.js'
 import { pause } from './connect.js'
-import { loadSandboxDeployment } from './deployment.js'
+import { loadSandboxDeployment, processFetch } from './deployment.js'
 import { fundFees } from './fees.js'
 import { actingMandates } from './mandates.js'
 import { SANDBOX_SCREEN_URL } from './session.js'
@@ -76,9 +77,12 @@ export interface MailboxContext {
   /**
    * Commits to a supplier's signed quote under the agent's current mandate, and funds its reserve.
    * The mandate is read from Avow and checked for each quote, since the administrator can replace
-   * it after the folder was made, and Avow names the current one in every quote it carries.
+   * it after the folder was made, and Avow names the current one in every quote it carries. A
+   * caller that has more to read passes the `acting` read it started for this very quote.
    */
-  commit(quote: SignedQuote): Promise<QuoteResult>
+  commit(quote: SignedQuote, acting?: Promise<MandateChain>): Promise<QuoteResult>
+  /** Reads the mandates the agent acts under now, from Avow and the chain. Nothing keeps them. */
+  acting(): Promise<MandateChain>
   /**
    * Tells the mailbox a reserve landed, and answers with the order as the mailbox then holds it.
    * A node that lags can hide a reserve that landed for a few seconds, so Avow is asked again.
@@ -109,7 +113,7 @@ export interface MailboxContext {
 export const CONNECT_FIRST = 'Run avow-sandbox connect first.'
 
 export async function mailboxContext(o: MailboxOptions = {}): Promise<MailboxContext> {
-  const send = o.fetch ?? ((input, init) => fetch(input, init))
+  const send = o.fetch ?? processFetch
   const maybeStore = o.store ?? platformStore()
   if (!maybeStore) throw new Error('Pass a store, outside Node.')
   const store: SandboxStore = maybeStore
@@ -143,24 +147,31 @@ export async function mailboxContext(o: MailboxOptions = {}): Promise<MailboxCon
     return profile
   }
 
-  async function commit(quote: SignedQuote): Promise<QuoteResult> {
+  /** The mandates the agent acts under now, read from Avow and the chain and never kept. */
+  const acting = (): Promise<MandateChain> =>
+    actingMandates({
+      apiUrl: deployment.apiUrl,
+      client,
+      agentKey,
+      account: business.account,
+      keyAuthorizedIn: item.keyAuthorizedIn,
+      domain,
+      send,
+      isAccountSignature: tempoKeychainCheck(client),
+      enrolled: item,
+    })
+
+  async function commit(
+    quote: SignedQuote,
+    mandates: Promise<MandateChain> = acting(),
+  ): Promise<QuoteResult> {
     // The quote has to name the mandate the agent commits under, and Avow fills it with the
     // agent's current one, so the folder's mandate from enrollment would refuse every quote after
     // a replacement. A read that fails commits nothing, since the limits may have been lowered.
     let mandate: AgentItem['mandate']
     let mandateHash: Hex
     try {
-      const chain = await actingMandates({
-        apiUrl: deployment.apiUrl,
-        client,
-        agentKey,
-        account: business.account,
-        keyAuthorizedIn: item.keyAuthorizedIn,
-        domain,
-        send,
-        isAccountSignature: tempoKeychainCheck(client),
-        enrolled: item,
-      })
+      const chain = await mandates
       mandate = chain.current.proof
       mandateHash = chain.current.hash
     } catch {
@@ -330,6 +341,7 @@ export async function mailboxContext(o: MailboxOptions = {}): Promise<MailboxCon
     held: (commitmentId) => readBacking(client, business.lock, commitmentId, 'buyer'),
     finalizedTime: async () => (await client.getBlock({ blockTag: 'finalized' })).timestamp,
     commit,
+    acting,
     reportReserved,
     needSupplier,
     accept,

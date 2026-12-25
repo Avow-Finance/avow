@@ -27,7 +27,7 @@ import {
 } from './agent.js'
 import { createSandboxBusiness, type SandboxBusinessStep } from './business.js'
 import { type BusinessItem, loadBusinessItem, saveBusinessItem } from './business-store.js'
-import { loadSandboxDeployment, madeOn, oldestTrustedBlock } from './deployment.js'
+import { loadSandboxDeployment, madeOn, oldestTrustedBlock, processFetch } from './deployment.js'
 import type { SandboxClient } from './fees.js'
 import { approvedSuppliers, revokeOtherKeys } from './keys.js'
 import { enrollSandboxAgent, SANDBOX_DAILY_LIMIT, sandboxMandate } from './mandate.js'
@@ -226,7 +226,7 @@ export async function prepareSandboxBusiness(
 ): Promise<PreparedSandboxBusiness> {
   const { config, prompts } = options
   const log = options.log ?? ((line: string) => console.log(line))
-  const send = options.fetch ?? ((input, init) => fetch(input, init))
+  const send = options.fetch ?? processFetch
   // A business set up before names were capped keeps its longer name, so only a registration is
   // held to the cap, before anything is asked.
   if (typeof config.name !== 'string' || config.name.trim() === '') {
@@ -690,7 +690,7 @@ export async function cancelSandboxCommitment(options: {
   client?: SandboxClient
   fetch?: typeof fetch
 }): Promise<Hex> {
-  const send = options.fetch ?? ((input, init) => fetch(input, init))
+  const send = options.fetch ?? processFetch
   const store = options.store ?? platformStore()
   if (!store) throw new Error('The business needs a store. In Node it uses the .avow folder.')
   const item = await loadBusinessItem(store)
