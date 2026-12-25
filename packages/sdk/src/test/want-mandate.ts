@@ -195,7 +195,14 @@ export function mandateDeps(o: {
       if (checked.result !== 'approved') {
         return { passes: false, code: checked.reason, layer: 'sdk', price, amounts, terms }
       }
-      if (o.dailyLeft !== undefined && reserve > o.dailyLeft) {
+      // A higher daily limit leaves what the key moved today counted against it, as Avow counts it.
+      const daily = o.mandate.paymentLimits.find((l) => l.period === 86_400n)?.amount ?? 0n
+      const raised = assumeSigned?.dailyLimit
+      const leftToday =
+        o.dailyLeft === undefined || raised === undefined
+          ? o.dailyLeft
+          : raised - (daily - o.dailyLeft)
+      if (leftToday !== undefined && reserve > leftToday) {
         return {
           passes: false,
           code: 'keychain.over_daily_limit',

@@ -396,9 +396,9 @@ function liftLines(
       ...said,
     ]
   }
-  const console = `Your business can allow it by making ${n === 1 ? 'one change' : `${n} changes`} on this agent's page, with its passkey.`
+  const onPage = `Your business can allow it by making ${n === 1 ? 'one change' : `${n} changes`} on this agent's page, with its passkey.`
   return [
-    `${LIMITS_REFUSE} ${console}`,
+    `${LIMITS_REFUSE} ${onPage}`,
     `Open the page: ${stopLink(choice.agentKey)}`,
     ...said,
     `Nothing was asked, since request_change can't carry ${n === 1 ? 'this' : 'all of this'}.${lift.changes.some((c) => c.kind === 'allow_category') ? " The page can't add services, so ask for that one with request_change." : ''}`,
