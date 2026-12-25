@@ -579,6 +579,19 @@ export const SANDBOX_PATHS = {
    */
   purchasesRecent: '/v1/sandbox/purchases/recent',
   /**
+   * Where an agent reads which of its own bookings were cancelled late, with `{ commitmentIds }`
+   * naming up to `LATE_CANCELLATIONS_ASKED_MAX` of them, signed by its enrolled key under its
+   * business's lock. Avow answers `{ cancellations }`, one entry for each booking named that this
+   * agent made and Avow recorded as cancelled, the earliest first. An entry is a
+   * `CancellationAnswer` with its `commitmentId`, and always names the request that cancelled it.
+   *
+   * Any other id is left out without a word, whether nothing cancelled it, another agent made it or
+   * nobody did, so an answer says nothing of anyone else's bookings. A revoked agent is refused as
+   * `agent.revoked` or `mandate.revoked`. One client's reads are limited each minute, as
+   * `sandbox.limit_reached`. It records nothing, and a deployment from before it has no such route.
+   */
+  lateCancellations: '/v1/sandbox/late-cancellations',
+  /**
    * Where an award's winner declines it, with `{ awardHash }` signed by the key that signed the
    * winning bid under its business's lock: a supplier's signing key on a tender and a buyer's agent
    * key on an auction. Avow ends the award as declined at once, so the next read of the notice makes

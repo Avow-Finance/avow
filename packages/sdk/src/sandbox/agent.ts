@@ -100,6 +100,11 @@ import { loadSandboxDeployment, madeOn, processFetch, trustedFactory } from './d
 import type { SandboxClient } from './fees.js'
 import { type BuyingIntent, intentDesk, orderLiveAt, PurchaseUnsettled } from './intents.js'
 import {
+  type LateCancellationSeen,
+  lateCancellationSeen,
+  lateCancellations,
+} from './late-cancellations.js'
+import {
   type MandateLimits,
   mandateLimitsOf,
   type SignedLimits,
@@ -458,10 +463,11 @@ export interface SandboxCommitmentRecord {
   /** The price the folder recorded, in dollars, which the lock never reads, or null for none. */
   price: number | null
   /**
-   * When Avow recorded this agent's late cancellation, as the folder kept it, or null for none kept.
-   * The lock never shows one, so null doesn't say there was none.
+   * What's known of a late cancellation of it. Avow is asked only about a booking this agent's key
+   * funded that its supplier accepted, past free cancellation, since no other can have been
+   * cancelled late and still count. Any other is `unseen` unless the folder kept one.
    */
-  cancelledAt: bigint | null
+  lateCancellation: LateCancellationSeen
   /** Why the agent chose this supplier, in the words the SDK wrote as it ordered, or null for none. */
   chosen: string | null
   /** The `#receipt=` link anyone can open to read the commitment. */
@@ -1482,41 +1488,60 @@ function booker(m: {
     async commitments() {
       const stored = onLock(await loadCommitments(m.store), here).commitments
       const { hash } = await current()
-      return Promise.all(
-        stored.map(async (c): Promise<SandboxCommitmentRecord> => {
+      const read = await Promise.all(
+        stored.map(async (c) => {
           const backing = await readBacking(client, lock, c.reference.commitmentId, 'buyer').catch(
             () => undefined,
           )
           return {
-            reference: c.reference,
-            link: verifyUrl(c.reference, m.screenUrl),
-            amount: toDollars(backing ? backing.amount : c.amount),
-            supplier: c.supplier,
-            madeAt: c.madeAt,
-            state: backing === undefined ? 'unread' : (backing?.state ?? 'none'),
+            c,
+            backing,
             mine: backing ? isAddressEqual(backing.fundingKey, m.agentKey.accessKeyAddress) : null,
-            fundedBy: backing ? backing.fundingKey : null,
-            reported: backing === undefined ? null : (backing?.hasReport ?? false),
-            held: backing === undefined ? null : toDollars(backing?.held ?? 0n),
-            acceptBy: backing ? backing.acceptBy : null,
-            bought: c.subject
-              ? boughtItem(c.subject, backing ? backing.termsHash : c.reference.termsHash)
-              : null,
-            price: c.price === undefined ? null : toDollars(c.price),
-            chosen: c.chosen ?? null,
-            cancelledAt: c.cancelledAt ?? null,
-            receipt: receiptUrl(
-              {
-                reference: c.reference,
-                subject: c.subject ?? null,
-                fundedIn: c.fundedIn ?? null,
-              },
-              m.screenUrl,
-            ),
-            current: c.mandateHash.toLowerCase() === hash.toLowerCase(),
-            releaseDate: backing ? backing.releaseDate : null,
             cancellation: backing ? cancellationStanding(backing, systemClock()) : null,
           }
+        }),
+      )
+      const late = await lateCancellations(
+        asking,
+        read.flatMap(({ c, backing, mine, cancellation }) =>
+          mine && backing?.state === 'accepted' && cancellation?.kind !== 'free'
+            ? [c.reference.commitmentId]
+            : [],
+        ),
+      )
+      return read.map(
+        ({ c, backing, mine, cancellation }): SandboxCommitmentRecord => ({
+          reference: c.reference,
+          link: verifyUrl(c.reference, m.screenUrl),
+          amount: toDollars(backing ? backing.amount : c.amount),
+          supplier: c.supplier,
+          madeAt: c.madeAt,
+          state: backing === undefined ? 'unread' : (backing?.state ?? 'none'),
+          mine,
+          fundedBy: backing ? backing.fundingKey : null,
+          reported: backing === undefined ? null : (backing?.hasReport ?? false),
+          held: backing === undefined ? null : toDollars(backing?.held ?? 0n),
+          acceptBy: backing ? backing.acceptBy : null,
+          bought: c.subject
+            ? boughtItem(c.subject, backing ? backing.termsHash : c.reference.termsHash)
+            : null,
+          price: c.price === undefined ? null : toDollars(c.price),
+          chosen: c.chosen ?? null,
+          lateCancellation: lateCancellationSeen(
+            late.get(c.reference.commitmentId.toLowerCase()),
+            c.cancelledAt,
+          ),
+          receipt: receiptUrl(
+            {
+              reference: c.reference,
+              subject: c.subject ?? null,
+              fundedIn: c.fundedIn ?? null,
+            },
+            m.screenUrl,
+          ),
+          current: c.mandateHash.toLowerCase() === hash.toLowerCase(),
+          releaseDate: backing ? backing.releaseDate : null,
+          cancellation,
         }),
       )
     },
