@@ -169,7 +169,7 @@ describe("a join's digest", () => {
     const fixed = { ...join, proposal: id('proposal'), approved: id('approved') }
     expect(
       setupJoinDigest({ ...fixed, bookingApproval: id('booking approval') }, DOMAIN),
-    ).toMatchInlineSnapshot()
+    ).toMatchInlineSnapshot(`"0xf715a45ddd5b9610a923601e139cd0790a202c88f5860149b1bde151eb1b5dff"`)
   })
 
   it('moves with every field it names', () => {
