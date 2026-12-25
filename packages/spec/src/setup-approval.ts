@@ -351,9 +351,18 @@ export function setupBuyerIn(
  * envelope as usual. One the setup's approval bound by its digest comes in the same envelope with
  * `BOUND_SIGNATURE`, an empty signature, since the setup's one proof proves it, and the agent sends
  * it back exactly as served, which Avow's reserve check takes against its own record of the setup.
+ * Where the person's passkey funded the reserve itself, the answer names that transaction in
+ * `fundedIn`, and the approval beside it has nothing left to approve.
  */
 export const setupBookingAnswerJson = z.strictObject({
   booking: signedHumanApprovalJson.transform((h) => h as Signed<HumanApproval>).nullable(),
+  /**
+   * The transaction the person's passkey funded the booking's reserve in, when it did. The agent
+   * then sends no order and asks for no reserve, and reads the commitment from the lock. Avow
+   * serves it only to a read that carries `SETUP_PASSKEY_FUNDS_HEADER`, since a reader from before
+   * it refuses a field it doesn't know. It's Avow's word and proves nothing by itself.
+   */
+  fundedIn: bytes32.optional(),
 })
 export type SetupBookingAnswer = z.infer<typeof setupBookingAnswerJson>
 

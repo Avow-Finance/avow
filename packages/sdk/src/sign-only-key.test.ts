@@ -3,7 +3,7 @@ import { type Address, decodeFunctionData, keccak256, stringToHex } from 'viem'
 import { Abis, Addresses } from 'viem/tempo'
 import { describe, expect, it } from 'vitest'
 import { agentKeyTerms, authorizeKeyCall } from './agent-key.js'
-import { ConnectorKeyRefused, connectorKeyTerms } from './connector-key.js'
+import { SignOnlyKeyRefused, signOnlyKeyTerms } from './sign-only-key.js'
 import { RESERVE_SELECTOR } from './lock.js'
 
 const LOCK: Address = '0x00000000000000000000000000000000000010c4'
@@ -30,7 +30,7 @@ const mandate: Mandate = {
 }
 
 /** What the account's root key would put on the chain, read back from the call it signs. */
-function putOn(terms: ReturnType<typeof connectorKeyTerms>) {
+function putOn(terms: ReturnType<typeof signOnlyKeyTerms>) {
   const call = authorizeKeyCall({ accessKeyAddress: KEY, keyType: 'secp256k1' }, terms)
   expect(call.to).toBe(Addresses.accountKeychain)
   const { functionName, args } = decodeFunctionData({ abi: Abis.accountKeychain, data: call.data })
@@ -50,9 +50,9 @@ function putOn(terms: ReturnType<typeof connectorKeyTerms>) {
   return { key, restrictions, witness }
 }
 
-describe("a connector's key", () => {
+describe("a key that only signs", () => {
   it('can make no call, so it never reserves, cancels, approves a token or changes a key', () => {
-    const { restrictions } = putOn(connectorKeyTerms(mandate, DOMAIN))
+    const { restrictions } = putOn(signOnlyKeyTerms(mandate, DOMAIN))
     expect(restrictions.allowAnyCalls).toBe(false)
     expect(restrictions.allowedCalls).toEqual([])
     // The same mandate gives an agent's own key both the token and the lock.
@@ -64,13 +64,13 @@ describe("a connector's key", () => {
   })
 
   it('has its limits enforced as an empty list, so it pays no fee, whatever the mandate names', () => {
-    const { restrictions } = putOn(connectorKeyTerms(mandate, DOMAIN))
+    const { restrictions } = putOn(signOnlyKeyTerms(mandate, DOMAIN))
     expect(restrictions.enforceLimits).toBe(true)
     expect(restrictions.limits).toEqual([])
   })
 
   it('ends with its mandate and carries its hash', () => {
-    const { key, restrictions, witness } = putOn(connectorKeyTerms(mandate, DOMAIN))
+    const { key, restrictions, witness } = putOn(signOnlyKeyTerms(mandate, DOMAIN))
     expect(key.toLowerCase()).toBe(KEY)
     expect(restrictions.expiry).toBe(1_900_000_000n)
     expect(witness).toBe(mandateHash(mandate, DOMAIN))
@@ -79,8 +79,8 @@ describe("a connector's key", () => {
   it.each([{ kind: 'never' }, { kind: 'above', amount: 0n }] as const)(
     'is refused under a mandate that lets a reserve through without a person, $kind',
     (approvalRule) => {
-      expect(() => connectorKeyTerms({ ...mandate, approvalRule }, DOMAIN)).toThrow(
-        ConnectorKeyRefused,
+      expect(() => signOnlyKeyTerms({ ...mandate, approvalRule }, DOMAIN)).toThrow(
+        SignOnlyKeyRefused,
       )
     },
   )

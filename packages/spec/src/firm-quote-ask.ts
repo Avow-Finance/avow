@@ -114,6 +114,25 @@ export const firmQuoteAskStandingJson = z.strictObject({
 })
 export type FirmQuoteAskStanding = z.infer<typeof firmQuoteAskStandingJson>
 
+/**
+ * A firm quote whose booking the buyer's passkey funded, as a selling agent reads it at
+ * `SANDBOX_PATHS.firmQuoteFunded`: the ask's id, the quote the seller signed and the transaction
+ * the reserve landed in. No order was sent and no agreement signed, so this is how the seller
+ * hears of it. It's a notice, which grants nothing and proves nothing: the seller reads the reserve
+ * on the buyer's lock, asks Avow for its authorization, and holds the sale to its own mandate with
+ * the buyer known, before it accepts.
+ */
+export const firmQuoteFundedJson = z.strictObject({
+  funded: z.array(
+    z.strictObject({
+      id: z.string().refine((id) => isApprovalRequestId(id), 'an ask id'),
+      quote: signedFirmQuoteJson,
+      fundedIn: bytes32,
+    }),
+  ),
+})
+export type FirmQuoteFunded = z.infer<typeof firmQuoteFundedJson>
+
 /** What Avow answers a selling agent reading its firm quote asks: the asks that wait on it. */
 export const firmQuoteInboxJson = z.strictObject({ asks: z.array(firmQuoteAskStandingJson) })
 

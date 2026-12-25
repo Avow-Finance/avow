@@ -254,6 +254,12 @@ export const SANDBOX_PATHS = {
    */
   firmQuoteInbox: '/v1/sandbox/firm-quote-inbox',
   /**
+   * Where a selling agent reads its firm quotes whose booking the buyer's passkey funded and it
+   * hasn't accepted yet, signed the same way, as `FirmQuoteFunded`. A deployment whose setup page
+   * funds no booking has no such route, and the agent then reads its orders alone.
+   */
+  firmQuoteFunded: '/v1/sandbox/firm-quote-inbox/funded',
+  /**
    * Where a selling agent answers one ask, once, signed by its enrolled key under its lock, with a
    * `FirmQuoteAnswerBody`: a firm quote its signing key signed, or a decline its buyer may hear.
    */
@@ -440,6 +446,22 @@ export const SANDBOX_PATHS = {
    */
   approvalBookingApproval: (id: string) =>
     `/v1/sandbox/approval-requests/${approvalRequestId(id)}/booking-approval`,
+  /**
+   * Where the page a person approves a booking on asks for Avow's approval of the reserve, so their
+   * passkey can fund it in the one transaction it signs, with a `PasskeyReserveAsk`. It takes the
+   * id of a `setup` request or a `booking` request, and the ask says which. It needs no signature,
+   * since the approval Avow answers with, as a `ReserveApproval`, is one only the account's root key
+   * can use. An agent funds its own reserves at `API_PATHS.reserveApprovals`.
+   */
+  passkeyReserve: (id: string) =>
+    `/v1/sandbox/approval-requests/${approvalRequestId(id)}/passkey-reserve`,
+  /**
+   * Where the page sends a `booking` request's `PasskeyBooking` once the passkey signed it: the
+   * transaction that funds the reserve, which is the person's approval of the booking. It needs no
+   * other signature. A setup's reserve goes in the transaction its `SetupCompletion` proves it with.
+   */
+  passkeyBooking: (id: string) =>
+    `/v1/sandbox/approval-requests/${approvalRequestId(id)}/passkey-booking`,
   /**
    * Where a business sets which changes its agents may ask for, signed by its account's root key
    * under its lock, with an `ApprovalPolicy`. Avow answers with the policy it holds.

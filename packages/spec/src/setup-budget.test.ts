@@ -1318,16 +1318,19 @@ describe('the setup choices a deployment publishes', () => {
       budget: true,
       options: false,
       businessOptional: false,
+      passkeyFunds: false,
     })
     expect(parseSetupChoices({ budget: false })).toEqual({
       budget: false,
       options: false,
       businessOptional: false,
+      passkeyFunds: false,
     })
     expect(parseSetupChoices({ budget: true, later: 'a choice from a newer deployment' })).toEqual({
       budget: true,
       options: false,
       businessOptional: false,
+      passkeyFunds: false,
     })
   })
 
@@ -1336,25 +1339,43 @@ describe('the setup choices a deployment publishes', () => {
       budget: true,
       options: true,
       businessOptional: false,
+      passkeyFunds: false,
     })
     expect(parseSetupChoices({ budget: false, options: false, businessOptional: false })).toEqual({
       budget: false,
       options: false,
       businessOptional: false,
+      passkeyFunds: false,
     })
     expect(parseSetupChoices({ budget: true, options: 'yes' })).toEqual(NO_SETUP_CHOICES)
   })
 
   it('takes a setup with no name or country only where a deployment says so', () => {
     const read = parseSetupChoices({ budget: true, businessOptional: true })
-    expect(read).toEqual({ budget: true, options: false, businessOptional: true })
+    expect(read).toEqual({
+      budget: true,
+      options: false,
+      businessOptional: true,
+      passkeyFunds: false,
+    })
     expect(parseSetupChoices({ budget: true, businessOptional: 'yes' })).toEqual(NO_SETUP_CHOICES)
+  })
+
+  it("lets the passkey fund a setup's booking only where a deployment says so", () => {
+    expect(parseSetupChoices({ budget: true, passkeyFunds: true }).passkeyFunds).toBe(true)
+    expect(parseSetupChoices({ budget: true }).passkeyFunds).toBe(false)
+    expect(parseSetupChoices({ budget: true, passkeyFunds: 'yes' })).toEqual(NO_SETUP_CHOICES)
   })
 
   it('reads anything else as no budgets and no options, so a setup offers one booking allowed once', () => {
     for (const json of [null, {}, { budget: 'yes' }, [], 'true']) {
       expect(parseSetupChoices(json)).toEqual(NO_SETUP_CHOICES)
     }
-    expect(NO_SETUP_CHOICES).toEqual({ budget: false, options: false, businessOptional: false })
+    expect(NO_SETUP_CHOICES).toEqual({
+      budget: false,
+      options: false,
+      businessOptional: false,
+      passkeyFunds: false,
+    })
   })
 })

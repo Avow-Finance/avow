@@ -101,7 +101,7 @@ function deps(
     ceilings: async () => ceilings,
     settlement: async () => SETTLEMENT,
     payeeOf: async () => PAYEE,
-    choices: async () => ({ budget: true, options: true, businessOptional: false }),
+    choices: async () => ({ budget: true, options: true, businessOptional: false, passkeyFunds: false }),
     random: () => `0x${(++n).toString(16).padStart(2, '0').repeat(32)}`,
   }
 }
@@ -532,7 +532,7 @@ describe('the budget a want offers beside its booking', () => {
 
   it('offers none where Avow takes no budget, or says nothing of one, so the page offers Allow once', async () => {
     for (const choices of [
-      async () => ({ budget: false, options: false, businessOptional: false }),
+      async () => ({ budget: false, options: false, businessOptional: false, passkeyFunds: false }),
       undefined,
     ]) {
       const { choices: _, ...rest } = deps([tinderbrook([h100(TINDERBROOK, 2)])])
