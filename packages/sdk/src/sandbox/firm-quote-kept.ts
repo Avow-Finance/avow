@@ -61,10 +61,12 @@ export async function keptFirmQuote(
   shown: Signed<FirmQuote>,
   o: { signingKey: string; now: bigint },
 ): Promise<QuotedBooking | null> {
-  const wanted = JSON.stringify(toWire(shown))
+  // Hex reads the same in either case, and nothing else in a quote differs by case alone.
+  const read = (q: Signed<FirmQuote>) => JSON.stringify(toWire(q)).toLowerCase()
+  const wanted = read(shown)
   for (const kept of await keptQuotes(store, o.now)) {
     if (!same(kept.signed.message.signingKey, o.signingKey)) continue
-    if (JSON.stringify(toWire(kept.signed)) === wanted) return kept
+    if (read(kept.signed) === wanted) return kept
   }
   return null
 }

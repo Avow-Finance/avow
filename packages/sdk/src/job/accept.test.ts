@@ -40,7 +40,12 @@ import { AvowApiError } from '../http.js'
 import { SendError } from '../send.js'
 import { accountSigner, signMandate } from '../sign.js'
 import { ARBITER, id, NOW, START, TOKEN } from '../test/fixture.js'
-import { acceptanceSendRefusal, acceptJob, type JobAcceptanceDeps } from './accept.js'
+import {
+  acceptanceSendRefusal,
+  acceptJob,
+  acceptReserve,
+  type JobAcceptanceDeps,
+} from './accept.js'
 
 /*
  * A job as the developer's business quoted it: one H100 for ten minutes of fine-tuning, relying on
@@ -533,5 +538,52 @@ describe('an acceptance refused on its way to the lock', () => {
     const unknown = new SendError('No receipt after waiting', 'unknown', sent)
     expect(acceptanceSendRefusal(unknown)).toBeNull()
     expect(acceptanceSendRefusal(new Error('the node went away'))).toBeNull()
+  })
+})
+
+describe('a reserve accepted with no agreement signed for it', () => {
+  const reserve = {
+    customer,
+    agreed,
+    terms: quote.terms,
+    disclosed: quote.disclosed ?? [],
+  }
+
+  it('is accepted by the same checks as a quoted job', async () => {
+    const { deps, sent } = developerSide()
+    const accepted = await acceptReserve(deps, reserve)
+    expect(accepted.ok).toBe(true)
+    expect(sent).toHaveLength(1)
+  })
+
+  it('signs nothing when the supplier’s own check of Avow’s answer refuses', async () => {
+    const { deps, sent } = developerSide()
+    const seen: Address[] = []
+    const refused = await acceptReserve(deps, {
+      ...reserve,
+      also: (answer) => {
+        seen.push(answer.approval.message.fundingKey)
+        return 'firm_quote.mismatch'
+      },
+    })
+    expect(refused).toMatchObject({ ok: false, code: 'firm_quote.mismatch', layer: 'service' })
+    expect(sent).toEqual([])
+    // It read the approval the verifier had held to the lock.
+    expect(seen).toEqual([customerAgent.address])
+  })
+
+  it('never runs the supplier’s own check on an answer the verifier refused', async () => {
+    const { deps, sent } = developerSide({ job: onLock('reserved', { amount: 1n }) })
+    let ran = false
+    const refused = await acceptReserve(deps, {
+      ...reserve,
+      also: () => {
+        ran = true
+        return null
+      },
+    })
+    expect(refused).toMatchObject({ ok: false, layer: 'service' })
+    expect(ran).toBe(false)
+    expect(sent).toEqual([])
   })
 })
