@@ -8,8 +8,8 @@ import {
 } from '@avow-finance/spec'
 import { generatePrivateKey, privateKeyToAccount } from 'viem/accounts'
 import { describe, expect, it } from 'vitest'
-import { AvowApiError, avowRequests, newReadCursor } from './http.js'
-import { pauseUnlessTold, restUntilNews, TOLD_GAP_MS, watchedInbox } from './sandbox/told.js'
+import { AvowApiError, avowRequests, newReadCursor, QUICK_ANSWER_MS } from './http.js'
+import { pauseUnlessTold, restUntilNews, watchedInbox } from './sandbox/told.js'
 
 // The key is generated for the run and held only in memory.
 const account = privateKeyToAccount(generatePrivateKey())
@@ -141,12 +141,15 @@ describe('what a loop does before it reads again', () => {
   it('reads at once the first time, and whenever Avow holds its reads', async () => {
     slept.length = 0
     const cursor = newReadCursor()
+    const started = Date.now()
     expect(await pauseUnlessTold(cursor, 3_000, undefined, sleep)).toBe(false)
     cursor.state = 'told'
     cursor.version = V1
-    cursor.readAt = Date.now() - 2 * TOLD_GAP_MS
+    cursor.readAt = Date.now()
     expect(await pauseUnlessTold(cursor, 3_000, undefined, sleep)).toBe(false)
     expect(slept).toEqual([])
+    // The first answer names no version to wait past, so the next read follows it at once.
+    expect(Date.now() - started).toBeLessThan(QUICK_ANSWER_MS / 2)
   })
 
   it('pauses as it always did when the deployment holds no reads', async () => {
@@ -157,14 +160,17 @@ describe('what a loop does before it reads again', () => {
     expect(slept).toEqual([3_000])
   })
 
-  it('leaves a moment between two reads, so a version that never settles can’t spin', async () => {
+  it('rests a moment after a quick answer to a read Avow could have held, so nothing spins', async () => {
+    const api = fakeApi([() => answer({ n: 1 }, V1), () => answer({ n: 2 }, V2)])
     const cursor = newReadCursor()
-    cursor.state = 'told'
-    cursor.version = V1
-    cursor.readAt = Date.now()
+    await api.read({ cursor })
+    expect(cursor.quick).toBe(false)
+    // This read named a version and was answered at once all the same.
+    await api.read({ cursor })
+    expect(cursor.quick).toBe(true)
     const started = Date.now()
     await pauseUnlessTold(cursor, 3_000)
-    expect(Date.now() - started).toBeGreaterThanOrEqual(TOLD_GAP_MS - 20)
+    expect(Date.now() - started).toBeGreaterThanOrEqual(QUICK_ANSWER_MS - 20)
   })
 
   it('stops with the signal’s reason', async () => {
@@ -175,7 +181,12 @@ describe('what a loop does before it reads again', () => {
 })
 
 describe('a selling agent’s rest between passes', () => {
-  const told = (version: string) => ({ state: 'told' as const, version, readAt: Date.now() })
+  const told = (version: string) => ({
+    state: 'told' as const,
+    version,
+    readAt: Date.now(),
+    quick: false,
+  })
 
   it('rests the whole time when no list has been read, or Avow holds no reads', async () => {
     const slept: number[] = []

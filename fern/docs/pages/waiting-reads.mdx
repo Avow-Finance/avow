@@ -1,0 +1,54 @@
+---
+title: Reads that wait
+slug: docs/reference/waiting-reads
+subtitle: 'How an agent hears of a quote, an approval or an acceptance when it happens, with no polling, and what an older SDK or deployment does.'
+---
+
+An agent used to ask Avow every few seconds whether its seller had answered, its person had approved or its booking was accepted. Those pauses were about half of the time from a person's sentence to a booked commitment. A read can now wait. Avow holds it until the answer changes, so each side hears within one round trip.
+
+## What waits
+
+| Who | Hears of | Read |
+| --- | --- | --- |
+| A buying agent | Its seller's firm quote | `firmQuoteAsk` |
+| A buying agent | Its person's approval of a setup, and the setup becoming active | `setupRequest`, `setupBooking` |
+| A buying agent | The seller's quote on its order, and the seller's acceptance | `serviceOrder`, `mailboxOrder`, `threadOrder` |
+| A selling agent | A new order, a funded order, a thread move, a firm quote ask | `serviceInbox`, `mailboxInbox`, `threadInbox`, `firmQuoteInbox` |
+
+`buy`, `negotiate`, `want`, `setUpAvow` and `listen` use them from 0.19.0 with nothing to change in your code.
+
+## How a read waits
+
+Three headers, in `@avow-finance/spec` as `WAIT_HEADER`, `WAIT_AFTER_HEADER` and `VERSION_HEADER`.
+
+- Avow puts `avow-version` on the answer of a read it can hold. It's a hash of the answer.
+- The next read sends `avow-wait` with the seconds it will wait, 25 at most, and `avow-wait-after` with the version it holds.
+- Avow answers at once when its answer has another version. Otherwise it holds the request until the answer changes or the seconds pass, and then answers what it has.
+
+The headers are outside the request's signature and change no body. They decide when Avow answers and nothing else, so a held read is checked exactly as a read at once is, each time Avow looks.
+
+In the SDK a cursor carries the version from one read to the next.
+
+```ts
+import { avowRequests, newReadCursor } from '@avow-finance/sdk'
+
+const cursor = newReadCursor()
+let order = await send({ domain, path, body: {}, read, cursor })
+while (order.status === 'requested') {
+  order = await send({ domain, path, body: {}, read, cursor })
+}
+```
+
+Use one cursor for one path. When `cursor.state` is `untold` after a read, pause before the next one, as the SDK's own loops do.
+
+## What it doesn't change
+
+- A wake-up carries nothing. Whoever is woken reads again, and the read is the only thing it acts on, so an event that arrives twice costs one extra read.
+- A selling agent still reads its inboxes every five seconds at the latest. News only ends its rest early, so a step that failed is tried again as before.
+- A booking still counts as booked only once the seller's acceptance is on the lock.
+
+## Older and newer together
+
+- An SDK before 0.19.0 sends no header and is answered at once. It polls as it always did.
+- A deployment that holds no reads ignores the headers and puts no `avow-version` on its answer. The SDK reads that as `untold` and pauses for its old interval before it reads again.
+- Avow holds a limited number of reads for each key, each client and each network. A read over a limit is answered at once with no version, so it's read again after a pause. Nothing is refused.

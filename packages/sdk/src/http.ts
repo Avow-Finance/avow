@@ -266,10 +266,24 @@ export interface ReadCursor {
   version: string | null
   /** When the last answer came, in epoch milliseconds, or 0 before any. */
   readAt: number
+  /**
+   * Whether the last read named a version to wait past and was still answered within
+   * `QUICK_ANSWER_MS`. One such answer is news that came quickly. A run of them is an answer whose
+   * version never settles, so a loop rests a moment after each.
+   */
+  quick: boolean
 }
 
+/** How soon an answer to a read that named a version counts as quick, in milliseconds. */
+export const QUICK_ANSWER_MS = 250
+
 /** A cursor for a resource nobody has read yet. */
-export const newReadCursor = (): ReadCursor => ({ state: 'fresh', version: null, readAt: 0 })
+export const newReadCursor = (): ReadCursor => ({
+  state: 'fresh',
+  version: null,
+  readAt: 0,
+  quick: false,
+})
 
 /** How long past the seconds it asked Avow to wait an attempt is given, in milliseconds. */
 const HELD_ATTEMPT_MARGIN = 10_000
@@ -395,6 +409,8 @@ export function avowRequests(config: AvowRequestConfig) {
       expiry: now() + validity,
     })
     config.onSigned?.(request)
+    const sentAt = Date.now()
+    const namedVersion = cursor?.version != null && waitSeconds > 0
     const giveUpAt = now() + retryFor
     let wait = firstWait
     let last = 'no attempt was made'
@@ -432,6 +448,7 @@ export function avowRequests(config: AvowRequestConfig) {
               cursor.state = version === null ? 'untold' : 'told'
               if (version !== null) cursor.version = version
               cursor.readAt = Date.now()
+              cursor.quick = namedVersion && cursor.readAt - sentAt < QUICK_ANSWER_MS
             }
             return answer.value
           }

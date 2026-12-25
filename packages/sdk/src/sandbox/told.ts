@@ -1,19 +1,16 @@
-import { newReadCursor, type ReadCursor } from '../http.js'
+import { newReadCursor, QUICK_ANSWER_MS, type ReadCursor } from '../http.js'
 import { pause } from './connect.js'
 
 /**
- * The least time between two reads of one resource, in milliseconds. Avow holds a read until its
- * answer changes, so two reads close together mean an answer that changed twice, which is rare. An
- * answer whose version changed on every read would otherwise be read without a rest.
- */
-export const TOLD_GAP_MS = 250
-
-/**
  * What a loop does before it reads a resource again, in place of pausing. When Avow's last answer
- * carried a version, it holds the next read until there's news, so this returns almost at once and
- * the read itself is the wait. When it carried none, the deployment holds no reads, so this pauses
- * for `every`, as every loop did before reads could wait. Before the first read it never pauses.
- * It answers whether it paused for `every`, and rejects with the signal's reason once it aborts.
+ * carried a version, it holds the next read until there's news, so this returns at once and the
+ * read itself is the wait. When it carried none, the deployment holds no reads, so this pauses for
+ * `every`, as every loop did before reads could wait. Before the first read it never pauses.
+ *
+ * Avow answers a held read early only when there's news, so an answer that came back quickly to a
+ * read that named a version is rare. After one, this rests `QUICK_ANSWER_MS`, so an answer whose
+ * version never settled couldn't make a loop read without a rest. It answers whether it paused for
+ * `every`, and rejects with the signal's reason once it aborts.
  */
 export async function pauseUnlessTold(
   cursor: ReadCursor,
@@ -25,8 +22,7 @@ export async function pauseUnlessTold(
     await sleep(every, signal)
     return true
   }
-  const rest = cursor.state === 'told' ? TOLD_GAP_MS - (Date.now() - cursor.readAt) : 0
-  if (rest > 0) await pause(Math.min(rest, every), signal)
+  if (cursor.quick) await pause(Math.min(QUICK_ANSWER_MS, every), signal)
   else if (signal?.aborted) throw signal.reason
   return false
 }
